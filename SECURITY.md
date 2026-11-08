@@ -8,7 +8,7 @@ server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
 control of the image and of everything the VM process can do on the host.
 
-The baseline protections, as implemented in milestones M1 to M8:
+The baseline protections, as implemented in milestones M1 to M9:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
@@ -78,12 +78,16 @@ The baseline protections, as implemented in milestones M1 to M8:
   Since M8 the browser's Implementors and Senders (`code.implementors`, `code.senders`; slice
   WS-E9.1) read the image's code as its other `code.*` reads do, through `PackageManager`'s
   selector index, and change nothing.
-- **Restricted Level 0 grants nothing** (M8, ADR-022 A.1). `manytalk serve --level0` runs
+- **Level 0 grants nothing** (M8, ADR-022 A.1; M9, ADR-028). `manytalk serve --level0` runs
   restricted Level 0 in every connection's doit: an execution strategy, not an authority — a
   speculative attempt reads only immutable data and its own allocations, publishes nothing and
   performs no effect before it is accepted, and every execution's committed projection is a
   permitted reference trace (§21.4) —, so the flag grants nothing that evaluation does not already
-  grant.
+  grant. `manytalk serve --level0=broad` changes how a doit executes, not what it may do — each
+  store of a segment is checked under the process's authority at its position, a release fails on
+  an authority change since, nothing is published before its release and nothing of a recovered
+  segment ever (ADR-028 D.3 step 1, E.2) —, so it grants nothing that evaluation does not already
+  grant either.
 - **One directory the image may write, on request** (M7, ADR-021 D.6, D.8). `manytalk serve
   --sources-dir <dir>` grants the image the Tonel files of one directory — the working copy of
   `corpus/` the image was built from — so that the browser's changes rewrite them:
@@ -119,12 +123,13 @@ The baseline protections, as implemented in milestones M1 to M8:
   number — the busy ones, those running a speculative attempt, the idle ones polling or asleep —,
   and in `diag.processes` each process's Workers column, how many workers run it, its speculative
   attempts and its structured operations' members, a count per process (the owner's decision D43;
-  slice WS-E9.2); `diag.levelZero`, the session's Level 0 mode and counts, and under `serve
-  --level0` in `diag.attempts` the speculative attempts of restricted Level 0, each with its owner's
-  pid and name, its state, its method's class and selector and the slot of its owner's table —
-  never a value, a location or a worker, §21.6) are available to anyone who holds the token, which
-  already grants evaluation; they reveal no worker identity, record index or other process's
-  priority, and a value the session does not know is answered as its class name, never printed.
+  slice WS-E9.2); `diag.levelZero`, the session's Level 0 mode and counts, since M9 with the chain's
+  fourteen counts (ADR-028 R.1), and under `serve --level0` and `serve --level0=broad` in
+  `diag.attempts` the speculative attempts, each with its owner's pid and name, its state, its
+  method's class and selector and the slot of its owner's table — never a value, a location or a
+  worker, §21.6) are available to anyone who holds the token, which already grants evaluation; they
+  reveal no worker identity, record index or other process's priority, and a value the session does
+  not know is answered as its class name, never printed.
   The region and lease inspector's logical part (`lifecycle.regions`, M4) describes only the
   regions the session's own evaluations created and answered — at most 16 per session, kept until
   the session ends — through the owner-only protocol. Since M8 `lifecycle.actors` lists the actors

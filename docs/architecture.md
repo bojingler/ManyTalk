@@ -14,7 +14,7 @@ remains justified by the reference language.
 
 ```
 manytalk (CLI)         build | inspect | verify | run | test | serve | lint    --reference | --parallel
-                       | --level0 (restricted Level 0, off by default; section 7)
+                       | --level0 | --level0=broad (Level 0, off by default; section 7)
 mt-boot                corpus → image, verify; doits, methods and classes lowered into a running image
 mt-tx                  transactions, closed children, failure export       (stages 5–6)
 mt-facilities          futures, tasks, scopes, collections, reductions, actors
@@ -233,19 +233,22 @@ and lease acceptance and settlement, escrow publication and claim, the mailbox, 
 code-modification boundary — each a release on one side and an acquire on the other, once per
 hand-over.
 
-**Attempt modes (ADR-015 §4, as amended by ADR-019 and ADR-022).** Transactions and Level 0 add
-their logging, validation and guards only inside an attempt, by mode-specialised dispatch instead
-of a test per access: `Interpreter::run_for` picks a process's mode once per quantum, and every
-function a step reaches — the barrier's slot, byte and word accesses, the send, a primitive's
+**Attempt modes (ADR-015 §4, as amended by ADR-019, ADR-022 and ADR-028).** Transactions and Level 0
+add their logging, validation and guards only inside an attempt, by mode-specialised dispatch
+instead of a test per access: `Interpreter::run_for` picks a process's mode once per quantum, and
+every function a step reaches — the barrier's slot, byte and word accesses, the send, a primitive's
 instantiation — is compiled once per mode. `Plain` is ordinary execution and `InAttempt` a
 transaction's attempt (M5; ADR-019 C.1). Since slice M8.0 two more exist, `Level0`, the
-continuation's mode in a session under `--level0`, and `Speculative`, the mode of a helper
-running a speculative attempt (section 7), and the barrier's `dispatch` tests the access mode's
-constant `AccessMode::GUARDED` first: false for `Plain` and `InAttempt`, whose instantiations the
-compiler keeps as they were, and true for the access WS-L1.1 gave the `Speculative` mode, whose
-reads reach only what any process reads plainly — completed values, read-only identity objects,
-sealed bindings (ADR-015 §1) — and the attempt's own allocations, tracking nothing (in M8.0 both
-new modes were skeletons with `Plain`'s access).
+continuation's mode in a session under `--level0`, and `Speculative`, the mode of a helper running a
+speculative attempt (section 7), and the barrier's `dispatch` tests the access mode's constant
+`AccessMode::GUARDED` first: false for `Plain` and `InAttempt`, whose instantiations the compiler
+keeps as they were, and true for the access WS-L1.1 gave the `Speculative` mode, whose reads reach
+only what any process reads plainly — completed values, read-only identity objects, sealed bindings
+(ADR-015 §1) — and the attempt's own allocations, tracking nothing (in M8.0 both new modes were
+skeletons with `Plain`'s access). Since slice M9.0 a fifth exists, `Level0Chain` (`Mode::CHAIN`;
+ADR-028 B.5, slice WS-L2.1), the mode of a process with an open chain under `--level0=broad`, which
+`run_level0` dispatches to: its access is the transactions' `AttemptAccess` over the chain's record,
+an owned store logged and a shared one buffered (section 7).
 
 ## 4. Processes, scheduler, ledger (ADR-003)
 
@@ -1433,6 +1436,15 @@ streams have built-in ones (`mt_boot::KERNEL_PROJECTIONS`). The encoder's projec
 projection's limits capped by the export's, allocates only `Reporting` storage after the fault
 hook and falls back to the minimal failure on exhaustion.
 
+**Broader Level 0's release (ADR-028 D.3, ADR-019 as amended; slice WS-L2.1).** Beside `Tx::commit`
+and `Tx::commit_with`, `Tx::release_level0` publishes one segment of a chain (section 7) as ordinary
+writes: it locks each orec the segment wrote with the chain's age, validates the segment's reads
+made after the chain's first buffered shared write, writes back and releases every orec at an
+ordinary version, without a tick of the commit clock — `NoTick`'s rule and ADR-006 hook 1's —; a
+failed step releases what it locked and answers the conflict, and the segment is recovered. It
+neither allocates nor reaches a safepoint, as a commit does (ADR-019 D.6), and the code epoch is
+compared by its caller in the same step.
+
 ## 6. Syntax, sources, image, the in-image compiler (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014, ADR-021 B, F)
 
 Standard Smalltalk-80/ANSI syntax first (decision D6): every extension is a shortcut defined by
@@ -1635,24 +1647,21 @@ ADR-028 spend ADR-006's hooks. Level 0 has words of its own and never the closed
 and its *segment* is §23.1's, never a layer's log range (ADR-028 A.6). Slice M8.0 (2026-10-29)
 built the vocabulary, nothing of which speculates, and slice WS-L1.1 the mechanism (ADR-022
 "Implementation notes of slice L1.1"); each paragraph below names the slice that built its part.
-The section is *in progress* for M9: the paragraphs before the last describe restricted Level 0 as
-0.2 ships it, and the last broader Level 0 as ADR-028 decides it, each part with the slice that
-builds it.
 
 **The flag and the modes** (A.1–A.2, C.4; slice M8.0). `--level0` (`--level0=restricted`) is
 accepted by `run`, `test`, `serve` (every connection's doit) and `verify --fixpoint` and refused by
 `build`, whose boot phase never speculates; since slice M9.0 `--level0=broad` is its second form,
 any other value a usage error (ADR-028 A.2; the last paragraph). `Interpreter::run_for` picks the
 mode once per quantum (section 3, "Attempt modes"): a speculative attempt's shell runs in
-`Speculative`, a
-process inside a transaction in `InAttempt`, any other process of a flagged session in `Level0`,
+`Speculative`, a process inside a transaction in `InAttempt`, any other process of a flagged session
+in `Level0` — one with an open chain in `Level0Chain` under `--level0=broad`, the last paragraph —,
 the rest in `Plain`, whose code is the release's but for the barrier's `GUARDED` test, a constant
-false. Under the reference executor the flag gives the **deterministic form**, each attempt one
-more entry the seed interleaves: a test form, never the oracle, which stays `--reference` without
-the flag (§34.2; D40, question 2; `docs/conformance.md`, "Reference mode"; WS-L1.1, the scripted
-holds since WS-L1.2: a hold on a helper's checkpoint parks the attempt's entry). M8.0's two new
-modes were skeletons with `Plain`'s access; WS-L1.1
-filled them: `Level0` the continuation's, `Speculative` the shell's, its access guarded.
+false. Under the reference executor the flag gives the **deterministic form**, each attempt one more
+entry the seed interleaves: a test form, never the oracle, which stays `--reference` without the
+flag (§34.2; D40, question 2; `docs/conformance.md`, "Reference mode"; WS-L1.1, the scripted holds
+since WS-L1.2: a hold on a helper's checkpoint parks the attempt's entry). M8.0's two new modes were
+skeletons with `Plain`'s access; WS-L1.1 filled them: `Level0` the continuation's, `Speculative` the
+shell's, its access guarded.
 
 **The candidate send** (B, C.1; slice WS-L1.1). Soundness rests on guards, never on an analysis: the
 static candidacy summary (`mt_bytecode::summary::candidacy`, since M8.0, stored nowhere, so no
@@ -1946,7 +1955,9 @@ follow-ups (ADR-027): the release machine", "…: the owner's Windows machine" a
 (slices WS-P5.2, WS-P5.3 and WS-P5.4), each lever against the round's base over two code layouts,
 data, not checks; and "ManyTalk 0.2.2: the §34.4 baseline (release candidate 1fdd6443)" (slice
 WS-P5.5), every category on 0.2.2's release candidate at both layouts with D39's checks, the last
-section naming the baseline, which step 5 reads (ADR-027 E (a)).
+section naming the baseline, which step 5 reads (ADR-027 E (a)). M9's measuring adds "M9's pass 1:
+the flag-off rows on the M9.0 base and `level0_costs`' new sections (50e1f07f)" (slice WS-P6.1), its
+heading not naming the baseline, which stays 0.2.2's until M9's own (ADR-028 L.1, L.3, L.4).
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

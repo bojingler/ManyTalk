@@ -137,6 +137,13 @@ from 0.1.0 on.
   transaction ran about 3 % slower at both layouts, and `level0_costs`' kernels gained nothing,
   while a transaction's owned writes after a large allocation, measured as data, ran 7 to 19 %
   faster. The test stays a scan of the ranges; the form waits on its branch for a cheaper attempt.
+- Slice WS-H5.2 (ADR-028 O.2, L.2, A.4; D74): the documents of ManyTalk 0.3 as far as the code
+  stands. The staged-conformance statement of 0.3 and broader Level 0's deterministic form in
+  `docs/conformance.md`; a section on `--level0=broad` and "What 0.3 leaves out" in
+  `docs/getting-started.md`; `CONTRIBUTING.md`'s gates and the stage-8 gate in its release steps;
+  `SECURITY.md`'s Level 0 bullet and the chain's counts; the architecture's fifth mode and
+  `Tx::release_level0`; the glossary, the web tools and the development guide's stale rows. The
+  numbers WS-P6.2 measures, the version strings and the cut are not in them yet.
 
 ### Fixed
 

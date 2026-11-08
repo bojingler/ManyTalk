@@ -2,8 +2,9 @@
 
 This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
 code in a freshly built image, in the browser, and to changing the image's classes and methods from
-the browser. It describes ManyTalk 0.2 (version `0.2.2`, milestone M8), with restricted Level 0
-behind `--level0` (section 11); what 0.2 leaves out is listed at the end.
+the browser. It describes ManyTalk 0.3 (version `0.3.0`, milestone M9), with restricted Level 0
+behind `--level0` (section 11) and broader Level 0 behind `--level0=broad` (section 12); what 0.3
+leaves out is listed at the end.
 
 ## 1. Prerequisites
 
@@ -70,8 +71,8 @@ class-side state and global bindings, ADR-014), runs the work the boot left — 
 of the actors it spawned — to quiescence, and writes the image with its idle actors (ADR-017 H)
 to `build/kernel.mtimage` (about 13 MB with the method sources, in about a quarter of a second).
 Two builds of the same sources are byte-identical. An image is read by the binary of its runtime
-layout: 0.2's is 10 (ADR-023 D.2), so an image an older binary built is rebuilt, not reused —
-`verify` refuses it, and `run`, `test` and `serve` do not check.
+layout, 10 since 0.2 (ADR-023 D.2; unchanged in 0.3, ADR-028 P.2), so an image an older binary
+built is rebuilt, not reused — `verify` refuses it, and `run`, `test` and `serve` do not check.
 
 ```sh
 target/release/manytalk inspect build/kernel.mtimage      # header, segments, classes, symbols, primitives
@@ -303,7 +304,7 @@ owns a resource closes it through its own protocol —; and a value (`3`, a Stri
 refused at the store, having no lifetime to end (the owner's decision D47). Weakness works where
 the structure is private, in a process's or an actor's own state: in class-side state or a global
 (region 0), in a shared region, in lent storage or while its owner is inside `Transaction atomic:`,
-0.2 holds every entry strongly. The corpus idiom is `ExampleForgettingRegistry`, a registry of
+every entry is held strongly. The corpus idiom is `ExampleForgettingRegistry`, a registry of
 open documents that forgets the ones nothing holds:
 
 ```sh
@@ -326,9 +327,9 @@ Examples-ProgrammingModel.Example10InvocationPrivateCells>>testIndependentInvoca
 
 `--parallel` runs the same tests under the parallel executor, `--seeds 1..100` once per seed.
 `--coverage -o build/results.json` writes the results file that flips the rows of the conformance
-matrix (see [conformance.md](conformance.md)); the whole suite — about 1800 tests, those that need
-a build with the cargo feature `fault-injection` or the flag `--level0` (section 11) skipped —
-takes about half a minute:
+matrix (see [conformance.md](conformance.md)); the whole suite — about 1850 tests, those that need
+a build with the cargo feature `fault-injection` or the flag `--level0` (section 11) or
+`--level0=broad` (section 12) skipped — takes about half a minute:
 
 ```sh
 target/release/manytalk test --coverage -o build/results.json
@@ -368,7 +369,7 @@ selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; 
 (Ctrl/Cmd-P) inserts it after the selection, and **Inspect it** (Ctrl/Cmd-I) opens it in the
 Inspector. A failed evaluation lists its logical stack under the status line — the class and
 selector of each activation of your evaluation, `[] in` for a block —, which is where a debugger
-would be: 0.2 has none (section 12). The transcript shows what the image writes to `Transcript`:
+would be: 0.3 has none (section 13). The transcript shows what the image writes to `Transcript`:
 evaluate `Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript pane while `7`
 appears in the workspace; under `serve` it also shows the report of an error a callback did not
 handle. The **Transcript** item shows the same transcript full width. The selected item is
@@ -387,25 +388,25 @@ session**; a session whose tab is gone ends a minute after its connection closed
 its running evaluation.
 
 The **Processes** item shows your tab's session and, labelled as lifecycle facts, the actors it
-holds — its evaluator, the server's listener and the actors your evaluations answered, each with
-the turn it runs now; one an earlier evaluation spawned is listed, but only that evaluation or the
-actor itself may close it (§15.7) —, and, labelled as diagnostics, the scheduler's processes with
-a **Workers** column under a line of the busy workers of the total — the workers running each
-process, its speculative attempts and the members of its structured operations, so that under
-`serve --parallel` a `parallelCollect:` evaluated over fifteen workers shows 15 on its row —, the
-transactions in progress (under `serve --level0` restricted Level 0's attempts beside them, section
-11), the actors with their wait chains — a request cycle between actors is highlighted —, the
-admission ledger's counts and the collector's. **Cancel…** on an evaluation's row — your tab's or
-another's — cancels that evaluation, its session going on; on another session's row it ends that
-session, whose tab reconnects to a new one. The **Regions** item shows the regions your evaluations
-created and kept, and the leases and structured operations of the whole image. The **Inspector**
-shows one object an evaluation answered: its class, kind, print string, hashes, descriptor and
-named fields, a field with state one click away, its indexed elements a page of 64 at a time, and
-its owner as a diagnostic; the numeric object ID only when you press **Observe ID**, since
-observing an ID reserves it (§2.5). It reads under your session's authority: an object another
-principal owns — an actor's, say — is shown as *not readable from this session*, never its
-contents. [web-tools.md](web-tools.md) has the protocol, the security headers and the process model
-(a listener actor, a durable session of two processes per tab).
+holds — its evaluator, the server's listener and the actors your evaluations answered, each with the
+turn it runs now; one an earlier evaluation spawned is listed, but only that evaluation or the actor
+itself may close it (§15.7) —, and, labelled as diagnostics, the scheduler's processes with a
+**Workers** column under a line of the busy workers of the total — the workers running each process,
+its speculative attempts and the members of its structured operations, so that under `serve
+--parallel` a `parallelCollect:` evaluated over fifteen workers shows 15 on its row —, the
+transactions in progress (under `serve --level0` or `serve --level0=broad` Level 0's attempts beside
+them, sections 11 and 12), the actors with their wait chains — a request cycle between actors is
+highlighted —, the admission ledger's counts and the collector's. **Cancel…** on an evaluation's row
+— your tab's or another's — cancels that evaluation, its session going on; on another session's row
+it ends that session, whose tab reconnects to a new one. The **Regions** item shows the regions your
+evaluations created and kept, and the leases and structured operations of the whole image. The
+**Inspector** shows one object an evaluation answered: its class, kind, print string, hashes,
+descriptor and named fields, a field with state one click away, its indexed elements a page of 64 at
+a time, and its owner as a diagnostic; the numeric object ID only when you press **Observe ID**,
+since observing an ID reserves it (§2.5). It reads under your session's authority: an object another
+principal owns — an actor's, say — is shown as *not readable from this session*, never its contents.
+[web-tools.md](web-tools.md) has the protocol, the security headers and the process model (a
+listener actor, a durable session of two processes per tab).
 
 **Stopping the server.** The listener is an actor (ADR-017 J); a clean stop cancels every
 connection, closes the listener and exits with status 0 (`manytalk serve: stopped` on stderr):
@@ -483,7 +484,7 @@ target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
   (§28.6.1): the pane names the properties and offers **Create new version**, a new class under
   the name with the methods recompiled from their sources; the old class stays listed, marked
   `v1 retired` and read-only, and its instances keep working with it (§28.6.2, §28.6.6). A class
-  with subclasses gets no new version in 0.1 or 0.2 (D37, question 12), and the pane names them. A
+  with subclasses gets no new version in 0.1 to 0.3 (D37, question 12), and the pane names them. A
   rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
   class are refused.
 - **Remove…:** removes the selected class or package after a confirmation; a package goes once its
@@ -507,7 +508,7 @@ target/release/manytalk verify corpus build/kernel.mtimage
 ```
 
 Only the browser's operations are written: a method installed by evaluating code in the workspace
-changes the image alone. Where a debugger would be, 0.2 has the error-report viewer of section 6 —
+changes the image alone. Where a debugger would be, 0.3 has the error-report viewer of section 6 —
 a failed evaluation's logical stack, a callback's unhandled errors in the Transcript, **Cancel…**
 for an evaluation — and no debugger (D37, question 2). [web-tools.md](web-tools.md) has the
 details, and [SECURITY.md](../SECURITY.md) what `--sources-dir` grants.
@@ -910,26 +911,96 @@ calling process. All three are diagnostics (§21.6, §31): a program that reads 
 candidacy off, is outside the whole-execution refinement guarantee, and no decision of it meant to
 have reference semantics may depend on them.
 
-## 12. What 0.2 leaves out
+## 12. Broader Level 0
 
-ManyTalk 0.2 is the reference language — stages 1 to 6 of the specification's sequence under both
-executors, Level 0 disabled (§21.1) — in every execution without `--level0`, and restricted Level 0
-(stage 7) with it (section 11). The staged-conformance statement in
-[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-02) lists what it
-leaves out, each refused before it has any effect and each refusal tested: broader Level 0 (stage
-8), replay, public `become:`, unrestricted native integration, describers, persisted non-quiescent
-images, parcels (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than
-macOS on Apple Silicon and Windows on x86_64, and remote access. The image carries its own copy of
-the statement, whose Level 0 field is the session's:
+`manytalk run --level0=broad` (and `test`, `serve` and `verify --fixpoint`) turns on broader Level 0
+(specification stage 8; ADR-028), off by default like `--level0`, whose bare form stays restricted
+Level 0 (the owner's decision D74, item 1). Restricted Level 0 stops at the continuation's first
+store, which resolves the attempts issued so far. Under `--level0=broad` the method runs on past
+its stores while its pure sends run ahead: as a **chain** of **segments**, one per speculative
+attempt, the attempts themselves being section 11's, unchanged. A store into the method's own
+objects is made in place and logged so that it can be undone; a read of shared storage is recorded
+and a write to shared storage waits in a buffer (§23.1–23.5; ADR-028 B, C). When a result is first
+used, or at a barrier, the chain is validated whole — which publishes nothing (§23.7.1) — and its
+segments are taken in issue order: each is **released**, its buffered writes published as ordinary
+writes, or, when it can no longer be justified — another process wrote what it read, its callee was
+dropped, a method or the process's authority changed —, **recovered**: its stores undone, its logs
+discarded and the continuation run again from its send. Every segment released before it stays
+published, its writes never repeated or retracted: the irrevocable prefix (§23.6, §23.7.3; ADR-028
+D). Level 0 needs workers: under the default reference executor `--level0=broad` is a deterministic
+form for tests, as in section 11 (`docs/conformance.md`, "Reference mode").
+
+```sh
+$ target/release/manytalk run --level0=broad --eval 'RuntimeDiagnostics levelZeroMode'
+#broad
+$ target/release/manytalk run --parallel --level0=broad --eval '| box a b c d total counts | box := Array new: 4. a := 12000 factorial. box at: 1 put: 1. b := 12001 factorial. box at: 2 put: 2. c := 12002 factorial. box at: 3 put: 3. d := 12003 factorial. box at: 4 put: 4. total := (a + b + c + d) \\ 1000003. counts := RuntimeDiagnostics levelZero. { total. counts at: 16. counts at: 17. counts at: 18. counts at: 25 }'
+#(401989 4 4 0 4)
+```
+
+Section 11's four `factorial` sends with a store into the doit's own `box` after each: under
+`--level0` each store resolves what has been issued, so the sends run one after another, and under
+`--level0=broad` the doit issues all four and goes on. After the sum come `segments`, `released`,
+`recovered` and `storesLogged` of `RuntimeDiagnostics levelZero` (its fields 16, 17, 18 and 25):
+four segments opened and released, none recovered, four stores logged. Without the flag and under
+`--level0` the same doit answers `#(401989 0 0 0 0)`, the same sum without a chain: the answers are
+the reference language's, with the flag or without (§21.4). What changes is when the work runs.
+
+**What gains** is where restricted Level 0 stopped: a method with several independent sends of pure
+methods of 100 µs or more each, separated by stores to the method's own objects or to shared cells
+that do not use their results yet, written as standard Smalltalk with nothing to change — Level 0
+adds no syntax, pragma or message (ADR-028 A.6). The doit above is that shape. How much it gains is
+measured, not assumed; a win is published and not required (ADR-028 L.1, L.2, L.5).
+**What does not gain:** loops and collections — a block the compilers do not inline (`do:`,
+`collect:`, `select:`, `inject:into:`, `detect:`, `timesRepeat:`, a block passed as an argument)
+ends the chain where it is created, so most collection code ends its chain at its first block, while
+`ifTrue:`, `ifFalse:`, `ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `and:`, `or:`, `whileTrue:`,
+`whileFalse:`, `repeat` and `to:do:`, which the compilers inline, stay inside a segment (L.2) —;
+results stored into objects, since a speculative result lives only on the stack of the method that
+sent it and `box at: 1 put: 12000 factorial` waits for its send (H.1); and work inside `Transaction
+atomic:`, where nothing speculates and which closes the chain first (I.4). The attempts themselves
+are section 11's: a callee reads only immutable data and its own allocations, never storage the
+continuation may write or borrowed storage (ADR-022 B.2; ADR-028 G.4, I.3). The corpus's own code is
+expected to gain little — slice WS-C9.1's review found no such shape in it —, and what the corpus
+costs under the flag is measured, not assumed (L.2). A send whose segments keep being recovered by
+other processes' writes is left alone at its own site after a few recoveries, the method's other
+sends going on speculating (§26.3; ADR-028 J.4, slice WS-L2.3); fallback is inline execution, never
+displaced (§26.3; J.3).
+
+`RuntimeDiagnostics levelZero` answers the chain's fourteen counts after section 11's fifteen
+fields — `segments`, `released`, `recovered` and its six causes `recoveredByInterference`,
+`recoveredByDrop`, `recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation` and
+`recoveredByExhaustion`, then `storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased` and
+`resolvedByBound` —, every one 0 without `--level0=broad`; `levelZeroMode` answers `#broad`, and
+`RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every worker. All are
+diagnostics (§21.6, §31), as section 11 says of its fields: no decision of a program meant to have
+reference semantics may depend on them. `manytalk test --level0=broad` runs the suite under the
+flag, the stage-8 tests among it, which run only there, and `manytalk serve --level0=broad` runs
+every evaluation of the workspace so, the Processes view's Level 0 line opening *Broader Level 0
+(serve --level0=broad):* (section 6).
+
+## 13. What 0.3 leaves out
+
+ManyTalk 0.3 is the reference language — stages 1 to 6 of the specification's sequence under both
+executors, Level 0 disabled (§21.1) — in every execution without `--level0`, restricted Level 0
+(stage 7) with `--level0` (section 11) and broader Level 0 (stage 8) with `--level0=broad` (section
+12). The staged-conformance statement in
+[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-03) lists what it
+leaves out, each refused before it has any effect and each refusal tested: replay, public
+`become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
+(`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple
+Silicon and Windows on x86_64, and remote access. The image carries its own copy of the statement,
+whose Level 0 field is the session's, `#disabled`, `#restricted` or `#broad`:
 
 ```sh
 $ target/release/manytalk run --eval 'StagedConformance current levelZero'
 #disabled
 $ target/release/manytalk run --level0 --eval 'StagedConformance current levelZero'
 #restricted
+$ target/release/manytalk run --level0=broad --eval 'StagedConformance current levelZero'
+#broad
 ```
 
-Beside the statement, the known limits of 0.2:
+Beside the statement, the known limits of 0.3:
 
 - The browser's edits live in the running image unless `manytalk serve --sources-dir` writes them
   to the sources (section 7), and a new version of a class with subclasses is refused (the owner's
@@ -950,12 +1021,17 @@ Beside the statement, the known limits of 0.2:
   inline (B.2); and the predictor's defaults — the floor of 5 µs on an attempt's own run, a method
   left alone after a drop or a refused operand, or after four attempts without overlap — are the
   measured ones (H.2; slices WS-L1.4 and WS-L1.5).
+- Broader Level 0 gains only what section 12 says: a speculative result lives only on the stack of
+  the method that sent it, so one stored into an object waits for its send (ADR-028 H.1); nothing
+  speculates inside a transaction (I.4); and a callee reads neither storage the continuation may
+  write nor borrowed storage (G.4, I.3). Each is a lever for a round after 0.3.0 (the owner's
+  decision D74, items 4 to 6).
 - A weak structure in region 0, in a shared region, in lent storage or while its owner is inside a
   transaction holds every entry strongly (ADR-023 B.2), which the contract allows: no entry is ever
   promised to vanish (section 4).
 - The release archive is unsigned and not notarised: the README's Gatekeeper note says what to do.
 
-## 13. Where to look next
+## 14. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, the sources

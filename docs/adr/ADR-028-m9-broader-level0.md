@@ -3965,3 +3965,220 @@ rustdoc links to crate-private items, `SiteRecord` and `Lesson` (written as code
 green on 3b8f7ad7 (15:20–15:41), the final tree but for this paragraph.
 
 No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-H5.2 (ADR-028, 2026-11-08)
+
+Slice WS-H5.2 (O.2's WS-H5, L.2, A.4, P; D74) on main 5dcb45b7, M9's round 2: the documents of the
+release as far as the code on that base stands, written from H5.1's plan (its table above is the
+work list) and the slices' notes. Documents only — nothing under `*.rs`, `Cargo.*`, a corpus class
+or package, `web/` or `scripts/` changed, so no measured row and no test can move — but for
+`tools/spec_matrix.py`'s `STATEMENT_HEADING`, WS-D's file, a commit of its own as WS-H2.2's was.
+WS-P6.2's results and the owner's go/no-go do not exist yet: the documents state the facilities as
+built and L.2's honest expectation, nothing of a verdict and no number WS-P6.2 has not measured;
+the drafts below carry ⟨…⟩ where one waits.
+
+**What landed.**
+
+- `docs/getting-started.md`: the opening names ManyTalk 0.3 (version `0.3.0`, M9) as the plan has
+  it; section 12 "Broader Level 0" — the flag, the doit below, what gains and what does not as L.2
+  has it, the same answers (§21.4), the chain's counts as diagnostics (§21.6) —, "What 0.3 leaves
+  out" (13) with `#broad` beside the other two answers and the limits of D74's items 4 to 6, "Where
+  to look next" (14), the section numbers cited, the anchor link to the statement renamed.
+- `docs/conformance.md`: the heading and text of the statement of 0.3 as A.4 words them, its "0.2"
+  clauses 0.3's and its clauses of slices that have merged gone; "Reference mode" names
+  `--reference --level0=broad`, the deterministic form, a test form, never the oracle (A.3).
+- `docs/architecture.md`: section 7's *in progress* mark gone; section 1's diagram names the flag's
+  two forms; section 3 gains the fifth mode and section 5 `Tx::release_level0` (H5.1's plan gave
+  both to WS-L2.1, which left them); section 8 M9's pass 1 (P6.1's section).
+- `docs/development.md`: the check of the plan's row found the slices had not sent the crates
+  table's chain, the repository map's `corpus/Conformance-LevelZero` or the debugging note's marks
+  and reset, and the M8 clauses "nothing speculates before slice WS-L1.1" on the four command rows;
+  all written here.
+- `docs/glossary.md`: the statement's entry 0.3's, the differential oracle and the committed
+  projection with `broad` and the recorder, the stale *in progress* marks of M8's slices and Level
+  0's gone. `docs/web-tools.md`: the processes tool and the browser check's legs under both forms
+  as WS-K12 built them, and `diag.attempts` as built (finding 1). `CONTRIBUTING.md`: the gates (N.5,
+  the four measuring features' clippy, the lists as M9.0 split them) and the release: the fifth
+  release as D74's item 9 has it, step 1c from WS-D9.3's draft of 4fe24166 — its "does the same"
+  made what the gate runs —, step 5's `--brackets off`, twelve steps, the close's baseline after
+  the version's bump (L.3). `SECURITY.md`: M1 to M9, `serve --level0=broad` in one sentence
+  (D.3 step 1, E.2), the chain's counts in `diag.levelZero`.
+- `docs/programming-model/README.md`'s example 20 and `corpus/README.md`'s two rows as the code
+  stands; the CHANGELOG's line.
+
+**The plan's checks, answered.** Section 7 of the architecture and the glossary's chain words read
+against the notes of WS-L2.1 (its departures 3, 6, 8 and 13 included), WS-L2.3, WS-L2.4 and
+WS-D9.2: no sentence contradicts them. Example 20's narrative against its class: the program, the
+orders and the harness's lines are the class's; `manytalk test --level0=broad --filter Example20`
+passes 2 of 2 on both executors, and without the flag the oracle's half passes and the other skips.
+`corpus/`'s 44 packages against `corpus/README.md`'s table: every package has a row, every row a
+package. `corpus/PRIMITIVES.md`'s three rows of R.1: built as written. The protocol section of
+`docs/web-tools.md` and `SECURITY.md` tell one story (finding 1). Every name the documents cite was
+read on 5dcb45b7 (`Level0Form`, `Mode::CHAIN`, `AttemptAccess`, `run_level0`, `Tx::commit_with`,
+`Tx::release_level0`, `NoTick`, `mt_interp::level0_chain`, `level0_predictor`, `level0_trace`,
+`requireBroadLevelZero`, `resetLevelZeroPredictor`, the inlined selectors of `codegen.rs`).
+
+**The doit of section 12**, checked by hand on the release binary of 5dcb45b7 over its own image (a
+correctness run, no timing). `run --parallel --level0=broad` answers `#(401989 4 4 0 4)` in each of
+12 runs, the reference executor the same; `--level0` and no flag `#(401989 0 0 0 0)`. Beside it,
+for the section's sentences: results stored straight into an Array, 2 attempts released with 0
+stores logged (each store of a result resolves its send); inside `Transaction atomic:` 0
+candidates; `resetLevelZeroPredictor` answers `nil`.
+
+**Departures**, each decided conservatively:
+
+1. *`SECURITY.md`'s "Supported versions" table is not changed*: P.4 and the plan's row say "at the
+   cut", 0.2.2 is the current release, and writing 0.3.x now would presume the verdict. Its row is
+   drafted below.
+2. *The fifth release in `CONTRIBUTING.md` is stated with its condition* ("if `--level0=broad` is
+   kept and 0.2.3 if it is not"), which is D74's item 9, rather than as 0.3.0 alone: the sentence is
+   true whatever the go/no-go says.
+3. *Archive names, `manytalk --version`'s row, the results schema's example and the README are left
+   at 0.2.2*: round 3's version strings, as WS-H4.1 left 0.2.1's. The opening of getting-started and
+   the statement name 0.3 because the plan and the brief say so, and so does A.4; their reversal is
+   in the *With 0.2.3* drafts.
+4. *Corpus comments are not changed*: `StagedConformance`'s comment, `Conformance-Statement`'s
+   `package.st` and `StagedConformanceTest`'s name the heading "… of ManyTalk 0.2", and
+   `Conformance-LevelZero`'s `package.st` the skip lines; a comment is image content, and round 3's
+   bump edits the first three anyway (`setVersion: '0.2.2'`).
+5. *The marks of the glossary and the debugging note are removed here*, the plan's "the integrator
+   at the close": each is on something built, and the brief says to correct every sentence to the
+   code. None is left for the close.
+6. *Paragraphs an edit touched are rewrapped at 100 characters*, so the diffs of
+   `docs/web-tools.md`, `CONTRIBUTING.md` and the Processes paragraph of getting-started look larger
+   than the change; no wording moved but the sentences named above.
+
+**Findings.**
+
+1. *R.1's segment state and chain count do not exist.* `attemptsSnapshot`'s `#open`, `#released`,
+   `#recovering` and `processesSnapshot`'s open chain as a count were left by WS-L2.1 (departure 8)
+   "to round 2's diagnostics", and no round-2 slice built them. The plan's rows for `SECURITY.md`
+   and `docs/web-tools.md` assumed them; both documents state what is built — a chain's slots listed
+   as Level 0 attempts, the chain's fourteen counts in `levelZero` — and the Processes page's line
+   still shows the fifteen counts. For the integrator: build them in round 3 or amend R.1.
+2. *The README's anchor is stale from this merge on*: its link to
+   `#the-staged-conformance-statement-of-manytalk-02` (line 38) and its documentation list's "of
+   ManyTalk 0.2" (line 180) are the integrator's; `tools/docs_check.py` does not check anchors. The
+   new anchor in getting-started was checked by hand against the heading.
+3. *H5.1's plan overstated what the slices would send*: the rows above marked "the slices their
+   rows" were largely left for this check; nothing is lost, but a later plan should name one owner.
+
+**Drafts for the integrator** (⟨…⟩ waits for the slice named).
+
+*`README.md`.* The link in the paragraph under the table becomes
+`docs/conformance.md#the-staged-conformance-statement-of-manytalk-03`, and the documentation list's
+line "the staged-conformance statement of ManyTalk 0.3, the stage-7 and stage-8 gates and the
+release gate". M9's status row, which the table does not have yet:
+
+"| M9 Broader Level 0 as a flagged experiment | 8 | ⟨in progress, or done (date)⟩: ManyTalk 0.3 for
+macOS and Windows — the reference language as in 0.2 in every execution without `--level0`,
+restricted Level 0 behind `--level0` as in 0.2, and with `--level0=broad`, off by default, broader
+Level 0 (stage 8): the continuation of a process with live speculative attempts run on as a chain
+of segments, owned stores logged and shared writes buffered, the chain validated whole and released
+segment by segment, a segment that can no longer be justified recovered and run again inline, every
+released write standing (ADR-028); checked by the stage-8 gate's differential oracle and trace
+check and the eight stage-8 rows; ⟨the suite's counts under each form, the stage-8 gate over 1000
+seeds, L.5's numbers, the release⟩ |"
+
+The paragraph under the table (H5.1's draft, the stores' clause corrected to the mechanism):
+
+"ManyTalk 0.3 implements the reference language — stages 1 to 6 under both executors, Level 0
+disabled — in every execution without `--level0`; with `--level0`, off by default, restricted
+Level 0 (stage 7) as in 0.2; and with `--level0=broad`, off by default, broader Level 0 (stage 8):
+while the pure sends of a method run ahead on helper workers, the method runs on past its stores —
+those to its own objects logged so that they can be undone, those to shared storage held back —
+until each part of it is validated and published in order, and a part whose reads another process
+overwrote meanwhile runs again, a published write never retracted or repeated, checked by the
+differential oracle, a trace check and the eight stage-8 rows. It leaves out replay, public
+`become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels, a
+debugger, platforms other than macOS on Apple Silicon and Windows on x86_64, and remote access, each
+refused before effect with a test: see the staged-conformance statement in ⟨the link⟩, of which the
+image carries its own copy, `StagedConformance current`. Broader Level 0 gains where restricted
+Level 0 stopped: several independent pure sends of 100 µs or more inside one method, separated by
+stores to the method's own objects or to shared cells — ⟨P6.2's 4-way⟩× for four and ⟨8-way⟩× for
+eight on 15 workers, where `--level0` gains about 1.0×, its first store waiting for the first send.
+It gains nothing more on loops and collections — a block the compilers do not inline (`do:`,
+`collect:`, `select:`, `inject:into:`, `detect:`, `timesRepeat:`, a block passed as an argument)
+ends the chain where it is created, and results kept in objects wait for a later round —, nor on
+work inside `Transaction atomic:`, where nothing speculates; the corpus's own tests run ⟨P6.2's
+`corpus` row⟩ under `--level0=broad`, measured, not assumed (ADR-028 L.2; the section "ManyTalk 0.3:
+broader Level 0 behind `--level0=broad` …" of `crates/mt-conformance/benches/RESULTS.md`). ManyTalk
+0.3's §34.4 baseline is measured with the flag off ⟨P6.3's section⟩, the flags' numbers in their
+sibling sections, whose headings do not name the baseline (L.1)."
+
+*What is different*, the Level 0 clause: "Implicit ordered speculation (Level 0; since 0.2 its
+restricted form, speculative pure prefetch, behind `--level0`, since 0.3 its broader form, the
+continuation run on as a chain of segments, behind `--level0=broad`, each off by default)". After
+the quickstart block, its Level 0 sentence: "`run`, `test` and `serve` take `--level0` to run
+restricted Level 0 and `--level0=broad` to run broader Level 0, each off by default" with its link
+to getting-started, now "sections 11 and 12". The block itself is unchanged. The archive
+section: `0.3.0` in both archives' names, the tag `v0.3.0`, the version line `manytalk 0.3.0 (image
+format 1, bytecode 2, runtime layout 10)`.
+
+*The CHANGELOG's cut.* Its first line: "ManyTalk 0.3 (milestone M9): the reference language as in
+0.2, restricted Level 0 behind `--level0` as in 0.2, and broader Level 0 (specification stage 8)
+behind `--level0=broad`, off by default; for macOS on Apple Silicon and Windows 11 on x86_64, with
+image format 1, bytecode 2 and runtime layout 10 as in 0.2. Built with ⟨`rustc --version`⟩ on both
+platforms; the archives `manytalk-0.3.0-macos-arm64.tar.gz` and
+`manytalk-0.3.0-windows-x86_64.zip`, each with its SHA-256 beside it." Its *Known limits* bullet:
+"**What broader Level 0 does not gain:** loops and collections, since a block the compilers do not
+inline ends the chain where it is created and a speculative result lives only on the stack of the
+method that sent it (deferred references in heap slots wait for the Level 0 levers' round after
+0.3.0, the owner's decision D74, item 4); work inside a transaction, where nothing speculates
+(item 6); a send whose method reads storage the continuation may write, or borrowed storage (G.4;
+item 5). Its gain is on several independent pure sends separated by stores inside one method,
+⟨P6.2's numbers⟩; the corpus's own tests run ⟨…⟩ under the flag. Level 0 needs workers: under the
+reference executor it gains nothing." The section's other headings stand as H5.1 listed them.
+
+*`SECURITY.md`'s table at the cut.* "| 0.3.x — `main`, from which ManyTalk 0.3 is cut (version
+`0.3.0`, ADR-028 P as the owner's decision D74, item 9, took it) | yes: security fixes land on
+`main` and ship in the next 0.3.x archive |" and "| 0.2.x — ManyTalk 0.2, the tags `v0.2.0`,
+`v0.2.1` and `v0.2.2` | no: its support ended with the cut of 0.3.0; upgrade to 0.3.x |", the 0.1.x
+and milestone rows as they are (D45; P.4).
+
+*`docs/adr/README.md` at the close.* ADR-028's status: "Accepted (⟨date⟩) as built, with the
+departures in its implementation notes and the amendments made at the merges (D7x)". ADR-006's
+last clause: "restricted Level 0 behind `--level0` and broader Level 0 as ADR-028 built it behind
+`--level0=broad`, each off by default, its measured-win sentence read for stage 8 as L.5's rule
+(D74, item 2)".
+
+*With 0.2.3*, should L.5's rule remove `broad` (A.5), by document (H5.1's clauses, as this slice's
+text stands):
+
+- `docs/getting-started.md`: the opening back to ManyTalk 0.2, version `0.2.3`; section 12 gone and
+  13, 14 renumbered, with `(section 13)` back to 12 in section 6; "What 0.2 leaves out" with one
+  sentence on the experiment, the anchor `-02`, the `#broad` lines out; `--level0=broad` out of
+  sections 5 and 6.
+- `docs/conformance.md`, `tools/spec_matrix.py`: the statement and its heading 0.2's with one
+  sentence on the experiment and its numbers; "Reference mode"'s paragraph out; the stage-8 rows
+  `missing`, their tests on WS-L2.6's branch.
+- `docs/architecture.md`: section 7's last paragraph says broader Level 0 was built, measured and
+  removed, with its numbers and the branch; sections 1, 3 and 5 as 0.2.2's.
+- `docs/development.md`, `docs/web-tools.md`: `--level0=broad` out of the rows and the debugging
+  note, the stream table's rows as built. `docs/glossary.md`: the chain's words "built in M9 and
+  removed (ADR-028 A.5), kept on WS-L2.6's branch".
+- `CONTRIBUTING.md`: no stage-8 gate, step 1c and step 3's `broad` leg out, the fifth release 0.2.3.
+  `SECURITY.md`: 0.2.x stays supported, the `--level0=broad` sentence and the chain's counts out.
+- `docs/programming-model/README.md`: row 20 "built in M9 and removed with broader Level 0 (ADR-028
+  A.5)", the narrative on WS-L2.6's branch. `README.md`: 0.2's pointer with one sentence on the
+  experiment and its numbers, `0.2.3` in the archive section. CHANGELOG: `## [0.2.3] - <date>` with
+  WS-K12's fixes and the folded hand-overs, broader Level 0 under *Known limits* as an experiment
+  built, measured and removed. ADR index: ADR-028's status as the owner gives it, its L.5 outcome.
+
+**What waits for WS-P6.2 and later.** The ⟨…⟩ above; a numbers sentence in getting-started's section
+12 after "How much it gains", which says only that it is measured until then; section 7's chain
+paragraph and section 8's pointer to P6.2's and P6.3's sections; the glossary's baseline entry
+(P6.3); the suite's counts and the stage-8 gate's rows in the README's row (round 3).
+
+**Verification** (documents only, so no suite count changes). `tools/docs_check.py` green (122
+relative links, none unresolved); `tools/spec_matrix.py --check` (311 requirements) and
+`test_spec_matrix.py` with the new heading; every line this slice added to a Markdown file at most
+100 characters by Python's `len()` outside tables and fenced code, no line beginning `>>`, no
+continuation line beginning a block (a scratch check over the diff against 5dcb45b7); the glossary's
+table keeps its three columns. `scripts/check.sh` under the measuring lock: on 107beb59 its
+documentation step refused a Markdown link in the README draft above, which it resolved from
+`docs/adr/` (ca2bacea writes the link as words); green on ca2bacea (17:02–17:23), the final tree but
+for this paragraph, `Conformance-LevelZero` 82 tests, 48 passed and 34 skipped under `--level0`, 82
+passed under `--level0=broad`, each on both executors, the tools' tests 470 with 3 skipped.
+
+No process of the slice is left running and no lock of it is held.
