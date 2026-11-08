@@ -774,8 +774,9 @@ pub struct ChainMarks {
     /// once it has been open for four times `LEVEL0_CHAIN_STEPS`).
     pub opened: u64,
     /// The owner's step count at the start of the quantum in which the chain buffered its first
-    /// shared write (B.7: a chain with a buffered write is resolved once its owner has run
-    /// `LEVEL0_CHAIN_STEPS` steps since), 0 before it.
+    /// shared write not yet released (B.7: a chain with a buffered write is resolved once its
+    /// owner has run `LEVEL0_CHAIN_STEPS` steps since), 0 while no unreleased segment holds one:
+    /// a release that leaves none resets it.
     pub written: u64,
     /// The owner's step count at the start of the current quantum of the `Level0Chain` mode,
     /// which the interpreter's dispatch sets: what [`written`](Self::written) takes at the first

@@ -622,6 +622,15 @@ impl Interpreter {
             "a released segment's label is open on no worker"
         );
         chain.chain.released += 1;
+        // B.7: a release that leaves no unreleased segment holding a buffered write resets the
+        // bound's mark (the review's finding 5): the next buffered write starts it again.
+        let unreleased = chain
+            .layers
+            .get(usize::from(chain.chain.released))
+            .map_or(chain.redo.len(), |next| next.marks.redo as usize);
+        if unreleased >= chain.redo.len() {
+            chain.chain.written = 0;
+        }
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.released, 1);
         bump(&counters.writes_released, written as u64);
@@ -929,7 +938,7 @@ impl Interpreter {
             return None;
         }
         let steps = process.steps;
-        let written = chain.chain.first_write.is_some() && !chain.redo.is_empty();
+        let written = chain.chain.written != 0;
         // The pick's end resolves a chain with a buffered write under the parallel executor only:
         // under the reference executor, whose one worker ends a pick at every quantum and at every
         // seeded yield, it would resolve every chain the deterministic form's scripts order

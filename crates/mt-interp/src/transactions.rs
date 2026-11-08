@@ -833,6 +833,9 @@ fn chain_note_write(attempt: &mut Attempt) {
     if attempt.chain.first_write.is_none() {
         attempt.chain.first_write = Some(u32::try_from(attempt.reads.len()).unwrap_or(u32::MAX));
         attempt.reads.clear_filter();
+    }
+    // B.7: the bound counts from the first buffered write no release has published yet.
+    if attempt.chain.written == 0 {
         attempt.chain.written = attempt.chain.quantum.max(1);
     }
 }
