@@ -10,6 +10,11 @@ description = "Futures, tasks, handles, transfer endpoints, shared storage, boun
 [lints]
 workspace = true
 
+[features]
+# A measuring build, never shipped (ADR-028 K.2, slice WS-D9.2): the shared-storage primitives'
+# hooks of `mt_interp::level0_trace`, broader Level 0's trace recorder.
+level0-trace = ["mt-interp/level0-trace"]
+
 [dependencies]
 mt-core = { path = "../mt-core" }
 mt-heap = { path = "../mt-heap" }

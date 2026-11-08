@@ -75,8 +75,15 @@ pub const DEFAULT_WEIGHTS: [u32; 3] = [1, 4, 16];
 /// runnable (the preemption point is then irrelevant to the interleaving).
 pub const DEFAULT_QUANTUM: u32 = 1024;
 
-/// Checkpoint pass events kept for `scheduleStatus` and the `checkpoints` results entry.
+/// Checkpoint pass events kept for `scheduleStatus` and the `checkpoints` results entry, per
+/// budget: the trace keeps the newest `TRACE_LIMIT` passes of Level 0's runtime-internal
+/// checkpoints and, apart from them, the newest `TRACE_LIMIT` of every other name
+/// ([`TraceRings`]; ADR-011 A.1 as amended by ADR-028, slice WS-D9.2).
 const TRACE_LIMIT: usize = 4096;
+
+/// The prefix of Level 0's runtime-internal checkpoints (`#level0Issued` … `#level0Recovered`,
+/// ADR-022 N.2, ADR-028 R.2), whose passes the trace keeps in a budget of their own.
+const LEVEL0_PREFIX: &str = "level0";
 
 /// The payload of `WaitReason::Checkpoint` while a process waits for an undeclared name
 /// through `Checkpoint await:` (no declaration position exists for it).
@@ -919,14 +926,87 @@ struct NameRecord {
     arrived: AtomicU64,
 }
 
+/// The pass trace's two budgets (ADR-011 A.1 as amended by ADR-028, slice WS-D9.2; slice
+/// WS-L2.1's finding 7): the passes of Level 0's runtime-internal checkpoints — names beginning
+/// with `level0` — in one ring and every other name's in the other, each capped at
+/// [`TRACE_LIMIT`], the oldest of its own class dropped first; every pass carries its key — the
+/// session's pass sequence number in reference mode, the time it happened in parallel mode —, by
+/// which [`TraceRings::merged`] interleaves the two again. Under broader Level 0 an issue arrives
+/// at about nine checkpoints, so one shared ring let a test's own Level 0 work evict the
+/// program's passes (its notes, `#atomicRetrying`): with two budgets no amount of Level 0 work
+/// evicts a program pass, and a trace of fewer than `TRACE_LIMIT` passes of each class — every
+/// trace with the flag off — is the one ring's, pass for pass.
+#[derive(Default)]
+struct TraceRings {
+    program: VecDeque<(u64, Arc<str>)>,
+    level0: VecDeque<(u64, Arc<str>)>,
+}
+
+impl TraceRings {
+    /// Records the pass of `name` under `key`, dropping the oldest pass of its class at the cap.
+    fn push(&mut self, key: u64, name: Arc<str>) {
+        let ring = if name.starts_with(LEVEL0_PREFIX) {
+            &mut self.level0
+        } else {
+            &mut self.program
+        };
+        if ring.len() >= TRACE_LIMIT {
+            ring.pop_front();
+        }
+        ring.push_back((key, name));
+    }
+
+    fn clear(&mut self) {
+        self.program.clear();
+        self.level0.clear();
+    }
+
+    /// The passes of both rings in key order (each ring is in key order already).
+    fn merged(&self) -> Vec<String> {
+        merge_by_key(
+            self.program.iter().cloned().collect(),
+            self.level0.iter().cloned().collect(),
+        )
+    }
+}
+
+/// Two key-ordered pass lists interleaved by their keys, a program pass first at an equal key.
+fn merge_by_key(program: Vec<(u64, Arc<str>)>, level0: Vec<(u64, Arc<str>)>) -> Vec<String> {
+    let mut merged = Vec::with_capacity(program.len() + level0.len());
+    let (mut a, mut b) = (
+        program.into_iter().peekable(),
+        level0.into_iter().peekable(),
+    );
+    loop {
+        let next = match (a.peek(), b.peek()) {
+            (Some((x, _)), Some((y, _))) if y < x => b.next(),
+            (Some(_), _) => a.next(),
+            (None, Some(_)) => b.next(),
+            (None, None) => break,
+        };
+        if let Some((_, name)) = next {
+            merged.push(name.to_string());
+        }
+    }
+    merged
+}
+
+/// The newest [`TRACE_LIMIT`] passes of `passes`, sorted by their keys.
+fn newest_by_key(mut passes: Vec<(u64, Arc<str>)>) -> Vec<(u64, Arc<str>)> {
+    passes.sort_by_key(|(at, _)| *at);
+    let skip = passes.len().saturating_sub(TRACE_LIMIT);
+    passes.drain(..skip);
+    passes
+}
+
 /// One worker's share of parallel mode's checkpoint bookkeeping: the passes it recorded, each
-/// with the time it happened (the merged trace orders by it), and the names it has met — each
-/// with the shared record and this worker's own copy of its spelling, which its passes hold, so
-/// that recording a pass touches no reference count another worker shares (ADR-018 G.4) —, the
-/// last one met first.
+/// with the time it happened (the merged trace orders by it) in the class's ring of
+/// [`TraceRings`], and the names it has met — each with the shared record and this worker's own
+/// copy of its spelling, which its passes hold, so that recording a pass touches no reference
+/// count another worker shares (ADR-018 G.4) —, the last one met first.
 #[derive(Default)]
 struct PassLog {
-    passes: VecDeque<(u64, Arc<str>)>,
+    passes: TraceRings,
     names: HashMap<String, (Arc<NameRecord>, Arc<str>)>,
     last: Option<(Arc<NameRecord>, Arc<str>)>,
 }
@@ -950,8 +1030,10 @@ struct CheckpointState {
     awaiters: Vec<(Pid, String)>,
     /// Every name arrived at since the last clear (declared or not), for `await`.
     arrived: HashSet<Arc<str>>,
-    /// Pass events since the last clear.
-    trace: VecDeque<Arc<str>>,
+    /// Pass events since the last clear, in their two budgets (reference mode).
+    trace: TraceRings,
+    /// The sequence number of the next pass, by which the two budgets are merged.
+    trace_seq: u64,
     /// The names met so far, each allocated once: a pass records a shared name, so the hot
     /// checkpoints (`#childAccepted` at every creation) allocate nothing under the lock.
     names: HashMap<String, Arc<str>>,
@@ -3060,10 +3142,9 @@ impl Scheduler {
             return;
         }
         let name = Self::intern(state, name);
-        if state.trace.len() >= TRACE_LIMIT {
-            state.trace.pop_front();
-        }
-        state.trace.push_back(name);
+        let seq = state.trace_seq;
+        state.trace_seq += 1;
+        state.trace.push(seq, name);
     }
 
     /// Parallel mode: the current thread's pass log.
@@ -3125,12 +3206,9 @@ impl Scheduler {
     }
 
     /// Appends a pass recorded at `at` (ns since the scheduler's origin) to a worker's log, the
-    /// oldest dropped once the log holds [`TRACE_LIMIT`] passes.
+    /// oldest of its class dropped once the log holds [`TRACE_LIMIT`] passes of it.
     fn push_pass(log: &mut PassLog, at: u64, text: Arc<str>) {
-        if log.passes.len() >= TRACE_LIMIT {
-            log.passes.pop_front();
-        }
-        log.passes.push_back((at, text));
+        log.passes.push(at, text);
     }
 
     /// Parallel mode's pass of an unscripted checkpoint without the checkpoint lock: records the
@@ -3579,22 +3657,17 @@ impl Scheduler {
             None => (false, true, Vec::new()),
         };
         let trace = if self.is_reference() {
-            state.trace.iter().map(|name| name.to_string()).collect()
+            state.trace.merged()
         } else {
             // The workers' logs merged in the order the passes happened, the newest
-            // `TRACE_LIMIT` of them.
-            let mut passes: Vec<(u64, Arc<str>)> = self
-                .pass_logs
-                .iter()
-                .flat_map(|log| lock(log).passes.iter().cloned().collect::<Vec<_>>())
-                .collect();
-            passes.sort_by_key(|(at, _)| *at);
-            let skip = passes.len().saturating_sub(TRACE_LIMIT);
-            passes
-                .into_iter()
-                .skip(skip)
-                .map(|(_, name)| name.to_string())
-                .collect()
+            // `TRACE_LIMIT` of each budget (`TraceRings`).
+            let (mut program, mut level0) = (Vec::new(), Vec::new());
+            for log in self.pass_logs.iter() {
+                let log = lock(log);
+                program.extend(log.passes.program.iter().cloned());
+                level0.extend(log.passes.level0.iter().cloned());
+            }
+            merge_by_key(newest_by_key(program), newest_by_key(level0))
         };
         ScriptStatus {
             installed,
@@ -4638,6 +4711,89 @@ mod tests {
         assert!(scripted.pass_if_unscripted("after"));
         assert_eq!(scripted.script_status().trace, vec!["after"]);
         assert!(reference(1).records_trace());
+    }
+
+    #[test]
+    fn level0_passes_never_evict_a_program_pass_from_the_trace() {
+        // ADR-011 A.1 as amended by ADR-028 (slice WS-D9.2; slice WS-L2.1's finding 7): the trace
+        // keeps two budgets, Level 0's runtime-internal checkpoints and every other name, so a
+        // flood of `level0…` passes beyond TRACE_LIMIT drops the oldest of them and keeps the
+        // program's passes; below the cap the trace is one ring's, pass for pass.
+        let solo = reference(3);
+        let p = spawn_n(&solo, 1, 1);
+        solo.pick(WorkerId(0));
+        let ctx = FrameContext::none();
+        assert_eq!(solo.reach(p[0], "begins", None, &ctx), Reach::Proceed);
+        assert_eq!(solo.reach(p[0], "level0Issued", None, &ctx), Reach::Proceed);
+        assert_eq!(
+            solo.reach(p[0], "atomicRetrying", None, &ctx),
+            Reach::Proceed
+        );
+        assert_eq!(
+            solo.script_status().trace,
+            vec!["begins", "level0Issued", "atomicRetrying"],
+            "below the cap: the passes in pass order"
+        );
+        for _ in 0..TRACE_LIMIT + 100 {
+            assert_eq!(
+                solo.reach(p[0], "level0Resolving", None, &ctx),
+                Reach::Proceed
+            );
+        }
+        assert_eq!(solo.reach(p[0], "ends", None, &ctx), Reach::Proceed);
+        let trace = solo.script_status().trace;
+        assert_eq!(trace.len(), TRACE_LIMIT + 3);
+        assert_eq!(&trace[..2], ["begins", "atomicRetrying"]);
+        assert_eq!(trace.last().map(String::as_str), Some("ends"));
+        assert!(
+            !trace.iter().any(|name| name == "level0Issued"),
+            "the oldest level0 pass dropped"
+        );
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|name| name.starts_with(LEVEL0_PREFIX))
+                .count(),
+            TRACE_LIMIT
+        );
+        // Program passes beyond the cap drop the oldest program pass, as one ring did.
+        for _ in 0..TRACE_LIMIT {
+            assert_eq!(solo.reach(p[0], "note", None, &ctx), Reach::Proceed);
+        }
+        let trace = solo.script_status().trace;
+        assert!(!trace.iter().any(|name| name == "begins" || name == "ends"));
+        assert_eq!(trace.len(), 2 * TRACE_LIMIT);
+    }
+
+    #[test]
+    fn the_parallel_trace_keeps_each_budget_across_the_workers_logs() {
+        // The parallel mode's per-worker logs split by class too: the merge keeps the newest
+        // TRACE_LIMIT passes of each class over every worker's log, in the order they happened.
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(0));
+        sched.clear_trace();
+        assert!(sched.pass_if_unscripted("first"));
+        for _ in 0..TRACE_LIMIT + 10 {
+            assert!(sched.pass_if_unscripted("level0Validated"));
+        }
+        assert!(sched.pass_if_unscripted("second"));
+        let trace = sched.script_status().trace;
+        assert_eq!(trace.len(), TRACE_LIMIT + 2);
+        // The clock may read one value for two neighbouring passes, so the test asserts the
+        // program passes' order, not their exact neighbours.
+        let program: Vec<&str> = trace
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !name.starts_with(LEVEL0_PREFIX))
+            .collect();
+        assert_eq!(program, ["first", "second"]);
+        assert_eq!(
+            merge_by_key(
+                vec![(1, Arc::from("a")), (4, Arc::from("d"))],
+                vec![(2, Arc::from("level0b")), (3, Arc::from("level0c"))]
+            ),
+            vec!["a", "level0b", "level0c", "d"]
+        );
     }
 
     #[test]

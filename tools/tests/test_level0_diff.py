@@ -5,7 +5,8 @@ flagged soak that agrees — the outcome rules (the seed prefix dropped, the fla
 skips not binding, a test the oracle never ran reported), the pass traces of the listed scripted
 tests flag on against off with the level0 names left out (and only between single-seed runs of one
 seed), the required passes; the workloads and tests commands over stand-in manytalk binaries,
-one of them answering a different digest under the flag for one seed; and the committed list,
+one of them answering a different digest under the flag for one seed, and since slice WS-D9.2 their
+broad form (ADR-028 K.3); the trace check over hand-written logs (K.2); and the committed list,
 conformance/level0-trace-tests.toml, naming tests the corpus defines."""
 
 from __future__ import annotations
@@ -99,6 +100,22 @@ class SeededDisagreementTests(unittest.TestCase):
         self.assertIn("and 1 more file(s)", required[0])
         self.assertIn("2 flagged result(s) of tests matching 'Level0WorkloadTest' checked to pass", out)
 
+    def test_a_test_the_forms_skip_is_not_required_to_pass(self):
+        # ADR-028 N.1 (slice WS-D9.2): a Level0WorkloadTest leg flagged broad skips under --level0
+        # with "needs manytalk --level0=broad …"; --require-passing does not count it there.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = [{"test": "Conformance-LevelZero.Level0WorkloadTest>>testRestricted", "status": "passed"},
+                       {"test": "Conformance-LevelZero.Level0WorkloadTest>>testBroad", "status": "skipped",
+                        "message": "needs manytalk --level0=broad (ADR-028 A.2, N.1)"}]
+            for name in ("oracle", "flagged"):
+                (root / f"{name}.json").write_text(json.dumps({"version": 1, "run": {"mode": "reference", "seed": 1},
+                                                               "results": entries}), encoding="utf-8")
+            code, out, _ = run("results", "--require-passing", "Level0WorkloadTest",
+                               "--pair", str(root / "oracle.json"), str(root / "flagged.json"))
+            self.assertEqual(code, 0, out)
+            self.assertIn("1 flagged result(s) of tests matching 'Level0WorkloadTest' checked to pass", out)
+
     def test_without_traces_the_trace_disagreement_is_not_looked_for(self):
         code, out, _ = run("results", "--pair", str(ORACLE), str(FLAGGED))
         self.assertEqual(code, 1)
@@ -149,7 +166,8 @@ class SeededDisagreementTests(unittest.TestCase):
     def test_the_helpers(self):
         self.assertEqual(level0_diff.without_seed("[seed 17] boom [seed 2]"), "boom [seed 2]")
         self.assertEqual(level0_diff.program_trace(["a", "level0Issued", "b", "level0Rewound"]), ["a", "b"])
-        self.assertEqual(level0_diff.parse_workload_line("noise\n'0 3 #(1 ''a'' 2)'\n"), (0, 3, "#(1 'a' 2)"))
+        self.assertEqual(level0_diff.parse_workload_line("noise\n'0 3 2 #(1 ''a'' 2)'\n"), (0, 3, 2, "#(1 'a' 2)"))
+        self.assertIsNone(level0_diff.parse_workload_line("'0 3 #(1 2)'\n"), "since WS-D9.2 four fields")
         self.assertIsNone(level0_diff.parse_workload_line("#(1 2)\n"))
         self.assertIsNone(level0_diff.parse_workload_line(""))
 
@@ -164,22 +182,25 @@ class CommittedTraceListTests(unittest.TestCase):
 
 
 # A stand-in manytalk for the workloads command: `run ... --eval PROGRAM` answers the printString
-# of 'candidates attempted digest' — no candidate and no attempt without --level0 —, and under the
-# flag at seed 3 (--reference) a digest one character off, the seeded disagreement.
+# of 'candidates attempted segments digest' — no candidate and no attempt without the flag, segments
+# under --level0=broad alone (unless NOSEGMENT) —, and under --level0 at seed 3 (--reference) a
+# digest one character off, the seeded disagreement.
 WORKLOAD_STANDIN = textwrap.dedent('''\
     #!/usr/bin/env python3
     import re, sys
     args = sys.argv[1:]
     program = args[args.index("--eval") + 1]
     seed = re.search(r"seed: (\\d+)", program).group(1)
-    flagged = "--level0" in args
+    flagged = any(a.startswith("--level0") for a in args)
+    broad = "--level0=broad" in args
     mode = "VACUOUS" if "VACUOUS" in program else ""
     digest = f"#(#numeric {seed} 'x')"
-    if flagged and seed == "3" and "--reference" in args and "AGREE" not in program:
+    if "--level0" in args and seed == "3" and "--reference" in args and "AGREE" not in program:
         digest = f"#(#numeric {seed} 'y')"
     candidates = (5 if flagged else 0)
     attempted = (0 if mode else 2) if flagged else 0
-    text = f"{candidates} {attempted} {digest}"
+    segments = 3 if broad and "NOSEGMENT" not in program else 0
+    text = f"{candidates} {attempted} {segments} {digest}"
     print("'" + text.replace("'", "''") + "'")
 ''')
 
@@ -263,6 +284,110 @@ class StandInTests(unittest.TestCase):
                                "--out", str(root / "out"))
             self.assertEqual(code, 2)
             self.assertIn("--traces compares the pass traces of single-seed runs", err)
+
+    def test_the_broad_form_runs_beside_the_restricted_and_needs_segments(self):
+        # ADR-028 K.3 (slice WS-D9.2): --form broad runs the flagged configurations under
+        # --level0=broad, each against the same oracle, and a broad run that opened no segment is
+        # vacuous; --form restricted alone is the default, the stage-7 gate's comparison.
+        with tempfile.TemporaryDirectory() as tmp:
+            manytalk = self.standin(Path(tmp), WORKLOAD_STANDIN)
+            code, out, _ = run("workloads", "--manytalk", str(manytalk), "--seeds", "1..2", "--form", "broad")
+            self.assertEqual(code, 0, out)
+            self.assertIn("8 run(s)", out)
+            code, out, _ = run("workloads", "--manytalk", str(manytalk), "--seeds", "3..3", "--form", "broad",
+                               "--form", "restricted")
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), 1, out)
+            self.assertIn("under reference --level0 differs", found[0])
+            self.assertIn("7 run(s)", out)
+            code, out, _ = run("workloads", "--manytalk", str(manytalk), "--seeds", "1..1", "--form", "broad",
+                               "--expression", "(Level0Workload seed: {seed}) digest \"NOSEGMENT\"")
+            self.assertEqual(code, 1, out)
+            self.assertTrue(all("no segment was opened" in d for d in disagreements(out)), out)
+            self.assertEqual(len(disagreements(out)), 3, out)
+
+    def test_the_tests_command_runs_each_form(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manytalk = self.standin(root, TESTS_STANDIN)
+            code, out, err = run("tests", "--manytalk", str(manytalk), "--seed", "2", "--form", "broad",
+                                 "--out", str(root / "out"))
+            self.assertEqual(code, 0, out + err)
+            names = sorted(p.name for p in (root / "out").glob("*.json"))
+            self.assertEqual(names, ["oracle.json", "parallel-broad.json", "reference-broad.json"])
+            text = (root / "out" / "reference-broad.json.args").read_text(encoding="utf-8")
+            self.assertIn("--reference --level0=broad --seed 2", text)
+
+
+def trace_check(text: str, *flags: str) -> tuple[int, str, str]:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "trace.log"
+        path.write_text(textwrap.dedent(text), encoding="utf-8")
+        return run("trace", str(path), *flags)
+
+
+class TraceCheckTests(unittest.TestCase):
+    """ADR-028 K.2's checks over hand-written logs (slice WS-D9.2): a log the projection explains
+    passes, and each seeded defect — a stale read, a broken program order, a repeated write, a
+    retraction, a read of an undeclared location — is named."""
+
+    GOOD = """\
+        # level0-trace: test --reference --level0=broad
+        1 1 init c1a.1 n0 exec
+        1 2 init c2b.1 n10 exec
+        2 1 read c1a.1 n0 exec
+        2 2 write c1a.1 n4 release
+        2 4 read c2b.1 n10 exec
+        3 1 write c2b.1 n20 exec
+        2 5 read c2b.1 n20 exec
+        2 6 write c2b.1 n420 exec
+        1 3 init c1a.1 n7 exec
+        1 4 read c1a.1 n7 exec
+        # level0-trace: 10 events
+        """
+
+    def test_a_log_the_projection_explains_passes(self):
+        code, out, err = trace_check(self.GOOD)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("level0_diff: trace check passed: 10 event(s), 1 placed at releases", out)
+        self.assertIn("1 command(s)", out)
+
+    def test_every_seeded_defect_is_named(self):
+        cases = {
+            "2 5 read c2b.1 n10 exec": "whose latest write is n20",
+            "2 3 read c2b.1 n20 exec": "program order broken",
+            "2 6 write c2b.1 n20 exec": "a repeated write",
+            "2 5 read c9.1 n20 exec": "which no init declared",
+        }
+        for line, problem in cases.items():
+            seq = line.split()[1]
+            text = "\n".join(line if (l.split()[:2] == ["2", seq] or (seq == "3" and l.split()[:2] == ["2", "5"]))
+                             else l for l in textwrap.dedent(self.GOOD).splitlines())
+            code, out, _ = trace_check(text)
+            self.assertEqual(code, 1, line + "\n" + out)
+            self.assertIn(problem, out, line)
+            self.assertIn("level0_diff: trace check FAILED", out)
+        code, out, _ = trace_check(self.GOOD + "2 7 final c2b.1 n20 exec\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("a retraction", out)
+        code, out, _ = trace_check(self.GOOD + "2 7 final c2b.1 n420 exec\n")
+        self.assertEqual(code, 0, out)
+
+    def test_a_vacuous_or_foreign_log_is_reported(self):
+        vacuous = self.GOOD.replace(" release", " exec")
+        self.assertEqual(trace_check(vacuous)[0], 1)
+        self.assertIn("vacuous", trace_check(vacuous)[1])
+        self.assertEqual(trace_check(vacuous, "--allow-vacuous")[0], 0)
+        parallel = self.GOOD + "# level0-trace: the parallel executor's accesses are not recorded (ADR-028 K.2)\n"
+        code, out, _ = trace_check(parallel)
+        self.assertEqual(code, 1)
+        self.assertIn("the trace check runs under --reference", out)
+        self.assertEqual(trace_check("1 1 init c1.1 n0 exec\n")[0], 2)
+        self.assertEqual(trace_check("# level0-trace: run\n1 1 bogus c1.1 n0 exec\n")[0], 2)
+        code, out, _ = trace_check("# a log without the recorder's header\n")
+        self.assertEqual(code, 1)
+        self.assertIn("built with --features level0-trace", out)
 
 
 if __name__ == "__main__":

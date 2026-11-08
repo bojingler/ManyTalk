@@ -113,6 +113,41 @@ ConformanceTransactionCase >> notesBeginningWith: aString [
 	^ (self trace select: [ :each | each beginsWith: aString ]) asArray
 ]
 
+{ #category : #notes }
+ConformanceTransactionCase >> markTraceStart [
+	"Pass a checkpoint named fresh for this run — an object ID in the name, never reused (§2.1),
+	where an identity hash may repeat — and answer its name, from which traceSince: reads: a
+	composition that runs tests one after another in one image (TestRunner, as WS-P5.1's) clears
+	no trace between them, as manytalk test does before every test, so a count over the whole
+	trace counts an earlier run's passes too (slice WS-K12's finding 2; slice WS-D9.2)."
+	| marker |
+	marker := ('traceStart' , (Array new: 1) objectId printString) asSymbol.
+	Checkpoint reach: marker.
+	^ marker
+]
+
+{ #category : #notes }
+ConformanceTransactionCase >> traceSince: aMarker [
+	"The checkpoint names passed after aMarker, a name markTraceStart answered, in pass order."
+	| trace start |
+	trace := self trace.
+	start := trace indexOf: aMarker.
+	self assert: start > 0 description: 'the trace kept no pass of ' , aMarker printString.
+	^ (trace copyFrom: start + 1 to: trace size) asArray
+]
+
+{ #category : #notes }
+ConformanceTransactionCase >> arrivalsAt: aSymbol since: aMarker [
+	"How many times the checkpoint aSymbol was passed after aMarker, by any process."
+	^ (self traceSince: aMarker) count: [ :each | each == aSymbol ]
+]
+
+{ #category : #notes }
+ConformanceTransactionCase >> notesBeginningWith: aString since: aMarker [
+	"The checkpoint names passed after aMarker that begin with aString, in pass order."
+	^ ((self traceSince: aMarker) select: [ :each | each beginsWith: aString ]) asArray
+]
+
 { #category : #waiting }
 ConformanceTransactionCase >> waitForArrivals: anInteger at: aSymbol [
 	"Yield until aSymbol has been passed anInteger times."

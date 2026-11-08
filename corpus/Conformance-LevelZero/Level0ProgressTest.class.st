@@ -132,8 +132,10 @@ Level0ProgressTest class >> handshakeOwnerOf: aFlag ack: anAck [
 	"B.7's owner: a candidate send opens a chain, the segment buffers flag := 1, then polls ack in a
 	loop with no barrier — every poll a recorded read, the read set's filter keeping the logs from
 	growing. Only the chain's step bound resolves it, publishing flag, which the peer waits for
-	before it sets ack. Answers f, 1."
+	before it sets ack. Answers f, 1. An Array comes first, the task's first allocation: a process
+	issues an attempt only once its home region exists (ADR-022 C.1 item 3)."
 	| f |
+	Array new: 1.
 	f := Level0Fixture slowPure: 1.
 	aFlag at: 1 put: 1.
 	[ (anAck at: 1) = 1 ] whileFalse: [ ].
@@ -187,7 +189,6 @@ Level0ProgressTest >> testABufferedWriteReachesAPollingPeer [
 	with a write buffered —, flag is published, the peer acks and both finish within the test's
 	limit, where a chain held for ever would leave both spinning while the reference execution
 	finishes."
-	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	flag := SharedStorage size: 1 initial: 0.
@@ -211,7 +212,6 @@ Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds [
 	the oracle's digest under --level0=broad, the oracle's run inside withoutLevelZeroDo:, the
 	flagged run having opened segments. The stage-8 gate runs this test under --parallel --workers 1
 	--level0=broad (N.4 step 3); under more workers it checks the same digests."
-	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	kinds := #(#stores #shared #recovered).

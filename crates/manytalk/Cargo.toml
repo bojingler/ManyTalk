@@ -24,6 +24,10 @@ barrier-stats = ["mt-authority/barrier-stats"]
 # `MANYTALK_LEVEL0_STATS` is set (`1` or `stderr`: standard error; else a file to append to; the
 # table's columns: ADR-022's notes of slice L1.5).
 level0-stats = ["mt-interp/level0-stats"]
+# A measuring binary (ADR-028 K.2, slice WS-D9.2; never shipped): broader Level 0's trace recorder
+# (`mt_interp::level0_trace`) logs the shared cells' accesses in projection order under the
+# reference executor to the file `MANYTALK_LEVEL0_TRACE` names, for `tools/level0_diff.py trace`.
+level0-trace = ["mt-interp/level0-trace", "mt-facilities/level0-trace"]
 # A measuring binary (ADR-025 V3, slice WS-P3.1; never shipped): on Windows `main` asks for a 1 ms
 # system timer for the process's life (`mt_platform::TimerPeriod`, `timeBeginPeriod(1)`), so the
 # platform study prices the 15.6 ms tick in the timed waits, the idle workers' park and the
