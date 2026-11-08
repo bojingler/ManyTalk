@@ -250,6 +250,18 @@ impl UndoLog {
         true
     }
 
+    /// Makes room for `additional` more entries, growing with `try_reserve` (ADR-028 B.4, F.1;
+    /// slice WS-L2.4): broader Level 0's chain reserves its entry before the store it records, so
+    /// that an entry that cannot be had makes the store a barrier of the chain — speculation
+    /// constrained —, never an allocator failure inside the access. Nothing when the capacity
+    /// suffices.
+    pub fn try_reserve(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.entries.try_reserve(additional)
+    }
+
     /// Empties the log and its filter, keeping the capacity (a commit, a rollback;
     /// allocation-free).
     pub fn clear(&mut self) {
@@ -797,6 +809,11 @@ pub struct ChainMarks {
     /// whose call raised it stored before it met a barrier, so the send recovers rather than
     /// issuing itself again over its own stores (§23.7.3; the review's finding 3).
     pub stores: u32,
+    /// An exhaustion injected after a release (ADR-028 F.2; slice WS-L2.4): the fault-injection
+    /// build's governor failed the chain's next bookkeeping request at `#level0Published`, and a
+    /// hold there deferred the recovery of the unreleased segments it calls for to the
+    /// resolution's next execution, which takes it first.
+    pub exhausted: bool,
 }
 
 /// One attempt of a transaction (ADR-019 B.3); see the module documentation.
