@@ -60,6 +60,15 @@ from 0.1.0 on.
   recovery, frontier and a layer's log range —; and the architecture's Level 0 section in
   progress, with the chain as ADR-028 decides it. Documentation only.
 
+### Changed
+
+- Slice WS-L2.2 (ADR-028 O.5; D51's row 2, folded into M9): `Attempt::owns`, the test whether an
+  attempt allocated an object, in constant time — the ranges of its chunks sorted and merged, their
+  span and the range last hit tried first, then a binary search — was built and measured by ADR-026
+  A.1's rule over two code layouts, and is not kept: `family_costs`' 1 µs bodies inside a
+  transaction ran about 3 % slower at both layouts, and `level0_costs`' kernels gained nothing. The
+  test stays a scan of the ranges; the form waits on its branch for a cheaper attempt.
+
 ### Fixed
 
 - Slice WS-K12, M9's fix slice (ADR-028 O.4; D73, D74): a process's termination reads the
