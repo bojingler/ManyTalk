@@ -939,6 +939,36 @@ impl RedoBuffer {
         (0..n).for_each(|k| self.index_entry(k));
     }
 
+    /// Makes room for `additional` more entries and for the index they would need, growing with
+    /// `try_reserve` (ADR-028 B.4, F.1; slice WS-L2.4): broader Level 0's chain reserves before it
+    /// buffers a shared write, so that an entry that cannot be had makes the write a barrier of
+    /// the chain instead of an allocator failure inside [`Tx::write`]. An index that would have to
+    /// grow is grown here, fallibly, and rebuilt over the entries, so that the buffering that
+    /// follows within the reservation allocates nothing (its [`reindex`](Self::reindex) finds the
+    /// index large enough). Nothing when the capacity suffices.
+    pub fn try_reserve(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.entries.try_reserve(additional)?;
+        let n = self.entries.len().saturating_add(additional);
+        if n > LINEAR_REDO {
+            let size = n
+                .saturating_mul(2)
+                .checked_next_power_of_two()
+                .unwrap_or(usize::MAX)
+                .max(INDEX_MIN);
+            if self.index.len() < size {
+                let mut index = Vec::new();
+                index.try_reserve_exact(size)?;
+                index.resize(size, EMPTY);
+                self.index = index;
+                self.reindex();
+            }
+        }
+        Ok(())
+    }
+
     /// The number of `location`'s newest entry, if any (ADR-028 C.2; slice WS-L2.1): broader Level
     /// 0's chain asks it before a shared read, since a read that the buffer would answer from an
     /// earlier, unreleased segment's write — an entry below the innermost layer's mark — is a
@@ -5719,6 +5749,46 @@ mod tests {
             Orec::Unlocked(0),
             "the discarded layer's location untouched"
         );
+    }
+
+    #[test]
+    fn a_reservation_grows_the_entries_and_the_index_before_the_write_it_covers() {
+        // ADR-028 B.4, F.1 (slice WS-L2.4): broader Level 0's chain reserves before it buffers.
+        // Past `LINEAR_REDO` entries the index the next write needs is grown by the reservation,
+        // rebuilt over the entries, so that the write within it neither reallocates the entries
+        // nor rebuilds the index into a new allocation; every read still answers the newest
+        // value, and a reservation the capacity covers changes nothing.
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let s = storages(&mut heap, &mut roots, 1, 128)[0];
+        let mut redo = RedoBuffer::new();
+        for i in 0..100 {
+            redo.try_reserve(1).expect("room for one more entry");
+            let (entries, index) = (redo.entries.as_ptr(), redo.index.as_ptr());
+            let (capacity, slots) = (redo.entries.capacity(), redo.index.len());
+            redo.put_layered(&heap, cell(s, i), int(i as i64), None, 0);
+            assert_eq!(redo.entries.capacity(), capacity, "entry {i}: no growth");
+            assert_eq!(redo.entries.as_ptr(), entries, "entry {i}: not moved");
+            if i >= LINEAR_REDO {
+                assert_eq!(redo.index.len(), slots, "entry {i}: the index reserved");
+                assert_eq!(redo.index.as_ptr(), index, "entry {i}: not reallocated");
+            }
+            for j in 0..=i {
+                assert_eq!(newest(&heap, &redo, cell(s, j)), Some(int(j as i64)));
+            }
+        }
+        let (capacity, slots) = (redo.entries.capacity(), redo.index.len());
+        redo.try_reserve(0).unwrap();
+        assert_eq!(
+            (redo.entries.capacity(), redo.index.len()),
+            (capacity, slots)
+        );
+        assert!(
+            redo.try_reserve(usize::MAX).is_err(),
+            "no room past the address space"
+        );
+        assert_eq!(redo.len(), 100, "a refused reservation changes no entry");
+        assert_eq!(newest(&heap, &redo, cell(s, 99)), Some(int(99)));
     }
 
     #[test]
