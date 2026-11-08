@@ -117,8 +117,9 @@ record goes on after liveAttempts with the chain's counts { ... segments. releas
 recoveredByInterference. recoveredByDrop. recoveredByEpoch. recoveredByAuthority.
 recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. sharedWrites.
 writesReleased. resolvedByBound }, 29 fields in all, counted since slice WS-L2.1 and 0 without
---level0=broad. They are implementation observations under this comment's rule as the others are
-(§21.6, §31).
+--level0=broad — recoveredByExhaustion since slice WS-L2.4, the recoveries of the fault-injection
+build's exhaustion after a release (ADR-028 F.2). They are implementation observations under this
+comment's rule as the others are (§21.6, §31).
 
 M8, the workers (ADR-021 D.7, ADR-022 J row 9 and L.5 as amended by the owner's decision D43;
 slice WS-E9.2): each worker publishes the process it runs, a relaxed word read by these
@@ -256,8 +257,9 @@ RuntimeDiagnostics class >> levelZero [
 	recoveredByCancellation, recoveredByExhaustion, storesLogged, sharedReads, sharedWrites,
 	writesReleased, resolvedByBound: the segments opened, released and recovered, the recoveries by
 	cause, the owned stores logged, the shared reads recorded and writes buffered, the writes
-	released, the chains resolved by the bound on a buffered write —, counted since slice WS-L2.1,
-	each 0 without manytalk --level0=broad.
+	released, the chains resolved by the bound on a buffered write —, counted since slice WS-L2.1
+	(recoveredByExhaustion since WS-L2.4: the fault-injection build's exhaustion after a release,
+	ADR-028 F.2), each 0 without manytalk --level0=broad.
 	Outside the Level 0 refinement guarantee (§21.6)."
 	<primitive: #level0Stats>
 	self primitiveFailed

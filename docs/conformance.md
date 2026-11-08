@@ -3080,7 +3080,6 @@ test the plan flags `broad` may in the oracle's run:
 
 | Skip reason (`needs … (ADR-028 O)`) | Tests | Of |
 |---|---:|---|
-| `WS-L2.1, WS-L2.4` | 2 | `ConformanceLevel0ExhaustionTest`: X-27.6.10-06's two legs, which F-34.3-142 lists with the seven other rows' tests |
 | `WS-L2.1, WS-L2.3, WS-D9.2` | 1 | `Level0ProgressTest`'s busy writer (the recovery lessons, J.4 item 2) |
 | `WS-L2.3` | 1 | `Level0DiagnosticsTest`'s `resetLevelZeroPredictor` (J.4 item 3, R.1) |
 
@@ -3089,7 +3088,8 @@ F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2
 `needs WS-L2.1, WS-D9.2` of `Example20Level0SuffixRecovery` (2) and of the not-rows:
 `Level0SegmentTest` (17), `Level0ProgressTest`'s handshake and one worker (2),
 `Level0WorkloadTest`'s chain kinds and interfering workload (4), `Level0DiagnosticsTest`'s chain
-counts (1).
+counts (1); WS-L2.4 the two `needs WS-L2.1, WS-L2.4` of `ConformanceLevel0ExhaustionTest`,
+X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests.
 
 The Rust legs are ignored tests naming WS-L2.1 (`#[ignore = "needs WS-L2.1 (ADR-028 O): …"]`), each
 recording what it asserts: `crates/mt-conformance/tests/level0_rows.rs`' five chain legs and
