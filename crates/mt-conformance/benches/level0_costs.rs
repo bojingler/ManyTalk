@@ -2611,9 +2611,12 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
             }
         }
     }
+    // `--ways 0` leaves the kernels out, `--idle-rows none` the `Plain` loop (a hold's parts).
     let m = measure_forms(builds, &rows, &TRIPLE, args.runs, 0, br);
-    print_forms_table(builds, &rows, &m, Ratio::SpeedUp);
-    print_chain_counts(builds, &rows, &m);
+    if !rows.is_empty() {
+        print_forms_table(builds, &rows, &m, Ratio::SpeedUp);
+        print_chain_counts(builds, &rows, &m);
+    }
     // The Plain loop, as `idle`'s rows, over the environment sizes.
     let bench = Bench {
         inst_vars: &["last"],
@@ -2673,13 +2676,15 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
         .iter()
         .map(|&pad| measure_forms(builds, &plain, &TRIPLE, runs, pad, br))
         .collect();
-    println!(
-        "\nC.1's `Plain` loop under the reference executor, over the environment sizes (`MT_PAD`, E.2's trap):\n"
-    );
-    println!(
-        "| row | build | environment, bytes | flag off, ms | restricted, ms | broad, ms | restricted − off, % | broad − off, % | **broad − restricted, %** (paired runs) | candidates under broad |"
-    );
-    println!("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    if !plain.is_empty() {
+        println!(
+            "\nC.1's `Plain` loop under the reference executor, over the environment sizes (`MT_PAD`, E.2's trap):\n"
+        );
+        println!(
+            "| row | build | environment, bytes | flag off, ms | restricted, ms | broad, ms | restricted − off, % | broad − off, % | **broad − restricted, %** (paired runs) | candidates under broad |"
+        );
+        println!("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    }
     for (r, row) in plain.iter().enumerate() {
         for (b, build) in builds.iter().enumerate() {
             for (p, &pad) in pads.iter().enumerate() {
