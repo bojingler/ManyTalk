@@ -114,6 +114,12 @@ pub(crate) fn step<M: Mode>(
     heap: &mut Heap,
     process: &mut Process,
 ) -> Step {
+    // ADR-028 B.3, B.5 (slice WS-L2.1): the chain mode runs a process with an open chain only — a
+    // step that closed it inside its own transfer (a cancellation's unwind, D.8) left the loop in
+    // this mode, and the next dispatch goes back to the `Level0` mode.
+    if M::CHAIN && !process.level0_chain_open() {
+        return Step::ModeSwitch;
+    }
     process.steps += 1;
     match process.state {
         ProcessState::Finished(v) => return Step::Done(v),
