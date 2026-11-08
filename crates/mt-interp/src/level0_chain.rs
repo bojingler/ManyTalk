@@ -67,7 +67,7 @@
 //! right after every release while a governor is installed (F.2; `X-27.6.10-06`): the admission
 //! class stands for the failure of the chain's next bookkeeping request after the published
 //! effect, and the progress-capable non-speculative path follows — every unreleased segment
-//! recovered from the frontier (cause [`RecoverCause::Exhausted`], `recoveredByExhaustion`),
+//! recovered from the frontier (cause `RecoverCause::Exhausted`, `recoveredByExhaustion`),
 //! candidacy suppressed until the frame that issued the frontier's slot returns, the suffix
 //! re-executed inline; the released write stands, published once, and no failure reaches the
 //! program. The application class fails the continuation's next application allocation instead
