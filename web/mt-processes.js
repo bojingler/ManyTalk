@@ -101,7 +101,8 @@
 // diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions
 // (`kind: 'level0'`, `class`, `selector`, `slot`; a transaction's record has no kind) and counts
 // them apart (`level0`, `level0ByState`; `byState` counts the transactions). While the session
-// runs restricted Level 0 (`manytalk serve --level0`: the mode `restricted`) Provisional attempts
+// runs restricted Level 0 (`manytalk serve --level0`: the mode `restricted`) — or since slice
+// WS-K12 broader Level 0 (`--level0=broad`: the mode `broad`, ADR-028 A.2, O.4) — Provisional attempts
 // carries the badge *Level 0* beside *diagnostics* and a line of the session's counts; each
 // attempt's row is marked Level 0 in the Kind column with its method (`Class>>selector`) and its
 // slot — counts and names, never a value: implementation observations outside the refinement
@@ -248,12 +249,23 @@ export function describeAttemptKind(row) {
 }
 
 /**
+ * The Level 0 line's opening for each form of the flag (ADR-022 A.1, ADR-028 A.2): the mode
+ * diag.levelZero answers and how the line names it. Since slice WS-K12 (ADR-028 O.4) the line shows
+ * under `serve --level0=broad` too, whose mode is `broad`.
+ */
+const LEVEL0_FORMS = {
+  restricted: 'Restricted Level 0 (serve --level0)',
+  broad: 'Broader Level 0 (serve --level0=broad)',
+};
+
+/**
  * diag.levelZero's record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
- * session's counts in the record's order, the drops by their non-zero causes. Empty unless the
- * mode is restricted.
+ * session's counts in the record's order, the drops by their non-zero causes, after the form's
+ * name. Empty unless the mode is a form of Level 0 — restricted, or since slice WS-K12 broad.
  */
 export function describeLevelZero(record) {
-  if (!record || record.mode !== 'restricted') {
+  const form = record && Object.hasOwn(LEVEL0_FORMS, record.mode) ? LEVEL0_FORMS[record.mode] : null;
+  if (form === null) {
     return '';
   }
   const number = (key) => (Number.isInteger(record[key]) ? record[key] : 0);
@@ -268,7 +280,7 @@ export function describeLevelZero(record) {
     }
     return text;
   });
-  return `Restricted Level 0 (serve --level0): ${parts.join(', ')} — the session's counts, implementation observations outside the refinement guarantee (§21.6).`;
+  return `${form}: ${parts.join(', ')} — the session's counts, implementation observations outside the refinement guarantee (§21.6).`;
 }
 
 /**
@@ -994,7 +1006,7 @@ class MtProcesses extends HTMLElement {
    * rows indented by their depth, a complete member's candidate outcome marked provisional. Since
    * slice WS-E9.2 the speculative attempts of restricted Level 0 among them, counted apart and
    * marked, with diag.levelZero's line and the badge *Level 0* while the mode is restricted
-   * (ADR-022 N.3).
+   * (ADR-022 N.3) or, since slice WS-K12, broad (ADR-028 A.2).
    */
   #renderAttempts(attempts, levelZero) {
     const failedAnswer = attempts && attempts.error;
@@ -1088,8 +1100,8 @@ class MtProcesses extends HTMLElement {
 
   /**
    * diag.levelZero's line (ADR-022 N.1, N.3; slice WS-E9.2): the session's counts while it runs
-   * restricted Level 0, hidden otherwise — an image without the operation answers an error and
-   * shows none. Answers whether the mode is restricted.
+   * restricted Level 0 or, since slice WS-K12, broader Level 0, hidden otherwise — an image without
+   * the operation answers an error and shows none. Answers whether the mode is one of the two.
    */
   #renderLevelZero(levelZero) {
     const record = levelZero && !levelZero.error && typeof levelZero === 'object' ? levelZero : null;

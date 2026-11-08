@@ -166,7 +166,9 @@ session's counts — and finds the badge *Level 0* beside *diagnostics* in the h
 the session's counts (LEVEL0_LINE), the count line with the transaction and the two Level 0
 attempts apart, each attempt's row marked *Level 0* in the Kind column with its method
 (`Class>>selector`) and slot, no field shown as unknown; then the same session without the flag:
-no badge, no line, the transaction alone (assess_level0_rendering). (6) The live Level 0 leg
+no badge, no line, the transaction alone; and since slice WS-K12 (ADR-028 O.4) the session under
+`serve --level0=broad`, the mode `broad`: the badge and the line, which names the form
+(LEVEL0_LINE_BROAD) (assess_level0_rendering). (6) The live Level 0 leg
 (`attempts.level0`; ADR-022 N.3, F.4): against a server under `serve --level0` (which
 `tools/browser_legs.py` starts for `--attempts`, `SERVER_OPTIONS`) the owner starts a doit whose
 future, named `level0 <suffix>`, sends `Level0Fixture sumTo: 1000`, its attempt held at its
@@ -1723,6 +1725,13 @@ LEVEL0_LINE = ("Restricted Level 0 (serve --level0): 12 candidate sends, 10 atte
                "(1 by a guard), 3 observations helped, 2 observations waited, 1 rewind, 2 suppressed by the "
                "predictor, 2 live — the session's counts, implementation observations outside the refinement "
                "guarantee (§21.6).")
+# How the line names each form of the flag (mt-processes.js's LEVEL0_FORMS; ADR-028 A.2): since
+# slice WS-K12 (O.4) the page shows the line under `serve --level0=broad` too.
+LEVEL0_LINE_PREFIXES = {"restricted": "Restricted Level 0 (serve --level0): ",
+                        "broad": "Broader Level 0 (serve --level0=broad): "}
+# The same session under `serve --level0=broad` (until slice WS-L2.1 it speculates as restricted).
+SYNTHETIC_LEVEL0_BROAD = dict(SYNTHETIC_LEVEL0, mode="broad")
+LEVEL0_LINE_BROAD = LEVEL0_LINE.replace(LEVEL0_LINE_PREFIXES["restricted"], LEVEL0_LINE_PREFIXES["broad"], 1)
 
 # What one stubbed refresh of the processes view shows of Level 0 (the --attempts leg's Level 0
 # steps): the heading's badges, the Level 0 line, the count line, the attempts' rows with their
@@ -1750,9 +1759,10 @@ LEVEL0_VIEW_JS = """
 def synthetic_level0_rendering(cdp):
     """Renders SYNTHETIC_LEVEL0_ATTEMPTS and SYNTHETIC_LEVEL0 through the processes tool's own
     refresh (the page's client stubbed for diag.attempts and diag.levelZero alone), then the same
-    session without the flag (SYNTHETIC_TRANSACTION_ONLY, SYNTHETIC_LEVEL0_OFF), and refreshes for
-    real afterwards; assess_level0_rendering judges the two renderings (`attempts.level0_rendering`,
-    ADR-022 N.3)."""
+    session without the flag (SYNTHETIC_TRANSACTION_ONLY, SYNTHETIC_LEVEL0_OFF) and, since slice
+    WS-K12, under `--level0=broad` (SYNTHETIC_LEVEL0_BROAD), and refreshes for real afterwards;
+    assess_level0_rendering judges the three renderings (`attempts.level0_rendering`, ADR-022 N.3,
+    ADR-028 O.4)."""
     script = """
       (async () => {
         const { client } = await import('/web/app.js');
@@ -1765,14 +1775,16 @@ def synthetic_level0_rendering(cdp):
         try {
           const restricted = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
           const disabled = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
-          return JSON.stringify({ restricted, disabled });
+          const broad = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
+          return JSON.stringify({ restricted, disabled, broad });
         } finally {
           delete client.request;
           await view.refresh();
         }
       })()
     """ % (LEVEL0_VIEW_JS.strip(), json.dumps(SYNTHETIC_LEVEL0_ATTEMPTS), json.dumps(SYNTHETIC_LEVEL0),
-           json.dumps(SYNTHETIC_TRANSACTION_ONLY), json.dumps(SYNTHETIC_LEVEL0_OFF))
+           json.dumps(SYNTHETIC_TRANSACTION_ONLY), json.dumps(SYNTHETIC_LEVEL0_OFF),
+           json.dumps(SYNTHETIC_LEVEL0_ATTEMPTS), json.dumps(SYNTHETIC_LEVEL0_BROAD))
     shown = json.loads(cdp.evaluate(script, await_promise=True))
     shown["ok"], shown["checks"] = assess_level0_rendering(shown)
     return shown
@@ -1784,8 +1796,11 @@ def assess_level0_rendering(shown):
     in the heading, the session's counts line, the count line with the transactions and the Level
     0 attempts apart, each attempt's row marked Level 0 in the Kind column with its method and
     slot — no field shown as unknown —, the transaction's row a transaction; without it no badge,
-    no line and no Level 0 in the count line."""
+    no line and no Level 0 in the count line; under `--level0=broad` (slice WS-K12, ADR-028 O.4)
+    the badge and the line naming the broader form, the view's mode broad."""
     restricted, disabled = shown.get("restricted") or {}, shown.get("disabled") or {}
+    broad = shown.get("broad") or {}
+    broad_zero = broad.get("levelZero") or {}
     badges = restricted.get("badges") or []
     rows = restricted.get("rows") or []
     level0_rows = [row for row in rows if row.get("kind") == "level0"]
@@ -1821,6 +1836,12 @@ def assess_level0_rendering(shown):
                 and "1 live transaction: 1 parked" in (disabled.get("note") or "")
                 and [row.get("kind") for row in disabled.get("rows") or []] == ["transaction"]
                 and (disabled.get("levelZero") or {}).get("badge") is False),
+        "broad": ([(b.get("text"), b.get("hidden")) for b in broad.get("badges") or []]
+                  == [("diagnostics", False), ("Level 0", False)]
+                  and (broad.get("line") or {}).get("hidden") is False
+                  and (broad.get("line") or {}).get("text") == LEVEL0_LINE_BROAD
+                  and broad_zero.get("mode") == "broad" and broad_zero.get("badge") is True
+                  and broad_zero.get("text") == LEVEL0_LINE_BROAD),
     }
     return all(checks.values()), checks
 
@@ -1876,8 +1897,9 @@ def assess_level0_held(view, name):
     method Level0Fixture's sumTo: and a slot, no retry, the counts 0, no member part or family —;
     the owner's row waiting on level0 under the record's pid, not in a transaction; its row in the
     table marked Level 0 in the Kind column with its method; the badge Level 0 beside diagnostics;
-    the session's counts under the mode restricted, an attempt issued and one live; the totals
-    counting it among the Level 0 attempts."""
+    the session's counts under the mode restricted — or since slice WS-K12 broad, its line naming
+    that form —, an attempt issued and one live; the totals counting it among the Level 0
+    attempts."""
     record = level0_record(view, name) or {}
     row = named(view.get("processes") or [], name) or {}
     level_zero = view.get("levelZero") or {}
@@ -1895,9 +1917,9 @@ def assess_level0_held(view, name):
         "row": (table_row.get("badges") == ["Level 0"] and kind_text.startswith("Level 0 Level0Fixture")
                 and ">>sumTo:, slot " in kind_text),
         "badge": level_zero.get("badge") is True,
-        "counts": (level_zero.get("mode") == "restricted" and (level_zero.get("attempts") or 0) >= 1
+        "counts": (level_zero.get("mode") in LEVEL0_LINE_PREFIXES and (level_zero.get("attempts") or 0) >= 1
                    and (level_zero.get("liveAttempts") or 0) >= 1
-                   and (level_zero.get("text") or "").startswith("Restricted Level 0 (serve --level0): ")),
+                   and (level_zero.get("text") or "").startswith(LEVEL0_LINE_PREFIXES.get(level_zero.get("mode"), "?"))),
         "totals": ((totals.get("level0") or 0) >= 1
                    and (totals.get("level0ByState") or {}).get("issued", 0) >= 1),
     }
@@ -1914,8 +1936,8 @@ def level0_leg(owner, observer, suffix, shot_path):
     leg = {"name": name}
     mode = (processes_view(observer, refresh=True).get("levelZero") or {}).get("mode")
     leg["mode"] = mode
-    if mode != "restricted":
-        leg["skipped"] = f"the server does not run restricted Level 0 (the mode {mode}): serve --level0"
+    if mode not in LEVEL0_LINE_PREFIXES:
+        leg["skipped"] = f"the server does not run Level 0 (the mode {mode}): serve --level0"
         leg["ok"] = None
         return leg
     show_workspace(owner)
