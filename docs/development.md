@@ -340,7 +340,12 @@ in ADR-021 K, "Shared files and the order of integration").
   `ledger watch: <test> [seed n] left k endpoint record(s) live (pending, ready, abandoned)` when
   the seed ended with more live endpoint records than it began with — how a test that leaks a
   record is found in a soak instead of the later test that asserts none is live. A record a late
-  producer frees afterwards shows up too; a leak is one that stays. At the end of the run it prints
+  producer frees afterwards shows up too; a leak is one that stays. The leak it found in M8 was a
+  window, closed by slice WS-K11: a recipient terminating between a transfer-mode producer's
+  endpoint step and its child record's settlement left an `Abandoned` record nobody freed
+  (ADR-011's "Fix notes (WS-K11, M8)"); the four tests that end a recipient as its producer
+  publishes met it only over 10,000 seeds, so a watch for such a window runs many seeds of a few
+  tests rather than the gate's thousand of all. At the end of the run it prints
   `ledger watch: at most N actor record(s) at once over the run (the actor table's slots), M exist
   now` (slice WS-W2.3).
 - **Checkpoints and scripts.** `Checkpoint reach: #name` is arrive-and-hold; a `ScheduleScript`
