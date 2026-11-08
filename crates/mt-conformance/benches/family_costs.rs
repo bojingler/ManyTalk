@@ -599,7 +599,9 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
     let runs = if args.quick { 1 } else { 3 };
     let bodies: &[(&str, u64, u64)] = if conflict {
         // K = 50 000: every candidate re-executes, and twice 100 000 executions with the inline
-        // loop pass `manytalk run`'s step budget (200 million) on one worker.
+        // loop passed `manytalk run`'s step budget (200 million) on one worker while it counted
+        // every step its worker ran; since slice WS-K12 (ADR-028 O.4 item 3) it counts the doit's
+        // own steps, and K stays 50 000 so that the rows compare with the earlier baselines'.
         &[("10 µs", 50, 50_000)]
     } else {
         &[
