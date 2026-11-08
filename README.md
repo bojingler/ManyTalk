@@ -35,7 +35,7 @@ rows. It leaves out broader Level 0 (stage 8), replay, public `become:`, unrestr
 integration, describers, persisted non-quiescent images, parcels, a debugger, platforms other than
 macOS on Apple Silicon and Windows on x86_64, and remote access, each refused before effect with a
 test: see the staged-conformance statement in
-[docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-02), of which
+[docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-03), of which
 the image carries its own copy, `StagedConformance current`. Restricted Level 0's gain is on several
 independent pure sends inside one method — on 15 workers 3.1× for four of 100 µs and 5.1× for eight,
 1.5× and 2.0× for four and eight of 10 µs —, while loops, collections and transaction-heavy code
@@ -177,7 +177,7 @@ directory you do not trust.
 - [Architecture decision records](docs/adr/README.md)
 - [Roadmap](docs/roadmap.md)
 - [Conformance](docs/conformance.md) — how the specification is turned into tests; the
-  staged-conformance statement of ManyTalk 0.2, the stage-7 gate and the release gate
+  staged-conformance statement of ManyTalk 0.3, the stage-7 gate and the release gate
 - [Programming-model examples](docs/programming-model/README.md) — the §33.6 examples, each an
   executable class with its narrative
 - [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately
