@@ -3816,3 +3816,9 @@ at the `restricted` median instead of 1.73×) — and showed that slow mode in 1
 flagged runs (674 ms). Both builds' rows count 10 000 attempts and none suppressed, so no lesson
 is involved; the cause is not established by this slice. WS-P6.2's two layouts decide whether it is
 one.
+
+**`scripts/check.sh`** (under the measuring lock): on 4eae3a78 its documentation step refused two
+rustdoc links to crate-private items, `SiteRecord` and `Lesson` (written as code since 3b8f7ad7);
+green on 3b8f7ad7 (15:20–15:41), the final tree but for this paragraph.
+
+No process of the slice is left running and no lock of it is held.
