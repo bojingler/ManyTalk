@@ -270,8 +270,9 @@ pub struct Level0Issue {
     /// The index of the issue's segment among the layers of the process's chain record (ADR-028
     /// B.2; declared by slice M9.0): under `--level0=broad` the issue pushes a layer of the
     /// `AttemptKind::Level0Chain` record, the segment that runs from this issue to the next —
-    /// its owned stores, shared reads and buffered writes —, and this is that layer's index.
-    /// 0 and read by nothing under `restricted` and before slice WS-L2.1.
+    /// its owned stores, shared reads and buffered writes —, and this is that layer's index
+    /// (slice WS-L2.1: set at the push, read by the release and the recovery). 0 and read by
+    /// nothing under `restricted`.
     pub layer: u8,
 }
 
@@ -394,9 +395,24 @@ pub struct Level0Table {
     /// publication frontier; declared by slice M9.0): during a resolution the slot of the first
     /// segment not yet released — every segment issued before it published, the end of the
     /// process's irrevocable ordinary prefix —, reset when the chain closes; a recovery never
-    /// selects a checkpoint before it. The owner's alone; 0 and set by nothing before slice
-    /// WS-L2.1, and under `restricted`.
+    /// selects a checkpoint before it. The owner's alone; set by slice WS-L2.1's resolution to the
+    /// earliest live slot after each release; 0 at rest and under `restricted`.
     frontier: AtomicU8,
+    /// The progress-capable path of an exhaustion after a release under broader Level 0 (ADR-028
+    /// F.2, J.3; slice WS-L2.4): the issuing frame of the earliest segment the exhaustion
+    /// recovered, whose return ends the candidacy suppression the path imposed for the inline
+    /// re-execution's extent (a count of `Process.level0_off`): its index and its generation, the
+    /// generation 0 when none is imposed (no frame has it, [`FrameRef`]). Two relaxed words, so that
+    /// a candidacy inside `withoutLevelZeroDo:` pays two loads for the test. The owner's alone.
+    exhausted_index: AtomicU32,
+    exhausted_generation: AtomicU64,
+    /// Whether the process's next application allocation consults the fault-injection governor
+    /// at `afterLevel0EffectPublished` (ADR-028 F.2's application class; slice WS-L2.4): armed by
+    /// a release while a governor is installed, taken by that allocation; candidacy is suppressed
+    /// while it is armed (a count of `Process.level0_off`), so that the allocation is the
+    /// continuation's own, in ordinary execution. Never armed in a build without the
+    /// fault-injection feature. The owner's alone.
+    application_check: AtomicBool,
 }
 
 impl Level0Table {
@@ -410,6 +426,9 @@ impl Level0Table {
             next_order: AtomicU32::new(0),
             inline_next: Mutex::new(None),
             frontier: AtomicU8::new(0),
+            exhausted_index: AtomicU32::new(0),
+            exhausted_generation: AtomicU64::new(0),
+            application_check: AtomicBool::new(false),
         }
     }
 
@@ -925,9 +944,60 @@ impl Level0Table {
     }
 
     /// Sets the chain's frontier to `slot` (ADR-028 D.5): the owner's, as a resolution releases
-    /// segments, and back to 0 when the chain closes (slice WS-L2.1; called by nothing before).
+    /// segments, and back to 0 when the chain closes (slice WS-L2.1).
     pub fn set_frontier(&self, slot: u8) {
         self.frontier.store(slot, Ordering::Relaxed);
+    }
+
+    /// Makes room in slot `slot`'s rewind point for `temps` temporaries and `operands` pending
+    /// operands, growing with `try_reserve` (ADR-028 F.1; ADR-022 C.2; slice WS-L2.4): the
+    /// continuation that preserves a segment's effects is secured before the slot is issued, and
+    /// a snapshot that cannot be had makes the send inline. The slot is `Free`, the owner's.
+    pub fn reserve_snapshot(&self, slot: u8, temps: usize, operands: usize) -> bool {
+        let mut issue = lock(&self.slot(slot).issue);
+        let need = |v: &Vec<Oop>, n: usize| n.saturating_sub(v.len());
+        let (t, o) = (need(&issue.temps, temps), need(&issue.operands, operands));
+        issue.temps.try_reserve(t).is_ok() && issue.operands.try_reserve(o).is_ok()
+    }
+
+    /// The issuing frame whose return ends an exhaustion's candidacy suppression (ADR-028 F.2),
+    /// if one is imposed.
+    pub fn exhaustion_frame(&self) -> Option<FrameRef> {
+        match self.exhausted_generation.load(Ordering::Relaxed) {
+            0 => None,
+            generation => Some(FrameRef {
+                index: self.exhausted_index.load(Ordering::Relaxed),
+                generation,
+            }),
+        }
+    }
+
+    /// Imposes, moves or (with `None`) ends the exhaustion's suppression (ADR-028 F.2): answers
+    /// the frame it replaced, so that the caller keeps `Process.level0_off`'s count — one for a
+    /// suppression whatever its frame.
+    pub fn set_exhaustion_frame(&self, frame: Option<FrameRef>) -> Option<FrameRef> {
+        let before = self.exhaustion_frame();
+        let FrameRef { index, generation } = frame.unwrap_or_default();
+        self.exhausted_index.store(index, Ordering::Relaxed);
+        self.exhausted_generation
+            .store(generation, Ordering::Relaxed);
+        before
+    }
+
+    /// Arms the application check of F.2 (ADR-028; the fault-injection build): answers whether it
+    /// was disarmed before, so that the caller raises `Process.level0_off` once.
+    pub fn arm_application_check(&self) -> bool {
+        !self.application_check.swap(true, Ordering::Relaxed)
+    }
+
+    /// Whether the application check is armed (one relaxed load).
+    pub fn application_check_armed(&self) -> bool {
+        self.application_check.load(Ordering::Relaxed)
+    }
+
+    /// Takes the application check: answers whether it was armed, disarming it.
+    pub fn take_application_check(&self) -> bool {
+        self.application_check.swap(false, Ordering::Relaxed)
     }
 
     /// The owner's roots (D.7, I; §29.1): every slot's temporaries and method, a slot's result
@@ -1365,5 +1435,60 @@ mod tests {
         // A freed slot's kept shell holds no oop, and neither does its record.
         assert!(table.free(0));
         assert_eq!(count(&table), 4 + 4, "slot 0 traces nothing once free");
+    }
+
+    #[test]
+    fn an_exhaustions_resources_and_marks_are_the_owners_per_table() {
+        // ADR-028 F.1, F.2 (slice WS-L2.4): a free slot's rewind point is reserved before its
+        // issue, so that the issue's snapshot fills reserved room; a refused reservation (past
+        // the address space) leaves the slot as it was. The exhaustion's suppression names one
+        // frame at a time — a second one replaces the first, so that the owner keeps one count of
+        // `Process.level0_off` for it —, and the application check is armed once and taken once.
+        let table = Level0Table::new(7);
+        assert!(table.reserve_snapshot(0, 2, 3));
+        table.with_issue(0, |issue| {
+            assert!(issue.temps.capacity() >= 2 && issue.operands.capacity() >= 3);
+        });
+        let r = issued(&table, 0, int(5));
+        table.with_issue(0, |issue| assert_eq!(issue.temps, vec![int(1), int(2)]));
+        assert!(
+            !table.reserve_snapshot(1, usize::MAX, 0),
+            "no room past the address space"
+        );
+        assert_eq!(table.state(1), Level0State::Free);
+        let (first, second) = (
+            FrameRef {
+                index: 2,
+                generation: 9,
+            },
+            FrameRef {
+                index: 3,
+                generation: 11,
+            },
+        );
+        assert_eq!(table.exhaustion_frame(), None);
+        assert_eq!(
+            table.set_exhaustion_frame(Some(first)),
+            None,
+            "imposed: one count"
+        );
+        assert_eq!(
+            table.set_exhaustion_frame(Some(second)),
+            Some(first),
+            "moved: no count"
+        );
+        assert_eq!(table.exhaustion_frame(), Some(second));
+        assert_eq!(
+            table.set_exhaustion_frame(None),
+            Some(second),
+            "ended: its count lowered"
+        );
+        assert!(!table.application_check_armed());
+        assert!(table.arm_application_check(), "armed: one count");
+        assert!(!table.arm_application_check(), "armed already: no count");
+        assert!(table.application_check_armed());
+        assert!(table.take_application_check());
+        assert!(!table.take_application_check(), "taken once");
+        assert_eq!(r.slot, 0);
     }
 }

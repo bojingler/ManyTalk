@@ -2581,6 +2581,671 @@ tool tests 452, 3 skipped.
 
 No process of the slice is left running and no lock of it is held.
 
+## Implementation notes of slice WS-L2.2 (ADR-028, 2026-11-08)
+
+Slice WS-L2.2 (O.5 round 1, M row 3a; ADR-022's D51 row 2, WS-L1.7's, which D74's item 10 folded
+into M9): `Attempt::owns` in constant time, measured by ADR-026 A.1's rule over two layouts and
+**not kept**. The form stays on the branch `ws-l2.2` (`6f81e713`, the lever, in
+`crates/mt-process/src/attempt.rs`; `34baadf7`, one rustdoc paragraph of
+`crates/mt-heap/src/space.rs`, another stream's file, its own commit), unmerged, by the integrator's
+ruling of 05:14; what merges is these notes and a CHANGELOG line. So `owns` stays linear, at a cost,
+as O.6's cut list names the outcome (item 6), and WS-P6.2 reads `level0_costs`' kernels on that
+`owns` (O.5's chain L2.2 → P6.2).
+
+**The form built** (on main 50e1f07f, M9.0 merged). `ChunkRanges` keeps an attempt's (or a layer's)
+chunk ranges **sorted, disjoint and coalesced** — two chunks that touch are one range —, with their
+**span** (the lowest start, the highest end) and the index of **the range of the last hit**.
+`contains` answers a non-reference and an address outside the span at once, then tries the range of
+the last hit, and only then searches the ranges by halving (`partition_point` on the starts, out of
+line), a hit remembering its range. `refresh` normalises what `Heap::attempt_chunk_ranges` appends:
+the heap answers a label's ranges in address order and its chunks never overlap, so the order is
+checked in one compare a range and sorted only should it ever change; nothing is allocated. Equality
+ignores the hint (and the span, which follows from the ranges); `contains` takes `&mut self`, every
+caller holding the ranges mutably. Both forms the brief offered are built, the hint first: a miss
+below the span — between two collections every object allocated before the attempt began, the space
+opening chunks in address order — costs two compares where the scan read every range, a hit in the
+range last hit four, any other answer the logarithm of the ranges. Each `ChunkRanges` grows by three
+words (the record's own and each open layer's). Tests: the range test against the scan it replaced
+over 1 000 ranges, at every range's first and last word, its end and the gaps, below the first and
+above the last, in three probe orders (the hint always in bounds, a miss leaving it, an immediate
+whose word lies in a range refused); an empty set and a full one (512 adjacent chunks one range,
+every word held; one range over the whole address space); unordered, overlapping and touching input;
+and over a real heap an attempt whose chunks lie between committed ones, every object told as
+`Heap::attempt_of` tells it, in both orders, across two collections. The suites on the two builds'
+release binaries at L0, each over its own (identical) image: the statuses and messages equal test by
+test under both executors — flag off 1 726 passed and 91 skipped, `--level0` 1 773 and 44 —, the
+pass traces under the reference executor equal with the flag off; under `--reference --level0` eight
+`ToolSessionTest` traces differ, as the base's own differ from run to run on seven of them and by
+context on the eighth (restricted Level 0's time-based candidacy; none is a scripted trace test).
+
+*Found.* A label's chunks are not 256 words each, as ADR-022's row 2 assumed: they double from their
+first size (`ATTEMPT_CHUNK_WORDS` 1 Ki, `LEVEL0_CHUNK_WORDS` 256, `NESTED_CHUNK_WORDS` 128,
+`MEMBER_CHUNK_WORDS` 32 words) up to the space's chunk size (at most `CHUNK_WORDS`, 64 Ki), so an
+attempt holds a few ranges until it has allocated megabytes, and one worker's consecutive refills
+are often adjacent.
+
+**The expectation, stated before the first hold** (2026-11-08, to the integrator with the holds'
+plan, before H1): the kernels' bodies loop over SmallIntegers and SmallFloats held in temporaries,
+so their attempts touch hardly any heap and the guarded barrier rarely asks `owns`: their ρ about 1,
+rule (i) on them likely failing; `owns` is hot in long attempts holding many chunks (C9.1's
+own-header test) and in transactions after big allocations. A smoke run on a busy machine, no
+measurement: the slice over the base at L0 0.83 and 0.91 on the two rows below (D1).
+
+**The rule, pre-registered** (the integrator's ruling, 2026-11-08 01:52, before any hold): ADR-026
+A.1 with the kernels and D1 as the target rows and `tx_costs`' and `family_costs`' rows as the guard
+rows; **kept** when (i) at least one target row has both ρ₀ and ρ₁ below 1 − σ, and (ii) no guard
+row and no target row has ρ₀ or ρ₁ above 1 + σ, at both layouts. ρ₀ and ρ₁ are the slice's median
+over the base's at L0 and at L1, σ the largest of the base's layout move, the slice's own and each
+build's run-to-run range over its median (`platform_study.ratio_row`, as `keep` computes it). The
+alternative of keeping the lever on (ii) alone was refused: a lever needs a gain on some row. D1's
+two doits, each one line passed to `manytalk run --image IMAGE --eval` under the reference executor,
+timing its whole transaction:
+
+*tx-miss*: the transaction allocates about 6.4 MB (4 000 Arrays of 200 slots), then writes an older
+Array 2 million times — every owned write asks `Attempt::owns` whether the attempt allocated the
+object, a miss (`log_owned`):
+
+```smalltalk
+| t | t := SystemClock monotonicMillis. [ | a var big | a := Array new: 16.
+Transaction atomic: [ big := Array new: 4000.
+1 to: 4000 do: [ :i | big at: i put: (Array new: 200) ].
+1 to: 2000000 do: [ :i | a at: i \\ 16 + 1 put: i ] ]. 0 ] value.
+SystemClock monotonicMillis - t
+```
+
+*tx-hit*: the same allocation, then 2 million writes into its own Arrays, spread over its chunks,
+each a hit (`write_owned`):
+
+```smalltalk
+| t | t := SystemClock monotonicMillis. [ | a var big | a := Array new: 16.
+Transaction atomic: [ big := Array new: 4000.
+1 to: 4000 do: [ :i | big at: i put: (Array new: 200) ].
+1 to: 2000000 do: [ :i | (big at: i \\ 4000 + 1) at: i \\ 200 + 1 put: i ] ]. 0 ] value.
+SystemClock monotonicMillis - t
+```
+
+Every line break above is one space of the doit, which is verbatim otherwise.
+
+**The holds** (the release machine; base 50e1f07f against the lever 34baadf7, whose code is
+6f81e713's; each built from a `git archive` of its commit in a tree of its own by `platform_study.py
+run lever-candidate`'s build path, at L0 and at L1 = `-C metadata=placement-1`, seed 1 checked on
+the base: `step::<Plain>` from page offset 6372 to 11316; `manytalk`'s SHA-256 base-L0 2df64e96…,
+base-L1 fad3cf00…, lever-L0 967b7f61…, lever-L1 6c385b5e…, the four images a8366a6f…). Each hold
+took the measuring lock and, from 02:40, the quiet-window protocol's `HOLD` beside it, then waited
+inside for 60 s of readings below 5 %, a floor of ten readings and a settle; the builds alternating
+run by run. **H1**, 03:04–03:41 (36.6 min; quiet start after 161 s, floor 2.95 %): `level0_costs
+--only kernels --bodies 100 --ways 2,4,8 --shapes class,instance --executors reference,15 --runs 5
+--warm-ms 300` over the four builds (`--build`), 480 timed runs, 54 repeated, 43 kept marked,
+readings 1.9–24.8 %. **H2**, 04:23–05:11 (48.6 min; quiet start after 214 s, floor 2.6 %): `run
+lever-candidate --seed 1 --warm-ms 300` over `--only` `G.tx_costs`, `G.family_costs-1-1us` and
+`G.family_costs-15-1us` (`tx_costs` at five rounds, the scaling at three), its first round disturbed
+by macOS's Spotlight indexing (runs of up to 131 s, marked and repeated by the benches). H3 and H4
+(the 10 and 100 µs scaling rows) were cancelled once H2 had decided the rule (the integrator's
+ruling, 05:14).
+
+**H1: the kernels** (target rows) — no gain and no loss on any row, as expected: every ρ within 1 ±
+σ; the one ρ₀ of 0.809 is the base's L0 run of the 2-way class kernel on 15 workers, bimodal (660 ms
+against 534–545 for the other three builds), σ 0.240.
+
+| kernel (100 µs bodies) | executor | flag off: ρ₀ / ρ₁ / σ | flag on: ρ₀ / ρ₁ / σ |
+|---|---|---:|---:|
+| n = 2, class | reference | 0.999 / 0.998 / 0.027 | 0.997 / 1.002 / 0.037 |
+| n = 2, class | 15 workers | 1.006 / 0.989 / 0.040 | 0.809 / 1.015 / 0.240 |
+| n = 2, instance | reference | 0.994 / 0.990 / 0.025 | 1.001 / 0.998 / 0.026 |
+| n = 2, instance | 15 workers | 1.000 / 0.991 / 0.055 | 1.006 / 1.004 / 0.251 |
+| n = 4, class | reference | 1.000 / 0.997 / 0.047 | 1.007 / 0.990 / 0.105 |
+| n = 4, class | 15 workers | 1.003 / 1.008 / 0.028 | 1.010 / 1.000 / 0.639 |
+| n = 4, instance | reference | 1.003 / 0.998 / 0.026 | 1.000 / 0.997 / 0.024 |
+| n = 4, instance | 15 workers | 1.003 / 1.000 / 0.063 | 1.017 / 1.000 / 0.267 |
+| n = 8, class | reference | 1.000 / 1.012 / 0.028 | 1.001 / 1.002 / 0.018 |
+| n = 8, class | 15 workers | 1.004 / 0.990 / 0.033 | 0.995 / 1.005 / 0.038 |
+| n = 8, instance | reference | 1.008 / 0.987 / 0.071 | 1.014 / 0.992 / 0.021 |
+| n = 8, instance | 15 workers | 0.999 / 1.003 / 0.046 | 1.005 / 1.005 / 0.049 |
+
+**H2: the guard rows** — (ii) fails on seven rows, one of them at both layouts:
+
+| guard row (H2; `family_costs` 1 µs bodies, w workers) | ρ₀ | ρ₁ | σ | (ii) |
+|---|---:|---:|---:|---|
+| `tx_costs` empty transaction, outside | 1.021 | 0.979 | 0.043 |  |
+| `tx_costs` empty transaction, inside | 0.997 | 1.016 | 0.043 |  |
+| `tx_costs` owned write, first (undo-logged), outside | 1.006 | 1.006 | 0.056 |  |
+| `tx_costs` owned write, first (undo-logged), inside | 1.017 | 0.998 | 0.015 | above |
+| `tx_costs` owned write, repeated (filter hit), outside | 1.014 | 1.009 | 0.682 |  |
+| `tx_costs` owned write, repeated (filter hit), inside | 1.011 | 1.003 | 0.015 |  |
+| `tx_costs` owned read, outside | 1.014 | 0.997 | 0.058 |  |
+| `tx_costs` owned read, inside | 1.011 | 1.013 | 0.029 |  |
+| `tx_costs` C.1's `Plain` loop | 1.014 | 1.001 | 0.015 |  |
+| `family_costs`, 1 w, outside, inline loop | 1.014 | 0.986 | 0.032 |  |
+| `family_costs`, 1 w, outside, elapsed | 1.007 | 0.984 | 0.048 |  |
+| `family_costs`, 1 w, inside, window 0, inline loop | 1.005 | 1.019 | 0.018 | above |
+| `family_costs`, 1 w, inside, window 0, elapsed | 1.034 | 1.017 | 0.026 | above |
+| `family_costs`, 1 w, inside, window 16, inline loop | 1.014 | 1.005 | 0.014 | above |
+| `family_costs`, 1 w, inside, window 16, elapsed | 1.010 | 1.033 | 0.033 | above |
+| `family_costs`, 15 w, outside, inline loop | 1.023 | 1.000 | 0.014 | above |
+| `family_costs`, 15 w, outside, elapsed | 1.000 | 1.000 | 0.039 |  |
+| `family_costs`, 15 w, inside, window 0, inline loop | 1.014 | 1.000 | 0.018 |  |
+| `family_costs`, 15 w, inside, window 0, elapsed | 1.034 | 1.031 | 0.030 | **above at both** |
+| `family_costs`, 15 w, inside, window 16, inline loop | 1.014 | 1.000 | 0.027 |  |
+| `family_costs`, 15 w, inside, window 16, elapsed | 1.007 | 0.993 | 0.033 |  |
+
+*The 3 % row* — `family_costs`' 15-worker scaling of 1 µs bodies inside a transaction at window 0,
+elapsed: 415 and 417 ms on the base, 429 and 430 on the slice — is the one above 1 + σ at both
+layouts. *A hypothesis, not verified*: a family member is a fresh record whose first ownership test
+reads its ranges, and every member pays the slice's three more words a label and its second pass
+over the ranges at each refresh (`normalise`), where the 1 µs body leaves little to hide them in;
+and the code's layout moves too — the inline loops, which never ask `owns`, sit at 1.005–1.023 at L0
+and about 1.000 at L1. The six rows above at one layout only lie 0.3 to 1.1 points beyond their σ.
+
+**D1** (data for a cheaper form, never a criterion: measured after the verdict, by the integrator's
+ruling of 05:14), one short data hold right after WS-P6.1's hold S: its first attempt, at 07:12, had
+no quiet start within its four minutes (Spotlight's indexing at about two cores) and released the
+lock; the second ran 07:17–07:21 (4.5 min; quiet start after 78 s, floor 2.65 %), five rounds, 40
+runs, 3 repeated, 2 kept marked, readings 2.1–23.1 %:
+
+| D1 row (data) | base, L0 / L1, ms | slice, L0 / L1, ms | ρ₀ | ρ₁ | σ |
+|---|---:|---:|---:|---:|---:|
+| tx-miss | 971 / 966 | 782 / 783 | 0.805 | 0.811 | 0.028 |
+| tx-hit | 1 388 / 1 388 | 1 275 / 1 293 | 0.919 | 0.932 | 0.038 |
+
+So where `owns` is hot the form gains at both layouts, beyond 1 − σ: about 19 % of a whole
+transaction whose owned writes miss, 7 to 8 % of one whose writes hit its own objects. A cheaper
+form would keep that and lose the 1 µs family rows' cost.
+
+**The verdict: not kept** (rule (ii); the integrator, 05:14). A cheaper form for a later round would
+leave `refresh` as it was — no merging, the heap's order asserted rather than checked — and the
+record's size unchanged where it can, and be measured on the 1 µs family rows first.
+
+**Departures**: the target rows narrowed to the 100 µs kernels on the reference executor and 15
+workers (the holds' plan, the integrator's go); `segment` not measured (not on the base; WS-P6.2
+reads it, ruling 2); the guard rows' 10 and 100 µs scaling (H3, H4) not measured, the verdict being
+decided; D1 measured as data only once the verdict stood. No ADR amendment: ADR-022's "WS-L1.7's row
+2 is slice WS-L2.2" (M9.0's) stands, and ADR-019 C.2's range test is unchanged. Records (the
+scratch's, never committed): every run's output and CPU bracket, the four builds' digests, the keep
+tables.
+## Implementation notes of slice WS-L2.1 (ADR-028, 2026-11-08)
+
+Slice WS-L2.1 (B–E, I.1, I.2, I.5, B.7, J.1–J.3, R.2, R.3; D74) on main 50e1f07f, M9's round 1,
+main a534c79d (WS-D9.1, WS-H5.1) merged into it before the skip lines' removal: broader Level 0's
+chain behind `--level0=broad`. With the flag off and under `--level0` every path is the release's
+but for one compare of the attempt record's kind on the transactions' shared and owned-write paths
+(departure 7).
+
+**What was built.**
+
+- *The record and the segments (B.1–B.3).* `mt_interp::level0_chain` holds the mechanism. Under
+  `broad` an issue secures a segment's label (and, at the chain's opening, the record's id) before
+  the slot is issued — an id that cannot be had makes the send inline —, and after it pushes a
+  `Layer` onto the process's `AttemptKind::Level0Chain` record (`Process.attempt`, `txn` `None`;
+  the record taken from `Process.level0_spare`, a new field, or made fresh), the issue's
+  `Level0Issue.layer` naming it (`Interpreter::level0_chain_push`). The record keeps B.2's
+  `first_write` and B.7's step marks in `Attempt.chain` (`ChainMarks`, new). The chain closes when
+  a resolution leaves no live slot: its logs counted and cleared, the record back to the spare, the
+  frontier reset (`level0_chain_close`).
+- *The mode (B.5).* `transactions::Level0Chain` (`LEVEL0`, `CHAIN`, neither `IN_ATTEMPT` nor
+  `SPECULATIVE`), its access `AttemptAccess<'_, true>` — the transactions' type with a const
+  parameter —: owned writes through `log_owned` (the innermost layer's rule), J.7's shortcut for the
+  innermost layer's label only, shared reads through `Tx::read` and writes through `Tx::write`, the
+  chain's first buffered write setting `first_write` and clearing the read set's filter, a read of
+  a location an earlier unreleased segment buffered and logs at `LEVEL0_CHAIN_ENTRIES` answering
+  `LEVEL0_CHAIN_BARRIER`, which the interpreter resolves and never signals. `run_level0` dispatches
+  a process with an open chain to it (`Interpreter::step` and `send` too); the mode's step answers
+  `Step::ModeSwitch` once its chain has closed.
+- *The barriers (I.1, I.2).* In the chain mode a managed store is logged or buffered — a deferred
+  value resolving first (H.1) —; a store into a materialised frame's temporary, every `CreateBlock`,
+  `thisContext`, a non-local return, the issuing frame's return (the whole chain, D.1), a backward
+  jump that finds the code epoch moved, a transaction-local grant's wait, and every primitive but
+  the `Transactional` rows of the three storage categories and E.1's block rows
+  (`level0::level0_chain_barrier`) resolve the chain first; a closed chain re-executes the
+  instruction in the `Level0` mode (`exec`'s `Exec::Switch`), a barrier primitive's send is issued
+  again under a `Resend` frame (`Interpreter::level0_chain_park_send`). A `TransactionEffect` or a
+  `Conflict` met inside a primitive's function — through `primitives::fault`, `raise_fault`,
+  `retry_attempt_for` — is noted (`Interpreter.level0_chain_fault`) and handled the same way, so
+  the program never meets `TransactionEffectError` or a retry outside a transaction. An
+  irrevocable effect is a barrier primitive: the chain is released first (I.2).
+- *The resolution (D.1–D.4).* `Interpreter::level0_chain_resolve`: `#level0Resolving`, the
+  whole-chain validation without a lock (`tm::revalidate` over every unreleased segment's reads
+  from `first_write` on, and the code epoch), `#level0Validated`, then per live slot in issue order
+  an outcome waited for or helped as M8 does; a `Done` slot accepted and held `Resolved`
+  (`level0_accept_slot`), its segment released — `Tx::release_level0` (in `mt-authority/src/tm.rs`,
+  D.3: lock with the chain's age, validate the segment's reads after `first_write`, write back,
+  release at `NoTick`'s ordinary version; the shared regions' grants asked first as a commit asks
+  them), the label relabelled committed, the slot freed, the frontier advanced, `#level0Published`
+  — or, the validation having found the segment stale or the release failing, recovered with the
+  accepted result standing; a dropped callee (or a stale result) recovers its segment with the send
+  executed inline once. The recovery (`level0_chain_recover`): the undo entries from the layer's
+  mark replayed, the three logs truncated, the labels of the segment and every later one discarded,
+  every later slot dropped, the frame restored at the slot's rewind point — after the send with the
+  result in the receiver's place when the callee was accepted (the send decoded again for its next
+  `pc`), at the send otherwise —, then `#level0Recovered` and, for a send rewound to,
+  `#level0Rewound`, the chain closed.
+- *Cancellation and termination (D.8).* `level0_cancel` recovers the earliest unreleased segment
+  (cause `Cancelled`), its arrivals passes, before the delivery unwinds from that send;
+  `level0_end` undoes and discards an open chain's unreleased segments without a frame
+  (`level0_chain_end`), and `end_attempt_at_settlement` leaves a chain record to it.
+- *Progress (B.7).* `run_level0` asks `level0_chain_bound` where a quantum of the chain mode ends,
+  and `Executor::run_quanta` asks `level0_end_of_pick` where a pick would end in a yield (not at a
+  world stop): a chain with a buffered write is resolved once its owner has run
+  `LEVEL0_CHAIN_STEPS` steps since the quantum of its first buffered write, and at a pick's end
+  under the parallel executor (departure 6), any chain after four times the bound; a wait there
+  pushes a `ReExecute` frame and turns the yield into the park `level0_wait` handles.
+- *Weak slots (I.5).* `Process::trace` reports a process with an open chain as inside an attempt
+  (`note_inside_attempt`), and a segment's weak-slot store is an owned store, undo-logged.
+- *Counters and checkpoints (R.2, R.3).* The three checkpoints are arrived at; `segments`,
+  `released`, `recovered` and its causes, `writesReleased` and `resolvedByBound` counted where they
+  happen, `storesLogged`, `sharedReads` and `sharedWrites` from the logs' lengths before each
+  truncation and at the close.
+- *The model (N.3).* `crates/mt-conformance/tests/level0_chain_model.rs` (WS-D9.1's skeleton's
+  names): one chain of three segments over two locations — finding 15's shape, a segment that
+  writes nothing, a release of two writes — against an ordinary writer, a transactional reader, a
+  callee's drop and a cancellation; the properties S, N, F, L, W and T of N.3 hold (13 936 states
+  at the bound `scripts/check.sh` runs, 46 089 at the full bound), and the four seeded defects —
+  no validation, the empty-buffer shortcut, a recovery behind the frontier, the filter left
+  uncleared — are each caught. `level0_rows.rs`' five chain legs are written (WS-D9.1's skeletons).
+
+**B.6's audit ("to be verified").** `Heap::save` refuses while a label is open or undecided, a
+chain's unreleased segments included (no image is saved at run time); `note_inside_attempt` is
+extended to the chain (I.5); `RuntimeDiagnostics attempts` (`attempt_row`) leaves a chain record
+out, its slots listed as Level 0 attempts as before; the effect gate of `send_in` under
+`IN_ATTEMPT` does not run for the chain, whose mode has its own gate; the executor's label
+attachment attaches the innermost segment's label alone (`attach_attempt`, `detach_attempt`);
+`end_attempt_at_settlement` skips a chain record; the retry entries, `primitives::fault` and
+`raise_fault` turn a transaction's refusal or retry into the chain's barrier, and since the
+review's fixes the access itself flags every refusal and conflict on the record
+(`ChainMarks::barrier`), which the chain mode's send takes after any primitive's function
+(finding 1 below: `mt-facilities`' `mode_failed` turned the refusal into a failure into the
+method body, `failure.rs`' `refused` into an unreadable field). *Corrected by the review*: not
+every other reader of `Process.attempt` is reached through a barrier row. The rows the chain mode
+runs with an `InAttempt` column are `instVarAt`, `instVarAtPut`, `basicAt`, `basicAtPut`,
+`valueComplete`, `stringBuilderNextPut`, `stringBuilderNextPutAll`, `processName`,
+`contextTempAtPut`, `globalAt`, `sharedAt` and `sharedAtPut`; of them `processName`'s
+`refuse_other_process` tested `Process.attempt` for "inside a transaction" and signalled
+`TransactionEffectError` outside any (finding 2), and tests `Process.txn` now, as does the default
+lease's admission in `defaults.rs` (`create_default`, reached by a segment's allocation), which
+counts the chain's record as none. `failure.rs`' `field` and `bytes_of` keep their test: under the
+chain a locked cell's `Retry` reaches `retry_attempt`, whose guard makes it the chain's barrier.
+The rest — the ownership, plan, structured, family and exception primitives, `mt-tx`'s export,
+`unwind.rs`' cancellation of a doomed member, `local_grants.rs`' waits — belong to barrier rows or
+reach the same guard, and a context is never materialised in a chain (`CreateBlock` and
+`thisContext` are barriers), so `blocks.rs`' epoch test meets none.
+
+**Departures**, each decided conservatively:
+
+1. The mechanism is a module of its own, `mt_interp::level0_chain`, beside `level0.rs`, so that
+   WS-L2.3's and WS-L2.4's changes to `level0.rs` do not meet it.
+2. Only the innermost segment's label is open on the worker, the record's own label never: the
+   transactions' attachment would stack every label, and a release of the oldest would close the
+   labels above it.
+3. A candidate send under an open chain refuses an operand that an unreleased segment allocated
+   (`level0_chain_admits`), which B does not name: a helper's shell holding a reference into a
+   label a recovery discards would have the collector clear it (ADR-019 B.7's check).
+4. A layer's checkpoint keeps the per-process state's counts (mask depth, handlers, operand
+   height), not copies of its vectors, and the recovery asserts them in debug builds: a copy per
+   issue for an assertion was not worth its cost.
+5. Beside `Tx::release_level0` the TM gains `ReadSet::clear_filter`, `ReadSet::truncate` and
+   `RedoBuffer::newest`, the release's helpers (G's file, the one TM function O.2 gives WS-L
+   widened by three accessors).
+6. B.7's resolution as the owner gives its worker up applies under the parallel executor only:
+   under the reference executor every quantum and every seeded yield ends a pick, so it resolved
+   every chain the deterministic form's scripts order across a yield; the step bound alone keeps
+   progress there (a polling peer runs in the owner's stead, and the owner reaches the bound in its
+   own quanta). The step bound starts at the quantum of the first buffered write (the access cannot
+   see the process's steps), at most one quantum early.
+7. The chain's rules follow the record's kind, not the access's const alone: a primitive the
+   chain mode runs through its `fun_in_attempt` column builds `InAttempt`'s access over the chain
+   record, so `AttemptAccess` asks `attempt.kind` on its shared and owned-write paths — one compare
+   there for transactions too, the slice's finding against WS-D9.1's skeletons (a shared cell's
+   write set no `first_write`, and a later segment's stale read was released).
+8. R.1's `attemptsSnapshot` segment state (`#open`, `#released`, `#recovering`) and
+   `processesSnapshot`'s chain count are not built: the snapshots list a chain's slots as Level 0
+   attempts, as before (left to round 2's diagnostics, with `docs/web-tools.md`).
+9. `#level0Recovered`'s cause is in the counters (`recoveredBy…`), not in the arrival, whose record
+   carries no payload; the cancellation's arrivals are passes (D.8).
+10. Released layers stay in the record's `layers`, a prefix `ChainMarks.released` counts, so that
+    every slot's `layer` index stays valid until the chain closes.
+11. J.4 item 2's recovery lessons are not applied (WS-L2.3's), and the logs grow by plain pushes
+    under B.4's cap (WS-L2.4's `try_reserve`).
+
+**Findings.**
+
+1. *The mechanism, against WS-D9.1's skeletons* — departure 7; found by running
+   `LevelZeroPrefixTest` un-skipped, fixed before the merge of anything.
+2. *The skeletons* (applied by this slice as commits of their own in WS-D9's files, the
+   integrator's ruling): `Level0Fixture class >> slowPure:` was no candidate under ADR-022 H.2's
+   cost hint (three sends, no loop) and loops itself now; `Level0Fixture sumTo:thenDatumOf:` is no
+   candidate either, so F-34.3-128 (b)'s callee is `Level0Kernels class >> tallyAfterSumTo:`, which
+   a guard drops on every attempt (`Level0SegmentTest`'s drop legs, WS-D9.2's, need the same).
+   **The global-occurrence pattern is unsound under `broad`**: every process's resolution arrives
+   at `#level0Resolving`, `#level0Validated`, `#level0Published` and `#level0Recovered` — the
+   runner's, an actor's, the chains a body's own harness sends open before its region —, so
+   `Checkpoint await:` of one returns on a stray arrival and `assertPassOf:occurrence:…` counts
+   other processes' arrivals. `LevelZeroPrefixTest` now starts another process by a declared note
+   the script orders after the owner's checkpoint for the owner's role, holds the owner at its first
+   `#level0Published` until the write, and compares the role's passes (`passesOf:`); a held
+   checkpoint is traced when it passes. WS-D9.2 writes the rest that way in round 2.
+3. `Level0BarrierTest >> testAManagedStoreResolvesFirst` pinned restricted's order; under `broad`
+   a shared write is buffered, no barrier: the test follows the form (a commit of its own).
+4. The suite under `--level0=broad` takes about as long as under `--level0` on both executors
+   once B.7's pick-end rule was limited to the parallel executor (it cost the reference run 17 %).
+5. `MANYTALK_GC_STRESS=1` under the parallel executor times out three `Conformance-LevelZero`
+   tests at the 10 s limit, as a collection at every allocation slows any test; the gates' 97
+   passes on both executors.
+6. *A segment released before the chain's first write* cut its read range as
+   `max(mark, first_write)..next mark`, a start past its end when a later segment read before its
+   write; the slice panicked inside the release's allocation-free step. The range is empty now and
+   `Tx::release_level0` reads a reversed range as empty. No corpus test cuts such a range (the
+   suites under `broad` passed with it); `scripts/check.sh`'s debug run of the broad doit's test
+   found it, and that test and the release's unit test pin it.
+7. *The checkpoint trace's bound under `broad`* (the class of problem, for round 2). The session's
+   trace keeps the last 4096 passes (`mt-sched`'s `TRACE_LIMIT`, the oldest dropped). Under a
+   script each Level 0 issue arrives at about nine checkpoints under `broad` — `#level0Issued`,
+   `#level0Started`, `#level0Completed`, `#level0Accepted`, `#level0Published`, and
+   `#level0Resolving` and `#level0Validated` twice when the resolution waits for a running slot —
+   against about six under `--level0`, so a test that reads the trace (`arrivalsAt:`,
+   `passesOf:`) after heavy Level 0 work in its own process can lose its own passes. The 63-worker
+   soak met it once in 100 seeds: `TransactionTest >> testTheTranscriptDefersToTheCommit`, whose
+   `transcriptCountOf:` walked the soak's long Transcript in about 450 issues and evicted the
+   test's `#atomicRetrying`. The integrator's ruling: that helper counts inside
+   `RuntimeDiagnostics withoutLevelZeroDo:` (a commit of its own in `Kernel-Tests`), and neither
+   the mechanism nor `TRACE_LIMIT` changes in this slice. The candidate fixes, for WS-D9.2 and the
+   scheduler's owner to decide: (b) a resolution resumed after a wait arrives at
+   `#level0Resolving` and `#level0Validated` no more — two arrivals fewer per waiting issue, the
+   class of problem unchanged, and it departs from M8, whose re-executed resolution arrives at
+   `#level0Resolving` again; (c) the trace keeps the runtime-internal Level 0 passes only when the
+   installed script names them, or holds more passes — the class of problem gone, at the price of
+   changing what M8's tests read from the trace.
+   *The double arrival is D.1's as built*: a wait ends the resolution — the owner parks under a
+   `ReExecute` frame, as M8's does — and the instruction's re-execution is a new resolution, whose
+   step 1 validates the whole chain again (time has passed; D.2) and arrives at `#level0Validated`
+   again, after `#level0Resolving`, which M8 arrives at again the same way. D.1 does not say
+   whether a resumed resolution validates again; this slice reads "each resolve" as each
+   execution. WS-D9.2's tests therefore count a role's passes of the two from the observation
+   on, not exactly one per observation.
+
+**The review's fixes** (an independent read-only review of e21def18, the integrator's ruling of
+07:33; each with a test that fails before the fix):
+
+1. *A barrier inside a primitive reached the program.* The access answered the chain's barrier as
+   `TransactionEffect(LEVEL0_CHAIN_BARRIER)`, which only `primitives::fault`, `raise_fault` and
+   the retry entries noted; `mt-facilities`' `mode_failed` made it a failure into the method body
+   (`x at: 1` of a cell an earlier segment buffered signalled `SubscriptOutOfBounds`, a full log
+   under `at:put:` a `BoundaryViolation`). Now the access sets the record's flag at every refusal
+   and conflict on the chain's paths (`chain_refuse`, `chain_answer`), and the chain mode's send
+   takes it after the function, whatever the function answered (f10bd4b9, with finding 3).
+2. *`Process >> name` of another process signalled `TransactionEffectError` outside any
+   transaction*: `refuse_other_process` tested `Process.attempt`. It tests `Process.txn`; B.6's
+   audit above is corrected with the sweep (d2c7284d, its rule narrowed by N2 below; the test's
+   leg 53811ed2, its fixture `Level0Fixture class >> processNamed:` 55c60074).
+3. *A barrier after a primitive's first store kept the store and repeated the primitive*
+   (`stringBuilderNextPutAll` stored the byte count, then met the full logs at the character
+   count, and the send issued again appended twice: §23.7.3). The access counts the chain's
+   stores (`ChainMarks::stores`); a flagged call that stored, or that answered anything but a
+   failure or the faults' `Continue` (its receiver and arguments possibly gone), recovers the
+   chain from its frontier (`Interpreter::level0_chain_recover_frontier`, cause `Barrier`): the
+   frontier's slot accepted when done, dropped otherwise, every unreleased segment undone — a
+   segment's undo filter is its own, so its replay restores every unit it stored, the call's
+   included — and everything after the released prefix executed inline again. A call that stored
+   nothing is issued again after the resolution, as before. The test of findings 1–3,
+   `tests/level0.rs`' `a_barrier_inside_a_primitive_is_resolved_and_never_signalled_or_repeated`
+   (0cfa196d), failed before: `SubscriptOutOfBounds`, `BoundaryViolation`,
+   `TransactionEffectError`, and the builder's 7 for 4 at k = 4094.
+4. *The chain stayed open with every segment released* while an abandoned slot ran on another
+   worker, and a held `#level0Published` on B.7's path let the continuation buffer writes no
+   release covered: `level0_chain_released` closes the chain once every layer is released
+   (8edea8ce; its unit test builds that state and fails with the old condition).
+5. *B.7's mark* stayed set after the releases that published every buffered write: a release that
+   leaves none resets it, and the next buffered write starts it again (a time cost only;
+   6df3e926).
+
+Departures of the fixes: 12. finding 3 recovers from the frontier, not the innermost segment
+alone, so that nothing waits — the innermost's release order would make it wait for every earlier
+callee, with the primitive's stores in place meanwhile; the cost is the re-execution of the
+unreleased segments, for a barrier met after a store, which only full logs and a read of an
+earlier segment's buffered location inside a storing primitive cause. 13. R.1 names no cause for
+it: a `Barrier` recovery counts in `recovered` alone (the causes are R.1's, for round 2 to extend).
+
+*Finding 8 (for WS-L2.3's lessons)*: a stripe collision — another process's write of another
+location under the same stripe — fails a release as interference (`recoveredByInterference`),
+as a transaction's commit fails; the lessons should not count it as the site's interference.
+
+*Finding 9 (for round 2)*: in a method with a block of its own the temporaries live in a context,
+so the chain mode's store of a candidate's deferred result into one is a barrier (a deferred value
+never enters a heap object) and resolves the chain at once: such a doit opened one segment and
+released it before its next store (`storesLogged` 0). The review's other-process leg therefore
+takes its process from `Level0Fixture class >> processNamed:` (a commit of its own in WS-D9's
+fixture), so that the doit keeps its temporaries in its frame.
+
+*The re-check's notes* (the reviewer's verdict on 155d5b2f: findings 1–4 resolved, ready to
+merge). N1: the frontier recovery's fallbacks — no table, no live slot at the frontier, neither
+possible while a segment is unreleased — closed the chain without undoing its unreleased
+segments' stores; they assert in debug builds and replay from the first unreleased layer's mark
+first, as D.8's termination does (`level0_chain_undo_unreleased`). N2: `refuse_other_process`
+refused whenever `Process.txn` was set, a record or not, against the effect gate's rule; it
+refuses inside a transaction's record only (`txn` and `attempt` both), which the chain, never
+setting `txn`, is not. *Finding 10 (N3, for WS-D9.2)*: the checkpoint arrivals a primitive made
+before it met the barrier are made again when the frontier's recovery re-executes it, so a test
+counting passes there sees them twice. *Finding 11 (N3, for WS-L2.3)*: a `Dropped` frontier slot
+is freed by the frontier's recovery without `level0_count_drop`, so `liveAttempts` drifts and the
+predictor never learns the drop.
+
+*The flag-off path* (the review's list): the pick-end check of `Executor::run_quanta` is asked under
+`--level0=broad` only now, one load of the session's form at any other pick (4d85b7f2). What stays,
+outside `M::CHAIN` and the form, the likely cause of the `Plain` loop's +0.5 to 2.3 % beside the
+fifth instantiation's layout: `Process::trace`'s second test (after `txn`) at each collection's root
+tracing; `end_attempt_at_settlement`'s test of the record's kind at a settlement; the compare of the
+record's kind on the owned and shared access paths of flag-off transactions (not of `Plain`); and
+the layout — `Process.level0_spare` (8 bytes), the `Interpreter`'s two bools and `Attempt.chain`
+(`ChainMarks`, in the boxed record).
+
+**For round 2.** WS-L2.3: recovery lessons per site (J.4 item 2) — a thrashed site recovers
+segment after segment, each a re-execution, until then. WS-L2.4: `try_reserve` at every push of
+the chain's three logs and of `layers`; the injection point at `#level0Published` is
+`level0_chain_resolve_slots`' arrival after `level0_chain_release`; `recoveredByExhaustion` is
+counted by `RecoverCause`, which needs an `Exhausted` variant. WS-D9.2: finding 2's pattern; the
+trace recorder's release hook is `level0_chain_release`, its recovery hook `level0_chain_recover`.
+
+**Verification** (the release machine; main 4f15e502, WS-K12's merge, merged into the slice at
+7e02f282). `scripts/check.sh` under the measuring lock: on 97f754bf its debug run found finding 6;
+on 56b13453 `test_stage_plan.py`'s pinned skip counts still named the nine lines this slice removed
+(a0eb22f7, in WS-D9's file, updates them); green on 7e02f282 (05:11–05:32) and on b4eee48f, the
+final tree but for this paragraph's last words (06:41–07:01). The SUnit suite on 7e02f282, 1857
+tests each, none failing:
+
+| Build, form | Reference | Parallel (15 workers) |
+|---|---|---|
+| release, off | 1726 passed, 131 skipped | the same |
+| release, `--level0` | 1773 passed, 84 skipped | the same |
+| release, `--level0=broad` | 1782 passed, 75 skipped | the same |
+| fault injection, off | 1771 passed, 86 skipped | the same |
+| fault injection, `--level0` | 1818 passed, 39 skipped | the same |
+| fault injection, `--level0=broad` | 1827 passed, 30 skipped | the same |
+
+`broad` passes nine tests more than `--level0`: `LevelZeroPrefixTest`'s, un-skipped — `F-34.3-127`
+(one), `F-34.3-128` (two), `F-34.3-129` (one), `F-34.3-130` (four) and `R-23.7.5-01` (one); the
+other stage-8 skeletons keep their lines for WS-L2.3, WS-L2.4 and WS-D9.2. `tools/level0_diff.py
+results`: every outcome of both flagged forms on both executors, release and fault injection, the
+oracle's (5571 outcomes). The prefix tests over reference seeds 1..100 and parallel seeds 1..50
+(before the merge). `level0_rows`' five chain legs pass, and 11 of 11 under `MANYTALK_GC_STRESS=61`
+in release; `Conformance-LevelZero` under `--level0=broad` and `MANYTALK_GC_STRESS=97` over seeds
+1..5, 56 passed and 26 skipped on both executors; `level0_chain_model` 13 936 states at the bound
+`check.sh` runs and 46 089 at the full bound, its four seeded defects caught; `tests/level0.rs`'
+doits under both executors in debug and release.
+
+**The soak** (O.5; under `MEASURING` and `HOLD`, after 60 s of readings below 5 %): the stage-6
+soak's selection under `--parallel --workers 63 --level0=broad`, seeds 1..100, `--test-budget
+100`. On 7e02f282 (05:42–05:48) 1033 tests, 957 passed, 1 failed (finding 7), 75 skipped; on
+33df1c95, with the integrator's fix (06:33–06:39), 958 passed, 0 failed, 75 skipped.
+
+**The `Plain` loop** (C.6, L.3; slice M5.0's bench, the whole `run --eval` command, base and slice
+alternating, 7 runs each, each pairing after 60 s of quiet readings and closing below 5 %; base main
+4f15e502, slice 7e02f282, each binary built from an archive of its commit in its own target
+directory, each image by its own binary; SHA-256 L0 `cc38cf97` and `f2a4023f`, L1 `13359c0e` and
+`e3ec5a1f`). Medians, base against slice: at L0 2665 against 2697 ms on their own images (+1.2 %),
+2687 against 2701 ms over the base's image (+0.5 %), 2676 against 2711 ms over the slice's
+(+1.3 %); at L1 (`-C metadata=placement-1`, which moves `step::<Plain>`) 2669 against 2731 ms
+(+2.3 %). The slice is slower in all four pairings: inside the 2 to 6 % spread M8.0's notes measured
+within one build, but not shown to be noise, and the image pairings put the effect in the binary.
+Every change of the slice on the step and send paths stands behind the mode's constant `M::CHAIN`,
+false for `Plain`; the likely cause, a hypothesis, is the fifth instantiation's effect on the
+layout. The integrator carries it into round 2 as a watch item: WS-P6.2 reads the flag-off rows at
+both layouts on the merged tree, and L.4 decides there.
+
+**`level0_costs`** (L.1; measured with WS-P6.1's branch bench, fd7b93ea, which is not the binding
+table — WS-P6.2's is —; 15 workers, 5 runs, the rows narrowed): `segment`, 100 µs bodies with owned
+instance-variable stores between the sends, `broad` 3.13× (n = 4, one store), 3.26× (n = 4, ten),
+4.85× (n = 8, one) and 4.76× (n = 8, ten) against the flag off, `restricted` 0.96× to 1.03×;
+`release`, 10 µs bodies, `broad`'s time 0.75 (two segments, no write), 0.95 (two of ten writes),
+0.54 (eight, none; `restricted` 0.53) and 0.65 (eight of ten; `restricted` 1.05) of the flag off's,
+no recovery, and the bound resolving chains in the rows with writes (`resolvedByBound`).
+
+**Verification of the review's fixes.** `scripts/check.sh` green on 155d5b2f under the measuring
+lock (08:13–08:34); N1 (c50d0f7c) and N2 (e86a4678) came after it, and the branch's last commit
+is checked again before the merge. On e86a4678 the suite's counts are the table's above, both
+executors, release and fault injection, none failing, and `level0_diff.py results` finds every
+outcome the oracle's (5571). One hold (08:34–08:44, `MEASURING` and `HOLD`, each part after 60 s
+of quiet readings), on 155d5b2f's builds: the 63-worker soak — the stage-6 selection under
+`--level0=broad`, seeds 1..100 — 958 passed, 0 failed, 75 skipped (08:36–08:42); the `Plain` loop
+at L0 over their own images, 7 runs each, base main 4f15e502 against the slice (SHA-256 `cc38cf97`
+and `fa19eb86`), medians 2712 against 2726 ms (+0.5 %), the closing reading 2.25 %.
+
+No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-L2.4 (ADR-028, 2026-11-08)
+
+Slice WS-L2.4 (F.1–F.3, B.3, B.4, J.3, R.1's `recoveredByExhaustion`; D74) on main 0c22d5e7, M9's
+round 2, merging first in it (O.5): the chain's mandatory resources and `X-27.6.10-06`'s injection
+point. With the flag off every path is the release's, and under `--level0` but for one
+out-of-line call at a candidacy inside `withoutLevelZeroDo:` (two relaxed loads, the candidacy's
+one addition, made while `Process.level0_off` is not 0): the reservations stand on the chain's
+paths alone, and the injection point and the allocation's check compile into the fault-injection
+build only (`mt_ledger::is_available()`, a constant, and `#[cfg(feature = "fault-injection")]`).
+
+**What was built.**
+
+- *Every log entry reserved before its access (F.1, B.4).* On the chain's paths of `AttemptAccess`
+  — its own mode's and a primitive's `InAttempt` column's over the chain's record — an owned store
+  reserves its undo entry before the store (`UndoLog::try_reserve`, new), a shared write its redo
+  entry and the index the entry would need (`RedoBuffer::try_reserve`, new in
+  `mt-authority/src/tm.rs`: an index that must grow is grown there, fallibly, and rebuilt, so that
+  the buffering allocates nothing), a byte or word unit's write both; the read set's entry is
+  reserved inside `Tx::read`, as ADR-020 F.6 built it (`ReadSet::record`, `Conflict::Exhausted`),
+  which the chain's access already flags as a barrier (`chain_answer`). An entry that cannot be had
+  answers `LEVEL0_CHAIN_BARRIER` as B.4's cap does (`chain_room_undo`, `chain_room_redo`): the
+  chain resolved, the access made in the `Level0` mode as ordinary execution.
+- *The issue's resources (F.1, B.3).* `Interpreter::level0_chain_secure`, where WS-L2.1 secured the
+  ids: the label's id and, at the chain's opening, the record's; the record itself — the process's
+  spare, made now when it has none —; the layer's room, reserved at the chain's opening too (on the
+  spare), where WS-L2.1 reserved it only in an open chain; and the slot's rewind point, the frame's
+  temporaries and the operands from the receiver up (`Level0Table::reserve_snapshot`, new). What
+  cannot be had makes the send inline.
+- *The injection point (F.2).* In `level0_chain_resolve_slots`, after `level0_chain_released`:
+  `Interpreter::level0_chain_published` asks `Ledger::check` at `afterLevel0EffectPublished` for the
+  admission class while a governor is installed (`mt_ledger::has_governor`), before the
+  `#level0Published` arrival. Answered failed with an unreleased segment left, the progress-capable
+  path (`level0_chain_exhausted`): every unreleased segment recovered from the frontier — the
+  frontier's slot accepted when its callee is done in the current epoch, its result standing (D.4
+  step 5), abandoned otherwise with its send rewound to — under the new cause
+  `RecoverCause::Exhausted` (`recoveredByExhaustion`), and candidacy suppressed for the process
+  until the frame that issued that slot returns: `Process.level0_off` raised by one, the frame kept
+  in the table (`Level0Table`'s `exhausted`), the count lowered at the first candidacy after that
+  frame has returned (`level0_chain_suppression_over`, at the head of `level0_candidacy`). The
+  released write stands, published once; the suffix re-executes as ordinary execution; the program
+  answers the reference result. A hold at `#level0Published` notes the exhaustion in the record
+  (`ChainMarks::exhausted`), which the resolution's next execution takes before anything else.
+  WS-L2.1's frontier recovery is shared (`level0_chain_recover_from_frontier`, cause `Barrier` or
+  `Exhausted`).
+- *The application class (F.2).* Otherwise the release arms the process's application check
+  (`Level0Table`'s `application_check`), candidacy suppressed while it is armed; the process's next
+  application allocation — `Interpreter::alloc` of a request not the runtime's, the process's own,
+  no chain open — takes it, lifts the suppression and asks the governor at the same point for the
+  application class (`level0_application_check`); a failure answers `AllocFault::HeapExhausted`,
+  which the allocating primitive's send signals as `ResourceExhausted` at its position
+  (`primitive_error`, ADR-018 C.6): after the published prefix, nothing retracted.
+- *The tests.* `ConformanceLevel0ExhaustionTest`'s two legs (`X-27.6.10-06`, `F-34.3-142`) lost
+  their skip lines and `tools/tests/test_stage_plan.py` its count of them (a commit of its own in
+  WS-D9's files, with the class's and the package's comments); unit tests of `RedoBuffer`'s
+  reservation (`a_reservation_grows_the_entries_and_the_index_before_the_write_it_covers`) and of
+  the table's new parts; and `crates/manytalk/tests/level0.rs`' fault-injection doit
+  (`an_exhaustion_after_a_release_keeps_the_prefix_and_ends_its_suppression_with_its_frame`, run by
+  `cargo test -p manytalk --features fault-injection --test level0`): both classes on both
+  executors, a suffix whose third candidate send issues no segment again, and the same calls after
+  the governor's extent opening chains and allocating again.
+
+**"To be verified."** None of the record's items names WS-L2.4. Two readings, recorded: (1) F.1's
+"when it fails after a release, it takes the progress-capable non-speculative path of F.2" is read
+for the injected failure: a reservation that fails at any time, after a release too, makes the
+access a barrier as B.4 says — the barrier's resolution releases what validates and recovers what
+does not, which preserves the prefix as well —, and F.2's path is the injection point's. (2) F.2's
+"until the frame that issued the slot returns or the next resolution": the suppression ends when
+that frame returns. A process whose candidacy is suppressed issues no slot, so no resolution of a
+segment of its own can come first — the slots the exhaustion dropped are settled, never accepted
+(D.4 step 3) —, and the frame's return is the one condition built.
+
+**Departures**, each decided conservatively:
+
+1. The record's allocation stays a `Box`: Rust's standard library has no stable fallible `Box`
+   (`Box::try_new` is `allocator_api`'s) and `mt-interp` and `mt-process` use no `unsafe`. It is
+   made before the issue, once per process, and kept in the spare from then on, so B.3's "a failed
+   allocation makes the send inline" holds for what grows with the program — the logs, the layers,
+   the rewind point —; the shell's `Box<Process>`, restricted Level 0's (ADR-022 C.2), likewise.
+2. The point is consulted only while a governor is installed, and before the `#level0Published`
+   arrival, so that a held arrival defers the recovery instead of skipping the consultation. A
+   failure injected at a chain's last release recovers nothing: no unreleased segment is left, no
+   bookkeeping of the chain to fail, nothing to preserve beyond the released prefix.
+3. The application class's check is armed at the release and asked at the allocation, not asked at
+   the release: so a failure never outlasts the governor's extent or reaches an allocation of
+   another test. Candidacy is suppressed while it is armed, so that the next application allocation
+   is the continuation's own in ordinary execution (`ArrayedCollection class >> new:` would
+   otherwise be a candidate whose allocation a shell makes). An allocation a later chain's segment
+   makes leaves it armed — only after a held `#level0Published` on B.7's path does the continuation
+   run on in a chain with the check armed.
+4. `RedoBuffer::try_reserve` is a fourth accessor in the TM's file (G's), beside WS-L2.1's three
+   (its departure 5), a commit of its own; no existing path of the TM changes.
+
+**Findings.**
+
+1. *The predictor over seeds under the reference executor* (for WS-L2.3). Over several seeds of one
+   session under `--reference --level0=broad`, `ConformanceLevel0ExhaustionTest` fails "the
+   injection point #afterLevel0EffectPublished was never reached" from the third seed of the
+   application leg or the fifth of the admission leg: the reference executor's zero-overlap lessons
+   (every attempt helped or waited for by its owner) accumulate across the seeds — four in a row
+   suppress `slowPure:` —, and no chain opens. Single-seed runs pass on both executors, and the
+   parallel executor passes 300 seeds; J.4 item 3's reset between the runner's seeds (WS-L2.3) is
+   what lets the row run over reference seeds. The stage-8 gate runs the row in the fault-injection
+   soak under the parallel executor (N.4 step 3) and the reference suite at seed 1.
+2. WS-L2.1's finding 11 (a `Dropped` frontier slot freed by the frontier recovery without
+   `level0_count_drop`) is in the shared frontier recovery, which the exhaustion's path calls too;
+   left to WS-L2.3, as ruled.
+
+**Verification** (the release machine; the code as of fdfdd976 — the later commits change
+documentation only —, the binaries built from it). `scripts/check.sh` under the measuring lock: on
+8914cbdf its rustdoc refused a public documentation's link to a private item (83d0ff14, 81010edd
+fix it); green on 81010edd (10:34–10:54), the final tree but for this paragraph's last words. The
+SUnit suite, 1857 tests each, none failing:
+
+| Build, form | Reference | Parallel (15 workers) |
+|---|---|---|
+| release, off | 1726 passed, 131 skipped | the same |
+| release, `--level0` | 1773 passed, 84 skipped | the same |
+| release, `--level0=broad` | 1782 passed, 75 skipped | the same |
+| fault injection, off | 1771 passed, 86 skipped | the same |
+| fault injection, `--level0` | 1818 passed, 39 skipped | the same |
+| fault injection, `--level0=broad` | 1829 passed, 28 skipped | the same |
+
+The fault-injection build under `broad` passes two tests more than after WS-L2.1, row 6's. Every
+§27.6.10 row's test (`Conformance-Exhaustion`, 29 tests, the 19 of `F-34.3-142` among them) in the
+fault-injection build: 27 passed and row 6's two skipped without the flag and under `--level0`, all
+29 passed under `--level0=broad`, on both executors; over seeds 1..300 the same under the parallel
+executor without the flag and under `broad`, and under the reference executor without the flag,
+while under `--reference --level0=broad` row 6's two fail from the seeds finding 1 names.
+`tools/level0_diff.py results` over the eight flagged runs against the oracle (`--reference`
+without the flag, the fault-injection build's beside it): 14 856 outcomes and 260 traces, none
+disagreeing (`--require-passing Level0WorkloadTest` names only WS-D9.2's four skeletons, which
+skip until it merges). `level0_chain_model` 13 936 states at the bound `check.sh` runs and 46 089
+at the full bound, its four seeded defects caught; `level0_rows`' eleven legs pass;
+`tests/level0.rs` under `--features fault-injection` passes its five tests on both executors.
+
+No process of the slice is left running and no lock of it is held.
+
 ## Implementation notes of slice WS-P6.1 (ADR-028, 2026-11-08)
 
 Slice WS-P6.1 (O.2's WS-P6, round 1, size S) built `level0_costs`' six sections of L.1 and the

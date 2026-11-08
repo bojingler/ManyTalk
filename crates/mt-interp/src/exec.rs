@@ -99,6 +99,11 @@ enum Exec {
     /// back to it, and the process parks on `WaitReason::Checkpoint` under a `ReExecute` frame,
     /// executing the instruction again after the release.
     Level0Hold(mt_core::CheckpointId),
+    /// Broader Level 0's chain was resolved before the instruction and closed (ADR-028 B.5, D.1
+    /// step 3; slice WS-L2.1): the instruction is not executed, its `pc` goes back to it, and the
+    /// step answers `Step::ModeSwitch`, so that it executes again in the `Level0` mode — as
+    /// ordinary execution, every segment released.
+    Switch,
     /// Control transferred; the step result.
     Control(Step),
 }
@@ -109,6 +114,12 @@ pub(crate) fn step<M: Mode>(
     heap: &mut Heap,
     process: &mut Process,
 ) -> Step {
+    // ADR-028 B.3, B.5 (slice WS-L2.1): the chain mode runs a process with an open chain only — a
+    // step that closed it inside its own transfer (a cancellation's unwind, D.8) left the loop in
+    // this mode, and the next dispatch goes back to the `Level0` mode.
+    if M::CHAIN && !process.level0_chain_open() {
+        return Step::ModeSwitch;
+    }
     process.steps += 1;
     match process.state {
         ProcessState::Finished(v) => return Step::Done(v),
@@ -152,6 +163,11 @@ pub(crate) fn step<M: Mode>(
         Exec::Level0Hold(id) => {
             process.frames[fi].pc = pc as u32;
             return interp.level0_park_checkpoint(process, id);
+        }
+        Exec::Switch => {
+            process.frames[fi].pc = pc as u32;
+            process.steps -= 1;
+            return Step::ModeSwitch;
         }
         Exec::Control(step) => return step,
     }
@@ -216,15 +232,77 @@ fn level0_resolution(
 }
 
 /// A barrier of the `Level0` mode (ADR-022 E.1 rows 8, 10, 11): every live slot resolved before
-/// the instruction's first effect. Compiled away in every other mode.
+/// the instruction's first effect. Compiled away in every other mode. In the `Level0Chain` mode
+/// (ADR-028 I.1) the chain is resolved — released or recovered — and the instruction executes
+/// again in the `Level0` mode ([`chain_barrier`]).
 #[inline(always)]
 fn level0_barrier<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
 ) -> Option<Exec> {
+    if M::CHAIN {
+        return Some(chain_barrier(interp, heap, process));
+    }
     if M::LEVEL0 && level0_live(process) {
         level0_resolution(interp, heap, process, 0)
+    } else {
+        None
+    }
+}
+
+/// A barrier of the `Level0Chain` mode (ADR-028 D.1, I.1; slice WS-L2.1): the whole chain resolved
+/// before the instruction's first effect. Closed — every segment released —, the instruction
+/// executes again in the `Level0` mode ([`Exec::Switch`]); a segment recovered, the frame stands
+/// at a rewind point and the instruction is abandoned (`Step::ModeSwitch`); a callee without an
+/// outcome is waited for and a hold parks, as the `Level0` mode's resolution does.
+#[cold]
+#[inline(never)]
+fn chain_barrier(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process) -> Exec {
+    use crate::level0_chain::ChainResolution as R;
+    match interp.level0_chain_resolve(heap, process) {
+        R::Closed | R::Again => Exec::Switch,
+        R::Recovered => Exec::Control(Step::ModeSwitch),
+        R::Wait(slot) => Exec::Level0Wait(slot),
+        R::Hold(id) => Exec::Level0Hold(id),
+    }
+}
+
+/// Whether `fault`, met by an access of the `Level0Chain` mode, is a barrier of the chain rather
+/// than a fault of the program (ADR-028 B.4, B.5, C.2): a refusal meant for a transaction — the
+/// chain's own [`crate::transactions::LEVEL0_CHAIN_BARRIER`] among them — or a read that could no
+/// longer be made consistent. `false` in every other mode.
+#[inline(always)]
+fn chain_fault<M: Mode>(fault: AccessFault) -> bool {
+    M::CHAIN
+        && matches!(
+            fault,
+            AccessFault::TransactionEffect(_) | AccessFault::Conflict(_)
+        )
+}
+
+/// [`chain_fault`] for a mode's fault.
+#[inline(always)]
+fn chain_mode_fault<M: Mode>(fault: &mt_authority::ModeFault) -> bool {
+    M::CHAIN
+        && matches!(
+            fault,
+            mt_authority::ModeFault::Conflict(_)
+                | mt_authority::ModeFault::Access(AccessFault::TransactionEffect(_))
+        )
+}
+
+/// The `Level0Chain` mode's resolution before a store of a deferred reference (ADR-028 H.1,
+/// C.1): a managed store is no barrier in the chain, but a deferred reference never enters a heap
+/// slot, so a store of one resolves the chain first. Compiled away in every other mode.
+#[inline(always)]
+fn chain_store<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+) -> Option<Exec> {
+    if M::CHAIN && process.stack.last().is_some_and(|o| o.is_deferred()) {
+        Some(chain_barrier(interp, heap, process))
     } else {
         None
     }
@@ -247,6 +325,9 @@ fn level0_operands<M: Mode>(
         .iter()
         .any(|o| o.is_deferred())
     {
+        if M::CHAIN {
+            return Some(chain_barrier(interp, heap, process));
+        }
         level0_resolution(interp, heap, process, 0)
     } else {
         None
@@ -303,8 +384,15 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
+                // ADR-028 I.1 row 4: a wait inside the chain is a barrier.
+                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Fault(f)) => {
                     // ADR-022 B.2 (slice WS-L1.1): inside a speculative attempt a sealed class-side
                     // slot — code metadata a modification rebinds, with the epoch compared first —
@@ -366,6 +454,9 @@ fn exec<M: Mode>(
                             Ok(v) => {
                                 process.stack.push(v);
                                 Ok(Exec::Next)
+                            }
+                            Err(fault) if chain_mode_fault::<M>(&fault) => {
+                                Ok(chain_barrier(interp, heap, process))
                             }
                             Err(fault) => Ok(Exec::Control(interp.raise_fault(
                                 heap,
@@ -452,8 +543,14 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
+                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Fault(f)) => Ok(Exec::Control(interp.raise_fault(
                     heap,
                     process,
@@ -495,8 +592,14 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::StoreReceiverVariable(n) | I::PopStoreReceiverVariable(n) => {
-            // ADR-022 E.1 row 10: a managed store of the continuation resolves first.
-            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+            // ADR-022 E.1 row 10: a managed store of the continuation resolves first. ADR-028 C.1,
+            // I.1: in the chain it is logged in place (or buffered, a class-side `var` slot), a
+            // deferred value resolving first.
+            if M::CHAIN {
+                if let Some(e) = chain_store::<M>(interp, heap, process) {
+                    return Ok(e);
+                }
+            } else if let Some(e) = level0_barrier::<M>(interp, heap, process) {
                 return Ok(e);
             }
             let pops = matches!(instruction, I::PopStoreReceiverVariable(_));
@@ -518,8 +621,14 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
+                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Fault(f)) => {
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
@@ -568,6 +677,11 @@ fn exec<M: Mode>(
                             location,
                             value,
                         );
+                        if let Err(fault) = &written
+                            && chain_mode_fault::<M>(fault)
+                        {
+                            return Ok(chain_barrier(interp, heap, process));
+                        }
                         if pops {
                             process.stack.pop();
                         }
@@ -612,8 +726,13 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::StoreOuterTemporary { level, index } | I::PopStoreOuterTemporary { level, index } => {
-            // ADR-022 E.1 row 10.
-            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+            // ADR-022 E.1 row 10. ADR-028 C.1: in the chain an older context's slot is logged in
+            // place, a deferred value resolving first.
+            if M::CHAIN {
+                if let Some(e) = chain_store::<M>(interp, heap, process) {
+                    return Ok(e);
+                }
+            } else if let Some(e) = level0_barrier::<M>(interp, heap, process) {
                 return Ok(e);
             }
             let pops = matches!(instruction, I::PopStoreOuterTemporary { .. });
@@ -637,6 +756,9 @@ fn exec<M: Mode>(
                 Err(AccessFault::NoSuchSlot | AccessFault::Immutable) => {
                     return Err(VmError::Layout("outer temporary store"));
                 }
+                Err(f) if chain_fault::<M>(f) => {
+                    return Ok(chain_barrier(interp, heap, process));
+                }
                 Err(f) => {
                     if pops {
                         process.stack.pop();
@@ -655,8 +777,13 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::StoreGlobal(n) | I::PopStoreGlobal(n) => {
-            // ADR-022 E.1 row 10.
-            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+            // ADR-022 E.1 row 10. ADR-028 C.2: in the chain a `var` binding's value is buffered, a
+            // deferred value resolving first.
+            if M::CHAIN {
+                if let Some(e) = chain_store::<M>(interp, heap, process) {
+                    return Ok(e);
+                }
+            } else if let Some(e) = level0_barrier::<M>(interp, heap, process) {
                 return Ok(e);
             }
             let pops = matches!(instruction, I::PopStoreGlobal(_));
@@ -680,8 +807,14 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
+                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
+                    Ok(chain_barrier(interp, heap, process))
+                }
                 Err(Denied::Fault(f)) => {
                     if pops {
                         process.stack.pop();
@@ -869,6 +1002,11 @@ fn exec<M: Mode>(
                     RetryWait::None,
                 )));
             }
+            // ADR-028 B.5, C.3: the chain's backward jump that finds the code epoch moved resolves
+            // at once — its unreleased segments are recovered.
+            if M::CHAIN && interp.level0_chain_epoch_moved(process) {
+                return Ok(chain_barrier(interp, heap, process));
+            }
             process.frames[fi].pc -= u32::from(d);
             Ok(Exec::Next)
         }
@@ -881,9 +1019,15 @@ fn exec<M: Mode>(
                     .level0
                     .as_ref()
                     .is_some_and(|table| table.has_live_issuer_from(fi as u32))
-                && let Some(e) = level0_resolution(interp, heap, process, fi as u32)
             {
-                return Ok(e);
+                // ADR-028 D.1: under the chain the issuing frame's return resolves the whole chain
+                // — a later segment is released only after every earlier one.
+                if M::CHAIN {
+                    return Ok(chain_barrier(interp, heap, process));
+                }
+                if let Some(e) = level0_resolution(interp, heap, process, fi as u32) {
+                    return Ok(e);
+                }
             }
             let v = pop(process)?;
             Ok(Exec::Control(interp.return_from_top(heap, process, v)))

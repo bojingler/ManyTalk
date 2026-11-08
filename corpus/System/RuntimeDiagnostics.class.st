@@ -109,14 +109,17 @@ whole-execution refinement guarantee and must not make decisions meant to have r
 semantics from them; turning candidacy off changes no reference semantics, since both runs are
 reference executions.
 
-M9 (ADR-028 A.2, R.1, R.3; slice M9.0): under manytalk --level0=broad, broader Level 0's flag
-beside --level0, levelZeroMode answers #broad — the session runs restricted Level 0 as under
---level0 until slice WS-L2.1 builds the chain of segments over the continuation —, and levelZero's
+M9 (ADR-028 A.2, R.1, R.3; slices M9.0 and WS-L2.1): under manytalk --level0=broad, broader Level
+0's flag beside --level0, levelZeroMode answers #broad — the session runs restricted Level 0 whose
+continuation runs on past stores as a chain of segments, released or recovered at resolution —,
+and levelZero's
 record goes on after liveAttempts with the chain's counts { ... segments. released. recovered.
 recoveredByInterference. recoveredByDrop. recoveredByEpoch. recoveredByAuthority.
 recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. sharedWrites.
-writesReleased. resolvedByBound }, 29 fields in all, every new count 0 until WS-L2.1. They are
-implementation observations under this comment's rule as the others are (§21.6, §31).
+writesReleased. resolvedByBound }, 29 fields in all, counted since slice WS-L2.1 and 0 without
+--level0=broad — recoveredByExhaustion since slice WS-L2.4, the recoveries of the fault-injection
+build's exhaustion after a release (ADR-028 F.2). They are implementation observations under this
+comment's rule as the others are (§21.6, §31).
 
 M8, the workers (ADR-021 D.7, ADR-022 J row 9 and L.5 as amended by the owner's decision D43;
 slice WS-E9.2): each worker publishes the process it runs, a relaxed word read by these
@@ -254,7 +257,9 @@ RuntimeDiagnostics class >> levelZero [
 	recoveredByCancellation, recoveredByExhaustion, storesLogged, sharedReads, sharedWrites,
 	writesReleased, resolvedByBound: the segments opened, released and recovered, the recoveries by
 	cause, the owned stores logged, the shared reads recorded and writes buffered, the writes
-	released, the chains resolved by the bound on a buffered write —, each 0 until slice WS-L2.1.
+	released, the chains resolved by the bound on a buffered write —, counted since slice WS-L2.1
+	(recoveredByExhaustion since WS-L2.4: the fault-injection build's exhaustion after a release,
+	ADR-028 F.2), each 0 without manytalk --level0=broad.
 	Outside the Level 0 refinement guarantee (§21.6)."
 	<primitive: #level0Stats>
 	self primitiveFailed

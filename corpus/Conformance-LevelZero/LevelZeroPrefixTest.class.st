@@ -42,7 +42,14 @@ skips, naming the slice it waits for — WS-L2.1, the chain (B, C, D, E) —, wh
 when it merges, adjusting what the mechanism as built asks of a script (as WS-L1.1 and WS-L1.2
 adjusted WS-D8.1's). The reference order on the trace recorder's log (K.2) is WS-D9.2's, beside
 these tests. The bodies are class-side, so that no block sent to a boundary operation captures the
-test case; each issuing process is named for its role (Level0Case)."
+test case; each issuing process is named for its role (Level0Case).
+
+Adjusted by WS-L2.1 when it removed the skip lines (the integrator's ruling): under --level0=broad
+every process's resolution arrives at the chain's checkpoints — the runner's, an actor's, the
+chains a body's own harness sends open before its region —, so another process is started by a
+note the script orders after the owner's checkpoint for the owner's role, never by Checkpoint
+await: of a Level 0 name, and the order assertions compare the role's passes (passesOf:), never
+the global trace's occurrences of a Level 0 name."
 Class {
 	#name : #LevelZeroPrefixTest,
 	#superclass : #Level0Case,
@@ -85,17 +92,17 @@ LevelZeroPrefixTest class >> incrementAs: aRole input: input anotherInput: anoth
 
 { #category : #bodies }
 LevelZeroPrefixTest class >> droppedSecondAs: aRole input: input anotherInput: anotherInput x: x y: y [
-	"F-34.3-128 (b)'s process A: slot 2's callee reads the datum of an ordinary object of A's own —
-	a guard inside its attempt (ADR-022 B.2) —, so slot 2 is dropped after segment 1's release and
-	segment 2 recovered; the send then runs inline once and the suffix after it again. Answers f + g,
-	1 + 125251."
-	| guard ending f r g s answer |
-	guard := Level0Fixture datum: 1.
+	"F-34.3-128 (b)'s process A: slot 2's callee, Level0Kernels tallyAfterSumTo:, reads the shared
+	cell Tally after its loop — a guard inside its attempt (ADR-022 B.2, C.4) —, so slot 2 is
+	dropped after segment 1's release and segment 2 recovered; the send then runs inline once and
+	the suffix after it again. Answers f + g, 1 + 125257. (Level0Fixture sumTo:thenDatumOf: is no
+	candidate under ADR-022 H.2's cost hint — three sends, no loop —, so it never drops.)"
+	| ending f r g s answer |
 	ending := self begin: aRole.
 	f := Level0Fixture slowPure: 1.
 	r := input at: 1.
 	x at: 1 put: (x at: 1) + r.
-	g := Level0Fixture sumTo: 500 thenDatumOf: guard.
+	g := Level0Kernels tallyAfterSumTo: 500.
 	s := anotherInput at: 1.
 	y at: 1 put: r * 100 + s.
 	answer := f + g.
@@ -104,21 +111,24 @@ LevelZeroPrefixTest class >> droppedSecondAs: aRole input: input anotherInput: a
 ]
 
 { #category : #bodies }
-LevelZeroPrefixTest class >> write: aStorage value: anInteger after: aCheckpoint noting: aNote [
-	"Process B: parked until A arrives at aCheckpoint (held there by the script), it writes
-	anInteger into aStorage — an ordinary write, established at once — and notes aNote, which
-	releases A."
-	Checkpoint await: aCheckpoint.
+LevelZeroPrefixTest class >> write: aStorage value: anInteger afterNoting: aStart noting: aNote [
+	"Process B: it notes aStart, which the script orders after A's arrival at one of the chain's
+	checkpoints — for A's role, where A is held —, then writes anInteger into aStorage — an
+	ordinary write, established at once — and notes aNote, which releases A. Not Checkpoint
+	await: of a Level 0 name: under --level0=broad every process's resolution arrives at the
+	chain's checkpoints, so an await of one returns on any of them (slice WS-L2.1's adjustment)."
+	Checkpoint reach: aStart.
 	aStorage at: 1 put: anInteger.
 	Checkpoint reach: aNote.
 	^ aNote
 ]
 
 { #category : #bodies }
-LevelZeroPrefixTest class >> writeInput: input anotherInput: anotherInput after: aCheckpoint noting: aNote [
-	"F-34.3-129's process B: after A's first release it writes input := 99 — a later write to a
-	location whose read is established — and anotherInput := 20, then notes aNote."
-	Checkpoint await: aCheckpoint.
+LevelZeroPrefixTest class >> writeInput: input anotherInput: anotherInput afterNoting: aStart noting: aNote [
+	"F-34.3-129's process B: after A's first release — aStart, ordered after it by the script — it
+	writes input := 99 — a later write to a location whose read is established — and anotherInput
+	:= 20, then notes aNote."
+	Checkpoint reach: aStart.
 	input at: 1 put: 99.
 	anotherInput at: 1 put: 20.
 	Checkpoint reach: aNote.
@@ -126,15 +136,16 @@ LevelZeroPrefixTest class >> writeInput: input anotherInput: anotherInput after:
 ]
 
 { #category : #bodies }
-LevelZeroPrefixTest class >> watch: x noting: aNote [
-	"F-34.3-128's watcher: once A has released segment 1 (#level0Published) it reads x and notes
-	aNote; once A has recovered segment 2 (#level0Recovered) it reads x again. Answers both
-	readings as a read-only Array."
+LevelZeroPrefixTest class >> watch: x starting: aStart noting: aNote again: anAgain [
+	"F-34.3-128's watcher: once A has released segment 1 — aStart, which the script orders after
+	A's #level0Published — it reads x and notes aNote; once A has recovered segment 2 — anAgain,
+	ordered after A's #level0Recovered — it reads x again. Answers both readings as a read-only
+	Array."
 	| first second |
-	Checkpoint await: #level0Published.
+	Checkpoint reach: aStart.
 	first := x at: 1.
 	Checkpoint reach: aNote.
-	Checkpoint await: #level0Recovered.
+	Checkpoint reach: anAgain.
 	second := x at: 1.
 	^ (Array with: first with: second) asReadOnlyCopy
 ]
@@ -216,16 +227,17 @@ LevelZeroPrefixTest >> cell: anInteger [
 { #category : #tests }
 LevelZeroPrefixTest >> testWholeCandidateValidationDoesNotProtectTheSuffix [
 	<conforms: 'F-34.3-127'>
-	| input anotherInput x y before script var answer var written after |
+	| input anotherInput x y before script var answer var written after passes |
 	"§34.3 F-34.3-127, order interferenceAfterValidation (§23.7.1, §36; ADR-028 D.1, D.2): A's chain
-	of two segments is validated whole (#level0Validated) and held there while B writes
-	anotherInput := 20, the location segment 2 read. Validation is not publication: segment 1 is
-	released (#level0Published; its read of input preceded the chain's first buffered write and
-	stands where it was made, D.3 step 2), and segment 2's release validates its read again, finds
-	it stale and fails, so the segment is recovered (#level0Recovered, cause interference) and never
-	released with its read of 10; the suffix re-executes, reads 20 and writes y := 420. The final
-	state is the one D.7's order explains — x 4, y 420, never 410."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
+	of two segments is validated whole (#level0Validated); B writes anotherInput := 20, the
+	location segment 2 read, after that validation and before segment 2's release — started by a
+	note the script orders after A's validation, A held after segment 1's release until B's write.
+	Validation is not publication: segment 1 is released (#level0Published; its read of input
+	preceded the chain's first buffered write and stands where it was made, D.3 step 2), and segment
+	2's release validates its read again, finds it stale and fails, so the segment is recovered
+	(#level0Recovered, cause interference) and never released with its read of 10; the suffix
+	re-executes, reads 20 and writes y := 420. The final state is the one D.7's order explains — x
+	4, y 420, never 410."
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	input := self cell: 4.
@@ -235,12 +247,15 @@ LevelZeroPrefixTest >> testWholeCandidateValidationDoesNotProtectTheSuffix [
 	before := RuntimeDiagnostics levelZero.
 	script := ScheduleScript named: #interferenceAfterValidation.
 	script checkpoint: #level0Validated for: 'prefix127' occurrence: 1.
+	script checkpoint: #write127.
+	script order: #level0Validated before: #write127.
+	script checkpoint: #level0Published for: 'prefix127' occurrence: 1.
 	script checkpoint: #interfered127.
-	script order: #interfered127 before: #level0Validated.
+	script order: #interfered127 before: #level0Published.
 	script checkpoint: #level0Recovered for: 'prefix127' occurrence: 1.
 	self runSchedule: script during: [
 		| writer chain |
-		writer := Task execute: [ LevelZeroPrefixTest write: anotherInput value: 20 after: #level0Validated noting: #interfered127 ].
+		writer := Task execute: [ LevelZeroPrefixTest write: anotherInput value: 20 afterNoting: #write127 noting: #interfered127 ].
 		chain := Task execute: [ LevelZeroPrefixTest transitionAs: 'prefix127' input: input anotherInput: anotherInput x: x y: y ].
 		answer := chain observation value.
 		written := writer observation value ].
@@ -249,9 +264,10 @@ LevelZeroPrefixTest >> testWholeCandidateValidationDoesNotProtectTheSuffix [
 	self assert: #interfered127 equals: written.
 	self assert: 4 equals: (x at: 1).
 	self assert: 420 equals: (y at: 1).
-	self assertPassOf: #level0Validated occurrence: 1 before: #interfered127 occurrence: 1.
-	self assertPassOf: #interfered127 occurrence: 1 before: #level0Recovered occurrence: 1.
-	self assert: #level0Published before: #level0Recovered in: (self passesOf: 'prefix127').
+	passes := self passesOf: 'prefix127'.
+	self assert: #level0Validated before: #interfered127 in: passes.
+	self assert: #interfered127 before: #level0Recovered in: passes.
+	self assert: #level0Published before: #level0Recovered in: passes.
 	self assert: (self delta: #segments from: before to: after) >= 2.
 	self assert: (self delta: #released from: before to: after) >= 1.
 	self assert: (self delta: #recoveredByInterference from: before to: after) >= 1
@@ -260,14 +276,13 @@ LevelZeroPrefixTest >> testWholeCandidateValidationDoesNotProtectTheSuffix [
 { #category : #tests }
 LevelZeroPrefixTest >> testRecoveryPreservesThePublishedPrefixAfterAnInterference [
 	<conforms: 'F-34.3-128'>
-	| input anotherInput x y before script var answer var readings after |
+	| input anotherInput x y before script var answer var readings after passes |
 	"§34.3 F-34.3-128, leg (a), order interferenceAfterRelease (§23.7.3; ADR-028 D.4, D.5): segment
 	1 writes x := x + 4 and is released (#level0Published); A is held there while a watcher reads x
 	(4) and then B writes anotherInput := 20. Segment 2's release fails and the segment is recovered
 	(#level0Recovered, interference) from slot 2's rewind point, after the write of x: x is written
 	once — 4, where a repetition of the increment would leave 8 —, never retracted — the watcher's
 	reading after the recovery is still 4 —, and the suffix re-executed, y := 420."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	input := self cell: 4.
@@ -277,15 +292,20 @@ LevelZeroPrefixTest >> testRecoveryPreservesThePublishedPrefixAfterAnInterferenc
 	before := RuntimeDiagnostics levelZero.
 	script := ScheduleScript named: #interferenceAfterRelease.
 	script checkpoint: #level0Published for: 'prefix128a' occurrence: 1.
+	script checkpoint: #watch128a.
+	script order: #level0Published before: #watch128a.
 	script checkpoint: #xWatched128a.
+	script checkpoint: #write128a.
+	script order: #xWatched128a before: #write128a.
 	script checkpoint: #interfered128a.
-	script order: #xWatched128a before: #interfered128a.
 	script order: #interfered128a before: #level0Published.
 	script checkpoint: #level0Recovered for: 'prefix128a' occurrence: 1.
+	script checkpoint: #rewatch128a.
+	script order: #level0Recovered before: #rewatch128a.
 	self runSchedule: script during: [
 		| watcher writer chain |
-		watcher := Task execute: [ LevelZeroPrefixTest watch: x noting: #xWatched128a ].
-		writer := Task execute: [ LevelZeroPrefixTest write: anotherInput value: 20 after: #xWatched128a noting: #interfered128a ].
+		watcher := Task execute: [ LevelZeroPrefixTest watch: x starting: #watch128a noting: #xWatched128a again: #rewatch128a ].
+		writer := Task execute: [ LevelZeroPrefixTest write: anotherInput value: 20 afterNoting: #write128a noting: #interfered128a ].
 		chain := Task execute: [ LevelZeroPrefixTest incrementAs: 'prefix128a' input: input anotherInput: anotherInput x: x y: y ].
 		answer := chain observation value.
 		writer observation value.
@@ -295,8 +315,10 @@ LevelZeroPrefixTest >> testRecoveryPreservesThePublishedPrefixAfterAnInterferenc
 	self assert: #(4 4) equals: readings asArray.
 	self assert: 4 equals: (x at: 1).
 	self assert: 420 equals: (y at: 1).
-	self assertPassOf: #level0Published occurrence: 1 before: #interfered128a occurrence: 1.
-	self assertPassOf: #interfered128a occurrence: 1 before: #level0Recovered occurrence: 1.
+	passes := self passesOf: 'prefix128a'.
+	self assert: #level0Accepted before: #write128a in: passes.
+	self assert: #interfered128a before: #level0Published in: passes.
+	self assert: #interfered128a before: #level0Recovered in: passes.
 	self assert: (self delta: #released from: before to: after) >= 1.
 	self assert: (self delta: #recoveredByInterference from: before to: after) >= 1
 ]
@@ -307,12 +329,11 @@ LevelZeroPrefixTest >> testRecoveryPreservesThePublishedPrefixAfterADrop [
 	| input anotherInput x y before script var answer var readings after |
 	"§34.3 F-34.3-128, leg (b), order dropAfterRelease (§23.6, §23.7.3; ADR-028 D.1 step 2, D.4 step
 	5): segment 1 writes x := x + 4 and is released (#level0Published), A held there until a watcher
-	has read x; slot 2's callee, Level0Fixture sumTo:thenDatumOf: over an ordinary object of A's own,
-	meets a guard and is dropped, so segment 2 is recovered (#level0Recovered, the drop's cause), the
-	frame rewound to slot 2's send (#level0Rewound), which runs inline once, and the suffix re-executed
-	— with no interference it reads anotherInput's 10 again, y := 410. x is written once (4, not 8)
-	and the watcher's second reading is 4."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
+	has read x; slot 2's callee, Level0Kernels tallyAfterSumTo:, meets a guard — its read of a var
+	class variable — and is dropped, so segment 2 is recovered (#level0Recovered, the drop's cause),
+	the frame rewound to slot 2's send (#level0Rewound), which runs inline once, and the suffix
+	re-executed — with no interference it reads anotherInput's 10 again, y := 410. x is written once
+	(4, not 8) and the watcher's second reading is 4."
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	input := self cell: 4.
@@ -322,18 +343,22 @@ LevelZeroPrefixTest >> testRecoveryPreservesThePublishedPrefixAfterADrop [
 	before := RuntimeDiagnostics levelZero.
 	script := ScheduleScript named: #dropAfterRelease.
 	script checkpoint: #level0Published for: 'prefix128b' occurrence: 1.
+	script checkpoint: #watch128b.
+	script order: #level0Published before: #watch128b.
 	script checkpoint: #xWatched128b.
 	script order: #xWatched128b before: #level0Published.
 	script checkpoint: #level0Recovered for: 'prefix128b' occurrence: 1.
 	script checkpoint: #level0Rewound for: 'prefix128b' occurrence: 1.
+	script checkpoint: #rewatch128b.
+	script order: #level0Recovered before: #rewatch128b.
 	self runSchedule: script during: [
 		| watcher chain |
-		watcher := Task execute: [ LevelZeroPrefixTest watch: x noting: #xWatched128b ].
+		watcher := Task execute: [ LevelZeroPrefixTest watch: x starting: #watch128b noting: #xWatched128b again: #rewatch128b ].
 		chain := Task execute: [ LevelZeroPrefixTest droppedSecondAs: 'prefix128b' input: input anotherInput: anotherInput x: x y: y ].
 		answer := chain observation value.
 		readings := watcher observation value ].
 	after := RuntimeDiagnostics levelZero.
-	self assert: 1 + 125251 equals: answer.
+	self assert: 1 + 125257 equals: answer.
 	self assert: #(4 4) equals: readings asArray.
 	self assert: 4 equals: (x at: 1).
 	self assert: 410 equals: (y at: 1).
@@ -353,7 +378,6 @@ LevelZeroPrefixTest >> testAnEstablishedReadStaysValidDespiteALaterWrite [
 	Segment 2's release fails on anotherInput and the segment is recovered; the re-executed suffix
 	reads anotherInput's 20 and combines it with r = 4 from the rewind point: y := 420, not 9920. The
 	established read is kept, not re-read, although a later write changed its location."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	input := self cell: 4.
@@ -363,12 +387,14 @@ LevelZeroPrefixTest >> testAnEstablishedReadStaysValidDespiteALaterWrite [
 	before := RuntimeDiagnostics levelZero.
 	script := ScheduleScript named: #writeAfterEstablishedRead.
 	script checkpoint: #level0Published for: 'prefix129' occurrence: 1.
+	script checkpoint: #write129.
+	script order: #level0Published before: #write129.
 	script checkpoint: #interfered129.
 	script order: #interfered129 before: #level0Published.
 	script checkpoint: #level0Recovered for: 'prefix129' occurrence: 1.
 	self runSchedule: script during: [
 		| writer chain |
-		writer := Task execute: [ LevelZeroPrefixTest writeInput: input anotherInput: anotherInput after: #level0Published noting: #interfered129 ].
+		writer := Task execute: [ LevelZeroPrefixTest writeInput: input anotherInput: anotherInput afterNoting: #write129 noting: #interfered129 ].
 		chain := Task execute: [ LevelZeroPrefixTest transitionAs: 'prefix129' input: input anotherInput: anotherInput x: x y: y ].
 		answer := chain observation value.
 		writer observation value ].
@@ -377,7 +403,7 @@ LevelZeroPrefixTest >> testAnEstablishedReadStaysValidDespiteALaterWrite [
 	self assert: 99 equals: (input at: 1).
 	self assert: 4 equals: (x at: 1).
 	self assert: 420 equals: (y at: 1).
-	self assertPassOf: #interfered129 occurrence: 1 before: #level0Recovered occurrence: 1.
+	self assert: #interfered129 before: #level0Recovered in: (self passesOf: 'prefix129').
 	self assert: (self delta: #recoveredByInterference from: before to: after) >= 1
 ]
 
@@ -391,7 +417,6 @@ LevelZeroPrefixTest >> testAReleasedWriteStandsAfterAnOrdinaryException [
 	its own position, so its handler reads 7, the ensure: block made before the chain reads 7 as the
 	reference execution's does, and x stays 7 — an ordinary exception after the first published write
 	does not undo that write, although the release was coordinated."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	x := self cell: 0.
@@ -418,7 +443,6 @@ LevelZeroPrefixTest >> testACancellationDuringTheResolutionIsDeliveredAfterTheRe
 	cancellation) before the cancellation unwinds A at slot 2's send — its ensure: block, made before
 	the chain, noted once and after the recovery. x stays 7, y is never written, the task's outcome is
 	cancelled."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	x := self cell: 0.
@@ -426,6 +450,8 @@ LevelZeroPrefixTest >> testACancellationDuringTheResolutionIsDeliveredAfterTheRe
 	before := RuntimeDiagnostics levelZero.
 	script := ScheduleScript named: #cancellationDuringResolution.
 	script checkpoint: #level0Published for: 'coord130b' occurrence: 1.
+	script checkpoint: #cancel130b.
+	script order: #level0Published before: #cancel130b.
 	script checkpoint: #cancelled130b.
 	script order: #cancelled130b before: #level0Published.
 	script checkpoint: #level0Recovered for: 'coord130b' occurrence: 1.
@@ -434,7 +460,7 @@ LevelZeroPrefixTest >> testACancellationDuringTheResolutionIsDeliveredAfterTheRe
 	self runSchedule: script during: [
 		| task |
 		task := Task execute: [ LevelZeroPrefixTest cancellableAs: 'coord130b' x: x y: y ].
-		Checkpoint await: #level0Published.
+		Checkpoint reach: #cancel130b.
 		task cancel.
 		Checkpoint reach: #cancelled130b.
 		outcome := task awaitOutcome ].
@@ -457,7 +483,6 @@ LevelZeroPrefixTest >> testTheSameMethodInsideATransactionRollsBack [
 	transaction and its write of x is rolled back, x 0 afterwards, where outside a transaction the
 	released write stood. The distinction between ordinary execution and explicit transaction rollback
 	is the reference language's, kept under the coordinated release."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	x := self cell: 0.
@@ -480,7 +505,6 @@ LevelZeroPrefixTest >> testAWriterOfAReleasedLocationEndsWithItsWrites [
 	one of the two legal last writes. That the writer waits for the release and then proceeds is
 	level0_chain_model's property (N.3): no checkpoint lies inside the one-step release, and the
 	reference executor has one worker (the review's finding 14)."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	x := self cell: 0.
@@ -494,7 +518,7 @@ LevelZeroPrefixTest >> testAWriterOfAReleasedLocationEndsWithItsWrites [
 { #category : #tests }
 LevelZeroPrefixTest >> testTheNormativeTransitionExample [
 	<conforms: 'R-23.7.5-01'>
-	| input anotherInput x y before script var answer after |
+	| input anotherInput x y before script var answer after passes later |
 	"§23.7.5's normative transition example, R-23.7.5-01, order normativeTransition, under both
 	executors (ADR-028 D.7; the owner's decision D74 item 8: the example's internal candidate realised
 	as two segments with a candidate send between x := r and s := read anotherInput, the row testing
@@ -508,7 +532,6 @@ LevelZeroPrefixTest >> testTheNormativeTransitionExample [
 	anotherInput read as 20 and y := 420 written. The resulting order is the example's — A reads
 	input 4, writes x 4; B writes anotherInput 20; A reads 20 and writes y —, which the trace check
 	verifies on the recorder's log (K.2, WS-D9.2's)."
-	self skip: 'needs WS-L2.1 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	input := self cell: 4.
@@ -519,12 +542,14 @@ LevelZeroPrefixTest >> testTheNormativeTransitionExample [
 	script := ScheduleScript named: #normativeTransition.
 	script checkpoint: #level0Validated for: 'prefixA' occurrence: 1.
 	script checkpoint: #level0Published for: 'prefixA' occurrence: 1.
+	script checkpoint: #writeA.
+	script order: #level0Published before: #writeA.
 	script checkpoint: #anotherInputWritten.
 	script order: #anotherInputWritten before: #level0Published.
 	script checkpoint: #level0Recovered for: 'prefixA' occurrence: 1.
 	self runSchedule: script during: [
 		| writer chain |
-		writer := Task execute: [ LevelZeroPrefixTest write: anotherInput value: 20 after: #level0Published noting: #anotherInputWritten ].
+		writer := Task execute: [ LevelZeroPrefixTest write: anotherInput value: 20 afterNoting: #writeA noting: #anotherInputWritten ].
 		chain := Task execute: [ LevelZeroPrefixTest transitionAs: 'prefixA' input: input anotherInput: anotherInput x: x y: y ].
 		answer := chain observation value.
 		writer observation value ].
@@ -534,12 +559,13 @@ LevelZeroPrefixTest >> testTheNormativeTransitionExample [
 	self assert: 20 equals: (anotherInput at: 1).
 	self assert: 4 equals: (x at: 1).
 	self assert: 420 equals: (y at: 1).
-	self assertPassOf: #level0Validated occurrence: 1 before: #level0Accepted occurrence: 1.
-	self assertPassOf: #level0Accepted occurrence: 1 before: #level0Published occurrence: 1.
-	self assertPassOf: #level0Published occurrence: 1 before: #anotherInputWritten occurrence: 1.
-	self assertPassOf: #anotherInputWritten occurrence: 1 before: #level0Accepted occurrence: 2.
-	self assertPassOf: #level0Accepted occurrence: 2 before: #level0Recovered occurrence: 1.
-	self assert: 1 equals: (self arrivalsAt: #level0Published).
+	passes := self passesOf: 'prefixA'.
+	self assert: #level0Validated before: #level0Accepted in: passes.
+	self assert: #level0Accepted before: #writeA in: passes.
+	self assert: #anotherInputWritten before: #level0Published in: passes.
+	later := passes copyFrom: (passes indexOf: #level0Published) + 1 to: passes size.
+	self assert: #level0Accepted before: #level0Recovered in: later.
+	self assert: 1 equals: (passes select: [ :each | each = #level0Published ]) size.
 	self assert: (self delta: #released from: before to: after) >= 1.
 	self assert: (self delta: #writesReleased from: before to: after) >= 1.
 	self assert: (self delta: #recoveredByInterference from: before to: after) >= 1

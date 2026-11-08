@@ -59,6 +59,30 @@ from 0.1.0 on.
   its rows for `--level0=broad`; the glossary's words of the chain — segment, chain, release,
   recovery, frontier and a layer's log range —; and the architecture's Level 0 section in
   progress, with the chain as ADR-028 decides it. Documentation only.
+- Slice WS-L2.1, broader Level 0's chain behind `--level0=broad` (ADR-028 B–E; its implementation
+  notes): while a process's speculative attempts run, its continuation runs on past stores as a
+  chain of segments — owned stores in place under the undo log, shared reads recorded and shared
+  writes buffered —, and an observation or a barrier validates the whole chain and then releases
+  each segment in issue order, its writes published as ordinary writes under segment-wide
+  coordination, or recovers the first one that can no longer be justified, which re-executes
+  inline; a released write is never retracted or repeated, and a chain holding a buffered write is
+  resolved within a bound of its owner's steps. The chain's three checkpoints are arrived at and
+  its fourteen counts counted, the model `level0_chain_model` checks the protocol and catches its
+  four seeded defects, and the stage-8 rows `F-34.3-127` to `-130` and `R-23.7.5-01` run behind
+  the flag, their tests un-skipped and adjusted to the chain as built. The suite under
+  `--level0=broad` answers the oracle's outcomes on both executors. With the flag off, and under
+  `--level0`, nothing changes.
+- Slice WS-L2.4, the chain's mandatory resources and §27.6.10's row 6 (ADR-028 F; its
+  implementation notes): every entry the chain records is reserved before its access and the
+  record, the layer and the rewind point before the issue, so that bookkeeping that cannot be had
+  makes the access a barrier or the send inline, never a failure (§23.7.7). In the fault-injection
+  build the injection point `afterLevel0EffectPublished` is consulted right after every release:
+  the admission class recovers every unreleased segment and re-executes it inline with candidacy
+  suppressed, the released write standing, published once (`recoveredByExhaustion`); the
+  application class fails the continuation's next allocation, `ResourceExhausted` after the
+  published prefix. `X-27.6.10-06`'s two tests run behind `--level0=broad`, so every scenario of
+  §27.6.10 (`F-34.3-142`) runs at its stage. With the flag off, and under `--level0`, nothing
+  changes.
 - Slice WS-P6.1 (ADR-028 L.1 to L.4), M9's measuring pass 1: `level0_costs` gains L.1's six
   sections — `segment`, `shared`, `release`, `recover`, `thrash-broad` and `idle-broad` —, each
   alternating the flag off, `--level0` and `--level0=broad` run by run and reading the chain's
@@ -70,6 +94,16 @@ from 0.1.0 on.
   section run once as a smoke, no chain opened yet. Found: `restricted` already speculates past a
   shared read, so `recover` and `thrash-broad` write before they read. Measuring only beside the
   bench, and the benches' comments on `run`'s step budget.
+
+### Changed
+
+- Slice WS-L2.2 (ADR-028 O.5; D51's row 2, folded into M9): `Attempt::owns`, the test whether an
+  attempt allocated an object, in constant time — the ranges of its chunks sorted and merged, their
+  span and the range last hit tried first, then a binary search — was built and measured by ADR-026
+  A.1's rule over two code layouts, and is not kept: `family_costs`' 1 µs bodies inside a
+  transaction ran about 3 % slower at both layouts, and `level0_costs`' kernels gained nothing,
+  while a transaction's owned writes after a large allocation, measured as data, ran 7 to 19 %
+  faster. The test stays a scan of the ranges; the form waits on its branch for a cheaper attempt.
 
 ### Fixed
 

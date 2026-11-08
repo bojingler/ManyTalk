@@ -1765,43 +1765,62 @@ the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
 
 **Broader Level 0: the chain** ([ADR-028](adr/ADR-028-m9-broader-level0.md), Proposed 2026-11-07,
 its questions decided by the owner on 2026-11-08, D74; slice M9.0 the vocabulary, slice WS-L2.1 the
-chain, *in progress*). Under `--level0=broad`, beside `restricted` and off by default (A.2), the
-speculative callee stays restricted Level 0's — the guards, the summary, the predictor, deferred
-references on the issuing frame alone — and the continuation no longer stops at a store: while its
-process has live attempts it runs on as a **chain** of **segments**, one per attempt, each from its
-attempt's issue to the next (B.1). The chain's logs are one attempt record of a third kind,
-`AttemptKind::Level0Chain`, held in `Process.attempt` with `txn` empty — the process is in no
-transaction (§22.1) —, each segment a layer of it, so that section 5's layers serve it unchanged
-(B.2); it runs in a fifth mode, `Level0Chain` (`Mode::CHAIN`), whose access is the transactions'
-`AttemptAccess` (B.5): an owned store is made in place after the undo log has recorded the old
-contents — the callee reads no owned storage, so rollback coverage is all that private storage needs
-(C.1, C.5; §3.4.1) —, a shared read is recorded under a coherent read version and a shared write
-buffered, as `Tx::read` and `Tx::write` do inside a transaction (C.2), and the barriers that remain
-resolve the chain first, a store into a materialised frame's temporary and every block's creation
-among them (I.1). An observation or a barrier resolves the chain in issue order (D.1): the whole
-chain is validated, which publishes nothing (§23.7.1), and then each segment, its callee accepted,
-is **released** — one step, `Tx::release_level0`, that locks the orecs it wrote, validates the reads
-it made after the chain's first buffered write, writes back and releases at ordinary versions
-without a tick, segment-wide coordination at every release (D.3, E; §23.7.6) — or **recovered**: its
-undo entries replayed, its logs truncated, its and the later segments' allocations discarded, the
-issuing frame restored to the send and the continuation re-executed inline (D.4; §23.6). The
+chain in `mt_interp::level0_chain`, slice WS-L2.4 its bookkeeping's reservation and the injection
+point; the predictor's part *in progress*).
+Under `--level0=broad`, beside `restricted` and off by default (A.2), the speculative callee stays
+restricted Level 0's — the guards, the summary, the predictor, deferred references on the issuing
+frame alone — and the continuation no longer stops at a store: while its process has live attempts
+it runs on as a **chain** of **segments**, one per attempt, each from its attempt's issue to the
+next (B.1). The chain's logs are one attempt record of a third kind, `AttemptKind::Level0Chain`,
+held in `Process.attempt` with `txn` empty — the process is in no transaction (§22.1) —, each
+segment a layer of it, so that section 5's layers serve it unchanged (B.2); it runs in a fifth mode,
+`Level0Chain` (`Mode::CHAIN`), whose access is the transactions' `AttemptAccess` (B.5): an owned
+store is made in place after the undo log has recorded the old contents — the callee reads no owned
+storage, so rollback coverage is all that private storage needs (C.1, C.5; §3.4.1) —, a shared read
+is recorded under a coherent read version and a shared write buffered, as `Tx::read` and `Tx::write`
+do inside a transaction (C.2), and the barriers that remain resolve the chain first, a store into a
+materialised frame's temporary and every block's creation among them (I.1). An observation or a
+barrier resolves the chain in issue order (D.1): the whole chain is validated, which publishes
+nothing (§23.7.1), and then each segment, its callee accepted, is **released** — one step,
+`Tx::release_level0`, that locks the orecs it wrote, validates the reads it made after the chain's
+first buffered write, writes back and releases at ordinary versions without a tick, segment-wide
+coordination at every release (D.3, E; §23.7.6) — or **recovered**: its undo entries replayed, its
+logs truncated, its and the later segments' allocations discarded, the issuing frame restored at the
+segment's rewind point — at the send, which runs inline once, after a callee's drop; after it, the
+accepted result standing, when only the segment failed — and the continuation re-executed from there
+(D.4; §23.6). Only the innermost segment's label is open on the worker, so a release or a recovery
+decides a label no worker has open, and a candidate send under an open chain refuses an operand an
+unreleased segment allocated, so that no helper ever holds a reference into a label a recovery
+discards; a primitive the chain runs through its `fun_in_attempt` column builds the transactions'
+access over the same record, whose rules follow the record's kind (slice WS-L2.1's notes). The
 **frontier**, the first unreleased slot, ends the irrevocable prefix, and a recovery never reaches
 behind it: a released write is never retracted or repeated, and an established read stays
 established (D.5, D.6; §23.7.3). A chain holding a buffered write is resolved within a bound of its
-owner's steps (B.7; §26.1), bookkeeping that cannot be secured makes the access a barrier or the
-send inline (B.4, F; slice WS-L2.4), and fallback is inline execution with per-site lessons (J;
-slice WS-L2.3). The gain is where restricted Level 0 stopped, independent pure sends separated by
-stores inside one method; a block that is not inlined ends a chain where it is created, so most
-collection code gains nothing more, nor does work inside a transaction, where nothing speculates
-(L.2, I.4). Nothing of it runs with the flag off or under `restricted` (C.6), and image format 1,
-bytecode 2 and runtime layout 10 stay (P.2). Slice M9.0 declared the vocabulary — the form
-`Level0Form`, read by `World::level0_form()`, the record's kind, `Level0Issue.layer`,
-`Level0Table.frontier`, `Mode::CHAIN`, the checkpoints `#level0Validated`, `#level0Published` and
-`#level0Recovered`, the chain's fourteen counts in `RuntimeDiagnostics levelZero` —, under which
-every send runs as under `restricted` until slice WS-L2.1. The oracle gains a trace check beside the
-differential one (K; slice WS-D9.2), the §34.4 baseline stays the flag-off one, and `broad` is kept,
-off by default, when the stage-8 gate passes and no harm is measured, its win published but not
-required (L.5; D74, item 2).
+owner's steps, and under the parallel executor as its owner gives its worker up at a pick's end
+(B.7; §26.1; under the reference executor, whose one worker ends a pick at every quantum, the step
+bound alone). Every entry the chain records is reserved before its access — the undo log's before
+an owned store, the redo buffer's and its index's before a shared write, the read set's as a
+transaction's is — and the record, the layer and the rewind point before the issue, so that
+bookkeeping that cannot be secured makes the access a barrier or the send inline, never a failure
+(B.4, F.1; §23.7.7; slice WS-L2.4). In the fault-injection build the point
+`afterLevel0EffectPublished`, consulted right after every release, stands for the failure of the
+chain's next bookkeeping after a published effect: every unreleased segment is recovered from the
+frontier and re-executed inline with candidacy suppressed until its issuing frame returns, the
+released write standing once; its application class fails the continuation's next allocation
+instead, `ResourceExhausted` after the published prefix (F.2; `X-27.6.10-06`). Fallback is inline
+execution with per-site lessons (J; slice WS-L2.3). The
+gain is where restricted Level 0 stopped, independent pure sends separated by stores inside one
+method; a block that is not inlined ends a chain where it is created, so most collection code gains
+nothing more, nor does work inside a transaction, where nothing speculates (L.2, I.4). Nothing of it
+runs with the flag off or under `restricted` (C.6), and image format 1, bytecode 2 and runtime
+layout 10 stay (P.2). Slice M9.0 declared the vocabulary — the form `Level0Form`, read by
+`World::level0_form()`, the record's kind, `Level0Issue.layer`, `Level0Table.frontier`,
+`Mode::CHAIN`, the checkpoints `#level0Validated`, `#level0Published` and `#level0Recovered`, the
+chain's fourteen counts in `RuntimeDiagnostics levelZero` —, slice WS-L2.1 built the chain, its
+checkpoints arrived at and its counts counted, and slice WS-L2.4 its resources and row 6's path.
+The oracle gains a trace check beside the differential one (K; slice WS-D9.2), the §34.4 baseline
+stays the flag-off one, and `broad` is kept, off by default, when the stage-8 gate passes and no
+harm is measured, its win published but not required (L.5; D74, item 2).
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
