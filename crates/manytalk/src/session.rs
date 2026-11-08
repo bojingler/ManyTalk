@@ -94,7 +94,9 @@ pub fn executable_dir() -> Option<PathBuf> {
     exe.parent().map(Path::to_path_buf)
 }
 
-/// Interpreter steps one run may take before it is declared an endless loop.
+/// Interpreter steps one run may take before it is declared an endless loop: every step the
+/// running worker takes ([`Session::run_bounded`]), or under `manytalk run` the evaluating
+/// process's own ([`Session::run_own_bounded`]; ADR-028 O.4 item 3).
 pub const STEP_BUDGET: u64 = 200_000_000;
 
 /// The seed of reference mode without `--seed`.
@@ -661,6 +663,17 @@ impl Session {
     /// Runs `pid` with the step budget and no wall-clock limit.
     pub fn run_bounded(&mut self, pid: Pid) -> Outcome {
         self.run(pid, Some(STEP_BUDGET), None)
+    }
+
+    /// Runs `pid` with the step budget counting its own steps only and no wall-clock limit
+    /// (`manytalk run`; ADR-028 O.4 item 3, slice WS-K12): the quanta its worker runs for
+    /// other work while it waits — the children of a `parallelCollect:`, a helped producer —
+    /// spend none of it (`Executor::run_until_own`), so a long parallel doit answers instead of
+    /// ending at the budget (ADR-024's notes of slice N2.1, finding 6).
+    pub fn run_own_bounded(&mut self, pid: Pid) -> Outcome {
+        self.executor()
+            .run_until_own(pid, Some(STEP_BUDGET), None)
+            .into()
     }
 
     /// Re-arms the settled process `pid` with the send of `selector` (by name) to `receiver`,

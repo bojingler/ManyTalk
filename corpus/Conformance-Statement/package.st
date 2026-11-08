@@ -15,10 +15,11 @@ and server.cancelConnection reach no other process's context (R-21.1-08, over a 
 RecordingConnection: another principal's object, the retained alias of a unit a keeper actor of
 ToolSessionInspectFixture took, answers notReadable with OwnershipError; server.cancelConnection
 cancels only the listener's own connection tasks, a pid its table does not hold answering
-#notFound). The command line's part — --level0 and its explicit form accepted by run, test, serve
-and verify, any other value of it and build --level0 refused, no --replay or --record option,
+#notFound). The command line's part — --level0 and its explicit form, and since slice WS-D9.1's legs
+--level0=broad (ADR-028 A.2, A.4), accepted by run, test, serve and verify, any other value of it
+and build --level0 in either form refused, no --replay or --record option,
 manytalk pack refused, a build that cannot save a non-quiescent image — is cargo tests of
 crates/manytalk/tests (statement.rs, cli.rs), named in the rows' notes. Every test runs under both
-executors, with and without the flag, and in the stage-6 gate's soak (Conformance- selects the
-package)."
+executors, without the flag and with either of its forms, and in the stage-6 gate's soak
+(Conformance- selects the package)."
 Package { #name : #'Conformance-Statement', #requires : [ #SUnit, #System, #'Kernel-Exceptions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Actors', #'Kernel-Transfer', #'Web-Tools', #'Web-Assets' ] }

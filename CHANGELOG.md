@@ -41,6 +41,41 @@ from 0.1.0 on.
   `level0ResetPredictor` registered as a placeholder; the stage-8 vocabulary with an empty plan,
   and the staged-conformance statement's stage-8 rows listed with stage 7's behind the flag. With
   the flag off, and under `--level0`, nothing changes.
+- Slice WS-D9.1, the statement and the stage-8 plan: the staged-conformance statement says what
+  `--level0=broad` runs — broader Level 0, segments released and recovered so that the
+  irrevocable prefix is preserved, off by default — and its row `R-21.1-01` names both forms
+  behind the one flag, with the statement's tests for the value `broad` (`test`, `serve` and
+  `verify` accept it under both executors, the help names it, restricted Level 0 never opens a
+  chain); `conformance/stage8-plan.toml` plans the eight stage-8 rows with their tests written
+  first as skeletons — `LevelZeroPrefixTest` (§23.7.5's normative transition example among
+  them), `ConformanceLevel0ExhaustionTest`, `Example20Level0SuffixRecovery` with its narrative,
+  and the stage-8 gate's checks beside the matrix —, each skipping until the slices it names have
+  merged, so all eight rows are `planned`; `scripts/check.sh` runs `Conformance-LevelZero` under
+  `--level0=broad` too. Nothing runs differently.
+- Slice WS-H5.1, the documents' plan of M9 (ADR-028's notes of slice H5.1): per document what
+  changes in M9 and which slice writes it, for a kept `--level0=broad` and for its removal, with
+  the honest expectation of ADR-028 L.2 drafted for the README and the CHANGELOG; the development
+  guide's work streams as M9 has them (WS-L2, WS-D9, WS-P6, WS-H5 and the fix slice WS-K12) and
+  its rows for `--level0=broad`; the glossary's words of the chain — segment, chain, release,
+  recovery, frontier and a layer's log range —; and the architecture's Level 0 section in
+  progress, with the chain as ADR-028 decides it. Documentation only.
+
+### Fixed
+
+- Slice WS-K12, M9's fix slice (ADR-028 O.4; D73, D74): a process's termination reads the
+  producers of the transfer endpoints it receives with the endpoint table unlocked, in ADR-018
+  D.1's lock order, and the ledger's counts read the leases before the endpoints; a test that
+  waits at a checkpoint it reaches itself names it fresh per run, so `ActorDiagnosticsTest`,
+  `TaskSchedulingTest` and `ActorTest`'s unknown-edge test pass when run twice in one image;
+  `manytalk run`'s step budget counts the evaluating process's own steps, so a long parallel doit
+  answers instead of "step budget exhausted" (an endless loop in a process it waits for is no
+  longer ended by it); a transfer-mode child refused by fault injection at its start fails its
+  endpoint at once, its claim answering the failure; the processes page shows its Level 0 line
+  under `serve --level0=broad` too; the browser check names a resource that failed to load by its
+  path, the session token redacted; `ObjectBranchesTest`'s comment, `docs/conformance.md` and the
+  development guide's ledger watch brought up to date. `PackageManagerTest`'s growth with a soak's
+  seeds is explained, not changed: each seed leaves its removed and superseded classes linked, as
+  ADR-021 C.6 has it, and the walks over every linked class grow with them.
 
 ## [0.2.2] - 2026-11-07
 

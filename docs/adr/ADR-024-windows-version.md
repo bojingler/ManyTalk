@@ -1983,3 +1983,9 @@ and 5 recorded (M rows 3d and 3e: the integrator's rulings stand, and M9's Windo
 quickstart's times).
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.
+
+*Slice WS-K12 (2026-11-08; ADR-028's "Implementation notes of slice WS-K12"):* K11's three rows
+built — the termination's sweep asks about a producer with the endpoint slab unlocked (row 2), a
+transfer-mode child refused at its materialisation takes its endpoint step (row 1), and
+`docs/conformance.md` and `docs/development.md` name the window (row 3) —, and N2.1's finding 6:
+`manytalk run`'s budget counts the doit process's own steps (`Executor::run_until_own`).

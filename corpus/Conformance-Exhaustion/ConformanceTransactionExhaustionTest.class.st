@@ -115,6 +115,7 @@ ConformanceTransactionExhaustionTest >> assertReservedFailure: aResult reason: a
 { #category : #tests }
 ConformanceTransactionExhaustionTest >> testEncodingExhaustionDeliversTheReservedFailure [
 	<conforms: 'X-27.6.10-03'>
+	<conforms: 'F-34.3-142'>
 	<conforms: 'F-34.3-184'>
 	"§27.6.10 row 3 'During failure encoding or reconstruction → Correct rollback and settlement;
 	minimal safe failure without rejected references', the encoding (§34.3 'reporting exhaustion
@@ -129,6 +130,7 @@ ConformanceTransactionExhaustionTest >> testEncodingExhaustionDeliversTheReserve
 { #category : #tests }
 ConformanceTransactionExhaustionTest >> testReconstructionExhaustionDeliversTheReservedFailure [
 	<conforms: 'X-27.6.10-03'>
+	<conforms: 'F-34.3-142'>
 	<conforms: 'F-34.3-184'>
 	"§27.6.10 row 3, the reconstruction (ADR-019 L.4, L.7, the fault (#duringFailureEncoding,
 	#reporting, #failureReconstruct)): the same abort with the reconstruction's first allocation
@@ -206,6 +208,7 @@ ConformanceTransactionExhaustionTest >> assertLayerReservation: aResult reason: 
 { #category : #tests }
 ConformanceTransactionExhaustionTest >> testEncodingExhaustionAtALayerDeliversItsReservation [
 	<conforms: 'X-27.6.10-03'>
+	<conforms: 'F-34.3-142'>
 	<conforms: 'F-34.3-184'>
 	"§27.6.10 row 3 at a closed child's boundary (§20.14 'Failure', §34.3 'reporting exhaustion
 	preserving rollback and settlement'; ADR-020 F.5, F.6, R.3; the fault (#duringFailureEncoding,
@@ -220,6 +223,7 @@ ConformanceTransactionExhaustionTest >> testEncodingExhaustionAtALayerDeliversIt
 { #category : #tests }
 ConformanceTransactionExhaustionTest >> testReconstructionExhaustionAtALayerDeliversItsReservation [
 	<conforms: 'X-27.6.10-03'>
+	<conforms: 'F-34.3-142'>
 	<conforms: 'F-34.3-184'>
 	"§27.6.10 row 3 at a closed child's boundary, the reconstruction (ADR-020 F.5, G.4, R.3; the
 	fault (#duringFailureEncoding, #reporting, #failureReconstruct)): the same layer with the
@@ -232,6 +236,7 @@ ConformanceTransactionExhaustionTest >> testReconstructionExhaustionAtALayerDeli
 { #category : #tests }
 ConformanceTransactionExhaustionTest >> testAMembersEncodingExhaustionLeavesAMinimalEntry [
 	<conforms: 'X-27.6.10-03'>
+	<conforms: 'F-34.3-142'>
 	<conforms: 'F-34.3-184'>
 	| control storage plan var outcome after |
 	"§27.6.10 row 3 for a member (§27.6.6, §27.6.7, Companion §4.7; ADR-020 F.5's last paragraph,

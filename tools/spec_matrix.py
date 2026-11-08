@@ -113,13 +113,17 @@ SEEDED = [
     # --stage N gate requires them. ADR-022 A.3 (slice WS-D8.1): R-21.1-01's "Level 0 disabled"
     # became "Level 0 off by default, behind --level0" — the same meaning, every execution without
     # the flag the reference language's. Slice WS-H2.3: the texts of R-21.1-02, -03, -05 and -07
-    # name no release, as the statement's other rows.
+    # name no release, as the statement's other rows. ADR-028 A.4 (slice WS-D9.1): R-21.1-01's
+    # text names Level 0's two forms behind the one flag, --level0 and --level0=broad, and the
+    # record's three answers — the same meaning again.
     ("R-21.1-01", "staged-conformance",
      "Level 0 off by default, behind --level0: every execution without the session flag manytalk "
      "--level0 is one of the reference language — explicit concurrency, transactions, ownership, "
      "cancellation, logical reflection and external-effect semantics —, the flag the one entry "
-     "point of restricted Level 0 (no class, no application primitive); StagedConformance current "
-     "levelZero answers #disabled without the flag and #restricted with it",
+     "point of Level 0 in both its forms, --level0 (--level0=restricted) for restricted Level 0 and "
+     "--level0=broad for broader Level 0 (no class, no application primitive); StagedConformance "
+     "current levelZero answers #disabled without the flag, #restricted with --level0 and #broad "
+     "with --level0=broad",
      r"^### 21\.1 "),
     ("R-21.1-02", "staged-conformance",
      "Replay is an optional capability the statement leaves out: no manifest, no recording; "

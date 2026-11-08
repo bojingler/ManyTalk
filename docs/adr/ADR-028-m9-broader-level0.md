@@ -2014,3 +2014,569 @@ test per quantum is one byte compared with `Off`'s, as M8's bool was tested, and
 compile away; the difference, of one sign in the three pairings and inside the spread this bench
 shows within one build (2 to 6 %, M8.0's notes), is the two builds' placement, not code on the loop.
 WS-P6.1 measures both layouts.
+
+## Implementation notes of slice WS-D9.1 (ADR-028, 2026-11-08)
+
+Slice WS-D9.1 (A.4, N.1–N.3, K.5; D74) on main 50e1f07f, M9's round 1, merged before WS-L2.1: the
+statement's text and the stage-8 plan with its skeletons. Nothing runs differently: every new test
+skips, and every existing test's code is unchanged.
+
+**What was built.**
+
+- *The statement (A.4).* `docs/conformance.md`: the statement's opening paragraph says what
+  `--level0=broad` runs, in A.4's words (built from WS-L2.1 on, restricted until then), with a
+  paragraph "Broader Level 0 behind `--level0=broad`"; the Level 0 row's "left out" cell names
+  both forms without the flag, its "rejected before effect" cell the two forms and their one entry
+  point, the chain's counts, `resetLevelZeroPredictor` and the restricted form's zero chain counts,
+  its "expected in" cell M8 and M9; the statement's paragraph (1) and the list "The rows of stages 7
+  and 8" say the stage-8 rows are `planned`. `R-21.1-01`'s text (`tools/spec_matrix.py`'s `SEEDED`
+  and the matrix) names both forms behind the one flag and the record's three answers, its notes
+  saying what changed; `test_spec_matrix.py` pins it. `StagedConformanceTest`: the namespace's
+  selectors admit the reset's façade (R.1), `Level0Chain`, `Chain` and `Frontier` are no globals,
+  under `#restricted` the chain's fourteen counts are 0 (C.6, K.5), and each form's `printOn:`
+  names neither other. `statement.rs`: `test`, `serve` and `verify` under each form and both
+  executors, the help of the global options, `run`, `test`, `serve` and `verify` naming
+  `--level0=broad`, a doit counting nothing in the chain's fields. `StagedConformance`'s comment,
+  the image's copy, follows.
+- *The plan (N.2).* `conformance/stage8-plan.toml`, the eight rows in the matrix's order: six
+  interleaving rows — `F-34.3-127` (`interferenceAfterValidation`), `F-34.3-128`
+  (`interferenceAfterRelease`, `dropAfterRelease`), `F-34.3-129` (`writeAfterEstablishedRead`),
+  `F-34.3-130` (`cancellationDuringResolution`, with two `sunit` legs and one unordered),
+  `E-33.6-20` (`depositAfterPublishedBalance`), `R-23.7.5-01` (`normativeTransition`) — and two
+  fault-injection rows, `X-27.6.10-06` and `F-34.3-142`, `injection = { point =
+  "afterLevel0EffectPublished", class = "admission" }`; all flagged `level0` and `broad`, the
+  interleaving ones `deterministic`; N.2's four ambiguity entries (`F-34.3-130`, `F-34.3-142`,
+  `X-27.6.10-06`, `R-23.7.5-01`). `stage_plan.py --stage 8 --check`: "8 plan entries match the 8
+  stage-8 rows"; stages 7 to 2 unchanged.
+- *The skeletons (N.2, N.3).* 39 SUnit tests, each skipping on its first line:
+  `LevelZeroPrefixTest` (9, `needs WS-L2.1`), `ConformanceLevel0ExhaustionTest` (2, `needs
+  WS-L2.1, WS-L2.4`), `Example20Level0SuffixRecovery` (2, `needs WS-L2.1, WS-D9.2`) with
+  `docs/programming-model/20-level0-suffix-recovery.md` (sent to WS-H in commit e2edfa6d with the
+  README's row 20), `Level0SegmentTest` (17) and the new legs of `Level0ProgressTest` (3),
+  `Level0WorkloadTest` (4) and `Level0DiagnosticsTest` (2) — `needs WS-L2.1, WS-D9.2` but the busy
+  writer's (`WS-L2.1, WS-L2.3, WS-D9.2`) and the reset's (`WS-L2.3`). Once its line is gone a test
+  skips in every session but `--level0=broad` (`Level0Case >> requireBroadLevelZero`, or the
+  exhaustion and example classes' own checks), except E-33.6-20's oracle half, which runs inside
+  `withoutLevelZeroDo:` everywhere. `Level0Fixture class >> slowPure:` is the callee. The Rust legs
+  are `#[ignore]`d tests naming WS-L2.1: `level0_rows.rs`' five chain legs and the new
+  `level0_chain_model.rs` (bounded, full bound, seeded defects), each recording what it asserts.
+  `conformance_sync.py --sync`: the eight rows `planned`; `F-34.3-142` lists the eight rows' 19
+  corpus tests — `<conforms: 'F-34.3-142'>` added beside the seventeen existing tests' own pragmas
+  — and row 5's companion `lease_rows::nested_return_allocates_nothing`, by hand.
+  `test_stage_plan.py`: `CommittedStage8PlanTests` checks the plan against the matrix and every
+  stage-8 test's skip line (the counts per line, which each slice that removes lines updates) and
+  flag check; the stage-7 check counts stage 7's 47 alone.
+- *N.5.* `scripts/check.sh` runs `Conformance-LevelZero` under `--level0=broad` on both executors
+  beside `--level0`'s run (M9.0's departure 8 left the lines to WS-D9).
+- *Documents.* `docs/conformance.md`'s section "Stage 8 plan" (the skip reasons and counts, the
+  vocabulary, the rows, the four stances, the rows that are not rows); the comments of
+  `Level0Case`, `Level0Fixture`, the four packages and `corpus/README.md`'s rows; two clauses of
+  `docs/development.md`'s command table (WS-H's file, commit 8d014c39); the CHANGELOG's line.
+
+**"To be verified"**: none of the record's items names WS-D9.1. M9.0's note that A.4's "a stage-8
+row's note naming `--level0=broad`" is in the statement's bullets and not enforced by
+`check_statement` stands; the rows' own plan entries carry the flag `broad`, which
+`test_stage_plan.py` checks for all eight.
+
+**Departures**, each decided conservatively:
+
+1. The statement's heading keeps "ManyTalk 0.2", and A.4's "ManyTalk 0.3 is …" is quoted as the
+   statement at M9's close rather than asserted: 0.2.2 is the release, `StagedConformance current
+   version` answers `'0.2.2'`, and the heading's anchor is linked from `README.md` and
+   `docs/getting-started.md` and named by `spec_matrix.py`'s `STATEMENT_HEADING`, so the version
+   moves with the release's documents (WS-H5.2), as WS-H2.2 moved 0.1's (ADR-022's notes, the
+   heading row). The rest of A.4's text is in place.
+2. `F-34.3-128`'s "two legs" are two tests, one per scripted order
+   (`testRecoveryPreservesThePublishedPrefixAfterAnInterference`, `…AfterADrop`), the package's
+   habit and `stage_plan.py`'s rule; the leg of a drop asserts `y` 410 — no interference, so the
+   re-executed suffix reads `anotherInput`'s 10 again —, and `x` is written as an increment there
+   and in `ConformanceLevel0ExhaustionTest`, so that a repeated write would show by value.
+3. A skip line names every slice the test waits for, in merge order, as M8's did (ADR-022 K.2),
+   not the last one only; the not-rows that need the predictor's recovery lessons or its reset
+   name WS-L2.3 beside N.2's WS-D9.2, and the reset's test names WS-L2.3 alone (its façade and the
+   lessons kept across epochs are that slice's, J.4 item 3).
+4. The Rust legs name WS-L2.1, not WS-D9.2: they are record-level tests of WS-L2.1's API
+   (`Tx::release_level0`, the chain's layers), which only that slice can write against.
+5. `ConformanceLevel0ExhaustionTest` is a `TestCase` of `Conformance-Exhaustion`, which does not
+   require `Conformance-LevelZero`: it carries its own flag check, the record's field names and its
+   own pure callee rather than `Level0Case`'s and `Level0Fixture`'s. The injection names the
+   operation `#any` (F.2 names none).
+6. Every location of the prefix rows and the example is a `SharedStorage` of its own, so that no
+   two locations share an orec: a conservative conflict (C.3) inside one storage would let segment
+   1's own release fail segment 2's validation, which the rows do not test.
+7. WS-D9.2's interfaces are named, not built: `Level0Workload seed:kinds:` (K.3's kinds) and
+   `Level0InterferenceWorkload`, reached through `Smalltalk at:` because the compiler refuses an
+   undeclared global; `RuntimeDiagnostics resetLevelZeroPredictor` is a send to a selector
+   WS-L2.3 defines.
+
+**Findings.**
+
+1. `Level0BarrierTest >> testAManagedStoreResolvesFirst` asserts E.1 row 10, which under `broad`
+   is no barrier after WS-L2.1 (I.1); the integrator has WS-L2.1 make it form-aware. This slice
+   leaves `Level0BarrierTest` untouched.
+2. A `ScheduleScript` declares a name once with at most one occurrence, so `R-23.7.5-01`'s two
+   `#level0Accepted` arrivals are asserted on the trace (`assertPassOf:occurrence:…`), not bound.
+3. `Checkpoint await:` answers on any process's arrival since the script's install: the skeletons'
+   watchers and interferers assume that only the issuing process arrives at the chain's
+   checkpoints during a leg (`forgetPredictions` waits for idle actors first); WS-L2.1 and WS-D9.2
+   confirm or adjust, as WS-L1.1 and WS-L1.2 adjusted WS-D8.1's skeletons.
+4. Helpers that run before a leg's region (`Level0SegmentTest class >> counterBlocks`,
+   `cellBlocks`) may be candidate sends themselves; each resolves at the region's first note, a
+   barrier, before the leg's own issue, so the leg's counts stay `>=` assertions.
+
+**Known adjustments WS-L2.1 makes** when it removes the skip lines (the integrator's report of
+WS-L2.1's run of `LevelZeroPrefixTest` un-skipped against its chain, 2026-11-08 02:37; only that
+slice can run them): (a) `Level0Fixture class >> slowPure:` is no candidate under ADR-022 H.2's
+cost hint, so no chain forms — the callee changes; (b) under `broad` every process's resolutions
+arrive at `#level0Validated`, `#level0Published` and `#level0Recovered`, so a `Checkpoint await:`
+on them and the trace's global occurrence counts catch stray arrivals — the legs move to arrivals
+scoped to the issuing role and to `passesOf:` (finding 3 above, confirmed).
+
+**Verification** (debug binary of the slice's tree): `manytalk build corpus` 584 classes, 7061
+methods, 0 errors, 0 warnings; `manytalk lint corpus` no finding; `stage_plan.py --stage 8` to 2
+`--check`, `conformance_sync.py --check` ("300 of 311 requirements linked"), `spec_matrix.py
+--check` and `docs_check.py` green; the tools' tests green (447). `Conformance-Statement` under
+both executors, without the flag, with `--level0` and with `--level0=broad`: 10 passed each.
+`Conformance-LevelZero`, `Conformance-Exhaustion` and `Example20` together: 112 tests, without the
+flag 112 skipped, with `--level0` and with `--level0=broad` 47 passed and 65 skipped, under each
+executor. `cargo test -p manytalk --test statement`: 5 passed; `level0_rows`: 6 passed, 5
+ignored; `level0_chain_model`: 3 ignored. `scripts/check.sh` green on 6c0045ce under the measuring
+lock (02:13–02:35), `Conformance-LevelZero` 82 tests, 47 passed and 35 skipped under `--level0`
+and under `--level0=broad`, each executor. The whole suite on the slice's image, reference
+executor without the flag: 1856 tests, 1726 passed, 130 skipped — the base's 1817 with 1726 passed
+and 91 skipped (M9.0's notes), plus the 39 skeletons, skipped; under the parallel executor the debug
+binary on a machine other slices kept busy timed out 28 tests at the 10 s limit (`CorpusParseTest`'s
+parses among them), no failure, so its counts are left to the release builds of WS-L2.1's and the
+gates' runs.
+## Implementation notes of slice H5.1 (ADR-028, 2026-11-08)
+
+Slice WS-H5.1 (O.2's WS-H5, L.2, A.4; D74) on main 50e1f07f, the merge of M9.0: the round-1 slice
+of the documentation stream. Documentation only — nothing under `*.rs`, `Cargo.*`, `corpus/`,
+`web/`, `tools/` or `scripts/` changed, so no measured row and no test can move —, written as this
+record and M9.0's notes fix M9, every part a later slice builds marked *in progress*; the
+integrator removes the marks at M9's close. What landed:
+
+- **`docs/development.md`.** The work-stream table's second sentences name M9's streams and their
+  files (O.2) in place of M8's, which ADR-022 L.2 and L.7 keep: L names WS-L2 — the files ADR-022
+  gave WS-L1, the release's step `Tx::release_level0` in `mt-authority/src/tm.rs` (the one TM
+  function that is WS-L's for M9), `RuntimeDiagnostics`' `levelZero` façades, and the slices L2.1
+  to L2.4 and L2.6 with what each builds (O.5) —; D names WS-D9 (D9.1 the statement's text and
+  the stage-8 skeletons, D9.2 the rows filled, the workloads, the recorder and `level0_diff.py`'s
+  `broad` pairs, D9.3 the stage-8 gate and the release gate's step 1c), P WS-P6 (P6.1 to P6.3)
+  and H WS-H5 (H5.1, H5.2); a new row K for the fix slices names WS-K12's items with the files
+  they touch (O.4) and the processes page's Level 0 line under `broad` (M9.0's departure 9, placed
+  there); A, B, C, E, F, G, W and N say that M9 has no stream of theirs (O.2) and which of their
+  files WS-K12 or WS-L2 changes. The paragraph after the table gives O.2's, O.4's and O.5's shared
+  files and merge order instead of M8's. Two command rows slice M9.0 left stale are brought up to
+  date: `build` refusing `--level0=broad` as it refuses `--level0` (A.2), and
+  `spec_matrix.py --check` with the lists as M9.0 split them (A.4: `FLAG_STAGES` 7 and 8,
+  `STATEMENT_STAGE` 9). The debugging section gains "Broader Level 0": how a run tells its form
+  (`levelZeroMode`, `StagedConformance current`), the record's 29 fields with the chain's fourteen
+  counts at 0 until WS-L2.1, the oracle and the deterministic form (A.3), R.2's checkpoints, and a
+  session without the flag opening no chain (K.5).
+- **`docs/glossary.md`.** New: *chain* (B.1–B.5, B.7, G.1, G.3), *frontier* (D.5, F.1; §23.7.7's
+  publication frontier, set apart from a closed-child family's frontier, ADR-020's Context),
+  *log range* (ADR-020 B.2's undo "segment" of a layer, renamed by A.6), *recovery* (D.4, D.6,
+  D.8; set apart from §16.7.11's invalidation and a transaction's retry), *release* with
+  segment-wide coordination and the whole-chain validation (D.1–D.3, E; not a commit) and
+  *segment* (A.6, B.1, B.2, C; §23.1's list against the layer's marks). Extended: the barrier (I.1's
+  row 10 and the two barriers C.1 keeps), the closed children's candidate (no chain's segment is
+  one, G.3), the deterministic form (A.3, K.4), the irrevocable prefix (D.5, D.6; it said "M9's"
+  only), Level 0, publication, the reference executor (A.3) and the rewind (D.4, D.8).
+- **`docs/architecture.md`.** Section 7 is "Level 0 (ADR-006, ADR-022, ADR-028)": its opening says
+  that broader Level 0 is M9's behind `--level0=broad` and that the section is *in progress* — the
+  paragraphs before the last describing restricted Level 0 as 0.2 ships it —, the flag's paragraph
+  names `--level0=broad` as the second form since slice M9.0 (it said "no other form"), and the
+  last paragraph, "in design" before, describes the chain as this record decides it, in one
+  paragraph (A.1, B to F, J, L.2, P.2, the vocabulary as M9.0 registered it, K, L.5).
+- **`CHANGELOG.md`**, one entry under `[Unreleased]`, *Added*.
+
+### The documents of M9: the plan (O.2, L.2, A.4, P; D74)
+
+One row per document: what changes in M9, who writes it, whose reports supply the facts — a
+document describes a facility only after its slice's report, so that none describes what is not
+built — and the gate. The rows are written for a kept `broad` and the release 0.3.0 (P.1; D74, item
+9); should L.5's rule remove `broad`, the release is 0.2.3 and each row's clause *With 0.2.3* says
+what changes instead (A.5). ⟨…⟩ marks what a slice's numbers fill in.
+
+| Document | What changes in M9 | Written by | Facts from | Gate |
+|---|---|---|---|---|
+| `README.md` | The status table gains M9's row (spec stage 8), a clause at every merge (the list below), `done (<date>)` with M9's summary at the close. The paragraph under the table becomes 0.3's statement pointer — the reference language in every execution without `--level0`, restricted Level 0 behind `--level0` as in 0.2, broader Level 0 behind `--level0=broad`, the rest left out as in 0.2 (A.4) —, its link following the statement's renamed heading (`docs/conformance.md#the-staged-conformance-statement-of-manytalk-03`); L.2's honest expectation before the numbers (the draft below), then P6.2's `segment` numbers; the baseline pointer naming P6.3's flag-off section and the sibling sections of `broad`'s numbers, whose headings do not name the baseline (L.1), 0.2's sections of restricted Level 0 kept beside them. "What is different": the Level 0 bullet names both forms, each off by default. The quickstart block gets **no `--level0=broad` line**: the flag is off by default, and every line of the block runs unattended on a fresh clone and says what it shows (ADR-021 G.5); at most one sentence after the block points to getting-started's new section. The archive section: `0.3.0` in both archives' names, the tag `v0.3.0`, the version line `manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 10)` (P.2, P.3). *With 0.2.3*: the pointer stays 0.2's with one sentence on the experiment and its numbers (A.5), `0.2.3` in the archive section | the integrator (the round's rules), the row at every merge; WS-H5.2 drafts the paragraph, the pointer, "What is different" and the archive section in its report | D9.1 (the statement); P6.2 and the owner's go/no-go (the numbers, `broad`'s fate); P6.3 (the baseline's section); round 3 (the version) | `scripts/quickstart-check.sh` (the block unchanged); `tools/docs_check.py`; the release gate's step 8 for the version |
+| `CHANGELOG.md` | Every slice's entry under `[Unreleased]` as it merges (the round's rules). In round 3 `## [0.3.0] - <date>` cut from `[Unreleased]`, an empty `[Unreleased]` above it, as 0.2.0's was (ADR-021 G.6), with the structure listed below — the first line, *Added*, *Changed*, *Removed*, *Fixed*, *Specification*, *Known limits*, the toolchain line —, the slice-level detail not carried over; L.2's honest expectation before the numbers, in the *Added* entry and under *Known limits* (the draft below). *With 0.2.3*: `## [0.2.3] - <date>` with WS-K12's fixes and the folded hand-overs (WS-L2.2, WS-L2.3 under `restricted`; P.1), broader Level 0 under *Known limits* as an experiment built, measured and removed (A.5) | every slice its entry; WS-H5.2 drafts the section in its report; the integrator cuts it | every slice's entry; P6.2's table and the go/no-go; round 3 (the date, `rustc --version`) | the release gate's step 8 (`## [<version>]`, the version `manytalk --version` prints) |
+| `docs/architecture.md` | Section 7 as H5.1 leaves it, *in progress*: each slice removes the marks on what it built and corrects the chain's paragraph to the code in its merge, as WS-L1.1 did for M8's section 7 (0dbe2acf) — WS-L2.1 the chain (and the constants, the departures), WS-L2.3 the per-site lessons and the shared table (with the scheduling paragraph's predictor), WS-L2.4 the bookkeeping's reservation and the injection point, WS-D9.2 the trace check in the oracle's paragraph; section 3's "Attempt modes" gains the fifth mode, `Level0Chain` with `Mode::CHAIN` (ADR-015 §4 as this record amends it), and section 5 `Tx::release_level0` beside `commit_with` (ADR-019's amendment), both WS-L2.1's; WS-L2.2's constant-time `Attempt::owns`, if ADR-026 A.1's rule keeps it, one sentence in section 5's attempt record; section 8's baseline pointer gains P6.1's pass-1 section at its merge, P6.2's and P6.3's at theirs, one sentence each, the slice's; WS-H5.2 checks the section against the slices' notes at the release, and the integrator removes the marks at the close. *With 0.2.3*: section 7's last paragraph says that broader Level 0 was built, measured and removed, with its numbers and the branch WS-L2.6 keeps (A.5), sections 3 and 5 as 0.2.2's | WS-H5.1; WS-L2.1 to WS-L2.4, WS-D9.2, WS-P6.1 to WS-P6.3 their sentences; WS-H5.2 the check; the integrator the marks | every slice's notes | `tools/docs_check.py`; a review item for the prose |
+| `docs/conformance.md` | The statement of 0.3 — A.4's text, the Level 0 row's cells naming both forms and their one entry point, "expected in" M8 and M9, `R-21.1-01`'s text — (WS-D9.1); its heading, "The staged-conformance statement of ManyTalk 0.3", renamed at the release with the anchor links of `README.md` and `docs/getting-started.md`, which `tools/docs_check.py` does not check (WS-H5.2, the README's link in its draft); "Stage 8 plan" with its vocabulary, rows and ambiguity entries (N.1, N.2; WS-D9.1); "The workloads" and "The differential check" with `broad`'s pairs, the new kinds and `trace` (K.2, K.3; WS-D9.2); "The stage-8 gate" (N.4) and "The release gate"'s step 1c, step 3's `broad` leg, step 5's `--brackets off` and the step count (WS-D9.3); "Reference mode": `--reference --level0=broad` broader Level 0's deterministic form, a test form, never the oracle (A.3; WS-H5.2 after WS-D9.1's merge, the file being D9.1's in round 1); slice A11's paragraph naming the window (WS-K12, item 5); "The rows of stages 7 and 8": the stage-8 rows `planned` (WS-D9.1), `passing` once the stage-8 gate over 1000 seeds ingests them (round 3). *With 0.2.3*: the statement 0.2's with one sentence on the experiment and its numbers, the stage-8 rows `missing` again, their tests on WS-L2.6's branch (A.5) | WS-D9.1, WS-D9.2, WS-D9.3, WS-K12; WS-H5.2 the heading, the anchors and "Reference mode"; the integrator the matrix at the gate | D9.1 to D9.3; K12; the go/no-go | `tools/spec_matrix.py --check` (the lists, `FLAG_STAGES`, `STATEMENT_STAGE`); `tools/stage_plan.py --stage 8 --check`; `tools/docs_check.py` |
+| `docs/development.md` | H5.1's rows as listed above. The rows the slices send as they merge (O.2; ADR-022's notes of H2.1, departure 5): D9.1 `stage_plan.py`'s row (the eight rows planned) and the repository map's `corpus/Conformance-LevelZero` (the stage-8 tests; its "run only under --level0" since M9.0 under either form) and `corpus/Conformance-Exhaustion`; D9.2 `level0_diff.py`'s `broad` pairs and `trace`, and a row for the measuring build `--features level0-trace` beside `level0-stats`' (K.2); D9.3 `scripts/stage8-gate.sh`'s row, the release gate's step 1c, step 3's `broad` leg and step 5's `--brackets off` in its row, `check.sh`'s row with N.5's lines, the repository map's `scripts/` line; P6.1 `level0_costs`' six sections and their options; K12 "Ledger watch"'s window (item 5) and the `run` row's step budget (item 3); L2.1 the `run`, `test`, `serve` and `verify --fixpoint` rows' "as restricted until slice WS-L2.1" replaced by what the chain does — and their M8 clauses "nothing speculates before slice WS-L1.1", stale since L1.1, removed with it —, the crates table's `mt-interp`, `mt-process` and `mt-authority` rows (the `Level0Chain` mode, the chain's record, `Tx::release_level0`) and the debugging note's marks on what it built; L2.3 the reset in the debugging note; round 3 the `version` row. *With 0.2.3*: `--level0=broad` gone from the rows (WS-L2.6), the stream table's rows as built | WS-H5.1; the slices their rows; WS-H5.2 the check; the integrator the marks | the slices' reports | `tools/docs_check.py` |
+| `docs/glossary.md` | H5.1's words; each WS-L2 slice removes the marks on what it built and corrects the facts (as 0dbe2acf did for M8's terms); the predictor's entry gains the per-site records, the recovery lessons and the lessons kept until the method changes (WS-L2.3), the diagnostics' entry the chain's counts and `resetLevelZeroPredictor` (WS-L2.3), the staged-conformance statement's entry 0.3's (WS-H5.2, after D9.1), the baseline's entry 0.3's sections (WS-H5.2, after P6.3); the integrator removes the marks at the close. *With 0.2.3*: the chain's words say "built in M9 and removed (ADR-028 A.5), kept on WS-L2.6's branch" | WS-H5.1; WS-L2.1 to WS-L2.4; WS-H5.2 | L2.1, L2.3, L2.4, D9.1, P6.3 | — |
+| `docs/getting-started.md` | The opening: ManyTalk 0.3 (version `0.3.0`, milestone M9), restricted Level 0 behind `--level0` and broader Level 0 behind `--level0=broad`. A new section "12. Broader Level 0" after "11. Restricted Level 0", before "What 0.3 leaves out" (13) and "Where to look next" (14), the section numbers the text cites renumbered: how to turn it on (`run --level0=broad --eval`, `test`, `serve`; `RuntimeDiagnostics levelZeroMode` answering `#broad`); what gains, L.2's shape written as standard Smalltalk with nothing to change (A.6), with one doit that runs and shows the chain's counts, checked by hand on the release binary; what does not — a block that is not inlined ends the chain, results stored into objects wait, nothing inside `Transaction atomic:` —; the answers the same with the flag and without (§21.4); the chain's counts diagnostics (§21.6). "What 0.2 leaves out" becomes "What 0.3 leaves out": broader Level 0 no longer among the refusals, `StagedConformance current levelZero` with its three answers, the known limits with broader Level 0's own — deferred references stack-only, no speculation inside transactions, borrowed storage out, each a lever after 0.3.0 (D74, items 4 to 6) —, and its anchor link to the statement renamed with the heading. *With 0.2.3*: no new section; "What 0.2 leaves out" names the experiment | WS-H5.2, after the reports | L2.1, L2.3, L2.4 (what chains, the lessons); P6.2 (the numbers); D9.1 (the statement) | `scripts/quickstart-check.sh` for the commands it shares with the README (none new); `tools/docs_check.py` |
+| `docs/programming-model/` | Example 20, the one §33.6 example without a class: its narrative `20-level0-suffix-recovery.md` beside `Example20Level0SuffixRecovery` (N.2's `E-33.6-20`), written by WS-D9.1 with the skeleton and sent to WS-H by a commit of its own, filled by WS-D9.2; `README.md`'s row 20 gains the link with the narrative's commit and the status "executable (`Example20Level0SuffixRecovery`; under `--level0=broad`)" at D9.2's merge, stage 8 and M9 as they stand; WS-H5.2 checks the narrative against the class: the program standard Smalltalk with nothing of Level 0 in it, the counters and the trace showing the recovery, the same answer without the flag (N.2). *With 0.2.3*: row 20 "built in M9 and removed with broader Level 0 (ADR-028 A.5)", the narrative on WS-L2.6's branch | WS-D9.1, WS-D9.2; WS-H5.2 the check | D9.1, D9.2 | `tools/docs_check.py`; `tools/conformance_sync.py --check` |
+| `SECURITY.md` | "Supported versions" names the series at the cut, 0.3.x on `main` (version `0.3.0`, P), 0.2.x no longer supported (D45; P.4), as CONTRIBUTING's release step says; "The baseline protections, as implemented in milestones M1 to M8" gains M9; the bullet "Restricted Level 0 grants nothing" covers `serve --level0=broad`, **one sentence**: broader Level 0 changes how a doit executes, not what it may do — each store of a segment is checked under the process's authority at its position, a release fails on an authority change since, nothing is published before its release and nothing of a recovered segment ever (D.3 step 1, E.2) —, so the flag grants nothing evaluation does not already grant; the diagnostics bullet gains the chain's counts in `diag.levelZero` and a Level 0 attempt's segment state in `diag.attempts` (`#open`, `#released`, `#recovering`; R.1), counts and states, never a value or a location. *With 0.2.3*: 0.2.x stays supported, no Level 0 sentence | WS-H5.2 | L2.1 (what a segment may do, R.1's fields as built); round 3 (the series) | — |
+| `CONTRIBUTING.md` | "Gates": `scripts/check.sh`'s new lines (N.5: `manytalk test --level0=broad --filter Conformance-LevelZero` under both executors, `level0_chain_model` at a small bound, clippy over `level0-trace`) as the WS-D9 slice that adds them names them, and the `spec_matrix.py --check` item as slice M9.0 split the lists (stages 7 and 8 behind the flag, stage 9 none `passing`; A.4), stale since M9.0. "The release": the fifth release, ManyTalk 0.3.0 (P; D74, item 9); step 1 with step 1c and `scripts/stage8-gate.sh` — what it runs (N.4) —, step 3's statement legs also under `--level0=broad`, step 5's `--brackets off` (M row 4d); the measuring rules as L.3 has them (two layouts, the close's baseline after the version's bump); the ADR accepted at the close ADR-028. *With 0.2.3*: no stage-8 gate; the fifth release 0.2.3 | WS-H5.2 | D9.3 (the gate as built), the WS-D9 slice of N.5's lines; round 3 | — (`tools/tests/test_stage8_gate.py` and `test_release_gate.py` hold the scripts) |
+| `docs/web-tools.md` | `diag.levelZero`'s paragraph: "the page shows them while the mode is `restricted` (not yet under `broad` …)" changes with the processes page's Level 0 line (WS-K12, M9.0's departure 9); `diag.attempts`' segment states and `processesSnapshot`'s open chain as a count (R.1), written as WS-L2.1 makes them; WS-H5.2 checks the protocol section and `SECURITY.md` tell one story. *With 0.2.3*: the paragraph without `broad` | WS-K12; WS-L2.1; WS-H5.2 | K12, L2.1 | `tools/tests/test_browser_check.py`; the release gate's step 4 |
+| `docs/adr/README.md` | ADR-028's status at the close — "Accepted (<date>) as built, with the departures in its implementation notes and the amendments made at the merges (D7x)" —, and ADR-006's row: "broader Level 0 M9's" replaced by broader Level 0 as ADR-028 built it, behind `--level0=broad`, off by default, its measured-win sentence read for stage 8 as L.5's rule (D74, item 2); the rows of the records this record amends unchanged unless their status cell names their amendments. *With 0.2.3*: ADR-028's status as the owner gives it, its L.5 outcome recorded | the integrator in round 3; WS-H5.2 drafts the two lines in its report | the owner's acceptance | — |
+| `docs/roadmap.md` | M9's paragraph, a line at every merge; M9's row and section done at the close; "After the first outcome" with the rounds M places: the Level 0 levers' round after 0.3.0 (M rows 1a, 1c, 1f, 1h, with G.4 and C.3), the round of Level 0 inside transactions (1d, 2), a platform round (3b, 4a to 4c) | the integrator | the integrator; the owner | — |
+| `corpus/README.md`, `corpus/PRIMITIVES.md` | The slices write their rows: WS-L2.3 `level0ResetPredictor`'s row without its placeholder mark and its façade `resetLevelZeroPredictor` (R.1; M9.0's departure 6), WS-L2.1 `level0Stats`' fields as built, WS-D9.1 the lines of `Conformance-LevelZero`, `Conformance-Exhaustion` and `Examples-ProgrammingModel` with their new tests; WS-H5.2 checks every package of `corpus/` against `corpus/README.md`'s table | WS-L2.1, WS-L2.3, WS-D9.1; WS-H5.2 | L2.1, L2.3, D9.1 | `crates/mt-syntax/tests/corpus_syntax.rs` (the primitives' cross-check) |
+| `docs/history.md` | Unchanged: the owner's | — | — | — |
+
+**L.2's honest expectation, drafted for the integrator's `README.md`** (the paragraph under the
+status table, after the statement's pointer and before the numbers; the pointer's own sentence
+first):
+
+"ManyTalk 0.3 implements the reference language — stages 1 to 6 under both executors, Level 0
+disabled — in every execution without `--level0`; with `--level0`, off by default, restricted
+Level 0 (stage 7) as in 0.2; and with `--level0=broad`, off by default, broader Level 0 (stage 8):
+while the pure sends of a method run ahead on helper workers, the method runs on past its stores,
+which are undone and its shared writes withheld until each part of it is validated and published
+in order, and a part whose reads another process overwrote meanwhile runs again — a published write
+is never retracted or repeated —, checked by the differential oracle, a trace check and the eight
+stage-8 rows. Broader Level 0 gains where restricted Level 0 stopped: several independent pure
+sends of 100 µs or more inside one method, separated by stores to the method's own objects or to
+shared cells — ⟨P6.2's 4-way⟩× for four and ⟨8-way⟩× for eight on 15 workers, where `--level0`
+gains about 1.0×, its first store waiting for the first send. It gains nothing more on loops and
+collections — a block the compilers do not inline (`do:`, `collect:`, `select:`, `inject:into:`,
+`detect:`, `timesRepeat:`, a block passed as an argument) ends the chain where it is created, and
+results kept in objects wait for a later round —, nor on work inside `Transaction atomic:`, where
+nothing speculates; the corpus's own tests run ⟨P6.2's `corpus` row⟩ under `--level0=broad`,
+measured, not assumed (ADR-028 L.2; the section "ManyTalk 0.3: broader Level 0 behind
+`--level0=broad` …" of `crates/mt-conformance/benches/RESULTS.md` in the repository)."
+
+**And for the CHANGELOG's section**, its first line: "ManyTalk 0.3 (milestone M9): the reference
+language as in 0.2, restricted Level 0 behind `--level0` as in 0.2, and broader Level 0
+(specification stage 8) behind `--level0=broad`, off by default; for macOS on Apple Silicon and
+Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout 10 as in 0.2. Built with
+⟨`rustc --version`⟩ on both platforms; the archives `manytalk-0.3.0-macos-arm64.tar.gz` and
+`manytalk-0.3.0-windows-x86_64.zip`, each with its SHA-256 beside it." Its *Known limits* bullet:
+"**What broader Level 0 does not gain:** loops and collections, since a block the compilers do not
+inline ends the chain where it is created and a speculative result lives only on the stack of the
+method that sent it (deferred references in heap slots wait for the Level 0 levers' round after
+0.3.0, the owner's decision D74, item 4); work inside a transaction, where nothing speculates
+(item 6); a send whose method reads storage the caller writes, or borrowed storage (G.4; item 5).
+Its gain is on several independent pure sends separated by stores inside one method, ⟨P6.2's
+numbers⟩; the corpus's own tests run ⟨…⟩ under the flag. Level 0 needs workers: under the
+reference executor it gains nothing."
+
+**The README's M9 row, merge by merge** (the integrator's; one clause per merge, in the voice of
+the rows above it). Round 1: M9.0 — `--level0=broad` accepted and answered, every send under it as
+under `--level0`, the chain's vocabulary; L2.1 — the chain: segments over the continuation, owned
+stores under the undo log, shared accesses recorded and buffered, the whole-chain validation, the
+release under segment-wide coordination, the recovery and the frontier, the stage-8 rows it
+un-skips, nothing changing without the flag or under `--level0`; L2.2 — `Attempt::owns` in
+constant time, kept or not by the two-layout rule; D9.1 — the statement of 0.3, the stage-8 plan
+with its tests as skeletons; K12 — M8's follow-ups fixed (the sweep's lock order, a test that ran
+twice, the step budget, a refused child's endpoint, the browser check's path, the processes page
+under `broad`); P6.1 — `broad`'s idle cost, the flag-off rows at both layouts; H5.1 — the
+documents' plan. Round 2: L2.3 — per-site lessons kept until a method changes, the predictor's
+reset; L2.4 — the chain's bookkeeping secured before every access, the injection point after a
+published effect; D9.2 — the rows filled, the workloads, the trace recorder and check, example 20;
+D9.3 — the stage-8 gate; the Windows check; P6.2 — every row of L.1 and the go/no-go table; H5.2 —
+the documents of the release. Round 3: the owner's go/no-go, P6.3's baseline, both release gates
+with step 1c, the tag. At the close the row reads `done (<date>)` with M9's summary as M8's row has
+its own: what M9 brought, the suite's counts under each executor with the flag off, under
+`--level0` and under `--level0=broad`, the stage-8 gate's rows over 1000 seeds, L.5's numbers, the
+release.
+
+**The CHANGELOG's section, planned and not yet cut** (ADR-021 G.6's structure, as 0.2.0's):
+
+- *Added*: broader Level 0 behind `--level0=broad` — the chain of segments and its mode, owned
+  stores undone and shared writes withheld, the whole-chain validation, the release under
+  segment-wide coordination, the recovery and the irrevocable prefix, the bound on a chain holding
+  a buffered write, the bookkeeping secured before every access and the injection point after a
+  published effect, the chain's counts and checkpoints, the stage-8 rows and gate, the trace
+  recorder and its check — with L.2's expectation and P6.2's numbers; and the hand-overs: per-site
+  lessons kept until a method changes and `RuntimeDiagnostics resetLevelZeroPredictor` (WS-L2.3),
+  `Attempt::owns` in constant time (WS-L2.2, if kept), the release gate's `--brackets off`.
+- *Changed*: the statement of 0.3 (A.4), `StagedConformance current levelZero` answering `#broad`
+  under the new value, `RuntimeDiagnostics levelZero`'s 29 fields; the release gate's step 1c and
+  step 3's `broad` leg; the predictor's lessons under `--level0` too (WS-L2.3; G.5's criteria
+  re-checked); ADR-006's measured-win rule read for stage 8 as L.5's (D74, item 2).
+- *Removed*: support for 0.2.x (D45; P.4). *With 0.2.3*: `--level0=broad` and its mode (WS-L2.6),
+  0.2.x keeping its support.
+- *Fixed*: WS-K12's items, each a defect with its test — the termination's sweep in ADR-018 D.1's
+  lock order, `ActorDiagnosticsTest` run twice, `run --eval`'s step budget, a refused transfer-mode
+  child's endpoint, the browser check's resource path, the processes page's Level 0 line under
+  `broad` —, and what the other slices name as fixed.
+- *Specification*: none consumed unless a slice proposes a revision; §23.7.5's reading as the owner
+  took it (D74, item 8); `F-34.3-194`'s reference stays the owner's (M row 5b).
+- *Known limits*: the statement's refusals — replay, public `become:`, unrestricted native
+  integration, describers, persisted non-quiescent images, parcels, a debugger, other platforms,
+  remote access —, stage 9's row `missing`; what broader Level 0 does not gain (the draft above)
+  and the levers deferred past 0.3 — heap-slot deferred references, owned reads and borrowed
+  storage under validation, speculation inside transactions, adaptive precision, finer recovery
+  (M rows 1a, 1c, 1d, 1h, 2) —; the chain's bounds as P6.2 sets them; Windows' processor groups
+  (M row 3b); 0.2's limits that stand (the tag budget, weak structures, the browser's edits, the
+  unsigned archives, `SECURITY.md`'s limits, the regression check at 5×).
+- The toolchain line (`rustc --version`, ADR-021 G.3).
+
+**Decided conservatively, where the brief left room (the departures):**
+
+1. **The stream table's second sentences are M9's instead of M8's**, as H2.1 replaced M7's (its
+   departure 3); ADR-022 L.2 and L.7 keep M8's, and the header points to the records of the
+   rounds between (ADR-023 to ADR-027). W and N, whose rows were one sentence of their round, gain
+   a first sentence of lasting ownership before their M9 sentence; F, which H2.1 left unchanged,
+   gains one, O.2 naming it.
+2. **A new row K** for the fix slices: the table had none, but O.2 lists WS-K12 among M9's streams
+   and the brief names it. Its first sentence describes the fix slices as K1 to K11 were; its
+   second lists O.4's items with their files and, as the integrator placed it in WS-K12, M9.0's
+   departure 9.
+3. **The rows other slices own are left to them** (H2.1's departure 5): `level0_costs` (P6.1),
+   `check.sh`'s N.5 lines, `stage8-gate.sh`, the release gate, `level0_diff.py`, `stage_plan.py`'s
+   "unplanned until" (WS-D9). The `run`, `test`, `serve` and `verify --fixpoint` rows are not
+   touched: their "as restricted until slice WS-L2.1" is WS-L2.1's to replace at its merge, and
+   editing the same one-line rows now would make its rebase conflict; their M8 clauses "nothing
+   speculates before slice WS-L1.1", stale since L1.1, are listed in the plan's row for it. The
+   rows written are the two M9.0 left stale (`build`, `spec_matrix.py --check`) and the debugging
+   note.
+4. **`docs/conformance.md` is not changed**: in round 1 it is WS-D9.1's (the statement's text), so
+   "Reference mode"'s `broad` sentence waits for WS-H5.2 after D9.1's merge (the plan's row), and
+   the two slices do not edit one file at once.
+5. **The glossary has one entry per word the brief lists, and *log range***, which A.6 names and
+   which the brief's "against ADR-020's log range" asks to set apart; coordination and the
+   whole-chain validation are inside *release*, as H2.1 put observation inside *resolution*; eight
+   existing entries are extended where they said "M9's" or named restricted Level 0 alone.
+6. **Section 7 is marked in progress** by a sentence of its opening and the mark on the chain's
+   paragraph, not paragraph by paragraph: the paragraphs before it describe restricted Level 0 as
+   shipped, their marks removed at M8's close. The chain's paragraph is one, as the brief says,
+   about forty lines; sections 3 and 5 wait for WS-L2.1's facts (the plan's row). The flag's
+   paragraph's "no other form", stale since M9.0, is corrected beside it.
+7. **No roadmap line and no README change**: both are the integrator's in M9 (the round's rules),
+   unlike M8's H2.1, which added a roadmap line; the README's text is drafted above instead.
+
+**Findings.** (1) Four clauses stale since earlier slices, none wrong about behaviour: the
+`run`, `test`, `serve` and `verify --fixpoint` rows' "nothing speculates before slice WS-L1.1"
+(M8's), `CONTRIBUTING.md`'s `spec_matrix.py --check` item ("the rows of stages 8 and 9 … none
+`passing`", M9.0 moved stage 8), the repository map's `corpus/Conformance-LevelZero` "run only
+under --level0" (under either form since M9.0) and `docs/conformance.md`'s "Reference mode", which
+names only `--reference --level0`; each is placed in the plan's rows. (2) No "to be verified" of
+O.2, L.2 or A.4 falls to this slice. Every name the documents cite was read on 50e1f07f:
+`Level0Form`, `World::level0_form`, `Mode::CHAIN`, `AttemptKind::Level0Chain`, `Level0Issue.layer`,
+`Level0Table::frontier`, `VALIDATED`, `PUBLISHED`, `RECOVERED`, `LEVEL0_CHAIN_ENTRIES` (4096),
+`LEVEL0_CHAIN_STEPS` (65 536), `FLAG_STAGES` and `STATEMENT_STAGE`, the `build` refusals of
+`cli.rs`.
+
+**Verification** (on 50e1f07f, documents only): every line this slice added to a Markdown file is
+at most 100 characters by Python's `len()` outside tables and fenced code, no line begins with
+`>>` and no continuation line begins a block (a scratch check over the diff against 50e1f07f);
+every table touched keeps its column count (the stream table's three, the glossary's three, the
+plan's five); every claim checked against this record, M9.0's notes and the code on 50e1f07f (the
+names in finding 2); `tools/docs_check.py` green (121 relative links, none unresolved);
+`scripts/check.sh` green on 6dc87bd8 under the measuring lock, 01:52–02:13, its every gate passed;
+the commit after it adds this paragraph alone, `tools/docs_check.py` green on it.
+
+**For WS-H5.2, the other slices and the integrator:**
+
+- *WS-H5.2*: the table above is the work list; write about a facility only after its slice's
+  report; draft the CHANGELOG's section with the structure above, the date and the toolchain line
+  left to round 3, and the README's paragraph from the draft above with P6.2's numbers; rename the
+  statement's heading with its two anchor links; check section 7 (and sections 3 and 5, once
+  WS-L2.1 has written them) and the glossary against the slices' notes; draft the ADR index's two
+  lines in the report.
+- *The slices*: the stream table names your files as O.2 has them; a slice whose files differ
+  corrects its own row's sentence in its merge; remove the *in progress* marks on what you built —
+  section 7's chain paragraph, the glossary's words, the debugging note — and send your command
+  rows (the plan's `docs/development.md` row), as M8's slices did.
+- *The integrator*: the README's M9 row as listed above; the marks left at the close; the ADR
+  index's lines and the roadmap at the close; should L.5's rule remove `broad`, every row's clause
+  *With 0.2.3*.
+
+## Implementation notes of slice WS-K12 (ADR-028, 2026-11-08)
+
+Slice WS-K12 (O.4; D73, D74), the fix slice of round 1, on main 50e1f07f (M9.0 merged), main
+a534c79d (WS-D9.1, WS-H5.1) merged into it before the final check. One commit per item, the files
+of other streams each in an item's commit of its own, named below; the documents in 101555b5 and
+with these notes. With the flag off the outcomes change where an item fixes them (K.5): item 3's
+budget (`manytalk run`) and item 4's endpoint (a fault-injection build only); item 9's line shows
+under `--level0=broad` only; nothing else a program can observe.
+
+1. **The termination's sweep in ADR-018 D.1's order** (`mt-ledger`, WS-A's; 3902b110). Of O.4's
+   two ways the second, so that the closure, the executor and WS-K11's tests stay as they are:
+   `Ledger::abandon_endpoints_of` abandons and frees under the endpoint slab's lock on each record's
+   own word — a producer bound that has not taken its endpoint step keeps it — and only if it kept
+   one does `free_endpoints_whose_producers_settled` ask the caller's `producer_settled` about them
+   with the lock released, sixteen to a stack batch (`PRODUCER_BATCH`; the sweep stays
+   allocation-free), freeing under the lock again each whose producer settled and whose record is
+   still the one read (same generation and producer, still unmarked). A producer whose step comes
+   between the passes finds the record terminal and frees it; the second pass then meets a stale
+   index. Tests: `the_termination_sweep_reads_the_producers_outside_the_endpoint_slabs_lock`, whose
+   closure asserts `try_lock` succeeds — failing on the base ("the producer is read with the
+   endpoint slab unlocked"), passing after — and
+   `the_sweeps_second_pass_reads_its_producers_batch_by_batch` (53 records over four batches);
+   K11's two tests unchanged and passing. The optional lock-rank assertion is not built.
+   *Found and fixed with it*: `Ledger::counts` took the lease table's lock under the endpoint
+   slab's (endpoint before lease, against D.1); it reads the leases first now. *Found, not
+   changed* (for the integrator): the sweep's `on_abandoned` — the executor's — sends a `Ready`
+   unit to managed discard through `AuthorityTables::discard`, the tables' write lock, under the
+   endpoint slab's lock, against D.1's second sentence ("the authority tables' lock is never taken
+   while a ledger lock is held"); no path takes the endpoint lock under the tables' lock, so there
+   is no cycle, and moving the discard out needs the unit carried past the lock.
+2. **`ActorDiagnosticsTest` run twice in one image** (WS-D's corpus tests; 0ee409b3). *The
+   hypothesis, verified* on the base's release build: alone, `Checkpoint await: #edges117Released`
+   deadlocks ("process 1 awaiting #edges117Released"); after one run of the class in the same
+   `manytalk run` it returns at once — the session keeps every arrival until the trace is cleared
+   or a script installed (`CheckpointState.arrived`), which `manytalk test` does before each test
+   and a composition does not —, so the task never parks at its checkpoint, the `waitUntil:` for
+   `task117 waitingOn: #checkpoint` spins out, and the class twice in one run (`TestRunner isolated`
+   over it twice, WS-P5.1's composition) spends the step budget, and under `--parallel` reaches the
+   command's time limit. *The fix in the test*: the name fresh per run, an object ID in it
+   (`('edges117Released' , (Array new: 1) objectId printString) asSymbol`; §2.1: an ID is never
+   reused, where an identity hash may repeat), the task's block importing the Symbol. *The corpus
+   searched* for the shape — an `await:` of a name the same class reaches, no script installed in
+   the method: eleven methods, each run twice alone in one image. Failing at the second run, and
+   fixed the same way: `ActorTest>>testWaitChainsStopAtAnUnknownEdge`, `TaskSchedulingTest`'s
+   `testAWaitingTaskChangesBand`, `testAGrandchildInheritsAChangedPriority` and
+   `testAPriorityOutsideTheRangeChangesNothing` (the step budget),
+   `NestedTransactionTest>>testCancellationDiscardsTheLayerAndGoesOnOutward` and
+   `TransactionTest>>testAConflictInACleanupOfACancelledAttemptKeepsTheCancellation`. Passing
+   twice as they were: `SchedulerTest>>testAwaitProceedsOnceAnyoneArrived` (the await's own
+   test), `ConformanceRetryTest>>testAChildsSnapshotIsUntouchedByTheParentsAbort`, and the helpers
+   of `FamilyDiagnosticsTest` and `ConformanceRedelegationTest`, whose callers install a script.
+   *The test*: `ActorDiagnosticsTest` and `TaskSchedulingTest` twice in one `manytalk run`, 12 of 12
+   passing both times under each executor (the base: the step budget, and the time limit under
+   `--parallel`); `ActorTest`'s test twice, passing.
+   *Found, not changed* — another shape, recorded: a test that counts a checkpoint's arrivals in
+   `RuntimeDiagnostics checkpointTrace` ("since the test began", `arrivalsAt:` in some thirty
+   classes) assumes the trace begins with it, as `manytalk test` provides; in a composition it
+   counts the earlier runs too. The two transaction tests above still fail at their second run so
+   ("Expected 1 but was 2", their `arrivalsAt:`), and so does
+   `ConformanceRollbackTest>>testHashesSurviveARetryAndFreshObjectsAreNotReissued`. Seven of the 42
+   classes that await a checkpoint fail some tests in a composition's first pass already
+   (`AwaitAccessTest` 3, `TransactionalCollectionTest` 4, five others one each, the same counts at
+   the second pass): not a second run's effect, and outside this item. A composition that wants
+   them clears the trace per test, as `manytalk test` does; the development guide's "Checkpoints
+   and scripts" says so.
+3. **`run --eval`'s step budget counts the doit process's own steps** (`mt-interp`'s executor,
+   WS-A's, and `crates/manytalk/src/session.rs` and `run.rs`, the integrator's; 8374bd48).
+   `Executor::run_until_own` beside `run_until`, the two one loop (`run_until_counting`): the
+   executor notes the process whose quanta each `run_one` ran (`Executor::ran`, `None` for a
+   driver's invocations, a helper's attempt, a settlement released from a hold or an idle wait),
+   and the own count adds only the target's. `Session::run_own_bounded` uses it, and `manytalk run`
+   (the doit and the image's entry point) calls that under either executor; `run_until` keeps the
+   worker's count for `manytalk test`, `serve`'s evaluations and the boot phase. *Outcomes that
+   change*: a doit whose children run more than the budget answers — four `parallelCollect:`
+   callbacks of 15 million iterations each, about 300 million steps: the base's release binary
+   answers "step budget exhausted" under the reference executor and under `--parallel --workers
+   2`, the slice's `60000000` under both —; and a doit waiting for an endless
+   loop in a process it waits for is no longer ended by the budget (under the reference executor
+   it was; under the parallel one it was not when the loop ran on another worker). An endless loop
+   of the doit's own ends at it as before. *Test*: `mt-interp`'s
+   `an_own_budget_spends_the_targets_steps_not_the_work_it_waits_for` — the same doit (four
+   callbacks of 20 000 iterations) spends a 100 000-step budget under `run_until` and answers 80000
+   under `run_until_own`; `[ true ] whileTrue` spends it under either. *Not changed*: the benches'
+   comments that describe the worker's count (`gc_costs`' soak note and `family_costs`' K, WS-P6's
+   files): with the own count a composed class run of `gc_costs --only soak` no longer ends at the
+   budget, so ADR-027 C.5's tests run apart only where the doit's own steps spend it; the
+   development guide's `gc_costs` row says so.
+4. **A transfer-mode child refused by fault injection takes its endpoint step** (`mt-interp`'s
+   `primitives/concurrency.rs` and executor; e0c98fca). The executor's endpoint step moved
+   unchanged into `Interpreter::take_endpoint_step` (the claimers it took off the record answered
+   for the caller to wake: the executor after its publication, the primitive at once);
+   `childCreate`'s `AfterChildAcceptance` refusal takes it before `settle_child`: the still-pending
+   endpoint turns `Failed` with the child's minimal failure (application exhaustion, its pid the
+   origin), the handle's state, result and origin written, and, terminal, the record is freed with
+   the child's. *Test* (the fault-injection build):
+   `ConformanceExhaustionTest>>testATransferChildRefusedAfterAcceptanceFailsItsEndpointAtOnce` —
+   the receiver `#failed` at once, its claim signalling the failure, the footprint one pending
+   endpoint lighter; the base's fault-injection build fails it (the endpoint `#pending`) under both
+   executors, the slice's passes, and 158 transfer, exhaustion, collection and actor tests under
+   both. No conformance pragma: X-27.6.10-02's planned test is unchanged. K11's "child's record
+   still counts for a producer that never takes the step" no longer happens in the runtime; the
+   sweep's second pass keeps reading it.
+5. **The documents name the window** (WS-H's documents; 47e31547): `docs/conformance.md`'s slice
+   A11 paragraph and `docs/development.md`'s "Ledger watch".
+6. **`ObjectBranchesTest`'s class comment** (62196bd2) names WS-K10's second root.
+7. **`PackageManagerTest`'s growth with the seeds** (no code change; the integrator's ruling of
+   2026-11-08: a fix that would change ADR-021 C.6's rule is a finding for a later round).
+   *Counted* (no clock; the base's release binary over its image, the class's seventeen tests
+   once a pass, each as a `Task` of its own in one `manytalk run`, as the soak runs a test's seeds
+   in one session): every pass leaves 14 more classes linked — `Object withAllSubclasses` 580 → 594
+   after one pass, `Smalltalk allClasses` 594 → 720 over ten —, all retired, none bound: the class
+   tests' removed classes and superseded versions, which ADR-021 C.6 leaves linked ("left to
+   reachability", and the superclass's subclass list reaches them), 13 of them direct subclasses of
+   `IdentityObject`. No other state of the kind O.4 names grows with the seeds: the registry's
+   scratch packages are removed by each test (and `setUp` removes a fixed one an earlier seed left),
+   the selector index withdraws a removed class's selectors, and the walks of the global table
+   (`classesInPackage:`, `walkedImplementorsOf:`) see bound names only. *Measured* (one hold of the
+   measuring lock, the integrator's go of 02:08; 02:35–02:50, the machine quiet by the owner's rule
+   only from 02:46, each part after 60 s of readings below 5 % and read below it after; the base's
+   release binary, `manytalk test --seeds A..B --filter PackageManagerTest` under the reference
+   executor): 1.983 s over seeds 1..10 and 19.557 s over 1..100 — 198.1 against 195.6 ms a seed,
+   flat in total. Three tests grow: `testTheClassesOfAPackageAreItsBoundClasses` 23.8 → 30.3 ms a
+   seed (1.27×; its `Object withAllSubclasses` walk, every linked class),
+   `testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect` 23.0 → 26.6 (1.16×) and
+   `testTwoProcessesClassDefinitionsNeverInterleaveInTheManager` 10.1 → 11.3 (1.12×; it counts
+   `IdentityObject subclasses`) — together about 0.25 ms a seed more at each seed, so over a
+   1000-seed soak some 250 ms a seed by its end and a couple of minutes in all, the slow growth the
+   owner's machine showed (443 s); the selector index's test falls, 59.2 → 44.7 (its first seed
+   builds the index). The hold's two other parts (the parallel soak and a composed run with its
+   time per pass) did not run: its quiet budget of 15 minutes was spent at 02:50, and the lock went
+   back to WS-L2.2, which had waited for it. *So* the growth's cause is recorded, not fixed: the
+   only state left behind is C.6's linked retired classes, and a fix — unlinking a retired class
+   nothing else reaches, or the tests' walks narrowed to what they defined — would change C.6's
+   rule or the tests' oracle (`Object withAllSubclasses`' selection), a finding for a later round.
+8. **The browser check names a failed resource's path** (`tools/browser_check.py` and its test,
+   WS-E's; 43b17b07). A log entry with a URL — Chrome's "Failed to load resource" — is reported
+   with the resource's path and query, `(/mt-processes.js?token=<redacted>&v=2)`, and every
+   console problem and the early problems' raw events have `token=`'s value replaced
+   (`redact_token`, `resource_of`, `problems_of_events`, `early_problems_of`). Tests:
+   `ConsoleProblemsTest`, three.
+9. **The processes page's Level 0 line under `broad`** (`web/mt-processes.js` and its embedded
+   copy, the browser check and its test, `docs/web-tools.md`, WS-E's; 95a5b129) — M9.0's
+   departure 9, which the brief adds to O.4's eight: `describeLevelZero` opens the line by the
+   form, "Restricted Level 0 (serve --level0):" or "Broader Level 0 (serve --level0=broad):"
+   (`LEVEL0_FORMS`), and shows it for both modes, the badge *Level 0* with it; the line keeps the
+   fifteen counts (the chain's fourteen are 0 until WS-L2.1, whose slices may add them). The
+   `--attempts` leg's `attempts.level0_rendering` renders a third stubbed session, under `broad`,
+   and checks its badge and line (`LEVEL0_LINE_BROAD`); the live `attempts.level0` leg runs under
+   either form, its counts' line opening by the mode. Tests: the rendering's departures gain
+   `broad`, the page's line pinned per form, a held attempt under `broad` passing.
+   *Live* (the slice's release binary over its image, `tools/browser_legs.py`'s runner with the
+   `--attempts` server's option `--level0=broad` for one run, `--port 0`): the leg passed, the
+   page's line "Broader Level 0 (serve --level0=broad): … candidate sends, … attempts issued, …",
+   the badge shown, every check of `attempts.level0` and `attempts.level0_rendering` true; the
+   standard `--attempts` and default legs (`--level0`) pass as before.
+
+**Suite counts** (release binaries of the slice's tree, each over an image it built; the base's
+from M9.0's notes, the same tree): the slice adds one SUnit test, the fault-injection one of item 4,
+skipped without the feature.
+
+| Build, flag | Base 50e1f07f (both executors) | Slice (reference and parallel, 15 workers) |
+|---|---|---|
+| plain, off | 1817: 1726 passed, 91 skipped | 1818: 1726 passed, 92 skipped |
+| plain, `--level0` | 1817: 1773 passed, 44 skipped | 1818: 1773 passed, 45 skipped |
+| fault injection, off | 1817: 1770 passed, 47 skipped | 1818: 1771 passed, 47 skipped |
+
+The workspace's tests gain three: `mt-ledger`'s two of item 1, `mt-interp`'s one of item 3 (its
+integration tests); the tool tests four (`ConsoleProblemsTest`'s three and the held leg under
+`broad`; the rendering's `broad` departure joins an existing test): 451 run, 3 skipped.
+`scripts/check.sh` green on the final tree (bba011ce, main a534c79d merged) under the measuring
+lock, 03:41–04:02, started once WS-L2.2's hold had come and gone (the integrator's word of 02:52):
+the workspace's tests 1220 passed, 13 ignored; `Conformance-LevelZero` 82 tests, 47 passed and 35
+skipped, under `--level0` and `--level0=broad` on both executors; the matrix 311 requirements; the
+tool tests 452, 3 skipped.
+
+**Departures.**
+1. *Item 1, the second way of O.4*, not the first (the record alone): K11's interleaving test calls
+   `abandon_endpoints_of` with `child_lives` as its closure and its first test with `|_| true`;
+   the record alone would have changed what both assert, where the brief keeps the interleaving
+   test unchanged. With item 4 every producer the runtime binds takes its step, so the second pass
+   asks about a producer only while it lives; the cost is two more holds of the slab's lock per
+   termination that kept a record (the batch read, the frees), none for the others.
+2. *Item 2's fix covers six other tests*, the same shape O.4 asks the corpus searched for; two of
+   them still fail at a second run for another shape (trace counts), recorded, not changed.
+3. *Item 3 under both executors*, as "the doit process's own steps" reads, though ADR-024's finding
+   named a parallel doit: one count for both keeps `run`'s outcome the same under either.
+4. *Item 4's test carries no conformance pragma*: X-27.6.10-02's planned test stays the row's.
+5. *Item 9 is the brief's*, beyond O.4's eight (M9.0's departure 9).
+
+**Findings for the integrator.**
+1. The termination sweep's `on_abandoned` takes the authority tables' write lock (a `Ready` unit's
+   managed discard) under the endpoint slab's lock, against D.1's second sentence; no cycle today
+   (item 1).
+2. Tests that count `checkpointTrace` arrivals assume the trace began with them; a composition of
+   tests in one run fails them at a second run (item 2).
+3. The benches' comments on `run`'s budget (`gc_costs`' soak note, `family_costs`' K) describe the
+   worker's count, WS-P6's to update (item 3).
+4. A removed or superseded class stays linked for good (ADR-021 C.6 as built: the superclass's
+   subclass list reaches it), so a soak's walks over every linked class grow with its seeds
+   (item 7); unlinking a retired class nothing else reaches would end it — C.6's rule to revisit
+   in a later round.
+
+No process of the slice is left running and no lock of it is held.

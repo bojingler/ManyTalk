@@ -886,8 +886,9 @@ names — `segments`, `released`, `recovered`, `recoveredByInterference`, `recov
 `storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` —, each 0
 until slice WS-L2.1, a later element appearing as `field30`. Counts only, implementation
 observations outside the refinement guarantee (§21.6): the page shows them while the mode is
-`restricted` (not yet under `broad`: the page's Level 0 line tests that mode alone), and decides
-nothing with them. Asking is a barrier of the session's own process: its live attempts are resolved
+`restricted` or, since slice WS-K12 (ADR-028 O.4), `broad` — the line opening "Restricted Level 0
+(serve --level0):" or "Broader Level 0 (serve --level0=broad):", the badge *Level 0* beside
+*diagnostics* either way, the chain counts not yet on the line —, and decides nothing with them. Asking is a barrier of the session's own process: its live attempts are resolved
 first (ADR-022 E.1 row 12). Since slice WS-L1.2 `diag.attempts` lists the live speculative attempts
 beside the transactions: a record of `kind` `level0` holds a transaction's seventeen fields — the
 owner's pid and name (a shell runs under its owner's pid), `retries` 0, `state` `issued` (a
