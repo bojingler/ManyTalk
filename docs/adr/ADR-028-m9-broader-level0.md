@@ -2546,7 +2546,11 @@ skipped without the feature.
 The workspace's tests gain three: `mt-ledger`'s two of item 1, `mt-interp`'s one of item 3 (its
 integration tests); the tool tests four (`ConsoleProblemsTest`'s three and the held leg under
 `broad`; the rendering's `broad` departure joins an existing test): 451 run, 3 skipped.
-`scripts/check.sh` on the final tree: pending (WS-L2.2's hold first, the integrator's word of 02:52).
+`scripts/check.sh` green on the final tree (bba011ce, main a534c79d merged) under the measuring
+lock, 03:41–04:02, started once WS-L2.2's hold had come and gone (the integrator's word of 02:52):
+the workspace's tests 1220 passed, 13 ignored; `Conformance-LevelZero` 82 tests, 47 passed and 35
+skipped, under `--level0` and `--level0=broad` on both executors; the matrix 311 requirements; the
+tool tests 452, 3 skipped.
 
 **Departures.**
 1. *Item 1, the second way of O.4*, not the first (the record alone): K11's interleaving test calls
