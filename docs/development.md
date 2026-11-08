@@ -358,6 +358,12 @@ in ADR-021 K, "Shared files and the order of integration").
   clears the trace or installs a script (the test runner does both), so an unscripted run reads no
   clock at its passes (`Scheduler::records_trace`, ADR-021 E.4 d); `RuntimeDiagnostics processes`
   and `ledgerCounts` are the §31 diagnostics.
+  An arrival stays recorded until the trace is cleared or a script installed, which
+  `manytalk test` does before every test but a composition of tests in one `manytalk run` does
+  not: there `Checkpoint await: #name` returns at once for a name an earlier run reached, and
+  `checkpointTrace` holds every earlier run's passes. So a test that awaits a checkpoint it reaches
+  itself names it fresh per run, an object ID in the name (slice WS-K12, ADR-028 O.4 item 2); a
+  test that counts the trace's arrivals passes only where the trace began with it.
 - **Debug guards.** `mt_core::no_alloc::NoAllocZone` is armed by the ledger during settlement;
   in debug builds the global allocator (`mt_heap::guard`) and `Interpreter::alloc` panic on an
   allocation inside it, so `cargo test` proves §27.6.8. `Heap::set_gc_stress` collects at every
