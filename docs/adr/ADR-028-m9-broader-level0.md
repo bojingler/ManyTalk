@@ -3248,11 +3248,12 @@ No process of the slice is left running and no lock of it is held.
 
 ## Implementation notes of slice WS-L2.3 (ADR-028, 2026-11-08)
 
-Slice WS-L2.3 (J.4 items 1–3, R.1; WS-L2.1's findings 8 and 11; D74) on main 0c22d5e7, M9's round
-2: the predictor for segments and its reset, all three items of J.4 built (O.6's cut list not
-used), under both forms of the flag where the predictor is shared (items 1 and 3, the reset) and
-under `--level0=broad` alone where the chain teaches (item 2). With the flag off nothing of it runs
-but one test of `World::level0()` before each of `manytalk test`'s seeds.
+Slice WS-L2.3 (J.4 items 1–3, R.1; WS-L2.1's findings 8 and 11; D74) on main 0c22d5e7, M9's round 2,
+main 293092f8 (WS-L2.4) merged into it: the predictor for segments and its reset, all three items of
+J.4 built (O.6's cut list not used), under both forms of the flag where the predictor is shared
+(items 1 and 3, the reset) and under `--level0=broad` alone where the chain teaches (item 2). With
+the flag off nothing of it runs but one test of `World::level0()` before each of `manytalk test`'s
+seeds.
 
 **What was built.**
 
@@ -3315,9 +3316,12 @@ but one test of `World::level0()` before each of `manytalk test`'s seeds.
   main's. The reset's test in `Level0DiagnosticsTest`,
   `testResetLevelZeroPredictorMakesASuppressedMethodACandidateAgain`, runs, its skip line removed
   with `test_stage_plan.py`'s pin (a commit of its own in WS-D9's files).
-- *WS-L2.1's finding 11* (the review's N3). `level0_chain_recover_frontier` counts a `Dropped`
-  frontier slot's drop — its cause, `liveAttempts` lowered — and teaches the method
-  (`level0_count_drop`) before the recovery frees it, as the resolution does.
+- *WS-L2.1's finding 11* (the review's N3). The frontier recovery —
+  `level0_chain_recover_from_frontier` since WS-L2.4, shared by a barrier inside a primitive and an
+  exhaustion after a release — counts a `Dropped` frontier slot's drop, its cause and `liveAttempts`
+  lowered, and teaches the method (`level0_count_drop`) before the recovery frees it, as the
+  resolution does. The unit test
+  `a_dropped_slot_at_the_frontier_is_counted_when_a_barrier_recovers_it` fails without the count.
 
 **Finding 8's decision: a lesson learns from a stripe collision** (the integrator's ruling 3). A
 release that fails because another process wrote another location under the same stripe recovers
@@ -3418,6 +3422,12 @@ is no more than its key was taught.
   after the reset.
 - *The runner's unit test*: the reset does nothing with the flag off (the generation stays) and
   moves the generation under either form.
+- *WS-L2.4's finding 1* (row 6's tests failing from seed 3 or 5 of one session, "the injection point
+  #afterLevel0EffectPublished was never reached", zero-overlap lessons accumulated across the seeds
+  suppressing `slowPure:`): cured by the runner's reset. On the merged tree in the fault-injection
+  build `ConformanceLevel0ExhaustionTest`'s two tests pass under `--level0=broad` over seeds 1..10
+  on both executors; with the reset disabled (a control, not committed) the reference run fails with
+  that message at seeds 5 and 1, the parallel one not.
 - *The suite* (release builds of the slice's tree before its documents, 1857 tests each, none
   failing; one more passing under each form of the flag than WS-L2.1's table, the reset's test):
 
