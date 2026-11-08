@@ -2219,6 +2219,15 @@ O.2, L.2 or A.4 falls to this slice. Every name the documents cite was read on 5
 `LEVEL0_CHAIN_STEPS` (65 536), `FLAG_STAGES` and `STATEMENT_STAGE`, the `build` refusals of
 `cli.rs`.
 
+**Verification** (on 50e1f07f, documents only): every line this slice added to a Markdown file is
+at most 100 characters by Python's `len()` outside tables and fenced code, no line begins with
+`>>` and no continuation line begins a block (a scratch check over the diff against 50e1f07f);
+every table touched keeps its column count (the stream table's three, the glossary's three, the
+plan's five); every claim checked against this record, M9.0's notes and the code on 50e1f07f (the
+names in finding 2); `tools/docs_check.py` green (121 relative links, none unresolved);
+`scripts/check.sh` green on 6dc87bd8 under the measuring lock, 01:52–02:13, its every gate passed;
+the commit after it adds this paragraph alone, `tools/docs_check.py` green on it.
+
 **For WS-H5.2, the other slices and the integrator:**
 
 - *WS-H5.2*: the table above is the work list; write about a facility only after its slice's
