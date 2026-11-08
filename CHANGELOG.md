@@ -98,6 +98,17 @@ from 0.1.0 on.
   and the program's in separate budgets, so heavy Level 0 work no longer evicts a test's own
   passes, and three transaction tests count their checkpoints from their own start, passing when
   run twice in one image. With the flag off nothing changes.
+- Slice WS-P6.1 (ADR-028 L.1 to L.4), M9's measuring pass 1: `level0_costs` gains L.1's six
+  sections — `segment`, `shared`, `release`, `recover`, `thrash-broad` and `idle-broad` —, each
+  alternating the flag off, `--level0` and `--level0=broad` run by run and reading the chain's
+  counts, and its `corpus` section runs the three forms and sums the suite's common tests'
+  durations; `--only` matches a section's whole name first. On the M9.0 base (`RESULTS.md`, "M9's
+  pass 1: …"), at both code layouts: D39's three checks at 9.83×, 8.86× and 5.41× cold (the doits;
+  the flag-off rows of WS-P5.5's first hold against 0.2.2's, the rest of the baseline left to
+  WS-P6.2); `idle-broad` at −2.13 to +1.03 % of `restricted`'s time, inside L.5's 2 %; every
+  section run once as a smoke, no chain opened yet. Found: `restricted` already speculates past a
+  shared read, so `recover` and `thrash-broad` write before they read. Measuring only beside the
+  bench, and the benches' comments on `run`'s step budget.
 
 ### Changed
 

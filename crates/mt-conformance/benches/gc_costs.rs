@@ -43,10 +43,12 @@
 //!   selection — `scripts/stage6-gate.sh`'s soak filters, one `manytalk run --workers 15` per test
 //!   class, every selected test once as a `Task` of its own (as `sched_costs`' horizon composes
 //!   it), `RuntimeDiagnostics collections` read around each class's tests. Since slice WS-P5.1
-//!   (ADR-027 C.5) a class's run that spends the step budget — the worker's 200 million steps,
-//!   which a class's tests share, where `manytalk test` gives each test its own — is followed by
-//!   its tests, each in a run of its own, so that the pass counts every selected test; the table
-//!   names how many ran apart.
+//!   (ADR-027 C.5) a class's run that spends the step budget — 200 million steps, which a class's
+//!   tests share, where `manytalk test` gives each test its own — is followed by its tests, each in
+//!   a run of its own, so that the pass counts every selected test; the table names how many ran
+//!   apart. Since slice WS-K12 (ADR-028 O.4 item 3) `run`'s budget counts the doit's own steps,
+//!   not every step its worker runs, so the tests' `Task`s spend none of it and a class's run ends
+//!   at it only where the doit's own steps do; before it, the worker's count ended such runs.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak`; `--sizes 10,100,1000`;
@@ -70,7 +72,8 @@ use tm_support::{ExecSession, Executors};
 
 /// The slots of one small object of the synthetic graphs and of the allocating bodies: an Array of
 /// 16 slots. Smaller ones would put 1 GB of them — 13 million of 8 slots — beyond `manytalk run`'s
-/// step budget on one worker (about 16 steps per object built).
+/// step budget, the doit's own 200 million steps (about 16 steps per object built, all of them the
+/// doit's: ADR-028 O.4 item 3's count changes nothing here).
 const LEAF_SLOTS: u64 = 16;
 
 /// Bytes of one small object of the synthetic graphs: an Array of [`LEAF_SLOTS`] slots and two
@@ -103,7 +106,7 @@ fn counters(has: bool) -> (&'static str, &'static str, &'static str, &'static st
 /// collections. pause µs. lastLiveWords. lastRootsVisited }`. The page's loop is unrolled eight
 /// times and allocates with `basicNew:` (a primitive send, no method of its own), so that 1 GB of
 /// objects — 7.3 million of [`LEAF_SLOTS`] slots, about 16 steps each — stays within `manytalk
-/// run`'s step budget (200 million) on one worker.
+/// run`'s step budget (200 million of the doit's own steps).
 fn heap_doit(pages: u64, r: u64, has: bool) -> String {
     let (temps, before, after, answer) = counters(has);
     let leaves: String = (1..=8)
@@ -787,7 +790,7 @@ fn soak(cli: &Cli, args: &Args, has: bool) {
     for (p, pass) in per_pass.iter().enumerate() {
         if !pass.apart_classes.is_empty() {
             println!(
-                "- _pass {}: the run of class {} spent the step budget (200 million steps of the worker that runs it, every process it runs counted); its {} tests each ran in a run of their own, as `manytalk test` gives them (ADR-027 C.5)_",
+                "- _pass {}: the run of class {} spent the step budget (200 million of the doit's own steps since slice WS-K12, ADR-028 O.4 item 3; before it every step its worker ran); its {} tests each ran in a run of their own, as `manytalk test` gives them (ADR-027 C.5)_",
                 p + 1,
                 pass.apart_classes
                     .iter()
