@@ -3423,7 +3423,19 @@ the selection's run under the `level0-trace` binary at `--reference --level0=bro
 1..300: 386 602 events, 76 812 of them placed at releases, 13 500 locations, 14 700 processes,
 none failing. `stage_plan.py --stage 8` to `2 --check`, `spec_matrix.py --check`,
 `conformance_sync.py --check` ("300 of 311 requirements linked") and `docs_check.py` green; the
-tools' tests green. `scripts/check.sh` under the measuring lock green on 59b3ce75 (10:12–10:33),
-the tree but for this sentence.
+tools' tests green. `scripts/check.sh` under the measuring lock green on 59b3ce75 (10:12–10:33).
+
+On the merged head faaaea5a (main 293092f8, WS-L2.4, merged in; the recorder's two hooks merged
+into its `level0_chain.rs` unchanged, on the release's success path and in the close), the plain and
+`level0-trace` binaries and the image built afresh: the six suites' counts are the table's, none
+failing, and `level0_diff.py results` over them with `--require-passing Level0WorkloadTest` finds
+7428 outcomes, every one the oracle's, 32 Level0WorkloadTest results passing;
+`Conformance-LevelZero` and Example 20 under `--level0=broad`, 84 tests, 82 passed and 2 skipped
+over reference seeds 1..300, parallel seeds 1..100 and 63 workers over seeds 1..50; the trace
+check over seeds 1..300, 386 614 events, 76 799 of them placed at releases, passing;
+`scripts/check.sh` under the lock green on faaaea5a (12:01–12:22), the tree but for this
+paragraph. No leg of this slice runs row 6 over several reference seeds:
+`ConformanceLevel0ExhaustionTest` needs the fault-injection build, and the trace selection and the
+seeded runs here use the plain one (WS-L2.4's finding 1 stays WS-L2.3's reset's).
 
 No process of the slice is left running and no lock of it is held.
