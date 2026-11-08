@@ -92,18 +92,21 @@
 //! - `shared`: the same with *s* reads or *s* writes of the process's own shared cells after each
 //!   send (a `SharedStorage` the doit made, each segment its own cells; `--accesses`,
 //!   `--access-kinds reads,writes`); the speed-up and the cost per recorded read and per buffered
-//!   and released write.
+//!   and released write. `restricted` already gains on the reads (a shared read is no barrier:
+//!   the callee writes nothing), and reads about 1.0× on the writes. In `recover` and
+//!   `thrash-broad` each segment writes before it reads, so that its read lies after the chain's
+//!   first buffered write, where a release validates it (ADR-028 D.3 step 2, D.7).
 //! - `release`: a chain of k segments (`--segments`, 1, 2, 4, 8) of w buffered writes each
 //!   (`--writes`, 0, 1, 10, 100), observed at once, 10 µs bodies, under the reference executor
 //!   (each callee helped by the continuation: the time is the bookkeeping's) and on 15 workers; µs
 //!   per released segment and per written orec. The whole-chain validation's share needs the
 //!   chain's checkpoints or a profile, and is not separated here.
-//! - `recover`: a segment's read of a shared cell, then 10 µs or 500 µs of segment work (`--work`)
-//!   while its callee (1 000 µs) runs, with a writer `Task` writing the cell every ~50 µs and
+//! - `recover`: a segment's write of a cell of its own, then its read of a shared cell, then 10 µs
+//!   or 500 µs of segment work (`--work`) while its callee (1 000 µs) runs, with a writer `Task` writing the cell every ~50 µs and
 //!   without it, on 15 workers; µs per recovery and `broad`'s time against the flag off's with the
 //!   writer, the replayed work included.
-//! - `thrash-broad`: a chain of four segments of 100 µs bodies, each reading a cell a writer `Task`
-//!   writes continuously, under the reference executor and on 15 workers; `broad` over the flag
+//! - `thrash-broad`: a chain of four segments of 100 µs bodies, each writing a cell of its own and
+//!   then reading a cell a writer `Task` writes continuously, under the reference executor and on 15 workers; `broad` over the flag
 //!   off (L.5's rule ii: within 1.5×) and the site's suppression (`recoveredByInterference`,
 //!   `suppressed`).
 //! - `idle-broad`: `kernels`' rows (100 µs bodies, n = 2, 4, 8, both receivers, 15 workers by
@@ -2211,7 +2214,7 @@ fn shared(builds: &[Build], args: &Args, br: &mut Bracketer) {
     chained(&m.iter().flatten().collect::<Vec<_>>());
     print_brackets(&bracket_rows(builds, &rows, &m), br);
     println!(
-        "\nThe kernel: `kernel | v1 … vN var acc | acc := 0. v1 := self f1: 1. <segment 1's accesses> … ^ last := v1 + … + vN + acc` on an ordinary receiver holding a `SharedStorage` reference the doit made (`cells`: the process's own cells, no other process holds them): `acc := acc + (cells at: b + j)` (reads) or `cells at: b + j put: i` (writes) for j = 1 … s, segment i's cells its own (b = (i − 1) s). Under `restricted` a segment's first shared access resolves the send before it (ADR-022 E). Under `broad` a read goes through `Tx::read` (`sharedReads`), a write into the redo buffer (`sharedWrites`), released with its segment (`writesReleased`; C.2, D.3): the slope table's `broad − flag off` is the cost of one recorded read or one buffered and released write, over the flag off's plain access."
+        "\nThe kernel: `kernel | v1 … vN var acc | acc := 0. v1 := self f1: 1. <segment 1's accesses> … ^ last := v1 + … + vN + acc` on an ordinary receiver holding a `SharedStorage` reference the doit made (`cells`: the process's own cells, no other process holds them): `acc := acc + (cells at: b + j)` (reads) or `cells at: b + j put: i` (writes) for j = 1 … s, segment i's cells its own (b = (i − 1) s). Under `restricted` a segment's first shared write resolves the send before it (ADR-022 E), while a shared read does not — the callee writes nothing, so the continuation's reads need no placement —: the reads rows gain under `restricted` already (slice WS-P6.1's smoke) and the writes rows read about 1.0×. Under `broad` a read goes through `Tx::read` (`sharedReads`), a write into the redo buffer (`sharedWrites`), released with its segment (`writesReleased`; C.2, D.3): the slope table's `broad − flag off` is the cost of one recorded read or one buffered and released write, over the flag off's plain access."
     );
     forms_note(args, args.runs, builds, br);
     s.end();
@@ -2387,7 +2390,7 @@ fn recover(builds: &[Build], args: &Args, br: &mut Bracketer) {
         // G.5's body: about 0.2 µs an iteration.
         let l = (work * 5).max(1);
         let method = format!(
-            "recover | v r var p | v := self slow: 1. r := cells at: 1. p := 0. 1 to: {l} do: [ :j | p := p + (j * 2) ]. ^ last := v + (r - r) + p"
+            "recover | v r var p | v := self slow: 1. cells at: 2 put: 1. r := cells at: 1. p := 0. 1 to: {l} do: [ :j | p := p + (j * 2) ]. ^ last := v + (r - r) + p"
         );
         let bench = Bench {
             inst_vars: &["last", "cells"],
@@ -2416,7 +2419,7 @@ fn recover(builds: &[Build], args: &Args, br: &mut Bracketer) {
         let reps = args.scaled(1_000);
         for writer in [false, true] {
             let setup = format!(
-                "cells := SharedStorage size: 1 initial: 0. stop := SharedStorage size: 1 initial: 0. recv := bench new. recv setCells: cells. expected := recv recover. s := 0. {}",
+                "cells := SharedStorage size: 2 initial: 0. stop := SharedStorage size: 1 initial: 0. recv := bench new. recv setCells: cells. expected := recv recover. s := 0. {}",
                 if writer {
                     writer_task(1, 250)
                 } else {
@@ -2499,7 +2502,7 @@ fn recover(builds: &[Build], args: &Args, br: &mut Bracketer) {
     chained(&m.iter().flatten().collect::<Vec<_>>());
     print_brackets(&bracket_rows(builds, &rows, &m), br);
     println!(
-        "\nThe chain: `recover | v r var p | v := self slow: 1. r := cells at: 1. p := 0. 1 to: L do: [ :j | p := p + (j * 2) ]. ^ last := v + (r - r) + p` — one segment, its read of the process's shared cell and L iterations of pure work (10 µs or 500 µs) while `slow:` (1 000 µs) runs —, and, in the writer's rows, an independent `Task` writing the cell every ~50 µs until the doit stops it after the timed loop, in every form alike. Under `broad` the write invalidates the segment's read, so the release fails and the segment is recovered (`recoveredByInterference`): its work replayed from slot 1's rewind point (D.4). The predictor learns from a recovery (J), so the rows' counts say how many of the sends were attempted at all. Under `restricted` the read resolves the send first (ADR-022 E)."
+        "\nThe chain: `recover | v r var p | v := self slow: 1. cells at: 2 put: 1. r := cells at: 1. p := 0. 1 to: L do: [ :j | p := p + (j * 2) ]. ^ last := v + (r - r) + p` — one segment: a write of a cell of its own (cell 2, which no other process writes), then its read of cell 1 and L iterations of pure work (10 µs or 500 µs) while `slow:` (1 000 µs) runs —, and, in the writer's rows, an independent `Task` writing cell 1 every ~50 µs until the doit stops it after the timed loop, in every form alike. The write comes first so that the read lies after the chain's first buffered write, where its release validates it (D.3 step 2; D.7's shape): a read before that write is placed where it was made and never invalidated. Under `broad` the writer's write invalidates the read, so the release fails and the segment is recovered (`recoveredByInterference`): its work replayed from slot 1's rewind point (D.4). The predictor learns from a recovery (J), so the rows' counts say how many of the sends were attempted at all. Under `restricted` the segment's write resolves the send first (ADR-022 E); its shared read alone would not (slice WS-P6.1's smoke)."
     );
     forms_note(args, args.runs, builds, br);
     s.end();
@@ -2515,7 +2518,9 @@ fn thrash_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
     forms_check(builds, &TRIPLE);
     let execs = executors(args, vec![None, Some(15)]);
     let us = numbers(args, "bodies", &[100])[0];
-    let gap = |i: usize| format!("r{i} := cells at: {i}. ");
+    // Segment i writes cell 4 + i, its own, before it reads cell i, the writer's (D.7's shape): a read
+    // before the chain's first buffered write is placed where it was made and never invalidated.
+    let gap = |i: usize| format!("cells at: {} put: {i}. r{i} := cells at: {i}. ", 4 + i);
     let method = chain_method(
         "thrash",
         4,
@@ -2546,7 +2551,7 @@ fn thrash_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
         &bench,
         "recv cells stop writer writes expected var s",
         &format!(
-            "cells := SharedStorage size: 4 initial: 0. stop := SharedStorage size: 1 initial: 0. recv := bench new. recv setCells: cells. expected := recv thrash. s := 0. {}",
+            "cells := SharedStorage size: 8 initial: 0. stop := SharedStorage size: 1 initial: 0. recv := bench new. recv setCells: cells. expected := recv thrash. s := 0. {}",
             writer_task(4, 0)
         ),
         &format!("1 to: {reps} do: [ :r | s := s + recv thrash ]."),
@@ -2594,7 +2599,7 @@ fn thrash_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
     chained(&m.iter().flatten().collect::<Vec<_>>());
     print_brackets(&bracket_rows(builds, &rows, &m), br);
     println!(
-        "\nL.5's rule (ii) keeps `broad` when `thrash-broad` runs within 1.5× of the flag-off time with the site's suppression visible: the predictor learns from each recovery by interference (J) — `recoveredByInterference` counts the lessons, `suppressed` the suppressions that follow them — and the sends never considered are the site's suppressed ones. The chain: `thrash | v1 … v4 r1 … r4 | v1 := self f1: 1. r1 := cells at: 1. v2 := self f2: 2. r2 := cells at: 2. … ^ last := v1 + … + v4 + (r1 − r1) + …`; the writer, an independent `Task`, writes cells 1 to 4 in a loop without pause until the doit stops it, in every form alike. Under `restricted` each read resolves the send before it (ADR-022 E)."
+        "\nL.5's rule (ii) keeps `broad` when `thrash-broad` runs within 1.5× of the flag-off time with the site's suppression visible: the predictor learns from each recovery by interference (J) — `recoveredByInterference` counts the lessons, `suppressed` the suppressions that follow them — and the sends never considered are the site's suppressed ones. The chain: `thrash | v1 … v4 r1 … r4 | v1 := self f1: 1. cells at: 5 put: 1. r1 := cells at: 1. v2 := self f2: 2. cells at: 6 put: 2. r2 := cells at: 2. … ^ last := v1 + … + v4 + (r1 − r1) + …`: each segment writes a cell of its own (5 to 8) before it reads the writer's, so that its read lies after the chain's first buffered write and its release validates it (D.3 step 2; D.7's shape); the writer, an independent `Task`, writes cells 1 to 4 in a loop without pause until the doit stops it, in every form alike. Under `restricted` each segment's write resolves the send before it (ADR-022 E); its reads alone would not (slice WS-P6.1's smoke)."
     );
     forms_note(args, args.runs, builds, br);
     s.end();
