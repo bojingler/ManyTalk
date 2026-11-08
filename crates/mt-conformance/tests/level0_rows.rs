@@ -436,3 +436,64 @@ fn a_running_attempt_stops_at_its_owners_drop_request() {
         generation: 1,
     };
 }
+
+// Broader Level 0's chain legs (ADR-028 N.3, C.2; slice WS-D9.1 wrote them as skeletons): each test
+// is ignored, naming the slice whose code it needs, and records what it asserts; the slice writes
+// the body against its API (`AttemptKind::Level0Chain`'s record and its layers, `Tx::read`,
+// `Tx::write`, `Tx::release_level0`, the recovery's `replay_undo` and truncation) and removes the
+// `ignore`, as the corpus skeletons' skip lines are removed (N.2).
+
+/// N.3: a `Level0Chain` record in `Process.attempt` with three layers open — owned undo entries,
+/// shared read entries and redo entries in each, the layers' labels holding fresh objects — is
+/// traced with its process (`Process::trace`, ADR-028 I.5) through a full collection: every old
+/// value the undo log keeps and every buffered value stays reachable and is forwarded, the labels'
+/// objects survive while their layers are open, and once the chain closes and the logs are
+/// cleared nothing of it is a root.
+#[test]
+#[ignore = "needs WS-L2.1 (ADR-028 O): the chain's record over the layers (B.2, B.3)"]
+fn a_chain_record_is_traced_and_collected_with_segments_open() {
+    todo!("WS-L2.1: the chain's record traced through a collection with three segments open")
+}
+
+/// N.3: a segment's release (`Tx::release_level0` over its range of the record's logs, D.3) under
+/// `MANYTALK_GC_STRESS` — a collection at every allocation around it — locks each distinct orec
+/// once, validates the reads above `first_write`, writes back in program order and releases every
+/// orec at an ordinary version without a tick of the clock; it allocates nothing and reaches no
+/// safepoint (the collector never runs inside it), and the released values are the buffered ones.
+#[test]
+#[ignore = "needs WS-L2.1 (ADR-028 O): Tx::release_level0 (D.3)"]
+fn a_release_holds_under_a_collection_at_every_allocation() {
+    todo!("WS-L2.1: a release under the heap's stress mode")
+}
+
+/// N.3, C.3: a segment's store into one byte of a byte object logs the byte's 64-bit unit; the
+/// recovery's backwards replay (`replay_undo`, allocation-free) restores the whole unit — the
+/// stored byte and its seven neighbours as they were before the segment —, and `UndoLog::truncate`
+/// leaves the earlier segments' entries, below the layer's mark, untouched.
+#[test]
+#[ignore = "needs WS-L2.1 (ADR-028 O): the recovery's replay of a layer's log range (D.4)"]
+fn a_recovery_replays_a_byte_objects_unit() {
+    todo!("WS-L2.1: a recovery restoring a byte object's unit whole")
+}
+
+/// C.2's record-level leg (the review's finding 2), which the corpus cannot reach today: an object
+/// of a shared tag in an older layer's label, written from a later layer, goes through `Tx::write`
+/// into the redo buffer — `owns_innermost` refuses J.7's in-place shortcut for it —; another
+/// process reading it between the two releases sees the older layer's contents, and the later
+/// layer's recovery leaves it so.
+#[test]
+#[ignore = "needs WS-L2.1 (ADR-028 O): the Level0Chain mode's access over the layers (B.5, C.2)"]
+fn a_shared_tag_object_of_an_older_layer_is_written_through_the_redo_buffer() {
+    todo!("WS-L2.1: an older layer's shared-tag object written from a later layer")
+}
+
+/// The re-check's finding 15 (C.2, D.3 step 2): `r1 := L value. x value: 1. r2 := L value. y value:
+/// r2` in one segment — the read set's filter cleared at the chain's first buffered write, so `r2`
+/// takes an entry of its own above `first_write` —; another process writes `L` after `r2`'s load
+/// and before the release; the release fails at its step 2, the segment is recovered, and `y` is
+/// never published from the stale read, as `level0_model` has it.
+#[test]
+#[ignore = "needs WS-L2.1 (ADR-028 O): first_write and the filter cleared at it (C.2, D.3)"]
+fn a_stale_read_after_the_first_buffered_write_fails_the_release() {
+    todo!("WS-L2.1: a read after the chain's first buffered write validated at the release")
+}
