@@ -761,8 +761,9 @@ pub enum AttemptKind {
 /// What broader Level 0's chain record keeps beside its logs and layers (ADR-028 B.2, B.4, B.7,
 /// R.1; slice WS-L2.1, which declares B.2's `first_write` here): the read set's length at the
 /// chain's first buffered shared write, the owner's step counts the bound of B.7 measures from,
-/// the layers released so far and the log lengths the session's counters have counted. Zero, and
-/// `first_write` `None`, in every record but an [`AttemptKind::Level0Chain`] one. No oop.
+/// the layers released so far, the log lengths the session's counters have counted and the
+/// access's barrier flag and store count. Zero, and `first_write` `None`, in every record but an
+/// [`AttemptKind::Level0Chain`] one. No oop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChainMarks {
     /// The read set's length at the chain's first `Tx::write` (B.2's `first_write`; D.3 step 2):
@@ -786,6 +787,15 @@ pub struct ChainMarks {
     /// The undo entries, read-set entries and redo entries the session's counters have counted
     /// (R.1's `storesLogged`, `sharedReads`, `sharedWrites`): the logs' lengths at the last count.
     pub counted: [u32; 3],
+    /// Set by the transactions' access when it refuses one of the chain's accesses — a barrier
+    /// (B.4, C.2) or a conflict —, wherever the refusal goes next: the chain mode's send takes it
+    /// after a primitive's function, so that no primitive turns the refusal into a failure or an
+    /// exception of the program (the review of slice WS-L2.1, finding 1).
+    pub barrier: bool,
+    /// The chain's stores so far, owned and shared, counted by the access (wrapping): a primitive
+    /// whose call raised it stored before it met a barrier, so the send recovers rather than
+    /// issuing itself again over its own stores (§23.7.3; the review's finding 3).
+    pub stores: u32,
 }
 
 /// One attempt of a transaction (ADR-019 B.3); see the module documentation.

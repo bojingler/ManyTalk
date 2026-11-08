@@ -108,6 +108,45 @@ pub(crate) enum RecoverCause {
     Authority,
     /// A cancellation or a termination (`recoveredByCancellation`; D.8).
     Cancelled,
+    /// A barrier met inside a primitive's function after it stored, or after it answered with
+    /// its receiver and arguments gone (the review of slice WS-L2.1, findings 1 and 3): the
+    /// frontier's segment is recovered, so that the primitive re-executes inline over the state
+    /// it found and never over its own stores (§23.7.3). R.1 names no cause for it: counted in
+    /// `recovered` alone.
+    Barrier,
+}
+
+/// The chain mode's call of a primitive's function begins (ADR-028 B.5; the review's findings 1
+/// and 3): the record's barrier flag cleared, its store count answered for
+/// [`chain_call_stored`].
+#[inline]
+pub(crate) fn chain_call_begins(process: &mut Process) -> u32 {
+    match process.attempt.as_deref_mut() {
+        Some(chain) => {
+            chain.chain.barrier = false;
+            chain.chain.stores
+        }
+        None => 0,
+    }
+}
+
+/// Whether the access refused one of the chain's accesses during the call (`ChainMarks::barrier`,
+/// taken).
+#[inline]
+pub(crate) fn chain_call_flagged(process: &mut Process) -> bool {
+    process
+        .attempt
+        .as_deref_mut()
+        .is_some_and(|chain| std::mem::take(&mut chain.chain.barrier))
+}
+
+/// Whether the chain stored since its call began with the store count `before`.
+#[inline]
+pub(crate) fn chain_call_stored(process: &Process, before: u32) -> bool {
+    process
+        .attempt
+        .as_deref()
+        .is_some_and(|chain| chain.chain.stores != before)
 }
 
 /// One relaxed increment (the session's counters, R.3).
@@ -407,6 +446,73 @@ impl Interpreter {
         ChainResolution::Closed
     }
 
+    /// The step after slot `slot`'s segment was released (D.1 step 3, D.5): the slot freed, and
+    /// the chain closed once every segment of it is released — also while an abandoned slot an
+    /// earlier recovery left still runs on another worker and keeps the table's live count above
+    /// zero (the review of slice WS-L2.1, finding 4: the continuation ran on in the chain mode
+    /// after a held `#level0Published`, its shared writes buffered past every release) —, else
+    /// the frontier advanced to the next unreleased segment's slot.
+    pub(crate) fn level0_chain_released(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Level0Table,
+        slot: u8,
+    ) {
+        table.free(slot);
+        let every = process
+            .attempt
+            .as_deref()
+            .is_none_or(|chain| usize::from(chain.chain.released) >= chain.layers.len());
+        if every || table.live() == 0 {
+            self.level0_chain_close(heap, process, Some(table));
+        } else {
+            table.set_frontier(self.level0_chain_frontier(table));
+        }
+    }
+
+    /// A barrier met inside a primitive's function after it stored, or after it answered with
+    /// its receiver and arguments gone (ADR-028 D.4; the review of slice WS-L2.1, findings 1 and
+    /// 3): the frontier's segment — the earliest unreleased one — is recovered, with every later
+    /// one, its slot accepted when it is `Done` in the current epoch (its result standing, D.4
+    /// step 5), dropped otherwise with its send executed inline once. Nothing waits; the released
+    /// prefix stays (D.5), and everything after it, the primitive included, re-executes inline in
+    /// the `Level0` mode over the state the frontier found. Answers `Step::ModeSwitch`.
+    pub(crate) fn level0_chain_recover_frontier(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Step {
+        let Some(table) = process.level0.clone() else {
+            self.level0_chain_close(heap, process, None);
+            return Step::ModeSwitch;
+        };
+        self.detach_attempt(heap, process);
+        let released = process
+            .attempt
+            .as_deref()
+            .map_or(0, |chain| usize::from(chain.chain.released));
+        let mut order = [0u8; LEVEL0_SLOTS];
+        let n = table.live_slots_in_order(&mut order);
+        let frontier = order[..n].iter().copied().find(|&slot| {
+            !table.with_issue(slot, |issue| issue.abandoned)
+                && usize::from(table.with_issue(slot, |issue| issue.layer)) == released
+        });
+        let Some(slot) = frontier else {
+            self.level0_chain_close(heap, process, Some(&table));
+            return Step::ModeSwitch;
+        };
+        let current = table.with_issue(slot, |issue| issue.code_epoch) == self.code_epoch();
+        let result = if table.state(slot) == Level0State::Done && current {
+            self.level0_pass_chain(heap, process, crate::level0::ACCEPTED);
+            self.level0_accept_slot(heap, process, &table, slot)
+        } else {
+            None
+        };
+        self.level0_chain_recover(heap, process, &table, slot, RecoverCause::Barrier, result);
+        Step::ModeSwitch
+    }
+
     /// The slot of the first unreleased segment (D.5's frontier): the earliest live slot in issue
     /// order, 0 when none lives.
     fn level0_chain_frontier(&self, table: &Level0Table) -> u8 {
@@ -446,31 +552,6 @@ impl Interpreter {
     }
 
     /// The release of slot `slot`'s segment (ADR-028 D.3; E): the code epoch compared, the shared
-    /// The step after slot `slot`'s segment was released (D.1 step 3, D.5): the slot freed, and
-    /// the chain closed once every segment of it is released — also while an abandoned slot an
-    /// earlier recovery left still runs on another worker and keeps the table's live count above
-    /// zero (the review of slice WS-L2.1, finding 4: the continuation ran on in the chain mode
-    /// after a held `#level0Published`, its shared writes buffered past every release) —, else
-    /// the frontier advanced to the next unreleased segment's slot.
-    pub(crate) fn level0_chain_released(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        table: &Level0Table,
-        slot: u8,
-    ) {
-        table.free(slot);
-        let every = process
-            .attempt
-            .as_deref()
-            .is_none_or(|chain| usize::from(chain.chain.released) >= chain.layers.len());
-        if every || table.live() == 0 {
-            self.level0_chain_close(heap, process, Some(table));
-        } else {
-            table.set_frontier(self.level0_chain_frontier(table));
-        }
-    }
-
     /// regions' grants asked for the segment's buffered writes (ADR-019 J.6, as a commit asks
     /// them), then the TM's `Tx::release_level0` over the segment's redo range and its read range
     /// after the chain's first buffered write — lock, validate, write back, release at an ordinary
@@ -627,22 +708,27 @@ impl Interpreter {
                 self.level0_restore(process, table, slot);
                 if table.state(slot) == Level0State::Dropped {
                     table.free(slot);
+                } else if cause == RecoverCause::Barrier {
+                    // The frontier's attempt still without an outcome: dropped, and its send
+                    // executed inline once.
+                    self.level0_abandon(heap, table, slot, DropCause::Cancelled);
                 }
                 true
             }
         };
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.recovered, 1);
-        bump(
-            match cause {
-                RecoverCause::Interference => &counters.recovered_by_interference,
-                RecoverCause::Dropped(_) => &counters.recovered_by_drop,
-                RecoverCause::Epoch => &counters.recovered_by_epoch,
-                RecoverCause::Authority => &counters.recovered_by_authority,
-                RecoverCause::Cancelled => &counters.recovered_by_cancellation,
-            },
-            1,
-        );
+        let by = match cause {
+            RecoverCause::Interference => Some(&counters.recovered_by_interference),
+            RecoverCause::Dropped(_) => Some(&counters.recovered_by_drop),
+            RecoverCause::Epoch => Some(&counters.recovered_by_epoch),
+            RecoverCause::Authority => Some(&counters.recovered_by_authority),
+            RecoverCause::Cancelled => Some(&counters.recovered_by_cancellation),
+            RecoverCause::Barrier => None,
+        };
+        if let Some(by) = by {
+            bump(by, 1);
+        }
         if rewound {
             bump(&counters.rewinds, 1);
         }

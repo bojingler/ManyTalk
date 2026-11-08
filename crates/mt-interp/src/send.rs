@@ -593,21 +593,38 @@ impl Interpreter {
                 } else {
                     entry.fun
                 };
-                let outer_call = if M::CHAIN {
-                    std::mem::replace(&mut self.level0_chain_call, true)
+                let (outer_call, stores) = if M::CHAIN {
+                    (
+                        std::mem::replace(&mut self.level0_chain_call, true),
+                        crate::level0_chain::chain_call_begins(process),
+                    )
                 } else {
-                    false
+                    (false, 0)
                 };
                 let result = fun(self, heap, process, &call);
                 let method = self.scratch[mark];
                 // ADR-028 B.5 (slice WS-L2.1): a barrier of the chain met inside the function —
-                // a refusal meant for a transaction, a conflict, a retry — left the receiver and
-                // arguments in place: the chain resolved, the send issued again.
+                // a refusal meant for a transaction, a conflict, a retry, noted by the faults'
+                // paths or flagged by the access itself (the review's finding 1) — is resolved,
+                // whatever the function answered. A function that stored nothing and left the
+                // receiver and arguments in place (a failure, or the faults' `Continue`) is
+                // issued again once the chain is resolved; one that stored before the barrier,
+                // or answered anything else, would repeat its own stores (§23.7.3; finding 3):
+                // the chain's unreleased segments are recovered from the frontier instead.
                 if M::CHAIN {
                     self.level0_chain_call = outer_call;
-                    if std::mem::take(&mut self.level0_chain_fault) {
+                    let flagged = std::mem::take(&mut self.level0_chain_fault)
+                        | crate::level0_chain::chain_call_flagged(process);
+                    if flagged {
                         let selector = self.scratch[mark + 1];
                         self.scratch.truncate(mark);
+                        let intact = matches!(
+                            result,
+                            Ok(PrimResult::Fail | PrimResult::Control(Step::Continue))
+                        );
+                        if !intact || crate::level0_chain::chain_call_stored(process, stores) {
+                            return self.level0_chain_recover_frontier(heap, process);
+                        }
                         return self.level0_chain_park_send(
                             heap,
                             process,

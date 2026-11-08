@@ -771,9 +771,34 @@ fn owner_only(chain: bool, attempt: &mut Attempt, heap: &Heap, object: Oop) -> b
     }
 }
 
-/// The chain's refusal of [`LEVEL0_CHAIN_BARRIER`] as a mode fault (ADR-028 B.4, B.5, C.2).
-const fn chain_barrier() -> ModeFault {
+/// The chain's refusal of [`LEVEL0_CHAIN_BARRIER`] as a mode fault (ADR-028 B.4, B.5, C.2), the
+/// record's barrier flag set (`ChainMarks::barrier`): whatever the caller makes of the fault — a
+/// primitive's function may answer a failure or signal —, the chain mode's send finds the flag
+/// after the function and resolves the chain instead (the review of slice WS-L2.1, finding 1).
+#[inline]
+fn chain_refuse(attempt: &mut Attempt) -> ModeFault {
+    attempt.chain.barrier = true;
     ModeFault::Access(AccessFault::TransactionEffect(LEVEL0_CHAIN_BARRIER))
+}
+
+/// A chain access's answer `result` (`chain`): a conflict — a read that could not be made
+/// consistent — sets the record's barrier flag as a refusal does (finding 1).
+#[inline]
+fn chain_answer<T>(
+    chain: bool,
+    attempt: &mut Attempt,
+    result: Result<T, ModeFault>,
+) -> Result<T, ModeFault> {
+    if chain && matches!(result, Err(ModeFault::Conflict(_))) {
+        attempt.chain.barrier = true;
+    }
+    result
+}
+
+/// One store of the chain, owned or shared (`ChainMarks::stores`; the review's finding 3).
+#[inline]
+fn chain_stored(attempt: &mut Attempt) {
+    attempt.chain.stores = attempt.chain.stores.wrapping_add(1);
 }
 
 /// Whether the chain record's three logs hold [`crate::level0::LEVEL0_CHAIN_ENTRIES`] entries
@@ -928,15 +953,18 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
         if tables.is_shared_tag(heap.tag(object)) && !owner_only(chain, attempt, heap, object) {
             // ADR-028 B.5: in the chain a refusal meant for a transaction is a barrier.
             if chain {
-                return Err(chain_barrier());
+                return Err(chain_refuse(attempt));
             }
             return Err(ModeFault::Access(AccessFault::TransactionEffect(
                 REGION_ZERO_OWNED_STORE,
             )));
         }
         // ADR-028 B.4: a chain whose logs are full makes the store a barrier.
-        if chain && chain_full(attempt) {
-            return Err(chain_barrier());
+        if chain {
+            if chain_full(attempt) {
+                return Err(chain_refuse(attempt));
+            }
+            chain_stored(attempt);
         }
         log_owned(attempt, heap, location);
         Ok(())
@@ -960,14 +988,15 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             return Ok(heap.slot(object, slot));
         }
         if chain && chain_read_barrier(attempt, heap, location) {
-            return Err(chain_barrier());
+            return Err(chain_refuse(attempt));
         }
         // D.3: the location in the attempt's view — its own redo first, a read-set entry at a
         // version within `rv` (a cell's or a binding's orec, a slot's stripe), the sample-first
         // extension past it; a `Granted` cell of the holder's exclusive borrow plainly, with no
         // entry (C.2). A read that cannot be made consistent answers `Conflict`: the caller
         // retries the attempt (B.6).
-        tx(attempt).read(tables, heap, location)
+        let read = tx(attempt).read(tables, heap, location);
+        chain_answer(chain, attempt, read)
     }
 
     fn write_shared(
@@ -988,7 +1017,9 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             // segment, so the layer's discard restores it (ADR-020 B.2). Without a layer every
             // label of the record is the innermost one: nothing to ask.
             Location::Slot { object, slot } if owner_only(chain, attempt, heap, object) => {
-                if !chain && !attempt.layers.is_empty() {
+                if chain {
+                    chain_stored(attempt);
+                } else if !attempt.layers.is_empty() {
                     log_owned(attempt, heap, location);
                 }
                 heap.set_slot(object, slot, value);
@@ -998,10 +1029,14 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             // sets `first_write` and clears the read set's filter.
             _ if chain => {
                 if chain_full(attempt) {
-                    return Err(chain_barrier());
+                    return Err(chain_refuse(attempt));
                 }
                 chain_note_write(attempt);
-                tx(attempt).write(heap, location, value)
+                let written = tx(attempt).write(heap, location, value);
+                if written.is_ok() {
+                    chain_stored(attempt);
+                }
+                chain_answer(chain, attempt, written)
             }
             // D.4: buffered for the commit, which publishes it atomically with the attempt's other
             // shared writes under their orecs — cells (WS-T1.2), `var` bindings, region-0 slots
@@ -1028,10 +1063,11 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             return Ok(heap.unit_seqcst(object, slot));
         }
         if chain && chain_read_barrier(attempt, heap, location) {
-            return Err(chain_barrier());
+            return Err(chain_refuse(attempt));
         }
         // D.1, D.3: the unit in the attempt's view, under its stripe.
-        tx(attempt).read_unit(tables, heap, location)
+        let read = tx(attempt).read_unit(tables, heap, location);
+        chain_answer(chain, attempt, read)
     }
 
     fn write_shared_unit(
@@ -1049,7 +1085,9 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
         match location {
             // As `write_shared`: in place, logged only inside a layer for an older label's object.
             Location::Slot { object, slot } if owner_only(chain, attempt, heap, object) => {
-                if !chain && !attempt.layers.is_empty() {
+                if chain {
+                    chain_stored(attempt);
+                } else if !attempt.layers.is_empty() {
                     log_owned(attempt, heap, location);
                 }
                 heap.update_unit_seqcst(object, slot, mask, bits);
@@ -1059,10 +1097,14 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             // an earlier segment's buffered unit a barrier, as a read of it is.
             _ if chain => {
                 if chain_read_barrier(attempt, heap, location) {
-                    return Err(chain_barrier());
+                    return Err(chain_refuse(attempt));
                 }
                 chain_note_write(attempt);
-                tx(attempt).write_unit(tables, heap, location, mask, bits)
+                let written = tx(attempt).write_unit(tables, heap, location, mask, bits);
+                if written.is_ok() {
+                    chain_stored(attempt);
+                }
+                chain_answer(chain, attempt, written)
             }
             // D.1, D.4: the unit read in the attempt's view and buffered whole for the commit.
             _ => tx(attempt).write_unit(tables, heap, location, mask, bits),
