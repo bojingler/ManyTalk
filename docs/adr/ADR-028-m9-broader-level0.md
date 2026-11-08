@@ -3108,3 +3108,96 @@ at L0 over their own images, 7 runs each, base main 4f15e502 against the slice (
 and `fa19eb86`), medians 2712 against 2726 ms (+0.5 %), the closing reading 2.25 %.
 
 No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-D9.3 (ADR-028, 2026-11-08)
+
+Slice WS-D9.3 (N.4, N.5, M row 4d, O.5; D74) on main 0c22d5e7, M9's round 2, main merged into it
+before the rehearsal (to be named): the stage-8 gate as one command, the release gate's step 1c
+and the unbracketed rerun of step 5.
+
+**What was built.**
+
+- *The stage-8 gate (N.4).* `scripts/stage8-gate.sh`, derived from `stage7-gate.sh` with its
+  options, its step runner (each step in a process group of its own under a wall-clock limit, its
+  log, wall time and peak resident size; on Windows a Job Object through `tools/proctree.py`; exit
+  1 when any step failed) and its test threads: step 0 the plain, fault-injection (`target/fi`) and
+  recorder (`--features level0-trace`, `target/l0t`; K.2) release builds and a fresh image; 1
+  `scripts/stage7-gate.sh --seeds N --out DIR/stage7 --stage6-out … --no-build` (the stage-6 gate
+  inside it), skipped with `--skip-stage7`, which checks the thirteen results files of the two
+  gates instead; 2 the whole suite and the fault-injection selection under `--level0=broad` at
+  seed 1, `Conformance-LevelZero` and `Example20Level0SuffixRecovery` over reference seeds 1..300
+  and under `MANYTALK_GC_STRESS=97`; 3 the stage-6 soak's selection verbatim under `--parallel
+  --level0=broad` over seeds 1..N at `--test-budget 100` — `Conformance-` selects the stage-8
+  rows' tests and `Level0WorkloadTest`'s interfering workload, whose invariants are K.3's check
+  under the parallel executor —, the fault-injection soak (`ConformanceLevel0ExhaustionTest`
+  among it), the package and the example on `--workers 1` and under GC stress; 4
+  `tools/level0_diff.py results` over the eight broad files against the stage-6 gate's reference
+  runs (`--traces`, `--require-passing Level0WorkloadTest`), `workloads --form broad` with the
+  default kinds and with K.3's chain kinds (`stores`, `shared`, `recovered`), and `trace`, which
+  runs the recorder's binary under `--reference --level0=broad` over seeds 1..300 and checks its
+  logs (WS-D9.2's command); 5 `level0_rows`, `level0_model`, `level0_chain_model` and `tx_grants`
+  under `MANYTALK_GC_STRESS=61` and `level0_chain_model` at its full bound in release; 6 the plans
+  8 to 2, `conformance_sync.py --check`, `spec_matrix.py --check`, stage gate 7 as a dry run and
+  stage gate 8 over the twenty-one results files of steps 1 to 3 (a dry run below 1000 seeds,
+  after a failed step or with `--dry-run`). `tools/tests/test_stage8_gate.py` (10 tests) checks
+  the selections against stage 6's and the matrix, the package filter, the pairs and the
+  ingestion, the stage-7 files against the ones the stage-7 gate writes, the steps' order,
+  commands and limits, the help and the Windows branch.
+- *The release gate (N.4).* Step 1c, `scripts/stage8-gate.sh --seeds N --out DIR/stage8 --no-build
+  --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6` with the stage gates' test
+  threads and dry run, limit 3600 + 18·N s, after step 1b; step 0's recorder build; step 3's two
+  statement legs under `--level0=broad`; the summary's lines for the stage-8 gate and the trace
+  check; the dry run's twelve steps (21 commands). `test_release_gate.py` follows.
+- *`--brackets off` (M row 4d; ADR-027's kit finding 7).* `tools/baseline_check.py`'s rerun of
+  the regression rows, the release gate's step 5 with `--with-benches`, runs `family_costs --runs 3
+  --only scaling --brackets off`; the section's own CPU readings before and after it still mark a
+  disturbed run (`support::Section::end`), which the tool reports as before.
+- *N.5.* `scripts/check.sh` is unchanged by this slice: `Conformance-LevelZero` under
+  `--level0=broad` on both executors is WS-D9.1's, the new cargo tests run in its `cargo test`
+  (`level0_chain_model` at its small bound among them), `stage_plan.py --stage 8 --check` and the
+  stage-8 gate's tests in the tools' tests, and the clippy line over `level0-trace` comes with the
+  feature (WS-D9.2's, agreed between the two slices). What the slice adds to check.sh's time is
+  `test_stage8_gate.py`'s 1.5 s.
+- *Documents.* `docs/conformance.md`'s "The stage-8 gate" and the release gate's steps, table and
+  tests' paragraph; `docs/development.md`'s row for the gate, the release gate's row, check.sh's
+  row and the repository map (WS-H's file, commits of their own); the CHANGELOG's line.
+  `CONTRIBUTING.md`'s gate paragraph is WS-H5.2's by H5.1's plan; a draft stays in 4fe24166.
+
+**"To be verified"** (N.4's expected length; O.5's Windows estimate): *work in progress* — the
+rehearsal over 100 seeds waits for WS-D9.2's merge (O.5).
+
+**Departures**, each decided conservatively:
+
+1. `--stage6-out DIR` beside N.4's options: the release gate's layout puts the stage-6 gate's
+   directory beside the stage-7 gate's (`DIR/stage6`, `DIR/stage7`), while a stage-7 gate run
+   alone puts it inside its own (`DIR/stage7/stage6`), and step 4's oracle and step 6's ingestion
+   read it. The default is the stage-7 gate's own, which step 1 passes on.
+2. Step 2's and 3's package filter adds `Example20Level0SuffixRecovery` to `Conformance-LevelZero`
+   (N.4 names the package's interleaving tests): `E-33.6-20` is an interleaving row outside the
+   package, run over the deterministic form's seeds, under GC stress and on one worker as the
+   package's rows are.
+3. Step 2 runs the fault-injection build's reference selection under `broad` too, as stage 7's
+   step 2 does: `X-27.6.10-06` is a fault-injection row and `--require-mode reference,parallel`
+   needs its reference run.
+4. Step 4's workloads are two steps, `workloads` (the stage-7 kinds under `broad`) and
+   `workloads-chain` (K.3's three chain kinds), as WS-D9.2's `--form broad` and its kinds'
+   expression give them; the stage-7 gate inside compares `restricted`.
+5. The release gate's step 0 builds the recorder: step 1c runs with `--no-build`, and its trace
+   check runs `target/l0t/release/manytalk`.
+6. Step 1's limit is the stage-6 and stage-7 gates' limits in the release gate together, 7200 +
+   30·N s.
+7. The release gate's step 8 keeps 0.2.2: the release's version, 0.3.0 or 0.2.3 by L.5's outcome
+   (P.1), is round 3's to set, as WS-H4.1 set 0.2.2.
+
+**Findings.**
+
+1. The stage gates' `--dry-run` writes no matrix and runs every step; the release gate's lists the
+   steps and runs nothing. The brief's "`scripts/stage8-gate.sh --dry-run`" is the former: below
+   1000 seeds the rehearsal is one.
+
+**Verification.** *Work in progress*: the tools' tests (464) green on 4fe24166's tree; a
+smoke of the gate's own steps over 2 seeds against empty stage-6 and stage-7 directories passed
+every step but those that need WS-D9.2's commands or those directories; the rehearsal and
+`scripts/check.sh` follow.
+
+No process of the slice is left running and no lock of it is held.
