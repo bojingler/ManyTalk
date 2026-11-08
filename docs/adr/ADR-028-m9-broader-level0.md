@@ -2773,4 +2773,55 @@ the chain's three logs and of `layers`; the injection point at `#level0Published
 counted by `RecoverCause`, which needs an `Exhausted` variant. WS-D9.2: finding 2's pattern; the
 trace recorder's release hook is `level0_chain_release`, its recovery hook `level0_chain_recover`.
 
-**Verification.** ⟨filled at the hand-back⟩
+**Verification** (the release machine; main 4f15e502, WS-K12's merge, merged into the slice at
+7e02f282). `scripts/check.sh` under the measuring lock: on 97f754bf its debug run found finding 6;
+on 56b13453 `test_stage_plan.py`'s pinned skip counts still named the nine lines this slice removed
+(a0eb22f7, in WS-D9's file, updates them); green on 7e02f282 (05:11–05:32) and on the final tree
+(below). The SUnit suite on 7e02f282, 1857 tests each, none failing:
+
+| Build, form | Reference | Parallel (15 workers) |
+|---|---|---|
+| release, off | 1726 passed, 131 skipped | the same |
+| release, `--level0` | 1773 passed, 84 skipped | the same |
+| release, `--level0=broad` | 1782 passed, 75 skipped | the same |
+| fault injection, off | 1771 passed, 86 skipped | the same |
+| fault injection, `--level0` | 1818 passed, 39 skipped | the same |
+| fault injection, `--level0=broad` | 1827 passed, 30 skipped | the same |
+
+`broad` passes nine tests more than `--level0`: `LevelZeroPrefixTest`'s, un-skipped — `F-34.3-127`
+(one), `F-34.3-128` (two), `F-34.3-129` (one), `F-34.3-130` (four) and `R-23.7.5-01` (one); the
+other stage-8 skeletons keep their lines for WS-L2.3, WS-L2.4 and WS-D9.2. `tools/level0_diff.py
+results`: every outcome of both flagged forms on both executors, release and fault injection, the
+oracle's (5571 outcomes). The prefix tests over reference seeds 1..100 and parallel seeds 1..50
+(before the merge). `level0_rows`' five chain legs pass, and 11 of 11 under `MANYTALK_GC_STRESS=61`
+in release; `Conformance-LevelZero` under `--level0=broad` and `MANYTALK_GC_STRESS=97` over seeds
+1..5, 56 passed and 26 skipped on both executors; `level0_chain_model` 13 936 states at the bound
+`check.sh` runs and 46 089 at the full bound, its four seeded defects caught; `tests/level0.rs`'
+doits under both executors in debug and release.
+
+**The soak** (O.5; under `MEASURING` and `HOLD`, after 60 s of readings below 5 %): the stage-6
+soak's selection under `--parallel --workers 63 --level0=broad`, seeds 1..100, `--test-budget
+100`. On 7e02f282 (05:42–05:48) 1033 tests, 957 passed, 1 failed (finding 7), 75 skipped; on
+33df1c95, with the integrator's fix (06:33–06:39), 958 passed, 0 failed, 75 skipped.
+
+**The `Plain` loop** (C.6, L.3; slice M5.0's bench, the whole `run --eval` command, base and slice
+alternating, 7 runs each, each pairing after 60 s of quiet readings and closing below 5 %; base main
+4f15e502, slice 7e02f282, each binary built from an archive of its commit in its own target
+directory, each image by its own binary; SHA-256 L0 `cc38cf97` and `f2a4023f`, L1 `13359c0e` and
+`e3ec5a1f`). Medians, base against slice: at L0 2665 against 2697 ms on their own images (+1.2 %),
+2687 against 2701 ms over the base's image (+0.5 %), 2676 against 2711 ms over the slice's
+(+1.3 %); at L1 (`-C metadata=placement-1`, which moves `step::<Plain>`) 2669 against 2731 ms
+(+2.3 %). The slice is slower in all four pairings: inside the 2 to 6 % spread M8.0's notes measured
+within one build, but not shown to be noise, and the image pairings put the effect in the binary.
+Every change of the slice on the step and send paths stands behind the mode's constant `M::CHAIN`,
+false for `Plain`; the likely cause, a hypothesis, is the fifth instantiation's effect on the
+layout. The integrator carries it into round 2 as a watch item: WS-P6.2 reads the flag-off rows at
+both layouts on the merged tree, and L.4 decides there.
+
+**`level0_costs`** (L.1; measured with WS-P6.1's branch bench, fd7b93ea, which is not the binding
+table — WS-P6.2's is —; 15 workers, 5 runs, the rows narrowed): `segment`, 100 µs bodies with owned
+instance-variable stores between the sends, `broad` 3.13× (n = 4, one store), 3.26× (n = 4, ten),
+4.85× (n = 8, one) and 4.76× (n = 8, ten) against the flag off, `restricted` 0.96× to 1.03×;
+`release`, 10 µs bodies, `broad`'s time 0.75 (two segments, no write), 0.95 (two of ten writes),
+0.54 (eight, none; `restricted` 0.53) and 0.65 (eight of ten; `restricted` 1.05) of the flag off's,
+no recovery, and the bound resolving chains in the rows with writes (`resolvedByBound`).
