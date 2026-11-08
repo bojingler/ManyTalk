@@ -66,8 +66,9 @@ from 0.1.0 on.
   attempt allocated an object, in constant time — the ranges of its chunks sorted and merged, their
   span and the range last hit tried first, then a binary search — was built and measured by ADR-026
   A.1's rule over two code layouts, and is not kept: `family_costs`' 1 µs bodies inside a
-  transaction ran about 3 % slower at both layouts, and `level0_costs`' kernels gained nothing. The
-  test stays a scan of the ranges; the form waits on its branch for a cheaper attempt.
+  transaction ran about 3 % slower at both layouts, and `level0_costs`' kernels gained nothing,
+  while a transaction's owned writes after a large allocation, measured as data, ran 7 to 19 %
+  faster. The test stays a scan of the ranges; the form waits on its branch for a cheaper attempt.
 
 ### Fixed
 

@@ -2736,8 +2736,20 @@ over the ranges at each refresh (`normalise`), where the 1 µs body leaves littl
 and the code's layout moves too — the inline loops, which never ask `owns`, sit at 1.005–1.023 at L0
 and about 1.000 at L1. The six rows above at one layout only lie 0.3 to 1.1 points beyond their σ.
 
-**D1** (data for a cheaper form, never a criterion, after the verdict; the integrator's ruling of
-05:14): not yet measured.
+**D1** (data for a cheaper form, never a criterion: measured after the verdict, by the integrator's
+ruling of 05:14), one short data hold right after WS-P6.1's hold S: its first attempt, at 07:12, had
+no quiet start within its four minutes (Spotlight's indexing at about two cores) and released the
+lock; the second ran 07:17–07:21 (4.5 min; quiet start after 78 s, floor 2.65 %), five rounds, 40
+runs, 3 repeated, 2 kept marked, readings 2.1–23.1 %:
+
+| D1 row (data) | base, L0 / L1, ms | slice, L0 / L1, ms | ρ₀ | ρ₁ | σ |
+|---|---:|---:|---:|---:|---:|
+| tx-miss | 971 / 966 | 782 / 783 | 0.805 | 0.811 | 0.028 |
+| tx-hit | 1 388 / 1 388 | 1 275 / 1 293 | 0.919 | 0.932 | 0.038 |
+
+So where `owns` is hot the form gains at both layouts, beyond 1 − σ: about 19 % of a whole
+transaction whose owned writes miss, 7 to 8 % of one whose writes hit its own objects. A cheaper
+form would keep that and lose the 1 µs family rows' cost.
 
 **The verdict: not kept** (rule (ii); the integrator, 05:14). A cheaper form for a later round would
 leave `refresh` as it was — no merging, the heap's order asserted rather than checked — and the
