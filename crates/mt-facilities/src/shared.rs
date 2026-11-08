@@ -170,6 +170,9 @@ pub fn storage_create(
             initial,
             small(mt_core::Pid(process.pid).as_small()),
         );
+        // ADR-028 K.2: the measuring build's trace recorder declares the cells (never shipped).
+        #[cfg(feature = "level0-trace")]
+        mt_interp::level0_trace::created(interp, heap, process, storage, size, initial);
         let storage = pins.hold(interp, storage);
         let control = match interp.alloc(
             heap,
@@ -282,7 +285,12 @@ fn read_in<M: transactions::Mode>(
     let cell = Location::Cell { storage, index: i };
     let read = M::access(&mut process.attempt).read_shared(&interp.authority, heap, cell);
     match read {
-        Ok(value) => ret(value),
+        Ok(value) => {
+            // ADR-028 K.2: the measuring build's trace recorder (never shipped).
+            #[cfg(feature = "level0-trace")]
+            mt_interp::level0_trace::read(interp, heap, process, storage, i, value);
+            ret(value)
+        }
         Err(fault) => mode_failed(interp, heap, process, fault),
     }
 }
@@ -309,14 +317,23 @@ fn write_in<M: transactions::Mode>(
             return mode_failed(interp, heap, process, fault);
         }
         return match cells::write_granted_cell(heap, storage, i, value) {
-            Ok(()) => ret(value),
+            Ok(()) => {
+                #[cfg(feature = "level0-trace")]
+                mt_interp::level0_trace::write(interp, heap, process, storage, i, value);
+                ret(value)
+            }
             Err(_) => fail(),
         };
     }
     let written =
         M::access(&mut process.attempt).write_shared(&interp.authority, heap, cell, value);
     match written {
-        Ok(()) => ret(value),
+        Ok(()) => {
+            // ADR-028 K.2: the measuring build's trace recorder (never shipped).
+            #[cfg(feature = "level0-trace")]
+            mt_interp::level0_trace::write(interp, heap, process, storage, i, value);
+            ret(value)
+        }
         Err(fault) => mode_failed(interp, heap, process, fault),
     }
 }
