@@ -51,6 +51,7 @@ ConformanceExhaustionTest >> footprint [
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeChildAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
+	<conforms: 'F-34.3-142'>
 	| before var signalled var handle |
 	"§27.6.10 row 1 'Immediately before compound acceptance → No child, lease, endpoint, or
 	partial authority change is established' (§27.6.3; ADR-011 G: childCreate consults the hook
@@ -71,6 +72,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeChildAcceptanceEstablishe
 { #category : #tests }
 ConformanceExhaustionTest >> testApplicationFailureBeforeChildAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
+	<conforms: 'F-34.3-142'>
 	| before var signalled var handle |
 	"§27.6.10 row 1, the application allocation of the handle (ADR-011 G: childCreate consults
 	the hook with class #application before allocating the handle, after the admission step
@@ -89,6 +91,7 @@ ConformanceExhaustionTest >> testApplicationFailureBeforeChildAcceptanceEstablis
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
+	<conforms: 'F-34.3-142'>
 	| before var signalled var answer |
 	"§27.6.10 row 1 for region creation (§4.12.1; ADR-011 G 'and so on for every operation of
 	the enum', operation #regionCreate): OwnedRegion create signals ResourceExhausted, answers
@@ -108,6 +111,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeRegionAcceptanceEstablish
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
+	<conforms: 'F-34.3-142'>
 	| before var signalled var answer |
 	"§27.6.10 row 1 for shared storage (§4.14.1; ADR-011 G, operation #sharedStorageCreate): a
 	shared storage has no ledger record (ADR-011 E.1), so the allocation the hook guards is the
@@ -128,6 +132,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeSharedStorageAcceptanceEs
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
+	<conforms: 'F-34.3-142'>
 	| var before var created endpoint var spawned after |
 	"§27.6.10 row 1 for the transfer acceptances: TransferReceiver new (operation
 	#endpointCreate) and a transfer-mode future (operation #childCreate with a bound receiver)
@@ -161,6 +166,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeEndpointAcceptanceEstabli
 { #category : #tests }
 ConformanceExhaustionTest >> testApplicationFailureAfterChildAcceptanceSettlesSafely [
 	<conforms: 'X-27.6.10-02'>
+	<conforms: 'F-34.3-142'>
 	| before log var future var error outcome |
 	"§27.6.10 row 2 'After child acceptance but before application execution → Accepted child
 	records a safe failure, settles, and returns its authority' (§27.6.7; ADR-011 G: the child's
@@ -227,6 +233,7 @@ ConformanceExhaustionTest >> testResourceFailureBeforeEscrowPublicationFailsSafe
 ConformanceExhaustionTest >> testASendAtExhaustionIsAResourceFailureBeforeAcceptance [
 	<conforms: 'C-6-018'>
 	<conforms: 'X-27.6.10-08'>
+	<conforms: 'F-34.3-142'>
 	| actor envelope before var refused |
 	"Foundation §15.10, §27.6.10, Companion §3.7 (slice A14): an admission failure at a send
 	(operation #actorSend) signals ResourceExhausted, never MailboxFull: no message is accepted,
@@ -251,6 +258,7 @@ ConformanceExhaustionTest >> testASendAtExhaustionIsAResourceFailureBeforeAccept
 ConformanceExhaustionTest >> testAWaitingSendDoesNotWaitForRuntimeResources [
 	<conforms: 'C-6-019'>
 	<conforms: 'X-27.6.10-08'>
+	<conforms: 'F-34.3-142'>
 	| actor before var refused |
 	"Foundation §15.10, Companion §3.6–3.7 (slice A14): a waiting mailbox waits for capacity,
 	never for runtime admission resources — an admission failure at the send ends it at once with

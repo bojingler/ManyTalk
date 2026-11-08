@@ -5,7 +5,9 @@
 //! not against the code, which `mt-interp`'s chain and the corpus's stage-8 tests test; ADR-015 §6
 //! asks a model check of a new hand-over primitive, and the release is the TM's commit protocol
 //! with an ordinary release, so the model checks the new composition. An exit test of milestone
-//! M9 that is not a row (N.3, N.4 step 5).
+//! M9 that is not a row (N.3, N.4 step 5): `scripts/check.sh` runs its bounded configuration
+//! (N.5), the stage-8 gate its full bound in release. Slice WS-D9.1 wrote the file as a skeleton
+//! of ignored tests, whose names it keeps; slice WS-L2.1 wrote the model.
 //!
 //! # The model
 //!
@@ -100,11 +102,11 @@ const PROGRAM: [&[Op]; 3] = [
 const WRITES: [(u8, u8); 3] = [(0, 1), (2, 0), (2, 1)];
 
 /// The values each location may hold, for the reader's pairs (property T).
-const VALUES_A: [u8; 4] = [4, 31, 100, 101];
+const VALUES_A: [u8; 5] = [4, 31, 100, 101, 102];
 const VALUES_B: [u8; 3] = [0, 11, 32];
 
-/// The writer's values.
-const WRITER: [u8; 2] = [100, 101];
+/// The writer's values: the bounded configuration writes the first two, the full bound all three.
+const WRITER: [u8; 3] = [100, 101, 102];
 
 /// A location's orec holder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -340,8 +342,32 @@ impl State {
     }
 }
 
-/// The model: the configuration's defect.
+/// How far the configuration reaches: the writer's writes, the callees' drops, the reader's
+/// retries.
+#[derive(Clone, Copy, Debug)]
+struct Bound {
+    writes: u8,
+    drops: u8,
+    retries: u8,
+}
+
+/// `scripts/check.sh`'s configuration (N.5).
+const BOUNDED: Bound = Bound {
+    writes: 2,
+    drops: 1,
+    retries: 2,
+};
+
+/// The stage-8 gate's (N.4 step 5).
+const FULL: Bound = Bound {
+    writes: 3,
+    drops: 2,
+    retries: 3,
+};
+
+/// The model: the configuration's bound and defect.
 struct ChainModel {
+    bound: Bound,
     defect: Option<Defect>,
 }
 
@@ -437,7 +463,7 @@ impl ChainModel {
             },
             Owner::Outcome { .. } => {
                 let mut choices = vec![0];
-                if s.drops == 0 {
+                if s.drops < self.bound.drops {
                     choices.push(1);
                 }
                 if s.cancels == 0 {
@@ -601,8 +627,8 @@ impl ChainModel {
         }
     }
 
-    fn writer_enabled(s: &State) -> bool {
-        if usize::from(s.writer) >= WRITER.len() {
+    fn writer_enabled(&self, s: &State) -> bool {
+        if s.writer >= self.bound.writes {
             return false;
         }
         s.writer_locked || s.mem[usize::from(A)].lock == Holder::Free
@@ -634,7 +660,7 @@ impl ChainModel {
         }
     }
 
-    fn reader_step(s: &mut State) {
+    fn reader_step(&self, s: &mut State) {
         s.reader = match s.reader {
             Reader::ReadA { tries } => {
                 let m = s.mem[usize::from(A)];
@@ -657,7 +683,7 @@ impl ChainModel {
                 if holds(ma, a) && holds(mb, b) {
                     s.committed = Some((a.0, b.0));
                     Reader::Ended
-                } else if tries < 2 {
+                } else if tries < self.bound.retries {
                     Reader::ReadA { tries: tries + 1 }
                 } else {
                     Reader::Ended
@@ -698,7 +724,7 @@ impl Model for ChainModel {
         for choice in self.owner_enabled(s) {
             out.push(Action::Owner(choice));
         }
-        if ChainModel::writer_enabled(s) {
+        if self.writer_enabled(s) {
             out.push(Action::Writer);
         }
         if ChainModel::reader_enabled(s) {
@@ -711,7 +737,7 @@ impl Model for ChainModel {
         match action {
             Action::Owner(choice) => self.owner_step(&mut s, choice),
             Action::Writer => ChainModel::writer_step(&mut s),
-            Action::Reader => ChainModel::reader_step(&mut s),
+            Action::Reader => self.reader_step(&mut s),
         }
         Some(s)
     }
@@ -726,8 +752,8 @@ impl Model for ChainModel {
             Property::always(PROPERTY_L, |_, s: &State| {
                 ChainModel::releasing(s) || s.mem.iter().all(|m| m.lock != Holder::Chain)
             }),
-            Property::eventually(PROPERTY_W, |_, s: &State| {
-                usize::from(s.writer) == WRITER.len()
+            Property::eventually(PROPERTY_W, |m: &ChainModel, s: &State| {
+                s.writer == m.bound.writes
             }),
             Property::always(PROPERTY_T, |_, s: &State| {
                 s.committed.is_none_or(|(a, b)| s.seen & pair(a, b) != 0)
@@ -749,9 +775,9 @@ impl fmt::Display for Report {
     }
 }
 
-fn check(defect: Option<Defect>) -> Report {
+fn check(bound: Bound, defect: Option<Defect>) -> Report {
     let started = Instant::now();
-    let checker = ChainModel { defect }.checker().spawn_bfs().join();
+    let checker = ChainModel { bound, defect }.checker().spawn_bfs().join();
     assert!(checker.is_done(), "the search ran to its end");
     let failures = checker
         .discoveries()
@@ -765,11 +791,10 @@ fn check(defect: Option<Defect>) -> Report {
     }
 }
 
-#[test]
-fn the_chain_holds_its_properties() {
-    // ADR-028 N.3: every property over every reachable state of the configuration.
-    let report = check(None);
-    eprintln!("level0_chain_model: {report}");
+/// Every property over every reachable state of `bound`'s configuration.
+fn assert_holds(bound: Bound) {
+    let report = check(bound, None);
+    eprintln!("level0_chain_model, {bound:?}: {report}");
     assert!(
         report.failures.is_empty(),
         "the chain as recorded breaks a property — a design finding:\n{}",
@@ -778,8 +803,22 @@ fn the_chain_holds_its_properties() {
     assert!(report.unique > 1_000, "the search explores: {report}");
 }
 
+/// The chain's protocol holds at a small bound, the one `scripts/check.sh` runs (N.5).
 #[test]
-fn every_seeded_defect_is_found() {
+fn the_chain_protocol_holds_in_the_bounded_configuration() {
+    assert_holds(BOUNDED);
+}
+
+/// The chain's protocol holds at its full bound, the stage-8 gate's step 5 in release (N.4).
+#[test]
+#[ignore = "the full bound: cargo test --release --test level0_chain_model -- --include-ignored"]
+fn the_chain_protocol_holds_at_its_full_bound() {
+    assert_holds(FULL);
+}
+
+/// Every seeded defect of N.3 breaks the property it names.
+#[test]
+fn every_seeded_defect_is_caught() {
     // ADR-028 N.3: each seeded defect's counterexample breaks the property it names.
     let seeded = [
         (Defect::NoValidation, PROPERTY_S),
@@ -790,6 +829,7 @@ fn every_seeded_defect_is_found() {
     let mut missed = Vec::new();
     for (defect, property) in seeded {
         let checker = ChainModel {
+            bound: BOUNDED,
             defect: Some(defect),
         }
         .checker()

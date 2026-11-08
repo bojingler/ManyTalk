@@ -45,7 +45,11 @@ a speculation window too small for it, over their common protocol ExampleCandida
 RuntimeDiagnostics attempts, established and answered only after an earlier long-running
 invocation's outcome, and the same invocations outside a transaction answered at once;
 §20.12.1–20.12.3) and 25 (Example25ScheduleDependentFailures: one batch reporting different sets of
-failures under two schedules, each in position order; §20.12.4). Children never capture the test
+failures under two schedules, each in position order; §20.12.4). Stage 8 (ADR-028 N.2; WS-D9.1)
+adds 20 (Example20Level0SuffixRecovery: a bookkeeper's closing run in standard Smalltalk under
+manytalk --level0=broad, its published balance kept and its later statement recomputed after an
+interfering deposit recovers the suffix, and the same answer without Level 0), a skeleton whose
+tests skip until WS-L2.1's chain has merged and WS-D9.2 fills it. Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
 bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver

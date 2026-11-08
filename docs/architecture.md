@@ -1616,7 +1616,7 @@ projection included — back into a `ClassDefinition` equal to what the class an
 its Rust twin `primCompile:in:classified:` (`compilerCompile`) remains for the tests that compare
 the two, and doits stay on the Rust path (D37, question 13).
 
-## 7. Level 0 (ADR-006, ADR-022)
+## 7. Level 0 (ADR-006, ADR-022, ADR-028)
 
 Level 0 is implicit ordered speculation (Part VI), under which an execution's committed projection
 must stay a permitted reference trace (§21.4). Milestone M8 built its restricted form, stage 7 —
@@ -1628,16 +1628,23 @@ reads only immutable data may run ahead on a helper worker while its caller goes
 reference to the result. **The flag off is the product**: every execution without it is a reference
 execution, as in 0.1, and the flag adds restricted Level 0 beside it, off by default, on a measured
 §34.4 win (G.5; slice WS-P2.2's go/no-go table, below). Broader Level 0 (stage 8) — segments,
-conditional views, the irrevocable prefix, fallback beyond suppression — is M9's; ADR-022 spends
-ADR-006's hooks. Level 0 has words of its own and never the closed children's *candidate*, *window*
-or *promotion* (section 4, "Ahead of their turn"; A.5; `docs/glossary.md`). Slice M8.0 (2026-10-29)
+conditional views, the irrevocable prefix, fallback beyond suppression — is M9's, behind
+`--level0=broad` ([ADR-028](adr/ADR-028-m9-broader-level0.md); the last paragraph); ADR-022 and
+ADR-028 spend ADR-006's hooks. Level 0 has words of its own and never the closed children's
+*candidate*, *window* or *promotion* (section 4, "Ahead of their turn"; A.5; `docs/glossary.md`),
+and its *segment* is §23.1's, never a layer's log range (ADR-028 A.6). Slice M8.0 (2026-10-29)
 built the vocabulary, nothing of which speculates, and slice WS-L1.1 the mechanism (ADR-022
 "Implementation notes of slice L1.1"); each paragraph below names the slice that built its part.
+The section is *in progress* for M9: the paragraphs before the last describe restricted Level 0 as
+0.2 ships it, and the last broader Level 0 as ADR-028 decides it, each part with the slice that
+builds it.
 
-**The flag and the modes** (A.1–A.2, C.4; slice M8.0). `--level0` (`--level0=restricted`, no other
-form) is accepted by `run`, `test`, `serve` (every connection's doit) and `verify --fixpoint` and
-refused by `build`, whose boot phase never speculates. `Interpreter::run_for` picks the mode once
-per quantum (section 3, "Attempt modes"): a speculative attempt's shell runs in `Speculative`, a
+**The flag and the modes** (A.1–A.2, C.4; slice M8.0). `--level0` (`--level0=restricted`) is
+accepted by `run`, `test`, `serve` (every connection's doit) and `verify --fixpoint` and refused by
+`build`, whose boot phase never speculates; since slice M9.0 `--level0=broad` is its second form,
+any other value a usage error (ADR-028 A.2; the last paragraph). `Interpreter::run_for` picks the
+mode once per quantum (section 3, "Attempt modes"): a speculative attempt's shell runs in
+`Speculative`, a
 process inside a transaction in `InAttempt`, any other process of a flagged session in `Level0`,
 the rest in `Plain`, whose code is the release's but for the barrier's `GUARDED` test, a constant
 false. Under the reference executor the flag gives the **deterministic form**, each attempt one
@@ -1756,15 +1763,45 @@ candidate and the release tree, meet every criterion too: 3.1× and 5.1×, the i
 the release tree ("ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 3 …)" and "ManyTalk 0.2:
 the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
 
-**Broader Level 0 (stage 8), M9's: in design** ([ADR-028](adr/ADR-028-m9-broader-level0.md),
-Proposed 2026-11-07; the owner's decision D73). The record proposes `--level0=broad` beside
-`restricted`, off by default: while a process has live speculative attempts, its continuation runs
-on as a chain of segments, one per attempt — owned stores in place under the undo log and the
-layers of section 5's transactions, shared reads recorded and shared writes buffered as the TM
-records them —; at resolution the chain is validated whole and each segment released in issue
-order under segment-wide coordination, or recovered to its issue's rewind point and re-executed
-inline, a released segment never retracted or repeated. Nothing of it is built yet; the paragraphs
-above describe restricted Level 0 as shipped.
+**Broader Level 0: the chain** ([ADR-028](adr/ADR-028-m9-broader-level0.md), Proposed 2026-11-07,
+its questions decided by the owner on 2026-11-08, D74; slice M9.0 the vocabulary, slice WS-L2.1 the
+chain, *in progress*). Under `--level0=broad`, beside `restricted` and off by default (A.2), the
+speculative callee stays restricted Level 0's — the guards, the summary, the predictor, deferred
+references on the issuing frame alone — and the continuation no longer stops at a store: while its
+process has live attempts it runs on as a **chain** of **segments**, one per attempt, each from its
+attempt's issue to the next (B.1). The chain's logs are one attempt record of a third kind,
+`AttemptKind::Level0Chain`, held in `Process.attempt` with `txn` empty — the process is in no
+transaction (§22.1) —, each segment a layer of it, so that section 5's layers serve it unchanged
+(B.2); it runs in a fifth mode, `Level0Chain` (`Mode::CHAIN`), whose access is the transactions'
+`AttemptAccess` (B.5): an owned store is made in place after the undo log has recorded the old
+contents — the callee reads no owned storage, so rollback coverage is all that private storage needs
+(C.1, C.5; §3.4.1) —, a shared read is recorded under a coherent read version and a shared write
+buffered, as `Tx::read` and `Tx::write` do inside a transaction (C.2), and the barriers that remain
+resolve the chain first, a store into a materialised frame's temporary and every block's creation
+among them (I.1). An observation or a barrier resolves the chain in issue order (D.1): the whole
+chain is validated, which publishes nothing (§23.7.1), and then each segment, its callee accepted,
+is **released** — one step, `Tx::release_level0`, that locks the orecs it wrote, validates the reads
+it made after the chain's first buffered write, writes back and releases at ordinary versions
+without a tick, segment-wide coordination at every release (D.3, E; §23.7.6) — or **recovered**: its
+undo entries replayed, its logs truncated, its and the later segments' allocations discarded, the
+issuing frame restored to the send and the continuation re-executed inline (D.4; §23.6). The
+**frontier**, the first unreleased slot, ends the irrevocable prefix, and a recovery never reaches
+behind it: a released write is never retracted or repeated, and an established read stays
+established (D.5, D.6; §23.7.3). A chain holding a buffered write is resolved within a bound of its
+owner's steps (B.7; §26.1), bookkeeping that cannot be secured makes the access a barrier or the
+send inline (B.4, F; slice WS-L2.4), and fallback is inline execution with per-site lessons (J;
+slice WS-L2.3). The gain is where restricted Level 0 stopped, independent pure sends separated by
+stores inside one method; a block that is not inlined ends a chain where it is created, so most
+collection code gains nothing more, nor does work inside a transaction, where nothing speculates
+(L.2, I.4). Nothing of it runs with the flag off or under `restricted` (C.6), and image format 1,
+bytecode 2 and runtime layout 10 stay (P.2). Slice M9.0 declared the vocabulary — the form
+`Level0Form`, read by `World::level0_form()`, the record's kind, `Level0Issue.layer`,
+`Level0Table.frontier`, `Mode::CHAIN`, the checkpoints `#level0Validated`, `#level0Published` and
+`#level0Recovered`, the chain's fourteen counts in `RuntimeDiagnostics levelZero` —, under which
+every send runs as under `restricted` until slice WS-L2.1. The oracle gains a trace check beside the
+differential one (K; slice WS-D9.2), the §34.4 baseline stays the flag-off one, and `broad` is kept,
+off by default, when the stage-8 gate passes and no harm is measured, its win published but not
+required (L.5; D74, item 2).
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 

@@ -60,6 +60,12 @@ step "Conformance-LevelZero under --level0, both executors (ADR-022 K.5; a fresh
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
     --filter Conformance-LevelZero
 
+step "Conformance-LevelZero under --level0=broad, both executors (ADR-028 N.5; slice WS-D9.1)"
+./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad \
+    --filter Conformance-LevelZero
+./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad --parallel \
+    --filter Conformance-LevelZero
+
 step "conformance matrix check (with the staged-conformance statement's rows, ADR-021 A.2)"
 python3 tools/spec_matrix.py --check
 

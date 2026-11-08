@@ -193,12 +193,17 @@ class SeededRowsTests(unittest.TestCase):
         seeded = next(text for id_, _, text, _ in spec_matrix.SEEDED if id_ == "R-21.1-01")
         self.assertTrue(seeded.startswith("Level 0 off by default, behind --level0:"), seeded)
         self.assertNotIn("Level 0 disabled", seeded)
-        self.assertIn("#disabled without the flag and #restricted with it", seeded)
+        # ADR-028 A.4 (slice WS-D9.1): both forms behind the one flag, the record's three answers.
+        self.assertIn("--level0 (--level0=restricted) for restricted Level 0 and --level0=broad for "
+                      "broader Level 0", seeded)
+        self.assertIn("#disabled without the flag, #restricted with --level0 and #broad with "
+                      "--level0=broad", seeded)
         existing = matrixlib.load_entries(REPO / "conformance" / "matrix.toml")
         row = existing["R-21.1-01"]
         self.assertEqual(row["text"], seeded)
         self.assertIn("WS-D8.1", row["notes"])
         self.assertIn("2026-10-29", row["notes"])
+        self.assertIn("WS-D9.1", row["notes"])
         self.assertIn("Conformance-Statement.StagedConformanceTest>>testLevelZeroIsOffByDefaultAndHasOneEntryPoint",
                       row["tests"])
         for rid in ("F-34.3-191", "F-34.3-192"):

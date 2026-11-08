@@ -36,6 +36,9 @@ invocations outside a transaction answered at once (24, §20.12.1–20.12.3); an
 two different sets of failures under two schedules, each in position order (25, §20.12.4). They are
 the first examples whose order a schedule script forces — a test's device for what a program meets
 by chance — and they skip under a speculation window too small for it (`ExampleCandidateCase`).
+M9's conformance stream (WS-D9.1, ADR-028 N.2) adds example 20, broader Level 0's suffix recovery
+after a published write, as a skeleton: a bookkeeper's standard Smalltalk run under
+`--level0=broad`, its test skipping until slice WS-L2.1's chain has merged and WS-D9.2 fills it.
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
 The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
@@ -74,7 +77,7 @@ is refused, what the compiler and the runtime say about it, and the three forms 
 | 17 | [Explicit omission of a working object without retaining a hidden reference](17-omitted-working-object.md) | 5 | M5 | executable (`Example17OmittedWorkingObject`) |
 | 18 | [Rejection of a discarded identity embedded inside an otherwise valid value payload](18-discarded-identity-in-value.md) | 5 | M5 | executable (`Example18DiscardedIdentityInValue`) |
 | 19 | [Descriptive conversion retaining a domain tag without pretending to preserve the original exception](19-descriptive-domain-tag.md) | 5 | M5 | executable (`Example19DescriptiveDomainTag`) |
-| 20 | Nontransactional Level 0 suffix recovery after an ordinary effect has become irreversible | 8 | M9 | after the first outcome |
+| 20 | [Nontransactional Level 0 suffix recovery after an ordinary effect has become irreversible](20-level0-suffix-recovery.md) | 8 | M9 | skeleton (`Example20Level0SuffixRecovery`; under `--level0=broad`; its tests skip until WS-L2.1 and WS-D9.2) |
 | 21 | [Observation-handle sharing without delegation of cancellation authority](21-observation-handle.md) | 2 | M2 | executable (`Example21ObservationHandle`) |
 | 22 | [Explicit cancellation-capability delegation](22-cancellation-delegation.md) | 2 | M2 | executable (`Example22CancellationDelegation`) |
 | 23 | [Partitioned initialization of an ancestor-created indexed object through temporary fresh-storage footprints](23-partitioned-initialization.md) | 4 | M4 | executable (`Example23PartitionedInitialization`, with §4.23.9's required example, R-4.23.9-01) |
