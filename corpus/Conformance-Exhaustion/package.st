@@ -17,6 +17,13 @@ enclosing attempt, a member's exhausted encoding leaving a minimal aggregate ent
 contribution discarded and its grant returned, and a layer's entry refused before effect without
 its reservation (#nestedEntry); WS-D6 wrote them in M6's round 1, skipping until the slices of
 ADR-020 S they named had merged — the layer legs run since WS-X2.1, the member's since WS-A10.2.
+ConformanceLevel0ExhaustionTest covers stage 8's row 6 of §27.6.10, 'After an ordinary Level 0
+effect is published' (X-27.6.10-06; ADR-028 F.2), under manytalk --level0=broad in the
+fault-injection build: the admission class failing the chain's bookkeeping after a release and
+the application class the resumed continuation's next allocation, neither repeating nor
+retracting the published write; written by WS-D9.1 in M9's round 1 as skeletons skipping until
+WS-L2.1 and WS-L2.4 have merged. With it every test of the eight rows also carries the pragma of
+F-34.3-142, 'every exhaustion scenario in §27.6.10', a row over rows (F.3).
 Each test installs a counting governor through RuntimeFaultInjection
 failAt:class:operation:nth:during: for its scenario's extent and asserts both the required result
 and that the governor fired, so that no injection passes vacuously; footprints are compared
