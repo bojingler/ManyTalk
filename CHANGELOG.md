@@ -41,6 +41,17 @@ from 0.1.0 on.
   `level0ResetPredictor` registered as a placeholder; the stage-8 vocabulary with an empty plan,
   and the staged-conformance statement's stage-8 rows listed with stage 7's behind the flag. With
   the flag off, and under `--level0`, nothing changes.
+- Slice WS-D9.1, the statement and the stage-8 plan: the staged-conformance statement says what
+  `--level0=broad` runs — broader Level 0, segments released and recovered so that the
+  irrevocable prefix is preserved, off by default — and its row `R-21.1-01` names both forms
+  behind the one flag, with the statement's tests for the value `broad` (`test`, `serve` and
+  `verify` accept it under both executors, the help names it, restricted Level 0 never opens a
+  chain); `conformance/stage8-plan.toml` plans the eight stage-8 rows with their tests written
+  first as skeletons — `LevelZeroPrefixTest` (§23.7.5's normative transition example among
+  them), `ConformanceLevel0ExhaustionTest`, `Example20Level0SuffixRecovery` with its narrative,
+  and the stage-8 gate's checks beside the matrix —, each skipping until the slices it names have
+  merged, so all eight rows are `planned`; `scripts/check.sh` runs `Conformance-LevelZero` under
+  `--level0=broad` too. Nothing runs differently.
 
 ## [0.2.2] - 2026-11-07
 
