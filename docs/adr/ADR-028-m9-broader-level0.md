@@ -2124,6 +2124,14 @@ row's note naming `--level0=broad`" is in the statement's bullets and not enforc
    `cellBlocks`) may be candidate sends themselves; each resolves at the region's first note, a
    barrier, before the leg's own issue, so the leg's counts stay `>=` assertions.
 
+**Known adjustments WS-L2.1 makes** when it removes the skip lines (the integrator's report of
+WS-L2.1's run of `LevelZeroPrefixTest` un-skipped against its chain, 2026-11-08 02:37; only that
+slice can run them): (a) `Level0Fixture class >> slowPure:` is no candidate under ADR-022 H.2's
+cost hint, so no chain forms — the callee changes; (b) under `broad` every process's resolutions
+arrive at `#level0Validated`, `#level0Published` and `#level0Recovered`, so a `Checkpoint await:`
+on them and the trace's global occurrence counts catch stray arrivals — the legs move to arrivals
+scoped to the issuing role and to `passesOf:` (finding 3 above, confirmed).
+
 **Verification** (debug binary of the slice's tree): `manytalk build corpus` 584 classes, 7061
 methods, 0 errors, 0 warnings; `manytalk lint corpus` no finding; `stage_plan.py --stage 8` to 2
 `--check`, `conformance_sync.py --check` ("300 of 311 requirements linked"), `spec_matrix.py
@@ -2132,4 +2140,11 @@ both executors, without the flag, with `--level0` and with `--level0=broad`: 10 
 `Conformance-LevelZero`, `Conformance-Exhaustion` and `Example20` together: 112 tests, without the
 flag 112 skipped, with `--level0` and with `--level0=broad` 47 passed and 65 skipped, under each
 executor. `cargo test -p manytalk --test statement`: 5 passed; `level0_rows`: 6 passed, 5
-ignored; `level0_chain_model`: 3 ignored.
+ignored; `level0_chain_model`: 3 ignored. `scripts/check.sh` green on 6c0045ce under the measuring
+lock (02:13–02:35), `Conformance-LevelZero` 82 tests, 47 passed and 35 skipped under `--level0`
+and under `--level0=broad`, each executor. The whole suite on the slice's image, reference
+executor without the flag: 1856 tests, 1726 passed, 130 skipped — the base's 1817 with 1726 passed
+and 91 skipped (M9.0's notes), plus the 39 skeletons, skipped; under the parallel executor the debug
+binary on a machine other slices kept busy timed out 28 tests at the 10 s limit (`CorpusParseTest`'s
+parses among them), no failure, so its counts are left to the release builds of WS-L2.1's and the
+gates' runs.
