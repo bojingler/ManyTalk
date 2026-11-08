@@ -3578,4 +3578,7 @@ results`: 3 493 outcomes and 65 traces, none disagreeing with the oracle; both w
 | Stage-7 gate's own steps | 581 s | soak 280, fault-injection soak 26, interleavings 92, GC stress 38 + 43, one worker 30, reference 31, exit tests 27, workloads 8, model check 3 |
 | Stage-8 gate's own steps | 836 s | soak 310, fault-injection soak 26, interleavings 191, GC stress 64 + 70, one worker 55, trace 46, reference 31, exit tests 26, workloads 8 + 7, model check 0 |
 
+`scripts/check.sh` under the measuring lock: green on 7ab8e888 (14:59–15:20), the final tree but
+for this sentence. The gate's estimates above are a correctness run's, not a measurement.
+
 No process of the slice is left running and no lock of it is held.
