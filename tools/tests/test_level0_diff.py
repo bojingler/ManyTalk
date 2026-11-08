@@ -100,6 +100,22 @@ class SeededDisagreementTests(unittest.TestCase):
         self.assertIn("and 1 more file(s)", required[0])
         self.assertIn("2 flagged result(s) of tests matching 'Level0WorkloadTest' checked to pass", out)
 
+    def test_a_test_the_forms_skip_is_not_required_to_pass(self):
+        # ADR-028 N.1 (slice WS-D9.2): a Level0WorkloadTest leg flagged broad skips under --level0
+        # with "needs manytalk --level0=broad …"; --require-passing does not count it there.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = [{"test": "Conformance-LevelZero.Level0WorkloadTest>>testRestricted", "status": "passed"},
+                       {"test": "Conformance-LevelZero.Level0WorkloadTest>>testBroad", "status": "skipped",
+                        "message": "needs manytalk --level0=broad (ADR-028 A.2, N.1)"}]
+            for name in ("oracle", "flagged"):
+                (root / f"{name}.json").write_text(json.dumps({"version": 1, "run": {"mode": "reference", "seed": 1},
+                                                               "results": entries}), encoding="utf-8")
+            code, out, _ = run("results", "--require-passing", "Level0WorkloadTest",
+                               "--pair", str(root / "oracle.json"), str(root / "flagged.json"))
+            self.assertEqual(code, 0, out)
+            self.assertIn("1 flagged result(s) of tests matching 'Level0WorkloadTest' checked to pass", out)
+
     def test_without_traces_the_trace_disagreement_is_not_looked_for(self):
         code, out, _ = run("results", "--pair", str(ORACLE), str(FLAGGED))
         self.assertEqual(code, 1)

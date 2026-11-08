@@ -59,7 +59,9 @@ The rules of a comparison (F.2, K.4):
   pair is reported. A multi-process test's arrivals may reorder under the flag — the attempt entry
   shifts the seeded draws —, a legal difference (§21.5), which is why no other trace is compared.
 - *Required passes* (``--require-passing TEXT``): every flagged test whose name contains TEXT
-  passed — K.4's "every Level0WorkloadTest passing", whose digests are compared inside it.
+  passed — K.4's "every Level0WorkloadTest passing", whose digests are compared inside it —, but
+  for a test the file's form does not run: skipped with "needs manytalk --level0 …" (since slice
+  WS-D9.2 a broad leg under ``--level0``, ADR-028 N.1), it is not required there.
 - *Workloads.* A workload's digest under the flag is the oracle's for the same seed, under every
   executor; the flagged runs attempted (accepted + dropped > 0) — under ``--level0=broad`` they
   opened segments too (ADR-028 K.3) —, so that the comparison is never vacuous, and the oracle
@@ -323,7 +325,9 @@ def compare_traces(oracle: Results, flagged: Results, tests: list[str]) -> Repor
 
 def require_passing(flagged: list[Results], patterns: list[str]) -> Report:
     """Every test matching a pattern passed in every flagged file that ran it; a pattern that no
-    flagged file matched is reported (a selection without the test is no disagreement)."""
+    flagged file matched is reported (a selection without the test is no disagreement). A test the
+    file's form does not run — skipped with "needs manytalk --level0 …", as a broad leg skips
+    under ``--level0`` (ADR-028 N.1's flag ``broad``; slice WS-D9.2) — is not required there."""
     report = Report()
     for pattern in patterns:
         matched = 0
@@ -331,6 +335,8 @@ def require_passing(flagged: list[Results], patterns: list[str]) -> Report:
         for results in flagged:
             for test, entry in sorted(results.entries.items()):
                 if pattern not in test:
+                    continue
+                if entry.status == "skipped" and entry.message.startswith(LEVEL0_SKIP):
                     continue
                 matched += 1
                 if entry.status != "passed":

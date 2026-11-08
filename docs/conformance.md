@@ -2930,7 +2930,9 @@ with "needs manytalk --level0=broad …", which does not bind).
   the session the later ones run in, so a test is listed only when it held still in both kinds of
   run.
 - **Required passes** (`--require-passing Level0WorkloadTest`): K.4's "every Level0WorkloadTest
-  passing", their digests compared inside them.
+  passing", their digests compared inside them — every one the file's form runs: a leg flagged
+  `broad` skips under `--level0` with "needs manytalk --level0=broad …" and is not required there
+  (slice WS-D9.2).
 - **Workloads.** The digest under the flag — `--reference --level0` and, on `--workers 1` and the
   default count, `--parallel --level0`, and with `--form broad` the same under `--level0=broad` —
   is the oracle's for every seed; every flagged run accepted or dropped an attempt, and under
