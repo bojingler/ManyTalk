@@ -59,6 +59,19 @@ from 0.1.0 on.
   its rows for `--level0=broad`; the glossary's words of the chain — segment, chain, release,
   recovery, frontier and a layer's log range —; and the architecture's Level 0 section in
   progress, with the chain as ADR-028 decides it. Documentation only.
+- Slice WS-L2.1, broader Level 0's chain behind `--level0=broad` (ADR-028 B–E; its implementation
+  notes): while a process's speculative attempts run, its continuation runs on past stores as a
+  chain of segments — owned stores in place under the undo log, shared reads recorded and shared
+  writes buffered —, and an observation or a barrier validates the whole chain and then releases
+  each segment in issue order, its writes published as ordinary writes under segment-wide
+  coordination, or recovers the first one that can no longer be justified, which re-executes
+  inline; a released write is never retracted or repeated, and a chain holding a buffered write is
+  resolved within a bound of its owner's steps. The chain's three checkpoints are arrived at and
+  its fourteen counts counted, the model `level0_chain_model` checks the protocol and catches its
+  four seeded defects, and the stage-8 rows `F-34.3-127` to `-130` and `R-23.7.5-01` run behind
+  the flag, their tests un-skipped and adjusted to the chain as built. The suite under
+  `--level0=broad` answers the oracle's outcomes on both executors. With the flag off, and under
+  `--level0`, nothing changes.
 
 ## [0.2.2] - 2026-11-07
 
