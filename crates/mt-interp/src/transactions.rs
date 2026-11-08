@@ -1643,7 +1643,11 @@ pub fn attempt_row(process: &Process, waiting: bool) -> Option<AttemptRow> {
     } else {
         None
     };
-    if let Some(attempt) = process.attempt.as_deref() {
+    // ADR-028 B.6 (slice WS-L2.1): broader Level 0's chain record is no transaction's attempt —
+    // its slots are listed as Level 0 attempts.
+    if let Some(attempt) = process.attempt.as_deref()
+        && attempt.kind != mt_process::AttemptKind::Level0Chain
+    {
         let committing = process.live_index(attempt.boundary).is_some_and(|index| {
             match process.frames[index].kind {
                 FrameKind::Native(NativeKind::AtomicBoundary {
