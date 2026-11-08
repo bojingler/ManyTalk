@@ -795,6 +795,17 @@ impl Interpreter {
             };
             return self.level0_drop(heap, process, cause);
         }
+        // ADR-028 B.5 (slice WS-L2.1): inside broader Level 0's chain a refusal meant for a
+        // transaction and a conflict are barriers, never signalled — a primitive's are noted for
+        // its send to resolve the chain (the bytecodes' are resolved before they get here).
+        if matches!(
+            fault,
+            AccessFault::TransactionEffect(_) | AccessFault::Conflict(_)
+        ) && process.txn.is_none()
+            && process.level0_chain_open()
+        {
+            return self.level0_chain_barrier_in_primitive(heap, process);
+        }
         let (position, message) = match fault {
             AccessFault::Ownership => (
                 well_known_classes::OWNERSHIP_ERROR,

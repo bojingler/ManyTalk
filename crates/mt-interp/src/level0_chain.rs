@@ -1,0 +1,872 @@
+//! Broader Level 0's chain of segments (ADR-028 B–E, I.1, I.2, I.5, B.7, J.1–J.3, R.2, R.3;
+//! specification stage 8, §23, §24's conservative form, §26; slice WS-L2.1), beside restricted
+//! Level 0's [`crate::level0`]: what `--level0=broad` adds to a continuation while its speculative
+//! attempts run.
+//!
+//! # The chain (B)
+//!
+//! Under `--level0=broad` the continuation no longer stops at a store while it has live attempts:
+//! it runs on as a **chain of segments**, one per live attempt, segment *k* the continuation from
+//! slot *k*'s issue to the next issue of the process. The chain's logs live in one
+//! [`mt_process::Attempt`] of kind [`AttemptKind::Level0Chain`] held in `Process.attempt` while the
+//! chain is open — `Process.txn` stays `None`, the process is in no transaction (§22.1) —, each
+//! segment one [`Layer`] of it: its marks in the logs, a fresh label for its allocations, the
+//! issuing frame as its boundary ([`Interpreter::level0_chain_push`], B.2–B.3). The record comes
+//! from the process's spare (`Process.level0_spare`) after its first chain. The interpreter runs
+//! a process with an open chain in the [`crate::transactions::Level0Chain`] mode (B.5): owned
+//! stores in place under the undo log, logged in the innermost segment's range unless the innermost
+//! segment allocated the object (C.1); shared reads through `Tx::read`, shared writes buffered
+//! through `Tx::write` (C.2); the barriers of I.1 resolve the chain first and then run in the
+//! `Level0` mode as ordinary execution.
+//!
+//! Only the innermost segment's label is open on the worker (`Interpreter::attach_attempt`): an
+//! older segment allocates nothing more, so its release or recovery decides a label no worker has
+//! open. A candidate send under an open chain refuses an operand an unreleased segment allocated
+//! (`Interpreter::level0_chain_admits`), so that no helper's shell ever holds a reference into a
+//! label a recovery discards.
+//!
+//! # The resolution (D.1)
+//!
+//! An observation, a barrier, a full log or B.7's bound resolves **every live slot in issue order**
+//! ([`Interpreter::level0_chain_resolve`]): the whole-chain validation first (`#level0Validated`;
+//! D.2: validation is not publication), then per slot — an attempt without an outcome waited for or
+//! helped as M8 does; a `Done` one accepted (`#level0Accepted`, its result substituted, the slot
+//! held `Resolved`) and its segment **released** ([`Interpreter::level0_chain_release`]: the TM's
+//! `Tx::release_level0` over the segment's ranges, its label relabelled into committed state,
+//! `#level0Published`); a dropped callee, a failed release, or the segment the validation found
+//! stale **recovers** the segment ([`Interpreter::level0_chain_recover`], D.4: its undo entries
+//! replayed, its logs truncated, the labels of it and every later segment discarded, every later
+//! slot dropped, the continuation restored at slot *k*'s rewind point — the send executing inline
+//! for a dropped callee, after it with the accepted result standing otherwise —,
+//! `#level0Recovered`). A resolution that has released every segment or recovered one closes the
+//! chain (B.3): the logs cleared, the record back to the spare, the frontier reset. The released
+//! segments are the process's irrevocable prefix (D.5): a recovery selects an unreleased slot's
+//! checkpoint only, so no released write is retracted or repeated.
+//!
+//! # Coordination and progress (E, B.7, J)
+//!
+//! Every release locks its segment's write locations and validates its reads under those locks at
+//! one linearization point (E.1). A chain holding a buffered write is resolved at the end of its
+//! owner's pick, and any chain once it has been open for four times
+//! [`crate::level0::LEVEL0_CHAIN_STEPS`] steps (B.7; [`Interpreter::level0_end_of_pick`]); a
+//! recovered segment re-executes inline, so every resolution advances the frontier or reaches the
+//! reference outcome of an inline re-execution (J.1).
+//!
+//! Every counter is an implementation observation outside the refinement guarantee (§21.6, §31).
+
+use std::sync::Arc;
+
+use mt_authority::ModeFault;
+use mt_authority::tm::{self, Conflict};
+use mt_bytecode::Instruction;
+use mt_core::{AttemptId, CheckpointId, Oop};
+use mt_heap::Heap;
+use mt_process::attempt::{ChunkRanges, EntryCheckpoint, LayerMarks};
+use mt_process::{
+    Attempt, AttemptKind, ChainMarks, DropCause, FrameRef, LEVEL0_SLOTS, Layer, Level0State,
+    Level0Table, Marker, NativeKind, Process, ReExecuteWait, WaitReason,
+};
+
+use crate::level0::{
+    DROPPED, LEVEL0_CHAIN_STEPS, Level0Arrival, PUBLISHED, RECOVERED, RESOLVING, REWOUND, VALIDATED,
+};
+use crate::runtime::rt_bytes;
+use crate::transactions::{replay_undo, tx};
+use crate::{Interpreter, Step, VmError};
+
+/// What a resolution of the chain found (ADR-028 D.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChainResolution {
+    /// Every segment released and the chain closed (D.1 step 3): the observing operation runs
+    /// again, in the `Level0` mode.
+    Closed,
+    /// A segment recovered and the chain closed (D.4): the continuation stands at a rewind point,
+    /// and the observing operation is abandoned — reached again by the re-execution, if at all.
+    Recovered,
+    /// The slot's attempt has no outcome yet: the observing operation waits on
+    /// `WaitReason::Level0` (C.5 of ADR-022), the executor helping an unclaimed attempt.
+    Wait(u8),
+    /// A checkpoint the resolution arrives at before an effect — `#level0Resolving`,
+    /// `#level0Validated`, `#level0Accepted`, `#level0Dropped` — is held: the observing operation
+    /// parks and executes again after the release, arriving there again.
+    Hold(CheckpointId),
+    /// `#level0Published`, after a release, is held (R.2): its checkpoint frame is pushed above
+    /// the observing frame, and the observing operation executes again once the frame passes.
+    Again,
+}
+
+/// Why a segment is recovered (ADR-028 D.4; R.1's counters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecoverCause {
+    /// Another process's write met at a validation (`recoveredByInterference`).
+    Interference,
+    /// The segment's callee dropped (`recoveredByDrop`), with the drop's cause.
+    Dropped(DropCause),
+    /// The code epoch moved since the chain opened (`recoveredByEpoch`; C.3).
+    Epoch,
+    /// Authority changed under a buffered write (`recoveredByAuthority`; D.3 step 1).
+    Authority,
+    /// A cancellation or a termination (`recoveredByCancellation`; D.8).
+    Cancelled,
+}
+
+/// One relaxed increment (the session's counters, R.3).
+#[inline]
+fn bump(counter: &std::sync::atomic::AtomicU64, by: u64) {
+    counter.fetch_add(by, std::sync::atomic::Ordering::Relaxed);
+}
+
+impl Interpreter {
+    /// Whether the process's chain may hand its candidate send's receiver and `arity` arguments on
+    /// the stack (from `base - 1`) to an attempt (ADR-028 B.2; slice WS-L2.1): none of them lies
+    /// in a label of an unreleased segment, which a recovery may discard while the attempt still
+    /// runs on a helper. An immediate always may.
+    pub(crate) fn level0_chain_admits(
+        &mut self,
+        heap: &Heap,
+        process: &mut Process,
+        base: usize,
+        arity: usize,
+    ) -> bool {
+        let Process { stack, attempt, .. } = process;
+        let Some(chain) = attempt.as_deref_mut() else {
+            return true;
+        };
+        stack[base - 1..base + arity]
+            .iter()
+            .all(|&oop| !oop.is_reference() || !chain.owns(heap, oop))
+    }
+
+    /// Opens segment *k* after slot `slot`'s issue (ADR-028 B.1–B.3): at the chain's opening
+    /// (`record` the fresh id of the chain, its age) the record — the process's spare, or a new
+    /// one — becomes `Process.attempt` with the read version sampled and the code epoch recorded;
+    /// then a [`Layer`] with the logs' marks, the fresh `label` and the issuing frame as its
+    /// boundary is pushed (the undo log's filter cleared, C.1), the read set's filter cleared
+    /// (C.2), the slot told its layer's index, the previous segment's label closed on this
+    /// worker and the new one opened. Answers whether the chain opened.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn level0_chain_push(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Level0Table,
+        slot: u8,
+        label: AttemptId,
+        record: Option<AttemptId>,
+        frame: FrameRef,
+    ) -> bool {
+        let worker = heap.worker();
+        let opened = match record {
+            Some(id) if !process.level0_chain_open() => {
+                let mut chain = process.level0_spare.take().unwrap_or_else(|| {
+                    Box::new(Attempt::new(
+                        id,
+                        FrameRef::default(),
+                        0,
+                        0,
+                        0,
+                        EntryCheckpoint::default(),
+                    ))
+                });
+                chain.id = id;
+                chain.age = id;
+                chain.kind = AttemptKind::Level0Chain;
+                chain.retries = 0;
+                chain.boundary = frame;
+                chain.rv = tm::read_version();
+                chain.code_epoch = self.code_epoch();
+                chain.chain = ChainMarks {
+                    opened: process.steps,
+                    quantum: process.steps,
+                    ..ChainMarks::default()
+                };
+                process.attempt = Some(chain);
+                true
+            }
+            _ => {
+                self.detach_attempt(heap, process);
+                false
+            }
+        };
+        let Some(chain) = process.attempt.as_deref_mut() else {
+            return false;
+        };
+        let marks: LayerMarks = chain.entry_marks();
+        chain.push_layer(Layer {
+            marks,
+            label,
+            chunks: ChunkRanges::new(),
+            boundary: frame,
+            // B.2: the per-process state a segment leaves unchanged (every primitive that changes
+            // it is a barrier, I.1), its counts captured so that a recovery can assert them; the
+            // vectors are not copied (slice WS-L2.1's departure: a copy per issue for an assertion).
+            checkpoint: EntryCheckpoint {
+                operand_height: process.stack.len(),
+                mask_depth: process.cancel.mask_depth,
+                handlers: process.handlers.len(),
+                ..EntryCheckpoint::default()
+            },
+            reserved: Oop::NULL,
+            spare: Oop::NULL,
+        });
+        chain.reads.clear_filter();
+        let index = u8::try_from(chain.layers.len() - 1).unwrap_or(u8::MAX);
+        table.with_issue(slot, |issue| issue.layer = index);
+        heap.begin_nested_attempt(worker, label);
+        bump(
+            &self.world.level0_counters().worker(self.worker).segments,
+            1,
+        );
+        opened
+    }
+
+    /// Whether the code epoch moved since the chain opened (ADR-028 B.5, C.3): a backward jump of
+    /// the `Level0Chain` mode that finds it so resolves at once.
+    #[inline]
+    pub(crate) fn level0_chain_epoch_moved(&self, process: &Process) -> bool {
+        process
+            .attempt
+            .as_deref()
+            .is_some_and(|chain| chain.code_epoch != self.code_epoch())
+    }
+
+    /// A barrier of the chain met inside a primitive's function (ADR-028 B.5; slice WS-L2.1): a
+    /// refusal meant for a transaction, a conflict, a retry. Inside the chain mode's call of a
+    /// primitive the fault is noted ([`Interpreter::level0_chain_fault`]) and `Step::Continue`
+    /// answered with nothing changed, for the send to resolve the chain and issue itself again;
+    /// anywhere else it is a defect.
+    pub(crate) fn level0_chain_barrier_in_primitive(
+        &mut self,
+        _heap: &mut Heap,
+        _process: &mut Process,
+    ) -> Step {
+        if self.level0_chain_call {
+            self.level0_chain_fault = true;
+            return Step::Continue;
+        }
+        Step::Error(VmError::Layout(
+            "a barrier of broader Level 0's chain outside the chain mode's call of a primitive (ADR-028 B.5)",
+        ))
+    }
+
+    /// Adds what the chain's logs gained since the last count to the session's counters (R.1's
+    /// `storesLogged`, `sharedReads`, `sharedWrites`), before a recovery truncates them or the
+    /// close clears them.
+    fn level0_chain_count(&self, process: &mut Process) {
+        let Some(chain) = process.attempt.as_deref_mut() else {
+            return;
+        };
+        let lengths = [chain.undo.len(), chain.reads.len(), chain.redo.len()]
+            .map(|len| u32::try_from(len).unwrap_or(u32::MAX));
+        let counters = self.world.level0_counters().worker(self.worker);
+        let gained = |k: usize| u64::from(lengths[k].saturating_sub(chain.chain.counted[k]));
+        bump(&counters.stores_logged, gained(0));
+        bump(&counters.shared_reads, gained(1));
+        bump(&counters.shared_writes, gained(2));
+        chain.chain.counted = lengths;
+    }
+
+    /// The resolution of the process's chain (ADR-028 D.1; see the module documentation): the
+    /// innermost segment's label closed on this worker first — a release or a recovery decides
+    /// it, and nothing allocates for the chain until the resolution ends —, opened again when the
+    /// chain is still open afterwards.
+    pub(crate) fn level0_chain_resolve(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> ChainResolution {
+        self.detach_attempt(heap, process);
+        let resolution = match process.level0.clone() {
+            Some(table) => self.level0_chain_resolve_slots(heap, process, &table),
+            None => {
+                self.level0_chain_close(heap, process, None);
+                ChainResolution::Closed
+            }
+        };
+        if process.level0_chain_open() {
+            self.attach_attempt(heap, process);
+        }
+        resolution
+    }
+
+    /// D.1's steps over `table`'s live slots (see [`level0_chain_resolve`](Self::level0_chain_resolve)).
+    fn level0_chain_resolve_slots(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Arc<Level0Table>,
+    ) -> ChainResolution {
+        if table.live() == 0 {
+            self.level0_chain_close(heap, process, Some(table));
+            return ChainResolution::Closed;
+        }
+        // ADR-022 N.2: "a hold parks it with the attempt untouched".
+        if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, RESOLVING) {
+            return ChainResolution::Hold(id);
+        }
+        // D.1 step 1, D.2: the whole chain validated, publishing nothing.
+        let stale = self.level0_chain_validate(heap, process);
+        if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, VALIDATED) {
+            return ChainResolution::Hold(id);
+        }
+        let mut order = [0u8; LEVEL0_SLOTS];
+        let n = table.live_slots_in_order(&mut order);
+        for &slot in &order[..n] {
+            if table.with_issue(slot, |issue| issue.abandoned) {
+                self.level0_settle_abandoned(heap, table, slot);
+                continue;
+            }
+            match table.state(slot) {
+                Level0State::Done => {
+                    let epoch = table.with_issue(slot, |issue| issue.code_epoch);
+                    if epoch != self.code_epoch() {
+                        // ADR-022 C.5: a stale result is a drop of cause `Epoch` — the segment
+                        // recovered to the send, which executes inline.
+                        if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, DROPPED)
+                        {
+                            return ChainResolution::Hold(id);
+                        }
+                        self.level0_discard_stale(heap, table, slot);
+                        self.level0_count_drop(DropCause::Epoch, table, slot, heap);
+                        self.level0_chain_recover(
+                            heap,
+                            process,
+                            table,
+                            slot,
+                            RecoverCause::Dropped(DropCause::Epoch),
+                            None,
+                        );
+                        return ChainResolution::Recovered;
+                    }
+                    if let Level0Arrival::Hold(id) =
+                        self.level0_arrive(heap, process, crate::level0::ACCEPTED)
+                    {
+                        return ChainResolution::Hold(id);
+                    }
+                    let Some(result) = self.level0_accept_slot(heap, process, table, slot) else {
+                        continue;
+                    };
+                    let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
+                    // D.1 step 2: the earliest segment the validation found stale recovers, its
+                    // accepted result standing (D.4 step 5).
+                    if let Some((at, cause)) = stale
+                        && at <= layer
+                    {
+                        self.level0_chain_recover(heap, process, table, slot, cause, Some(result));
+                        return ChainResolution::Recovered;
+                    }
+                    match self.level0_chain_release(heap, process, table, slot) {
+                        Ok(()) => {
+                            table.free(slot);
+                            if table.live() == 0 {
+                                self.level0_chain_close(heap, process, Some(table));
+                            } else {
+                                table.set_frontier(self.level0_chain_frontier(table));
+                            }
+                            // R.2: after the release, before the next slot's resolution; a hold
+                            // there parks the owner under the checkpoint's frame.
+                            if let Level0Arrival::Hold(_) =
+                                self.level0_arrive(heap, process, PUBLISHED)
+                            {
+                                self.level0_push_checkpoint(process, PUBLISHED);
+                                return ChainResolution::Again;
+                            }
+                        }
+                        Err(cause) => {
+                            self.level0_chain_recover(
+                                heap,
+                                process,
+                                table,
+                                slot,
+                                cause,
+                                Some(result),
+                            );
+                            return ChainResolution::Recovered;
+                        }
+                    }
+                }
+                Level0State::Dropped => {
+                    if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, DROPPED) {
+                        return ChainResolution::Hold(id);
+                    }
+                    let cause = table.cause(slot);
+                    self.level0_count_drop(cause, table, slot, heap);
+                    self.level0_chain_recover(
+                        heap,
+                        process,
+                        table,
+                        slot,
+                        RecoverCause::Dropped(cause),
+                        None,
+                    );
+                    return ChainResolution::Recovered;
+                }
+                Level0State::Issued
+                | Level0State::Preempted
+                | Level0State::Running
+                | Level0State::Held => return ChainResolution::Wait(slot),
+                Level0State::Free | Level0State::Resolved => {}
+            }
+        }
+        self.level0_chain_close(heap, process, Some(table));
+        ChainResolution::Closed
+    }
+
+    /// The slot of the first unreleased segment (D.5's frontier): the earliest live slot in issue
+    /// order, 0 when none lives.
+    fn level0_chain_frontier(&self, table: &Level0Table) -> u8 {
+        let mut order = [0u8; LEVEL0_SLOTS];
+        let n = table.live_slots_in_order(&mut order);
+        order[..n].first().copied().unwrap_or(0)
+    }
+
+    /// D.1 step 1's whole-chain validation (D.2; arriving at `#level0Validated` is the caller's):
+    /// the code epoch against the chain's, and every unreleased segment's read entries after the
+    /// chain's first buffered shared write against the current orecs, without a lock. Answers the
+    /// earliest segment — its layer's index — that cannot be justified now, with the cause, or
+    /// `None`. It publishes nothing and protects nothing (§23.7.1): each release validates again.
+    fn level0_chain_validate(
+        &self,
+        heap: &Heap,
+        process: &Process,
+    ) -> Option<(usize, RecoverCause)> {
+        let chain = process.attempt.as_deref()?;
+        let released = usize::from(chain.chain.released);
+        if chain.code_epoch != self.code_epoch() {
+            return Some((released, RecoverCause::Epoch));
+        }
+        let first = chain.chain.first_write? as usize;
+        let entries = chain.reads.entries();
+        for j in released..chain.layers.len() {
+            let from = (chain.layers[j].marks.reads as usize).max(first);
+            let to = chain
+                .layers
+                .get(j + 1)
+                .map_or(entries.len(), |next| next.marks.reads as usize);
+            if from < to && !tm::revalidate(&self.authority, heap, [&entries[from..to]]) {
+                return Some((j, RecoverCause::Interference));
+            }
+        }
+        None
+    }
+
+    /// The release of slot `slot`'s segment (ADR-028 D.3; E): the code epoch compared, the shared
+    /// regions' grants asked for the segment's buffered writes (ADR-019 J.6, as a commit asks
+    /// them), then the TM's `Tx::release_level0` over the segment's redo range and its read range
+    /// after the chain's first buffered write — lock, validate, write back, release at an ordinary
+    /// version, no tick —, its label relabelled into committed state and the record's count of
+    /// released layers raised. Answers the cause of a failure, after which nothing was published.
+    pub(crate) fn level0_chain_release(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Level0Table,
+        slot: u8,
+    ) -> Result<(), RecoverCause> {
+        let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
+        let epoch = self.code_epoch();
+        let Process {
+            attempt, authority, ..
+        } = process;
+        let Some(chain) = attempt.as_deref_mut() else {
+            return Ok(());
+        };
+        debug_assert_eq!(
+            layer,
+            usize::from(chain.chain.released),
+            "segments are released in issue order (ADR-028 D.1)"
+        );
+        if chain.code_epoch != epoch {
+            return Err(RecoverCause::Epoch);
+        }
+        let Some(marks) = chain.layers.get(layer).map(|l| l.marks) else {
+            return Ok(());
+        };
+        let next = chain.layers.get(layer + 1).map(|l| l.marks);
+        let redo = marks.redo as usize..next.map_or(chain.redo.len(), |m| m.redo as usize);
+        let reads = match chain.chain.first_write {
+            Some(first) => {
+                (marks.reads as usize).max(first as usize)
+                    ..next.map_or(chain.reads.len(), |m| m.reads as usize)
+            }
+            None => 0..0,
+        };
+        if !redo.is_empty()
+            && !mt_authority::shared_writes_admitted(
+                &self.authority,
+                authority,
+                heap,
+                chain.redo.entries()[redo.clone()]
+                    .iter()
+                    .map(|entry| (entry.location, entry.unit().is_some())),
+            )
+        {
+            return Err(RecoverCause::Authority);
+        }
+        let released = tx(chain).release_level0(&self.authority, heap, redo, reads);
+        let written = match released {
+            Ok(n) => n,
+            Err(ModeFault::Conflict(Conflict::AuthorityChanged)) => {
+                return Err(RecoverCause::Authority);
+            }
+            Err(_) => return Err(RecoverCause::Interference),
+        };
+        let label = chain.layers[layer].label;
+        let committed = heap.commit_attempt(label, None);
+        debug_assert!(
+            committed.is_ok(),
+            "a released segment's label is open on no worker"
+        );
+        chain.chain.released += 1;
+        let counters = self.world.level0_counters().worker(self.worker);
+        bump(&counters.released, 1);
+        bump(&counters.writes_released, written as u64);
+        Ok(())
+    }
+
+    /// The recovery of slot `slot`'s segment (ADR-028 D.4, §23.6's five steps) and the chain's
+    /// close: (1) slot *k*'s rewind point, never behind the frontier; (2) the undo entries from the
+    /// segment's mark replayed backwards and truncated, the redo and read entries truncated, the
+    /// labels of it and every later segment discarded; (3) every later live slot dropped; (4) the
+    /// frames above the issuing frame dropped and its region rebuilt — at the send for a callee
+    /// without an outcome to keep (`result` `None`: it executes inline once, ADR-022 H.3), after it
+    /// with the accepted `result` standing (D.4 step 5) —; (5) the continuation goes on from
+    /// there. Then `#level0Rewound` when the send was rewound to and `#level0Recovered` (R.2), a
+    /// hold at either parking the owner under its checkpoint's frame. Recovery runs no `ensure:`
+    /// block and no handler and keeps the process's identity (Companion §2.2).
+    pub(crate) fn level0_chain_recover(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Arc<Level0Table>,
+        slot: u8,
+        cause: RecoverCause,
+        result: Option<Oop>,
+    ) {
+        self.level0_chain_count(process);
+        let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
+        let restored_mask = process.cancel.mask_depth;
+        if let Some(chain) = process.attempt.as_deref_mut() {
+            debug_assert!(
+                layer >= usize::from(chain.chain.released),
+                "a recovery never selects a checkpoint behind the frontier (ADR-028 D.5)"
+            );
+            if let Some(marks) = chain.layers.get(layer).map(|l| l.marks) {
+                debug_assert_eq!(
+                    (
+                        chain.layers[layer].checkpoint.mask_depth,
+                        chain.layers[layer].checkpoint.handlers <= process.handlers.len()
+                    ),
+                    (restored_mask, true),
+                    "a segment leaves the per-process state unchanged (ADR-028 B.2, I.1)"
+                );
+                {
+                    let _zone = mt_core::no_alloc::NoAllocZone::enter();
+                    replay_undo(heap, &chain.undo.entries()[marks.undo as usize..]);
+                }
+                chain.undo.truncate(marks.undo as usize);
+                chain.redo.truncate_to(marks.redo);
+                chain.reads.truncate(marks.reads as usize);
+                for discarded in &chain.layers[layer..] {
+                    let gone = heap.discard_attempt(discarded.label);
+                    debug_assert!(
+                        gone.is_ok(),
+                        "a recovered segment's label is open on no worker"
+                    );
+                }
+                chain.layers.truncate(layer);
+            }
+        }
+        // Step 3: every later live slot dropped (ADR-022 C.7's later slots).
+        let order = table.order(slot);
+        let mut live = [0u8; LEVEL0_SLOTS];
+        let n = table.live_slots_in_order(&mut live);
+        for &later in &live[..n] {
+            if later != slot && table.order(later) > order {
+                self.level0_abandon(heap, table, later, DropCause::Cancelled);
+            }
+        }
+        // Step 4: the continuation restored.
+        let rewound = match (cause, result) {
+            (RecoverCause::Cancelled, _) => {
+                self.level0_restore(process, table, slot);
+                self.level0_abandon(heap, table, slot, DropCause::Cancelled);
+                true
+            }
+            (_, Some(result)) => {
+                if !self.level0_restore_after(heap, process, table, slot, result) {
+                    self.level0_restore(process, table, slot);
+                }
+                table.free(slot);
+                false
+            }
+            (_, None) => {
+                self.level0_restore(process, table, slot);
+                if table.state(slot) == Level0State::Dropped {
+                    table.free(slot);
+                }
+                true
+            }
+        };
+        let counters = self.world.level0_counters().worker(self.worker);
+        bump(&counters.recovered, 1);
+        bump(
+            match cause {
+                RecoverCause::Interference => &counters.recovered_by_interference,
+                RecoverCause::Dropped(_) => &counters.recovered_by_drop,
+                RecoverCause::Epoch => &counters.recovered_by_epoch,
+                RecoverCause::Authority => &counters.recovered_by_authority,
+                RecoverCause::Cancelled => &counters.recovered_by_cancellation,
+            },
+            1,
+        );
+        if rewound {
+            bump(&counters.rewinds, 1);
+        }
+        self.level0_chain_close(heap, process, Some(table));
+        if cause == RecoverCause::Cancelled {
+            // D.8: the cancellation's arrivals are passes; the caller arrives at `#level0Rewound`.
+            self.level0_pass_chain(heap, process, RECOVERED);
+            return;
+        }
+        if rewound && let Level0Arrival::Hold(_) = self.level0_arrive(heap, process, REWOUND) {
+            self.level0_push_checkpoint(process, REWOUND);
+            return;
+        }
+        if let Level0Arrival::Hold(_) = self.level0_arrive(heap, process, RECOVERED) {
+            self.level0_push_checkpoint(process, RECOVERED);
+        }
+    }
+
+    /// D.4 step 4 with the accepted `result` standing (step 5): the frames above slot `slot`'s
+    /// issuing frame dropped without their cleanups, its region rebuilt from the rewind point —
+    /// the temporaries and the operands pending under the receiver —, the result in the
+    /// receiver's place and `pc` after the send, so that the continuation resumes after it. Answers
+    /// `false` when the send cannot be decoded again (then the caller rewinds to the send, which
+    /// re-executes the pure callee inline: §23.7.3's last paragraph permits it).
+    fn level0_restore_after(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+        table: &Level0Table,
+        slot: u8,
+        result: Oop,
+    ) -> bool {
+        table.with_issue(slot, |issue| {
+            let Some(fi) = process.live_index(issue.frame) else {
+                return false;
+            };
+            let Ok(code) = rt_bytes(heap, process.frames[fi].bytecodes) else {
+                return false;
+            };
+            let Ok((_, next)) = Instruction::decode(code, issue.pc as usize) else {
+                return false;
+            };
+            process.drop_frames_above(fi);
+            let base = process.frames[fi].base as usize;
+            process.stack.truncate(base);
+            process.stack.extend_from_slice(&issue.temps);
+            debug_assert_eq!(process.stack.len(), issue.operand_height as usize);
+            process.stack.push(result);
+            process.frames[fi].pc = next as u32;
+            true
+        })
+    }
+
+    /// Closes the chain (ADR-028 B.3): what its logs gained counted, every label of an unreleased
+    /// layer discarded (none is left but after a termination's recovery, which keeps no frame),
+    /// the logs cleared — allocation-free, their capacity kept up to ADR-019 M's —, the record back
+    /// to the process's spare, the frontier reset.
+    pub(crate) fn level0_chain_close(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: Option<&Level0Table>,
+    ) {
+        if !process.level0_chain_open() {
+            return;
+        }
+        self.level0_chain_count(process);
+        self.detach_attempt(heap, process);
+        let Some(mut chain) = process.attempt.take() else {
+            return;
+        };
+        let released = usize::from(chain.chain.released);
+        for layer in chain.layers.iter().skip(released) {
+            let _ = heap.discard_attempt(layer.label);
+        }
+        chain.undo.clear();
+        chain.reads.clear();
+        chain.redo.clear();
+        chain.layers.clear();
+        chain.marks = LayerMarks::default();
+        chain.chain = ChainMarks::default();
+        chain.chunks.clear();
+        process.level0_spare = Some(chain);
+        if let Some(table) = table {
+            table.set_frontier(0);
+        }
+    }
+
+    /// D.8's cancellation under an open chain (ADR-022 C.8 generalised): every unreleased live
+    /// slot dropped — `#level0Dropped` each, passes —, the earliest's segment recovered (cause
+    /// `Cancelled`) with the frame rewound to its send, so that the delivery unwinds from that
+    /// send's safepoint and runs only the `ensure:` blocks established before it; the released
+    /// segments stay published. `#level0Rewound` passed after. Answers whether a chain was open.
+    pub(crate) fn level0_chain_cancel(&mut self, heap: &mut Heap, process: &mut Process) -> bool {
+        if !process.level0_chain_open() {
+            return false;
+        }
+        let Some(table) = process.level0.clone() else {
+            self.level0_chain_close(heap, process, None);
+            return true;
+        };
+        self.detach_attempt(heap, process);
+        let mut order = [0u8; LEVEL0_SLOTS];
+        let n = table.live_slots_in_order(&mut order);
+        let wanted: Vec<u8> = order[..n]
+            .iter()
+            .copied()
+            .filter(|&slot| !table.with_issue(slot, |issue| issue.abandoned))
+            .collect();
+        for _ in &wanted {
+            self.level0_pass_chain(heap, process, DROPPED);
+        }
+        match wanted.first() {
+            Some(&earliest) => {
+                self.level0_chain_recover(
+                    heap,
+                    process,
+                    &table,
+                    earliest,
+                    RecoverCause::Cancelled,
+                    None,
+                );
+                self.level0_pass_chain(heap, process, REWOUND);
+            }
+            None => self.level0_chain_close(heap, process, Some(&table)),
+        }
+        true
+    }
+
+    /// D.8's termination under an open chain: the process ends — its frames gone or going —, so
+    /// its unreleased segments are undone and discarded without restoring a frame, its live
+    /// slots dropped (the caller's `level0_end`) and the record freed to the spare.
+    pub(crate) fn level0_chain_end(&mut self, heap: &mut Heap, process: &mut Process) {
+        if !process.level0_chain_open() {
+            return;
+        }
+        self.level0_chain_count(process);
+        self.detach_attempt(heap, process);
+        if let Some(chain) = process.attempt.as_deref_mut() {
+            let released = usize::from(chain.chain.released);
+            if let Some(marks) = chain.layers.get(released).map(|l| l.marks) {
+                {
+                    let _zone = mt_core::no_alloc::NoAllocZone::enter();
+                    replay_undo(heap, &chain.undo.entries()[marks.undo as usize..]);
+                }
+                chain.undo.truncate(marks.undo as usize);
+            }
+        }
+        let counters = self.world.level0_counters().worker(self.worker);
+        bump(&counters.recovered, 1);
+        bump(&counters.recovered_by_cancellation, 1);
+        self.level0_chain_close(heap, process, process.level0.clone().as_deref());
+    }
+
+    /// A pass of the chain's checkpoint `name` that never holds (the cancellation's, D.8).
+    fn level0_pass_chain(&mut self, heap: &Heap, process: &Process, name: &str) {
+        if self.sched.pass_if_unscripted(name) {
+            return;
+        }
+        let (role, context) = if self.sched.script_installed() {
+            (
+                self.process_name(heap, process),
+                self.frame_context(heap, process),
+            )
+        } else {
+            (None, mt_sched::FrameContext::none())
+        };
+        let _ = self
+            .sched
+            .pass(mt_core::Pid(process.pid), name, role.as_deref(), &context);
+    }
+
+    /// B.7's bound, asked where a quantum of the `Level0Chain` mode ends (`at_pick_end` false: the
+    /// interpreter's dispatch, after `run_mode` answered `Step::Yield`) and where the executor
+    /// would end its pick (`at_pick_end` true: `run_quanta`, which skips it when the attention word
+    /// asks for a world stop): a chain whose redo buffer holds a write is resolved once its owner
+    /// has run [`LEVEL0_CHAIN_STEPS`] steps since its first buffered write, or as its owner gives
+    /// its worker up, and any chain once it has been open for four times as many. The resolution
+    /// is a barrier's: `None` when nothing was due, else the step that ends the run — the yield,
+    /// the chain closed or a segment recovered, or `Step::Parked` when it must wait for a callee a
+    /// helper runs (a `ReExecute` frame above, so that the run resumes where it stood), which the
+    /// executor parks under C.5's protocol — the yield turned into a park.
+    pub(crate) fn level0_chain_bound(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        at_pick_end: bool,
+    ) -> Option<Step> {
+        let chain = process.attempt.as_deref()?;
+        if chain.kind != AttemptKind::Level0Chain || process.txn.is_some() {
+            return None;
+        }
+        let steps = process.steps;
+        let written = chain.chain.first_write.is_some() && !chain.redo.is_empty();
+        let due = (written
+            && (at_pick_end || steps.saturating_sub(chain.chain.written) >= LEVEL0_CHAIN_STEPS))
+            || steps.saturating_sub(chain.chain.opened) >= 4 * LEVEL0_CHAIN_STEPS;
+        if !due {
+            return None;
+        }
+        bump(
+            &self
+                .world
+                .level0_counters()
+                .worker(self.worker)
+                .resolved_by_bound,
+            1,
+        );
+        let nil = self.nil;
+        Some(match self.level0_chain_resolve(heap, process) {
+            ChainResolution::Closed | ChainResolution::Recovered | ChainResolution::Again => {
+                Step::Yield
+            }
+            ChainResolution::Wait(slot) => {
+                process.push_native_fresh(
+                    NativeKind::ReExecute {
+                        wait: ReExecuteWait::Level0(slot),
+                    },
+                    Marker::RuntimeCleanup,
+                    nil,
+                );
+                crate::level0::park_or_deliver(process, WaitReason::Level0(slot))
+            }
+            ChainResolution::Hold(id) => {
+                process.push_native_fresh(
+                    NativeKind::ReExecute {
+                        wait: ReExecuteWait::Level0Checkpoint,
+                    },
+                    Marker::RuntimeCleanup,
+                    nil,
+                );
+                crate::level0::park_or_deliver(process, WaitReason::Checkpoint(id))
+            }
+        })
+    }
+
+    /// The pick's end of a process with an open chain (ADR-028 B.7; the review's re-check finding
+    /// 17): `run_quanta` calls it where it would return a yield, unless a world stop is asked for;
+    /// [`level0_chain_bound`](Self::level0_chain_bound) with `at_pick_end`.
+    pub(crate) fn level0_end_of_pick(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Option<Step> {
+        if !process.level0_chain_open() {
+            return None;
+        }
+        self.level0_chain_bound(heap, process, true)
+    }
+}

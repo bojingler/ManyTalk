@@ -110,7 +110,9 @@ use mt_core::{
 };
 use mt_heap::Roots;
 
-pub use attempt::{Attempt, AttemptKind, Labels, Layer, MemberLink, MemberMode, RetryWait};
+pub use attempt::{
+    Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait,
+};
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef,
     Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation,
@@ -585,6 +587,11 @@ pub struct Process {
     /// [`NativeKind::Level0Without`] frame, lowered by that frame's drop hook on every exit of
     /// the block — its return, a non-local return, an unwind, a cancellation.
     pub level0_off: u16,
+    /// The record a process keeps after its first chain of broader Level 0 (ADR-028 B.3; slice
+    /// WS-L2.1): its logs cleared — no oop left in them, nothing to trace —, their capacity kept up
+    /// to ADR-019 M's `KEPT_ENTRIES`, taken for the next chain's opening instead of a fresh
+    /// allocation. `None` before the first chain and in every session but `--level0=broad`'s.
+    pub level0_spare: Option<Box<Attempt>>,
     generation: u64,
 }
 
@@ -624,6 +631,7 @@ impl Process {
             pending: None,
             level0: None,
             level0_off: 0,
+            level0_spare: None,
             generation: 0,
         }
     }
@@ -671,6 +679,8 @@ impl Process {
             pending,
             level0,
             level0_off,
+            // ADR-028 B.3: a cleared chain record holds no oop and is kept for the next life.
+            level0_spare: _,
             generation: _,
         } = self;
         *own_pid = pid;
@@ -1107,6 +1117,17 @@ impl Process {
         self.dyn_bindings.clone()
     }
 
+    /// Whether the process has an open chain of broader Level 0 (ADR-028 B.2, B.5; slice
+    /// WS-L2.1): its [`attempt`](Self::attempt) is an [`AttemptKind::Level0Chain`] record, with
+    /// [`txn`](Self::txn) `None` — the process is in no transaction (§22.1). One load and one
+    /// compare.
+    #[inline]
+    pub fn level0_chain_open(&self) -> bool {
+        self.attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.kind == AttemptKind::Level0Chain)
+    }
+
     /// The current generation counter (diagnostics and tests).
     pub fn generation(&self) -> u64 {
         self.generation
@@ -1142,7 +1163,10 @@ impl Roots for Process {
         // weak policy then holds those regions' weak objects strongly for that collection, so that
         // no clear shows the attempt a state no serialization explains (§16.3). Outside a
         // collection's root tracing the report does nothing.
-        if self.txn.is_some() {
+        // ADR-028 I.5 (slice WS-L2.1): a process with an open chain of broader Level 0 counts as
+        // inside an attempt too, so that no clear falls between two reads of one weak slot within
+        // a segment, and a recovery's undo restores a weak slot's old referent.
+        if self.txn.is_some() || self.level0_chain_open() {
             mt_heap::note_inside_attempt(mt_heap::AttemptOwner {
                 pid: self.authority.pid,
                 actor: self.authority.actor,

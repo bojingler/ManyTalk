@@ -719,6 +719,22 @@ impl<'vm> Executor<'vm> {
             {
                 continue;
             }
+            // ADR-028 B.7 (slice WS-L2.1; the re-check's finding 17): where the pick would end in a
+            // yield, a chain of broader Level 0 holding a buffered write is resolved first — the
+            // yield, or a park when a callee a helper runs must be waited for. Skipped when the
+            // attention word asks for a world stop (the stop comes first); one test of the record
+            // otherwise.
+            let step = if step == Step::Yield
+                && !shell
+                && self.heap.attention() == 0
+                && process.level0_chain_open()
+            {
+                self.interp
+                    .level0_end_of_pick(self.heap, process)
+                    .unwrap_or(step)
+            } else {
+                step
+            };
             self.sched.clear_run(self.worker);
             return step;
         }

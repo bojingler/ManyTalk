@@ -167,6 +167,7 @@ pub mod executor;
 pub mod families;
 mod invocations;
 pub mod level0;
+pub(crate) mod level0_chain;
 #[cfg(feature = "level0-stats")]
 pub mod level0_stats;
 pub use level0::Level0Form;
@@ -1007,6 +1008,19 @@ pub struct Interpreter {
     /// cleared before the re-executed bytecode or primitive runs, set when it registers anew
     /// (`local_grants`). Left clear, the operation had its verdict, and the registration goes.
     pub(crate) pending_renewed: bool,
+    /// Whether the primitive the `Level0Chain` mode runs now met a barrier of broader Level 0's
+    /// chain inside its function (ADR-028 B.5, I.1; slice WS-L2.1): a refusal meant for a
+    /// transaction (`AccessFault::TransactionEffect`), a read that could no longer be made
+    /// consistent (`Conflict`), a transaction-local grant or a retry, which outside a transaction
+    /// must not reach the program. Set by `primitives::fault` and the retry entries instead of
+    /// raising or retrying, with the receiver and arguments left in place; the chain mode's send
+    /// takes it after the function returns and resolves the chain, the send then issued again in
+    /// the `Level0` mode. Never set outside a chain primitive's call (`level0_chain_call`).
+    pub(crate) level0_chain_fault: bool,
+    /// Whether a primitive's function runs for the `Level0Chain` mode's send right now (slice
+    /// WS-L2.1): what lets [`level0_chain_fault`](Self::level0_chain_fault) be set; saved and
+    /// restored around a nested send's primitive.
+    pub(crate) level0_chain_call: bool,
     /// This worker's predictor of restricted Level 0 (ADR-022 H.2, B.1; slice WS-L1.1): the
     /// static summaries and the histories of the methods its continuations considered, allocated
     /// at the first consideration; `None` while the worker ran no `Level0` send. No oop.
@@ -1152,6 +1166,8 @@ impl Interpreter {
             operations: invocations::OperationCache::default(),
             yield_requested: false,
             pending_renewed: false,
+            level0_chain_fault: false,
+            level0_chain_call: false,
             level0: None,
             #[cfg(feature = "level0-stats")]
             level0_stats: level0_stats::Local::default(),
@@ -1575,8 +1591,27 @@ impl Interpreter {
 
     /// The steps of a process of a session running restricted Level 0 (ADR-022 C.1, C.4;
     /// [`transactions::Level0`]), out of line: `run_for`'s `Plain` arm keeps its code.
+    ///
+    /// Since slice WS-L2.1 (ADR-028 B.5, B.7) the dispatch of broader Level 0 is here: under
+    /// `--level0=broad` a process with an open chain runs in [`transactions::Level0Chain`], its
+    /// quantum's step count noted in the chain record (where the first buffered write's bound
+    /// starts), and where its quantum ends the chain's bound is asked (one compare per quantum:
+    /// `Interpreter::level0_chain_bound`); every other process in [`transactions::Level0`].
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        if self.world.level0_form() == Level0Form::Broad
+            && let Some(chain) = process.attempt.as_deref_mut()
+            && chain.kind == mt_process::AttemptKind::Level0Chain
+        {
+            chain.chain.quantum = process.steps;
+            let step = self.run_mode::<transactions::Level0Chain>(heap, process, left);
+            if step == Step::Yield
+                && let Some(bound) = self.level0_chain_bound(heap, process, false)
+            {
+                return bound;
+            }
+            return step;
+        }
         self.run_mode::<transactions::Level0>(heap, process, left)
     }
 
@@ -1612,7 +1647,12 @@ impl Interpreter {
         } else if process.txn.is_some() {
             exec::step::<transactions::InAttempt>(self, heap, process)
         } else if self.world.level0() {
-            exec::step::<transactions::Level0>(self, heap, process)
+            // ADR-028 B.5 (slice WS-L2.1): a process with an open chain steps in its mode.
+            if process.level0_chain_open() {
+                exec::step::<transactions::Level0Chain>(self, heap, process)
+            } else {
+                exec::step::<transactions::Level0>(self, heap, process)
+            }
         } else {
             exec::step::<mt_authority::Plain>(self, heap, process)
         };

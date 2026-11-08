@@ -17,7 +17,7 @@ use mt_authority::Plain;
 use crate::placeholders::{global_names, message_object, primitive_declaration};
 use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
-use crate::transactions::{InAttempt, Level0, Mode, Speculative};
+use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, Speculative};
 use crate::{Interpreter, Step, VmError};
 
 /// What a method's `PRIMITIVE` header resolved to.
@@ -390,7 +390,12 @@ impl Interpreter {
         } else if process.txn.is_some() {
             self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
         } else if self.world.level0() {
-            self.send_in::<Level0>(heap, process, selector, arity, lookup_class)
+            // ADR-028 B.5 (slice WS-L2.1): a process with an open chain sends in its mode.
+            if process.level0_chain_open() {
+                self.send_in::<Level0Chain>(heap, process, selector, arity, lookup_class)
+            } else {
+                self.send_in::<Level0>(heap, process, selector, arity, lookup_class)
+            }
         } else {
             self.send_in::<Plain>(heap, process, selector, arity, lookup_class)
         }
@@ -513,9 +518,25 @@ impl Interpreter {
                     let cause = crate::level0::level0_guard_cause(entry);
                     return self.level0_drop(heap, process, cause);
                 }
+                // ADR-028 B.5, I.1 (slice WS-L2.1): in the chain a primitive runs only when its
+                // effect is pure, an immutable read or a managed read or write and its class is
+                // `Transactional` (the block rows of E.1 control flow, as in the `Level0` mode);
+                // every other is a barrier: the chain resolved first and the send issued again in
+                // the `Level0` mode.
+                if M::CHAIN && crate::level0::level0_chain_barrier(entry) {
+                    return self.level0_chain_park_send(
+                        heap,
+                        process,
+                        selector,
+                        arity,
+                        lookup_class,
+                        method,
+                    );
+                }
                 // ADR-022 E.1 (slice WS-L1.1): a barrier of the continuation resolves every live
                 // slot first (one load while none lives).
                 if M::LEVEL0
+                    && !M::CHAIN
                     && process.level0.as_ref().is_some_and(|t| t.live() != 0)
                     && crate::level0::level0_barrier(entry)
                 {
@@ -565,13 +586,38 @@ impl Interpreter {
                 let frames = process.frames.len();
                 let fun = if M::SPECULATIVE {
                     entry.fun_speculative.unwrap_or(entry.fun)
-                } else if M::IN_ATTEMPT {
+                } else if M::IN_ATTEMPT || M::CHAIN {
+                    // ADR-028 B.5: the chain's stores reach its access through the mode-generic
+                    // `InAttempt` instantiations (ADR-019 C.4).
                     entry.fun_in_attempt.unwrap_or(entry.fun)
                 } else {
                     entry.fun
                 };
+                let outer_call = if M::CHAIN {
+                    std::mem::replace(&mut self.level0_chain_call, true)
+                } else {
+                    false
+                };
                 let result = fun(self, heap, process, &call);
                 let method = self.scratch[mark];
+                // ADR-028 B.5 (slice WS-L2.1): a barrier of the chain met inside the function —
+                // a refusal meant for a transaction, a conflict, a retry — left the receiver and
+                // arguments in place: the chain resolved, the send issued again.
+                if M::CHAIN {
+                    self.level0_chain_call = outer_call;
+                    if std::mem::take(&mut self.level0_chain_fault) {
+                        let selector = self.scratch[mark + 1];
+                        self.scratch.truncate(mark);
+                        return self.level0_chain_park_send(
+                            heap,
+                            process,
+                            selector,
+                            arity,
+                            lookup_class,
+                            method,
+                        );
+                    }
+                }
                 let result = match result {
                     Ok(r) => r,
                     Err(e) => {
@@ -644,6 +690,40 @@ impl Interpreter {
         match activate_method(self, heap, process, method, arity, marker) {
             Ok(()) => Step::Continue,
             Err(e) => Step::Error(e),
+        }
+    }
+
+    /// A barrier send of the `Level0Chain` mode (ADR-028 B.5, I.1; slice WS-L2.1): its receiver
+    /// and arguments in place under a `Resend` frame, which issues the send again, the chain
+    /// resolved first. Closed — every segment released — or a segment recovered, the step answers
+    /// `Step::ModeSwitch`: the `Resend` frame re-issues the send in the `Level0` mode, as ordinary
+    /// execution, or the recovery dropped it with the frames above its rewind point. A callee
+    /// without an outcome parks the send on `WaitReason::Level0`, a hold on its checkpoint, and the
+    /// re-issued send resolves again.
+    pub(crate) fn level0_chain_park_send(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+        method: Oop,
+    ) -> Step {
+        use crate::level0_chain::ChainResolution as R;
+        process.push_native(
+            NativeKind::Resend {
+                selector,
+                arity: arity as u16,
+                lookup_class: lookup_class.unwrap_or(Oop::NULL),
+            },
+            Marker::None,
+            arity,
+        );
+        process.frames.last_mut().expect("just pushed").code = method;
+        match self.level0_chain_resolve(heap, process) {
+            R::Closed | R::Recovered | R::Again => Step::ModeSwitch,
+            R::Wait(slot) => crate::level0::park_or_deliver(process, WaitReason::Level0(slot)),
+            R::Hold(id) => crate::level0::park_or_deliver(process, WaitReason::Checkpoint(id)),
         }
     }
 

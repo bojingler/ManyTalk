@@ -907,6 +907,24 @@ pub(crate) fn level0_barrier(entry: &crate::PrimitiveEntry) -> bool {
     }
 }
 
+/// Whether primitive `entry`, run in broader Level 0's chain, is a barrier (ADR-028 B.5, I.1;
+/// slice WS-L2.1): the `Level0` mode's gate ([`level0_barrier`]) with row 10 changed — a
+/// primitive of the categories `Pure`, `ImmutableRead` or `ManagedReadWrite` runs in the chain only
+/// when its `TxClass` is `Transactional` (the storage-free ones as `fun`, the others through
+/// their `fun_in_attempt` column), so `basicResize` and `footprintUnion` stay barriers, no undo
+/// entry restoring a resize; `objectId` (row 15) and every row of another category but the block
+/// rows of control flow are barriers.
+pub(crate) fn level0_chain_barrier(entry: &crate::PrimitiveEntry) -> bool {
+    use mt_bytecode::EffectCategory as E;
+    match entry.effect {
+        E::Pure | E::ImmutableRead | E::ManagedReadWrite => {
+            entry.name == "objectId" || entry.tx != crate::primitives::TxClass::Transactional
+        }
+        E::Unclassified => !LEVEL0_BLOCK_ROWS.contains(&entry.name),
+        _ => true,
+    }
+}
+
 /// What ends a speculative attempt that meets primitive `entry` without a `Speculative` column
 /// (ADR-022 B.2, C.4): a signal's rows end it as `Exception` (§25.4: no handler ever runs inside
 /// an attempt), every other row as `Guard`.
@@ -1175,6 +1193,14 @@ impl Interpreter {
             }
             return None;
         }
+        // ADR-028 B.2 (slice WS-L2.1): under an open chain no operand an unreleased segment
+        // allocated — its label's, which a recovery discards — reaches an attempt, so that no
+        // helper's shell ever holds a reference into discarded chunks (ADR-019 B.7's check).
+        if process.level0_chain_open() && !self.level0_chain_admits(heap, process, base, arity) {
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Argument));
+            return None;
+        }
         // B.2, C.1 (slice WS-L1.1): the owner's authority over its own home subdivision is whole
         // at the issue — no live grant suspends it —, so that the guarded dispatch's range test
         // admits the attempt's fresh objects exactly where the inline send's accesses would be
@@ -1244,6 +1270,25 @@ impl Interpreter {
         pool: PoolId,
     ) -> Option<Step> {
         let id = self.world.next_attempt_id()?;
+        // ADR-028 B.2–B.4, F.1 (slice WS-L2.1): under `--level0=broad` the issue opens a segment —
+        // its label, and at the chain's opening the record's id, secured before anything is
+        // issued: an id that cannot be had makes the send inline, as a full table does.
+        let segment = if self.world.level0_form() == Level0Form::Broad {
+            let label = self.world.next_attempt_id()?;
+            let record = if process.level0_chain_open() {
+                None
+            } else {
+                Some(self.world.next_attempt_id()?)
+            };
+            if let Some(chain) = process.attempt.as_deref_mut()
+                && chain.layers.try_reserve(1).is_err()
+            {
+                return None;
+            }
+            Some((label, record))
+        } else {
+            None
+        };
         let epoch = self.code_epoch();
         let height = process.stack.len() - arity - 1;
         let mut shell = table.take_kept_shell(slot).unwrap_or_else(|| {
@@ -1300,6 +1345,13 @@ impl Interpreter {
         });
         process.stack.truncate(height);
         process.stack.push(reference.deferred());
+        // ADR-028 B.1–B.3: segment k begins after slot k's issue, its rewind point taken above.
+        let opened = match segment {
+            Some((label, record)) => {
+                self.level0_chain_push(heap, process, table, slot, label, record, frame_ref)
+            }
+            None => false,
+        };
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.attempts);
         bump(&counters.live_attempts);
@@ -1322,7 +1374,12 @@ impl Interpreter {
             // under a frame that arrives there again once the hold is released.
             Level0Arrival::Hold(id) => return Some(self.level0_hold_after(process, ISSUED, id)),
         }
-        Some(Step::Continue)
+        // B.5: the chain just opened — the next instruction runs in the `Level0Chain` mode.
+        Some(if opened {
+            Step::ModeSwitch
+        } else {
+            Step::Continue
+        })
     }
 
     /// The static candidacy summary of `method` (B.1, B.3): [`summary::candidacy_of`] over the
@@ -1556,7 +1613,7 @@ impl Interpreter {
 
     /// A `Done` `slot` whose code epoch moved since its issue (C.5): dropped with cause `Epoch` by
     /// the owner, its shell emptied and its chunks discarded.
-    fn level0_discard_stale(&mut self, heap: &mut Heap, table: &Level0Table, slot: u8) {
+    pub(crate) fn level0_discard_stale(&mut self, heap: &mut Heap, table: &Level0Table, slot: u8) {
         let attempt = table.with_issue(slot, |issue| issue.attempt);
         if table.abandon(slot, DropCause::Epoch) {
             table.empty_shell(slot);
@@ -1577,13 +1634,38 @@ impl Interpreter {
         table: &Arc<Level0Table>,
         slot: u8,
     ) {
+        if self
+            .level0_accept_slot(heap, process, table, slot)
+            .is_none()
+        {
+            return;
+        }
+        // Slice WS-L1.5 (D.5 amended): the slot is freed at its acceptance. Its deferred
+        // reference is substituted everywhere it can stand — the issuing frame's region, later
+        // slots' snapshots (D.4); an operand of a send, a return, a store into the heap, a block's
+        // creation resolve it first (D.3, E.1) —, so nothing reads the slot again: a loop in a
+        // long-lived frame (a doit, a server's loop, an actor's turn method) no longer fills the
+        // table with resolved slots, and the result and the snapshot stop being roots at once
+        // (ADR-023's notes of slice W2.1, departure 7).
+        table.free(slot);
+    }
+
+    /// [`level0_accept`](Self::level0_accept) but for the free: the slot left `Resolved`, its
+    /// rewind point and result kept, and the result answered (`None` for a slot that was not
+    /// `Done`). Broader Level 0 holds an accepted slot until its segment is released or
+    /// recovered (ADR-028 D.1 step 2): its rewind point is the segment's checkpoint (D.4 step 1).
+    pub(crate) fn level0_accept_slot(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Arc<Level0Table>,
+        slot: u8,
+    ) -> Option<Oop> {
         let attempt = table.with_issue(slot, |issue| issue.attempt);
         let committed = heap.commit_attempt(AttemptId(attempt), None);
         debug_assert!(committed.is_ok(), "a done attempt is open on no worker");
         let deferred = Oop::deferred(slot, table.generation(slot));
-        let Some(result) = table.resolve(slot) else {
-            return;
-        };
+        let result = table.resolve(slot)?;
         let zero = self.level0_zero_overlap(table, slot);
         let frame = table.with_issue(slot, |issue| issue.frame);
         if let Some(fi) = process.live_index(frame) {
@@ -1621,14 +1703,7 @@ impl Interpreter {
                 s.attempt_ns += run;
             });
         }
-        // Slice WS-L1.5 (D.5 amended): the slot is freed at its acceptance. Its deferred
-        // reference is substituted everywhere it can stand — the issuing frame's region, later
-        // slots' snapshots (D.4); an operand of a send, a return, a store into the heap, a block's
-        // creation resolve it first (D.3, E.1) —, so nothing reads the slot again: a loop in a
-        // long-lived frame (a doit, a server's loop, an actor's turn method) no longer fills the
-        // table with resolved slots, and the result and the snapshot stop being roots at once
-        // (ADR-023's notes of slice W2.1, departure 7).
-        table.free(slot);
+        Some(result)
     }
 
     /// Whether the acceptance of `slot` is a **zero-overlap observation** (ADR-022 H.2; the policy
@@ -1709,7 +1784,7 @@ impl Interpreter {
     /// continuation may have consumed one since the issue without observing a deferred reference
     /// (a cascade's last part takes the receiver its earlier parts duplicated; slice WS-L1.1's
     /// departure from C.7's "the operand stack cut to the height below the receiver").
-    fn level0_restore(&self, process: &mut Process, table: &Level0Table, slot: u8) {
+    pub(crate) fn level0_restore(&self, process: &mut Process, table: &Level0Table, slot: u8) {
         let mark = table.with_issue(slot, |issue| {
             let fi = process.live_index(issue.frame)?;
             process.drop_frames_above(fi);
@@ -1745,7 +1820,13 @@ impl Interpreter {
     /// the attempt running — loses it: the helper publishes `Done` and finds no request between
     /// the owner's read and its store, and an owner that ends leaves the slot done with its chunks
     /// undecided for ever (the model's `RequestAfterRead` defect).
-    fn level0_abandon(&mut self, heap: &mut Heap, table: &Level0Table, slot: u8, cause: DropCause) {
+    pub(crate) fn level0_abandon(
+        &mut self,
+        heap: &mut Heap,
+        table: &Level0Table,
+        slot: u8,
+        cause: DropCause,
+    ) {
         let (attempt, already) = table.with_issue(slot, |issue| {
             let already = issue.abandoned;
             issue.abandoned = true;
@@ -1772,7 +1853,12 @@ impl Interpreter {
     /// by its helper — freed; done, preempted, issued or held after all — dropped now, its chunks
     /// discarded, freed (a held one handed back since the abandonment, its runner's second look
     /// not yet taken; slice WS-L1.2); still running — left for a later look.
-    fn level0_settle_abandoned(&mut self, heap: &mut Heap, table: &Level0Table, slot: u8) {
+    pub(crate) fn level0_settle_abandoned(
+        &mut self,
+        heap: &mut Heap,
+        table: &Level0Table,
+        slot: u8,
+    ) {
         match table.state(slot) {
             Level0State::Dropped => {
                 table.free(slot);
@@ -1816,7 +1902,13 @@ impl Interpreter {
 
     /// Counts the drop of `slot` (N.3) and tells the predictor (H.2: the first drop of any cause
     /// suppresses the method).
-    fn level0_count_drop(&mut self, cause: DropCause, table: &Level0Table, slot: u8, heap: &Heap) {
+    pub(crate) fn level0_count_drop(
+        &mut self,
+        cause: DropCause,
+        table: &Level0Table,
+        slot: u8,
+        heap: &Heap,
+    ) {
         let counters = self.world.level0_counters().worker(self.worker);
         counters.count_drop(cause);
         unbump(&counters.live_attempts);
@@ -1928,6 +2020,11 @@ impl Interpreter {
     /// (`#level0Rewound`), so that the delivery that follows unwinds from that send's position —
     /// only the `ensure:` blocks established before the send run, none of the prefix's.
     pub(crate) fn level0_cancel(&mut self, heap: &mut Heap, process: &mut Process) {
+        // ADR-028 D.8 (slice WS-L2.1): under an open chain the earliest unreleased segment is
+        // recovered instead, the released ones staying published.
+        if self.level0_chain_cancel(heap, process) {
+            return;
+        }
         let Some(table) = process.level0.clone() else {
             return;
         };
@@ -1973,6 +2070,9 @@ impl Interpreter {
     /// C.8's termination: a process that ends — settled, terminated, failed — drops its live
     /// slots and frees what it can; the table goes with the process after the last hand-back.
     pub(crate) fn level0_end(&mut self, heap: &mut Heap, process: &mut Process) {
+        // ADR-028 D.8 (slice WS-L2.1): an open chain's unreleased segments undone and discarded
+        // first, then the slots dropped as below.
+        self.level0_chain_end(heap, process);
         let Some(table) = process.level0.clone() else {
             return;
         };
@@ -2444,7 +2544,7 @@ pub(crate) fn zero_overlap(
 /// outcome (F-34.3-192, leg (a): the reference soak's seed 269 found it). Under the parallel
 /// executor the canceller's wake remains for the park to consume, and this look only delivers
 /// sooner.
-fn park_or_deliver(process: &Process, wait: WaitReason) -> Step {
+pub(crate) fn park_or_deliver(process: &Process, wait: WaitReason) -> Step {
     if process.cancel.mask_depth == 0 && process.cancel.is_requested() {
         return Step::Continue;
     }
