@@ -2530,6 +2530,12 @@ export) is reached through a barrier row, and a context is never materialised in
 5. `MANYTALK_GC_STRESS=1` under the parallel executor times out three `Conformance-LevelZero`
    tests at the 10 s limit, as a collection at every allocation slows any test; the gates' 97
    passes on both executors.
+6. *A segment released before the chain's first write* cut its read range as
+   `max(mark, first_write)..next mark`, a start past its end when a later segment read before its
+   write; the slice panicked inside the release's allocation-free step. The range is empty now and
+   `Tx::release_level0` reads a reversed range as empty. No corpus test cuts such a range (the
+   suites under `broad` passed with it); `scripts/check.sh`'s debug run of the broad doit's test
+   found it, and that test and the release's unit test pin it.
 
 **For round 2.** WS-L2.3: recovery lessons per site (J.4 item 2) — a thrashed site recovers
 segment after segment, each a re-execution, until then. WS-L2.4: `try_reserve` at every push of
