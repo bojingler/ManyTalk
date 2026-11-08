@@ -24,7 +24,7 @@ each refusal tested by the row named (rows R-21.1-01 to R-21.1-08 of the conform
   point, the session flag manytalk --level0, under which the session runs restricted Level 0
   (ADR-022; slices WS-L1.1 to WS-L1.6) and this field answers #restricted, #disabled without it;
   since slice M9.0 #broad under manytalk --level0=broad (ADR-028 A.2, A.4), broader Level 0's
-  form, which runs as restricted until slice WS-L2.1; no class, no application primitive. The
+  form, its chain of segments built by slice WS-L2.1; no class, no application primitive. The
   boot-time record says #disabled, and current answers it with this field replaced by
   RuntimeDiagnostics levelZeroMode's answer, the one fact of the statement that is the session's
   rather than the image's. The stage-7 rows of the matrix are restricted Level 0's (M8), passing
