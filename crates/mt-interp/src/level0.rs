@@ -1433,7 +1433,7 @@ impl Interpreter {
     }
 
     /// Whether the session runs the reference executor (F.4: its Level 0 reads no clock).
-    fn level0_reference(&self) -> bool {
+    pub(crate) fn level0_reference(&self) -> bool {
         matches!(self.sched.mode(), mt_sched::Mode::Reference { .. })
     }
 

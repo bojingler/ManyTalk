@@ -814,8 +814,14 @@ impl Interpreter {
         }
         let steps = process.steps;
         let written = chain.chain.first_write.is_some() && !chain.redo.is_empty();
+        // The pick's end resolves a chain with a buffered write under the parallel executor only:
+        // under the reference executor, whose one worker ends a pick at every quantum and at every
+        // seeded yield, it would resolve every chain the deterministic form's scripts order
+        // across a yield, while the step bound alone keeps B.7's progress (a polling peer runs in
+        // the owner's quanta' stead and the owner reaches the bound in its own).
+        let give_up = at_pick_end && !self.level0_reference();
         let due = (written
-            && (at_pick_end || steps.saturating_sub(chain.chain.written) >= LEVEL0_CHAIN_STEPS))
+            && (give_up || steps.saturating_sub(chain.chain.written) >= LEVEL0_CHAIN_STEPS))
             || steps.saturating_sub(chain.chain.opened) >= 4 * LEVEL0_CHAIN_STEPS;
         if !due {
             return None;
