@@ -1765,7 +1765,8 @@ the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
 
 **Broader Level 0: the chain** ([ADR-028](adr/ADR-028-m9-broader-level0.md), Proposed 2026-11-07,
 its questions decided by the owner on 2026-11-08, D74; slice M9.0 the vocabulary, slice WS-L2.1 the
-chain in `mt_interp::level0_chain`; the predictor's and the bookkeeping's parts *in progress*).
+chain in `mt_interp::level0_chain`, slice WS-L2.4 its bookkeeping's reservation and the injection
+point; the predictor's part *in progress*).
 Under `--level0=broad`, beside `restricted` and off by default (A.2), the speculative callee stays
 restricted Level 0's — the guards, the summary, the predictor, deferred references on the issuing
 frame alone — and the continuation no longer stops at a store: while its process has live attempts
@@ -1797,8 +1798,17 @@ behind it: a released write is never retracted or repeated, and an established r
 established (D.5, D.6; §23.7.3). A chain holding a buffered write is resolved within a bound of its
 owner's steps, and under the parallel executor as its owner gives its worker up at a pick's end
 (B.7; §26.1; under the reference executor, whose one worker ends a pick at every quantum, the step
-bound alone), bookkeeping that cannot be secured makes the access a barrier or the send inline (B.4,
-F; slice WS-L2.4), and fallback is inline execution with per-site lessons (J; slice WS-L2.3). The
+bound alone). Every entry the chain records is reserved before its access — the undo log's before
+an owned store, the redo buffer's and its index's before a shared write, the read set's as a
+transaction's is — and the record, the layer and the rewind point before the issue, so that
+bookkeeping that cannot be secured makes the access a barrier or the send inline, never a failure
+(B.4, F.1; §23.7.7; slice WS-L2.4). In the fault-injection build the point
+`afterLevel0EffectPublished`, consulted right after every release, stands for the failure of the
+chain's next bookkeeping after a published effect: every unreleased segment is recovered from the
+frontier and re-executed inline with candidacy suppressed until its issuing frame returns, the
+released write standing once; its application class fails the continuation's next allocation
+instead, `ResourceExhausted` after the published prefix (F.2; `X-27.6.10-06`). Fallback is inline
+execution with per-site lessons (J; slice WS-L2.3). The
 gain is where restricted Level 0 stopped, independent pure sends separated by stores inside one
 method; a block that is not inlined ends a chain where it is created, so most collection code gains
 nothing more, nor does work inside a transaction, where nothing speculates (L.2, I.4). Nothing of it
@@ -1806,11 +1816,11 @@ runs with the flag off or under `restricted` (C.6), and image format 1, bytecode
 layout 10 stay (P.2). Slice M9.0 declared the vocabulary — the form `Level0Form`, read by
 `World::level0_form()`, the record's kind, `Level0Issue.layer`, `Level0Table.frontier`,
 `Mode::CHAIN`, the checkpoints `#level0Validated`, `#level0Published` and `#level0Recovered`, the
-chain's fourteen counts in `RuntimeDiagnostics levelZero` —, and slice WS-L2.1 built the chain, its
-checkpoints arrived at and its counts counted. The oracle gains a trace check beside the
-differential one (K; slice WS-D9.2), the §34.4 baseline stays the flag-off one, and `broad` is kept,
-off by default, when the stage-8 gate passes and no harm is measured, its win published but not
-required (L.5; D74, item 2).
+chain's fourteen counts in `RuntimeDiagnostics levelZero` —, slice WS-L2.1 built the chain, its
+checkpoints arrived at and its counts counted, and slice WS-L2.4 its resources and row 6's path.
+The oracle gains a trace check beside the differential one (K; slice WS-D9.2), the §34.4 baseline
+stays the flag-off one, and `broad` is kept, off by default, when the stage-8 gate passes and no
+harm is measured, its win published but not required (L.5; D74, item 2).
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 

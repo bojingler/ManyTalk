@@ -3108,3 +3108,135 @@ at L0 over their own images, 7 runs each, base main 4f15e502 against the slice (
 and `fa19eb86`), medians 2712 against 2726 ms (+0.5 %), the closing reading 2.25 %.
 
 No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-L2.4 (ADR-028, 2026-11-08)
+
+Slice WS-L2.4 (F.1–F.3, B.3, B.4, J.3, R.1's `recoveredByExhaustion`; D74) on main 0c22d5e7, M9's
+round 2, merging first in it (O.5): the chain's mandatory resources and `X-27.6.10-06`'s injection
+point. With the flag off every path is the release's, and under `--level0` but for one
+out-of-line call at a candidacy inside `withoutLevelZeroDo:` (two relaxed loads, the candidacy's
+one addition, made while `Process.level0_off` is not 0): the reservations stand on the chain's
+paths alone, and the injection point and the allocation's check compile into the fault-injection
+build only (`mt_ledger::is_available()`, a constant, and `#[cfg(feature = "fault-injection")]`).
+
+**What was built.**
+
+- *Every log entry reserved before its access (F.1, B.4).* On the chain's paths of `AttemptAccess`
+  — its own mode's and a primitive's `InAttempt` column's over the chain's record — an owned store
+  reserves its undo entry before the store (`UndoLog::try_reserve`, new), a shared write its redo
+  entry and the index the entry would need (`RedoBuffer::try_reserve`, new in
+  `mt-authority/src/tm.rs`: an index that must grow is grown there, fallibly, and rebuilt, so that
+  the buffering allocates nothing), a byte or word unit's write both; the read set's entry is
+  reserved inside `Tx::read`, as ADR-020 F.6 built it (`ReadSet::record`, `Conflict::Exhausted`),
+  which the chain's access already flags as a barrier (`chain_answer`). An entry that cannot be had
+  answers `LEVEL0_CHAIN_BARRIER` as B.4's cap does (`chain_room_undo`, `chain_room_redo`): the
+  chain resolved, the access made in the `Level0` mode as ordinary execution.
+- *The issue's resources (F.1, B.3).* `Interpreter::level0_chain_secure`, where WS-L2.1 secured the
+  ids: the label's id and, at the chain's opening, the record's; the record itself — the process's
+  spare, made now when it has none —; the layer's room, reserved at the chain's opening too (on the
+  spare), where WS-L2.1 reserved it only in an open chain; and the slot's rewind point, the frame's
+  temporaries and the operands from the receiver up (`Level0Table::reserve_snapshot`, new). What
+  cannot be had makes the send inline.
+- *The injection point (F.2).* In `level0_chain_resolve_slots`, after `level0_chain_released`:
+  `Interpreter::level0_chain_published` asks `Ledger::check` at `afterLevel0EffectPublished` for the
+  admission class while a governor is installed (`mt_ledger::has_governor`), before the
+  `#level0Published` arrival. Answered failed with an unreleased segment left, the progress-capable
+  path (`level0_chain_exhausted`): every unreleased segment recovered from the frontier — the
+  frontier's slot accepted when its callee is done in the current epoch, its result standing (D.4
+  step 5), abandoned otherwise with its send rewound to — under the new cause
+  `RecoverCause::Exhausted` (`recoveredByExhaustion`), and candidacy suppressed for the process
+  until the frame that issued that slot returns: `Process.level0_off` raised by one, the frame kept
+  in the table (`Level0Table`'s `exhausted`), the count lowered at the first candidacy after that
+  frame has returned (`level0_chain_suppression_over`, at the head of `level0_candidacy`). The
+  released write stands, published once; the suffix re-executes as ordinary execution; the program
+  answers the reference result. A hold at `#level0Published` notes the exhaustion in the record
+  (`ChainMarks::exhausted`), which the resolution's next execution takes before anything else.
+  WS-L2.1's frontier recovery is shared (`level0_chain_recover_from_frontier`, cause `Barrier` or
+  `Exhausted`).
+- *The application class (F.2).* Otherwise the release arms the process's application check
+  (`Level0Table`'s `application_check`), candidacy suppressed while it is armed; the process's next
+  application allocation — `Interpreter::alloc` of a request not the runtime's, the process's own,
+  no chain open — takes it, lifts the suppression and asks the governor at the same point for the
+  application class (`level0_application_check`); a failure answers `AllocFault::HeapExhausted`,
+  which the allocating primitive's send signals as `ResourceExhausted` at its position
+  (`primitive_error`, ADR-018 C.6): after the published prefix, nothing retracted.
+- *The tests.* `ConformanceLevel0ExhaustionTest`'s two legs (`X-27.6.10-06`, `F-34.3-142`) lost
+  their skip lines and `tools/tests/test_stage_plan.py` its count of them (a commit of its own in
+  WS-D9's files, with the class's and the package's comments); unit tests of `RedoBuffer`'s
+  reservation (`a_reservation_grows_the_entries_and_the_index_before_the_write_it_covers`) and of
+  the table's new parts; and `crates/manytalk/tests/level0.rs`' fault-injection doit
+  (`an_exhaustion_after_a_release_keeps_the_prefix_and_ends_its_suppression_with_its_frame`, run by
+  `cargo test -p manytalk --features fault-injection --test level0`): both classes on both
+  executors, a suffix whose third candidate send issues no segment again, and the same calls after
+  the governor's extent opening chains and allocating again.
+
+**"To be verified."** None of the record's items names WS-L2.4. Two readings, recorded: (1) F.1's
+"when it fails after a release, it takes the progress-capable non-speculative path of F.2" is read
+for the injected failure: a reservation that fails at any time, after a release too, makes the
+access a barrier as B.4 says — the barrier's resolution releases what validates and recovers what
+does not, which preserves the prefix as well —, and F.2's path is the injection point's. (2) F.2's
+"until the frame that issued the slot returns or the next resolution": the suppression ends when
+that frame returns. A process whose candidacy is suppressed issues no slot, so no resolution of a
+segment of its own can come first — the slots the exhaustion dropped are settled, never accepted
+(D.4 step 3) —, and the frame's return is the one condition built.
+
+**Departures**, each decided conservatively:
+
+1. The record's allocation stays a `Box`: Rust's standard library has no stable fallible `Box`
+   (`Box::try_new` is `allocator_api`'s) and `mt-interp` and `mt-process` use no `unsafe`. It is
+   made before the issue, once per process, and kept in the spare from then on, so B.3's "a failed
+   allocation makes the send inline" holds for what grows with the program — the logs, the layers,
+   the rewind point —; the shell's `Box<Process>`, restricted Level 0's (ADR-022 C.2), likewise.
+2. The point is consulted only while a governor is installed, and before the `#level0Published`
+   arrival, so that a held arrival defers the recovery instead of skipping the consultation. A
+   failure injected at a chain's last release recovers nothing: no unreleased segment is left, no
+   bookkeeping of the chain to fail, nothing to preserve beyond the released prefix.
+3. The application class's check is armed at the release and asked at the allocation, not asked at
+   the release: so a failure never outlasts the governor's extent or reaches an allocation of
+   another test. Candidacy is suppressed while it is armed, so that the next application allocation
+   is the continuation's own in ordinary execution (`ArrayedCollection class >> new:` would
+   otherwise be a candidate whose allocation a shell makes). An allocation a later chain's segment
+   makes leaves it armed — only after a held `#level0Published` on B.7's path does the continuation
+   run on in a chain with the check armed.
+4. `RedoBuffer::try_reserve` is a fourth accessor in the TM's file (G's), beside WS-L2.1's three
+   (its departure 5), a commit of its own; no existing path of the TM changes.
+
+**Findings.**
+
+1. *The predictor over seeds under the reference executor* (for WS-L2.3). Over several seeds of one
+   session under `--reference --level0=broad`, `ConformanceLevel0ExhaustionTest` fails "the
+   injection point #afterLevel0EffectPublished was never reached" from the third seed of the
+   application leg or the fifth of the admission leg: the reference executor's zero-overlap lessons
+   (every attempt helped or waited for by its owner) accumulate across the seeds — four in a row
+   suppress `slowPure:` —, and no chain opens. Single-seed runs pass on both executors, and the
+   parallel executor passes 300 seeds; J.4 item 3's reset between the runner's seeds (WS-L2.3) is
+   what lets the row run over reference seeds. The stage-8 gate runs the row in the fault-injection
+   soak under the parallel executor (N.4 step 3) and the reference suite at seed 1.
+2. WS-L2.1's finding 11 (a `Dropped` frontier slot freed by the frontier recovery without
+   `level0_count_drop`) is in the shared frontier recovery, which the exhaustion's path calls too;
+   left to WS-L2.3, as ruled.
+
+**Verification** (the release machine; the final code fdfdd976, the binaries built from it). The
+SUnit suite, 1857 tests each, none failing:
+
+| Build, form | Reference | Parallel (15 workers) |
+|---|---|---|
+| release, off | 1726 passed, 131 skipped | the same |
+| release, `--level0` | 1773 passed, 84 skipped | the same |
+| release, `--level0=broad` | 1782 passed, 75 skipped | the same |
+| fault injection, off | 1771 passed, 86 skipped | the same |
+| fault injection, `--level0` | 1818 passed, 39 skipped | the same |
+| fault injection, `--level0=broad` | 1829 passed, 28 skipped | the same |
+
+The fault-injection build under `broad` passes two tests more than after WS-L2.1, row 6's. Every
+§27.6.10 row's test (`Conformance-Exhaustion`, 29 tests, the 19 of `F-34.3-142` among them) in the
+fault-injection build: 27 passed and row 6's two skipped without the flag and under `--level0`, all
+29 passed under `--level0=broad`, on both executors; over seeds 1..300 the same under the parallel
+executor without the flag and under `broad`, and under the reference executor without the flag,
+while under `--reference --level0=broad` row 6's two fail from the seeds finding 1 names. `tools/level0_diff.py results` over the eight flagged runs against
+the oracle (`--reference` without the flag, the fault-injection build's beside it): 14 856
+outcomes and 260 traces, none disagreeing (`--require-passing Level0WorkloadTest` names only
+WS-D9.2's four skeletons, which skip until it merges). `level0_chain_model` 13 936 states at the
+bound `check.sh` runs and 46 089 at the full bound, its four seeded defects caught; `level0_rows`'
+eleven legs pass; `tests/level0.rs` under `--features fault-injection` passes its five tests on
+both executors.
