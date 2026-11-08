@@ -300,8 +300,9 @@ pub const LEVEL0_ZERO_OVERLAP: u8 = 4;
 
 /// The largest back-off exponent (H.2; a stream default P2.2 sets by its numbers): a method
 /// suppressed for the 2^k candidacies after its k-th lesson, k from 1 to 10, and then until the
-/// method changes (until the code epoch moved, before slice WS-L2.3). Slice WS-L1.4 tried 2 and kept 10. WS-P2.2's Hold 6 measured the corpus's
-/// common tests at +9.9 % under the flag with the cap at 2 against +12.0 % without, but its Hold
+/// method changes (until the code epoch moved, before slice WS-L2.3). Slice WS-L1.4 tried 2 and
+/// kept 10. WS-P2.2's Hold 6 measured the corpus's common tests at +9.9 % under the flag with the
+/// cap at 2 against +12.0 % without, but its Hold
 /// 7, beside the 15 µs floor and the full table's fail-fast, did not confirm it (10.9 % against
 /// 10.0 %, the base ranging 10.0–12.1 % across holds) and cut the eight-way 10 µs kernel's gain to
 /// 1.67× from the floor's 1.86×: a third back-off lasting until the epoch moves took 7 876 of
@@ -355,8 +356,8 @@ pub const PREDICTOR_WAYS: usize = 2;
 /// packing — [`SUMMARY_KNOWN`] (bit 7), [`SUMMARY_CANDIDATE`] (0), [`SUMMARY_NO_RECEIVER_READ`]
 /// (1) and, since slice WS-L1.2, [`SUMMARY_SUPPRESSED`] (2), bits 3–6 unused — is tabled in
 /// [`crate::send::MethodCache`]'s documentation. A method the predictor suppresses for ever (until
-/// it changes, since slice WS-L2.3) has neither `CANDIDATE` nor `SUPPRESSED`: it costs the send what a method the
-/// summary rejects costs, one test of the two bits, and counts as no candidate.
+/// it changes, since slice WS-L2.3) has neither `CANDIDATE` nor `SUPPRESSED`: it costs the send
+/// what a method the summary rejects costs, one test of the two bits, and counts as no candidate.
 pub(crate) const SUMMARY_UNKNOWN: u8 = 0;
 /// The summary byte's mark that the entry was classified.
 pub(crate) const SUMMARY_KNOWN: u8 = 1 << 7;
