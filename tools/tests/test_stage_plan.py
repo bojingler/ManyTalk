@@ -422,12 +422,11 @@ class CommittedStage8PlanTests(unittest.TestCase):
     AMBIGUOUS = ["F-34.3-130", "F-34.3-142", "X-27.6.10-06", "R-23.7.5-01"]
     # N.2: the slice that merges a test's last mechanism removes its line — WS-L2.1 the prefix
     # rows', WS-L2.4 row 6's, WS-D9.2 the example's and the not-rows' (with WS-L2.3 where a leg
-    # needs the predictor's lessons or its reset).
+    # needs the predictor's lessons or its reset; WS-L2.3 removed the reset's own).
     SKIPS = {
         "self skip: 'needs WS-L2.1, WS-L2.4 (ADR-028 O)'.": 2,
         "self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.": 26,
         "self skip: 'needs WS-L2.1, WS-L2.3, WS-D9.2 (ADR-028 O)'.": 1,
-        "self skip: 'needs WS-L2.3 (ADR-028 O)'.": 1,
     }
 
     # E-33.6-20's oracle half runs in every session, inside withoutLevelZeroDo:.
