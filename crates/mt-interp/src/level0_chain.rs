@@ -1286,6 +1286,73 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_slot_at_the_frontier_is_counted_when_a_barrier_recovers_it() {
+        // WS-L2.1's finding 11 (the review's N3; slice WS-L2.3): the frontier recovery both a
+        // barrier inside a primitive and an exhaustion after a release use frees a `Dropped`
+        // slot, whose drop the helper published and no resolution has seen. The recovery counts
+        // it — the drop by its cause, the live gauge lowered —, as the resolution does; without
+        // that `liveAttempts` drifted up by one per such recovery.
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let mut owner = process(7);
+        let frame = owner.push_frame(mt_process::Frame::new(
+            mt_process::FrameKind::Method,
+            Oop::NULL,
+            0,
+            0,
+            Oop::NULL,
+        ));
+        let table = Arc::new(Level0Table::new(7));
+        let reference = table.issue(0, shell(7, 0), |issue| {
+            issue.frame = frame;
+            issue.layer = 0;
+        });
+        let running = table.claim(reference, false).expect("claimed");
+        table.drop_attempt(reference, running, DropCause::Guard);
+        assert_eq!(table.state(0), Level0State::Dropped);
+        let mut chain = Box::new(Attempt::new(
+            AttemptId(11),
+            FrameRef::default(),
+            0,
+            tm::read_version(),
+            0,
+            EntryCheckpoint::default(),
+        ));
+        chain.kind = AttemptKind::Level0Chain;
+        let marks = chain.entry_marks();
+        chain.push_layer(Layer {
+            marks,
+            label: AttemptId(12),
+            chunks: ChunkRanges::new(),
+            boundary: FrameRef::default(),
+            checkpoint: EntryCheckpoint::default(),
+            reserved: Oop::NULL,
+            spare: Oop::NULL,
+        });
+        owner.attempt = Some(chain);
+        owner.level0 = Some(Arc::clone(&table));
+        // The issue raised the live gauge.
+        let counters = interp.world.level0_counters().worker(interp.worker);
+        counters
+            .live_attempts
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            interp.level0_chain_recover_frontier(&mut heap, &mut owner),
+            Step::ModeSwitch
+        );
+        let sum = interp.world.level0_counters().snapshot();
+        assert_eq!((sum[3], sum[4]), (1, 1), "the drop and its cause (Guard)");
+        assert_eq!(sum[13], 0, "liveAttempts lowered");
+        assert_eq!(sum[16], 1, "one recovery");
+        assert_eq!(table.state(0), Level0State::Free, "the slot freed");
+        assert!(!owner.level0_chain_open(), "the chain closed");
+    }
+
+    #[test]
     fn a_release_that_leaves_no_segment_unreleased_closes_the_chain_with_an_abandoned_slot_live() {
         // ADR-028 D.1 step 3, D.5 (the review of slice WS-L2.1, finding 4): an earlier recovery
         // abandoned slot 0, whose shell still runs on another worker — `Running`, live —, and the
