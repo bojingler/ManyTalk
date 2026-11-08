@@ -109,6 +109,15 @@ from 0.1.0 on.
   section run once as a smoke, no chain opened yet. Found: `restricted` already speculates past a
   shared read, so `recover` and `thrash-broad` write before they read. Measuring only beside the
   bench, and the benches' comments on `run`'s step budget.
+- Slice WS-D9.3, the stage-8 gate (ADR-028 N.4): `scripts/stage8-gate.sh` runs the stage-7 gate
+  inside, then the whole suite and the stage-6 soak's selection under `--level0=broad` on both
+  executors over the soak's seeds, the fault-injection runs, one worker and the collector's stress,
+  the differential check against the reference executor without the flag, the workloads under
+  `broad`, the trace check of the never-shipped recorder's logs, the exit tests and the model check
+  of the chain's protocol at its full bound, and every row of stages 1 to 8; the release gate runs
+  it as step 1c on the results of its steps 1 and 1b, builds the recorder in step 0 and runs the
+  statement under `--level0=broad` too; its step 5 reruns the scaling unbracketed
+  (`--brackets off`), as before ADR-027's brackets nearly doubled it.
 
 ### Changed
 

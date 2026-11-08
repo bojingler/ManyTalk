@@ -3091,11 +3091,11 @@ F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2
 counts (1); WS-L2.4 the two `needs WS-L2.1, WS-L2.4` of `ConformanceLevel0ExhaustionTest`,
 X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests.
 
-The Rust legs are ignored tests naming WS-L2.1 (`#[ignore = "needs WS-L2.1 (ADR-028 O): …"]`), each
-recording what it asserts: `crates/mt-conformance/tests/level0_rows.rs`' five chain legs and
-`level0_chain_model.rs`, the model of N.3 (its bounded and full configurations and its seeded
-defects). `tools/tests/test_stage_plan.py` pins the counts above, which each slice that removes
-lines updates.
+The Rust legs began as ignored tests naming WS-L2.1, each recording what it asserts; WS-L2.1 wrote
+their bodies and removed the `ignore`s: `crates/mt-conformance/tests/level0_rows.rs`' five chain
+legs and `level0_chain_model.rs`, the model of N.3, whose full bound alone stays ignored, the
+stage-8 gate's step 5 running it with `--include-ignored`. `tools/tests/test_stage_plan.py` pins the
+counts above, which each slice that removes lines updates.
 
 ### Vocabulary
 
@@ -3218,6 +3218,95 @@ at once (WS-L2.1's finding 9). The torn-view leg asserts what every reference ex
 reading of the second cell never older than the first's —, since outside a transaction two reads
 are two ordinary events between which a commit may fall; where a released segment's reads stand is
 the trace check's.
+
+### The stage-8 gate
+
+ADR-028 N.4: the stage-7 gate inside — the flag off and restricted Level 0, the stage-6 gate inside
+that —, the suite and the stage-6 soak's selection under `--level0=broad` on both executors, the
+differential and trace checks, the exit tests of Level 0 and the model check of the chain's
+protocol, then the rows. **One command** (slice WS-D9.3), derived from `scripts/stage7-gate.sh`:
+
+```sh
+scripts/stage8-gate.sh --seeds 1000                 # the gate (the default count)
+scripts/stage8-gate.sh --seeds 100 --out DIR        # a rehearsal: below 1000 seeds nothing is recorded
+scripts/stage8-gate.sh --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6 ...
+                                                    # the release gate's step 1c
+```
+
+`[--seeds N] [--out DIR] [--dry-run] [--no-build] [--test-threads N]`
+`[--skip-stage7] [--stage7-out DIR] [--stage6-out DIR]`: the output directory defaults to
+`build/stage8-gate`; `--dry-run` makes step 6 write no matrix, as it writes none below 1000 seeds or
+after a failed step anyway; `--skip-stage7` runs no step 1 and reads the stage-7 gate's results
+files from `--stage7-out` (default `DIR/stage7`) and the stage-6 gate's, the oracle's, from
+`--stage6-out` (default the stage-7 gate's own, `DIR/stage7/stage6`; the release gate passes its
+`DIR/stage6`). Each step runs in a process group of its own under a wall-clock limit, on Windows as
+a Job Object (`tools/proctree.py`), its log, wall time and peak resident size in the summary; the
+exit status is 1 when any step failed. `--test-threads N` runs the Rust rows and the exit tests on N
+test threads, by default bounded by the machine's memory (`tools/machine.py test-threads`), passed
+to the stage-7 gate inside, which passes it to the stage-6 gate; the model checks keep cargo's own.
+The steps (the results files in `$OUT`):
+
+```sh
+# 0. The release binaries — plain, fault-injection in target/fi, the recorder level0-trace in
+#    target/l0t (K.2) — and a fresh image
+# 1. The flag off and restricted: every row of stages 1 to 7 (a dry run below 1000 seeds)
+scripts/stage7-gate.sh --seeds $N --out $OUT/stage7 --stage6-out $OUT/stage7/stage6 --no-build
+# 2. Broad, reference (the deterministic form): the suite and the fault-injection selection at
+#    seed 1, the package and E-33.6-20's example over seeds 1..300, the same under GC stress
+manytalk test --level0=broad --coverage -o $OUT/results-broad.json
+manytalk-fi test --level0=broad --filter Conformance-Exhaustion --filter Example29 --coverage ...
+manytalk test --level0=broad --seeds 1..300 --filter Conformance-LevelZero \
+    --filter Example20Level0SuffixRecovery --coverage ...
+MANYTALK_GC_STRESS=97 manytalk test --level0=broad --seeds 1..10 <the same two filters> ...
+# 3. Broad, parallel: the stage-6 soak's selection verbatim (Conformance- selects
+#    Conformance-LevelZero, the interfering workload's invariants among it) at the stage-6 soak's
+#    budget, the fault-injection soak (ConformanceLevel0ExhaustionTest among it), the package and
+#    the example on one worker and under GC stress
+manytalk test --parallel --level0=broad --seeds 1..$N --test-budget 100 <stage 6's soak filters> ...
+manytalk-fi test --parallel --level0=broad --seeds 1..$N <stage 6's fault-injection soak filters> ...
+manytalk test --workers 1 --level0=broad --seeds 1..min(N,100) <the two filters> ...
+MANYTALK_GC_STRESS=97 manytalk test --parallel --level0=broad --seeds 1..10 <the two filters> ...
+# 4. The differential and trace checks: every broad file against the stage-6 gate's reference runs,
+#    the workload tests passing, the listed traces at seed 1; the workloads' digests under broad,
+#    the stage-7 kinds and the chain's; the recorder's logs over the deterministic form's seeds
+python3 tools/level0_diff.py results --traces --require-passing Level0WorkloadTest \
+    --pair $OUT/stage7/stage6/results.json $OUT/results-broad.json --pair ...
+python3 tools/level0_diff.py workloads --seeds 1..min(N,100) --form broad
+python3 tools/level0_diff.py workloads --seeds 1..min(N,100) --form broad \
+    --expression '(Level0Workload seed: {seed} kinds: #(#stores #shared #recovered)) digest'
+python3 tools/level0_diff.py trace --manytalk target/l0t/release/manytalk --seeds 1..300 ...
+# 5. The exit tests under GC stress, and the model check of the chain's protocol at its full bound
+MANYTALK_GC_STRESS=61 cargo test --release -p mt-conformance --test level0_rows --test level0_model \
+    --test level0_chain_model --test tx_grants
+cargo test --release -p mt-conformance --test level0_chain_model -- --include-ignored
+# 6. The plans 8 to 2, the matrix, then the rows over steps 1 to 3's files: the stage-7 count as a
+#    dry run, then stage 8, which records the rows only over 1000 seeds and when every step passed
+python3 tools/stage_plan.py --stage 8 --check       # and 7, 6, 5, 4, 3, 2
+python3 tools/conformance_sync.py --check
+python3 tools/spec_matrix.py --check
+python3 tools/conformance_results.py <steps 1 to 3's files> --stage 8 --require-mode reference,parallel \
+    --require-soak $N
+```
+
+The trace check's command (`tools/level0_diff.py trace`, slice WS-D9.2's) runs `manytalk test
+--reference --level0=broad` over the prefix rows, the example and the interfering workload with the
+recorder's log named by `MANYTALK_LEVEL0_TRACE`, then checks every log (K.2).
+`tools/tests/test_stage8_gate.py` keeps the broad soak's and the fault-injection selections equal to
+the stage-6 gate's, checks that they select every row test of stages 1 to 8 (the fault-injection
+rows' in the fault-injection runs), that the package filter selects `Conformance-LevelZero` and the
+example alone, that every broad run carries `--level0=broad` and writes a file the differential
+check pairs with the oracle and the ingestion reads, that the stage-7 files read are the ones the
+stage-7 gate writes, the steps' order, commands and limits, and that every filter selects a test of
+the corpus. Should ADR-028 L.5's rule remove `broad`, the gate goes with it, and the release gate's
+step 1c (A.5; slice WS-L2.6).
+
+**Slice D9.3's rehearsal** (2026-11-08; `--seeds 100`, 15 workers, on a merge of WS-L2.4's and
+WS-D9.2's tests; 39 min). Every step passed: the stage-6 gate inside in 869 s, the stage-7 gate's
+own steps in 581 s, the stage-8 gate's own in 836 s — the soak's 1033 tests, 984 passing and 49
+skipped, in 310 s —, 3 493 outcomes and 65 traces the oracle's, 800 workload runs, the recorder's
+386 614 events checked, and stage gate 8 with all 300 rows of stages 1 to 8 passing as a dry run
+(ADR-028's notes of slice WS-D9.3, with the estimates for 1000 seeds and the owner's Windows
+machine).
 
 ## The staged-conformance statement of ManyTalk 0.2
 
@@ -3432,12 +3521,15 @@ M8's release, 0.2.0, slice WS-D8.2 added ADR-022 K.4's step 1b (the stage-7 gate
 results), step 3's statement legs with `--level0`, WS-E9.0's four browser legs and step 8's
 release version, 0.2.0 whether or not G.5 keeps the flag (the owner's decision D47); since slice
 WS-H3.1 step 8 expected 0.2.1, the platform levers' release (ADR-026 D (a), D62), and since slice
-WS-H4.1 it expects 0.2.2, the levers' follow-ups' release (ADR-027 E (a), D69) — eleven steps:
+WS-H4.1 it expects 0.2.2, the levers' follow-ups' release (ADR-027 E (a), D69); for M9's release
+slice WS-D9.3 added ADR-028 N.4's step 1c (the stage-8 gate on the results of steps 1 and 1b), step
+0's recorder build, step 3's legs under `--level0=broad` and step 5's unbracketed rerun — twelve
+steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
 scripts/release-gate.sh --seeds 100 --out DIR              # a rehearsal: every step, the stage gates as dry runs
-scripts/release-gate.sh --dry-run                          # list the eleven steps with their commands and limits; run nothing
+scripts/release-gate.sh --dry-run                          # list the twelve steps with their commands and limits; run nothing
 ```
 
 `[--seeds N] [--out DIR] [--dry-run] [--no-build]`
@@ -3445,15 +3537,15 @@ scripts/release-gate.sh --dry-run                          # list the eleven ste
 1000), the output directory (default `build/release-gate`) holds the fresh image, the stage-6 gate's
 directory, the results files, the browser checks' screenshots and summaries, the archive and one log
 per step, `--dry-run` lists the steps with their commands and limits and runs nothing, `--no-build`
-uses the binaries in `target/release` and `target/fi/release` as they are, `--no-browser` skips step
-4 and reports it "skipped", `--with-benches` makes step 5 rerun the regression rows on a quiet
-machine under the measuring lock (`$MT_MEASURING_LOCK`). Each step runs in a process group of its
-own under a wall-clock limit, stopped whole when the limit passes; the summary lists every step with
-its outcome, wall time and peak resident size and the lines of its log that say why (the test
-counts, the gates, the browser legs, the baseline's checks, the quickstart's lines, the archive's
-size and digest); the exit status is 1 when any step failed, a skipped step not counting. **A
-rehearsal** is any run below 1000 seeds: the stage gates then run with `--dry-run` and write no
-matrix (D7.1's departure 6); everything else runs as at the gate.
+uses the binaries in `target/release`, `target/fi/release` and `target/l0t/release` as they are,
+`--no-browser` skips step 4 and reports it "skipped", `--with-benches` makes step 5 rerun the
+regression rows on a quiet machine under the measuring lock (`$MT_MEASURING_LOCK`), unbracketed.
+Each step runs in a process group of its own under a wall-clock limit, stopped whole when the limit
+passes; the summary lists every step with its outcome, wall time and peak resident size and the
+lines of its log that say why (the test counts, the gates, the browser legs, the baseline's checks,
+the quickstart's lines, the archive's size and digest); the exit status is 1 when any step failed, a
+skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage gates then run
+with `--dry-run` and write no matrix (D7.1's departure 6); everything else runs as at the gate.
 
 On Windows (ADR-024 C.2 and E.3; slice WS-N1.2) the same script runs under Git Bash. Each step runs
 as a Job Object through `tools/proctree.py` — Git Bash's process groups do not reach a native
@@ -3482,13 +3574,14 @@ run should take about 4 to 4.5 hours (ADR-024 "Implementation notes of slice N2.
 
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
-| 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
+| 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi` and with `--features level0-trace` into `target/l0t` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries — the recorder's, never shipped, for step 1c's trace check (ADR-028 K.2) — and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
 | 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
 | 1b | `scripts/stage7-gate.sh --seeds N --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` | restricted Level 0 (ADR-022 K.4, slice WS-D8.2): the suite and the stage-6 soak's selection under `--level0` on both executors, the two stage-7 rows, the differential check against step 1's runs without the flag, the exit tests and the model check of the slot protocol ("The stage-7 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-022 G.5 remove the flag, the step goes with it (A.4) | 3600 + 18·N s |
+| 1c | `scripts/stage8-gate.sh --seeds N --out DIR/stage8 --no-build --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6` | broader Level 0 (ADR-028 N.4, slice WS-D9.3): the suite and the stage-6 soak's selection under `--level0=broad` on both executors, the eight stage-8 rows, the differential check against step 1's runs without the flag, the recorder's trace check, the exit tests and the model check of the chain's protocol, every row of stages 1 to 8 over the files of steps 1 to 1c ("The stage-8 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-028 L.5 remove `broad`, the step goes with it (A.5) | 3600 + 18·N s |
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
-| 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with it (ADR-022 A.3, K.4) and the statement's rows against the matrix (above) | 600 s each |
+| 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4) and the statement's rows against the matrix (above) | 600 s each |
 | 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), and since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
-| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below | 120 s (3600 s with `--with-benches`) |
+| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
 | 8 | the release's version, `0.2.2` (ADR-027 E (a), the owner's decision D69; `0.2.1` before it, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.2.2]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.2.2]` heading — failing until the round sets the version (slice WS-H4.1) and cuts the section (ADR-021 G.6; ADR-027 E (a)), as J.1 intends | 60 s |
@@ -3565,9 +3658,11 @@ P1.3's release-candidate pass satisfy:
    test) and says which machine it is on.
 
 `--with-benches` then reruns the regression rows — `cargo build --release -p manytalk` and `cargo
-bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling` — on a quiet machine (total
-CPU usage below 5 %, the second sample of `top -l 2 -n 0 -s 2`, waited for up to `--quiet-wait`,
-1800 s) under the measuring lock: it waits while the lock file exists, polling every 2 s, creates it
+bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling --brackets off`, unbracketed
+since slice WS-D9.3 as the gate's choice (ADR-027 C.2's brackets nearly doubled the step, the kit's
+finding 7; ADR-028 M row 4d), the section's readings before and after it still marking a disturbed
+run — on a quiet machine (total CPU usage below 5 %, the second sample of `top -l 2 -n 0 -s 2`,
+waited for up to `--quiet-wait`, 1800 s) under the measuring lock: it waits while the lock file exists, polling every 2 s, creates it
 with its pid inside and removes it afterwards (`--lock FILE`, else `$MT_MEASURING_LOCK`, else no
 lock). The bench's 15-worker rows give the same three numbers (window 16 inside a transaction),
 reported as checks against the same criteria on the release machine and as data elsewhere (item 5;
@@ -3651,18 +3746,19 @@ takes the bundle the owner's machine clones from (D52); the scratch directory is
 ### What `test_release_gate.py` checks
 
 `tools/tests/test_release_gate.py` checks, with every run of `scripts/check.sh`, that the gate
-parses and answers `--help`; that a dry run lists the eleven steps, every one with its real command
+parses and answers `--help`; that a dry run lists the twelve steps, every one with its real command
 and its limit, and creates nothing; that `--with-benches`, `--no-browser` and `--no-build` change
-what J.1 says; that step 1b follows step 1 and reads its directory, and step 3 runs the statement
-without the flag and with it; that step 8's shell, run against a stand-in binary, `Cargo.toml` and
+what J.1 says; that step 1b follows step 1 and reads its directory, step 1c follows step 1b and
+reads both directories (slice WS-D9.3), and step 3 runs the statement without the flag and under
+either form; that step 8's shell, run against a stand-in binary, `Cargo.toml` and
 `CHANGELOG.md` in a scratch tree, passes on `0.2.2` everywhere and fails on each of the three wrong;
 that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does not
 offer is listed as not built yet; that no stub or guard is left; that the statement's filter selects
 the statement's tests; and that the session token never reaches a log — step 4's driver, run against
 a stand-in server and a stand-in browser check that both print the URL, shows neither the URL nor
 the token in its output, its saved summaries or the server's log, and the gate's own redaction of a
-step's log turns every `token=` value into `…` —; that `--test-threads` reaches steps 1 and 1b, as
-the machine's choice does, and a count that is not positive is refused; that the Windows step runner
+step's log turns every `token=` value into `…` —; that `--test-threads` reaches steps 1, 1b and 1c,
+as the machine's choice does, and a count that is not positive is refused; that the Windows step runner
 — the script's own `record` and `run_step`, run through the branch `MT_PLATFORM=windows` takes —
 reports a step's status, the limit's 124 and the tree's peak and redacts the step's log (slice
 WS-N1.2); and the driver's verdicts over the summaries' shapes.
