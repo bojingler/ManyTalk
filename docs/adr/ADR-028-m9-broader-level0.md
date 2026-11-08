@@ -3570,11 +3570,11 @@ are the base's. No process of the slice is left running and no lock of it is hel
 ## Implementation notes of slice WS-L2.3 (ADR-028, 2026-11-08)
 
 Slice WS-L2.3 (J.4 items 1–3, R.1; WS-L2.1's findings 8 and 11; D74) on main 0c22d5e7, M9's round 2,
-mains 293092f8 (WS-L2.4) and b78d9f67 (WS-D9.2) merged into it: the predictor for segments and its
-reset, all three items of J.4 built (O.6's cut list not used), under both forms of the flag where
-the predictor is shared (items 1 and 3, the reset) and under `--level0=broad` alone where the chain
-teaches (item 2). With the flag off nothing of it runs but one test of `World::level0()` before each
-of `manytalk test`'s seeds.
+mains 293092f8 (WS-L2.4), b78d9f67 (WS-D9.2) and a59cf51e (WS-P6.1) merged into it: the predictor
+for segments and its reset, all three items of J.4 built (O.6's cut list not used), under both forms
+of the flag where the predictor is shared (items 1 and 3, the reset) and under `--level0=broad`
+alone where the chain teaches (item 2). With the flag off nothing of it runs but one test of
+`World::level0()` before each of `manytalk test`'s seeds.
 
 **What was built.**
 
@@ -3716,7 +3716,8 @@ is no more than its key was taught.
    publications stamped with the old generation, which no reader of the new one takes.
 
 **Verification** (the release machine; the slice's commits with mains 293092f8 and b78d9f67 merged,
-c83e387f unless a line says otherwise).
+c83e387f unless a line says otherwise; main a59cf51e, merged after, changes benches and documents
+only).
 
 - *The unit tests* (`mt_interp`'s `level0_predictor` and `level0` modules): the back-off of a
   method and of a site (2^k, then lasting); a record's suppression as its byte shows it, the
