@@ -3109,6 +3109,335 @@ and `fa19eb86`), medians 2712 against 2726 ms (+0.5 %), the closing reading 2.25
 
 No process of the slice is left running and no lock of it is held.
 
+## Implementation notes of slice WS-L2.4 (ADR-028, 2026-11-08)
+
+Slice WS-L2.4 (F.1–F.3, B.3, B.4, J.3, R.1's `recoveredByExhaustion`; D74) on main 0c22d5e7, M9's
+round 2, merging first in it (O.5): the chain's mandatory resources and `X-27.6.10-06`'s injection
+point. With the flag off every path is the release's, and under `--level0` but for one
+out-of-line call at a candidacy inside `withoutLevelZeroDo:` (two relaxed loads, the candidacy's
+one addition, made while `Process.level0_off` is not 0): the reservations stand on the chain's
+paths alone, and the injection point and the allocation's check compile into the fault-injection
+build only (`mt_ledger::is_available()`, a constant, and `#[cfg(feature = "fault-injection")]`).
+
+**What was built.**
+
+- *Every log entry reserved before its access (F.1, B.4).* On the chain's paths of `AttemptAccess`
+  — its own mode's and a primitive's `InAttempt` column's over the chain's record — an owned store
+  reserves its undo entry before the store (`UndoLog::try_reserve`, new), a shared write its redo
+  entry and the index the entry would need (`RedoBuffer::try_reserve`, new in
+  `mt-authority/src/tm.rs`: an index that must grow is grown there, fallibly, and rebuilt, so that
+  the buffering allocates nothing), a byte or word unit's write both; the read set's entry is
+  reserved inside `Tx::read`, as ADR-020 F.6 built it (`ReadSet::record`, `Conflict::Exhausted`),
+  which the chain's access already flags as a barrier (`chain_answer`). An entry that cannot be had
+  answers `LEVEL0_CHAIN_BARRIER` as B.4's cap does (`chain_room_undo`, `chain_room_redo`): the
+  chain resolved, the access made in the `Level0` mode as ordinary execution.
+- *The issue's resources (F.1, B.3).* `Interpreter::level0_chain_secure`, where WS-L2.1 secured the
+  ids: the label's id and, at the chain's opening, the record's; the record itself — the process's
+  spare, made now when it has none —; the layer's room, reserved at the chain's opening too (on the
+  spare), where WS-L2.1 reserved it only in an open chain; and the slot's rewind point, the frame's
+  temporaries and the operands from the receiver up (`Level0Table::reserve_snapshot`, new). What
+  cannot be had makes the send inline.
+- *The injection point (F.2).* In `level0_chain_resolve_slots`, after `level0_chain_released`:
+  `Interpreter::level0_chain_published` asks `Ledger::check` at `afterLevel0EffectPublished` for the
+  admission class while a governor is installed (`mt_ledger::has_governor`), before the
+  `#level0Published` arrival. Answered failed with an unreleased segment left, the progress-capable
+  path (`level0_chain_exhausted`): every unreleased segment recovered from the frontier — the
+  frontier's slot accepted when its callee is done in the current epoch, its result standing (D.4
+  step 5), abandoned otherwise with its send rewound to — under the new cause
+  `RecoverCause::Exhausted` (`recoveredByExhaustion`), and candidacy suppressed for the process
+  until the frame that issued that slot returns: `Process.level0_off` raised by one, the frame kept
+  in the table (`Level0Table`'s `exhausted`), the count lowered at the first candidacy after that
+  frame has returned (`level0_chain_suppression_over`, at the head of `level0_candidacy`). The
+  released write stands, published once; the suffix re-executes as ordinary execution; the program
+  answers the reference result. A hold at `#level0Published` notes the exhaustion in the record
+  (`ChainMarks::exhausted`), which the resolution's next execution takes before anything else.
+  WS-L2.1's frontier recovery is shared (`level0_chain_recover_from_frontier`, cause `Barrier` or
+  `Exhausted`).
+- *The application class (F.2).* Otherwise the release arms the process's application check
+  (`Level0Table`'s `application_check`), candidacy suppressed while it is armed; the process's next
+  application allocation — `Interpreter::alloc` of a request not the runtime's, the process's own,
+  no chain open — takes it, lifts the suppression and asks the governor at the same point for the
+  application class (`level0_application_check`); a failure answers `AllocFault::HeapExhausted`,
+  which the allocating primitive's send signals as `ResourceExhausted` at its position
+  (`primitive_error`, ADR-018 C.6): after the published prefix, nothing retracted.
+- *The tests.* `ConformanceLevel0ExhaustionTest`'s two legs (`X-27.6.10-06`, `F-34.3-142`) lost
+  their skip lines and `tools/tests/test_stage_plan.py` its count of them (a commit of its own in
+  WS-D9's files, with the class's and the package's comments); unit tests of `RedoBuffer`'s
+  reservation (`a_reservation_grows_the_entries_and_the_index_before_the_write_it_covers`) and of
+  the table's new parts; and `crates/manytalk/tests/level0.rs`' fault-injection doit
+  (`an_exhaustion_after_a_release_keeps_the_prefix_and_ends_its_suppression_with_its_frame`, run by
+  `cargo test -p manytalk --features fault-injection --test level0`): both classes on both
+  executors, a suffix whose third candidate send issues no segment again, and the same calls after
+  the governor's extent opening chains and allocating again.
+
+**"To be verified."** None of the record's items names WS-L2.4. Two readings, recorded: (1) F.1's
+"when it fails after a release, it takes the progress-capable non-speculative path of F.2" is read
+for the injected failure: a reservation that fails at any time, after a release too, makes the
+access a barrier as B.4 says — the barrier's resolution releases what validates and recovers what
+does not, which preserves the prefix as well —, and F.2's path is the injection point's. (2) F.2's
+"until the frame that issued the slot returns or the next resolution": the suppression ends when
+that frame returns. A process whose candidacy is suppressed issues no slot, so no resolution of a
+segment of its own can come first — the slots the exhaustion dropped are settled, never accepted
+(D.4 step 3) —, and the frame's return is the one condition built.
+
+**Departures**, each decided conservatively:
+
+1. The record's allocation stays a `Box`: Rust's standard library has no stable fallible `Box`
+   (`Box::try_new` is `allocator_api`'s) and `mt-interp` and `mt-process` use no `unsafe`. It is
+   made before the issue, once per process, and kept in the spare from then on, so B.3's "a failed
+   allocation makes the send inline" holds for what grows with the program — the logs, the layers,
+   the rewind point —; the shell's `Box<Process>`, restricted Level 0's (ADR-022 C.2), likewise.
+2. The point is consulted only while a governor is installed, and before the `#level0Published`
+   arrival, so that a held arrival defers the recovery instead of skipping the consultation. A
+   failure injected at a chain's last release recovers nothing: no unreleased segment is left, no
+   bookkeeping of the chain to fail, nothing to preserve beyond the released prefix.
+3. The application class's check is armed at the release and asked at the allocation, not asked at
+   the release: so a failure never outlasts the governor's extent or reaches an allocation of
+   another test. Candidacy is suppressed while it is armed, so that the next application allocation
+   is the continuation's own in ordinary execution (`ArrayedCollection class >> new:` would
+   otherwise be a candidate whose allocation a shell makes). An allocation a later chain's segment
+   makes leaves it armed — only after a held `#level0Published` on B.7's path does the continuation
+   run on in a chain with the check armed.
+4. `RedoBuffer::try_reserve` is a fourth accessor in the TM's file (G's), beside WS-L2.1's three
+   (its departure 5), a commit of its own; no existing path of the TM changes.
+
+**Findings.**
+
+1. *The predictor over seeds under the reference executor* (for WS-L2.3). Over several seeds of one
+   session under `--reference --level0=broad`, `ConformanceLevel0ExhaustionTest` fails "the
+   injection point #afterLevel0EffectPublished was never reached" from the third seed of the
+   application leg or the fifth of the admission leg: the reference executor's zero-overlap lessons
+   (every attempt helped or waited for by its owner) accumulate across the seeds — four in a row
+   suppress `slowPure:` —, and no chain opens. Single-seed runs pass on both executors, and the
+   parallel executor passes 300 seeds; J.4 item 3's reset between the runner's seeds (WS-L2.3) is
+   what lets the row run over reference seeds. The stage-8 gate runs the row in the fault-injection
+   soak under the parallel executor (N.4 step 3) and the reference suite at seed 1.
+2. WS-L2.1's finding 11 (a `Dropped` frontier slot freed by the frontier recovery without
+   `level0_count_drop`) is in the shared frontier recovery, which the exhaustion's path calls too;
+   left to WS-L2.3, as ruled.
+
+**Verification** (the release machine; the code as of fdfdd976 — the later commits change
+documentation only —, the binaries built from it). `scripts/check.sh` under the measuring lock: on
+8914cbdf its rustdoc refused a public documentation's link to a private item (83d0ff14, 81010edd
+fix it); green on 81010edd (10:34–10:54), the final tree but for this paragraph's last words. The
+SUnit suite, 1857 tests each, none failing:
+
+| Build, form | Reference | Parallel (15 workers) |
+|---|---|---|
+| release, off | 1726 passed, 131 skipped | the same |
+| release, `--level0` | 1773 passed, 84 skipped | the same |
+| release, `--level0=broad` | 1782 passed, 75 skipped | the same |
+| fault injection, off | 1771 passed, 86 skipped | the same |
+| fault injection, `--level0` | 1818 passed, 39 skipped | the same |
+| fault injection, `--level0=broad` | 1829 passed, 28 skipped | the same |
+
+The fault-injection build under `broad` passes two tests more than after WS-L2.1, row 6's. Every
+§27.6.10 row's test (`Conformance-Exhaustion`, 29 tests, the 19 of `F-34.3-142` among them) in the
+fault-injection build: 27 passed and row 6's two skipped without the flag and under `--level0`, all
+29 passed under `--level0=broad`, on both executors; over seeds 1..300 the same under the parallel
+executor without the flag and under `broad`, and under the reference executor without the flag,
+while under `--reference --level0=broad` row 6's two fail from the seeds finding 1 names.
+`tools/level0_diff.py results` over the eight flagged runs against the oracle (`--reference`
+without the flag, the fault-injection build's beside it): 14 856 outcomes and 260 traces, none
+disagreeing (`--require-passing Level0WorkloadTest` names only WS-D9.2's four skeletons, which
+skip until it merges). `level0_chain_model` 13 936 states at the bound `check.sh` runs and 46 089
+at the full bound, its four seeded defects caught; `level0_rows`' eleven legs pass;
+`tests/level0.rs` under `--features fault-injection` passes its five tests on both executors.
+## Implementation notes of slice WS-D9.2 (ADR-028, 2026-11-08)
+
+Slice WS-D9.2 (K.2–K.5, N.2, N.3, `E-33.6-20`; D74) on main 0c22d5e7, M9's round 2: the
+not-rows' tests and Example 20 filled against the chain as built, the chain kinds and the
+interfering workload, `tools/level0_diff.py`'s broad form and trace check, the trace recorder, and
+WS-L2.1's findings 7 and 10 and WS-K12's finding 2.
+
+**What was built.**
+
+- *The not-rows* (N.3, K.5): `Level0SegmentTest`'s 17 legs, `Level0ProgressTest`'s handshake and
+  one worker over the chain kinds, `Level0WorkloadTest`'s three kinds and the interfering
+  workload, `Level0DiagnosticsTest`'s chain counts — their 26 lines `needs WS-L2.1, WS-D9.2`
+  removed, `test_stage_plan.py`'s pins following. WS-L2.1's finding 2 is the pattern throughout:
+  every checkpoint a leg orders is bound to its issuing process's role, another process starts by
+  a note the script orders after the owner's checkpoint (never `Checkpoint await:` of a Level 0
+  name), orders are read from the role's region (`passesOf:`), and the session's counts are
+  asserted to have grown, never by how much (finding 1 below). Finding 10 (a primitive's arrivals
+  made again after a frontier recovery): no leg counts a checkpoint a storing primitive passes
+  before its barrier, and every count is a `>=` from the observation on; no mechanism change (the
+  integrator's ruling, 09:30).
+- *`E-33.6-20`*: `Example20Level0SuffixRecovery` and its narrative,
+  `docs/programming-model/20-level0-suffix-recovery.md` (WS-H's file, a commit of its own), both
+  lines removed. The program is standard Smalltalk with nothing of Level 0 in it (departure 2).
+- *The workloads* (K.3): `Level0Workload seed: N kinds: anArray` — `#stores`, `#shared`,
+  `#recovered`, Level0WorkloadRun's families, each making no block of its own so that its
+  temporaries are the segments' rewind points (C.1); `seed:` alone runs F.3's families, its digest
+  unchanged — and `Level0InterferenceWorkload seed: N` (corpus choice): chains and writers, each a
+  `Task` named for its role, over three or four cells of their own, unique SmallInteger values,
+  `violations` checking K.3's four invariants (and that no read finds the initial 0 after a
+  written value). Its seeds 1..4 in one `manytalk run --reference --level0=broad` opened 303
+  segments, released 220 and recovered 52 by interference, with no violation; without the flag
+  no segment and no violation.
+- *`tools/level0_diff.py`*: `tests` and `workloads` take `--form restricted|broad` (repeatable,
+  `restricted` alone by default, so the stage-7 gate's comparison is unchanged; a broad workload
+  run that opened no segment is vacuous, the workload program answering the segments as a fourth
+  field), and `trace [LOG...]` is K.2's checker, which without `LOG` runs the trace selection
+  (`LevelZeroPrefixTest`, Example 20, the interfering workload's leg) under the `level0-trace`
+  binary with `--reference --level0=broad` over the seeds and checks its log. WS-D9.3's stage-8
+  gate calls it so (the command lines agreed between the two slices by message). A
+  `--require-passing` pattern no longer counts a test its file's form skips ("needs manytalk
+  --level0 …"): Level0WorkloadTest's broad legs skip under `--level0`, and the stage-7 gate's
+  step 4 would have named them (and the skeletons before them).
+- *The recorder* (K.2): `mt_interp::level0_trace` behind the never-shipped feature `level0-trace`
+  of `mt-interp`, `mt-facilities` and `manytalk` (`cargo build --release --features level0-trace
+  -p manytalk --target-dir target/l0t`), its hooks small changes behind `#[cfg]` —
+  `sharedStorageCreate` declares a storage's cells (`init`), `sharedAt` and `sharedAtPut` record
+  an access after the mode performed it (`mt-facilities`' `shared.rs`, WS-F's file),
+  `level0_chain_release` places the released segment's pending events, `level0_chain_close` drops
+  the unreleased segments' (WS-L's file; WS-L2.1's note) —, `main` opening and closing the log;
+  `scripts/check.sh` lints the feature. The log is `MANYTALK_LEVEL0_TRACE`'s file, one line `PID
+  SEQ KIND LOCATION VALUE AT` per event.
+- *WS-L2.1's finding 7* (the checkpoint trace's bound): the integrator ruled (d), this slice's
+  proposal, at 09:30 — two budgets in one trace, the `level0…` names' passes and every other
+  name's, each the newest `TRACE_LIMIT` of its class, merged by a session sequence number
+  in reference mode and after the workers' timestamp merge in parallel mode (`mt-sched`'s
+  `TraceRings`, WS-A's file, a commit of its own, with a unit test of each mode; ADR-011's
+  amendment note). Below 4096 passes of each class the trace is the one ring's pass for pass — every
+  flag-off trace —, and no Level 0 work evicts a program pass. (b) was not taken: it departs from
+  D.1 as built and leaves the class of problem; (c) would break the unscripted tests that read
+  `#level0Issued` and its kin from a region. The integrator's (a) in `Kernel-Tests` stays.
+- *WS-K12's finding 2*: `NestedTransactionTest`'s and `TransactionTest`'s fixed tests and
+  `ConformanceRollbackTest >> testHashesSurviveARetryAndFreshObjectsAreNotReissued` pass a marker
+  named fresh per run first and count after it (`markTraceStart`, `arrivalsAt:since:`,
+  `notesBeginningWith:since:`); three runs of each in one `manytalk run` under the reference
+  executor pass three times, where the base passed the first alone. (Under `manytalk run
+  --parallel` no trace is recorded without a host's clear, so such a composition cannot count
+  checkpoints at all, before as after.)
+- *`F-34.3-130` leg (a)*: `LevelZeroPrefixTest >> exceptionAs:x:` kept the callee's result in a
+  temporary of the method's heap Context, a barrier that resolved the chain before `x := 7`
+  (WS-L2.1's finding 9), so the leg's write was ordinary; it is the protected block's own
+  temporary now, the write buffered and released at the signal, and the leg asserts
+  `writesReleased` grew.
+
+**"To be verified"** (K.2: "the default build compiles none of the recorder, which the machine
+code shows"): verified. The default release binaries of 4ffb9c38 (before the recorder) and a617a2db
+(with it), each built from a `git archive` of its commit in one directory with one target directory,
+have the same section layout and the same `__TEXT` — `__text`, the stubs, `__const`, `__cstring`,
+the unwind and exception tables, byte for byte —; they differ in 17 bytes of `__DATA_CONST,__const`
+(the line numbers of panic locations in `shared.rs` and `level0_chain.rs`, which the `#[cfg]` lines
+moved), in the linker's `LC_UUID` and in the link-edit data. The trace selection under the
+`level0-trace` binary (above) is the feature's own check; `scripts/check.sh` lints it.
+
+**Departures**, each decided conservatively:
+
+1. *The recorder records the cells of `SharedStorage` alone*, those created during the command
+   (their `init` the declaration): K.2 names `var` bindings, region-0 slots and shared regions'
+   slots beside them, which the trace selection does not write, and whose accesses go through the
+   same mode access a cell's do; a location created before the command (the image's) is not
+   recorded, so a read without an `init` stays the defect K.2 makes it. Transactions' and
+   speculative attempts' accesses are not recorded (none in the selection; an attempt meets a
+   guard at any shared access). K.2's `final` events are not emitted — a dead storage cannot be
+   read at the command's end —: the trace workloads read every location once their processes have
+   ended (the interfering workload's finals, the rows' final assertions), reads the read check
+   covers; the checker accepts `final` lines. N.5 named `mt-authority` in the clippy line; the
+   recorder does not touch it, and the line names `mt-facilities`, whose primitives hold the cells'
+   hooks.
+2. *Example 20's program reworked* (`E-33.6-20`): the skeleton's `balance := 1000 + interest`
+   used the interest at once, resolving the chain before the balance's publication, so no segment
+   ran on. The program now posts the month's transfer and publishes the balance in segment 1 —
+   `balance := (balanceCell at: 1) + 200` —, reads the deposits in segment 2, and the statement's
+   sum, `balance + deposits + interest - fee`, is the interest's first use: balance 1200 published
+   once, the statement 1490, the plan's assertion following. The test's harness, not the program,
+   reinstalls the two computations from their sources first (finding 3) and allocates in the
+   bookkeeper's task first (finding 2).
+3. *The torn-view leg's assertion*: "the two readings are equal in every seed" is no reference
+   property — outside a transaction two reads are two ordinary events, between which the reference
+   execution may place a commit, and the parallel executor showed 97 and 200 legally (the chain
+   resolved between them at the extension's conflict). The leg buffers a write first, so that its
+   reads are validated at the release, and asserts `second >= first` in every reading; where a
+   released segment's reads stand in the projection is the trace check's.
+4. *Legs adjusted to the mechanism as built*: the drop legs' callee is `Level0Kernels
+   sumTo:thenDatumOf:` (Level0Fixture's has no loop, no candidate under H.2's cost hint, WS-L2.1's
+   finding 2); the byte leg writes a `ByteBuffer` (a `ByteArray` is a value); the Transcript marker
+   is an object ID (`Object new` is refused); the authority leg's lender is the test process, the
+   storage's principal (`managedSize:initial:`'s control lends; a task of it cannot), started by a
+   note ordered after the owner's `#level0Validated`; the full-log leg reads the counts inside its
+   region; the exception and authority bodies keep the callee's result in the protected block's
+   own temporary; the handshake's owner allocates first (finding 2).
+5. *The busy writer keeps its line* `needs WS-L2.1, WS-L2.3, WS-D9.2`: it names J.4 item 2's
+   recovery lessons, WS-L2.3's. Un-skipped on this tree it passes over 20 seeds on both executors,
+   by restricted Level 0's zero-overlap suppression, not by a recovery lesson; whichever of WS-L2.3
+   and this slice merges second removes the line, WS-L2.3 making the leg tell the lesson apart if
+   it wants to.
+6. *`Level0DiagnosticsTest`'s causes sum to at most `recovered`*: a recovery from the frontier
+   after a barrier inside a storing primitive counts in `recovered` alone (WS-L2.1's departure 13).
+7. *The workload program's answer gains a field* ('candidates attempted segments digest'),
+   `test_level0_diff.py`'s stand-ins following.
+
+**Findings.**
+
+1. *`Level0Case class >> begin:` is a candidate send itself* (its concatenations, four sends): its
+   attempt meets `asSymbol`'s guard and is dropped, so a role's region is preceded by a chain the
+   harness opened and recovered (`recoveredByDrop` grows before the region's own drop). Session
+   counts cannot attribute a drop or a store to a leg; the legs read the region's passes. A
+   harness that never speculated would make the counts exact (WS-L2.3's reset, or a field read in
+   `begin:`); not changed here.
+2. *A fresh task issues nothing before its first allocation* (ADR-022 C.1 item 3): a body that is
+   a task's first sends opens no chain — the handshake's owner and Example 20's bookkeeper did
+   not, so their buffered writes were ordinary. Level0Case's bodies allocate in `begin:`; the two
+   allocate first now.
+3. *Lessons across seeds*: under the reference executor every attempt a resolution helps is
+   accepted with no overlap, and a few such observations suppress the method (ADR-022 H.2), so at
+   seed 5 Example 20's computations were no candidates and no chain opened. A test that needs a
+   chain at every seed forgets the predictor first: `Level0Case`'s `forgetPredictions` (WS-L2.3's
+   reset from its merge on); Example 20, outside the package, reinstalls its two methods, which
+   starts their records afresh both before and after J.4 item 3.
+4. *The trace check sees more than the invariants*: seeded for the slice (never committed), a
+   release without its validation — the whole-chain validation and the release's own both skipped
+   — failed five scripted tests of the selection and the trace check over 317 events in seeds
+   1..5, most of them the interfering workload's, whose invariants held. With the release's own
+   validation alone skipped every check passed: the resolution re-executed after a held
+   `#level0Published` validates the whole chain again (D.1 as built, WS-L2.1's finding 7) and
+   recovered the segment. Under the reference executor no other process runs between a
+   resolution's whole-chain validation and its releases unless the resolution waits or holds,
+   after which it is executed again and validates again; so the release's own validation (D.3 step
+   2) decides only under the parallel executor, where no log is exact — `level0_chain_model`'s
+   seeded defect "a release without step 2's validation" is its check (N.3).
+
+**Verification** (the release machine; optimised binaries of the slice's tree, a fresh image). The
+SUnit suite, 1857 tests each, none failing — the base's (WS-L2.1's table) but for the 26 tests
+un-skipped under `--level0=broad` and Example 20's oracle half, which runs in every session:
+
+| Form | Reference | Parallel (15 workers) |
+|---|---|---|
+| off | 1727 passed, 130 skipped | the same |
+| `--level0` | 1774 passed, 83 skipped | the same |
+| `--level0=broad` | 1808 passed, 49 skipped | the same |
+
+`level0_diff.py results` over the six files, the oracle against both flagged forms on both
+executors with `--require-passing Level0WorkloadTest`: 7428 outcomes, every one the oracle's, 32
+Level0WorkloadTest results checked to pass. `Conformance-LevelZero` and Example 20 under
+`--level0=broad`, 84 tests, 82 passed and 2 skipped (the busy writer's and the reset's lines) in
+every run: reference seeds 1..300 (205 s), parallel seeds 1..100 at `--test-budget 100` (61 s),
+63 workers over seeds 1..50, and `MANYTALK_GC_STRESS=97` over seeds 1..5 on both executors.
+`level0_diff.py workloads --form restricted --form broad` over seeds 1..2 (the default workload)
+and `--form broad` over the chain kinds: every digest the oracle's. The trace check, `trace` over
+the selection's run under the `level0-trace` binary at `--reference --level0=broad`, seeds
+1..300: 386 602 events, 76 812 of them placed at releases, 13 500 locations, 14 700 processes,
+none failing. `stage_plan.py --stage 8` to `2 --check`, `spec_matrix.py --check`,
+`conformance_sync.py --check` ("300 of 311 requirements linked") and `docs_check.py` green; the
+tools' tests green. `scripts/check.sh` under the measuring lock green on 59b3ce75 (10:12–10:33).
+
+On the merged head faaaea5a (main 293092f8, WS-L2.4, merged in; the recorder's two hooks merged
+into its `level0_chain.rs` unchanged, on the release's success path and in the close), the plain and
+`level0-trace` binaries and the image built afresh: the six suites' counts are the table's, none
+failing, and `level0_diff.py results` over them with `--require-passing Level0WorkloadTest` finds
+7428 outcomes, every one the oracle's, 32 Level0WorkloadTest results passing;
+`Conformance-LevelZero` and Example 20 under `--level0=broad`, 84 tests, 82 passed and 2 skipped
+over reference seeds 1..300, parallel seeds 1..100 and 63 workers over seeds 1..50; the trace
+check over seeds 1..300, 386 614 events, 76 799 of them placed at releases, passing;
+`scripts/check.sh` under the lock green on faaaea5a (12:01–12:22), the tree but for this
+paragraph. No leg of this slice runs row 6 over several reference seeds:
+`ConformanceLevel0ExhaustionTest` needs the fault-injection build, and the trace selection and the
+seeded runs here use the plain one (WS-L2.4's finding 1 stays WS-L2.3's reset's).
+
 ## Implementation notes of slice WS-D9.3 (ADR-028, 2026-11-08)
 
 Slice WS-D9.3 (N.4, N.5, M row 4d, O.5; D74) on main 0c22d5e7, M9's round 2, main merged into it

@@ -72,6 +72,32 @@ from 0.1.0 on.
   the flag, their tests un-skipped and adjusted to the chain as built. The suite under
   `--level0=broad` answers the oracle's outcomes on both executors. With the flag off, and under
   `--level0`, nothing changes.
+- Slice WS-L2.4, the chain's mandatory resources and §27.6.10's row 6 (ADR-028 F; its
+  implementation notes): every entry the chain records is reserved before its access and the
+  record, the layer and the rewind point before the issue, so that bookkeeping that cannot be had
+  makes the access a barrier or the send inline, never a failure (§23.7.7). In the fault-injection
+  build the injection point `afterLevel0EffectPublished` is consulted right after every release:
+  the admission class recovers every unreleased segment and re-executes it inline with candidacy
+  suppressed, the released write standing, published once (`recoveredByExhaustion`); the
+  application class fails the continuation's next allocation, `ResourceExhausted` after the
+  published prefix. `X-27.6.10-06`'s two tests run behind `--level0=broad`, so every scenario of
+  §27.6.10 (`F-34.3-142`) runs at its stage. With the flag off, and under `--level0`, nothing
+  changes.
+- Slice WS-D9.2, broader Level 0's checks filled (ADR-028 K.2–K.5; its implementation notes): the
+  stage-8 gate's tests beside the matrix run under `--level0=broad` on both executors — the
+  segment's tracking undone by recoveries, the safety of a segment (no irrevocable effect,
+  exception, context, torn view or authority bypass), the barriers under `broad`, the log's bound,
+  a busy writer, a buffered write reaching a polling peer, one worker, the chain's counts —, and
+  Example 20 of §33.6, a ledger's closing run whose suffix is recovered after its published
+  balance, with its narrative; `Level0Workload seed:kinds:` adds three chain kinds to the
+  differential workloads and `Level0InterferenceWorkload` writers and chains over shared cells,
+  checked by their own invariants; `tools/level0_diff.py` compares the broad form beside the
+  restricted one and gains the trace check, over the log of a never-shipped build
+  (`--features level0-trace`) that records the shared cells' accesses in projection order — a
+  segment's at its release, nothing of a recovered one. The checkpoint trace keeps Level 0's passes
+  and the program's in separate budgets, so heavy Level 0 work no longer evicts a test's own
+  passes, and three transaction tests count their checkpoints from their own start, passing when
+  run twice in one image. With the flag off nothing changes.
 - Slice WS-D9.3, the stage-8 gate (ADR-028 N.4): `scripts/stage8-gate.sh` runs the stage-7 gate
   inside, then the whole suite and the stage-6 soak's selection under `--level0=broad` on both
   executors over the soak's seeds, the fault-injection runs, one worker and the collector's stress,

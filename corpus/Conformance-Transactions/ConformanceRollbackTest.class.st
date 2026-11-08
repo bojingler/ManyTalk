@@ -165,7 +165,7 @@ ConformanceRollbackTest >> testHashesObservedInsideAnAttemptAreKeptByTheCommit [
 { #category : #tests }
 ConformanceRollbackTest >> testHashesSurviveARetryAndFreshObjectsAreNotReissued [
 	<conforms: 'F-34.3-008'>
-	| flag log task fresh pre |
+	| flag log task fresh pre start |
 	"§34.3 'hashes observed before publication' across a retry (§2.5: a discarded attempt's
 	identity reservations are consumed, never re-issued; ADR-019 C.7, B.6, Q.5): a task's attempt
 	reads a shared flag, allocates eight objects, notes their hashes and the hash of an object
@@ -175,21 +175,24 @@ ConformanceRollbackTest >> testHashesSurviveARetryAndFreshObjectsAreNotReissued 
 	The pre-attempt object noted the same hash twice; the two attempts' fresh objects noted
 	different hashes — the identifiers of the discarded objects are never re-issued, which
 	mt-heap's property tests prove of the identifier counter —; the objects the commit kept
-	answer the second attempt's hashes."
+	answer the second attempt's hashes. The notes and arrivals are counted from the test's own
+	start (markTraceStart), so that a second run in one image counts its own alone (slice WS-K12's
+	finding 2)."
+	start := self markTraceStart.
 	flag := self newFlag.
 	log := self newLog.
 	task := Task execute: [ ConformanceRollbackTest noteHashesAcrossRetryPolling: flag log: log ].
-	self waitUntil: [ (self notesBeginningWith: 'fresh008') notEmpty ].
+	self waitUntil: [ (self notesBeginningWith: 'fresh008' since: start) notEmpty ].
 	flag at: 1 put: 1.
 	self assert: #committed equals: task observation value.
-	fresh := self notesBeginningWith: 'fresh008'.
-	pre := self notesBeginningWith: 'pre008 '.
+	fresh := self notesBeginningWith: 'fresh008' since: start.
+	pre := self notesBeginningWith: 'pre008 ' since: start.
 	self assert: 2 equals: fresh size.
 	self deny: (fresh at: 1) = (fresh at: 2).
 	self assert: 2 equals: pre size.
 	self assert: (pre at: 1) equals: (pre at: 2).
 	self assert: { fresh at: 2. pre at: 1 } equals: (self entriesOf: log).
-	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying since: start)
 ]
 
 { #category : #tests }

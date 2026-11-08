@@ -74,6 +74,10 @@ fn main() -> ExitCode {
         }
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The measuring build `level0-trace` (ADR-028 K.2; never shipped): the log opened before the
+    // command runs, finished as it returns.
+    #[cfg(feature = "level0-trace")]
+    mt_interp::level0_trace::begin(&args.join(" "));
     let code = match cli::parse(&args) {
         Ok(command) => cli::run(command),
         Err(message) => {
@@ -92,5 +96,7 @@ fn main() -> ExitCode {
     mt_interp::level0_stats::report_from_env(&args.join(" "));
     #[cfg(feature = "placement")]
     placement::report_from_env(&args.join(" "));
+    #[cfg(feature = "level0-trace")]
+    mt_interp::level0_trace::finish();
     code
 }

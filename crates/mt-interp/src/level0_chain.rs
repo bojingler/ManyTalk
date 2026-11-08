@@ -52,6 +52,28 @@
 //! recovered segment re-executes inline, so every resolution advances the frontier or reaches the
 //! reference outcome of an inline re-execution (J.1).
 //!
+//! # The mandatory resources and row 6 of §27.6.10 (F; slice WS-L2.4)
+//!
+//! §23.7.7's mandatory resources are secured before the effect each serves, so that the runtime
+//! never publishes an effect whose continuation it cannot preserve (F.1): the segment's label, at
+//! the chain's opening the record (the process's spare), the layer's room and the slot's rewind
+//! point before the issue (`Interpreter::level0_chain_secure`: what cannot be had makes the send
+//! inline), and every log entry before its access — the undo log's before an owned store, the redo
+//! buffer's and its index's before a shared write, the read set's inside `Tx::read` (ADR-020 F.6)
+//! —, an entry that cannot be had making the access a barrier, as the cap
+//! [`crate::level0::LEVEL0_CHAIN_ENTRIES`] does (B.4). A release allocates nothing (D.3).
+//!
+//! In the fault-injection build the governor's point `afterLevel0EffectPublished` is consulted
+//! right after every release while a governor is installed (F.2; `X-27.6.10-06`): the admission
+//! class stands for the failure of the chain's next bookkeeping request after the published
+//! effect, and the progress-capable non-speculative path follows — every unreleased segment
+//! recovered from the frontier (cause `RecoverCause::Exhausted`, `recoveredByExhaustion`),
+//! candidacy suppressed until the frame that issued the frontier's slot returns, the suffix
+//! re-executed inline; the released write stands, published once, and no failure reaches the
+//! program. The application class fails the continuation's next application allocation instead
+//! (`Interpreter::alloc`), which signals `ResourceExhausted` at its position after the published
+//! prefix, nothing retracted.
+//!
 //! Every counter is an implementation observation outside the refinement guarantee (§21.6, §31).
 
 use std::sync::Arc;
@@ -59,7 +81,7 @@ use std::sync::Arc;
 use mt_authority::ModeFault;
 use mt_authority::tm::{self, Conflict};
 use mt_bytecode::Instruction;
-use mt_core::{AttemptId, CheckpointId, Oop};
+use mt_core::{AllocationClass, AttemptId, CheckpointId, FaultOperation, InjectionPoint, Oop};
 use mt_heap::Heap;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, LayerMarks};
 use mt_process::{
@@ -114,6 +136,11 @@ pub(crate) enum RecoverCause {
     /// it found and never over its own stores (§23.7.3). R.1 names no cause for it: counted in
     /// `recovered` alone.
     Barrier,
+    /// The chain's mandatory bookkeeping failed after a release (`recoveredByExhaustion`; F.1,
+    /// F.2, §23.7.7; slice WS-L2.4): every unreleased segment is recovered from the frontier and
+    /// re-executed inline with candidacy suppressed — the progress-capable non-speculative path;
+    /// the released prefix stands, published once.
+    Exhausted,
 }
 
 /// The chain mode's call of a primitive's function begins (ADR-028 B.5; the review's findings 1
@@ -339,6 +366,15 @@ impl Interpreter {
             self.level0_chain_close(heap, process, Some(table));
             return ChainResolution::Closed;
         }
+        // F.2 (slice WS-L2.4): an exhaustion injected after a release whose `#level0Published` a
+        // script held is taken before anything else of the resolution's next execution.
+        if process
+            .attempt
+            .as_deref_mut()
+            .is_some_and(|chain| std::mem::take(&mut chain.chain.exhausted))
+        {
+            return self.level0_chain_exhausted(heap, process, table);
+        }
         // ADR-022 N.2: "a hold parks it with the attempt untouched".
         if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, RESOLVING) {
             return ChainResolution::Hold(id);
@@ -397,13 +433,23 @@ impl Interpreter {
                     match self.level0_chain_release(heap, process, table, slot) {
                         Ok(()) => {
                             self.level0_chain_released(heap, process, table, slot);
+                            // F.2 (slice WS-L2.4): the injection point, right after the release.
+                            let exhausted = self.level0_chain_published(process, table)
+                                && process.level0_chain_open();
                             // R.2: after the release, before the next slot's resolution; a hold
-                            // there parks the owner under the checkpoint's frame.
+                            // there parks the owner under the checkpoint's frame (an injected
+                            // exhaustion noted for the resolution's next execution).
                             if let Level0Arrival::Hold(_) =
                                 self.level0_arrive(heap, process, PUBLISHED)
                             {
+                                if exhausted && let Some(chain) = process.attempt.as_deref_mut() {
+                                    chain.chain.exhausted = true;
+                                }
                                 self.level0_push_checkpoint(process, PUBLISHED);
                                 return ChainResolution::Again;
+                            }
+                            if exhausted {
+                                return self.level0_chain_exhausted(heap, process, table);
                             }
                         }
                         Err(cause) => {
@@ -490,6 +536,26 @@ impl Interpreter {
             return Step::ModeSwitch;
         };
         self.detach_attempt(heap, process);
+        self.level0_chain_recover_from_frontier(heap, process, &table, RecoverCause::Barrier);
+        Step::ModeSwitch
+    }
+
+    /// The recovery of every unreleased segment from the frontier's (ADR-028 D.4, D.5), the
+    /// innermost segment's label closed on this worker by the caller: the frontier's slot — the
+    /// earliest unreleased segment's — accepted when it is `Done` in the current epoch (its result
+    /// standing, D.4 step 5), dropped otherwise with its send executed inline once, every later
+    /// segment recovered with it, the chain closed. For a barrier inside a primitive
+    /// ([`level0_chain_recover_frontier`](Self::level0_chain_recover_frontier), cause `Barrier`)
+    /// and for an exhaustion after a release (F.2, cause `Exhausted`). Answers the recovered
+    /// slot's issuing frame, `None` when no unreleased segment's slot was found (then the
+    /// unreleased stores are undone and the chain closed all the same, the review's N1).
+    fn level0_chain_recover_from_frontier(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Arc<Level0Table>,
+        cause: RecoverCause,
+    ) -> Option<FrameRef> {
         let released = process
             .attempt
             .as_deref()
@@ -507,18 +573,176 @@ impl Interpreter {
         let Some(slot) = frontier else {
             // The review's N1: never without the unreleased segments' stores undone.
             self.level0_chain_undo_unreleased(heap, process);
-            self.level0_chain_close(heap, process, Some(&table));
-            return Step::ModeSwitch;
+            self.level0_chain_close(heap, process, Some(table));
+            return None;
         };
+        let frame = table.with_issue(slot, |issue| issue.frame);
         let current = table.with_issue(slot, |issue| issue.code_epoch) == self.code_epoch();
         let result = if table.state(slot) == Level0State::Done && current {
             self.level0_pass_chain(heap, process, crate::level0::ACCEPTED);
-            self.level0_accept_slot(heap, process, &table, slot)
+            self.level0_accept_slot(heap, process, table, slot)
         } else {
             None
         };
-        self.level0_chain_recover(heap, process, &table, slot, RecoverCause::Barrier, result);
-        Step::ModeSwitch
+        self.level0_chain_recover(heap, process, table, slot, cause, result);
+        Some(frame)
+    }
+
+    /// The injection point `afterLevel0EffectPublished` of the fault-injection build (ADR-028
+    /// F.2; `InjectionPoint::AfterLevel0EffectPublished`, §27.6.10 row 6, `X-27.6.10-06`; slice
+    /// WS-L2.4), consulted right after a segment's release, at `#level0Published`, while a
+    /// governor is installed. A release allocates nothing (D.3), so the failure injected there
+    /// stands for the chain's next mandatory bookkeeping request after a published effect — the
+    /// next log entry's reservation, a later slot's snapshot (F.1, §23.7.7) —: with the admission
+    /// class answered failed it answers `true`, and the caller takes the progress-capable path
+    /// ([`level0_chain_exhausted`](Self::level0_chain_exhausted)). Otherwise it arms the
+    /// application class's check for the process's next application allocation
+    /// ([`level0_application_check`](Self::level0_application_check)), candidacy suppressed while
+    /// it is armed. Without the cargo feature `fault-injection` it is a constant `false`.
+    fn level0_chain_published(&self, process: &mut Process, table: &Level0Table) -> bool {
+        if !mt_ledger::is_available() || !mt_ledger::has_governor() {
+            return false;
+        }
+        if self
+            .ledger
+            .check(
+                InjectionPoint::AfterLevel0EffectPublished,
+                AllocationClass::Admission,
+                FaultOperation::Any,
+            )
+            .is_err()
+        {
+            return true;
+        }
+        if table.arm_application_check() {
+            process.level0_off = process.level0_off.saturating_add(1);
+        }
+        false
+    }
+
+    /// F.2's progress-capable non-speculative path after a release whose next bookkeeping
+    /// request failed (ADR-028 F.1, F.2, J.3; §23.7.7, §27.6.10 row 6; slice WS-L2.4): every
+    /// unreleased segment recovered to the earliest unreleased slot's rewind point (cause
+    /// `Exhausted`, `recoveredByExhaustion`), its accepted result standing when its callee is
+    /// done, and candidacy suppressed for the process until the frame that issued that slot
+    /// returns — so the suffix re-executes inline, as ordinary execution, without a segment that
+    /// would need the bookkeeping again. The released prefix is never retracted or repeated (D.5):
+    /// its writes stay published once, and no failure reaches the program, which answers the
+    /// reference execution's result. With no unreleased segment left the chain closed at the
+    /// release and nothing is recovered.
+    fn level0_chain_exhausted(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Arc<Level0Table>,
+    ) -> ChainResolution {
+        if !process.level0_chain_open() {
+            return ChainResolution::Closed;
+        }
+        if let Some(frame) =
+            self.level0_chain_recover_from_frontier(heap, process, table, RecoverCause::Exhausted)
+            && table.set_exhaustion_frame(Some(frame)).is_none()
+        {
+            process.level0_off = process.level0_off.saturating_add(1);
+        }
+        ChainResolution::Recovered
+    }
+
+    /// Ends the candidacy suppression an exhaustion imposed (ADR-028 F.2; slice WS-L2.4) once the
+    /// frame it names has returned: `Process.level0_off` lowered by the suppression's one count.
+    /// Asked at the head of a send's candidacy while `level0_off` is not 0, out of line.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn level0_chain_suppression_over(&self, process: &mut Process) {
+        let ended = process.level0.as_deref().is_some_and(|table| {
+            table
+                .exhaustion_frame()
+                .is_some_and(|frame| !process.is_live(frame))
+                && table.set_exhaustion_frame(None).is_some()
+        });
+        if ended {
+            process.level0_off = process.level0_off.saturating_sub(1);
+        }
+    }
+
+    /// F.2's application class (ADR-028; the fault-injection build; slice WS-L2.4): an application
+    /// allocation of `process` — its own, in ordinary execution, no chain open — while the check a
+    /// release armed is pending takes it, lifts the candidacy suppression it imposed and asks the
+    /// governor at `afterLevel0EffectPublished` for the application class. Answers whether the
+    /// allocation must behave as an allocator failure, which the allocating primitive's send
+    /// signals as the ordinary `ResourceExhausted` at its logical position — after the published
+    /// prefix, retracting nothing. A shell's allocation, and one an open chain's segment makes,
+    /// leave the check armed.
+    #[cfg(feature = "fault-injection")]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn level0_application_check(&self, process: &mut Process) -> bool {
+        if process.kind.is_shell() || process.level0_chain_open() {
+            return false;
+        }
+        if !process
+            .level0
+            .as_deref()
+            .is_some_and(Level0Table::take_application_check)
+        {
+            return false;
+        }
+        process.level0_off = process.level0_off.saturating_sub(1);
+        self.ledger
+            .check(
+                InjectionPoint::AfterLevel0EffectPublished,
+                AllocationClass::Application,
+                FaultOperation::Any,
+            )
+            .is_err()
+    }
+
+    /// F.1's mandatory resources of the segment slot `slot`'s issue opens (ADR-028 B.3, B.4,
+    /// F.1; slices WS-L2.1, WS-L2.4), secured before anything is issued: the label's id and, at
+    /// the chain's opening, the record's id; the record itself — the process's spare, made now
+    /// when it has none (a `Box`, whose allocation Rust's standard library makes infallible: once
+    /// per process, kept in the spare after its first chain) —; the layer's room in the record's
+    /// layer stack; and the slot's rewind point — the issuing frame's temporaries and the operands
+    /// from the receiver up, the send's `arity` arguments on the stack's top
+    /// ([`Level0Table::reserve_snapshot`]). `None` when any cannot be had: the send runs inline
+    /// (§23.7.7, J.3: speculation constrained, never a failure).
+    pub(crate) fn level0_chain_secure(
+        &mut self,
+        process: &mut Process,
+        table: &Level0Table,
+        slot: u8,
+        frame: usize,
+        arity: usize,
+    ) -> Option<(AttemptId, Option<AttemptId>)> {
+        let label = self.world.next_attempt_id()?;
+        let open = process.level0_chain_open();
+        let record = if open {
+            None
+        } else {
+            Some(self.world.next_attempt_id()?)
+        };
+        let height = process.stack.len() - arity - 1;
+        let temps = height - process.frames[frame].base as usize;
+        let chain = match record {
+            None => process.attempt.as_deref_mut()?,
+            Some(id) => process
+                .level0_spare
+                .get_or_insert_with(|| {
+                    Box::new(Attempt::new(
+                        id,
+                        FrameRef::default(),
+                        0,
+                        0,
+                        0,
+                        EntryCheckpoint::default(),
+                    ))
+                })
+                .as_mut(),
+        };
+        chain.layers.try_reserve(1).ok()?;
+        table
+            .reserve_snapshot(slot, temps, arity + 1)
+            .then_some((label, record))
     }
 
     /// The slot of the first unreleased segment (D.5's frontier): the earliest live slot in issue
@@ -574,6 +798,8 @@ impl Interpreter {
     ) -> Result<(), RecoverCause> {
         let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
         let epoch = self.code_epoch();
+        #[cfg(feature = "level0-trace")]
+        let pid = process.pid;
         let Process {
             attempt, authority, ..
         } = process;
@@ -642,6 +868,10 @@ impl Interpreter {
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.released, 1);
         bump(&counters.writes_released, written as u64);
+        // ADR-028 K.2: the measuring build's trace recorder places the segment's pending events
+        // here, at its release (never shipped).
+        #[cfg(feature = "level0-trace")]
+        crate::level0_trace::released(self, pid, layer);
         Ok(())
     }
 
@@ -725,7 +955,7 @@ impl Interpreter {
                 self.level0_restore(process, table, slot);
                 if table.state(slot) == Level0State::Dropped {
                     table.free(slot);
-                } else if cause == RecoverCause::Barrier {
+                } else if matches!(cause, RecoverCause::Barrier | RecoverCause::Exhausted) {
                     // The frontier's attempt still without an outcome: dropped, and its send
                     // executed inline once.
                     self.level0_abandon(heap, table, slot, DropCause::Cancelled);
@@ -741,6 +971,7 @@ impl Interpreter {
             RecoverCause::Epoch => Some(&counters.recovered_by_epoch),
             RecoverCause::Authority => Some(&counters.recovered_by_authority),
             RecoverCause::Cancelled => Some(&counters.recovered_by_cancellation),
+            RecoverCause::Exhausted => Some(&counters.recovered_by_exhaustion),
             RecoverCause::Barrier => None,
         };
         if let Some(by) = by {
@@ -819,6 +1050,10 @@ impl Interpreter {
         if !process.level0_chain_open() {
             return;
         }
+        // ADR-028 K.2: the measuring build's trace recorder drops the unreleased segments'
+        // pending events (never shipped).
+        #[cfg(feature = "level0-trace")]
+        crate::level0_trace::closed(self, process.pid);
         self.level0_chain_count(process);
         self.detach_attempt(heap, process);
         let Some(mut chain) = process.attempt.take() else {

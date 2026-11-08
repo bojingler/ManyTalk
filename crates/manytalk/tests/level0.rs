@@ -218,6 +218,96 @@ fn a_barrier_inside_a_primitive_is_resolved_and_never_signalled_or_repeated() {
     }
 }
 
+/// ADR-028 F.2 (slice WS-L2.4; §27.6.10 row 6): an admission failure injected right after the
+/// first release of `ConformanceLevel0ExhaustionTest`'s two-segment chain recovers the second
+/// segment (`recoveredByExhaustion`) and re-executes it inline; the same call after the governor's
+/// extent opens a chain again — the suppression ended with the issuing frame's return.
+#[cfg(feature = "fault-injection")]
+const ADMISSION: &str = "| x y r2 fired before after var r1 | x := SharedStorage size: 1 initial: 0. \
+     y := SharedStorage size: 1 initial: 0. before := RuntimeDiagnostics levelZero. \
+     fired := RuntimeFaultInjection failAt: #afterLevel0EffectPublished class: #admission nth: 1 \
+     during: [ r1 := ConformanceLevel0ExhaustionTest twoSegmentsIncrementing: x and: y ]. \
+     after := RuntimeDiagnostics levelZero. \
+     r2 := ConformanceLevel0ExhaustionTest twoSegmentsIncrementing: x and: y. \
+     { fired. r1. r2. x at: 1. y at: 1. (after at: 24) - (before at: 24). \
+     (RuntimeDiagnostics levelZero at: 16) - (after at: 16) }";
+
+/// The application class: the continuation's next allocation fails as `ResourceExhausted` after the
+/// published prefix, and the same call after the governor's extent allocates — the check taken
+/// once, its suppression lifted.
+#[cfg(feature = "fault-injection")]
+const APPLICATION: &str = "| x y later fired var outcome | x := SharedStorage size: 1 initial: 0. \
+     y := SharedStorage size: 1 initial: 0. \
+     fired := RuntimeFaultInjection failAt: #afterLevel0EffectPublished class: #application nth: 1 \
+     during: [ outcome := [ ConformanceLevel0ExhaustionTest twoSegmentsIncrementing: x and: y \
+     thenAllocating: 64 ] on: ResourceExhausted do: [ :error | error return: #exhausted ] ]. \
+     later := ConformanceLevel0ExhaustionTest twoSegmentsIncrementing: x and: y thenAllocating: 8. \
+     { fired. outcome. later. x at: 1. y at: 1 }";
+
+/// F.2, J.3: the re-execution after the exhaustion runs inline with candidacy suppressed — the
+/// suffix's third candidate send issues no segment again (three at most) —, the released write and
+/// the suffix's each made once.
+#[cfg(feature = "fault-injection")]
+const SUFFIX: &str = "| x y fired before after var r | x := SharedStorage size: 1 initial: 0. \
+     y := SharedStorage size: 1 initial: 0. before := RuntimeDiagnostics levelZero. \
+     fired := RuntimeFaultInjection failAt: #afterLevel0EffectPublished class: #admission nth: 1 \
+     during: [ | f g h | f := Level0Fixture slowPure: 1. x at: 1 put: (x at: 1) + 1. \
+     g := Level0Fixture slowPure: 2. y at: 1 put: (y at: 1) + 1. h := Level0Fixture slowPure: 3. \
+     r := f + g + h ]. after := RuntimeDiagnostics levelZero. \
+     { fired. r. x at: 1. y at: 1. (after at: 16) - (before at: 16). \
+     (after at: 24) - (before at: 24) }";
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn an_exhaustion_after_a_release_keeps_the_prefix_and_ends_its_suppression_with_its_frame() {
+    // ADR-028 F.1, F.2: under `--level0=broad` on both executors in the fault-injection build,
+    // the released increment stands once and the suffix's is made once, inline (x and y 1 after
+    // the first call, 2 after the second); no failure reaches the program, which answers 3 both
+    // times; the recovery is counted under its cause, and the second call opens segments again.
+    // The application class fails the allocation inside the governor's extent only.
+    let Some(image) = kernel("exhaustion") else {
+        return;
+    };
+    for flags in [
+        &["--level0=broad"][..],
+        &["--level0=broad", "--parallel"][..],
+    ] {
+        let answer = run(&image, flags, ADMISSION);
+        let fields: Vec<&str> = answer
+            .trim_start_matches("#(")
+            .trim_end_matches(')')
+            .split_whitespace()
+            .collect();
+        assert_eq!(
+            fields[..5],
+            ["true", "3", "3", "2", "2"],
+            "{flags:?}: {answer}"
+        );
+        let exhausted: u64 = fields[5].parse().unwrap();
+        let segments: u64 = fields[6].parse().unwrap();
+        assert!(exhausted >= 1, "recoveredByExhaustion {flags:?}: {answer}");
+        assert!(
+            segments >= 1,
+            "a chain after the suppression {flags:?}: {answer}"
+        );
+        assert_eq!(
+            run(&image, flags, APPLICATION),
+            "#(true #exhausted #(3 8) 2 2)",
+            "{flags:?}"
+        );
+        let answer = run(&image, flags, SUFFIX);
+        let fields: Vec<&str> = answer
+            .trim_start_matches("#(")
+            .trim_end_matches(')')
+            .split_whitespace()
+            .collect();
+        assert_eq!(fields[..4], ["true", "6", "1", "1"], "{flags:?}: {answer}");
+        let segments: u64 = fields[4].parse().unwrap();
+        assert!(segments <= 3, "no segment re-issued {flags:?}: {answer}");
+        assert_eq!(fields[5], "1", "recoveredByExhaustion {flags:?}: {answer}");
+    }
+}
+
 #[test]
 fn without_the_flag_nothing_is_a_candidate() {
     // ADR-022 A.4, F.6: a flag-off session never runs the `Level0` mode.

@@ -2861,6 +2861,35 @@ guarded kernels rewinding the long prefix, the corpus methods over their four pa
 (the gate runs it under `--workers 1`). They run since WS-L1.2's `withoutLevelZeroDo:` merged;
 across sessions, `tools/level0_diff.py workloads` compares the same digests.
 
+**Broader Level 0's kinds** (ADR-028 K.3; slice WS-D9.2). `Level0Workload seed: N kinds: anArray`
+runs the chain kinds the Array names, in its order, in place of F.3's families (`seed:` alone keeps
+them, its digest unchanged): `#stores` — four independent pure sends, the segments between them
+storing into an ordinary object's instance variable, a `var` cell through its block and an Array the
+family made, owned stores in place under the undo log, each segment released —, `#shared` — three
+sends, the segments between them reading a `SharedStorage` cell the family made and writing others,
+one process, every release succeeding — and `#recovered` — `Level0Kernels sumTo:thenDatumOf:`,
+whose attempt a guard drops, with its segment storing into an ordinary object and an Array and
+buffering a shared write, so that the recovery replays the undo log and truncates the redo buffer
+and the read set. Each family makes no block of its own, so that its frame stays unmaterialised and
+its temporaries are the segments' rewind points (C.1). `Level0WorkloadTest` compares each kind's
+digest with `withoutLevelZeroDo:`'s and asserts that segments opened, and
+`Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds` the three on one
+worker; across sessions `level0_diff.py workloads --form broad --expression '(Level0Workload seed:
+{seed} kinds: #(#stores #shared #recovered)) digest'`.
+
+**The interfering workload** (K.3; corpus choice). `Level0InterferenceWorkload seed: N` is a value
+whose `violations` runs chains and writers — each a `Task` named for its role — over three or four
+cells, each a `SharedStorage` of its own, every written value a unique SmallInteger encoding the
+writer, the program point and the iteration (never the cells' initial 0), and answers the
+violations of four invariants every reference execution keeps whatever its interleaving: every
+value read was written to that location, or is its initial 0, and no read finds the 0 again after a
+written value; a process's successive reads of one location never go back in one writer's sequence
+of writes to it (coherence); no value is written twice; and every location's final value is the
+last value its writer wrote to it. Its outcomes differ legally from run to run (§21.5), so no digest
+is compared: `Level0WorkloadTest >> testTheInterferingWorkloadKeepsItsInvariants` runs seeds 1 to 4
+under either executor and over the runner's seeds — the stage-8 gate's broad soak over 1..N —, and
+the trace check (K.2) checks the same run's log under the deterministic form.
+
 ### The differential check
 
 `tools/level0_diff.py` (ADR-022 F.2–F.4, K.4; slice WS-D8.2) compares a program's or a test's
@@ -2874,7 +2903,15 @@ python3 tools/level0_diff.py tests [--filter TEXT]... [--seed N | --seeds A..B] 
                                    # runs the oracle, --reference --level0, --parallel --level0
 python3 tools/level0_diff.py workloads [--seeds A..B] [--workers N]... [--expression TEMPLATE]
                                    # (Level0Workload seed: N) digest under manytalk run per seed
+python3 tools/level0_diff.py trace [LOG...] [--manytalk BIN] [--image IMG] [--seeds A..B] \
+    [--filter TEXT]... [--out DIR]   # broader Level 0's trace check (ADR-028 K.2)
 ```
+
+Since slice WS-D9.2 `tests` and `workloads` take `--form restricted|broad`, repeatable — the flagged
+runs under `--level0` or `--level0=broad`, each against the one oracle; `restricted` alone by
+default, so the stage-7 gate compares what it compared — and `results` takes the broad runs'
+files as pairs like any other (a test that runs only under `--level0=broad` skips in the oracle
+with "needs manytalk --level0=broad …", which does not bind).
 
 - **Outcomes.** Every test of a pair's flagged files has the status of the oracle files' worst
   outcome and, the seed prefix `[seed N]` dropped, its failure's or skip's message. Two oracle skips
@@ -2893,10 +2930,40 @@ python3 tools/level0_diff.py workloads [--seeds A..B] [--workers N]... [--expres
   the session the later ones run in, so a test is listed only when it held still in both kinds of
   run.
 - **Required passes** (`--require-passing Level0WorkloadTest`): K.4's "every Level0WorkloadTest
-  passing", their digests compared inside them.
+  passing", their digests compared inside them — every one the file's form runs: a leg flagged
+  `broad` skips under `--level0` with "needs manytalk --level0=broad …" and is not required there
+  (slice WS-D9.2).
 - **Workloads.** The digest under the flag — `--reference --level0` and, on `--workers 1` and the
-  default count, `--parallel --level0` — is the oracle's for every seed; every flagged run
-  accepted or dropped an attempt (never vacuous), and the oracle considered no candidate (F.6).
+  default count, `--parallel --level0`, and with `--form broad` the same under `--level0=broad` —
+  is the oracle's for every seed; every flagged run accepted or dropped an attempt, and under
+  `--level0=broad` opened a segment (never vacuous), and the oracle considered no candidate (F.6).
+- **The trace check** (`trace`; ADR-028 K.2, slice WS-D9.2). The never-shipped build `cargo build
+  --release --features level0-trace -p manytalk` (`mt_interp::level0_trace`) records, under the
+  reference executor — one worker, so the recording order is the execution's —, every access of the
+  cells of each `SharedStorage` created during the command, in projection order: the cells' `init`
+  at the creation; an ordinary read or write at its execution, by every process; a chain's read
+  before its first buffered write at its execution too (D.3 step 2), and every later read and every
+  write of a segment at its release, in program order; nothing of a recovered segment. Each event
+  is a line `PID SEQ KIND LOCATION VALUE AT` of the file `MANYTALK_LEVEL0_TRACE` names — the
+  sequence a per-process counter taken at the access and carried to the release, so that a
+  recovered segment's numbers are skipped; the location the storage's identity hash and the cell's
+  index; the value a SmallInteger's, another immediate's bits or a referent's identity hash; `AT`
+  `exec` or `release`. The check: every read returns the latest earlier `write` or `init` of its
+  location (a read of a location without one is an error, not "initial"); every process's sequence
+  numbers increase through the log (program order, §23.7.2); no value is written twice to a
+  location (the trace workloads write unique values, so a repeated write shows); a `final` value is
+  its location's last write; and some event was placed at a release (never vacuous). Without `LOG`
+  the command runs the trace selection — `LevelZeroPrefixTest`, `Example20Level0SuffixRecovery`
+  and the interfering workload's leg — under the binary (`target/l0t/release/manytalk` by default)
+  with `--reference --level0=broad` over the seeds and checks its log; its last line is
+  `level0_diff: trace check passed: …` or `… FAILED: …`. Under the parallel executor nothing is
+  recorded and the log says so: there the interfering workload checks its own invariants. Seeded
+  for the slice (never committed), a release without its validation — the whole-chain validation
+  and the release's own both skipped — failed five scripted tests of the selection and the trace
+  check, 317 events over seeds 1..5, most of them the interfering workload's, whose own invariants
+  held: the log sees a stale read that no value-level invariant does. With the release's own
+  validation alone skipped every check passed: the resolution re-executed after a held
+  `#level0Published` validates the whole chain again (D.1 as built) and recovered the segment.
 
 Exit 0 when nothing disagrees, 1 on a disagreement (each printed `level0_diff: DISAGREEMENT …`),
 2 on invalid input. `tools/tests/test_level0_diff.py` runs it over the fixture
@@ -3013,11 +3080,16 @@ test the plan flags `broad` may in the oracle's run:
 
 | Skip reason (`needs … (ADR-028 O)`) | Tests | Of |
 |---|---:|---|
-| `WS-L2.1` | 9 | `LevelZeroPrefixTest`: F-34.3-127 (1), F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) |
-| `WS-L2.1, WS-L2.4` | 2 | `ConformanceLevel0ExhaustionTest`: X-27.6.10-06's two legs, which F-34.3-142 lists with the seven other rows' tests |
-| `WS-L2.1, WS-D9.2` | 26 | `Example20Level0SuffixRecovery` (2); the not-rows: `Level0SegmentTest` (17), `Level0ProgressTest`'s handshake and one worker (2), `Level0WorkloadTest`'s chain kinds and interfering workload (4), `Level0DiagnosticsTest`'s chain counts (1) |
 | `WS-L2.1, WS-L2.3, WS-D9.2` | 1 | `Level0ProgressTest`'s busy writer (the recovery lessons, J.4 item 2) |
 | `WS-L2.3` | 1 | `Level0DiagnosticsTest`'s `resetLevelZeroPredictor` (J.4 item 3, R.1) |
+
+WS-L2.1 removed the nine lines `needs WS-L2.1` of `LevelZeroPrefixTest` — F-34.3-127 (1),
+F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2 the twenty-six
+`needs WS-L2.1, WS-D9.2` of `Example20Level0SuffixRecovery` (2) and of the not-rows:
+`Level0SegmentTest` (17), `Level0ProgressTest`'s handshake and one worker (2),
+`Level0WorkloadTest`'s chain kinds and interfering workload (4), `Level0DiagnosticsTest`'s chain
+counts (1); WS-L2.4 the two `needs WS-L2.1, WS-L2.4` of `ConformanceLevel0ExhaustionTest`,
+X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests.
 
 The Rust legs are ignored tests naming WS-L2.1 (`#[ignore = "needs WS-L2.1 (ADR-028 O): …"]`), each
 recording what it asserts: `crates/mt-conformance/tests/level0_rows.rs`' five chain legs and
@@ -3133,7 +3205,19 @@ interfering workload's invariants (`Level0InterferenceWorkload`, WS-D9.2's);
 under `--level0=broad` on both executors over seeds, every outcome the oracle's, `restricted`
 unchanged but for WS-L2.3's predictor, and the flag off unchanged (K.5). `scripts/check.sh` runs
 `Conformance-LevelZero` under `--level0=broad` on both executors since slice WS-D9.1 (N.5), beside
-`--level0`'s run.
+`--level0`'s run, and since slice WS-D9.2 lints the `level0-trace` build.
+
+WS-D9.2 filled them against the chain as built (ADR-028's notes of slice WS-D9.2): every leg binds
+its checkpoints to its issuing process's role and reads its order from the role's region
+(`passesOf:`), never a Level 0 name's global occurrences or `Checkpoint await:` of one — under
+`--level0=broad` every process's resolutions arrive at the chain's checkpoints (WS-L2.1's finding
+2) —, starts another process by a note the script orders after the owner's checkpoint, and asserts
+the session's counts as growth only. A handler's protected block keeps the callee's result in its
+own temporary: a deferred result stored into a heap `Context` is a barrier that resolves the chain
+at once (WS-L2.1's finding 9). The torn-view leg asserts what every reference execution keeps — a
+reading of the second cell never older than the first's —, since outside a transaction two reads
+are two ordinary events between which a commit may fall; where a released segment's reads stand is
+the trace check's.
 
 ### The stage-8 gate
 
