@@ -2532,6 +2532,7 @@ under `--level0=broad` only; nothing else a program can observe.
    page's line "Broader Level 0 (serve --level0=broad): … candidate sends, … attempts issued, …",
    the badge shown, every check of `attempts.level0` and `attempts.level0_rendering` true; the
    standard `--attempts` and default legs (`--level0`) pass as before.
+
 **Suite counts** (release binaries of the slice's tree, each over an image it built; the base's
 from M9.0's notes, the same tree): the slice adds one SUnit test, the fault-injection one of item 4,
 skipped without the feature.
@@ -2543,8 +2544,8 @@ skipped without the feature.
 | fault injection, off | 1817: 1770 passed, 47 skipped | 1818: 1771 passed, 47 skipped |
 
 The workspace's tests gain three: `mt-ledger`'s two of item 1, `mt-interp`'s one of item 3 (its
-integration tests); the tool tests five (`ConsoleProblemsTest`'s three, the held leg under `broad`,
-and the rendering's `broad` departure inside an existing test): 451 with 3 skipped.
+integration tests); the tool tests four (`ConsoleProblemsTest`'s three and the held leg under
+`broad`; the rendering's `broad` departure joins an existing test): 451 run, 3 skipped.
 `scripts/check.sh` on the final tree: pending (WS-L2.2's hold first, the integrator's word of 02:52).
 
 **Departures.**
@@ -2552,8 +2553,8 @@ and the rendering's `broad` departure inside an existing test): 451 with 3 skipp
    `abandon_endpoints_of` with `child_lives` as its closure and its first test with `|_| true`;
    the record alone would have changed what both assert, where the brief keeps the interleaving
    test unchanged. With item 4 every producer the runtime binds takes its step, so the second pass
-   asks about a producer only while it lives; the cost is one more lock of the slab per
-   termination that kept a record, none for the others.
+   asks about a producer only while it lives; the cost is two more holds of the slab's lock per
+   termination that kept a record (the batch read, the frees), none for the others.
 2. *Item 2's fix covers six other tests*, the same shape O.4 asks the corpus searched for; two of
    them still fail at a second run for another shape (trace counts), recorded, not changed.
 3. *Item 3 under both executors*, as "the doit process's own steps" reads, though ADR-024's finding
