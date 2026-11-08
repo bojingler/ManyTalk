@@ -14,6 +14,60 @@ import stage_plan
 
 STAGE3 = stage_plan.vocabulary(3)
 
+# ADR-028 N.2, N.3 (slice WS-D9.1): the stage-8 skeletons. Every test of these classes is one of
+# stage 8's — a row's test or a not-row's —, and in the three classes of stage 7 that gained legs
+# the stage-8 tests are the ones named; the stage-7 check counts the others.
+STAGE8_CLASSES = (
+    "Conformance-LevelZero/LevelZeroPrefixTest.class.st",
+    "Conformance-LevelZero/Level0SegmentTest.class.st",
+    "Conformance-Exhaustion/ConformanceLevel0ExhaustionTest.class.st",
+    "Examples-ProgrammingModel/Example20Level0SuffixRecovery.class.st",
+)
+STAGE8_LEGS = {
+    "Conformance-LevelZero/Level0ProgressTest.class.st": (
+        "testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed",
+        "testABufferedWriteReachesAPollingPeer",
+        "testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds",
+    ),
+    "Conformance-LevelZero/Level0WorkloadTest.class.st": (
+        "testTheStoresKindAnswersTheOraclesDigest",
+        "testTheSharedKindAnswersTheOraclesDigest",
+        "testTheRecoveredKindAnswersTheOraclesDigest",
+        "testTheInterferingWorkloadKeepsItsInvariants",
+    ),
+    "Conformance-LevelZero/Level0DiagnosticsTest.class.st": (
+        "testTheChainsCountsAgreeAndCountAReleasedSegment",
+        "testResetLevelZeroPredictorMakesASuppressedMethodACandidateAgain",
+    ),
+}
+TEST_HEADER_RE = re.compile(r"^\w+ >> (test\w+) \[$", re.MULTILINE)
+
+
+def test_methods(path) -> dict[str, list[str]]:
+    """The test methods of a Tonel class file, by selector: each method's statements, the comments
+    and the temporaries and pragma lines left out, one per line."""
+    text = path.read_text(encoding="utf-8")
+    methods: dict[str, list[str]] = {}
+    headers = list(TEST_HEADER_RE.finditer(text))
+    for index, header in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
+        body = re.sub(r'"[^"]*"', "", text[header.end():end].split("\n{ #category")[0])
+        methods[header.group(1)] = [line.strip() for line in body.splitlines()
+                                    if line.strip() and not line.strip().startswith(("<", "|"))]
+    return methods
+
+
+def stage8_tests() -> dict[str, list[str]]:
+    """Every stage-8 test, ``Class>>selector`` (the file's stem as the class), with its statements."""
+    tests: dict[str, list[str]] = {}
+    for name in STAGE8_CLASSES + tuple(STAGE8_LEGS):
+        path = REPO / "corpus" / name
+        methods = test_methods(path)
+        selectors = STAGE8_LEGS.get(name, tuple(methods))
+        for selector in selectors:
+            tests[f"{path.name.removesuffix('.class.st')}>>{selector}"] = methods.get(selector, [])
+    return tests
+
 
 def actor_entry(id_: str, form: str = "sunit", **overrides) -> dict:
     """A well-formed stage-3 entry."""
@@ -261,14 +315,22 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # ran; slice WS-D8.2 filled the workloads, added Level0WorkloadTest's four family tests
         # and removed the last lines, the three that named it with the four new ones: every one
         # of the 47 runs.
+        # Since slice WS-D9.1 the package holds stage 8's skeletons too (ADR-028 N.2, N.3), which
+        # CommittedStage8PlanTests checks: the 47 here are stage 7's.
         package = REPO / "corpus" / "Conformance-LevelZero"
+        stage8 = set(stage8_tests())
         tests = 0
         running = 0
         for path in sorted(package.glob("*Test.class.st")):
+            if f"Conformance-LevelZero/{path.name}" in STAGE8_CLASSES:
+                continue
             text = path.read_text(encoding="utf-8")
             for method in re.split(r"\n\{ #category : #tests \}\n", text)[1:]:
-                tests += 1
                 header, _, body = method.partition("\n")
+                selector = re.match(r"\w+ >> (\w+)", header).group(1)
+                if f"{path.name.removesuffix('.class.st')}>>{selector}" in stage8:
+                    continue
+                tests += 1
                 code = re.sub(r'"[^"]*"', "", body)
                 statements = [line.strip() for line in code.splitlines()
                               if line.strip() and not line.strip().startswith(("<", "|"))]
@@ -338,25 +400,117 @@ class CommittedStage7PlanTests(unittest.TestCase):
 
 
 class CommittedStage8PlanTests(unittest.TestCase):
-    """ADR-028 N.1, N.2, O.3: slice M9.0 adds the stage-8 vocabulary and commits an empty plan,
-    which WS-D9.1 fills in M9's round 1 with the eight rows' skeletons; until then every stage-8
-    row of the matrix is reported as unplanned."""
+    """ADR-028 N.1, N.2, O.3: slice M9.0 added the stage-8 vocabulary and committed an empty plan;
+    WS-D9.1 planned the eight rows in M9's round 1 — F-34.3-127 to F-34.3-130 and R-23.7.5-01
+    (LevelZeroPrefixTest), X-27.6.10-06 and the row over rows F-34.3-142
+    (ConformanceLevel0ExhaustionTest with the seven other rows' tests of §27.6.10) and E-33.6-20
+    (Example20Level0SuffixRecovery) —, each running only under --level0=broad (level0, broad), the
+    interleaving rows in the deterministic form, their tests skeletons linked by conformance_sync.py:
+    every row planned, none passing before the stage-8 gate records it (A.4, N.4)."""
 
     ROWS = ["E-33.6-20", "F-34.3-127", "F-34.3-128", "F-34.3-129", "F-34.3-130", "F-34.3-142",
             "R-23.7.5-01", "X-27.6.10-06"]
+    ORDERS = {
+        "F-34.3-127": ["interferenceAfterValidation"],
+        "F-34.3-128": ["interferenceAfterRelease", "dropAfterRelease"],
+        "F-34.3-129": ["writeAfterEstablishedRead"],
+        "F-34.3-130": ["cancellationDuringResolution"],
+        "R-23.7.5-01": ["normativeTransition"],
+        "E-33.6-20": ["depositAfterPublishedBalance"],
+    }
+    # N.2's four ambiguity entries.
+    AMBIGUOUS = ["F-34.3-130", "F-34.3-142", "X-27.6.10-06", "R-23.7.5-01"]
+    # N.2: the slice that merges a test's last mechanism removes its line — WS-L2.1 the prefix
+    # rows', WS-L2.4 row 6's, WS-D9.2 the example's and the not-rows' (with WS-L2.3 where a leg
+    # needs the predictor's lessons or its reset).
+    SKIPS = {
+        "self skip: 'needs WS-L2.1 (ADR-028 O)'.": 9,
+        "self skip: 'needs WS-L2.1, WS-L2.4 (ADR-028 O)'.": 2,
+        "self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.": 26,
+        "self skip: 'needs WS-L2.1, WS-L2.3, WS-D9.2 (ADR-028 O)'.": 1,
+        "self skip: 'needs WS-L2.3 (ADR-028 O)'.": 1,
+    }
 
-    def test_the_committed_plan_is_empty_and_every_stage8_row_unplanned(self):
+    # E-33.6-20's oracle half runs in every session, inside withoutLevelZeroDo:.
+    EVERY_SESSION = {"Example20Level0SuffixRecovery>>testTheReferenceExecutionAnswersTheSame"}
+
+    def test_the_committed_plan_matches_the_committed_matrix(self):
         rows = stage_plan.load_plan(REPO / "conformance" / "stage8-plan.toml")
-        self.assertEqual(rows, [])
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage8 = stage_plan.vocabulary(8)
         stage_ids = [r.id for r in reqs if r.stage == 8]
         self.assertEqual(sorted(stage_ids), self.ROWS)
-        self.assertEqual({r.status for r in reqs if r.stage == 8}, {"missing"})
-        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(8))
-        self.assertEqual(problems, [f"{rid}: stage-8 row without a plan entry" for rid in stage_ids])
-        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "8", "--check"])
-        self.assertEqual(code, 1)
-        self.assertIn("stage_plan: 8 problem(s)", err)
+        tests = {r.id: list(r.tests) for r in reqs if r.stage == 8}
+        self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage8, tests), [])
+        plan = {r["id"]: r for r in rows}
+        self.assertEqual(sorted(plan), self.ROWS)
+        for rid, row in plan.items():
+            with self.subTest(row=rid):
+                self.assertIs(row.get("level0"), True)
+                self.assertIs(row.get("broad"), True)
+                self.assertEqual(row["streams"], ["WS-L", "WS-D9"])
+                self.assertEqual(row["blocked_by"][0].split(":")[0], "WS-L2.1")
+                self.assertEqual(bool(row.get("ambiguity")), rid in self.AMBIGUOUS)
+                if rid in self.ORDERS:
+                    self.assertEqual(row["form"], "interleaving")
+                    self.assertEqual(row["orders"], self.ORDERS[rid])
+                    self.assertIs(row.get("deterministic"), True)
+                    self.assertGreaterEqual(len(tests[rid]), len(self.ORDERS[rid]))
+                else:
+                    self.assertEqual(row["form"], "fault-injection")
+                    self.assertEqual(row["injection"], {"point": "afterLevel0EffectPublished",
+                                                        "class": "admission"})
+                    self.assertNotIn("deterministic", row)
+        self.assertEqual({r.id: r.status for r in reqs if r.stage == 8},
+                         {rid: "planned" for rid in self.ROWS})
+        prefix = "Conformance-LevelZero.LevelZeroPrefixTest>>"
+        for rid in ("F-34.3-127", "F-34.3-128", "F-34.3-129", "F-34.3-130", "R-23.7.5-01"):
+            self.assertEqual(plan[rid]["package"], "Conformance-LevelZero")
+            self.assertTrue(all(t.startswith(prefix) for t in tests[rid]), rid)
+        self.assertEqual(len(tests["F-34.3-130"]), 4)
+        self.assertEqual(tests["X-27.6.10-06"], [
+            "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix",
+            "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt"])
+        self.assertTrue(all(t.startswith("Examples-ProgrammingModel.Example20Level0SuffixRecovery>>")
+                            for t in tests["E-33.6-20"]))
+        # F.3: F-34.3-142's tests are the eight rows' tests, its Rust companion row 5's.
+        rows_of_27_6_10 = [r for r in reqs if r.id.startswith("X-27.6.10-")]
+        self.assertEqual(len(rows_of_27_6_10), 8)
+        self.assertEqual(sorted(tests["F-34.3-142"]), sorted({t for r in rows_of_27_6_10 for t in r.tests}))
+        self.assertEqual(plan["F-34.3-142"]["companions"], ["mt-conformance::lease_rows::nested_return_allocates_nothing"])
+        report = stage_plan.render_report(rows, stage8)
+        self.assertIn("8 stage-8 rows planned", report)
+        self.assertIn("Flagged broad: 8", report)
+        self.assertIn("Flagged deterministic: 6", report)
+        code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "8", "--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("8 plan entries match the 8 stage-8 rows", out)
+
+    def test_every_stage8_test_skips_until_the_slices_it_names(self):
+        # ADR-028 N.2 (skeletons first; ADR-022 K.2's practice): every stage-8 test — the rows' and
+        # the not-rows' of N.3 — is written with its assertions and skips at its start, on one
+        # line, naming the slices it waits for in merge order, with ADR-028's section O, until the
+        # slice that merges the last of them removes the line; a test whose line is gone checks the
+        # flag first. Counts per line, which each slice that removes lines updates.
+        allowed = re.compile(r"^self skip: 'needs (WS-L2\.1|WS-L2\.3)(, WS-L2\.[34])?(, WS-D9\.2)? "
+                             r"\(ADR-028 O\)'\.$")
+        skips: Counter[str] = Counter()
+        tests = stage8_tests()
+        for name, statements in tests.items():
+            with self.subTest(test=name):
+                self.assertTrue(statements, f"{name}: no such test")
+                first = statements[0]
+                if first.startswith("self skip:"):
+                    self.assertRegex(first, allowed)
+                    skips[first] += 1
+                    first = statements[1]
+                if name in self.EVERY_SESSION:
+                    continue
+                self.assertTrue(first.startswith(("self requireBroadLevelZero", "self requireLevelZero",
+                                                  "RuntimeDiagnostics levelZeroMode == #broad")),
+                                f"{name} checks the flag first: {first}")
+        self.assertEqual(dict(skips), self.SKIPS)
+        self.assertEqual(len(tests), 39)
 
     def test_the_stage8_vocabulary(self):
         # N.1: nine facilities; the Level 0 package, the exhaustion package (row 6 of §27.6.10),
