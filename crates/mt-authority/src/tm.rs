@@ -554,6 +554,24 @@ impl ReadSet {
         Ok(())
     }
 
+    /// Forgets every location the dedup filter remembers, keeping the entries (ADR-028 C.2; slice
+    /// WS-L2.1): at every issue of broader Level 0's chain, so that a location an earlier segment
+    /// read is recorded again in the later segment's range, and at the chain's first buffered
+    /// shared write, so that a location read before that write and read again after it is
+    /// recorded again above the write's mark, where the release validates it (the re-check's
+    /// finding 15). Allocation-free.
+    pub fn clear_filter(&mut self) {
+        self.filter = [EMPTY; READ_FILTER_WAYS];
+    }
+
+    /// Drops the entries from `len` on, and the filter (ADR-028 D.4 step 2; slice WS-L2.1): a
+    /// recovered segment's reads go with it. Allocation-free; a `len` at or past the end drops no
+    /// entry.
+    pub fn truncate(&mut self, len: usize) {
+        self.entries.truncate(len);
+        self.clear_filter();
+    }
+
     /// Makes room for one more entry within `limit` entries, growing with `try_reserve`
     /// (ADR-020 F.6), or answers [`Conflict::Exhausted`].
     fn reserve(&mut self, limit: usize) -> Result<(), Conflict> {
@@ -919,6 +937,14 @@ impl RedoBuffer {
             self.index.fill(EMPTY);
         }
         (0..n).for_each(|k| self.index_entry(k));
+    }
+
+    /// The number of `location`'s newest entry, if any (ADR-028 C.2; slice WS-L2.1): broader Level
+    /// 0's chain asks it before a shared read, since a read that the buffer would answer from an
+    /// earlier, unreleased segment's write — an entry below the innermost layer's mark — is a
+    /// barrier.
+    pub fn newest(&self, heap: &SharedHeap, location: Location) -> Option<usize> {
+        self.find(heap, location)
     }
 
     /// The number of the location's newest entry, if any: the only one outside layers; inside
@@ -1817,6 +1843,168 @@ impl<'a> Tx<'a> {
                 }
                 _ => false,
             })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Broader Level 0's release (ADR-028 D.3, E; slice WS-L2.1: the one TM function that is WS-L's,
+// O.2, with the read set's and the redo buffer's small helpers above it)
+// ---------------------------------------------------------------------------------------------
+
+impl Tx<'_> {
+    /// The release of one segment of broader Level 0's chain (ADR-028 D.3; §22.2's global
+    /// publication, §23.7.4): the segment's buffered writes — the redo entries in `redo`, the
+    /// segment's layer of the chain record's buffer — published as **ordinary writes**, after its
+    /// reads in `reads` — the read-set entries of its range recorded after the chain's first
+    /// buffered shared write, which the caller cut the range to (D.3 step 2: a read before that
+    /// write is placed where it was made) — are validated under the locks of its writes. One step
+    /// that neither allocates nor reaches a safepoint (ADR-019 D.6's commit discipline; debug
+    /// builds enter a `NoAllocZone` around it), beside [`Tx::commit_with`]:
+    ///
+    /// 1. **lock** each distinct orec of the range's redo entries once, in buffering order, as
+    ///    `TxLocked(age)` with the chain's age — a stripe several entries share once —, as a
+    ///    commit's step 1 locks (a storage whose state records a grant and a `Granted` cell orec
+    ///    fail it, authority having changed, §4.15.6; an older holder makes it give way, B.9;
+    ///    an ordinary writer or a younger commit is waited for within the TM's wait budget);
+    /// 2. **validate** every entry of `reads`: its orec `Unlocked` at its version, or held by
+    ///    this release at the version its lock remembered — also when the range wrote nothing:
+    ///    the reads follow, in program order, writes an earlier release published after `rv`
+    ///    (§23.7.2), so they must be current now; no empty-buffer shortcut;
+    /// 3. **write back** the range's entries in buffering order (a unit whole, SeqCst);
+    /// 4. **release** every orec at `Unlocked(max(GVC + 1, v + 1))`, the clock read after the
+    ///    write-back and **never ticked** — [`NoTick`]'s rule and ADR-006 hook 1's, because these
+    ///    are ordinary writes, not a transaction's publication.
+    ///
+    /// The linearization point is the end of step 2: every orec the segment writes is held and
+    /// every read it validates is current, so the segment's ordinary events are placed together
+    /// there — segment-wide coordination (E.1). Without a write the reads are validated one after
+    /// the other with nothing held, each unchanged since its load, so they hold together at the
+    /// first check. Answers the number of entries written back. A failure in steps 1–2 releases
+    /// what it locked at the versions it carried — nothing was written — and answers
+    /// `ModeFault::Conflict` (`OlderHolder`, `AuthorityChanged`, `ValidationFailed`: the caller
+    /// recovers the segment, D.4) or `ModeFault::Cell` for a corrupt orec or a hold beyond the
+    /// wait budget. The logs are left as they are — the caller keeps the released entries below
+    /// the later segments' marks and clears the logs when the chain closes — and the code-epoch
+    /// comparison is the caller's, in the same step.
+    pub fn release_level0(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        redo: std::ops::Range<usize>,
+        reads: std::ops::Range<usize>,
+    ) -> Result<usize, ModeFault> {
+        debug_assert!(
+            self.age.is_valid(),
+            "a release locks orecs with a valid age (ADR-019 A.1), not {:?}",
+            self.age
+        );
+        let redo = redo.start.min(self.redo.entries.len())..redo.end.min(self.redo.entries.len());
+        let reads = reads.start.min(self.reads.entries.len())..reads.end.min(self.reads.len());
+        // D.6: the stripe table reached and the scratch reserved before the allocation-free step.
+        let stripes = tables.stripes();
+        self.redo.locks.clear();
+        self.redo.locks.reserve(redo.len());
+        #[cfg(debug_assertions)]
+        let _zone = mt_core::no_alloc::NoAllocZone::enter();
+        for k in redo.clone() {
+            if let Err(fault) = self.lock(stripes, heap, k) {
+                self.release_range_unchanged(heap, stripes, redo.start..k);
+                return Err(fault);
+            }
+        }
+        self.redo.locks.sort_unstable_by_key(|&(index, _)| index);
+        if !self.validate_range(tables, heap, redo.clone(), reads) {
+            self.release_range_unchanged(heap, stripes, redo);
+            return Err(ModeFault::Conflict(Conflict::ValidationFailed));
+        }
+        for entry in &self.redo.entries[redo.clone()] {
+            write_back(heap, entry);
+        }
+        // `NoTick`'s rule: the clock read after the last store, never ticked (D.3 step 4).
+        let wv = NoTick::write_version(0);
+        for entry in &self.redo.entries[redo.clone()] {
+            if let Some(orec) = shared::inline_orec(heap, entry.location) {
+                orec.store(Orec::Unlocked(wv.max(entry.locked + 1)));
+            }
+        }
+        for &(index, version) in &self.redo.locks {
+            let released = Orec::Unlocked(wv.max(version + 1));
+            stripes
+                .orec(index as usize)
+                .store(released.to_word(), Ordering::SeqCst);
+        }
+        self.redo.locks.clear();
+        Ok(redo.len())
+    }
+
+    /// Step 2 of [`Tx::release_level0`]: every read entry in `reads` still `Unlocked` at its
+    /// version, or held by this release — an entry of `redo` or a stripe of its scratch — at the
+    /// version its lock remembered. A cell's or a binding's entry is looked up among the range's
+    /// own entries, never a later segment's, which may shadow it (ADR-020 B.2's layers).
+    fn validate_range(
+        &self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        redo: std::ops::Range<usize>,
+        reads: std::ops::Range<usize>,
+    ) -> bool {
+        let me = Orec::TxLocked(self.age.0);
+        let locked = |entry: ReadEntry| -> Option<u64> {
+            match entry {
+                ReadEntry::Cell { storage, index, .. } => {
+                    let location = Location::Cell {
+                        storage,
+                        index: index as usize,
+                    };
+                    self.redo.entries[redo.clone()]
+                        .iter()
+                        .find(|e| e.location == location)
+                        .map(|e| e.locked)
+                }
+                ReadEntry::Binding { binding, .. } => {
+                    let location = Location::Binding { binding };
+                    self.redo.entries[redo.clone()]
+                        .iter()
+                        .find(|e| e.location == location)
+                        .map(|e| e.locked)
+                }
+                ReadEntry::Stripe { stripe, .. } => self
+                    .redo
+                    .locks
+                    .binary_search_by_key(&stripe, |&(index, _)| index)
+                    .ok()
+                    .map(|i| self.redo.locks[i].1),
+            }
+        };
+        self.reads.entries[reads]
+            .iter()
+            .all(|&entry| match entry.current(tables, heap) {
+                Some(Orec::Unlocked(v)) => v == entry.version(),
+                Some(orec) if orec == me => locked(entry) == Some(entry.version()),
+                _ => false,
+            })
+    }
+
+    /// Releases what a failed [`Tx::release_level0`] locked — the inline orecs of the entries in
+    /// `locked` and every stripe of the scratch — at the versions they carried: nothing was
+    /// written (D.3: "a failed release releases what it locked unchanged").
+    fn release_range_unchanged(
+        &mut self,
+        heap: &SharedHeap,
+        stripes: &StripeTable,
+        locked: std::ops::Range<usize>,
+    ) {
+        for entry in &self.redo.entries[locked] {
+            if let Some(orec) = shared::inline_orec(heap, entry.location) {
+                orec.store(Orec::Unlocked(entry.locked));
+            }
+        }
+        for &(index, version) in &self.redo.locks {
+            stripes
+                .orec(index as usize)
+                .store(Orec::Unlocked(version).to_word(), Ordering::SeqCst);
+        }
+        self.redo.locks.clear();
     }
 }
 
@@ -3609,6 +3797,83 @@ mod tests {
             a.reads.is_empty() && a.redo.is_empty(),
             "the logs are dropped"
         );
+    }
+
+    #[test]
+    fn a_level0_release_publishes_its_range_as_ordinary_writes_or_nothing() {
+        // ADR-028 D.3 (slice WS-L2.1): a chain of two segments in one record — segment 1 the
+        // redo entries 0..2 and reads 0..1, segment 2 the rest, its write of cell 1 shadowing
+        // segment 1's (ADR-020 B.2's layers). Segment 1's release publishes its own entries only,
+        // never ticks the clock, and releases above both the clock and the old versions; segment
+        // 2's read made before another process's write fails its release, which writes nothing
+        // and restores the orecs it held.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 4);
+        let mut a = Record::new(7);
+        let mut tx = a.tx();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(0)));
+        tx.write(&heap, cell(s, 1), int(11)).unwrap();
+        tx.write(&heap, cell(s, 2), int(12)).unwrap();
+        // Segment 2 begins: its layer's mark, a read filter cleared.
+        let (redo_mark, read_mark) = (tx.redo.mark(), tx.reads.len());
+        tx.reads.clear_filter();
+        let mut tx = tx.in_layer(redo_mark);
+        assert_eq!(tx.read(&tables, &heap, cell(s, 3)), Ok(int(0)));
+        tx.write(&heap, cell(s, 1), int(21)).unwrap();
+        assert_eq!(
+            tx.redo.newest(&heap, cell(s, 1)),
+            Some(2),
+            "segment 2's entry shadows segment 1's"
+        );
+        let clock = read_version();
+        let before = orec(&heap, s, 1);
+        assert_eq!(
+            tx.release_level0(&tables, &heap, 0..redo_mark as usize, 0..read_mark),
+            Ok(2)
+        );
+        assert_eq!(read_version(), clock, "a release never ticks the clock");
+        assert_eq!((value(&heap, s, 1), value(&heap, s, 2)), (int(11), int(12)));
+        let Orec::Unlocked(v1) = orec(&heap, s, 1) else {
+            panic!("released");
+        };
+        assert!(v1 > clock && Orec::Unlocked(v1) != before);
+        assert_eq!(value(&heap, s, 3), int(0), "segment 2 not published");
+        // Another process writes segment 2's read location before segment 2's release.
+        shared::write_cell(&heap, s, 3, int(99)).unwrap();
+        let held = orec(&heap, s, 1);
+        let end = tx.redo.len();
+        let reads_end = tx.reads.len();
+        assert_eq!(
+            tx.release_level0(
+                &tables,
+                &heap,
+                redo_mark as usize..end,
+                read_mark..reads_end
+            ),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed))
+        );
+        assert_eq!(
+            value(&heap, s, 1),
+            int(11),
+            "a failed release writes nothing"
+        );
+        assert_eq!(orec(&heap, s, 1), held, "its locks released unchanged");
+        // A segment without a write validates its reads all the same (D.3 step 2).
+        let mut b = Record::new(8);
+        let mut tx = b.tx();
+        tx.read(&tables, &heap, cell(s, 0)).unwrap();
+        assert_eq!(tx.release_level0(&tables, &heap, 0..0, 0..1), Ok(0));
+        shared::write_cell(&heap, s, 0, int(5)).unwrap();
+        assert_eq!(
+            tx.release_level0(&tables, &heap, 0..0, 0..1),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed))
+        );
+        // The read set's helpers: a truncation drops the entries past it.
+        tx.reads.truncate(0);
+        assert!(tx.reads.is_empty());
     }
 
     #[test]
