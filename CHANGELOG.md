@@ -72,6 +72,15 @@ from 0.1.0 on.
   the flag, their tests un-skipped and adjusted to the chain as built. The suite under
   `--level0=broad` answers the oracle's outcomes on both executors. With the flag off, and under
   `--level0`, nothing changes.
+- Slice WS-L2.3, the predictor for segments (ADR-028 J.4, R.1; its implementation notes): under
+  `--level0=broad` a segment recovered because another process wrote what it read, the code
+  changed or authority changed teaches the send that opened it, by its site — after its third
+  such lesson the site runs inline while the method's other sites still speculate —; under both
+  forms of the flag a lesson lasts until its method changes instead of until any code changes,
+  and the workers share their lessons; `RuntimeDiagnostics resetLevelZeroPredictor` starts the
+  predictor afresh, as `manytalk test` does before each test's seed under the flag and
+  `Conformance-LevelZero`'s tests at their start. A dropped callee at the frontier of a chain a
+  primitive's barrier recovers is counted as a drop. With the flag off nothing changes.
 
 ### Changed
 

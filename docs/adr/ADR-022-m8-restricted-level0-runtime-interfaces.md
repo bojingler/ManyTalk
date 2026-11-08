@@ -7432,3 +7432,12 @@ comment names the second root, the browser check names a failed resource's path 
 redacted, and `PackageManagerTest`'s growth is explained (each seed leaves the classes it removed
 or superseded linked, as ADR-021 C.6 has it); and the processes page shows N.3's Level 0 line under
 `--level0=broad` too.
+
+*Slice WS-L2.3 (2026-11-08; ADR-028's "Implementation notes of slice WS-L2.3"):* H.2's predictor as
+ADR-028 J.4 amends it, under both forms of the flag — a record keyed by the callee's identity, not
+the code epoch, so a lesson lasts until its method changes; the workers' lessons shared through a
+lock-free table in the session's `World`, merged in when a worker classifies a method; H.2's
+"per-site records (method and pc)" built as a site table beside the methods' records, which holds
+broader Level 0's recovery lessons while drops, refusals and zero-overlap runs stay the method's
+(C9.1's F8 left open); and `RuntimeDiagnostics resetLevelZeroPredictor`, which `Level0Case >>
+forgetPredictions` sends instead of moving the epoch and `manytalk test` calls before each seed.
