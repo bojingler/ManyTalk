@@ -52,6 +52,28 @@
 //! recovered segment re-executes inline, so every resolution advances the frontier or reaches the
 //! reference outcome of an inline re-execution (J.1).
 //!
+//! # The mandatory resources and row 6 of §27.6.10 (F; slice WS-L2.4)
+//!
+//! §23.7.7's mandatory resources are secured before the effect each serves, so that the runtime
+//! never publishes an effect whose continuation it cannot preserve (F.1): the segment's label, at
+//! the chain's opening the record (the process's spare), the layer's room and the slot's rewind
+//! point before the issue (`Interpreter::level0_chain_secure`: what cannot be had makes the send
+//! inline), and every log entry before its access — the undo log's before an owned store, the redo
+//! buffer's and its index's before a shared write, the read set's inside `Tx::read` (ADR-020 F.6)
+//! —, an entry that cannot be had making the access a barrier, as the cap
+//! [`crate::level0::LEVEL0_CHAIN_ENTRIES`] does (B.4). A release allocates nothing (D.3).
+//!
+//! In the fault-injection build the governor's point `afterLevel0EffectPublished` is consulted
+//! right after every release while a governor is installed (F.2; `X-27.6.10-06`): the admission
+//! class stands for the failure of the chain's next bookkeeping request after the published
+//! effect, and the progress-capable non-speculative path follows — every unreleased segment
+//! recovered from the frontier (cause [`RecoverCause::Exhausted`], `recoveredByExhaustion`),
+//! candidacy suppressed until the frame that issued the frontier's slot returns, the suffix
+//! re-executed inline; the released write stands, published once, and no failure reaches the
+//! program. The application class fails the continuation's next application allocation instead
+//! (`Interpreter::alloc`), which signals `ResourceExhausted` at its position after the published
+//! prefix, nothing retracted.
+//!
 //! Every counter is an implementation observation outside the refinement guarantee (§21.6, §31).
 
 use std::sync::Arc;
