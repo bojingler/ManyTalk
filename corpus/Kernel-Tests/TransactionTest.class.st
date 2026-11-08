@@ -871,20 +871,23 @@ TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellatio
 	of them reads a shared cell the test wrote after the attempt read it, so the read cannot be
 	made consistent. The conflict does not retry the attempt, which would erase the delivered
 	request: the attempt is rolled back and the cancellation goes on below the boundary, where the
-	outer ensure: finds the entry state; no further attempt begins."
-	| cell report task |
+	outer ensure: finds the entry state; no further attempt begins. The cleanup's checkpoint is
+	named fresh per run, an object ID in the name: an arrival is kept for the session (ADR-011
+	A.1), so a second run in one image would find a fixed name arrived (ADR-028 O.4 item 2)."
+	| cell report task spinning |
 	cell := SharedStorage size: 1 initial: 0.
+	spinning := ('spinning' , (Array new: 1) objectId printString) asSymbol.
 	report := SharedStorage size: 1 initial: nil.
 	task := Task execute: [ | owned |
 		owned := Array with: #entry.
 		[ Transaction atomic: [
 			cell at: 1.
 			owned at: 1 put: #tentative.
-			[ Checkpoint reach: #spinning.
+			[ Checkpoint reach: spinning.
 			  [ true ] whileTrue: [ Processor yield ] ]
 				ensure: [ cell at: 1 ] ] ]
 			ensure: [ report at: 1 put: (owned at: 1) ] ].
-	Checkpoint await: #spinning.
+	Checkpoint await: spinning.
 	cell at: 1 put: 1.
 	task cancel.
 	self assert: task observation awaitOutcome isCancelled.

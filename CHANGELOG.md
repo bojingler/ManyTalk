@@ -73,6 +73,23 @@ from 0.1.0 on.
   `--level0=broad` answers the oracle's outcomes on both executors. With the flag off, and under
   `--level0`, nothing changes.
 
+### Fixed
+
+- Slice WS-K12, M9's fix slice (ADR-028 O.4; D73, D74): a process's termination reads the
+  producers of the transfer endpoints it receives with the endpoint table unlocked, in ADR-018
+  D.1's lock order, and the ledger's counts read the leases before the endpoints; a test that
+  waits at a checkpoint it reaches itself names it fresh per run, so `ActorDiagnosticsTest`,
+  `TaskSchedulingTest` and `ActorTest`'s unknown-edge test pass when run twice in one image;
+  `manytalk run`'s step budget counts the evaluating process's own steps, so a long parallel doit
+  answers instead of "step budget exhausted" (an endless loop in a process it waits for is no
+  longer ended by it); a transfer-mode child refused by fault injection at its start fails its
+  endpoint at once, its claim answering the failure; the processes page shows its Level 0 line
+  under `serve --level0=broad` too; the browser check names a resource that failed to load by its
+  path, the session token redacted; `ObjectBranchesTest`'s comment, `docs/conformance.md` and the
+  development guide's ledger watch brought up to date. `PackageManagerTest`'s growth with a soak's
+  seeds is explained, not changed: each seed leaves its removed and superseded classes linked, as
+  ADR-021 C.6 has it, and the walks over every linked class grow with them.
+
 ## [0.2.2] - 2026-11-07
 
 ManyTalk 0.2.2, a patch release of ManyTalk 0.2 at the end of the round "the levers' follow-ups"

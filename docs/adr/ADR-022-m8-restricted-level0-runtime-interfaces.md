@@ -7424,3 +7424,11 @@ it `run_for` dispatches to the `Level0` mode as under `--level0`, so every send 
 `restricted`; N.1's record goes on with the chain's fourteen counts and N.2's seven checkpoints are
 followed by R.2's three; `Level0Issue.layer` and `Level0Table::frontier` are declared, read by
 nothing. Restricted Level 0's paths are unchanged.
+
+*Slice WS-K12 (2026-11-08; ADR-028's "Implementation notes of slice WS-K12"):* four of "Verification
+at M8's close"'s follow-ups answered — `ActorDiagnosticsTest` runs twice in one image (its
+checkpoint, and those of five other tests of the shape, named fresh per run), `ObjectBranchesTest`'s
+comment names the second root, the browser check names a failed resource's path with the token
+redacted, and `PackageManagerTest`'s growth is explained (each seed leaves the classes it removed
+or superseded linked, as ADR-021 C.6 has it); and the processes page shows N.3's Level 0 line under
+`--level0=broad` too.

@@ -3640,6 +3640,23 @@ names, `mt_interp::level0::VALIDATED`, `PUBLISHED` and `RECOVERED`, after N.2's 
 `World::level0` answering either form of the flag as on. The step budget and the sweep are
 WS-K12's.
 
+*Built by slice WS-K12 (2026-11-08; ADR-028's "Implementation notes of slice WS-K12", items 1 and
+3):* the sweep as ADR-018's amendment of the same date records it — the records decided on their
+own word under the endpoint slab's lock, the producers of those kept read with it released, a
+second pass freeing each whose producer settled; and `Executor::run_until_own`, `run_until` whose
+budget counts only the quanta of its target (the worker's other runs — a driver's invocations, a
+helper's attempt, a helped producer — spend none of it), which `Session::run_own_bounded` and so
+`manytalk run` use under either executor. `run_until` keeps counting every step its worker runs,
+for `manytalk test`, `serve` and the boot phase.
+
+*Item 4 (the same slice):* the producer's endpoint step is `Interpreter::take_endpoint_step`, the
+executor's settlement step moved there unchanged, and `childCreate` takes it too when fault
+injection refuses a transfer-mode child's materialisation (`AfterChildAcceptance`): its endpoint
+turns `Failed` with the child's minimal failure and goes with it, so the claimer answers the failure
+at once. The "Fix notes (WS-K11, M8)"'s exception — a producer that never takes its step — no
+longer occurs in the runtime; the sweep's second pass still reads the child record of a producer
+bound without its step.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
