@@ -316,16 +316,7 @@ pub fn write(
 /// the pending events of that segment and of every earlier one, in program order, at this point
 /// of the projection.
 pub fn released(interp: &Interpreter, pid: u64, layer: usize) {
-    with(interp, |recorder| {
-        let Some(pending) = recorder.pending.get_mut(&pid) else {
-            return;
-        };
-        let upto = pending.partition_point(|p| p.layer <= layer);
-        let due: Vec<Pending> = pending.drain(..upto).collect();
-        for p in due {
-            recorder.emit(&p.event, "release");
-        }
-    });
+    with(interp, |recorder| recorder.release(pid, layer));
 }
 
 /// The chain of process `pid` closed (`Interpreter::level0_chain_close`): every segment left
@@ -337,44 +328,64 @@ pub fn closed(interp: &Interpreter, pid: u64) {
     });
 }
 
+impl Recorder {
+    /// Emits process `pid`'s pending events of segments `..= layer`, in program order.
+    fn release(&mut self, pid: u64, layer: usize) {
+        let Some(pending) = self.pending.get_mut(&pid) else {
+            return;
+        };
+        let upto = pending.partition_point(|p| p.layer <= layer);
+        let due: Vec<Pending> = pending.drain(..upto).collect();
+        for p in due {
+            self.emit(&p.event, "release");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn released_events_leave_in_program_order_and_closed_drops_the_rest() {
-        let mut recorder = Recorder {
+    fn recorder() -> Recorder {
+        Recorder {
             out: None,
             declared: HashSet::from([7]),
             seq: HashMap::new(),
             pending: HashMap::new(),
             events: 0,
             parallel: false,
-        };
-        let event = |seq, index| Event {
-            pid: 1,
-            seq,
-            kind: Kind::Write,
-            storage: 7,
-            index,
-            value: Value::Small(1),
-        };
+        }
+    }
+
+    fn pending(layer: usize, seq: u64) -> Pending {
+        Pending {
+            layer,
+            event: Event {
+                pid: 1,
+                seq,
+                kind: Kind::Write,
+                storage: 7,
+                index: 0,
+                value: Value::Small(1),
+            },
+        }
+    }
+
+    #[test]
+    fn a_release_emits_its_segments_events_and_leaves_the_later_ones_pending() {
+        // K.2: a segment's pending events leave at its release, the earlier segments' with them;
+        // a later segment's wait for its own release, and a sequence number is never reused.
+        let mut recorder = recorder();
         recorder.pending.insert(
             1,
-            vec![
-                Pending {
-                    layer: 0,
-                    event: event(1, 0),
-                },
-                Pending {
-                    layer: 1,
-                    event: event(2, 1),
-                },
-            ],
+            vec![pending(0, 1), pending(1, 2), pending(1, 3), pending(2, 4)],
         );
-        let pending = recorder.pending.get_mut(&1).unwrap();
-        let upto = pending.partition_point(|p| p.layer <= 0);
-        assert_eq!(upto, 1);
+        recorder.release(1, 1);
+        assert_eq!(recorder.events, 3);
+        let left: Vec<u64> = recorder.pending[&1].iter().map(|p| p.event.seq).collect();
+        assert_eq!(left, [4]);
+        recorder.release(1, 1);
+        assert_eq!(recorder.events, 3, "nothing is emitted twice");
         assert_eq!(recorder.next_seq(1), 1);
         assert_eq!(recorder.next_seq(1), 2, "a sequence number is never reused");
     }

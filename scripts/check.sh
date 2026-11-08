@@ -25,6 +25,11 @@ step "cargo clippy --features level0-stats (slice WS-L1.5's measuring build, nev
 cargo clippy -p mt-interp -p manytalk --all-targets \
     --features mt-interp/level0-stats,manytalk/level0-stats --quiet -- -D warnings
 
+step "cargo clippy --features level0-trace (ADR-028 K.2's measuring build, never shipped)"
+cargo clippy -p mt-interp -p mt-facilities -p manytalk --all-targets \
+    --features mt-interp/level0-trace,mt-facilities/level0-trace,manytalk/level0-trace \
+    --quiet -- -D warnings
+
 step "cargo clippy --features placement (ADR-025 H.4, H.5's measuring build, never shipped)"
 cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
     --features mt-heap/placement,mt-interp/placement,manytalk/placement --quiet -- -D warnings
