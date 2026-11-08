@@ -3447,3 +3447,43 @@ is no more than its key was taught.
   `testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed` (WS-D9.2's skip line,
   kept), passes with its line removed in a scratch image under
   `--level0=broad` over seeds 1 to 20 on both executors (data for WS-D9.2).
+
+**The measurements** (one hold on the release machine, 13:07–13:34, `MEASURING` and `HOLD`, each
+part after 60 s of readings below 5 %; `level0_costs` of WS-P6.1's 29f36939, SHA-256 `4852ccff`; two
+builds, each from an archive of its commit in its own target directory with its own image, at L0
+only, alternating run by run, medians of 5: base main 0c22d5e7, `e8d09f3f`, and the slice 94167a48,
+`93ab6281`; data, not the binding table, which is WS-P6.2's).
+
+`thrash-broad`, 2 500 chains of four 100 µs segments against a writer (60 runs, 4 repeated and kept
+marked, from the hold's first minutes; every recovery by interference a lesson of one of the four
+sites, three each):
+
+| Executor | Build | `broad` / off | `recoveredByInterference` | `suppressed` | segments |
+|---|---|---:|---:|---:|---:|
+| reference | base | 2.03× | 2 741 | 6 144 | 2 974 |
+| reference | slice | 1.85× | 12 | 9 989 | 28 |
+| 15 workers | base | 1.13× | 7 931 | 4 048 | 13 887 |
+| 15 workers | slice | 1.04× | 12 | 9 992 | 17 |
+
+The reference executor's ratio is mostly the writer's share of the one worker: `restricted`, which
+opens no segment, reads 1.82× there on the slice and 1.84× on the base, `broad` against it 1.01× and
+1.10×.
+
+`idle-broad --pads 0` (210 runs, 26 repeated, 22 kept marked, readings 1.5 to 25.6 %), the cost of
+the sites' bit and the shared table, base against slice. The kernels of 100 µs bodies on 15 workers
+issue every send on both builds — 10 000 candidates, 10 000 attempts, none suppressed — and their
+speed-ups match: `restricted` at n = 4 3.11× against 3.13× (class) and 3.00× against 3.14×
+(instance), at n = 8 5.07× against 5.00× and 5.04× against 4.97×; `broad` 3.12× against 3.14×, 3.10×
+against 3.11×, 4.96× against 4.92× and 4.94× against 4.87×; at n = 2 of the class row 1.74× and
+1.73× against 1.75× and 1.73×. The `Plain` loop with no candidate taken: flag off 2 949 against
+2 922 ms (−0.9 %), `restricted` 3 033 against 3 077 ms (+1.5 %), `broad` 3 038 against 3 071 ms
+(+1.1 %), `broad` against `restricted` +0.16 % and −0.19 %. One layout and one pairing, so the
+flagged loop's +1 % beside the flag-off's −0.9 % is within what a code layout moves (ADR-026 A.1);
+the only per-quantum work the slice adds under the flag is one relaxed load and compare.
+
+*Finding for WS-P6.2*: the kernel at n = 2 on an instance receiver is bimodal on the slice — about
+705 to 721 ms in 3 of 5 `restricted` runs and in 2 of 5 `broad` runs, against about 530 ms (1.30×
+at the `restricted` median instead of 1.73×) — and showed that slow mode in 1 of the base's 10
+flagged runs (674 ms). Both builds' rows count 10 000 attempts and none suppressed, so no lesson
+is involved; the cause is not established by this slice. WS-P6.2's two layouts decide whether it is
+one.
