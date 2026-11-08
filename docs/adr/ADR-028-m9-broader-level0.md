@@ -3443,11 +3443,11 @@ No process of the slice is left running and no lock of it is held.
 ## Implementation notes of slice WS-L2.3 (ADR-028, 2026-11-08)
 
 Slice WS-L2.3 (J.4 items 1–3, R.1; WS-L2.1's findings 8 and 11; D74) on main 0c22d5e7, M9's round 2,
-main 293092f8 (WS-L2.4) merged into it: the predictor for segments and its reset, all three items of
-J.4 built (O.6's cut list not used), under both forms of the flag where the predictor is shared
-(items 1 and 3, the reset) and under `--level0=broad` alone where the chain teaches (item 2). With
-the flag off nothing of it runs but one test of `World::level0()` before each of `manytalk test`'s
-seeds.
+mains 293092f8 (WS-L2.4) and b78d9f67 (WS-D9.2) merged into it: the predictor for segments and its
+reset, all three items of J.4 built (O.6's cut list not used), under both forms of the flag where
+the predictor is shared (items 1 and 3, the reset) and under `--level0=broad` alone where the chain
+teaches (item 2). With the flag off nothing of it runs but one test of `World::level0()` before each
+of `manytalk test`'s seeds.
 
 **What was built.**
 
@@ -3588,7 +3588,8 @@ is no more than its key was taught.
    in the middle of a quantum consults and teaches its old records until the quantum ends, its
    publications stamped with the old generation, which no reader of the new one takes.
 
-**Verification** (the release machine; the slice's commits on main 0c22d5e7).
+**Verification** (the release machine; the slice's commits with mains 293092f8 and b78d9f67 merged,
+c83e387f unless a line says otherwise).
 
 - *The unit tests* (`mt_interp`'s `level0_predictor` and `level0` modules): the back-off of a
   method and of a site (2^k, then lasting); a record's suppression as its byte shows it, the
@@ -3618,29 +3619,35 @@ is no more than its key was taught.
   moves the generation under either form.
 - *WS-L2.4's finding 1* (row 6's tests failing from seed 3 or 5 of one session, "the injection point
   #afterLevel0EffectPublished was never reached", zero-overlap lessons accumulated across the seeds
-  suppressing `slowPure:`): cured by the runner's reset. On the merged tree in the fault-injection
-  build `ConformanceLevel0ExhaustionTest`'s two tests pass under `--level0=broad` over seeds 1..10
-  on both executors; with the reset disabled (a control, not committed) the reference run fails with
-  that message at seeds 5 and 1, the parallel one not.
-- *The suite* (release builds of the slice's tree before its documents, 1857 tests each, none
-  failing; one more passing under each form of the flag than WS-L2.1's table, the reset's test):
+  suppressing `slowPure:`): cured by the runner's reset. In the fault-injection build
+  `ConformanceLevel0ExhaustionTest`'s two tests pass under `--level0=broad` over seeds 1..10 on both
+  executors, on c83e387f; with the reset disabled (a control on d695c6b1, not committed) the
+  reference run fails with that message at seeds 5 and 1, the parallel one not.
+- *The suite* on c83e387f (release and fault-injection builds, 1857 tests each, none failing).
+  Against WS-L2.1's table, the reset's test and the busy writer's pass under each form of the flag,
+  and WS-L2.4's and WS-D9.2's tests have joined:
 
 | Build, form | Reference | Parallel (15 workers) |
 |---|---|---|
-| release, off | 1726 passed, 131 skipped | the same |
-| release, `--level0` | 1774 passed, 83 skipped | the same |
-| release, `--level0=broad` | 1783 passed, 74 skipped | the same |
-| fault injection, off | 1771 passed, 86 skipped | the same |
-| fault injection, `--level0` | 1819 passed, 38 skipped | the same |
-| fault injection, `--level0=broad` | 1828 passed, 29 skipped | the same |
+| release, off | 1727 passed, 130 skipped | the same |
+| release, `--level0` | 1775 passed, 82 skipped | the same |
+| release, `--level0=broad` | 1810 passed, 47 skipped | the same |
+| fault injection, off | 1772 passed, 85 skipped | the same |
+| fault injection, `--level0` | 1820 passed, 37 skipped | the same |
+| fault injection, `--level0=broad` | 1857 passed, 0 skipped | the same |
 
   `tools/level0_diff.py results`: every outcome of both flagged forms on both executors the
-  oracle's, release and fault injection (1857 tests each). `Conformance-LevelZero` in the debug
-  build, both executors: 48 passed and 34 skipped under `--level0`, 57 passed and 25 skipped
-  under `--level0=broad`. The busy writer's leg of `Level0ProgressTest`,
-  `testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed` (WS-D9.2's skip line,
-  kept), passes with its line removed in a scratch image under
-  `--level0=broad` over seeds 1 to 20 on both executors (data for WS-D9.2).
+  oracle's, release and fault injection (1857 tests each). No stage-8 skeleton's skip line is left.
+- *The busy writer's leg* (`Level0ProgressTest`'s
+  `testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed`, its skip line removed
+  and the test strengthened, the integrator's ruling, a commit of its own in WS-D9's files): under a
+  busy writer the first 30 sends recover by interference (at least once), the next 70 at the same
+  site recover no more, open no segment and are suppressed, each of the 70 a candidacy the
+  predictor suppressed, and the same callee sent from another site (`pureSends:`, new) still opens
+  segments, so the suppression is the site's and neither a zero-overlap nor a drop lesson of the
+  method's. It passes under `--level0=broad` over seeds 1 to 200 on both executors, and fails with
+  the recovery lesson disabled (`Expected 8 but was 0`: eight recoveries in the second phase; a
+  control build with `level0_teach_site` guarded off, not committed).
 
 **The measurements** (one hold on the release machine, 13:07–13:34, `MEASURING` and `HOLD`, each
 part after 60 s of readings below 5 %; `level0_costs` of WS-P6.1's 29f36939, SHA-256 `4852ccff`; two
