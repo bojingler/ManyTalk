@@ -282,6 +282,24 @@ RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock [
 	^ InvalidArgument signal: 'RuntimeDiagnostics withoutLevelZeroDo: takes a block without arguments'
 ]
 
+{ #category : #levelZero }
+RuntimeDiagnostics class >> resetLevelZeroPredictor [
+	"Start Level 0's predictor afresh and answer nil (ADR-028 R.1, J.4 item 3; corpus choice):
+	every worker forgets the lessons its predictor kept — a method a drop or a refusal suppressed,
+	a run of attempts that overlapped nothing, a site whose segments kept recovering — and the
+	table the workers share is emptied, so that a method a lesson suppressed is a candidate again;
+	the calling worker forgets at once, every other one at its next quantum under Level 0. A
+	lesson lasts until its method changes, a code modification elsewhere keeping it, so this is how
+	Conformance-LevelZero's tests and the test runner's seeds start without an earlier one's
+	lessons. The live attempts of the caller are resolved first (the primitive is a diagnostics
+	barrier). Candidacy is no part of the reference language, so it changes no reference semantics;
+	like every reader here it is an implementation observation outside the Level 0 refinement
+	guarantee (§21.6). Without manytalk --level0 it forgets what nothing consults. Built by
+	WS-L2.3."
+	<primitive: #level0ResetPredictor>
+	self primitiveFailed
+]
+
 { #category : #ledger }
 RuntimeDiagnostics class >> ledgerCounts [
 	"The footprint snapshot of the admission ledger: { children. childrenCapacity. endpoints.

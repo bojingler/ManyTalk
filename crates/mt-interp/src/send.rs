@@ -146,6 +146,12 @@ impl MethodCache {
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
     }
 
+    /// Forgets every entry's Level 0 summary byte (ADR-028 R.1, the predictor's reset; slice
+    /// WS-L2.3): each entry is classified again at its next `Level0` send, from a fresh record.
+    pub(crate) fn level0_forget(&mut self) {
+        self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
+    }
+
     /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel arrays
     /// allocated at the first call.
     #[inline]

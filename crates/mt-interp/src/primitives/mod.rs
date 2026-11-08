@@ -1103,12 +1103,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         crate::level0::prim_level0_without_do,
     ),
-    // Broader Level 0 (ADR-028 R.1; slice M9.0): every worker's predictor records forgotten and
-    // the shared table emptied, a diagnostic — registered as an always-failing placeholder,
-    // without its corpus façade `RuntimeDiagnostics resetLevelZeroPredictor` (a façade over an
-    // unimplemented primitive would make the image use it, which R-21.1-04's test refuses), until
-    // slice WS-L2.3 builds both.
-    entry("level0ResetPredictor", E::Diagnostics, not_implemented),
+    // Broader Level 0 (ADR-028 R.1, J.4 item 3): every worker's predictor records forgotten and
+    // the shared table emptied, a diagnostic — registered by slice M9.0 as an always-failing
+    // placeholder, built with its corpus façade `RuntimeDiagnostics resetLevelZeroPredictor` by
+    // slice WS-L2.3.
+    entry(
+        "level0ResetPredictor",
+        E::Diagnostics,
+        crate::level0::prim_level0_reset_predictor,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1481,7 +1484,7 @@ mod tests {
         assert_eq!(L0Class::of_entry(&process_state), L0Class::Guard);
         assert_eq!(L0Class::ALL.map(L0Class::symbol), ["admitted", "guard"]);
         // N.1's three rows: diagnostics, all built since slice WS-L1.2; ADR-028 R.1's fourth, a
-        // diagnostic too, a placeholder since slice M9.0 until WS-L2.3 builds it.
+        // diagnostic too, a placeholder of slice M9.0 that slice WS-L2.3 built.
         let registry = PrimitiveRegistry::default();
         assert!(registry.is_implemented("level0Mode") && registry.is_implemented("level0Stats"));
         assert!(
@@ -1489,8 +1492,8 @@ mod tests {
             "built with its façade (WS-L1.2)"
         );
         assert!(
-            !registry.is_implemented("level0ResetPredictor"),
-            "a placeholder until WS-L2.3"
+            registry.is_implemented("level0ResetPredictor"),
+            "built with its façade (WS-L2.3)"
         );
         for name in [
             "level0Mode",
@@ -1535,7 +1538,7 @@ mod tests {
         // D.6), the twelve concurrency primitives of M2 slice 1, ADR-022 N.1's three of slice
         // M8.0 (`level0Mode` and `level0Stats` built, `level0WithoutDo` a placeholder), slice
         // WS-E9.2's `workersSnapshot` (ADR-022 J row 9), and ADR-028 R.1's
-        // `level0ResetPredictor`, slice M9.0's placeholder.
+        // `level0ResetPredictor`, slice M9.0's placeholder, built by slice WS-L2.3.
         assert_eq!(PRIMITIVES.len(), 134 + 20 + 13 + 12 + 3 + 1 + 1);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

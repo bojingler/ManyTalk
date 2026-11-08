@@ -511,6 +511,13 @@ impl Interpreter {
             return Step::ModeSwitch;
         };
         let current = table.with_issue(slot, |issue| issue.code_epoch) == self.code_epoch();
+        // The review's N3 (WS-L2.1's finding 11; slice WS-L2.3): a frontier slot its callee
+        // dropped is counted as the resolution counts it — its cause, `liveAttempts` lowered —
+        // and teaches the method its drop (H.2), before the recovery frees it.
+        if table.state(slot) == Level0State::Dropped {
+            let cause = table.cause(slot);
+            self.level0_count_drop(cause, &table, slot, heap);
+        }
         let result = if table.state(slot) == Level0State::Done && current {
             self.level0_pass_chain(heap, process, crate::level0::ACCEPTED);
             self.level0_accept_slot(heap, process, &table, slot)
@@ -664,6 +671,16 @@ impl Interpreter {
         cause: RecoverCause,
         result: Option<Oop>,
     ) {
+        // ADR-028 J.4 item 2 (slice WS-L2.3): a recovery by interference — a stripe collision
+        // included (WS-L2.1's finding 8) —, an epoch or an authority change teaches slot k's site
+        // as a drop does; a callee's drop taught the method already (`level0_count_drop`), and a
+        // cancellation or a barrier inside a primitive is no lesson of the site.
+        if matches!(
+            cause,
+            RecoverCause::Interference | RecoverCause::Epoch | RecoverCause::Authority
+        ) {
+            self.level0_teach_site(heap, table, slot);
+        }
         self.level0_chain_count(process);
         let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
         let restored_mask = process.cancel.mask_depth;

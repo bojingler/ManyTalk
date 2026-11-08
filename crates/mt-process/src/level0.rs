@@ -248,6 +248,10 @@ pub struct Level0Issue {
     /// suppresses the method sets its entry's suppression bit, on the observing worker, when the
     /// entry there is still the method's.
     pub cache_index: u16,
+    /// The issuing code's identity hash — the `CompiledMethod` or `CompiledBlock` of the frame
+    /// that sent (ADR-028 J.4 item 1; slice WS-L2.3): with [`pc`](Self::pc) and the callee, the
+    /// site a recovery of the issue's segment teaches (J.4 item 2).
+    pub code: u32,
     /// The owner abandoned the attempt (C.7's later slots, C.8): it frees the slot, without a
     /// rewind, once the shell is back.
     pub abandoned: bool,
