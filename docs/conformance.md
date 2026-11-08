@@ -2978,16 +2978,175 @@ digests. After WS-L1.2's merge (main 4af8938) the rehearsal passed every step in
 stage gate 7 with all 288 rows passing as a dry run, both stage-7 rows `passing` there, 3193
 outcomes and 65 traces the oracle's (ADR-022's notes of slice D8.2).
 
+## Stage 8 plan
+
+Milestone M9 (`docs/roadmap.md`; ADR-028) builds broader Level 0, specification stage 8, as a
+flagged experiment beside restricted Level 0: its eight rows run only under `--level0=broad`, under
+both executors, and turn `passing` in the stage-8 gate (ADR-028 N.4, WS-D9.3's), every row of
+stages 1 to 6 staying green with the flag off and the stage-7 rows behind `--level0` (A.5).
+`conformance/stage8-plan.toml` is the machine-readable plan — one `[[row]]` per row with its
+assertion sketch, the slices it waits for, its orders and the checkpoints its scripts bind or its
+injection table, the flags `level0`, `broad` and `deterministic` and the stance on four rows — and
+`python3 tools/stage_plan.py --stage 8 --check` keeps it in step with the matrix. Slice M9.0
+committed the plan empty with its vocabulary; WS-D9.1 (M9's round 1, merged before WS-L2.1)
+planned the eight rows and wrote their tests and the stage-8 gate's checks beside the matrix (K.5,
+N.3), every one a skeleton.
+
+**Skeletons first** (ADR-028 N.2; ADR-022 K.2's practice). Nothing of the chain exists before
+WS-L2.1, so every test is written as the specification and ADR-028 demand, with the assertions it
+will make, and its first statement skips, on one line, naming the slices it waits for in merge
+order; the slice that merges the last of them removes the line — WS-L2.1 those of `F-34.3-127` to
+`-130` and `R-23.7.5-01`, WS-L2.4 those of `X-27.6.10-06` and `F-34.3-142`, WS-D9.2 those of
+`E-33.6-20` and of the not-rows —, adjusting what the mechanism as built asks of a script.
+`manytalk test` reports each such test `skipped` with that reason under both executors, with and
+without the flag; `conformance_sync.py --sync` linked the rows' tests, so all eight rows are
+`planned`. Once its first line is gone a test skips in every session but `--level0=broad`
+(`Level0Case >> requireBroadLevelZero`, the row's flag `broad`; restricted Level 0's
+`requireLevelZero` admits both forms since slice M9.0, so a stage-8 test checks for its own), as a
+test the plan flags `broad` may in the oracle's run:
+
+| Skip reason (`needs … (ADR-028 O)`) | Tests | Of |
+|---|---:|---|
+| `WS-L2.1` | 9 | `LevelZeroPrefixTest`: F-34.3-127 (1), F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) |
+| `WS-L2.1, WS-L2.4` | 2 | `ConformanceLevel0ExhaustionTest`: X-27.6.10-06's two legs, which F-34.3-142 lists with the seven other rows' tests |
+| `WS-L2.1, WS-D9.2` | 26 | `Example20Level0SuffixRecovery` (2); the not-rows: `Level0SegmentTest` (17), `Level0ProgressTest`'s handshake and one worker (2), `Level0WorkloadTest`'s chain kinds and interfering workload (4), `Level0DiagnosticsTest`'s chain counts (1) |
+| `WS-L2.1, WS-L2.3, WS-D9.2` | 1 | `Level0ProgressTest`'s busy writer (the recovery lessons, J.4 item 2) |
+| `WS-L2.3` | 1 | `Level0DiagnosticsTest`'s `resetLevelZeroPredictor` (J.4 item 3, R.1) |
+
+The Rust legs are ignored tests naming WS-L2.1 (`#[ignore = "needs WS-L2.1 (ADR-028 O): …"]`), each
+recording what it asserts: `crates/mt-conformance/tests/level0_rows.rs`' five chain legs and
+`level0_chain_model.rs`, the model of N.3 (its bounded and full configurations and its seeded
+defects). `tools/tests/test_stage_plan.py` pins the counts above, which each slice that removes
+lines updates.
+
+### Vocabulary
+
+`STAGES[8]` of `tools/stage_plan.py` (ADR-028 N.1, slice M9.0): facilities `level0-segments`
+(§23.1–23.2), `level0-tracking` (§23.3–23.5), `level0-recovery` (§23.6), `level0-prefix`
+(§23.7.1–23.7.5), `level0-coordination` (§23.7.6), `level0-resources` (§23.7.7, §27.6.10),
+`level0-views` (§24), `level0-fallback` (§26) and `level0-statement` (§21.1); forms `sunit`,
+`interleaving`, `rust-harness`, `fault-injection` (with its `injection = { point, class }` table),
+`differential` and `trace` (a test whose verdict is the trace check's, K.2); packages
+`Conformance-LevelZero`, `Conformance-Exhaustion`, `Examples-ProgrammingModel`,
+`Conformance-Statement` and `mt-conformance`; streams `WS-L`, `WS-D9` and `WS-P6`; the flags
+`level0`, `broad` (the row runs only under `--level0=broad`) and `deterministic` (an interleaving
+leg of the deterministic form, `--reference --level0=broad`, honoured by the parallel executor too:
+both executors honour an installed script, K.4); and stage 7's fifteen runtime-internal
+checkpoints with R.2's three of the chain — `#level0Validated` (the owner, after the whole-chain
+validation, before the first slot's resolution), `#level0Published` (the owner, after a segment's
+release, before the next slot's resolution; where F.2 injects) and `#level0Recovered` (the owner,
+after a recovery's discard and restoration, before the re-execution). Six rows are interleaving
+rows and two fault-injection rows; all eight are flagged `level0` and `broad`, the six interleaving
+ones `deterministic`; their primary stream is WS-L, WS-D9 writing the tests.
+
+### Rows
+
+| ID | Facility | Form (orders; checkpoints) | Tests | Waits for |
+|---|---|---|---|---|
+| F-34.3-127 | level0-prefix | interleaving (`interferenceAfterValidation`; `#level0Validated`, `#level0Published`, `#level0Recovered`) | `LevelZeroPrefixTest` (1) | WS-L2.1; WS-D9.3's gate |
+| F-34.3-128 | level0-prefix | interleaving (`interferenceAfterRelease`, `dropAfterRelease`; `#level0Published`, `#level0Recovered`, `#level0Rewound`) | `LevelZeroPrefixTest` (2) | WS-L2.1; WS-D9.3's gate |
+| F-34.3-129 | level0-prefix | interleaving (`writeAfterEstablishedRead`; `#level0Published`, `#level0Recovered`) | `LevelZeroPrefixTest` (1) | WS-L2.1; WS-D9.3's gate |
+| F-34.3-130 | level0-coordination | interleaving (`cancellationDuringResolution`; `#level0Issued`, `#level0Published`, `#level0Recovered`) | `LevelZeroPrefixTest` (4) | WS-L2.1; WS-D9.3's gate |
+| F-34.3-142 | level0-resources | fault-injection (`afterLevel0EffectPublished`, `admission`) | the eight rows' tests of §27.6.10 (19) and row 5's Rust companion | WS-L2.1, WS-L2.4; WS-D9.3's gate |
+| X-27.6.10-06 | level0-resources | fault-injection (`afterLevel0EffectPublished`, `admission`) | `ConformanceLevel0ExhaustionTest` (2) | WS-L2.1, WS-L2.4; WS-D9.3's gate |
+| E-33.6-20 | level0-recovery | interleaving (`depositAfterPublishedBalance`; `#level0Published`, `#level0Recovered`) | `Example20Level0SuffixRecovery` (2) | WS-L2.1, WS-D9.2 |
+| R-23.7.5-01 | level0-prefix | interleaving (`normativeTransition`; `#level0Validated`, `#level0Accepted`, `#level0Published`, `#level0Recovered`) | `LevelZeroPrefixTest` (1) | WS-L2.1; WS-D9.3's gate, the trace check (K.2) |
+
+The program of the prefix rows is §23.7.5's as ADR-028 D.7 runs it — a pure send (slot 1), a read
+of `input`, a write of `x`, a second pure send (slot 2), a read of `anotherInput`, a write of `y :=
+r * 100 + s` —, every location a `SharedStorage` of its own so that no two share an orec, and
+another process writing while the owner is held at `#level0Validated` or `#level0Published`:
+
+- **F-34.3-127**, "whole-candidate validation followed by interference before suffix publication":
+  the chain validated whole, then `anotherInput := 20`; segment 1 released, segment 2's release
+  failing at its own validation and the segment recovered, never released with its stale read —
+  `y` 420, never 410 (D.2).
+- **F-34.3-128**, "recovery preserving an already published ordinary prefix": `x` written as an
+  increment, so that a repetition would show; after segment 1's release (a) an interference and (b)
+  a guard's drop of slot 2's callee each recover segment 2, `x` 4 — written once, a watcher reading
+  it after `#level0Published` and again after `#level0Recovered` —, the suffix re-executed (D.4,
+  D.5).
+- **F-34.3-129**, "an already established read remaining valid despite a later write": after segment
+  1's release another process writes `input := 99` and `anotherInput := 20`; segment 2 is recovered
+  and the re-executed suffix combines the established 4, `y` 420, not 9920 (D.6).
+- **F-34.3-130**, "segment-wide coordination preserving ordinary exception semantics", E.2's legs:
+  a released write standing after a `ZeroDivide`, its handler and an `ensure:` block reading it; a
+  cancellation during the resolution delivered after the release, recovering only the unreleased
+  segment; the same writes inside `Transaction atomic:` rolled back by the exception; and,
+  unordered over seeds, an ordinary writer of a released location completing with no
+  `OwnershipError`.
+- **F-34.3-142**, "every exhaustion scenario in §27.6.10": the eight rows' tests, each carrying
+  `<conforms: 'F-34.3-142'>` beside its own row's pragma, with row 5's Rust companion
+  `lease_rows::nested_return_allocates_nothing` (F.3).
+- **X-27.6.10-06**, "after an ordinary Level 0 effect is published": the governor armed at
+  `afterLevel0EffectPublished` — (a) the admission class: the chain's next bookkeeping request
+  failing after segment 1's release, the unreleased segment recovered and the suffix re-executed
+  inline, both writes made once and the reference result answered; (b) the application class: the
+  resumed continuation's next allocation failing, `ResourceExhausted` signalled after the published
+  prefix (F.2).
+- **E-33.6-20**, §33.6 item 20: a bookkeeper's closing run in standard Smalltalk — the balance
+  published, an interfering deposit, the statement recomputed after the recovery — and the same
+  answer without Level 0 (`docs/programming-model/20-level0-suffix-recovery.md`).
+- **R-23.7.5-01**, the normative transition example: D.7's six steps on the checkpoint trace in
+  order — validated, accepted and released, B's write, the second acceptance, the recovery, the
+  re-executed suffix — and its values, `x` 4 and `y` 420, under both executors.
+
+### Rows ambiguous or only partly testable as written
+
+ADR-028 N.2's four stances, each in its row's `ambiguity` field; none blocks a row:
+
+- **R-23.7.5-01** realised with a segment boundary at a candidate send between the first write and
+  the second read: ManyTalk's segments end at its candidate sends, and the row tests the transition
+  sequence and its outcome, not where an implementation draws its boundaries (§21.2's last line;
+  D.7; the owner's decision D74 item 8). D.9's per-write checkpoints are the remedy should the
+  example be read as one segment.
+- **F-34.3-142** a row over rows, recorded `passing` by the stage-8 gate once all eight rows pass —
+  rows 1 to 5, 7 and 8 without the flag, row 6 behind `--level0=broad` (F.3).
+- **X-27.6.10-06**'s "resource failure" read as the frontier's bookkeeping after a release — a
+  release allocates nothing —, both allocation classes tested so that application failure is told
+  from admission bookkeeping (F.2; the review's finding 12).
+- **F-34.3-130** read as coordination used at every release (E.1; D74 item 7); its progress leg's
+  order — a writer waiting for the release and then proceeding — is `level0_chain_model`'s
+  property, since no checkpoint lies inside the one-step release (the review's finding 14).
+
+### The rows that are not rows
+
+K.5 and N.3, the stage-8 gate's checks beside the matrix, each a test class of
+`Conformance-LevelZero` or a Rust test: `Level0SegmentTest` (the tracking — an instance variable, an
+outer temporary, a `var` cell, an Array's slot and a byte object's unit undone by a recovery; a
+shared read and write recorded and released; a store into the segment's own allocation taking no
+entry —, G.1's safety list — no irrevocable effect, exception, context, torn view or authority
+bypass from a segment —, I.1's barriers under `broad` — a store into a materialised frame's
+temporary, a block's creation, `SharedRegion allocateDuring:`, `basicResize` — and B.4's bound, a
+full chain log making the access a barrier); `Level0ProgressTest`'s new legs (a busy writer
+invalidating every segment, B.7's handshake resolved by the chain's step bound, one worker over the
+chain kinds); `Level0WorkloadTest` over K.3's kinds — stores, shared, recovered — and the
+interfering workload's invariants (`Level0InterferenceWorkload`, WS-D9.2's);
+`Level0DiagnosticsTest`'s chain counts and `resetLevelZeroPredictor`; and in the Rust harness
+`level0_rows.rs`' chain legs and the model `level0_chain_model.rs`. Beside them the whole suite
+under `--level0=broad` on both executors over seeds, every outcome the oracle's, `restricted`
+unchanged but for WS-L2.3's predictor, and the flag off unchanged (K.5). `scripts/check.sh` runs
+`Conformance-LevelZero` under `--level0=broad` on both executors since slice WS-D9.1 (N.5), beside
+`--level0`'s run.
+
 ## The staged-conformance statement of ManyTalk 0.2
 
-ADR-021 A.2 as ADR-022 A.3 changes it (§21.1, §21.4, §21.6, §34.1, §34.2; slices WS-D7.1, WS-D8.1,
-WS-D8.2 and WS-H2.2). ManyTalk 0.2 is a conforming implementation of the reference language; every
-execution without `--level0` is a reference execution, as 0.1's were. With `--level0` it runs
-**restricted Level 0** (stage 7): speculative pure prefetch with deferred references, off by
+ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4 change it (§21.1, §21.4, §21.6, §34.1, §34.2; slices
+WS-D7.1, WS-D8.1, WS-D8.2, WS-H2.2 and WS-D9.1). ManyTalk 0.2 is a conforming implementation of the
+reference language; every execution without `--level0` is a reference execution, as 0.1's were.
+With `--level0` (`--level0=restricted`) it runs **restricted Level 0** (stage 7): speculative pure
+prefetch with deferred references, off by default, under which the committed projection of an
+execution refines the reference language (§21.4), checked by the differential oracle over seeds
+(ADR-022 F) and by the stage-7 rows. With `--level0=broad` it runs **broader Level 0** (stage 8;
+ADR-028, milestone M9's, built from slice WS-L2.1 on and until then restricted Level 0 under the
+other value): segments over the continuation with private-storage tracking, coordinated release
+and recovery that preserve the irrevocable prefix, and fallback by inline execution — off by
 default, under which the committed projection of an execution refines the reference language
-(§21.4), checked by the differential oracle over seeds (ADR-022 F) and by the stage-7 rows. Broader
-Level 0 (stage 8) is left out: segments, conditional views, the irrevocable prefix, fallback — the
-stage-8 rows stay `missing`.
+(§21.4), checked by the differential oracle, the trace check over seeds (ADR-028 K) and the
+stage-7 and stage-8 rows. At M9's close this is the statement of 0.3 (ADR-028 A.4: "ManyTalk 0.3 is
+a conforming implementation of the reference language; every execution without `--level0` is a
+reference execution, as 0.1's and 0.2's were"), the heading taking the release's version with the
+release's documents.
 
 The **reference language** is ManyTalk with Level 0 disabled (§21.1), which retains explicit
 concurrency, transactions, ownership, cancellation, logical reflection and external-effect
@@ -3000,7 +3159,9 @@ observations outside the lifecycle APIs (§21.6, §31), and an application that 
 outside the whole-execution guarantee, which 0.2 states; `RuntimeDiagnostics levelZero`,
 `levelZeroMode` and `withoutLevelZeroDo:` are diagnostics like the others: an application that
 reads them, or turns candidacy off with the third, is outside the whole-execution refinement
-guarantee (§21.6).
+guarantee (§21.6). So are the chain's counts in the same record and `resetLevelZeroPredictor`
+(ADR-028 R.1, R.3; its façade WS-L2.3's), which forgets the predictor's lessons and changes no
+reference semantics, candidacy being no part of the reference language.
 
 **Restricted Level 0 behind the flag** (ADR-022 A to F; slices WS-L1.1 to WS-L1.4). The flag is the
 one entry point — no class, no application primitive —, for `run`, `test`, `serve` and `verify
@@ -3017,13 +3178,31 @@ workloads of pure sends ("The differential check", "The stage-7 gate"), and the 
 pass behind the flag under both executors in its rehearsals over 100 seeds (slice WS-D8.2) — the
 gate over 1000 seeds, the release gate's step 1b, records them `passing`.
 
+**Broader Level 0 behind `--level0=broad`** (ADR-028 A to K; slices WS-L2.1 to WS-L2.4). The same
+flag's second value, accepted by the same four commands and refused by `build`; bare `--level0`
+stays restricted (A.2; the owner's decision D74 item 1). Restricted Level 0 with **mutable
+continuations**: while a process has live speculative attempts its continuation runs on as a chain
+of segments, one per attempt (B), its owned stores made in place under an undo log, its shared
+reads recorded under a coherent read version and its shared writes buffered (C); at the
+resolution the chain is validated whole — which publishes nothing (§23.7.1) — and released segment
+by segment in issue order, each under segment-wide coordination (D.3, E), and a segment that can no
+longer be justified is recovered to its issue's rewind point and re-executed inline, never
+published, while every segment released before it stays published (the irrevocable prefix,
+§23.7.3, D.5). The speculative callee is restricted Level 0's, unchanged. Its rows are the eight of
+stage 8, `planned` since slice WS-D9.1 linked their skeletons ("Stage 8 plan") and `passing` once
+the stage-8 gate over 1000 seeds ingests their runs under `--level0=broad`, both executors (the
+release gate's step 1c, ADR-028 N.4); the oracle stays the reference executor without the flag
+(§34.2), `--reference --level0=broad` its deterministic form, and the committed projection is also
+checked on a trace recorder's log (K.2).
+
 The statement lists every facility 0.2 leaves out, how it is **rejected before effect**, and the
 test that proves the rejection: `corpus/Conformance-Statement`, the class `StagedConformanceTest`,
-every test under both executors, with and without `--level0` (slice WS-D8.1), and in the stage-6
-gate's soak (`Conformance-` selects the package), beside the cargo tests of
-`crates/manytalk/tests/statement.rs` and `cli.rs` for the command line's refusals. The rows it
-carries are `R-21.1-01` to `R-21.1-08`, hand-selected normative statements of §21.1 ("Level 0
-disabled", since slice WS-D8.1 "Level 0 off by default, behind `--level0`", the same meaning) and
+every test under both executors, without the flag, with `--level0` (slice WS-D8.1) and with
+`--level0=broad` (slice WS-D9.1), and in the stage-6 gate's soak (`Conformance-` selects the
+package), beside the cargo tests of `crates/manytalk/tests/statement.rs` and `cli.rs` for the
+command line's refusals. The rows it carries are `R-21.1-01` to `R-21.1-08`, hand-selected
+normative statements of §21.1 ("Level 0 disabled", since slice WS-D8.1 "Level 0 off by default,
+behind `--level0`", since slice WS-D9.1 naming both its forms, the same meaning) and
 of the sections named, which `tools/spec_matrix.py` seeds as `R-` rows at **stage 1** — the
 reference language is §34.2's reference core, Level 0 disabled from the first stage on, so every
 `--stage N` gate from 1 on, the stage-6 gate among them, requires them; the rows name their cargo
@@ -3031,7 +3210,7 @@ tests in their notes.
 
 | Left out of 0.2 | Specification | Rejected before effect | Test | Expected in |
 |---|---|---|---|---|
-| Level 0: broader Level 0 (stage 8) — segments, conditional views, the irrevocable prefix, fallback —, and restricted Level 0 (stage 7, deferred references) without the flag | §21–26, §16.7.14 | off by default; one entry point, the session flag; no class, no application primitive (ADR-022 A.3, slice WS-D8.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), and since slice M9.0 `--level0=broad` beside it, broader Level 0, which behaves as restricted until slice WS-L2.1 (ADR-028 A.2; the statement's text for it is slice WS-D9.1's), while any other value of it and `build --level0` in either form are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts and a block's extent without candidacy; `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with it and `#broad` with `--level0=broad`, and without it every count is 0 (F.6); the stage-7 rows are restricted Level 0's, passing behind the flag (listed below), the stage-8 rows broader Level 0's, listed with them and `missing` in the matrix | `R-21.1-01` ("Level 0 off by default, behind `--level0`"): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag) and `statement.rs` (the flag's forms and refusals, the session's mode under both executors, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind the flag), M9 (stage 8) |
+| Level 0 without the flag: restricted Level 0 (stage 7, deferred references) and broader Level 0 (stage 8 — segments, conditional views, the irrevocable prefix, fallback) | §21–26, §16.7.14 | off by default; one entry point, the session flag, in two forms; no class, no application primitive (ADR-022 A.3, slice WS-D8.1; ADR-028 A.2, A.4, slice WS-D9.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), and `--level0=broad`, accepted by the same commands, under which it runs broader Level 0 (ADR-028; slice M9.0 the value, which behaves as restricted until slice WS-L2.1), while any other value of it (`--level0=wide`, `--level0=Broad`, `--level0=`), `--level-0` and `build --level0` in either form are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object and a segment an execution strategy; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts — since slice M9.0 with the chain's fourteen (ADR-028 R.1) — and a block's extent without candidacy, and the placeholder `level0ResetPredictor` (WS-L2.3's façade `resetLevelZeroPredictor`); `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with `--level0` and `#broad` with `--level0=broad`; without the flag every count is 0 (F.6), and under restricted Level 0 every count of the chain is 0 (ADR-028 C.6); the stage-7 rows are restricted Level 0's, the stage-8 rows broader Level 0's, both passing behind the flag (listed below) | `R-21.1-01` ("Level 0 off by default, behind `--level0`", naming both forms): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers and the predictor's reset, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag and the chain's under restricted) and `statement.rs` (the flag's two forms and refusals, `run`, `test`, `serve` and `verify` under each form and both executors, the help naming `--level0=broad`, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind `--level0`), M9 (stage 8, behind `--level0=broad`) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
 | Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` that is not `MessageNotUnderstood` —, its comment citing §28.5 (an optional facility ManyTalk does not provide; a parcel may, under its own ADR); the receiver and the argument are as they were | `R-21.1-03`: `StagedConformanceTest` (the method was added by D7.1 in WS-C8.1's form) | M10 (if ever) |
 | Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s: loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only — the opt-in grant of one directory to `manytalk serve` (D37, question 9), into which the browser's edits write the Tonel files of the loaded packages and nothing else; no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |
@@ -3042,22 +3221,23 @@ tests in their notes.
 | Linux and every platform but macOS on Apple Silicon and Windows on x86_64 (ARM64 Windows builds from source and is not tested); remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008, ADR-024 | `mt-net` refuses every address but loopback unconditionally; the release archives are arm64 macOS's and, since 0.2 (ADR-024; the owner's decision D52), x86_64 Windows's, one image format on both; `StagedConformance current platforms` answers `#(#'macos-arm64' #'windows-x86_64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
 
 Four things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
-ordinary Level 0 effect is published", `X-27.6.10-06`) is Level 0's; rows 1 to 5, 7 and 8 pass at
-their stages, and `F-34.3-142` ("every exhaustion scenario") therefore stays at stage 8 and
-`missing`. (2) **The withdrawn rows** are listed below by identifier with the revision that
-withdrew them. (3) **Classes defined in the image** (ADR-021 C.3, C.8; D37, question 16): their
-`local`, `dynamic` and `once` bindings are served by facilities the declaration path allocates;
-their other class-side bindings hold only shareable data, and a class-side `initialize` that stores
-a fresh identity object — which passes at boot, in region 0 — is refused at run time with
-`BoundaryViolation` (ADR-011 E.3). (4) **Weak references** (§28.4) are ADR-023's, part of the
-reference language and no facility left out (its E.4): `WeakArray`, `WeakIdentitySet`, `Ephemeron`
-and `WeakIdentityKeyDictionary` hold identity objects without keeping them alive, a collection
-clearing an entry nothing else reaches (slices WS-W2.1 and WS-W2.2), and a weak position refuses a
-value at the store (the owner's decision D47); in 0.2 their structures hold strongly in region 0
-and shared storage, in lent regions and while their owner is inside a transaction attempt; and
-ManyTalk has no finalization and no instance enumeration, which §28.4 names beside them. Their rows
-are `R-28.4-01` to `R-28.4-04`, hand-selected at stage 1 as the statement's are and passing under
-both executors (`Conformance-Execution.WeakReferencesTest`).
+ordinary Level 0 effect is published", `X-27.6.10-06`) is broader Level 0's, behind `--level0=broad`
+(ADR-028 F.2); rows 1 to 5, 7 and 8 pass at their stages, and `F-34.3-142` ("every exhaustion
+scenario"), whose tests are the eight rows' (F.3), therefore stays at stage 8, `planned` until the
+stage-8 gate records all eight passing. (2) **The withdrawn rows** are listed below by identifier
+with the revision that withdrew them. (3) **Classes defined in the image** (ADR-021 C.3, C.8; D37,
+question 16): their `local`, `dynamic` and `once` bindings are served by facilities the declaration
+path allocates; their other class-side bindings hold only shareable data, and a class-side
+`initialize` that stores a fresh identity object — which passes at boot, in region 0 — is refused at
+run time with `BoundaryViolation` (ADR-011 E.3). (4) **Weak references** (§28.4) are ADR-023's, part
+of the reference language and no facility left out (its E.4): `WeakArray`, `WeakIdentitySet`,
+`Ephemeron` and `WeakIdentityKeyDictionary` hold identity objects without keeping them alive, a
+collection clearing an entry nothing else reaches (slices WS-W2.1 and WS-W2.2), and a weak position
+refuses a value at the store (the owner's decision D47); in 0.2 their structures hold strongly in
+region 0 and shared storage, in lent regions and while their owner is inside a transaction attempt;
+and ManyTalk has no finalization and no instance enumeration, which §28.4 names beside them. Their
+rows are `R-28.4-01` to `R-28.4-04`, hand-selected at stage 1 as the statement's are and passing
+under both executors (`Conformance-Execution.WeakReferencesTest`).
 
 **Known limits** beside the facilities left out — the tag budget (ADR-021 E.4 h; ADR-018 G.3; D37,
 question 10), since slice WS-A12.3 a bound on the tags held at once (ADR-022 J row 5; its notes of
@@ -3099,9 +3279,11 @@ tests in `Conformance-LevelZero` ("Stage 7 plan"), every one of which runs under
 slices WS-L1.2 and WS-D8.2, and `passing` once the stage-7 gate over 1000 seeds ingests their runs
 under the flag, both executors (the release gate's step 1b; its rehearsals over 100 seeds pass
 them). The eight rows of broader Level 0 (stage 8) join them, each running behind
-`--level0=broad` (ADR-028 A.4; slice M9.0 moved them here from the later rows): `missing` until
-slice WS-D9.1's skeletons plan them, `planned` until the stage-8 gate ingests their runs (the
-release gate's step 1c, ADR-028 N.4).
+`--level0=broad` (ADR-028 A.4; slice M9.0 moved them here from the later rows): `planned` since
+slice WS-D9.1 linked their skeletons in `Conformance-LevelZero`, `Conformance-Exhaustion` and
+`Examples-ProgrammingModel` ("Stage 8 plan"), every one of which skips until the slices it names
+have merged, and `passing` once the stage-8 gate over 1000 seeds ingests their runs under the
+value, both executors (the release gate's step 1c, ADR-028 N.4).
 
 - `F-34.3-191` (stage 7) — identity hash observed inside a speculative attempt, then validated at
   acceptance
