@@ -1898,8 +1898,12 @@ impl Tx<'_> {
             "a release locks orecs with a valid age (ADR-019 A.1), not {:?}",
             self.age
         );
-        let redo = redo.start.min(self.redo.entries.len())..redo.end.min(self.redo.entries.len());
-        let reads = reads.start.min(self.reads.entries.len())..reads.end.min(self.reads.len());
+        // Ranges cut to the logs, a start past its end read as an empty range: no slice of the
+        // allocation-free step below can panic (a panic there allocates).
+        let end = redo.end.min(self.redo.entries.len());
+        let redo = redo.start.min(end)..end;
+        let end = reads.end.min(self.reads.entries.len());
+        let reads = reads.start.min(end)..end;
         // D.6: the stripe table reached and the scratch reserved before the allocation-free step.
         let stripes = tables.stripes();
         self.redo.locks.clear();
@@ -3871,6 +3875,11 @@ mod tests {
             tx.release_level0(&tables, &heap, 0..0, 0..1),
             Err(ModeFault::Conflict(Conflict::ValidationFailed))
         );
+        // A range whose start passes its end — a segment that ended before the chain's first
+        // buffered write — is read as empty, inside the allocation-free step as anywhere.
+        #[allow(clippy::reversed_empty_ranges)]
+        let reversed = 1..0;
+        assert_eq!(tx.release_level0(&tables, &heap, 0..0, reversed), Ok(0));
         // The read set's helpers: a truncation drops the entries past it.
         tx.reads.truncate(0);
         assert!(tx.reads.is_empty());

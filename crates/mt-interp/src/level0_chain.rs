@@ -484,10 +484,13 @@ impl Interpreter {
         };
         let next = chain.layers.get(layer + 1).map(|l| l.marks);
         let redo = marks.redo as usize..next.map_or(chain.redo.len(), |m| m.redo as usize);
+        // D.3 step 2: the segment's reads after the chain's first buffered write — none when the
+        // segment ended before it (its reads are placed where they were made), so the range is
+        // empty then, never one whose start passes its end.
         let reads = match chain.chain.first_write {
             Some(first) => {
-                (marks.reads as usize).max(first as usize)
-                    ..next.map_or(chain.reads.len(), |m| m.reads as usize)
+                let to = next.map_or(chain.reads.len(), |m| m.reads as usize);
+                (marks.reads as usize).max(first as usize).min(to)..to
             }
             None => 0..0,
         };
