@@ -43,8 +43,10 @@ to skip until the slices of ADR-020 S it names had merged — all of them run si
 WS-D6's round 2 reviewed every ambiguity entry, each now "Settled" or "Open". The stage-7 plan was
 committed empty by slice M8.0 (ADR-022 K.1, K.2, L.3); WS-D8.1 planned its two rows in M8's round
 1, with the skeletons of Conformance-LevelZero, each test skipping until the slices it names have
-merged. The stage-8 plan was committed empty by slice M9.0 (ADR-028 N.1, N.2, O.3), for WS-D9.1 to
-plan its eight rows with their skeletons in M9's round 1.
+merged. The stage-8 plan was committed empty by slice M9.0 (ADR-028 N.1, N.2, O.3); WS-D9.1 planned
+its eight rows in M9's round 1, with the skeletons of LevelZeroPrefixTest,
+ConformanceLevel0ExhaustionTest and Example20Level0SuffixRecovery and the not-rows' (N.3), each
+test skipping until the slices it names have merged.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -233,8 +235,8 @@ STAGES: dict[int, Vocabulary] = {
     # and `deterministic` with `broad` (the row runs only under `--level0=broad`), and the forms
     # of FORMS — `fault-injection` among them, which row 6 of §27.6.10 needs (X-27.6.10-06,
     # F-34.3-142) — with stage 7's `differential` and the new `trace`, a test whose verdict is
-    # the trace check's (K.2). Slice M9.0 committed the plan empty; WS-D9.1 plans the eight rows
-    # with their skeletons in M9's round 1.
+    # the trace check's (K.2). Slice M9.0 committed the plan empty; WS-D9.1 planned the eight rows
+    # with their skeletons in M9's round 1 (six interleaving rows, two fault-injection rows).
     8: Vocabulary(
         stage=8,
         facilities=(

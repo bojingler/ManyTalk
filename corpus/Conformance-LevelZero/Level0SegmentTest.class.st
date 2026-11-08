@@ -367,6 +367,7 @@ Level0SegmentTest >> testAnInstanceVariableStoreIsUndoneByARecovery [
 	incremented in a segment whose callee a guard drops, is restored by the recovery's replay of the
 	undo log, and the re-executed increment leaves 1 — the reference execution's —, never 2."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	self assertRecoveredByDrop: (self deltasOf: #ownedStoreAs: as: 'seg01' answering: 1)
 ]
 
@@ -375,6 +376,7 @@ Level0SegmentTest >> testAnOuterTemporaryStoreIsUndoneByARecovery [
 	"C.1: an outer temporary of an older heap context, which a block increments in the segment
 	(StoreOuterTemporary, rt_set_owned_slot), is restored by the recovery: 1, never 2."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	self assertRecoveredByDrop: (self deltasOf: #outerTemporaryAs: as: 'seg02' answering: 1)
 ]
 
@@ -383,6 +385,7 @@ Level0SegmentTest >> testAVarCellStoreIsUndoneByARecovery [
 	"C.1: a var cell (ADR-012) incremented by its block in the segment is restored by the recovery:
 	1, never 2."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	self assertRecoveredByDrop: (self deltasOf: #varCellAs: as: 'seg03' answering: 1)
 ]
 
@@ -391,6 +394,7 @@ Level0SegmentTest >> testAnArraySlotStoreIsUndoneByARecovery [
 	"C.1, B.5: an Array's slot written by at:put: — a ManagedReadWrite primitive through its
 	fun_in_attempt column — is restored by the recovery: 1, never 2."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	self assertRecoveredByDrop: (self deltasOf: #arraySlotAs: as: 'seg04' answering: 1)
 ]
 
@@ -399,6 +403,7 @@ Level0SegmentTest >> testAByteObjectsUnitIsUndoneByARecovery [
 	"C.1, C.3: a byte of a ByteArray written in the segment is restored with its 64-bit unit by the
 	recovery — the byte 1 after the re-execution, its neighbour's 7 untouched by the replay."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	self assertRecoveredByDrop: (self deltasOf: #byteUnitAs: as: 'seg05' answering: #(1 7 125251))
 ]
 
@@ -410,9 +415,9 @@ Level0SegmentTest >> testASharedReadAndWriteAreRecordedAndReleased [
 	the counters' sharedReads, sharedWrites, writesReleased and released grow, and the cell holds
 	the released write."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
-	cell := SharedStorage size: 1 initial: 0.
 	self requireBroadLevelZero.
 	self forgetPredictions.
+	cell := SharedStorage size: 1 initial: 0.
 	before := RuntimeDiagnostics levelZero.
 	records := (Task execute: [ Level0SegmentTest sharedAccess: cell as: 'seg06' ]) observation value.
 	after := RuntimeDiagnostics levelZero.
@@ -429,6 +434,7 @@ Level0SegmentTest >> testAStoreIntoTheSegmentsOwnAllocationTakesNoEntry [
 	no undo entry — a recovery would take the object away with the layer's label —, so storesLogged
 	does not grow; the segment is released and the sum is the reference execution's."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	records := self deltasOf: #freshAllocationAs: as: 'seg07' answering: 2081.
 	self assert: 0 equals: (self delta: #storesLogged from: (records at: 1) to: (records at: 2)).
 	self assert: (self delta: #released from: (records at: 1) to: (records at: 2)) >= 1
@@ -493,6 +499,7 @@ Level0SegmentTest >> testASegmentExposesNoContext [
 	the chain resolved before the context is read, so the context a program sees is never one of a
 	provisional state —, and the method's selector is the body's."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	records := self deltasOf: #contextAs: as: 'seg10' answering: #contextAs:.
 	self assert: (self delta: #released from: (records at: 1) to: (records at: 2)) >= 1
 ]
@@ -562,6 +569,7 @@ Level0SegmentTest >> testAStoreIntoAMaterialisedFramesTemporaryResolvesTheChainF
 	region's end, the segment released) and the frame's Context holds the stored value afterwards, as
 	the block reads it — the Context as it was plus the ordinary store, never a recovered state."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	records := self deltasOf: #materialisedTemporaryAs: as: 'seg13' answering: #(2 2).
 	passes := self passesOf: 'seg13'.
 	self assert: #level0Issued before: #level0Resolving in: passes.
@@ -575,6 +583,7 @@ Level0SegmentTest >> testABlocksCreationResolvesTheChainFirst [
 	materialises the frame, whose temporaries a recovery could not restore —, so the chain is
 	resolved before the block exists and no frame is materialised while a chain is open."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	records := self deltasOf: #blockCreationAs: as: 'seg14' answering: 2.
 	passes := self passesOf: 'seg14'.
 	self assert: #level0Issued before: #level0Resolving in: passes.
@@ -589,6 +598,7 @@ Level0SegmentTest >> testASharedRegionAllocationEndsTheChain [
 	allocation — and no attempt is issued inside it, so no chain ever allocates in a shared tag: the
 	region's pure send runs inline (one issue in the region, the one before allocateDuring:)."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	records := self deltasOf: #sharedRegionAs: as: 'seg15' answering: 3.
 	passes := self passesOf: 'seg15'.
 	self assert: 1 equals: (passes count: [ :each | each == #level0Issued ]).
@@ -604,6 +614,7 @@ Level0SegmentTest >> testAResizeInASegmentResolvesTheChainFirst [
 	the program never meeting a TransactionEffectError outside a transaction; the collection holds
 	its 64 elements."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	records := self deltasOf: #resizeAs: as: 'seg16' answering: 64.
 	self assert: (self delta: #released from: (records at: 1) to: (records at: 2)) >= 1
 ]
@@ -617,6 +628,7 @@ Level0SegmentTest >> testAFullChainLogMakesTheAccessABarrier [
 	execution. Never a failure or a wait of the program: the sum is the reference execution's, at most
 	4096 stores were logged, and the segment was released."
 	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
 	records := self deltasOf: #fullLogAs: as: 'seg17' answering: 12502501.
 	before := records at: 1.
 	after := records at: 2.
