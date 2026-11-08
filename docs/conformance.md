@@ -3300,6 +3300,14 @@ stage-7 gate writes, the steps' order, commands and limits, and that every filte
 the corpus. Should ADR-028 L.5's rule remove `broad`, the gate goes with it, and the release gate's
 step 1c (A.5; slice WS-L2.6).
 
+**Slice D9.3's rehearsal** (2026-11-08; `--seeds 100`, 15 workers, on a merge of WS-L2.4's and
+WS-D9.2's tests; 39 min). Every step passed: the stage-6 gate inside in 869 s, the stage-7 gate's
+own steps in 581 s, the stage-8 gate's own in 836 s — the soak's 1033 tests, 984 passing and 49
+skipped, in 310 s —, 3 493 outcomes and 65 traces the oracle's, 800 workload runs, the recorder's
+386 614 events checked, and stage gate 8 with all 300 rows of stages 1 to 8 passing as a dry run
+(ADR-028's notes of slice WS-D9.3, with the estimates for 1000 seeds and the owner's Windows
+machine).
+
 ## The staged-conformance statement of ManyTalk 0.2
 
 ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4 change it (§21.1, §21.4, §21.6, §34.1, §34.2; slices

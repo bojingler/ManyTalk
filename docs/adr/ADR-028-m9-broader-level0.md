@@ -3440,9 +3440,9 @@ seeded runs here use the plain one (WS-L2.4's finding 1 stays WS-L2.3's reset's)
 
 ## Implementation notes of slice WS-D9.3 (ADR-028, 2026-11-08)
 
-Slice WS-D9.3 (N.4, N.5, M row 4d, O.5; D74) on main 0c22d5e7, M9's round 2, main merged into it
-before the rehearsal (to be named): the stage-8 gate as one command, the release gate's step 1c
-and the unbracketed rerun of step 5.
+Slice WS-D9.3 (N.4, N.5, M row 4d, O.5; D74) on main 0c22d5e7, M9's round 2, main b78d9f67
+(WS-L2.4, WS-D9.2) merged into it at d2b61393 before the rehearsal: the stage-8 gate as one
+command, the release gate's step 1c and the unbracketed rerun of step 5.
 
 **What was built.**
 
@@ -3492,8 +3492,26 @@ and the unbracketed rerun of step 5.
   row and the repository map (WS-H's file, commits of their own); the CHANGELOG's line.
   `CONTRIBUTING.md`'s gate paragraph is WS-H5.2's by H5.1's plan; a draft stays in 4fe24166.
 
-**"To be verified"** (N.4's expected length; O.5's Windows estimate): *work in progress* — the
-rehearsal over 100 seeds waits for WS-D9.2's merge (O.5).
+**"To be verified"** (N.4's expected length; O.5's Windows estimate; every number a correctness
+run's, below).
+
+- *N.4: "step 1c about as long as step 1b"* — longer, about 5 400 s on the release machine at 1000
+  seeds against 0.2.2's 4 613 s for step 1b. At 100 seeds the stage-8 gate's own steps took 836 s
+  and the stage-7 gate's own 581 s on the same run: outside the soaks 500 s against 275 s, the
+  reference interleavings over Example 20 and the chain's tests (191 s against 92 s), GC stress
+  and the trace check; the soak 3.10 s a seed against 2.80. The soaks' cost a seed grows with the
+  seeds — 0.2.2's 1000-seed soaks cost 3.46 and 4.09 s a seed where this run's 100 seeds cost 2.26
+  and 2.80, a factor of about 1.5 —, so 4 650 s of soak, 260 s of the fault-injection soak and the
+  500 s beside them: about 1 h 30 min, the release gate about 4 h 50 min there (N.4: 4 h 40).
+- *O.5: the Windows check, "about 1 h 30 min"* — about 40 minutes by the same parts, 55 at the
+  outside. O.5's "fixed parts … about 1 850 s and 680 s" hold the fault-injection and Rust soaks,
+  which grow with the seeds (375 + 912 s and 377 s of 0.2.2's 1000-seed gate there). By that gate's
+  logs (63 workers), the stage-6 gate is 555 s fixed and 5.83 s a seed; the stage-7 gate 280 s
+  fixed at 50 seeds and 5.75 s a seed; the stage-8 gate's fixed part 1.8 times stage 7's, as here,
+  about 530 s, and its 6.33 s a seed the stage-7 soak's by this run's ratio of the two soaks
+  (1.107). At 50 seeds that is 1 365 s fixed and 895 s by the seeds, with about 80 s for the three
+  builds: about 2 340 s. The run measures it (O.5). The release gate there: 0.2.2's 3 h 51 min and
+  about 6 860 s of step 1c, about 5 h 45 min (Q: about 5 h 30).
 
 **Departures**, each decided conservatively:
 
@@ -3523,10 +3541,41 @@ rehearsal over 100 seeds waits for WS-D9.2's merge (O.5).
 1. The stage gates' `--dry-run` writes no matrix and runs every step; the release gate's lists the
    steps and runs nothing. The brief's "`scripts/stage8-gate.sh --dry-run`" is the former: below
    1000 seeds the rehearsal is one.
+2. O.5's estimate of the Windows check counts the soaks that scale with the seeds as fixed
+   (above), so it overstates the check by about half.
+3. *What the rehearsal did not meet.* WS-L2.4's finding 1 (row 6 failing over reference seeds until
+   WS-L2.3's reset) stays out of the gate: the gate runs row 6 at reference seed 1 and over seeds
+   only under the parallel executor. WS-D9.2's report of `Checkpoint await: #level0Completed` in
+   `Level0BarrierTest`, `Level0DiagnosticsTest` and `LevelZeroHashTest`, which any attempt's
+   completion satisfies under `broad`, did not flake: the package passed its 300 reference seeds,
+   its GC stress and its one-worker runs. Both remain open as written where they are recorded.
+4. The gate's trace step compares one log for the 300 seeds (WS-D9.2's `trace`: 386 614 events, 76
+   799 of them placed at releases, 13 500 locations, 14 700 processes); the results' `note: no
+   traces compared` lines for the seeded runs are the differential check's rule (a trace is
+   compared between single-seed runs only), not a gap.
 
-**Verification.** *Work in progress*: the tools' tests (464) green on 4fe24166's tree; a
-smoke of the gate's own steps over 2 seeds against empty stage-6 and stage-7 directories passed
-every step but those that need WS-D9.2's commands or those directories; the rehearsal and
-`scripts/check.sh` follow.
+**Verification** (the release machine; `scripts/stage8-gate.sh` and the release gate's dry run on
+d2b61393 and after). `tools/tests`: 470 tests, 3 skipped (`test_stage8_gate.py` 10;
+`test_release_gate.py` 19 with step 1c, `test_baseline_check.py` with the unbracketed rerun). A
+smoke of the gate's own steps over 2 seeds (09:22–09:32, before WS-D9.2's merge) passed every step
+but those needing its commands or the stage-6 and stage-7 files.
+
+**The rehearsal** (O.5; a correctness run under the measuring lock, no `HOLD`, 15 workers, on
+7010085a, its own builds; 14:00:28–14:39:25, 2 337 s): `scripts/stage8-gate.sh --seeds 100` passed
+every step, stage gate 8 as a dry run with all 300 rows of stages 1 to 8 passing and the soak
+gate's every test over 100 seeds. The eight flagged runs: the whole suite under `--level0=broad`,
+1857 tests, 1808 passed, 49 skipped; the fault-injection selection, 30 of 30; the package and the
+example, 82 of 84, the two skips WS-L2.3's, over reference seeds 1..300, on one worker over 100
+seeds and under GC stress on both executors over 10; the soak's selection, 1033 tests, 984 passed
+and 49 skipped over 100 parallel seeds; the fault-injection soak, 237 of 237. `level0_diff.py
+results`: 3 493 outcomes and 65 traces, none disagreeing with the oracle; both workload commands,
+400 runs each, every digest the oracle's; the trace check as in finding 4.
+
+| Part of the run | Wall time | Steps, in seconds |
+|---|---:|---|
+| Step 0 | 49 s | three release builds 16, 16, 17; image 0 |
+| Stage-6 gate (inside step 1) | 869 s | soak 226, its fault-injection soak 25, Rust soak 105, Rust rows 72, model check 340, exit tests 34, interleavings 39, reference 28 |
+| Stage-7 gate's own steps | 581 s | soak 280, fault-injection soak 26, interleavings 92, GC stress 38 + 43, one worker 30, reference 31, exit tests 27, workloads 8, model check 3 |
+| Stage-8 gate's own steps | 836 s | soak 310, fault-injection soak 26, interleavings 191, GC stress 64 + 70, one worker 55, trace 46, reference 31, exit tests 26, workloads 8 + 7, model check 0 |
 
 No process of the slice is left running and no lock of it is held.
