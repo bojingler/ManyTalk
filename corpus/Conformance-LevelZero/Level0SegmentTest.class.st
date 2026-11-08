@@ -22,14 +22,20 @@ One test per leg:
   barrier that runs in the Level0 mode); and B.4's bound, a full chain log making the access a
   barrier.
 
-A segment's callee here is Level0Fixture slowPure: (accepted) or sumTo:thenDatumOf: over an
-ordinary object of the issuing process's own (a guard drops it, so the observation recovers the
-segment — D.1 step 2). Each body is class-side and runs in a task named for its role (Level0Case
+A segment's callee here is Level0Fixture slowPure: (accepted) or Level0Kernels sumTo:thenDatumOf:
+over an ordinary object of the issuing process's own (a guard drops it, so the observation recovers
+the segment — D.1 step 2). Each body is class-side and runs in a task named for its role (Level0Case
 >> run:as:); the issuing frame creates no block — blocks a leg needs are made by another method
 before the region —, so that the frame stays unmaterialised and its temporaries are the rewind
-point's (C.1). Written by WS-D9.1 as skeletons (ADR-028 N.3): each test skips until the slices it
-names have merged — WS-L2.1's chain and WS-D9.2, which fills the not-rows and removes the lines
-(N.2), adjusting what the mechanism as built asks of a leg."
+point's (C.1); where a leg needs a handler, the callee's result goes into the protected block's own
+temporary, never into one of the method's heap Context, a store that would resolve the chain at once
+(slice WS-L2.1's finding 9). A leg asserts its order on its role's region (passesOf:) and the
+session's counts as growth only, the harness's own sends opening chains too. Written by WS-D9.1 as
+skeletons (ADR-028 N.3); WS-D9.2 filled them against the mechanism as built and removed the lines
+(N.2): the drop legs' callee (Level0Fixture's sumTo:thenDatumOf: is no candidate under ADR-022
+H.2's cost hint), a ByteBuffer for the byte leg, the lender as the storage's principal, the full
+log's counts read inside its region, and the torn-view leg's assertion (second >= first: two reads
+outside a transaction are two ordinary events)."
 Class {
 	#name : #Level0SegmentTest,
 	#superclass : #Level0Case,

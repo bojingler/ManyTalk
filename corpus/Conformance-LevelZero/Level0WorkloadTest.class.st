@@ -28,9 +28,9 @@ with withoutLevelZeroDo: as above; and the interfering workload, Level0Interfere
 checks itself under --parallel (every value read was written, a process's successive reads of one
 location never go back in its writer's sequence, each written value published once, every
 location's final value its last writer's last), the trace check over its recorder's log being
-tools/level0_diff.py trace's (K.2). Written by WS-D9.1 as skeletons; WS-D9.2 adds the kinds and the
-interfering workload (Level0Workload seed:kinds:, named here as its interface) and removes the
-lines."
+tools/level0_diff.py trace's (K.2). Written by WS-D9.1 as skeletons; WS-D9.2 added the kinds
+(Level0Workload seed:kinds:) and the interfering workload (Level0InterferenceWorkload seed:, over
+the seeds 1 to 4 in its leg) and removed the lines."
 Class {
 	#name : #Level0WorkloadTest,
 	#superclass : #Level0Case,
