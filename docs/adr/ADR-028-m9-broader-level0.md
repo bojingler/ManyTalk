@@ -2740,6 +2740,31 @@ export) is reached through a barrier row, and a context is never materialised in
    `Tx::release_level0` reads a reversed range as empty. No corpus test cuts such a range (the
    suites under `broad` passed with it); `scripts/check.sh`'s debug run of the broad doit's test
    found it, and that test and the release's unit test pin it.
+7. *The checkpoint trace's bound under `broad`* (the class of problem, for round 2). The session's
+   trace keeps the last 4096 passes (`mt-sched`'s `TRACE_LIMIT`, the oldest dropped). Under a
+   script each Level 0 issue arrives at about nine checkpoints under `broad` — `#level0Issued`,
+   `#level0Started`, `#level0Completed`, `#level0Accepted`, `#level0Published`, and
+   `#level0Resolving` and `#level0Validated` twice when the resolution waits for a running slot —
+   against about six under `--level0`, so a test that reads the trace (`arrivalsAt:`,
+   `passesOf:`) after heavy Level 0 work in its own process can lose its own passes. The 63-worker
+   soak met it once in 100 seeds: `TransactionTest >> testTheTranscriptDefersToTheCommit`, whose
+   `transcriptCountOf:` walked the soak's long Transcript in about 450 issues and evicted the
+   test's `#atomicRetrying`. The integrator's ruling: that helper counts inside
+   `RuntimeDiagnostics withoutLevelZeroDo:` (a commit of its own in `Kernel-Tests`), and neither
+   the mechanism nor `TRACE_LIMIT` changes in this slice. The candidate fixes, for WS-D9.2 and the
+   scheduler's owner to decide: (b) a resolution resumed after a wait arrives at
+   `#level0Resolving` and `#level0Validated` no more — two arrivals fewer per waiting issue, the
+   class of problem unchanged, and it departs from M8, whose re-executed resolution arrives at
+   `#level0Resolving` again; (c) the trace keeps the runtime-internal Level 0 passes only when the
+   installed script names them, or holds more passes — the class of problem gone, at the price of
+   changing what M8's tests read from the trace.
+   *The double arrival is D.1's as built*: a wait ends the resolution — the owner parks under a
+   `ReExecute` frame, as M8's does — and the instruction's re-execution is a new resolution, whose
+   step 1 validates the whole chain again (time has passed; D.2) and arrives at `#level0Validated`
+   again, after `#level0Resolving`, which M8 arrives at again the same way. D.1 does not say
+   whether a resumed resolution validates again; this slice reads "each resolve" as each
+   execution. WS-D9.2's tests therefore count a role's passes of the two from the observation
+   on, not exactly one per observation.
 
 **For round 2.** WS-L2.3: recovery lessons per site (J.4 item 2) — a thrashed site recovers
 segment after segment, each a re-execution, until then. WS-L2.4: `try_reserve` at every push of
