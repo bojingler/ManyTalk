@@ -14,7 +14,7 @@
 //!   hash, not by the code epoch (J.4 item 3): a recompiled method is a new object and starts
 //!   afresh, while an unchanged one keeps its lesson across other methods' modifications. A way
 //!   whose class and selector name another method holds a method that changed, and is free.
-//! - **The site records** ([`SiteRecord`], [`PREDICTOR_SITES`], two-way sets indexed by the site
+//! - **The site records** (`SiteRecord`, [`PREDICTOR_SITES`], two-way sets indexed by the site
 //!   as well: the callee, the issuing code's identity hash and the send's `pc`; J.4 item 1): the
 //!   lessons of one issuing site — since slice WS-L2.3 the recovery lessons of broader Level 0
 //!   (J.4 item 2). A site's lesson suppresses that site through its record and leaves the byte
@@ -441,7 +441,7 @@ fn mix(a: u64, b: u64, seed: u64) -> u64 {
 /// The lessons the workers share (ADR-028 J.4 item 3, R.1; slice WS-L2.3; C9.1's `prd2`): a
 /// session's table of [`LESSON_ENTRIES`] words in its `World`, and the generation a reset moves.
 /// Lock-free and lossy — advice, never an outcome (the module documentation): each word holds
-/// one key's tag, the generation it was written under and a [`Lesson`]; a word of another key
+/// one key's tag, the generation it was written under and a lesson; a word of another key
 /// or another generation reads as no lesson.
 #[derive(Debug)]
 pub struct SharedLessons {
