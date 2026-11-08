@@ -2,8 +2,9 @@
 //! `--level0` under both executors answers the inline answer — the same doit without the flag —,
 //! its attempts counted by `RuntimeDiagnostics levelZero`; without the flag nothing is a
 //! candidate (`levelZero candidates = 0`, A.4, F.6). Since slice M9.0 broader Level 0's flag
-//! `--level0=broad` (ADR-028 A.2, O.3): the session's mode `#broad`, and every send behaving as
-//! under `--level0` until slice WS-L2.1 opens chains. Seconds: the image is built once per test.
+//! `--level0=broad` (ADR-028 A.2, O.3): the session's mode `#broad`, and since slice WS-L2.1 its
+//! continuation running as a chain of segments, released or recovered, the chain's counts counted.
+//! Seconds: the image is built once per test.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
