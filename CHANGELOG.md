@@ -41,6 +41,13 @@ from 0.1.0 on.
   `level0ResetPredictor` registered as a placeholder; the stage-8 vocabulary with an empty plan,
   and the staged-conformance statement's stage-8 rows listed with stage 7's behind the flag. With
   the flag off, and under `--level0`, nothing changes.
+- Slice WS-H5.1, the documents' plan of M9 (ADR-028's notes of slice H5.1): per document what
+  changes in M9 and which slice writes it, for a kept `--level0=broad` and for its removal, with
+  the honest expectation of ADR-028 L.2 drafted for the README and the CHANGELOG; the development
+  guide's work streams as M9 has them (WS-L2, WS-D9, WS-P6, WS-H5 and the fix slice WS-K12) and
+  its rows for `--level0=broad`; the glossary's words of the chain — segment, chain, release,
+  recovery, frontier and a layer's log range —; and the architecture's Level 0 section in
+  progress, with the chain as ADR-028 decides it. Documentation only.
 
 ## [0.2.2] - 2026-11-07
 
