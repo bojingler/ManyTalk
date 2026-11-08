@@ -121,6 +121,15 @@ Level0Fixture class >> slowPure: anInteger [
 	^ sum - 2001000 + anInteger
 ]
 
+{ #category : #processes }
+Level0Fixture class >> processNamed: aString [
+	"Another process, named aString and finished: its name is another execution's state, which a
+	transaction refuses (ADR-019 H.1) and broader Level 0's chain reads as outside one (ADR-028
+	B.6; the review of slice WS-L2.1, finding 2). Its block is this method's, so that a doit asking
+	for it keeps its own temporaries in its frame, where the chain can store a deferred result."
+	^ [ Processor activeProcess name: aString. Processor activeProcess ] future value
+]
+
 { #category : #guards }
 Level0Fixture class >> sumTo: anInteger thenDatumOf: aFixture [
 	"sumTo:'s loop, then the datum of aFixture, an ordinary object: inside an attempt the read is a
