@@ -149,7 +149,8 @@
 //! sections that go through `measure_forms` as one JSON line — section, row, executor, build,
 //! form, round, environment pad, the doit's answer (milliseconds, then N.1's and R.1's counts) and
 //! the run's CPU bracket — for an analysis of a row's runs one by one (ADR-028 L.5; the n = 2
-//! kernel's two modes, WS-L2.3's finding).
+//! kernel's two modes, WS-L2.3's finding). `--corpus-parts suite,fixpoint,soak,composed,workloads`
+//! (default all) takes `corpus` in two holds.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench level0_costs
 //! -- --runs 5` (`--only attempt,handoff,idle,thrash,kernels,collect,corpus` and ADR-028 L.1's
@@ -3077,6 +3078,12 @@ fn corpus(builds: &[Build], args: &Args, br: &mut Bracketer) {
     let filters = soak_filters();
     let seeds = if args.quick { "1..2" } else { "1..20" };
     let runs = if args.quick { 1 } else { args.runs };
+    // `--corpus-parts suite,fixpoint,soak,composed,workloads` (slice WS-P6.2; all by default): so
+    // that a section longer than one hold can be taken in two.
+    let parts: Option<Vec<String>> = args
+        .option("corpus-parts")
+        .map(|s| s.split(',').map(str::to_string).collect());
+    let part = |p: &str| parts.as_ref().is_none_or(|v| v.iter().any(|x| x == p));
     for (bi, build) in builds.iter().enumerate() {
         let image = build.cli.image.display().to_string();
         let package = |all: &[&str], quick: &[&str]| -> Vec<String> {
@@ -3138,6 +3145,12 @@ fn corpus(builds: &[Build], args: &Args, br: &mut Bracketer) {
             ),
             ("the soak's selection, parallel seeds", soak, false),
         ];
+        let commands: Vec<(&str, Vec<String>, bool)> = commands
+            .into_iter()
+            .zip(["suite", "suite", "fixpoint", "soak"])
+            .filter(|(_, p)| part(p))
+            .map(|(c, _)| c)
+            .collect();
         // Per command, per form: the times, the brackets, the last run's summary and, for the
         // suite's commands, every run's passing tests with their durations.
         struct Runs {
@@ -3319,7 +3332,10 @@ fn corpus(builds: &[Build], args: &Args, br: &mut Bracketer) {
                 .map_or(0, |v| v[0] as usize)
         };
         let classes = if args.quick { classes.min(3) } else { classes };
-        for form in [Form::Restricted, Form::Broad] {
+        for form in [Form::Restricted, Form::Broad]
+            .into_iter()
+            .filter(|_| part("composed"))
+        {
             let (ran, tests, sums) = composed_counts(&build.cli, &filters, classes, form);
             println!(
                 "\nThe soak's selection composed once under `{}` on {}: {ran} of {classes} test classes, {tests} tests — {}.",
@@ -3345,7 +3361,9 @@ fn corpus(builds: &[Build], args: &Args, br: &mut Bracketer) {
             }
         }
     }
-    workloads(builds, args, runs, &forms, br);
+    if part("workloads") {
+        workloads(builds, args, runs, &forms, br);
+    }
     println!(
         "\nMedians of {runs}, the flag off, `restricted` and `broad` alternating run by run (their order rotated round by round), each command's process timed whole; the soak's {} filters read from scripts/stage6-gate.sh, seeds {seeds}. The suite's and the fixpoint's own counts need a hook after their last test (the runner reads no diagnostic then), so the counts come from the composed passes and the workloads' doits. Every outcome under either form is to be the flag off's (F.2's second level; `tools/level0_diff.py` and the stage-7 and stage-8 gates check it): the last runs' summaries are shown beside the times.{}",
         filters.len(),
