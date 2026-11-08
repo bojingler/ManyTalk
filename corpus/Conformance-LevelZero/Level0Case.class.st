@@ -7,7 +7,10 @@ operation captures the test case — and adds what speculation needs:
   restricted Level 0 (RuntimeDiagnostics levelZeroMode #restricted) or, since slice M9.0, broader
   Level 0 (#broad, manytalk --level0=broad; ADR-028 A.2: restricted Level 0 with the chain, under
   which the stage-7 rows pass as under restricted), so the package passes or skips in the
-  oracle's run without the flag, as a test flagged level0 may (K.4).
+  oracle's run without the flag, as a test flagged level0 may (K.4). requireBroadLevelZero
+  (slice WS-D9.1; ADR-028 N.1's flag broad) skips a test unless the session runs broader Level 0
+  (#broad): the stage-8 rows and their not-rows run only under --level0=broad, and without it —
+  under --level0 as without the flag — each skips, saying so.
 - The predictor forgotten (H.2): forgetPredictions moves the code-modification epoch — a method
   installed into Level0Fixture and removed again —, with which every worker's method cache entry,
   and the predictor's record of the method beside its summary, is reset; a test that needs an
@@ -41,7 +44,8 @@ operation captures the test case — and adds what speculation needs:
 - Notes are checkpoint arrivals (note:), recorded at once and never rolled back; a note is also a
   barrier (E.1 row 4), so a body notes only where a resolution there does not blur what it shows.
 
-WS-D8.1 wrote it with the tests (ADR-022 K.2, round 1)."
+WS-D8.1 wrote it with the tests (ADR-022 K.2, round 1); WS-D9.1 added requireBroadLevelZero with
+the stage-8 skeletons (ADR-028 N.2, N.3)."
 Class {
 	#name : #Level0Case,
 	#superclass : #TestCase,
@@ -98,6 +102,16 @@ Level0Case >> requireLevelZero [
 	so a test of restricted Level 0 runs under it too (slice M9.0)."
 	(#(#restricted #broad) includes: RuntimeDiagnostics levelZeroMode) ifFalse: [
 		self skip: 'needs manytalk --level0 (ADR-022 A.1, K.1: a level0 test runs under the flag only)' ]
+]
+
+{ #category : #flag }
+Level0Case >> requireBroadLevelZero [
+	"Skip the test unless the session runs broader Level 0, manytalk --level0=broad (ADR-028 A.2):
+	a stage-8 row and its not-rows run only under that value (N.1's flag broad), and every other
+	session — restricted Level 0's, manytalk --level0, and the oracle's without the flag — skips
+	them, saying so, as a row the plan flags broad may (slice WS-D9.1)."
+	RuntimeDiagnostics levelZeroMode == #broad ifFalse: [
+		self skip: 'needs manytalk --level0=broad (ADR-028 A.2, N.1: a broad test runs under --level0=broad only)' ]
 ]
 
 { #category : #predictor }
