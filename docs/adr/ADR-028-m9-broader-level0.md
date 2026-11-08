@@ -3236,12 +3236,12 @@ The fault-injection build under `broad` passes two tests more than after WS-L2.1
 fault-injection build: 27 passed and row 6's two skipped without the flag and under `--level0`, all
 29 passed under `--level0=broad`, on both executors; over seeds 1..300 the same under the parallel
 executor without the flag and under `broad`, and under the reference executor without the flag,
-while under `--reference --level0=broad` row 6's two fail from the seeds finding 1 names. `tools/level0_diff.py results` over the eight flagged runs against
-the oracle (`--reference` without the flag, the fault-injection build's beside it): 14 856
-outcomes and 260 traces, none disagreeing (`--require-passing Level0WorkloadTest` names only
-WS-D9.2's four skeletons, which skip until it merges). `level0_chain_model` 13 936 states at the
-bound `check.sh` runs and 46 089 at the full bound, its four seeded defects caught; `level0_rows`'
-eleven legs pass; `tests/level0.rs` under `--features fault-injection` passes its five tests on
-both executors.
+while under `--reference --level0=broad` row 6's two fail from the seeds finding 1 names.
+`tools/level0_diff.py results` over the eight flagged runs against the oracle (`--reference`
+without the flag, the fault-injection build's beside it): 14 856 outcomes and 260 traces, none
+disagreeing (`--require-passing Level0WorkloadTest` names only WS-D9.2's four skeletons, which
+skip until it merges). `level0_chain_model` 13 936 states at the bound `check.sh` runs and 46 089
+at the full bound, its four seeded defects caught; `level0_rows`' eleven legs pass;
+`tests/level0.rs` under `--features fault-injection` passes its five tests on both executors.
 
 No process of the slice is left running and no lock of it is held.
