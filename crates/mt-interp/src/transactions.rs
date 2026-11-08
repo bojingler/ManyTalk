@@ -839,9 +839,10 @@ fn restore_byte_unit(heap: &Heap, object: Oop, unit: usize, word: u64) {
 }
 
 /// Replays `entries` backwards with trusted stores (ADR-019 C.2, C.3, B.7): the whole undo log at
-/// an attempt's rollback, a layer's segment at its discard (ADR-020 B.2), so the oldest contents
-/// of a unit logged twice come back last. Allocation-free.
-pub(crate) fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
+/// an attempt's rollback, a layer's segment at its discard (ADR-020 B.2), and since slice WS-L2.1
+/// a recovered segment's log range (ADR-028 D.4 step 2; public for `mt-conformance`'s
+/// `level0_rows`), so the oldest contents of a unit logged twice come back last. Allocation-free.
+pub fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
     for entry in entries.iter().rev() {
         match (entry.location, entry.old) {
             (Location::Slot { object, slot }, Undone::Oop(old)) => heap.set_slot(object, slot, old),
