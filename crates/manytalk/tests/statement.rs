@@ -156,7 +156,8 @@ fn level0_primitives_are_diagnostics() {
     // the whole-execution refinement guarantee (§21.6) —, and they are N.1's three: the session's
     // mode (`RuntimeDiagnostics levelZeroMode`), its counts (`levelZero`) and
     // `withoutLevelZeroDo:`'s, which slice M8.0 registered as a placeholder for WS-L1.2 —, and
-    // since slice M9.0 ADR-028 R.1's fourth, `level0ResetPredictor`, a placeholder for WS-L2.3.
+    // since slice M9.0 ADR-028 R.1's fourth, `level0ResetPredictor`, the predictor's reset, a
+    // placeholder that slice WS-L2.3 built with its façade `resetLevelZeroPredictor`.
     // `StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint` checks the image's
     // side: the methods that declare them are `RuntimeDiagnostics`' readers.
     let tables = [
