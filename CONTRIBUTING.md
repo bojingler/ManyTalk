@@ -31,9 +31,13 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 
 - `cargo fmt --all --check`
 - `cargo build --workspace`
-- `cargo test --workspace`
-- `cargo clippy --workspace --all-targets -- -D warnings`, and again over `mt-authority` and
-  `manytalk` with the measuring feature `barrier-stats`, which no release ships (ADR-021 E.4 a)
+- `cargo test --workspace`, since M9 with the model check of broader Level 0's chain at its small
+  bound among them (`level0_chain_model`; ADR-028 N.3, N.5)
+- `cargo clippy --workspace --all-targets -- -D warnings`, and again over the measuring features
+  no release ships: `barrier-stats` over `mt-authority` and `manytalk` (ADR-021 E.4 a),
+  `level0-stats` over `mt-interp` and `manytalk` (slice WS-L1.5), `level0-trace` over `mt-interp`,
+  `mt-facilities` and `manytalk` (ADR-028 K.2) and `placement` over `mt-heap`, `mt-interp` and
+  `manytalk` (ADR-025 H.4, H.5)
 - `cargo clippy --workspace --all-targets -- -D warnings` for `x86_64-pc-windows-msvc` and
   `aarch64-pc-windows-msvc`, with the default features and with `--all-features`, and `cargo doc`
   for `x86_64-pc-windows-msvc` (ADR-024 A.5): the Windows version compiles and lints on the Mac at
@@ -48,11 +52,13 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   code-modification primitive declared anywhere but the definitions of `Behavior`, `Class`,
   `ValueClass` and `SystemDictionary`)
 - `manytalk test --level0 --filter Conformance-LevelZero` under both executors over a freshly built
-  image (ADR-022 K.5): restricted Level 0's tests, which run only under the flag
+  image (ADR-022 K.5): restricted Level 0's tests, which run only under the flag; since M9 the same
+  under `--level0=broad` (ADR-028 N.5): broader Level 0's stage-8 tests, which run only under that
+  value
 - `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs, and the
-  staged-conformance statement's rows as the matrix has them, ADR-021 A.2: since M8 its list of
-  the stage-7 rows exactly those of stage 7, each `missing`, `planned` or `passing` behind the
-  flag, and its list of the rows of stages 8 and 9 exactly those, none `passing`; ADR-022 A.3)
+  staged-conformance statement's rows as the matrix has them, ADR-021 A.2: since M9 its list of the
+  rows of stages 7 and 8 exactly those, each `missing`, `planned` or `passing` behind the flag, and
+  its list of the rows of stage 9 exactly those, none `passing`; ADR-022 A.3, ADR-028 A.4)
 - `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the owner's links
   that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
   begins with `>>`)
@@ -67,24 +73,33 @@ D37; the second ManyTalk 0.2, version `0.2.0`, ADR-022 M as the owner's decision
 the third ManyTalk 0.2.1, version `0.2.1`, at the end of the round "the platform levers",
 ADR-026 D (a) as the owner's decision D62 chose it; the fourth ManyTalk 0.2.2, version `0.2.2`,
 at the end of the round "the levers' follow-ups", ADR-027 E (a) as the owner's decision D69
-chose it):
+chose it; the fifth at M9's close, ManyTalk 0.3.0, version `0.3.0`, if `--level0=broad` is kept and
+0.2.3 if it is not, ADR-028 P.1 as the owner's decision D74, item 9, took it):
 
-1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8; ADR-021 J.1, ADR-022 K.4)
-   passes on the release candidate with every step green: the stage-6 conformance gate over both
-   executors, since M8 the stage-7 gate on its results (step 1b), the bootstrap fixpoint, the
-   staged-conformance statement under both executors with and without `--level0`, the browser
-   checks, the §34.4 baseline measured on that candidate, the README quickstart from a fresh clone,
+1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9; ADR-021 J.1, ADR-022
+   K.4, ADR-028 N.4) passes on the release candidate with every step green: the stage-6 conformance
+   gate over both executors, since M8 the stage-7 gate on its results (step 1b), since M9 the
+   stage-8 gate on both (step 1c), the bootstrap fixpoint, the staged-conformance statement under
+   both executors without the flag and under `--level0` and `--level0=broad`, the browser checks,
+   the §34.4 baseline measured on that candidate, the README quickstart from a fresh clone,
    `scripts/check.sh`, the version and the archive. The stage-7 gate, `scripts/stage7-gate.sh`
    (ADR-022 K.4; slice WS-D8.2), runs every row of stages 1 to 6 with the flag off, the suite and
    `Conformance-LevelZero` with `--level0` under both executors, and `tools/level0_diff.py`, which
    fails when a test's outcome or failure message under the flag differs from the reference
-   executor's without it; the release gate runs it with `--skip-stage6 --stage6-out`, on the
-   stage-6 gate's results of its step 1. The release gate runs on a machine with Chrome installed
-   and a free `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the
-   measuring lock `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on
-   a quiet machine; a rehearsal runs `--seeds 100`, and `--dry-run` lists the eleven steps with
-   their commands and limits (`docs/conformance.md`, "The release gate"). Between releases
-   `scripts/check.sh` and the stage gates are what every merge keeps green.
+   executor's without it; the release gate runs it with `--skip-stage6 --stage6-out`, on the stage-6
+   gate's results of its step 1. The stage-8 gate, `scripts/stage8-gate.sh` (ADR-028 N.4; slice
+   WS-D9.3), adds what `--level0=broad` asks: every row of stages 1 to 7 through the stage-7 gate
+   inside it, the suite and `Conformance-LevelZero` with the example `Example20Level0SuffixRecovery`
+   under both executors with the flag's value `broad`, the fault-injection and one-worker runs, and
+   `tools/level0_diff.py` over its outcomes, its workloads and the trace check of the recorder's log
+   (ADR-028 K.2); the release gate runs it with `--skip-stage7 --stage7-out --stage6-out`, on the
+   results of steps 1 and 1b. The release gate runs on a machine with Chrome installed and a free
+   `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the measuring lock
+   `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on a quiet
+   machine, step 5's rerun since M9 unbracketed (`--brackets off`; ADR-028 M row 4d); a rehearsal
+   runs `--seeds 100`, and `--dry-run` lists the twelve steps with their commands and limits
+   (`docs/conformance.md`, "The release gate"). Between releases `scripts/check.sh` and the stage
+   gates are what every merge keeps green.
 
    **Measuring** (ADR-021 E.2, ADR-022 G.2). A number the release states is measured on a quiet
    machine — total CPU usage below 5 % in the second sample of `top -l 2 -n 0 -s 2` — under the
@@ -99,23 +114,25 @@ chose it):
    commit with `-C metadata=placement-N`, N the machine's seed (`tools/platform_study.py seed`: 1 on
    the release machine and on the owner's Windows machine), the builds alternating run by run; a
    change is kept by A.1's rule over both layouts (`tools/platform_study.py keep`), and from 0.2.1
-   on every baseline row carries its reshuffle beside it, the checks unchanged (C.2). A change
-   confined to Windows is not measured on the release machine: `tools/platform_study.py same-code
-   --build base=MAIN --build lever=BRANCH --builds DIR` shows that the release `manytalk` built from
-   the branch has main's code there — the same code sections, symbols, hot offsets and image
-   (ADR-027 A.1, C.7) —, and should any of them differ the change is not Windows-only: the leak is
-   removed, or the release machine's rows are measured. A measured build contains the measuring kit,
-   since each build's benches are its own commit's. A timing taken outside these rules is data,
-   never a measurement.
+   on every baseline row carries its reshuffle beside it, the checks unchanged (C.2). Every row is
+   measured after the version's bump, which re-lays out the one-unit build (ADR-027's finding
+   P5.5-1; ADR-028 L.3), so the close's baseline is taken on the candidate that carries the
+   release's version. A change confined to Windows is not measured on the release machine:
+   `tools/platform_study.py same-code --build base=MAIN --build lever=BRANCH --builds DIR` shows
+   that the release `manytalk` built from the branch has main's code there — the same code sections,
+   symbols, hot offsets and image (ADR-027 A.1, C.7) —, and should any of them differ the change is
+   not Windows-only: the leak is removed, or the release machine's rows are measured. A measured
+   build contains the measuring kit, since each build's benches are its own commit's. A timing taken
+   outside these rules is data, never a measurement.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
-   Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty
-   `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
-   series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
-   `docs/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
-   ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2), and the toolchain of the release build
-   (`rustc --version`) is recorded in the CHANGELOG section and the baseline (G.3).
-   `[workspace.package] version` is the version `manytalk --version` prints with the image
-   format, bytecode and runtime layout versions beside it (G.2).
+   Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty `[Unreleased]`
+   above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the series, `README.md`'s
+   status table and `docs/roadmap.md` close the milestone, `docs/adr/README.md` records the
+   milestone's or the round's ADR as accepted (ADR-021 for 0.1, ADR-022 for 0.2, ADR-026 for 0.2.1,
+   ADR-027 for 0.2.2, ADR-028 for 0.3.0), and the toolchain of the release build (`rustc --version`)
+   is recorded in the CHANGELOG section and the baseline (G.3). `[workspace.package] version` is the
+   version `manytalk --version` prints with the image format, bytecode and runtime layout versions
+   beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
    `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/` and this
