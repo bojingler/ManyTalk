@@ -3152,17 +3152,17 @@ WS-L2.1's findings 7 and 10 and WS-K12's finding 2.
   --level0 …"): Level0WorkloadTest's broad legs skip under `--level0`, and the stage-7 gate's
   step 4 would have named them (and the skeletons before them).
 - *The recorder* (K.2): `mt_interp::level0_trace` behind the never-shipped feature `level0-trace`
-  of `mt-interp`, `mt-facilities` and `manytalk` (`cargo build --release --features level0-trace -p
-  manytalk --target-dir target/l0t`), its hooks small changes behind `#[cfg]` — `sharedStorageCreate`
-  declares a storage's cells (`init`), `sharedAt` and `sharedAtPut` record an access after the mode
-  performed it (`mt-facilities`' `shared.rs`, WS-F's file), `level0_chain_release` places the
-  released segment's pending events, `level0_chain_close` drops the unreleased segments' (WS-L's
-  file; WS-L2.1's note) —, `main` opening and closing the log; `scripts/check.sh` lints the
-  feature. The log is `MANYTALK_LEVEL0_TRACE`'s file, one line `PID SEQ KIND LOCATION VALUE AT`
-  per event.
+  of `mt-interp`, `mt-facilities` and `manytalk` (`cargo build --release --features level0-trace
+  -p manytalk --target-dir target/l0t`), its hooks small changes behind `#[cfg]` —
+  `sharedStorageCreate` declares a storage's cells (`init`), `sharedAt` and `sharedAtPut` record
+  an access after the mode performed it (`mt-facilities`' `shared.rs`, WS-F's file),
+  `level0_chain_release` places the released segment's pending events, `level0_chain_close` drops
+  the unreleased segments' (WS-L's file; WS-L2.1's note) —, `main` opening and closing the log;
+  `scripts/check.sh` lints the feature. The log is `MANYTALK_LEVEL0_TRACE`'s file, one line `PID
+  SEQ KIND LOCATION VALUE AT` per event.
 - *WS-L2.1's finding 7* (the checkpoint trace's bound): the integrator ruled (d), this slice's
-  proposal, at 09:30 — two budgets in one trace, the `level0…` names' passes and every
-  other name's, each the newest `TRACE_LIMIT` of its class, merged by a session sequence number
+  proposal, at 09:30 — two budgets in one trace, the `level0…` names' passes and every other
+  name's, each the newest `TRACE_LIMIT` of its class, merged by a session sequence number
   in reference mode and after the workers' timestamp merge in parallel mode (`mt-sched`'s
   `TraceRings`, WS-A's file, a commit of its own, with a unit test of each mode; ADR-011's
   amendment note). Below 4096 passes of each class the trace is the one ring's pass for pass — every
