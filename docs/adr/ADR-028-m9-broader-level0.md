@@ -3368,3 +3368,7 @@ byte for byte), L0 takes 0.968 to 0.992 of 0.2.2's L0's time and L1 0.996 to 1.0
    stripe (+3.4 %), `tm_costs@L1` kept marked after its two tries. The stack band's rows read
    0.977 to 1.030 of 0.2.2's at the same layout: no layout is in the band. None is explained
    away; WS-P6.2 reads every row again on round 2's tree.
+
+**Verification**: `scripts/check.sh` green under the measuring lock on the merge with main 293092f8
+(10550408; 13:39:12–14:00:27). The slice changes benches and documents only, so the suite's counts
+are the base's. No process of the slice is left running and no lock of it is held.
