@@ -531,7 +531,7 @@ impl Interpreter {
     /// frames above the issuing frame dropped and its region rebuilt — at the send for a callee
     /// without an outcome to keep (`result` `None`: it executes inline once, ADR-022 H.3), after it
     /// with the accepted `result` standing (D.4 step 5) —; (5) the continuation goes on from
-    /// there. Then `#level0Rewound` when the send was rewound to and `#level0Recovered` (R.2), a
+    /// there. Then `#level0Recovered` (R.2) and `#level0Rewound` when the send was rewound to, a
     /// hold at either parking the owner under its checkpoint's frame. Recovery runs no `ensure:`
     /// block and no handler and keeps the process's identity (Companion §2.2).
     pub(crate) fn level0_chain_recover(
@@ -629,12 +629,19 @@ impl Interpreter {
             self.level0_pass_chain(heap, process, RECOVERED);
             return;
         }
-        if rewound && let Level0Arrival::Hold(_) = self.level0_arrive(heap, process, REWOUND) {
-            self.level0_push_checkpoint(process, REWOUND);
+        // R.2: `#level0Recovered` after the discard and the restoration, then `#level0Rewound`
+        // when the send was rewound to; a hold at either parks the owner under its checkpoint's
+        // frame — a held `#level0Recovered`'s frame above a `#level0Rewound` frame, which arrives
+        // after it.
+        if let Level0Arrival::Hold(_) = self.level0_arrive(heap, process, RECOVERED) {
+            if rewound {
+                self.level0_push_checkpoint(process, REWOUND);
+            }
+            self.level0_push_checkpoint(process, RECOVERED);
             return;
         }
-        if let Level0Arrival::Hold(_) = self.level0_arrive(heap, process, RECOVERED) {
-            self.level0_push_checkpoint(process, RECOVERED);
+        if rewound && let Level0Arrival::Hold(_) = self.level0_arrive(heap, process, REWOUND) {
+            self.level0_push_checkpoint(process, REWOUND);
         }
     }
 
