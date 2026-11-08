@@ -2580,3 +2580,185 @@ tool tests 452, 3 skipped.
    in a later round.
 
 No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-L2.2 (ADR-028, 2026-11-08)
+
+Slice WS-L2.2 (O.5 round 1, M row 3a; ADR-022's D51 row 2, WS-L1.7's, which D74's item 10 folded
+into M9): `Attempt::owns` in constant time, measured by ADR-026 A.1's rule over two layouts and
+**not kept**. The form stays on the branch `ws-l2.2` (`6f81e713`, the lever, in
+`crates/mt-process/src/attempt.rs`; `34baadf7`, one rustdoc paragraph of
+`crates/mt-heap/src/space.rs`, another stream's file, its own commit), unmerged, by the integrator's
+ruling of 05:14; what merges is these notes and a CHANGELOG line. So `owns` stays linear, at a cost,
+as O.6's cut list names the outcome (item 6), and WS-P6.2 reads `level0_costs`' kernels on that
+`owns` (O.5's chain L2.2 → P6.2).
+
+**The form built** (on main 50e1f07f, M9.0 merged). `ChunkRanges` keeps an attempt's (or a layer's)
+chunk ranges **sorted, disjoint and coalesced** — two chunks that touch are one range —, with their
+**span** (the lowest start, the highest end) and the index of **the range of the last hit**.
+`contains` answers a non-reference and an address outside the span at once, then tries the range of
+the last hit, and only then searches the ranges by halving (`partition_point` on the starts, out of
+line), a hit remembering its range. `refresh` normalises what `Heap::attempt_chunk_ranges` appends:
+the heap answers a label's ranges in address order and its chunks never overlap, so the order is
+checked in one compare a range and sorted only should it ever change; nothing is allocated. Equality
+ignores the hint (and the span, which follows from the ranges); `contains` takes `&mut self`, every
+caller holding the ranges mutably. Both forms the brief offered are built, the hint first: a miss
+below the span — between two collections every object allocated before the attempt began, the space
+opening chunks in address order — costs two compares where the scan read every range, a hit in the
+range last hit four, any other answer the logarithm of the ranges. Each `ChunkRanges` grows by three
+words (the record's own and each open layer's). Tests: the range test against the scan it replaced
+over 1 000 ranges, at every range's first and last word, its end and the gaps, below the first and
+above the last, in three probe orders (the hint always in bounds, a miss leaving it, an immediate
+whose word lies in a range refused); an empty set and a full one (512 adjacent chunks one range,
+every word held; one range over the whole address space); unordered, overlapping and touching input;
+and over a real heap an attempt whose chunks lie between committed ones, every object told as
+`Heap::attempt_of` tells it, in both orders, across two collections. The suites on the two builds'
+release binaries at L0, each over its own (identical) image: the statuses and messages equal test by
+test under both executors — flag off 1 726 passed and 91 skipped, `--level0` 1 773 and 44 —, the
+pass traces under the reference executor equal with the flag off; under `--reference --level0` eight
+`ToolSessionTest` traces differ, as the base's own differ from run to run on seven of them and by
+context on the eighth (restricted Level 0's time-based candidacy; none is a scripted trace test).
+
+*Found.* A label's chunks are not 256 words each, as ADR-022's row 2 assumed: they double from their
+first size (`ATTEMPT_CHUNK_WORDS` 1 Ki, `LEVEL0_CHUNK_WORDS` 256, `NESTED_CHUNK_WORDS` 128,
+`MEMBER_CHUNK_WORDS` 32 words) up to the space's chunk size (at most `CHUNK_WORDS`, 64 Ki), so an
+attempt holds a few ranges until it has allocated megabytes, and one worker's consecutive refills
+are often adjacent.
+
+**The expectation, stated before the first hold** (2026-11-08, to the integrator with the holds'
+plan, before H1): the kernels' bodies loop over SmallIntegers and SmallFloats held in temporaries,
+so their attempts touch hardly any heap and the guarded barrier rarely asks `owns`: their ρ about 1,
+rule (i) on them likely failing; `owns` is hot in long attempts holding many chunks (C9.1's
+own-header test) and in transactions after big allocations. A smoke run on a busy machine, no
+measurement: the slice over the base at L0 0.83 and 0.91 on the two rows below (D1).
+
+**The rule, pre-registered** (the integrator's ruling, 2026-11-08 01:52, before any hold): ADR-026
+A.1 with the kernels and D1 as the target rows and `tx_costs`' and `family_costs`' rows as the guard
+rows; **kept** when (i) at least one target row has both ρ₀ and ρ₁ below 1 − σ, and (ii) no guard
+row and no target row has ρ₀ or ρ₁ above 1 + σ, at both layouts. ρ₀ and ρ₁ are the slice's median
+over the base's at L0 and at L1, σ the largest of the base's layout move, the slice's own and each
+build's run-to-run range over its median (`platform_study.ratio_row`, as `keep` computes it). The
+alternative of keeping the lever on (ii) alone was refused: a lever needs a gain on some row. D1's
+two doits, each one line passed to `manytalk run --image IMAGE --eval` under the reference executor,
+timing its whole transaction:
+
+*tx-miss*: the transaction allocates about 6.4 MB (4 000 Arrays of 200 slots), then writes an older
+Array 2 million times — every owned write asks `Attempt::owns` whether the attempt allocated the
+object, a miss (`log_owned`):
+
+```smalltalk
+| t | t := SystemClock monotonicMillis. [ | a var big | a := Array new: 16.
+Transaction atomic: [ big := Array new: 4000.
+1 to: 4000 do: [ :i | big at: i put: (Array new: 200) ].
+1 to: 2000000 do: [ :i | a at: i \\ 16 + 1 put: i ] ]. 0 ] value.
+SystemClock monotonicMillis - t
+```
+
+*tx-hit*: the same allocation, then 2 million writes into its own Arrays, spread over its chunks,
+each a hit (`write_owned`):
+
+```smalltalk
+| t | t := SystemClock monotonicMillis. [ | a var big | a := Array new: 16.
+Transaction atomic: [ big := Array new: 4000.
+1 to: 4000 do: [ :i | big at: i put: (Array new: 200) ].
+1 to: 2000000 do: [ :i | (big at: i \\ 4000 + 1) at: i \\ 200 + 1 put: i ] ]. 0 ] value.
+SystemClock monotonicMillis - t
+```
+
+Every line break above is one space of the doit, which is verbatim otherwise.
+
+**The holds** (the release machine; base 50e1f07f against the lever 34baadf7, whose code is
+6f81e713's; each built from a `git archive` of its commit in a tree of its own by `platform_study.py
+run lever-candidate`'s build path, at L0 and at L1 = `-C metadata=placement-1`, seed 1 checked on
+the base: `step::<Plain>` from page offset 6372 to 11316; `manytalk`'s SHA-256 base-L0 2df64e96…,
+base-L1 fad3cf00…, lever-L0 967b7f61…, lever-L1 6c385b5e…, the four images a8366a6f…). Each hold
+took the measuring lock and, from 02:40, the quiet-window protocol's `HOLD` beside it, then waited
+inside for 60 s of readings below 5 %, a floor of ten readings and a settle; the builds alternating
+run by run. **H1**, 03:04–03:41 (36.6 min; quiet start after 161 s, floor 2.95 %): `level0_costs
+--only kernels --bodies 100 --ways 2,4,8 --shapes class,instance --executors reference,15 --runs 5
+--warm-ms 300` over the four builds (`--build`), 480 timed runs, 54 repeated, 43 kept marked,
+readings 1.9–24.8 %. **H2**, 04:23–05:11 (48.6 min; quiet start after 214 s, floor 2.6 %): `run
+lever-candidate --seed 1 --warm-ms 300` over `--only` `G.tx_costs`, `G.family_costs-1-1us` and
+`G.family_costs-15-1us` (`tx_costs` at five rounds, the scaling at three), its first round disturbed
+by macOS's Spotlight indexing (runs of up to 131 s, marked and repeated by the benches). H3 and H4
+(the 10 and 100 µs scaling rows) were cancelled once H2 had decided the rule (the integrator's
+ruling, 05:14).
+
+**H1: the kernels** (target rows) — no gain and no loss on any row, as expected: every ρ within 1 ±
+σ; the one ρ₀ of 0.809 is the base's L0 run of the 2-way class kernel on 15 workers, bimodal (660 ms
+against 534–545 for the other three builds), σ 0.240.
+
+| kernel (100 µs bodies) | executor | flag off: ρ₀ / ρ₁ / σ | flag on: ρ₀ / ρ₁ / σ |
+|---|---|---:|---:|
+| n = 2, class | reference | 0.999 / 0.998 / 0.027 | 0.997 / 1.002 / 0.037 |
+| n = 2, class | 15 workers | 1.006 / 0.989 / 0.040 | 0.809 / 1.015 / 0.240 |
+| n = 2, instance | reference | 0.994 / 0.990 / 0.025 | 1.001 / 0.998 / 0.026 |
+| n = 2, instance | 15 workers | 1.000 / 0.991 / 0.055 | 1.006 / 1.004 / 0.251 |
+| n = 4, class | reference | 1.000 / 0.997 / 0.047 | 1.007 / 0.990 / 0.105 |
+| n = 4, class | 15 workers | 1.003 / 1.008 / 0.028 | 1.010 / 1.000 / 0.639 |
+| n = 4, instance | reference | 1.003 / 0.998 / 0.026 | 1.000 / 0.997 / 0.024 |
+| n = 4, instance | 15 workers | 1.003 / 1.000 / 0.063 | 1.017 / 1.000 / 0.267 |
+| n = 8, class | reference | 1.000 / 1.012 / 0.028 | 1.001 / 1.002 / 0.018 |
+| n = 8, class | 15 workers | 1.004 / 0.990 / 0.033 | 0.995 / 1.005 / 0.038 |
+| n = 8, instance | reference | 1.008 / 0.987 / 0.071 | 1.014 / 0.992 / 0.021 |
+| n = 8, instance | 15 workers | 0.999 / 1.003 / 0.046 | 1.005 / 1.005 / 0.049 |
+
+**H2: the guard rows** — (ii) fails on seven rows, one of them at both layouts:
+
+| guard row (H2; `family_costs` 1 µs bodies, w workers) | ρ₀ | ρ₁ | σ | (ii) |
+|---|---:|---:|---:|---|
+| `tx_costs` empty transaction, outside | 1.021 | 0.979 | 0.043 |  |
+| `tx_costs` empty transaction, inside | 0.997 | 1.016 | 0.043 |  |
+| `tx_costs` owned write, first (undo-logged), outside | 1.006 | 1.006 | 0.056 |  |
+| `tx_costs` owned write, first (undo-logged), inside | 1.017 | 0.998 | 0.015 | above |
+| `tx_costs` owned write, repeated (filter hit), outside | 1.014 | 1.009 | 0.682 |  |
+| `tx_costs` owned write, repeated (filter hit), inside | 1.011 | 1.003 | 0.015 |  |
+| `tx_costs` owned read, outside | 1.014 | 0.997 | 0.058 |  |
+| `tx_costs` owned read, inside | 1.011 | 1.013 | 0.029 |  |
+| `tx_costs` C.1's `Plain` loop | 1.014 | 1.001 | 0.015 |  |
+| `family_costs`, 1 w, outside, inline loop | 1.014 | 0.986 | 0.032 |  |
+| `family_costs`, 1 w, outside, elapsed | 1.007 | 0.984 | 0.048 |  |
+| `family_costs`, 1 w, inside, window 0, inline loop | 1.005 | 1.019 | 0.018 | above |
+| `family_costs`, 1 w, inside, window 0, elapsed | 1.034 | 1.017 | 0.026 | above |
+| `family_costs`, 1 w, inside, window 16, inline loop | 1.014 | 1.005 | 0.014 | above |
+| `family_costs`, 1 w, inside, window 16, elapsed | 1.010 | 1.033 | 0.033 | above |
+| `family_costs`, 15 w, outside, inline loop | 1.023 | 1.000 | 0.014 | above |
+| `family_costs`, 15 w, outside, elapsed | 1.000 | 1.000 | 0.039 |  |
+| `family_costs`, 15 w, inside, window 0, inline loop | 1.014 | 1.000 | 0.018 |  |
+| `family_costs`, 15 w, inside, window 0, elapsed | 1.034 | 1.031 | 0.030 | **above at both** |
+| `family_costs`, 15 w, inside, window 16, inline loop | 1.014 | 1.000 | 0.027 |  |
+| `family_costs`, 15 w, inside, window 16, elapsed | 1.007 | 0.993 | 0.033 |  |
+
+*The 3 % row* — `family_costs`' 15-worker scaling of 1 µs bodies inside a transaction at window 0,
+elapsed: 415 and 417 ms on the base, 429 and 430 on the slice — is the one above 1 + σ at both
+layouts. *A hypothesis, not verified*: a family member is a fresh record whose first ownership test
+reads its ranges, and every member pays the slice's three more words a label and its second pass
+over the ranges at each refresh (`normalise`), where the 1 µs body leaves little to hide them in;
+and the code's layout moves too — the inline loops, which never ask `owns`, sit at 1.005–1.023 at L0
+and about 1.000 at L1. The six rows above at one layout only lie 0.3 to 1.1 points beyond their σ.
+
+**D1** (data for a cheaper form, never a criterion: measured after the verdict, by the integrator's
+ruling of 05:14), one short data hold right after WS-P6.1's hold S: its first attempt, at 07:12, had
+no quiet start within its four minutes (Spotlight's indexing at about two cores) and released the
+lock; the second ran 07:17–07:21 (4.5 min; quiet start after 78 s, floor 2.65 %), five rounds, 40
+runs, 3 repeated, 2 kept marked, readings 2.1–23.1 %:
+
+| D1 row (data) | base, L0 / L1, ms | slice, L0 / L1, ms | ρ₀ | ρ₁ | σ |
+|---|---:|---:|---:|---:|---:|
+| tx-miss | 971 / 966 | 782 / 783 | 0.805 | 0.811 | 0.028 |
+| tx-hit | 1 388 / 1 388 | 1 275 / 1 293 | 0.919 | 0.932 | 0.038 |
+
+So where `owns` is hot the form gains at both layouts, beyond 1 − σ: about 19 % of a whole
+transaction whose owned writes miss, 7 to 8 % of one whose writes hit its own objects. A cheaper
+form would keep that and lose the 1 µs family rows' cost.
+
+**The verdict: not kept** (rule (ii); the integrator, 05:14). A cheaper form for a later round would
+leave `refresh` as it was — no merging, the heap's order asserted rather than checked — and the
+record's size unchanged where it can, and be measured on the 1 µs family rows first.
+
+**Departures**: the target rows narrowed to the 100 µs kernels on the reference executor and 15
+workers (the holds' plan, the integrator's go); `segment` not measured (not on the base; WS-P6.2
+reads it, ruling 2); the guard rows' 10 and 100 µs scaling (H3, H4) not measured, the verdict being
+decided; D1 measured as data only once the verdict stood. No ADR amendment: ADR-022's "WS-L1.7's row
+2 is slice WS-L2.2" (M9.0's) stands, and ADR-019 C.2's range test is unchanged. Records (the
+scratch's, never committed): every run's output and CPU bracket, the four builds' digests, the keep
+tables.
