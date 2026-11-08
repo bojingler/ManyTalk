@@ -181,9 +181,8 @@ const BARRIER_READ: &str = "| x y f g | x := SharedStorage size: 1 initial: 0. \
 const FULL_LOGS: &str = "| c f | c := SharedStorage size: 5000 initial: 0. \
                          f := Level0Fixture slowPure: 1. 1 to: 5000 do: [ :i | c at: i put: i ]. \
                          { f. c at: 1. c at: 5000 }";
-const OTHER_NAME: &str = "| other f n | other := [ Processor activeProcess name: 'observed'. \
-                          Processor activeProcess ] future value. f := Level0Fixture slowPure: 1. \
-                          n := other name. { f. n }";
+const OTHER_NAME: &str = "| other f n | other := Level0Fixture processNamed: 'observed'. \
+                          f := Level0Fixture slowPure: 1. n := other name. { f. n }";
 const PARTIAL_STORE: &str = "| out | out := OrderedCollection new. 4080 to: 4100 do: [ :k | \
                              | arr b f | arr := Array new: k. b := StringBuilder new. \
                              f := Level0Fixture slowPure: 1. 1 to: k do: [ :i | arr at: i put: i ]. \
