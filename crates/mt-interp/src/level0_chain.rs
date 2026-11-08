@@ -357,12 +357,7 @@ impl Interpreter {
                     }
                     match self.level0_chain_release(heap, process, table, slot) {
                         Ok(()) => {
-                            table.free(slot);
-                            if table.live() == 0 {
-                                self.level0_chain_close(heap, process, Some(table));
-                            } else {
-                                table.set_frontier(self.level0_chain_frontier(table));
-                            }
+                            self.level0_chain_released(heap, process, table, slot);
                             // R.2: after the release, before the next slot's resolution; a hold
                             // there parks the owner under the checkpoint's frame.
                             if let Level0Arrival::Hold(_) =
@@ -451,6 +446,31 @@ impl Interpreter {
     }
 
     /// The release of slot `slot`'s segment (ADR-028 D.3; E): the code epoch compared, the shared
+    /// The step after slot `slot`'s segment was released (D.1 step 3, D.5): the slot freed, and
+    /// the chain closed once every segment of it is released — also while an abandoned slot an
+    /// earlier recovery left still runs on another worker and keeps the table's live count above
+    /// zero (the review of slice WS-L2.1, finding 4: the continuation ran on in the chain mode
+    /// after a held `#level0Published`, its shared writes buffered past every release) —, else
+    /// the frontier advanced to the next unreleased segment's slot.
+    pub(crate) fn level0_chain_released(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Level0Table,
+        slot: u8,
+    ) {
+        table.free(slot);
+        let every = process
+            .attempt
+            .as_deref()
+            .is_none_or(|chain| usize::from(chain.chain.released) >= chain.layers.len());
+        if every || table.live() == 0 {
+            self.level0_chain_close(heap, process, Some(table));
+        } else {
+            table.set_frontier(self.level0_chain_frontier(table));
+        }
+    }
+
     /// regions' grants asked for the segment's buffered writes (ADR-019 J.6, as a commit asks
     /// them), then the TM's `Tx::release_level0` over the segment's redo range and its read range
     /// after the chain's first buffered write — lock, validate, write back, release at an ordinary
@@ -884,5 +904,86 @@ impl Interpreter {
             return None;
         }
         self.level0_chain_bound(heap, process, true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_heap::HeapConfig;
+    use mt_process::ProcessKind;
+
+    fn process(pid: u64) -> Process {
+        Process::new(
+            pid,
+            Oop::NULL,
+            mt_authority::AuthorityContext::new(
+                pid,
+                mt_authority::RegionId(1),
+                mt_authority::SubdivisionId(3),
+            ),
+        )
+    }
+
+    fn shell(owner: u64, slot: u8) -> Box<Process> {
+        let mut p = process(owner);
+        p.kind = ProcessKind::Shell { owner, slot };
+        Box::new(p)
+    }
+
+    #[test]
+    fn a_release_that_leaves_no_segment_unreleased_closes_the_chain_with_an_abandoned_slot_live() {
+        // ADR-028 D.1 step 3, D.5 (the review of slice WS-L2.1, finding 4): an earlier recovery
+        // abandoned slot 0, whose shell still runs on another worker — `Running`, live —, and the
+        // chain's one segment, slot 1's, has just been released. The chain closes: with the
+        // table's live count alone deciding, it stayed open, and after a held
+        // `#level0Published` (B.7's bound, whose continuation runs on) the owner buffered its
+        // next shared writes into a range no release covers.
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let mut owner = process(7);
+        let table = Arc::new(Level0Table::new(7));
+        let abandoned = table.issue(0, shell(7, 0), |_| {});
+        assert!(table.claim(abandoned, false).is_some(), "its shell runs");
+        table.with_issue(0, |issue| issue.abandoned = true);
+        let released = table.issue(1, shell(7, 1), |issue| issue.layer = 0);
+        let running = table.claim(released, false).expect("claimed");
+        assert!(!table.complete(released, running, Oop::NULL));
+        assert_eq!(table.resolve(1), Some(Oop::NULL), "accepted");
+        let mut chain = Box::new(Attempt::new(
+            AttemptId(11),
+            FrameRef::default(),
+            0,
+            tm::read_version(),
+            0,
+            EntryCheckpoint::default(),
+        ));
+        chain.kind = AttemptKind::Level0Chain;
+        let marks = chain.entry_marks();
+        chain.push_layer(Layer {
+            marks,
+            label: AttemptId(12),
+            chunks: ChunkRanges::new(),
+            boundary: FrameRef::default(),
+            checkpoint: EntryCheckpoint::default(),
+            reserved: Oop::NULL,
+            spare: Oop::NULL,
+        });
+        chain.chain.released = 1;
+        owner.attempt = Some(chain);
+        owner.level0 = Some(Arc::clone(&table));
+        assert!(owner.level0_chain_open());
+        interp.level0_chain_released(&mut heap, &mut owner, &table, 1);
+        assert_eq!(table.state(0), Level0State::Running, "the abandoned slot runs on");
+        assert_eq!(table.live(), 1);
+        assert!(
+            !owner.level0_chain_open(),
+            "every segment released: the chain is closed"
+        );
+        assert!(owner.level0_spare.is_some(), "the record back to the spare");
     }
 }
