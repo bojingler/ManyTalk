@@ -3657,6 +3657,19 @@ at once. The "Fix notes (WS-K11, M8)"'s exception — a producer that never take
 longer occurs in the runtime; the sweep's second pass still reads the child record of a producer
 bound without its step.
 
+*The trace's two budgets (slice WS-D9.2, 2026-11-08; ADR-028's notes of slices WS-L2.1, finding 7,
+and WS-D9.2; the integrator's ruling of 09:30):* the pass trace that `scheduleStatus` answers keeps
+two budgets, by the name's class: the passes of Level 0's runtime-internal checkpoints — the names
+beginning with `level0`, ADR-022 N.2's and ADR-028 R.2's — and, apart from them, every other
+name's, each the newest `TRACE_LIMIT` (4096) of its class, merged in pass order by a session
+sequence number (reference mode) or the passes' times after the workers' logs are merged (parallel
+mode; `mt_sched::scheduler::TraceRings`). The reason: under `--level0=broad` an issue arrives at
+about nine checkpoints, so one ring of 4096 let a test's own Level 0 work evict the program's
+passes — the 63-worker soak met it once in 100 seeds, `TransactionTest >>
+testTheTranscriptDefersToTheCommit` losing its `#atomicRetrying` —; with two budgets no amount of
+Level 0 work evicts a program pass, and a trace of fewer than 4096 passes of each class, every
+trace with the flag off among them, is the one ring's, pass for pass.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
