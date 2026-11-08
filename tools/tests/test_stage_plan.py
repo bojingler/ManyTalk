@@ -425,7 +425,6 @@ class CommittedStage8PlanTests(unittest.TestCase):
     # needs the predictor's lessons or its reset).
     SKIPS = {
         "self skip: 'needs WS-L2.1, WS-L2.4 (ADR-028 O)'.": 2,
-        "self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.": 26,
         "self skip: 'needs WS-L2.1, WS-L2.3, WS-D9.2 (ADR-028 O)'.": 1,
         "self skip: 'needs WS-L2.3 (ADR-028 O)'.": 1,
     }
