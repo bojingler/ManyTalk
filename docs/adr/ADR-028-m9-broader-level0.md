@@ -2376,3 +2376,166 @@ the commit after it adds this paragraph alone, `tools/docs_check.py` green on it
 - *The integrator*: the README's M9 row as listed above; the marks left at the close; the ADR
   index's lines and the roadmap at the close; should L.5's rule remove `broad`, every row's clause
   *With 0.2.3*.
+
+## Implementation notes of slice WS-L2.1 (ADR-028, 2026-11-08)
+
+Slice WS-L2.1 (B–E, I.1, I.2, I.5, B.7, J.1–J.3, R.2, R.3; D74) on main 50e1f07f, M9's round 1,
+main a534c79d (WS-D9.1, WS-H5.1) merged into it before the skip lines' removal: broader Level 0's
+chain behind `--level0=broad`. With the flag off and under `--level0` every path is the release's
+but for one compare of the attempt record's kind on the transactions' shared and owned-write paths
+(departure 7).
+
+**What was built.**
+
+- *The record and the segments (B.1–B.3).* `mt_interp::level0_chain` holds the mechanism. Under
+  `broad` an issue secures a segment's label (and, at the chain's opening, the record's id) before
+  the slot is issued — an id that cannot be had makes the send inline —, and after it pushes a
+  `Layer` onto the process's `AttemptKind::Level0Chain` record (`Process.attempt`, `txn` `None`;
+  the record taken from `Process.level0_spare`, a new field, or made fresh), the issue's
+  `Level0Issue.layer` naming it (`Interpreter::level0_chain_push`). The record keeps B.2's
+  `first_write` and B.7's step marks in `Attempt.chain` (`ChainMarks`, new). The chain closes when
+  a resolution leaves no live slot: its logs counted and cleared, the record back to the spare, the
+  frontier reset (`level0_chain_close`).
+- *The mode (B.5).* `transactions::Level0Chain` (`LEVEL0`, `CHAIN`, neither `IN_ATTEMPT` nor
+  `SPECULATIVE`), its access `AttemptAccess<'_, true>` — the transactions' type with a const
+  parameter —: owned writes through `log_owned` (the innermost layer's rule), J.7's shortcut for the
+  innermost layer's label only, shared reads through `Tx::read` and writes through `Tx::write`, the
+  chain's first buffered write setting `first_write` and clearing the read set's filter, a read of
+  a location an earlier unreleased segment buffered and logs at `LEVEL0_CHAIN_ENTRIES` answering
+  `LEVEL0_CHAIN_BARRIER`, which the interpreter resolves and never signals. `run_level0` dispatches
+  a process with an open chain to it (`Interpreter::step` and `send` too); the mode's step answers
+  `Step::ModeSwitch` once its chain has closed.
+- *The barriers (I.1, I.2).* In the chain mode a managed store is logged or buffered — a deferred
+  value resolving first (H.1) —; a store into a materialised frame's temporary, every `CreateBlock`,
+  `thisContext`, a non-local return, the issuing frame's return (the whole chain, D.1), a backward
+  jump that finds the code epoch moved, a transaction-local grant's wait, and every primitive but
+  the `Transactional` rows of the three storage categories and E.1's block rows
+  (`level0::level0_chain_barrier`) resolve the chain first; a closed chain re-executes the
+  instruction in the `Level0` mode (`exec`'s `Exec::Switch`), a barrier primitive's send is issued
+  again under a `Resend` frame (`Interpreter::level0_chain_park_send`). A `TransactionEffect` or a
+  `Conflict` met inside a primitive's function — through `primitives::fault`, `raise_fault`,
+  `retry_attempt_for` — is noted (`Interpreter.level0_chain_fault`) and handled the same way, so
+  the program never meets `TransactionEffectError` or a retry outside a transaction. An
+  irrevocable effect is a barrier primitive: the chain is released first (I.2).
+- *The resolution (D.1–D.4).* `Interpreter::level0_chain_resolve`: `#level0Resolving`, the
+  whole-chain validation without a lock (`tm::revalidate` over every unreleased segment's reads
+  from `first_write` on, and the code epoch), `#level0Validated`, then per live slot in issue order
+  an outcome waited for or helped as M8 does; a `Done` slot accepted and held `Resolved`
+  (`level0_accept_slot`), its segment released — `Tx::release_level0` (in `mt-authority/src/tm.rs`,
+  D.3: lock with the chain's age, validate the segment's reads after `first_write`, write back,
+  release at `NoTick`'s ordinary version; the shared regions' grants asked first as a commit asks
+  them), the label relabelled committed, the slot freed, the frontier advanced, `#level0Published`
+  — or, the validation having found the segment stale or the release failing, recovered with the
+  accepted result standing; a dropped callee (or a stale result) recovers its segment with the send
+  executed inline once. The recovery (`level0_chain_recover`): the undo entries from the layer's
+  mark replayed, the three logs truncated, the labels of the segment and every later one discarded,
+  every later slot dropped, the frame restored at the slot's rewind point — after the send with the
+  result in the receiver's place when the callee was accepted (the send decoded again for its next
+  `pc`), at the send otherwise —, then `#level0Recovered` and, for a send rewound to,
+  `#level0Rewound`, the chain closed.
+- *Cancellation and termination (D.8).* `level0_cancel` recovers the earliest unreleased segment
+  (cause `Cancelled`), its arrivals passes, before the delivery unwinds from that send;
+  `level0_end` undoes and discards an open chain's unreleased segments without a frame
+  (`level0_chain_end`), and `end_attempt_at_settlement` leaves a chain record to it.
+- *Progress (B.7).* `run_level0` asks `level0_chain_bound` where a quantum of the chain mode ends,
+  and `Executor::run_quanta` asks `level0_end_of_pick` where a pick would end in a yield (not at a
+  world stop): a chain with a buffered write is resolved once its owner has run
+  `LEVEL0_CHAIN_STEPS` steps since the quantum of its first buffered write, and at a pick's end
+  under the parallel executor (departure 6), any chain after four times the bound; a wait there
+  pushes a `ReExecute` frame and turns the yield into the park `level0_wait` handles.
+- *Weak slots (I.5).* `Process::trace` reports a process with an open chain as inside an attempt
+  (`note_inside_attempt`), and a segment's weak-slot store is an owned store, undo-logged.
+- *Counters and checkpoints (R.2, R.3).* The three checkpoints are arrived at; `segments`,
+  `released`, `recovered` and its causes, `writesReleased` and `resolvedByBound` counted where they
+  happen, `storesLogged`, `sharedReads` and `sharedWrites` from the logs' lengths before each
+  truncation and at the close.
+- *The model (N.3).* `crates/mt-conformance/tests/level0_chain_model.rs` (WS-D9.1's skeleton's
+  names): one chain of three segments over two locations — finding 15's shape, a segment that
+  writes nothing, a release of two writes — against an ordinary writer, a transactional reader, a
+  callee's drop and a cancellation; the properties S, N, F, L, W and T of N.3 hold (13 936 states
+  at the bound `scripts/check.sh` runs, 46 089 at the full bound), and the four seeded defects —
+  no validation, the empty-buffer shortcut, a recovery behind the frontier, the filter left
+  uncleared — are each caught. `level0_rows.rs`' five chain legs are written (WS-D9.1's skeletons).
+
+**B.6's audit ("to be verified").** `Heap::save` refuses while a label is open or undecided, a
+chain's unreleased segments included (no image is saved at run time); `note_inside_attempt` is
+extended to the chain (I.5); `RuntimeDiagnostics attempts` (`attempt_row`) leaves a chain record
+out, its slots listed as Level 0 attempts as before; the effect gate of `send_in` under
+`IN_ATTEMPT` does not run for the chain, whose mode has its own gate; the executor's label
+attachment attaches the innermost segment's label alone (`attach_attempt`, `detach_attempt`);
+`end_attempt_at_settlement` skips a chain record; the retry entries, `primitives::fault` and
+`raise_fault` turn a transaction's refusal or retry into the chain's barrier; every other reader
+of `Process.attempt` (the ownership, plan, structured, exception and process primitives, `mt-tx`'s
+export) is reached through a barrier row, and a context is never materialised in a chain
+(`CreateBlock` and `thisContext` are barriers), so `blocks.rs`' epoch test meets none.
+
+**Departures**, each decided conservatively:
+
+1. The mechanism is a module of its own, `mt_interp::level0_chain`, beside `level0.rs`, so that
+   WS-L2.3's and WS-L2.4's changes to `level0.rs` do not meet it.
+2. Only the innermost segment's label is open on the worker, the record's own label never: the
+   transactions' attachment would stack every label, and a release of the oldest would close the
+   labels above it.
+3. A candidate send under an open chain refuses an operand that an unreleased segment allocated
+   (`level0_chain_admits`), which B does not name: a helper's shell holding a reference into a
+   label a recovery discards would have the collector clear it (ADR-019 B.7's check).
+4. A layer's checkpoint keeps the per-process state's counts (mask depth, handlers, operand
+   height), not copies of its vectors, and the recovery asserts them in debug builds: a copy per
+   issue for an assertion was not worth its cost.
+5. Beside `Tx::release_level0` the TM gains `ReadSet::clear_filter`, `ReadSet::truncate` and
+   `RedoBuffer::newest`, the release's helpers (G's file, the one TM function O.2 gives WS-L
+   widened by three accessors).
+6. B.7's resolution as the owner gives its worker up applies under the parallel executor only:
+   under the reference executor every quantum and every seeded yield ends a pick, so it resolved
+   every chain the deterministic form's scripts order across a yield; the step bound alone keeps
+   progress there (a polling peer runs in the owner's stead, and the owner reaches the bound in its
+   own quanta). The step bound starts at the quantum of the first buffered write (the access cannot
+   see the process's steps), at most one quantum early.
+7. The chain's rules follow the record's kind, not the access's const alone: a primitive the
+   chain mode runs through its `fun_in_attempt` column builds `InAttempt`'s access over the chain
+   record, so `AttemptAccess` asks `attempt.kind` on its shared and owned-write paths — one compare
+   there for transactions too, the slice's finding against WS-D9.1's skeletons (a shared cell's
+   write set no `first_write`, and a later segment's stale read was released).
+8. R.1's `attemptsSnapshot` segment state (`#open`, `#released`, `#recovering`) and
+   `processesSnapshot`'s chain count are not built: the snapshots list a chain's slots as Level 0
+   attempts, as before (left to round 2's diagnostics, with `docs/web-tools.md`).
+9. `#level0Recovered`'s cause is in the counters (`recoveredBy…`), not in the arrival, whose record
+   carries no payload; the cancellation's arrivals are passes (D.8).
+10. Released layers stay in the record's `layers`, a prefix `ChainMarks.released` counts, so that
+    every slot's `layer` index stays valid until the chain closes.
+11. J.4 item 2's recovery lessons are not applied (WS-L2.3's), and the logs grow by plain pushes
+    under B.4's cap (WS-L2.4's `try_reserve`).
+
+**Findings.**
+
+1. *The mechanism, against WS-D9.1's skeletons* — departure 7; found by running
+   `LevelZeroPrefixTest` un-skipped, fixed before the merge of anything.
+2. *The skeletons* (applied by this slice as commits of their own in WS-D9's files, the
+   integrator's ruling): `Level0Fixture class >> slowPure:` was no candidate under ADR-022 H.2's
+   cost hint (three sends, no loop) and loops itself now; `Level0Fixture sumTo:thenDatumOf:` is no
+   candidate either, so F-34.3-128 (b)'s callee is `Level0Kernels class >> tallyAfterSumTo:`, which
+   a guard drops on every attempt (`Level0SegmentTest`'s drop legs, WS-D9.2's, need the same).
+   **The global-occurrence pattern is unsound under `broad`**: every process's resolution arrives
+   at `#level0Resolving`, `#level0Validated`, `#level0Published` and `#level0Recovered` — the
+   runner's, an actor's, the chains a body's own harness sends open before its region —, so
+   `Checkpoint await:` of one returns on a stray arrival and `assertPassOf:occurrence:…` counts
+   other processes' arrivals. `LevelZeroPrefixTest` now starts another process by a declared note
+   the script orders after the owner's checkpoint for the owner's role, holds the owner at its first
+   `#level0Published` until the write, and compares the role's passes (`passesOf:`); a held
+   checkpoint is traced when it passes. WS-D9.2 writes the rest that way in round 2.
+3. `Level0BarrierTest >> testAManagedStoreResolvesFirst` pinned restricted's order; under `broad`
+   a shared write is buffered, no barrier: the test follows the form (a commit of its own).
+4. The suite under `--level0=broad` takes about as long as under `--level0` on both executors
+   once B.7's pick-end rule was limited to the parallel executor (it cost the reference run 17 %).
+5. `MANYTALK_GC_STRESS=1` under the parallel executor times out three `Conformance-LevelZero`
+   tests at the 10 s limit, as a collection at every allocation slows any test; the gates' 97
+   passes on both executors.
+
+**For round 2.** WS-L2.3: recovery lessons per site (J.4 item 2) — a thrashed site recovers
+segment after segment, each a re-execution, until then. WS-L2.4: `try_reserve` at every push of
+the chain's three logs and of `layers`; the injection point at `#level0Published` is
+`level0_chain_resolve_slots`' arrival after `level0_chain_release`; `recoveredByExhaustion` is
+counted by `RecoverCause`, which needs an `Exhausted` variant. WS-D9.2: finding 2's pattern; the
+trace recorder's release hook is `level0_chain_release`, its recovery hook `level0_chain_recover`.
+
+**Verification.** ⟨filled at the hand-back⟩
