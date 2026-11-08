@@ -3289,6 +3289,7 @@ the selection's run under the `level0-trace` binary at `--reference --level0=bro
 1..300: 386 602 events, 76 812 of them placed at releases, 13 500 locations, 14 700 processes,
 none failing. `stage_plan.py --stage 8` to `2 --check`, `spec_matrix.py --check`,
 `conformance_sync.py --check` ("300 of 311 requirements linked") and `docs_check.py` green; the
-tools' tests green. `scripts/check.sh` under the measuring lock: CHECK-RESULT.
+tools' tests green. `scripts/check.sh` under the measuring lock green on 59b3ce75 (10:12–10:33),
+the tree but for this sentence.
 
 No process of the slice is left running and no lock of it is held.
