@@ -3,7 +3,11 @@
 //! run --level0`) against the flag off, the same binary alternating run by run (G.2). Its numbers
 //! go into the sibling section of `benches/RESULTS.md`, "ManyTalk 0.2: restricted Level 0 behind
 //! `--level0`", whose heading does not name the §34.4 baseline (G.1), so `tools/baseline_check.py`
-//! keeps reading the flag-off baseline.
+//! keeps reading the flag-off baseline. Since slice WS-P6.1 (ADR-028 L.1; M9) the bench measures
+//! broader Level 0 too: six sections more, each the same binary alternating the flag off,
+//! `restricted` (`--level0`) and `broad` (`--level0=broad`, ADR-028 A.2) run by run, and the
+//! `corpus` section under the three forms; their numbers go into M9's sections of `RESULTS.md`,
+//! whose headings do not name the §34.4 baseline either (L.1, G.1's rule).
 //!
 //! Every doit is Smalltalk through the release `manytalk run`, as `family_costs` and `sched_costs`
 //! run theirs: it first defines the bench's class, `Level0Bench` (a fresh identity class of the
@@ -11,9 +15,13 @@
 //! B.1, C.3) — whose methods are the sends a row speculates on —, then times its loop with
 //! `SystemClock monotonicMillis`, checks its result and answers `{ ms }` followed by the deltas of
 //! `RuntimeDiagnostics levelZero`'s fourteen counts over the timed loop (N.1: candidates, attempts,
-//! accepted, dropped and the drops by cause, helped, waited, rewinds, suppressed, live attempts).
+//! accepted, dropped and the drops by cause, helped, waited, rewinds, suppressed, live attempts) —
+//! in ADR-028 L.1's sections followed by R.1's fourteen of the chain (segments, released,
+//! recovered and the recoveries by cause, stores logged, shared reads and writes, writes released,
+//! resolved by the bound; slice M9.0's fields 16 to 29), as many as the image's record holds.
 //!
-//! Sections (`--only` picks them by name, G.1's table):
+//! Sections (`--only` picks them by name — a section's whole name first, so that `--only idle` is
+//! G.1's `idle` alone and `--only broad` both of L.1's `-broad` sections —, G.1's table):
 //!
 //! - `attempt`: a pure send of about 1 µs (`one:`, five iterations of G.5's body) issued and
 //!   observed at once, on one worker (helped by the continuation) and on 15 (handed off and waited
@@ -65,7 +73,46 @@
 //!   counts under the reference executor and on 15 workers; and the counts of one pass of the
 //!   soak's selection composed under `--level0` (one `manytalk run --workers 15 --level0` per test
 //!   class, every selected test a `Task`, as `gc_costs`' `soak` composes it): how much the corpus
-//!   speculates at all.
+//!   speculates at all. Since slice WS-P6.1 (ADR-028 L.1) under the flag off, `restricted` and
+//!   `broad`: each suite run writes its results file (`--coverage`), and the suite's common tests'
+//!   summed `duration_ms` — the tests every run of every form passed, C9.1's and WS-P2.3's method —
+//!   stand beside the wall times; the composed pass runs under `restricted` and under `broad`, with
+//!   the chain's counts.
+//!
+//! ADR-028 L.1's sections, each alternating the flag off, `restricted` and `broad` (their order
+//! rotated round by round), each printing the three times, each form's ratio to the flag off,
+//! `broad` against `restricted`, and both flagged forms' counts:
+//!
+//! - `segment`: G.1's `kernels` shape with *s* owned stores after each send (`--stores`, default
+//!   1, 10 and 100) — instance-variable stores, straight-line, or stores into an Array the receiver
+//!   holds, an inlined loop (`--store-kinds ivar,array`) —, n = 2, 4, 8, 100 µs bodies, an ordinary
+//!   receiver the doit made, on 15 workers; the speed-up, and the cost of one more store from the
+//!   rows at the fewest and the most stores. `restricted` is about 1.0× (its first store resolves
+//!   the send, ADR-022 E row 10).
+//! - `shared`: the same with *s* reads or *s* writes of the process's own shared cells after each
+//!   send (a `SharedStorage` the doit made, each segment its own cells; `--accesses`,
+//!   `--access-kinds reads,writes`); the speed-up and the cost per recorded read and per buffered
+//!   and released write.
+//! - `release`: a chain of k segments (`--segments`, 1, 2, 4, 8) of w buffered writes each
+//!   (`--writes`, 0, 1, 10, 100), observed at once, 10 µs bodies, under the reference executor
+//!   (each callee helped by the continuation: the time is the bookkeeping's) and on 15 workers; µs
+//!   per released segment and per written orec. The whole-chain validation's share needs the
+//!   chain's checkpoints or a profile, and is not separated here.
+//! - `recover`: a segment's read of a shared cell, then 10 µs or 500 µs of segment work (`--work`)
+//!   while its callee (1 000 µs) runs, with a writer `Task` writing the cell every ~50 µs and
+//!   without it, on 15 workers; µs per recovery and `broad`'s time against the flag off's with the
+//!   writer, the replayed work included.
+//! - `thrash-broad`: a chain of four segments of 100 µs bodies, each reading a cell a writer `Task`
+//!   writes continuously, under the reference executor and on 15 workers; `broad` over the flag
+//!   off (L.5's rule ii: within 1.5×) and the site's suppression (`recoveredByInterference`,
+//!   `suppressed`).
+//! - `idle-broad`: `kernels`' rows (100 µs bodies, n = 2, 4, 8, both receivers, 15 workers by
+//!   default) and C.1's `Plain` loop with no candidate taken (`--idle-rows`, `plain` by default)
+//!   over the environment sizes, `broad` against `restricted` in per cent (L.5's rule ii: within
+//!   2 %); `--ways 0` leaves the kernels out and `--idle-rows none` the loop.
+//!
+//! On slice M9.0's base `broad` speculates as `restricted` (its chain is WS-L2.1's): each section
+//! says when no chain opened.
 //!
 //! Before its table each section prints the candidacy summary (B.3, `summary::candidacy`) of the
 //! methods its rows send, computed in-process from this tree's corpus and the bench's sources, with
@@ -93,8 +140,13 @@
 //! package, two seeds, ten workload seeds and three composed classes). Every section also brackets
 //! itself with CPU readings, as the other benches do.
 //!
+//! L.1's sections take `--stores`, `--store-kinds`, `--accesses`, `--access-kinds`, `--segments`,
+//! `--writes` and `--work` (above), and `--bodies`, `--ways`, `--shapes`, `--executors`, `--pads`
+//! and `--idle-rows` as G.1's do.
+//!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench level0_costs
-//! -- --runs 5` (`--only attempt,handoff,idle,thrash,kernels,collect,corpus`).
+//! -- --runs 5` (`--only attempt,handoff,idle,thrash,kernels,collect,corpus` and ADR-028 L.1's
+//! `segment,shared,release,recover,thrash-broad,idle-broad`).
 
 mod support;
 
