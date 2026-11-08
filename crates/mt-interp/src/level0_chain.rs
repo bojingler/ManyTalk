@@ -1073,7 +1073,11 @@ mod tests {
         owner.level0 = Some(Arc::clone(&table));
         assert!(owner.level0_chain_open());
         interp.level0_chain_released(&mut heap, &mut owner, &table, 1);
-        assert_eq!(table.state(0), Level0State::Running, "the abandoned slot runs on");
+        assert_eq!(
+            table.state(0),
+            Level0State::Running,
+            "the abandoned slot runs on"
+        );
         assert_eq!(table.live(), 1);
         assert!(
             !owner.level0_chain_open(),

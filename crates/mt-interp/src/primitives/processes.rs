@@ -78,10 +78,7 @@ fn refuse_other_process(
     call: &PrimCall,
 ) -> Option<PrimResult> {
     let receiver = call.receiver(process);
-    if process.txn.is_none()
-        || receiver == process.object
-        || !is_process(interp, heap, receiver)
-    {
+    if process.txn.is_none() || receiver == process.object || !is_process(interp, heap, receiver) {
         return None;
     }
     process.stack.truncate(call.base - 1);
