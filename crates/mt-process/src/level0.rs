@@ -398,6 +398,19 @@ pub struct Level0Table {
     /// selects a checkpoint before it. The owner's alone; set by slice WS-L2.1's resolution to the
     /// earliest live slot after each release; 0 at rest and under `restricted`.
     frontier: AtomicU8,
+    /// The progress-capable path of an exhaustion after a release under broader Level 0 (ADR-028
+    /// F.2, J.3; slice WS-L2.4): the issuing frame of the earliest segment the exhaustion
+    /// recovered, whose return ends the candidacy suppression the path imposed for the inline
+    /// re-execution's extent (a count of `Process.level0_off`); `None` when none is imposed.
+    /// The owner's alone.
+    exhausted: Mutex<Option<FrameRef>>,
+    /// Whether the process's next application allocation consults the fault-injection governor
+    /// at `afterLevel0EffectPublished` (ADR-028 F.2's application class; slice WS-L2.4): armed by
+    /// a release while a governor is installed, taken by that allocation; candidacy is suppressed
+    /// while it is armed (a count of `Process.level0_off`), so that the allocation is the
+    /// continuation's own, in ordinary execution. Never armed in a build without the
+    /// fault-injection feature. The owner's alone.
+    application_check: AtomicBool,
 }
 
 impl Level0Table {
@@ -411,6 +424,8 @@ impl Level0Table {
             next_order: AtomicU32::new(0),
             inline_next: Mutex::new(None),
             frontier: AtomicU8::new(0),
+            exhausted: Mutex::new(None),
+            application_check: AtomicBool::new(false),
         }
     }
 
@@ -929,6 +944,46 @@ impl Level0Table {
     /// segments, and back to 0 when the chain closes (slice WS-L2.1).
     pub fn set_frontier(&self, slot: u8) {
         self.frontier.store(slot, Ordering::Relaxed);
+    }
+
+    /// Makes room in slot `slot`'s rewind point for `temps` temporaries and `operands` pending
+    /// operands, growing with `try_reserve` (ADR-028 F.1; ADR-022 C.2; slice WS-L2.4): the
+    /// continuation that preserves a segment's effects is secured before the slot is issued, and
+    /// a snapshot that cannot be had makes the send inline. The slot is `Free`, the owner's.
+    pub fn reserve_snapshot(&self, slot: u8, temps: usize, operands: usize) -> bool {
+        let mut issue = lock(&self.slot(slot).issue);
+        let need = |v: &Vec<Oop>, n: usize| n.saturating_sub(v.len());
+        let (t, o) = (need(&issue.temps, temps), need(&issue.operands, operands));
+        issue.temps.try_reserve(t).is_ok() && issue.operands.try_reserve(o).is_ok()
+    }
+
+    /// The issuing frame whose return ends an exhaustion's candidacy suppression (ADR-028 F.2),
+    /// if one is imposed.
+    pub fn exhaustion_frame(&self) -> Option<FrameRef> {
+        *lock(&self.exhausted)
+    }
+
+    /// Imposes, moves or (with `None`) ends the exhaustion's suppression (ADR-028 F.2): answers
+    /// the frame it replaced, so that the caller keeps `Process.level0_off`'s count — one for a
+    /// suppression whatever its frame.
+    pub fn set_exhaustion_frame(&self, frame: Option<FrameRef>) -> Option<FrameRef> {
+        std::mem::replace(&mut *lock(&self.exhausted), frame)
+    }
+
+    /// Arms the application check of F.2 (ADR-028; the fault-injection build): answers whether it
+    /// was disarmed before, so that the caller raises `Process.level0_off` once.
+    pub fn arm_application_check(&self) -> bool {
+        !self.application_check.swap(true, Ordering::Relaxed)
+    }
+
+    /// Whether the application check is armed (one relaxed load).
+    pub fn application_check_armed(&self) -> bool {
+        self.application_check.load(Ordering::Relaxed)
+    }
+
+    /// Takes the application check: answers whether it was armed, disarming it.
+    pub fn take_application_check(&self) -> bool {
+        self.application_check.swap(false, Ordering::Relaxed)
     }
 
     /// The owner's roots (D.7, I; §29.1): every slot's temporaries and method, a slot's result

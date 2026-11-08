@@ -809,6 +809,25 @@ fn chain_full(attempt: &Attempt) -> bool {
         >= crate::level0::LEVEL0_CHAIN_ENTRIES
 }
 
+/// Whether the chain's undo log can take the entry of the store about to be made (ADR-028 B.4,
+/// F.1; slice WS-L2.4): the three logs below [`crate::level0::LEVEL0_CHAIN_ENTRIES`] and the entry
+/// reserved (`try_reserve`) before the store, so that an entry that cannot be had makes the store
+/// a barrier — the chain resolved, the store made in the `Level0` mode as ordinary execution —,
+/// never an allocator failure inside the access and never a store without its entry. A store the
+/// innermost segment's own allocation takes no entry, and its reservation is kept for the next.
+#[inline]
+fn chain_room_undo(attempt: &mut Attempt) -> bool {
+    !chain_full(attempt) && attempt.undo.try_reserve(1).is_ok()
+}
+
+/// Whether the chain's redo buffer can take the entry of the shared write about to be buffered
+/// (ADR-028 B.4, F.1; slice WS-L2.4): as [`chain_room_undo`], the entry and the index it needs
+/// reserved before [`Tx::write`] or [`Tx::write_unit`] buffers it (`RedoBuffer::try_reserve`).
+#[inline]
+fn chain_room_redo(attempt: &mut Attempt) -> bool {
+    !chain_full(attempt) && attempt.redo.try_reserve(1).is_ok()
+}
+
 /// Whether a shared read of `location` in the chain's innermost segment is a barrier (ADR-028
 /// C.2): the redo buffer would answer it from an earlier, unreleased segment's write — an entry
 /// below the innermost layer's mark —, which at the later release may hold another process's
@@ -962,9 +981,10 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
                 REGION_ZERO_OWNED_STORE,
             )));
         }
-        // ADR-028 B.4: a chain whose logs are full makes the store a barrier.
+        // ADR-028 B.4, F.1: a chain whose logs are full, or whose entry cannot be reserved, makes
+        // the store a barrier.
         if chain {
-            if chain_full(attempt) {
+            if !chain_room_undo(attempt) {
                 return Err(chain_refuse(attempt));
             }
             chain_stored(attempt);
@@ -1028,10 +1048,11 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
                 heap.set_slot(object, slot, value);
                 Ok(())
             }
-            // ADR-028 B.4, C.2: the chain's buffered write, a barrier on full logs; its first
-            // sets `first_write` and clears the read set's filter.
+            // ADR-028 B.4, C.2, F.1: the chain's buffered write, a barrier on full logs or an entry
+            // that cannot be reserved; its first sets `first_write` and clears the read set's
+            // filter.
             _ if chain => {
-                if chain_full(attempt) {
+                if !chain_room_redo(attempt) {
                     return Err(chain_refuse(attempt));
                 }
                 chain_note_write(attempt);
@@ -1096,10 +1117,12 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
                 heap.update_unit_seqcst(object, slot, mask, bits);
                 Ok(())
             }
-            // ADR-028 B.4, C.2: as `write_shared`. The unit is read in the chain's view first —
-            // an earlier segment's buffered unit a barrier, as a read of it is.
+            // ADR-028 B.4, C.2, F.1: as `write_shared`. The unit is read in the chain's view first
+            // — an earlier segment's buffered unit a barrier, as a read of it is —, its read-set
+            // entry reserved by the read itself (`ReadSet::record`, ADR-020 F.6), its redo entry
+            // here.
             _ if chain => {
-                if chain_read_barrier(attempt, heap, location) {
+                if chain_read_barrier(attempt, heap, location) || !chain_room_redo(attempt) {
                     return Err(chain_refuse(attempt));
                 }
                 chain_note_write(attempt);
