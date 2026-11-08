@@ -944,7 +944,7 @@ impl RedoBuffer {
     /// buffers a shared write, so that an entry that cannot be had makes the write a barrier of
     /// the chain instead of an allocator failure inside [`Tx::write`]. An index that would have to
     /// grow is grown here, fallibly, and rebuilt over the entries, so that the buffering that
-    /// follows within the reservation allocates nothing (its [`reindex`](Self::reindex) finds the
+    /// follows within the reservation allocates nothing (its `reindex` finds the
     /// index large enough). Nothing when the capacity suffices.
     pub fn try_reserve(
         &mut self,
