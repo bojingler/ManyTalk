@@ -3216,7 +3216,10 @@ segment of its own can come first — the slots the exhaustion dropped are settl
    `level0_count_drop`) is in the shared frontier recovery, which the exhaustion's path calls too;
    left to WS-L2.3, as ruled.
 
-**Verification** (the release machine; the final code fdfdd976, the binaries built from it). The
+**Verification** (the release machine; the code as of fdfdd976 — the later commits change
+documentation only —, the binaries built from it). `scripts/check.sh` under the measuring lock: on
+8914cbdf its rustdoc refused a public documentation's link to a private item (83d0ff14, 81010edd
+fix it); green on 81010edd (10:34–10:54), the final tree but for this paragraph's last words. The
 SUnit suite, 1857 tests each, none failing:
 
 | Build, form | Reference | Parallel (15 workers) |
@@ -3240,3 +3243,5 @@ WS-D9.2's four skeletons, which skip until it merges). `level0_chain_model` 13 9
 bound `check.sh` runs and 46 089 at the full bound, its four seeded defects caught; `level0_rows`'
 eleven legs pass; `tests/level0.rs` under `--features fault-injection` passes its five tests on
 both executors.
+
+No process of the slice is left running and no lock of it is held.
