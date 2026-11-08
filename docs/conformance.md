@@ -3076,12 +3076,7 @@ without the flag; `conformance_sync.py --sync` linked the rows' tests, so all ei
 `planned`. Once its first line is gone a test skips in every session but `--level0=broad`
 (`Level0Case >> requireBroadLevelZero`, the row's flag `broad`; restricted Level 0's
 `requireLevelZero` admits both forms since slice M9.0, so a stage-8 test checks for its own), as a
-test the plan flags `broad` may in the oracle's run:
-
-| Skip reason (`needs … (ADR-028 O)`) | Tests | Of |
-|---|---:|---|
-| `WS-L2.1, WS-L2.3, WS-D9.2` | 1 | `Level0ProgressTest`'s busy writer (the recovery lessons, J.4 item 2) |
-| `WS-L2.3` | 1 | `Level0DiagnosticsTest`'s `resetLevelZeroPredictor` (J.4 item 3, R.1) |
+test the plan flags `broad` may in the oracle's run. No such line is left since WS-L2.3.
 
 WS-L2.1 removed the nine lines `needs WS-L2.1` of `LevelZeroPrefixTest` — F-34.3-127 (1),
 F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2 the twenty-six
@@ -3089,14 +3084,15 @@ F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2
 `Level0SegmentTest` (17), `Level0ProgressTest`'s handshake and one worker (2),
 `Level0WorkloadTest`'s chain kinds and interfering workload (4), `Level0DiagnosticsTest`'s chain
 counts (1); WS-L2.4 the two `needs WS-L2.1, WS-L2.4` of `ConformanceLevel0ExhaustionTest`,
-X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests.
+X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests; and WS-L2.3 the last
+two, `needs WS-L2.3` of `Level0DiagnosticsTest`'s `resetLevelZeroPredictor` (J.4 item 3, R.1) and
+`needs WS-L2.1, WS-L2.3, WS-D9.2` of `Level0ProgressTest`'s busy writer (J.4 item 2).
 
 The Rust legs are ignored tests naming WS-L2.1 (`#[ignore = "needs WS-L2.1 (ADR-028 O): …"]`), each
 recording what it asserts: `crates/mt-conformance/tests/level0_rows.rs`' five chain legs and
 `level0_chain_model.rs`, the model of N.3 (its bounded and full configurations and its seeded
-defects). `tools/tests/test_stage_plan.py` pins the counts above, which each slice that removes
-lines updates. WS-L2.1 removed its row's nine lines (round 1), WS-L2.3 its own row's one: the
-predictor's reset runs since it built `level0ResetPredictor` (round 2).
+defects). `tools/tests/test_stage_plan.py` pins the skip lines' counts, which each slice that
+removed lines updated: none is left since WS-L2.3.
 
 ### Vocabulary
 
