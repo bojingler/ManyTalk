@@ -958,6 +958,11 @@ impl Interpreter {
         arity: usize,
         byte: u8,
     ) -> Option<Step> {
+        // ADR-028 F.2 (slice WS-L2.4): an exhaustion's suppression of candidacy ends once its
+        // issuing frame has returned.
+        if process.level0_off != 0 {
+            self.level0_chain_suppression_over(process);
+        }
         if byte & SUMMARY_CANDIDATE != 0 {
             return self.level0_consider(
                 heap, process, site, method, selector, class, index, arity, byte,
@@ -1217,22 +1222,12 @@ impl Interpreter {
         pool: PoolId,
     ) -> Option<Step> {
         let id = self.world.next_attempt_id()?;
-        // ADR-028 B.2–B.4, F.1 (slice WS-L2.1): under `--level0=broad` the issue opens a segment —
-        // its label, and at the chain's opening the record's id, secured before anything is
-        // issued: an id that cannot be had makes the send inline, as a full table does.
+        // ADR-028 B.2–B.4, F.1 (slices WS-L2.1, WS-L2.4): under `--level0=broad` the issue opens a
+        // segment — its label, at the chain's opening the record, the layer's room and the rewind
+        // point, secured before anything is issued: what cannot be had makes the send inline, as
+        // a full table does.
         let segment = if self.world.level0_form() == Level0Form::Broad {
-            let label = self.world.next_attempt_id()?;
-            let record = if process.level0_chain_open() {
-                None
-            } else {
-                Some(self.world.next_attempt_id()?)
-            };
-            if let Some(chain) = process.attempt.as_deref_mut()
-                && chain.layers.try_reserve(1).is_err()
-            {
-                return None;
-            }
-            Some((label, record))
+            Some(self.level0_chain_secure(process, table, slot, site.frame, arity)?)
         } else {
             None
         };

@@ -1723,6 +1723,20 @@ impl Interpreter {
             !(process.level0_chain_open() && self.authority.is_shared_tag(request.tag)),
             "a chain of broader Level 0 allocates in a shared tag (ADR-028 C.2)"
         );
+        // ADR-028 F.2's application class (slice WS-L2.4; the fault-injection build only): the
+        // continuation's next application allocation after a release consults the governor at
+        // `afterLevel0EffectPublished`, and a failure is the allocator's, signalled by the
+        // allocating primitive's send as `ResourceExhausted`.
+        #[cfg(feature = "fault-injection")]
+        if !request.runtime
+            && process
+                .level0
+                .as_deref()
+                .is_some_and(mt_process::level0::Level0Table::application_check_armed)
+            && self.level0_application_check(process)
+        {
+            return Err(crate::runtime::AllocFault::HeapExhausted.into());
+        }
         if !request.runtime {
             match process.authority.alloc_stack.last().copied() {
                 // A selected lease, or the default lease selected again with its quota (A9.4).
