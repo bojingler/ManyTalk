@@ -4663,3 +4663,16 @@ child shard's lock inside the endpoint slab's (ADR-028 O.4 item 1, M row 3f; the
 D73), by slice WS-K12 with its test.
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.
+
+*Built by slice WS-K12 (2026-11-08; ADR-028's "Implementation notes of slice WS-K12", item 1):*
+the sweep decides on each record's own word — a bound producer that has not taken its endpoint
+step keeps the record — and only then, with the endpoint slab's lock released, asks the caller's
+`producer_settled` (the executor's reads a child shard) about the records it kept, sixteen at a
+time, freeing under the lock again each whose producer has settled and whose record is still the
+one it read; `Ledger::counts` reads the lease table before it takes the endpoint lock, which it
+read under it before. Tested by `mt-ledger`'s
+`the_termination_sweep_reads_the_producers_outside_the_endpoint_slabs_lock` (failing before) and
+`the_sweeps_second_pass_reads_its_producers_batch_by_batch`; WS-K11's tests unchanged. Not
+changed: a `Ready` unit's managed discard, which the executor's `on_abandoned` makes under the
+slab's lock through the authority tables' write lock (D.1's second sentence; no path takes the
+endpoint lock under the tables' lock, so no cycle), left to the integrator.

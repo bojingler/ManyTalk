@@ -2376,3 +2376,207 @@ the commit after it adds this paragraph alone, `tools/docs_check.py` green on it
 - *The integrator*: the README's M9 row as listed above; the marks left at the close; the ADR
   index's lines and the roadmap at the close; should L.5's rule remove `broad`, every row's clause
   *With 0.2.3*.
+
+## Implementation notes of slice WS-K12 (ADR-028, 2026-11-08)
+
+Slice WS-K12 (O.4; D73, D74), the fix slice of round 1, on main 50e1f07f (M9.0 merged), main
+a534c79d (WS-D9.1, WS-H5.1) merged into it before the final check. One commit per item, the files
+of other streams each in an item's commit of its own, named below; the documents in 101555b5 and
+with these notes. With the flag off the outcomes change where an item fixes them (K.5): item 3's
+budget (`manytalk run`) and item 4's endpoint (a fault-injection build only); item 9's line shows
+under `--level0=broad` only; nothing else a program can observe.
+
+1. **The termination's sweep in ADR-018 D.1's order** (`mt-ledger`, WS-A's; 3902b110). Of O.4's
+   two ways the second, so that the closure, the executor and WS-K11's tests stay as they are:
+   `Ledger::abandon_endpoints_of` abandons and frees under the endpoint slab's lock on each record's
+   own word — a producer bound that has not taken its endpoint step keeps it — and only if it kept
+   one does `free_endpoints_whose_producers_settled` ask the caller's `producer_settled` about them
+   with the lock released, sixteen to a stack batch (`PRODUCER_BATCH`; the sweep stays
+   allocation-free), freeing under the lock again each whose producer settled and whose record is
+   still the one read (same generation and producer, still unmarked). A producer whose step comes
+   between the passes finds the record terminal and frees it; the second pass then meets a stale
+   index. Tests: `the_termination_sweep_reads_the_producers_outside_the_endpoint_slabs_lock`, whose
+   closure asserts `try_lock` succeeds — failing on the base ("the producer is read with the
+   endpoint slab unlocked"), passing after — and
+   `the_sweeps_second_pass_reads_its_producers_batch_by_batch` (53 records over four batches);
+   K11's two tests unchanged and passing. The optional lock-rank assertion is not built.
+   *Found and fixed with it*: `Ledger::counts` took the lease table's lock under the endpoint
+   slab's (endpoint before lease, against D.1); it reads the leases first now. *Found, not
+   changed* (for the integrator): the sweep's `on_abandoned` — the executor's — sends a `Ready`
+   unit to managed discard through `AuthorityTables::discard`, the tables' write lock, under the
+   endpoint slab's lock, against D.1's second sentence ("the authority tables' lock is never taken
+   while a ledger lock is held"); no path takes the endpoint lock under the tables' lock, so there
+   is no cycle, and moving the discard out needs the unit carried past the lock.
+2. **`ActorDiagnosticsTest` run twice in one image** (WS-D's corpus tests; 0ee409b3). *The
+   hypothesis, verified* on the base's release build: alone, `Checkpoint await: #edges117Released`
+   deadlocks ("process 1 awaiting #edges117Released"); after one run of the class in the same
+   `manytalk run` it returns at once — the session keeps every arrival until the trace is cleared
+   or a script installed (`CheckpointState.arrived`), which `manytalk test` does before each test
+   and a composition does not —, so the task never parks at its checkpoint, the `waitUntil:` for
+   `task117 waitingOn: #checkpoint` spins out, and the class twice in one run (`TestRunner isolated`
+   over it twice, WS-P5.1's composition) spends the step budget, and under `--parallel` reaches the
+   command's time limit. *The fix in the test*: the name fresh per run, an object ID in it
+   (`('edges117Released' , (Array new: 1) objectId printString) asSymbol`; §2.1: an ID is never
+   reused, where an identity hash may repeat), the task's block importing the Symbol. *The corpus
+   searched* for the shape — an `await:` of a name the same class reaches, no script installed in
+   the method: eleven methods, each run twice alone in one image. Failing at the second run, and
+   fixed the same way: `ActorTest>>testWaitChainsStopAtAnUnknownEdge`, `TaskSchedulingTest`'s
+   `testAWaitingTaskChangesBand`, `testAGrandchildInheritsAChangedPriority` and
+   `testAPriorityOutsideTheRangeChangesNothing` (the step budget),
+   `NestedTransactionTest>>testCancellationDiscardsTheLayerAndGoesOnOutward` and
+   `TransactionTest>>testAConflictInACleanupOfACancelledAttemptKeepsTheCancellation`. Passing
+   twice as they were: `SchedulerTest>>testAwaitProceedsOnceAnyoneArrived` (the await's own
+   test), `ConformanceRetryTest>>testAChildsSnapshotIsUntouchedByTheParentsAbort`, and the helpers
+   of `FamilyDiagnosticsTest` and `ConformanceRedelegationTest`, whose callers install a script.
+   *The test*: `ActorDiagnosticsTest` and `TaskSchedulingTest` twice in one `manytalk run`, 12 of 12
+   passing both times under each executor (the base: the step budget, and the time limit under
+   `--parallel`); `ActorTest`'s test twice, passing.
+   *Found, not changed* — another shape, recorded: a test that counts a checkpoint's arrivals in
+   `RuntimeDiagnostics checkpointTrace` ("since the test began", `arrivalsAt:` in some thirty
+   classes) assumes the trace begins with it, as `manytalk test` provides; in a composition it
+   counts the earlier runs too. The two transaction tests above still fail at their second run so
+   ("Expected 1 but was 2", their `arrivalsAt:`), and so does
+   `ConformanceRollbackTest>>testHashesSurviveARetryAndFreshObjectsAreNotReissued`. Seven of the 42
+   classes that await a checkpoint fail some tests in a composition's first pass already
+   (`AwaitAccessTest` 3, `TransactionalCollectionTest` 4, five others one each, the same counts at
+   the second pass): not a second run's effect, and outside this item. A composition that wants
+   them clears the trace per test, as `manytalk test` does; the development guide's "Checkpoints
+   and scripts" says so.
+3. **`run --eval`'s step budget counts the doit process's own steps** (`mt-interp`'s executor,
+   WS-A's, and `crates/manytalk/src/session.rs` and `run.rs`, the integrator's; 8374bd48).
+   `Executor::run_until_own` beside `run_until`, the two one loop (`run_until_counting`): the
+   executor notes the process whose quanta each `run_one` ran (`Executor::ran`, `None` for a
+   driver's invocations, a helper's attempt, a settlement released from a hold or an idle wait),
+   and the own count adds only the target's. `Session::run_own_bounded` uses it, and `manytalk run`
+   (the doit and the image's entry point) calls that under either executor; `run_until` keeps the
+   worker's count for `manytalk test`, `serve`'s evaluations and the boot phase. *Outcomes that
+   change*: a doit whose children run more than the budget answers — four `parallelCollect:`
+   callbacks of 15 million iterations each, about 300 million steps: the base's release binary
+   answers "step budget exhausted" under the reference executor and under `--parallel --workers
+   2`, the slice's `60000000` under both —; and a doit waiting for an endless
+   loop in a process it waits for is no longer ended by the budget (under the reference executor
+   it was; under the parallel one it was not when the loop ran on another worker). An endless loop
+   of the doit's own ends at it as before. *Test*: `mt-interp`'s
+   `an_own_budget_spends_the_targets_steps_not_the_work_it_waits_for` — the same doit (four
+   callbacks of 20 000 iterations) spends a 100 000-step budget under `run_until` and answers 80000
+   under `run_until_own`; `[ true ] whileTrue` spends it under either. *Not changed*: the benches'
+   comments that describe the worker's count (`gc_costs`' soak note and `family_costs`' K, WS-P6's
+   files): with the own count a composed class run of `gc_costs --only soak` no longer ends at the
+   budget, so ADR-027 C.5's tests run apart only where the doit's own steps spend it; the
+   development guide's `gc_costs` row says so.
+4. **A transfer-mode child refused by fault injection takes its endpoint step** (`mt-interp`'s
+   `primitives/concurrency.rs` and executor; e0c98fca). The executor's endpoint step moved
+   unchanged into `Interpreter::take_endpoint_step` (the claimers it took off the record answered
+   for the caller to wake: the executor after its publication, the primitive at once);
+   `childCreate`'s `AfterChildAcceptance` refusal takes it before `settle_child`: the still-pending
+   endpoint turns `Failed` with the child's minimal failure (application exhaustion, its pid the
+   origin), the handle's state, result and origin written, and, terminal, the record is freed with
+   the child's. *Test* (the fault-injection build):
+   `ConformanceExhaustionTest>>testATransferChildRefusedAfterAcceptanceFailsItsEndpointAtOnce` —
+   the receiver `#failed` at once, its claim signalling the failure, the footprint one pending
+   endpoint lighter; the base's fault-injection build fails it (the endpoint `#pending`) under both
+   executors, the slice's passes, and 158 transfer, exhaustion, collection and actor tests under
+   both. No conformance pragma: X-27.6.10-02's planned test is unchanged. K11's "child's record
+   still counts for a producer that never takes the step" no longer happens in the runtime; the
+   sweep's second pass keeps reading it.
+5. **The documents name the window** (WS-H's documents; 47e31547): `docs/conformance.md`'s slice
+   A11 paragraph and `docs/development.md`'s "Ledger watch".
+6. **`ObjectBranchesTest`'s class comment** (62196bd2) names WS-K10's second root.
+7. **`PackageManagerTest`'s growth with the seeds** (no code change; the integrator's ruling of
+   2026-11-08: a fix that would change ADR-021 C.6's rule is a finding for a later round).
+   *Counted* (no clock; the base's release binary over its image, the class's seventeen tests
+   once a pass, each as a `Task` of its own in one `manytalk run`, as the soak runs a test's seeds
+   in one session): every pass leaves 14 more classes linked — `Object withAllSubclasses` 580 → 594
+   after one pass, `Smalltalk allClasses` 594 → 720 over ten —, all retired, none bound: the class
+   tests' removed classes and superseded versions, which ADR-021 C.6 leaves linked ("left to
+   reachability", and the superclass's subclass list reaches them), 13 of them direct subclasses of
+   `IdentityObject`. No other state of the kind O.4 names grows with the seeds: the registry's
+   scratch packages are removed by each test (and `setUp` removes a fixed one an earlier seed left),
+   the selector index withdraws a removed class's selectors, and the walks of the global table
+   (`classesInPackage:`, `walkedImplementorsOf:`) see bound names only. *Measured* (one hold of the
+   measuring lock, the integrator's go of 02:08; 02:35–02:50, the machine quiet by the owner's rule
+   only from 02:46, each part after 60 s of readings below 5 % and read below it after; the base's
+   release binary, `manytalk test --seeds A..B --filter PackageManagerTest` under the reference
+   executor): 1.983 s over seeds 1..10 and 19.557 s over 1..100 — 198.1 against 195.6 ms a seed,
+   flat in total. Three tests grow: `testTheClassesOfAPackageAreItsBoundClasses` 23.8 → 30.3 ms a
+   seed (1.27×; its `Object withAllSubclasses` walk, every linked class),
+   `testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect` 23.0 → 26.6 (1.16×) and
+   `testTwoProcessesClassDefinitionsNeverInterleaveInTheManager` 10.1 → 11.3 (1.12×; it counts
+   `IdentityObject subclasses`) — together about 0.25 ms a seed more at each seed, so over a
+   1000-seed soak some 250 ms a seed by its end and a couple of minutes in all, the slow growth the
+   owner's machine showed (443 s); the selector index's test falls, 59.2 → 44.7 (its first seed
+   builds the index). The hold's two other parts (the parallel soak and a composed run with its
+   time per pass) did not run: its quiet budget of 15 minutes was spent at 02:50, and the lock went
+   back to WS-L2.2, which had waited for it. *So* the growth's cause is recorded, not fixed: the
+   only state left behind is C.6's linked retired classes, and a fix — unlinking a retired class
+   nothing else reaches, or the tests' walks narrowed to what they defined — would change C.6's
+   rule or the tests' oracle (`Object withAllSubclasses`' selection), a finding for a later round.
+8. **The browser check names a failed resource's path** (`tools/browser_check.py` and its test,
+   WS-E's; 43b17b07). A log entry with a URL — Chrome's "Failed to load resource" — is reported
+   with the resource's path and query, `(/mt-processes.js?token=<redacted>&v=2)`, and every
+   console problem and the early problems' raw events have `token=`'s value replaced
+   (`redact_token`, `resource_of`, `problems_of_events`, `early_problems_of`). Tests:
+   `ConsoleProblemsTest`, three.
+9. **The processes page's Level 0 line under `broad`** (`web/mt-processes.js` and its embedded
+   copy, the browser check and its test, `docs/web-tools.md`, WS-E's; 95a5b129) — M9.0's
+   departure 9, which the brief adds to O.4's eight: `describeLevelZero` opens the line by the
+   form, "Restricted Level 0 (serve --level0):" or "Broader Level 0 (serve --level0=broad):"
+   (`LEVEL0_FORMS`), and shows it for both modes, the badge *Level 0* with it; the line keeps the
+   fifteen counts (the chain's fourteen are 0 until WS-L2.1, whose slices may add them). The
+   `--attempts` leg's `attempts.level0_rendering` renders a third stubbed session, under `broad`,
+   and checks its badge and line (`LEVEL0_LINE_BROAD`); the live `attempts.level0` leg runs under
+   either form, its counts' line opening by the mode. Tests: the rendering's departures gain
+   `broad`, the page's line pinned per form, a held attempt under `broad` passing.
+   *Live* (the slice's release binary over its image, `tools/browser_legs.py`'s runner with the
+   `--attempts` server's option `--level0=broad` for one run, `--port 0`): the leg passed, the
+   page's line "Broader Level 0 (serve --level0=broad): … candidate sends, … attempts issued, …",
+   the badge shown, every check of `attempts.level0` and `attempts.level0_rendering` true; the
+   standard `--attempts` and default legs (`--level0`) pass as before.
+
+**Suite counts** (release binaries of the slice's tree, each over an image it built; the base's
+from M9.0's notes, the same tree): the slice adds one SUnit test, the fault-injection one of item 4,
+skipped without the feature.
+
+| Build, flag | Base 50e1f07f (both executors) | Slice (reference and parallel, 15 workers) |
+|---|---|---|
+| plain, off | 1817: 1726 passed, 91 skipped | 1818: 1726 passed, 92 skipped |
+| plain, `--level0` | 1817: 1773 passed, 44 skipped | 1818: 1773 passed, 45 skipped |
+| fault injection, off | 1817: 1770 passed, 47 skipped | 1818: 1771 passed, 47 skipped |
+
+The workspace's tests gain three: `mt-ledger`'s two of item 1, `mt-interp`'s one of item 3 (its
+integration tests); the tool tests four (`ConsoleProblemsTest`'s three and the held leg under
+`broad`; the rendering's `broad` departure joins an existing test): 451 run, 3 skipped.
+`scripts/check.sh` green on the final tree (bba011ce, main a534c79d merged) under the measuring
+lock, 03:41–04:02, started once WS-L2.2's hold had come and gone (the integrator's word of 02:52):
+the workspace's tests 1220 passed, 13 ignored; `Conformance-LevelZero` 82 tests, 47 passed and 35
+skipped, under `--level0` and `--level0=broad` on both executors; the matrix 311 requirements; the
+tool tests 452, 3 skipped.
+
+**Departures.**
+1. *Item 1, the second way of O.4*, not the first (the record alone): K11's interleaving test calls
+   `abandon_endpoints_of` with `child_lives` as its closure and its first test with `|_| true`;
+   the record alone would have changed what both assert, where the brief keeps the interleaving
+   test unchanged. With item 4 every producer the runtime binds takes its step, so the second pass
+   asks about a producer only while it lives; the cost is two more holds of the slab's lock per
+   termination that kept a record (the batch read, the frees), none for the others.
+2. *Item 2's fix covers six other tests*, the same shape O.4 asks the corpus searched for; two of
+   them still fail at a second run for another shape (trace counts), recorded, not changed.
+3. *Item 3 under both executors*, as "the doit process's own steps" reads, though ADR-024's finding
+   named a parallel doit: one count for both keeps `run`'s outcome the same under either.
+4. *Item 4's test carries no conformance pragma*: X-27.6.10-02's planned test stays the row's.
+5. *Item 9 is the brief's*, beyond O.4's eight (M9.0's departure 9).
+
+**Findings for the integrator.**
+1. The termination sweep's `on_abandoned` takes the authority tables' write lock (a `Ready` unit's
+   managed discard) under the endpoint slab's lock, against D.1's second sentence; no cycle today
+   (item 1).
+2. Tests that count `checkpointTrace` arrivals assume the trace began with them; a composition of
+   tests in one run fails them at a second run (item 2).
+3. The benches' comments on `run`'s budget (`gc_costs`' soak note, `family_costs`' K) describe the
+   worker's count, WS-P6's to update (item 3).
+4. A removed or superseded class stays linked for good (ADR-021 C.6 as built: the superclass's
+   subclass list reaches it), so a soak's walks over every linked class grow with its seeds
+   (item 7); unlinking a retired class nothing else reaches would end it — C.6's rule to revisit
+   in a later round.
+
+No process of the slice is left running and no lock of it is held.

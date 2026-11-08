@@ -10,7 +10,9 @@ base_priority_orders_the_bands_in_reference_mode), while the parallel executor r
 different bands at once on different workers, so no test here asserts an order. Without a
 secondary pool, the default configuration, #secondary is refused with InvalidArgument before
 anything is created (§27.4); the CLI tests of manytalk run the secondary pool itself (manytalk
---secondary-pool N). Spawned blocks reach no state of the test case: it is process-owned."
+--secondary-pool N). Spawned blocks reach no state of the test case: it is process-owned. A task
+held at a checkpoint waits at a name fresh per run, an object ID in it: an arrival is kept for the
+session (ADR-011 A.1), so the tests run twice in one image (ADR-028 O.4 item 2)."
 Class {
 	#name : #TaskSchedulingTest,
 	#superclass : #TestCase,
@@ -47,10 +49,11 @@ TaskSchedulingTest >> testChildInheritsTheCreatorsBasePriority [
 
 { #category : #tests }
 TaskSchedulingTest >> testAWaitingTaskChangesBand [
-	| task |
+	| task go |
+	go := ('bandWaiterGo' , (Array new: 1) objectId printString) asSymbol.
 	task := Task execute: [
 		Processor activeProcess name: 'bandWaiter'.
-		Checkpoint await: #bandWaiterGo.
+		Checkpoint await: go.
 		Processor activeProcess priority ].
 	self waitUntilWaiting: 'bandWaiter'.
 	self assert: 1 equals: ((self rowNamed: 'bandWaiter') at: 3).
@@ -59,7 +62,7 @@ TaskSchedulingTest >> testAWaitingTaskChangesBand [
 	self assert: 2 equals: ((self rowNamed: 'bandWaiter') at: 3).
 	task priority: 0.
 	self assert: 0 equals: ((self rowNamed: 'bandWaiter') at: 3).
-	Checkpoint reach: #bandWaiterGo.
+	Checkpoint reach: go.
 	self assert: 0 equals: task value.
 	self assert: 0 equals: task priority
 ]
@@ -79,23 +82,25 @@ TaskSchedulingTest >> testAQueuedOrRunningTaskObservesItsNewBand [
 
 { #category : #tests }
 TaskSchedulingTest >> testAGrandchildInheritsAChangedPriority [
-	| task |
+	| task go |
+	go := ('inheritingParentGo' , (Array new: 1) objectId printString) asSymbol.
 	task := Task execute: [
 		Processor activeProcess name: 'inheritingParent'.
-		Checkpoint await: #inheritingParentGo.
+		Checkpoint await: go.
 		[ Processor activeProcess priority ] future value ].
 	self waitUntilWaiting: 'inheritingParent'.
 	task priority: 2.
-	Checkpoint reach: #inheritingParentGo.
+	Checkpoint reach: go.
 	self assert: 2 equals: task value
 ]
 
 { #category : #tests }
 TaskSchedulingTest >> testAPriorityOutsideTheRangeChangesNothing [
-	| task |
+	| task go |
+	go := ('rangeWaiterGo' , (Array new: 1) objectId printString) asSymbol.
 	task := Task execute: [
 		Processor activeProcess name: 'rangeWaiter'.
-		Checkpoint await: #rangeWaiterGo.
+		Checkpoint await: go.
 		Processor activeProcess priority ].
 	self should: [ task priority: 3 ] raise: InvalidPriority.
 	self should: [ task priority: -1 ] raise: InvalidPriority.
@@ -104,7 +109,7 @@ TaskSchedulingTest >> testAPriorityOutsideTheRangeChangesNothing [
 	self assert: 1 equals: task priority.
 	self waitUntilWaiting: 'rangeWaiter'.
 	self assert: 1 equals: ((self rowNamed: 'rangeWaiter') at: 3).
-	Checkpoint reach: #rangeWaiterGo.
+	Checkpoint reach: go.
 	self assert: 1 equals: task value
 ]
 

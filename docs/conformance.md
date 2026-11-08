@@ -1586,7 +1586,13 @@ fault-injection build. The gate — the soak selection, 520 tests (492 passing, 
 1000 parallel seeds in 854 s, the fault-injection build's 78 tests over 1000 seeds in 46 s, the
 Rust rows with `MT_SOAK_SEEDS=1000` — passed with all 184 rows of stages 1 to 4 and was ingested.
 A first run met F-34.3-211's start race (fixed) and the rare leaked endpoint record; two soaks
-since, one with `MANYTALK_LEDGER_WATCH`, met neither.
+since, one with `MANYTALK_LEDGER_WATCH`, met neither. The leak was most likely the window slice
+WS-K11 closed in M8 (ADR-011's "Fix notes (WS-K11, M8)", ADR-024's notes of slice K11): a recipient
+whose termination swept between a transfer-mode producer's endpoint step and the settlement of the
+producer's child record abandoned the `Ready` record, found the child still live and kept it for a
+late offer the producer, past its step, never made — one `Abandoned` record for good. A thousand
+seeds rarely meet it: the four tests that end a recipient as its producer publishes met it at
+10,000 seeds, on 15 workers and on 63.
 
 **Slice A14: default-bounded mailboxes** (integrator, 2026-10-19; the Foundation and Companion
 revision of that day, ADR-017's amendment). Foundation §15.10 and Companion §3 give a mailbox

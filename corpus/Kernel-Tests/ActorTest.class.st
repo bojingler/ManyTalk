@@ -434,11 +434,15 @@ ActorTest >> testWaitChainsIdentifyTheRequestCycle [
 ActorTest >> testWaitChainsStopAtAnUnknownEdge [
 	"F-34.3-117, section 31.1: a turn waiting on an independent task's future is a known edge to
 	the task's process; the task holding at a checkpoint waits on something the runtime does not
-	follow — an unknown edge, where the chain ends, no cycle."
-	| log waiter task chain first second |
+	follow — an unknown edge, where the chain ends, no cycle. The task's checkpoint is named fresh
+	per run, an object ID in the name: an arrival is kept for the session (ADR-011 A.1), so a
+	second run in one image would find a fixed name arrived and the task would not wait (ADR-028
+	O.4 item 2)."
+	| log waiter task chain first second go |
 	log := self newLog.
 	waiter := self recorderOn: log named: 'chainWaiter'.
-	task := Task execute: [ Processor activeProcess name: 'chainTask'. Checkpoint await: #waitChainsGo. #released ].
+	go := ('waitChainsGo' , (Array new: 1) objectId printString) asSymbol.
+	task := Task execute: [ Processor activeProcess name: 'chainTask'. Checkpoint await: go. #released ].
 	waiter send: #waitOn: with: task observation.
 	self waitUntil: [ (self isProcessNamed: 'chainWaiter' waitingOn: #future) and: [ self isProcessNamed: 'chainTask' waitingOn: #checkpoint ] ].
 	chain := self waitChainOf: 'chainWaiter'.
@@ -456,7 +460,7 @@ ActorTest >> testWaitChainsStopAtAnUnknownEdge [
 	self assert: #checkpoint equals: (second at: 3).
 	self assert: (second at: 6) isNil.
 	self deny: (second at: 7).
-	Checkpoint reach: #waitChainsGo.
+	Checkpoint reach: go.
 	self assert: #released equals: task value.
 	self settle: waiter.
 	self assert: #(#waitStarted #waitEnded) equals: (self entriesOf: log) asArray

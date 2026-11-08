@@ -550,6 +550,51 @@ fn a_parked_process_nobody_can_wake_is_a_deadlock() {
     assert!(matches!(executor.run_until(pid, None, None), Run::Done(_)));
 }
 
+/// The doit of [`an_own_budget_spends_the_targets_steps_not_the_work_it_waits_for`]: four
+/// `parallelCollect:` callbacks of 20 000 iterations each, whose steps far exceed the budget
+/// there, and the doit's own few.
+const PARALLEL_DOIT: &str = "((1 to: 4) parallelCollect: [ :i | | var n | n := 0. \
+     1 to: 20000 do: [ :k | n := n + 1 ]. n ]) inject: 0 into: [ :a :b | a + b ]";
+
+/// The budget of that test: more than the doit's own steps, far fewer than its callbacks'.
+const OWN_BUDGET: u64 = 100_000;
+
+/// Admits `source` as a process on `nil` and runs it with `budget` counted by `run_until` or,
+/// with `own`, by `run_until_own`.
+fn run_budgeted(s: &mut Session, source: &str, budget: u64, own: bool) -> Run {
+    let pid = s.admit(source);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    if own {
+        executor.run_until_own(pid, Some(budget), None)
+    } else {
+        executor.run_until(pid, Some(budget), None)
+    }
+}
+
+#[test]
+fn an_own_budget_spends_the_targets_steps_not_the_work_it_waits_for() {
+    // ADR-028 O.4 item 3 (slice WS-K12; ADR-024's notes of slice N2.1, finding 6): `run
+    // --eval`'s budget counted every step its worker ran, the children it waited for too, so a
+    // long parallel doit ended at it. `run_until`'s count still does (the old outcome: the
+    // budget spent); `run_until_own` counts the target's own steps, so the same doit answers.
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        run_budgeted(&mut s, PARALLEL_DOIT, OWN_BUDGET, false),
+        Run::Looped
+    );
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        run_budgeted(&mut s, PARALLEL_DOIT, OWN_BUDGET, true),
+        Run::Done(Oop::small_integer(80_000).unwrap())
+    );
+    // An endless loop of the target's own still ends at the budget.
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        run_budgeted(&mut s, "[ true ] whileTrue. 1", OWN_BUDGET, true),
+        Run::Looped
+    );
+}
+
 #[test]
 fn cancellation_requested_while_parked_is_delivered_at_the_resend() {
     let mut s = Session::open(3, None);

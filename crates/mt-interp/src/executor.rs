@@ -298,6 +298,10 @@ pub struct Executor<'vm> {
     /// producer settled (one worker steps a settlement atomically, so reference mode wakes them
     /// in place). A moved `WaitList`: settlement allocates nothing.
     deferred_wake: Option<WaitList>,
+    /// The process whose quanta the last `run_one` ran, `None` after a run of anything else — a
+    /// driver's inline invocations, a helper's attempt, a settlement released from a hold, an
+    /// idle wait —: what [`run_until_own`](Self::run_until_own) counts (slice WS-K12).
+    ran: Option<Pid>,
 }
 
 impl<'vm> Executor<'vm> {
@@ -317,6 +321,7 @@ impl<'vm> Executor<'vm> {
             worker,
             pool_worker: false,
             deferred_wake: None,
+            ran: None,
         }
     }
 
@@ -490,12 +495,40 @@ impl<'vm> Executor<'vm> {
 
     /// Runs the loop until `target` is terminal, the step `budget` is spent, the wall-clock
     /// `deadline` passes or nothing can run. Other processes run interleaved; a terminal target
-    /// answers its outcome at once.
+    /// answers its outcome at once. The budget counts every step this worker runs, the other
+    /// processes' too.
     pub fn run_until(
         &mut self,
         target: Pid,
         budget: Option<u64>,
         deadline: Option<Instant>,
+    ) -> Run {
+        self.run_until_counting(target, budget, deadline, false)
+    }
+
+    /// [`run_until`](Self::run_until) whose step `budget` counts `target`'s own steps only
+    /// (`manytalk run --eval`; ADR-028 O.4 item 3, slice WS-K12, as ADR-011's amendment of
+    /// 2026-11-08 says): the quanta this worker runs for other work while the target waits —
+    /// the children it helps (B.5), a `parallelCollect:`'s invocations, a helper's attempt —
+    /// spend none of it, under either executor. An endless loop of the target's own still ends
+    /// at the budget; one in a process the target waits for runs until the deadline, if any.
+    pub fn run_until_own(
+        &mut self,
+        target: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> Run {
+        self.run_until_counting(target, budget, deadline, true)
+    }
+
+    /// The loop of [`run_until`](Self::run_until) and [`run_until_own`](Self::run_until_own):
+    /// `own` counts only the quanta of `target` against the budget.
+    fn run_until_counting(
+        &mut self,
+        target: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+        own: bool,
     ) -> Run {
         let mut steps = 0u64;
         loop {
@@ -511,7 +544,9 @@ impl<'vm> Executor<'vm> {
             }
             match self.run_one() {
                 Progress::Ran(n) => {
-                    steps += n;
+                    if !own || self.ran == Some(target) {
+                        steps += n;
+                    }
                     if budget.is_some_and(|b| steps >= b) {
                         return Run::Looped;
                     }
@@ -601,6 +636,7 @@ impl<'vm> Executor<'vm> {
 
     /// One scheduling decision of the loop of ADR-011 A.1.
     fn run_one(&mut self) -> Progress {
+        self.ran = None;
         self.sched.fire_timers();
         // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
         // actors are pending; a few relaxed loads otherwise.
@@ -670,6 +706,7 @@ impl<'vm> Executor<'vm> {
         let step = self.run_quanta(&mut process, RUN_ON_QUANTA);
         let ran = process.steps.saturating_sub(before);
         self.end_run(pid, process, step);
+        self.ran = Some(pid);
         Progress::Ran(ran)
     }
 
@@ -2001,40 +2038,10 @@ impl<'vm> Executor<'vm> {
     /// abandonment or the recipient's termination frees it — also one that comes before this
     /// child's record is settled below, which left the record live for good before the fix.
     fn settle_endpoint(&mut self, ep: EndpointIdx, settled: &Settled, producer: Pid) {
-        let ledger = Arc::clone(&self.interp.ledger);
-        let symbols = self.interp.outcome_symbols;
-        let nil = self.interp.nil;
-        let heap: &mut Heap = self.heap;
-        let (payload, origin) = self.interp.packed_outcome(settled, producer);
-        let transition = match settled {
-            Settled::Succeeded(_) => None,
-            Settled::Failed(..) => Some((EndpointState::Failed, payload)),
-            Settled::Cancelled(_) => Some((EndpointState::Cancelled, payload)),
-        };
-        let waiters = ledger
-            .settle_endpoint(ep, |r| {
-                let mut waiters = None;
-                if let Some((state, payload)) = transition
-                    && r.state() == EndpointState::Pending
-                {
-                    r.state.store(state as u8, Ordering::Release);
-                    r.failure = payload;
-                    if r.handle.is_reference() {
-                        let state = symbols.endpoint_state(state);
-                        let state = if state.is_null() { nil } else { state };
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
-                    }
-                    waiters = Some(std::mem::take(&mut r.waiters));
-                }
-                if r.state().is_terminal() && r.handle.is_reference() {
-                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
-                }
-                waiters
-            })
-            .and_then(|(waiters, _)| waiters);
-        if let Some(mut waiters) = waiters {
+        if let Some(mut waiters) = self
+            .interp
+            .take_endpoint_step(self.heap, ep, settled, producer)
+        {
             self.wake_after_publication(&mut waiters);
         }
     }
@@ -2247,6 +2254,55 @@ impl Interpreter {
             .pack()
             .ok_or(VmError::Layout("record index does not pack"))?;
         rt_set_slot(heap, handle, future_object::CHILD, small(packed))
+    }
+
+    /// A transfer-mode producer's endpoint step (§4.20.3–4.20.4; `Ledger::settle_endpoint`,
+    /// slice WS-K11), allocation-free: a failed or cancelled producer flips its still-pending
+    /// endpoint `ep` to `Failed` or `Cancelled` with the description as its `RESULT` — and, for a
+    /// packed minimal record, its origin as `ORIGIN` (ADR-018 A.1; `producer` is the origin of a
+    /// packed cancellation) — and answers the claimers it took off the record, for the caller to
+    /// wake (§4.19.3); a terminal endpoint's handle loses its `ENDPOINT`. The executor's
+    /// settlement takes it, and since slice WS-K12 (ADR-028 O.4 item 4) so does the refusal of a
+    /// transfer-mode child's materialisation (`childCreate`'s `AfterChildAcceptance` check), which
+    /// left the endpoint `Pending` until its recipient terminated.
+    pub(crate) fn take_endpoint_step(
+        &self,
+        heap: &mut Heap,
+        ep: EndpointIdx,
+        settled: &Settled,
+        producer: Pid,
+    ) -> Option<WaitList> {
+        let symbols = self.outcome_symbols;
+        let nil = self.nil;
+        let (payload, origin) = self.packed_outcome(settled, producer);
+        let transition = match settled {
+            Settled::Succeeded(_) => None,
+            Settled::Failed(..) => Some((EndpointState::Failed, payload)),
+            Settled::Cancelled(_) => Some((EndpointState::Cancelled, payload)),
+        };
+        self.ledger
+            .settle_endpoint(ep, |r| {
+                let mut waiters = None;
+                if let Some((state, payload)) = transition
+                    && r.state() == EndpointState::Pending
+                {
+                    r.state.store(state as u8, Ordering::Release);
+                    r.failure = payload;
+                    if r.handle.is_reference() {
+                        let state = symbols.endpoint_state(state);
+                        let state = if state.is_null() { nil } else { state };
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
+                    }
+                    waiters = Some(std::mem::take(&mut r.waiters));
+                }
+                if r.state().is_terminal() && r.handle.is_reference() {
+                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
+                }
+                waiters
+            })
+            .and_then(|(waiters, _)| waiters)
     }
 
     /// The payload an outcome slot holds for `outcome` and the `ORIGIN` beside it (ADR-018

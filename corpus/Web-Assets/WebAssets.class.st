@@ -3881,7 +3881,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 82302 bytes, in 11 literals of at most 8192 bytes."
+	"web/mt-processes.js, 83009 bytes, in 11 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
@@ -3987,7 +3987,8 @@ WebAssets class >> mtProcessesJs [
 // diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions
 // (`kind: ''level0''`, `class`, `selector`, `slot`; a transaction''s record has no kind) and counts
 // them apart (`level0`, `level0ByState`; `byState` counts the transactions). While the session
-// runs restricted Level 0 (`manytalk serve --level0`: the mode `restricted`) Provisional attempts
+// runs restricted Level 0 (`manytalk serve --level0`: the mode `restricted`) — or since slice
+// WS-K12 broader Level 0 (`--level0=broad`: the mode `broad`, ADR-028 A.2, O.4) — Provisional attempts
 // carries the badge *Level 0* beside *diagnostics* and a line of the session''s counts; each
 // attempt''s row is marked Level 0 in the Kind column with its method (`Class>>selector`) and its
 // slot — counts and names, never a value: implementation observations outside the refinement
@@ -4134,18 +4135,30 @@ export function describeAttemptKind(row) {
 }
 
 /**
+ * The Level 0 line''s opening for each form of the flag (ADR-022 A.1, ADR-028 A.2): the mode
+ * diag.levelZero answers and how the line names it. Since slice WS-K12 (ADR-028 O.4) the line shows
+ * under `serve --level0=broad` too, whose mode is `broad`.
+ */
+const LEVEL0_FORMS = {
+  restricted: ''Restricted Level 0 (serve --level0)'',
+  broad: ''Broader Level 0 (serve --level0=broad)'',
+};
+
+/**
  * diag.levelZero''s record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
- * session''s counts in the record''s order, the drops by their non-zero causes. Empty unless the
- * mode is restricted.
+ * session''s counts in the record''s order, the drops by their non-zero causes, after the form''s
+ * name. Empty unless the mode is a form of Level 0 — restricted, or since slice WS-K12 broad.
  */
 export function describeLevelZero(record) {
-  if (!record || record.mode !== ''restricted'') {
+  const form = record && Object.hasOwn(LEVEL0_FORMS, record.mode) ? LEVEL0_FORMS[record.mode] : null;
+  if (form === null) {
     return '''';
   }
   const number = (key) => (Number.isInteger(record[key]) ? record[key] : 0);
   const parts = LEVEL0_COUNTS.map(([key, one, many]) => {
     let text = counted(number(key), one, many);
-    if (key === ''dropped'') {
+'.
+		'    if (key === ''dropped'') {
       const causes = LEVEL0_DROP_CAUSES.filter(([cause]) => number(cause) > 0)
         .map(([cause, words]) => `${number(cause)} ${words}`);
       if (causes.length > 0) {
@@ -4154,14 +4167,13 @@ export function describeLevelZero(record) {
     }
     return text;
   });
-  return `Restricted Level 0 (serve --level0): ${parts.join('', '')} — the session''s counts, implementation observations outside the refinement guarantee (§21.6).`;
+  return `${form}: ${parts.join('', '')} — the session''s counts, implementation observations outside the refinement guarantee (§21.6).`;
 }
 
 /**
  * A diag.attempts record''s member part as the Member column shows it (ADR-020 N.1, N.2): its
  * position as C<i>, its state and, for a complete member, its candidate outcome, its
-'.
-		' * re-executions, and its parent when that is not listed above it — its mode (head or candidate)
+ * re-executions, and its parent when that is not listed above it — its mode (head or candidate)
  * and the "provisional" mark of a candidate outcome (§20.12.1) are badges of their own. Empty for
  * an outer attempt.
  */
@@ -4334,7 +4346,8 @@ class MtProcesses extends HTMLElement {
   #sessionActorData = [];
   #levelZeroData = null;
   #level0Line = null;
-  #level0Badge = null;
+'.
+		'  #level0Badge = null;
 
   connectedCallback() {
     if (this.#rows === null) {
@@ -4360,8 +4373,7 @@ class MtProcesses extends HTMLElement {
   }
 
   disconnectedCallback() {
-'.
-		'    for (const unsubscribe of this.#unsubscribe) {
+    for (const unsubscribe of this.#unsubscribe) {
       unsubscribe();
     }
     this.#unsubscribe = [];
@@ -4575,7 +4587,8 @@ class MtProcesses extends HTMLElement {
   }
 
   #render(self, diagnostics) {
-    this.#selfName = self && typeof self.name === ''string'' ? self.name : null;
+'.
+		'    this.#selfName = self && typeof self.name === ''string'' ? self.name : null;
     const name = this.#selfName ?? ''(unnamed)'';
     const priority = self && self.priority !== undefined && self.priority !== null ? `, priority ${self.priority}` : '''';
     const evaluator = client.session?.evaluator;
@@ -4583,8 +4596,7 @@ class MtProcesses extends HTMLElement {
       ? `This connection runs in the task ${name}${priority}; its session''s evaluations run in the turns of the actor ${evaluator}, which holds the inspector''s objects.`
       : `This connection runs in the task ${name}${priority}.`;
 
-'.
-		'    const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
+    const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
     this.#processData = processes;
     this.#rows.replaceChildren();
     for (const row of processes) {
@@ -4732,7 +4744,8 @@ class MtProcesses extends HTMLElement {
    */
   async cancelConnection(pid, name, confirmed = false) {
     const label = typeof name === ''string'' ? name : `process ${pid}`;
-    if (!confirmed && !window.confirm(`Cancel ${label}? Its session ends, an evaluation it runs with it, and its tab reconnects to a new session.`)) {
+'.
+		'    if (!confirmed && !window.confirm(`Cancel ${label}? Its session ends, an evaluation it runs with it, and its tab reconnects to a new session.`)) {
       return false;
     }
     this.#setStatus(`Cancelling ${label}`, ''busy'');
@@ -4746,8 +4759,7 @@ class MtProcesses extends HTMLElement {
       return true;
     } catch (error) {
       const tag = error && error.tag ? ` [${error.tag}]` : '''';
-'.
-		'      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
       return false;
     }
   }
@@ -4884,7 +4896,7 @@ class MtProcesses extends HTMLElement {
    * rows indented by their depth, a complete member''s candidate outcome marked provisional. Since
    * slice WS-E9.2 the speculative attempts of restricted Level 0 among them, counted apart and
    * marked, with diag.levelZero''s line and the badge *Level 0* while the mode is restricted
-   * (ADR-022 N.3).
+   * (ADR-022 N.3) or, since slice WS-K12, broad (ADR-028 A.2).
    */
   #renderAttempts(attempts, levelZero) {
     const failedAnswer = attempts && attempts.error;
@@ -4900,7 +4912,8 @@ class MtProcesses extends HTMLElement {
       this.#attemptsStatus.textContent = `diag.attempts: ${failedAnswer ? (attempts.error.message || attempts.error) : ''no answer''}`;
       this.#attemptsStatus.hidden = false;
       return;
-    }
+'.
+		'    }
     this.#attemptsStatus.hidden = true;
     const total = Number.isInteger(attempts.total) ? attempts.total : records.length;
     const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
@@ -4909,8 +4922,7 @@ class MtProcesses extends HTMLElement {
     // The speculative attempts of restricted Level 0 (ADR-022 N.1), counted apart from the
     // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
     const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
-'.
-		'    const transactions = Math.max(total - level0, 0);
+    const transactions = Math.max(total - level0, 0);
     this.#attemptTotals = {
       total,
       byState: { ...(attempts.byState ?? {}) },
@@ -4979,8 +4991,8 @@ class MtProcesses extends HTMLElement {
 
   /**
    * diag.levelZero''s line (ADR-022 N.1, N.3; slice WS-E9.2): the session''s counts while it runs
-   * restricted Level 0, hidden otherwise — an image without the operation answers an error and
-   * shows none. Answers whether the mode is restricted.
+   * restricted Level 0 or, since slice WS-K12, broader Level 0, hidden otherwise — an image without
+   * the operation answers an error and shows none. Answers whether the mode is one of the two.
    */
   #renderLevelZero(levelZero) {
     const record = levelZero && !levelZero.error && typeof levelZero === ''object'' ? levelZero : null;
@@ -5062,7 +5074,8 @@ class MtProcesses extends HTMLElement {
     tr.dataset.doomed = String(family.doomed === true);
     const td = document.createElement(''td'');
     td.className = ''mt-table-cell mt-family-cell'';
-    td.colSpan = width;
+'.
+		'    td.colSpan = width;
     const badge = document.createElement(''span'');
     badge.className = ''mt-kind mt-family-kind'';
     badge.textContent = ''family'';
@@ -5083,8 +5096,7 @@ class MtProcesses extends HTMLElement {
         if (edge.actor) {
           names.add(edge.actor);
         }
-'.
-		'        if (edge.target) {
+        if (edge.target) {
           names.add(edge.target);
         }
       }
@@ -5281,7 +5293,8 @@ class MtProcesses extends HTMLElement {
     let hidden = 0;
     for (const tr of this.#rows.children) {
       const ended = tr.dataset.state === ''terminal'';
-      tr.hidden = ended && !show;
+'.
+		'      tr.hidden = ended && !show;
       if (tr.hidden) {
         hidden += 1;
       }
@@ -5309,8 +5322,7 @@ class MtProcesses extends HTMLElement {
     box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
-'.
-		'    return [wrapper, box];
+    return [wrapper, box];
   }
 
   #build() {
@@ -5417,7 +5429,8 @@ class MtProcesses extends HTMLElement {
       const th = document.createElement(''th'');
       th.scope = ''col'';
       th.className = `mt-table-head mt-table-${key}`;
-      th.textContent = title;
+'.
+		'      th.textContent = title;
       headRow.append(th);
     }
     const controlHead = document.createElement(''th'');
@@ -5431,8 +5444,7 @@ class MtProcesses extends HTMLElement {
     this.#rows.className = ''mt-table-rows'';
     this.#rows.dataset.count = ''0'';
     table.append(thead, this.#rows);
-'.
-		'    // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
+    // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
     this.#workersLine = document.createElement(''p'');
     this.#workersLine.className = ''mt-processes-note mt-workers-line'';
     this.#workersLine.title = ''diag.workers: the executor\''s workers by number — busy, polling for work, asleep — never which worker runs what (§31)'';
@@ -5528,7 +5540,8 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.textContent = ''Collections'';
     collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
     const collectionsNote = document.createElement(''p'');
-    collectionsNote.className = ''mt-processes-note'';
+'.
+		'    collectionsNote.className = ''mt-processes-note'';
     collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited; counts only.'';
     this.#collections = document.createElement(''dl'');
     this.#collections.className = ''mt-collections-counters'';
@@ -5537,8 +5550,7 @@ class MtProcesses extends HTMLElement {
     body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
 
     this.#status = document.createElement(''div'');
-'.
-		'    this.#status.className = ''mt-processes-status'';
+    this.#status.className = ''mt-processes-status'';
     this.#status.setAttribute(''role'', ''status'');
     this.#status.dataset.kind = ''idle'';
 

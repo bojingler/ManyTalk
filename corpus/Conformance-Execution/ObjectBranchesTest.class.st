@@ -5,7 +5,8 @@ branch.""; ADR-021 F.7; row R-1-01, a hand-selected R- row of stage 1). The firs
 testObjectHasExactlyTheTwoRoots, asserts in the image that Object subclasses answers exactly
 ValueObject and IdentityObject and that every other class of the image inherits from exactly one of
 them — slice C8.0 re-parented the 42 classes that were direct subclasses of Object (ADR-021
-Appendix A), and the boot planner refuses a third root from WS-B7.1 on. The second leg,
+Appendix A), and the boot planner refuses a third root from WS-B7.1 on and a second class without
+a superclass beside Object from WS-K10 on (ADR-022's notes of slice K10). The second leg,
 testDefiningAClassUnderObjectIsRefusedBeforeEffect, asserts that a class definition at run time
 which names Object as its superclass — Behavior primDefine:, the classDefine primitive slice
 WS-A11.1 built (ADR-021 C.3) — is refused before effect for every kind of class: no class, no
