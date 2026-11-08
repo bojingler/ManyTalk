@@ -247,15 +247,15 @@ scripts/check.sh                                    # all gates, including spec_
 
 ## Reference mode
 
-`manytalk --reference` runs the same binary with: Level 0 off (unless `--level0` is given, in
-either form, below), no check elision, and a single-worker deterministic seedable scheduler with named checkpoints
-(`Checkpoint reach: #beforeClaim`). Race requirements are written as scripted interleavings against
-those checkpoints. The parallel scheduler then runs the suite as an N-seed soak; both modes must
-agree. Both run the same transactional memory (ADR-019 E.1, decided 2026-10-20 as roadmap D32): the
-reference executor runs it deterministically, its conflicts arising from seeded preemption inside
-attempts and from scripts, instead of the global mutex the first plan named. From stage 7 reference
-mode without `--level0` is the differential oracle for Level 0 (§21.4), §34.2's reference executor
-with Level 0 disabled.
+`manytalk --reference` runs the same binary with: Level 0 off (unless `--level0` is given, in either
+form, below), no check elision, and a single-worker deterministic seedable scheduler with named
+checkpoints (`Checkpoint reach: #beforeClaim`). Race requirements are written as scripted
+interleavings against those checkpoints. The parallel scheduler then runs the suite as an N-seed
+soak; both modes must agree. Both run the same transactional memory (ADR-019 E.1, decided 2026-10-20
+as roadmap D32): the reference executor runs it deterministically, its conflicts arising from seeded
+preemption inside attempts and from scripts, instead of the global mutex the first plan named. From
+stage 7 reference mode without `--level0` is the differential oracle for Level 0 (§21.4), §34.2's
+reference executor with Level 0 disabled.
 
 `--reference --level0` is restricted Level 0's **deterministic form** (ADR-022 A.2, F.4; the owner's
 decision D40, question 2): a test form, never the oracle. Its one worker runs each speculative
