@@ -3649,6 +3649,14 @@ helper's attempt, a helped producer — spend none of it), which `Session::run_o
 `manytalk run` use under either executor. `run_until` keeps counting every step its worker runs,
 for `manytalk test`, `serve` and the boot phase.
 
+*Item 4 (the same slice):* the producer's endpoint step is `Interpreter::take_endpoint_step`, the
+executor's settlement step moved there unchanged, and `childCreate` takes it too when fault
+injection refuses a transfer-mode child's materialisation (`AfterChildAcceptance`): its endpoint
+turns `Failed` with the child's minimal failure and goes with it, so the claimer answers the failure
+at once. The "Fix notes (WS-K11, M8)"'s exception — a producer that never takes its step — no
+longer occurs in the runtime; the sweep's second pass still reads the child record of a producer
+bound without its step.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

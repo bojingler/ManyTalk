@@ -3,7 +3,8 @@
 injection'): an admission or application allocation failing immediately before compound
 acceptance establishes nothing (X-27.6.10-01), an application allocation failing after child
 acceptance settles the accepted child with a safe minimal failure and returns its authority
-(X-27.6.10-02), and an admission failure before escrow publication leaves the producer with a
+(X-27.6.10-02) — a transfer-mode child's endpoint failing with it, so that its claim answers at
+once (slice WS-K12) —, and an admission failure before escrow publication leaves the producer with a
 safe failure, the receiver failed and no escrow (F-34.3-027).
 
 Every test runs its scenario under failAt:class:operation:during:, which installs the counting
@@ -187,6 +188,33 @@ ConformanceExhaustionTest >> testApplicationFailureAfterChildAcceptanceSettlesSa
 	self assert: outcome isFailed.
 	self assert: outcome failureDescription isMinimal.
 	self assert: outcome failureDescription reason == #applicationExhaustion
+]
+
+{ #category : #tests }
+ConformanceExhaustionTest >> testATransferChildRefusedAfterAcceptanceFailsItsEndpointAtOnce [
+	| endpoint before var receiver var claimed after |
+	"§27.6.10 row 2 for a transfer-mode child (§4.20.3, §4.20.4; ADR-028 O.4 item 4, slice
+	WS-K12): a child whose materialisation the governor refuses after its acceptance takes its
+	endpoint step as it settles, as a producer's settlement does. The receiver is #failed at once
+	and its claim answers the child's application-exhaustion failure without waiting — before the
+	slice the endpoint stayed #pending, and a claim waited until its recipient, here the test
+	process, terminated —; the endpoint record goes with the child's, the footprint one pending
+	endpoint lighter."
+	endpoint := TransferReceiver new.
+	before := self footprint.
+	self failAt: #afterChildAcceptance class: #application operation: #childCreate during: [
+		receiver := [ TransferResult build: [ Array new: 1 ] ] futureTransferTo: endpoint ].
+	self assert: receiver == endpoint.
+	self assert: endpoint state == #failed.
+	claimed := [ endpoint claim. #claimed ] on: Error do: [ :e | e return: e ].
+	self deny: claimed == #claimed.
+	self assert: ((claimed isKindOf: ResourceExhausted) or: [ claimed isKindOf: IndependentFailure ]).
+	(claimed isKindOf: IndependentFailure)
+		ifTrue: [ self assert: claimed failureDescription reason == #applicationExhaustion ].
+	after := self footprint.
+	self assert: (before at: 1) equals: (after at: 1).
+	self assert: (before at: 3) - 1 equals: (after at: 3).
+	self assert: (before at: 5) - 1 equals: (after at: 5)
 ]
 
 { #category : #tests }

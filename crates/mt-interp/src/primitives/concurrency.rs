@@ -1254,6 +1254,15 @@ pub fn child_create(
         // It never ran, so it never allocated: its credit goes back (D.3).
         interp.authority.return_tag_credits(1);
         let sched = Arc::clone(&interp.sched);
+        // A transfer-mode child takes its endpoint step before its record settles, as the
+        // executor's settlement does (§4.20.3–4.20.4; ADR-028 O.4 item 4, slice WS-K12): its
+        // still-pending endpoint turns `Failed` with the minimal failure, so the claimer answers
+        // the failure at once instead of waiting until it terminates; the record goes with it.
+        if let Some(ep) = endpoint
+            && let Some(mut waiters) = interp.take_endpoint_step(heap, ep, &failed, child_pid)
+        {
+            sched.wake_all(&mut waiters);
+        }
         let interp_ref: &Interpreter = interp;
         ledger.settle_child(
             idx,

@@ -2038,40 +2038,10 @@ impl<'vm> Executor<'vm> {
     /// abandonment or the recipient's termination frees it — also one that comes before this
     /// child's record is settled below, which left the record live for good before the fix.
     fn settle_endpoint(&mut self, ep: EndpointIdx, settled: &Settled, producer: Pid) {
-        let ledger = Arc::clone(&self.interp.ledger);
-        let symbols = self.interp.outcome_symbols;
-        let nil = self.interp.nil;
-        let heap: &mut Heap = self.heap;
-        let (payload, origin) = self.interp.packed_outcome(settled, producer);
-        let transition = match settled {
-            Settled::Succeeded(_) => None,
-            Settled::Failed(..) => Some((EndpointState::Failed, payload)),
-            Settled::Cancelled(_) => Some((EndpointState::Cancelled, payload)),
-        };
-        let waiters = ledger
-            .settle_endpoint(ep, |r| {
-                let mut waiters = None;
-                if let Some((state, payload)) = transition
-                    && r.state() == EndpointState::Pending
-                {
-                    r.state.store(state as u8, Ordering::Release);
-                    r.failure = payload;
-                    if r.handle.is_reference() {
-                        let state = symbols.endpoint_state(state);
-                        let state = if state.is_null() { nil } else { state };
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
-                    }
-                    waiters = Some(std::mem::take(&mut r.waiters));
-                }
-                if r.state().is_terminal() && r.handle.is_reference() {
-                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
-                }
-                waiters
-            })
-            .and_then(|(waiters, _)| waiters);
-        if let Some(mut waiters) = waiters {
+        if let Some(mut waiters) = self
+            .interp
+            .take_endpoint_step(self.heap, ep, settled, producer)
+        {
             self.wake_after_publication(&mut waiters);
         }
     }
@@ -2284,6 +2254,55 @@ impl Interpreter {
             .pack()
             .ok_or(VmError::Layout("record index does not pack"))?;
         rt_set_slot(heap, handle, future_object::CHILD, small(packed))
+    }
+
+    /// A transfer-mode producer's endpoint step (§4.20.3–4.20.4; `Ledger::settle_endpoint`,
+    /// slice WS-K11), allocation-free: a failed or cancelled producer flips its still-pending
+    /// endpoint `ep` to `Failed` or `Cancelled` with the description as its `RESULT` — and, for a
+    /// packed minimal record, its origin as `ORIGIN` (ADR-018 A.1; `producer` is the origin of a
+    /// packed cancellation) — and answers the claimers it took off the record, for the caller to
+    /// wake (§4.19.3); a terminal endpoint's handle loses its `ENDPOINT`. The executor's
+    /// settlement takes it, and since slice WS-K12 (ADR-028 O.4 item 4) so does the refusal of a
+    /// transfer-mode child's materialisation (`childCreate`'s `AfterChildAcceptance` check), which
+    /// left the endpoint `Pending` until its recipient terminated.
+    pub(crate) fn take_endpoint_step(
+        &self,
+        heap: &mut Heap,
+        ep: EndpointIdx,
+        settled: &Settled,
+        producer: Pid,
+    ) -> Option<WaitList> {
+        let symbols = self.outcome_symbols;
+        let nil = self.nil;
+        let (payload, origin) = self.packed_outcome(settled, producer);
+        let transition = match settled {
+            Settled::Succeeded(_) => None,
+            Settled::Failed(..) => Some((EndpointState::Failed, payload)),
+            Settled::Cancelled(_) => Some((EndpointState::Cancelled, payload)),
+        };
+        self.ledger
+            .settle_endpoint(ep, |r| {
+                let mut waiters = None;
+                if let Some((state, payload)) = transition
+                    && r.state() == EndpointState::Pending
+                {
+                    r.state.store(state as u8, Ordering::Release);
+                    r.failure = payload;
+                    if r.handle.is_reference() {
+                        let state = symbols.endpoint_state(state);
+                        let state = if state.is_null() { nil } else { state };
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
+                    }
+                    waiters = Some(std::mem::take(&mut r.waiters));
+                }
+                if r.state().is_terminal() && r.handle.is_reference() {
+                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
+                }
+                waiters
+            })
+            .and_then(|(waiters, _)| waiters)
     }
 
     /// The payload an outcome slot holds for `outcome` and the `ORIGIN` beside it (ADR-018
