@@ -3091,11 +3091,11 @@ F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2
 counts (1); WS-L2.4 the two `needs WS-L2.1, WS-L2.4` of `ConformanceLevel0ExhaustionTest`,
 X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests.
 
-The Rust legs are ignored tests naming WS-L2.1 (`#[ignore = "needs WS-L2.1 (ADR-028 O): …"]`), each
-recording what it asserts: `crates/mt-conformance/tests/level0_rows.rs`' five chain legs and
-`level0_chain_model.rs`, the model of N.3 (its bounded and full configurations and its seeded
-defects). `tools/tests/test_stage_plan.py` pins the counts above, which each slice that removes
-lines updates.
+The Rust legs began as ignored tests naming WS-L2.1, each recording what it asserts; WS-L2.1 wrote
+their bodies and removed the `ignore`s: `crates/mt-conformance/tests/level0_rows.rs`' five chain
+legs and `level0_chain_model.rs`, the model of N.3, whose full bound alone stays ignored, the
+stage-8 gate's step 5 running it with `--include-ignored`. `tools/tests/test_stage_plan.py` pins the
+counts above, which each slice that removes lines updates.
 
 ### Vocabulary
 
