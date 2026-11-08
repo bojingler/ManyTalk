@@ -1676,6 +1676,14 @@ impl Interpreter {
         request: mt_heap::AllocRequest,
     ) -> Result<Oop, VmError> {
         debug_assert!(!self.settling, "settlement must never allocate (§27.6.8)");
+        // ADR-028 C.2 (slice WS-L2.1): as built no chain of broader Level 0 allocates in a shared
+        // tag — candidacy refuses an allocation domain or a default lease, and selecting a domain
+        // is a barrier —, so J.7's shortcut, which the chain gives its innermost segment only,
+        // never meets an older segment's shared-tag object.
+        debug_assert!(
+            !(process.level0_chain_open() && self.authority.is_shared_tag(request.tag)),
+            "a chain of broader Level 0 allocates in a shared tag (ADR-028 C.2)"
+        );
         if !request.runtime {
             match process.authority.alloc_stack.last().copied() {
                 // A selected lease, or the default lease selected again with its quota (A9.4).
