@@ -2776,8 +2776,9 @@ trace recorder's release hook is `level0_chain_release`, its recovery hook `leve
 **Verification** (the release machine; main 4f15e502, WS-K12's merge, merged into the slice at
 7e02f282). `scripts/check.sh` under the measuring lock: on 97f754bf its debug run found finding 6;
 on 56b13453 `test_stage_plan.py`'s pinned skip counts still named the nine lines this slice removed
-(a0eb22f7, in WS-D9's file, updates them); green on 7e02f282 (05:11–05:32) and on the final tree
-(below). The SUnit suite on 7e02f282, 1857 tests each, none failing:
+(a0eb22f7, in WS-D9's file, updates them); green on 7e02f282 (05:11–05:32) and on b4eee48f, the
+final tree but for this paragraph's last words (06:41–07:01). The SUnit suite on 7e02f282, 1857
+tests each, none failing:
 
 | Build, form | Reference | Parallel (15 workers) |
 |---|---|---|
@@ -2825,3 +2826,5 @@ instance-variable stores between the sends, `broad` 3.13× (n = 4, one store), 3
 `release`, 10 µs bodies, `broad`'s time 0.75 (two segments, no write), 0.95 (two of ten writes),
 0.54 (eight, none; `restricted` 0.53) and 0.65 (eight of ten; `restricted` 1.05) of the flag off's,
 no recovery, and the bound resolving chains in the rows with writes (`resolvedByBound`).
+
+No process of the slice is left running and no lock of it is held.
