@@ -169,6 +169,56 @@ fn broad_answers_its_mode_and_runs_its_continuation_as_a_chain_of_segments() {
     }
 }
 
+/// The review's findings 1–3 (ADR-028 B.4, B.5, C.2, I.1; §23.7.3): a barrier of the chain met
+/// inside a primitive's function — a read of a location an earlier unreleased segment buffered,
+/// the logs full, another process's name — is resolved and never reaches the program as a
+/// primitive's failure or an exception, and a primitive that stored before it met the barrier
+/// is not executed again over its own stores (the builder's count stored, then the logs full).
+const BARRIER_READ: &str = "| x y f g | x := SharedStorage size: 1 initial: 0. \
+                            y := SharedStorage size: 1 initial: 0. f := Level0Fixture slowPure: 1. \
+                            x at: 1 put: 7. g := Level0Fixture slowPure: 2. y at: 1 put: (x at: 1). \
+                            { f + g. y at: 1 }";
+const FULL_LOGS: &str = "| c f | c := SharedStorage size: 5000 initial: 0. \
+                         f := Level0Fixture slowPure: 1. 1 to: 5000 do: [ :i | c at: i put: i ]. \
+                         { f. c at: 1. c at: 5000 }";
+const OTHER_NAME: &str = "| other f n | other := [ Processor activeProcess name: 'observed'. \
+                          Processor activeProcess ] future value. f := Level0Fixture slowPure: 1. \
+                          n := other name. { f. n }";
+const PARTIAL_STORE: &str = "| out | out := OrderedCollection new. 4080 to: 4100 do: [ :k | \
+                             | arr b f | arr := Array new: k. b := StringBuilder new. \
+                             f := Level0Fixture slowPure: 1. 1 to: k do: [ :i | arr at: i put: i ]. \
+                             b nextPutAll: 'abc'. out add: b contents size + f ]. out asArray";
+
+#[test]
+fn a_barrier_inside_a_primitive_is_resolved_and_never_signalled_or_repeated() {
+    // The review of slice WS-L2.1, findings 1–3: each doit answers the inline answer under
+    // `broad` on both executors, its chain opened (`segments` above 0).
+    let Some(image) = kernel("barriers") else {
+        return;
+    };
+    let value = |answer: &str| {
+        answer
+            .rsplit_once("#(#")
+            .map(|(value, _)| value.trim().to_owned())
+            .unwrap_or_else(|| panic!("no levelZero record in {answer}"))
+    };
+    for doit in [BARRIER_READ, FULL_LOGS, OTHER_NAME, PARTIAL_STORE] {
+        let probe = format!("{{ [ {doit} ] value printString. RuntimeDiagnostics levelZero }}");
+        let inline = run(&image, &[], &probe);
+        for flags in [
+            &["--level0=broad"][..],
+            &["--level0=broad", "--parallel"][..],
+        ] {
+            let answer = run(&image, flags, &probe);
+            assert_eq!(value(&answer), value(&inline), "{flags:?} {doit}: {answer}");
+            let fields = counts(&answer);
+            assert_eq!(fields[0], "broad", "{flags:?}: {answer}");
+            let segments: u64 = fields[15].parse().unwrap();
+            assert!(segments >= 1, "a chain opened: {flags:?} {doit}: {answer}");
+        }
+    }
+}
+
 #[test]
 fn without_the_flag_nothing_is_a_candidate() {
     // ADR-022 A.4, F.6: a flag-off session never runs the `Level0` mode.
