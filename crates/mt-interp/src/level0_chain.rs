@@ -484,6 +484,8 @@ impl Interpreter {
         process: &mut Process,
     ) -> Step {
         let Some(table) = process.level0.clone() else {
+            debug_assert!(false, "an open chain has its table (ADR-028 B.2)");
+            self.level0_chain_undo_unreleased(heap, process);
             self.level0_chain_close(heap, process, None);
             return Step::ModeSwitch;
         };
@@ -498,7 +500,13 @@ impl Interpreter {
             !table.with_issue(slot, |issue| issue.abandoned)
                 && usize::from(table.with_issue(slot, |issue| issue.layer)) == released
         });
+        debug_assert!(
+            frontier.is_some(),
+            "an unreleased segment's slot is live until its release or recovery (ADR-028 D.5)"
+        );
         let Some(slot) = frontier else {
+            // The review's N1: never without the unreleased segments' stores undone.
+            self.level0_chain_undo_unreleased(heap, process);
             self.level0_chain_close(heap, process, Some(&table));
             return Step::ModeSwitch;
         };
@@ -883,20 +891,29 @@ impl Interpreter {
         }
         self.level0_chain_count(process);
         self.detach_attempt(heap, process);
-        if let Some(chain) = process.attempt.as_deref_mut() {
-            let released = usize::from(chain.chain.released);
-            if let Some(marks) = chain.layers.get(released).map(|l| l.marks) {
-                {
-                    let _zone = mt_core::no_alloc::NoAllocZone::enter();
-                    replay_undo(heap, &chain.undo.entries()[marks.undo as usize..]);
-                }
-                chain.undo.truncate(marks.undo as usize);
-            }
-        }
+        self.level0_chain_undo_unreleased(heap, process);
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.recovered, 1);
         bump(&counters.recovered_by_cancellation, 1);
         self.level0_chain_close(heap, process, process.level0.clone().as_deref());
+    }
+
+    /// The owned stores of every unreleased segment undone (D.4 step 2's replay from the first
+    /// unreleased layer's mark, allocation-free) and the undo log truncated there, before a close
+    /// that restores no frame: D.8's termination, and the frontier recovery's fallbacks (the
+    /// review's N1).
+    fn level0_chain_undo_unreleased(&self, heap: &mut Heap, process: &mut Process) {
+        let Some(chain) = process.attempt.as_deref_mut() else {
+            return;
+        };
+        let released = usize::from(chain.chain.released);
+        if let Some(marks) = chain.layers.get(released).map(|l| l.marks) {
+            {
+                let _zone = mt_core::no_alloc::NoAllocZone::enter();
+                replay_undo(heap, &chain.undo.entries()[marks.undo as usize..]);
+            }
+            chain.undo.truncate(marks.undo as usize);
+        }
     }
 
     /// A pass of the chain's checkpoint `name` that never holds (the cancellation's, D.8).
