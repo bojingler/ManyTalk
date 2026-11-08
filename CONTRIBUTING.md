@@ -69,24 +69,20 @@ ADR-026 D (a) as the owner's decision D62 chose it; the fourth ManyTalk 0.2.2, v
 at the end of the round "the levers' follow-ups", ADR-027 E (a) as the owner's decision D69
 chose it):
 
-1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9; ADR-021 J.1, ADR-022
-   K.4, ADR-028 N.4) passes on the release candidate with every step green: the stage-6 conformance
-   gate over both executors, since M8 the stage-7 gate on its results (step 1b), since M9 the
-   stage-8 gate on both (step 1c), the bootstrap fixpoint, the staged-conformance statement under
-   both executors without the flag and under `--level0` and `--level0=broad`, the browser
+1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8; ADR-021 J.1, ADR-022 K.4)
+   passes on the release candidate with every step green: the stage-6 conformance gate over both
+   executors, since M8 the stage-7 gate on its results (step 1b), the bootstrap fixpoint, the
+   staged-conformance statement under both executors with and without `--level0`, the browser
    checks, the §34.4 baseline measured on that candidate, the README quickstart from a fresh clone,
    `scripts/check.sh`, the version and the archive. The stage-7 gate, `scripts/stage7-gate.sh`
    (ADR-022 K.4; slice WS-D8.2), runs every row of stages 1 to 6 with the flag off, the suite and
    `Conformance-LevelZero` with `--level0` under both executors, and `tools/level0_diff.py`, which
    fails when a test's outcome or failure message under the flag differs from the reference
    executor's without it; the release gate runs it with `--skip-stage6 --stage6-out`, on the
-   stage-6 gate's results of its step 1. The stage-8 gate, `scripts/stage8-gate.sh` (ADR-028 N.4;
-   slice WS-D9.3), does the same for `--level0=broad` with the recorder's trace check beside the
-   differential one; the release gate runs it with `--skip-stage7 --stage7-out --stage6-out`. The
-   release gate runs on a machine with Chrome installed
+   stage-6 gate's results of its step 1. The release gate runs on a machine with Chrome installed
    and a free `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the
    measuring lock `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on
-   a quiet machine; a rehearsal runs `--seeds 100`, and `--dry-run` lists the twelve steps with
+   a quiet machine; a rehearsal runs `--seeds 100`, and `--dry-run` lists the eleven steps with
    their commands and limits (`docs/conformance.md`, "The release gate"). Between releases
    `scripts/check.sh` and the stage gates are what every merge keeps green.
 
