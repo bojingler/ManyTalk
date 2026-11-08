@@ -9,10 +9,11 @@ The program is §23.7.5's, as D.7 runs it: process A sends a pure method (Level0
 segment 2 opens, its rewind point after the write of x), reads anotherInput and writes y :=
 r * 100 + s (§23.7.5's combine(r, s)); the observation f + g resolves the chain. Every cell is a
 SharedStorage of its own, so that no two of them share an orec (C.3's conservative conflicts stay
-out of the legs). Another process B, started before the chain and parked on Checkpoint await:,
-writes while A is held at one of the chain's runtime-internal checkpoints (R.2): #level0Validated
-(after the whole-chain validation, before the first slot's resolution) or #level0Published (after
-a segment's release, before the next slot's resolution). The legs:
+out of the legs). Another process B, started before the chain and held at a note of its own that
+the script orders after A's checkpoint (see below), writes while A is held at one of the chain's
+runtime-internal checkpoints (R.2): #level0Validated (after the whole-chain validation, before the
+first slot's resolution) or #level0Published (after a segment's release, before the next slot's
+resolution). The legs:
 
 - F-34.3-127, order interferenceAfterValidation —
   testWholeCandidateValidationDoesNotProtectTheSuffix: B writes anotherInput after the chain's

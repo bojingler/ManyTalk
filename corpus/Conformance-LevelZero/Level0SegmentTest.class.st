@@ -196,12 +196,14 @@ Level0SegmentTest class >> irrevocableEffect: aMarker on: aCell as: aRole [
 ]
 
 { #category : #bodies }
-Level0SegmentTest class >> watchTranscriptFor: aMarker noting: aNote [
-	"The watcher of the irrevocable-effect leg: while the owner is held at #level0Validated — the
-	chain resolving, nothing released — it reads whether the Transcript shows aMarker, notes aNote and
+Level0SegmentTest class >> watchTranscriptFor: aMarker starting: aStart noting: aNote [
+	"The watcher of the irrevocable-effect leg: it notes aStart, which the script orders after the
+	owner's #level0Validated — for the owner's role, where the owner is held, the chain resolving and
+	nothing released; not Checkpoint await: of a Level 0 name, which any process's resolution
+	arrives at under --level0=broad —, reads whether the Transcript shows aMarker, notes aNote and
 	answers the reading."
 	| shown |
-	Checkpoint await: #level0Validated.
+	Checkpoint reach: aStart.
 	shown := Transcript contents includesSubstring: aMarker.
 	Checkpoint reach: aNote.
 	^ shown
@@ -474,11 +476,13 @@ Level0SegmentTest >> testASegmentPerformsNoIrrevocableEffect [
 	before := RuntimeDiagnostics levelZero.
 	script := ScheduleScript named: #effectAfterRelease.
 	script checkpoint: #level0Validated for: 'seg08' occurrence: 1.
+	script checkpoint: #watch08.
+	script order: #level0Validated before: #watch08.
 	script checkpoint: #transcriptRead08.
 	script order: #transcriptRead08 before: #level0Validated.
 	self runSchedule: script during: [
 		| watcher task |
-		watcher := Task execute: [ Level0SegmentTest watchTranscriptFor: marker noting: #transcriptRead08 ].
+		watcher := Task execute: [ Level0SegmentTest watchTranscriptFor: marker starting: #watch08 noting: #transcriptRead08 ].
 		task := Task execute: [ Level0SegmentTest irrevocableEffect: marker on: cell as: 'seg08' ].
 		answer := task observation value.
 		shown := watcher observation value ].
