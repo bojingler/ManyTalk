@@ -23162,6 +23162,224 @@ lightly as the holds' were): the same verdict, the gate's rerun of `family_costs
 scaling`, bracketed (C.2; 2.0 % before, 2.3 % after; 135 runs, 13 repeated, 10 kept marked), reading
 10.08×, 8.64×, 5.49×, each passing.
 
+## M9's pass 1: the flag-off rows on the M9.0 base and `level0_costs`' new sections (50e1f07f)
+
+ADR-028 L.1 to L.4 and O.2's WS-P6, slice WS-P6.1 (M9's measuring pass 1, round 1): **the flag-off
+rows of the §34.4 baseline on the M9.0 base**, main 50e1f07f, the merge of slice M9.0 — every row of
+the section "ManyTalk 0.2.2: the §34.4 baseline (release candidate 1fdd6443)" above, measured as
+WS-P5.5 measured it there, at both code layouts L0 and L1 (L.3; ADR-026 C.1, C.2), the three checks
+of D39 among them —, each row beside 0.2.2's `L0 (L1)` from WS-P5.5's records, so that M9's later
+merges are read against a base that carries M9.0's `World` (the form's byte, the chain's counters);
+and **`level0_costs`' six new sections and the `corpus` section's `broad` column** (L.1), each
+alternating the flag off, `restricted` and `broad` run by run, run once each as a smoke, and
+`idle-broad` measured at both layouts. On M9.0 `--level0=broad` speculates as `--level0` (its chain
+is slice WS-L2.1's), so `idle-broad` is the one row of L.1 with a meaning yet; WS-P6.2 measures
+every row under `broad` once the chain is built. This heading does not name the §34.4 baseline
+(ADR-022 G.1's rule): `tools/baseline_check.py` keeps reading 0.2.2's section above, and L.3's
+baseline of M9's close is WS-P6.3's, on the candidate that carries 0.3.0.
+
+**Status (work in progress, 2026-11-08 11:10):** S, I1 and S2 measured (below); pass 1's
+flag-off rows (H1, the integrator's ruling of 10:18) not yet measured: H1's start found no 60 s
+below 5 % inside its hold, and the work paused for the owner's account change. The flag-off tables,
+the rows beyond 0.2.2's range and what moved follow when H1 has run.
+
+**Commit:** `50e1f07f` (main: the merge of slice M9.0); `level0_costs` of the slice's branch at
+`1e4cb792`, whose one change is the bench
+
+**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`
+`4` — the release machine as the benches read it from `sysctl`, the Apple M4 Max of the sections
+above (12 performance and 4 efficiency cores, 128 GB; macOS 27.2, build 26B123), whose three checks
+bind (ADR-021 E.6; D39; ADR-028 L.3).
+
+**The builds** (2026-11-08, 02:14 to 02:16, without the measuring lock: round 1's rule, builds need
+none), as WS-P5.5's: every binary a release build of a `git archive` of its commit in a tree of its
+own, the trees' names of one length and their paths of 0.2.2's trees' length (so that every command
+line has 0.2.2's length), each image built by its own binary from its own corpus. C.1's seed and
+B.2's check came first: `tools/platform_study.py seed --build base=50e1f07f --max 1` built M9.0's
+`manytalk` at L0 and at `-C metadata=placement-1`, and the seed moves `step::<Plain>`, the dispatch
+loop, from page offset 6 372 to 11 316 (`send_at::<Plain>` stays at 2 944). So L1 is the reseeded
+build, and `fn-32` is not needed (ADR-021 E.2's amendment; ADR-026 B.2). The benches, the image and
+the fault-injection build were then built in each tree at its flags, L0's measuring build
+(`barrier-stats`) beside them, e4b4bfb as C.1's base, and the slice's `level0_costs` in a tree of
+its own at L0's flags, run over the two trees' `manytalk` and images (`--build`). Both trees build
+the image `a8366a6f…6dee5a` (12 817 640 bytes; 0.2.2's `4a5c49ba…`), and e4b4bfb's tree builds its
+own, byte for byte WS-P5.5's (`5de3b103…`, image `a36c7319…`): the toolchain is 0.2.2's. Each build
+beside 0.2.2's candidate's (WS-P5.5's builds; the code sections are `__TEXT`'s `__text`, `__stubs`
+and `__stub_helper`, the hot functions' addresses from `nm`):
+
+| build | flags | `manytalk` SHA-256, bytes | code sections' SHA-256; `__text`, bytes | `step::<Plain>` (offset in a 16 KiB page) | `send_at::<Plain>` (offset) | 0.2.2's candidate's (1fdd6443): SHA-256, bytes; code; `step`, `send_at` offsets |
+|---|---|---|---|---|---|---|
+| L0 | none | `2df64e96…`, 5 062 624 | `a206eba7…`; 3 244 348 | `0x1000998e4` (6 372) | `0x100080b80` (2 944) | `f695cb07…`, 5 062 448; `3fe4ee10…`; 6 308, 2 880 |
+| L1 | `-C metadata=placement-1` | `fad3cf00…`, 5 063 360 | `bfcbb46e…`; 3 244 668 | `0x10009ec34` (11 316) | `0x100080b80` (2 944) | `6a97cfc5…`, 5 063 152; `00f5f7c6…`; 11 252, 2 880 |
+| L0's fault-injection build | none; `--features fault-injection` | `301f4963…`, 5 064 912 | `16335f04…`; 3 247 484 | `0x100099a28` (6 696) | `0x100080ec0` (3 776) | `58cfe11f…`, 5 064 752; `68c5f1bc…`; 6 632, 3 712 |
+| L1's fault-injection build | `-C metadata=placement-1`; `--features fault-injection` | `2ba40174…`, 5 065 040 | `88a2f351…`; 3 247 740 | `0x10009ed80` (11 648) | `0x100080ec0` (3 776) | `891c5180…`, 5 064 912; `11c39acd…`; 11 584, 3 712 |
+| L0's measuring build | none; `--features barrier-stats` | `09b3d215…`, 5 065 984 | `27128094…`; 3 253 180 | `0x100099aa8` (6 824) | `0x100080f40` (3 904) | `b02d905e…`, 5 065 904; `7c369864…`; 6 696, 3 776 |
+| e4b4bfb (C.1's base) | none | `5de3b103…`, 4 279 888 | `5215d60e…`; 2 543 356 | — | — | the same file |
+
+**The code is M9.0's, not 0.2.2's.** M9.0 changed the interpreter (ADR-028 O.3: the world's form is
+a byte, `run_for` compares it with `Off`'s, the counters gained fourteen fields, the chain's
+declarations), so the code differs, as it was expected to: L0's code sections `a206eba7…` against
+0.2.2's `3fe4ee10…`, `step::<Plain>` at page offset 6 372 against 6 308, `__text` 3 244 348 bytes
+against 3 241 660. The workspace's version is still 0.2.2's, so no version bump re-laid it out
+beside the change (ADR-027's finding P5.5-1). 0.2.2's numbers beside every row below are therefore
+other code at other layouts, in another session: the comparison L.4 asks for, not a same-code one.
+
+**The holds** (the release machine's quiet rule, the round's `HOLD` protocol of 02:40 and the
+integrator's orders between the slices that measured; ADR-026 C.3). The slice's scratch `hold.py`
+(WS-P5.5's) took the measuring lock (`O_EXCL`, its pid inside) and with it `tmp/locks/HOLD`, so that
+the other slices started no build, test or check while a hold ran, and released both at the hold's
+end; its next hold waited 300 s after the last one's end, so that the others' jobs ran between. S
+and I1 began from 60 s of readings below 5 % (total CPU, user + sys of the second sample of `top -l
+2 -n 0 -s 2`), polled lightly; by the integrator's ruling of 10:18 S2, a data-only smoke, took the
+lock as soon as it was free, and H1 took the lock and `HOLD` as soon as it was free and then waited
+inside the hold for its 60 s below 5 % (at most 15 minutes, once retried), so that the running jobs
+finished under `HOLD` (WS-L2.2's method). Each hold then read its floor (ten readings, their median
+below 5 %; a smoke's floor only recorded) and ran each command from a quiet reading of its own,
+waited for up to 60 s, as a process group under its time limit, with a reading after it; a command
+one of whose sections its bench marked ran again once. Idle sleep was held off by `caffeinate -i -w`
+on the wrapper's pid. The records stay in the slice's scratch directory (ADR-025 E).
+
+**The conditions** (E.6): macOS 27.2 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3
+2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`; the release profile `Cargo.toml` writes
+(`opt-level = 3, lto = false, codegen-units = 1, debug = false`), which the benches' `bench` profile
+inherits. Measured on 2026-11-08 between the other round's slices' holds and builds (WS-L2.1,
+WS-L2.2, WS-K12, WS-D9.1, WS-H5.1, then round 2's), the owner's session (Terminal, Little Snitch,
+iStat Menus, `powermetrics`) and the agents' sessions throughout; Spotlight (`corespotlightd`,
+`spotlightknowledged`, `mds`), `mediaanalysisd` and the other slices' `manytalk` runs came and went.
+Each hold's start, its floor and its commands; **bold** marks 5 % or more:
+
+| hold | the start | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
+|---|---|---|---|---|---|
+| S | 07:09:15, after 7.5 min of readings | 07:09:15–07:12:51 (3.6 min) | 3.49 (2.82–4.38) | `smoke-l1` **5.6** / **19.7**, **12.7** / 2.4, 2.3 / 3.2, 2.7 / **5.1**, 3.3 / 2.9, 2.7 / **5.2**; `smoke-corpus` 4.2 / 3.2 | — (a smoke) |
+| I1 | 07:28:46, after 6.9 min of readings | 07:28:46–07:57:21 (28.6 min) | 3.02 (2.59–4.58) | `idle-broad-kernels` 3.2 / 2.9; `idle-broad-plain-0` 2.9 / 3.3; `idle-broad-plain-1280` 3.0 / **8.7**; again `idle-broad-plain-1280` 4.5 / 2.3; `idle-broad-plain-2560` 4.1 / 2.2 | `idle-broad-plain-1280` |
+| S2 | as soon as the lock was free | 10:33:13–10:33:58 (0.8 min) | 5.06 (4.54–17.57) | `smoke2` **7.0** / **5.3**, 4.5 / 4.9 | — (a smoke) |
+
+3 holds, 32.9 minutes of the lock, the longest 28.6. Every command of every hold exited 0, no
+command was deferred. Repeated after a marked first try: I1: `idle-broad-plain-1280` (each try's
+readings in the table). Set aside, never measured: S's first two starts (stopped by the slice for
+WS-L2.2's turn, then its pre-wait's three-hour bound), the paused H1 and S2 stopped for the ruling
+of 10:18, and H1's start by the ruling's method (10:54:35 to 11:09:36 under the lock and `HOLD`, no
+60 s below 5 % within its 15 minutes: readings of 5.0 to 7.0 %, the owner's desktop and the agents'
+sessions), its retry stopped in its gap at 11:09:55 for the owner's account change (the integrator,
+11:07) — whose records hold no run. The smokes repeat nothing (data).
+
+**The scope** (the integrator's ruling of 2026-11-08 10:18, revising its 01:55 "the full set"): pass
+1 is H1 — the checks' doits cold and warm and at three environment sizes, `tx_costs`' `plain` at
+three sizes with e4b4bfb, `rollback,detection,failures`, `failures` over L1's fault-injection build
+and `g5`, `retry`, `tm_costs`, `commit_clock`, `sched_costs`' `strings` and `subdivisions`, and
+`platform_costs --only interp` — with S, I1 and S2. **WS-P5.5's H2 to H4 were dropped**: under round
+2's contention their 2.5 hours of `HOLD` would have stopped four building slices, and WS-P6.2
+measures every row on round 2's tree against 0.2.2's anyway. Those rows — `family_costs`' scaling,
+conflict, recovery, acceptor, witness, heap, layers, members, reads and parks, `sched_costs`'
+futures loops, contexts, publication, class-side forms, horizon and futures demo, `gc_costs`' six
+sections, the soak's wall time and E.4 (a)'s counts — **have no M9.0 reading**.
+
+### `level0_costs`' new sections on M9.0: the smoke (ADR-028 L.1)
+
+Every section of L.1 and the `corpus` section run once with `--quick` (loops a sixteenth as long,
+three runs, nothing bracketed: data, never a measurement) over L0's `manytalk` and image,
+`level0_costs --quick --only segment,shared,release,recover,thrash-broad,idle-broad` and `--quick
+--only corpus` — the bench of the slice's `1e4cb792` — (Hold S, 07:09 to 07:12, under the lock and
+the round's `HOLD`, after a quiet start), and again `--quick --only recover,thrash-broad` with the
+bench of `29f36939`, those two sections fixed after S (below; Hold S2, 10:33 to 10:33). Each section
+first asks the image for its mode under each form (`RuntimeDiagnostics levelZeroMode`: `#disabled`,
+`#restricted`, `#broad`), then runs its rows under the flag off, `restricted` and `broad` in turn,
+every doit checking its result:
+
+| section | bench | rows (executors) | the forms' modes | `restricted`: attempts; `broad`: attempts, segments, released, recovered | s |
+|---|---|---:|---|---|---:|
+| `segment` | `1e4cb792` | 18 | as asked | 1 942; 1 957, 0, 0, 0 | 32 |
+| `shared` | `1e4cb792` | 18 | as asked | 6 623; 6 623, 0, 0, 0 | 24 |
+| `release` | `1e4cb792` | 32 | as asked | 33 300; 32 729, 0, 0, 0 | 43 |
+| `recover` | `1e4cb792` | 4 | as asked | 220; 220, 0, 0, 0 | 4 |
+| `thrash-broad` | `1e4cb792` | 2 | as asked | 873; 873, 0, 0, 0 | 2 |
+| `idle-broad` | `1e4cb792` | 6 | as asked | 3 744; 3 744, 0, 0, 0 | 19 |
+| `corpus` | `1e4cb792` | 2 | as asked | — | 28 |
+| `recover` | `29f36939` | 4 | as asked | 76; 76, 0, 0, 0 | 5 |
+| `thrash-broad` | `29f36939` | 2 | as asked | 216; 216, 0, 0, 0 | 3 |
+
+**A finding of the smoke: `restricted` already speculates past a shared read.** L.1 expects
+`restricted` at about 1.0× on `segment` and `shared` ("its first store resolves the first send").
+That holds for owned stores and shared writes, which are barriers under `restricted` (ADR-022 E row
+10); a shared read is not — the callee writes nothing, so the continuation's reads need no placement
+against it —, and the rows with reads alone gain under `restricted` already. The smoke's `--quick`
+rows on 15 workers (times in ms, data):
+
+| section | row | flag off | `restricted` | `broad` | `restricted` against the flag off (`shared`, `segment`: speed-up, off / on; `recover`, `thrash-broad`: time, on / off) |
+|---|---|---:|---:|---:|---:|
+| `shared` | 100 µs, n = 4, 1 shared reads a segment | 58.0 | 23.0 | 23.0 | 2.52× (2.42–2.57×) |
+| `shared` | 100 µs, n = 4, 100 shared reads a segment | 74.0 | 35.0 | 36.0 | 2.11× (2.06–2.11×) |
+| `shared` | 100 µs, n = 4, 1 shared writes a segment | 59.0 | 60.0 | 61.0 | 0.98× (0.63–0.98×) |
+| `shared` | 100 µs, n = 4, 100 shared writes a segment | 77.0 | 77.0 | 80.0 | 1.00× (0.97–1.00×) |
+| `shared` | 100 µs, n = 8, 1 shared reads a segment | 59.0 | 14.0 | 14.0 | 4.21× (3.87–4.21×) |
+| `shared` | 100 µs, n = 8, 100 shared reads a segment | 74.0 | 27.0 | 27.0 | 2.74× (2.70–2.74×) |
+| `shared` | 100 µs, n = 8, 1 shared writes a segment | 58.0 | 61.0 | 59.0 | 0.95× (0.92–0.95×) |
+| `shared` | 100 µs, n = 8, 100 shared writes a segment | 76.0 | 77.0 | 78.0 | 0.99× (0.96–1.00×) |
+| `recover` | 10 µs of segment work after the read, no writer | 58.0 | 55.0 | 55.0 | 0.95× (0.93–0.97×) |
+| `recover` | 10 µs of segment work after the read, a writer process writing the cell every ~50 µs | 58.0 | 58.0 | 58.0 | 1.00× (0.98–1.00×) |
+| `recover` | 500 µs of segment work after the read, no writer | 87.0 | 55.0 | 56.0 | 0.63× (0.62–0.65×) |
+| `recover` | 500 µs of segment work after the read, a writer process writing the cell every ~50 µs | 86.0 | 58.0 | 58.0 | 0.67× (0.65–0.67×) |
+| `thrash-broad` | 156 chains of four 100 µs segments, each reading a cell a writer process writes continuously | 60.0 | 24.0 | 24.0 | 0.40× (0.39–0.41×) |
+| `segment` | 100 µs, n = 8, 1 instance-variable stores a segment | 58.0 | 58.0 | 60.0 | 1.00× (0.98–1.00×) |
+| `segment` | 100 µs, n = 8, 100 instance-variable stores a segment | 63.0 | 64.0 | 64.0 | 0.98× (0.97–1.05×) |
+| `segment` | 100 µs, n = 8, 1 Array stores a segment | 57.0 | 60.0 | 58.0 | 0.95× (0.92–0.98×) |
+| `segment` | 100 µs, n = 8, 100 Array stores a segment | 77.0 | 79.0 | 78.0 | 0.97× (0.97–0.97×) |
+
+So under `broad` too a read is placed where it was made when it precedes the chain's first buffered
+write (D.3 step 2) and is never validated: `recover` and `thrash-broad` as first written
+(`1e4cb792`: reads alone) could never recover. Since `29f36939` each of their segments writes a cell
+of its own before it reads the writer's (D.7's shape), so its read lies after the chain's first
+buffered write and its release validates it; under `restricted` that write resolves the send first.
+The `shared` section's reads rows measure `broad`'s recorded reads against a `restricted` that
+already gains, its writes rows `broad`'s buffered writes against one that does not.
+
+**S2** (`29f36939`'s `recover` and `thrash-broad`, 15 workers and the reference executor): `recover`
+10 µs of segment work after the read, no writer, 15 workers: 58.0 / 57.0 / 57.0 ms, 10 µs of segment
+work after the read, a writer process writing the cell every ~50 µs, 15 workers: 59.0 / 58.0 / 58.0
+ms, 500 µs of segment work after the read, no writer, 15 workers: 86.0 / 85.0 / 86.0 ms, 500 µs of
+segment work after the read, a writer process writing the cell every ~50 µs, 15 workers: 88.0 / 87.0
+/ 87.0 ms; `broad` 156 chains of four 100 µs segments, each reading a cell a writer process writes
+continuously, reference: 66.0 / 67.0 / 66.0 ms, 156 chains of four 100 µs segments, each reading a
+cell a writer process writes continuously, 15 workers: 60.0 / 61.0 / 61.0 ms (the flag off /
+`restricted` / `broad`).
+
+**Every section ran, every doit's check held, and no chain opened under `broad`**: every segment,
+release and recovery count is 0, and `broad`'s attempts are `restricted`'s order of number — M9.0's
+vocabulary, under which `--level0=broad` speculates as bare `--level0` (O.3). So on this base the
+sections' `broad` columns are a second sample of `restricted`'s, and L.1's rows other than
+`idle-broad` wait for the chain (WS-L2.1; WS-P6.2 measures them).
+
+### `idle-broad` on M9.0 (ADR-028 L.1, C.6; L.5's rule ii)
+
+`level0_costs --runs 5 --only idle-broad` over both trees' `manytalk` and images (`--build L0=…
+--build L1=…`, the builds in turn), the flag off, `restricted` and `broad` alternating run by run,
+their order rotated round by round, one warm-up each, medians of 5, every timed run bracketed and a
+marked run repeated once (Hold I1, 07:28 to 07:57): G.1's kernels (100 µs bodies, n = 2, 4, 8, a
+class and an ordinary receiver, 15 workers; one invocation, `--idle-rows none`) and C.1's `Plain`
+loop under the reference executor with no candidate taken (`idle`'s `plain` row; one invocation at
+each environment size, `--ways 0 --pads N`). L.5's rule (ii) reads `broad` against `restricted`:
+within 2 %. ms, L0 (L1):
+
+| row | executor | flag off | `restricted` | `broad` | `restricted` against the flag off (kernels: speed-up; the loop: its cost) | **`broad` − `restricted`**, % of `restricted`'s time |
+|---|---|---:|---:|---:|---:|---:|
+| the kernel, 100 µs, n = 2, class | 15 workers | 923 (924) | 535 (535) | 536 (533) | 1.73× (1.73×) | **+0.19 %** (−0.37 %) |
+| the kernel, 100 µs, n = 2, instance | 15 workers | 919 (920) | 536 (534) | 539 (534) | 1.71× (1.72×) | **+0.56 %** (+0.00 %) |
+| the kernel, 100 µs, n = 4, class | 15 workers | 923 (920) | 292 (293) | 295 (294) | 3.16× (3.14×) | **+1.03 %** (+0.34 %) |
+| the kernel, 100 µs, n = 4, instance | 15 workers | 921 (919) | 295 (292) | 295 (291) | 3.12× (3.15×) | **+0.00 %** (−0.34 %) |
+| the kernel, 100 µs, n = 8, class | 15 workers | 917 (917) | 183 (183) | 184 (184) | 5.01× (5.01×) | **+0.55 %** (+0.55 %) |
+| the kernel, 100 µs, n = 8, instance | 15 workers | 917 (919) | 188 (183) | 184 (184) | 4.88× (5.02×) | **−2.13 %** (+0.55 %) |
+| C.1's `Plain` loop, `tx_costs`' verbatim, 0 bytes | reference | 2 942 (2 965) | 2 975 (2 990) | 2 970 (3 009) | +1.12 % (+0.84 %) | **−0.17 %** (+0.64 %) |
+| C.1's `Plain` loop, `tx_costs`' verbatim, 1280 bytes | reference | 2 929 (2 961) | 2 970 (2 975) | 2 970 (2 972) | +1.40 % (+0.47 %) | **+0.00 %** (−0.10 %) |
+| C.1's `Plain` loop, `tx_costs`' verbatim, 2560 bytes | reference | 2 907 (2 920) | 2 947 (2 960) | 2 951 (2 960) | +1.38 % (+1.37 %) | **+0.14 %** (+0.00 %) |
+
+**`broad` costs nothing measurable where it gains nothing**: at both layouts every row reads `broad`
+at −2.13 to +1.03 % of `restricted`'s time, its cost at most +1.03 % (the kernel, 100 µs, n = 4,
+class), inside L.5's 2 %; the kernel, 100 µs, n = 8, instance reads `broad` 2.13 % faster,
+`restricted`'s median raised by its runs' spread (its paired range in the section's records). On
+M9.0 the two forms run the same code but `run_level0`'s compare of the form's byte, so the rows
+measure the runs' spread and that dispatch; WS-P6.2 reads the same rows again with the `Level0Chain`
+mode built (C.6).
+
 ## Commands
 
 ```

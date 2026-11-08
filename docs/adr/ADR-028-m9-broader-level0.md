@@ -2580,3 +2580,102 @@ tool tests 452, 3 skipped.
    in a later round.
 
 No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-P6.1 (ADR-028, 2026-11-08)
+
+**Status (work in progress, 2026-11-08 11:10):** the bench is built and its smoke and `idle-broad`
+are measured; pass 1's flag-off rows (H1) are not yet measured — the work paused for the owner's
+account change and resumes from the slice's progress file. Items marked *(pending)* follow H1.
+
+Slice WS-P6.1 (O.2's WS-P6, round 1, size S) built `level0_costs`' six sections of L.1 and the
+`corpus` section's `broad` column, and takes M9's measuring pass 1 on the M9.0 base (main
+50e1f07f). No runtime or corpus code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "M9's pass 1: the flag-off rows on the M9.0
+base and `level0_costs`' new sections (50e1f07f)", before "Commands"; its heading does not name
+the §34.4 baseline (ADR-022 G.1's rule), so `tools/baseline_check.py` keeps reading 0.2.2's. The
+records stay in the slice's scratch directory on the release machine (ADR-025 E).
+
+**What was built** (`crates/mt-conformance/benches/level0_costs.rs`; its module documentation
+names every row and option):
+
+- *The forms* (A.2): an L.1 section measures the flag off, `restricted` (`--level0`) and `broad`
+  (`--level0=broad`), alternating run by run, their order rotated round by round; G.1's seven
+  sections keep their two forms, and their runs, doits and printed tables are unchanged. Each L.1
+  section first asks the image for `RuntimeDiagnostics levelZeroMode` under each form, and every
+  doit answers R.1's fourteen chain counts after N.1's (fields 16 to 29 of `RuntimeDiagnostics
+  levelZero`, as many as the image's record holds).
+- *The sections* (L.1's table): `segment`, `shared`, `release`, `recover`, `thrash-broad` and
+  `idle-broad`, each printing the three times, each form's ratio to the flag off with its paired
+  range, `broad` against `restricted` and both flagged forms' counts; `segment` and `shared` add a
+  per-access slope, `release` µs per released segment and per written orec, `recover` µs per
+  recovery, `thrash-broad` the site's suppression, `idle-broad` its cost in per cent.
+- *`corpus`* under the three forms: each suite run writes its results file (`--coverage`), and the
+  common tests' summed `duration_ms` stand beside the wall times (C9.1's and WS-P2.3's method);
+  the composed pass runs under `restricted` and under `broad` with the chain's counts.
+- *`--only`* matches a section's whole name first (`--only idle` is G.1's `idle` alone, `--only
+  thrash` not `thrash-broad`), since `support::Args::wants` matches any part of a name and the
+  platform study's `lever-cache` set runs `--only idle`.
+- Beside it, WS-K12's finding 3: `gc_costs`' and `family_costs`' comments on `run`'s step budget
+  say that it counts the doit's own steps since WS-K12 (comments and one printed note).
+
+**Decisions the ADR left to the slice:**
+
+1. `segment`'s *s* stores are two kinds, both owned (C.1): *s* instance-variable stores,
+   straight-line into distinct variables (`w1` to `w100`), and *s* stores into an Array the
+   receiver holds, an inlined `to:do:`; on an ordinary receiver the doit made, 15 workers, 100 µs
+   bodies, n = 2, 4, 8.
+2. `shared`'s accesses are reads or writes, each segment its own cells of one `SharedStorage` the
+   doit made, so that no read meets an earlier segment's buffered write (C.2's barrier).
+3. `release`: 10 µs bodies, k = 1, 2, 4, 8 segments of w = 0, 1, 10, 100 writes, under the
+   reference executor (each callee helped by the continuation, so the time is the bookkeeping's)
+   and on 15 workers. The whole-chain validation's share is not separated: it needs the chain's
+   checkpoints (R.2) or a profile, as G.1's `attempt` says of an attempt's parts (WS-P6.2's).
+4. `recover`'s "scripted write of another process" is a writer `Task` writing the cell every
+   ~50 µs while the callee (1 000 µs) runs, not a checkpoint script, whose holds would be the time
+   measured; µs per recovery = (the time with the writer − without) / `recovered`.
+5. `idle-broad`'s defaults are L.5's rule's rows: `kernels`' 100 µs bodies, n = 2, 4, 8, both
+   receivers, on 15 workers, and `idle`'s `plain` row at three environment sizes.
+
+**What was measured** (the release machine; the holds' table in RESULTS.md): S, the smoke of every
+L.1 section and `corpus` (07:09–07:13, the bench of 1e4cb792); I1, `idle-broad` at both layouts
+(07:29–07:57, the same bench); S2, the smoke of the fixed `recover` and `thrash-broad`
+(10:33–10:34, the bench of 29f36939). Every command exited 0, every doit's check held, and no
+chain opened under `broad` on M9.0. `idle-broad`: `broad` at −2.13 to +1.03 % of `restricted` on
+the kernels at both layouts and −0.17 % (L1 +0.64 %) on the `Plain` loop at 0 bytes, inside L.5's
+2 %. *(pending: H1, D39's checks and the flag-off rows against 0.2.2's; O.3's "the `Plain` loop
+within noise at L0, WS-P6.1 measures both layouts".)*
+
+**Departures**, each recorded in the slice's progress file:
+
+1. *The scope* (the integrator's ruling of 10:18, revising its 01:55 "the full set"): pass 1 is
+   H1 with S, I1 and S2; WS-P5.5's H2 to H4 were dropped, because under round 2's contention
+   their 2.5 hours of `HOLD` would have stopped four building slices, and WS-P6.2 measures every
+   row on round 2's tree against 0.2.2's anyway. Those rows have no M9.0 reading.
+2. *The holds' protocol and order* (the integrator, 02:40 to 10:18): `tmp/locks/HOLD` beside the
+   lock, a 300 s gap between the slice's holds, WS-L2.2's and WS-L2.1's holds first; S2 without a
+   quiet start, H1 by the start inside the hold.
+3. *Builds without the lock* (round 1's rule; 02:14), after the first `builds.py` had waited for
+   the lock behind two checks.
+4. *A stop by pattern, against the round's rule* (02:14): `pgrep -f "tools/builds.py --slice" |
+   … kill -TERM` sent SIGTERM to pid 55429 (the slice's waiting `builds.py`) and pid 55428 (the
+   harness's shell of that background task, whose command line held the pattern) — both the
+   slice's, but chosen by pattern and checked only afterwards. The lock was untouched. Since then
+   every stop is by an exact pid read from the slice's own record and checked before the signal
+   (83926, 10839, 82819, 83248, 64151).
+5. *`recover` and `thrash-broad` changed after the smoke* (29f36939; finding 1): each segment now
+   writes a cell of its own before it reads the writer's, and S2 smoked them again. S and I1 ran
+   the bench of 1e4cb792, whose `idle-broad` is the final one's; WS-L2.1 measured its own rows with
+   the bench of fd7b93ea.
+
+**Findings**:
+
+1. *`restricted` already speculates past a shared read* (S, 15 workers): owned stores and shared
+   writes resolve a send under `restricted` (ADR-022 E row 10), a shared read does not — the callee
+   writes nothing —, so `shared`'s reads rows gain under `restricted` already (n = 4 2.5×, n = 8
+   4.2×), `thrash-broad` as first written read 0.40× of the flag-off time and `recover` at 500 µs
+   0.63×, while the writes rows read about 1.0×. L.1's "`restricted` about 1.0×" holds for stores
+   and writes only. And under `broad` a read before the chain's first buffered write is placed
+   where it was made and never validated (D.3 step 2), so a program of reads alone can never
+   recover; `recover` and `thrash-broad` now write before they read (D.7's shape), and with that
+   write `restricted` reads 0.98× to 1.02× (S2).
+2. *(pending: the flag-off rows against 0.2.2's.)*
