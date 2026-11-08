@@ -33,7 +33,9 @@ item, selects the
 package Kernel-Numbers, the class Integer, the protocol arithmetic and the selector + through
 clicks on the list items, reads the source pane after each step and checks that it holds the
 class definition and then the method source. It collects console errors, exceptions and log
-entries (a CSP violation or a 404 would show here), saves a screenshot and prints a JSON summary.
+entries (a CSP violation or a 404 would show here; since slice WS-K12 a resource that failed to
+load is named by its path, and every report has the session token redacted, ADR-028 O.4 item 8),
+saves a screenshot and prints a JSON summary.
 Exit status 0 does not mean success: read the summary (connection_state, initial_view, doIt,
 click, error_case, actors.ok, browser, browser_problems). The transcript output travels through
 the Transcript service actor and the session's SharedQueue (ADR-017 J). This is the check that found the transcript
@@ -329,7 +331,7 @@ which a browser left running after its leg is stopped with, and its throw-away p
 once every process of the tree has ended — a browser's child that outlives it keeps the profile
 locked on Windows.
 """
-import base64, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from http.client import HTTPConnection
 
 import proctree
@@ -689,17 +691,48 @@ def wait_connected(cdp, seconds=15):
         wait_until(cdp, "%s.every((name) => customElements.get(name) !== undefined)" % json.dumps(ELEMENTS), seconds)
     return state
 
-def problems_of(cdp):
+def redact_token(text):
+    """`text` with the value of every `token=` parameter replaced by `<redacted>` (the session
+    token of `manytalk serve`'s page URL; ADR-028 O.4 item 8): a report names a URL, never the
+    token in it."""
+    return re.sub(r"(token=)[^&#\s\"']*", r"\1<redacted>", text)
+
+def resource_of(url):
+    """The path and query of a resource's URL, its token redacted (ADR-028 O.4 item 8): what a
+    report of a resource that failed to load names — `/mt-processes.js`, not the scheme and the
+    host, which are the page's."""
+    parts = urllib.parse.urlsplit(url)
+    if not parts.scheme:
+        return redact_token(url)
+    return redact_token(parts.path + ("?" + parts.query if parts.query else ""))
+
+def problems_of_events(events):
+    """The console problems among DevTools events: exceptions, console errors and warnings, and
+    log entries of level error or warning; since slice WS-K12 (ADR-028 O.4 item 8) a log entry
+    with a URL — a resource that failed to load — names the resource's path, and every problem
+    has its token redacted."""
     problems = []
-    for ev in cdp.events:
+    for ev in events:
         m = ev["method"]
         if m == "Runtime.exceptionThrown":
             problems.append("exception: " + ev["params"]["exceptionDetails"].get("text", ""))
         elif m == "Runtime.consoleAPICalled" and ev["params"]["type"] in ("error", "warning"):
             problems.append("console." + ev["params"]["type"] + ": " + " ".join(str(a.get("value", a.get("description"))) for a in ev["params"]["args"]))
         elif m == "Log.entryAdded" and ev["params"]["entry"]["level"] in ("error", "warning"):
-            problems.append("log." + ev["params"]["entry"]["level"] + ": " + ev["params"]["entry"]["text"])
-    return problems
+            entry = ev["params"]["entry"]
+            problem = "log." + entry["level"] + ": " + entry["text"]
+            if entry.get("url"):
+                problem += " (" + resource_of(entry["url"]) + ")"
+            problems.append(problem)
+    return [redact_token(problem) for problem in problems]
+
+def problems_of(cdp):
+    return problems_of_events(cdp.events)
+
+def early_problems_of(events):
+    """The raw events of the console problems seen while the page loaded, each as JSON cut at 300
+    characters, its token redacted (ADR-028 O.4 item 8)."""
+    return [redact_token(json.dumps(e))[:300] for e in events if e["method"] in ("Runtime.exceptionThrown", "Log.entryAdded") or (e["method"] == "Runtime.consoleAPICalled" and e["params"]["type"] in ("error", "warning"))]
 
 def screenshot(cdp, shot_path):
     # ADR-024 (slice WS-N2.1): on Windows headless Edge draws no frame for a tab that another tab
@@ -736,7 +769,7 @@ def single_tab(page_url, shot_path):
         scripts: [...document.scripts].map(s => s.src)
       })"""))
     cdp.drain(0.5)
-    summary["early_problems"] = [json.dumps(e)[:300] for e in cdp.events if e["method"] in ("Runtime.exceptionThrown", "Log.entryAdded") or (e["method"] == "Runtime.consoleAPICalled" and e["params"]["type"] in ("error", "warning"))]
+    summary["early_problems"] = early_problems_of(cdp.events)
     try:
         run_steps(cdp, summary)
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis

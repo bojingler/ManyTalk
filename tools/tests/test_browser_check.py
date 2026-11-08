@@ -16,7 +16,8 @@ its doit, the page's wording it mirrors, and the flags --cancel and --workers of
 --attempts leg's Level 0 rendering (ADR-022 N.3; slice WS-E9.2): its assessment of the stubbed
 renderings with the flag and without, its synthetic answers and the page's wording of the line;
 and since slice WS-N1.2 (ADR-024 C.2, item 3) the browser it drives on Windows — Edge, else Chrome,
-MT_BROWSER naming another — and its profile removed. The browser itself is not started here. Runs from the repository root as
+MT_BROWSER naming another — and its profile removed; and since slice WS-K12 (ADR-028 O.4 item 8)
+the console problems it reports, a failed resource named by its path, the token redacted. The browser itself is not started here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
 ``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
@@ -1125,6 +1126,47 @@ class BrowserOnWindowsTest(unittest.TestCase):
         (profile / "Default" / "Preferences").write_text("{}", encoding="utf-8", newline="\n")
         bc.remove_profile(str(profile), seconds=1.0)
         self.assertFalse(profile.exists())
+
+
+
+class ConsoleProblemsTest(unittest.TestCase):
+    """The console problems a leg reports (ADR-028 O.4 item 8; slice WS-K12): a resource that
+    failed to load is named by its path, and no report carries the session token."""
+
+    FAILED = {"method": "Log.entryAdded", "params": {"entry": {
+        "source": "network", "level": "error",
+        "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "url": "http://127.0.0.1:8796/mt-processes.js?token=s3cr3t-T0KEN&v=2"}}}
+
+    def test_a_failed_resource_is_named_by_its_path_with_the_token_redacted(self):
+        (problem,) = bc.problems_of_events([self.FAILED])
+        self.assertTrue(problem.startswith("log.error: Failed to load resource"), problem)
+        self.assertTrue(problem.endswith("(/mt-processes.js?token=<redacted>&v=2)"), problem)
+        self.assertNotIn("s3cr3t", problem)
+        self.assertNotIn("127.0.0.1", problem)
+
+    def test_an_entry_without_a_url_and_the_other_kinds_are_reported_as_before(self):
+        events = [
+            {"method": "Log.entryAdded", "params": {"entry": {"level": "warning", "text": "slow"}}},
+            {"method": "Log.entryAdded", "params": {"entry": {"level": "info", "text": "ignored"}}},
+            {"method": "Runtime.exceptionThrown", "params": {"exceptionDetails": {"text": "Uncaught"}}},
+            {"method": "Runtime.consoleAPICalled",
+             "params": {"type": "error", "args": [{"value": "socket"}, {"description": "Error: x"}]}},
+            {"method": "Runtime.consoleAPICalled", "params": {"type": "log", "args": [{"value": "ok"}]}},
+        ]
+        self.assertEqual(["log.warning: slow", "exception: Uncaught", "console.error: socket Error: x"],
+                         bc.problems_of_events(events))
+
+    def test_no_report_carries_the_token(self):
+        console = {"method": "Runtime.consoleAPICalled", "params": {"type": "error", "args": [
+            {"value": "WebSocket ws://127.0.0.1:8796/ws?token=s3cr3t-T0KEN failed"}]}}
+        reports = bc.problems_of_events([self.FAILED, console]) + bc.early_problems_of([self.FAILED, console])
+        self.assertEqual(4, len(reports))
+        for report in reports:
+            self.assertNotIn("s3cr3t", report)
+            self.assertIn("token=<redacted>", report)
+        self.assertEqual("/?token=<redacted>", bc.resource_of("http://127.0.0.1:8796/?token=abc"))
+        self.assertEqual("/mt-app.js", bc.resource_of("http://127.0.0.1:8796/mt-app.js"))
 
 
 if __name__ == "__main__":
