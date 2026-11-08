@@ -325,16 +325,20 @@ NestedTransactionTest >> testCancellationDiscardsTheLayerAndGoesOnOutward [
 	"ADR-020 G.5 (§20.7, §8.7): a cancellation delivered inside a layer runs the layer's cleanups
 	inside it, discards the layer — the cleanups' writes included —, goes on through the enclosing
 	transaction, whose cleanup meets the state at the layer's entry, rolls the transaction back,
-	and ends the task cancelled, its outermost cleanup meeting the state before the transaction."
-	| report task |
+	and ends the task cancelled, its outermost cleanup meeting the state before the transaction.
+	The layer's checkpoint is named fresh per run, an object ID in the name: an arrival is kept for
+	the session (ADR-011 A.1), so a second run in one image would find a fixed name arrived
+	(ADR-028 O.4 item 2)."
+	| report task spinning |
 	report := SharedStorage size: 1 initial: nil.
+	spinning := ('spinningInALayer' , (Array new: 1) objectId printString) asSymbol.
 	task := Task execute: [ | owned |
 		owned := Array with: #entry.
 		[ Transaction atomic: [
 			owned at: 1 put: #outer.
 			[ Transaction atomicNested: [
 				owned at: 1 put: #layer.
-				[ Checkpoint reach: #spinningInALayer.
+				[ Checkpoint reach: spinning.
 				  [ true ] whileTrue: [ Processor yield ] ]
 					ensure: [ owned at: 1 put: #layerCleanup ] ] ]
 				ensure: [
@@ -342,7 +346,7 @@ NestedTransactionTest >> testCancellationDiscardsTheLayerAndGoesOnOutward [
 						ifTrue: [ #enclosingCleanupMetTheDiscard ]
 						ifFalse: [ #enclosingCleanupMetTheLayer ]) ] ] ]
 			ensure: [ report at: 1 put: (owned at: 1) ] ].
-	Checkpoint await: #spinningInALayer.
+	Checkpoint await: spinning.
 	task cancel.
 	self assert: task observation awaitOutcome isCancelled.
 	self assert: #entry equals: (report at: 1).

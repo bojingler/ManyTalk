@@ -12,7 +12,8 @@ one, the request to it queued), and that the cycle is identified, also when the 
 entered from a process waiting on the cycle. Known edges are distinguished from unknown ones: a
 wait on an independent task's future is a known edge to the task's process, a sender waiting for
 mailbox capacity a known #pending edge, a wait at a checkpoint an unknown edge where the chain
-ends. Inspection is diagnostics only: the records are read-only and hold names, pids, Symbols and
+ends, its name fresh per run, so the class runs twice in one image (ADR-028 O.4 item 2).
+Inspection is diagnostics only: the records are read-only and hold names, pids, Symbols and
 Booleans — no actor contents, no turn context — and inspecting resolves nothing; cancellation, the
 declared protocol, breaks the cycle. Both executors run every test (the parallel executor takes
 the snapshot inside a world stop)."
@@ -117,13 +118,15 @@ ActorDiagnosticsTest >> testChainLeadingIntoACycleIsMarkedAsACycle [
 { #category : #tests }
 ActorDiagnosticsTest >> testKnownAndUnknownEdgesAreDistinguished [
 	<conforms: 'F-34.3-117'>
-	| log fullLog flag waiter task full sender holder turn taskPid senderPid chain first second edge |
+	| log fullLog flag waiter task full sender holder turn taskPid senderPid chain first second edge released |
 	"§31.1: 'a diagnostic report must distinguish known edges from inferred or unknown
 	dependencies'. A turn waiting on an independent task's future has a known edge to the task's
 	process (no request, no destination actor); the task parked at a checkpoint waits on something
 	the runtime does not follow: an unknown edge (known false, no target), where the chain ends
 	without a cycle. A sender waiting for capacity of a full waiting mailbox has a known #pending
-	edge to the actor's active turn."
+	edge to the actor's active turn. The task's checkpoint is named fresh per run, an object ID in
+	the name: an arrival is kept for the session (ADR-011 A.1), so a second run in one image would
+	find a fixed name arrived and the task would not wait (ADR-028 O.4 item 2)."
 	log := self newLog.
 	fullLog := self newLog.
 	flag := self newFlag.
@@ -131,7 +134,8 @@ ActorDiagnosticsTest >> testKnownAndUnknownEdgesAreDistinguished [
 	full := (self spawn: 'full117' log: fullLog capacity: 1 admission: #wait reporter: nil) reference.
 	self settle: waiter.
 	self settle: full.
-	task := Task execute: [ Processor activeProcess name: 'task117'. Checkpoint await: #edges117Released. #released ].
+	released := ('edges117Released' , (Array new: 1) objectId printString) asSymbol.
+	task := Task execute: [ Processor activeProcess name: 'task117'. Checkpoint await: released. #released ].
 	waiter send: #waitOn:as: with: task observation with: 'waiter117 waiting'.
 	full send: #holdUntil: with: flag.
 	self waitUntil: [ (self entriesOf: fullLog) includes: #holdStarted ].
@@ -153,7 +157,7 @@ ActorDiagnosticsTest >> testKnownAndUnknownEdgesAreDistinguished [
 	edge := self edgeOf: senderPid in: (self chainWithPid: senderPid).
 	self assert: { senderPid. nil. #mailbox. #pending. 'full117'. holder. true } equals: edge.
 	self assert: 1 equals: ((self rowOf: full) at: 6).
-	Checkpoint reach: #edges117Released.
+	Checkpoint reach: released.
 	self assert: #released equals: task observation value.
 	flag at: 1 put: 1.
 	self assert: #sent equals: sender observation value.
