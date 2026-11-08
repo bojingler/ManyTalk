@@ -4170,3 +4170,15 @@ text stands):
 paragraph and section 8's pointer to P6.2's and P6.3's sections; the glossary's baseline entry
 (P6.3); the suite's counts and the stage-8 gate's rows in the README's row (round 3).
 
+**Verification** (documents only, so no suite count changes). `tools/docs_check.py` green (122
+relative links, none unresolved); `tools/spec_matrix.py --check` (311 requirements) and
+`test_spec_matrix.py` with the new heading; every line this slice added to a Markdown file at most
+100 characters by Python's `len()` outside tables and fenced code, no line beginning `>>`, no
+continuation line beginning a block (a scratch check over the diff against 5dcb45b7); the glossary's
+table keeps its three columns. `scripts/check.sh` under the measuring lock: on 107beb59 its
+documentation step refused a Markdown link in the README draft above, which it resolved from
+`docs/adr/` (ca2bacea writes the link as words); green on ca2bacea (17:02–17:23), the final tree but
+for this paragraph, `Conformance-LevelZero` 82 tests, 48 passed and 34 skipped under `--level0`, 82
+passed under `--level0=broad`, each on both executors, the tools' tests 470 with 3 skipped.
+
+No process of the slice is left running and no lock of it is held.
