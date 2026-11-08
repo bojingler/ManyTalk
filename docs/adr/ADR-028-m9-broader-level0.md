@@ -2668,10 +2668,24 @@ out, its slots listed as Level 0 attempts as before; the effect gate of `send_in
 `IN_ATTEMPT` does not run for the chain, whose mode has its own gate; the executor's label
 attachment attaches the innermost segment's label alone (`attach_attempt`, `detach_attempt`);
 `end_attempt_at_settlement` skips a chain record; the retry entries, `primitives::fault` and
-`raise_fault` turn a transaction's refusal or retry into the chain's barrier; every other reader
-of `Process.attempt` (the ownership, plan, structured, exception and process primitives, `mt-tx`'s
-export) is reached through a barrier row, and a context is never materialised in a chain
-(`CreateBlock` and `thisContext` are barriers), so `blocks.rs`' epoch test meets none.
+`raise_fault` turn a transaction's refusal or retry into the chain's barrier, and since the
+review's fixes the access itself flags every refusal and conflict on the record
+(`ChainMarks::barrier`), which the chain mode's send takes after any primitive's function
+(finding 1 below: `mt-facilities`' `mode_failed` turned the refusal into a failure into the
+method body, `failure.rs`' `refused` into an unreadable field). *Corrected by the review*: not
+every other reader of `Process.attempt` is reached through a barrier row. The rows the chain mode
+runs with an `InAttempt` column are `instVarAt`, `instVarAtPut`, `basicAt`, `basicAtPut`,
+`valueComplete`, `stringBuilderNextPut`, `stringBuilderNextPutAll`, `processName`,
+`contextTempAtPut`, `globalAt`, `sharedAt` and `sharedAtPut`; of them `processName`'s
+`refuse_other_process` tested `Process.attempt` for "inside a transaction" and signalled
+`TransactionEffectError` outside any (finding 2), and tests `Process.txn` now, as does the default
+lease's admission in `defaults.rs` (`create_default`, reached by a segment's allocation), which
+counts the chain's record as none. `failure.rs`' `field` and `bytes_of` keep their test: under the
+chain a locked cell's `Retry` reaches `retry_attempt`, whose guard makes it the chain's barrier.
+The rest — the ownership, plan, structured, family and exception primitives, `mt-tx`'s export,
+`unwind.rs`' cancellation of a doomed member, `local_grants.rs`' waits — belong to barrier rows or
+reach the same guard, and a context is never materialised in a chain (`CreateBlock` and
+`thisContext` are barriers), so `blocks.rs`' epoch test meets none.
 
 **Departures**, each decided conservatively:
 
@@ -2765,6 +2779,68 @@ export) is reached through a barrier row, and a context is never materialised in
    whether a resumed resolution validates again; this slice reads "each resolve" as each
    execution. WS-D9.2's tests therefore count a role's passes of the two from the observation
    on, not exactly one per observation.
+
+**The review's fixes** (an independent read-only review of e21def18, the integrator's ruling of
+07:33; each with a test that fails before the fix):
+
+1. *A barrier inside a primitive reached the program.* The access answered the chain's barrier as
+   `TransactionEffect(LEVEL0_CHAIN_BARRIER)`, which only `primitives::fault`, `raise_fault` and
+   the retry entries noted; `mt-facilities`' `mode_failed` made it a failure into the method body
+   (`x at: 1` of a cell an earlier segment buffered signalled `SubscriptOutOfBounds`, a full log
+   under `at:put:` a `BoundaryViolation`). Now the access sets the record's flag at every refusal
+   and conflict on the chain's paths (`chain_refuse`, `chain_answer`), and the chain mode's send
+   takes it after the function, whatever the function answered (f10bd4b9, with finding 3).
+2. *`Process >> name` of another process signalled `TransactionEffectError` outside any
+   transaction*: `refuse_other_process` tested `Process.attempt`. It tests `Process.txn`; B.6's
+   audit above is corrected with the sweep (d2c7284d; the test's leg 53811ed2, its fixture
+   `Level0Fixture class >> processNamed:` 55c60074).
+3. *A barrier after a primitive's first store kept the store and repeated the primitive*
+   (`stringBuilderNextPutAll` stored the byte count, then met the full logs at the character
+   count, and the send issued again appended twice: §23.7.3). The access counts the chain's
+   stores (`ChainMarks::stores`); a flagged call that stored, or that answered anything but a
+   failure or the faults' `Continue` (its receiver and arguments possibly gone), recovers the
+   chain from its frontier (`Interpreter::level0_chain_recover_frontier`, cause `Barrier`): the
+   frontier's slot accepted when done, dropped otherwise, every unreleased segment undone — a
+   segment's undo filter is its own, so its replay restores every unit it stored, the call's
+   included — and everything after the released prefix executed inline again. A call that stored
+   nothing is issued again after the resolution, as before. The test of findings 1–3,
+   `tests/level0.rs`' `a_barrier_inside_a_primitive_is_resolved_and_never_signalled_or_repeated`
+   (0cfa196d), failed before: `SubscriptOutOfBounds`, `BoundaryViolation`,
+   `TransactionEffectError`, and the builder's 7 for 4 at k = 4094.
+4. *The chain stayed open with every segment released* while an abandoned slot ran on another
+   worker, and a held `#level0Published` on B.7's path let the continuation buffer writes no
+   release covered: `level0_chain_released` closes the chain once every layer is released
+   (8edea8ce; its unit test builds that state and fails with the old condition).
+5. *B.7's mark* stayed set after the releases that published every buffered write: a release that
+   leaves none resets it, and the next buffered write starts it again (a time cost only;
+   6df3e926).
+
+Departures of the fixes: 12. finding 3 recovers from the frontier, not the innermost segment
+alone, so that nothing waits — the innermost's release order would make it wait for every earlier
+callee, with the primitive's stores in place meanwhile; the cost is the re-execution of the
+unreleased segments, for a barrier met after a store, which only full logs and a read of an
+earlier segment's buffered location inside a storing primitive cause. 13. R.1 names no cause for
+it: a `Barrier` recovery counts in `recovered` alone (the causes are R.1's, for round 2 to extend).
+
+*Finding 8 (for WS-L2.3's lessons)*: a stripe collision — another process's write of another
+location under the same stripe — fails a release as interference (`recoveredByInterference`),
+as a transaction's commit fails; the lessons should not count it as the site's interference.
+
+*Finding 9 (for round 2)*: in a method with a block of its own the temporaries live in a context,
+so the chain mode's store of a candidate's deferred result into one is a barrier (a deferred value
+never enters a heap object) and resolves the chain at once: such a doit opened one segment and
+released it before its next store (`storesLogged` 0). The review's other-process leg therefore
+takes its process from `Level0Fixture class >> processNamed:` (a commit of its own in WS-D9's
+fixture), so that the doit keeps its temporaries in its frame.
+
+*The flag-off path* (the review's list): the pick-end check of `Executor::run_quanta` is asked under
+`--level0=broad` only now, one load of the session's form at any other pick (4d85b7f2). What stays,
+outside `M::CHAIN` and the form, the likely cause of the `Plain` loop's +0.5 to 2.3 % beside the
+fifth instantiation's layout: `Process::trace`'s second test (after `txn`) at each collection's root
+tracing; `end_attempt_at_settlement`'s test of the record's kind at a settlement; the compare of the
+record's kind on the owned and shared access paths of flag-off transactions (not of `Plain`); and
+the layout — `Process.level0_spare` (8 bytes), the `Interpreter`'s two bools and `Attempt.chain`
+(`ChainMarks`, in the boxed record).
 
 **For round 2.** WS-L2.3: recovery lessons per site (J.4 item 2) — a thrashed site recovers
 segment after segment, each a re-execution, until then. WS-L2.4: `try_reserve` at every push of
