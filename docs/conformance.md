@@ -2957,8 +2957,11 @@ with "needs manytalk --level0=broad …", which does not bind).
   `level0_diff: trace check passed: …` or `… FAILED: …`. Under the parallel executor nothing is
   recorded and the log says so: there the interfering workload checks its own invariants. Seeded
   for the slice (never committed), a release without its validation — the whole-chain validation
-  and the release's own both skipped — passed every SUnit test of the selection and failed the
-  trace check over 317 events in seeds 1..5.
+  and the release's own both skipped — failed five scripted tests of the selection and the trace
+  check, 317 events over seeds 1..5, most of them the interfering workload's, whose own invariants
+  held: the log sees a stale read that no value-level invariant does. With the release's own
+  validation alone skipped every check passed: the resolution re-executed after a held
+  `#level0Published` validates the whole chain again (D.1 as built) and recovered the segment.
 
 Exit 0 when nothing disagrees, 1 on a disagreement (each printed `level0_diff: DISAGREEMENT …`),
 2 on invalid input. `tools/tests/test_level0_diff.py` runs it over the fixture
