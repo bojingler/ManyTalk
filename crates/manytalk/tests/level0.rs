@@ -1,7 +1,9 @@
 //! Restricted Level 0 at the command line (ADR-022 K.5; slice WS-L1.1): a doit speculating under
 //! `--level0` under both executors answers the inline answer — the same doit without the flag —,
 //! its attempts counted by `RuntimeDiagnostics levelZero`; without the flag nothing is a
-//! candidate (`levelZero candidates = 0`, A.4, F.6). Seconds: the image is built once per test.
+//! candidate (`levelZero candidates = 0`, A.4, F.6). Since slice M9.0 broader Level 0's flag
+//! `--level0=broad` (ADR-028 A.2, O.3): the session's mode `#broad`, and every send behaving as
+//! under `--level0` until slice WS-L2.1 opens chains. Seconds: the image is built once per test.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -57,7 +59,7 @@ fn run(image: &Path, flags: &[&str], expression: &str) -> String {
 }
 
 /// The counts of `RuntimeDiagnostics levelZero` an answer of `{ value. levelZero }` carries: the
-/// record's fifteen fields, the mode first.
+/// record's fields, the mode first — fifteen, and since slice M9.0 twenty-nine (ADR-028 R.1).
 fn counts(answer: &str) -> Vec<String> {
     let record = answer
         .rsplit_once("#(#")
@@ -94,6 +96,45 @@ fn a_doit_speculates_under_level0_on_both_executors_and_answers_the_inline_answe
         assert!(attempts >= 1, "{flags:?}: {answer}");
         assert!(accepted >= 1, "{flags:?}: {answer}");
         assert_eq!(live, 0, "{flags:?}: {answer}");
+    }
+}
+
+#[test]
+fn broad_answers_its_mode_and_speculates_as_restricted_until_the_chain_is_built() {
+    // ADR-028 O.3's *Verifies* (slice M9.0): `--level0=broad` is accepted under both executors,
+    // `3 + 4` answers 7 and `RuntimeDiagnostics levelZeroMode` `#broad`; the kernel doit answers
+    // the inline answer, its attempts issued and accepted as under `--level0`, nothing live, and
+    // the chain's fourteen counts 0 (R.1): nothing opens a chain before WS-L2.1.
+    let Some(image) = kernel("broad") else {
+        return;
+    };
+    let inline = run(&image, &[], KERNEL);
+    let value = |answer: &str| answer.split_whitespace().next().unwrap_or("").to_owned();
+    for flags in [
+        &["--level0=broad"][..],
+        &["--level0=broad", "--parallel"][..],
+    ] {
+        assert_eq!(run(&image, flags, "3 + 4"), "7", "{flags:?}");
+        assert_eq!(
+            run(&image, flags, "RuntimeDiagnostics levelZeroMode"),
+            "#broad",
+            "{flags:?}"
+        );
+        let answer = run(&image, flags, KERNEL);
+        assert_eq!(value(&answer), value(&inline), "{flags:?}: {answer}");
+        let fields = counts(&answer);
+        assert_eq!(fields.len(), 29, "{flags:?}: {answer}");
+        assert_eq!(fields[0], "broad", "{flags:?}: {answer}");
+        let attempts: u64 = fields[2].parse().unwrap();
+        let accepted: u64 = fields[3].parse().unwrap();
+        let live: u64 = fields[14].parse().unwrap();
+        assert!(attempts >= 1, "{flags:?}: {answer}");
+        assert!(accepted >= 1, "{flags:?}: {answer}");
+        assert_eq!(live, 0, "{flags:?}: {answer}");
+        assert!(
+            fields[15..].iter().all(|count| count == "0"),
+            "{flags:?}: no chain before WS-L2.1: {answer}"
+        );
     }
 }
 

@@ -30,6 +30,17 @@ from 0.1.0 on.
   not required; §24 in its conservative form; heap-slot deferred references, borrowed storage and
   speculation inside transactions deferred past M9; coordination at every release; ManyTalk 0.3.0
   at the close; the follow-ups as tabled.
+- Slice M9.0, the vocabulary of M9, nothing of which opens a chain: `--level0=broad` beside
+  `--level0` for `run`, `test`, `serve` and `verify`, read into the session as its Level 0 form
+  (any other value, and the flag in either form given to `build`, a usage error) — under it
+  `RuntimeDiagnostics levelZeroMode` answers `#broad` and `StagedConformance current` says
+  "broader Level 0 (--level0=broad)", while every send runs as under `--level0` until the chain
+  is built —; `RuntimeDiagnostics levelZero`'s record goes on with fourteen chain counts (zero);
+  the chain's record kind, an issue's segment layer, the table's frontier, the mode constant, the
+  three checkpoints of the chain and its stream defaults declared, and the diagnostic
+  `level0ResetPredictor` registered as a placeholder; the stage-8 vocabulary with an empty plan,
+  and the staged-conformance statement's stage-8 rows listed with stage 7's behind the flag. With
+  the flag off, and under `--level0`, nothing changes.
 
 ## [0.2.2] - 2026-11-07
 

@@ -82,17 +82,33 @@ fn refused(args: &[&str], message: &str) {
 fn level0_is_one_session_flag_off_by_default() {
     // ADR-022 A.1, A.3 (slice M8.0; ADR-021 A.2 as amended): restricted Level 0's one entry
     // point is the session flag `--level0`, off by default, `--level0=restricted` its explicit
-    // form; any other value is not built, `--level-0` stays unknown, and `build` refuses it
-    // before the command as after it — each a usage error, exit status 2, before anything runs.
-    // The help of `run`, `test` and `serve` names it. That the commands accept it, and what the
-    // session's mode answers, is `the_image_carries_the_statement_the_binary_prints`.
+    // form; since slice M9.0 (ADR-028 A.2) `--level0=broad` beside them, broader Level 0's; any
+    // other value is a usage error, `--level-0` stays unknown, and `build` refuses the flag in
+    // either form before the command as after it — each a usage error, exit status 2, before
+    // anything runs. The help of `run`, `test` and `serve` names it. That the commands accept
+    // it, and what the session's mode answers, is
+    // `the_image_carries_the_statement_the_binary_prints`.
     for command in ["run", "test", "serve", "verify"] {
-        refused(
-            &[command, "--level0=broad"],
-            "`--level0=broad` is not built",
-        );
+        for value in ["wide", "Broad", ""] {
+            let flag = format!("--level0={value}");
+            refused(
+                &[command, &flag],
+                &format!("`{flag}` is not a form of Level 0"),
+            );
+        }
     }
-    refused(&["--level0=broad", "run"], "`--level0=broad` is not built");
+    refused(
+        &["--level0=wide", "run"],
+        "`--level0=wide` is not a form of Level 0",
+    );
+    refused(
+        &["build", "corpus", "-o", "never.mtimage", "--level0=broad"],
+        "unknown build option `--level0=broad`",
+    );
+    refused(
+        &["--level0=broad", "build", "corpus", "-o", "never.mtimage"],
+        "`--level0` is not a build option",
+    );
     refused(&["run", "--level-0"], "unknown run option `--level-0`");
     refused(&["test", "--level-0"], "unknown test option `--level-0`");
     refused(
@@ -126,7 +142,8 @@ fn level0_primitives_are_diagnostics() {
     // diagnostic — an application that reads it, or turns candidacy off with the third, is outside
     // the whole-execution refinement guarantee (§21.6) —, and they are N.1's three: the session's
     // mode (`RuntimeDiagnostics levelZeroMode`), its counts (`levelZero`) and
-    // `withoutLevelZeroDo:`'s, which slice M8.0 registered as a placeholder for WS-L1.2.
+    // `withoutLevelZeroDo:`'s, which slice M8.0 registered as a placeholder for WS-L1.2 —, and
+    // since slice M9.0 ADR-028 R.1's fourth, `level0ResetPredictor`, a placeholder for WS-L2.3.
     // `StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint` checks the image's
     // side: the methods that declare them are `RuntimeDiagnostics`' readers.
     let tables = [
@@ -141,7 +158,15 @@ fn level0_primitives_are_diagnostics() {
         .collect();
     let mut names: Vec<&str> = level0.iter().map(|entry| entry.name).collect();
     names.sort_unstable();
-    assert_eq!(names, ["level0Mode", "level0Stats", "level0WithoutDo"]);
+    assert_eq!(
+        names,
+        [
+            "level0Mode",
+            "level0ResetPredictor",
+            "level0Stats",
+            "level0WithoutDo"
+        ]
+    );
     for entry in level0 {
         assert_eq!(
             entry.effect,
@@ -226,7 +251,9 @@ fn the_image_carries_the_statement_the_binary_prints() {
     // ADR-022 A.1, A.3 (slice M8.0): `run`, `test`, `serve` and `verify` accept `--level0`
     // under both executors; the session's mode is the record's one fact of the session —
     // `#restricted` with the flag, `#disabled` without —, and nothing speculates yet, so a doit
-    // answers as without it.
+    // answers as without it. Since slice M9.0 (ADR-028 A.2, A.4) `--level0=broad` is accepted
+    // too and answered as `#broad`, the record's 29 fields (R.1); its statement legs are
+    // WS-D9.1's.
     for executor in [&[][..], &["--workers", "2"][..]] {
         let with = |flag: &str, expression: &str| {
             let mut args = vec!["run", flag, "--eval", expression, "--image"];
@@ -240,26 +267,28 @@ fn the_image_carries_the_statement_the_binary_prints() {
             );
             stdout(&output).trim().to_owned()
         };
-        for flag in ["--level0", "--level0=restricted"] {
+        for (flag, mode, printed) in [
+            ("--level0", "#restricted", "restricted Level 0 (--level0)"),
+            (
+                "--level0=restricted",
+                "#restricted",
+                "restricted Level 0 (--level0)",
+            ),
+            (
+                "--level0=broad",
+                "#broad",
+                "broader Level 0 (--level0=broad)",
+            ),
+        ] {
             assert_eq!(with(flag, "3 + 4"), "7", "{executor:?} {flag}");
-            assert_eq!(
-                with(flag, "RuntimeDiagnostics levelZeroMode"),
-                "#restricted"
-            );
-            assert_eq!(
-                with(flag, "StagedConformance current levelZero"),
-                "#restricted"
-            );
+            assert_eq!(with(flag, "RuntimeDiagnostics levelZeroMode"), mode);
+            assert_eq!(with(flag, "StagedConformance current levelZero"), mode);
             assert_eq!(
                 with(flag, "StagedConformance current"),
-                "ManyTalk 0.2.2 (the reference language, stages 1 to 6, restricted Level 0 \
-                 (--level0))"
+                format!("ManyTalk 0.2.2 (the reference language, stages 1 to 6, {printed})")
             );
-            assert_eq!(
-                with(flag, "RuntimeDiagnostics levelZero first"),
-                "#restricted"
-            );
-            assert_eq!(with(flag, "RuntimeDiagnostics levelZero size"), "15");
+            assert_eq!(with(flag, "RuntimeDiagnostics levelZero first"), mode);
+            assert_eq!(with(flag, "RuntimeDiagnostics levelZero size"), "29");
             assert_eq!(
                 with(
                     flag,

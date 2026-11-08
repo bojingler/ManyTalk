@@ -459,6 +459,29 @@ store hooks log a segment's stores), 8 (the code epoch as the chain's metadata d
 (a label per segment); hook 10 holds. The section stays accepted as ADR-022 built it; this note's
 part follows ADR-028's status.
 
+## Amendment (ADR-028: "Level 0 staging" for stage 8, the measured-win rule amended, 2026-11-08)
+
+The owner decided ADR-028's ten questions as recommended on 2026-11-08 (D74), so the note above
+stands as an amendment, to be built by M9's streams: "Level 0 staging" is continued for stage 8 by
+ADR-028 (A–K), broader Level 0 behind `--level0=broad` beside restricted Level 0's `--level0`, off
+by default. **For stage 8 the section's sentence "Both ship only with a measured §34.4 win" reads
+as ADR-028 L.5's rule** (D74, item 2): `--level0=broad` is kept, off by default, when the stage-8
+gate passes and L.5's no-harm criteria hold, the win measured and published but not required, so
+that M9 can close on conformance alone; for stage 7 the sentence stands as ADR-022 G.5 and D49
+applied it. The hooks used: 3 — frames with epochs; in a segment the running frame is *not* the
+record's own: its stack temporaries are restored by the rewind point, and a store into a
+materialised frame's temporary and every block creation stay barriers (ADR-028 C.1) —; 4 — the
+store hooks, captured cells and outer temporaries, log a segment's stores (C.1) —; 8 — the code
+epoch as the chain's metadata dependency (C.3) —; 11 — a label per segment, relabelled at its
+release and discarded at its recovery (B.2, D.3, D.4). Hook 10 holds. The section's part for stage
+8 follows ADR-028's status.
+
+*Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* the flag's value
+(`mt_interp::Level0Form`, `World::level0_form`), the chain's record kind
+`AttemptKind::Level0Chain`, an issue's `Level0Issue.layer`, the table's frontier
+(`Level0Table::frontier`) and the mode constant `Mode::CHAIN`, false on every mode. No hook is
+used yet: under `--level0=broad` every send runs as under `--level0`.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

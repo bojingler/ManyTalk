@@ -142,7 +142,10 @@ class Stage7GateScriptTests(unittest.TestCase):
         self.assertIn("tools/level0_diff.py workloads", step("workloads")[1])
         match = re.search(r"^for stage in ([0-9 ]+); do$", text, re.MULTILINE)
         self.assertIsNotNone(match)
-        self.assertEqual([int(s) for s in match.group(1).split()], sorted(stage_plan.STAGES, reverse=True))
+        # ADR-028 N.1 (slice M9.0): the stage-7 gate keeps checking the plans of stages 7 to 2;
+        # stage 8's is the stage-8 gate's (WS-D9.3), which loops 8..2.
+        self.assertEqual([int(s) for s in match.group(1).split()],
+                         sorted((s for s in stage_plan.STAGES if s <= 7), reverse=True))
         self.assertIn("tools/spec_matrix.py --check", step("statement-matrix")[1])
         dry, gate = step("gate-stage6")[1], step("gate-stage7")[1]
         self.assertIn("--stage 6", dry)

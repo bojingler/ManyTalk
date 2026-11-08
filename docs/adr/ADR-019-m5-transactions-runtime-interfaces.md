@@ -4246,3 +4246,22 @@ slot never exposes a discarded allocation: the undo log restores the slot, and a
 discarded chunk is cleared, weak or strong (rows `R-28.4-01` and `R-28.4-02`,
 `Conformance-Execution.WeakReferencesTest`). Between two attempts, at the retry point, the
 transaction has no attempt and its regions are private again: the next attempt reads afresh.
+
+## Amendment (ADR-028: `Level0Chain`, a fifth mode, the release, R.2's checkpoints, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: `AttemptKind` gains `Level0Chain`,
+the record of a process's chain of segments under `--level0=broad`, held in `Process.attempt` with
+`txn` `None` (ADR-028 B.2); the `Mode` trait gains a fifth implementation, the `Level0Chain` mode,
+and the constant `CHAIN` (B.5); C.3's "the running frame is the attempt's own" does not hold for a
+chain, whose issuing frame is older, so a store into a materialised frame's temporary stays a
+barrier (C.1); J.7's owner-only shortcut for the record's own allocations applies in a chain to the
+innermost layer's label only (C.2); `mt-authority::tm` gains `Tx::release_level0` beside
+`commit_with` (D.3: no tick, always validating the reads made after the chain's first buffered
+write, ordinary versions); the undo log and the layers serve a nontransactional chain, one layer per
+segment; the checkpoints of P gain R.2's three. `TxClass` is unchanged.
+
+*Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):*
+`AttemptKind::Level0Chain`, of which no record is made; `Mode::CHAIN`, false on `Plain`,
+`InAttempt`, `Level0` and `Speculative`; the three checkpoint names `#level0Validated`,
+`#level0Published` and `#level0Recovered`. The mode and `Tx::release_level0` are slice WS-L2.1's.

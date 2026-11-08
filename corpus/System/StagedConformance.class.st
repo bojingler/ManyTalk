@@ -21,11 +21,12 @@ R-21.1-01 to R-21.1-08 of the conformance matrix):
 - levelZero: the session's Level 0 mode (R-21.1-01; ADR-022 A.3) — off by default; one entry
   point, the session flag manytalk --level0, under which the session runs restricted Level 0
   (ADR-022; slices WS-L1.1 to WS-L1.6) and this field answers #restricted, #disabled without it;
-  no class, no application primitive. The boot-time record says #disabled, and
-  current answers it with this field replaced by RuntimeDiagnostics levelZeroMode's answer, the
-  one fact of the statement that is the session's rather than the image's. The stage-7 rows of
-  the matrix are restricted Level 0's (M8), passing behind the flag once the stage-7 gate runs
-  them, the stage-8 rows stay missing (M9);
+  since slice M9.0 #broad under manytalk --level0=broad (ADR-028 A.2, A.4), broader Level 0's
+  form, which runs as restricted until slice WS-L2.1; no class, no application primitive. The
+  boot-time record says #disabled, and current answers it with this field replaced by
+  RuntimeDiagnostics levelZeroMode's answer, the one fact of the statement that is the session's
+  rather than the image's. The stage-7 rows of the matrix are restricted Level 0's (M8), passing
+  behind the flag once the stage-7 gate runs them, the stage-8 rows stay missing (M9);
 - replay: #absent (R-21.1-02; §32) — no manifest, no recording; manytalk run --replay and
   --record are usage errors (M10);
 - become: #refused (R-21.1-03; §28.5) — Object >> become: is defined and refuses before effect
@@ -97,7 +98,8 @@ StagedConformance class >> current [
 	"The staged-conformance statement of this image (ADR-021 A.2), a read-only value, its
 	levelZero field the session's mode as RuntimeDiagnostics levelZeroMode answers it (ADR-022
 	A.3): the boot-time record itself without manytalk --level0, a copy of it with levelZero
-	#restricted under the flag — the one fact of the statement that is the session's."
+	#restricted under the flag, #broad under --level0=broad (ADR-028 A.4) — the one fact of the
+	statement that is the session's."
 	| mode |
 	mode := RuntimeDiagnostics levelZeroMode.
 	mode == Current levelZero ifTrue: [ ^ Current ].
@@ -153,8 +155,8 @@ StagedConformance >> stages [
 { #category : #accessing }
 StagedConformance >> levelZero [
 	"The session's Level 0 mode in the record current answers (§21.1; R-21.1-01; ADR-022 A.3):
-	#disabled without manytalk --level0, #restricted with it; the boot-time record's is
-	#disabled."
+	#disabled without manytalk --level0, #restricted with it, #broad with --level0=broad (ADR-028
+	A.4); the boot-time record's is #disabled."
 	^ levelZero
 ]
 
@@ -209,7 +211,8 @@ StagedConformance >> platforms [
 { #category : #printing }
 StagedConformance >> printOn: aStream [
 	"'ManyTalk 0.2.2 (the reference language, stages 1 to 6, Level 0 disabled)', or under
-	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3)."
+	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3), under --level0=broad
+	'..., broader Level 0 (--level0=broad))' (ADR-028 A.4)."
 	aStream
 		nextPutAll: 'ManyTalk ';
 		nextPutAll: version;
@@ -217,11 +220,11 @@ StagedConformance >> printOn: aStream [
 		print: stages first;
 		nextPutAll: ' to ';
 		print: stages last.
-	levelZero == #restricted
-		ifTrue: [ aStream nextPutAll: ', restricted Level 0 (--level0)' ]
-		ifFalse: [
-			aStream
-				nextPutAll: ', Level 0 ';
-				nextPutAll: levelZero ].
+	levelZero == #restricted ifTrue: [ aStream nextPutAll: ', restricted Level 0 (--level0)' ].
+	levelZero == #broad ifTrue: [ aStream nextPutAll: ', broader Level 0 (--level0=broad)' ].
+	(levelZero == #restricted or: [ levelZero == #broad ]) ifFalse: [
+		aStream
+			nextPutAll: ', Level 0 ';
+			nextPutAll: levelZero ].
 	aStream nextPut: $)
 ]

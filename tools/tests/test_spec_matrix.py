@@ -1,9 +1,9 @@
 """Tests for the staged-conformance statement's check in tools/spec_matrix.py (ADR-021 A.2;
-WS-D7.1; ADR-022 A.3, slice M8.0): the section of docs/conformance.md lists exactly the rows of
-stage 7 — restricted Level 0's, behind the flag: missing, planned or passing —, exactly the rows of
-stage 8 or higher, none of them passing, and exactly the withdrawn rows, and names the statement's
-own rows; the seeded rows include the statement's and R-1-01; and the repository's statement is
-consistent with its matrix."""
+WS-D7.1; ADR-022 A.3, slice M8.0; ADR-028 A.4, slice M9.0): the section of docs/conformance.md lists
+exactly the rows of stages 7 and 8 — Level 0's, behind the flag (restricted's and broader's):
+missing, planned or passing —, exactly the rows of stage 9 or higher, none of them passing, and
+exactly the withdrawn rows, and names the statement's own rows; the seeded rows include the
+statement's and R-1-01; and the repository's statement is consistent with its matrix."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def matrix(**overrides: dict) -> dict[str, dict]:
     return rows
 
 
-def section(flag=("F-34.3-191",), later=("F-34.3-127", "F-34.3-199"),
+def section(flag=("F-34.3-191", "F-34.3-127"), later=("F-34.3-199",),
             withdrawn=("E-33.6-13", "R-4.22.11-01"), rows=ROWS,
             flag_heading=spec_matrix.FLAG_ROWS_HEADING, later_heading=spec_matrix.LATER_ROWS_HEADING,
             withdrawn_heading=spec_matrix.WITHDRAWN_ROWS_HEADING) -> str:
@@ -70,58 +70,72 @@ class StatementCheckTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("has no section", problems[0])
         problems = spec_matrix.check_statement(matrix(), section(later_heading="### Other rows"))
-        self.assertTrue(any("has no list" in p and "stages 8 and 9" in p for p in problems), problems)
+        self.assertTrue(any("has no list" in p and "of stage 9" in p for p in problems), problems)
         problems = spec_matrix.check_statement(matrix(), section(flag_heading="### Rows of stage 7"))
-        self.assertTrue(any("has no list" in p and "stage 7, passing behind the flag" in p
+        self.assertTrue(any("has no list" in p and "stages 7 and 8, passing behind the flag" in p
                             for p in problems), problems)
         problems = spec_matrix.check_statement(matrix(), section(withdrawn_heading="### Gone"))
         self.assertTrue(any("has no list" in p and "withdrawn" in p for p in problems), problems)
 
     def test_the_later_rows_list_matches_the_matrix(self):
-        problems = spec_matrix.check_statement(matrix(), section(later=("F-34.3-127",)))
-        self.assertEqual(problems, [f"the statement does not list the stage 8 or higher row F-34.3-199 under "
+        problems = spec_matrix.check_statement(matrix(), section(later=()))
+        self.assertEqual(problems, [f"the statement does not list the stage 9 or higher row F-34.3-199 under "
                                     f"{spec_matrix.LATER_ROWS_HEADING!r}"])
         problems = spec_matrix.check_statement(
-            matrix(), section(later=("F-34.3-127", "F-34.3-199", "F-34.3-001")))
+            matrix(), section(later=("F-34.3-199", "F-34.3-001")))
         self.assertEqual(len(problems), 2, problems)
-        self.assertIn("but the matrix has no such stage 8 or higher row", problems[0])
+        self.assertIn("but the matrix has no such stage 9 or higher row", problems[0])
         self.assertIn("but the row is passing", problems[1])
         problems = spec_matrix.check_statement(
-            matrix(), section(later=("F-34.3-127", "F-34.3-199", "F-34.3-199")))
+            matrix(), section(later=("F-34.3-199", "F-34.3-199")))
         self.assertEqual(problems, [f"the statement lists F-34.3-199 twice under {spec_matrix.LATER_ROWS_HEADING!r}"])
         # A later row that turns passing must leave the statement (and the stage it is listed at).
-        turned = matrix(**{"F-34.3-127": entry("F-34.3-127", 8, "passing")})
+        turned = matrix(**{"F-34.3-199": entry("F-34.3-199", 9, "passing")})
         problems = spec_matrix.check_statement(turned, section())
-        self.assertEqual(problems, ["the statement lists F-34.3-127 as left out but the row is passing"])
-        # A row re-staged to 8 must enter it.
-        restaged = matrix(**{"F-34.3-001": entry("F-34.3-001", 8, "missing")})
+        self.assertEqual(problems, ["the statement lists F-34.3-199 as left out but the row is passing"])
+        # A row re-staged to 9 must enter it.
+        restaged = matrix(**{"F-34.3-001": entry("F-34.3-001", 9, "missing")})
         problems = spec_matrix.check_statement(restaged, section())
         self.assertEqual(len(problems), 1)
-        self.assertIn("does not list the stage 8 or higher row F-34.3-001", problems[0])
+        self.assertIn("does not list the stage 9 or higher row F-34.3-001", problems[0])
+        # ADR-028 A.4 (slice M9.0): a stage-8 row is no longer left out; listed with the later
+        # rows it is in the wrong list.
+        problems = spec_matrix.check_statement(
+            matrix(), section(flag=("F-34.3-191",), later=("F-34.3-127", "F-34.3-199")))
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("does not list the stage 7 or 8 row F-34.3-127", problems[0])
+        self.assertIn("lists F-34.3-127 under", problems[1])
+        self.assertIn("no such stage 9 or higher row", problems[1])
 
-    def test_the_stage7_rows_are_listed_apart_and_may_pass_behind_the_flag(self):
+    def test_the_flag_rows_are_listed_apart_and_may_pass_behind_the_flag(self):
         # ADR-022 A.3 (slice M8.0): the rows of stage 7 have their own list, each missing, planned
         # or passing — passing behind the flag once the stage-7 gate ingests them —, and belong to
-        # no other list.
+        # no other list. ADR-028 A.4 (slice M9.0): stage 8's rows, broader Level 0's behind
+        # `--level0=broad`, join that list under the same rule.
         for status in spec_matrix.FLAG_ROW_STATUSES:
-            gated = matrix(**{"F-34.3-191": entry("F-34.3-191", 7, status)})
+            gated = matrix(**{"F-34.3-191": entry("F-34.3-191", 7, status),
+                              "F-34.3-127": entry("F-34.3-127", 8, status)})
             self.assertEqual(spec_matrix.check_statement(gated, section()), [], status)
         failing = matrix(**{"F-34.3-191": entry("F-34.3-191", 7, "failing")})
         self.assertEqual(spec_matrix.check_statement(failing, section()),
                          ["the statement lists F-34.3-191 as passing behind the flag but the row is failing"])
-        problems = spec_matrix.check_statement(matrix(), section(flag=()))
-        self.assertEqual(problems, [f"the statement does not list the stage 7 row F-34.3-191 under "
+        failing = matrix(**{"F-34.3-127": entry("F-34.3-127", 8, "failing")})
+        self.assertEqual(spec_matrix.check_statement(failing, section()),
+                         ["the statement lists F-34.3-127 as passing behind the flag but the row is failing"])
+        problems = spec_matrix.check_statement(matrix(), section(flag=("F-34.3-127",)))
+        self.assertEqual(problems, [f"the statement does not list the stage 7 or 8 row F-34.3-191 under "
                                     f"{spec_matrix.FLAG_ROWS_HEADING!r}"])
         problems = spec_matrix.check_statement(
-            matrix(), section(flag=(), later=("F-34.3-191", "F-34.3-127", "F-34.3-199")))
+            matrix(), section(flag=("F-34.3-127",), later=("F-34.3-191", "F-34.3-199")))
         self.assertEqual(len(problems), 2, problems)
-        self.assertIn("does not list the stage 7 row F-34.3-191", problems[0])
+        self.assertIn("does not list the stage 7 or 8 row F-34.3-191", problems[0])
         self.assertIn("lists F-34.3-191 under", problems[1])
-        self.assertIn("no such stage 8 or higher row", problems[1])
-        problems = spec_matrix.check_statement(matrix(), section(flag=("F-34.3-191", "F-34.3-127")))
-        self.assertEqual(problems, [f"the statement lists F-34.3-127 under {spec_matrix.FLAG_ROWS_HEADING!r} "
-                                    f"but the matrix has no such stage 7 row"])
-        self.assertEqual((spec_matrix.FLAG_STAGE, spec_matrix.STATEMENT_STAGE), (7, 8))
+        self.assertIn("no such stage 9 or higher row", problems[1])
+        problems = spec_matrix.check_statement(
+            matrix(), section(flag=("F-34.3-191", "F-34.3-127", "F-34.3-199"), later=()))
+        self.assertIn(f"the statement lists F-34.3-199 under {spec_matrix.FLAG_ROWS_HEADING!r} "
+                      f"but the matrix has no such stage 7 or 8 row", problems)
+        self.assertEqual((spec_matrix.FLAG_STAGES, spec_matrix.STATEMENT_STAGE), ((7, 8), 9))
 
     def test_the_withdrawn_list_matches_the_matrix(self):
         problems = spec_matrix.check_statement(matrix(), section(withdrawn=("E-33.6-13",)))
@@ -144,9 +158,9 @@ class StatementCheckTests(unittest.TestCase):
         sec = spec_matrix.statement_section(text)
         self.assertIsNotNone(sec)
         self.assertNotIn("F-34.3-999", sec)
-        self.assertEqual(spec_matrix.listed_ids(sec, spec_matrix.FLAG_ROWS_HEADING), ["F-34.3-191"])
-        self.assertEqual(spec_matrix.listed_ids(sec, spec_matrix.LATER_ROWS_HEADING),
-                         ["F-34.3-127", "F-34.3-199"])
+        self.assertEqual(spec_matrix.listed_ids(sec, spec_matrix.FLAG_ROWS_HEADING),
+                         ["F-34.3-191", "F-34.3-127"])
+        self.assertEqual(spec_matrix.listed_ids(sec, spec_matrix.LATER_ROWS_HEADING), ["F-34.3-199"])
         self.assertEqual(spec_matrix.listed_ids(sec, spec_matrix.WITHDRAWN_ROWS_HEADING),
                          ["E-33.6-13", "R-4.22.11-01"])
         self.assertIsNone(spec_matrix.listed_ids(sec, "### Nothing"))

@@ -879,8 +879,14 @@ sends considered for an attempt, `attempts` those issued, `accepted`, `dropped` 
 causes: a guard, an exception, a moved code epoch, a cancellation, a resource refusal), `helped` and
 `waited` the observations that ran an attempt themselves or waited for one, `rewinds`, `suppressed`
 the predictor's suppressions and `liveAttempts` —, every count 0 without the flag, read generically
-(an element a later runtime appends as `field16`). Counts only, implementation observations outside
-the refinement guarantee (§21.6): the page shows them while the mode is `restricted`, and decides
+(an element a later runtime appends as `field16`). Since slice M9.0 (ADR-028 R.1) the mode is also
+`broad` under `--level0=broad`, and broader Level 0's fourteen chain counts follow under their
+names — `segments`, `released`, `recovered`, `recoveredByInterference`, `recoveredByDrop`,
+`recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation`, `recoveredByExhaustion`,
+`storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` —, each 0
+until slice WS-L2.1, a later element appearing as `field30`. Counts only, implementation
+observations outside the refinement guarantee (§21.6): the page shows them while the mode is
+`restricted` (not yet under `broad`: the page's Level 0 line tests that mode alone), and decides
 nothing with them. Asking is a barrier of the session's own process: its live attempts are resolved
 first (ADR-022 E.1 row 12). Since slice WS-L1.2 `diag.attempts` lists the live speculative attempts
 beside the transactions: a record of `kind` `level0` holds a transaction's seventeen fields — the

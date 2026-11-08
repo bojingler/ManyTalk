@@ -5,7 +5,7 @@
 ``conformance/matrix.toml``: the facility the row exercises, the test form, the corpus package,
 what blocks it, the streams that unblock it (primary first) and a sketch of the assertion
 (docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M, stage 5's from
-ADR-019 Q, stage 6's from ADR-020 R, stage 7's from ADR-022 K). This tool
+ADR-019 Q, stage 6's from ADR-020 R, stage 7's from ADR-022 K, stage 8's from ADR-028 N). This tool
 checks that the two files agree and that every entry is well formed against the stage's
 vocabulary (``STAGES``)::
 
@@ -24,15 +24,17 @@ nothing, ADR-018 M.1) — every declared companion listed in the matrix, every l
 declared. A stage that names runtime-internal checkpoints (stage 3: the actor
 checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I; stage 5:
 those of ADR-019 P; stage 6: those of ADR-020 P with the earlier ones its interleavings bind;
-stage 7: those of ADR-022 N.2 with the earlier ones its interleavings bind) accepts only those in
-``checkpoints``. A stage's vocabulary may also name boolean flags an entry carries when true
-(``flags``; stage 6: ``m6b``, ADR-020 J.5's nine rows that need a member executed before its
-predecessor's establishment, which round 2 makes pass; stage 7: ``level0``, a row that runs only
-under the session flag, and ``deterministic``, an interleaving leg that needs ``--reference
---level0``, ADR-022 K.1); any other value is malformed. A stage's ``forms`` are the four of
-``FORMS`` unless its vocabulary says otherwise (stage 7: ``sunit``, ``interleaving``,
+stage 7: those of ADR-022 N.2 with the earlier ones its interleavings bind; stage 8: stage 7's with
+ADR-028 R.2's three) accepts only those in ``checkpoints``. A stage's vocabulary may also name
+boolean flags an entry carries when true (``flags``; stage 6: ``m6b``, ADR-020 J.5's nine rows that
+need a member executed before its predecessor's establishment, which round 2 makes pass; stage 7:
+``level0``, a row that runs only under the session flag, and ``deterministic``, an interleaving leg
+that needs ``--reference --level0``, ADR-022 K.1; stage 8: those two and ``broad``, a row that runs
+only under ``--level0=broad``, ADR-028 N.1); any other value is malformed. A stage's ``forms`` are
+the four of ``FORMS`` unless its vocabulary says otherwise (stage 7: ``sunit``, ``interleaving``,
 ``rust-harness`` and ``differential``, a test that runs its workload with and without Level 0 and
-compares, ADR-022 F.2).
+compares, ADR-022 F.2; stage 8: the four of ``FORMS``, ``differential`` and ``trace``, a test whose
+verdict is the trace check's, ADR-028 K.2).
 The stage-4 plan was committed empty by slice M4.0 (ADR-018 N); WS-D4 planned every row in round
 1, with the test skeletons of the conformance packages. The stage-5 plan was committed empty by
 slice M5.0 (ADR-019 A.7, Q.5), for WS-D5 to fill in M5's round 1; the stage-6 plan by slice M6.0
@@ -41,7 +43,8 @@ to skip until the slices of ADR-020 S it names had merged — all of them run si
 WS-D6's round 2 reviewed every ambiguity entry, each now "Settled" or "Open". The stage-7 plan was
 committed empty by slice M8.0 (ADR-022 K.1, K.2, L.3); WS-D8.1 planned its two rows in M8's round
 1, with the skeletons of Conformance-LevelZero, each test skipping until the slices it names have
-merged.
+merged. The stage-8 plan was committed empty by slice M9.0 (ADR-028 N.1, N.2, O.3), for WS-D9.1 to
+plan its eight rows with their skeletons in M9's round 1.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -76,8 +79,9 @@ OPTIONAL = ("orders", "checkpoints", "injection", "companions", "ambiguity")
 @dataclass(frozen=True)
 class Vocabulary:
     """What a stage's plan entries may name: ``flags`` are the stage's boolean fields, present
-    only when true (stage 6's ``m6b``, stage 7's ``level0`` and ``deterministic``); ``forms`` the
-    test forms its rows may take (``FORMS`` unless the stage says otherwise)."""
+    only when true (stage 6's ``m6b``, stage 7's ``level0`` and ``deterministic``, stage 8's those
+    two and ``broad``); ``forms`` the test forms its rows may take (``FORMS`` unless the stage says
+    otherwise)."""
 
     stage: int
     facilities: tuple[str, ...]
@@ -223,6 +227,35 @@ STAGES: dict[int, Vocabulary] = {
         ),
         flags=("level0", "deterministic"),
         forms=("sunit", "interleaving", "rust-harness", "differential"),
+    ),
+    # ADR-028 N.1 (slice M9.0): the broader Level 0 rows of M9 (stage 8), the work streams of its
+    # rounds (O.2), stage 7's fifteen checkpoints with R.2's three of the chain, the flags `level0`
+    # and `deterministic` with `broad` (the row runs only under `--level0=broad`), and the forms
+    # of FORMS — `fault-injection` among them, which row 6 of §27.6.10 needs (X-27.6.10-06,
+    # F-34.3-142) — with stage 7's `differential` and the new `trace`, a test whose verdict is
+    # the trace check's (K.2). Slice M9.0 committed the plan empty; WS-D9.1 plans the eight rows
+    # with their skeletons in M9's round 1.
+    8: Vocabulary(
+        stage=8,
+        facilities=(
+            "level0-segments", "level0-tracking", "level0-recovery", "level0-prefix",
+            "level0-coordination", "level0-resources", "level0-views", "level0-fallback",
+            "level0-statement",
+        ),
+        packages=(
+            "Conformance-LevelZero", "Conformance-Exhaustion", "Examples-ProgrammingModel",
+            "Conformance-Statement", RUST_PACKAGE,
+        ),
+        streams=("WS-L", "WS-D9", "WS-P6"),
+        checkpoints=(
+            "level0Issued", "level0Started", "level0Completed", "level0Resolving",
+            "level0Accepted", "level0Dropped", "level0Rewound", "childAccepted", "leaseGranted",
+            "leaseReturned", "atomicEntered", "scopeJoinParked", "awaitOutcomeParked",
+            "sharedWriteBeforeAcceptance", "scopeForkBeforeAcceptance", "level0Validated",
+            "level0Published", "level0Recovered",
+        ),
+        flags=("level0", "deterministic", "broad"),
+        forms=FORMS + ("differential", "trace"),
     ),
 }
 

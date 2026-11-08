@@ -1846,3 +1846,171 @@ proposed", "All as recommended"). So:
     items to a later platform round; the Level 0 levers to a round after 0.3.0.
 
 The stream defaults and the corpus choices stand as listed above.
+
+## Implementation notes (M9.0)
+
+Slice M9.0 (O.3, "Slice M9.0, the vocabulary") on main f1f88c18 (D74), the commit every round-1
+stream branches from — nothing of it opens a chain. With the flag off, and under `--level0` and
+`--level0=restricted`, every path is 0.2.2's; `--level0=broad` is new and runs as `restricted` until
+slice WS-L2.1. What landed, with the exact names as registered:
+
+- **The flag (A.2).** `crates/manytalk/src/cli.rs`'s `parse_runtime_flag` maps `--level0` and
+  `--level0=restricted` to `Level0Form::Restricted` and `--level0=broad` to `Level0Form::Broad`, for
+  the global position, `run`, `test`, `serve` and `verify` (`--fixpoint`); any other value is a
+  usage error, exit status 2 with the usage text ("`--level0=wide` is not a form of Level 0:
+  `--level0` (`--level0=restricted`) or `--level0=broad` (ADR-022 A.1, ADR-028 A.2)"), `--level-0`
+  stays unknown, and `build` refuses the flag in either form ("unknown build option
+  `--level0=broad`" after the command, "`--level0` is not a build option: …" before it). The help
+  of the global options, `run`, `test`, `serve` and `verify` names `--level0=broad`.
+  `RuntimeOptions.level0: mt_interp::Level0Form` (default `Off`), set into the world by
+  `Session::over_with` through `World::set_level0_form`.
+- **The form (A.2, A.6).** `mt_interp::level0::Level0Form { Off = 0, Restricted = 1, Broad = 2 }`
+  (`#[repr(u8)]`, `Default` `Off`), re-exported as `mt_interp::Level0Form`, with `ALL`,
+  `is_on()`, `symbol()` (`disabled`, `restricted`, `broad`) and `from_u8`; the world's
+  `level0: AtomicU8`, read by `World::level0_form()` (one relaxed load) and by `World::level0()`,
+  which
+  answers whether the byte is not `Off`'s (`level0_form().is_on()`) — so `run_for`,
+  `Interpreter::step` and `Interpreter::send`, which test `level0()`, dispatch both forms to the
+  `Level0` mode and every send under `broad` behaves as under `restricted`.
+  `World::set_level0(bool)` stays (on is `Restricted`), M8's tests calling it;
+  `World::set_level0_form(Level0Form)` is the session's setter. `level0::mode_name(Level0Form)`
+  answers the symbol, so `level0Mode` and `level0Stats`' first field answer `#broad` under the flag.
+- **The chain's declarations (B.2–B.5, B.7).** `mt_process::AttemptKind::Level0Chain`, of which no
+  record is made; `mt_process::Level0Issue.layer: u8` (0, read by nothing);
+  `Level0Table.frontier: AtomicU8` with `Level0Table::frontier() -> u8` and
+  `Level0Table::set_frontier(slot: u8)`, the owner's alone, 0 at rest (the value's exact meaning,
+  D.5's slot of the first unreleased segment, is WS-L2.1's to fix);
+  `mt_interp::transactions::Mode::CHAIN`, a trait constant defaulting to `false`, so `false` on
+  `Plain`, `InAttempt`, `Level0` and `Speculative`; `mt_interp::level0::LEVEL0_CHAIN_ENTRIES`
+  (`usize`, 4096) and `LEVEL0_CHAIN_STEPS` (`u64`, 65 536, 64 times `mt_sched::DEFAULT_QUANTUM`),
+  read by nothing.
+- **Checkpoints, counters, primitive (R.1–R.3).** `mt_interp::level0::VALIDATED`
+  (`level0Validated`), `PUBLISHED` (`level0Published`) and `RECOVERED` (`level0Recovered`),
+  appended to `CHECKPOINTS`, now `[&str; 10]` — N.2's seven keep their indices, which a
+  `Level0Checkpoint` frame names —, arrived at by nothing. `Level0Counters` gains fourteen
+  `AtomicU64`s after `live_attempts` — `segments`, `released`, `recovered`,
+  `recovered_by_interference`, `recovered_by_drop`, `recovered_by_epoch`, `recovered_by_authority`,
+  `recovered_by_cancellation`, `recovered_by_exhaustion`, `stores_logged`, `shared_reads`,
+  `shared_writes`, `writes_released`, `resolved_by_bound` —, `Level0Counters::COUNTS` (28) and
+  `FIELDS: [&str; 29]` with R.1's names (`segments` … `resolvedByBound`); `snapshot()` answers
+  `[u64; COUNTS]`, so `RuntimeDiagnostics levelZero` answers 29 fields, the new ones 0. The kernel
+  table gains `level0ResetPredictor` (`Diagnostics`, `TxClass::Diagnostic`, `L0Class::Guard`), the
+  always-failing `not_implemented`, a **Placeholder** row in `corpus/PRIMITIVES.md` without its
+  façade `RuntimeDiagnostics class >> resetLevelZeroPredictor` (departure 6); the kernel table has
+  184 rows, the session's registry 255, of them 31 diagnostics.
+- **The corpus.** `RuntimeDiagnostics`' class comment and its `levelZeroMode` and `levelZero`
+  comments (`#broad`, the 29 fields); `StagedConformance >> printOn:` says "broader Level 0
+  (--level0=broad)" under `#broad`, and `current` answers the copy with `#broad` as with
+  `#restricted` (no code change: it compares with `levelZeroMode`); `corpus/README.md`.
+- **The tools and the plan (A.4, N.1).** `tools/spec_matrix.py`: `FLAG_STAGES = (7, 8)`,
+  `STATEMENT_STAGE = 9`, `FLAG_ROWS_HEADING` "The rows of stages 7 and 8, passing behind the flag"
+  and `LATER_ROWS_HEADING` "The rows of stage 9" (`FLAG_STAGE` is gone); `docs/conformance.md`'s
+  lists split accordingly, each stage-8 bullet "(stage 8, behind `--level0=broad`)", the eight rows
+  `missing`. `tools/stage_plan.py`'s `STAGES[8]`: N.1's nine facilities, five packages, the streams
+  `WS-L`, `WS-D9`, `WS-P6`, stage 7's fifteen checkpoints and R.2's three, the flags `level0`,
+  `deterministic`, `broad`, the forms `FORMS` + `differential`, `trace`;
+  `conformance/stage8-plan.toml` committed empty, so `stage_plan.py --stage 8 --check` reports the
+  eight rows unplanned (exit 1, as the stage-7 plan did after M8.0). Pins: `test_stage_plan.py`
+  (stages 2 to 8, `CommittedStage8PlanTests`), `test_stage7_gate.py` (the stage-7 gate's loop
+  stays 7..2), `test_spec_matrix.py` (the new lists).
+- **The amendments** (the list above) as dated notes "Amendment (ADR-028: …, 2026-11-08)" in
+  ADR-001, ADR-002, ADR-006 (the measured-win sentence read for stage 8 as L.5's rule, D74 item
+  2), ADR-011 (with a follow-up line under its "Fix notes (WS-K11, M8)"), ADR-015, ADR-018 to
+  ADR-024, ADR-026 and ADR-027; `docs/development.md`'s command rows, `docs/roadmap.md`'s M9
+  paragraph, `CHANGELOG.md`, `docs/web-tools.md`'s `diag.levelZero` paragraph and
+  `corpus/README.md`. `README.md` is untouched.
+
+**Departures from O.3 and the sections it names**, each decided conservatively:
+
+1. `LEVEL0_CHAIN_ENTRIES` and `LEVEL0_CHAIN_STEPS` live in `mt_interp::level0` beside the other
+   stream defaults (O.3 names no crate); `Level0Form` there too, re-exported at the crate's root.
+2. `World::set_level0(bool)` is kept beside `set_level0_form`: A.2 names only the two readers, and
+   M8's tests set the switch with it. `World::level0()` compares the byte with `Off`'s rather than
+   decoding the form — the same one load and test as M8's bool, since only a form's byte is
+   stored.
+3. The frontier is an `AtomicU8` behind two accessors, since the table is shared through an `Arc`;
+   B.2's `first_write` mark of the record is not declared (O.3 does not list it; it is the
+   release's, WS-L2.1's).
+4. R.2's three checkpoints are appended to `CHECKPOINTS` rather than kept apart, so that a
+   `Level0Checkpoint` frame can hold at any of them (`level0_push_checkpoint` finds a name by its
+   index there); the stage-7 vocabulary keeps its fifteen.
+5. Minimal pin changes in other streams' files, so that `check.sh` stays green and the suite under
+   `--level0=broad` answers `restricted`'s outcomes: `Level0Case >> requireLevelZero` admits
+   `#broad` and `Level0Case class >> fields` lists the 29 names; `Level0DiagnosticsTest`'s record
+   size and mode; `StagedConformanceTest`'s mode set, its printString leg for `#broad` and the
+   record's 29; `ToolSession class >> levelZeroFieldNames` with R.1's names (else the new fields
+   would show as `field16` to `field29`, which `ToolSessionTest`'s exact key list refuses) and that
+   test's keys; `statement.rs`'s refusals (other values; `build` with `broad`), the record's size,
+   the fourth `level0` primitive, and one loop over the three forms in
+   `the_image_carries_the_statement_the_binary_prints`. WS-D9.1 writes the statement's new legs.
+6. `level0ResetPredictor` has no façade yet (M8.0's departure 9's reason: a façade over an
+   always-failing primitive makes the image use it, which R-21.1-04's test refuses).
+7. `docs/conformance.md`: the lists, their check's paragraph and the Level 0 row's two factual
+   cells only; the statement's opening paragraph ("Broader Level 0 (stage 8) is left out …") and
+   `R-21.1-01`'s text are WS-D9.1's. A.4's "a stage-8 row's note naming `--level0=broad`" is in
+   the bullets; `check_statement` does not enforce it.
+8. N.5's `manytalk test --level0=broad --filter Conformance-LevelZero` legs of `scripts/check.sh`
+   are not added (`scripts/*` is WS-D9's).
+9. *Found, not changed:* the processes page's Level 0 line (`web/mt-processes.js`,
+   `describeLevelZero`, and its embedded copy) shows only when `diag.levelZero`'s mode is
+   `restricted`, so under `serve --level0=broad` the page shows no Level 0 line, against O.2's "the
+   web tools … need no change" — a WS-E change for the integrator to place (a slice of round 1 or
+   WS-H5.1's documents); `docs/web-tools.md` says so.
+
+**What round 1 inherits.** `World::level0()` is true under both forms, so every path of restricted
+Level 0 runs under `broad`; WS-L2.1's `Level0Chain` dispatch goes inside `run_level0`, on
+`World::level0_form() == Level0Form::Broad` and the process's open chain, and the flag-off branch of
+`run_for` stays as it is. `CHECKPOINTS[7..10]` are the chain's three, which `level0_push_checkpoint`
+already accepts. `RuntimeDiagnostics levelZero` has 29 fields; `level0_costs` and `level0_diff.py`
+read fields 2 to 15 by index and are unaffected. `Level0Case >> requireLevelZero` runs the stage-7
+tests under `--level0=broad` too, so WS-D9.1's stage-8 skeletons need a check of their own that
+skips unless the mode is `#broad`. `stage_plan.py --stage 8 --check` exits 1 until WS-D9.1 plans the
+eight rows, and `test_stage_plan.py`'s `CommittedStage8PlanTests` pins the empty plan, which D9.1
+replaces.
+
+**Verification** (on the slice's release binaries built from 5bb7541b, against an export of f1f88c18
+built and run the same way, each image built by its own binary): `scripts/check.sh` green under the
+measuring lock (00:57–01:17). The SUnit suite, per configuration, base against slice, identical per
+test in the results files (`--coverage`):
+
+| Build, flag | Reference | Parallel (15 workers) |
+|---|---|---|
+| plain, off | 1817: 1726 passed, 91 skipped (both) | 1817: 1726 passed, 91 skipped (both) |
+| plain, `--level0` | 1773 passed, 44 skipped (both) | 1773 passed, 44 skipped (both) |
+| plain, `--level0=broad` (slice) | 1773 passed, 44 skipped, per test `--level0`'s | the same |
+| fault injection, off | 1770 passed, 47 skipped (both) | 1770 passed, 47 skipped (both) |
+| fault injection, `--level0` | 1817 passed (both) | 1817 passed (both) |
+| fault injection, `--level0=broad` (slice) | 1817 passed, per test `--level0`'s | the same |
+
+The slice adds no SUnit test; its cargo tests are `mt-process`'s
+`level0::tests::the_chain_vocabulary_is_declared_and_inert`, `mt-interp`'s
+`level0::tests::the_vocabulary_of_adr_028_is_declared_and_inert` (and the updated
+`the_vocabulary_of_n_1_and_n_2`), `manytalk`'s
+`tests/level0.rs::broad_answers_its_mode_and_speculates_as_restricted_until_the_chain_is_built`, and
+the tool tests `test_stage_plan.py`'s `CommittedStage8PlanTests` (two) and `test_spec_matrix.py`'s
+renamed `test_the_flag_rows_are_listed_apart_and_may_pass_behind_the_flag` and widened
+`test_the_later_rows_list_matches_the_matrix`; `cli.rs`'s and `statement.rs`'s level0 tests cover
+the third form. `manytalk verify corpus <image> --fixpoint --parallel` on the slice's image: 6964
+methods, 7861 blocks, 0 differences, as on the base's, and the same under `--level0=broad`;
+`manytalk inspect`: runtime layout 10, 580 classes, 6964 methods, 254 primitives used, as on the
+base (the placeholder is used by nothing). `manytalk --version` unchanged:
+`manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 10)`.
+`run --level0=broad --eval '3 + 4'` answers 7 under both executors,
+`RuntimeDiagnostics levelZeroMode` `#broad` under it, `#restricted` under `--level0` and
+`--level0=restricted`, `#disabled` without; `StagedConformance current` prints "ManyTalk 0.2.2 (the
+reference language, stages 1 to 6, broader Level 0 (--level0=broad))"; `--level0=wide`,
+`--level0=Broad`, `--level0=`, `--level-0`, `build … --level0=broad` and `--level0=broad build …`
+exit with status 2 and the usage text.
+
+**Costs** (O.3's *Verifies*; one hold of the measuring lock, 01:18–01:22, on the release machine,
+quiet by the owner's rule before each pairing — readings of 4.4, 4.4 and 4.8 %, and of 6.8, 4.9 and
+5.3 % just after them —; release builds of the base, an export of f1f88c18, and of the slice,
+5bb7541b, each image built by its own binary). The `Plain` loop of slice M5.0's bench (the whole
+command: start, image load and 10⁶ iterations of the dispatch-bound loop), the two builds
+alternating, 7 runs each, medians: 2759 ms for the base against 2713 ms for the slice on their own
+images (−1.7 %), 2753 against 2707 ms with both binaries over the base's image (−1.7 %), 2742
+against 2705 ms over the slice's (−1.3 %). So the slice costs the loop nothing at L0: `run_for`'s
+test per quantum is one byte compared with `Off`'s, as M8's bool was tested, and the new constants
+compile away; the difference, of one sign in the three pairings and inside the spread this bench
+shows within one build (2 to 6 %, M8.0's notes), is the two builds' placement, not code on the loop.
+WS-P6.1 measures both layouts.

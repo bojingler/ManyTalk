@@ -250,7 +250,9 @@ struct Counts {
 }
 
 impl Counts {
-    fn of(counts: [u64; 14]) -> Counts {
+    /// N.1's fourteen counts of a snapshot; since slice M9.0 the chain counters follow them
+    /// (ADR-028 R.1), zero here.
+    fn of(counts: [u64; mt_interp::level0::Level0Counters::COUNTS]) -> Counts {
         Counts {
             candidates: counts[0],
             attempts: counts[1],

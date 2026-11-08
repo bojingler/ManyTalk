@@ -8542,3 +8542,19 @@ WS-N1.1's (ADR-024 B.3), and the release gate's Windows run itself WS-N2.1's.
   and 1b; step 5's machine named by `tools/machine.py` and "not the release machine (D39)"; every
   summary naming `rustc --version`. macOS keeps J.1's perl runner and its commands unchanged
   (ADR-024 "Implementation notes of slice N1.2").
+
+## Amendment (ADR-028: the statement of 0.3, the gate's step 1c, both layouts, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: A.2's statement becomes 0.3's
+(ADR-028 A.4) — with `--level0=broad` the session runs broader Level 0 (stage 8), off by default —,
+with `R-21.1-01`'s text and tests (slice WS-D9.1); J.1's gate gains step 1c, the stage-8 gate, and
+the statement's `broad` leg (N.4; slice WS-D9.3); E's checks hold with the flag off at both layouts,
+L0 and L1 (L.4).
+
+*Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* the statement's
+mechanical part, as slice M8.0 made 0.2's — `--level0=broad` accepted and answered
+(`RuntimeDiagnostics levelZeroMode` `#broad`, `StagedConformance current` printing "broader Level 0
+(--level0=broad)"), `tools/spec_matrix.py`'s `FLAG_STAGES = (7, 8)` and `STATEMENT_STAGE = 9` with
+the lists split, "The rows of stages 7 and 8, passing behind the flag" and "The rows of stage 9" —;
+the statement's text is WS-D9.1's.

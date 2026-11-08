@@ -3031,7 +3031,7 @@ tests in their notes.
 
 | Left out of 0.2 | Specification | Rejected before effect | Test | Expected in |
 |---|---|---|---|---|
-| Level 0: broader Level 0 (stage 8) — segments, conditional views, the irrevocable prefix, fallback —, and restricted Level 0 (stage 7, deferred references) without the flag | §21–26, §16.7.14 | off by default; one entry point, the session flag; no class, no application primitive (ADR-022 A.3, slice WS-D8.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), while any other value of it (`broad`, M9's) and `build --level0` are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts and a block's extent without candidacy; `StagedConformance current levelZero` answers `#disabled` without the flag and `#restricted` with it, and without it every count is 0 (F.6); the stage-7 rows are restricted Level 0's, passing behind the flag (listed below), the stage-8 rows stay `missing` in the matrix | `R-21.1-01` ("Level 0 off by default, behind `--level0`"): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag) and `statement.rs` (the flag's forms and refusals, the session's mode under both executors, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind the flag), M9 (stage 8) |
+| Level 0: broader Level 0 (stage 8) — segments, conditional views, the irrevocable prefix, fallback —, and restricted Level 0 (stage 7, deferred references) without the flag | §21–26, §16.7.14 | off by default; one entry point, the session flag; no class, no application primitive (ADR-022 A.3, slice WS-D8.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), and since slice M9.0 `--level0=broad` beside it, broader Level 0, which behaves as restricted until slice WS-L2.1 (ADR-028 A.2; the statement's text for it is slice WS-D9.1's), while any other value of it and `build --level0` in either form are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts and a block's extent without candidacy; `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with it and `#broad` with `--level0=broad`, and without it every count is 0 (F.6); the stage-7 rows are restricted Level 0's, passing behind the flag (listed below), the stage-8 rows broader Level 0's, listed with them and `missing` in the matrix | `R-21.1-01` ("Level 0 off by default, behind `--level0`"): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag) and `statement.rs` (the flag's forms and refusals, the session's mode under both executors, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind the flag), M9 (stage 8) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
 | Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` that is not `MessageNotUnderstood` —, its comment citing §28.5 (an optional facility ManyTalk does not provide; a parcel may, under its own ADR); the receiver and the argument are as they were | `R-21.1-03`: `StagedConformanceTest` (the method was added by D7.1 in WS-C8.1's form) | M10 (if ever) |
 | Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s: loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only — the opt-in grant of one directory to `manytalk serve` (D37, question 9), into which the browser's edits write the Tonel files of the loaded packages and nothing else; no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |
@@ -3084,44 +3084,51 @@ computed: no primitive answers the binary's version in the image, so `statement.
 record against `manytalk --version`; its one fact of the session, the Level 0 mode, is read at
 `StagedConformance current` from `RuntimeDiagnostics levelZeroMode` (ADR-022 A.3, slice M8.0).
 `tools/spec_matrix.py --check` (in `scripts/check.sh`) compares the three lists below with the
-matrix: the first names exactly the identifiers of every row of stage 7, each `missing`, `planned`
-or `passing`, the second exactly those of every row of stage 8 or higher and none of them is
-`passing`, the third exactly the `withdrawn` rows, and every row `R-21.1-01` to `R-21.1-08` is in
-the matrix and named here — so a row moving in or out of the statement fails `scripts/check.sh`
+matrix: the first names exactly the identifiers of every row of stages 7 and 8, each `missing`,
+`planned` or `passing`, the second exactly those of every row of stage 9 or higher and none of them
+is `passing` (since slice M9.0, ADR-028 A.4; stage 8's rows were the second list's before), the
+third exactly the `withdrawn` rows, and every row `R-21.1-01` to `R-21.1-08` is in the matrix and
+named here — so a row moving in or out of the statement fails `scripts/check.sh`
 (`tools/tests/test_spec_matrix.py`).
 
-### The rows of stage 7, passing behind the flag
+### The rows of stages 7 and 8, passing behind the flag
 
 The two rows of restricted Level 0 (stage 7), which run behind the session flag `--level0` (ADR-022
 A.3, K.2; slice M8.0 split them from the later rows): `planned` since slice WS-D8.1 linked their
 tests in `Conformance-LevelZero` ("Stage 7 plan"), every one of which runs under the flag since
 slices WS-L1.2 and WS-D8.2, and `passing` once the stage-7 gate over 1000 seeds ingests their runs
 under the flag, both executors (the release gate's step 1b; its rehearsals over 100 seeds pass
-them).
+them). The eight rows of broader Level 0 (stage 8) join them, each running behind
+`--level0=broad` (ADR-028 A.4; slice M9.0 moved them here from the later rows): `missing` until
+slice WS-D9.1's skeletons plan them, `planned` until the stage-8 gate ingests their runs (the
+release gate's step 1c, ADR-028 N.4).
 
 - `F-34.3-191` (stage 7) — identity hash observed inside a speculative attempt, then validated at
   acceptance
 - `F-34.3-192` (stage 7) — borrow revocation racing an in-flight speculative access
+- `F-34.3-127` (stage 8, behind `--level0=broad`) — whole-candidate validation followed by
+  interference before suffix publication
+- `F-34.3-128` (stage 8, behind `--level0=broad`) — recovery preserving an already published
+  ordinary prefix
+- `F-34.3-129` (stage 8, behind `--level0=broad`) — an already established read remaining valid
+  despite a later write
+- `F-34.3-130` (stage 8, behind `--level0=broad`) — segment-wide coordination preserving ordinary
+  exception semantics
+- `F-34.3-142` (stage 8, behind `--level0=broad`) — every exhaustion scenario in §27.6.10 (row 6 is
+  Level 0's; the others pass at their stages)
+- `X-27.6.10-06` (stage 8, behind `--level0=broad`) — after an ordinary Level 0 effect is
+  published: preserve the irrevocable prefix; do not repeat or retract the effect
+- `E-33.6-20` (stage 8, behind `--level0=broad`) — nontransactional Level 0 suffix recovery after an
+  ordinary effect has become irreversible (the one §33.6 example without a live class)
+- `R-23.7.5-01` (stage 8, behind `--level0=broad`) — the normative transition example of §23.7.5:
+  whole-candidate validation, published `x := 4` preserved, the suffix recovered
 
-### The rows of stages 8 and 9
+### The rows of stage 9
 
-Nine rows keep their stage and the status `missing` (ADR-021 A.3): nothing is re-staged, withdrawn
-or marked by hand, and `conformance_results.py --stage 6` is the gate, `--stage 7` behind the flag
-(the stage-7 gate's step 6).
+One row keeps its stage and the status `missing` (ADR-021 A.3): nothing is re-staged, withdrawn or
+marked by hand, and `conformance_results.py --stage 6` is the gate, `--stage 7` behind the flag (the
+stage-7 gate's step 6), `--stage 8` behind `--level0=broad` (the stage-8 gate's, ADR-028 N.4).
 
-- `F-34.3-127` (stage 8) — whole-candidate validation followed by interference before suffix
-  publication
-- `F-34.3-128` (stage 8) — recovery preserving an already published ordinary prefix
-- `F-34.3-129` (stage 8) — an already established read remaining valid despite a later write
-- `F-34.3-130` (stage 8) — segment-wide coordination preserving ordinary exception semantics
-- `F-34.3-142` (stage 8) — every exhaustion scenario in §27.6.10 (row 6 is Level 0's; the others
-  pass at their stages)
-- `X-27.6.10-06` (stage 8) — after an ordinary Level 0 effect is published: preserve the irrevocable
-  prefix; do not repeat or retract the effect
-- `E-33.6-20` (stage 8) — nontransactional Level 0 suffix recovery after an ordinary effect has
-  become irreversible (the one §33.6 example without a live class)
-- `R-23.7.5-01` (stage 8) — the normative transition example of §23.7.5: whole-candidate validation,
-  published `x := 4` preserved, the suffix recovered
 - `F-34.3-199` (stage 9) — replay divergence handling and cancellation-observation-point fidelity
   (§32, an optional extension)
 

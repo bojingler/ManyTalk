@@ -267,6 +267,12 @@ pub struct Level0Issue {
     /// When the owner first waited for or helped the attempt, in nanoseconds of the scheduler's
     /// clock; 0 when it never did, and under the reference executor (slice WS-L1.2).
     pub wait_ns: u64,
+    /// The index of the issue's segment among the layers of the process's chain record (ADR-028
+    /// B.2; declared by slice M9.0): under `--level0=broad` the issue pushes a layer of the
+    /// `AttemptKind::Level0Chain` record, the segment that runs from this issue to the next —
+    /// its owned stores, shared reads and buffered writes —, and this is that layer's index.
+    /// 0 and read by nothing under `restricted` and before slice WS-L2.1.
+    pub layer: u8,
 }
 
 /// One slot of the table (ADR-022 C.2): the protocol's words as atomics — the state and the
@@ -384,6 +390,13 @@ pub struct Level0Table {
     /// and is never issued again (H.3: no attempt is re-issued after a drop): the frame and the
     /// send's `pc`. The owner's alone.
     inline_next: Mutex<Option<(FrameRef, u32)>>,
+    /// The chain's frontier under broader Level 0 (ADR-028 D.5, F.1; §23.7.3, §23.7.7's
+    /// publication frontier; declared by slice M9.0): during a resolution the slot of the first
+    /// segment not yet released — every segment issued before it published, the end of the
+    /// process's irrevocable ordinary prefix —, reset when the chain closes; a recovery never
+    /// selects a checkpoint before it. The owner's alone; 0 and set by nothing before slice
+    /// WS-L2.1, and under `restricted`.
+    frontier: AtomicU8,
 }
 
 impl Level0Table {
@@ -396,6 +409,7 @@ impl Level0Table {
             live: AtomicU8::new(0),
             next_order: AtomicU32::new(0),
             inline_next: Mutex::new(None),
+            frontier: AtomicU8::new(0),
         }
     }
 
@@ -903,6 +917,19 @@ impl Level0Table {
         false
     }
 
+    /// The chain's frontier (ADR-028 D.5; declared by slice M9.0): the slot of the first segment
+    /// not yet released during a resolution under `--level0=broad`, 0 otherwise. One relaxed
+    /// load: the owner's alone.
+    pub fn frontier(&self) -> u8 {
+        self.frontier.load(Ordering::Relaxed)
+    }
+
+    /// Sets the chain's frontier to `slot` (ADR-028 D.5): the owner's, as a resolution releases
+    /// segments, and back to 0 when the chain closes (slice WS-L2.1; called by nothing before).
+    pub fn set_frontier(&self, slot: u8) {
+        self.frontier.store(slot, Ordering::Relaxed);
+    }
+
     /// The owner's roots (D.7, I; §29.1): every slot's temporaries and method, a slot's result
     /// while it holds one (`Done`, `Resolved`), and the shells in their slots — `Issued`,
     /// `Preempted`, `Held`, `Done`, `Dropped`, and a free slot's kept shell, which holds no oop —;
@@ -1259,6 +1286,27 @@ mod tests {
         assert_eq!(out[..7], [7, 6, 4, 3, 2, 1, 0]);
         assert!(table.free(third.slot));
         assert_eq!(table.free_slot(), Some(5));
+    }
+
+    #[test]
+    fn the_chain_vocabulary_is_declared_and_inert() {
+        // ADR-028 B.2, D.5 (slice M9.0): an issue's segment layer and the table's frontier are
+        // declared, 0 on a fresh table and a fresh issue, and nothing of the slot protocol reads
+        // them: an issue, its claim, completion, resolution and free leave both as they were.
+        let table = Level0Table::new(4);
+        assert_eq!(table.frontier(), 0);
+        assert_eq!(Level0Issue::default().layer, 0);
+        let reference = issued(&table, 0, int(1));
+        table.with_issue(0, |issue| assert_eq!(issue.layer, 0));
+        let shell = table.claim(reference, false).unwrap();
+        table.complete(reference, shell, int(2));
+        assert_eq!(table.resolve(0), Some(int(2)));
+        assert!(table.free(0));
+        assert_eq!(table.frontier(), 0);
+        table.set_frontier(3);
+        assert_eq!(table.frontier(), 3);
+        table.set_frontier(0);
+        assert_eq!(table.frontier(), 0);
     }
 
     #[test]

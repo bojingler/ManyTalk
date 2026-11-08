@@ -184,17 +184,23 @@ SEEDED = [
 # lists `--check` compares with the matrix, and the rows it carries. Since slice M8.0 (ADR-022
 # A.3) the rows of stage 7 — restricted Level 0, behind the session flag `--level0` — have a list
 # of their own, and the statement leaves out stage 8 and higher; since slice WS-H2.2 the section
-# is the statement of ManyTalk 0.2 (its heading, the README's and getting-started's links).
+# is the statement of ManyTalk 0.2 (its heading, the README's and getting-started's links). Since
+# slice M9.0 (ADR-028 A.4) the rows of stage 8 — broader Level 0, behind `--level0=broad` — join
+# stage 7's list, and the statement leaves out stage 9 and higher: the check's rule that refused a
+# stage-8 row `passing` moves to stage 9.
 CONFORMANCE_DOC = ROOT / "docs" / "conformance.md"
 STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.2"
-FLAG_ROWS_HEADING = "### The rows of stage 7, passing behind the flag"
-LATER_ROWS_HEADING = "### The rows of stages 8 and 9"
+FLAG_ROWS_HEADING = "### The rows of stages 7 and 8, passing behind the flag"
+LATER_ROWS_HEADING = "### The rows of stage 9"
 WITHDRAWN_ROWS_HEADING = "### The withdrawn rows"
 STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
-FLAG_STAGE = 7  # restricted Level 0's stage: listed, passing behind `--level0` once gated
-STATEMENT_STAGE = 8  # the first stage the statement leaves out
-# The statuses a stage-7 row may have in the statement (ADR-022 A.3): `missing` until WS-D8.1's
-# skeletons plan it, `planned` until the stage-7 gate ingests its runs, then `passing`.
+# Level 0's stages behind the session flag: restricted Level 0's (7, `--level0`) and broader
+# Level 0's (8, `--level0=broad`), listed, passing behind the flag once gated.
+FLAG_STAGES = (7, 8)
+STATEMENT_STAGE = 9  # the first stage the statement leaves out
+# The statuses a row of the flag's stages may have in the statement (ADR-022 A.3, ADR-028 A.4):
+# `missing` until its stage's skeletons plan it, `planned` until its gate ingests its runs, then
+# `passing`.
 FLAG_ROW_STATUSES = ("missing", "planned", "passing")
 ID_RE = re.compile(r"`([A-Z]+-[0-9][0-9.]*-[0-9]+)`")
 
@@ -396,10 +402,11 @@ def listed_ids(section: str, heading: str) -> list[str] | None:
 
 def check_statement(existing: dict[str, dict], text: str) -> list[str]:
     """ADR-021 A.2's check of the staged-conformance statement against the matrix, as ADR-022
-    A.3 amends it (slice M8.0): the section exists; its list of the rows of stage 7 names exactly
-    the identifiers of every row of stage ``FLAG_STAGE`` — restricted Level 0's, behind the
-    session flag —, each ``missing``, ``planned`` or ``passing`` (``FLAG_ROW_STATUSES``); its list
-    of the rows of stages 8 and 9 names exactly the identifiers of every row of stage
+    A.3 amends it (slice M8.0) and ADR-028 A.4 (slice M9.0): the section exists; its list of the
+    rows of stages 7 and 8 names exactly the identifiers of every row of the stages
+    ``FLAG_STAGES`` — Level 0's, behind the session flag: restricted (``--level0``) and broader
+    (``--level0=broad``) —, each ``missing``, ``planned`` or ``passing`` (``FLAG_ROW_STATUSES``);
+    its list of the rows of stage 9 names exactly the identifiers of every row of stage
     ``STATEMENT_STAGE`` or higher, and none of them is ``passing``; its list of the withdrawn rows
     names exactly the ``withdrawn`` rows; and every row the statement carries (``STATEMENT_ROWS``)
     is in the matrix and named in the section — so a row moving in or out of the statement fails
@@ -408,10 +415,11 @@ def check_statement(existing: dict[str, dict], text: str) -> list[str]:
     if section is None:
         return [f"docs/conformance.md has no section {STATEMENT_HEADING!r} (ADR-021 A.2)"]
     problems: list[str] = []
-    flag_rows = {id_ for id_, e in existing.items() if int(e.get("stage", 0)) == FLAG_STAGE}
+    flag_rows = {id_ for id_, e in existing.items() if int(e.get("stage", 0)) in FLAG_STAGES}
     later_rows = {id_ for id_, e in existing.items() if int(e.get("stage", 0)) >= STATEMENT_STAGE}
     withdrawn_rows = {id_ for id_, e in existing.items() if e.get("status") == "withdrawn"}
-    for heading, expected, what in ((FLAG_ROWS_HEADING, flag_rows, f"stage {FLAG_STAGE}"),
+    flag_what = "stage " + " or ".join(str(stage) for stage in FLAG_STAGES)
+    for heading, expected, what in ((FLAG_ROWS_HEADING, flag_rows, flag_what),
                                     (LATER_ROWS_HEADING, later_rows, f"stage {STATEMENT_STAGE} or higher"),
                                     (WITHDRAWN_ROWS_HEADING, withdrawn_rows, "withdrawn")):
         listed = listed_ids(section, heading)

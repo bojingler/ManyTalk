@@ -1103,6 +1103,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         crate::level0::prim_level0_without_do,
     ),
+    // Broader Level 0 (ADR-028 R.1; slice M9.0): every worker's predictor records forgotten and
+    // the shared table emptied, a diagnostic — registered as an always-failing placeholder,
+    // without its corpus façade `RuntimeDiagnostics resetLevelZeroPredictor` (a façade over an
+    // unimplemented primitive would make the image use it, which R-21.1-04's test refuses), until
+    // slice WS-L2.3 builds both.
+    entry("level0ResetPredictor", E::Diagnostics, not_implemented),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1462,14 +1468,24 @@ mod tests {
             .speculative(not_implemented);
         assert_eq!(L0Class::of_entry(&process_state), L0Class::Guard);
         assert_eq!(L0Class::ALL.map(L0Class::symbol), ["admitted", "guard"]);
-        // N.1's three rows: diagnostics, all built since slice WS-L1.2.
+        // N.1's three rows: diagnostics, all built since slice WS-L1.2; ADR-028 R.1's fourth, a
+        // diagnostic too, a placeholder since slice M9.0 until WS-L2.3 builds it.
         let registry = PrimitiveRegistry::default();
         assert!(registry.is_implemented("level0Mode") && registry.is_implemented("level0Stats"));
         assert!(
             registry.is_implemented("level0WithoutDo"),
             "built with its façade (WS-L1.2)"
         );
-        for name in ["level0Mode", "level0Stats", "level0WithoutDo"] {
+        assert!(
+            !registry.is_implemented("level0ResetPredictor"),
+            "a placeholder until WS-L2.3"
+        );
+        for name in [
+            "level0Mode",
+            "level0Stats",
+            "level0WithoutDo",
+            "level0ResetPredictor",
+        ] {
             let row = registry.entry(registry.lookup(name.as_bytes()).expect(name));
             assert_eq!(
                 (row.effect, row.tx),
@@ -1505,9 +1521,10 @@ mod tests {
         // E.4 b; slice WS-W2.1 added `weakStats`, the weak references' counts, ADR-023 D.5), the
         // thirteen `Web-*` host primitives (`fileWrite` the thirteenth, slice WS-E8.4, ADR-021
         // D.6), the twelve concurrency primitives of M2 slice 1, ADR-022 N.1's three of slice
-        // M8.0 (`level0Mode` and `level0Stats` built, `level0WithoutDo` a placeholder), and slice
-        // WS-E9.2's `workersSnapshot` (ADR-022 J row 9).
-        assert_eq!(PRIMITIVES.len(), 134 + 20 + 13 + 12 + 3 + 1);
+        // M8.0 (`level0Mode` and `level0Stats` built, `level0WithoutDo` a placeholder), slice
+        // WS-E9.2's `workersSnapshot` (ADR-022 J row 9), and ADR-028 R.1's
+        // `level0ResetPredictor`, slice M9.0's placeholder.
+        assert_eq!(PRIMITIVES.len(), 134 + 20 + 13 + 12 + 3 + 1 + 1);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

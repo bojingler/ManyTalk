@@ -144,6 +144,19 @@
 //! refusal the default build answers with `?` counted by a look of its own before it, so that the
 //! default build compiles none of it.
 //!
+//! # What slice M9.0 declares here (ADR-028 O.3, A.2, B.4, B.7, R.1–R.3)
+//!
+//! The vocabulary of broader Level 0 (stage 8, `--level0=broad`), nothing of which opens a chain:
+//! the session's form ([`Level0Form`]: `Off`, `Restricted`, `Broad`), which
+//! `RuntimeDiagnostics levelZeroMode` answers as `#disabled`, `#restricted` or `#broad`; the three
+//! checkpoints of R.2 ([`VALIDATED`], [`PUBLISHED`], [`RECOVERED`]) registered after N.2's seven in
+//! [`CHECKPOINTS`] and arrived at by nothing; the chain's counters after N.1's in
+//! [`Level0Counters`] — `segments` to `resolvedByBound`, zero —; the stream defaults
+//! [`LEVEL0_CHAIN_ENTRIES`] and [`LEVEL0_CHAIN_STEPS`], read by nothing; and the primitive
+//! `level0ResetPredictor` registered as an always-failing placeholder (R.1; slice WS-L2.3 builds it
+//! with its façade). Under `broad` every send behaves as under `restricted` until slice WS-L2.1:
+//! `run_for` dispatches both forms to the [`crate::transactions::Level0`] mode.
+//!
 //! Every one of the diagnostics is an implementation observation outside the whole-execution
 //! refinement guarantee (§21.6, §31): it changes no reference semantics.
 
@@ -189,6 +202,17 @@ pub const DROPPED: &str = "level0Dropped";
 /// `#level0Rewound`: after the rewind, before the inline send or the cancellation's delivery
 /// (N.2, C.7, C.8).
 pub const REWOUND: &str = "level0Rewound";
+/// `#level0Validated`: the owner under `--level0=broad`, after a resolution's whole-chain
+/// validation, before the first slot's resolution (ADR-028 R.2, D.1 step 1, D.2: a hold there lets
+/// another process write after the validation, `F-34.3-127`). Registered by slice M9.0, arrived at
+/// by nothing before slice WS-L2.1.
+pub const VALIDATED: &str = "level0Validated";
+/// `#level0Published`: the owner, after a segment's release, before the next slot's resolution
+/// (ADR-028 R.2, D.3; D.7's step 3 and F.2's injection point). Registered by slice M9.0.
+pub const PUBLISHED: &str = "level0Published";
+/// `#level0Recovered`: the owner, after a recovery's discard and restoration, before the
+/// re-execution, its cause in the arrival's record (ADR-028 R.2, D.4). Registered by slice M9.0.
+pub const RECOVERED: &str = "level0Recovered";
 
 /// The runtime-internal checkpoints of restricted Level 0 (ADR-022 N.2, F.4; ADR-011 A.1 rule 5:
 /// each before or after an effect, never inside one; an attempt's arrivals are recorded and never
@@ -196,9 +220,15 @@ pub const REWOUND: &str = "level0Rewound";
 /// stage-7 vocabulary carries beside the reused `childAccepted`, `leaseGranted`,
 /// `leaseReturned`, `atomicEntered`, `scopeJoinParked`, `awaitOutcomeParked` and
 /// `sharedWriteBeforeAcceptance` (K.1). Arrived at since WS-L1.1 while a script declares them
-/// or a process awaits them (`Interpreter::level0_arrive`).
-pub const CHECKPOINTS: [&str; 7] = [
-    ISSUED, STARTED, COMPLETED, RESOLVING, ACCEPTED, DROPPED, REWOUND,
+/// or a process awaits them (`Interpreter::level0_arrive`). Since slice M9.0 (ADR-028 R.2) the
+/// three of broader Level 0's chain follow N.2's seven — `#level0Validated`,
+/// `#level0Published`, `#level0Recovered`, each before or after an effect —, registered here and
+/// in `tools/stage_plan.py`'s stage-8 vocabulary and arrived at by nothing before slice WS-L2.1;
+/// a [`NativeKind::Level0Checkpoint`] frame names a checkpoint by its index here, so the order of
+/// the seven stays.
+pub const CHECKPOINTS: [&str; 10] = [
+    ISSUED, STARTED, COMPLETED, RESOLVING, ACCEPTED, DROPPED, REWOUND, VALIDATED, PUBLISHED,
+    RECOVERED,
 ];
 
 /// The predictor's floor (ADR-022 H.2, H.5; open question 13, a stream default P2.2 sets by its
@@ -265,6 +295,23 @@ pub const LEVEL0_DROP_BACKOFF_MAX: u8 = 2;
 /// repay a wake.
 pub const LEVEL0_ELIGIBLE_SENDS: u8 = 4;
 
+/// The bound of a chain's logs under broader Level 0 (ADR-028 B.4, F.1; a stream default slice
+/// WS-P6.2 sizes; declared by slice M9.0, read by nothing before slice WS-L2.1): a chain whose undo
+/// log, read set and redo buffer together hold 4 096 entries makes its next access that would log
+/// a barrier — the chain resolved first, released or recovered, the access then run in the
+/// `Level0` mode as ordinary execution —, as an entry that cannot be reserved does. Speculation is
+/// constrained, never the program (§23.7.7).
+pub const LEVEL0_CHAIN_ENTRIES: usize = 4096;
+
+/// The owner's steps a chain may hold a buffered write for under broader Level 0 (ADR-028 B.7;
+/// §26.1, §26.4; a stream default slice WS-P6.2 sets; declared by slice M9.0, read by nothing
+/// before slice WS-L2.1): when a quantum of the `Level0Chain` mode ends, a chain whose redo buffer
+/// holds a write is resolved once its owner has run this many steps since the chain's first
+/// buffered write — 65 536, the 64 quanta of 1 024 steps a pick runs (the executor's
+/// `RUN_ON_QUANTA`, [`mt_sched::DEFAULT_QUANTUM`]) —, and any chain once it has been open for four
+/// times as many, so that a buffered write reaches a polling peer.
+pub const LEVEL0_CHAIN_STEPS: u64 = 65_536;
+
 /// The records of a worker's predictor (H.2): [`PREDICTOR_WAYS`] per set, the set chosen by the
 /// class index and the selector as the method cache's entry is.
 pub const PREDICTOR_ENTRIES: usize = 1024;
@@ -313,7 +360,10 @@ pub(crate) const SHELL_PRINCIPAL: u64 = Pid::LIMIT;
 /// the program's (§21.6). Counted since WS-L1.1: the candidates considered, the attempts issued,
 /// their acceptances and drops by cause, the helped and the waited-for observations, the rewinds,
 /// the predictor's suppressions and the attempts live (a gauge whose per-worker parts wrap; their
-/// sum is exact).
+/// sum is exact). Since slice M9.0 (ADR-028 R.1) broader Level 0's chain counters follow — the
+/// segments opened, released and recovered, the recoveries by cause, the owned stores logged, the
+/// shared reads recorded and writes buffered, the writes released and the chains B.7's bound
+/// resolved —, declared and zero: nothing opens a chain before slice WS-L2.1.
 #[derive(Debug, Default)]
 pub struct Level0Counters {
     /// Sends considered for an attempt (C.1): the summary says `MAY_SPECULATE` and the cost hint
@@ -345,13 +395,46 @@ pub struct Level0Counters {
     pub suppressed: AtomicU64,
     /// Attempts live now, issued and neither resolved nor dropped (D.6, §29.1).
     pub live_attempts: AtomicU64,
+    /// Segments opened under `--level0=broad`, one per issue while a chain is open (ADR-028 B.1,
+    /// B.3; slice M9.0 declared it, zero until WS-L2.1).
+    pub segments: AtomicU64,
+    /// Segments released, their writes published (ADR-028 D.3).
+    pub released: AtomicU64,
+    /// Segments recovered, every cause (ADR-028 D.4).
+    pub recovered: AtomicU64,
+    /// Recoveries by another process's write found at a release's validation (D.4 `Interference`).
+    pub recovered_by_interference: AtomicU64,
+    /// Recoveries by the segment's callee dropped (D.4 `Dropped`).
+    pub recovered_by_drop: AtomicU64,
+    /// Recoveries by a moved code epoch (D.4 `Epoch`; C.3).
+    pub recovered_by_epoch: AtomicU64,
+    /// Recoveries by an authority change met at a release (D.4 `Authority`; D.3 step 1).
+    pub recovered_by_authority: AtomicU64,
+    /// Recoveries by a cancellation or a termination (D.4 `Cancelled`; D.8).
+    pub recovered_by_cancellation: AtomicU64,
+    /// Recoveries by bookkeeping that could not be secured after a release (D.4 `Exhausted`; F.2).
+    pub recovered_by_exhaustion: AtomicU64,
+    /// Owned stores of a segment logged in the chain's undo log (C.1).
+    pub stores_logged: AtomicU64,
+    /// Shared reads of a segment recorded in the chain's read set (C.2).
+    pub shared_reads: AtomicU64,
+    /// Shared writes of a segment buffered in the chain's redo buffer (C.2).
+    pub shared_writes: AtomicU64,
+    /// Buffered writes published by the releases (D.3 step 3).
+    pub writes_released: AtomicU64,
+    /// Chains resolved by B.7's bound on the steps a buffered write is held.
+    pub resolved_by_bound: AtomicU64,
 }
 
 impl Level0Counters {
+    /// How many counts the record carries after the mode: ADR-022 N.1's fourteen and, since slice
+    /// M9.0, ADR-028 R.1's fourteen chain counters.
+    pub const COUNTS: usize = 28;
+
     /// The fields of `RuntimeDiagnostics levelZero`'s record, in order (ADR-022 N.1; the corpus's
     /// names, a corpus choice): the session's mode, then the counters of
-    /// [`snapshot`](Self::snapshot).
-    pub const FIELDS: [&'static str; 15] = [
+    /// [`snapshot`](Self::snapshot) — since slice M9.0 with ADR-028 R.1's after N.1's.
+    pub const FIELDS: [&'static str; Self::COUNTS + 1] = [
         "mode",
         "candidates",
         "attempts",
@@ -367,9 +450,23 @@ impl Level0Counters {
         "rewinds",
         "suppressed",
         "liveAttempts",
+        "segments",
+        "released",
+        "recovered",
+        "recoveredByInterference",
+        "recoveredByDrop",
+        "recoveredByEpoch",
+        "recoveredByAuthority",
+        "recoveredByCancellation",
+        "recoveredByExhaustion",
+        "storesLogged",
+        "sharedReads",
+        "sharedWrites",
+        "writesReleased",
+        "resolvedByBound",
     ];
 
-    fn all(&self) -> [&AtomicU64; 14] {
+    fn all(&self) -> [&AtomicU64; Self::COUNTS] {
         [
             &self.candidates,
             &self.attempts,
@@ -385,11 +482,25 @@ impl Level0Counters {
             &self.rewinds,
             &self.suppressed,
             &self.live_attempts,
+            &self.segments,
+            &self.released,
+            &self.recovered,
+            &self.recovered_by_interference,
+            &self.recovered_by_drop,
+            &self.recovered_by_epoch,
+            &self.recovered_by_authority,
+            &self.recovered_by_cancellation,
+            &self.recovered_by_exhaustion,
+            &self.stores_logged,
+            &self.shared_reads,
+            &self.shared_writes,
+            &self.writes_released,
+            &self.resolved_by_bound,
         ]
     }
 
     /// The counters in the record's order after the mode.
-    pub fn snapshot(&self) -> [u64; 14] {
+    pub fn snapshot(&self) -> [u64; Self::COUNTS] {
         self.all().map(|counter| counter.load(Ordering::Relaxed))
     }
 
@@ -419,7 +530,8 @@ fn unbump(counter: &AtomicU64) {
     counter.fetch_sub(1, Ordering::Relaxed);
 }
 
-/// A worker's counter record alone on its cache line (128 bytes, Apple silicon's line).
+/// A worker's counter record alone on cache lines of its own (128 bytes, Apple silicon's line;
+/// two of them since slice M9.0's chain counters).
 #[derive(Debug, Default)]
 #[repr(align(128))]
 struct PaddedCounters(Level0Counters);
@@ -452,8 +564,8 @@ impl SessionCounters {
     /// The session's counts in the record's order after the mode: the workers' records summed
     /// (wrapping, so that the live gauge, raised on one worker and lowered on another, sums
     /// exactly).
-    pub fn snapshot(&self) -> [u64; 14] {
-        let mut sum = [0u64; 14];
+    pub fn snapshot(&self) -> [u64; Level0Counters::COUNTS] {
+        let mut sum = [0u64; Level0Counters::COUNTS];
         for record in self.workers.iter() {
             for (total, count) in sum.iter_mut().zip(record.0.snapshot()) {
                 *total = total.wrapping_add(count);
@@ -463,15 +575,68 @@ impl SessionCounters {
     }
 }
 
-/// The Symbol `RuntimeDiagnostics levelZeroMode` answers for the session (ADR-022 N.1, A.3):
-/// `restricted` under `--level0`, `disabled` otherwise.
-pub fn mode_name(level0: bool) -> &'static str {
-    if level0 { "restricted" } else { "disabled" }
+/// The session's Level 0 form (ADR-028 A.2, A.6; ADR-022 A.1; declared by slice M9.0): off by
+/// default; `--level0` or `--level0=restricted` runs restricted Level 0 (stage 7), the form 0.2
+/// shipped, whose go/no-go and rows stand as measured; `--level0=broad` runs broader Level 0
+/// (stage 8), restricted Level 0 with the chain of segments over the continuation (ADR-028 A.1,
+/// B), which slice WS-L2.1 builds — until then every send under it behaves as under `restricted`.
+/// The session's `World` keeps it as its byte ([`crate::World::level0_form`]); the boot phase never
+/// sets it.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Level0Form {
+    /// No Level 0: every execution is a reference execution (§21.1).
+    #[default]
+    Off = 0,
+    /// Restricted Level 0 (ADR-022; stage 7): `--level0`, `--level0=restricted`.
+    Restricted = 1,
+    /// Broader Level 0 (ADR-028; stage 8): `--level0=broad`.
+    Broad = 2,
+}
+
+impl Level0Form {
+    /// The three forms, in their bytes' order.
+    pub const ALL: [Level0Form; 3] = [Level0Form::Off, Level0Form::Restricted, Level0Form::Broad];
+
+    /// Whether Level 0 is on in either form: what [`crate::World::level0`] answers, so that every
+    /// test of M8's switch reads as before (ADR-028 A.2).
+    #[inline]
+    pub const fn is_on(self) -> bool {
+        !matches!(self, Level0Form::Off)
+    }
+
+    /// The Symbol `RuntimeDiagnostics levelZeroMode` answers for the form (ADR-022 N.1, A.3;
+    /// ADR-028 R.1, A.4): `disabled`, `restricted` or `broad`.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Level0Form::Off => "disabled",
+            Level0Form::Restricted => "restricted",
+            Level0Form::Broad => "broad",
+        }
+    }
+
+    /// The form whose byte is `byte` (`World`'s word); `Off` for a byte that names none.
+    #[inline]
+    pub const fn from_u8(byte: u8) -> Level0Form {
+        match byte {
+            1 => Level0Form::Restricted,
+            2 => Level0Form::Broad,
+            _ => Level0Form::Off,
+        }
+    }
+}
+
+/// The Symbol `RuntimeDiagnostics levelZeroMode` answers for the session (ADR-022 N.1, A.3;
+/// ADR-028 R.1): `restricted` under `--level0`, `broad` under `--level0=broad` (slice M9.0),
+/// `disabled` otherwise — [`Level0Form::symbol`].
+pub fn mode_name(form: Level0Form) -> &'static str {
+    form.symbol()
 }
 
 /// `RuntimeDiagnostics class >> levelZeroMode` (`level0Mode`; ADR-022 N.1, A.3; §21.1, §21.6):
-/// `#restricted` when the session runs with `--level0`, `#disabled` otherwise — the session's
-/// switch ([`crate::World::level0`]), the one fact of the staged-conformance statement that is
+/// `#restricted` when the session runs with `--level0`, since slice M9.0 `#broad` with
+/// `--level0=broad` (ADR-028 R.1), `#disabled` otherwise — the session's form
+/// ([`crate::World::level0_form`]), the one fact of the staged-conformance statement that is
 /// the session's and not the image's (`StagedConformance current` reads it). Built in slice
 /// M8.0. A diagnostic: never signals.
 pub fn prim_level0_mode(
@@ -480,7 +645,7 @@ pub fn prim_level0_mode(
     process: &mut Process,
     _call: &PrimCall,
 ) -> Result<PrimResult, VmError> {
-    let name = mode_name(interp.world.level0());
+    let name = mode_name(interp.world.level0_form());
     let symbol = interp.intern(heap, process, name.as_bytes())?;
     Ok(PrimResult::Return(symbol))
 }
@@ -491,7 +656,8 @@ pub fn prim_level0_mode(
 /// rewinds. suppressed. liveAttempts }` ([`Level0Counters::FIELDS`]) — the session's mode as
 /// `levelZeroMode` answers it, then the session-wide counters ([`SessionCounters::snapshot`]),
 /// Integers, never a value or a location. Built over zero counters in slice M8.0; counted since
-/// WS-L1.1.
+/// WS-L1.1. Since slice M9.0 the record goes on with ADR-028 R.1's chain counters, `segments` to
+/// `resolvedByBound`, 29 fields in all, the new ones zero until slice WS-L2.1.
 /// A diagnostic: never signals.
 pub fn prim_level0_stats(
     interp: &mut Interpreter,
@@ -499,7 +665,7 @@ pub fn prim_level0_stats(
     process: &mut Process,
     _call: &PrimCall,
 ) -> Result<PrimResult, VmError> {
-    let name = mode_name(interp.world.level0());
+    let name = mode_name(interp.world.level0_form());
     let mode = interp.intern(heap, process, name.as_bytes())?;
     let counts = interp.world.level0_counters().snapshot();
     let mut values = [Oop::NULL; Level0Counters::FIELDS.len()];
@@ -2355,17 +2521,23 @@ mod tests {
     #[test]
     fn the_vocabulary_of_n_1_and_n_2() {
         // ADR-022 N.1, N.2 (slice M8.0): seven checkpoint names, distinct, all `level0…`; fifteen
-        // record fields, the mode first; a fresh record answers zeros.
-        assert_eq!(CHECKPOINTS.len(), 7);
+        // record fields, the mode first; a fresh record answers zeros. Since slice M9.0 the seven
+        // come first among ten and the record goes on past its fifteenth field (ADR-028 R.1, R.2).
+        assert_eq!(
+            CHECKPOINTS[..7],
+            [
+                ISSUED, STARTED, COMPLETED, RESOLVING, ACCEPTED, DROPPED, REWOUND
+            ]
+        );
         let mut names = CHECKPOINTS.to_vec();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 7);
+        assert_eq!(names.len(), CHECKPOINTS.len());
         assert!(CHECKPOINTS.iter().all(|n| n.starts_with("level0")));
         assert_eq!(Level0Counters::FIELDS[0], "mode");
         assert_eq!(Level0Counters::FIELDS[14], "liveAttempts");
         let counters = Level0Counters::default();
-        assert_eq!(counters.snapshot(), [0; 14]);
+        assert_eq!(counters.snapshot(), [0; Level0Counters::COUNTS]);
         counters.dropped_by_epoch.fetch_add(2, Ordering::Relaxed);
         assert_eq!(
             counters.snapshot()[6],
@@ -2374,8 +2546,87 @@ mod tests {
         );
         assert_eq!(Level0Counters::FIELDS[7], "droppedByEpoch");
         assert_eq!(
-            (mode_name(false), mode_name(true)),
+            (
+                mode_name(Level0Form::Off),
+                mode_name(Level0Form::Restricted)
+            ),
             ("disabled", "restricted")
+        );
+    }
+
+    #[test]
+    fn the_vocabulary_of_adr_028_is_declared_and_inert() {
+        // ADR-028 A.2, B.4, B.5, B.7, R.1, R.2 (slice M9.0): the session's three forms and their
+        // bytes, `#broad` the new mode's name; the three checkpoints of the chain after N.2's
+        // seven; fourteen chain counters after N.1's, zero, each at its field; the chain's stream
+        // defaults; `Mode::CHAIN` false on all four modes.
+        use crate::transactions::{InAttempt, Level0 as Level0Mode, Mode, Speculative};
+        assert_eq!(
+            Level0Form::ALL.map(Level0Form::symbol),
+            ["disabled", "restricted", "broad"]
+        );
+        for form in Level0Form::ALL {
+            assert_eq!(Level0Form::from_u8(form as u8), form);
+            assert_eq!(form.is_on(), form != Level0Form::Off);
+            assert_eq!(mode_name(form), form.symbol());
+        }
+        assert_eq!(Level0Form::from_u8(3), Level0Form::Off);
+        assert_eq!(Level0Form::default(), Level0Form::Off);
+        assert_eq!(
+            CHECKPOINTS[7..],
+            ["level0Validated", "level0Published", "level0Recovered"]
+        );
+        assert_eq!(Level0Counters::FIELDS.len(), 29);
+        assert_eq!(
+            Level0Counters::FIELDS[15..],
+            [
+                "segments",
+                "released",
+                "recovered",
+                "recoveredByInterference",
+                "recoveredByDrop",
+                "recoveredByEpoch",
+                "recoveredByAuthority",
+                "recoveredByCancellation",
+                "recoveredByExhaustion",
+                "storesLogged",
+                "sharedReads",
+                "sharedWrites",
+                "writesReleased",
+                "resolvedByBound",
+            ]
+        );
+        let counters = SessionCounters::default();
+        counters
+            .worker(WorkerId(3))
+            .resolved_by_bound
+            .fetch_add(5, Ordering::Relaxed);
+        counters
+            .worker(WorkerId(1))
+            .segments
+            .fetch_add(1, Ordering::Relaxed);
+        let sum = counters.snapshot();
+        assert_eq!(
+            sum[Level0Counters::COUNTS - 1],
+            5,
+            "resolvedByBound is last"
+        );
+        assert_eq!(sum[14], 1, "segments is the fifteenth count");
+        assert_eq!(sum.iter().sum::<u64>(), 6);
+        assert_eq!(LEVEL0_CHAIN_ENTRIES, 4096);
+        assert_eq!(
+            LEVEL0_CHAIN_STEPS,
+            64 * u64::from(mt_sched::DEFAULT_QUANTUM)
+        );
+        assert_eq!(
+            [
+                <mt_authority::Plain as Mode>::CHAIN,
+                InAttempt::CHAIN,
+                Level0Mode::CHAIN,
+                Speculative::CHAIN,
+            ],
+            [false; 4],
+            "no mode logs, records or buffers a segment before WS-L2.1"
         );
     }
 

@@ -109,6 +109,15 @@ whole-execution refinement guarantee and must not make decisions meant to have r
 semantics from them; turning candidacy off changes no reference semantics, since both runs are
 reference executions.
 
+M9 (ADR-028 A.2, R.1, R.3; slice M9.0): under manytalk --level0=broad, broader Level 0's flag
+beside --level0, levelZeroMode answers #broad — the session runs restricted Level 0 as under
+--level0 until slice WS-L2.1 builds the chain of segments over the continuation —, and levelZero's
+record goes on after liveAttempts with the chain's counts { ... segments. released. recovered.
+recoveredByInterference. recoveredByDrop. recoveredByEpoch. recoveredByAuthority.
+recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. sharedWrites.
+writesReleased. resolvedByBound }, 29 fields in all, every new count 0 until WS-L2.1. They are
+implementation observations under this comment's rule as the others are (§21.6, §31).
+
 M8, the workers (ADR-021 D.7, ADR-022 J row 9 and L.5 as amended by the owner's decision D43;
 slice WS-E9.2): each worker publishes the process it runs, a relaxed word read by these
 diagnostics only, never by a scheduling decision. workers counts them — { executor. total. busy.
@@ -219,7 +228,8 @@ RuntimeDiagnostics class >> speculationWindow [
 { #category : #levelZero }
 RuntimeDiagnostics class >> levelZeroMode [
 	"The session's Level 0 mode (ADR-022 A.3, N.1; §21.1): #restricted when the session runs
-	restricted Level 0 (manytalk --level0), #disabled otherwise — the one fact of the
+	restricted Level 0 (manytalk --level0), #broad when it runs broader Level 0 (manytalk
+	--level0=broad; ADR-028 A.2, R.1, since slice M9.0), #disabled otherwise — the one fact of the
 	staged-conformance statement that is the session's, which StagedConformance current reads.
 	An implementation observation outside the Level 0 refinement guarantee (§21.6): no application
 	decision meant to have reference semantics may depend on it."
@@ -238,8 +248,14 @@ RuntimeDiagnostics class >> levelZero [
 	cancellation or a rewind past the attempt, a resource refusal), the observations that ran an
 	attempt on their own worker or waited for one, the rewinds of an issuing frame to its send, the
 	candidacies the predictor suppressed and the attempts live now. Counts only, never a value or a
-	location; counted since WS-L1.1, every count 0 without manytalk --level0. Outside the Level 0
-	refinement guarantee (§21.6)."
+	location; counted since WS-L1.1, every count 0 without manytalk --level0. Since slice M9.0
+	(ADR-028 R.1) the record goes on with broader Level 0's chain counts — segments, released,
+	recovered, recoveredByInterference, recoveredByDrop, recoveredByEpoch, recoveredByAuthority,
+	recoveredByCancellation, recoveredByExhaustion, storesLogged, sharedReads, sharedWrites,
+	writesReleased, resolvedByBound: the segments opened, released and recovered, the recoveries by
+	cause, the owned stores logged, the shared reads recorded and writes buffered, the writes
+	released, the chains resolved by the bound on a buffered write —, each 0 until slice WS-L2.1.
+	Outside the Level 0 refinement guarantee (§21.6)."
 	<primitive: #level0Stats>
 	self primitiveFailed
 ]

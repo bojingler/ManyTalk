@@ -4734,3 +4734,19 @@ and that lag keeps the starts and the establishments apart. The members settled 
 establisher cost the row 13 % on 15 workers, where the serial establishment binds, and gained
 4.6 % on 8, where the workers do. The model was not extended: no step's protocol changed, only
 which worker runs a parked member's settlement, which the model abstracts.
+
+## Amendment (ADR-028: finer recovery moves on, the layers reused for segments, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: the amendment above's "finer
+recovery … deferred to M9" moves on, deferred with D35 question 1's partial recovery to the round
+that designs Level 0 inside transactions (ADR-028 M row 2, I.4; D74, item 6): stage 6 passes with
+whole-outer-attempt retry, which §16.7.11 always permits. B.2's layers are reused for a chain's
+segments (ADR-028 B.2), their vocabulary staying the records' — "layer", and a layer's range of the
+undo log, which ADR-028 calls its log range —, and "candidate", "window" and "promotion" the
+family's.
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; every name
+the slice adds says `level0` (`Level0Form`, `AttemptKind::Level0Chain`, `Level0Issue.layer`,
+`Level0Table::frontier`, `Mode::CHAIN`, `#level0Validated`, `#level0Published`, `#level0Recovered`,
+`level0ResetPredictor`).
