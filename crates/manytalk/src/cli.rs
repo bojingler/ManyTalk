@@ -108,9 +108,8 @@ Runtime options (before or after the command; ADR-011 A):
                             `RuntimeDiagnostics levelZero` counts the attempts
   --level0=broad            run broader Level 0, off by default (ADR-028; spec stage 8):
                             restricted Level 0 whose continuation runs on past stores as
-                            segments, released or recovered at resolution (built in M9: until
-                            then it runs as restricted), for the same commands; no other value
-                            of --level0 is accepted
+                            segments, released or recovered at resolution, for the same
+                            commands; no other value of --level0 is accepted
 "
 );
 
@@ -509,7 +508,7 @@ fn parse_runtime_flag(
         }
         // ADR-022 A.1 (slice M8.0): restricted Level 0, off by default, `--level0=restricted` its
         // explicit form; since slice M9.0 (ADR-028 A.2) `--level0=broad` beside it, broader Level
-        // 0, which behaves as restricted until WS-L2.1; any other value is a usage error, and
+        // 0, its chain of segments built by slice WS-L2.1; any other value is a usage error, and
         // `--level-0` stays an unknown option. Handed to the session's `World`
         // (`Session::over_with`).
         "--level0" | "--level0=restricted" => runtime.level0 = Level0Form::Restricted,

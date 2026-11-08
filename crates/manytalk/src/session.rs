@@ -174,7 +174,7 @@ pub struct RuntimeOptions {
     /// `run_for` dispatches to the `Level0` mode, whose candidate sends run as speculative
     /// attempts on helper workers (slices M8.0, WS-L1.1). Since slice M9.0 the session's form
     /// (ADR-028 A.2): `--level0=broad` runs broader Level 0 (stage 8), `levelZeroMode` answering
-    /// `#broad`, every send behaving as under `restricted` until slice WS-L2.1 builds the chain.
+    /// `#broad`, its continuation running on past stores as a chain of segments (slice WS-L2.1).
     pub level0: mt_interp::Level0Form,
     /// `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62; Windows only, D69 question 3
     /// (a)): the session's heap takes both semispaces as zeroed allocations committed at once —
