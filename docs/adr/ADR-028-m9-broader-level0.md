@@ -2792,8 +2792,8 @@ reach the same guard, and a context is never materialised in a chain (`CreateBlo
    takes it after the function, whatever the function answered (f10bd4b9, with finding 3).
 2. *`Process >> name` of another process signalled `TransactionEffectError` outside any
    transaction*: `refuse_other_process` tested `Process.attempt`. It tests `Process.txn`; B.6's
-   audit above is corrected with the sweep (d2c7284d; the test's leg 53811ed2, its fixture
-   `Level0Fixture class >> processNamed:` 55c60074).
+   audit above is corrected with the sweep (d2c7284d, its rule narrowed by N2 below; the test's
+   leg 53811ed2, its fixture `Level0Fixture class >> processNamed:` 55c60074).
 3. *A barrier after a primitive's first store kept the store and repeated the primitive*
    (`stringBuilderNextPutAll` stored the byte count, then met the full logs at the character
    count, and the send issued again appended twice: §23.7.3). The access counts the chain's
@@ -2832,6 +2832,19 @@ never enters a heap object) and resolves the chain at once: such a doit opened o
 released it before its next store (`storesLogged` 0). The review's other-process leg therefore
 takes its process from `Level0Fixture class >> processNamed:` (a commit of its own in WS-D9's
 fixture), so that the doit keeps its temporaries in its frame.
+
+*The re-check's notes* (the reviewer's verdict on 155d5b2f: findings 1–4 resolved, ready to
+merge). N1: the frontier recovery's fallbacks — no table, no live slot at the frontier, neither
+possible while a segment is unreleased — closed the chain without undoing its unreleased
+segments' stores; they assert in debug builds and replay from the first unreleased layer's mark
+first, as D.8's termination does (`level0_chain_undo_unreleased`). N2: `refuse_other_process`
+refused whenever `Process.txn` was set, a record or not, against the effect gate's rule; it
+refuses inside a transaction's record only (`txn` and `attempt` both), which the chain, never
+setting `txn`, is not. *Finding 10 (N3, for WS-D9.2)*: the checkpoint arrivals a primitive made
+before it met the barrier are made again when the frontier's recovery re-executes it, so a test
+counting passes there sees them twice. *Finding 11 (N3, for WS-L2.3)*: a `Dropped` frontier slot
+is freed by the frontier's recovery without `level0_count_drop`, so `liveAttempts` drifts and the
+predictor never learns the drop.
 
 *The flag-off path* (the review's list): the pick-end check of `Executor::run_quanta` is asked under
 `--level0=broad` only now, one load of the session's form at any other pick (4d85b7f2). What stays,
@@ -2902,5 +2915,15 @@ instance-variable stores between the sends, `broad` 3.13× (n = 4, one store), 3
 `release`, 10 µs bodies, `broad`'s time 0.75 (two segments, no write), 0.95 (two of ten writes),
 0.54 (eight, none; `restricted` 0.53) and 0.65 (eight of ten; `restricted` 1.05) of the flag off's,
 no recovery, and the bound resolving chains in the rows with writes (`resolvedByBound`).
+
+**Verification of the review's fixes.** `scripts/check.sh` green on 155d5b2f under the measuring
+lock (08:13–08:34); N1 (c50d0f7c) and N2 (e86a4678) came after it, and the branch's last commit
+is checked again before the merge. On e86a4678 the suite's counts are the table's above, both
+executors, release and fault injection, none failing, and `level0_diff.py results` finds every
+outcome the oracle's (5571). One hold (08:34–08:44, `MEASURING` and `HOLD`, each part after 60 s
+of quiet readings), on 155d5b2f's builds: the 63-worker soak — the stage-6 selection under
+`--level0=broad`, seeds 1..100 — 958 passed, 0 failed, 75 skipped (08:36–08:42); the `Plain` loop
+at L0 over their own images, 7 runs each, base main 4f15e502 against the slice (SHA-256 `cc38cf97`
+and `fa19eb86`), medians 2712 against 2726 ms (+0.5 %), the closing reading 2.25 %.
 
 No process of the slice is left running and no lock of it is held.
