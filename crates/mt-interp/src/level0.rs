@@ -154,8 +154,20 @@
 //! [`Level0Counters`] — `segments` to `resolvedByBound`, zero —; the stream defaults
 //! [`LEVEL0_CHAIN_ENTRIES`] and [`LEVEL0_CHAIN_STEPS`], read by nothing; and the primitive
 //! `level0ResetPredictor` registered as an always-failing placeholder (R.1; slice WS-L2.3 builds it
-//! with its façade). Under `broad` every send behaves as under `restricted` until slice WS-L2.1:
-//! `run_for` dispatches both forms to the [`crate::transactions::Level0`] mode.
+//! with its façade). Under `broad` every send behaved as under `restricted` until slice WS-L2.1:
+//! `run_for` dispatched both forms to the [`crate::transactions::Level0`] mode.
+//!
+//! # What slice WS-L2.1 builds (ADR-028 B–E, I.1, I.2, I.5, B.7, J.1–J.3, R.2, R.3)
+//!
+//! Broader Level 0's chain of segments, in [`crate::level0_chain`] (its module documentation has
+//! the mechanism): under `--level0=broad` the issue opens a segment (`level0_issue`'s last
+//! steps); a process with an open chain runs in the [`crate::transactions::Level0Chain`] mode,
+//! whose barriers are this module's with E.1's row 10 changed (`level0_chain_barrier`); a
+//! candidate send under an open chain refuses an operand an unreleased segment allocated; an
+//! accepted slot is held `Resolved` until its segment is released or recovered
+//! (`level0_accept_slot`, D.1 step 2); the cancellation and the termination recover the chain at
+//! its frontier first (D.8); the three checkpoints of R.2 are arrived at and the chain's counters
+//! counted (R.3).
 //!
 //! Every one of the diagnostics is an implementation observation outside the whole-execution
 //! refinement guarantee (§21.6, §31): it changes no reference semantics.
@@ -205,7 +217,7 @@ pub const REWOUND: &str = "level0Rewound";
 /// `#level0Validated`: the owner under `--level0=broad`, after a resolution's whole-chain
 /// validation, before the first slot's resolution (ADR-028 R.2, D.1 step 1, D.2: a hold there lets
 /// another process write after the validation, `F-34.3-127`). Registered by slice M9.0, arrived at
-/// by nothing before slice WS-L2.1.
+/// since slice WS-L2.1.
 pub const VALIDATED: &str = "level0Validated";
 /// `#level0Published`: the owner, after a segment's release, before the next slot's resolution
 /// (ADR-028 R.2, D.3; D.7's step 3 and F.2's injection point). Registered by slice M9.0.
@@ -223,7 +235,7 @@ pub const RECOVERED: &str = "level0Recovered";
 /// or a process awaits them (`Interpreter::level0_arrive`). Since slice M9.0 (ADR-028 R.2) the
 /// three of broader Level 0's chain follow N.2's seven — `#level0Validated`,
 /// `#level0Published`, `#level0Recovered`, each before or after an effect —, registered here and
-/// in `tools/stage_plan.py`'s stage-8 vocabulary and arrived at by nothing before slice WS-L2.1;
+/// in `tools/stage_plan.py`'s stage-8 vocabulary and arrived at since slice WS-L2.1;
 /// a [`NativeKind::Level0Checkpoint`] frame names a checkpoint by its index here, so the order of
 /// the seven stays.
 pub const CHECKPOINTS: [&str; 10] = [
@@ -296,7 +308,7 @@ pub const LEVEL0_DROP_BACKOFF_MAX: u8 = 2;
 pub const LEVEL0_ELIGIBLE_SENDS: u8 = 4;
 
 /// The bound of a chain's logs under broader Level 0 (ADR-028 B.4, F.1; a stream default slice
-/// WS-P6.2 sizes; declared by slice M9.0, read by nothing before slice WS-L2.1): a chain whose undo
+/// WS-P6.2 sizes; declared by slice M9.0, read since slice WS-L2.1 by the chain's access): a chain whose undo
 /// log, read set and redo buffer together hold 4 096 entries makes its next access that would log
 /// a barrier — the chain resolved first, released or recovered, the access then run in the
 /// `Level0` mode as ordinary execution —, as an entry that cannot be reserved does. Speculation is
@@ -304,8 +316,9 @@ pub const LEVEL0_ELIGIBLE_SENDS: u8 = 4;
 pub const LEVEL0_CHAIN_ENTRIES: usize = 4096;
 
 /// The owner's steps a chain may hold a buffered write for under broader Level 0 (ADR-028 B.7;
-/// §26.1, §26.4; a stream default slice WS-P6.2 sets; declared by slice M9.0, read by nothing
-/// before slice WS-L2.1): when a quantum of the `Level0Chain` mode ends, a chain whose redo buffer
+/// §26.1, §26.4; a stream default slice WS-P6.2 sets; declared by slice M9.0, read since slice
+/// WS-L2.1 by `Interpreter::level0_chain_bound`): when a quantum of the `Level0Chain` mode ends, a
+/// chain whose redo buffer
 /// holds a write is resolved once its owner has run this many steps since the chain's first
 /// buffered write — 65 536, the 64 quanta of 1 024 steps a pick runs (the executor's
 /// `RUN_ON_QUANTA`, [`mt_sched::DEFAULT_QUANTUM`]) —, and any chain once it has been open for four
@@ -363,7 +376,7 @@ pub(crate) const SHELL_PRINCIPAL: u64 = Pid::LIMIT;
 /// sum is exact). Since slice M9.0 (ADR-028 R.1) broader Level 0's chain counters follow — the
 /// segments opened, released and recovered, the recoveries by cause, the owned stores logged, the
 /// shared reads recorded and writes buffered, the writes released and the chains B.7's bound
-/// resolved —, declared and zero: nothing opens a chain before slice WS-L2.1.
+/// resolved —, counted since slice WS-L2.1 (`crate::level0_chain`).
 #[derive(Debug, Default)]
 pub struct Level0Counters {
     /// Sends considered for an attempt (C.1): the summary says `MAY_SPECULATE` and the cost hint
@@ -396,7 +409,7 @@ pub struct Level0Counters {
     /// Attempts live now, issued and neither resolved nor dropped (D.6, §29.1).
     pub live_attempts: AtomicU64,
     /// Segments opened under `--level0=broad`, one per issue while a chain is open (ADR-028 B.1,
-    /// B.3; slice M9.0 declared it, zero until WS-L2.1).
+    /// B.3; slice M9.0 declared it, counted since WS-L2.1).
     pub segments: AtomicU64,
     /// Segments released, their writes published (ADR-028 D.3).
     pub released: AtomicU64,
@@ -579,7 +592,7 @@ impl SessionCounters {
 /// default; `--level0` or `--level0=restricted` runs restricted Level 0 (stage 7), the form 0.2
 /// shipped, whose go/no-go and rows stand as measured; `--level0=broad` runs broader Level 0
 /// (stage 8), restricted Level 0 with the chain of segments over the continuation (ADR-028 A.1,
-/// B), which slice WS-L2.1 builds — until then every send under it behaves as under `restricted`.
+/// B), which slice WS-L2.1 builds ([`crate::level0_chain`]).
 /// The session's `World` keeps it as its byte ([`crate::World::level0_form`]); the boot phase never
 /// sets it.
 #[repr(u8)]
@@ -657,7 +670,7 @@ pub fn prim_level0_mode(
 /// `levelZeroMode` answers it, then the session-wide counters ([`SessionCounters::snapshot`]),
 /// Integers, never a value or a location. Built over zero counters in slice M8.0; counted since
 /// WS-L1.1. Since slice M9.0 the record goes on with ADR-028 R.1's chain counters, `segments` to
-/// `resolvedByBound`, 29 fields in all, the new ones zero until slice WS-L2.1.
+/// `resolvedByBound`, 29 fields in all, counted since slice WS-L2.1.
 /// A diagnostic: never signals.
 pub fn prim_level0_stats(
     interp: &mut Interpreter,
@@ -2726,7 +2739,18 @@ mod tests {
                 Speculative::CHAIN,
             ],
             [false; 4],
-            "no mode logs, records or buffers a segment before WS-L2.1"
+            "the four modes log, record and buffer no segment"
+        );
+        use crate::transactions::Level0Chain;
+        assert_eq!(
+            [
+                Level0Chain::CHAIN,
+                Level0Chain::LEVEL0,
+                Level0Chain::IN_ATTEMPT,
+                Level0Chain::SPECULATIVE
+            ],
+            [true, true, false, false],
+            "the fifth mode, broader Level 0's chain (slice WS-L2.1)"
         );
     }
 

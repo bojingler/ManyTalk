@@ -270,8 +270,9 @@ pub struct Level0Issue {
     /// The index of the issue's segment among the layers of the process's chain record (ADR-028
     /// B.2; declared by slice M9.0): under `--level0=broad` the issue pushes a layer of the
     /// `AttemptKind::Level0Chain` record, the segment that runs from this issue to the next —
-    /// its owned stores, shared reads and buffered writes —, and this is that layer's index.
-    /// 0 and read by nothing under `restricted` and before slice WS-L2.1.
+    /// its owned stores, shared reads and buffered writes —, and this is that layer's index
+    /// (slice WS-L2.1: set at the push, read by the release and the recovery). 0 and read by
+    /// nothing under `restricted`.
     pub layer: u8,
 }
 
@@ -394,8 +395,8 @@ pub struct Level0Table {
     /// publication frontier; declared by slice M9.0): during a resolution the slot of the first
     /// segment not yet released — every segment issued before it published, the end of the
     /// process's irrevocable ordinary prefix —, reset when the chain closes; a recovery never
-    /// selects a checkpoint before it. The owner's alone; 0 and set by nothing before slice
-    /// WS-L2.1, and under `restricted`.
+    /// selects a checkpoint before it. The owner's alone; set by slice WS-L2.1's resolution to the
+    /// earliest live slot after each release; 0 at rest and under `restricted`.
     frontier: AtomicU8,
 }
 
@@ -925,7 +926,7 @@ impl Level0Table {
     }
 
     /// Sets the chain's frontier to `slot` (ADR-028 D.5): the owner's, as a resolution releases
-    /// segments, and back to 0 when the chain closes (slice WS-L2.1; called by nothing before).
+    /// segments, and back to 0 when the chain closes (slice WS-L2.1).
     pub fn set_frontier(&self, slot: u8) {
         self.frontier.store(slot, Ordering::Relaxed);
     }

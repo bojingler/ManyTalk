@@ -486,8 +486,8 @@ pub(crate) fn tx(attempt: &mut Attempt) -> Tx<'_> {
 /// (`Interpreter::run_for`), never tested per access. Since slice M8.0 (ADR-022 C.4) two more,
 /// restricted Level 0's, as skeletons whose access is `Plain`'s: [`Level0`], a continuation's
 /// under `--level0`, and [`Speculative`], a speculative attempt's shell's. Slice M9.0 (ADR-028
-/// B.5) declares the constant [`Mode::CHAIN`] of a fifth, broader Level 0's `Level0Chain` mode,
-/// which slice WS-L2.1 instantiates; every mode here answers `false`.
+/// B.5) declared the constant [`Mode::CHAIN`] of a fifth, broader Level 0's [`Level0Chain`] mode,
+/// which slice WS-L2.1 instantiates, the one mode that answers `true`.
 pub trait Mode: Copy + 'static {
     /// Whether this is an attempt's mode: a constant, so the arms that only an attempt needs
     /// (the logging of older contexts' stores, the staged refusals, `fun_in_attempt`) compile
@@ -508,7 +508,7 @@ pub trait Mode: Copy + 'static {
     /// M9.0): the arms that log a segment's owned stores, record its shared reads and buffer its
     /// shared writes run in it alone — a constant, so that the four modes carry none of it.
     /// `false` by default and on all four (`Plain`, [`InAttempt`], [`Level0`], [`Speculative`]);
-    /// the `Level0Chain` mode, the one that sets it, is slice WS-L2.1's.
+    /// [`Level0Chain`], slice WS-L2.1's, sets it.
     const CHAIN: bool = false;
     /// The barrier's mode for one access.
     type Access<'a>: AccessMode;

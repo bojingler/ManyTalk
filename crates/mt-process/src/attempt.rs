@@ -751,7 +751,8 @@ pub enum AttemptKind {
     /// A speculative attempt of restricted Level 0 (ADR-022 C).
     Level0,
     /// The chain of a continuation's segments under broader Level 0 (ADR-028 B.2; declared by
-    /// slice M9.0, made by nothing until WS-L2.1): its undo log holds the segments' owned stores,
+    /// slice M9.0, opened since slice WS-L2.1 at the first issue of a process with no open chain,
+    /// and kept as the process's spare once closed): its undo log holds the segments' owned stores,
     /// its read set and redo buffer their shared reads and buffered writes, and its layers are
     /// the segments, one per live speculative attempt, in issue order.
     Level0Chain,

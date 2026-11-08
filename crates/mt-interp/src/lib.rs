@@ -167,7 +167,7 @@ pub mod executor;
 pub mod families;
 mod invocations;
 pub mod level0;
-pub(crate) mod level0_chain;
+pub mod level0_chain;
 #[cfg(feature = "level0-stats")]
 pub mod level0_stats;
 pub use level0::Level0Form;
@@ -1549,8 +1549,9 @@ impl Interpreter {
     /// them, and no process is a shell. Since slice WS-L1.1 the two modes are restricted Level
     /// 0's (the candidacy, the guards; [`level0`]). Since slice M9.0 (ADR-028 A.2, B.5) the
     /// switch is the session's form, either form on: a process of a `--level0=broad` session runs
-    /// in [`transactions::Level0`] too, as under `--level0`, until slice WS-L2.1 adds the
-    /// `Level0Chain` mode inside `run_level0`; the flag-off branch is unchanged.
+    /// in [`transactions::Level0`] too, as under `--level0`, and since slice WS-L2.1 in
+    /// [`transactions::Level0Chain`] while it has an open chain — the dispatch inside
+    /// `run_level0`; the flag-off branch is unchanged.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         self.yield_requested = false;
         let mut left = budget.max(1);

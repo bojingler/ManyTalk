@@ -11,7 +11,7 @@
 //! [`mt_process::Attempt`] of kind [`AttemptKind::Level0Chain`] held in `Process.attempt` while the
 //! chain is open — `Process.txn` stays `None`, the process is in no transaction (§22.1) —, each
 //! segment one [`Layer`] of it: its marks in the logs, a fresh label for its allocations, the
-//! issuing frame as its boundary ([`Interpreter::level0_chain_push`], B.2–B.3). The record comes
+//! issuing frame as its boundary (`Interpreter::level0_chain_push`, B.2–B.3). The record comes
 //! from the process's spare (`Process.level0_spare`) after its first chain. The interpreter runs
 //! a process with an open chain in the [`crate::transactions::Level0Chain`] mode (B.5): owned
 //! stores in place under the undo log, logged in the innermost segment's range unless the innermost
@@ -28,13 +28,13 @@
 //! # The resolution (D.1)
 //!
 //! An observation, a barrier, a full log or B.7's bound resolves **every live slot in issue order**
-//! ([`Interpreter::level0_chain_resolve`]): the whole-chain validation first (`#level0Validated`;
+//! (`Interpreter::level0_chain_resolve`): the whole-chain validation first (`#level0Validated`;
 //! D.2: validation is not publication), then per slot — an attempt without an outcome waited for or
 //! helped as M8 does; a `Done` one accepted (`#level0Accepted`, its result substituted, the slot
-//! held `Resolved`) and its segment **released** ([`Interpreter::level0_chain_release`]: the TM's
+//! held `Resolved`) and its segment **released** (`Interpreter::level0_chain_release`: the TM's
 //! `Tx::release_level0` over the segment's ranges, its label relabelled into committed state,
 //! `#level0Published`); a dropped callee, a failed release, or the segment the validation found
-//! stale **recovers** the segment ([`Interpreter::level0_chain_recover`], D.4: its undo entries
+//! stale **recovers** the segment (`Interpreter::level0_chain_recover`, D.4: its undo entries
 //! replayed, its logs truncated, the labels of it and every later segment discarded, every later
 //! slot dropped, the continuation restored at slot *k*'s rewind point — the send executing inline
 //! for a dropped callee, after it with the accepted result standing otherwise —,
@@ -48,7 +48,7 @@
 //! Every release locks its segment's write locations and validates its reads under those locks at
 //! one linearization point (E.1). A chain holding a buffered write is resolved at the end of its
 //! owner's pick, and any chain once it has been open for four times
-//! [`crate::level0::LEVEL0_CHAIN_STEPS`] steps (B.7; [`Interpreter::level0_end_of_pick`]); a
+//! [`crate::level0::LEVEL0_CHAIN_STEPS`] steps (B.7; `Interpreter::level0_end_of_pick`); a
 //! recovered segment re-executes inline, so every resolution advances the frontier or reaches the
 //! reference outcome of an inline re-execution (J.1).
 //!
