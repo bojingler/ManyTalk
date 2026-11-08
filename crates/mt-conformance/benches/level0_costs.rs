@@ -145,7 +145,11 @@
 //!
 //! L.1's sections take `--stores`, `--store-kinds`, `--accesses`, `--access-kinds`, `--segments`,
 //! `--writes` and `--work` (above), and `--bodies`, `--ways`, `--shapes`, `--executors`, `--pads`
-//! and `--idle-rows` as G.1's do.
+//! and `--idle-rows` as G.1's do. `--dump-runs FILE` (slice WS-P6.2) writes every timed run of the
+//! sections that go through `measure_forms` as one JSON line — section, row, executor, build,
+//! form, round, environment pad, the doit's answer (milliseconds, then N.1's and R.1's counts) and
+//! the run's CPU bracket — for an analysis of a row's runs one by one (ADR-028 L.5; the n = 2
+//! kernel's two modes, WS-L2.3's finding).
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench level0_costs
 //! -- --runs 5` (`--only attempt,handoff,idle,thrash,kernels,collect,corpus` and ADR-028 L.1's
@@ -655,6 +659,46 @@ fn range(values: &[f64]) -> (f64, f64) {
     )
 }
 
+/// `--dump-runs FILE` (slice WS-P6.2): the file every timed run of [`measure_forms`] is appended
+/// to as a JSON line, and the section it belongs to ([`section_wanted`] sets it).
+static DUMP: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+static DUMP_SECTION: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Appends one timed run to `--dump-runs`' file, if one is open: outside the run's own timing and
+/// its brackets, so a dump changes nothing that is measured.
+fn dump_run(
+    row: &Row,
+    build: &Build,
+    form: Form,
+    round: usize,
+    pad: usize,
+    values: &[f64],
+    bracket: &Bracket,
+) {
+    use std::io::Write;
+    let mut guard = DUMP.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(file) = guard.as_mut() else {
+        return;
+    };
+    let section = DUMP_SECTION.lock().unwrap_or_else(|e| e.into_inner());
+    let values: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+    let _ = writeln!(
+        file,
+        "{{\"section\":{:?},\"row\":{:?},\"executor\":{:?},\"build\":{:?},\"form\":{:?},\"round\":{},\"pad\":{},\"values\":[{}],\"before\":{},\"after\":{},\"tries\":{}}}",
+        *section,
+        row.label,
+        executor(row.workers),
+        build.name,
+        form.mode(),
+        round,
+        pad,
+        values.join(","),
+        bracket.before,
+        bracket.after,
+        bracket.tries,
+    );
+}
+
 /// `manytalk run`'s options for a row under `form`.
 fn form_flags(row: &Row, form: Form) -> Vec<String> {
     run_flags(row.workers, form.flags())
@@ -712,6 +756,7 @@ fn measure_forms(
                             .cli
                             .run_padded(&form_flags(row, forms[f]), &row.doit, pad)
                     });
+                    dump_run(row, build, forms[f], round, pad, &v, &bracket);
                     let (values, brackets) = &mut samples[b][r];
                     values[f].push(v);
                     brackets[f].push(bracket);
@@ -3339,11 +3384,16 @@ const SECTIONS: [&str; 13] = [
 /// and not `idle-broad`, `--only thrash` not `thrash-broad`, and `--only broad` both of L.1's
 /// (support's `Args::wants` matches any part).
 fn section_wanted(args: &Args, name: &str) -> bool {
-    args.only.is_empty()
+    let wanted = args.only.is_empty()
         || args
             .only
             .iter()
-            .any(|o| o == name || (name.contains(o.as_str()) && !SECTIONS.iter().any(|s| s == o)))
+            .any(|o| o == name || (name.contains(o.as_str()) && !SECTIONS.iter().any(|s| s == o)));
+    if wanted {
+        // The section the next timed runs belong to, for `--dump-runs` (slice WS-P6.2).
+        *DUMP_SECTION.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
+    }
+    wanted
 }
 
 fn main() {
@@ -3373,6 +3423,11 @@ fn main() {
             b.cli.manytalk.display(),
             b.cli.image.display()
         );
+    }
+    if let Some(path) = args.options.iter().find(|(key, _)| key == "dump-runs") {
+        let file = std::fs::File::create(&path.1).expect("--dump-runs: the file cannot be created");
+        *DUMP.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+        println!("- every timed run dumped to {}", path.1);
     }
     let mut br = Bracketer::from_args(&args);
     println!(
