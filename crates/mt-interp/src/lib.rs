@@ -141,6 +141,11 @@
 //!   [`transactions::Mode::CHAIN`], false on every mode; the three checkpoints of the chain, its
 //!   counters (zero) and stream defaults, and the placeholder `level0ResetPredictor` ([`level0`]).
 //!   The `Level0Chain` mode and the release's step in the TM are slice WS-L2.1's.
+//! - **Broader Level 0's predictor** (ADR-028 J.4, R.1; slice WS-L2.3): per-site records beside
+//!   the methods' with the recovery lessons, lessons kept until their method changes and shared
+//!   by the workers through [`World::level0_lessons`], and the reset
+//!   [`World::reset_level0_predictor`] (`level0ResetPredictor`), which each worker's next quantum
+//!   under Level 0 applies ([`level0_predictor`]).
 //!
 //! # Hosts
 //!

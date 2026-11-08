@@ -118,7 +118,11 @@ recoveredByInterference. recoveredByDrop. recoveredByEpoch. recoveredByAuthority
 recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. sharedWrites.
 writesReleased. resolvedByBound }, 29 fields in all, counted since slice WS-L2.1 and 0 without
 --level0=broad. They are implementation observations under this comment's rule as the others are
-(§21.6, §31).
+(§21.6, §31). Since slice WS-L2.3 (ADR-028 J.4, R.1) the predictor's lessons last until their
+method changes, a site whose segments keep recovering is suppressed apart from the method's other
+sites, and the workers share their lessons; resetLevelZeroPredictor starts the predictor afresh on
+every worker and answers nil, a diagnostic that changes no reference semantics, as
+Conformance-LevelZero's tests and the test runner's seeds use it.
 
 M8, the workers (ADR-021 D.7, ADR-022 J row 9 and L.5 as amended by the owner's decision D43;
 slice WS-E9.2): each worker publishes the process it runs, a relaxed word read by these

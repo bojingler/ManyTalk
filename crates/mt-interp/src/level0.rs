@@ -73,7 +73,8 @@
 //!   the first drop of any cause or after [`LEVEL0_ZERO_OVERLAP`] consecutive zero-overlap
 //!   observations (the owner helped or waited, or the attempt was shorter than
 //!   [`LEVEL0_FLOOR_NS`]) for the next 2^k candidacies, k from 1 to [`LEVEL0_BACKOFF_MAX`], then
-//!   until the epoch moves. The reference executor reads no clock for it (F.4's replay).
+//!   until the epoch moves (since slice WS-L2.3 until the method changes, the epoch no longer in
+//!   the key). The reference executor reads no clock for it (F.4's replay).
 //! - **The counters** ([`SessionCounters`], N.1, N.3): per worker, on their own cache lines,
 //!   summed by `RuntimeDiagnostics levelZero`.
 //! - **The checkpoints** of N.2 (`Interpreter::level0_arrive`): every arrival recorded in the
@@ -168,6 +169,21 @@
 //! (`level0_accept_slot`, D.1 step 2); the cancellation and the termination recover the chain at
 //! its frontier first (D.8); the three checkpoints of R.2 are arrived at and the chain's counters
 //! counted (R.3).
+//!
+//! # What slice WS-L2.3 changes (ADR-028 J.4, R.1; WS-L2.1's finding 11)
+//!
+//! The predictor, in a module of its own since ([`crate::level0_predictor`], whose documentation
+//! has the three tables): the method records keyed by the callee's identity rather than the code
+//! epoch, so that a lesson lasts until its method changes (J.4 item 3); the workers' shared table
+//! merged into a record at its classification and before each lesson, a lesson that changes a
+//! record published (`Interpreter::level0_adopt`, `Interpreter::level0_publish`); the site
+//! records, looked up by a candidacy only when its method's record says one of its sites has a
+//! lesson (`Interpreter::level0_site_suppressed`, J.4 item 1) — the summary byte left alone —;
+//! the recovery lessons a chain's recovery teaches (`Interpreter::level0_teach_site`, J.4 item 2,
+//! called by [`crate::level0_chain`]); the reset [`prim_level0_reset_predictor`] (R.1) with
+//! `Interpreter::level0_forget`, which `Interpreter::run_level0` calls on every worker after a
+//! reset; and the issue's site, `Level0Issue.code`. A `Dropped` slot at the frontier of a chain a
+//! barrier inside a primitive recovers is counted and teaches its method (finding 11).
 //!
 //! Every one of the diagnostics is an implementation observation outside the whole-execution
 //! refinement guarantee (§21.6, §31): it changes no reference semantics.
@@ -284,7 +300,7 @@ pub const LEVEL0_ZERO_OVERLAP: u8 = 4;
 
 /// The largest back-off exponent (H.2; a stream default P2.2 sets by its numbers): a method
 /// suppressed for the 2^k candidacies after its k-th lesson, k from 1 to 10, and then until the
-/// code epoch moves. Slice WS-L1.4 tried 2 and kept 10. WS-P2.2's Hold 6 measured the corpus's
+/// method changes (until the code epoch moved, before slice WS-L2.3). Slice WS-L1.4 tried 2 and kept 10. WS-P2.2's Hold 6 measured the corpus's
 /// common tests at +9.9 % under the flag with the cap at 2 against +12.0 % without, but its Hold
 /// 7, beside the 15 µs floor and the full table's fail-fast, did not confirm it (10.9 % against
 /// 10.0 %, the base ranging 10.0–12.1 % across holds) and cut the eight-way 10 µs kernel's gain to
@@ -296,7 +312,8 @@ pub const LEVEL0_BACKOFF_MAX: u8 = 10;
 /// The largest back-off exponent after a lesson of the drop kind — a drop of any cause, or a
 /// refusal of the send's operands — (H.2; slice WS-L1.5, a stream default): a method dropped or
 /// refused is suppressed for 2 and then 4 candidacies, and after its third such lesson until the
-/// code epoch moves, while a zero-overlap lesson keeps
+/// method changes (since slice WS-L2.3; until the code epoch moved before), while a zero-overlap
+/// lesson keeps
 /// [`LEVEL0_BACKOFF_MAX`] (one exponent counts both kinds; each kind's lesson checks its own
 /// cap). WS-P2.2's Hold 6 measured a cap of 2 shortening the corpus's drops (3 before a lasting
 /// suppression instead of 11), and its Hold 7 found one cap of 2 for both kinds cutting the
@@ -337,8 +354,8 @@ pub const PREDICTOR_WAYS: usize = 2;
 /// fill in every mode, computed at the first consideration in the `Level0` mode). The byte's
 /// packing — [`SUMMARY_KNOWN`] (bit 7), [`SUMMARY_CANDIDATE`] (0), [`SUMMARY_NO_RECEIVER_READ`]
 /// (1) and, since slice WS-L1.2, [`SUMMARY_SUPPRESSED`] (2), bits 3–6 unused — is tabled in
-/// [`crate::send::MethodCache`]'s documentation. A method the predictor suppresses until the
-/// epoch moves has neither `CANDIDATE` nor `SUPPRESSED`: it costs the send what a method the
+/// [`crate::send::MethodCache`]'s documentation. A method the predictor suppresses for ever (until
+/// it changes, since slice WS-L2.3) has neither `CANDIDATE` nor `SUPPRESSED`: it costs the send what a method the
 /// summary rejects costs, one test of the two bits, and counts as no candidate.
 pub(crate) const SUMMARY_UNKNOWN: u8 = 0;
 /// The summary byte's mark that the entry was classified.
@@ -863,7 +880,9 @@ impl Interpreter {
     /// answered: [`SUMMARY_KNOWN`], with [`SUMMARY_NO_RECEIVER_READ`], and for a method that may
     /// speculate and whose cost hint holds [`SUMMARY_CANDIDATE`] — or, since slice WS-L1.2, the
     /// record's suppression: [`SUMMARY_SUPPRESSED`] while its back-off counts candidacies down,
-    /// neither bit once it lasts until the epoch moves. The record's index goes beside the byte.
+    /// neither bit once it lasts until the method changes. The record's index goes beside the byte.
+    /// Since slice WS-L2.3 (ADR-028 J.4 item 3) the record outlives the code epoch, and the
+    /// workers' shared lesson of the method is merged into it here.
     pub(crate) fn level0_classify(
         &mut self,
         heap: &Heap,
@@ -1848,7 +1867,7 @@ impl Interpreter {
     }
 
     /// The back-off state of the predictor's record `at` (its exponent, whether it lasts until the
-    /// epoch moves), for the measuring build's count of the lessons that lengthen a suppression
+    /// method changes), for the measuring build's count of the lessons that lengthen a suppression
     /// (slice WS-L1.5's attribution, [`crate::level0_stats`]).
     #[cfg(feature = "level0-stats")]
     fn level0_lesson(&self, at: usize) -> Option<(u8, bool)> {
@@ -1885,7 +1904,9 @@ impl Interpreter {
     /// send's keys (made there, should the owner observe on another worker than it issued on), and
     /// a lesson that suppresses the method sets the suppression bit of its entry on this worker
     /// when the entry is still the method's ([`SUMMARY_SUPPRESSED`], or neither bit once the
-    /// suppression lasts until the epoch moves).
+    /// suppression lasts until the method changes). Since slice WS-L2.3 (ADR-028 J.4 item 3) the
+    /// lesson builds on the workers' shared lesson of the method, merged in first, and a lesson
+    /// that changes the record is published to the shared table.
     fn level0_learn(&mut self, heap: &Heap, table: &Level0Table, slot: u8, zero: Option<bool>) {
         let (method, class, selector_hash, cache_index) = table.with_issue(slot, |issue| {
             (
