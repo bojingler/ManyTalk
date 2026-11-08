@@ -60,8 +60,10 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    groups of up to 64 …".
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
-``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling`` (G.5's program,
-medians of 3), on a quiet machine — total CPU usage (user + sys of the second sample of ``top -l 2
+``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling --brackets off``
+(G.5's program, medians of 3; unbracketed since slice WS-D9.3, the gate's choice — the brackets of
+ADR-027 C.2 nearly doubled the step, the kit's finding 7, ADR-028 M row 4d —, the section's quiet
+readings before and after it marking a disturbed run as before), on a quiet machine — total CPU usage (user + sys of the second sample of ``top -l 2
 -n 0 -s 2``; elsewhere as ``tools/machine.py cpu`` reads it, on Windows every processor group's)
 below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds — and under the
 measuring lock: the tool waits while the lock file exists (polling every 2 s), creates it with its
@@ -121,7 +123,7 @@ SPEED_UP = re.compile(r"(\d+(?:\.\d+)?)\s*[×x]")
 MEASURED_PATHS = (":(glob)**/*.rs", ":(glob)**/Cargo.*", ":(glob)corpus/**", ":(glob)web/**",
                   ":(exclude,glob)**/*.md")
 BENCH = ("cargo", "bench", "-p", "mt-conformance", "--bench", "family_costs", "--",
-         "--runs", "3", "--only", "scaling")
+         "--runs", "3", "--only", "scaling", "--brackets", "off")
 BUILD = ("cargo", "build", "--release", "-p", "manytalk")
 QUIET_CPU = 5.0
 # Contract item 5 (D39; ADR-022 J row 10): the machine, as the bench reads it from sysctl.
@@ -705,7 +707,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("results", nargs="?", default=str(RESULTS), help="RESULTS.md (default: the repository's)")
     parser.add_argument("--repo", default=str(ROOT), help="the git checkout whose HEAD is checked (default: this one)")
     parser.add_argument("--with-benches", action="store_true",
-                        help="rerun family_costs --only scaling --runs 3 on a quiet machine under the measuring lock")
+                        help="rerun family_costs --only scaling --runs 3 --brackets off on a quiet machine under the "
+                             "measuring lock")
     parser.add_argument("--bench-output", metavar="FILE", help="read a saved bench output instead of running the bench")
     parser.add_argument("--lock", metavar="FILE", default=os.environ.get("MT_MEASURING_LOCK"),
                         help="the measuring lock file (default $MT_MEASURING_LOCK; none when unset)")

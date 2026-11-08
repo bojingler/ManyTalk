@@ -527,6 +527,15 @@ class ContractTests(unittest.TestCase):
     def test_the_criteria_are_the_ratified_numbers_and_d38s_check(self):
         self.assertEqual([c.criterion for c in baseline_check.CHECKS], [8.0, 7.0, 5.0])
 
+    def test_the_rerun_is_the_scaling_section_unbracketed(self):
+        # ADR-028 M row 4d (slice WS-D9.3; ADR-027's kit finding 7): the release gate's step 5
+        # reruns G.5's program with --brackets off, the gate's choice — the brackets nearly
+        # doubled the step —, the section's own readings before and after it still marking a run.
+        self.assertEqual(baseline_check.BENCH,
+                         ("cargo", "bench", "-p", "mt-conformance", "--bench", "family_costs", "--",
+                          "--runs", "3", "--only", "scaling", "--brackets", "off"))
+        self.assertIn("--brackets off", baseline_check.__doc__)
+
     def test_the_repositorys_baseline_names_the_release_machine(self):
         # ADR-022 J row 10 (slice WS-D8.1): the last baseline section of the repository's RESULTS.md
         # names the release machine of ADR-021 E.6, the Apple M4 Max with 12 performance and 4

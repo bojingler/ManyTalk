@@ -2,7 +2,8 @@
 # The release gate (ADR-021 J.1, ADR-022 K.4 and M; docs/conformance.md "The release gate") as one
 # command — M7's exit for ManyTalk 0.1, extended by slice WS-D8.2 for M8's release, 0.2.0 (D47),
 # the gate of the platform levers' release, 0.2.1 (ADR-026 D (a), D62), and of the levers'
-# follow-ups' release, 0.2.2 (ADR-027 E (a), D69) —, derived from scripts/stage6-gate.sh:
+# follow-ups' release, 0.2.2 (ADR-027 E (a), D69), extended by slice WS-D9.3 for M9's (ADR-028
+# N.4) —, derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
 #                           [--test-threads N]
@@ -12,22 +13,25 @@
 #   --out DIR         where the fresh image, the stage gates' directories, the results files, the
 #                     browser checks' screenshots and summaries, the archive and one log per step go
 #                     (default build/release-gate)
-#   --dry-run         list the eleven steps with their commands and limits; run nothing
-#   --no-build        use the binaries in target/release and target/fi/release as they are
+#   --dry-run         list the twelve steps with their commands and limits; run nothing
+#   --no-build        use the binaries in target/release, target/fi/release and
+#                     target/l0t/release as they are
 #   --no-browser      skip step 4, the browser checks, and report it "skipped"
 #   --with-benches    step 5 reruns the regression rows of the baseline on a quiet machine, under
-#                     the measuring lock ($MT_MEASURING_LOCK)
+#                     the measuring lock ($MT_MEASURING_LOCK), unbracketed (--brackets off)
 #   --test-threads N  the test threads the stage gates give the Rust rows and the exit tests, which
 #                     take about 4 GB each (ADR-024 G.3, the owner's decision D52); by default the
 #                     machine's choice, tools/machine.py test-threads — none on a machine where
 #                     cargo's own fit in three quarters of the memory, 47 on the owner's Windows
-#                     machine —, passed to steps 1 and 1b
+#                     machine —, passed to steps 1, 1b and 1c
 #
 # The steps in the order they run, numbered as ADR-021 J.1 numbers them, each in a process group
 # of its own under a wall-clock limit so that a hang ends as a failure, with its log, wall time
 # and peak resident size in the summary:
-#   0. the release binaries, plain and with the cargo feature fault-injection (target/fi), and a
-#      fresh image built from corpus/ into DIR — never a stale build/kernel.mtimage;
+#   0. the release binaries — plain, with the cargo feature fault-injection (target/fi) and with
+#      the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
+#      check runs — and a fresh image built from corpus/ into DIR, never a stale
+#      build/kernel.mtimage;
 #   1. the conformance gate: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build — every
 #      row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check —;
 #      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
@@ -38,11 +42,19 @@
 #      check tools/level0_diff.py against step 1's runs without the flag, the exit tests and the
 #      model check of the slot protocol —, a dry run below 1000 seeds as step 1 is; should
 #      ADR-022 G.5's rule remove the flag, the step goes with it (A.4);
+#   1c. broader Level 0 (ADR-028 N.4; slice WS-D9.3): scripts/stage8-gate.sh --seeds N --out
+#      DIR/stage8 --no-build --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6 — the
+#      suite and the stage-6 soak's selection under --level0=broad on both executors, the eight
+#      stage-8 rows, the differential check against step 1's runs without the flag, the trace
+#      check of the recorder's logs, the exit tests and the model check of the chain's protocol,
+#      every row of stages 1 to 8 over steps 1 to 1c's files —, a dry run below 1000 seeds as
+#      step 1 is; should ADR-028 L.5's rule remove broad, the step goes with it (A.5);
 #   2. the fixpoint (ADR-021 B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel,
 #      the whole corpus recompiled in the image, 0 differences;
-#   3. the statement (A.2; ADR-022 A.3, K.4): manytalk test --filter Conformance-Statement under
-#      the reference and the parallel executor, each without the flag and with --level0, and
-#      python3 tools/spec_matrix.py --check (the statement's rows);
+#   3. the statement (A.2; ADR-022 A.3, K.4; ADR-028 N.4): manytalk test --filter
+#      Conformance-Statement under the reference and the parallel executor, each without the flag,
+#      with --level0 and with --level0=broad, and python3 tools/spec_matrix.py --check (the
+#      statement's rows);
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
 #      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
@@ -56,8 +68,9 @@
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
 #      ratified numbers and the owner's target row (at least 5×, D38) as checks —; --with-benches
-#      reruns the regression rows (family_costs --only scaling --runs 3) on a quiet machine under
-#      the measuring lock;
+#      reruns the regression rows (family_costs --only scaling --runs 3 --brackets off: the
+#      brackets nearly doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a quiet
+#      machine under the measuring lock;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
 #      offline, a fresh target/, 600 s for the build and 60 s for every other line, the serve
@@ -75,7 +88,8 @@
 #      ./manytalk verify corpus kernel.mtimage) —; the summary names its size and digest.
 # Slice D7.1 laid down the frame; slice D7.2 built steps 4 to 6 and the real commands of steps 2
 # and 9; slice WS-D8.2 added step 1b, step 3's legs with the flag, E9.0's four browser legs and
-# step 8's release version. Every step runs whatever an earlier one answered; the exit status is 1
+# step 8's release version; slice WS-D9.3 step 1c, step 3's legs under --level0=broad, step 0's
+# recorder and step 5's unbracketed rerun. Every step runs whatever an earlier one answered; the exit status is 1
 # when any step failed (a skipped step does not count). Every step's log has its token=… redacted
 # after the step. The gate passed on the release candidate at 1000 seeds is a milestone's exit
 # (ADR-021 J.1; ADR-022 L.6). On Windows (ADR-024 C.2) the same script runs under Git Bash: every
@@ -144,7 +158,7 @@ fi
 if [[ -z $dry_run ]]; then
     mkdir -p "$out"
     rm -f "$out"/statement.json "$out"/statement-parallel.json "$out"/statement-level0.json \
-        "$out"/statement-parallel-level0.json
+        "$out"/statement-parallel-level0.json "$out"/statement-broad.json "$out"/statement-parallel-broad.json
 fi
 # The stage gates change into the repository root themselves, so they need absolute directories.
 case $out in
@@ -181,11 +195,11 @@ browser_flags=(
 redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'
 # The lines of a step's log the summary repeats, the ones that say why: the test counts and the
 # runner's report of leftover turns (ADR-022 J row 8), the stage gates' verdicts and ingestion
-# gates, the differential check's verdict (step 1b), the fixpoint's differences, the matrix and the
+# gates, the differential and trace checks' verdicts (steps 1b, 1c), the fixpoint's differences, the matrix and the
 # documents, the version lines and the CHANGELOG heading, the browser legs' verdicts, the
 # baseline's commit, machine (D39: on another machine a rerun is data), categories and checks, the
 # quickstart's lines, the archive's name, size and digest.
-summary_re='^[0-9]+ tests: |^leftover turns: |stage-[67] gate (passed|FAILED)|stage gate|soak gate|mode gate|level0_diff: (differential check|DISAGREEMENT)|spec_matrix: |docs_check: |all gates passed|version line|workspace version|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
+summary_re='^[0-9]+ tests: |^leftover turns: |stage-[678] gate (passed|FAILED)|stage gate|soak gate|mode gate|level0_diff: (differential check|DISAGREEMENT|trace check)|spec_matrix: |docs_check: |all gates passed|version line|workspace version|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
 
 summary=()
 failed=0
@@ -324,6 +338,7 @@ fi
 if [[ -n $build ]]; then
     run_step 0 build-release 3600 cargo build --release -p manytalk
     run_step 0 build-fi 3600 cargo build --release --features fault-injection -p manytalk --target-dir target/fi
+    run_step 0 build-trace 3600 cargo build --release --features level0-trace -p manytalk --target-dir target/l0t
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
@@ -337,11 +352,17 @@ run_step 1 stage6-gate $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$s
 run_step 1b stage7-gate $((3600 + 18 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
     --no-build --skip-stage6 --stage6-out "$out_abs/stage6" ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
 
+# 1c. Broader Level 0 (ADR-028 N.4): the stage-8 gate without its own stage-7 gate, which steps 1
+#     and 1b ran, their results files read from their directories.
+run_step 1c stage8-gate $((3600 + 18 * seeds)) scripts/stage8-gate.sh --seeds "$seeds" --out "$out_abs/stage8" \
+    --no-build --skip-stage7 --stage7-out "$out_abs/stage7" --stage6-out "$out_abs/stage6" \
+    ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
+
 # 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
 run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
 
-# 3. The statement under both executors, each without the flag and with it (ADR-022 A.3, K.4), and
-#    the matrix with the statement's check.
+# 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,
+#    K.4; ADR-028 N.4), and the matrix with the statement's check.
 run_step 3 statement-reference 600 "$release" test --image "$image" --filter Conformance-Statement \
     --coverage -o "$out_abs/statement.json"
 run_step 3 statement-parallel 600 "$release" test --image "$image" --parallel --filter Conformance-Statement \
@@ -350,6 +371,10 @@ run_step 3 statement-reference-level0 600 "$release" test --image "$image" --lev
     --coverage -o "$out_abs/statement-level0.json"
 run_step 3 statement-parallel-level0 600 "$release" test --image "$image" --parallel --level0 \
     --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-level0.json"
+run_step 3 statement-reference-broad 600 "$release" test --image "$image" --level0=broad \
+    --filter Conformance-Statement --coverage -o "$out_abs/statement-broad.json"
+run_step 3 statement-parallel-broad 600 "$release" test --image "$image" --parallel --level0=broad \
+    --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-broad.json"
 run_step 3 statement-matrix 600 python3 tools/spec_matrix.py --check
 
 # 4. The browser checks, each leg against a throw-away server of its own (skipped with

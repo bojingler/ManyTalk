@@ -1,10 +1,11 @@
 """Tests for scripts/release-gate.sh, the release gate as one command (ADR-021 J.1; WS-D7.1 laid
-down the frame, WS-D7.2 completed it; WS-D8.2 extended it for M8's release, ADR-022 K.4 and M), as
-test_stage6_gate.py tests the stage-6 gate: the script parses and answers --help; a dry run lists
-the eleven steps of J.1 and K.4 — step 1b the stage-7 gate after the stage-6 gate, reading its
-results —, every one with its real command and its limit, and runs nothing; --with-benches,
---no-browser and --no-build change what J.1 says they change; step 3 runs the statement with and
-without the flag; step 8 expects the release's version, 0.2.2 (D69), of Cargo.toml, the binary
+down the frame, WS-D7.2 completed it; WS-D8.2 extended it for M8's release, ADR-022 K.4 and M, and
+WS-D9.3 for M9's, ADR-028 N.4), as test_stage6_gate.py tests the stage-6 gate: the script parses
+and answers --help; a dry run lists the twelve steps of J.1, K.4 and N.4 — step 1b the stage-7 gate
+after the stage-6 gate, reading its results, and step 1c the stage-8 gate after both, reading
+theirs —, every one with its real command and its limit, and runs nothing; --with-benches,
+--no-browser and --no-build change what J.1 says they change; step 3 runs the statement without
+the flag and under either form; step 8 expects the release's version, 0.2.2 (D69), of Cargo.toml, the binary
 and the CHANGELOG, which its shell checks against stand-ins; the browser step's flag list follows
 D37 with WS-E9.0's four legs and WS-E9.2's two, and a leg tools/browser_check.py does not offer yet
 is listed as not built yet; the statement's filter selects the statement's tests, which the corpus
@@ -44,8 +45,8 @@ STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
 # --workers —, by their names in tools/browser_check.py.
 FLAGS = ["", "--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
          "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"]
-# The steps in their order: J.1's ten with K.4's 1b.
-STEPS = ["0", "1", "1b", "2", "3", "4", "5", "6", "7", "8", "9"]
+# The steps in their order: J.1's ten with K.4's 1b and N.4's 1c.
+STEPS = ["0", "1", "1b", "1c", "2", "3", "4", "5", "6", "7", "8", "9"]
 RELEASE_VERSION = "0.2.2"
 
 
@@ -74,7 +75,7 @@ def dry_run(*flags: str) -> tuple[subprocess.CompletedProcess, str, bool]:
 
 
 def threads_passed() -> str:
-    """What steps 1 and 1b pass of the machine's choice of test threads (D52; tools/machine.py):
+    """What steps 1, 1b and 1c pass of the machine's choice of test threads (D52; tools/machine.py):
     nothing where cargo's default fits, `` --test-threads N`` otherwise."""
     count, _ = machine.test_threads(machine.facts())
     return "" if count is None else f" --test-threads {count}"
@@ -83,7 +84,7 @@ def threads_passed() -> str:
 def listed_steps(stdout: str) -> dict[str, list[tuple[str, str]]]:
     steps: dict[str, list[tuple[str, str]]] = {}
     for line in stdout.splitlines():
-        match = re.match(r"^step (\d+b?)\s+(\S+)\s+(.*)$", line)
+        match = re.match(r"^step (\d+[bc]?)\s+(\S+)\s+(.*)$", line)
         if match:
             steps.setdefault(match.group(1), []).append((match.group(2), match.group(3)))
     return steps
@@ -108,7 +109,9 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertIn(flag, result.stdout)
         for part in ("ADR-021 J.1", "ADR-022 K.4", "tools/browser_legs.py", "tools/baseline_check.py",
                      "scripts/quickstart-check.sh", "scripts/package.sh --out DIR/package --no-build", "token=… redacted",
-                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D69"):
+                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D69",
+                     "scripts/stage8-gate.sh --seeds N --out", "--skip-stage7 --stage7-out DIR/stage7", "ADR-028 N.4",
+                     "--brackets off", "--level0=broad", "level0-trace"):
             self.assertIn(part, result.stdout)
         for number in STEPS:
             self.assertRegex(result.stdout, rf"(?m)^\s*{number}\. ")
@@ -125,17 +128,21 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         steps = listed_steps(result.stdout)
         self.assertEqual(list(steps), STEPS, result.stdout)
-        self.assertEqual(sum(len(v) for v in steps.values()), 17)
+        self.assertEqual(sum(len(v) for v in steps.values()), 21)
         image = f"{out}/kernel.mtimage"
         threads = threads_passed()
         expected = {
             ("0", "build-release"): (3600, "cargo build --release -p manytalk"),
             ("0", "build-fi"): (3600, "cargo build --release --features fault-injection -p manytalk --target-dir target/fi"),
+            ("0", "build-trace"): (3600, "cargo build --release --features level0-trace -p manytalk --target-dir target/l0t"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
             ("1", "stage6-gate"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
                                                   f"{threads} --dry-run"),
             ("1b", "stage7-gate"): (3600 + 18 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
                                                    f"--skip-stage6 --stage6-out {out}/stage6{threads} --dry-run"),
+            ("1c", "stage8-gate"): (3600 + 18 * 7, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
+                                                   f"--skip-stage7 --stage7-out {out}/stage7 --stage6-out {out}/stage6"
+                                                   f"{threads} --dry-run"),
             ("2", "fixpoint"): (1800, f"./target/release/manytalk verify corpus {image} --fixpoint --parallel"),
             ("3", "statement-reference"): (600, f"./target/release/manytalk test --image {image} --filter Conformance-Statement "
                                                 f"--coverage -o {out}/statement.json"),
@@ -146,6 +153,11 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("3", "statement-parallel-level0"): (600, f"./target/release/manytalk test --image {image} --parallel --level0 "
                                                       f"--filter Conformance-Statement --coverage -o "
                                                       f"{out}/statement-parallel-level0.json"),
+            ("3", "statement-reference-broad"): (600, f"./target/release/manytalk test --image {image} --level0=broad "
+                                                      f"--filter Conformance-Statement --coverage -o {out}/statement-broad.json"),
+            ("3", "statement-parallel-broad"): (600, f"./target/release/manytalk test --image {image} --parallel "
+                                                     f"--level0=broad --filter Conformance-Statement --coverage -o "
+                                                     f"{out}/statement-parallel-broad.json"),
             ("3", "statement-matrix"): (600, "python3 tools/spec_matrix.py --check"),
             ("4", "browser-checks"): (600 + 600 * len(FLAGS), f"python3 -B tools/browser_legs.py --manytalk ./target/release/manytalk "
                                                               f"--image {image} --out {out}/browser --leg-limit 600 -- "
@@ -166,10 +178,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
         for flag in FLAGS[1:]:
             self.assertEqual(f"({flag}: not built yet" in result.stdout, flag not in offered, flag)
 
-    def test_the_test_threads_reach_both_stage_gates(self):
-        # ADR-024 G.3 (D52): --test-threads N, or the machine's choice, passed to steps 1 and 1b.
+    def test_the_test_threads_reach_every_stage_gate(self):
+        # ADR-024 G.3 (D52): --test-threads N, or the machine's choice, passed to steps 1, 1b and 1c.
         steps = listed_steps(dry_run("--seeds", "3", "--test-threads", "5")[0].stdout)
-        for number, name in (("1", "stage6-gate"), ("1b", "stage7-gate")):
+        for number, name in (("1", "stage6-gate"), ("1b", "stage7-gate"), ("1c", "stage8-gate")):
             with self.subTest(step=number):
                 self.assertIn(" --test-threads 5 ", command_of(steps, number, name)[1] + " ")
         for bad in ("0", "x", "-3"):
@@ -220,12 +232,13 @@ class ReleaseGateScriptTests(unittest.TestCase):
     def test_a_full_run_lets_the_stage_gates_write_the_matrix(self):
         result, _, _ = dry_run("--seeds", "1000", "--no-build")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for script in ("stage6-gate.sh", "stage7-gate.sh"):
+        for script in ("stage6-gate.sh", "stage7-gate.sh", "stage8-gate.sh"):
             with self.subTest(script=script):
                 line = next(line for line in result.stdout.splitlines() if script in line)
                 self.assertNotIn("--dry-run", line)
         self.assertNotIn("build-release", result.stdout)
         self.assertNotIn("build-fi", result.stdout)
+        self.assertNotIn("build-trace", result.stdout)
 
     def test_step_1b_runs_the_stage7_gate_on_step_1s_results(self):
         # ADR-022 K.4: step 1b after step 1, without its own stage-6 gate, reading step 1's directory.
@@ -235,6 +248,19 @@ class ReleaseGateScriptTests(unittest.TestCase):
         _, command = command_of(listed_steps(dry_run("--seeds", "3")[0].stdout), "1b", "stage7-gate")
         self.assertIn("--skip-stage6 --stage6-out", command)
         self.assertRegex(command, r"--out (\S+)/stage7 .*--stage6-out \1/stage6")
+
+    def test_step_1c_runs_the_stage8_gate_on_the_results_of_steps_1_and_1b(self):
+        # ADR-028 N.4 (slice WS-D9.3): step 1c after steps 1 and 1b, without its own stage-7 gate,
+        # reading step 1b's directory and the oracle from step 1's.
+        text = script_text()
+        self.assertLess(text.index("run_step 1b stage7-gate"), text.index("run_step 1c stage8-gate"))
+        self.assertLess(text.index("run_step 1c stage8-gate"), text.index("run_step 2 fixpoint"))
+        # Step 0 builds the recorder the stage-8 gate's trace check runs (K.2), which --no-build
+        # passes over.
+        self.assertLess(text.index("run_step 0 build-trace"), text.index("run_step 0 image"))
+        _, command = command_of(listed_steps(dry_run("--seeds", "3")[0].stdout), "1c", "stage8-gate")
+        self.assertIn("--no-build --skip-stage7 --stage7-out", command)
+        self.assertRegex(command, r"--out (\S+)/stage8 .*--stage7-out \1/stage7 --stage6-out \1/stage6")
 
     def test_step_8_expects_the_release_version_of_cargo_the_binary_and_the_changelog(self):
         # D69: 0.2.2, the levers' follow-ups' release (ADR-027 E (a)); the shell checks all three, in a scratch tree.
@@ -285,22 +311,25 @@ class ReleaseGateScriptTests(unittest.TestCase):
         # No stub is left: every step runs its command (D7.1's stubs and guards are gone).
         self.assertNotIn("stub_step", text)
         self.assertNotIn("help verify", text)
-        for part in ("scripts/stage6-gate.sh --seeds", "scripts/stage7-gate.sh --seeds", "--no-build",
+        for part in ("scripts/stage6-gate.sh --seeds", "scripts/stage7-gate.sh --seeds", "scripts/stage8-gate.sh --seeds",
+                     "--no-build",
                      "--fixpoint --parallel", "--filter Conformance-Statement", "tools/spec_matrix.py --check",
                      "scripts/check.sh", "tools/browser_legs.py", "tools/baseline_check.py", "--with-benches",
                      "scripts/quickstart-check.sh", "scripts/package.sh --out", 'grep -q "^## \\[$expected\\]" CHANGELOG.md',
                      "cargo build --release -p manytalk", "--features fault-injection", "build corpus -o"):
             self.assertIn(part, text)
-        # Step 3 runs the statement under both executors without the flag and with it (K.4).
+        # Step 3 runs the statement under both executors without the flag and with either form
+        # (ADR-022 K.4; ADR-028 N.4).
         self.assertEqual(re.findall(r"^run_step 3 (\S+)", text, re.MULTILINE),
                          ["statement-reference", "statement-parallel", "statement-reference-level0",
-                          "statement-parallel-level0", "statement-matrix"])
+                          "statement-parallel-level0", "statement-reference-broad", "statement-parallel-broad",
+                          "statement-matrix"])
         # Every run_step call carries a numeric limit (or an arithmetic one over the seeds or the legs).
         calls = re.findall(r"^\s*run_step\s+(\S+)\s+(\S+)\s+(\S+)", text, re.MULTILINE)
         self.assertGreaterEqual(len(calls), 18)
         self.assertEqual(sorted({number for number, _, _ in calls}, key=STEPS.index), STEPS)
         for number, name, limit in calls:
-            self.assertRegex(number, r"^[0-9]b?$", name)
+            self.assertRegex(number, r"^[0-9][bc]?$", name)
             self.assertTrue(re.match(r"^[0-9]+$", limit) or limit.startswith("$(("), f"{name}: {limit}")
 
     def test_the_statement_filter_selects_the_statements_tests(self):
@@ -324,6 +353,9 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "conformance_results: stage gate 6 passed: all 286 row(s) passing",
             "stage-7 gate FAILED",
             "    stage-7 gate passed",
+            "stage-8 gate FAILED",
+            "    level0_diff: trace check passed: 300 log(s), 41 233 event(s), every read the latest write's",
+            "    level0_diff: trace check FAILED: 1 problem(s)",
             "    level0_diff: differential check passed: 1666 test outcome(s), 65 trace(s), 0 workload run(s) compared, "
             "none disagreeing with the oracle",
             "    level0_diff: DISAGREEMENT P.C>>testX: the oracle passed (results.json), under the flag failed: boom (x.json)",
