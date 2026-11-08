@@ -26,9 +26,10 @@ Each test asserts that the governor fired, so that no injection passes vacuously
 without the cargo feature fault-injection ('needs feature fault-injection') and without
 --level0=broad, under which alone a Level 0 effect is published provisionally (a test of row 6
 under restricted Level 0 would be vacuous, F.3). The pure callee is this class's slowPure: (a
-class-side method with a loop: a candidate send). Written by WS-D9.1 as skeletons (ADR-028 N.2):
-each skips until WS-L2.1's chain and WS-L2.4's resources and injection point have merged; WS-L2.4
-removes the lines."
+class-side method with a loop: a candidate send). Written by WS-D9.1 as skeletons (ADR-028 N.2),
+skipping until WS-L2.1's chain and WS-L2.4's resources and injection point had merged; they run
+since slice WS-L2.4, which consults the point right after every release while a governor is
+installed."
 Class {
 	#name : #ConformanceLevel0ExhaustionTest,
 	#superclass : #TestCase,
@@ -110,7 +111,6 @@ ConformanceLevel0ExhaustionTest >> testAnAdmissionFailureAfterAPublishedEffectPr
 	candidacy for the re-execution's extent and runs the suffix inline: x is 1 — published once,
 	neither retracted nor repeated —, y is 1 — the suffix's increment made once, as ordinary
 	execution —, and the program answers the reference execution's 3, no failure reaching it."
-	self skip: 'needs WS-L2.1, WS-L2.4 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self requireFaultInjection.
 	x := SharedStorage size: 1 initial: 0.
@@ -138,7 +138,6 @@ ConformanceLevel0ExhaustionTest >> testAnApplicationFailureAfterAPublishedEffect
 	bookkeeping, which signals the ordinary ResourceExhausted at its logical position: after the
 	published prefix, retracting nothing. The handler answers #exhausted; both increments stand,
 	each made once."
-	self skip: 'needs WS-L2.1, WS-L2.4 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self requireFaultInjection.
 	x := SharedStorage size: 1 initial: 0.

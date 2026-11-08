@@ -22,8 +22,8 @@ effect is published' (X-27.6.10-06; ADR-028 F.2), under manytalk --level0=broad 
 fault-injection build: the admission class failing the chain's bookkeeping after a release and
 the application class the resumed continuation's next allocation, neither repeating nor
 retracting the published write; written by WS-D9.1 in M9's round 1 as skeletons skipping until
-WS-L2.1 and WS-L2.4 have merged. With it every test of the eight rows also carries the pragma of
-F-34.3-142, 'every exhaustion scenario in §27.6.10', a row over rows (F.3).
+WS-L2.1 and WS-L2.4 had merged, run since WS-L2.4. With it every test of the eight rows also
+carries the pragma of F-34.3-142, 'every exhaustion scenario in §27.6.10', a row over rows (F.3).
 Each test installs a counting governor through RuntimeFaultInjection
 failAt:class:operation:nth:during: for its scenario's extent and asserts both the required result
 and that the governor fired, so that no injection passes vacuously; footprints are compared
