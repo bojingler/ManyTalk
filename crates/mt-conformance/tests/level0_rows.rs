@@ -15,9 +15,18 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
+use std::ops::Range;
+
+use mt_authority::tm::{self, Conflict, Location, Tx};
+use mt_authority::{
+    AccessMode, AuthorityContext, ModeFault, RegionId, SharedTables, SubdivisionId,
+};
+use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{AttemptId, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::{ATTN_SAFEPOINT, AllocRequest, Heap, HeapConfig, Roots, SharedHeap};
+use mt_interp::transactions::{AttemptAccess, Level0Chain, Mode, replay_undo};
+use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Undone};
+use mt_process::{Attempt, AttemptKind, FrameRef, Layer};
 use mt_process::{DropCause, Level0Ref, Level0State, Level0Table, Process, ProcessKind};
 
 const W0: WorkerId = WorkerId(0);
@@ -437,11 +446,100 @@ fn a_running_attempt_stops_at_its_owners_drop_request() {
     };
 }
 
-// Broader Level 0's chain legs (ADR-028 N.3, C.2; slice WS-D9.1 wrote them as skeletons): each test
-// is ignored, naming the slice whose code it needs, and records what it asserts; the slice writes
-// the body against its API (`AttemptKind::Level0Chain`'s record and its layers, `Tx::read`,
-// `Tx::write`, `Tx::release_level0`, the recovery's `replay_undo` and truncation) and removes the
-// `ignore`, as the corpus skeletons' skip lines are removed (N.2).
+// Broader Level 0's chain legs (ADR-028 N.3, C.2; slice WS-D9.1 wrote them as skeletons, slice
+// WS-L2.1 wrote the bodies against its API and removed the `ignore`s): `AttemptKind::Level0Chain`'s
+// record and its layers, the `Level0Chain` mode's access (`mt_interp::transactions::Level0Chain`),
+// `Tx::release_level0`, the recovery's `replay_undo` and truncation.
+
+/// A chain record of kind `Level0Chain` with no layer yet, its read version sampled (B.3).
+fn chain_record(id: u64) -> Box<Attempt> {
+    let mut chain = Attempt::new(
+        AttemptId(id),
+        FrameRef::default(),
+        0,
+        tm::read_version(),
+        0,
+        EntryCheckpoint::default(),
+    );
+    chain.kind = AttemptKind::Level0Chain;
+    Box::new(chain)
+}
+
+/// Pushes a segment's layer with `label` onto the chain of `process` (B.2: its marks the logs'
+/// lengths, the undo log's filter cleared by the push, the read set's by the caller as the issue
+/// clears it, C.2).
+fn push_segment(process: &mut Process, label: u64) {
+    let chain = process.attempt.as_deref_mut().expect("a chain record");
+    let marks = chain.entry_marks();
+    chain.push_layer(Layer {
+        marks,
+        label: AttemptId(label),
+        chunks: ChunkRanges::new(),
+        boundary: FrameRef::default(),
+        checkpoint: EntryCheckpoint::default(),
+        reserved: Oop::NULL,
+        spare: Oop::NULL,
+    });
+    chain.reads.clear_filter();
+}
+
+/// The `Level0Chain` mode's access over `process`'s record (B.5).
+fn chain_access(process: &mut Process) -> AttemptAccess<'_, true> {
+    <Level0Chain as Mode>::access(&mut process.attempt)
+}
+
+/// A region-0 object of `slots` slots — shared storage under the stripes (ADR-019 D.7) —, each
+/// slot `int(0)`, allocated with `roots` lent.
+fn region0_object(heap: &mut Heap, roots: &mut [&mut dyn Roots], slots: usize) -> Oop {
+    let request = AllocRequest::new(
+        ClassIndex::new(1).expect("a class index"),
+        Format::Pointers,
+        slots,
+    )
+    .with_tag(Tag(IMAGE_SHARED_TAG));
+    let worker = heap.worker();
+    let oop = heap
+        .alloc(worker, &mut Lent(roots), request)
+        .expect("an object");
+    for slot in 0..slots {
+        heap.set_slot(oop, slot, int(0));
+    }
+    oop
+}
+
+/// The redo and read ranges of layer `layer` of `chain` that its release covers (D.3): its redo
+/// entries, and its read entries from the chain's first buffered write on.
+fn release_ranges(chain: &Attempt, layer: usize) -> (Range<usize>, Range<usize>) {
+    let marks = chain.layers[layer].marks;
+    let next = chain.layers.get(layer + 1).map(|l| l.marks);
+    let redo = marks.redo as usize..next.map_or(chain.redo.len(), |m| m.redo as usize);
+    let reads = match chain.chain.first_write {
+        Some(first) => {
+            (marks.reads as usize).max(first as usize)
+                ..next.map_or(chain.reads.len(), |m| m.reads as usize)
+        }
+        None => 0..0,
+    };
+    (redo, reads)
+}
+
+/// Layer `layer`'s release (D.3) over the record's logs.
+fn release(
+    tables: &SharedTables,
+    heap: &Heap,
+    chain: &mut Attempt,
+    layer: usize,
+) -> Result<usize, ModeFault> {
+    let (redo, reads) = release_ranges(chain, layer);
+    let Attempt {
+        age,
+        rv,
+        reads: r,
+        redo: w,
+        ..
+    } = chain;
+    Tx::new(*age, rv, r, w).release_level0(tables, heap, redo, reads)
+}
 
 /// N.3: a `Level0Chain` record in `Process.attempt` with three layers open — owned undo entries,
 /// shared read entries and redo entries in each, the layers' labels holding fresh objects — is
@@ -450,9 +548,114 @@ fn a_running_attempt_stops_at_its_owners_drop_request() {
 /// objects survive while their layers are open, and once the chain closes and the logs are
 /// cleared nothing of it is a root.
 #[test]
-#[ignore = "needs WS-L2.1 (ADR-028 O): the chain's record over the layers (B.2, B.3)"]
 fn a_chain_record_is_traced_and_collected_with_segments_open() {
-    todo!("WS-L2.1: the chain's record traced through a collection with three segments open")
+    let mut heap = heap(1);
+    let tables = SharedTables::new();
+    let worker = heap.worker();
+    let mut owner = process(1);
+    owner.attempt = Some(chain_record(100));
+    let shared = {
+        let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+        region0_object(&mut heap, &mut roots, 3)
+    };
+    owner.stack.push(shared);
+    for k in 0..3u64 {
+        push_segment(&mut owner, 200 + k);
+        // An owned store: the object's old contents, a fresh object only the undo log keeps.
+        let (target, old) = {
+            let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+            let target = object(&mut heap, &mut roots, 10 + k as i64);
+            let mut roots: [&mut dyn Roots; 2] = [&mut owner, &mut Kept(target)];
+            (target, object(&mut heap, &mut roots, 20 + k as i64))
+        };
+        heap.set_slot(target, 1, old);
+        owner.stack.push(target);
+        let location = Location::Slot {
+            object: target,
+            slot: 1,
+        };
+        chain_access(&mut owner)
+            .write_owned(&tables, &heap, location)
+            .expect("an owned write logs");
+        heap.set_slot(target, 1, int(0));
+        // A shared read and a buffered write whose value only the redo buffer keeps.
+        let read = Location::Slot {
+            object: shared,
+            slot: 0,
+        };
+        assert_eq!(
+            chain_access(&mut owner).read_shared(&tables, &heap, read),
+            Ok(int(0))
+        );
+        let value = {
+            let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+            object(&mut heap, &mut roots, 30 + k as i64)
+        };
+        let write = Location::Slot {
+            object: shared,
+            slot: 1 + (k as usize % 2),
+        };
+        chain_access(&mut owner)
+            .write_shared(&tables, &heap, write, value)
+            .expect("a buffered write");
+        // The layer's label holds a fresh object, open on the worker while the segment runs.
+        heap.begin_nested_attempt(worker, AttemptId(200 + k));
+        let fresh = {
+            let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+            object(&mut heap, &mut roots, 40 + k as i64)
+        };
+        heap.end_attempt(worker, AttemptId(200 + k))
+            .expect("closed");
+        owner.stack.push(fresh);
+    }
+    {
+        let chain = owner.attempt.as_deref().expect("the chain");
+        assert_eq!(chain.layers.len(), 3);
+        assert_eq!((chain.undo.len(), chain.redo.len()), (3, 3));
+        assert!(
+            chain.chain.first_write.is_some(),
+            "the first buffered write marked (B.2)"
+        );
+    }
+    let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+    heap.collect(&mut roots);
+    let chain = owner.attempt.as_deref().expect("the chain");
+    for (k, entry) in chain.undo.entries().iter().enumerate() {
+        let Undone::Oop(old) = entry.old else {
+            panic!("a pointer slot's entry");
+        };
+        assert_eq!(
+            heap.slot(old, 0),
+            int(20 + k as i64),
+            "the undo log's old value forwarded"
+        );
+    }
+    let mut buffered: Vec<i64> = chain
+        .redo
+        .entries()
+        .iter()
+        .map(|entry| heap.slot(entry.value, 0).small_integer_value().unwrap())
+        .collect();
+    buffered.sort_unstable();
+    assert_eq!(buffered, [30, 31, 32], "the buffered values forwarded");
+    for k in 0..3 {
+        let fresh = owner.stack[2 + 2 * k];
+        assert_eq!(
+            heap.slot(fresh, 0),
+            int(40 + k as i64),
+            "a label's object survives"
+        );
+    }
+    // The close (B.3): logs cleared, layers gone; the record holds no oop any more.
+    let chain = owner.attempt.as_deref_mut().expect("the chain");
+    chain.undo.clear();
+    chain.reads.clear();
+    chain.redo.clear();
+    chain.layers.clear();
+    let mut seen = 0;
+    chain.trace(&mut |_| seen += 1);
+    assert_eq!(seen, 0, "a closed chain's record is no root");
+    assert_eq!(heap.stats().discarded_refs_cleared, 0);
 }
 
 /// N.3: a segment's release (`Tx::release_level0` over its range of the record's logs, D.3) under
@@ -461,9 +664,78 @@ fn a_chain_record_is_traced_and_collected_with_segments_open() {
 /// orec at an ordinary version without a tick of the clock; it allocates nothing and reaches no
 /// safepoint (the collector never runs inside it), and the released values are the buffered ones.
 #[test]
-#[ignore = "needs WS-L2.1 (ADR-028 O): Tx::release_level0 (D.3)"]
 fn a_release_holds_under_a_collection_at_every_allocation() {
-    todo!("WS-L2.1: a release under the heap's stress mode")
+    let _clock = tm_clock();
+    let mut heap = heap(1);
+    let tables = SharedTables::new();
+    let mut owner = process(1);
+    owner.attempt = Some(chain_record(101));
+    let shared = {
+        let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+        region0_object(&mut heap, &mut roots, 4)
+    };
+    owner.stack.push(shared);
+    push_segment(&mut owner, 210);
+    let read = Location::Slot {
+        object: owner.stack[0],
+        slot: 0,
+    };
+    assert_eq!(
+        chain_access(&mut owner).read_shared(&tables, &heap, read),
+        Ok(int(0))
+    );
+    for (slot, value) in [(1, 11), (2, 12), (1, 13)] {
+        let location = Location::Slot {
+            object: owner.stack[0],
+            slot,
+        };
+        chain_access(&mut owner)
+            .write_shared(&tables, &heap, location, int(value))
+            .expect("buffered");
+    }
+    let read_again = Location::Slot {
+        object: owner.stack[0],
+        slot: 3,
+    };
+    assert_eq!(
+        chain_access(&mut owner).read_shared(&tables, &heap, read_again),
+        Ok(int(0))
+    );
+    // Collections around the release: every allocation of the fillers collects under the stress
+    // mode, once otherwise.
+    for i in 0..if stress() { 64 } else { 4 } {
+        let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+        let _ = object(&mut heap, &mut roots, i);
+        if stress() || i == 0 {
+            let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+            heap.collect(&mut roots);
+        }
+    }
+    let shared = owner.stack[0];
+    let clock = tm::read_version();
+    let chain = owner.attempt.as_deref_mut().expect("the chain");
+    assert_eq!(chain.redo.len(), 2, "one entry per location in a segment");
+    let released = release(&tables, &heap, chain, 0);
+    assert_eq!(released, Ok(2));
+    assert_eq!(
+        tm::read_version(),
+        clock,
+        "a release never ticks the clock (D.3 step 4)"
+    );
+    assert_eq!(
+        (heap.slot(shared, 1), heap.slot(shared, 2)),
+        (int(13), int(12)),
+        "the buffered values written back"
+    );
+    // Every orec released: an ordinary write of each location goes through at once.
+    for slot in 0..4 {
+        let location = Location::Slot {
+            object: shared,
+            slot,
+        };
+        mt_authority::shared::plain_write(&tables, &heap, location, int(99)).expect("released");
+    }
+    assert_eq!(heap.stats().discarded_refs_cleared, 0);
 }
 
 /// N.3, C.3: a segment's store into one byte of a byte object logs the byte's 64-bit unit; the
@@ -471,9 +743,64 @@ fn a_release_holds_under_a_collection_at_every_allocation() {
 /// stored byte and its seven neighbours as they were before the segment —, and `UndoLog::truncate`
 /// leaves the earlier segments' entries, below the layer's mark, untouched.
 #[test]
-#[ignore = "needs WS-L2.1 (ADR-028 O): the recovery's replay of a layer's log range (D.4)"]
 fn a_recovery_replays_a_byte_objects_unit() {
-    todo!("WS-L2.1: a recovery restoring a byte object's unit whole")
+    let mut heap = heap(1);
+    let tables = SharedTables::new();
+    let mut owner = process(1);
+    owner.attempt = Some(chain_record(102));
+    let bytes = {
+        let request = AllocRequest::new(
+            ClassIndex::new(1).expect("a class index"),
+            Format::Bytes,
+            16,
+        )
+        .with_tag(Tag(3));
+        let worker = heap.worker();
+        let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+        heap.alloc(worker, &mut Lent(&mut roots), request)
+            .expect("a byte object")
+    };
+    for i in 0..16 {
+        heap.set_byte(bytes, i, i as u8);
+    }
+    let store = |owner: &mut Process, heap: &Heap, index: usize, byte: u8| {
+        chain_access(owner)
+            .write_owned(&tables, heap, Location::byte_unit(bytes, index))
+            .expect("logged");
+        heap.set_byte(bytes, index, byte);
+    };
+    // Segment 1 stores byte 3; segment 2 stores byte 5 of the same unit and byte 12 of the next.
+    push_segment(&mut owner, 220);
+    store(&mut owner, &heap, 3, 103);
+    push_segment(&mut owner, 221);
+    store(&mut owner, &heap, 5, 105);
+    store(&mut owner, &heap, 12, 112);
+    let chain = owner.attempt.as_deref_mut().expect("the chain");
+    let mark = chain.layers[1].marks.undo as usize;
+    assert_eq!(
+        (mark, chain.undo.len()),
+        (1, 3),
+        "unit 0 logged again in segment 2's range"
+    );
+    // Segment 2's recovery (D.4 step 2).
+    replay_undo(&heap, &chain.undo.entries()[mark..]);
+    chain.undo.truncate(mark);
+    let after: Vec<u8> = (0..16).map(|i| heap.byte(bytes, i)).collect();
+    let mut expected: Vec<u8> = (0..16).collect();
+    expected[3] = 103;
+    assert_eq!(
+        after, expected,
+        "both units as segment 2 found them, byte 3 segment 1's store"
+    );
+    assert_eq!(
+        chain.undo.len(),
+        1,
+        "segment 1's entry below the mark untouched"
+    );
+    // Segment 1's recovery restores the original unit.
+    replay_undo(&heap, chain.undo.entries());
+    let original: Vec<u8> = (0..16).map(|i| heap.byte(bytes, i)).collect();
+    assert_eq!(original, (0..16).collect::<Vec<u8>>());
 }
 
 /// C.2's record-level leg (the review's finding 2), which the corpus cannot reach today: an object
@@ -482,9 +809,76 @@ fn a_recovery_replays_a_byte_objects_unit() {
 /// process reading it between the two releases sees the older layer's contents, and the later
 /// layer's recovery leaves it so.
 #[test]
-#[ignore = "needs WS-L2.1 (ADR-028 O): the Level0Chain mode's access over the layers (B.5, C.2)"]
 fn a_shared_tag_object_of_an_older_layer_is_written_through_the_redo_buffer() {
-    todo!("WS-L2.1: an older layer's shared-tag object written from a later layer")
+    let mut heap = heap(1);
+    let tables = SharedTables::new();
+    let worker = heap.worker();
+    let mut owner = process(1);
+    owner.attempt = Some(chain_record(103));
+    push_segment(&mut owner, 230);
+    // Segment 1 allocates a shared-tag object in its label and stores 7 into it in place (J.7:
+    // the innermost layer's own allocation).
+    heap.begin_nested_attempt(worker, AttemptId(230));
+    let older = {
+        let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+        region0_object(&mut heap, &mut roots, 2)
+    };
+    owner.stack.push(older);
+    let slot0 = Location::Slot {
+        object: older,
+        slot: 0,
+    };
+    chain_access(&mut owner)
+        .write_shared(&tables, &heap, slot0, int(7))
+        .expect("in place");
+    heap.end_attempt(worker, AttemptId(230)).expect("closed");
+    assert_eq!(
+        heap.slot(older, 0),
+        int(7),
+        "J.7: the innermost label's object in place"
+    );
+    assert!(owner.attempt.as_deref().expect("the chain").redo.is_empty());
+    // Segment 2 writes it: an older layer's object goes through the TM, buffered.
+    push_segment(&mut owner, 231);
+    heap.begin_nested_attempt(worker, AttemptId(231));
+    chain_access(&mut owner)
+        .write_shared(&tables, &heap, slot0, int(42))
+        .expect("buffered");
+    heap.end_attempt(worker, AttemptId(231)).expect("closed");
+    assert_eq!(heap.slot(older, 0), int(7), "not in place");
+    let chain = owner.attempt.as_deref_mut().expect("the chain");
+    assert_eq!(
+        chain.redo.len(),
+        1,
+        "the write buffered in segment 2's layer"
+    );
+    // Segment 1's release: nothing of its own to write; its label relabelled committed.
+    assert_eq!(release(&tables, &heap, chain, 0), Ok(0));
+    heap.commit_attempt(AttemptId(230), None)
+        .expect("closed on every worker");
+    // Another process reads the object between the two releases: segment 1's contents.
+    assert_eq!(
+        mt_authority::shared::plain_read(&tables, &heap, slot0),
+        Ok(int(7))
+    );
+    // Segment 2 recovered (D.4 step 2): its entries truncated, its label discarded.
+    let chain = owner.attempt.as_deref_mut().expect("the chain");
+    let marks = chain.layers[1].marks;
+    replay_undo(&heap, &chain.undo.entries()[marks.undo as usize..]);
+    chain.undo.truncate(marks.undo as usize);
+    chain.redo.truncate_to(marks.redo);
+    chain.reads.truncate(marks.reads as usize);
+    chain.layers.truncate(1);
+    heap.discard_attempt(AttemptId(231))
+        .expect("closed on every worker");
+    assert_eq!(
+        heap.slot(older, 0),
+        int(7),
+        "the recovery leaves it as segment 1 left it"
+    );
+    let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+    heap.collect(&mut roots);
+    assert_eq!(heap.stats().discarded_refs_cleared, 0);
 }
 
 /// The re-check's finding 15 (C.2, D.3 step 2): `r1 := L value. x value: 1. r2 := L value. y value:
@@ -493,7 +887,86 @@ fn a_shared_tag_object_of_an_older_layer_is_written_through_the_redo_buffer() {
 /// and before the release; the release fails at its step 2, the segment is recovered, and `y` is
 /// never published from the stale read, as `level0_model` has it.
 #[test]
-#[ignore = "needs WS-L2.1 (ADR-028 O): first_write and the filter cleared at it (C.2, D.3)"]
 fn a_stale_read_after_the_first_buffered_write_fails_the_release() {
-    todo!("WS-L2.1: a read after the chain's first buffered write validated at the release")
+    let _clock = tm_clock();
+    let mut heap = heap(1);
+    let tables = SharedTables::new();
+    let mut owner = process(1);
+    owner.attempt = Some(chain_record(104));
+    let shared = {
+        let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+        region0_object(&mut heap, &mut roots, 3)
+    };
+    let (l, x, y) = (
+        Location::Slot {
+            object: shared,
+            slot: 0,
+        },
+        Location::Slot {
+            object: shared,
+            slot: 1,
+        },
+        Location::Slot {
+            object: shared,
+            slot: 2,
+        },
+    );
+    push_segment(&mut owner, 240);
+    let r1 = chain_access(&mut owner)
+        .read_shared(&tables, &heap, l)
+        .expect("r1");
+    chain_access(&mut owner)
+        .write_shared(&tables, &heap, x, int(1))
+        .expect("x buffered");
+    let r2 = chain_access(&mut owner)
+        .read_shared(&tables, &heap, l)
+        .expect("r2");
+    assert_eq!((r1, r2), (int(0), int(0)));
+    {
+        let chain = owner.attempt.as_deref().expect("the chain");
+        let first = chain.chain.first_write.expect("the first buffered write") as usize;
+        assert_eq!(
+            (first, chain.reads.len()),
+            (1, 2),
+            "r2 recorded again above first_write"
+        );
+    }
+    // Another process writes L after r2's load, before the release.
+    mt_authority::shared::plain_write(&tables, &heap, l, int(5)).expect("an ordinary write");
+    chain_access(&mut owner)
+        .write_shared(&tables, &heap, y, r2)
+        .expect("y buffered");
+    let chain = owner.attempt.as_deref_mut().expect("the chain");
+    assert_eq!(
+        release(&tables, &heap, chain, 0),
+        Err(ModeFault::Conflict(Conflict::ValidationFailed)),
+        "the release fails at step 2"
+    );
+    // The recovery: the segment's entries dropped, nothing published.
+    chain.redo.truncate_to(0);
+    chain.reads.truncate(0);
+    assert_eq!(
+        (heap.slot(shared, 1), heap.slot(shared, 2)),
+        (int(0), int(0))
+    );
+    // Without the clear at the first buffered write the read set would have kept r1's entry alone,
+    // below the mark: the release would have published y from r2's stale read.
+}
+
+/// A root holder for one oop (an object kept across an allocation).
+struct Kept(Oop);
+
+impl Roots for Kept {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        visitor(&mut self.0);
+    }
+}
+
+/// The TM's tests share the global clock: a lock so that this file's release tests, which read it,
+/// run one at a time.
+fn tm_clock() -> std::sync::MutexGuard<'static, ()> {
+    static CLOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CLOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

@@ -883,8 +883,8 @@ the predictor's suppressions and `liveAttempts` —, every count 0 without the f
 `broad` under `--level0=broad`, and broader Level 0's fourteen chain counts follow under their
 names — `segments`, `released`, `recovered`, `recoveredByInterference`, `recoveredByDrop`,
 `recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation`, `recoveredByExhaustion`,
-`storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` —, each 0
-until slice WS-L2.1, a later element appearing as `field30`. Counts only, implementation
+`storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` —, counted
+since slice WS-L2.1, a later element appearing as `field30`. Counts only, implementation
 observations outside the refinement guarantee (§21.6): the page shows them while the mode is
 `restricted` or, since slice WS-K12 (ADR-028 O.4), `broad` — the line opening "Restricted Level 0
 (serve --level0):" or "Broader Level 0 (serve --level0=broad):", the badge *Level 0* beside

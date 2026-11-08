@@ -486,8 +486,8 @@ pub(crate) fn tx(attempt: &mut Attempt) -> Tx<'_> {
 /// (`Interpreter::run_for`), never tested per access. Since slice M8.0 (ADR-022 C.4) two more,
 /// restricted Level 0's, as skeletons whose access is `Plain`'s: [`Level0`], a continuation's
 /// under `--level0`, and [`Speculative`], a speculative attempt's shell's. Slice M9.0 (ADR-028
-/// B.5) declares the constant [`Mode::CHAIN`] of a fifth, broader Level 0's `Level0Chain` mode,
-/// which slice WS-L2.1 instantiates; every mode here answers `false`.
+/// B.5) declared the constant [`Mode::CHAIN`] of a fifth, broader Level 0's [`Level0Chain`] mode,
+/// which slice WS-L2.1 instantiates, the one mode that answers `true`.
 pub trait Mode: Copy + 'static {
     /// Whether this is an attempt's mode: a constant, so the arms that only an attempt needs
     /// (the logging of older contexts' stores, the staged refusals, `fun_in_attempt`) compile
@@ -508,7 +508,7 @@ pub trait Mode: Copy + 'static {
     /// M9.0): the arms that log a segment's owned stores, record its shared reads and buffer its
     /// shared writes run in it alone — a constant, so that the four modes carry none of it.
     /// `false` by default and on all four (`Plain`, [`InAttempt`], [`Level0`], [`Speculative`]);
-    /// the `Level0Chain` mode, the one that sets it, is slice WS-L2.1's.
+    /// [`Level0Chain`], slice WS-L2.1's, sets it.
     const CHAIN: bool = false;
     /// The barrier's mode for one access.
     type Access<'a>: AccessMode;
@@ -588,6 +588,46 @@ impl Mode for Speculative {
         }
     }
 }
+
+/// The mode of a continuation's chain of segments under broader Level 0 (ADR-028 B.5, C, I.1;
+/// slice WS-L2.1): `Interpreter::run_for` runs a process in it while the session's form is
+/// `--level0=broad` and the process has an open chain (`Process::level0_chain_open`: an
+/// `AttemptKind::Level0Chain` record in `Process.attempt`, `Process.txn` `None`), inside the
+/// out-of-line `run_level0`. Its constants: [`Mode::LEVEL0`] — candidacy, the deferred
+/// references' resolution points and the barriers run in it —, [`Mode::CHAIN`] — the arms that
+/// log, record and buffer —, neither `IN_ATTEMPT` — it is no transaction: no
+/// `TransactionEffectError`, no retry, no doom poll; the code epoch is compared at a resolution
+/// and at a backward jump — nor `SPECULATIVE`. Its access is [`AttemptAccess`] over the chain's
+/// record with `CHAIN` set — owned writes undo-logged in the innermost segment's range, owned reads
+/// plain, shared reads through `Tx::read`, shared writes through `Tx::write`, J.7's shortcut for
+/// the innermost layer's label only (C.2) —, the code `InAttempt` runs, so ADR-002's barrier is
+/// unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Level0Chain;
+
+impl Mode for Level0Chain {
+    const IN_ATTEMPT: bool = false;
+    const LEVEL0: bool = true;
+    const CHAIN: bool = true;
+    type Access<'a> = AttemptAccess<'a, true>;
+
+    #[inline]
+    fn access(attempt: &mut Option<Box<Attempt>>) -> AttemptAccess<'_, true> {
+        AttemptAccess {
+            attempt: attempt.as_deref_mut(),
+        }
+    }
+}
+
+/// The text of a refusal of broader Level 0's chain mode (ADR-028 B.4, B.5, C.2; slice WS-L2.1),
+/// carried as `AccessFault::TransactionEffect` from the access to the interpreter, which never
+/// signals it: the chain is resolved first — its segments released or recovered — and the access
+/// runs again in the `Level0` mode, as ordinary execution. Answered for a read that the redo
+/// buffer would answer from an earlier, unreleased segment's write (C.2), for logs that reached
+/// [`crate::level0::LEVEL0_CHAIN_ENTRIES`] or an entry that could not be reserved (B.4), and for
+/// a runtime store into shared storage the innermost segment did not allocate.
+pub const LEVEL0_CHAIN_BARRIER: &str =
+    "broader Level 0's chain resolves before this access (ADR-028 B.4, B.5, C.2): never signalled";
 
 /// The barrier's mode inside a speculative attempt (ADR-022 B.2, C.4; ADR-015 §1's plain-load row
 /// as amended; slice WS-L1.1): the one guarded mode. The barrier's dispatch admits a tag-1 read
@@ -687,7 +727,16 @@ impl AccessMode for SpeculativeAccess<'_> {
 /// allocated itself is owner-only wherever it lives, region 0 included (§3.4.1; J.7): read
 /// plainly and written in place, with no entry. Without a record — a step whose `Process.txn` a
 /// test set by hand, or the rest of the step that ended the attempt — every access is `Plain`'s.
-pub struct AttemptAccess<'a> {
+///
+/// **`CHAIN`** (ADR-028 B.5, C.1–C.2; slice WS-L2.1): the access of the `Level0Chain` mode over a
+/// chain record, a const parameter, so that `InAttempt`'s instantiation carries none of it. J.7's
+/// owner-only shortcut covers the innermost layer's label only (`Attempt::owns_innermost`): a
+/// shared-tag object of an older segment's label goes through the TM, since the segments are
+/// released one at a time; a shared read that the redo buffer would answer from an earlier,
+/// unreleased segment's write, a log at [`crate::level0::LEVEL0_CHAIN_ENTRIES`] and a runtime store
+/// into shared storage answer [`LEVEL0_CHAIN_BARRIER`]; the chain's first buffered shared write
+/// sets the record's `first_write` and clears the read set's filter (C.2, D.3 step 2).
+pub struct AttemptAccess<'a, const CHAIN: bool = false> {
     attempt: Option<&'a mut Attempt>,
 }
 
@@ -697,6 +746,97 @@ impl<'a> AttemptAccess<'a> {
         AttemptAccess {
             attempt: Some(attempt),
         }
+    }
+}
+
+/// Whether the access runs over broader Level 0's chain record (ADR-028 B.5, C.2): the
+/// `Level0Chain` mode's own access (`CHAIN`), or a primitive's `InAttempt` instantiation that the
+/// chain mode calls through its `fun_in_attempt` column (B.5), whose access is `InAttempt`'s over
+/// the same record — so the chain's rules follow the record, one compare of its kind on the
+/// transactions' shared and owned-write paths (slice WS-L2.1's finding: the shared cells' writes
+/// set no `first_write` without it, and a later segment's read went unvalidated).
+#[inline(always)]
+fn chain_record<const CHAIN: bool>(attempt: &Attempt) -> bool {
+    CHAIN || attempt.kind == mt_process::AttemptKind::Level0Chain
+}
+
+/// J.7's owner-only test of `object` for `attempt`'s access (ADR-019 J.7; ADR-028 C.2): any label
+/// of a transaction's record, the innermost layer's alone for broader Level 0's chain (`chain`).
+#[inline]
+fn owner_only(chain: bool, attempt: &mut Attempt, heap: &Heap, object: Oop) -> bool {
+    if chain {
+        attempt.owns_innermost(heap, object)
+    } else {
+        attempt.owns(heap, object)
+    }
+}
+
+/// The chain's refusal of [`LEVEL0_CHAIN_BARRIER`] as a mode fault (ADR-028 B.4, B.5, C.2), the
+/// record's barrier flag set (`ChainMarks::barrier`): whatever the caller makes of the fault — a
+/// primitive's function may answer a failure or signal —, the chain mode's send finds the flag
+/// after the function and resolves the chain instead (the review of slice WS-L2.1, finding 1).
+#[inline]
+fn chain_refuse(attempt: &mut Attempt) -> ModeFault {
+    attempt.chain.barrier = true;
+    ModeFault::Access(AccessFault::TransactionEffect(LEVEL0_CHAIN_BARRIER))
+}
+
+/// A chain access's answer `result` (`chain`): a conflict — a read that could not be made
+/// consistent — sets the record's barrier flag as a refusal does (finding 1).
+#[inline]
+fn chain_answer<T>(
+    chain: bool,
+    attempt: &mut Attempt,
+    result: Result<T, ModeFault>,
+) -> Result<T, ModeFault> {
+    if chain && matches!(result, Err(ModeFault::Conflict(_))) {
+        attempt.chain.barrier = true;
+    }
+    result
+}
+
+/// One store of the chain, owned or shared (`ChainMarks::stores`; the review's finding 3).
+#[inline]
+fn chain_stored(attempt: &mut Attempt) {
+    attempt.chain.stores = attempt.chain.stores.wrapping_add(1);
+}
+
+/// Whether the chain record's three logs hold [`crate::level0::LEVEL0_CHAIN_ENTRIES`] entries
+/// together (ADR-028 B.4): the next access that would log is a barrier.
+#[inline]
+fn chain_full(attempt: &Attempt) -> bool {
+    attempt.undo.len() + attempt.reads.len() + attempt.redo.len()
+        >= crate::level0::LEVEL0_CHAIN_ENTRIES
+}
+
+/// Whether a shared read of `location` in the chain's innermost segment is a barrier (ADR-028
+/// C.2): the redo buffer would answer it from an earlier, unreleased segment's write — an entry
+/// below the innermost layer's mark —, which at the later release may hold another process's
+/// write that nothing in the later segment's range would show; or the logs are full (B.4). A
+/// read of the segment's own buffered write needs no entry.
+#[inline]
+fn chain_read_barrier(attempt: &Attempt, heap: &Heap, location: Location) -> bool {
+    chain_full(attempt)
+        || attempt
+            .redo
+            .newest(heap, location)
+            .is_some_and(|k| k < attempt.marks.redo as usize)
+}
+
+/// The chain's first buffered shared write (ADR-028 B.2, C.2, D.3 step 2): the record's
+/// `first_write` takes the read set's length — every later read's entry lies above it, where the
+/// releases validate it —, the read set's filter is cleared, so that a location read before the
+/// write and read again after it is recorded again above the mark (the re-check's finding 15),
+/// and B.7's bound starts at the quantum's step count.
+#[inline]
+fn chain_note_write(attempt: &mut Attempt) {
+    if attempt.chain.first_write.is_none() {
+        attempt.chain.first_write = Some(u32::try_from(attempt.reads.len()).unwrap_or(u32::MAX));
+        attempt.reads.clear_filter();
+    }
+    // B.7: the bound counts from the first buffered write no release has published yet.
+    if attempt.chain.written == 0 {
+        attempt.chain.written = attempt.chain.quantum.max(1);
     }
 }
 
@@ -727,9 +867,10 @@ fn restore_byte_unit(heap: &Heap, object: Oop, unit: usize, word: u64) {
 }
 
 /// Replays `entries` backwards with trusted stores (ADR-019 C.2, C.3, B.7): the whole undo log at
-/// an attempt's rollback, a layer's segment at its discard (ADR-020 B.2), so the oldest contents
-/// of a unit logged twice come back last. Allocation-free.
-pub(crate) fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
+/// an attempt's rollback, a layer's segment at its discard (ADR-020 B.2), and since slice WS-L2.1
+/// a recovered segment's log range (ADR-028 D.4 step 2; public for `mt-conformance`'s
+/// `level0_rows`), so the oldest contents of a unit logged twice come back last. Allocation-free.
+pub fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
     for entry in entries.iter().rev() {
         match (entry.location, entry.old) {
             (Location::Slot { object, slot }, Undone::Oop(old)) => heap.set_slot(object, slot, old),
@@ -774,7 +915,7 @@ pub(crate) fn old_contents(heap: &Heap, location: Location) -> Undone {
 /// object the attempt or an enclosing layer allocated is logged in the layer's segment
 /// (`Attempt::owns_innermost`), whose filter its entry cleared, so the layer's discard restores
 /// the value the unit had at its entry. The caller checked the location's bounds.
-fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
+pub(crate) fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
     let object = location.object();
     // Without a layer the attempt's own label is the innermost one: M5's predicate, as before.
     let innermost = if attempt.layers.is_empty() {
@@ -789,9 +930,9 @@ fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
     attempt.undo.log(location, old, heap.ident_hash(object));
 }
 
-impl AccessMode for AttemptAccess<'_> {
+impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
     /// A transaction's attempt is not guarded (ADR-022 C.4): its accesses are TL2's, and the
-    /// barrier's dispatch is the release's for it.
+    /// barrier's dispatch is the release's for it; nor is broader Level 0's chain (ADR-028 B.5).
     const GUARDED: bool = false;
 
     fn write_owned(
@@ -803,6 +944,7 @@ impl AccessMode for AttemptAccess<'_> {
         let Some(attempt) = self.attempt.as_deref_mut() else {
             return Ok(());
         };
+        let chain = chain_record::<CHAIN>(attempt);
         let object = location.object();
         // Region 0 and the shared regions of ordinary objects are shared storage, which the
         // attempt writes into its redo buffer: the barrier sends their objects' slots, bytes and
@@ -811,10 +953,21 @@ impl AccessMode for AttemptAccess<'_> {
         // store on the program's behalf that meets one here — a buffer or a `Context` the boot
         // process allocated, anything else in a shared region — cannot be buffered, so it is
         // refused before effect, but where the attempt allocated the object itself (J.7).
-        if tables.is_shared_tag(heap.tag(object)) && !attempt.owns(heap, object) {
+        if tables.is_shared_tag(heap.tag(object)) && !owner_only(chain, attempt, heap, object) {
+            // ADR-028 B.5: in the chain a refusal meant for a transaction is a barrier.
+            if chain {
+                return Err(chain_refuse(attempt));
+            }
             return Err(ModeFault::Access(AccessFault::TransactionEffect(
                 REGION_ZERO_OWNED_STORE,
             )));
+        }
+        // ADR-028 B.4: a chain whose logs are full makes the store a barrier.
+        if chain {
+            if chain_full(attempt) {
+                return Err(chain_refuse(attempt));
+            }
+            chain_stored(attempt);
         }
         log_owned(attempt, heap, location);
         Ok(())
@@ -829,19 +982,24 @@ impl AccessMode for AttemptAccess<'_> {
         let Some(attempt) = self.attempt.as_deref_mut() else {
             return mt_authority::shared::plain_read(tables, heap, location);
         };
+        let chain = chain_record::<CHAIN>(attempt);
         // J.7: the attempt's own allocation, owner-only wherever it lives: a plain load, no entry
         // (a discard takes it away).
         if let Location::Slot { object, slot } = location
-            && attempt.owns(heap, object)
+            && owner_only(chain, attempt, heap, object)
         {
             return Ok(heap.slot(object, slot));
+        }
+        if chain && chain_read_barrier(attempt, heap, location) {
+            return Err(chain_refuse(attempt));
         }
         // D.3: the location in the attempt's view — its own redo first, a read-set entry at a
         // version within `rv` (a cell's or a binding's orec, a slot's stripe), the sample-first
         // extension past it; a `Granted` cell of the holder's exclusive borrow plainly, with no
         // entry (C.2). A read that cannot be made consistent answers `Conflict`: the caller
         // retries the attempt (B.6).
-        tx(attempt).read(tables, heap, location)
+        let read = tx(attempt).read(tables, heap, location);
+        chain_answer(chain, attempt, read)
     }
 
     fn write_shared(
@@ -854,18 +1012,34 @@ impl AccessMode for AttemptAccess<'_> {
         let Some(attempt) = self.attempt.as_deref_mut() else {
             return mt_authority::shared::plain_write(tables, heap, location, value);
         };
+        let chain = chain_record::<CHAIN>(attempt);
         match location {
             // The attempt's own allocation is owner-only wherever it lives (§3.4.1; J.7): in
             // place, no log (a discard takes it away) — but for an object of an older label of the
             // record, written inside an `atomicNested:` layer, which is logged in the layer's
             // segment, so the layer's discard restores it (ADR-020 B.2). Without a layer every
             // label of the record is the innermost one: nothing to ask.
-            Location::Slot { object, slot } if attempt.owns(heap, object) => {
-                if !attempt.layers.is_empty() {
+            Location::Slot { object, slot } if owner_only(chain, attempt, heap, object) => {
+                if chain {
+                    chain_stored(attempt);
+                } else if !attempt.layers.is_empty() {
                     log_owned(attempt, heap, location);
                 }
                 heap.set_slot(object, slot, value);
                 Ok(())
+            }
+            // ADR-028 B.4, C.2: the chain's buffered write, a barrier on full logs; its first
+            // sets `first_write` and clears the read set's filter.
+            _ if chain => {
+                if chain_full(attempt) {
+                    return Err(chain_refuse(attempt));
+                }
+                chain_note_write(attempt);
+                let written = tx(attempt).write(heap, location, value);
+                if written.is_ok() {
+                    chain_stored(attempt);
+                }
+                chain_answer(chain, attempt, written)
             }
             // D.4: buffered for the commit, which publishes it atomically with the attempt's other
             // shared writes under their orecs — cells (WS-T1.2), `var` bindings, region-0 slots
@@ -885,13 +1059,18 @@ impl AccessMode for AttemptAccess<'_> {
         let Some(attempt) = self.attempt.as_deref_mut() else {
             return mt_authority::shared::plain_read_unit(tables, heap, location);
         };
+        let chain = chain_record::<CHAIN>(attempt);
         if let Location::Slot { object, slot } = location
-            && attempt.owns(heap, object)
+            && owner_only(chain, attempt, heap, object)
         {
             return Ok(heap.unit_seqcst(object, slot));
         }
+        if chain && chain_read_barrier(attempt, heap, location) {
+            return Err(chain_refuse(attempt));
+        }
         // D.1, D.3: the unit in the attempt's view, under its stripe.
-        tx(attempt).read_unit(tables, heap, location)
+        let read = tx(attempt).read_unit(tables, heap, location);
+        chain_answer(chain, attempt, read)
     }
 
     fn write_shared_unit(
@@ -905,14 +1084,30 @@ impl AccessMode for AttemptAccess<'_> {
         let Some(attempt) = self.attempt.as_deref_mut() else {
             return mt_authority::shared::plain_write_unit(tables, heap, location, mask, bits);
         };
+        let chain = chain_record::<CHAIN>(attempt);
         match location {
             // As `write_shared`: in place, logged only inside a layer for an older label's object.
-            Location::Slot { object, slot } if attempt.owns(heap, object) => {
-                if !attempt.layers.is_empty() {
+            Location::Slot { object, slot } if owner_only(chain, attempt, heap, object) => {
+                if chain {
+                    chain_stored(attempt);
+                } else if !attempt.layers.is_empty() {
                     log_owned(attempt, heap, location);
                 }
                 heap.update_unit_seqcst(object, slot, mask, bits);
                 Ok(())
+            }
+            // ADR-028 B.4, C.2: as `write_shared`. The unit is read in the chain's view first —
+            // an earlier segment's buffered unit a barrier, as a read of it is.
+            _ if chain => {
+                if chain_read_barrier(attempt, heap, location) {
+                    return Err(chain_refuse(attempt));
+                }
+                chain_note_write(attempt);
+                let written = tx(attempt).write_unit(tables, heap, location, mask, bits);
+                if written.is_ok() {
+                    chain_stored(attempt);
+                }
+                chain_answer(chain, attempt, written)
             }
             // D.1, D.4: the unit read in the attempt's view and buffered whole for the commit.
             _ => tx(attempt).write_unit(tables, heap, location, mask, bits),
@@ -1510,7 +1705,11 @@ pub fn attempt_row(process: &Process, waiting: bool) -> Option<AttemptRow> {
     } else {
         None
     };
-    if let Some(attempt) = process.attempt.as_deref() {
+    // ADR-028 B.6 (slice WS-L2.1): broader Level 0's chain record is no transaction's attempt —
+    // its slots are listed as Level 0 attempts.
+    if let Some(attempt) = process.attempt.as_deref()
+        && attempt.kind != mt_process::AttemptKind::Level0Chain
+    {
         let committing = process.live_index(attempt.boundary).is_some_and(|index| {
             match process.frames[index].kind {
                 FrameKind::Native(NativeKind::AtomicBoundary {
@@ -2803,6 +3002,11 @@ impl Interpreter {
     /// chunks any more; then [`rollback_attempt`](Self::rollback_attempt). A no-op outside an
     /// attempt.
     pub(crate) fn end_attempt_at_settlement(&mut self, heap: &mut Heap, process: &mut Process) {
+        // ADR-028 B.6 (slice WS-L2.1): broader Level 0's chain record is no transaction's attempt;
+        // the settlement's `level0_end` undoes and discards its unreleased segments.
+        if process.level0_chain_open() {
+            return;
+        }
         let Some(boundary) = process.attempt.as_ref().map(|a| a.boundary) else {
             return;
         };
@@ -2827,6 +3031,19 @@ impl Interpreter {
     pub(crate) fn attach_attempt(&self, heap: &mut Heap, process: &Process) {
         if let Some(attempt) = &process.attempt {
             let worker = heap.worker();
+            // ADR-028 B.2 (slice WS-L2.1): broader Level 0's chain allocates into its innermost
+            // segment's label alone — the record's own label holds nothing and an older segment's
+            // allocations are done —, so that label alone is open on the worker: its release or
+            // recovery then decides one label that no worker has open.
+            if attempt.kind == mt_process::AttemptKind::Level0Chain {
+                if let Some(layer) = attempt.layers.last()
+                    && usize::from(attempt.chain.released) < attempt.layers.len()
+                    && heap.current_attempt(worker) != Some(layer.label)
+                {
+                    heap.begin_nested_attempt(worker, layer.label);
+                }
+                return;
+            }
             let current = heap.current_attempt(worker);
             if current == Some(attempt.innermost_label()) {
                 return;
@@ -2858,6 +3075,15 @@ impl Interpreter {
     pub(crate) fn detach_attempt(&self, heap: &mut Heap, process: &Process) {
         if let Some(attempt) = &process.attempt {
             let worker = heap.worker();
+            // ADR-028 B.2: the chain's innermost segment's label, the one it attaches.
+            if attempt.kind == mt_process::AttemptKind::Level0Chain {
+                if let Some(layer) = attempt.layers.last()
+                    && heap.current_attempt(worker) == Some(layer.label)
+                {
+                    let _ = heap.end_attempt(worker, layer.label);
+                }
+                return;
+            }
             for label in attempt
                 .layers
                 .iter()
@@ -2949,6 +3175,13 @@ impl Interpreter {
         if process.kind.is_shell() {
             let _ = (wait, conflict);
             return self.level0_drop(heap, process, mt_process::DropCause::Epoch);
+        }
+        // ADR-028 B.5 (slice WS-L2.1): outside a transaction, inside broader Level 0's chain, what
+        // asks for a retry — a conflict, a transaction-local grant, a moved epoch met by a
+        // primitive's `InAttempt` instantiation — is a barrier: the chain mode's send resolves the
+        // chain and issues the send again in the `Level0` mode.
+        if process.txn.is_none() && process.level0_chain_open() {
+            return self.level0_chain_barrier_in_primitive(heap, process);
         }
         if process
             .attempt

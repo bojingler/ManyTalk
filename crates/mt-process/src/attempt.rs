@@ -751,10 +751,52 @@ pub enum AttemptKind {
     /// A speculative attempt of restricted Level 0 (ADR-022 C).
     Level0,
     /// The chain of a continuation's segments under broader Level 0 (ADR-028 B.2; declared by
-    /// slice M9.0, made by nothing until WS-L2.1): its undo log holds the segments' owned stores,
+    /// slice M9.0, opened since slice WS-L2.1 at the first issue of a process with no open chain,
+    /// and kept as the process's spare once closed): its undo log holds the segments' owned stores,
     /// its read set and redo buffer their shared reads and buffered writes, and its layers are
     /// the segments, one per live speculative attempt, in issue order.
     Level0Chain,
+}
+
+/// What broader Level 0's chain record keeps beside its logs and layers (ADR-028 B.2, B.4, B.7,
+/// R.1; slice WS-L2.1, which declares B.2's `first_write` here): the read set's length at the
+/// chain's first buffered shared write, the owner's step counts the bound of B.7 measures from,
+/// the layers released so far, the log lengths the session's counters have counted and the
+/// access's barrier flag and store count. Zero, and `first_write` `None`, in every record but an
+/// [`AttemptKind::Level0Chain`] one. No oop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChainMarks {
+    /// The read set's length at the chain's first `Tx::write` (B.2's `first_write`; D.3 step 2):
+    /// the release validates a segment's reads from it on; `None` before the first buffered
+    /// shared write. The read set's filter is cleared when it is set (C.2).
+    pub first_write: Option<u32>,
+    /// The owner's step count (`Process.steps`) when the chain opened (B.7: any chain is resolved
+    /// once it has been open for four times `LEVEL0_CHAIN_STEPS`).
+    pub opened: u64,
+    /// The owner's step count at the start of the quantum in which the chain buffered its first
+    /// shared write not yet released (B.7: a chain with a buffered write is resolved once its
+    /// owner has run `LEVEL0_CHAIN_STEPS` steps since), 0 while no unreleased segment holds one:
+    /// a release that leaves none resets it.
+    pub written: u64,
+    /// The owner's step count at the start of the current quantum of the `Level0Chain` mode,
+    /// which the interpreter's dispatch sets: what [`written`](Self::written) takes at the first
+    /// buffered write, made where the access mode cannot see the process.
+    pub quantum: u64,
+    /// How many layers of the record — its oldest, a prefix — are released (D.3): their labels
+    /// relabelled into committed state, their entries kept below the later layers' marks.
+    pub released: u8,
+    /// The undo entries, read-set entries and redo entries the session's counters have counted
+    /// (R.1's `storesLogged`, `sharedReads`, `sharedWrites`): the logs' lengths at the last count.
+    pub counted: [u32; 3],
+    /// Set by the transactions' access when it refuses one of the chain's accesses — a barrier
+    /// (B.4, C.2) or a conflict —, wherever the refusal goes next: the chain mode's send takes it
+    /// after a primitive's function, so that no primitive turns the refusal into a failure or an
+    /// exception of the program (the review of slice WS-L2.1, finding 1).
+    pub barrier: bool,
+    /// The chain's stores so far, owned and shared, counted by the access (wrapping): a primitive
+    /// whose call raised it stored before it met a barrier, so the send recovers rather than
+    /// issuing itself again over its own stores (§23.7.3; the review's finding 3).
+    pub stores: u32,
 }
 
 /// One attempt of a transaction (ADR-019 B.3); see the module documentation.
@@ -850,6 +892,9 @@ pub struct Attempt {
     /// re-execution or abandonment — or of the layer ([`LayerMarks::temporaries`]), and at the
     /// return of their lease (ADR-018 C.7), whichever comes first (F-34.3-135).
     pub temporaries: Vec<FootprintId>,
+    /// Broader Level 0's chain marks (ADR-028 B.2, B.7; slice WS-L2.1): zero in every record but
+    /// an [`AttemptKind::Level0Chain`] one.
+    pub chain: ChainMarks,
 }
 
 impl Attempt {
@@ -892,6 +937,7 @@ impl Attempt {
             accepted_request: false,
             deferred_returns: Vec::new(),
             temporaries: Vec::new(),
+            chain: ChainMarks::default(),
         }
     }
 

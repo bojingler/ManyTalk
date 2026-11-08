@@ -1249,6 +1249,18 @@ pub(crate) fn fault(
     if fault == AccessFault::Turn {
         return interp.park_for_turn(process);
     }
+    // ADR-028 B.5 (slice WS-L2.1): inside broader Level 0's chain a refusal meant for a
+    // transaction and a read that could not be made consistent are barriers, never signalled: the
+    // receiver and arguments stay in place, and the chain mode's send resolves the chain and
+    // issues the send again in the `Level0` mode.
+    if matches!(
+        fault,
+        AccessFault::TransactionEffect(_) | AccessFault::Conflict(_)
+    ) && process.txn.is_none()
+        && process.level0_chain_open()
+    {
+        return PrimResult::Control(interp.level0_chain_barrier_in_primitive(heap, process));
+    }
     process.stack.truncate(call.base - 1);
     PrimResult::Control(interp.raise_fault(heap, process, fault, FaultCompletion::PushValue))
 }

@@ -263,11 +263,17 @@ Level0BarrierTest >> testASignalResolvesFirst [
 { #category : #tests }
 Level0BarrierTest >> testAManagedStoreResolvesFirst [
 	"E.1 row 10, managed stores (C.7's soundness): a shared cell's write resolves before its
-	acceptance — #level0Resolving before #sharedWriteBeforeAcceptance."
-	self
-		assert: #level0Resolving
-		before: #sharedWriteBeforeAcceptance
-		in: (self passesOfBody: #managedStoreAs: as: 'barrier10' answering: 500510)
+	acceptance — #level0Resolving before #sharedWriteBeforeAcceptance. Under --level0=broad
+	(ADR-028 C.2, I.1; slice WS-L2.1) the write is no barrier: it is buffered in the chain's
+	segment — #sharedWriteBeforeAcceptance before the resolution — and published at the segment's
+	release after the attempt's acceptance, #level0Accepted before #level0Published."
+	| passes |
+	passes := self passesOfBody: #managedStoreAs: as: 'barrier10' answering: 500510.
+	RuntimeDiagnostics levelZeroMode = #broad
+		ifTrue: [
+			self assert: #sharedWriteBeforeAcceptance before: #level0Resolving in: passes.
+			self assert: #level0Accepted before: #level0Published in: passes ]
+		ifFalse: [ self assert: #level0Resolving before: #sharedWriteBeforeAcceptance in: passes ]
 ]
 
 { #category : #tests }
