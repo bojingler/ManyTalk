@@ -5,14 +5,14 @@ statement, ADR-008). This guide covers what exists in milestone M8 — the **sys
 methods, classes and packages since M7, its method menu's Implementors and Senders since M8), the
 **workspace**, the **transcript**, the **processes** tool with its actor inspector, since M5 its
 **provisional attempts** (ADR-019 N) and since M8 the session's actors, the **Workers** column (the
-owner's decision D43) and restricted Level 0's attempts under `serve --level0` (ADR-022 N.3), the
-**region and lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3)
-behind one main menu — how `manytalk serve` starts and stops them, the URL and token flow, the
-WebSocket protocol of `ToolSession`, the security headers, the process model (a listener actor, one
-durable session of two processes per tab — since M8, the owner's decision D42 —, the `Transcript`
-service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir` writes the
-browser's edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md` has the
-threat model.
+owner's decision D43) and Level 0's attempts under `serve --level0` and `serve --level0=broad`
+(ADR-022 N.3; ADR-028 R.1), the **region and lease inspector** (ADR-018 K) and, since M7, the object
+**inspector** (ADR-021 D.3) behind one main menu — how `manytalk serve` starts and stops them, the
+URL and token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model
+(a listener actor, one durable session of two processes per tab — since M8, the owner's decision D42
+—, the `Transcript` service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir`
+writes the browser's edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md`
+has the threat model.
 
 ## Starting the tools
 
@@ -274,79 +274,81 @@ another class or none.
 ### The processes tool
 
 Seven sections and a toolbar (since slice WS-E9.2 **This session's actors**, below). **This
-connection** (badge *lifecycle*) names the task serving this tab — since slice WS-E9.0 its
-session's front process, `session <number>`; before it the connection task, `connection <handle>`
-— and its base priority, from `lifecycle.self`: the only lifecycle
-facts the session holds authority for (§8.11.7); nothing about another process is answered there,
-and no attempt; the line also names the session's evaluator actor, in whose turns its evaluations
-run (from `session.attached`). **Processes of the scheduler** (badge
-*diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics processes` (§31;
-ADR-011 A.1, H.10): pid, name, band, pool (`default`, or `secondary` for a task created with `Task
-execute:on: #secondary` when the image runs with `--secondary-pool N`; §6.6), state (`runnable`,
-`running`, `waiting`, `terminal`), the logical kind of a wait (`service` for a socket read or
-accept, `future`, `checkpoint`, `sleep`, `access` for a waiting shared-storage access, …), the
-interpreter steps so far and, in the **Transaction** column, the mark `attempt` on a process that
-runs a transaction (inside an attempt or at its retry point; ADR-019 N) — one row per process the
-scheduler knows: the listener actor's current turn `web server` (each serving slice is a fresh
-process named after the actor, so its pid changes from slice to slice), one `session <n>` per tab's
-session — its front process, the same across a reload — and, while one of its evaluations runs, the
-turn of its evaluator actor, `session <n> evaluations` (both since slice WS-E9.0), a `connection
-<handle>` for a request being served (an asset, or an upgrade not yet handed to its session), the
-turns of the other actors that are running, and whatever the evaluations spawned. The row of this
-connection's own task is marked. Since slice WS-E8.4 (ADR-021 D.5) the row of **another** session's
-front process — or of another connection's task — has a **Cancel…** button in its **Server
-control** column: after a confirmation, `server.cancelConnection { pid }` asks the listener actor to
-cancel that task through the cancellation capability its connection table holds — the listener
-forgets the session's id first, the task unwinds at its next send, backward jump or park, its
-`ensure:` closes the evaluator actor, whose evaluation ends with the cancellation, and the socket,
-and that tab reconnects to a new session and says so under its workspace. The status line says
-"Cancelled session 2: its tab reconnects." It is a control of the server over its own connection
-tasks, the `server.*` kind of `server.stop`, not a debugger: nothing of the cancelled process — its
-stack, its objects — is read or shown (§28.2), and the image refuses a cancel of the asking tab's
-own task (`ownConnection`; close the tab instead), so that row has no button. Since slice WS-E9.0
-(the owner's decision D42) the row of every **session's evaluation** — this tab's own included — has
-a **Cancel…** of its own, marked "← this tab's evaluation" or "← session 2's evaluation" in its name
-cell: the page learns which rows they are from `server.evaluations`, and after a confirmation
-`server.cancelEvaluation { pid }` cancels that evaluation alone — this tab's through the request its
-session made, another tab's through the listener actor, which hands that session the cancel, so
-that every evaluation is cancelled by the session that started it and no session holds another's
-capability. The turn unwinds at its next send, backward jump or park, the session, its socket, its
-other tools and the inspector's other objects go on, and that tab's workspace says "The evaluation
-was cancelled (Cancel… in a Processes view)". **Provisional attempts** (badge *diagnostics*,
-ADR-019 N; §31, §4.16.7) lists `RuntimeDiagnostics attempts`: the transactions in progress, whose
-reads and writes stay provisional until they commit, oldest first — pid, process name, state
-(`running`; `parked` on a wait, with its kind; `committing`, held before its commit; `retrying`, at
-its retry point between two attempts, with no log), the attempts discarded so far and the sizes of
-the read set, the redo buffer and the undo log; counts and pids, never contents, locations or
-versions. A totals line counts them by state, with the discarded attempts summed, and says when more
-exist than are shown (at most 50). The records are rendered generically, as the Regions view renders
-leases: a field a later runtime appends gets a column of its own. Since M6 each row also shows its
-open `atomicNested:` layers (**Layers**) and the transaction-local grants its process holds (**Local
-grants**, ADR-020 I.8: a member's per-position grants; a family's parent holds the operation's own),
-and the **families** of closed children (ADR-020 N.2; §20.1, §20.12.1) are drawn as a tree: inside a
-transaction the invocations of a `parallelCollect:`, `parallelDo:` or reduction are members of a
-family, and the parent's row — the attempt that admitted the operation, parked in its join — is
-followed by a row with the family's counts ("Family of 3 positions, 1 established in logical order
-(1 succeeded, 0 failed, 0 cancelled) · 0 invalidations, 0 re-executions · window 0: one member after
-another · 1 not started"; the transaction's doom when it is doomed), then by its members, indented
-one level per family, a nested family's under the member that admitted it. A member's **Member**
-cell names its position (`C1`), its state — running, complete, awaiting its turn (M6b),
-re-executing, abandoning — and a complete member's candidate outcome, with a badge for its mode,
-*head* or *candidate*, and the badge *provisional* on a complete outcome: §20.12.1's provisional
-detection, which the family's owner establishes in logical order, after which the member settles and
-leaves the list and the family's row counts it. A member waiting for its establishment is parked on
-the wait kind `turn`. A totals line adds the families and the members by state. A transaction is
-shown only here, as diagnostics: no lifecycle operation lists an attempt, a member or a
-transaction-local grant (§4.16.7's second treatment). Since slice WS-E9.2 (ADR-022 N.3)
-*Provisional attempts* also lists the speculative attempts of restricted Level 0 under `manytalk
-serve --level0` — the owner's pid and name, the state (`issued`, a preempted or held attempt too;
-`running`; `done`; `dropped`), the method's class and selector and the slot of its owner's table,
-in the **Kind** column after the badge *Level 0*, where a transaction's row says `transaction` —,
-with the badge *Level 0* beside *diagnostics*, and the view shows `diag.levelZero`'s counts while
-the session runs restricted Level 0 (a line above the table: the candidate sends, the attempts
-issued, accepted and dropped, by cause, the observations that helped or waited, the rewinds, the
-predictor's suppressions, the attempts live); the totals line counts the Level 0 attempts apart from
-the transactions. Counts and names, never a value (§31, §21.6).
+connection** (badge *lifecycle*) names the task serving this tab — since slice WS-E9.0 its session's
+front process, `session <number>`; before it the connection task, `connection <handle>` — and its
+base priority, from `lifecycle.self`: the only lifecycle facts the session holds authority for
+(§8.11.7); nothing about another process is answered there, and no attempt; the line also names the
+session's evaluator actor, in whose turns its evaluations run (from `session.attached`). **Processes
+of the scheduler** (badge *diagnostics*) is the table `diag.processes` answers from
+`RuntimeDiagnostics processes` (§31; ADR-011 A.1, H.10): pid, name, band, pool (`default`, or
+`secondary` for a task created with `Task execute:on: #secondary` when the image runs with
+`--secondary-pool N`; §6.6), state (`runnable`, `running`, `waiting`, `terminal`), the logical kind
+of a wait (`service` for a socket read or accept, `future`, `checkpoint`, `sleep`, `access` for a
+waiting shared-storage access, …), the interpreter steps so far and, in the **Transaction** column,
+the mark `attempt` on a process that runs a transaction (inside an attempt or at its retry point;
+ADR-019 N) — one row per process the scheduler knows: the listener actor's current turn `web server`
+(each serving slice is a fresh process named after the actor, so its pid changes from slice to
+slice), one `session <n>` per tab's session — its front process, the same across a reload — and,
+while one of its evaluations runs, the turn of its evaluator actor, `session <n> evaluations` (both
+since slice WS-E9.0), a `connection <handle>` for a request being served (an asset, or an upgrade
+not yet handed to its session), the turns of the other actors that are running, and whatever the
+evaluations spawned. The row of this connection's own task is marked. Since slice WS-E8.4 (ADR-021
+D.5) the row of **another** session's front process — or of another connection's task — has a
+**Cancel…** button in its **Server control** column: after a confirmation, `server.cancelConnection
+{ pid }` asks the listener actor to cancel that task through the cancellation capability its
+connection table holds — the listener forgets the session's id first, the task unwinds at its next
+send, backward jump or park, its `ensure:` closes the evaluator actor, whose evaluation ends with
+the cancellation, and the socket, and that tab reconnects to a new session and says so under its
+workspace. The status line says "Cancelled session 2: its tab reconnects." It is a control of the
+server over its own connection tasks, the `server.*` kind of `server.stop`, not a debugger: nothing
+of the cancelled process — its stack, its objects — is read or shown (§28.2), and the image refuses
+a cancel of the asking tab's own task (`ownConnection`; close the tab instead), so that row has no
+button. Since slice WS-E9.0 (the owner's decision D42) the row of every **session's evaluation** —
+this tab's own included — has a **Cancel…** of its own, marked "← this tab's evaluation" or "←
+session 2's evaluation" in its name cell: the page learns which rows they are from
+`server.evaluations`, and after a confirmation `server.cancelEvaluation { pid }` cancels that
+evaluation alone — this tab's through the request its session made, another tab's through the
+listener actor, which hands that session the cancel, so that every evaluation is cancelled by the
+session that started it and no session holds another's capability. The turn unwinds at its next
+send, backward jump or park, the session, its socket, its other tools and the inspector's other
+objects go on, and that tab's workspace says "The evaluation was cancelled (Cancel… in a Processes
+view)". **Provisional attempts** (badge *diagnostics*, ADR-019 N; §31, §4.16.7) lists
+`RuntimeDiagnostics attempts`: the transactions in progress, whose reads and writes stay provisional
+until they commit, oldest first — pid, process name, state (`running`; `parked` on a wait, with its
+kind; `committing`, held before its commit; `retrying`, at its retry point between two attempts,
+with no log), the attempts discarded so far and the sizes of the read set, the redo buffer and the
+undo log; counts and pids, never contents, locations or versions. A totals line counts them by
+state, with the discarded attempts summed, and says when more exist than are shown (at most 50). The
+records are rendered generically, as the Regions view renders leases: a field a later runtime
+appends gets a column of its own. Since M6 each row also shows its open `atomicNested:` layers
+(**Layers**) and the transaction-local grants its process holds (**Local grants**, ADR-020 I.8: a
+member's per-position grants; a family's parent holds the operation's own), and the **families** of
+closed children (ADR-020 N.2; §20.1, §20.12.1) are drawn as a tree: inside a transaction the
+invocations of a `parallelCollect:`, `parallelDo:` or reduction are members of a family, and the
+parent's row — the attempt that admitted the operation, parked in its join — is followed by a row
+with the family's counts ("Family of 3 positions, 1 established in logical order (1 succeeded, 0
+failed, 0 cancelled) · 0 invalidations, 0 re-executions · window 0: one member after another · 1 not
+started"; the transaction's doom when it is doomed), then by its members, indented one level per
+family, a nested family's under the member that admitted it. A member's **Member** cell names its
+position (`C1`), its state — running, complete, awaiting its turn (M6b), re-executing, abandoning —
+and a complete member's candidate outcome, with a badge for its mode, *head* or *candidate*, and the
+badge *provisional* on a complete outcome: §20.12.1's provisional detection, which the family's
+owner establishes in logical order, after which the member settles and leaves the list and the
+family's row counts it. A member waiting for its establishment is parked on the wait kind `turn`. A
+totals line adds the families and the members by state. A transaction is shown only here, as
+diagnostics: no lifecycle operation lists an attempt, a member or a transaction-local grant
+(§4.16.7's second treatment). Since slice WS-E9.2 (ADR-022 N.3) *Provisional attempts* also lists
+the speculative attempts of Level 0 under `manytalk serve --level0`, and since slice WS-L2.1 under
+`--level0=broad` too — the owner's pid and name, the state (`issued`, a preempted or held attempt
+too; `running`; `done`; `dropped`), the method's class and selector and the slot of its owner's
+table, in the **Kind** column after the badge *Level 0*, where a transaction's row says
+`transaction` —, with the badge *Level 0* beside *diagnostics*, and the view shows
+`diag.levelZero`'s counts while the session runs Level 0 in either form (a line above the table: the
+candidate sends, the attempts issued, accepted and dropped, by cause, the observations that helped
+or waited, the rewinds, the predictor's suppressions, the attempts live — since slice WS-K12 opening
+by the form, "Restricted Level 0 (serve --level0):" or "Broader Level 0 (serve --level0=broad):");
+the totals line counts the Level 0 attempts apart from the transactions. Counts and names, never a
+value (§31, §21.6).
 
 **Actors** (badge *diagnostics*, ADR-017 J, §31.1) lists `RuntimeDiagnostics actors` — name, state,
 the active turn's pid, queued messages, the mailbox capacity (`unbounded` for a mailbox declared so;
@@ -383,8 +385,8 @@ or other process's priority.
 
 **The Workers column** (since slice WS-E9.2, the owner's decision D43; ADR-022 L.5 as amended): the
 table's **Workers** column, after **Steps**, counts the workers active for each process now — the
-worker running it, those running its speculative attempts (restricted Level 0's shells, under its
-pid) and those running the members of its structured operations, a member of a member's operation
+worker running it, those running its speculative attempts (Level 0's shells, under its pid) and
+those running the members of its structured operations, a member of a member's operation
 included — so that a workspace evaluation running a `parallelCollect:` over fifteen members on
 enough workers shows 15 on its row (`session <n> evaluations`, waiting on its operation) while each
 member's row shows 1; the cell is blank for none and its title tells the three parts apart ("14
@@ -570,7 +572,7 @@ viewer and `--sources-dir` in slice WS-E8.4 (above and below). Nothing of M7's t
 beyond them; what 0.1 left out are the cuts below. Milestone M8's are complete too (ADR-022 J rows
 7 and 9, L.4 and L.5 as the owner's decisions D42 and D43 amend them): durable sessions in slice
 WS-E9.0, the browser's Implementors and Senders in slice WS-E9.1, and in slice WS-E9.2 the cuts,
-the Workers column and restricted Level 0's attempts under *Provisional attempts*.
+the Workers column and Level 0's attempts under *Provisional attempts*.
 
 The owner's cuts from 0.1 to a 0.1.x release (D37, question 6) ship with M8's release since slice
 WS-E9.2 (ADR-022 J row 9): `diag.workers` — the executor, its pools with their worker counts, how
@@ -723,7 +725,7 @@ process that runs a transaction, inside an attempt or at its retry point, as `di
 it — ADR-019 N, since M5), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under
 their names. Since slice WS-E9.2 (the owner's decision D43; ADR-022 L.5 as amended) every row also
 carries `workers` — the workers active for the process now: the one running it, those running its
-speculative attempts (restricted Level 0's shells run under its pid) and those running the members
+speculative attempts (Level 0's shells run under its pid) and those running the members
 of its structured operations, at any depth (a fork's parent is its scope's owner, an invocation's
 its operation's) — and `workerParts { running, attempts, members }`, the three it sums; the caller's
 own row comes first; and under the parallel executor a process another worker runs carries its
@@ -880,25 +882,28 @@ causes: a guard, an exception, a moved code epoch, a cancellation, a resource re
 `waited` the observations that ran an attempt themselves or waited for one, `rewinds`, `suppressed`
 the predictor's suppressions and `liveAttempts` —, every count 0 without the flag, read generically
 (an element a later runtime appends as `field16`). Since slice M9.0 (ADR-028 R.1) the mode is also
-`broad` under `--level0=broad`, and broader Level 0's fourteen chain counts follow under their
-names — `segments`, `released`, `recovered`, `recoveredByInterference`, `recoveredByDrop`,
+`broad` under `--level0=broad`, and broader Level 0's fourteen chain counts follow under their names
+— `segments`, `released`, `recovered`, `recoveredByInterference`, `recoveredByDrop`,
 `recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation`, `recoveredByExhaustion`,
-`storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` —, counted
-since slice WS-L2.1, a later element appearing as `field30`. Counts only, implementation
-observations outside the refinement guarantee (§21.6): the page shows them while the mode is
-`restricted` or, since slice WS-K12 (ADR-028 O.4), `broad` — the line opening "Restricted Level 0
-(serve --level0):" or "Broader Level 0 (serve --level0=broad):", the badge *Level 0* beside
-*diagnostics* either way, the chain counts not yet on the line —, and decides nothing with them. Asking is a barrier of the session's own process: its live attempts are resolved
-first (ADR-022 E.1 row 12). Since slice WS-L1.2 `diag.attempts` lists the live speculative attempts
-beside the transactions: a record of `kind` `level0` holds a transaction's seventeen fields — the
-owner's pid and name (a shell runs under its owner's pid), `retries` 0, `state` `issued` (a
-preempted or held attempt too), `running`, `done` or `dropped`, `waitKind` `null`, the counts 0, the
-member part and `family` `null` — and then `class` (the name of the method's class, `Foo` or `Foo
-class`), `selector` and `slot` (of the owner's table); a transaction's record has no `kind`. The
-asking process lists another process's attempts, its own being resolved before the snapshot.
-`level0` counts them and `level0ByState` tallies their states, while `byState`, `retries`,
-`families`, `members` and `byMember` count the transactions' records and `total` every record;
-`limit` cuts them all in the tree's order.
+`storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` —, counted since
+slice WS-L2.1, a later element appearing as `field30`. Counts only, implementation observations
+outside the refinement guarantee (§21.6): the page shows them while the mode is `restricted` or,
+since slice WS-K12 (ADR-028 O.4), `broad` — the line opening "Restricted Level 0 (serve --level0):"
+or "Broader Level 0 (serve --level0=broad):", the badge *Level 0* beside *diagnostics* either way,
+the chain counts not yet on the line —, and decides nothing with them. Asking is a barrier of the
+session's own process: its live attempts are resolved first (ADR-022 E.1 row 12). Since slice
+WS-L1.2 `diag.attempts` lists the live speculative attempts beside the transactions: a record of
+`kind` `level0` holds a transaction's seventeen fields — the owner's pid and name (a shell runs
+under its owner's pid), `retries` 0, `state` `issued` (a preempted or held attempt too), `running`,
+`done` or `dropped`, `waitKind` `null`, the counts 0, the member part and `family` `null` — and then
+`class` (the name of the method's class, `Foo` or `Foo class`), `selector` and `slot` (of the
+owner's table); a transaction's record has no `kind`. The asking process lists another process's
+attempts, its own being resolved before the snapshot. `level0` counts them and `level0ByState`
+tallies their states, while `byState`, `retries`, `families`, `members` and `byMember` count the
+transactions' records and `total` every record; `limit` cuts them all in the tree's order. Under
+`--level0=broad` the slots of a chain are listed so, the chain's own record left out (ADR-028's
+notes of slice WS-L2.1, B.6's audit and departure 8): R.1's per-attempt segment state and the
+per-process chain count were not built, so the chain shows in the counts alone.
 
 The actor inspector (ADR-017 J; two diagnostic operations) and the server's stop:
 
@@ -2233,9 +2238,11 @@ attempts, the session's counts — and the check finds the badge *Level 0* besid
 line of the session's counts, the totals line with the transaction and the two Level 0 attempts
 apart, and each attempt's row marked *Level 0* in the **Kind** column with its method
 (`Class>>selector`) and slot, no field shown as unknown; then the same session without the flag:
-no badge, no line, the transaction alone. Its sixth step, `attempts.level0`, wants a server under
-restricted Level 0 (`manytalk serve --level0`; `tools/browser_legs.py` starts the attempts leg's
-server so, `SERVER_OPTIONS`, and every other step of the leg runs under the flag too): the first
+no badge, no line, the transaction alone; and since slice WS-K12 a third stubbed session, under
+`broad`: its badge and the line opening "Broader Level 0 (serve --level0=broad):". Its sixth step,
+`attempts.level0`, wants a server under Level 0 (`manytalk serve --level0`, or `--level0=broad`
+since slice WS-K12; `tools/browser_legs.py` starts the attempts leg's server under `--level0`,
+`SERVER_OPTIONS`, and every other step of the leg runs under the flag too): the first
 tab starts a doit whose future, named `level0 <n>`, sends `Level0Fixture sumTo: 1000`, its attempt
 held at its completion (`#level0Completed`, a `ScheduleScript` bound to the owner's name) until a
 second checkpoint has been arrived at; the second tab refreshes until the attempt is listed
