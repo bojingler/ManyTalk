@@ -134,8 +134,14 @@ impl Interpreter {
             // E.4 f): the holder's own live default storage is owner storage (A9.1) — no grant
             // can cover a subdivision created this instant, and none over its destination while
             // the lease lives (`validate_default_destination`). Inside an attempt the access mode
-            // records the slow path's verdicts (ADR-020 D.3), so the first access there takes it.
-            if process.attempt.is_none() {
+            // records the slow path's verdicts (ADR-020 D.3), so the first access there takes it;
+            // broader Level 0's chain record is no attempt's here (ADR-028 B.6; the review of
+            // slice WS-L2.1, finding 2's sweep).
+            if process
+                .attempt
+                .as_deref()
+                .is_none_or(|record| record.kind == mt_process::AttemptKind::Level0Chain)
+            {
                 process
                     .authority
                     .admit(sub.tag(), mt_authority::Access::Write);

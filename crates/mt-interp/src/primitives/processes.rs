@@ -68,7 +68,9 @@ pub fn process_name(
 /// another execution's state, which no validation of the attempt covers: refused before effect
 /// with `TransactionEffectError`, the receiver dropped. `None` for the active process, for a
 /// receiver that is no `Process`, which the row's ordinary function treats as outside, and
-/// without an attempt record (the effect gate's rule, `Interpreter::send_in`).
+/// outside a transaction (the effect gate's rule, `Interpreter::send_in`) — under broader Level
+/// 0's chain too, whose record is no transaction's (ADR-028 B.6; the review of slice WS-L2.1,
+/// finding 2: the chain mode runs `processName` through this column).
 fn refuse_other_process(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -76,7 +78,7 @@ fn refuse_other_process(
     call: &PrimCall,
 ) -> Option<PrimResult> {
     let receiver = call.receiver(process);
-    if process.attempt.is_none()
+    if process.txn.is_none()
         || receiver == process.object
         || !is_process(interp, heap, receiver)
     {
