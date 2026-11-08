@@ -63,5 +63,10 @@ interfering workload) and Level0DiagnosticsTest (the chain's counts, the predict
 WS-D9.1 wrote them in M9's round 1 as skeletons: each skips first with the slices it waits for —
 'needs WS-L2.1 (ADR-028 O)' for the rows, WS-D9.2 beside it for the not-rows, WS-L2.3 where a leg
 needs the predictor's lessons or its reset —, and the slice that merges the last of them removes
-the line. Level0Fixture gained slowPure:, the callee whose segment runs on beside it."
+the line. Level0Fixture gained slowPure:, the callee whose segment runs on beside it. WS-D9.2
+(M9's round 2) filled the not-rows against the chain as built and removed their lines, added
+Level0Workload seed:kinds: (K.3's chain kinds, Level0WorkloadRun's stores, shared and recovered
+families) and Level0InterferenceWorkload (corpus choice: chains and writers over a few shared cells,
+unique values, K.3's invariants checked by the workload itself under either executor, and its
+level0-trace log checked by tools/level0_diff.py trace, K.2)."
 Package { #name : #'Conformance-LevelZero', #requires : [ #SUnit, #System, #'Kernel-Collections', #'Kernel-Concurrency', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Transactions', #'Kernel-Actors', #'Kernel-Exceptions', #'Web-Server' ] }

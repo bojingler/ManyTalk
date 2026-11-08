@@ -19,11 +19,24 @@ them inside one process. Three commands::
                      run a test selection under --reference (the oracle), --reference --level0 and
                      --parallel --level0, each with --coverage into DIR, and compare them
     tools/level0_diff.py workloads [--manytalk PATH] [--image PATH] [--seeds A..B]
-        [--workers N]... [--expression TEMPLATE] [--timeout S]
+        [--workers N]... [--expression TEMPLATE] [--timeout S] [--form restricted|broad]...
                      evaluate a workload program per seed — (Level0Workload seed: N) digest by
                      default — with manytalk run under --reference without the flag (the oracle)
-                     and with --level0 under --reference and --parallel (each --workers count, 1
+                     and with the flag under --reference and --parallel (each --workers count, 1
                      and the default by default), and compare the digests
+    tools/level0_diff.py trace [LOG...] [--manytalk PATH] [--image PATH] [--seed N | --seeds A..B]
+        [--filter TEXT]... [--out DIR] [--allow-vacuous]
+                     broader Level 0's trace check (ADR-028 K.2; slice WS-D9.2): check the logs the
+                     level0-trace binary wrote (MANYTALK_LEVEL0_TRACE), or — without LOG — run the
+                     trace selection under that binary with --reference --level0=broad over the
+                     seeds and check its log
+
+Since slice WS-D9.2 (ADR-028 K.3) ``tests`` and ``workloads`` take ``--form restricted|broad``,
+repeatable — the flag's forms the flagged runs use, ``--level0`` and ``--level0=broad``, each
+against the same oracle; ``restricted`` alone by default, the stage-7 gate's comparison unchanged —
+and ``results`` compares any pair, broad runs included (a test that runs only under
+``--level0=broad`` skips in the oracle with "needs manytalk --level0=broad …", which does not
+bind).
 
 The rules of a comparison (F.2, K.4):
 
@@ -46,10 +59,26 @@ The rules of a comparison (F.2, K.4):
   pair is reported. A multi-process test's arrivals may reorder under the flag — the attempt entry
   shifts the seeded draws —, a legal difference (§21.5), which is why no other trace is compared.
 - *Required passes* (``--require-passing TEXT``): every flagged test whose name contains TEXT
-  passed — K.4's "every Level0WorkloadTest passing", whose digests are compared inside it.
+  passed — K.4's "every Level0WorkloadTest passing", whose digests are compared inside it —, but
+  for a test the file's form does not run: skipped with "needs manytalk --level0 …" (since slice
+  WS-D9.2 a broad leg under ``--level0``, ADR-028 N.1), it is not required there.
 - *Workloads.* A workload's digest under the flag is the oracle's for the same seed, under every
-  executor; the flagged runs attempted (accepted + dropped > 0), so that the comparison is never
-  vacuous, and the oracle considered no candidate at all (F.6: the flag off never does).
+  executor; the flagged runs attempted (accepted + dropped > 0) — under ``--level0=broad`` they
+  opened segments too (ADR-028 K.3) —, so that the comparison is never vacuous, and the oracle
+  considered no candidate at all (F.6: the flag off never does).
+- *Traces of the projection* (``trace``; ADR-028 K.2). The level0-trace binary logs every access of
+  the shared cells created during a command, in projection order under the reference executor —
+  an ordinary access at its execution, a chain's read before its first buffered write too, every
+  later read and write of a segment at its release, nothing of a recovered segment —, one line
+  ``PID SEQ KIND LOCATION VALUE AT`` per event (``KIND`` ``init``, ``read``, ``write`` or ``final``;
+  ``AT`` ``exec`` or ``release``; ``mt_interp::level0_trace``). The check: every read returns the
+  latest earlier ``write`` or ``init`` of its location (a read of a location without an ``init``
+  is an error, not "initial"); every process's sequence numbers increase through the log (program
+  order, §23.7.2); no value is written twice to a location (the trace workloads write unique
+  values, so a repeated write shows); a ``final`` value is its location's last write; and, unless
+  ``--allow-vacuous``, some event was placed at a release. An ``init`` starts its location afresh
+  (an identity hash a dead storage had may come back), and a ``# level0-trace:`` header starts a
+  command afresh (its pids are its own).
 
 Exit status: 0 when nothing disagrees, 1 on a disagreement (or a missing trace, a required test
 that did not pass, a vacuous or failed run), 2 on invalid input. Every disagreement is printed as
@@ -61,6 +90,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -80,19 +110,32 @@ LEVEL0_CHECKPOINT = "level0"
 SEVERITY = {"skipped": 0, "passed": 1, "failed": 2, "error": 3}
 DEFAULT_WORKLOAD = "(Level0Workload seed: {seed}) digest"
 # The program a workload's expression runs in (manytalk run --eval): the expression's digest, the
-# candidates the session considered and the attempts it resolved (accepted + dropped) over it,
-# RuntimeDiagnostics levelZero's fields 2, 4 and 5 (ADR-022 N.1), answered as one String,
-# 'candidates attempted digest'.
+# candidates the session considered, the attempts it resolved (accepted + dropped) and since slice
+# WS-D9.2 the segments it opened over it, RuntimeDiagnostics levelZero's fields 2, 4, 5 and 16
+# (ADR-022 N.1, ADR-028 R.1), answered as one String, 'candidates attempted segments digest'.
 WORKLOAD_PROGRAM = (
-    "| before digest after candidates attempted | "
+    "| before digest after candidates attempted segments | "
     "before := RuntimeDiagnostics levelZero. "
     "digest := [ {expression} ] value. "
     "after := RuntimeDiagnostics levelZero. "
     "candidates := (after at: 2) - (before at: 2). "
     "attempted := (after at: 4) + (after at: 5) - (before at: 4) - (before at: 5). "
-    "candidates printString , ' ' , attempted printString , ' ' , "
+    "segments := (after at: 16) - (before at: 16). "
+    "candidates printString , ' ' , attempted printString , ' ' , segments printString , ' ' , "
     "(digest isString ifTrue: [ digest ] ifFalse: [ digest printString ])"
 )
+# The flag's forms (ADR-022 A.1, ADR-028 A.2) and the command-line flag of each.
+FORMS = {"restricted": "--level0", "broad": "--level0=broad"}
+# The trace selection (ADR-028 K.2, N.4 step 4): the tests whose runs the level0-trace binary's log
+# is checked over — the prefix rows, Example 20 and the interfering workload's leg.
+TRACE_SELECTION = (
+    "Conformance-LevelZero.LevelZeroPrefixTest",
+    "Examples-ProgrammingModel.Example20Level0SuffixRecovery",
+    "Conformance-LevelZero.Level0WorkloadTest>>testTheInterferingWorkloadKeepsItsInvariants",
+)
+TRACE_ENV = "MANYTALK_LEVEL0_TRACE"
+TRACE_HEADER = "# level0-trace: "
+TRACE_KINDS = ("init", "read", "write", "final")
 
 
 class InputError(Exception):
@@ -282,7 +325,9 @@ def compare_traces(oracle: Results, flagged: Results, tests: list[str]) -> Repor
 
 def require_passing(flagged: list[Results], patterns: list[str]) -> Report:
     """Every test matching a pattern passed in every flagged file that ran it; a pattern that no
-    flagged file matched is reported (a selection without the test is no disagreement)."""
+    flagged file matched is reported (a selection without the test is no disagreement). A test the
+    file's form does not run — skipped with "needs manytalk --level0 …", as a broad leg skips
+    under ``--level0`` (ADR-028 N.1's flag ``broad``; slice WS-D9.2) — is not required there."""
     report = Report()
     for pattern in patterns:
         matched = 0
@@ -290,6 +335,8 @@ def require_passing(flagged: list[Results], patterns: list[str]) -> Report:
         for results in flagged:
             for test, entry in sorted(results.entries.items()):
                 if pattern not in test:
+                    continue
+                if entry.status == "skipped" and entry.message.startswith(LEVEL0_SKIP):
                     continue
                 matched += 1
                 if entry.status != "passed":
@@ -378,11 +425,11 @@ def cmd_tests(args: argparse.Namespace) -> int:
     budget = ["--test-budget", str(args.test_budget)] if args.test_budget is not None else []
     timeout = ["--timeout", str(args.timeout)] if args.timeout is not None else []
     workers = ["--workers", str(args.workers)] if args.workers else ["--parallel"]
-    runs = {
-        "oracle": ["--reference"] + seeds + timeout,
-        "reference-level0": ["--reference", "--level0"] + seeds + timeout,
-        "parallel-level0": workers + ["--level0"] + seeds + budget + timeout,
-    }
+    runs = {"oracle": ["--reference"] + seeds + timeout}
+    for form in forms_of(args):
+        flag, suffix = FORMS[form], RUN_SUFFIX[form]
+        runs[f"reference-{suffix}"] = ["--reference", flag] + seeds + timeout
+        runs[f"parallel-{suffix}"] = workers + [flag] + seeds + budget + timeout
     files = {}
     for name, flags in runs.items():
         path = args.out / f"{name}.json"
@@ -396,16 +443,18 @@ def cmd_tests(args: argparse.Namespace) -> int:
     oracle = load_results([files["oracle"]])
     report = Report()
     flagged_files = []
-    for name in ("reference-level0", "parallel-level0"):
+    for name in files:
+        if name == "oracle":
+            continue
         flagged = load_results([files[name]])
         flagged_files.append(flagged)
-        report.merge(compare_pair(oracle, flagged, traces if name == "reference-level0" else None))
+        report.merge(compare_pair(oracle, flagged, traces if name.startswith("reference-") else None))
     report.merge(require_passing(flagged_files, args.require_passing))
     return finish(report)
 
 
-def parse_workload_line(stdout: str) -> tuple[int, int, str] | None:
-    """``(candidates, attempted, digest)`` from manytalk run's printed String, or None."""
+def parse_workload_line(stdout: str) -> tuple[int, int, int, str] | None:
+    """``(candidates, attempted, segments, digest)`` from manytalk run's printed String, or None."""
     lines = [line for line in stdout.splitlines() if line.strip()]
     if not lines:
         return None
@@ -413,10 +462,10 @@ def parse_workload_line(stdout: str) -> tuple[int, int, str] | None:
     if len(printed) < 2 or printed[0] != "'" or printed[-1] != "'":
         return None
     text = printed[1:-1].replace("''", "'")
-    match = re.fullmatch(r"(-?\d+) (-?\d+) (.*)", text, re.DOTALL)
+    match = re.fullmatch(r"(-?\d+) (-?\d+) (-?\d+) (.*)", text, re.DOTALL)
     if match is None:
         return None
-    return int(match.group(1)), int(match.group(2)), match.group(3)
+    return int(match.group(1)), int(match.group(2)), int(match.group(3)), match.group(4)
 
 
 def cmd_workloads(args: argparse.Namespace) -> int:
@@ -425,30 +474,33 @@ def cmd_workloads(args: argparse.Namespace) -> int:
     common = [str(args.manytalk), "run"] + (["--image", str(args.image)] if args.image else [])
     report = Report()
     workers = args.workers or [1, 0]
+    forms = forms_of(args)
     for seed in range(args.seeds[0], args.seeds[1] + 1):
         program = WORKLOAD_PROGRAM.replace("{expression}", args.expression.replace("{seed}", str(seed)))
-        configurations = [("oracle", ["--reference", "--seed", str(seed)]),
-                          ("reference --level0", ["--reference", "--level0", "--seed", str(seed)])]
-        for count in workers:
-            flags = ["--workers", str(count)] if count else ["--parallel"]
-            configurations.append((f"{' '.join(flags)} --level0", flags + ["--level0"]))
+        configurations = [("oracle", ["--reference", "--seed", str(seed)], None)]
+        for form in forms:
+            flag = FORMS[form]
+            configurations.append((f"reference {flag}", ["--reference", flag, "--seed", str(seed)], form))
+            for count in workers:
+                flags = ["--workers", str(count)] if count else ["--parallel"]
+                configurations.append((f"{' '.join(flags)} {flag}", flags + [flag], form))
         answers = {}
-        for name, flags in configurations:
+        for name, flags, form in configurations:
             done = run_command(common + flags + ["--eval", program], args.timeout)
             parsed = parse_workload_line(done.stdout) if done.returncode == 0 else None
             if parsed is None:
                 report.disagree(f"workload seed {seed} under {name}: no digest (exit {done.returncode}: "
                                 f"{(done.stderr or done.stdout).strip()[:300]})")
                 continue
-            answers[name] = parsed
+            answers[name] = (form, parsed)
             report.workloads += 1
         if "oracle" not in answers:
             continue
-        candidates, _, digest = answers["oracle"]
+        candidates, _, _, digest = answers["oracle"][1]
         if candidates != 0:
             report.disagree(f"workload seed {seed}: the oracle considered {candidates} candidate(s); the flag "
                             f"off considers none (ADR-022 F.6)")
-        for name, (_, attempted, flagged) in answers.items():
+        for name, (form, (_, attempted, segments, flagged)) in answers.items():
             if name == "oracle":
                 continue
             if flagged != digest:
@@ -460,9 +512,173 @@ def cmd_workloads(args: argparse.Namespace) -> int:
             if attempted <= 0 and not args.allow_vacuous:
                 report.disagree(f"workload seed {seed} under {name}: no attempt was accepted or dropped, so the "
                                 f"comparison is vacuous (ADR-022 F.2)")
+            elif form == "broad" and segments <= 0 and not args.allow_vacuous:
+                report.disagree(f"workload seed {seed} under {name}: no segment was opened, so the comparison "
+                                f"is vacuous for broader Level 0 (ADR-028 K.3)")
     print(f"level0_diff: workloads {args.seeds[0]}..{args.seeds[1]} ({args.expression}): {report.workloads} "
           f"run(s), " + (f"{len(report.problems)} disagreement(s)" if report.problems else "every digest the oracle's"))
     return finish(report)
+
+
+# A flagged form's suffix in the tests command's results file names: restricted keeps M8's names.
+RUN_SUFFIX = {"restricted": "level0", "broad": "broad"}
+
+
+def forms_of(args: argparse.Namespace) -> list[str]:
+    """The flag's forms a command's flagged runs use, in a fixed order, each once."""
+    chosen = args.form or ["restricted"]
+    return [form for form in FORMS if form in chosen]
+
+
+@dataclass
+class TraceReport:
+    """What the trace check found over one or more logs."""
+
+    problems: list[str] = field(default_factory=list)
+    events: int = 0
+    released: int = 0
+    locations: int = 0
+    processes: int = 0
+    commands: int = 0
+
+    def problem(self, text: str) -> None:
+        self.problems.append(text)
+        if len(self.problems) <= 50:
+            print(f"level0_diff: DISAGREEMENT trace {text}")
+
+
+def check_trace(lines: list[str], source: str, report: TraceReport) -> None:
+    """K.2's checks over one log's lines (the module's "Traces of the projection")."""
+    current: dict[str, str] = {}
+    written: dict[str, set[str]] = {}
+    lifetimes: set[str] = set()
+    sequence: dict[str, int] = {}
+    processes: set[str] = set()
+    command = "(no header)"
+    started = False
+
+    def close_command() -> None:
+        report.locations += len(lifetimes)
+        report.processes += len(processes)
+
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line:
+            continue
+        where = f"{source}:{number}"
+        if line.startswith("#"):
+            if line.startswith(TRACE_HEADER + "the parallel"):
+                report.problem(f"{where}: the parallel executor ran, whose accesses the recorder does not record: "
+                               f"the trace check runs under --reference (ADR-028 K.2) [{command}]")
+                continue
+            if line.startswith(TRACE_HEADER) and not line[len(TRACE_HEADER):].split(" ")[0].isdigit():
+                if started:
+                    close_command()
+                current, written, lifetimes, sequence, processes = {}, {}, set(), {}, set()
+                command = line[len(TRACE_HEADER):]
+                started = True
+                report.commands += 1
+            continue
+        if not started:
+            raise InputError(f"{where}: an event before any '{TRACE_HEADER}' header: not a level0-trace log")
+        fields = line.split()
+        if len(fields) not in (5, 6) or fields[2] not in TRACE_KINDS or not fields[0].isdigit() \
+                or not fields[1].isdigit():
+            raise InputError(f"{where}: not an event 'PID SEQ KIND LOCATION VALUE AT': {line!r}")
+        pid, seq, kind, location, value = fields[0], int(fields[1]), fields[2], fields[3], fields[4]
+        at = fields[5] if len(fields) == 6 else "exec"
+        report.events += 1
+        report.released += at == "release"
+        processes.add(pid)
+        if kind != "final":
+            last = sequence.get(pid)
+            if last is not None and seq <= last:
+                report.problem(f"{where}: process {pid}'s event {seq} after its event {last}: program order broken "
+                               f"(§23.7.2) [{command}]")
+            sequence[pid] = seq if last is None else max(seq, last)
+        if kind == "init":
+            current[location] = value
+            written[location] = set()
+            lifetimes.add(f"{location}#{number}")
+        elif kind == "write":
+            if location not in current:
+                report.problem(f"{where}: process {pid} wrote {value} to {location}, which no init declared "
+                               f"[{command}]")
+            elif value in written[location]:
+                report.problem(f"{where}: process {pid} wrote {value} to {location} again: a repeated write "
+                               f"[{command}]")
+            current[location] = value
+            written.setdefault(location, set()).add(value)
+        elif kind == "read":
+            if location not in current:
+                report.problem(f"{where}: process {pid} read {location}, which no init declared [{command}]")
+            elif current[location] != value:
+                report.problem(f"{where}: process {pid} read {value} at {location}, whose latest write is "
+                               f"{current[location]} [{command}]")
+        else:
+            if location not in current:
+                report.problem(f"{where}: a final value of {location}, which no init declared [{command}]")
+            elif current[location] != value:
+                report.problem(f"{where}: {location} ends with {value}, its last write {current[location]}: a "
+                               f"retraction [{command}]")
+    if started:
+        close_command()
+
+
+def finish_trace(report: TraceReport, allow_vacuous: bool) -> int:
+    counts = (f"{report.events} event(s), {report.released} placed at releases, {report.locations} "
+              f"location(s), {report.processes} process(es), {report.commands} command(s)")
+    if report.commands == 0:
+        report.problem("no level0-trace header in the log(s): was the binary built with --features level0-trace?")
+    elif report.released == 0 and not allow_vacuous:
+        report.problem("no event was placed at a release: no chain released a write, so the check is vacuous "
+                       "(ADR-028 K.2)")
+    if len(report.problems) > 50:
+        print(f"level0_diff: … {len(report.problems) - 50} more trace problem(s)")
+    if report.problems:
+        print(f"level0_diff: trace check FAILED: {len(report.problems)} problem(s) over {counts}")
+        return 1
+    print(f"level0_diff: trace check passed: {counts}")
+    return 0
+
+
+def cmd_trace(args: argparse.Namespace) -> int:
+    report = TraceReport()
+    logs = list(args.logs)
+    if not logs:
+        args.out.mkdir(parents=True, exist_ok=True)
+        log = args.out / "trace.log"
+        results = args.out / "trace-results.json"
+        log.unlink(missing_ok=True)
+        results.unlink(missing_ok=True)
+        argv = [str(args.manytalk), "test"] + (["--image", str(args.image)] if args.image else [])
+        argv += ["--reference", "--level0=broad"]
+        argv += ["--seeds", f"{args.seeds[0]}..{args.seeds[1]}"] if args.seeds else ["--seed", str(args.seed)]
+        for text in args.filter or TRACE_SELECTION:
+            argv += ["--filter", text]
+        argv += ["--coverage", "-o", str(results)]
+        env = dict(os.environ, **{TRACE_ENV: str(log)})
+        try:
+            done = subprocess.run(proctree.args(argv), capture_output=True, text=True, timeout=args.limit, env=env)
+        except subprocess.TimeoutExpired as exc:
+            raise InputError(f"{' '.join(argv)}: no answer within {args.limit:g} s") from exc
+        except OSError as exc:
+            raise InputError(f"{argv[0]}: {exc}") from exc
+        counts = [line for line in done.stdout.splitlines() if re.match(r"^\d+ tests: ", line)]
+        print(f"level0_diff: trace run: {counts[-1] if counts else 'no count line'} (exit {done.returncode})")
+        if done.returncode != 0:
+            report.problem(f"the run under the recorder ended with exit status {done.returncode}: "
+                           f"{(counts[-1] if counts else done.stderr.strip()[:300])}")
+        if not log.exists():
+            raise InputError(f"the run wrote no log at {log}: is {args.manytalk} built with --features level0-trace?")
+        logs = [log]
+    for path in logs:
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise InputError(f"{path}: {exc}") from exc
+        check_trace(lines, display(Path(path)), report)
+    return finish_trace(report, args.allow_vacuous)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -499,6 +715,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     tests.add_argument("--out", type=Path, default=REPO / "build" / "level0-diff", metavar="DIR",
                        help="where the three results files go (default: build/level0-diff)")
     tests.add_argument("--limit", type=float, default=3600, metavar="S", help="each run's wall-clock limit")
+    tests.add_argument("--form", action="append", choices=list(FORMS), metavar="FORM",
+                       help="a flagged form, restricted (--level0) or broad (--level0=broad), repeatable "
+                            "(default: restricted)")
     workloads = commands.add_parser("workloads", parents=[manytalk],
                                     help="compare a workload program's digest with and without the flag")
     workloads.add_argument("--seeds", type=seed_range, default=(1, 20), metavar="A..B",
@@ -511,6 +730,24 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     workloads.add_argument("--timeout", type=float, default=120, metavar="S", help="each run's wall-clock limit")
     workloads.add_argument("--allow-vacuous", action="store_true",
                            help="do not require the flagged runs to have attempted")
+    workloads.add_argument("--form", action="append", choices=list(FORMS), metavar="FORM",
+                           help="a flagged form, restricted (--level0) or broad (--level0=broad), repeatable "
+                                "(default: restricted)")
+    trace = commands.add_parser("trace", parents=[manytalk],
+                                help="broader Level 0's trace check over the level0-trace binary's logs (ADR-028 K.2)")
+    trace.set_defaults(manytalk=REPO / "target" / "l0t" / "release" / "manytalk")
+    trace.add_argument("logs", nargs="*", type=Path, metavar="LOG",
+                       help="logs to check; without one, run the selection under the recorder and check its log")
+    trace_seeds = trace.add_mutually_exclusive_group()
+    trace_seeds.add_argument("--seed", type=int, default=1, metavar="N", help="a single-seed run (default 1)")
+    trace_seeds.add_argument("--seeds", type=seed_range, metavar="A..B", help="every seed of A..B")
+    trace.add_argument("--filter", action="append", default=[], metavar="TEXT",
+                       help="manytalk test --filter, repeatable (default: the trace selection, TRACE_SELECTION)")
+    trace.add_argument("--out", type=Path, default=REPO / "build" / "level0-trace", metavar="DIR",
+                       help="where the log and the results file go (default: build/level0-trace)")
+    trace.add_argument("--limit", type=float, default=7200, metavar="S", help="the run's wall-clock limit")
+    trace.add_argument("--allow-vacuous", action="store_true",
+                       help="do not require an event placed at a release")
     return parser.parse_args(argv)
 
 
@@ -520,7 +757,8 @@ def main(argv: list[str]) -> int:
     except SystemExit as exc:
         return 2 if exc.code not in (0, None) else 0
     try:
-        return {"results": cmd_results, "tests": cmd_tests, "workloads": cmd_workloads}[args.command](args)
+        return {"results": cmd_results, "tests": cmd_tests, "workloads": cmd_workloads,
+                "trace": cmd_trace}[args.command](args)
     except InputError as exc:
         print(f"level0_diff: {exc}", file=sys.stderr)
         return 2

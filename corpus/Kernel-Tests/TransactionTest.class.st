@@ -753,6 +753,29 @@ TransactionTest >> testOuterAndPassFromBelowTheBoundaryAreRefused [
 ]
 
 { #category : #fixture }
+TransactionTest >> markTraceStart [
+	"Pass a checkpoint named fresh for this run — an object ID in the name, never reused (§2.1)
+	— and answer its name, from which arrivalsAt:since: counts: a composition that runs tests one
+	after another in one image (TestRunner, as WS-P5.1's) clears no trace between them, as
+	manytalk test does before every test (slice WS-K12's finding 2; slice WS-D9.2)."
+	| marker |
+	marker := ('traceStart' , (Array new: 1) objectId printString) asSymbol.
+	Checkpoint reach: marker.
+	^ marker
+]
+
+{ #category : #fixture }
+TransactionTest >> arrivalsAt: aSymbol since: aMarker [
+	"How many times the checkpoint aSymbol was passed after aMarker, a name markTraceStart
+	answered, by any process."
+	| trace start |
+	trace := RuntimeDiagnostics checkpointTrace.
+	start := trace indexOf: aMarker.
+	self assert: start > 0 description: 'the trace kept no pass of ' , aMarker printString.
+	^ (trace copyFrom: start + 1 to: trace size) count: [ :each | each == aSymbol ]
+]
+
+{ #category : #fixture }
 TransactionTest >> arrivalsAt: aSymbol [
 	"How many times the checkpoint aSymbol was passed since the test began, by any process: an
 	arrival is recorded and never rolled back (ADR-019 B.8, P), so it counts what discarded
@@ -878,8 +901,11 @@ TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellatio
 	request: the attempt is rolled back and the cancellation goes on below the boundary, where the
 	outer ensure: finds the entry state; no further attempt begins. The cleanup's checkpoint is
 	named fresh per run, an object ID in the name: an arrival is kept for the session (ADR-011
-	A.1), so a second run in one image would find a fixed name arrived (ADR-028 O.4 item 2)."
-	| cell report task spinning |
+	A.1), so a second run in one image would find a fixed name arrived (ADR-028 O.4 item 2); its
+	arrivals are counted from the test's own start for the same reason (markTraceStart; slice
+	WS-K12's finding 2)."
+	| cell report task spinning start |
+	start := self markTraceStart.
 	cell := SharedStorage size: 1 initial: 0.
 	spinning := ('spinning' , (Array new: 1) objectId printString) asSymbol.
 	report := SharedStorage size: 1 initial: nil.
@@ -897,8 +923,8 @@ TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellatio
 	task cancel.
 	self assert: task observation awaitOutcome isCancelled.
 	self assert: #entry equals: (report at: 1).
-	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
-	self assert: 0 equals: (self arrivalsAt: #atomicRetrying)
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered since: start).
+	self assert: 0 equals: (self arrivalsAt: #atomicRetrying since: start)
 ]
 
 { #category : #tests }

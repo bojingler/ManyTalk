@@ -805,6 +805,8 @@ impl Interpreter {
     ) -> Result<(), RecoverCause> {
         let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
         let epoch = self.code_epoch();
+        #[cfg(feature = "level0-trace")]
+        let pid = process.pid;
         let Process {
             attempt, authority, ..
         } = process;
@@ -873,6 +875,10 @@ impl Interpreter {
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.released, 1);
         bump(&counters.writes_released, written as u64);
+        // ADR-028 K.2: the measuring build's trace recorder places the segment's pending events
+        // here, at its release (never shipped).
+        #[cfg(feature = "level0-trace")]
+        crate::level0_trace::released(self, pid, layer);
         Ok(())
     }
 
@@ -1061,6 +1067,10 @@ impl Interpreter {
         if !process.level0_chain_open() {
             return;
         }
+        // ADR-028 K.2: the measuring build's trace recorder drops the unreleased segments'
+        // pending events (never shipped).
+        #[cfg(feature = "level0-trace")]
+        crate::level0_trace::closed(self, process.pid);
         self.level0_chain_count(process);
         self.detach_attempt(heap, process);
         let Some(mut chain) = process.attempt.take() else {

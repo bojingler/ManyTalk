@@ -36,6 +36,29 @@ Class {
 }
 
 { #category : #fixture }
+NestedTransactionTest >> markTraceStart [
+	"Pass a checkpoint named fresh for this run — an object ID in the name, never reused (§2.1)
+	— and answer its name, from which arrivalsAt:since: counts: a composition that runs tests one
+	after another in one image (TestRunner, as WS-P5.1's) clears no trace between them, as
+	manytalk test does before every test (slice WS-K12's finding 2; slice WS-D9.2)."
+	| marker |
+	marker := ('traceStart' , (Array new: 1) objectId printString) asSymbol.
+	Checkpoint reach: marker.
+	^ marker
+]
+
+{ #category : #fixture }
+NestedTransactionTest >> arrivalsAt: aSymbol since: aMarker [
+	"How many times the checkpoint aSymbol was passed after aMarker, a name markTraceStart
+	answered, by any process."
+	| trace start |
+	trace := RuntimeDiagnostics checkpointTrace.
+	start := trace indexOf: aMarker.
+	self assert: start > 0 description: 'the trace kept no pass of ' , aMarker printString.
+	^ (trace copyFrom: start + 1 to: trace size) count: [ :each | each == aSymbol ]
+]
+
+{ #category : #fixture }
 NestedTransactionTest >> arrivalsAt: aSymbol [
 	"How many times the checkpoint aSymbol was passed since the test began, by any process: an
 	arrival is recorded and never rolled back (ADR-019 P, ADR-020 P)."
@@ -328,8 +351,10 @@ NestedTransactionTest >> testCancellationDiscardsTheLayerAndGoesOnOutward [
 	and ends the task cancelled, its outermost cleanup meeting the state before the transaction.
 	The layer's checkpoint is named fresh per run, an object ID in the name: an arrival is kept for
 	the session (ADR-011 A.1), so a second run in one image would find a fixed name arrived
-	(ADR-028 O.4 item 2)."
-	| report task spinning |
+	(ADR-028 O.4 item 2); its arrivals are counted from the test's own start for the same reason
+	(markTraceStart; slice WS-K12's finding 2)."
+	| report task spinning start |
+	start := self markTraceStart.
 	report := SharedStorage size: 1 initial: nil.
 	spinning := ('spinningInALayer' , (Array new: 1) objectId printString) asSymbol.
 	task := Task execute: [ | owned |
@@ -350,10 +375,10 @@ NestedTransactionTest >> testCancellationDiscardsTheLayerAndGoesOnOutward [
 	task cancel.
 	self assert: task observation awaitOutcome isCancelled.
 	self assert: #entry equals: (report at: 1).
-	self assert: 1 equals: (self arrivalsAt: #enclosingCleanupMetTheDiscard).
-	self assert: 0 equals: (self arrivalsAt: #enclosingCleanupMetTheLayer).
-	self assert: 1 equals: (self arrivalsAt: #nestedRolledBack).
-	self assert: 1 equals: (self arrivalsAt: #atomicRolledBack)
+	self assert: 1 equals: (self arrivalsAt: #enclosingCleanupMetTheDiscard since: start).
+	self assert: 0 equals: (self arrivalsAt: #enclosingCleanupMetTheLayer since: start).
+	self assert: 1 equals: (self arrivalsAt: #nestedRolledBack since: start).
+	self assert: 1 equals: (self arrivalsAt: #atomicRolledBack since: start)
 ]
 
 { #category : #'tests - entry' }

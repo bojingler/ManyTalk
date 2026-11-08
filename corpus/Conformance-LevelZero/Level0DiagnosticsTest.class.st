@@ -129,11 +129,11 @@ Level0DiagnosticsTest >> testTheChainsCountsAgreeAndCountAReleasedSegment [
 	| cell before answer after |
 	"ADR-028 R.1 (§21.6, §31): the chain's counts after liveAttempts — segments, released, recovered
 	and its six causes, storesLogged, sharedReads, sharedWrites, writesReleased, resolvedByBound —
-	are non-negative Integers that agree: the recoveries by cause sum to the recoveries, released and
-	recovered segments are segments, released writes were buffered writes. A chain of one segment
-	writing a shared cell, released at its observation, makes segments, released, sharedWrites and
-	writesReleased grow."
-	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	are non-negative Integers that agree: the recoveries by cause sum to at most the recoveries — a
+	recovery from the frontier after a barrier inside a storing primitive counts in recovered alone,
+	R.1 naming no cause for it (slice WS-L2.1's departure 13) —, released and recovered segments are
+	segments, released writes were buffered writes. A chain of one segment writing a shared cell,
+	released at its observation, makes segments, released, sharedWrites and writesReleased grow."
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	cell := SharedStorage size: 1 initial: 0.
@@ -143,11 +143,9 @@ Level0DiagnosticsTest >> testTheChainsCountsAgreeAndCountAReleasedSegment [
 	self assert: 1 equals: answer.
 	self assert: 1 equals: (cell at: 1).
 	self assert: #broad equals: (self count: #mode in: after).
-	self
-		assert: (self count: #recovered in: after)
-		equals: (#(#recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion)
+	self assert: (#(#recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion)
 			inject: 0
-			into: [ :total :field | total + (self count: field in: after) ]).
+			into: [ :total :field | total + (self count: field in: after) ]) <= (self count: #recovered in: after).
 	self assert: (self count: #released in: after) + (self count: #recovered in: after) <= (self count: #segments in: after).
 	self assert: (self count: #writesReleased in: after) <= (self count: #sharedWrites in: after).
 	#(#segments #released #sharedWrites #writesReleased) do: [ :field |

@@ -41,7 +41,24 @@ The families (F.3), in this order:
 - corpus: the corpus's own pure methods sampled by their selectors (factorial, gcd:, bitShift:,
   hex, printString, asUppercase, substrings, reversed, inject:into:, select:, isPowerOfTwo).
 
-Written by WS-D8.2 (ADR-022 K.3, M8's round 2)."
+Broader Level 0's chain kinds (ADR-028 K.3; slice WS-D9.2), the families a Level0Workload of
+seed:kinds: runs in place of F.3's — each method making no block of its own, so that its frame
+stays unmaterialised and its temporaries are the segments' rewind points (C.1), the blocks it needs
+made by another method (counterBlocks) before its first send:
+
+- stores: four independent pure sends of the kernels, the segments between them storing into an
+  instance variable of an ordinary object of the run's own (Level0Fixture datum:), a var cell
+  through its block, and an Array the family made — owned stores in place under the undo log, each
+  segment released at the observation;
+- shared: three pure sends, the segments between them reading a SharedStorage cell the family made
+  and writing the others — the first buffered write placing the later reads at the releases (D.3
+  step 2) —, one process: every release succeeds;
+- recovered: a send of Level0Kernels sumTo:thenDatumOf:, whose attempt a guard drops after its
+  loop, with its segment storing into an ordinary object and an Array and buffering a shared
+  write, then a pure send: the drop recovers the segment — the undo log replayed, the redo buffer
+  and the read set truncated —, the send runs inline and the suffix again.
+
+Written by WS-D8.2 (ADR-022 K.3, M8's round 2); the chain kinds by WS-D9.2 (ADR-028 K.3)."
 Class {
 	#name : #Level0WorkloadRun,
 	#superclass : #IdentityObject,
@@ -79,7 +96,11 @@ Level0WorkloadRun >> next: anInteger [
 { #category : #running }
 Level0WorkloadRun >> run [
 	"Every family's results, in order: an Array of Arrays, each headed by its family's name. Each
-	family records its own result in results — the field read that keeps it inline (C.1)."
+	family records its own result in results — the field read that keeps it inline (C.1). A
+	workload of chain kinds runs those families alone, in its order (ADR-028 K.3)."
+	workload kinds isNil ifFalse: [
+		workload kinds do: [ :each | self perform: each ].
+		^ results asArray ].
 	self
 		numeric;
 		sequences;
@@ -291,4 +312,100 @@ Level0WorkloadRun >> corpus [
 		with: number
 		with: text
 		with: (Array with: sum with: powers with: printed))
+]
+
+{ #category : #'chain kinds' }
+Level0WorkloadRun >> counterBlocks [
+	"An increment and a reader over a var cell captured in a re-executed inlined block (ADR-012: a
+	cell per iteration), made here so that the chain kinds' frames make no block (ADR-028 C.1)."
+	| var blocks |
+	1 to: 1 do: [ :i |
+		| var cell |
+		cell := 0.
+		blocks := Array with: [ cell := cell + 1 ] with: [ cell ] ].
+	^ blocks
+]
+
+{ #category : #'chain kinds' }
+Level0WorkloadRun >> stores [
+	"ADR-028 K.3's stores kind: four independent pure sends, each opening a segment, the segments
+	storing into an ordinary object's instance variable, a var cell (its block's increment) and an
+	Array the family made — owned stores, logged in place — before the observation releases them."
+	| n m box counter array a b c d |
+	n := 64 + (self next: 900).
+	m := 4 + (self next: 16).
+	box := Level0Fixture datum: 0.
+	counter := self counterBlocks.
+	array := Array new: 8.
+	a := Level0Kernels sumTo: n.
+	box datum: n.
+	array at: 1 put: n * 2.
+	(counter at: 1) value.
+	b := kernels harmonic: m.
+	array at: 2 put: box datum + 1.
+	(counter at: 1) value.
+	c := Level0Kernels gcdSumTo: 10 + (n \\ 50).
+	box datum: box datum + m.
+	array at: 3 put: (array at: 1) + (array at: 2).
+	d := kernels sumTo: n + m.
+	array at: 4 put: m.
+	^ results add: (Array
+		with: #stores
+		with: (Array with: a with: b with: c with: d)
+		with: (Array with: box datum with: (counter at: 2) value)
+		with: array asReadOnlyCopy)
+]
+
+{ #category : #'chain kinds' }
+Level0WorkloadRun >> shared [
+	"ADR-028 K.3's shared kind: three pure sends, the segments between them reading the cell source
+	(a read before the chain's first buffered write is placed where it is made, the later ones at
+	the releases, D.3 step 2) and writing the cells of sink, which the family made — the run's own
+	shared storage, one process, so that every release succeeds."
+	| n m source sink a b c s1 s2 |
+	n := 64 + (self next: 900).
+	m := 4 + (self next: 16).
+	source := SharedStorage size: 1 initial: n.
+	sink := SharedStorage size: 3 initial: 0.
+	a := Level0Kernels sumTo: n.
+	s1 := source at: 1.
+	sink at: 1 put: s1 + 1.
+	b := Level0Kernels digitSumOfFactorial: m.
+	s2 := source at: 1.
+	sink at: 2 put: s2 * 2.
+	sink at: 3 put: (sink at: 3) + m.
+	c := kernels harmonic: m.
+	sink at: 3 put: (sink at: 3) + 1.
+	^ results add: (Array
+		with: #shared
+		with: (Array with: a with: b with: c)
+		with: (Array with: (sink at: 1) with: (sink at: 2) with: (sink at: 3)))
+]
+
+{ #category : #'chain kinds' }
+Level0WorkloadRun >> recovered [
+	"ADR-028 K.3's recovered kind: Level0Kernels sumTo:thenDatumOf: — its attempt dropped by a guard
+	after its loop (the datum of guard, an ordinary object) — opens a segment that stores into an
+	ordinary object's field and an Array and buffers a shared write, then a pure send opens a second:
+	the drop recovers the first segment (the undo log replayed, the redo buffer and the read set
+	truncated), the second's slot dropped with it, the send runs inline and the suffix again, so
+	that the family answers what it answers without Level 0."
+	| n box guard array cell a b |
+	n := 64 + (self next: 900).
+	box := Level0Fixture datum: n.
+	guard := Level0Fixture datum: 1 + (self next: 9).
+	array := Array new: 4.
+	cell := SharedStorage size: 2 initial: 0.
+	a := Level0Kernels sumTo: n thenDatumOf: guard.
+	box datum: box datum + 1.
+	array at: 1 put: box datum.
+	cell at: 1 put: (cell at: 2) + n.
+	b := Level0Kernels sumTo: n + 1.
+	array at: 2 put: (array at: 1) * 2.
+	cell at: 2 put: n.
+	^ results add: (Array
+		with: #recovered
+		with: (Array with: a with: b)
+		with: (Array with: box datum with: (cell at: 1) with: (cell at: 2))
+		with: array asReadOnlyCopy)
 ]

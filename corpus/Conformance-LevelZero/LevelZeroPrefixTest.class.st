@@ -9,10 +9,11 @@ The program is §23.7.5's, as D.7 runs it: process A sends a pure method (Level0
 segment 2 opens, its rewind point after the write of x), reads anotherInput and writes y :=
 r * 100 + s (§23.7.5's combine(r, s)); the observation f + g resolves the chain. Every cell is a
 SharedStorage of its own, so that no two of them share an orec (C.3's conservative conflicts stay
-out of the legs). Another process B, started before the chain and parked on Checkpoint await:,
-writes while A is held at one of the chain's runtime-internal checkpoints (R.2): #level0Validated
-(after the whole-chain validation, before the first slot's resolution) or #level0Published (after
-a segment's release, before the next slot's resolution). The legs:
+out of the legs). Another process B, started before the chain and held at a note of its own that
+the script orders after A's checkpoint (see below), writes while A is held at one of the chain's
+runtime-internal checkpoints (R.2): #level0Validated (after the whole-chain validation, before the
+first slot's resolution) or #level0Published (after a segment's release, before the next slot's
+resolution). The legs:
 
 - F-34.3-127, order interferenceAfterValidation —
   testWholeCandidateValidationDoesNotProtectTheSuffix: B writes anotherInput after the chain's
@@ -40,9 +41,11 @@ a segment's release, before the next slot's resolution). The legs:
 Written by WS-D9.1 as skeletons (ADR-028 N.2; ADR-022 K.2's practice): each test's first statement
 skips, naming the slice it waits for — WS-L2.1, the chain (B, C, D, E) —, which removes the line
 when it merges, adjusting what the mechanism as built asks of a script (as WS-L1.1 and WS-L1.2
-adjusted WS-D8.1's). The reference order on the trace recorder's log (K.2) is WS-D9.2's, beside
-these tests. The bodies are class-side, so that no block sent to a boundary operation captures the
-test case; each issuing process is named for its role (Level0Case).
+adjusted WS-D8.1's). The reference order on the trace recorder's log (K.2) is checked beside these
+tests: tools/level0_diff.py trace runs them under the level0-trace binary with --reference
+--level0=broad over seeds and checks the log (slice WS-D9.2). The bodies are class-side, so that
+no block sent to a boundary operation captures the test case; each issuing process is named for its
+role (Level0Case).
 
 Adjusted by WS-L2.1 when it removed the skip lines (the integrator's ruling): under --level0=broad
 every process's resolution arrives at the chain's checkpoints — the runner's, an actor's, the
@@ -155,10 +158,14 @@ LevelZeroPrefixTest class >> exceptionAs: aRole x: x [
 	"F-34.3-130 (a)'s process: segment 1 writes x := 7, then the continuation divides by zero — a
 	signal, a barrier (ADR-022 E.1 row 9): the chain is released first and the ZeroDivide signalled
 	at its position, after the released write. Answers { the handler's reading of x. the ensure:
-	block's. x afterwards } as a read-only Array; every block is made before the chain opens."
-	| ending var seen var ensured var f |
+	block's. x afterwards } as a read-only Array; every block is made before the chain opens. The
+	callee's result goes into a temporary of the protected block's own frame: a deferred result
+	stored into one of the method's heap Context is a barrier that would resolve the chain before
+	the write (slice WS-L2.1's finding 9; slice WS-D9.2's adjustment)."
+	| ending var seen var ensured |
 	ending := self begin: aRole.
-	[ [ f := Level0Fixture slowPure: 1.
+	[ [ | f |
+	    f := Level0Fixture slowPure: 1.
 	    x at: 1 put: 7.
 	    1 / 0 ] ensure: [ ensured := x at: 1 ] ]
 		on: ZeroDivide
@@ -428,7 +435,8 @@ LevelZeroPrefixTest >> testAReleasedWriteStandsAfterAnOrdinaryException [
 	self assert: 7 equals: (x at: 1).
 	self assert: (passes includes: #level0Published).
 	self deny: (passes includes: #level0Recovered).
-	self assert: (self delta: #released from: before to: after) >= 1
+	self assert: (self delta: #released from: before to: after) >= 1.
+	self assert: (self delta: #writesReleased from: before to: after) >= 1
 ]
 
 { #category : #tests }

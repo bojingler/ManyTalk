@@ -425,7 +425,6 @@ class CommittedStage8PlanTests(unittest.TestCase):
     # not-rows' (with WS-L2.3 where a leg needs the predictor's lessons or its reset; WS-L2.3
     # removed the reset's own).
     SKIPS = {
-        "self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.": 26,
         "self skip: 'needs WS-L2.1, WS-L2.3, WS-D9.2 (ADR-028 O)'.": 1,
     }
 
