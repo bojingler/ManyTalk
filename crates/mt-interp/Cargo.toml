@@ -18,6 +18,10 @@ fault-injection = ["mt-ledger/fault-injection"]
 # drops by cause, rewinds, back-offs and the attempts' time (`level0_stats`); `manytalk --features
 # level0-stats` reports them at exit under `MANYTALK_LEVEL0_STATS`. `scripts/check.sh` lints it.
 level0-stats = []
+# A measuring build, never shipped (ADR-028 K.2, slice WS-D9.2): broader Level 0's trace recorder
+# (`level0_trace`), the chain's release and close hooks among it; `manytalk --features
+# level0-trace` writes its log under `MANYTALK_LEVEL0_TRACE`. `scripts/check.sh` lints it.
+level0-trace = []
 # A measuring build, never shipped (ADR-025 H.4, slice WS-P3.7): the method cache counts its
 # evictions — fills that replace a valid entry of the current epoch — and the clears that emptied
 # it beside its hits and misses (`send::placement`), per worker, and names the entries' and two hot

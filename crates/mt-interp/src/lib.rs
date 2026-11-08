@@ -170,6 +170,8 @@ pub mod level0;
 pub mod level0_chain;
 #[cfg(feature = "level0-stats")]
 pub mod level0_stats;
+#[cfg(feature = "level0-trace")]
+pub mod level0_trace;
 pub use level0::Level0Form;
 pub mod local_grants;
 pub mod placeholders;
