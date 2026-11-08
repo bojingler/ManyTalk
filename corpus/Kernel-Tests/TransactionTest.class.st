@@ -623,8 +623,13 @@ TransactionTest >> uniqueToken [
 { #category : #fixture }
 TransactionTest >> transcriptCountOf: aToken [
 	"How many times the word aToken stands in the Transcript's recent output (writes this process
-	sent before are in it: contents is a request the service answers after them)."
-	^ (Transcript contents substrings select: [ :each | each = aToken ]) size
+	sent before are in it: contents is a request the service answers after them). The count runs
+	with Level 0's candidacy off (ADR-028, slice WS-L2.1's finding): under --level0=broad its
+	walk over a long Transcript issues hundreds of attempts, whose arrivals at the Level 0
+	checkpoints flood the session's checkpoint trace (4096 passes, the oldest dropped) and evict
+	the test's own passes, which arrivalsAt: then misses."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		(Transcript contents substrings select: [ :each | each = aToken ]) size ]
 ]
 
 { #category : #tests }
