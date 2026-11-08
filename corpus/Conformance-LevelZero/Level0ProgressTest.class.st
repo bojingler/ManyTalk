@@ -9,7 +9,17 @@ attempt helped) answers the oracle's digest. These are the stage-7 gate's checks
 (K.3), no rows; the thrash workload's time against the flag off is level0_costs' thrash row (G.1,
 G.5 (iii)), not a test's. Written by WS-D8.1 as skeletons with their assertions sketched, each
 skipping until the slices it named had merged — WS-L1.1's attempts and helping path, WS-L1.2's
-predictor and withoutLevelZeroDo:, WS-D8.2's workloads (round 2) —: all three run."
+predictor and withoutLevelZeroDo:, WS-D8.2's workloads (round 2) —: all three run.
+
+Broader Level 0's legs (spec §26, §35 item 20; ADR-028 B.7, J, K.5), each running only under
+manytalk --level0=broad: a chain whose every segment a busy writer invalidates completes, the
+issuing site suppressed after its recovery lessons (J.4 item 2) — fallback by inline execution,
+never displaced (J.3) —; B.7's handshake, a buffered write reaching a peer that polls for it while
+the owner polls for the peer's answer, completes under both executors, the chain resolved by its
+step bound (resolvedByBound) where the record as first written would deadlock; and one worker,
+every attempt helped, answers the oracle's digest over the workloads' chain kinds (K.3). Written by
+WS-D9.1 as skeletons (ADR-028 N.3), each skipping until the slices it names have merged — WS-L2.1's
+chain and its bound, WS-L2.3's recovery lessons, WS-D9.2's workloads, which removes the lines."
 Class {
 	#name : #Level0ProgressTest,
 	#superclass : #Level0Case,
@@ -90,4 +100,125 @@ Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest [
 	after := RuntimeDiagnostics levelZero.
 	self assert: oracle equals: flagged.
 	self assert: (self delta: #accepted from: before to: after) + (self delta: #dropped from: before to: after) > 0
+]
+
+{ #category : #bodies }
+Level0ProgressTest class >> invalidated: aCount reading: aCell writing: aSink [
+	"aCount candidate sends, each segment writing aSink — the chain's first buffered write — and then
+	reading aCell, a read placed at the segment's release and validated there (ADR-028 D.3 step 2),
+	which a busy writer keeps changing: answers the sum of the sends' results, aCount."
+	| var total |
+	total := 0.
+	1 to: aCount do: [ :i |
+		| f |
+		f := Level0Fixture slowPure: 1.
+		aSink at: 1 put: i.
+		aSink at: 2 put: (aCell at: 1).
+		total := total + f ].
+	^ total
+]
+
+{ #category : #bodies }
+Level0ProgressTest class >> busyWriterOf: aCell until: aStop [
+	"The busy writer: increments aCell until aStop's flag is set, yielding between its writes."
+	[ (aStop at: 1) = 0 ] whileTrue: [
+		aCell at: 1 put: (aCell at: 1) + 1.
+		Processor yield ].
+	^ #stopped
+]
+
+{ #category : #bodies }
+Level0ProgressTest class >> handshakeOwnerOf: aFlag ack: anAck [
+	"B.7's owner: a candidate send opens a chain, the segment buffers flag := 1, then polls ack in a
+	loop with no barrier — every poll a recorded read, the read set's filter keeping the logs from
+	growing. Only the chain's step bound resolves it, publishing flag, which the peer waits for
+	before it sets ack. Answers f, 1."
+	| f |
+	f := Level0Fixture slowPure: 1.
+	aFlag at: 1 put: 1.
+	[ (anAck at: 1) = 1 ] whileFalse: [ ].
+	^ f + 0
+]
+
+{ #category : #bodies }
+Level0ProgressTest class >> handshakePeerOf: aFlag ack: anAck [
+	"B.7's peer: waits for flag, then sets ack. Answers #acked."
+	[ (aFlag at: 1) = 1 ] whileFalse: [ Processor yield ].
+	anAck at: 1 put: 1.
+	^ #acked
+]
+
+{ #category : #tests }
+Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed [
+	| cell sink stop writer before total after |
+	"§26.1–26.3, §35 item 20 (ADR-028 J.1–J.4, L.5): 100 candidate sends whose segments each read a
+	cell a busy writer keeps incrementing, after the chain's first buffered write: every release
+	validates the read and fails, every segment is recovered by interference and re-executed inline
+	(J.3: fallback never displaced), and the recovery's lesson backs the issuing site off as a drop
+	does (J.4 item 2), so the site is suppressed and later sends run inline. The workload completes
+	with the reference execution's total within the test's limit, L.5's bound on the thrash, with
+	fewer segments than sends."
+	self skip: 'needs WS-L2.1, WS-L2.3, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	cell := SharedStorage size: 1 initial: 0.
+	sink := SharedStorage size: 2 initial: 0.
+	stop := SharedStorage size: 1 initial: 0.
+	writer := Task execute: [ Level0ProgressTest busyWriterOf: cell until: stop ].
+	before := RuntimeDiagnostics levelZero.
+	total := Level0ProgressTest invalidated: 100 reading: cell writing: sink.
+	after := RuntimeDiagnostics levelZero.
+	stop at: 1 put: 1.
+	self assert: #stopped equals: writer observation value.
+	self assert: 100 equals: total.
+	self assert: 100 equals: (sink at: 1).
+	self assert: (self delta: #recoveredByInterference from: before to: after) >= 1.
+	self assert: (self delta: #suppressed from: before to: after) >= 1.
+	self assert: (self delta: #segments from: before to: after) < 100
+]
+
+{ #category : #tests }
+Level0ProgressTest >> testABufferedWriteReachesAPollingPeer [
+	| flag ack before peer owner after |
+	"B.7 (§26.1, §26.4, §21.4's infinite traces; the review's finding 1), under both executors: the
+	owner's segment buffers flag := 1 and then polls ack, which a peer sets only once it sees flag.
+	Nothing in the owner's loop is a barrier, so the chain is resolved by its bound — the owner's
+	steps since the chain's first buffered write reaching LEVEL0_CHAIN_STEPS, or its worker given up
+	with a write buffered —, flag is published, the peer acks and both finish within the test's
+	limit, where a chain held for ever would leave both spinning while the reference execution
+	finishes."
+	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	flag := SharedStorage size: 1 initial: 0.
+	ack := SharedStorage size: 1 initial: 0.
+	before := RuntimeDiagnostics levelZero.
+	peer := Task execute: [ Level0ProgressTest handshakePeerOf: flag ack: ack ].
+	owner := Task execute: [ Level0ProgressTest handshakeOwnerOf: flag ack: ack ].
+	self assert: 1 equals: owner observation value.
+	self assert: #acked equals: peer observation value.
+	after := RuntimeDiagnostics levelZero.
+	self assert: 1 equals: (flag at: 1).
+	self assert: 1 equals: (ack at: 1).
+	self assert: (self delta: #resolvedByBound from: before to: after) >= 1
+]
+
+{ #category : #tests }
+Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds [
+	| kinds oracle before flagged after |
+	"ADR-028 K.5 (§35 item 20), J.1: under one worker every attempt is helped, and the workload's
+	chain kinds — stores, shared and recovered (K.3; WS-D9.2 adds them to Level0Workload) — answer
+	the oracle's digest under --level0=broad, the oracle's run inside withoutLevelZeroDo:, the
+	flagged run having opened segments. The stage-8 gate runs this test under --parallel --workers 1
+	--level0=broad (N.4 step 3); under more workers it checks the same digests."
+	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	kinds := #(#stores #shared #recovered).
+	oracle := RuntimeDiagnostics withoutLevelZeroDo: [ (Level0Workload seed: 1 kinds: kinds) digest ].
+	before := RuntimeDiagnostics levelZero.
+	flagged := (Level0Workload seed: 1 kinds: kinds) digest.
+	after := RuntimeDiagnostics levelZero.
+	self assert: oracle equals: flagged.
+	self assert: (self delta: #segments from: before to: after) > 0
 ]

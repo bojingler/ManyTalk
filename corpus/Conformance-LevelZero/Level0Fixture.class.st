@@ -20,7 +20,10 @@ predictor first admits a method (H.2). Class side — a class receiver, admitted
 - digitsOf: anInteger, the decimal digits of anInteger as an Array, by a loop (the operand tests'
   identity result), and sumIsEven:, a Boolean by sumTo:'s loop (the conditional jump's);
 - sumTo:thenDatumOf: aFixture, sumTo:'s loop and then aFixture's datum — every attempt of it a
-  guard's drop after the loop's work (Level0ProgressTest's thrashing workload).
+  guard's drop after the loop's work (Level0ProgressTest's thrashing workload);
+- slowPure: anInteger, anInteger itself after sumTo:'s loop over 2000: the callee of broader
+  Level 0's tests (ADR-028 D.7's Level0Fixture slowPure: 1), whose attempt runs long enough for
+  its segment to run on beside it and answers a value the test can predict.
 
 Instance side: datum and datum:, the field; sumTo: on an ordinary receiver whose own code never
 reads the receiver's slots (NO_RECEIVER_READ, C.1: admitted with an ordinary receiver);
@@ -103,6 +106,14 @@ Level0Fixture class >> sumIsEven: anInteger [
 	"Whether 1 + … + anInteger is even, by sumTo:'s loop: a pure method answering a Boolean (the
 	operand test of a conditional jump)."
 	^ (self sumTo: anInteger) even
+]
+
+{ #category : #pure }
+Level0Fixture class >> slowPure: anInteger [
+	"anInteger, after sumTo:'s loop over 2000: a pure method, a candidate send whose attempt lasts
+	long enough that the continuation's segment runs on beside it (ADR-028 B.1, D.7: the callee of
+	slot k is Level0Fixture slowPure: k), its answer known in advance."
+	^ (self sumTo: 2000) - 2001000 + anInteger
 ]
 
 { #category : #guards }

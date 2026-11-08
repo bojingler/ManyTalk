@@ -15,7 +15,22 @@ outcome across sessions with and without the flag, and every workload's digest u
 — is tools/level0_diff.py's. These are the stage-7 gate's checks beside the matrix (K.3), no
 rows. WS-D8.1 wrote the first two as skeletons with the form's shape (round 1); WS-D8.2 filled
 F.3's workloads and wrote the four family tests (round 2), and every one runs since WS-L1.2's
-withoutLevelZeroDo: merged."
+withoutLevelZeroDo: merged.
+
+Broader Level 0's kinds (ADR-028 K.3, N.3), each test running only under manytalk --level0=broad:
+stores (independent pure sends separated by owned stores — instance variables, var cells, an Array
+the method made —, so that segments open and are released), shared (sends separated by shared
+reads and writes of the process's own cells, single-process: no interference, every release
+succeeding) and recovered (a callee a guard drops after its segment stored owned and buffered
+shared state, so that the recovery's undo and truncation run), each digest compared in one process
+with withoutLevelZeroDo: as above; and the interfering workload, Level0InterferenceWorkload seed:
+(corpus choice), writer processes and chains over a few shared cells checked by the invariants it
+checks itself under --parallel (every value read was written, a process's successive reads of one
+location never go back in its writer's sequence, each written value published once, every
+location's final value its last writer's last), the trace check over its recorder's log being
+tools/level0_diff.py trace's (K.2). Written by WS-D9.1 as skeletons; WS-D9.2 adds the kinds and the
+interfering workload (Level0Workload seed:kinds:, named here as its interface) and removes the
+lines."
 Class {
 	#name : #Level0WorkloadTest,
 	#superclass : #Level0Case,
@@ -125,4 +140,77 @@ Level0WorkloadTest >> testTheCorpusMethodsAnswerTheOraclesResult [
 	1 to: 8 do: [ :seed |
 		self forgetPredictions.
 		self deltasOf: #corpus seed: seed ]
+]
+
+{ #category : #running }
+Level0WorkloadTest >> assertDigestOfKind: aSymbol seed: anInteger [
+	"The differential comparison of one chain kind and seed (ADR-028 K.3; F.2's first level): the
+	oracle's digest, inside withoutLevelZeroDo:, and the flagged run's are equal, and the flagged run
+	opened segments. Answers the records before and after the flagged run, { before. after }."
+	| oracle before flagged after |
+	oracle := RuntimeDiagnostics withoutLevelZeroDo: [ (Level0Workload seed: anInteger kinds: (Array with: aSymbol)) digest ].
+	before := RuntimeDiagnostics levelZero.
+	flagged := (Level0Workload seed: anInteger kinds: (Array with: aSymbol)) digest.
+	after := RuntimeDiagnostics levelZero.
+	self assert: oracle equals: flagged.
+	self assert: (self delta: #segments from: before to: after) > 0.
+	^ Array with: before with: after
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheStoresKindAnswersTheOraclesDigest [
+	| records |
+	"K.3's stores kind (ADR-028 C.1): owned stores between independent pure sends open segments,
+	whose stores are logged, and with no recovery every segment is released; the digest is the
+	oracle's."
+	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	records := self assertDigestOfKind: #stores seed: 1.
+	self assert: (self delta: #storesLogged from: (records at: 1) to: (records at: 2)) >= 1.
+	self assert: (self delta: #released from: (records at: 1) to: (records at: 2)) >= 1
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheSharedKindAnswersTheOraclesDigest [
+	| records |
+	"K.3's shared kind (ADR-028 C.2, D.3): shared reads and writes of the process's own cells between
+	the sends, single-process, so every release succeeds — writes released, none recovered by
+	interference —, and the digest is the oracle's."
+	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	records := self assertDigestOfKind: #shared seed: 1.
+	self assert: (self delta: #writesReleased from: (records at: 1) to: (records at: 2)) >= 1.
+	self assert: 0 equals: (self delta: #recoveredByInterference from: (records at: 1) to: (records at: 2))
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheRecoveredKindAnswersTheOraclesDigest [
+	| records |
+	"K.3's recovered kind (ADR-028 D.4): a callee a guard drops after its segment stored owned and
+	buffered shared state — the recovery replays the undo log and truncates the redo buffer —, and
+	the digest is still the oracle's."
+	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	records := self assertDigestOfKind: #recovered seed: 1.
+	self assert: (self delta: #recoveredByDrop from: (records at: 1) to: (records at: 2)) >= 1
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheInterferingWorkloadKeepsItsInvariants [
+	| workload violations |
+	"K.3's interfering workloads (§21.5: their outcomes differ legally from run to run, so no digest):
+	Level0InterferenceWorkload seed: 1's writers and chains over a few shared cells, every value a
+	unique SmallInteger, checked by the invariants the workload checks itself — every value read was
+	written, successive reads never go back, each value published once, every final value the last
+	writer's last —, under either executor and over seeds; no violation. The workload is WS-D9.2's,
+	named here through Smalltalk at: until it exists."
+	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	workload := (Smalltalk at: #Level0InterferenceWorkload) seed: 1.
+	violations := workload violations.
+	self assert: violations isEmpty description: violations printString
 ]

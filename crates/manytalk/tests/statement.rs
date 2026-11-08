@@ -5,7 +5,10 @@
 //! an image while a shared region is live (`R-21.1-06`) are in `cli.rs`. Since slices M8.0 and
 //! WS-D8.1 (ADR-022 A.1, A.3) `R-21.1-01` is "Level 0 off by default, behind `--level0`": the
 //! flag's forms and refusals, the session's mode under both executors and the primitives of
-//! Level 0 all diagnostics.
+//! Level 0 all diagnostics. Since slice WS-D9.1 (ADR-028 A.2, A.4) the row's text names both forms,
+//! `--level0` (`--level0=restricted`) and `--level0=broad`, and these tests their legs for the
+//! value `broad`: accepted by `run`, `test`, `serve` and `verify`, refused by `build`, every other
+//! value refused, the help naming it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -85,8 +88,10 @@ fn level0_is_one_session_flag_off_by_default() {
     // form; since slice M9.0 (ADR-028 A.2) `--level0=broad` beside them, broader Level 0's; any
     // other value is a usage error, `--level-0` stays unknown, and `build` refuses the flag in
     // either form before the command as after it — each a usage error, exit status 2, before
-    // anything runs. The help of `run`, `test` and `serve` names it. That the commands accept
-    // it, and what the session's mode answers, is
+    // anything runs. The help of `run`, `test` and `serve` names it, and since slice WS-D9.1
+    // (ADR-028 A.4) the help of the global options, `run`, `test`, `serve` and `verify` names
+    // `--level0=broad` while `help build` names neither form. That the commands accept both
+    // forms, and what the session's mode answers, is
     // `the_image_carries_the_statement_the_binary_prints`.
     for command in ["run", "test", "serve", "verify"] {
         for value in ["wide", "Broad", ""] {
@@ -131,6 +136,14 @@ fn level0_is_one_session_flag_off_by_default() {
             "help {command} names --level0"
         );
     }
+    for command in ["run", "test", "serve", "verify"] {
+        let help = manytalk(&["help", command]);
+        assert!(
+            stdout(&help).contains("--level0=broad"),
+            "help {command} names --level0=broad"
+        );
+    }
+    assert!(stdout(&manytalk(&["help"])).contains("--level0=broad"));
     assert!(!stdout(&manytalk(&["help", "build"])).contains("--level0"));
 }
 
@@ -252,8 +265,11 @@ fn the_image_carries_the_statement_the_binary_prints() {
     // under both executors; the session's mode is the record's one fact of the session —
     // `#restricted` with the flag, `#disabled` without —, and nothing speculates yet, so a doit
     // answers as without it. Since slice M9.0 (ADR-028 A.2, A.4) `--level0=broad` is accepted
-    // too and answered as `#broad`, the record's 29 fields (R.1); its statement legs are
-    // WS-D9.1's.
+    // too and answered as `#broad`, the record's 29 fields (R.1); since slice WS-D9.1 its
+    // statement legs: `test`, `serve` and `verify` accept each form under both executors, and a
+    // session under either form that runs a doit counts nothing in the chain's fourteen fields
+    // (`restricted` never opens a chain, ADR-028 C.6, K.5; `broad`'s doit makes no candidate
+    // send).
     for executor in [&[][..], &["--workers", "2"][..]] {
         let with = |flag: &str, expression: &str| {
             let mut args = vec!["run", flag, "--eval", expression, "--image"];
@@ -295,7 +311,15 @@ fn the_image_carries_the_statement_the_binary_prints() {
                     "RuntimeDiagnostics levelZero allButFirst allSatisfy: [ :each | each = 0 ]"
                 ),
                 "true",
-                "every count is 0 before WS-L1.1"
+                "a doit without a candidate send counts nothing"
+            );
+            assert_eq!(
+                with(
+                    flag,
+                    "(RuntimeDiagnostics levelZero copyFrom: 16 to: 29) allSatisfy: [ :each | each = 0 ]"
+                ),
+                "true",
+                "{executor:?} {flag}: the chain's counts"
             );
         }
         let mut plain = vec![
@@ -311,44 +335,55 @@ fn the_image_carries_the_statement_the_binary_prints() {
             "#disabled",
             "{executor:?}"
         );
-        let mut test = vec![
-            "test",
-            "--level0",
-            "--filter",
-            "StagedConformanceTest>>testBecomeRefusesBeforeEffect",
-            "--image",
-        ];
-        test.push(image.to_str().unwrap());
-        test.extend_from_slice(executor);
-        let tested = manytalk(&test);
-        assert!(tested.status.success(), "{executor:?}: {}", stderr(&tested));
-        assert!(
-            stdout(&tested).contains("1 tests: 1 passed, 0 failed, 0 errors"),
-            "{}",
-            stdout(&tested)
-        );
-        serves_and_stops(&image, executor);
+        for flag in ["--level0", "--level0=restricted", "--level0=broad"] {
+            let mut test = vec![
+                "test",
+                flag,
+                "--filter",
+                "StagedConformanceTest>>testBecomeRefusesBeforeEffect",
+                "--image",
+            ];
+            test.push(image.to_str().unwrap());
+            test.extend_from_slice(executor);
+            let tested = manytalk(&test);
+            assert!(
+                tested.status.success(),
+                "{executor:?} {flag}: {}",
+                stderr(&tested)
+            );
+            assert!(
+                stdout(&tested).contains("1 tests: 1 passed, 0 failed, 0 errors"),
+                "{flag}: {}",
+                stdout(&tested)
+            );
+        }
+        for flag in ["--level0", "--level0=broad"] {
+            serves_and_stops(&image, executor, flag);
+        }
     }
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let verified = manytalk(&[
-        "verify",
-        corpus.to_str().unwrap(),
-        image.to_str().unwrap(),
-        "--level0",
-    ]);
-    assert!(verified.status.success(), "{}", stderr(&verified));
+    for flag in ["--level0", "--level0=restricted", "--level0=broad"] {
+        let verified = manytalk(&[
+            "verify",
+            corpus.to_str().unwrap(),
+            image.to_str().unwrap(),
+            flag,
+        ]);
+        assert!(verified.status.success(), "{flag}: {}", stderr(&verified));
+    }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// `manytalk serve --level0 --port 0` on `image` with `executor`'s flags starts, prints its URL —
+/// `manytalk serve <flag> --port 0` on `image` with `executor`'s flags starts, prints its URL —
 /// read here and never printed: it carries the session token — and stops cleanly at the end of
-/// its standard input, a pipe (ADR-022 A.1: a served image inherits the session's flag).
-fn serves_and_stops(image: &Path, executor: &[&str]) {
+/// its standard input, a pipe (ADR-022 A.1: a served image inherits the session's flag; ADR-028
+/// A.2: `flag` is `--level0` or, since slice WS-D9.1's leg, `--level0=broad`).
+fn serves_and_stops(image: &Path, executor: &[&str], flag: &str) {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
     let mut child = Command::new(env!("CARGO_BIN_EXE_manytalk"))
-        .args(["serve", "--level0", "--port", "0", "--image"])
+        .args(["serve", flag, "--port", "0", "--image"])
         .arg(image)
         .args(executor)
         .stdin(Stdio::piped())
@@ -376,12 +411,12 @@ fn serves_and_stops(image: &Path, executor: &[&str]) {
     };
     assert!(
         serving,
-        "{executor:?}: serve --level0 printed no serving line"
+        "{executor:?}: serve {flag} printed no serving line"
     );
     assert_eq!(
         status.and_then(|s| s.code()),
         Some(0),
-        "{executor:?}: serve --level0 did not stop cleanly at the end of its input"
+        "{executor:?}: serve {flag} did not stop cleanly at the end of its input"
     );
 }
 

@@ -9,7 +9,16 @@ implementation observations outside the refinement guarantee (§21.6): these tes
 watcher does, and decide nothing of an application with them. The stage-7 gate's checks beside the
 matrix (K.3), no rows. Written by WS-D8.1 as skeletons with their assertions sketched; each skips
 until WS-L1.1 (the counters) and, where named, WS-L1.2 (Level 0 attempts in attempts, a held
-attempt, withoutLevelZeroDo:) have merged."
+attempt, withoutLevelZeroDo:) have merged.
+
+Broader Level 0's diagnostics (ADR-028 R.1, R.3, J.4 item 3; N.3): the chain's fourteen counts
+after liveAttempts agreeing with each other and counting a segment opened, released and its shared
+write released, under manytalk --level0=broad; and RuntimeDiagnostics resetLevelZeroPredictor
+(corpus choice; the primitive level0ResetPredictor, a placeholder until WS-L2.3), which forgets
+every worker's predictor records and the shared table, so that a method a lesson suppressed is a
+candidate again — a diagnostic that changes no reference semantics, candidacy being no part of
+the reference language (R.3). Written by WS-D9.1 as skeletons, each skipping until the slices it
+names have merged — WS-L2.1 and WS-D9.2 for the counts, WS-L2.3 for the reset."
 Class {
 	#name : #Level0DiagnosticsTest,
 	#superclass : #Level0Case,
@@ -103,4 +112,67 @@ Level0DiagnosticsTest >> testWithoutLevelZeroDoTurnsCandidacyOffForItsExtent [
 	self assert: 500500 equals: answer.
 	self assert: 0 equals: (self delta: #candidates from: before to: after).
 	self should: [ RuntimeDiagnostics withoutLevelZeroDo: [ :x | x ] ] raise: InvalidArgument
+]
+
+{ #category : #bodies }
+Level0DiagnosticsTest class >> releasedSegmentOn: aCell [
+	"A chain of one segment that writes aCell, released at the observation: answers f, 1."
+	| f |
+	f := Level0Fixture slowPure: 1.
+	aCell at: 1 put: 1.
+	^ f + 0
+]
+
+{ #category : #tests }
+Level0DiagnosticsTest >> testTheChainsCountsAgreeAndCountAReleasedSegment [
+	| cell before answer after |
+	"ADR-028 R.1 (§21.6, §31): the chain's counts after liveAttempts — segments, released, recovered
+	and its six causes, storesLogged, sharedReads, sharedWrites, writesReleased, resolvedByBound —
+	are non-negative Integers that agree: the recoveries by cause sum to the recoveries, released and
+	recovered segments are segments, released writes were buffered writes. A chain of one segment
+	writing a shared cell, released at its observation, makes segments, released, sharedWrites and
+	writesReleased grow."
+	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	cell := SharedStorage size: 1 initial: 0.
+	before := RuntimeDiagnostics levelZero.
+	answer := Level0DiagnosticsTest releasedSegmentOn: cell.
+	after := RuntimeDiagnostics levelZero.
+	self assert: 1 equals: answer.
+	self assert: 1 equals: (cell at: 1).
+	self assert: #broad equals: (self count: #mode in: after).
+	self
+		assert: (self count: #recovered in: after)
+		equals: (#(#recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion)
+			inject: 0
+			into: [ :total :field | total + (self count: field in: after) ]).
+	self assert: (self count: #released in: after) + (self count: #recovered in: after) <= (self count: #segments in: after).
+	self assert: (self count: #writesReleased in: after) <= (self count: #sharedWrites in: after).
+	#(#segments #released #sharedWrites #writesReleased) do: [ :field |
+		self assert: (self delta: field from: before to: after) >= 1 description: field printString ]
+]
+
+{ #category : #tests }
+Level0DiagnosticsTest >> testResetLevelZeroPredictorMakesASuppressedMethodACandidateAgain [
+	| fixture taught answer reset after |
+	"ADR-028 J.4 item 3, R.1 (corpus choice): a method whose attempts a guard drops is suppressed
+	after its lessons — kept, since WS-L2.3, until the method changes, so moving the code epoch no
+	longer forgets them —; RuntimeDiagnostics resetLevelZeroPredictor answers nil and forgets every
+	worker's records and the shared table, after which the method is a candidate again: an attempt
+	of it is issued. Under either form of the flag."
+	self skip: 'needs WS-L2.3 (ADR-028 O)'.
+	self requireLevelZero.
+	fixture := Level0Fixture datum: 1.
+	RuntimeDiagnostics resetLevelZeroPredictor.
+	Level0ProgressTest thrash: 20 reading: fixture.
+	taught := RuntimeDiagnostics levelZero.
+	Level0ProgressTest thrash: 5 reading: fixture.
+	answer := RuntimeDiagnostics resetLevelZeroPredictor.
+	reset := RuntimeDiagnostics levelZero.
+	Level0ProgressTest thrash: 1 reading: fixture.
+	after := RuntimeDiagnostics levelZero.
+	self assert: answer isNil.
+	self assert: (self count: #suppressed in: taught) >= 1.
+	self assert: (self delta: #attempts from: reset to: after) >= 1
 ]

@@ -49,5 +49,19 @@ removes the line without touching the test. WS-D8.2 (round 2) filled the workloa
 and runs the rows and the package in the stage-7 gate, scripts/stage7-gate.sh, with the
 differential check tools/level0_diff.py (ADR-022 K.4). conformance_sync.py links the rows' tests,
 their pragmas <conforms:
-'F-34.3-191'> and <conforms: 'F-34.3-192'>; the other classes carry none, being no rows."
+'F-34.3-191'> and <conforms: 'F-34.3-192'>; the other classes carry none, being no rows.
+
+Since M9 the package holds broader Level 0's tests too, specification stage 8 (spec §23, §24.4,
+§26, §34.3; ADR-028 K.5, N.2, N.3; docs/conformance.md 'Stage 8 plan'), every one run only under
+manytalk --level0=broad (Level0Case >> requireBroadLevelZero) and under both executors:
+LevelZeroPrefixTest, the rows of the irrevocable prefix and of segment-wide coordination
+(F-34.3-127 to F-34.3-130 and R-23.7.5-01, §23.7.5's normative transition example), and the
+stage-8 gate's checks beside the matrix — Level0SegmentTest (the tracking undone by recovery,
+G.1's safety list, I.1's barriers under broad, B.4's bound) and new legs of Level0ProgressTest
+(a busy writer, B.7's handshake, one worker), Level0WorkloadTest (K.3's chain kinds and the
+interfering workload) and Level0DiagnosticsTest (the chain's counts, the predictor's reset).
+WS-D9.1 wrote them in M9's round 1 as skeletons: each skips first with the slices it waits for —
+'needs WS-L2.1 (ADR-028 O)' for the rows, WS-D9.2 beside it for the not-rows, WS-L2.3 where a leg
+needs the predictor's lessons or its reset —, and the slice that merges the last of them removes
+the line. Level0Fixture gained slowPure:, the callee whose segment runs on beside it."
 Package { #name : #'Conformance-LevelZero', #requires : [ #SUnit, #System, #'Kernel-Collections', #'Kernel-Concurrency', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Transactions', #'Kernel-Actors', #'Kernel-Exceptions', #'Web-Server' ] }
