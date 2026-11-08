@@ -254,7 +254,7 @@ mod tests {
         // `workersSnapshot`, the scheduler's workers by number, a diagnostic, and slice WS-W2.1
         // (ADR-023 D.5) `weakStats`, the weak references' counts behind `RuntimeDiagnostics
         // weakReferences`, a diagnostic. ADR-028 R.1 (slice M9.0): `level0ResetPredictor`, a
-        // diagnostic of broader Level 0, a placeholder until WS-L2.3 and a guard.
+        // diagnostic of broader Level 0 and a guard, a placeholder until slice WS-L2.3 built it.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))

@@ -19,7 +19,10 @@ the owner polls for the peer's answer, completes under both executors, the chain
 step bound (resolvedByBound) where the record as first written would deadlock; and one worker,
 every attempt helped, answers the oracle's digest over the workloads' chain kinds (K.3). Written by
 WS-D9.1 as skeletons (ADR-028 N.3), each skipping until the slices it names have merged — WS-L2.1's
-chain and its bound, WS-L2.3's recovery lessons, WS-D9.2's workloads, which removes the lines."
+chain and its bound, WS-L2.3's recovery lessons, WS-D9.2's workloads, which removes the lines. The
+busy writer's leg, the last of them, was strengthened by WS-L2.3 to show its lesson: the recoveries
+come first, then the site opens no segment and recovers no more, while the same callee sent from
+another site, pureSends:, still opens segments."
 Class {
 	#name : #Level0ProgressTest,
 	#superclass : #Level0Case,
@@ -128,6 +131,17 @@ Level0ProgressTest class >> busyWriterOf: aCell until: aStop [
 ]
 
 { #category : #bodies }
+Level0ProgressTest class >> pureSends: aCount [
+	"aCount candidate sends of Level0Fixture slowPure: 1 from this method's own loop — another site
+	of the callee that invalidated:reading:writing: sends —, each result observed by the next
+	addition: answers their sum, aCount."
+	| var total |
+	total := 0.
+	1 to: aCount do: [ :i | total := total + (Level0Fixture slowPure: 1) ].
+	^ total
+]
+
+{ #category : #bodies }
 Level0ProgressTest class >> handshakeOwnerOf: aFlag ack: anAck [
 	"B.7's owner: a candidate send opens a chain, the segment buffers flag := 1, then polls ack in a
 	loop with no barrier — every poll a recorded read, the read set's filter keeping the logs from
@@ -152,15 +166,18 @@ Level0ProgressTest class >> handshakePeerOf: aFlag ack: anAck [
 
 { #category : #tests }
 Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed [
-	| cell sink stop writer before total after |
-	"§26.1–26.3, §35 item 20 (ADR-028 J.1–J.4, L.5): 100 candidate sends whose segments each read a
-	cell a busy writer keeps incrementing, after the chain's first buffered write: every release
-	validates the read and fails, every segment is recovered by interference and re-executed inline
-	(J.3: fallback never displaced), and the recovery's lesson backs the issuing site off as a drop
-	does (J.4 item 2), so the site is suppressed and later sends run inline. The workload completes
-	with the reference execution's total within the test's limit, L.5's bound on the thrash, with
-	fewer segments than sends."
-	self skip: 'needs WS-L2.1, WS-L2.3, WS-D9.2 (ADR-028 O)'.
+	| cell sink stop writer before first taught rest after elsewhere |
+	"§26.1–26.3, §35 item 20 (ADR-028 J.1–J.4, L.5): candidate sends whose segments each read a cell
+	a busy writer keeps incrementing, after the chain's first buffered write: a release validates
+	the read and fails, the segment is recovered by interference and re-executed inline (J.3:
+	fallback never displaced), and each recovery's lesson backs the issuing site off as a drop does
+	(J.4 item 2) — suppressed for 2, then 4 candidacies, then until the callee changes —, so after
+	its first sends the site is suppressed and the later ones run inline. The workload completes
+	with the reference execution's total within the test's limit, L.5's bound on the thrash. The
+	order shows the lesson (slice WS-L2.3): the first 30 sends recover by interference, and the
+	next 70 recover no more and open no segment, each a candidacy the predictor suppressed; and the
+	suppression is the site's, not a zero-overlap or drop lesson of the method's: the same callee
+	sent from another site, pureSends:, still opens segments."
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	cell := SharedStorage size: 1 initial: 0.
@@ -168,15 +185,21 @@ Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSit
 	stop := SharedStorage size: 1 initial: 0.
 	writer := Task execute: [ Level0ProgressTest busyWriterOf: cell until: stop ].
 	before := RuntimeDiagnostics levelZero.
-	total := Level0ProgressTest invalidated: 100 reading: cell writing: sink.
+	first := Level0ProgressTest invalidated: 30 reading: cell writing: sink.
+	taught := RuntimeDiagnostics levelZero.
+	rest := Level0ProgressTest invalidated: 70 reading: cell writing: sink.
 	after := RuntimeDiagnostics levelZero.
 	stop at: 1 put: 1.
 	self assert: #stopped equals: writer observation value.
-	self assert: 100 equals: total.
-	self assert: 100 equals: (sink at: 1).
-	self assert: (self delta: #recoveredByInterference from: before to: after) >= 1.
-	self assert: (self delta: #suppressed from: before to: after) >= 1.
-	self assert: (self delta: #segments from: before to: after) < 100
+	self assert: 100 equals: first + rest.
+	self assert: 70 equals: (sink at: 1).
+	self assert: (self delta: #recoveredByInterference from: before to: taught) >= 1.
+	self assert: 0 equals: (self delta: #recoveredByInterference from: taught to: after).
+	self assert: 0 equals: (self delta: #segments from: taught to: after).
+	self assert: (self delta: #suppressed from: taught to: after) >= 70.
+	elsewhere := RuntimeDiagnostics levelZero.
+	self assert: 10 equals: (Level0ProgressTest pureSends: 10).
+	self assert: (self delta: #segments from: elsewhere to: RuntimeDiagnostics levelZero) >= 1
 ]
 
 { #category : #tests }

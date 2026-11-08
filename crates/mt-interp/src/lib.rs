@@ -141,6 +141,11 @@
 //!   [`transactions::Mode::CHAIN`], false on every mode; the three checkpoints of the chain, its
 //!   counters (zero) and stream defaults, and the placeholder `level0ResetPredictor` ([`level0`]).
 //!   The `Level0Chain` mode and the release's step in the TM are slice WS-L2.1's.
+//! - **Broader Level 0's predictor** (ADR-028 J.4, R.1; slice WS-L2.3): per-site records beside
+//!   the methods' with the recovery lessons, lessons kept until their method changes and shared
+//!   by the workers through [`World::level0_lessons`], and the reset
+//!   [`World::reset_level0_predictor`] (`level0ResetPredictor`), which each worker's next quantum
+//!   under Level 0 applies ([`level0_predictor`]).
 //!
 //! # Hosts
 //!
@@ -168,6 +173,7 @@ pub mod families;
 mod invocations;
 pub mod level0;
 pub mod level0_chain;
+pub mod level0_predictor;
 #[cfg(feature = "level0-stats")]
 pub mod level0_stats;
 #[cfg(feature = "level0-trace")]
@@ -523,6 +529,10 @@ pub struct World {
     /// one record per worker on its own cache line since slice WS-L1.1), what `RuntimeDiagnostics
     /// levelZero` answers summed.
     level0_counters: level0::SessionCounters,
+    /// The lessons of Level 0's predictor the workers share (ADR-028 J.4 item 3; slice WS-L2.3):
+    /// consulted when a worker classifies a method and at each lesson, emptied by the reset
+    /// (R.1), whose generation every worker's predictor compares once per quantum under the flag.
+    level0_lessons: level0_predictor::SharedLessons,
 }
 
 impl Default for World {
@@ -703,6 +713,7 @@ impl World {
             family_count: AtomicUsize::new(0),
             level0: AtomicU8::new(Level0Form::Off as u8),
             level0_counters: level0::SessionCounters::default(),
+            level0_lessons: level0_predictor::SharedLessons::new(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -778,6 +789,22 @@ impl World {
     /// levelZero`): per worker, summed by [`level0::SessionCounters::snapshot`].
     pub fn level0_counters(&self) -> &level0::SessionCounters {
         &self.level0_counters
+    }
+
+    /// The lessons of Level 0's predictor that the workers share, and the generation its reset
+    /// moves (ADR-028 J.4 item 3, R.1; slice WS-L2.3; [`level0_predictor::SharedLessons`]).
+    pub fn level0_lessons(&self) -> &level0_predictor::SharedLessons {
+        &self.level0_lessons
+    }
+
+    /// Starts Level 0's predictor afresh on every worker (ADR-028 R.1; slice WS-L2.3): the shared
+    /// table emptied and its generation moved, so that each worker forgets its records and its
+    /// method cache's summary bytes at its next quantum under Level 0 — what `RuntimeDiagnostics
+    /// resetLevelZeroPredictor` does, and what `manytalk test` does before each test's seed
+    /// under either form of the flag. A diagnostic: candidacy is no part of the reference
+    /// language (R.3). Answers the new generation.
+    pub fn reset_level0_predictor(&self) -> u64 {
+        self.level0_lessons.forget()
     }
 
     /// Records the sequential lending of operation `scope` (ADR-018 B.7), admitted with it.
@@ -1600,8 +1627,19 @@ impl Interpreter {
     /// quantum's step count noted in the chain record (where the first buffered write's bound
     /// starts), and where its quantum ends the chain's bound is asked (one compare per quantum:
     /// `Interpreter::level0_chain_bound`); every other process in [`transactions::Level0`].
+    ///
+    /// Since slice WS-L2.3 (ADR-028 R.1) a quantum here first compares the worker's predictor's
+    /// generation with the shared table's, and forgets the predictor's records and the method
+    /// cache's summary bytes after a reset (`Interpreter::level0_forget`): one relaxed load per
+    /// quantum, with the flag on only.
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        if let Some(predictor) = self.level0.as_deref() {
+            let generation = self.world.level0_lessons().generation();
+            if predictor.generation != generation {
+                self.level0_forget(generation);
+            }
+        }
         if self.world.level0_form() == Level0Form::Broad
             && let Some(chain) = process.attempt.as_deref_mut()
             && chain.kind == mt_process::AttemptKind::Level0Chain

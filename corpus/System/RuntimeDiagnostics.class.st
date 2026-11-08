@@ -119,7 +119,12 @@ recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. share
 writesReleased. resolvedByBound }, 29 fields in all, counted since slice WS-L2.1 and 0 without
 --level0=broad — recoveredByExhaustion since slice WS-L2.4, the recoveries of the fault-injection
 build's exhaustion after a release (ADR-028 F.2). They are implementation observations under this
-comment's rule as the others are (§21.6, §31).
+comment's rule as the others are (§21.6, §31). Since slice WS-L2.3 (ADR-028 J.4, R.1) the
+predictor's lessons last until their method changes, a site whose segments keep recovering is
+suppressed apart from the method's other sites, and the workers share their lessons;
+resetLevelZeroPredictor starts the predictor afresh on every worker and answers nil, a diagnostic
+that changes no reference semantics, as Conformance-LevelZero's tests and the test runner's seeds
+use it.
 
 M8, the workers (ADR-021 D.7, ADR-022 J row 9 and L.5 as amended by the owner's decision D43;
 slice WS-E9.2): each worker publishes the process it runs, a relaxed word read by these
@@ -282,6 +287,24 @@ RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock [
 	Built by WS-L1.2."
 	<primitive: #level0WithoutDo>
 	^ InvalidArgument signal: 'RuntimeDiagnostics withoutLevelZeroDo: takes a block without arguments'
+]
+
+{ #category : #levelZero }
+RuntimeDiagnostics class >> resetLevelZeroPredictor [
+	"Start Level 0's predictor afresh and answer nil (ADR-028 R.1, J.4 item 3; corpus choice):
+	every worker forgets the lessons its predictor kept — a method a drop or a refusal suppressed,
+	a run of attempts that overlapped nothing, a site whose segments kept recovering — and the
+	table the workers share is emptied, so that a method a lesson suppressed is a candidate again;
+	the calling worker forgets at once, every other one at its next quantum under Level 0. A
+	lesson lasts until its method changes, a code modification elsewhere keeping it, so this is how
+	Conformance-LevelZero's tests and the test runner's seeds start without an earlier one's
+	lessons. The live attempts of the caller are resolved first (the primitive is a diagnostics
+	barrier). Candidacy is no part of the reference language, so it changes no reference semantics;
+	like every reader here it is an implementation observation outside the Level 0 refinement
+	guarantee (§21.6). Without manytalk --level0 it forgets what nothing consults. Built by
+	WS-L2.3."
+	<primitive: #level0ResetPredictor>
+	self primitiveFailed
 ]
 
 { #category : #ledger }

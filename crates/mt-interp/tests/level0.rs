@@ -17,11 +17,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use mt_boot::{
-    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
-    plan_corpus,
+    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image,
+    compile_method_into_image, open_image_bytes, plan_corpus,
 };
 use mt_core::Oop;
 use mt_heap::{Heap, HeapConfig, Roots};
+use mt_interp::Level0Form;
 use mt_interp::level0::LEVEL0_DROP_BACKOFF_MAX;
 use mt_interp::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Executor, Host,
@@ -286,6 +287,14 @@ impl Session {
         Session::over(image_bytes(), seed, level0)
     }
 
+    /// A session over the image under the reference executor with `seed` in Level 0's `form`
+    /// (ADR-028 A.2: `--level0=broad` for [`Level0Form::Broad`]).
+    fn in_form(seed: u64, form: Level0Form) -> Session {
+        let session = Session::over(image_bytes(), seed, false);
+        session.interp.world.set_level0_form(form);
+        session
+    }
+
     /// [`open`](Self::open) over the image `bytes`.
     fn over(bytes: &[u8], seed: u64, level0: bool) -> Session {
         let opened = open_image_bytes(bytes, HeapConfig::default().base).expect("the image opens");
@@ -358,8 +367,111 @@ impl Session {
         }
     }
 
+    /// Runs `source` in a process of its own and answers its value, a SmallInteger — no
+    /// `printString` after it, whose own candidate sends would count beside `source`'s.
+    fn eval_integer(&mut self, source: &str) -> i64 {
+        let wrapped = format!("[ {source} ] value");
+        let method = self.compile(&wrapped);
+        let nil = self.interp.nil();
+        let process = self
+            .interp
+            .spawn(&mut self.heap, nil, method, &[])
+            .expect("spawn");
+        let pid = Executor::new(&mut self.interp, &mut self.heap)
+            .admit(process)
+            .expect("admitted");
+        match Executor::new(&mut self.interp, &mut self.heap).run_until(
+            pid,
+            Some(200_000_000),
+            None,
+        ) {
+            Run::Done(v) if v.is_small_integer() => v.small_integer_value().expect("an integer"),
+            other => panic!("{source}: {other:?}\n{}", self.transcript.lock().unwrap()),
+        }
+    }
+
+    /// Runs `method` over `receiver` and `args` in a process of its own to its end, and answers
+    /// the value.
+    fn run_method(&mut self, method: Oop, receiver: Oop, args: &[Oop]) -> Oop {
+        let process = self
+            .interp
+            .spawn(&mut self.heap, receiver, method, args)
+            .expect("spawn");
+        let pid = Executor::new(&mut self.interp, &mut self.heap)
+            .admit(process)
+            .expect("admitted");
+        match Executor::new(&mut self.interp, &mut self.heap).run_until(
+            pid,
+            Some(200_000_000),
+            None,
+        ) {
+            Run::Done(v) => v,
+            other => panic!("{other:?}\n{}", self.transcript.lock().unwrap()),
+        }
+    }
+
+    /// Recompiles `Level0Fixture class >> slowPure:` from its own source and installs the new
+    /// method — a method changed: another object of the same class and selector — through
+    /// `Behavior >> addSelector:withMethod:` (§28.3: the code epoch moves). The class objects and
+    /// the new method are held in the interpreter's pinned handles across the allocations.
+    fn recompile_slow_pure(&mut self) {
+        let nil = self.interp.nil();
+        let fixture = self.compile("Level0Fixture");
+        let fixture = self.run_method(fixture, nil, &[]);
+        self.interp.pinned().push(fixture);
+        let meta = self.compile("Level0Fixture class");
+        let meta = self.run_method(meta, nil, &[]);
+        self.interp.pinned().push(meta);
+        let effects: std::collections::BTreeMap<String, mt_bytecode::EffectCategory> = registry()
+            .table()
+            .into_iter()
+            .map(|(name, effect)| (name.to_string(), effect))
+            .collect();
+        let method = |s: &mut Session, source: &str| {
+            let meta = *s.interp.pinned().last().expect("pinned");
+            let oop = compile_method_into_image(
+                &mut s.heap,
+                &mut s.interp,
+                &s.values,
+                source,
+                meta,
+                Some("fixtures"),
+                &effects,
+                false,
+            )
+            .unwrap_or_else(|e| panic!("{source}: {e}"));
+            s.interp.pinned().push(oop);
+        };
+        method(
+            self,
+            "level0Install: aMethod self class addSelector: #slowPure: withMethod: aMethod. \
+             ^ #installed",
+        );
+        method(
+            self,
+            "slowPure: anInteger | var sum | sum := 0. 1 to: 2000 do: [ :i | sum := sum + i ]. \
+             ^ sum - 2001000 + anInteger",
+        );
+        let pinned = self.interp.pinned();
+        let n = pinned.len();
+        let (fixture, installer, fresh) = (pinned[n - 4], pinned[n - 2], pinned[n - 1]);
+        pinned.truncate(n - 4);
+        let answer = self.run_method(installer, fixture, &[fresh]);
+        assert!(answer.is_reference(), "installed");
+    }
+
     fn counts(&self) -> Counts {
         Counts::of(self.interp.world.level0_counters().snapshot())
+    }
+
+    /// The session's count `field` of `RuntimeDiagnostics levelZero` (ADR-022 N.1, ADR-028 R.1),
+    /// by its name.
+    fn count(&self, field: &str) -> u64 {
+        let at = mt_interp::level0::Level0Counters::FIELDS
+            .iter()
+            .position(|f| *f == field)
+            .unwrap_or_else(|| panic!("no field {field}"));
+        self.interp.world.level0_counters().snapshot()[at - 1]
     }
 }
 
@@ -542,6 +654,120 @@ fn a_method_suppressed_until_the_epoch_moves_is_no_candidate_any_more() {
         "the suppressed method stops counting: {counts:?}"
     );
     assert_eq!(counts.live, 0);
+}
+
+/// The busy writer's phase of the site tests (ADR-028 J.4 item 2): `Level0ProgressTest class >>
+/// invalidated:reading:writing:`'s 100 candidate sends of `Level0Fixture slowPure:`, each
+/// segment buffering a write and reading a cell a busy writer keeps changing.
+const INVALIDATED: &str = "| cell sink stop writer total | \
+    cell := SharedStorage size: 1 initial: 0. sink := SharedStorage size: 2 initial: 0. \
+    stop := SharedStorage size: 1 initial: 0. \
+    writer := Task execute: [ Level0ProgressTest busyWriterOf: cell until: stop ]. \
+    total := Level0ProgressTest invalidated: 100 reading: cell writing: sink. \
+    stop at: 1 put: 1. writer observation value. total";
+
+/// The same site without a writer: 50 sends at `invalidated:reading:writing:`'s send.
+const QUIET: &str = "| cell sink | cell := SharedStorage size: 1 initial: 0. \
+    sink := SharedStorage size: 2 initial: 0. \
+    Level0ProgressTest invalidated: 50 reading: cell writing: sink";
+
+/// The callee at another site — the doit's own loop —, 30 sends.
+const ELSEWHERE: &str = "| var sum | sum := 0. \
+    1 to: 30 do: [ :i | sum := sum + (Level0Fixture slowPure: 1) ]. sum";
+
+#[test]
+fn a_recovery_teaches_its_site_which_stays_suppressed_apart_from_the_methods_other_sites() {
+    // ADR-028 J.4 items 1–3, R.1 (slice WS-L2.3), under `--level0=broad` and the reference
+    // executor. (1) A busy writer invalidates the segments of one site: each recovery by
+    // interference teaches the site as a drop does — suppressed for 2, then 4 candidacies, then
+    // until the callee changes —, so the site stops opening segments after its third lesson
+    // (without the lesson every segment the method's own back-off lets through recovers). (2)
+    // The site stays suppressed without the writer, and (J.4 item 3) after the code epoch moved:
+    // the lesson is the callee's, not the epoch's. (3) The callee at another site still opens
+    // segments: a site's lesson leaves the method's byte alone. (4) The reset forgets the lesson:
+    // the site opens segments again. (5) Learnt again, the lesson goes once the callee changes:
+    // `Level0Fixture class >> slowPure:` recompiled is a method without a lesson.
+    for seed in 1..=3 {
+        let mut s = Session::in_form(seed, Level0Form::Broad);
+        let recovered = s.count("recoveredByInterference");
+        assert_eq!(s.eval_integer(INVALIDATED), 100, "seed {seed}");
+        let lessons = s.count("recoveredByInterference") - recovered;
+        assert!(
+            (1..=4).contains(&lessons),
+            "seed {seed}: the site learnt after its recoveries, {lessons} of them"
+        );
+        // The segments the doit `source` opened, its answer checked: the site's alone, as the
+        // doit's own sends are no candidates and nothing prints its answer.
+        let at_site = |s: &mut Session, source: &str, answer: i64| {
+            let segments = s.count("segments");
+            assert_eq!(s.eval_integer(source), answer, "seed {seed}");
+            s.count("segments") - segments
+        };
+        // With fewer than three lessons the site's countdown may still let one segment open.
+        let quiet = at_site(&mut s, QUIET, 50);
+        assert!(
+            quiet <= u64::from(lessons < 3),
+            "seed {seed}: the suppressed site opened {quiet} segments"
+        );
+        s.interp.bump_code_epoch();
+        let after_epoch = at_site(&mut s, QUIET, 50);
+        assert!(
+            after_epoch <= u64::from(lessons < 3),
+            "seed {seed}: the lesson outlives the epoch ({after_epoch} segments)"
+        );
+        let elsewhere = at_site(&mut s, ELSEWHERE, 30);
+        assert!(
+            elsewhere >= 1,
+            "seed {seed}: the method's other site still speculates"
+        );
+        assert_eq!(s.eval("RuntimeDiagnostics resetLevelZeroPredictor"), "nil");
+        let reset = at_site(&mut s, QUIET, 50);
+        assert!(
+            reset >= 1,
+            "seed {seed}: the reset forgot the site's lesson"
+        );
+        // Taught again, then the callee recompiled: a new method, afresh.
+        assert_eq!(s.eval_integer(INVALIDATED), 100, "seed {seed}");
+        let taught = at_site(&mut s, QUIET, 50);
+        assert!(taught <= 1, "seed {seed}: taught again ({taught} segments)");
+        s.recompile_slow_pure();
+        let changed = at_site(&mut s, QUIET, 50);
+        assert!(
+            changed >= 1,
+            "seed {seed}: the changed callee starts without the lesson"
+        );
+        assert_eq!(s.counts().live, 0, "seed {seed}");
+    }
+}
+
+#[test]
+fn a_methods_lesson_outlives_the_epoch_until_the_reset() {
+    // ADR-028 J.4 item 3, R.1 (slice WS-L2.3), under `--level0`: a method a guard drops at every
+    // attempt is suppressed until it changes — the code epoch moving keeps its lesson, so the
+    // sends after it are no candidates (C9.1's `prd1`; until slice WS-L2.3 the epoch started its
+    // record afresh) —, and `RuntimeDiagnostics resetLevelZeroPredictor` forgets it, the method a
+    // candidate again on the worker that ran it at once.
+    let source = "| s | s := StringBuilder new. \
+                  1 to: 300 do: [ :i | 7 printOn: s base: 10 ]. s size";
+    let mut s = Session::open(1, true);
+    assert_eq!(s.eval_integer(source), 300);
+    let taught = s.counts();
+    assert!(taught.by_guard >= 1, "{taught:?}");
+    s.interp.bump_code_epoch();
+    assert_eq!(s.eval_integer(source), 300);
+    let after_epoch = s.counts();
+    assert_eq!(
+        after_epoch.attempts, taught.attempts,
+        "no attempt after the epoch moved: {after_epoch:?}"
+    );
+    assert_eq!(s.eval("RuntimeDiagnostics resetLevelZeroPredictor"), "nil");
+    assert_eq!(s.eval_integer(source), 300);
+    let after_reset = s.counts();
+    assert!(
+        after_reset.attempts > after_epoch.attempts,
+        "a candidate again after the reset: {after_reset:?}"
+    );
+    assert_eq!(after_reset.live, 0);
 }
 
 #[test]

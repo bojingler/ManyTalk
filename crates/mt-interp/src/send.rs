@@ -57,7 +57,8 @@ const CACHE_SIZE: usize = 1024;
 /// speculate — costs one bit test (D.6, G.1's `idle` row). Since slice WS-L1.2 a second parallel
 /// array names each classified entry's record in the worker's predictor, so that a send of a
 /// method the predictor suppresses counts its back-off down on that record without the
-/// predictor's lookup, and a method suppressed until the epoch moves is no candidate at all.
+/// predictor's lookup, and a method suppressed for ever (until it changes, since slice WS-L2.3) is
+/// no candidate at all.
 ///
 /// **The byte's packing** (B.1, H.2; slices WS-L1.1 and WS-L1.2; the constants are
 /// `mt_interp::level0`'s, crate-private):
@@ -72,8 +73,10 @@ const CACHE_SIZE: usize = 1024;
 /// | 3–6 | — | unused, 0 |
 ///
 /// A send of the `Level0` mode tests `SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED` once; a method the
-/// predictor suppresses until the epoch moves has neither bit, and costs what a method the
-/// summary rejects costs.
+/// predictor suppresses for ever has neither bit, and costs what a method the summary rejects
+/// costs. A site's lesson (ADR-028 J.4 item 1; slice WS-L2.3) leaves the byte alone: the
+/// candidacy looks the site up behind its method's record, after the byte said `CANDIDATE`. The
+/// predictor's reset forgets every byte (`MethodCache::level0_forget`).
 pub struct MethodCache {
     entries: Vec<Option<CacheEntry>>,
     /// Hits and misses since creation (diagnostics).
@@ -146,6 +149,12 @@ impl MethodCache {
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
     }
 
+    /// Forgets every entry's Level 0 summary byte (ADR-028 R.1, the predictor's reset; slice
+    /// WS-L2.3): each entry is classified again at its next `Level0` send, from a fresh record.
+    pub(crate) fn level0_forget(&mut self) {
+        self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
+    }
+
     /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel arrays
     /// allocated at the first call.
     #[inline]
@@ -177,8 +186,8 @@ impl MethodCache {
     /// A lesson of the predictor about `method` under `epoch` (ADR-022 H.2; slice WS-L1.2), on the
     /// worker that learnt it: when entry `index` is still the method's under that epoch and
     /// classified a candidate, its byte follows the record at `record` — suppressed for a count
-    /// of candidacies ([`crate::level0::SUMMARY_SUPPRESSED`], `CANDIDATE` clear), until the epoch
-    /// moves (`forever`: neither bit), or a candidate again. Anything else — the entry another
+    /// of candidacies ([`crate::level0::SUMMARY_SUPPRESSED`], `CANDIDATE` clear), until the method
+    /// changes (`forever`: neither bit), or a candidate again. Anything else — the entry another
     /// method's, refilled or never classified — is left alone: its next classification reads the
     /// record.
     pub(crate) fn level0_follow(
@@ -478,7 +487,7 @@ impl Interpreter {
             // ADR-022 C.1 (slice WS-L1.1): the candidacy of a `Send` or `SuperSend` resolved to a
             // compiled method without a primitive, in the `Level0` mode alone — one test of the
             // entry's summary byte for a method that may never speculate, and since slice
-            // WS-L1.2 for one the predictor suppresses until the epoch moves; a method it
+            // WS-L1.2 for one the predictor suppresses for ever; a method it
             // suppresses for a count of candidacies counts one down (`level0_candidacy`).
             if let Some(site) = site
                 && resolved == Resolved::Body

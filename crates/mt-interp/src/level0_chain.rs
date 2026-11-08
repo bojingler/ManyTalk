@@ -578,6 +578,13 @@ impl Interpreter {
         };
         let frame = table.with_issue(slot, |issue| issue.frame);
         let current = table.with_issue(slot, |issue| issue.code_epoch) == self.code_epoch();
+        // The review's N3 (WS-L2.1's finding 11; slice WS-L2.3): a frontier slot its callee
+        // dropped is counted as the resolution counts it — its cause, `liveAttempts` lowered —
+        // and teaches the method its drop (H.2), before the recovery frees it.
+        if table.state(slot) == Level0State::Dropped {
+            let dropped = table.cause(slot);
+            self.level0_count_drop(dropped, table, slot, heap);
+        }
         let result = if table.state(slot) == Level0State::Done && current {
             self.level0_pass_chain(heap, process, crate::level0::ACCEPTED);
             self.level0_accept_slot(heap, process, table, slot)
@@ -894,6 +901,16 @@ impl Interpreter {
         cause: RecoverCause,
         result: Option<Oop>,
     ) {
+        // ADR-028 J.4 item 2 (slice WS-L2.3): a recovery by interference — a stripe collision
+        // included (WS-L2.1's finding 8) —, an epoch or an authority change teaches slot k's site
+        // as a drop does; a callee's drop taught the method already (`level0_count_drop`), and a
+        // cancellation or a barrier inside a primitive is no lesson of the site.
+        if matches!(
+            cause,
+            RecoverCause::Interference | RecoverCause::Epoch | RecoverCause::Authority
+        ) {
+            self.level0_teach_site(heap, table, slot);
+        }
         self.level0_chain_count(process);
         let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
         let restored_mask = process.cancel.mask_depth;
@@ -1276,6 +1293,73 @@ mod tests {
         let mut p = process(owner);
         p.kind = ProcessKind::Shell { owner, slot };
         Box::new(p)
+    }
+
+    #[test]
+    fn a_dropped_slot_at_the_frontier_is_counted_when_a_barrier_recovers_it() {
+        // WS-L2.1's finding 11 (the review's N3; slice WS-L2.3): the frontier recovery both a
+        // barrier inside a primitive and an exhaustion after a release use frees a `Dropped`
+        // slot, whose drop the helper published and no resolution has seen. The recovery counts
+        // it — the drop by its cause, the live gauge lowered —, as the resolution does; without
+        // that `liveAttempts` drifted up by one per such recovery.
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let mut owner = process(7);
+        let frame = owner.push_frame(mt_process::Frame::new(
+            mt_process::FrameKind::Method,
+            Oop::NULL,
+            0,
+            0,
+            Oop::NULL,
+        ));
+        let table = Arc::new(Level0Table::new(7));
+        let reference = table.issue(0, shell(7, 0), |issue| {
+            issue.frame = frame;
+            issue.layer = 0;
+        });
+        let running = table.claim(reference, false).expect("claimed");
+        table.drop_attempt(reference, running, DropCause::Guard);
+        assert_eq!(table.state(0), Level0State::Dropped);
+        let mut chain = Box::new(Attempt::new(
+            AttemptId(11),
+            FrameRef::default(),
+            0,
+            tm::read_version(),
+            0,
+            EntryCheckpoint::default(),
+        ));
+        chain.kind = AttemptKind::Level0Chain;
+        let marks = chain.entry_marks();
+        chain.push_layer(Layer {
+            marks,
+            label: AttemptId(12),
+            chunks: ChunkRanges::new(),
+            boundary: FrameRef::default(),
+            checkpoint: EntryCheckpoint::default(),
+            reserved: Oop::NULL,
+            spare: Oop::NULL,
+        });
+        owner.attempt = Some(chain);
+        owner.level0 = Some(Arc::clone(&table));
+        // The issue raised the live gauge.
+        let counters = interp.world.level0_counters().worker(interp.worker);
+        counters
+            .live_attempts
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            interp.level0_chain_recover_frontier(&mut heap, &mut owner),
+            Step::ModeSwitch
+        );
+        let sum = interp.world.level0_counters().snapshot();
+        assert_eq!((sum[3], sum[4]), (1, 1), "the drop and its cause (Guard)");
+        assert_eq!(sum[13], 0, "liveAttempts lowered");
+        assert_eq!(sum[16], 1, "one recovery");
+        assert_eq!(table.state(0), Level0State::Free, "the slot freed");
+        assert!(!owner.level0_chain_open(), "the chain closed");
     }
 
     #[test]

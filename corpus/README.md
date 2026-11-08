@@ -133,7 +133,8 @@ into an image and `manytalk verify` proves the image matches them.
   rows; the six compiled-code rows are WS-B6.2's). Slice M8.0 (ADR-022 N.1) marked
   `level0WithoutDo`, whose façade `RuntimeDiagnostics withoutLevelZeroDo:` came with the
   primitive in slice WS-L1.2, which removed the mark; slice M9.0 (ADR-028 R.1) marked
-  `level0ResetPredictor`, its façade `RuntimeDiagnostics resetLevelZeroPredictor` slice WS-L2.3's.
+  `level0ResetPredictor`, whose façade `RuntimeDiagnostics resetLevelZeroPredictor` came with the
+  primitive in slice WS-L2.3, which removed the mark.
 - Conformance tests are SUnit `test*` methods carrying `<conforms: 'F-34.3-047'>` pragmas
   (docs/conformance.md).
 - The corpus is not an import of a standard library (ADR-009 Decision 3): class concepts are

@@ -3709,3 +3709,259 @@ byte for byte), L0 takes 0.968 to 0.992 of 0.2.2's L0's time and L1 0.996 to 1.0
 **Verification**: `scripts/check.sh` green under the measuring lock on the merge with main 293092f8
 (10550408; 13:39:12–14:00:27). The slice changes benches and documents only, so the suite's counts
 are the base's. No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-L2.3 (ADR-028, 2026-11-08)
+
+Slice WS-L2.3 (J.4 items 1–3, R.1; WS-L2.1's findings 8 and 11; D74) on main 0c22d5e7, M9's round 2,
+mains 293092f8 (WS-L2.4), b78d9f67 (WS-D9.2) and a59cf51e (WS-P6.1) merged into it: the predictor
+for segments and its reset, all three items of J.4 built (O.6's cut list not used), under both forms
+of the flag where the predictor is shared (items 1 and 3, the reset) and under `--level0=broad`
+alone where the chain teaches (item 2). With the flag off nothing of it runs but one test of
+`World::level0()` before each of `manytalk test`'s seeds.
+
+**What was built.**
+
+- *The module* (departure 1). The predictor moves from `mt_interp::level0` to
+  `mt_interp::level0_predictor`: the method records (`PredictorRecord`, `Predictor`), the site
+  records (`SiteKey`, `SiteRecord`) and the table the workers share (`SharedLessons`, `Lesson`,
+  `LessonKey`); the interpreter's side — candidacy, the lessons, the summary byte — stays in
+  `level0.rs` (`level0_adopt`, `level0_publish`, `level0_site_suppressed`, `level0_teach_site`,
+  `level0_forget`, `level0_record_of`, `level0_predictor`).
+- *Item 1, per-site records.* A site is the callee's identity hash, the issuing code's (the
+  `CompiledMethod` or `CompiledBlock` of the sending frame) and the send's `pc`; the issue records
+  the code's hash (`Level0Issue.code`, beside `pc`). A worker's site records are a table of their
+  own, `PREDICTOR_SITES` (1 024) records in two-way sets indexed by the site — the callee, the code
+  and the `pc` hashed (departure 2) —, allocated at the worker's first site lesson. A method's
+  record gains a bit, `sites`, set when one of its sites learns a lesson; a candidacy looks its
+  site up only when that bit is set, after the method's record has let the send through and after
+  the process's checks: one test of a bit of the record `level0_consider` reads already, then one
+  set's two compares, never a cost per send — the summary byte and its fast path unchanged. A
+  site's lesson suppresses that site through its own countdown and leaves the byte alone, so the
+  method's other sites speculate (the integration test below: the callee at another site opens
+  segments while the taught site opens none). The suppressed candidacy counts in `suppressed` as
+  a method's does; no counter is added (departure 6).
+- *Item 2, recovery lessons.* `level0_chain_recover` teaches slot k's site
+  (`Interpreter::level0_teach_site`) when its cause is `Interference`, `Epoch` or `Authority`:
+  the site backs off as a drop backs a method off — suppressed for 2 and then 4 candidacies, and
+  after its third lesson until the callee changes (`LEVEL0_DROP_BACKOFF_MAX`) —, the method's
+  record gains its `sites` bit, and both lessons are published to the shared table. A recovery by
+  the callee's drop (`Dropped`) is the drop's lesson already (`level0_count_drop`, the method's);
+  a cancellation, a barrier inside a primitive (`Barrier`) and, after WS-L2.4, an exhaustion
+  teach nothing — none says the site's segments keep failing (departure 7).
+- *Item 3, lessons kept until the method changes, shared by the workers.* A method's record is
+  keyed by the class index and the selector's and the callee's identity hashes, no longer by the
+  code epoch (C9.1's `prd1`): a recompiled method is a new object and starts afresh, while an
+  unchanged one keeps its lesson across other methods' modifications. `Predictor::place` frees,
+  after an empty way, a way that holds another method of the same class and selector — the method
+  changed since, its predecessor's lesson moot —, and then a way without a history, as before; a
+  record with a history of a method still reached keeps its way (departure 4). The table the
+  workers share (`SharedLessons`, in the session's `World`, `World::level0_lessons`; C9.1's
+  `prd2`) holds `LESSON_ENTRIES` (4 096) words, direct-mapped by a 64-bit hash of a method record's
+  key or of a site's (the two kinds kept apart by their seeds): each word the key's tag, the
+  generation it was written under and the lesson — the back-off exponent, whether the suppression
+  lasts, and for a method whether one of its sites has a lesson. A worker merges the word into its
+  record when it classifies the method (`level0_classify`, the method cache's fill: off the send's
+  path) and before each lesson — the larger exponent, a lasting suppression, the sites' bit; the
+  countdown stays the worker's own —, and publishes the record's lesson when a lesson changes it.
+  A site a worker keeps no record of, of a method whose bit is set, takes the shared lesson of the
+  site at its candidacy and places it (departure 5).
+- *The reset (R.1).* `level0ResetPredictor` (`prim_level0_reset_predictor`) and its façade
+  `RuntimeDiagnostics class >> resetLevelZeroPredictor`, answering `nil`: the shared table emptied
+  and its generation moved (`World::reset_level0_predictor`), the calling worker's records and its
+  method cache's summary bytes forgotten at once (`Interpreter::level0_forget`,
+  `MethodCache::level0_forget`), every other worker's at its next quantum under Level 0 —
+  `Interpreter::run_level0` compares its predictor's generation with the table's, one relaxed load
+  per quantum with the flag on only (departure 9). `Level0Case >> forgetPredictions` sends it
+  instead of moving the code epoch, which forgets nothing any more (a commit of its own in WS-D9's
+  file; departure 8), and `manytalk test` calls `World::reset_level0_predictor` before each test's
+  seed under either form of the flag (`crates/manytalk/src/test.rs`, the integrator's file, a
+  commit of its own by the integrator's ruling): with the flag off it does nothing, which its unit
+  test checks — the table's generation does not move —, and the suite's flag-off counts below are
+  main's. The reset's test in `Level0DiagnosticsTest`,
+  `testResetLevelZeroPredictorMakesASuppressedMethodACandidateAgain`, runs, its skip line removed
+  with `test_stage_plan.py`'s pin (a commit of its own in WS-D9's files).
+- *WS-L2.1's finding 11* (the review's N3). The frontier recovery —
+  `level0_chain_recover_from_frontier` since WS-L2.4, shared by a barrier inside a primitive and an
+  exhaustion after a release — counts a `Dropped` frontier slot's drop, its cause and `liveAttempts`
+  lowered, and teaches the method (`level0_count_drop`) before the recovery frees it, as the
+  resolution does. The unit test
+  `a_dropped_slot_at_the_frontier_is_counted_when_a_barrier_recovers_it` fails without the count.
+
+**Finding 8's decision: a lesson learns from a stripe collision** (the integrator's ruling 3). A
+release that fails because another process wrote another location under the same stripe recovers
+by interference, and `level0_teach_site` makes no exception for it, because (1) a location's
+stripe is fixed by its identity hash and unit (`orecs::StripeTable::index_of`, never an address),
+so a collision with a location a writer keeps changing recurs at every segment of the site, which
+is exactly the thrash the lesson exists for; (2) a recovery costs the same, its segment
+re-executed inline, whether the conflict was true or not; (3) a one-off collision costs its site
+two candidacies, a lesson's first back-off; and (4) telling a collision apart would need the
+location in a stripe's read entry, which D.1 keeps oop-free, or a value comparison the TM's
+protocol does not make. A `SharedStorage` cell or a binding has its own orec and never collides.
+
+**The race on the shared table** (the integrator's ruling 4: it can only lose or delay a lesson,
+never change an outcome). The predictor is advice: a suppressed send runs inline, ordinary
+execution, and a send it lets through is an attempt the guards, the acceptance's validation and the
+chain's release keep sound (ADR-022 B.2, C.5; D.3), so no state of the table changes an outcome.
+The table is lock-free and lossy, and every way it can go wrong loses or delays a lesson: a word
+overwritten by another key's lesson (an index collision) loses it; a publication that loses four
+compare-and-swap races gives up (`TEACH_TRIES`); a merge is a maximum and a disjunction, so two
+racing publications of one key keep the larger lesson or one of them; a reader takes a word only
+under its own key's 40-bit tag and its own generation, so a lesson never reaches another key (but
+for a full collision of two keys' tags, whose effect is sends run inline: a missed gain) and a
+publication racing with a reset — written under the old generation — is no lesson of the new one;
+and a worker learns another's lesson only at its next classification of the method, a delay. The
+unit test `a_race_on_the_shared_table_only_loses_or_delays_a_lesson` publishes and reads 20 000
+keys from four threads at once over the table's 4 096 words and checks that every lesson read back
+is no more than its key was taught.
+
+**Departures**, each with its reason (the integrator's rulings of 09:27 accepted 2 and 3):
+
+1. The predictor is a module of its own, `mt_interp::level0_predictor`, as WS-L2.1 made the chain
+   one, so that WS-L2.4's and WS-D9.2's changes to `level0.rs` meet less of it.
+2. J.4 item 1 says "the sets stay indexed by class and selector, so a method's sites share their
+   two ways". Site records sharing the method record's set would have evicted the method's own
+   record (a method without a record is no candidate on its worker) and each other as soon as a
+   method had two sites with lessons; J.4 allows indexing by the site should sites evict each
+   other's lessons, so the sites have a table of their own indexed by the site, behind the bit of
+   the method's record. A site record whose lesson lasts never yields to another (a site of a set
+   whose two ways both last loses its new lesson on that worker, the shared table keeping it).
+3. **Recovery lessons are per site; drops, refusals and zero-overlap runs stay the method's, and
+   C9.1's F8 is left open.** J.4 item 1 cites F8 — a collection method accepted on a read-only
+   receiver and dropped on an owned one, which the receiver's class cannot tell apart — as a
+   motive for per-site records. Per-site drop lessons would leave a method that always drops on
+   the candidacy's path at every send instead of the byte's one test (M8's thrash workload and the
+   corpus's dropped methods, whose suppression lasts), and would multiply the drops a method
+   needs to be suppressed by the number of its sites (the collections' methods are sent from
+   hundreds); what F8 wastes, 0.64 M of the suite's 22.7 M wasted steps on 15 workers (0.37 M
+   under the reference executor; ADR-022's notes of slice C9.1), is small beside it. The change
+   that would address F8, should WS-P6.2's corpus numbers ask for it, is one line: in
+   `level0_count_drop`, `self.level0_teach_site(heap, table, slot)` in place of
+   `self.level0_learn(heap, table, slot, None)`, so that a drop teaches its site and leaves the
+   byte alone.
+4. `Predictor::place` frees a way of another method of the same class and selector (the method
+   changed); a record of a method that is no longer reached at all — its class gone — keeps its
+   way while it has a history, so a long session's sets may fill with such records, a method
+   finding no way then being no candidate on that worker (a missed gain; the test runner's reset
+   before each seed bounds it in the suites).
+5. A site a worker keeps no record of, of a method whose `sites` bit is set, reads the shared
+   table at each of its candidacies until it finds a lesson there: one relaxed load per candidacy
+   of the other sites of a method one of whose sites has a lesson.
+6. No counter is added (R.1 names none): a site's suppression counts in `suppressed`, its lessons
+   show as the recoveries that taught them.
+7. Only `Interference`, `Epoch` and `Authority` teach the site, as J.4 item 2 lists them; WS-L2.4's
+   `Exhausted` is a resource the chain could not secure, not the site's interference, and teaches
+   nothing.
+8. `forgetPredictions` keeps its wait for idle actors after the reset: the turns of the code
+   change it no longer makes are gone, but another operation's turns may still run beside the
+   test.
+9. The reset reaches the other workers at their next quantum under Level 0, not at once: a worker
+   in the middle of a quantum consults and teaches its old records until the quantum ends, its
+   publications stamped with the old generation, which no reader of the new one takes.
+
+**Verification** (the release machine; the slice's commits with mains 293092f8 and b78d9f67 merged,
+c83e387f unless a line says otherwise; main a59cf51e, merged after, changes benches and documents
+only).
+
+- *The unit tests* (`mt_interp`'s `level0_predictor` and `level0` modules): the back-off of a
+  method and of a site (2^k, then lasting); a record's suppression as its byte shows it, the
+  sites' bit keeping a way without a suppression; a record's way kept with a history and freed by
+  another method of its class and selector — a changed method afresh —; a site's record kept
+  apart from the method's other sites, a lasting site never evicted; the shared table keeping a
+  key's lesson, merging it and forgetting it at a reset, a publication racing with the reset no
+  lesson of the new generation; the race above; and two workers over one world, a lasting lesson
+  and the sites' bit reaching the other worker's record of the method at its classification and
+  no other method's, the reset forgetting the calling worker's records at once and leaving the
+  other's of an older generation.
+- *The interpreter's tests* (`crates/mt-interp/tests/level0.rs`, the kernel image, the reference
+  executor). The test of the sites,
+  `a_recovery_teaches_its_site_which_stays_suppressed_apart_from_the_methods_other_sites`, under
+  `--level0=broad` over seeds 1 to 3: the 100 sends of `Level0ProgressTest class >>
+  invalidated:reading:writing:` with a busy writer recover by interference three times (at most
+  four), after which the site opens no segment without the writer, nor after the code epoch moved;
+  the callee at another site, the doit's own loop, opens segments; after `resetLevelZeroPredictor`
+  the site opens segments again; taught again and then `Level0Fixture class >> slowPure:` recompiled
+  — a new method of the same class and selector — the site opens segments again. Without the
+  recovery lesson the same 100 sends recovered 24 times (a control run of the test with
+  `level0_teach_site` disabled, not committed). The test of the methods,
+  `a_methods_lesson_outlives_the_epoch_until_the_reset`, under `--level0`: a method a guard drops at
+  every attempt, suppressed for good, issues no attempt after the epoch moved and attempts again
+  after the reset.
+- *The runner's unit test*: the reset does nothing with the flag off (the generation stays) and
+  moves the generation under either form.
+- *WS-L2.4's finding 1* (row 6's tests failing from seed 3 or 5 of one session, "the injection point
+  #afterLevel0EffectPublished was never reached", zero-overlap lessons accumulated across the seeds
+  suppressing `slowPure:`): cured by the runner's reset. In the fault-injection build
+  `ConformanceLevel0ExhaustionTest`'s two tests pass under `--level0=broad` over seeds 1..10 on both
+  executors, on c83e387f; with the reset disabled (a control on d695c6b1, not committed) the
+  reference run fails with that message at seeds 5 and 1, the parallel one not.
+- *The suite* on c83e387f (release and fault-injection builds, 1857 tests each, none failing).
+  Against WS-L2.1's table, the reset's test and the busy writer's pass under each form of the flag,
+  and WS-L2.4's and WS-D9.2's tests have joined:
+
+| Build, form | Reference | Parallel (15 workers) |
+|---|---|---|
+| release, off | 1727 passed, 130 skipped | the same |
+| release, `--level0` | 1775 passed, 82 skipped | the same |
+| release, `--level0=broad` | 1810 passed, 47 skipped | the same |
+| fault injection, off | 1772 passed, 85 skipped | the same |
+| fault injection, `--level0` | 1820 passed, 37 skipped | the same |
+| fault injection, `--level0=broad` | 1857 passed, 0 skipped | the same |
+
+  `tools/level0_diff.py results`: every outcome of both flagged forms on both executors the
+  oracle's, release and fault injection (1857 tests each). No stage-8 skeleton's skip line is left.
+- *The busy writer's leg* (`Level0ProgressTest`'s
+  `testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed`, its skip line removed
+  and the test strengthened, the integrator's ruling, a commit of its own in WS-D9's files): under a
+  busy writer the first 30 sends recover by interference (at least once), the next 70 at the same
+  site recover no more, open no segment and are suppressed, each of the 70 a candidacy the
+  predictor suppressed, and the same callee sent from another site (`pureSends:`, new) still opens
+  segments, so the suppression is the site's and neither a zero-overlap nor a drop lesson of the
+  method's. It passes under `--level0=broad` over seeds 1 to 200 on both executors, and fails with
+  the recovery lesson disabled (`Expected 8 but was 0`: eight recoveries in the second phase; a
+  control build with `level0_teach_site` guarded off, not committed).
+
+**The measurements** (one hold on the release machine, 13:07–13:34, `MEASURING` and `HOLD`, each
+part after 60 s of readings below 5 %; `level0_costs` of WS-P6.1's 29f36939, SHA-256 `4852ccff`; two
+builds, each from an archive of its commit in its own target directory with its own image, at L0
+only, alternating run by run, medians of 5: base main 0c22d5e7, `e8d09f3f`, and the slice 94167a48,
+`93ab6281`; data, not the binding table, which is WS-P6.2's).
+
+`thrash-broad`, 2 500 chains of four 100 µs segments against a writer (60 runs, 4 repeated and kept
+marked, from the hold's first minutes; every recovery by interference a lesson of one of the four
+sites, three each):
+
+| Executor | Build | `broad` / off | `recoveredByInterference` | `suppressed` | segments |
+|---|---|---:|---:|---:|---:|
+| reference | base | 2.03× | 2 741 | 6 144 | 2 974 |
+| reference | slice | 1.85× | 12 | 9 989 | 28 |
+| 15 workers | base | 1.13× | 7 931 | 4 048 | 13 887 |
+| 15 workers | slice | 1.04× | 12 | 9 992 | 17 |
+
+The reference executor's ratio is mostly the writer's share of the one worker: `restricted`, which
+opens no segment, reads 1.82× there on the slice and 1.84× on the base, `broad` against it 1.01× and
+1.10×.
+
+`idle-broad --pads 0` (210 runs, 26 repeated, 22 kept marked, readings 1.5 to 25.6 %), the cost of
+the sites' bit and the shared table, base against slice. The kernels of 100 µs bodies on 15 workers
+issue every send on both builds — 10 000 candidates, 10 000 attempts, none suppressed — and their
+speed-ups match: `restricted` at n = 4 3.11× against 3.13× (class) and 3.00× against 3.14×
+(instance), at n = 8 5.07× against 5.00× and 5.04× against 4.97×; `broad` 3.12× against 3.14×, 3.10×
+against 3.11×, 4.96× against 4.92× and 4.94× against 4.87×; at n = 2 of the class row 1.74× and
+1.73× against 1.75× and 1.73×. The `Plain` loop with no candidate taken: flag off 2 949 against
+2 922 ms (−0.9 %), `restricted` 3 033 against 3 077 ms (+1.5 %), `broad` 3 038 against 3 071 ms
+(+1.1 %), `broad` against `restricted` +0.16 % and −0.19 %. One layout and one pairing, so the
+flagged loop's +1 % beside the flag-off's −0.9 % is within what a code layout moves (ADR-026 A.1);
+the only per-quantum work the slice adds under the flag is one relaxed load and compare.
+
+*Finding for WS-P6.2*: the kernel at n = 2 on an instance receiver is bimodal on the slice — about
+705 to 721 ms in 3 of 5 `restricted` runs and in 2 of 5 `broad` runs, against about 530 ms (1.30×
+at the `restricted` median instead of 1.73×) — and showed that slow mode in 1 of the base's 10
+flagged runs (674 ms). Both builds' rows count 10 000 attempts and none suppressed, so no lesson
+is involved; the cause is not established by this slice. WS-P6.2's two layouts decide whether it is
+one.
+
+**`scripts/check.sh`** (under the measuring lock): on 4eae3a78 its documentation step refused two
+rustdoc links to crate-private items, `SiteRecord` and `Lesson` (written as code since 3b8f7ad7);
+green on 3b8f7ad7 (15:20–15:41), the final tree but for this paragraph.
+
+No process of the slice is left running and no lock of it is held.

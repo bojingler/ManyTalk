@@ -3076,12 +3076,7 @@ without the flag; `conformance_sync.py --sync` linked the rows' tests, so all ei
 `planned`. Once its first line is gone a test skips in every session but `--level0=broad`
 (`Level0Case >> requireBroadLevelZero`, the row's flag `broad`; restricted Level 0's
 `requireLevelZero` admits both forms since slice M9.0, so a stage-8 test checks for its own), as a
-test the plan flags `broad` may in the oracle's run:
-
-| Skip reason (`needs … (ADR-028 O)`) | Tests | Of |
-|---|---:|---|
-| `WS-L2.1, WS-L2.3, WS-D9.2` | 1 | `Level0ProgressTest`'s busy writer (the recovery lessons, J.4 item 2) |
-| `WS-L2.3` | 1 | `Level0DiagnosticsTest`'s `resetLevelZeroPredictor` (J.4 item 3, R.1) |
+test the plan flags `broad` may in the oracle's run. No such line is left since WS-L2.3.
 
 WS-L2.1 removed the nine lines `needs WS-L2.1` of `LevelZeroPrefixTest` — F-34.3-127 (1),
 F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2 the twenty-six
@@ -3089,13 +3084,15 @@ F-34.3-128 (2), F-34.3-129 (1), F-34.3-130 (4), R-23.7.5-01 (1) —, and WS-D9.2
 `Level0SegmentTest` (17), `Level0ProgressTest`'s handshake and one worker (2),
 `Level0WorkloadTest`'s chain kinds and interfering workload (4), `Level0DiagnosticsTest`'s chain
 counts (1); WS-L2.4 the two `needs WS-L2.1, WS-L2.4` of `ConformanceLevel0ExhaustionTest`,
-X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests.
+X-27.6.10-06's legs, which F-34.3-142 lists with the seven other rows' tests; and WS-L2.3 the last
+two, `needs WS-L2.3` of `Level0DiagnosticsTest`'s `resetLevelZeroPredictor` (J.4 item 3, R.1) and
+`needs WS-L2.1, WS-L2.3, WS-D9.2` of `Level0ProgressTest`'s busy writer (J.4 item 2).
 
 The Rust legs began as ignored tests naming WS-L2.1, each recording what it asserts; WS-L2.1 wrote
 their bodies and removed the `ignore`s: `crates/mt-conformance/tests/level0_rows.rs`' five chain
 legs and `level0_chain_model.rs`, the model of N.3, whose full bound alone stays ignored, the
 stage-8 gate's step 5 running it with `--include-ignored`. `tools/tests/test_stage_plan.py` pins the
-counts above, which each slice that removes lines updates.
+skip lines' counts, which each slice that removed lines updated: none is left since WS-L2.3.
 
 ### Vocabulary
 
@@ -3339,8 +3336,8 @@ outside the whole-execution guarantee, which 0.2 states; `RuntimeDiagnostics lev
 `levelZeroMode` and `withoutLevelZeroDo:` are diagnostics like the others: an application that
 reads them, or turns candidacy off with the third, is outside the whole-execution refinement
 guarantee (§21.6). So are the chain's counts in the same record and `resetLevelZeroPredictor`
-(ADR-028 R.1, R.3; its façade WS-L2.3's), which forgets the predictor's lessons and changes no
-reference semantics, candidacy being no part of the reference language.
+(ADR-028 R.1, R.3; built with its façade by WS-L2.3), which forgets the predictor's lessons and
+changes no reference semantics, candidacy being no part of the reference language.
 
 **Restricted Level 0 behind the flag** (ADR-022 A to F; slices WS-L1.1 to WS-L1.4). The flag is the
 one entry point — no class, no application primitive —, for `run`, `test`, `serve` and `verify
@@ -3389,7 +3386,7 @@ tests in their notes.
 
 | Left out of 0.2 | Specification | Rejected before effect | Test | Expected in |
 |---|---|---|---|---|
-| Level 0 without the flag: restricted Level 0 (stage 7, deferred references) and broader Level 0 (stage 8 — segments, conditional views, the irrevocable prefix, fallback) | §21–26, §16.7.14 | off by default; one entry point, the session flag, in two forms; no class, no application primitive (ADR-022 A.3, slice WS-D8.1; ADR-028 A.2, A.4, slice WS-D9.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), and `--level0=broad`, accepted by the same commands, under which it runs broader Level 0 (ADR-028; slice M9.0 the value, slice WS-L2.1 the chain), while any other value of it (`--level0=wide`, `--level0=Broad`, `--level0=`), `--level-0` and `build --level0` in either form are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object and a segment an execution strategy; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts — since slice M9.0 with the chain's fourteen (ADR-028 R.1) — and a block's extent without candidacy, and the placeholder `level0ResetPredictor` (WS-L2.3's façade `resetLevelZeroPredictor`); `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with `--level0` and `#broad` with `--level0=broad`; without the flag every count is 0 (F.6), and under restricted Level 0 every count of the chain is 0 (ADR-028 C.6); the stage-7 rows are restricted Level 0's, the stage-8 rows broader Level 0's, both passing behind the flag (listed below) | `R-21.1-01` ("Level 0 off by default, behind `--level0`", naming both forms): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers and the predictor's reset, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag and the chain's under restricted) and `statement.rs` (the flag's two forms and refusals, `run`, `test`, `serve` and `verify` under each form and both executors, the help naming `--level0=broad`, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind `--level0`), M9 (stage 8, behind `--level0=broad`) |
+| Level 0 without the flag: restricted Level 0 (stage 7, deferred references) and broader Level 0 (stage 8 — segments, conditional views, the irrevocable prefix, fallback) | §21–26, §16.7.14 | off by default; one entry point, the session flag, in two forms; no class, no application primitive (ADR-022 A.3, slice WS-D8.1; ADR-028 A.2, A.4, slice WS-D9.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), and `--level0=broad`, accepted by the same commands, under which it runs broader Level 0 (ADR-028; slice M9.0 the value, slice WS-L2.1 the chain), while any other value of it (`--level0=wide`, `--level0=Broad`, `--level0=`), `--level-0` and `build --level0` in either form are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object and a segment an execution strategy; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts — since slice M9.0 with the chain's fourteen (ADR-028 R.1) — and a block's extent without candidacy, and `level0ResetPredictor`, the predictor's reset (slice M9.0's placeholder, built with its façade `resetLevelZeroPredictor` by WS-L2.3); `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with `--level0` and `#broad` with `--level0=broad`; without the flag every count is 0 (F.6), and under restricted Level 0 every count of the chain is 0 (ADR-028 C.6); the stage-7 rows are restricted Level 0's, the stage-8 rows broader Level 0's, both passing behind the flag (listed below) | `R-21.1-01` ("Level 0 off by default, behind `--level0`", naming both forms): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers and the predictor's reset, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag and the chain's under restricted) and `statement.rs` (the flag's two forms and refusals, `run`, `test`, `serve` and `verify` under each form and both executors, the help naming `--level0=broad`, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind `--level0`), M9 (stage 8, behind `--level0=broad`) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
 | Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` that is not `MessageNotUnderstood` —, its comment citing §28.5 (an optional facility ManyTalk does not provide; a parcel may, under its own ADR); the receiver and the argument are as they were | `R-21.1-03`: `StagedConformanceTest` (the method was added by D7.1 in WS-C8.1's form) | M10 (if ever) |
 | Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s: loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only — the opt-in grant of one directory to `manytalk serve` (D37, question 9), into which the browser's edits write the Tonel files of the loaded packages and nothing else; no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |

@@ -50,6 +50,11 @@
 //! spawned (`Ledger::close_idle_actors_since`, ADR-017's amendment "M4 slice 0", kept by D18),
 //! reachable ones included, a clean-up that stood in for the weak references it now relies on.
 //!
+//! Under either form of the Level 0 flag the runner starts the predictor afresh before each
+//! test's seed (ADR-028 J.4 item 3, R.1; slice WS-L2.3): its lessons last until their method
+//! changes, so without the reset a test or seed would inherit an earlier one's — a method
+//! suppressed there no candidate here. Without the flag nothing is reset.
+//!
 //! A test whose process does not settle — a timeout, a deadlock, an exhausted step budget —
 //! leaves its processes behind in the one session every test shares. The runner cancels them
 //! (its own process and every independent child started after it, §8.1) and runs them for the
@@ -269,6 +274,20 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
     methods
 }
 
+/// Starts Level 0's predictor afresh before a test's seed (ADR-028 J.4 item 3, R.1; slice
+/// WS-L2.3) under either form of the flag — `World::reset_level0_predictor`, what
+/// `RuntimeDiagnostics resetLevelZeroPredictor` does —, so that no test or seed inherits an
+/// earlier one's lessons, which since slice WS-L2.3 last until their method changes (C9.1's row
+/// 3). With the flag off it does nothing: no worker consults the predictor. Answers whether it
+/// reset.
+fn reset_level0_predictor(world: &mt_interp::World) -> bool {
+    if !world.level0() {
+        return false;
+    }
+    world.reset_level0_predictor();
+    true
+}
+
 /// Runs one test in a fresh process under `seed`.
 fn run_test(
     session: &mut Session,
@@ -276,6 +295,7 @@ fn run_test(
     seed: u64,
     idle_since: &mut u64,
 ) -> SeedResult {
+    reset_level0_predictor(&session.interp.world);
     // `MANYTALK_LEDGER_WATCH`: name the test after which an endpoint record stays live (a
     // diagnostic for leak hunts; docs/development.md).
     let watched = std::env::var_os("MANYTALK_LEDGER_WATCH")
@@ -1040,6 +1060,36 @@ pub fn run(args: &TestArgs) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_predictor_is_reset_before_a_seed_under_either_form_of_the_flag_only() {
+        // ADR-028 J.4 item 3, R.1 (slice WS-L2.3; the integrator's ruling): without the flag the
+        // runner's reset does nothing — the shared table's generation stays —; under `--level0`
+        // and `--level0=broad` it moves the generation, which every worker's predictor compares
+        // at its next quantum under Level 0.
+        let world = mt_interp::World::new();
+        let generation = world.level0_lessons().generation();
+        assert!(!reset_level0_predictor(&world));
+        assert_eq!(
+            world.level0_lessons().generation(),
+            generation,
+            "the flag off"
+        );
+        for (n, form) in [
+            mt_interp::Level0Form::Restricted,
+            mt_interp::Level0Form::Broad,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            world.set_level0_form(form);
+            assert!(reset_level0_predictor(&world), "{form:?}");
+            assert_eq!(
+                world.level0_lessons().generation(),
+                generation + n as u64 + 1
+            );
+        }
+    }
 
     #[test]
     fn timestamps_are_iso_8601_utc() {

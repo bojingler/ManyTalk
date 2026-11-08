@@ -14,11 +14,12 @@ attempt, withoutLevelZeroDo:) have merged.
 Broader Level 0's diagnostics (ADR-028 R.1, R.3, J.4 item 3; N.3): the chain's fourteen counts
 after liveAttempts agreeing with each other and counting a segment opened, released and its shared
 write released, under manytalk --level0=broad; and RuntimeDiagnostics resetLevelZeroPredictor
-(corpus choice; the primitive level0ResetPredictor, a placeholder until WS-L2.3), which forgets
+(corpus choice; the primitive level0ResetPredictor, built by WS-L2.3), which forgets
 every worker's predictor records and the shared table, so that a method a lesson suppressed is a
 candidate again — a diagnostic that changes no reference semantics, candidacy being no part of
 the reference language (R.3). Written by WS-D9.1 as skeletons, each skipping until the slices it
-names have merged — WS-L2.1 and WS-D9.2 for the counts, WS-L2.3 for the reset."
+names have merged — WS-L2.1 and WS-D9.2 for the counts, WS-L2.3 for the reset, which runs since
+WS-L2.3."
 Class {
 	#name : #Level0DiagnosticsTest,
 	#superclass : #Level0Case,
@@ -159,7 +160,6 @@ Level0DiagnosticsTest >> testResetLevelZeroPredictorMakesASuppressedMethodACandi
 	longer forgets them —; RuntimeDiagnostics resetLevelZeroPredictor answers nil and forgets every
 	worker's records and the shared table, after which the method is a candidate again: an attempt
 	of it is issued. Under either form of the flag."
-	self skip: 'needs WS-L2.3 (ADR-028 O)'.
 	self requireLevelZero.
 	fixture := Level0Fixture datum: 1.
 	RuntimeDiagnostics resetLevelZeroPredictor.

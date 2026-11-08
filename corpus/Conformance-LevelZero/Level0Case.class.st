@@ -11,15 +11,16 @@ operation captures the test case — and adds what speculation needs:
   (slice WS-D9.1; ADR-028 N.1's flag broad) skips a test unless the session runs broader Level 0
   (#broad): the stage-8 rows and their not-rows run only under --level0=broad, and without it —
   under --level0 as without the flag — each skips, saying so.
-- The predictor forgotten (H.2): forgetPredictions moves the code-modification epoch — a method
-  installed into Level0Fixture and removed again —, with which every worker's method cache entry,
-  and the predictor's record of the method beside its summary, is reset; a test that needs an
-  attempt then does not depend on what an earlier test or seed taught the predictor (a drop
-  suppresses the method for the next candidacies, four zero-overlap observations too). It then
-  waits until every actor is idle (waitForIdleActors), so that the SystemChangeNotifier's turns
-  the two changes start — which speculate under the flag too — have ended before the test goes
-  on: their arrivals would otherwise lie among a region's passes (WS-L1.2 and WS-D8.2's gate
-  rehearsal each met it).
+- The predictor forgotten (H.2; ADR-028 J.4 item 3, R.1): forgetPredictions starts the
+  predictor afresh — RuntimeDiagnostics resetLevelZeroPredictor, which empties every worker's
+  records and the table the workers share —, so that a test that needs an attempt does not
+  depend on what an earlier test or seed taught the predictor (a drop suppresses the method for
+  the next candidacies, four zero-overlap observations too, a recovery the site). Since slice
+  WS-L2.3 a lesson lasts until its method changes, so moving the code epoch, as forgetPredictions
+  did until then, no longer forgets it. It then waits until every actor is idle
+  (waitForIdleActors), so that no turn an earlier operation started — which speculates under the
+  flag too — lies among the test's passes (WS-L1.2 and WS-D8.2's gate rehearsal each met the
+  SystemChangeNotifier's turns of the epoch's two changes there).
 - The counts (N.1): the record RuntimeDiagnostics levelZero is read directly — a Diagnostics
   primitive, a barrier that resolves the reader's live attempts first (E.1 row 12) — around the
   operation a test measures, and delta:from:to: tells a count's growth by its field's name
@@ -45,7 +46,8 @@ operation captures the test case — and adds what speculation needs:
   barrier (E.1 row 4), so a body notes only where a resolution there does not blur what it shows.
 
 WS-D8.1 wrote it with the tests (ADR-022 K.2, round 1); WS-D9.1 added requireBroadLevelZero with
-the stage-8 skeletons (ADR-028 N.2, N.3)."
+the stage-8 skeletons (ADR-028 N.2, N.3); WS-L2.3 made forgetPredictions the predictor's reset
+(ADR-028 J.4 item 3, R.1)."
 Class {
 	#name : #Level0Case,
 	#superclass : #TestCase,
@@ -116,24 +118,16 @@ Level0Case >> requireBroadLevelZero [
 
 { #category : #predictor }
 Level0Case >> forgetPredictions [
-	"Move the code-modification epoch — a method installed into Level0Fixture and removed again —
-	so that every worker's method cache entries, and with them the predictor's records of the
-	methods beside their summaries, start over (ADR-022 H.2: reset with the entry and the epoch):
-	a send the test needs as an attempt is not suppressed by what an earlier test or seed taught
-	the predictor."
-	| method |
-	method := Compiler
-		compile: 'level0EpochProbe
-	"Installed and removed by Level0Case >> forgetPredictions: the epoch moves twice."
-	^ nil'
-		in: Level0Fixture
-		classified: #probing.
-	Level0Fixture addSelector: #level0EpochProbe withMethod: method.
-	Level0Fixture removeSelector: #level0EpochProbe.
-	"The turns the two code modifications start — the SystemChangeNotifier's publication — run
-	beside the test and may issue attempts of their own, whose arrivals would then lie among the
-	test's in the trace (slice WS-L1.2: such passes made the region a test reads begin with
-	another process's #level0Started, at some seeds): the test goes on once they are over."
+	"Start Level 0's predictor afresh on every worker: its records of methods and sites, and the
+	table the workers share (ADR-028 J.4 item 3, R.1: RuntimeDiagnostics resetLevelZeroPredictor),
+	so that a send the test needs as an attempt is not suppressed by what an earlier test or seed
+	taught the predictor. Since slice WS-L2.3 a lesson lasts until its method changes, so the
+	code epoch's move this method made before (a method installed into Level0Fixture and removed
+	again) forgets nothing any more. Then wait until every actor is idle, so that no turn an
+	earlier operation started, which may issue attempts of its own, lies among the test's passes
+	in the trace (slice WS-L1.2: such passes made the region a test reads begin with another
+	process's #level0Started, at some seeds)."
+	RuntimeDiagnostics resetLevelZeroPredictor.
 	self waitForIdleActors
 ]
 

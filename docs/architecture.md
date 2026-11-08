@@ -1731,8 +1731,14 @@ suppressed method's send one test of its method cache byte (its defaults set on 
 numbers: a floor of 5 µs on an attempt's own run since slice WS-L1.5, 15 µs from the issue for an
 attempt without a recorded start (30 µs before slice WS-L1.4); a back-off cap of 2 after a drop or
 a refused operand and of 10 after zero-overlap observations): fallback is inline execution, never
-displaced. No attempt exists inside a transaction — `Transaction atomic:` resolves the live ones
-first (§22.5) —, so transaction-heavy code gains nothing in M8, nor do loops and collections whose
+displaced. Since slice WS-L2.3 (ADR-028 J.4) a lesson lasts until its method changes, the record
+keyed by the callee's identity rather than the code epoch, so a modification elsewhere keeps it; the
+workers share their lessons through a lock-free, lossy table in the `World`, merged into a worker's
+record when it classifies the method — advice that a race may lose or delay, never an outcome —; and
+`RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every worker, as
+`manytalk test` does before each test's seed under the flag. No attempt exists inside a transaction
+— `Transaction atomic:` resolves the live ones first (§22.5) —, so transaction-heavy code gains
+nothing in M8, nor do loops and collections whose
 block frame returns the deferred reference at once (D.5); an accepted slot is freed at its
 acceptance since slice WS-L1.5 (D.5 amended), so a long-lived frame that sends from its own loop
 keeps speculating. The gain is on several independent pure sends inside one method (G.3): on 15
@@ -1766,7 +1772,7 @@ the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
 **Broader Level 0: the chain** ([ADR-028](adr/ADR-028-m9-broader-level0.md), Proposed 2026-11-07,
 its questions decided by the owner on 2026-11-08, D74; slice M9.0 the vocabulary, slice WS-L2.1 the
 chain in `mt_interp::level0_chain`, slice WS-L2.4 its bookkeeping's reservation and the injection
-point; the predictor's part *in progress*).
+point, slice WS-L2.3 the predictor's sites in `mt_interp::level0_predictor`).
 Under `--level0=broad`, beside `restricted` and off by default (A.2), the speculative callee stays
 restricted Level 0's — the guards, the summary, the predictor, deferred references on the issuing
 frame alone — and the continuation no longer stops at a store: while its process has live attempts
@@ -1808,7 +1814,11 @@ chain's next bookkeeping after a published effect: every unreleased segment is r
 frontier and re-executed inline with candidacy suppressed until its issuing frame returns, the
 released write standing once; its application class fails the continuation's next allocation
 instead, `ResourceExhausted` after the published prefix (F.2; `X-27.6.10-06`). Fallback is inline
-execution with per-site lessons (J; slice WS-L2.3). The
+execution with per-site lessons (J): a segment recovered by interference, an epoch or an authority
+change teaches its issuing site — the callee, the issuing code and the `pc`, in a site table of the
+worker's predictor beside the methods' records — as a drop teaches a method, so a continuation that
+keeps meeting another process's writes stops opening a segment there while the method's other
+sites speculate (slice WS-L2.3). The
 gain is where restricted Level 0 stopped, independent pure sends separated by stores inside one
 method; a block that is not inlined ends a chain where it is created, so most collection code gains
 nothing more, nor does work inside a transaction, where nothing speculates (L.2, I.4). Nothing of it
