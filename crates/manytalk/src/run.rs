@@ -12,6 +12,13 @@
 //! does, rather than on the virtual clock of `manytalk test`, on which a sleep with nothing else
 //! to run would end at once. The seed still decides every scheduling choice; when a sleep ends
 //! is the clock's.
+//!
+//! The step budget ([`STEP_BUDGET`](crate::session::STEP_BUDGET), 200 million) counts the
+//! evaluating process's own steps under either executor ([`Session::run_own_bounded`]; ADR-028
+//! O.4 item 3, slice WS-K12): the work its worker runs for others while it waits — a
+//! `parallelCollect:`'s children, a helped producer — spends none of it, so a long parallel doit
+//! answers. An endless loop of the doit's own ends at the budget ("step budget exhausted"); one in
+//! a process it waits for runs until the command is stopped.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -91,7 +98,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let outcome = session.run_bounded(pid);
+    let outcome = session.run_own_bounded(pid);
     let printed = match &outcome {
         Outcome::Step(Step::Done(value)) => Some(session.print_string(pid, *value)),
         _ => None,

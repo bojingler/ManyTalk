@@ -3640,6 +3640,15 @@ names, `mt_interp::level0::VALIDATED`, `PUBLISHED` and `RECOVERED`, after N.2's 
 `World::level0` answering either form of the flag as on. The step budget and the sweep are
 WS-K12's.
 
+*Built by slice WS-K12 (2026-11-08; ADR-028's "Implementation notes of slice WS-K12", items 1 and
+3):* the sweep as ADR-018's amendment of the same date records it — the records decided on their
+own word under the endpoint slab's lock, the producers of those kept read with it released, a
+second pass freeing each whose producer settled; and `Executor::run_until_own`, `run_until` whose
+budget counts only the quanta of its target (the worker's other runs — a driver's invocations, a
+helper's attempt, a helped producer — spend none of it), which `Session::run_own_bounded` and so
+`manytalk run` use under either executor. `run_until` keeps counting every step its worker runs,
+for `manytalk test`, `serve` and the boot phase.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

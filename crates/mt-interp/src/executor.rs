@@ -298,6 +298,10 @@ pub struct Executor<'vm> {
     /// producer settled (one worker steps a settlement atomically, so reference mode wakes them
     /// in place). A moved `WaitList`: settlement allocates nothing.
     deferred_wake: Option<WaitList>,
+    /// The process whose quanta the last `run_one` ran, `None` after a run of anything else — a
+    /// driver's inline invocations, a helper's attempt, a settlement released from a hold, an
+    /// idle wait —: what [`run_until_own`](Self::run_until_own) counts (slice WS-K12).
+    ran: Option<Pid>,
 }
 
 impl<'vm> Executor<'vm> {
@@ -317,6 +321,7 @@ impl<'vm> Executor<'vm> {
             worker,
             pool_worker: false,
             deferred_wake: None,
+            ran: None,
         }
     }
 
@@ -490,12 +495,40 @@ impl<'vm> Executor<'vm> {
 
     /// Runs the loop until `target` is terminal, the step `budget` is spent, the wall-clock
     /// `deadline` passes or nothing can run. Other processes run interleaved; a terminal target
-    /// answers its outcome at once.
+    /// answers its outcome at once. The budget counts every step this worker runs, the other
+    /// processes' too.
     pub fn run_until(
         &mut self,
         target: Pid,
         budget: Option<u64>,
         deadline: Option<Instant>,
+    ) -> Run {
+        self.run_until_counting(target, budget, deadline, false)
+    }
+
+    /// [`run_until`](Self::run_until) whose step `budget` counts `target`'s own steps only
+    /// (`manytalk run --eval`; ADR-028 O.4 item 3, slice WS-K12, as ADR-011's amendment of
+    /// 2026-11-08 says): the quanta this worker runs for other work while the target waits —
+    /// the children it helps (B.5), a `parallelCollect:`'s invocations, a helper's attempt —
+    /// spend none of it, under either executor. An endless loop of the target's own still ends
+    /// at the budget; one in a process the target waits for runs until the deadline, if any.
+    pub fn run_until_own(
+        &mut self,
+        target: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> Run {
+        self.run_until_counting(target, budget, deadline, true)
+    }
+
+    /// The loop of [`run_until`](Self::run_until) and [`run_until_own`](Self::run_until_own):
+    /// `own` counts only the quanta of `target` against the budget.
+    fn run_until_counting(
+        &mut self,
+        target: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+        own: bool,
     ) -> Run {
         let mut steps = 0u64;
         loop {
@@ -511,7 +544,9 @@ impl<'vm> Executor<'vm> {
             }
             match self.run_one() {
                 Progress::Ran(n) => {
-                    steps += n;
+                    if !own || self.ran == Some(target) {
+                        steps += n;
+                    }
                     if budget.is_some_and(|b| steps >= b) {
                         return Run::Looped;
                     }
@@ -601,6 +636,7 @@ impl<'vm> Executor<'vm> {
 
     /// One scheduling decision of the loop of ADR-011 A.1.
     fn run_one(&mut self) -> Progress {
+        self.ran = None;
         self.sched.fire_timers();
         // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
         // actors are pending; a few relaxed loads otherwise.
@@ -670,6 +706,7 @@ impl<'vm> Executor<'vm> {
         let step = self.run_quanta(&mut process, RUN_ON_QUANTA);
         let ran = process.steps.saturating_sub(before);
         self.end_run(pid, process, step);
+        self.ran = Some(pid);
         Progress::Ran(ran)
     }
 
