@@ -21,7 +21,7 @@ predictor first admits a method (H.2). Class side — a class receiver, admitted
   identity result), and sumIsEven:, a Boolean by sumTo:'s loop (the conditional jump's);
 - sumTo:thenDatumOf: aFixture, sumTo:'s loop and then aFixture's datum — every attempt of it a
   guard's drop after the loop's work (Level0ProgressTest's thrashing workload);
-- slowPure: anInteger, anInteger itself after sumTo:'s loop over 2000: the callee of broader
+- slowPure: anInteger, anInteger itself after a loop of its own over 2000: the callee of broader
   Level 0's tests (ADR-028 D.7's Level0Fixture slowPure: 1), whose attempt runs long enough for
   its segment to run on beside it and answers a value the test can predict.
 
@@ -110,10 +110,15 @@ Level0Fixture class >> sumIsEven: anInteger [
 
 { #category : #pure }
 Level0Fixture class >> slowPure: anInteger [
-	"anInteger, after sumTo:'s loop over 2000: a pure method, a candidate send whose attempt lasts
-	long enough that the continuation's segment runs on beside it (ADR-028 B.1, D.7: the callee of
-	slot k is Level0Fixture slowPure: k), its answer known in advance."
-	^ (self sumTo: 2000) - 2001000 + anInteger
+	"anInteger, after a loop over 2000 like sumTo:'s: a pure method, a candidate send whose attempt
+	lasts long enough that the continuation's segment runs on beside it (ADR-028 B.1, D.7: the
+	callee of slot k is Level0Fixture slowPure: k), its answer known in advance. The loop is its own
+	— a backward jump —, so that ADR-022 H.2's cost hint admits it (a loop or four sends; sending
+	sumTo: instead made three sends and no candidate, slice WS-L2.1's finding)."
+	| var sum |
+	sum := 0.
+	1 to: 2000 do: [ :i | sum := sum + i ].
+	^ sum - 2001000 + anInteger
 ]
 
 { #category : #guards }
