@@ -163,7 +163,6 @@ Level0WorkloadTest >> testTheStoresKindAnswersTheOraclesDigest [
 	"K.3's stores kind (ADR-028 C.1): owned stores between independent pure sends open segments,
 	whose stores are logged, and with no recovery every segment is released; the digest is the
 	oracle's."
-	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	records := self assertDigestOfKind: #stores seed: 1.
@@ -177,7 +176,6 @@ Level0WorkloadTest >> testTheSharedKindAnswersTheOraclesDigest [
 	"K.3's shared kind (ADR-028 C.2, D.3): shared reads and writes of the process's own cells between
 	the sends, single-process, so every release succeeds — writes released, none recovered by
 	interference —, and the digest is the oracle's."
-	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	records := self assertDigestOfKind: #shared seed: 1.
@@ -191,7 +189,6 @@ Level0WorkloadTest >> testTheRecoveredKindAnswersTheOraclesDigest [
 	"K.3's recovered kind (ADR-028 D.4): a callee a guard drops after its segment stored owned and
 	buffered shared state — the recovery replays the undo log and truncates the redo buffer —, and
 	the digest is still the oracle's."
-	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	records := self assertDigestOfKind: #recovered seed: 1.
@@ -200,17 +197,23 @@ Level0WorkloadTest >> testTheRecoveredKindAnswersTheOraclesDigest [
 
 { #category : #tests }
 Level0WorkloadTest >> testTheInterferingWorkloadKeepsItsInvariants [
-	| workload violations |
 	"K.3's interfering workloads (§21.5: their outcomes differ legally from run to run, so no digest):
 	Level0InterferenceWorkload seed: 1's writers and chains over a few shared cells, every value a
 	unique SmallInteger, checked by the invariants the workload checks itself — every value read was
 	written, successive reads never go back, each value published once, every final value the last
-	writer's last —, under either executor and over seeds; no violation. The workload is WS-D9.2's,
-	named here through Smalltalk at: until it exists."
-	self skip: 'needs WS-L2.1, WS-D9.2 (ADR-028 O)'.
+	writer's last —, under either executor and over seeds; no violation. The seeds 1 to 4 draw
+	different cells, processes and iterations; the runner's seeds vary the schedule. The trace check
+	of the same run's level0-trace log is tools/level0_diff.py trace's (K.2)."
+	| before after |
 	self requireBroadLevelZero.
-	self forgetPredictions.
-	workload := (Smalltalk at: #Level0InterferenceWorkload) seed: 1.
-	violations := workload violations.
-	self assert: violations isEmpty description: violations printString
+	before := RuntimeDiagnostics levelZero.
+	1 to: 4 do: [ :seed |
+		| workload violations |
+		self forgetPredictions.
+		workload := Level0InterferenceWorkload seed: seed.
+		violations := workload violations.
+		self assert: violations isEmpty description: 'seed ' , seed printString , ': ' , violations printString ].
+	after := RuntimeDiagnostics levelZero.
+	self assert: (self delta: #segments from: before to: after) > 0.
+	self assert: (self delta: #writesReleased from: before to: after) > 0
 ]

@@ -24,32 +24,67 @@ by their selectors. run and digest send two messages each and loop nowhere, so t
 candidate itself (H.2's cost hint): sent from a test, they run inline and every kernel's send is
 the candidate.
 
+Broader Level 0's chain kinds (ADR-028 K.3; slice WS-D9.2): Level0Workload seed: anInteger kinds:
+anArray runs the kinds anArray names, in its order, in place of F.3's families — stores
+(independent pure sends separated by owned stores: an instance variable, a var cell, an Array the
+family made, so that segments open and are released), shared (sends separated by shared reads and
+writes of the run's own cells, one process: no interference, every release succeeding) and
+recovered (a callee a guard drops after its segment stored owned state and buffered a shared
+write, so that the recovery's undo and truncation run) —, each a family of Level0WorkloadRun's
+whose digest Level0WorkloadTest and Level0ProgressTest compare with withoutLevelZeroDo:'s and
+tools/level0_diff.py workloads --form broad across sessions; seed: alone runs F.3's families, its
+digest unchanged.
+
 WS-D8.1 wrote my skeleton (ADR-022 K.2, round 1) with two kernels; WS-D8.2 filled F.3's
-workloads (K.3, round 2)."
+workloads (K.3, round 2); WS-D9.2 added the chain kinds (ADR-028 K.3, M9's round 2)."
 Class {
 	#name : #Level0Workload,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #seed ],
+	#fields : [ #seed, #kinds ],
 	#category : 'Conformance-LevelZero'
 }
 
 { #category : #'instance creation' }
 Level0Workload class >> seed: anInteger [
-	"The workload of seed anInteger, a value: the same seed is the same workload."
+	"The workload of seed anInteger, a value: the same seed is the same workload, F.3's families."
+	^ self seed: anInteger kinds: nil
+]
+
+{ #category : #'instance creation' }
+Level0Workload class >> seed: anInteger kinds: anArray [
+	"The workload of seed anInteger running broader Level 0's chain kinds anArray names, in its
+	order (ADR-028 K.3: #stores, #shared, #recovered), or F.3's families for nil; a value."
+	anArray isNil ifFalse: [
+		anArray do: [ :each |
+			(self chainKinds includes: each) ifFalse: [
+				^ InvalidArgument signal: 'no chain kind ' , each printString , ' (ADR-028 K.3: ' , self chainKinds printString , ')' ] ] ].
 	^ self basicNew
-		setSeed: anInteger;
+		setSeed: anInteger kinds: (anArray isNil ifTrue: [ nil ] ifFalse: [ anArray asArray asReadOnlyCopy ]);
 		complete
 ]
 
+{ #category : #'instance creation' }
+Level0Workload class >> chainKinds [
+	"The chain kinds of ADR-028 K.3, the families of Level0WorkloadRun that seed:kinds: runs."
+	^ #(#stores #shared #recovered)
+]
+
 { #category : #initialization }
-Level0Workload >> setSeed: anInteger [
-	seed := anInteger
+Level0Workload >> setSeed: anInteger kinds: anArray [
+	seed := anInteger.
+	kinds := anArray
 ]
 
 { #category : #accessing }
 Level0Workload >> seed [
 	^ seed
+]
+
+{ #category : #accessing }
+Level0Workload >> kinds [
+	"The chain kinds this workload runs, a read-only Array, or nil for F.3's families."
+	^ kinds
 ]
 
 { #category : #running }
