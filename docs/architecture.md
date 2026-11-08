@@ -1736,8 +1736,9 @@ keyed by the callee's identity rather than the code epoch, so a modification els
 workers share their lessons through a lock-free, lossy table in the `World`, merged into a worker's
 record when it classifies the method — advice that a race may lose or delay, never an outcome —; and
 `RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every worker, as
-`manytalk test` does before each test's seed under the flag. No attempt exists inside a transaction — `Transaction atomic:` resolves the live ones
-first (§22.5) —, so transaction-heavy code gains nothing in M8, nor do loops and collections whose
+`manytalk test` does before each test's seed under the flag. No attempt exists inside a transaction
+— `Transaction atomic:` resolves the live ones first (§22.5) —, so transaction-heavy code gains
+nothing in M8, nor do loops and collections whose
 block frame returns the deferred reference at once (D.5); an accepted slot is freed at its
 acceptance since slice WS-L1.5 (D.5 amended), so a long-lived frame that sends from its own loop
 keeps speculating. The gain is on several independent pure sends inside one method (G.3): on 15

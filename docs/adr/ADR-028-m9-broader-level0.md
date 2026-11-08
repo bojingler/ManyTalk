@@ -3175,9 +3175,9 @@ but one test of `World::level0()` before each of `manytalk test`'s seeds.
   seed under either form of the flag (`crates/manytalk/src/test.rs`, the integrator's file, a
   commit of its own by the integrator's ruling): with the flag off it does nothing, which its unit
   test checks — the table's generation does not move —, and the suite's flag-off counts below are
-  main's. `Level0DiagnosticsTest >> testResetLevelZeroPredictorMakesASuppressedMethodACandidateAgain`
-  runs, its skip line removed with `test_stage_plan.py`'s pin (a commit of its own in WS-D9's
-  files).
+  main's. The reset's test in `Level0DiagnosticsTest`,
+  `testResetLevelZeroPredictorMakesASuppressedMethodACandidateAgain`, runs, its skip line removed
+  with `test_stage_plan.py`'s pin (a commit of its own in WS-D9's files).
 - *WS-L2.1's finding 11* (the review's N3). `level0_chain_recover_frontier` counts a `Dropped`
   frontier slot's drop — its cause, `liveAttempts` lowered — and teaches the method
   (`level0_count_drop`) before the recovery frees it, as the resolution does.
@@ -3203,11 +3203,11 @@ compare-and-swap races gives up (`TEACH_TRIES`); a merge is a maximum and a disj
 racing publications of one key keep the larger lesson or one of them; a reader takes a word only
 under its own key's 40-bit tag and its own generation, so a lesson never reaches another key (but
 for a full collision of two keys' tags, whose effect is sends run inline: a missed gain) and a
-publication racing with a reset — written under the old generation — is no lesson of the new one; and a worker learns another's lesson only at its next
-classification of the method, a delay. The unit test
-`a_race_on_the_shared_table_only_loses_or_delays_a_lesson` publishes and reads 20 000 keys from
-four threads at once over the table's 4 096 words and checks that every lesson read back is no
-more than its key was taught.
+publication racing with a reset — written under the old generation — is no lesson of the new one;
+and a worker learns another's lesson only at its next classification of the method, a delay. The
+unit test `a_race_on_the_shared_table_only_loses_or_delays_a_lesson` publishes and reads 20 000
+keys from four threads at once over the table's 4 096 words and checks that every lesson read back
+is no more than its key was taught.
 
 **Departures**, each with its reason (the integrator's rulings of 09:27 accepted 2 and 3):
 
@@ -3266,17 +3266,19 @@ more than its key was taught.
   no other method's, the reset forgetting the calling worker's records at once and leaving the
   other's of an older generation.
 - *The interpreter's tests* (`crates/mt-interp/tests/level0.rs`, the kernel image, the reference
-  executor): `a_recovery_teaches_its_site_which_stays_suppressed_apart_from_the_methods_other_sites`,
-  under `--level0=broad` over seeds 1 to 3 — `Level0ProgressTest class >> invalidated:reading:writing:`'s
-  100 sends with a busy writer recover by interference three times (at most four), after which
-  the site opens no segment without the writer, nor after the code epoch moved; the callee at
-  another site, the doit's own loop, opens segments; after `resetLevelZeroPredictor` the site
-  opens segments again; taught again and then `Level0Fixture class >> slowPure:` recompiled — a
-  new method of the same class and selector — the site opens segments again. Without the
+  executor). The test of the sites,
+  `a_recovery_teaches_its_site_which_stays_suppressed_apart_from_the_methods_other_sites`, under
+  `--level0=broad` over seeds 1 to 3: the 100 sends of `Level0ProgressTest class >>
+  invalidated:reading:writing:` with a busy writer recover by interference three times (at most
+  four), after which the site opens no segment without the writer, nor after the code epoch moved;
+  the callee at another site, the doit's own loop, opens segments; after `resetLevelZeroPredictor`
+  the site opens segments again; taught again and then `Level0Fixture class >> slowPure:` recompiled
+  — a new method of the same class and selector — the site opens segments again. Without the
   recovery lesson the same 100 sends recovered 24 times (a control run of the test with
-  `level0_teach_site` disabled, not committed). `a_methods_lesson_outlives_the_epoch_until_the_reset`,
-  under `--level0`: a method a guard drops at every attempt, suppressed for good, issues no
-  attempt after the epoch moved and attempts again after the reset.
+  `level0_teach_site` disabled, not committed). The test of the methods,
+  `a_methods_lesson_outlives_the_epoch_until_the_reset`, under `--level0`: a method a guard drops at
+  every attempt, suppressed for good, issues no attempt after the epoch moved and attempts again
+  after the reset.
 - *The runner's unit test*: the reset does nothing with the flag off (the generation stays) and
   moves the generation under either form.
 - *The suite* (release builds of the slice's tree before its documents, 1857 tests each, none
@@ -3294,6 +3296,7 @@ more than its key was taught.
   `tools/level0_diff.py results`: every outcome of both flagged forms on both executors the
   oracle's, release and fault injection (1857 tests each). `Conformance-LevelZero` in the debug
   build, both executors: 48 passed and 34 skipped under `--level0`, 57 passed and 25 skipped
-  under `--level0=broad`. `Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed`
-  (WS-D9.2's skip line, kept) passes with its line removed in a scratch image under
+  under `--level0=broad`. The busy writer's leg of `Level0ProgressTest`,
+  `testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed` (WS-D9.2's skip line,
+  kept), passes with its line removed in a scratch image under
   `--level0=broad` over seeds 1 to 20 on both executors (data for WS-D9.2).
