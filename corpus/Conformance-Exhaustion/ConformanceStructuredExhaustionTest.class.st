@@ -275,6 +275,7 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureDisposesOfEveryTr
 { #category : #tests }
 ConformanceStructuredExhaustionTest >> testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit [
 	<conforms: 'X-27.6.10-04'>
+	<conforms: 'F-34.3-142'>
 	| before var outcome after roots |
 	"§27.6.10 row 4 'During transfer-result collection assembly → No partial claim; all
 	unclaimed escrowed units undergo required abandonment and managed discard' (§11.9.3–11.9.5;
@@ -306,6 +307,7 @@ ConformanceStructuredExhaustionTest >> testHandoffAssemblyFailureClaimsNothingAn
 { #category : #tests }
 ConformanceStructuredExhaustionTest >> testNestedLeaseReturnCompletesUnderAnInjectedProbe [
 	<conforms: 'X-27.6.10-05'>
+	<conforms: 'F-34.3-142'>
 	| region log leases var node |
 	"§27.6.10 row 5 'During nested lease return → Complete descendant-first return and
 	consolidation without new bookkeeping allocation' (§27.6.8, §4.22.6; ADR-018 B.6, C.4, D.4
@@ -351,6 +353,7 @@ ConformanceStructuredExhaustionTest >> testNestedLeaseReturnCompletesUnderAnInje
 { #category : #tests }
 ConformanceStructuredExhaustionTest >> testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure [
 	<conforms: 'X-27.6.10-07'>
+	<conforms: 'F-34.3-142'>
 	| var first var second |
 	"§27.6.10 row 7 'During aggregate construction → Deliver a bounded, explicitly truncated
 	aggregate preserving failure-over-cancellation arbitration' (§27.6.4–27.6.6, Companion §4.7;
@@ -378,6 +381,7 @@ ConformanceStructuredExhaustionTest >> testScopeAggregateExhaustionDeliversTheTr
 { #category : #tests }
 ConformanceStructuredExhaustionTest >> testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure [
 	<conforms: 'X-27.6.10-07'>
+	<conforms: 'F-34.3-142'>
 	| var outcome |
 	"§27.6.10 row 7 for a collection (§11.6; ADR-018 D.5, F.4): every callback of
 	parallelCollect: fails; with the allocation of the delivered CollectionFailure failing, the

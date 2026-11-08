@@ -1519,8 +1519,8 @@ group = "Required illustrative outcome"
 text = "whole-candidate validation followed by interference before suffix publication"
 source = "spec/foundation_specification.md:8513"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testWholeCandidateValidationDoesNotProtectTheSuffix"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-128"
@@ -1528,8 +1528,8 @@ group = "Required illustrative outcome"
 text = "recovery preserving an already published ordinary prefix"
 source = "spec/foundation_specification.md:8514"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testRecoveryPreservesThePublishedPrefixAfterADrop", "Conformance-LevelZero.LevelZeroPrefixTest>>testRecoveryPreservesThePublishedPrefixAfterAnInterference"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-129"
@@ -1537,8 +1537,8 @@ group = "Required illustrative outcome"
 text = "an already established read remaining valid despite a later write"
 source = "spec/foundation_specification.md:8515"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testAnEstablishedReadStaysValidDespiteALaterWrite"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-130"
@@ -1546,8 +1546,8 @@ group = "Required illustrative outcome"
 text = "segment-wide coordination preserving ordinary exception semantics"
 source = "spec/foundation_specification.md:8516"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testACancellationDuringTheResolutionIsDeliveredAfterTheRelease", "Conformance-LevelZero.LevelZeroPrefixTest>>testAReleasedWriteStandsAfterAnOrdinaryException", "Conformance-LevelZero.LevelZeroPrefixTest>>testAWriterOfAReleasedLocationEndsWithItsWrites", "Conformance-LevelZero.LevelZeroPrefixTest>>testTheSameMethodInsideATransactionRollsBack"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-131"
@@ -1636,8 +1636,8 @@ group = "Required illustrative outcome"
 text = "every exhaustion scenario in §27.6.10"
 source = "spec/foundation_specification.md:8526"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
+status = "planned"
 notes = "Re-staged 4 -> 8 (ADR-018 review): every scenario of §27.6.10 includes row 3 (stage 5) and row 6 (stage 8). Rows 1 and 2 passed at stage 2; rows 4, 5 and 7 are stage 4 as X-27.6.10-04, -05 and -07."
 
 [[requirement]]
@@ -2276,8 +2276,8 @@ group = "exhaustion"
 text = "After an ordinary Level 0 effect is published → Preserve the irrevocable prefix; do not repeat or retract the effect"
 source = "spec/foundation_specification.md:7674"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-07"
@@ -2475,8 +2475,8 @@ group = "programming-model"
 text = "Nontransactional Level 0 suffix recovery after an ordinary effect has become irreversible"
 source = "spec/foundation_specification.md:8230"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example20Level0SuffixRecovery>>testTheReferenceExecutionAnswersTheSame", "Examples-ProgrammingModel.Example20Level0SuffixRecovery>>testTheSuffixIsRecoveredAfterThePublishedBalance"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-21"
@@ -2613,8 +2613,8 @@ group = "normative-examples"
 text = "Normative transition example: whole-candidate validation, published x := 4 preserved, suffix recovered with anotherInput = 20 and no repeated or retracted effect"
 source = "spec/foundation_specification.md:7146"
 stage = 8
-tests = []
-status = "missing"
+tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testTheNormativeTransitionExample"]
+status = "planned"
 
 [[requirement]]
 id = "R-34.3-01"
