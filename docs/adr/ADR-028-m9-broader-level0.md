@@ -4110,8 +4110,8 @@ sibling sections, whose headings do not name the baseline (L.1)."
 restricted form, speculative pure prefetch, behind `--level0`, since 0.3 its broader form, the
 continuation run on as a chain of segments, behind `--level0=broad`, each off by default)". After
 the quickstart block, its Level 0 sentence: "`run`, `test` and `serve` take `--level0` to run
-restricted Level 0 and `--level0=broad` to run broader Level 0, each off by default ([Getting
-started](docs/getting-started.md), sections 11 and 12)." The block itself is unchanged. The archive
+restricted Level 0 and `--level0=broad` to run broader Level 0, each off by default" with its link
+to getting-started, now "sections 11 and 12". The block itself is unchanged. The archive
 section: `0.3.0` in both archives' names, the tag `v0.3.0`, the version line `manytalk 0.3.0 (image
 format 1, bytecode 2, runtime layout 10)`.
 
