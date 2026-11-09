@@ -142,7 +142,8 @@ from 0.1.0 on.
   `Plain` loop's flag-off median steps once, +1.79 % at WS-L2.1's merge (the arm of `Exec::Switch`
   in every mode's `step`, one more case in its outcome tree); `send_at::<Plain>` is unchanged. The
   fix attempt (flag off −1.48 %, `--level0`'s idle cost +0.20 points worse at the median) was
-  reverted by the brief's rule.
+  reverted by the brief's rule, then taken by the owner's decision D76: `Exec::Switch` is gone, its
+  work in `step`'s `Exec::Control` arm behind `M::CHAIN`.
 
 ### Changed
 

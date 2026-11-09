@@ -1566,7 +1566,8 @@ is; `docs/conformance.md`'s statement repeats it for them. The web tools need no
 ## Consequences
 
 - With the flag off nothing of `broad` runs: the flag-off dispatch, `Plain` and `InAttempt` are the
-  release's, and M9 does not close unless the baseline's rows hold at both layouts and D39's checks
+  release's (as built, `send_at::<Plain>` is identical and `step::<Plain>` is not; WS-P6.4's notes
+  and D76 below), and M9 does not close unless the baseline's rows hold at both layouts and D39's checks
   on the release machine (L.4). Under `--level0` (`restricted`) the `Level0Chain` mode is never
   entered, and the stage-7 gate and G.5's criteria are re-checked (L.4). Three slices change
   behaviour beside `broad`, each on purpose and measured (the review's finding 12): WS-L2.2's
@@ -1863,6 +1864,26 @@ G.5 (ii)'s 2 %, neither explained by the code's layout. So:
    `attemptsSnapshot` and the open chain's count in `processesSnapshot`, as R.1 now says. Adding
    them just before the release risks a data race on a diagnostics path for an observation nothing
    uses yet.
+
+## Owner decisions (D76, 2026-11-09)
+
+The owner, on WS-P6.4's result and the final go/no-go (L.5), answering "Keep, take the fix". What
+they were shown: the flag-off cost is one step of +1.79 % on the `Plain` loop at WS-L2.1's merge;
+`restricted`'s idle cost rises there from +1.08 % to +3.38 %; the reverted attempt reads −1.48 %
+flag off and −1.53 % under `--level0`, the idle cost's median +2.79 % → +2.99 % (the ratio of the
+two medians +3.12 % → +3.06 %); the look timed only `Plain`, so the 45 other flag-off rows at least
+3 % beyond 0.2.2's range are not explained by it; `idle-broad` has one row of six at +2.04 % at L1.
+So:
+
+1. **`broad` is kept**, off by default; the release is 0.3.0 (P.1).
+2. **WS-P6.4's attempt is taken**, against its brief's rule, on the owner's word: `Exec::Switch` is
+   gone and its work is in `step`'s `Exec::Control` arm behind `M::CHAIN`. Hold PF's numbers are
+   that tree's `Plain` loop; WS-P6.3 reads every row on the candidate.
+3. **G.5 (ii) is relaxed for this release alone**: `restricted`'s idle cost on the `Plain` loop, about
+   3 % against the 2 % limit, is accepted and published in 0.3.0's notes. L.5 (ii) and L.4 are read
+   with that exception. The limit stands for later releases; the JIT will change this path.
+4. **L.4's flag-off rows beyond their spread** are read by WS-P6.3 on the candidate and named in the
+   release's notes, not fixed.
 
 ## Implementation notes (M9.0)
 

@@ -25365,6 +25365,11 @@ flag-off cost back (−1.48 % of a +1.79 % step) but raises the idle cost's rati
 a point at the median. The cost is otherwise named, not paid back; the JIT will change this code
 path.
 
+**The owner's decision D76.** The attempt was taken, against the brief's rule (ADR-028, "Owner
+decisions (D76, 2026-11-09)"): the release's code carries `8b5b078d`'s change, and hold PF's numbers
+above are that tree's `Plain` loop. `restricted`'s idle cost of about 3 % against G.5 (ii)'s 2 % is
+accepted for this release alone and published; the flag-off rows are WS-P6.3's on the candidate.
+
 ## Commands
 
 ```
