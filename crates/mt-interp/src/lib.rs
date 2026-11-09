@@ -1032,9 +1032,6 @@ pub struct Interpreter {
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
     pub(crate) yield_requested: bool,
-    /// Set by `exec`'s `chain_barrier` when the chain closed before the instruction (ADR-028 B.5):
-    /// `step`'s `Exec::Control` arm then restores `pc` and the step count (`M::CHAIN` only).
-    pub(crate) level0_chain_switch: bool,
     /// Whether the operation this interpreter is re-executing for a process registered in a
     /// pending count waited again for a transaction-local grant (ADR-020 I.5; slice WS-A10.1):
     /// cleared before the re-executed bytecode or primitive runs, set when it registers anew
@@ -1197,7 +1194,6 @@ impl Interpreter {
             cache: send::Cache::new(),
             operations: invocations::OperationCache::default(),
             yield_requested: false,
-            level0_chain_switch: false,
             pending_renewed: false,
             level0_chain_fault: false,
             level0_chain_call: false,

@@ -99,6 +99,11 @@ enum Exec {
     /// back to it, and the process parks on `WaitReason::Checkpoint` under a `ReExecute` frame,
     /// executing the instruction again after the release.
     Level0Hold(mt_core::CheckpointId),
+    /// Broader Level 0's chain was resolved before the instruction and closed (ADR-028 B.5, D.1
+    /// step 3; slice WS-L2.1): the instruction is not executed, its `pc` goes back to it, and the
+    /// step answers `Step::ModeSwitch`, so that it executes again in the `Level0` mode — as
+    /// ordinary execution, every segment released.
+    Switch,
     /// Control transferred; the step result.
     Control(Step),
 }
@@ -159,17 +164,12 @@ pub(crate) fn step<M: Mode>(
             process.frames[fi].pc = pc as u32;
             return interp.level0_park_checkpoint(process, id);
         }
-        Exec::Control(step) => {
-            // ADR-028 B.5, D.1 step 3 (slice WS-L2.1; WS-P6.4 moved it here from an arm of its own):
-            // the chain was resolved before the instruction and closed, so the instruction is not
-            // executed, its `pc` goes back to it and `Step::ModeSwitch` executes it again in the
-            // `Level0` mode. Compiled away in every other mode (`M::CHAIN`).
-            if M::CHAIN && std::mem::take(&mut interp.level0_chain_switch) {
-                process.frames[fi].pc = pc as u32;
-                process.steps -= 1;
-            }
-            return step;
+        Exec::Switch => {
+            process.frames[fi].pc = pc as u32;
+            process.steps -= 1;
+            return Step::ModeSwitch;
         }
+        Exec::Control(step) => return step,
     }
     if std::mem::take(&mut interp.yield_requested) {
         return Step::Yield;
@@ -253,19 +253,15 @@ fn level0_barrier<M: Mode>(
 
 /// A barrier of the `Level0Chain` mode (ADR-028 D.1, I.1; slice WS-L2.1): the whole chain resolved
 /// before the instruction's first effect. Closed — every segment released —, the instruction
-/// executes again in the `Level0` mode (`level0_chain_switch`, read by `step`'s `Exec::Control`
-/// arm); a segment recovered, the frame stands at a rewind point and the instruction is abandoned
-/// (`Step::ModeSwitch`); a callee without an outcome is waited for and a hold parks, as the
-/// `Level0` mode's resolution does.
+/// executes again in the `Level0` mode ([`Exec::Switch`]); a segment recovered, the frame stands
+/// at a rewind point and the instruction is abandoned (`Step::ModeSwitch`); a callee without an
+/// outcome is waited for and a hold parks, as the `Level0` mode's resolution does.
 #[cold]
 #[inline(never)]
 fn chain_barrier(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process) -> Exec {
     use crate::level0_chain::ChainResolution as R;
     match interp.level0_chain_resolve(heap, process) {
-        R::Closed | R::Again => {
-            interp.level0_chain_switch = true;
-            Exec::Control(Step::ModeSwitch)
-        }
+        R::Closed | R::Again => Exec::Switch,
         R::Recovered => Exec::Control(Step::ModeSwitch),
         R::Wait(slot) => Exec::Level0Wait(slot),
         R::Hold(id) => Exec::Level0Hold(id),
