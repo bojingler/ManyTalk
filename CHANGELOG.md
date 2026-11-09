@@ -137,6 +137,12 @@ from 0.1.0 on.
   `--level0` at L0, +2.04 % on one row at L1. The table names, without judging, the flag-off rows
   beyond 0.2.2's range and `--level0`'s idle cost on the `Plain` loop. `level0_costs` gains
   `--dump-runs` and `--corpus-parts`.
+- Slice WS-P6.4 (ADR-028 L.4; D75), the bounded look at M9's flag-off cost: the six merges carrying
+  code over five placements (`benches/RESULTS.md`, "Where M9's flag-off cost came from"): the
+  `Plain` loop's flag-off median steps once, +1.79 % at WS-L2.1's merge (the arm of `Exec::Switch`
+  in every mode's `step`, one more case in its outcome tree); `send_at::<Plain>` is unchanged. The
+  fix attempt (flag off −1.48 %, `--level0`'s idle cost +0.20 points worse at the median) was
+  reverted by the brief's rule.
 
 ### Changed
 

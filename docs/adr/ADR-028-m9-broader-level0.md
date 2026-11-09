@@ -4278,3 +4278,49 @@ otherwise) and L.1's sections at L0 alone (L.3's two layouts bind the flag-off r
 slice's final code and documents (78c97250, 02:02:17–02:23:33 on 2026-11-09, under the measuring
 lock; the slice changes benches and documents only, so the suite's counts are the base's). No
 process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-P6.4 (ADR-028, 2026-11-09)
+
+**Slice WS-P6.4** (ADR-028 L.4; the owner's decision D75, "Bounded look first"): where M9's flag-off
+cost came from. The numbers are in `crates/mt-conformance/benches/RESULTS.md`, the section "Where
+M9's flag-off cost came from" (its heading does not name the §34.4 baseline). No code changed on the
+slice's final tree: the one fix attempt (`8b5b078d`) was reverted (`741457e4`) by the brief's rule.
+
+**Part 1, where** (holds PA and PB, the release machine, 2026-11-09 04:15 to 05:38, each `MEASURING`
+and `HOLD`, 60 s of quiet inside; the floors 2.16 % and 2.10 %): six commits (M9.0, WS-K12, WS-L2.1,
+WS-L2.4, WS-D9.2, WS-L2.3) at five placements (L0, L1, `placement-2`, `-3`, `-4`), `level0_costs
+--only idle --idle-rows plain --pads 0,2560`, medians of 5, each binary with its own image; thirty
+binaries do not fit one 60-minute hold (720 runs, about 70 minutes), so split by placement, never by
+commit, every commit in both holds (a departure by the brief's own clause). The flag-off median
+moves +0.19 % at WS-K12's merge, **+1.79 % at WS-L2.1's** (2 925.5 → 2 978.0 ms), −0.55 %, +0.19 %
+and +0.34 % at the rest: one step. `restricted`'s idle cost goes +1.16 % (M9.0), +1.08 % (WS-K12),
+**+3.38 %** (WS-L2.1), +3.40 %, +3.53 %, +2.80 % at the same step.
+
+**Part 2, why** (K12 against WS-L2.1, the same at all five placements): `send_at::<Plain>` is
+identical (1 344 bytes, 336 instructions, mnemonics equal); `step::<Plain>` grows from 7 252 to
+7 372 bytes (1 813 → 1 843 instructions): the arm of `Exec::Switch`, a variant WS-L2.1 added for the
+chain's mode switch and not behind `M::CHAIN`, and the reshaped decode tree over `Exec`'s
+discriminant that 16 of `step`'s exits reach (a taken `b.le` where K12 falls through a `b.gt`), plus
+moved cold blocks. No field offset moved; 64 page offsets and 28 stack slots differ. 13 or 14
+other `Plain` functions changed size (primitives and `mt_authority::barrier`'s accessors, −120 to
++40 bytes), not compared instruction by instruction, nothing claimed about them. WS-L2.1's other
+changes to `exec.rs` are behind `M::CHAIN`, compiled away in `Plain`. So ADR-028's statement that
+the flag-off dispatch is the release's holds for `send_at::<Plain>` and not for `step::<Plain>`,
+whose outcome tree has one more case. *Inference* (marked as one): the cost lies in that tree's
+shape on the exit path; the attempt below is what tested it.
+
+**Part 3, the one fix attempt** (`8b5b078d`): `Exec::Switch` removed, its work moved into `step`'s
+`Exec::Control` arm behind `M::CHAIN` through a flag `chain_barrier` sets, so that `Exec` has K12's
+variants (19 lines added, 12 removed, comments included; behaviour-preserving by construction, not
+run through the suite since it was reverted). Hold PF (08:06–08:36, floor 2.62 %; 5dcb45b7's five
+placements against the attempt's, alternating): flag off 3 001.0 → 2 956.5 ms (−1.48 %, ranges
+2 989–3 060 and 2 935–2 986 apart), under `--level0` 3 094.5 → 3 047.0 ms (−1.53 %), the idle cost
++2.79 % → +2.99 % (paired, median +1.00 points worse, 8 of 10 readings). The brief's rule keeps an
+attempt only if the flag-off median improves by 1 % or more and `restricted`'s idle cost gets no
+worse: the first held, the second did not, so it was reverted; the commit is on the branch for the
+owner.
+
+**Verification**: every command of holds PA, PB and PF exited 0 (the two floors above and 2.62 %;
+hold PF's quiet start waited out `mediaanalysisd` holding nothing). No code changed on the final
+tree, so `tools/docs_check.py` is the check (the brief). No process of the slice is left running and
+no lock of it is held.
