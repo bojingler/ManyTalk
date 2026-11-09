@@ -4457,5 +4457,5 @@ resolution; they are named as measured and stay the integrator's and the owner's
 item 3's exception for the release.
 
 **Verification**: `tools/baseline_check.py` green with and without `--with-benches`,
-`tools/docs_check.py` green, `scripts/check.sh` under the measuring lock (see the hand-back). No
+`tools/docs_check.py` green, `scripts/check.sh` green under the measuring lock on 0dc0a452. No
 process of the slice is left running and no lock of it is held.
