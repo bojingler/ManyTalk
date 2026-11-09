@@ -4362,3 +4362,38 @@ owner.
 hold PF's quiet start waited out `mediaanalysisd` holding nothing). No code changed on the final
 tree, so `tools/docs_check.py` is the check (the brief). No process of the slice is left running and
 no lock of it is held.
+
+## Implementation notes of slice WS-H5.3 (ADR-028, 2026-11-09)
+
+Slice WS-H5.3 (P.1, P.2; the owner's decisions D74, item 9, and D76) on main 5d0a0e92: the release
+candidate's version, 0.3.0, as WS-H4.1 set 0.2.2, with WS-H5.2's departures 3 and 4. Nothing runs
+differently but the version's strings: `manytalk --version` prints `manytalk 0.3.0 (image format 1,
+bytecode 2, runtime layout 10)` (P.2), `StagedConformance current version` answers `'0.3.0'`, and
+the help's first line names the series 0.3. Image format 1, bytecode 2 and runtime layout 10 are
+unchanged; the image changes with the statement's string, as expected.
+
+**What changed.** `Cargo.toml` and the workspace's 18 members in `Cargo.lock` (the dependency
+`id-set`'s own 0.2.2 is not ours); `StagedConformance`, its comments naming the heading "… of
+ManyTalk 0.3"; `Conformance-Statement`'s tests and comments; `crates/manytalk/tests/cli.rs` and
+`statement.rs`, `cli.rs`'s rustdoc; the tools' tests and `scripts/release-gate.sh`'s
+`release_version`, its comments and messages naming M9's release (commits of their own: WS-D's
+files); the development guide's version and gate rows, `docs/conformance.md`'s results example, gate
+paragraph, table row 8 and its test's description, getting-started's archive names; what the current
+statement leaves out in `docs/architecture.md` and `corpus/README.md`; `Conformance-LevelZero`'s
+package comment, its skip lines as history (none is left since WS-L2.3).
+
+**Left alone**, each naming 0.2.2 as history or as the integrator's for part B: `CHANGELOG.md`,
+`README.md`, `SECURITY.md`; the ADRs' records and `RESULTS.md`'s sections; `docs/roadmap.md` and
+`docs/history.md`; `CONTRIBUTING.md`'s list of the releases so far and of the ADRs accepted;
+`docs/architecture.md`'s section 8 on 0.2.2's baseline; `docs/adr/README.md`'s row of ADR-027; the
+earlier versions named beside 0.3.0 in the gate's rows of `docs/conformance.md` and
+`docs/development.md`, and `scripts/release-gate.sh`'s header.
+
+**Verification.** The release binary and its fresh image: the fixpoint over the whole corpus, 7091
+methods and 7978 blocks, 0 differences; the SUnit suite, 1857 tests each, none failing, under both
+executors: flag off 1727 passed and 130 skipped, `--level0` 1775 and 82, `--level0=broad` 1810 and
+47, WS-L2.3's table's. `scripts/release-gate.sh --dry-run` lists the twelve steps; step 8's shell,
+run from the script, passes on `Cargo.toml` and the version line and fails on `CHANGELOG.md`'s
+missing `## [0.3.0]` heading alone, part B's. `test_release_gate.py` (19) and `test_package*.py`
+(17) pass.
+
