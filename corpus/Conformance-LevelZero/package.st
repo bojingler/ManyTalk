@@ -60,10 +60,10 @@ stage-8 gate's checks beside the matrix — Level0SegmentTest (the tracking undo
 G.1's safety list, I.1's barriers under broad, B.4's bound) and new legs of Level0ProgressTest
 (a busy writer, B.7's handshake, one worker), Level0WorkloadTest (K.3's chain kinds and the
 interfering workload) and Level0DiagnosticsTest (the chain's counts, the predictor's reset).
-WS-D9.1 wrote them in M9's round 1 as skeletons: each skips first with the slices it waits for —
-'needs WS-L2.1 (ADR-028 O)' for the rows, WS-D9.2 beside it for the not-rows, WS-L2.3 where a leg
-needs the predictor's lessons or its reset —, and the slice that merges the last of them removes
-the line. Level0Fixture gained slowPure:, the callee whose segment runs on beside it. WS-D9.2
+WS-D9.1 wrote them in M9's round 1 as skeletons, each skipping first with the slices it waited
+for — 'needs WS-L2.1 (ADR-028 O)' for the rows, WS-D9.2 beside it for the not-rows, WS-L2.3 where a
+leg needed the predictor's lessons or its reset —, the slice that merged the last of them removing
+the line; no such line is left since WS-L2.3. Level0Fixture gained slowPure:, the callee whose segment runs on beside it. WS-D9.2
 (M9's round 2) filled the not-rows against the chain as built and removed their lines, added
 Level0Workload seed:kinds: (K.3's chain kinds, Level0WorkloadRun's stores, shared and recovered
 families) and Level0InterferenceWorkload (corpus choice: chains and writers over a few shared cells,
