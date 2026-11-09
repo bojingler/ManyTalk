@@ -23807,7 +23807,7 @@ bump: this tree's numbers are evidence. Rows (i) are the integrator's.
 | (i) | the stage-8 gate | every stage-8 row `passing` behind the flag, differential and trace checks clean | WS-D9.3's rehearsal on the release machine (the integrator's line); the Windows check: `scripts/stage8-gate.sh --seeds 50` on the owner's Windows machine, a git clone of 5dcb45b7 at 63 workers, every step passed, 300 rows, 1 985 s; soak under `broad` 1 033 tests, 986 passed, 0 failed, 47 skipped; fault-injection soak 237 of 237; differential 3 493 outcomes and 65 traces, none disagreeing; trace check 381 690 events | the integrator |
 | (ii) | L.4: the flag-off rows | within their recorded spread at both layouts; D39's three checks ≥ 8×, 7×, 5× cold | 233 of 537 values beyond 0.2.2's range, 45 of them by 3 % or more: the dispatch-bound Smalltalk rows 3 to 9 % slower, the shape of a `Plain` loop 2 to 5 % slower (next section); checks, cold: the doits' medians of 5 L0 9.66×, 8.90×, 5.37×, L1 9.80×, 8.62×, 5.38×; the gate's `scaling` figures 9.99×, 8.71× at L0 and 9.84×, 8.59× at L1 | named; L.4 binds on WS-P6.3's candidate |
 | (ii) | L.4: `restricted`'s G.5 criteria | (i) the 4-way ≥ 2×, the 8-way ≥ 3×; (ii) idle ≤ 2 % of `Plain`; (iii) thrash ≤ 1.5×, suppression visible; (iv) flag-off rows hold | (i) 4-way 3.13× (class) and 3.14× (instance), 8-way 5.14× and 5.13×, L0 (the kernels above); (ii) named below: over the placements 5dcb45b7's `restricted` cost on `Plain` reads median +2.85 % (+1.77 to +4.65 %), M9.0's median +0.88 % (−0.23 to +1.56 %); (iii) the thrash section: the thrash factor 0.99× to 1.02× over its six rows, against 1.5×; (iv) the flag-off rows: the next section | (i), (iii): held; (ii): named below; (iv): next section |
-| (ii) | `idle-broad` on G.1's kernels | within 2 % of `restricted` | `broad` against `restricted`: +2.04 % at the most, −12.48 % at the least (both layouts; the two rows at n = 2 of L0 read `restricted` in its slow mode, below) | held |
+| (ii) | `idle-broad` on G.1's kernels | within 2 % of `restricted` | `broad` against `restricted`: −12.48 % at the least (the n = 2 rows of L0 read `restricted` in its slow mode, below), +1.55 % at the most at L0 and +2.04 % at L1 on one row (n = 8, instance: 200 against 196 ms) | held at L0 (+1.55 %); at L1 one row of six at +2.04 %, at the bench's ms resolution |
 | (ii) | `idle-broad` on the `Plain` loop | within 2 % of `restricted` | `broad` − `restricted` −0.75 to +0.66 % over the three sizes at both layouts | held |
 | (ii) | `thrash-broad`, 15 workers | ≤ 1.5× the flag off, suppression visible | `broad` 1.00× of the flag off on 15 workers; reference 1.02×, `restricted` 1.01× as its control; 12 recoveries by interference, about 9 990 sends suppressed | held |
 | (iii) | the win, published, not required | the `segment` section's 4-way ≥ 2× and 8-way ≥ 3× on 15 workers | 4-way 3.08×, 8-way 4.99× (s = 1, ivars; decisive rows again: L0 3.09× and 5.45×, L1 2.98× and 5.34×); `restricted` about 1.0× | expected reached |
@@ -24036,8 +24036,8 @@ between the sends; ms and `broad` against `restricted`:
 
 The rows read `restricted`'s and `broad`'s times beside each other: the cost of `broad` over
 `restricted` on these kernels, where neither has a store between the sends to chain, is at most
-+2.04 %, and the n = 2 rows of L0 read `broad` faster only because `restricted` is in the slow mode
-of watch item 3 there.
++1.55 % at L0 and, on one row of L1 (n = 8, instance, 200 against 196 ms), +2.04 %, and the n = 2
+rows of L0 read `broad` faster only because `restricted` is in the slow mode of watch item 3 there.
 
 The dispatch-bound `Plain` loop with no candidate taken, `--ways 0` (Hold LD), the three sizes of
 the environment, both layouts:

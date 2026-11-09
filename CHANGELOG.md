@@ -133,10 +133,10 @@ from 0.1.0 on.
   0.3: broader Level 0 behind `--level0=broad`" and "M9's flag-off rows on round 2's tree
   (5dcb45b7)". The n-way kernel with stores between the sends reaches 3.08× (4-way) and 4.99×
   (8-way) on 15 workers under `--level0=broad`, about 1.0× under `--level0`; `thrash-broad` runs
-  at 1.00× of the flag off with the site's suppression visible, `idle-broad` within 2 % of
-  `--level0`. The table names, without judging, the flag-off rows beyond 0.2.2's range and
-  `--level0`'s idle cost on the `Plain` loop. `level0_costs` gains `--dump-runs` and
-  `--corpus-parts`.
+  at 1.00× of the flag off with the site's suppression visible, `idle-broad` at most +1.55 % of
+  `--level0` at L0, +2.04 % on one row at L1. The table names, without judging, the flag-off rows
+  beyond 0.2.2's range and `--level0`'s idle cost on the `Plain` loop. `level0_costs` gains
+  `--dump-runs` and `--corpus-parts`.
 
 ### Changed
 

@@ -4002,18 +4002,19 @@ published. In short, on 5dcb45b7, L0 unless stated: the win expected and reached
 3.08× (decisive rows 3.09× at L0, 2.98× at L1), 8-way 4.99× (5.45×, 5.34×); `thrash-broad` 1.00× of
 the flag off on 15 workers (criterion 1.5×; reference 1.02×, `restricted` 1.01× as its control),
 suppression visible (12 recoveries by interference, about 9 990 candidacies suppressed);
-`idle-broad` within 2 % of `restricted` on the kernels (−12 % to +2.0 %, its two n = 2 rows reading
-`restricted` in its slow mode) and on the `Plain` loop (−0.75 to +0.66 %); D39's checks hold at both
-layouts (the doits' medians of 5: 9.66×, 8.90×, 5.37× at L0, 9.80×, 8.62×, 5.38× at L1; the gate's
-`scaling` 9.99×, 8.71×). **L.4 and G.5's (ii) are named, with no verdict here** (the integrator's
-ruling of 22:10): 233 of the 537 values beside 0.2.2's lie beyond its range, 45 by 3 % or more (the
-dispatch-bound Smalltalk rows 3 to 9 % slower, the `Plain` loop with the flag off 2 to 5 % slower
-than 0.2.2's through e4b4bfb); `restricted`'s idle cost on the `Plain` loop reads over G.5's 2 % in
-19 of the 24 readings by section, layout, size and hold, and over five placements 5dcb45b7's median
-+2.85 % (+1.77 to +4.65 %) against M9.0's +0.88 % (−0.23 to +1.56 %), their ranges not overlapping,
-so the layout alone does not explain it; the cause is not established (the owner's steer of 22:29:
-nothing beyond the queued runs; reading G.5 (ii) over placements is the owner's decision with the
-table). L.4 binds on the candidate after the version's bump, so these are evidence.
+`idle-broad` within 2 % of `restricted` on the kernels (−12.5 % to +1.55 % at L0, the n = 2 rows
+reading `restricted` in its slow mode, and at L1 one row of six at +2.04 %, 200 against 196 ms) and
+on the `Plain` loop (−0.75 to +0.66 %); D39's checks hold at both layouts (the doits' medians of 5:
+9.66×, 8.90×, 5.37× at L0, 9.80×, 8.62×, 5.38× at L1; the gate's `scaling` 9.99×, 8.71×). **L.4 and
+G.5's (ii) are named, with no verdict here** (the integrator's ruling of 22:10): 233 of the 537
+values beside 0.2.2's lie beyond its range, 45 by 3 % or more (the dispatch-bound Smalltalk rows 3
+to 9 % slower, the `Plain` loop with the flag off 2 to 5 % slower than 0.2.2's through e4b4bfb);
+`restricted`'s idle cost on the `Plain` loop reads over G.5's 2 % in 19 of the 24 readings by
+section, layout, size and hold, and over five placements 5dcb45b7's median +2.85 % (+1.77 to +4.65
+%) against M9.0's +0.88 % (−0.23 to +1.56 %), their ranges not overlapping, so the layout alone does
+not explain it; the cause is not established (the owner's steer of 22:29: nothing beyond the queued
+runs; reading G.5 (ii) over placements is the owner's decision with the table). L.4 binds on the
+candidate after the version's bump, so these are evidence.
 
 **Each watch item answered** (the brief; RESULTS.md's "The watch items"):
 
