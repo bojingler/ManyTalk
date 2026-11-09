@@ -4403,3 +4403,59 @@ and 34 skipped under `--level0` and 82 passed under `--level0=broad` on both exe
 tests 470 with 3 skipped, the base's counts; the Windows targets compile and lint in its step.
 
 No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-P6.3 (ADR-028, 2026-11-09)
+
+Slice WS-P6.3 (O.2's WS-P6, round 3; the owner's decisions D74 and D76): 0.3.0's §34.4 baseline on
+the release candidate, main 9cf29e97 (the version 0.3.0 on D76's merge of WS-P6.4's fix), and the
+go/no-go rows on it. Measuring and documents only; no code changed. The sections are in
+`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.3: the §34.4 baseline (release candidate
+9cf29e97)", the one `tools/baseline_check.py` reads from now on, written as WS-P5.5's (`L0 (L1)`
+beside 0.2.2's), and "ManyTalk 0.3: the go/no-go rows on the release candidate (9cf29e97)", whose
+heading does not name the baseline. The records stay in the slice's scratch directory on the release
+machine (ADR-025 E).
+
+**The builds** (every binary a `git archive` of the commit in a tree of its own, its image built by
+its own binary): L0 the commit as Cargo builds it, L1 `-C metadata=placement-1` (checked by
+`tools/platform_study.py seed` to move `step::<Plain>`, from page offset 14 336 to 1 008), and for
+G.5 (ii) `placement-2`, `-3`, `-4`; SHA-256s and the code sections beside 0.2.2's candidate's in the
+section's table ("The builds").
+
+**The holds** (the release machine, 2026-11-09; the plan sent to the integrator before the first;
+each `MEASURING` and `HOLD`, 60 s of quiet inside, 300 s between holds): Part 1, WS-P5.5's four as
+H1 (11:32–12:25, floor 2.61 %), H2 (13:22–14:02, 3.10 %), H3 (14:07–14:34, 2.58 %), H4 (14:39–15:23,
+2.60 %); Part 2 in holds of its own, G1 (12:30–13:08, 2.27 %) and G2 (15:28–15:53, 3.28 %); every
+command exit 0, the marks and repeats in the section's table. H1's first start (10:17–10:32) found
+no quiet (the owner's video call); the chain then paused holding nothing, the integrator told at 45
+minutes, and H2's first start met `mediaanalysisd` (13:19), both handled by the protocol.
+
+**The checks** (D39, D46): the recorded `measured` numbers cold at L0 **9.40×, 8.43×, 5.35×**
+against 8×, 7×, 5× (L1, the reshuffle, 9.62×, 8.48×, 5.41×), warm 10.90×, 8.77×, 5.21×; 0.2.2's
+10.02×, 8.75×, 5.51×. `tools/baseline_check.py`: green without `--with-benches`, and with it on the
+release machine under the lock its rerun of the gate's scaling reads 9.61×, 8.34×, 5.40×, each
+passing.
+
+**The flag-off rows against 0.2.2's** (L.4, D76 item 4; "Rows beyond 0.2.2's range", the list): 184
+of 537 values lie beyond 0.2.2's range, 37 by 3 % or more (29 slower, 8 faster), every row named and
+none explained away beyond WS-P6.4's section for the `Plain` loop, which through e4b4bfb now reads
+0.978 to 1.002 of 0.2.2's at L0 and 1.003 to 1.014 at L1. D76 item 4 accepts them named.
+
+**The go/no-go rows on the candidate** (L.4, L.5, D76): `restricted`'s G.5 (i) 4-way 3.13× and 3.10×
+at L0 (3.15×, 3.14× at L1), 8-way 5.83× and 4.96× (5.88×, 5.04×); (ii) the idle cost on the `Plain`
+loop **+2.72 %**, the median of five placements (each placement's median of three sizes, +2.57 to
++3.67 %; all 15 readings median +2.86 %, +2.07 to +4.17 %), inside D76's about 3 % accepted for this
+release alone; (iii) the thrash factor 0.99× to 1.03×. `idle-broad` on G.1's kernels +0.37 to +2.72
+% of `restricted`, 2 of 12 rows over 2 % (n = 8, class, L0, 189 against 184 ms; n = 4, instance, L1,
+301 against 295 ms); on the `Plain` loop −1.23 to +0.42 %. `thrash-broad` on 15 workers 1.03× (L0)
+and 1.02× (L1) of the flag off (the binding reading), with the site's suppression visible in the
+section's table. `segment` on 15 workers: **4-way 3.05× (3.09× at L1), 8-way 4.84× (4.83×)**.
+
+**Departures**: none beyond the brief's own (G.5 (ii) over five placements, each with three
+environment sizes, medians of 5, each placement median of the sizes; `corpus` and the stream
+defaults not re-measured). Two `idle-broad` rows read just over L.5's 2 % at the bench's millisecond
+resolution; they are named as measured and stay the integrator's and the owner's to read with D76
+item 3's exception for the release.
+
+**Verification**: `tools/baseline_check.py` green with and without `--with-benches`,
+`tools/docs_check.py` green, `scripts/check.sh` green under the measuring lock on 0dc0a452. No
+process of the slice is left running and no lock of it is held.
