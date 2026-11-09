@@ -73,8 +73,8 @@ D37; the second ManyTalk 0.2, version `0.2.0`, ADR-022 M as the owner's decision
 the third ManyTalk 0.2.1, version `0.2.1`, at the end of the round "the platform levers",
 ADR-026 D (a) as the owner's decision D62 chose it; the fourth ManyTalk 0.2.2, version `0.2.2`,
 at the end of the round "the levers' follow-ups", ADR-027 E (a) as the owner's decision D69
-chose it; the fifth at M9's close, ManyTalk 0.3.0, version `0.3.0`, if `--level0=broad` is kept and
-0.2.3 if it is not, ADR-028 P.1 as the owner's decision D74, item 9, took it):
+chose it; the fifth at M9's close, ManyTalk 0.3.0, version `0.3.0`, ADR-028 P.1 as the owner's
+decisions D74, item 9, and D76 took it):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9; ADR-021 J.1, ADR-022
    K.4, ADR-028 N.4) passes on the release candidate with every step green: the stage-6 conformance

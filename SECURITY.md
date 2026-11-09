@@ -202,7 +202,8 @@ Only the current series is supported (the owner's decision D45, 2026-10-29).
 
 | Version | Supported |
 |---|---|
-| 0.2.x — `main`, from which ManyTalk 0.2 is cut (version `0.2.0`, ADR-022 M as the owner's decision D47 amends it; version `0.2.1`, ADR-026 D (a) as the owner's decision D62 chose it, whose archives replace 0.2.0's; version `0.2.2`, ADR-027 E (a) as the owner's decision D69 chose it, whose archives replace 0.2.1's) | yes: security fixes land on `main` and ship in the next 0.2.x archive |
+| 0.3.x — `main`, from which ManyTalk 0.3 is cut (version `0.3.0`, ADR-028 P as the owner's decision D74, item 9, took it) | yes: security fixes land on `main` and ship in the next 0.3.x archive |
+| 0.2.x — ManyTalk 0.2, the tags `v0.2.0`, `v0.2.1` and `v0.2.2` | no: its support ended with the cut of 0.3.0; upgrade to 0.3.x |
 | 0.1.x — ManyTalk 0.1, the tag `v0.1.0` | no: its support ended with the cut of 0.2.0; upgrade to 0.2.x |
 | the milestone states before 0.1 (M0–M6) | no |
 

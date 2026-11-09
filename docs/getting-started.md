@@ -949,7 +949,11 @@ the reference language's, with the flag or without (§21.4). What changes is whe
 methods of 100 µs or more each, separated by stores to the method's own objects or to shared cells
 that do not use their results yet, written as standard Smalltalk with nothing to change — Level 0
 adds no syntax, pragma or message (ADR-028 A.6). The doit above is that shape. How much it gains is
-measured, not assumed; a win is published and not required (ADR-028 L.1, L.2, L.5).
+measured, not assumed, and a win is published, not required (ADR-028 L.1, L.2, L.5): on the release
+machine's 15 workers four such sends of 100 µs, each followed by one store to the method's own
+object, run 3.05× faster than without the flag and eight run 4.84× faster, where `--level0` gains
+about 1.0×, its first store waiting for the first send (`crates/mt-conformance/benches/RESULTS.md`,
+"ManyTalk 0.3: the go/no-go rows on the release candidate").
 **What does not gain:** loops and collections — a block the compilers do not inline (`do:`,
 `collect:`, `select:`, `inject:into:`, `detect:`, `timesRepeat:`, a block passed as an argument)
 ends the chain where it is created, so most collection code ends its chain at its first block, while
@@ -960,8 +964,9 @@ sent it and `box at: 1 put: 12000 factorial` waits for its send (H.1); and work 
 atomic:`, where nothing speculates and which closes the chain first (I.4). The attempts themselves
 are section 11's: a callee reads only immutable data and its own allocations, never storage the
 continuation may write or borrowed storage (ADR-022 B.2; ADR-028 G.4, I.3). The corpus's own code is
-expected to gain little — slice WS-C9.1's review found no such shape in it —, and what the corpus
-costs under the flag is measured, not assumed (L.2). A send whose segments keep being recovered by
+expected to gain little — slice WS-C9.1's review found no such shape in it —, and its own tests
+run 8 to 9 % longer under the flag, measured, not assumed (L.2). A send whose segments keep being
+recovered by
 other processes' writes is left alone at its own site after a few recoveries, the method's other
 sends going on speculating (§26.3; ADR-028 J.4, slice WS-L2.3); fallback is inline execution, never
 displaced (§26.3; J.3).

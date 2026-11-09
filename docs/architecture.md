@@ -1838,8 +1838,12 @@ layout 10 stay (P.2). Slice M9.0 declared the vocabulary — the form `Level0For
 chain's fourteen counts in `RuntimeDiagnostics levelZero` —, slice WS-L2.1 built the chain, its
 checkpoints arrived at and its counts counted, and slice WS-L2.4 its resources and row 6's path.
 The oracle gains a trace check beside the differential one (K; slice WS-D9.2), the §34.4 baseline
-stays the flag-off one, and `broad` is kept, off by default, when the stage-8 gate passes and no
-harm is measured, its win published but not required (L.5; D74, item 2).
+stays the flag-off one, and `broad` is kept, off by default, its win published but not required
+(L.5; D74, item 2; D76). On 0.3.0's release candidate (slice WS-P6.3) the `segment` kernels of 100
+µs bodies on 15 workers read 3.05× for four sends and 4.84× for eight where `restricted` reads about
+1.0×; `broad`'s idle cost lies within 2 % of `restricted`'s on ten of G.1's twelve kernel rows,
++2.03 % and +2.72 % on the other two, and `thrash-broad` reads 1.03× of the flag off with the site's
+suppression visible.
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
@@ -1955,12 +1959,15 @@ follow-ups (ADR-027): the release machine", "…: the owner's Windows machine" a
 (slices WS-P5.2, WS-P5.3 and WS-P5.4), each lever against the round's base over two code layouts,
 data, not checks; and "ManyTalk 0.2.2: the §34.4 baseline (release candidate 1fdd6443)" (slice
 WS-P5.5), every category on 0.2.2's release candidate at both layouts with D39's checks, the last
-section naming the baseline, which step 5 reads (ADR-027 E (a)). M9's measuring passes add three:
-"M9's pass 1: the flag-off rows on the M9.0 base and `level0_costs`' new sections (50e1f07f)" (slice
-WS-P6.1), and on round 2's merged tree (slice WS-P6.2) "ManyTalk 0.3: broader Level 0 behind
-`--level0=broad`" with the go/no-go table of ADR-028 L.5 and "M9's flag-off rows on round 2's tree
-(5dcb45b7)", none of them naming the baseline, which step 5 reads on the candidate after the
-version's bump (slice WS-P6.3).
+section naming the baseline until M9's (ADR-027 E (a)). M9's measuring passes add six: "M9's pass 1:
+the flag-off rows on the M9.0 base and `level0_costs`' new sections (50e1f07f)" (slice WS-P6.1); on
+round 2's merged tree (slice WS-P6.2) "ManyTalk 0.3: broader Level 0 behind `--level0=broad`" with
+the go/no-go table of ADR-028 L.5 and "M9's flag-off rows on round 2's tree (5dcb45b7)"; "Where M9's
+flag-off cost came from" (slice WS-P6.4), none of them naming the baseline; and on 0.3.0's release
+candidate after the version's bump (slice WS-P6.3) "ManyTalk 0.3: the §34.4 baseline (release
+candidate 9cf29e97)", every category at both layouts with D39's checks, the last section naming the
+baseline, which step 5 reads (ADR-028 L.3), and "ManyTalk 0.3: the go/no-go rows on the release
+candidate (9cf29e97)", whose heading does not.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

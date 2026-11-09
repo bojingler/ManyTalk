@@ -26429,6 +26429,12 @@ flag off, `broad` against `restricted`:
 | 2560 | L0 | 2 970 | 3 056 | 3 028 | 2.90 % | 1.95 % | **-0.92 %** (-2.78 to -0.20 %) |
 | 2560 | L1 | 2 971 | 3 077 | 3 039 | 3.57 % | 2.29 % | **-1.23 %** (-3.02 to -0.16 %) |
 
+**The integrator's reading of the `restricted` − off column.** It is a second reading of G.5 (ii),
+not the one G.5 (ii) is read on: `restricted` and the flag off beside `broad` in Hold G2, six cells
+over the three sizes at L0 and L1. It reads +2.90 to +4.72 %, median +3.5 %, against G1's +2.72 %,
+the median of five placements. D76's "about 3 %" has a spread of a point or more between sessions
+and placements, and the release's notes give both readings.
+
 **`thrash-broad` (fallback progress under `broad`)** (Hold G1): 2 500 chains of four 100 µs
 segments, each writing a cell of its own and then reading a cell a writer `Task` writes
 continuously, the 15-worker row binding (L.5, the integrator's reading fixed before the
