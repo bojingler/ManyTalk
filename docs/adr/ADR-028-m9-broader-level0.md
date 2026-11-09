@@ -4397,3 +4397,9 @@ run from the script, passes on `Cargo.toml` and the version line and fails on `C
 missing `## [0.3.0]` heading alone, part B's. `test_release_gate.py` (19) and `test_package*.py`
 (17) pass.
 
+`scripts/check.sh` green under the measuring lock on 45158068 (09:49–10:11), the final tree but for
+this paragraph: the workspace's tests 1242 passed and 6 ignored, `Conformance-LevelZero` 48 passed
+and 34 skipped under `--level0` and 82 passed under `--level0=broad` on both executors, the tools'
+tests 470 with 3 skipped, the base's counts; the Windows targets compile and lint in its step.
+
+No process of the slice is left running and no lock of it is held.
