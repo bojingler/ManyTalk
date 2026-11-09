@@ -1543,9 +1543,10 @@ placeholders by M9.0):
 | `level0ResetPredictor` (new) | `RuntimeDiagnostics class >> resetLevelZeroPredictor` (corpus choice) | every worker's predictor records forgotten and the shared table emptied (J.4 item 3); answers `nil` | never | diagnostics | Diagnostic / Guard |
 
 No application primitive is added, and no primitive changes its category. `attemptsSnapshot` lists
-a Level 0 attempt with its slot's segment state (`#open`, `#released`, `#recovering`), and
-`processesSnapshot` a process's open chain as a count; `lifecycle.*` shows nothing (§4.16.7's second
-treatment, ADR-022 N.3).
+a chain's slots as Level 0 attempts, as for `restricted`; a slot's segment state (`#open`,
+`#released`, `#recovering`) and `processesSnapshot`'s open chain as a count, which this section
+first promised, were not built (WS-L2.1's departure 8) and are left for later (the owner's D75;
+nothing depends on them); `lifecycle.*` shows nothing (§4.16.7's second treatment, ADR-022 N.3).
 
 **R.2 Runtime-internal checkpoints** (each before or after an effect, never inside one; ADR-011 A.1
 rule 5): **`#level0Validated`** (the owner, after the whole-chain validation, before the first
@@ -1809,8 +1810,7 @@ Corpus choices, marked where they appear and open to the owner's taste without c
 the checkpoint names `#level0Validated`, `#level0Published`, `#level0Recovered`; the record's new
 field names (R.1); `RuntimeDiagnostics resetLevelZeroPredictor`; `levelZeroMode`'s `#broad`; the
 test classes `LevelZeroPrefixTest`, `Level0SegmentTest`, `ConformanceLevel0ExhaustionTest`,
-`Example20Level0SuffixRecovery` and the workload `Level0InterferenceWorkload`; the segment states of
-`attemptsSnapshot`.
+`Example20Level0SuffixRecovery` and the workload `Level0InterferenceWorkload`.
 
 ## Owner decisions (D74, 2026-11-08)
 
@@ -1846,6 +1846,23 @@ proposed", "All as recommended"). So:
     items to a later platform round; the Level 0 levers to a round after 0.3.0.
 
 The stream defaults and the corpus choices stand as listed above.
+
+## Owner decisions (D75, 2026-11-09)
+
+The owner, on WS-P6.2's go/no-go table (L.5) and the two questions put with it, each answered with
+its recommended option ("Bounded look first", "Amend ADR, build later"). The table's two costs, on
+main 5dcb45b7: the `Plain` loop with the flag off 2.0 % slower than M9.0 over five placements and 2
+to 5 % slower than 0.2.2 through e4b4bfb, and `restricted`'s idle cost a median of +2.85 % against
+G.5 (ii)'s 2 %, neither explained by the code's layout. So:
+
+1. **The go/no-go waits for one bounded look**: slice WS-P6.4 times M9's merges over five placements
+   to find which one carries the flag-off cost, explains it, and fixes it only if the change is
+   small; otherwise the cost is shipped named. The owner sees the result before the release gates,
+   and `broad`'s fate is decided then (L.5). `broad` stays on main until that decision.
+2. **R.1's two snapshot observations are left for later**: a slot's segment state in
+   `attemptsSnapshot` and the open chain's count in `processesSnapshot`, as R.1 now says. Adding
+   them just before the release risks a data race on a diagnostics path for an observation nothing
+   uses yet.
 
 ## Implementation notes (M9.0)
 
