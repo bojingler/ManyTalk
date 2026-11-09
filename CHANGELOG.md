@@ -6,6 +6,13 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+### Added
+
+- The next round (the owner's decision D78): the Level 0 levers, the first of the rounds ADR-028
+  places after 0.3.0 — deferred references in heap slots of fresh owned storage, borrowed read-only
+  storage and owned reads under validation, cluster-aware helpers, adaptive precision: what would
+  open the corpus's loops and collections to Level 0. Its design first.
+
 ## [0.3.0] - 2026-11-10
 
 ManyTalk 0.3 (milestone M9): the reference language as in 0.2, restricted Level 0 behind `--level0`
