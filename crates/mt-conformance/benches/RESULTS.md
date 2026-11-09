@@ -23805,7 +23805,7 @@ bump: this tree's numbers are evidence. Rows (i) are the integrator's.
 |  | row | criterion | 5dcb45b7 | reads |
 |---|---|---|---|---|
 | (i) | the stage-8 gate | every stage-8 row `passing` behind the flag, differential and trace checks clean | WS-D9.3's rehearsal on the release machine (the integrator's line); the Windows check: `scripts/stage8-gate.sh --seeds 50` on the owner's Windows machine, a git clone of 5dcb45b7 at 63 workers, every step passed, 300 rows, 1 985 s; soak under `broad` 1 033 tests, 986 passed, 0 failed, 47 skipped; fault-injection soak 237 of 237; differential 3 493 outcomes and 65 traces, none disagreeing; trace check 381 690 events | the integrator |
-| (ii) | L.4: the flag-off rows | within their recorded spread at both layouts; D39's three checks ≥ 8×, 7×, 5× cold | 233 of 537 values beyond 0.2.2's range, 45 of them by 3 % or more: the dispatch-bound Smalltalk rows 3 to 9 % slower, the shape of a `Plain` loop 3 to 5 % slower (next section); checks, cold: the doits' medians of 5 L0 9.66×, 8.90×, 5.37×, L1 9.80×, 8.62×, 5.38×; the gate's `scaling` figures 9.99×, 8.71× at L0 and 9.84×, 8.59× at L1 | named; L.4 binds on WS-P6.3's candidate |
+| (ii) | L.4: the flag-off rows | within their recorded spread at both layouts; D39's three checks ≥ 8×, 7×, 5× cold | 233 of 537 values beyond 0.2.2's range, 45 of them by 3 % or more: the dispatch-bound Smalltalk rows 3 to 9 % slower, the shape of a `Plain` loop 2 to 5 % slower (next section); checks, cold: the doits' medians of 5 L0 9.66×, 8.90×, 5.37×, L1 9.80×, 8.62×, 5.38×; the gate's `scaling` figures 9.99×, 8.71× at L0 and 9.84×, 8.59× at L1 | named; L.4 binds on WS-P6.3's candidate |
 | (ii) | L.4: `restricted`'s G.5 criteria | (i) the 4-way ≥ 2×, the 8-way ≥ 3×; (ii) idle ≤ 2 % of `Plain`; (iii) thrash ≤ 1.5×, suppression visible; (iv) flag-off rows hold | (i) 4-way 3.13× (class) and 3.14× (instance), 8-way 5.14× and 5.13×, L0 (the kernels above); (ii) named below: over the placements 5dcb45b7's `restricted` cost on `Plain` reads median +2.85 % (+1.77 to +4.65 %), M9.0's median +0.88 % (−0.23 to +1.56 %); (iii) the thrash section: the thrash factor 0.99× to 1.02× over its six rows, against 1.5×; (iv) the flag-off rows: the next section | (i), (iii): held; (ii): named below; (iv): next section |
 | (ii) | `idle-broad` on G.1's kernels | within 2 % of `restricted` | `broad` against `restricted`: +2.04 % at the most, −12.48 % at the least (both layouts; the two rows at n = 2 of L0 read `restricted` in its slow mode, below) | held |
 | (ii) | `idle-broad` on the `Plain` loop | within 2 % of `restricted` | `broad` − `restricted` −0.75 to +0.66 % over the three sizes at both layouts | held |
@@ -25275,7 +25275,7 @@ records, and against "Rows beyond 0.2.2's range" above:
    same layout, under both executors ("The stack band's rows"), against the band's 1.90.
 5. **233 values lie beyond 0.2.2's range, 45 of them by 3 % or more** ("Rows beyond 0.2.2's range"):
    the dispatch-bound Smalltalk rows (round trips, futures, the fork-join loops, `gc_costs`' serial
-   and burst rows, strings) read 3 to 9 % slower, which is the shape of a `Plain` loop 3 to 5 %
+   and burst rows, strings) read 3 to 9 % slower, which is the shape of a `Plain` loop 2 to 5 %
    slower; on the TM's rows, a `var` class variable write, rewritten and committed (2 000 × 1 000)
    (added, ns: L0 (L1)) +18.2 %; an owned read (3 000 × 1 000) (added, ns: L0 (L1)) +17.4 %; a
    read-version extension at a read set of 1 / 8 / 64 (binding) +8.1 %; an ordinary write

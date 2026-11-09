@@ -4006,8 +4006,8 @@ suppression visible (12 recoveries by interference, about 9 990 candidacies supp
 `restricted` in its slow mode) and on the `Plain` loop (−0.75 to +0.66 %); D39's checks hold at both
 layouts (the doits' medians of 5: 9.66×, 8.90×, 5.37× at L0, 9.80×, 8.62×, 5.38× at L1; the gate's
 `scaling` 9.99×, 8.71×). **L.4 and G.5's (ii) are named, with no verdict here** (the integrator's
-ruling of 22:10): 226 of the 450 values beside 0.2.2's lie beyond its range, 43 by 3 % or more (the
-dispatch-bound Smalltalk rows 3 to 9 % slower, the `Plain` loop with the flag off 3 to 5 % slower
+ruling of 22:10): 233 of the 537 values beside 0.2.2's lie beyond its range, 45 by 3 % or more (the
+dispatch-bound Smalltalk rows 3 to 9 % slower, the `Plain` loop with the flag off 2 to 5 % slower
 than 0.2.2's through e4b4bfb); `restricted`'s idle cost on the `Plain` loop reads over G.5's 2 % in
 19 of the 24 readings by section, layout, size and hold, and over five placements 5dcb45b7's median
 +2.85 % (+1.77 to +4.65 %) against M9.0's +0.88 % (−0.23 to +1.56 %), their ranges not overlapping,
@@ -4018,26 +4018,23 @@ table). L.4 binds on the candidate after the version's bump, so these are eviden
 **Each watch item answered** (the brief; RESULTS.md's "The watch items"):
 
 1. *1. The `Plain` loop with the flag off*: from the placement run, over five placements each,
-   5dcb45b7 median 3 018 ms (3 002 to 3 052) against M9.0 2 958 (2 944 to 2 994), ratio 1.020;
-   through e4b4bfb L0 and L1 at 1.03 to 1.05 of 0.2.2's: slower beyond 0.2.2's range, L.4's on the
-   candidate.
-2. *2. `tm_costs`' two rows*: a binding's read-version extension at a read set of 8 is 27.39 (30.37)
-   ns at L0 (L1), +8.1 % beyond 0.2.2's range; a stripe's commit per further written location, 12.56
-   (13.17), inside it; `tm_costs@L1` unmarked at its first try here.
-3. *3. The n = 2 kernel*: on the merged tree under `restricted` (hold LA: 9 of 30 runs at L0; hold
-   LB: 6 of 10 at L0 and 1 of 10 at L1), not under `broad` in that mode (0 of 40; one L1 run at 658
-   ms with `helped` 4 001 is not this mode). What a slow run has: `helped` about 4 950 and `waited`
-   about 5 040 of its 10 000 attempts, where a fast one has about 2 050 and 7 500 (the continuation
-   ran one callee of each repetition itself), attempts and suppressions equal; which mode a process
-   takes is not established.
+5dcb45b7 median 3 018 ms (3 002 to 3 052) against M9.0 2 958 (2 944 to 2 994), ratio 1.020; through
+e4b4bfb L0 1.026 to 1.052 and L1 1.020 to 1.042 of 0.2.2's: slower beyond 0.2.2's range, L.4's on
+the candidate. 2. *2. `tm_costs`' two rows*: a binding's read-version extension at a read set of 8
+is 27.39 (30.37) ns at L0 (L1), +8.1 % beyond 0.2.2's range; a stripe's commit per further written
+location, 12.56 (13.17), inside it; `tm_costs@L1` unmarked at its first try here. 3. *3. The n = 2
+kernel*: on the merged tree under `restricted` (hold LA: 9 of 30 runs at L0; hold LB: 6 of 10 at L0
+and 1 of 10 at L1), not under `broad` in that mode (0 of 40; one L1 run at 658 ms with `helped` 4
+001 is not this mode). What a slow run has: `helped` about 4 950 and `waited` about 5 040 of its 10
+000 attempts, where a fast one has about 2 050 and 7 500 (the continuation ran one callee of each
+repetition itself), attempts and suppressions equal; which mode a process takes is not established.
 4. *4. `release`'s whole-chain validation share*: from the one-off timer build (Hold LC): 17 to 20
-   ns a validation, timers included, against 54 to 1 211 ns a release; its share 0.2 % at k = 8, w =
-   100, 6 % at k = 8, w = 1, about 23 % at k = 2, w = 1. These programs read nothing after their
-   first buffered write, so the validation has no read entry to validate.
-5. *5. F8*: the numbers do not ask for per-site drop lessons: drops per attempt are unchanged under
-   `broad` (19.4 % against 19.7 %, composed pass) and `broad` over `restricted` costs 1.01× and
-   1.00× on the suite's common tests and 1.09× on the soak's selection; drops per site are not
-   recorded, so F8's share is not separated.
+ns a validation, timers included, against 54 to 1 211 ns a release; its share 0.2 % at k = 8, w =
+100, 6 % at k = 8, w = 1, about 23 % at k = 2, w = 1. These programs read nothing after their first
+buffered write, so the validation has no read entry to validate. 5. *5. F8*: the numbers do not ask
+for per-site drop lessons: drops per attempt are unchanged under `broad` (19.4 % against 19.7 %,
+composed pass) and `broad` over `restricted` costs 1.01× and 1.00× on the suite's common tests and
+1.09× on the soak's selection; drops per site are not recorded, so F8's share is not separated.
 
 **The defaults (O.5)**, each left with its reason (B.4, B.7, J.4; the section's "The defaults"):
 `LEVEL0_CHAIN_ENTRIES` 4 096 and `LEVEL0_CHAIN_STEPS` 65 536 stay (no exhaustion, the widest chain's
@@ -4057,6 +4054,7 @@ is the pick's end, not the 65 536-step bound.
 otherwise) and L.1's sections at L0 alone (L.3's two layouts bind the flag-off rows; the
 `idle-broad` rows and the decisive `segment` rows at both layouts).
 
-**Verification**: every command of every hold exited 0; `scripts/check.sh` (the slice changes
-benches and documents only, so the suite's counts are the base's) — see the slice's progress file
-and the hand-back.
+**Verification**: every command of every hold exited 0, and `scripts/check.sh` is green on the
+slice's final code and documents (78c97250, 02:02:17–02:23:33 on 2026-11-09, under the measuring
+lock; the slice changes benches and documents only, so the suite's counts are the base's). No
+process of the slice is left running and no lock of it is held.
