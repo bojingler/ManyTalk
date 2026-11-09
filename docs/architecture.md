@@ -1946,7 +1946,12 @@ follow-ups (ADR-027): the release machine", "…: the owner's Windows machine" a
 (slices WS-P5.2, WS-P5.3 and WS-P5.4), each lever against the round's base over two code layouts,
 data, not checks; and "ManyTalk 0.2.2: the §34.4 baseline (release candidate 1fdd6443)" (slice
 WS-P5.5), every category on 0.2.2's release candidate at both layouts with D39's checks, the last
-section naming the baseline, which step 5 reads (ADR-027 E (a)).
+section naming the baseline, which step 5 reads (ADR-027 E (a)). M9's measuring passes add three:
+"M9's pass 1: the flag-off rows on the M9.0 base and `level0_costs`' new sections (50e1f07f)" (slice
+WS-P6.1), and on round 2's merged tree (slice WS-P6.2) "ManyTalk 0.3: broader Level 0 behind
+`--level0=broad`" with the go/no-go table of ADR-028 L.5 and "M9's flag-off rows on round 2's tree
+(5dcb45b7)", none of them naming the baseline, which step 5 reads on the candidate after the
+version's bump (slice WS-P6.3).
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

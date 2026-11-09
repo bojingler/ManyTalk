@@ -127,6 +127,16 @@ from 0.1.0 on.
   predictor afresh, as `manytalk test` does before each test's seed under the flag and
   `Conformance-LevelZero`'s tests at their start. A dropped callee at the frontier of a chain a
   primitive's barrier recovers is counted as a drop. With the flag off nothing changes.
+- Slice WS-P6.2 (ADR-028 L.1, L.3 to L.5), M9's measuring pass on round 2's tree: every row of
+  L.1 under the flag off, `--level0` and `--level0=broad`, the flag-off rows at both layouts against
+  0.2.2's, and the go/no-go table (L.5) for the owner, in `benches/RESULTS.md`'s sections "ManyTalk
+  0.3: broader Level 0 behind `--level0=broad`" and "M9's flag-off rows on round 2's tree
+  (5dcb45b7)". The n-way kernel with stores between the sends reaches 3.08× (4-way) and 4.99×
+  (8-way) on 15 workers under `--level0=broad`, about 1.0× under `--level0`; `thrash-broad` runs
+  at 1.00× of the flag off with the site's suppression visible, `idle-broad` within 2 % of
+  `--level0`. The table names, without judging, the flag-off rows beyond 0.2.2's range and
+  `--level0`'s idle cost on the `Plain` loop. `level0_costs` gains `--dump-runs` and
+  `--corpus-parts`.
 
 ### Changed
 

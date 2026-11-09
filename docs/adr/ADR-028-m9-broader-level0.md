@@ -3965,3 +3965,98 @@ rustdoc links to crate-private items, `SiteRecord` and `Lesson` (written as code
 green on 3b8f7ad7 (15:20–15:41), the final tree but for this paragraph.
 
 No process of the slice is left running and no lock of it is held.
+
+## Implementation notes of slice WS-P6.2 (ADR-028, 2026-11-09)
+
+Slice WS-P6.2 (O.2's WS-P6, round 2, size M): every row of L.1 under the three forms, the flag-off
+rows at both layouts against 0.2.2's section (L.3, L.4), `restricted`'s G.5 criteria (L.4), the
+stream defaults (B.4, B.7, J.4) and the go/no-go table (L.5) for the owner, on round 2's merged
+tree, main 5dcb45b7. No runtime or corpus code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`, the sections "ManyTalk 0.3: broader Level 0 behind
+`--level0=broad`" (L.1, the table, the watch items, the defaults) and "M9's flag-off rows on round
+2's tree (5dcb45b7)" (L.3, L.4, the holds), before "Commands"; neither heading names the §34.4
+baseline (ADR-022 G.1's rule), `tools/baseline_check.py` keeps reading 0.2.2's section, and M9's
+baseline is WS-P6.3's on the candidate after the version's bump (L.3). The records stay in the
+slice's scratch directory on the release machine (ADR-025 E).
+
+**What was built** (`crates/mt-conformance/benches/level0_costs.rs`, WS-P6's file): the option
+`--dump-runs FILE`, every timed run of the sections that go through `measure_forms` as a JSON line
+(section, row, executor, build, form, round, pad, the doit's answer with N.1's and R.1's counts, its
+bracket; written outside the timing), and `--corpus-parts`
+(`suite,fixpoint,soak,composed,workloads`, default all), so that the section can be taken in two
+holds. Beside them, for the measurement alone and never committed: the slice's scratch tools
+(WS-P6.1's, adapted) and a one-off timer build for watch item 4.
+
+**The holds** (the release machine, 2026-11-08 16:27 to 2026-11-09 01:23; each `MEASURING` and
+`HOLD`, a 60 s quiet start inside the hold, 300 s between holds): LA, LB, H1, LC, LD, H2, H3, H4,
+LE, LF (`hold.py --start-inside`; the floors 2.16 to 3.60 %; every command exit 0); the plan in the
+slice's `progress.md`, the table in the flag-off section's "The holds". A disturbance void (H3's
+first attempt, 21:24, macOS's XProtect remediators) restarted once; LE's quiet start failed twice
+(23:01–23:36, the desktop and then `mediaanalysisd` at about 300 % of a core, left alone); the
+integrator was told, the script then waited for `mediaanalysisd` holding nothing, and LE and LF ran
+at 23:50 and 00:32. Every command's marks and repeats are in the table.
+
+**The go/no-go table (L.5)** — the owner's, the Level 0 section's first table: (i) the stage-8 gate,
+the integrator's lines (WS-D9.3's rehearsal, the Windows check); (ii) no harm; (iii) the win,
+published. In short, on 5dcb45b7, L0 unless stated: the win expected and reached, `segment`'s 4-way
+3.08× (decisive rows 3.09× at L0, 2.98× at L1), 8-way 4.99× (5.45×, 5.34×); `thrash-broad` 1.00× of
+the flag off on 15 workers (criterion 1.5×; reference 1.02×, `restricted` 1.01× as its control),
+suppression visible (12 recoveries by interference, about 9 990 candidacies suppressed);
+`idle-broad` within 2 % of `restricted` on the kernels (−12 % to +2.0 %, its two n = 2 rows reading
+`restricted` in its slow mode) and on the `Plain` loop (−0.75 to +0.66 %); D39's checks hold at both
+layouts (the doits' medians of 5: 9.66×, 8.90×, 5.37× at L0, 9.80×, 8.62×, 5.38× at L1; the gate's
+`scaling` 9.99×, 8.71×). **L.4 and G.5's (ii) are named, with no verdict here** (the integrator's
+ruling of 22:10): 226 of the 450 values beside 0.2.2's lie beyond its range, 43 by 3 % or more (the
+dispatch-bound Smalltalk rows 3 to 9 % slower, the `Plain` loop with the flag off 3 to 5 % slower
+than 0.2.2's through e4b4bfb); `restricted`'s idle cost on the `Plain` loop reads over G.5's 2 % in
+19 of the 24 readings by section, layout, size and hold, and over five placements 5dcb45b7's median
++2.85 % (+1.77 to +4.65 %) against M9.0's +0.88 % (−0.23 to +1.56 %), their ranges not overlapping,
+so the layout alone does not explain it; the cause is not established (the owner's steer of 22:29:
+nothing beyond the queued runs; reading G.5 (ii) over placements is the owner's decision with the
+table). L.4 binds on the candidate after the version's bump, so these are evidence.
+
+**Each watch item answered** (the brief; RESULTS.md's "The watch items"):
+
+1. *1. The `Plain` loop with the flag off*: from the placement run, over five placements each,
+   5dcb45b7 median 3 018 ms (3 002 to 3 052) against M9.0 2 958 (2 944 to 2 994), ratio 1.020;
+   through e4b4bfb L0 and L1 at 1.03 to 1.05 of 0.2.2's: slower beyond 0.2.2's range, L.4's on the
+   candidate.
+2. *2. `tm_costs`' two rows*: a binding's read-version extension at a read set of 8 is 27.39 (30.37)
+   ns at L0 (L1), +8.1 % beyond 0.2.2's range; a stripe's commit per further written location, 12.56
+   (13.17), inside it; `tm_costs@L1` unmarked at its first try here.
+3. *3. The n = 2 kernel*: on the merged tree under `restricted` (hold LA: 9 of 30 runs at L0; hold
+   LB: 6 of 10 at L0 and 1 of 10 at L1), not under `broad` in that mode (0 of 40; one L1 run at 658
+   ms with `helped` 4 001 is not this mode). What a slow run has: `helped` about 4 950 and `waited`
+   about 5 040 of its 10 000 attempts, where a fast one has about 2 050 and 7 500 (the continuation
+   ran one callee of each repetition itself), attempts and suppressions equal; which mode a process
+   takes is not established.
+4. *4. `release`'s whole-chain validation share*: from the one-off timer build (Hold LC): 17 to 20
+   ns a validation, timers included, against 54 to 1 211 ns a release; its share 0.2 % at k = 8, w =
+   100, 6 % at k = 8, w = 1, about 23 % at k = 2, w = 1. These programs read nothing after their
+   first buffered write, so the validation has no read entry to validate.
+5. *5. F8*: the numbers do not ask for per-site drop lessons: drops per attempt are unchanged under
+   `broad` (19.4 % against 19.7 %, composed pass) and `broad` over `restricted` costs 1.01× and
+   1.00× on the suite's common tests and 1.09× on the soak's selection; drops per site are not
+   recorded, so F8's share is not separated.
+
+**The defaults (O.5)**, each left with its reason (B.4, B.7, J.4; the section's "The defaults"):
+`LEVEL0_CHAIN_ENTRIES` 4 096 and `LEVEL0_CHAIN_STEPS` 65 536 stay (no exhaustion, the widest chain's
+logs about 800 entries; `resolvedByBound` 0 under the reference executor, on 15 workers the pick
+ends of the writes rows); the predictor's sizes stay (nothing here measures them).
+
+**Findings for the integrator**: (1) `restricted`'s idle cost and the flag-off rows beyond 0.2.2's
+range, above, for L.4 on the candidate and the owner's table; (2) the `release` row k = 4, w = 100
+under the reference executor reads bimodally under `restricted` with equal counts (1.33 / 2.08 s,
+reproduced 7 of 10 in hold LE, `broad` unaffected), an effect the owner's steer leaves undug; (3)
+`resolvedByBound` counts both B.7 cases, the step bound and the parallel executor's pick end with a
+buffered write, so a large reading on 15 workers (about 6 000 of 28 000 releases a run in `release`)
+is the pick's end, not the 65 536-step bound.
+
+**Departures**: none from L.1 to L.5 beyond the integrator's rulings of 2026-11-08 22:10 and 22:29
+(the owner's steer) on G.5 (ii); `corpus` is taken in two holds (`--corpus-parts`, L.3's method
+otherwise) and L.1's sections at L0 alone (L.3's two layouts bind the flag-off rows; the
+`idle-broad` rows and the decisive `segment` rows at both layouts).
+
+**Verification**: every command of every hold exited 0; `scripts/check.sh` (the slice changes
+benches and documents only, so the suite's counts are the base's) — see the slice's progress file
+and the hand-back.
