@@ -406,7 +406,8 @@ class CommittedStage8PlanTests(unittest.TestCase):
     (ConformanceLevel0ExhaustionTest with the seven other rows' tests of §27.6.10) and E-33.6-20
     (Example20Level0SuffixRecovery) —, each running only under --level0=broad (level0, broad), the
     interleaving rows in the deterministic form, their tests skeletons linked by conformance_sync.py:
-    every row planned, none passing before the stage-8 gate records it (A.4, N.4)."""
+    every row planned until the release gate's first run over 1000 seeds (00e6d5a7) recorded it
+    passing (A.4, N.4)."""
 
     ROWS = ["E-33.6-20", "F-34.3-127", "F-34.3-128", "F-34.3-129", "F-34.3-130", "F-34.3-142",
             "R-23.7.5-01", "X-27.6.10-06"]
@@ -457,7 +458,7 @@ class CommittedStage8PlanTests(unittest.TestCase):
                                                         "class": "admission"})
                     self.assertNotIn("deterministic", row)
         self.assertEqual({r.id: r.status for r in reqs if r.stage == 8},
-                         {rid: "planned" for rid in self.ROWS})
+                         {rid: "passing" for rid in self.ROWS})
         prefix = "Conformance-LevelZero.LevelZeroPrefixTest>>"
         for rid in ("F-34.3-127", "F-34.3-128", "F-34.3-129", "F-34.3-130", "R-23.7.5-01"):
             self.assertEqual(plan[rid]["package"], "Conformance-LevelZero")

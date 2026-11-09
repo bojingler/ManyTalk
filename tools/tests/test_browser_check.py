@@ -1097,6 +1097,7 @@ class Level0HeldAssessmentTest(unittest.TestCase):
     def test_the_doit_binds_the_hold_to_its_owner(self):
         doit = bc.level0_held_doit("7")
         self.assertEqual(doit.count("["), doit.count("]"))
+        self.assertIn("| RuntimeDiagnostics resetLevelZeroPredictor. script := ScheduleScript named: ", doit)
         self.assertIn("script checkpoint: #level0Completed for: 'level0 7' occurrence: 1. ", doit)
         self.assertIn("script order: #level0Released7 before: #level0Completed. ", doit)
         self.assertIn("[ Array new: 1. Processor activeProcess name: 'level0 7'. Level0Fixture sumTo: 1000 ] future", doit)

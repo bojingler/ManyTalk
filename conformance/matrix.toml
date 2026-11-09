@@ -1520,7 +1520,7 @@ text = "whole-candidate validation followed by interference before suffix public
 source = "spec/foundation_specification.md:8513"
 stage = 8
 tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testWholeCandidateValidationDoesNotProtectTheSuffix"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-128"
@@ -1529,7 +1529,7 @@ text = "recovery preserving an already published ordinary prefix"
 source = "spec/foundation_specification.md:8514"
 stage = 8
 tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testRecoveryPreservesThePublishedPrefixAfterADrop", "Conformance-LevelZero.LevelZeroPrefixTest>>testRecoveryPreservesThePublishedPrefixAfterAnInterference"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-129"
@@ -1538,7 +1538,7 @@ text = "an already established read remaining valid despite a later write"
 source = "spec/foundation_specification.md:8515"
 stage = 8
 tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testAnEstablishedReadStaysValidDespiteALaterWrite"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-130"
@@ -1547,7 +1547,7 @@ text = "segment-wide coordination preserving ordinary exception semantics"
 source = "spec/foundation_specification.md:8516"
 stage = 8
 tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testACancellationDuringTheResolutionIsDeliveredAfterTheRelease", "Conformance-LevelZero.LevelZeroPrefixTest>>testAReleasedWriteStandsAfterAnOrdinaryException", "Conformance-LevelZero.LevelZeroPrefixTest>>testAWriterOfAReleasedLocationEndsWithItsWrites", "Conformance-LevelZero.LevelZeroPrefixTest>>testTheSameMethodInsideATransactionRollsBack"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-131"
@@ -1637,7 +1637,7 @@ text = "every exhaustion scenario in §27.6.10"
 source = "spec/foundation_specification.md:8526"
 stage = 8
 tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
-status = "planned"
+status = "passing"
 notes = "Re-staged 4 -> 8 (ADR-018 review): every scenario of §27.6.10 includes row 3 (stage 5) and row 6 (stage 8). Rows 1 and 2 passed at stage 2; rows 4, 5 and 7 are stage 4 as X-27.6.10-04, -05 and -07."
 
 [[requirement]]
@@ -2277,7 +2277,7 @@ text = "After an ordinary Level 0 effect is published → Preserve the irrevocab
 source = "spec/foundation_specification.md:7674"
 stage = 8
 tests = ["Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "X-27.6.10-07"
@@ -2476,7 +2476,7 @@ text = "Nontransactional Level 0 suffix recovery after an ordinary effect has be
 source = "spec/foundation_specification.md:8230"
 stage = 8
 tests = ["Examples-ProgrammingModel.Example20Level0SuffixRecovery>>testTheReferenceExecutionAnswersTheSame", "Examples-ProgrammingModel.Example20Level0SuffixRecovery>>testTheSuffixIsRecoveredAfterThePublishedBalance"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-21"
@@ -2614,7 +2614,7 @@ text = "Normative transition example: whole-candidate validation, published x :=
 source = "spec/foundation_specification.md:7146"
 stage = 8
 tests = ["Conformance-LevelZero.LevelZeroPrefixTest>>testTheNormativeTransitionExample"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "R-34.3-01"

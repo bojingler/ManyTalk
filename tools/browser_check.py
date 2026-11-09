@@ -170,9 +170,10 @@ no badge, no line, the transaction alone; and since slice WS-K12 (ADR-028 O.4) t
 `serve --level0=broad`, the mode `broad`: the badge and the line, which names the form
 (LEVEL0_LINE_BROAD) (assess_level0_rendering). (6) The live Level 0 leg
 (`attempts.level0`; ADR-022 N.3, F.4): against a server under `serve --level0` (which
-`tools/browser_legs.py` starts for `--attempts`, `SERVER_OPTIONS`) the owner starts a doit whose
-future, named `level0 <suffix>`, sends `Level0Fixture sumTo: 1000`, its attempt held at its
-completion (`#level0Completed`, a ScheduleScript bound to the owner's name) until
+`tools/browser_legs.py` starts for `--attempts`, `SERVER_OPTIONS`) the owner starts a doit that
+resets the predictor and whose future, named `level0 <suffix>`, sends `Level0Fixture sumTo: 1000`,
+its attempt held at its completion (`#level0Completed`, a ScheduleScript bound to the owner's
+name) until
 `#level0Released<suffix>` has been arrived at; the observer refreshes until the attempt is listed
 `issued` with its owner waiting on `level0`, and finds its record (the owner's pid and name, the
 method's class and selector, a slot, the counts 0), its row marked *Level 0* in the Kind column,
@@ -1852,17 +1853,21 @@ LEVEL0_WAIT_S = 20.0
 
 def level0_held_doit(suffix):
     """A speculative attempt of restricted Level 0 held at its completion (ADR-022 N.3's browser
-    leg, F.4's helper checkpoint), as Level0DiagnosticsTest holds one: a ScheduleScript binds the
-    first arrival at `#level0Completed` to the process named `level0 <suffix>` — a shell runs in
-    its owner's name (C.2) — and orders `#level0Released<suffix>` before it. The future named so
-    allocates first (a process issues attempts once its home region exists, C.1 item 3) and then
-    sends `Level0Fixture sumTo: 1000`, a candidate on a fresh server (the predictor suppresses a
-    send it saw overlap nothing four times, H.2): the attempt completes and is held there, the
-    owner waiting on it (`level0`), until some process arrives at `#level0Released<suffix>` (the
+    leg, F.4's helper checkpoint), as Level0DiagnosticsTest holds one. The doit first starts the
+    predictor afresh (ADR-028 R.1, as `Level0Case >> forgetPredictions` does): the release gate's
+    run on 00e6d5a7 found this send suppressed although no server had made it before, in every
+    run, what the session's own sends taught the predictor being the likely cause, and the reset
+    made it a candidate again. A ScheduleScript binds the first arrival at `#level0Completed` to
+    the process named `level0 <suffix>` — a shell runs in its owner's name (C.2) — and orders
+    `#level0Released<suffix>` before it. The future named so allocates first (a process issues
+    attempts once its home region exists, C.1 item 3) and then sends `Level0Fixture sumTo: 1000`:
+    the attempt completes and is held there, the owner waiting on it (`level0`), until some
+    process arrives at `#level0Released<suffix>` (the
     observer's workspace); then it is accepted and the future answers 500500. The doit waits for
     the future on the monotonic clock and, after a minute, uninstalls the script, which releases
     the hold."""
     return ("| script task until waited | "
+            "RuntimeDiagnostics resetLevelZeroPredictor. "
             f"script := ScheduleScript named: #heldLevel0{suffix}. "
             f"script checkpoint: #level0Completed for: 'level0 {suffix}' occurrence: 1. "
             f"script checkpoint: #level0Released{suffix}. "
