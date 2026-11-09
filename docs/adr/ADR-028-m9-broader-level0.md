@@ -1,6 +1,10 @@
 # ADR-028: M9 — broader Level 0 (stage 8) as a flagged experiment: segments over the continuation, private-storage tracking, coordinated release and recovery, the irrevocable prefix, progress, the oracle, and the follow-ups M8 and the levers' rounds left
 
-Status: Proposed (2026-11-07); its ten open questions decided as recommended on 2026-11-08 (D74,
+Status: Accepted (2026-11-09) as built, with the departures in its implementation notes and the
+amendments made at the merges (D77): `--level0=broad` kept, off by default (D76); ManyTalk 0.3.0
+released on 2026-11-10, verified by the release gate over 1000 seeds on the release machine and,
+from a `git clone`, on the owner's Windows machine ("Verification at the release" at the end).
+Proposed on 2026-11-07; its ten open questions decided as recommended on 2026-11-08 (D74,
 "Owner decisions" at the end); revised the same day after the independent review's fourteen findings
 and its re-check's five ("Review and revision" at the end). Written as the design round of milestone
 M9 by the owner's decision D73 ("Please go on.", 2026-11-07, after ManyTalk 0.2.2's release), as
@@ -4459,3 +4463,66 @@ item 3's exception for the release.
 **Verification**: `tools/baseline_check.py` green with and without `--with-benches`,
 `tools/docs_check.py` green, `scripts/check.sh` green under the measuring lock on 0dc0a452. No
 process of the slice is left running and no lock of it is held.
+
+## Verification at the release (integrator, 2026-11-10)
+
+The release's exit (P.3). The candidate's code is 9cf29e97's; the cut 00e6d5a7 added the documents,
+and 700b76a8 the gate's record and two fixes to test tools. Neither changes a crate, a corpus class,
+a script or a web asset.
+
+**The release machine.** `scripts/release-gate.sh --seeds 1000 --with-benches` on 00e6d5a7,
+4 h 48 min, 19 of its 21 steps passed: the stage-6 gate in 5 272 s (all 290 rows of stages 1 to 6),
+the stage-7 gate in 4 884 s (all 292 rows of stages 1 to 7), the stage-8 gate in 5 347 s (all 300
+rows of stages 1 to 8; the soak's 1033 tests over 1000 parallel seeds on 15 workers: 986 passed and
+47 skipped under `--level0=broad`, 951 and 82 under `--level0`, 903 and 130 with the flag off; the
+differential check of 400 workload runs, none disagreeing with the oracle; the trace check of
+381 690 events, 39 763 placed at releases), the fixpoint (7 091 methods, 7 978 blocks, 0
+differences), the statement under each form and executor, the baseline with its three checks (9.40×,
+8.43× and 5.35× cold at L0; the bench's rerun 9.26×, 8.72× and 5.41×), the quickstart, the version
+and the archive (9 732 009 bytes). The image's SHA-256 is 63dab64c…, WS-H5.3's.
+
+**The owner's Windows machine.** The same gate without `--with-benches`, from a `git clone` of
+00e6d5a7 (D52), at 47 test threads and 63 workers, 5 h 47 min, 19 of its 21 steps passed: the
+stage-6 gate in 6 448 s, the stage-7 gate in 6 139 s, the stage-8 gate in 6 759 s, all 300 rows, the
+fixpoint with the same counts, the archive (10 129 043 bytes).
+
+**The two steps that failed, the same on both machines, and in test tools alone.**
+
+1. *Step 7, `scripts/check.sh`*: `test_stage_plan.py`'s
+   `test_the_committed_plan_matches_the_committed_matrix` still pinned the stage-8 rows `planned`,
+   which step 1c had just recorded `passing`, as 36c8d8e2 found for the stage-7 rows at 0.2.0.
+2. *Step 4, the browser check's `--attempts` leg, its Level 0 part*: `Level0Fixture sumTo: 1000` was
+   never issued as an attempt, so the doit answered without being held. The predictor suppressed the
+   send on a server that had not made it before: in both gates and in 20 reruns of 20 on the gate's
+   binary, so not a flake. `Level0Case >> forgetPredictions` has reset the predictor since WS-L2.3
+   for the corpus's tests; the browser check's doit did not. With the reset (R.1) first the leg
+   passes, 10 reruns of 10; `Level0Kernels`' `sumTo:` was issued and held without it, so the
+   machinery works and the suppression is of that one method. A two-way set of the predictor whose
+   ways other methods' histories keep is the likely cause; it was not proven. The predictor is
+   advice (the integrator's ruling 4 on WS-L2.3): the suppressed send ran inline and answered 500500
+   in every run.
+
+700b76a8 pins `passing`, gives the doit the reset, and commits the gate's record unchanged (300 of
+311 rows passing). On 700b76a8 both steps passed on both machines: on the release machine all 13
+browser legs and `scripts/check.sh`, on the owner's Windows machine, from a fresh clone, the same.
+
+**The owner's decision at the release** (2026-11-09, D77: "Accept, publish" and "Accept and
+release"): this record accepted as built, with the departures in its slices' notes and the
+amendments made at the merges; `--level0=broad` kept, off by default; the idle-cost readings over
+their limits accepted for this release alone and published (L.5 (ii) on two of G.1's twelve kernel
+rows, +2.03 % and +2.72 % against `--level0`, which D76's exception did not cover, and the
+integrator's second reading of G.5 (ii), +2.90 to +4.72 %, median about 3.5 %, beside that
+exception's about 3 %); the two steps' reruns taken in place of two repeated gates; 0.3.0 tagged
+`v0.3.0` with both archives.
+
+**Follow-ups.** Section M's rows stand as `docs/roadmap.md`'s "After the first outcome" places them.
+Three more, all small:
+
+- The Level 0 levers' round: whether a method never sent can be left without a predictor record on a
+  worker whose two-way set other methods' histories keep, and how often that costs a speculation
+  (item 2 above; it changes no answer).
+- The next stage's plan test should not pin `planned` for the rows its own 1000-seed gate records;
+  it has now failed the same way at 0.2.0 and at 0.3.0.
+- Step 4's browser legs run in no gate before the release gate, so a slice that changes what a leg
+  relies on is found only there: the integrator runs the legs on the release candidate, before the
+  gates start.

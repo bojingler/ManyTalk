@@ -3371,8 +3371,8 @@ by segment in issue order, each under segment-wide coordination (D.3, E), and a 
 longer be justified is recovered to its issue's rewind point and re-executed inline, never
 published, while every segment released before it stays published (the irrevocable prefix,
 §23.7.3, D.5). The speculative callee is restricted Level 0's, unchanged. Its rows are the eight of
-stage 8, `planned` since slice WS-D9.1 linked their tests ("Stage 8 plan") and `passing` once
-the stage-8 gate over 1000 seeds ingests their runs under `--level0=broad`, both executors (the
+stage 8, `planned` since slice WS-D9.1 linked their tests ("Stage 8 plan") and `passing` since
+the stage-8 gate over 1000 seeds ingested their runs under `--level0=broad`, both executors (the
 release gate's step 1c, ADR-028 N.4); the oracle stays the reference executor without the flag
 (§34.2), `--reference --level0=broad` its deterministic form, and the committed projection is also
 checked on a trace recorder's log (K.2).
@@ -3405,8 +3405,8 @@ tests in their notes.
 Four things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
 ordinary Level 0 effect is published", `X-27.6.10-06`) is broader Level 0's, behind `--level0=broad`
 (ADR-028 F.2); rows 1 to 5, 7 and 8 pass at their stages, and `F-34.3-142` ("every exhaustion
-scenario"), whose tests are the eight rows' (F.3), therefore stays at stage 8, `planned` until the
-stage-8 gate records all eight passing. (2) **The withdrawn rows** are listed below by identifier
+scenario"), whose tests are the eight rows' (F.3), therefore stays at stage 8, `passing` since the
+stage-8 gate recorded all eight. (2) **The withdrawn rows** are listed below by identifier
 with the revision that withdrew them. (3) **Classes defined in the image** (ADR-021 C.3, C.8; D37,
 question 16): their `local`, `dynamic` and `once` bindings are served by facilities the declaration
 path allocates; their other class-side bindings hold only shareable data, and a class-side

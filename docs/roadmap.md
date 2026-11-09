@@ -35,6 +35,7 @@ and the production VM must agree on every row.
 | D74 | ADR-028's ten questions (the owner, 2026-11-08, on four questions: "Conformance + no harm", "Defer all three", "As proposed", "All as recommended"): one form, `broad`, behind `--level0=broad` beside `restricted`, bare `--level0` staying restricted (1); `broad` kept, off by default, when the stage-8 gate passes and the no-harm criteria hold, the win measured and published, not required, ADR-006's measured-win rule amended for stage 8 (2); §24 in its conservative form (3); heap-slot deferred references, borrowed storage under validation and speculation inside transactions deferred past M9, D40's placements of ADR-022's questions 10 to 12 changed (4–6); segment-wide coordination at every release (7); `R-23.7.5-01` as two segments (8); ManyTalk 0.3.0 at the close if `broad` is kept, 0.2.3 if not, the owner's Windows machine about 1 h 30 min at the end of round 2 and about 5 h 30 min for the release gate (9); the hand-overs as tabled, WS-L1.7 folded into M9 and WS-K12 with D73's two items and six beside them (10) | ADR-028 "Owner decisions (D74, 2026-11-08)" |
 | D75 | M9's go/no-go, the first answer (the owner, 2026-11-09, on WS-P6.2's table: "Bounded look first", "Amend ADR, build later"): `broad`'s fate waits for one bounded look at the flag-off cost and `restricted`'s idle cost, slice WS-P6.4, a fix only if small, otherwise the cost shipped named (1); R.1's segment state and chain count left for later (2) | ADR-028 "Owner decisions (D75, 2026-11-09)" |
 | D76 | M9's go/no-go, the final answer (the owner, 2026-11-09, on WS-P6.4's result: "Keep, take the fix"): `broad` kept, off by default, 0.3.0 (1); WS-P6.4's attempt taken against its brief's rule (2); `restricted`'s idle cost of about 3 % accepted for this release alone against G.5 (ii)'s 2 %, published (3); the flag-off rows beyond their spread read by WS-P6.3 on the candidate and named, not fixed (4) | ADR-028 "Owner decisions (D76, 2026-11-09)" |
+| D77 | ADR-028 accepted as built and M9 closed (the owner, 2026-11-09, on the two release gates' results: "Accept, publish" and "Accept and release"): `--level0=broad` kept, off by default, with the departures in ADR-028's implementation notes and the amendments made at the merges (1); the idle-cost readings over their limits — `--level0=broad` on two of G.1's twelve kernel rows, +2.03 % and +2.72 % against `--level0` where L.5's limit is 2 %, and a second reading of `--level0`'s idle cost, +2.90 to +4.72 %, median about 3.5 %, beside D76's exception of about 3 % — accepted for this release alone and published (2); the release verified by the release gate over 1000 seeds on the release machine and, from a `git clone`, on the owner's Windows machine, each passing 19 of its 21 steps on 00e6d5a7, the two others, which failed in test tools alone, passing on both machines on 700b76a8, which changes no product code; no full gate repeated (3); ManyTalk 0.3.0 tagged `v0.3.0` with both archives, replacing 0.2.2's (D45; ADR-028 P.4) (4). |
 | D73 | M9 started (the owner, 2026-11-07: "Please go on.", on the integrator's recommendation after 0.2.2's release): M9 Broader Level 0 (stage 8) is the next milestone, its design round first (ADR-028), which also places every follow-up recorded at M8's close (ADR-022, "Verification at M8's close") and in the levers' rounds (ADR-026, ADR-027) in a slice of M9 or defers it with its reason; two of them, the termination sweep reading the producer's child record inside the endpoint slab's lock against ADR-018 D.1's order (WS-K11's notes) and `ActorDiagnosticsTest` failing when it runs a second time in one image (WS-P2.3's notes), a fix slice in M9's first round; the performance questions (WS-L1.7's rows, fat LTO for the Windows build alone, the transaction rows both LTO forms slowed) left to a later round unless the design places them | this row; ADR-028 (to come) |
 | D72 | ADR-027 accepted as built (the owner, 2026-11-07: "Accept and release"): the heap's access path for Windows alone kept with D62's switch, thin and fat LTO not, with the departures in its slices' notes and the amendments made at the merges; the release verified by the release gate over 1000 seeds on the release machine and, from a `git clone`, on the owner's Windows machine; 0.2.2 tagged `v0.2.2` with both archives, replacing 0.2.1's (D45); the round's worktrees and merged branches, and the work directories and transfer folders on the owner's machine, removed after the release. Fat LTO for the Windows build alone (on the owner's machine `interp`'s mean at 0.760 / 0.754 of the base's): "Record for later", an open question for a later round, nothing designed or measured now | ADR-027 "Verification at the release" |
 | D71 | The holds' plan (the owner, 2026-11-06: "E5: 15 holds, ~9.8 h"), after `plan` put the sets with fat LTO's pairs at 24 holds on the owner's Windows machine and 6 on the release machine: on the owner's Windows machine A.1's guard commands at three rounds, the heap's own target rows over the thin group alone, D59's rows at three rounds and the data configurations at L0 alone — 15 holds, about 9.8 hours —; on the release machine the guard rows at three rounds — 5 holds, about 3.3 hours —; the levers' target rows at five rounds, the rules unchanged | ADR-027 "Owner decisions (D71, 2026-11-06)" |
@@ -98,7 +99,7 @@ and the production VM must agree on every row.
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | done (2026-10-28) |
 | [M8 Restricted Level 0](#m8-restricted-level-0-as-a-flagged-experiment) | 7 | L (ADR-022) | done (2026-11-02) |
-| [M9 Broader Level 0](#m9-broader-level-0-as-a-flagged-experiment) | 8 | L (ADR-028, Proposed) | in progress: design decided (D74, 2026-11-08), slice M9.0 |
+| [M9 Broader Level 0](#m9-broader-level-0-as-a-flagged-experiment) | 8 | L (ADR-028) | done (2026-11-10) |
 | M10 Extensions | 9 | — | after first outcome |
 
 ### M0 Foundation
@@ -2296,6 +2297,17 @@ it running as under `--level0` until WS-L2.1; the chain's declarations, checkpoi
 the placeholder `level0ResetPredictor`; the stage-8 vocabulary with an empty plan and the
 statement's lists split; the flag off and `--level0` unchanged.
 
+Done (2026-11-10). Rounds 1 and 2 built the chain (WS-L2.1), its resources and the injection point
+(WS-L2.4), the predictor's sites and the shared lessons (WS-L2.3), the eight stage-8 rows, the
+workloads, the recorder and the stage-8 gate (WS-D9.1 to WS-D9.3), the fix slice (WS-K12), the
+documents (WS-H5.1, WS-H5.2) and the measuring (WS-P6.1, WS-P6.2). Round 3 was the integrator's
+and the owner's: the go/no-go in two answers (D75 with WS-P6.4's bounded look, D76), the release
+candidate 9cf29e97 with the version 0.3.0 (WS-H5.3), its §34.4 baseline (WS-P6.3; D39's checks
+9.40×, 8.43× and 5.35× cold), and the release gate over 1000 seeds on both machines. ADR-028 was
+accepted as built on 2026-11-09 (D77) and ManyTalk 0.3.0 released on 2026-11-10, its archives
+replacing 0.2.2's (D45). The follow-ups stand in ADR-028's section M and "Verification at the
+release".
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022. Done
@@ -2368,13 +2380,22 @@ statement's lists split; the flag off and `--level0` unchanged.
   archives replacing 0.2.1's (D45); fat LTO for the Windows build alone is recorded for a later
   round. The round's worktrees and the work directories on the owner's machine were removed after
   the release.
-- **M9 Broader Level 0** (stage 8; started 2026-11-07, the owner's decision D73): segments and
-  recovery (§23), conditional views (§24), irrevocable prefix (§23.7.5), progress and fallback
-  (§26). Its design round first: [ADR-028](adr/ADR-028-m9-broader-level0.md) (Proposed, 2026-11-07;
-  its questions decided by D74, 2026-11-08) designs it as `--level0=broad` and places the follow-ups
-  recorded at M8's close and in the levers' rounds; a fix slice in its first round for two of them
-  (the termination sweep's lock order, `ActorDiagnosticsTest` run twice in one image) and six beside
-  them (WS-K12). The section above.
+- **M9 Broader Level 0** (stage 8; done 2026-11-10; the owner's decisions D73 and D77): segments
+  and recovery (§23), conditional views (§24), irrevocable prefix (§23.7.5), progress and fallback
+  (§26), as [ADR-028](adr/ADR-028-m9-broader-level0.md) built them behind `--level0=broad`, off by
+  default, which also placed the follow-ups recorded at M8's close and in the levers' rounds; a fix
+  slice in its first round for two of them (the termination sweep's lock order,
+  `ActorDiagnosticsTest` run twice in one image) and six beside them (WS-K12); ManyTalk 0.3.0. The
+  section above.
+- **The Level 0 levers' round** (not started; after 0.3.0, on the owner's word; ADR-028 M rows 1a,
+  1c, 1f and 1h, with G.4 and C.3): deferred references in heap slots of fresh owned storage,
+  borrowed read-only storage under validation, cluster-aware helpers, owned reads under
+  validation and adaptive precision: what would open the corpus's collections to Level 0.
+- **Level 0 inside transactions** (not started; ADR-028 M rows 1d and 2): speculation inside
+  transactions, with the finer recovery of closed children behind whole-outer-attempt retry.
+- **A platform round** (not started; ADR-028 M rows 3b and 4a to 4c): on Windows the workers spread
+  over the processor groups, fat LTO for the Windows build alone, and what LTO did to the release
+  machine's transaction rows.
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
   reference mode, ADR-011), broader native integration, public `become:`, parcels, persisted
   non-quiescent images, Linux VM, debugger edit/restart.

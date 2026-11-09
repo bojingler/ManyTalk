@@ -6,7 +6,7 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-11-09
+## [0.3.0] - 2026-11-10
 
 ManyTalk 0.3 (milestone M9): the reference language as in 0.2, restricted Level 0 behind `--level0`
 as in 0.2, and broader Level 0 (specification stage 8) behind `--level0=broad`, off by default; for
@@ -14,7 +14,11 @@ macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2
 10 as in 0.2. Built with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
 `manytalk-0.3.0-macos-arm64.tar.gz` and `manytalk-0.3.0-windows-x86_64.zip`, which replace 0.2.2's
 as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
-`corpus/`, `spec/` and the documents, each with its SHA-256 beside it.
+`corpus/`, `spec/` and the documents, each with its SHA-256 beside it. The release gate over
+1000 seeds ran on the release machine and, from a `git clone`, on the owner's x86_64 Windows
+machine: on 00e6d5a7 every step passed but two, which failed in test tools alone, and both
+passed on the fix, 700b76a8, which changes no product code (ADR-028, "Verification at the
+release").
 
 ### Added
 
@@ -62,6 +66,11 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   (9.62×, 8.48× and 5.41× at L1; 10.90×, 8.77× and 5.21× warm).
 - ADR-028, the design of M9 (the owner's decisions D73 to D76), and its implementation notes: thirty
   follow-ups of the earlier rounds placed, each in a slice of M9 or deferred with its reason.
+- ADR-028 accepted as built (the owner's decision D77): `--level0=broad` kept, off by default, the
+  departures in its slices' notes, the release verified by both release gates, their two steps
+  that failed in test tools alone rerun on the fix (ADR-028 "Verification at the release"); the
+  idle-cost readings over their limits accepted for this release alone; 0.3.0 tagged `v0.3.0`
+  with both archives.
 
 ### Changed
 
@@ -137,7 +146,8 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   placement), and +2.90 to +4.72 % in a second reading beside `--level0=broad` at two placements and
   three sizes of the environment. `--level0=broad`'s against `--level0`: within 2 % on ten of the
   twelve rows of G.1's kernels and +2.03 % and +2.72 % on the other two, at the bench's millisecond
-  resolution, and −1.23 to +0.42 % on the `Plain` loop.
+  resolution, and −1.23 to +0.42 % on the `Plain` loop. The readings over their limits are
+  accepted for this release alone (the owner's decision D77).
 - **The flag-off rows against 0.2.2's.** 184 of the 537 values the §34.4 baseline sets beside
   0.2.2's lie beyond 0.2.2's range, 37 of them by 3 % or more (29 slower, 8 faster, the largest in
   rows of a few nanoseconds over `tx_costs`' empty loop): each is named in

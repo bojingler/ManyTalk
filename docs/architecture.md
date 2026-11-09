@@ -1778,8 +1778,8 @@ candidate and the release tree, meet every criterion too: 3.1× and 5.1×, the i
 the release tree ("ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 3 …)" and "ManyTalk 0.2:
 the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
 
-**Broader Level 0: the chain** ([ADR-028](adr/ADR-028-m9-broader-level0.md), Proposed 2026-11-07,
-its questions decided by the owner on 2026-11-08, D74; slice M9.0 the vocabulary, slice WS-L2.1 the
+**Broader Level 0: the chain** ([ADR-028](adr/ADR-028-m9-broader-level0.md), accepted as built on
+2026-11-09, D77; slice M9.0 the vocabulary, slice WS-L2.1 the
 chain in `mt_interp::level0_chain`, slice WS-L2.4 its bookkeeping's reservation and the injection
 point, slice WS-L2.3 the predictor's sites in `mt_interp::level0_predictor`).
 Under `--level0=broad`, beside `restricted` and off by default (A.2), the speculative callee stays

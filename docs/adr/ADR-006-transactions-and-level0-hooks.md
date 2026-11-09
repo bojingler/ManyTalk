@@ -8,7 +8,9 @@ hooks" are Accepted and bind stages 1–4; "TL2-hybrid transactional memory", "C
 Evidence from spike `spikes/versioned-cell` recorded below. Since 2026-10-28 (D39) the transaction
 design is accepted as ADR-019 (2026-10-21) and ADR-020 (2026-10-23) built it; since 2026-11-02
 (D49, D53) "Level 0 staging" is accepted as ADR-022 built it: restricted Level 0 behind
-`--level0`, off by default, broader Level 0 M9's.
+`--level0`, off by default, broader Level 0 M9's; and since 2026-11-09 (D77) as ADR-028 built
+broader Level 0 behind `--level0=broad`, off by default, the measured-win sentence read for
+stage 8 as ADR-028 L.5's rule (D74, item 2).
 Date: 2026-10-17
 Spec: §3.3–3.4 (memory model), §4.11.5–4.11.6 (classification, grant classes), §4.16.5–4.16.7
 (transaction-local grants), §16–20 (transactions, witnesses, closed children), §21–26 (Level 0),
