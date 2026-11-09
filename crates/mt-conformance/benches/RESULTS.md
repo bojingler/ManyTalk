@@ -25282,6 +25282,89 @@ records, and against "Rows beyond 0.2.2's range" above:
    (`plain_write`) (binding) +6.9 % (watch item 2's two among them, this tree's numbers), and 2 rows
    faster. Each is named, none explained away.
 
+## Where M9's flag-off cost came from
+
+ADR-028 L.4, the owner's decision D75 ("Bounded look first"), slice WS-P6.4. WS-P6.2's sections
+above read `Plain` with the flag off 2.0 % slower than M9.0 over five placements (ranges apart) and
+`restricted`'s idle cost +2.85 % against M9.0's +0.88 %, and could not say why. This section locates
+the step over M9's six merges that carry code, compares the machine code across it, and records the
+one fix attempt. Its heading does not name the §34.4 baseline. The baseline of M9's close stays
+WS-P6.3's, on the candidate after the version's bump.
+
+**Method.** `level0_costs --runs 5 --idle-runs 5 --only idle --idle-rows plain --pads 0,2560` (the
+bench of `5f382f6e`, as WS-P6.2's hold LF), one reading a median of 5 of the `Plain` loop flag off
+and under `--level0`, each binary from a `git archive` of its commit in a tree of its own with its
+own image, the commits' binaries alternating run by run within a hold. Six commits (M9.0, WS-K12,
+WS-L2.1, WS-L2.4, WS-D9.2, WS-L2.3, the last = main's code since) at five placements: L0, L1 (`-C
+metadata=placement-1`), and `-C metadata=placement-2`, `-3` and `-4` (L1's flags otherwise): thirty
+binaries, 720 runs at about 5.9 s, about 70 minutes, more than the hold limit, so they were split by
+placement and never by commit, every commit in both holds: hold PA (L0, L1, placement-2;
+04:15–05:02, floor 2.16 %, 360 timed runs, 96 repeated, 85 kept marked) and PB (placement-3, -4;
+05:07–05:38, floor 2.10 %, 240 timed runs, 52 repeated, 43 kept marked). Ten readings per commit
+(five placements × two environment sizes); a step between neighbours counts at 1 % or more of the
+flag-off median, or with their ranges apart.
+
+| commit | `Plain` flag off, ms: median (range) | under `--level0`, ms | idle cost, % | flag-off median against the previous commit |
+|---|---:|---:|---:|---:|
+| M9.0's merge (`50e1f07f`) | 2 920.0 (2 900–2 968) | 2 960.5 (2 940–2 978) | +1.16 % (−0.13 to +2.17) | — |
+| WS-K12's merge (`4f15e502`) | 2 925.5 (2 906–2 950) | 2 960.5 (2 939–2 974) | +1.08 % (+0.37 to +2.10) | +0.19 % |
+| WS-L2.1's merge (the chain) (`0c22d5e7`) | 2 978.0 (2 943–3 000) | 3 068.0 (3 026–3 107) | +3.38 % (+1.80 to +4.23) | +1.79 % **step** |
+| WS-L2.4's merge (`293092f8`) | 2 961.5 (2 917–2 997) | 3 060.0 (3 039–3 077) | +3.40 % (+2.07 to +5.18) | −0.55 % |
+| WS-D9.2's merge (`b78d9f67`) | 2 967.0 (2 949–2 982) | 3 074.5 (3 051–3 093) | +3.53 % (+3.04 to +4.58) | +0.19 % |
+| WS-L2.3's merge (round 2's tree) (`5dcb45b7`) | 2 977.0 (2 957–3 023) | 3 054.5 (3 036–3 083) | +2.80 % (+0.93 to +3.60) | +0.34 % |
+
+**The step is WS-L2.1's merge alone**: flag off +1.79 % (2 925.5 → 2 978.0 ms median of ten
+readings), under `--level0` 2 960.5 → 3 068.0 ms (+3.63 %), the idle cost from +1.08 % to +3.38 %.
+Every other neighbouring pair is under 0.6 % with overlapping ranges (M9.0 → WS-K12 +0.19 %;
+WS-L2.4, WS-D9.2 and WS-L2.3 −0.55, +0.19, +0.34 %), so 5dcb45b7's flag-off cost of +1.95 % against
+M9.0 is essentially that one step. (A single-placement bisection in WS-P6.2's hold H3 read the
+flag-off step at WS-L2.3's merge; over five placements it does not lie there.)
+
+**The machine code across the step** (K12 → WS-L2.1 at each of the five placements, `nm` sizes and
+`objdump` of the functions, instruction by instruction, addresses normalised; `tools` of the slice).
+`send_at::<Plain>` is **identical**: 1 344 bytes, 336 instructions, the mnemonics the same at every
+placement. `step::<Plain>` is **not** the release's: 7 252 → 7 372 bytes, 1 813 → 1 843 instructions
+at every placement, and the difference is in its outcome decode: `Exec::Switch` — an `Exec` variant
+WS-L2.1 added for the chain's mode switch, whose arm is compiled into every mode's `step` — and the
+binary tree over `Exec`'s discriminant that 16 of `step`'s handler exits go through, reshaped around
+the extra case (the first compare now a taken `b.le` where K12 falls through a `b.gt`), plus moved
+cold blocks (the rest of the 59 inserted and 29 deleted instructions). Two `tbz` became `cbz` on
+bools after a barrier call; 64 data page offsets and 28 stack-slot numbers differ; no field offset
+of a process or interpreter structure moved. Reading WS-L2.1's diff of `exec.rs`, every other change
+is behind `M::CHAIN` and compiles away in `Plain` (`level0_barrier`, `chain_store`, the fault
+paths), so ADR-028's statement that the flag-off dispatch is the release's holds for
+`send_at::<Plain>` and not for `step::<Plain>`: its outcome tree has one more case. *Inference*: the
+step's cost is that tree's shape on the hot exit path of every instruction that ends through it (a
+taken branch where K12 had a fall-through and one more arm in the tree); that is what the fix
+attempt below moved. Besides `step::<Plain>`, 13 or 14 other functions monomorphised for `Plain`
+changed size across the step, by placement (primitives such as `inst_var_at_put`, and
+`mt_authority::barrier`'s slot and binding accessors, −120 to +40 bytes, most of them smaller);
+they were not compared instruction by instruction, and nothing is claimed about them.
+`restricted`'s step at the same merge is not separately explained here (the
+`Level0` send path changed shape with the chain; the owner's steer leaves `restricted`'s rows
+undug).
+
+**The one fix attempt (the brief's limit)**, commit `8b5b078d` on the branch: `Exec::Switch`
+removed, `step`'s `Exec::Control` arm restores the `pc` and the step count behind `M::CHAIN` (a flag
+`chain_barrier` sets), so that `Exec` has K12's variants: 19 lines added and 12 removed, comments
+included; intended to change no mode's behaviour (not run through the suite, since it was reverted).
+Measured in one more hold, PF (08:06–08:36, floor 2.62 %, 200 timed runs, 58 repeated, 54 kept
+marked; the five placements of 5dcb45b7's binaries against the five of the attempt, alternating,
+medians of 5, ten readings each; `step::<Plain>` 7 372 → 7 296 bytes, 1 824 instructions). Flag off
+**3 001.0 → 2 956.5 ms (−1.48 %, ranges 2 989–3 060 and 2 935–2 986 ms, apart)**, under `--level0`
+3 094.5 → 3 047.0 ms (−1.53 %), the idle cost +2.79 % → +2.99 % (paired over the ten readings the
+attempt reads a median of +1.00 points worse, 8 of 10). The ratio's reading depends on the
+statistic: over the same ten readings the mean of the costs goes +2.61 % → +3.29 % and the ratio
+of the two medians +3.12 % → +3.06 %; in time, `--level0` came down by as much as flag off. The
+brief's rule keeps an attempt only if
+the flag-off median improves by 1 % or more *and* `restricted`'s idle cost gets no worse: the first
+held, the second did not, so the attempt is **reverted** (commit `741457e4`), its commit left on the
+branch for the owner to read. What the owner should read: M9's flag-off cost is WS-L2.1's merge, one
+extra arm in the outcome decode of every mode's `step`; removing that arm brings most of the
+flag-off cost back (−1.48 % of a +1.79 % step) but raises the idle cost's ratio by about a fifth of
+a point at the median. The cost is otherwise named, not paid back; the JIT will change this code
+path.
+
 ## Commands
 
 ```
