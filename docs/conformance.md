@@ -154,7 +154,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
   "version": 1,
   "run": {
     "tool": "manytalk test --coverage",
-    "manytalk": "0.2.2",
+    "manytalk": "0.3.0",
     "image": "build/kernel.mtimage",
     "mode": "reference",
     "seed": 1,
@@ -3525,10 +3525,10 @@ M8's release, 0.2.0, slice WS-D8.2 added ADR-022 K.4's step 1b (the stage-7 gate
 results), step 3's statement legs with `--level0`, WS-E9.0's four browser legs and step 8's
 release version, 0.2.0 whether or not G.5 keeps the flag (the owner's decision D47); since slice
 WS-H3.1 step 8 expected 0.2.1, the platform levers' release (ADR-026 D (a), D62), and since slice
-WS-H4.1 it expects 0.2.2, the levers' follow-ups' release (ADR-027 E (a), D69); for M9's release
-slice WS-D9.3 added ADR-028 N.4's step 1c (the stage-8 gate on the results of steps 1 and 1b), step
-0's recorder build, step 3's legs under `--level0=broad` and step 5's unbracketed rerun — twelve
-steps:
+WS-H4.1 0.2.2, the levers' follow-ups' release (ADR-027 E (a), D69); for M9's release slice WS-D9.3
+added ADR-028 N.4's step 1c (the stage-8 gate on the results of steps 1 and 1b), step 0's recorder
+build, step 3's legs under `--level0=broad` and step 5's unbracketed rerun, and since slice WS-H5.3
+step 8 expects 0.3.0 (ADR-028 P.1, D76) — twelve steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
@@ -3588,7 +3588,7 @@ run should take about 4 to 4.5 hours (ADR-024 "Implementation notes of slice N2.
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | the release's version, `0.2.2` (ADR-027 E (a), the owner's decision D69; `0.2.1` before it, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.2.2]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.2.2]` heading — failing until the round sets the version (slice WS-H4.1) and cuts the section (ADR-021 G.6; ADR-027 E (a)), as J.1 intends | 60 s |
+| 8 | the release's version, `0.3.0` (ADR-028 P.1, the owner's decisions D74, item 9, and D76; `0.2.2` before it, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.3.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.2.2]` heading — failing until the round sets the version (slice WS-H4.1) and cuts the section (ADR-021 G.6; ADR-027 E (a)), as J.1 intends | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`; the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -3755,7 +3755,7 @@ and its limit, and creates nothing; that `--with-benches`, `--no-browser` and `-
 what J.1 says; that step 1b follows step 1 and reads its directory, step 1c follows step 1b and
 reads both directories (slice WS-D9.3), and step 3 runs the statement without the flag and under
 either form; that step 8's shell, run against a stand-in binary, `Cargo.toml` and
-`CHANGELOG.md` in a scratch tree, passes on `0.2.2` everywhere and fails on each of the three wrong;
+`CHANGELOG.md` in a scratch tree, passes on `0.3.0` everywhere and fails on each of the three wrong;
 that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does not
 offer is listed as not built yet; that no stub or guard is left; that the statement's filter selects
 the statement's tests; and that the session token never reaches a log — step 4's driver, run against

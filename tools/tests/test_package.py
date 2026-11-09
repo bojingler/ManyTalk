@@ -53,7 +53,7 @@ README = textwrap.dedent('''
     [CONTRIBUTING.md](CONTRIBUTING.md), [the history](docs/history.md) and
     [the guide](docs/development.md#commands).
 ''').lstrip("\n")
-VERSION_LINE = "manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 10)"
+VERSION_LINE = "manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 10)"
 
 STUB = textwrap.dedent('''
     #!/bin/sh
@@ -193,7 +193,7 @@ class PackageScriptTests(unittest.TestCase):
         repo = StubRepository(self.tmp, windows=False)
         result = repo.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        name = f"manytalk-0.2.2-{native_suffix()}"
+        name = f"manytalk-0.3.0-{native_suffix()}"
         archive = self.tmp / "out" / f"{name}.tar.gz"
         self.assertTrue(archive.is_file(), result.stdout)
         digest = (self.tmp / "out" / f"{name}.tar.gz.sha256").read_text(encoding="utf-8")
@@ -242,7 +242,7 @@ class PackageScriptTests(unittest.TestCase):
         repo = StubRepository(self.tmp, windows=True)
         result = repo.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        name = f"manytalk-0.2.2-windows-{architecture()}"
+        name = f"manytalk-0.3.0-windows-{architecture()}"
         archive = self.tmp / "out" / f"{name}.zip"
         self.assertTrue(archive.is_file(), result.stdout)
         self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), sorted([f"{name}.zip", f"{name}.zip.sha256"]),
