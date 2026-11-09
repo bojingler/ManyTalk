@@ -2100,7 +2100,7 @@ callback's unhandled-error report reaches the `Transcript` service instead of st
 `server.cancelConnection` cancels another tab's connection task through the cancellation
 capability the listener holds for it, reading nothing of that process; and since slice WS-E9.0
 `server.cancelEvaluation` cancels an evaluation through the session that started it. The
-staged-conformance statement lists the debugger among what 0.2 leaves out (row `R-21.1-08`).
+staged-conformance statement lists the debugger among what 0.3 leaves out (row `R-21.1-08`).
 
 *The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
 live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless
