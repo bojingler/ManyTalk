@@ -28,6 +28,11 @@ from 0.1.0 on.
   no-record candidacies are reported as two cases, a method classified without a predictor record
   (0.32 % of the suite's candidacies) and a record replaced later (2.79 % of the suite's, 18.6 % of
   the fixpoint's); nothing is fixed here.
+- Stage 2 of the Level 0 levers' study (slice WS-P7.4, ADR-029 A.5, A.6; D79, D80): the eager
+  prototype on a branch of its own, never merged, and its numbers in `RESULTS.md`. A.5's calibration
+  reads outcome (1) on the clock D80 weighted, so every ratio and verdict is computed on an
+  instrument A.5 calls defective; the verdicts differ with the denominator and go to the owner.
+  Nothing ships.
 
 ### Changed
 
