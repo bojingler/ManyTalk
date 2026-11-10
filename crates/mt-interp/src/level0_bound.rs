@@ -59,15 +59,18 @@
 //! [`report_from_env`], which `manytalk`'s `main` calls as its command returns, appends one line
 //! of JSON to the file `MANYTALK_LEVEL0_BOUND` names (standard error for `1` or `stderr`): the
 //! census's counts, or, under `--level0`, K row 6's no-record candidacies and, with
-//! `MANYTALK_LEVEL0_BOUND_TIMING=FILE` instead, A.3's timed run for `π`: the time inside
-//! primitives and collections, every other hook idle. `tools/level0_bound.py` reads the lines into
-//! A.3's table.
+//! `MANYTALK_LEVEL0_BOUND_TIMING=FILE` instead, A.3's timed run for `π`: a sampling thread reads,
+//! ten thousand times a second, whether the interpreter is inside a primitive or a collection —
+//! two relaxed flags the hot path writes, so that the timed run stays within a fraction of a per
+//! cent of the plain run, against the 2× a clock around every primitive would cost — and
+//! every other hook stays idle. `tools/level0_bound.py` reads the lines into A.3's table.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mt_authority::bound::{self, Event};
 use mt_authority::{AuthorityContext, SharedTables};
@@ -279,10 +282,6 @@ struct Recorder {
     no_record_sends: u64,
     no_record_consider: u64,
     no_record_classified: u64,
-    // The timed run (A.3's `π`).
-    prim_ns: u64,
-    gc_ns: u64,
-    gc_seen: u64,
 }
 
 impl Recorder {
@@ -309,9 +308,6 @@ impl Recorder {
             no_record_sends: 0,
             no_record_consider: 0,
             no_record_classified: 0,
-            prim_ns: 0,
-            gc_ns: 0,
-            gc_seen: 0,
         }
     }
 
@@ -466,6 +462,30 @@ impl Recorder {
     }
 }
 
+/// Whether the interpreter is inside a primitive's function (A.3's `π`, the timed run).
+static IN_PRIMITIVE: AtomicBool = AtomicBool::new(false);
+/// The timed run's samples: every one, inside a primitive, inside a collection.
+static SAMPLES: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+/// When the timed run's first step ran, and that its sampler is started.
+static TIMED_START: OnceLock<Instant> = OnceLock::new();
+
+/// The sampler: one reading of the flags per 100 µs, until the process ends.
+fn start_sampler() {
+    let _ = std::thread::Builder::new()
+        .name("level0-bound-sampler".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(Duration::from_micros(100));
+                SAMPLES[0].fetch_add(1, Ordering::Relaxed);
+                if mt_heap::LEVEL0_BOUND_IN_GC.load(Ordering::Relaxed) {
+                    SAMPLES[2].fetch_add(1, Ordering::Relaxed);
+                } else if IN_PRIMITIVE.load(Ordering::Relaxed) {
+                    SAMPLES[1].fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+}
+
 /// The census's configuration, read once from the environment; `MANYTALK_LEVEL0_BOUND`
 /// registers the barrier's hook.
 struct Config {
@@ -534,7 +554,14 @@ fn on_access(
 /// process's side stack brought up to date.
 pub(crate) fn step(interp: &Interpreter, heap: &Heap, process: &Process) {
     let cfg = config();
-    if cfg.census.is_none() && cfg.timing.is_none() {
+    if cfg.timing.is_some() {
+        // The timed run: the sampler starts at the first step; no lock on the hot path.
+        TIMED_START.get_or_init(|| {
+            start_sampler();
+            Instant::now()
+        });
+    }
+    if cfg.census.is_none() {
         return;
     }
     let mut guard = lock();
@@ -544,14 +571,7 @@ pub(crate) fn step(interp: &Interpreter, heap: &Heap, process: &Process) {
         recorder.flagged = interp.world.level0();
         recorder.world = Some(Arc::clone(&interp.world));
     }
-    if cfg.timing.is_some() {
-        let collections = heap.collections();
-        if collections != recorder.gc_seen {
-            recorder.gc_seen = collections;
-            recorder.gc_ns = heap.stats().total_pause.as_nanos() as u64;
-        }
-    }
-    if cfg.census.is_none() || recorder.flagged {
+    if recorder.flagged {
         return;
     }
     recorder.steps += 1;
@@ -745,20 +765,19 @@ pub(crate) fn no_record_consider() {
     }
 }
 
-/// `send_at`'s timer around a primitive's function (A.3's `π`): `None` unless the timed run.
+/// `send_at`'s flag around a primitive's function (A.3's `π`): set in the timed run alone.
 #[inline]
-pub(crate) fn prim_begin() -> Option<Instant> {
-    config().timing.is_some().then(Instant::now)
+pub(crate) fn prim_begin() {
+    if config().timing.is_some() {
+        IN_PRIMITIVE.store(true, Ordering::Relaxed);
+    }
 }
 
 /// [`prim_begin`]'s other half.
 #[inline]
-pub(crate) fn prim_end(begun: Option<Instant>) {
-    let Some(begun) = begun else { return };
-    let spent = begun.elapsed().as_nanos() as u64;
-    let mut guard = lock();
-    if let Some(recorder) = guard.as_mut() {
-        recorder.prim_ns += spent;
+pub(crate) fn prim_end() {
+    if config().timing.is_some() {
+        IN_PRIMITIVE.store(false, Ordering::Relaxed);
     }
 }
 
@@ -994,19 +1013,24 @@ impl Recorder {
         );
         out
     }
+}
 
-    /// The timed run's report (A.3's `π`).
-    fn timing_json(&self, label: &str) -> String {
-        let run_ns = self.started.map_or(0, |s| s.elapsed().as_nanos() as u64);
-        let mut out = String::from("{\"schema\":1,\"mode\":\"timing\",\"command\":");
-        json_str(label, &mut out);
-        let _ = writeln!(
-            out,
-            ",\"prim_ns\":{},\"gc_ns\":{},\"run_ns\":{}}}",
-            self.prim_ns, self.gc_ns, run_ns
-        );
-        out
-    }
+/// The timed run's report (A.3's `π`): the samples, inside a primitive, inside a collection, and
+/// the run's wall time from its first step.
+fn timing_json(label: &str) -> String {
+    let run_ns = TIMED_START
+        .get()
+        .map_or(0, |start| start.elapsed().as_nanos() as u64);
+    let mut out = String::from("{\"schema\":1,\"mode\":\"timing\",\"command\":");
+    json_str(label, &mut out);
+    let _ = writeln!(
+        out,
+        ",\"samples\":{},\"prim_samples\":{},\"gc_samples\":{},\"run_ns\":{run_ns}}}",
+        SAMPLES[0].load(Ordering::Relaxed),
+        SAMPLES[1].load(Ordering::Relaxed),
+        SAMPLES[2].load(Ordering::Relaxed),
+    );
+    out
 }
 
 /// Writes `text` to the destination `spec` names (`1` or `stderr`: standard error, else appended
@@ -1026,16 +1050,13 @@ fn emit(spec: &str, text: &str) {
 /// `manytalk`'s `main` calls this as its command returns: the report the environment asks for.
 pub fn report_from_env(label: &str) {
     let cfg = config();
-    if cfg.census.is_none() && cfg.timing.is_none() {
-        return;
+    if let Some(spec) = &cfg.timing {
+        emit(spec, &timing_json(label));
     }
     let mut guard = lock();
     let Some(recorder) = guard.as_mut() else {
         return;
     };
-    if let Some(spec) = &cfg.timing {
-        emit(spec, &recorder.timing_json(label));
-    }
     if let Some(spec) = &cfg.census {
         let text = if recorder.flagged {
             recorder.no_record_json(label)
@@ -1113,12 +1134,8 @@ mod tests {
         // Finishes the top record and reports the bits through the effects histogram's delta.
         let before = recorder.effects;
         recorder.finish_top(Some((n, 1)), steps);
-        for e in 0..32 {
-            if recorder.effects[e] != before[e] {
-                return (e as u64, 0);
-            }
-        }
-        panic!("no effects row changed");
+        let changed = (0..32).find(|&e| recorder.effects[e] != before[e]);
+        (changed.expect("an effects row changed") as u64, 0)
     }
 
     #[test]

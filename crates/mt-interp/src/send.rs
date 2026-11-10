@@ -651,12 +651,12 @@ impl Interpreter {
                 } else {
                     (false, 0)
                 };
-                // ADR-029 A.3 (`level0-bound`): the timed run's clock around the function.
+                // ADR-029 A.3 (`level0-bound`): the timed run's flag around the function.
                 #[cfg(feature = "level0-bound")]
-                let begun = crate::level0_bound::prim_begin();
+                crate::level0_bound::prim_begin();
                 let result = fun(self, heap, process, &call);
                 #[cfg(feature = "level0-bound")]
-                crate::level0_bound::prim_end(begun);
+                crate::level0_bound::prim_end();
                 let method = self.scratch[mark];
                 // ADR-028 B.5 (slice WS-L2.1): a barrier of the chain met inside the function —
                 // a refusal meant for a transaction, a conflict, a retry, noted by the faults'

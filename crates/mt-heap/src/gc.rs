@@ -105,6 +105,12 @@ pub(crate) enum Cause {
     Requested,
 }
 
+/// Whether a collection is running (ADR-029 A.3, `level0-bound` only): the timed run's sampler
+/// counts its time among `π`'s collections, apart from the primitives'.
+#[cfg(feature = "level0-bound")]
+pub static LEVEL0_BOUND_IN_GC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Collection statistics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GcStats {
@@ -1028,6 +1034,8 @@ impl SharedHeap {
         lent: &[&WorkerSlot],
         cause: Cause,
     ) {
+        #[cfg(feature = "level0-bound")]
+        LEVEL0_BOUND_IN_GC.store(true, Ordering::Relaxed);
         let started = Instant::now();
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
@@ -1124,5 +1132,7 @@ impl SharedHeap {
         stats.censuses += u64::from(censused);
         drop(stats);
         self.collections.fetch_add(1, Ordering::Release);
+        #[cfg(feature = "level0-bound")]
+        LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
     }
 }
