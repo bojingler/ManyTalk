@@ -1,0 +1,4 @@
+# No loop unrolling in this spike: the forms' fast paths must be compared one iteration at a time
+# (LLVM unrolls only the loops whose body has no call, which would bias the baseline).
+[build]
+rustflags = ["-C", "llvm-args=-unroll-count=1"]

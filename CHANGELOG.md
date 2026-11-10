@@ -62,6 +62,10 @@ from 0.1.0 on.
   allocation bounded by it, off by default. A limit below what the image needs is a usage error
   naming the image's size. A limit reached is what heap exhaustion is today: under a lease
   `ResourceExhausted`, in plain code the existing fatal error, never a panic.
+- The spike `spikes/gc-barrier` (slice WS-P8.3, ADR-031 K row 4): a first reading, on the release
+  machine alone, of what the collector's barrier forms cost as compiled code pays them, and of the
+  slow paths' latency as distributions ([its results](spikes/gc-barrier/RESULTS.md)). Numbers only:
+  no verdict and no recommended limit.
 
 ### Changed
 
