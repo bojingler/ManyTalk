@@ -26483,6 +26483,315 @@ self f2: 2. …`:
 | n = 8, s = 1 | L0 | 919 | 962 | 190 | 0.96× (0.82–0.96×) | **4.84×** |
 | n = 8, s = 1 | L1 | 922 | 978 | 191 | 0.94× (0.83–0.97×) | **4.83×** |
 
+## ManyTalk 0.3: the Level 0 levers' two-stage study
+
+Stage 1, the census (ADR-029 A.2 to A.4 and A.7, K row 6; slice WS-P7.1; the rules fixed by the
+owner's decision D79 before any number existed). What each lever of A.2's table could admit at most,
+read from one flag-off run of each program under the reference executor, seed 1, by the measuring
+build `level0-bound`, never shipped. **Every number here is a ceiling in interpreter steps over a
+program's work, never a bound on elapsed time** (A.1): a primitive is one step however long it runs,
+a collection is none, processes interleave in seeded quanta. A ceiling can say "do not build"; none
+can promise a win, which only ADR-029 J's measurement can.
+
+**How to read a table.** `W` is the program's steps. `f(L)` is the share of them inside at least one
+activation lever *L* admits, at any depth, each step counted once; `C = 1 / (1 − f)` the most *L*
+could give the program against the flag off at any number of workers, in steps. π is the share of
+the program's time inside primitives and collections, from one timed run. The close rule's value is
+`1 / (1 − f − π)`: a lever is closed when it is below 1.10 on the suite and on the soak's selection,
+and nothing else closes one (A.3). `broad`'s row is information and enters no rule; so are the rows
+`pure` (`E` empty, whatever follows it: A.3's "how much pure work is `seen` at once") and
+`borrowed-any-n` (the `borrowed` row read literally, without A.2's general exclusion of `seen` and
+`ret`; ADR-029's notes of the slice). The `D` columns count the *maximal* admitted activations:
+their number and their steps, by length.
+
+**What was run.** The release machine, 2026-11-10. The counts come from `manytalk` built with
+`--features level0-bound` from a `git archive` of d0b9922a in its own target directory (binary
+SHA-256 f3a48a25…, image 63dab64c…; every later change on the slice's branch is comments, the report
+tool, documents and the merge of WS-K13, whose changes reach no hook of the census), run by
+`tools/level0_bound.py run`. The suite is `manytalk test --reference --seed 1` whole: 1 857 tests,
+the 1 727 that pass being the forms' common tests of A.4 and 130 skipped; the soak's selection is
+`scripts/stage6-gate.sh`'s filters, one pass under the reference executor; the fixpoint is
+information only (A.3); the controls C1 to C3 and the targets K1 and K2 are `manytalk run` doits
+with 100 µs bodies (K3 to K5 are stage 2's, A.4). Two runs of each program agree to the step but the
+suite's, whose `W` moves by 0.014 % (its tests that wait on the clock). π comes from the one timed
+hold of the slice (02:47:06 to 02:50:01, both lock files, the integrator's approval): 60 s of quiet
+readings, the last 2.07 %, then one timed run per verdict program, none marked: the suite 30.4 s
+from its first step (readings 2.29 % before, 3.11 % after), the soak's selection 2.1 s (2.49 %, 3.63
+%). The build raises two relaxed flags, inside a primitive's function and inside a collection, and a
+sampling thread reads them about 6 500 times a second: π is the share of samples with either flag,
+21 995 of 197 571 on the suite (0.111: 18 142 in primitives, 3 853 in collections) and 3 898 of 13
+914 on the soak's selection (0.280: 2 284 and 1 614).
+
+**suite**: W = 1,218,109,659 steps, 97,353,353 activations (9,186,852 blocks by `value:`), 244,581
+not returned, 43,950 processes, 147 collections; π = 0.111 (timed run).
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.4171 | 1.72 | 2.12 | 12,497,661 | 12,381,693, 117,207,525 | 103,913, 55,427,023 | 12,055, 335,412,789 |
+| heap | 0.4252 | 1.74 | 2.16 | 12,864,389 | 12,748,008, 123,699,228 | 103,950, 55,456,003 | 12,431, 338,828,046 |
+| heap-blocks | 0.4964 | 1.99 | 2.55 | 11,836,068 | 11,700,918, 124,501,198 | 120,760, 66,199,190 | 14,390, 413,915,890 |
+| owned | 0.6137 | 2.59 | 3.64 | 9,257,329 | 9,003,414, 154,479,697 | 230,907, 138,720,638 | 23,008, 454,320,002 |
+| heap-owned | 0.6611 | 2.95 | 4.39 | 11,464,859 | 11,212,232, 163,415,981 | 227,759, 130,456,052 | 24,868, 511,402,084 |
+| borrowed | 0.4231 | 1.73 | 2.15 | 12,414,503 | 12,294,487, 117,318,813 | 107,021, 57,116,777 | 12,995, 340,982,540 |
+| pure (information) | 0.8436 | 6.40 | 22.20 | 9,661,770 | 9,544,333, 65,341,947 | 87,952, 55,926,951 | 29,485, 906,372,614 |
+| borrowed-any-n (information) | 0.4236 | 1.74 | 2.15 | 12,433,079 | 12,312,999, 117,433,645 | 106,958, 57,246,200 | 13,122, 341,354,944 |
+
+N shares of the pure work (`E` empty; maximal): store 0.8%, temp 12.3%, push 13.5%, drop 19.8%, ret
+38.1%, seen 15.5%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 48.3%, o 21.9%, wo 14.1%, w 12.0%, g
+1.4%, wog 1.0%, og 0.7%, l 0.4%.
+
+**soak**: W = 66,248,485 steps, 5,908,699 activations (1,031,581 blocks by `value:`), 9,656 not
+returned, 14,619 processes, 62 collections; π = 0.280 (timed run).
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.4893 | 1.96 | 4.34 | 330,071 | 322,849, 2,853,272 | 5,012, 2,538,552 | 2,210, 27,024,584 |
+| heap | 0.5058 | 2.02 | 4.67 | 337,389 | 330,046, 3,154,385 | 5,014, 2,540,542 | 2,329, 27,815,024 |
+| heap-blocks | 0.5209 | 2.09 | 5.03 | 388,243 | 380,783, 3,906,623 | 5,107, 2,611,119 | 2,353, 27,990,144 |
+| owned | 0.6219 | 2.64 | 10.21 | 243,750 | 234,722, 4,543,285 | 6,563, 3,314,628 | 2,465, 33,342,210 |
+| heap-owned | 0.6713 | 3.04 | 20.58 | 384,669 | 374,488, 6,204,257 | 7,500, 3,745,117 | 2,681, 34,521,138 |
+| borrowed | 0.5087 | 2.04 | 4.74 | 321,475 | 312,640, 2,904,463 | 6,590, 3,547,688 | 2,245, 27,246,156 |
+| pure (information) | 0.7282 | 3.68 | ∞ | 633,449 | 626,290, 4,551,589 | 3,296, 2,249,457 | 3,863, 41,441,485 |
+| borrowed-any-n (information) | 0.5099 | 2.04 | 4.76 | 317,453 | 308,842, 2,796,809 | 6,250, 3,464,162 | 2,361, 27,516,557 |
+
+N shares of the pure work (`E` empty; maximal): store 1.8%, temp 10.4%, push 25.6%, drop 23.2%, ret
+2.3%, seen 36.6%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 32.9%, o 23.0%, w 19.6%, wo 18.1%, g
+2.1%, l 1.3%, wog 1.3%, s 0.9%.
+
+**fixpoint**: W = 2,913,444,108 steps, 290,943,319 activations (51,905,026 blocks by `value:`),
+3,290,440 not returned, 7,094 processes, 55 collections; π: no timed run.
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.4890 | 1.96 | — | 25,460,813 | 24,027,894, 265,337,002 | 1,384,337, 910,814,192 | 48,582, 248,550,478 |
+| heap | 0.4935 | 1.97 | — | 26,848,871 | 25,415,952, 278,397,082 | 1,384,337, 910,814,192 | 48,582, 248,550,478 |
+| heap-blocks | 0.5372 | 2.16 | — | 27,191,403 | 25,814,321, 293,178,417 | 1,292,136, 860,629,421 | 84,946, 411,265,888 |
+| owned | 0.4923 | 1.97 | — | 25,572,427 | 24,139,087, 267,444,755 | 1,384,228, 911,030,026 | 49,112, 255,944,933 |
+| heap-owned | 0.5411 | 2.18 | — | 27,760,732 | 26,383,276, 296,940,835 | 1,291,980, 860,826,324 | 85,476, 418,660,343 |
+| borrowed | 0.7758 | 4.46 | — | 18,869,019 | 17,025,110, 335,265,542 | 1,738,002, 1,066,608,337 | 105,907, 858,231,861 |
+| pure (information) | 0.6176 | 2.62 | — | 52,114,697 | 50,703,054, 453,843,835 | 1,313,665, 885,243,650 | 97,978, 460,347,028 |
+| borrowed-any-n (information) | 0.8055 | 5.14 | — | 22,484,669 | 20,595,649, 389,146,192 | 1,779,335, 1,084,514,158 | 109,685, 872,997,011 |
+
+N shares of the pure work (`E` empty; maximal): store 0.8%, temp 48.9%, push 8.4%, drop 24.4%, ret
+2.3%, seen 15.2%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 59.5%, l 15.4%, w 9.6%, wo 5.4%, wl
+5.4%, o 3.5%, wlg 0.9%, lg 0.2%.
+
+**c1-inject**: W = 7,727,442 steps, 22,586 activations (5,533 blocks by `value:`), 323 not returned,
+4 processes, 0 collections; π: no timed run.
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.0148 | 1.01 | — | 1,417 | 1,319, 18,884 | 96, 70,016 | 2, 25,109 |
+| heap | 0.0149 | 1.02 | — | 1,487 | 1,389, 19,947 | 96, 70,016 | 2, 25,109 |
+| heap-blocks | 0.9881 | 83.85 | — | 2,510 | 1,412, 20,158 | 96, 70,016 | 1,002, 7,545,109 |
+| owned | 0.0189 | 1.02 | — | 1,527 | 1,411, 29,006 | 111, 81,807 | 5, 35,581 |
+| heap-owned | 0.9923 | 130.08 | — | 2,700 | 1,584, 30,493 | 111, 81,963 | 1,005, 7,555,581 |
+| borrowed | 0.0148 | 1.01 | — | 1,417 | 1,319, 18,884 | 96, 70,016 | 2, 25,109 |
+| pure (information) | 0.9928 | 138.81 | — | 3,092 | 2,985, 29,683 | 103, 75,884 | 4, 7,566,205 |
+| borrowed-any-n (information) | 0.0148 | 1.01 | — | 1,417 | 1,319, 18,884 | 96, 70,016 | 2, 25,109 |
+
+N shares of the pure work (`E` empty; maximal): store 0.0%, temp 1.2%, push 0.1%, drop 0.1%, ret
+98.3%, seen 0.2%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 65.9%, o 14.9%, wo 11.8%, w 5.8%,
+wog 1.3%, g 0.2%, og 0.1%, wg 0.0%.
+
+**c2-select**: W = 7,777,410 steps, 28,100 activations (6,027 blocks by `value:`), 323 not returned,
+4 processes, 0 collections; π: no timed run.
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.0147 | 1.01 | — | 1,429 | 1,331, 18,960 | 96, 70,016 | 2, 25,109 |
+| heap | 0.0148 | 1.02 | — | 1,499 | 1,401, 20,023 | 96, 70,016 | 2, 25,109 |
+| heap-blocks | 0.4990 | 2.00 | — | 2,022 | 1,424, 20,234 | 96, 70,016 | 502, 3,790,609 |
+| owned | 0.0188 | 1.02 | — | 1,544 | 1,428, 29,112 | 111, 81,807 | 5, 35,581 |
+| heap-owned | 0.5035 | 2.01 | — | 2,714 | 2,098, 32,587 | 111, 81,963 | 505, 3,801,081 |
+| borrowed | 0.0147 | 1.01 | — | 1,429 | 1,331, 18,960 | 96, 70,016 | 2, 25,109 |
+| pure (information) | 0.9928 | 139.71 | — | 3,093 | 2,986, 29,686 | 103, 75,230 | 4, 7,616,824 |
+| borrowed-any-n (information) | 0.0147 | 1.01 | — | 1,429 | 1,331, 18,960 | 96, 70,016 | 2, 25,109 |
+
+N shares of the pure work (`E` empty; maximal): store 0.0%, temp 1.2%, push 0.1%, drop 0.1%, ret
+0.1%, seen 98.5%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 60.2%, o 15.6%, wo 13.0%, w 9.9%,
+wog 1.0%, g 0.2%, og 0.1%, wg 0.0%.
+
+**c3-add**: W = 7,772,798 steps, 26,626 activations (3,528 blocks by `value:`), 323 not returned, 4
+processes, 0 collections; π: no timed run.
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.0147 | 1.01 | — | 1,428 | 1,330, 18,928 | 96, 70,016 | 2, 25,109 |
+| heap | 0.0148 | 1.02 | — | 1,498 | 1,400, 19,991 | 96, 70,016 | 2, 25,109 |
+| heap-blocks | 0.0148 | 1.02 | — | 1,521 | 1,423, 20,202 | 96, 70,016 | 2, 25,109 |
+| owned | 0.0188 | 1.02 | — | 1,544 | 1,428, 29,086 | 111, 81,807 | 5, 35,581 |
+| heap-owned | 0.0196 | 1.02 | — | 2,726 | 2,610, 34,609 | 111, 81,963 | 5, 35,581 |
+| borrowed | 0.0147 | 1.01 | — | 1,428 | 1,330, 18,928 | 96, 70,016 | 2, 25,109 |
+| pure (information) | 0.9841 | 62.93 | — | 5,119 | 4,013, 32,807 | 103, 75,300 | 1,003, 7,541,182 |
+| borrowed-any-n (information) | 0.0147 | 1.01 | — | 1,428 | 1,330, 18,928 | 96, 70,016 | 2, 25,109 |
+
+N shares of the pure work (`E` empty; maximal): store 0.0%, temp 1.2%, push 0.1%, drop 0.1%, ret
+0.1%, seen 98.5%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 56.0%, o 16.5%, wo 13.8%, w 12.4%,
+wog 1.1%, g 0.2%, og 0.1%, wg 0.0%.
+
+**k1-collect**: W = 7,771,896 steps, 25,545 activations (4,528 blocks by `value:`), 323 not
+returned, 4 processes, 0 collections; π: no timed run.
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.0147 | 1.01 | — | 1,416 | 1,318, 18,896 | 96, 70,016 | 2, 25,109 |
+| heap | 0.0148 | 1.02 | — | 1,486 | 1,388, 19,959 | 96, 70,016 | 2, 25,109 |
+| heap-blocks | 0.9822 | 56.07 | — | 2,509 | 1,411, 20,170 | 96, 70,016 | 1,002, 7,543,109 |
+| owned | 0.0188 | 1.02 | — | 1,525 | 1,409, 29,012 | 111, 81,807 | 5, 35,581 |
+| heap-owned | 0.9864 | 73.41 | — | 2,693 | 1,577, 30,479 | 111, 81,963 | 1,005, 7,553,581 |
+| borrowed | 0.0147 | 1.01 | — | 1,416 | 1,318, 18,896 | 96, 70,016 | 2, 25,109 |
+| pure (information) | 0.9928 | 139.61 | — | 3,093 | 2,986, 29,686 | 103, 75,300 | 4, 7,611,240 |
+| borrowed-any-n (information) | 0.0147 | 1.01 | — | 1,416 | 1,318, 18,896 | 96, 70,016 | 2, 25,109 |
+
+N shares of the pure work (`E` empty; maximal): store 0.0%, temp 1.2%, push 0.1%, drop 0.1%, ret
+0.1%, seen 98.5%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 70.0%, o 13.2%, w 9.0%, wo 6.5%, wog
+1.1%, g 0.2%, og 0.1%, wg 0.0%.
+
+**k2-store**: W = 7,722,817 steps, 21,538 activations (3,528 blocks by `value:`), 323 not returned,
+4 processes, 0 collections; π: no timed run.
+
+| lever | f | C | close rule | admitted activations | D < 200 (count, steps) | 200–2 000 | > 2 000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| broad (information) | 0.0148 | 1.01 | — | 1,414 | 1,316, 18,845 | 96, 70,016 | 2, 25,109 |
+| heap | 0.9879 | 82.35 | — | 2,484 | 1,386, 19,908 | 96, 70,016 | 1,002, 7,539,109 |
+| heap-blocks | 0.9879 | 82.53 | — | 2,507 | 1,409, 20,119 | 96, 70,016 | 1,002, 7,539,109 |
+| owned | 0.0190 | 1.02 | — | 1,523 | 1,407, 28,961 | 111, 81,807 | 5, 35,581 |
+| heap-owned | 0.9921 | 126.93 | — | 2,691 | 1,575, 30,428 | 111, 81,963 | 1,005, 7,549,581 |
+| borrowed | 0.0148 | 1.01 | — | 1,414 | 1,316, 18,845 | 96, 70,016 | 2, 25,109 |
+| pure (information) | 0.9901 | 100.72 | — | 4,092 | 2,986, 29,657 | 103, 75,300 | 1,003, 7,541,182 |
+| borrowed-any-n (information) | 0.0148 | 1.01 | — | 1,414 | 1,316, 18,845 | 96, 70,016 | 2, 25,109 |
+
+N shares of the pure work (`E` empty; maximal): store 98.3%, temp 1.2%, push 0.1%, drop 0.1%, ret
+0.1%, seen 0.2%, root 0.0%.
+Effect bits (by exact set, share of returned activations): none 64.4%, o 15.6%, w 10.6%, wo 7.7%,
+wog 1.3%, g 0.2%, og 0.1%, wg 0.0%.
+
+Where `heap-blocks`'s admitted work is on `suite` (top 8, A.7's attribution: admitted steps, share
+of F, calls, E-OR):
+
+| method | admitted steps | share of F | calls | E-OR |
+|---|---:|---:|---:|---|
+| `Object>>perform:` | 102,064,967 | 16.9% | 2,494 | wolsg |
+| `CorpusParseTest>>classGroup:` | 67,217,564 | 11.1% | 32 | none |
+| `Parser class>>parseMethod:` | 39,423,746 | 6.5% | 8,479 | l |
+| `ValueSequence>>,` | 39,419,440 | 6.5% | 34,332 | l |
+| `SequenceableCollection>>indexOf:` | 36,431,087 | 6.0% | 394,191 | ol |
+| `ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength[]` | 35,253,738 | 5.8% | 3 | none |
+| `SystemDictionary>>allClasses` | 28,918,761 | 4.8% | 52 | none |
+| `ByteArray>>at:` | 21,267,168 | 3.5% | 9,995,710 | none |
+
+Where `owned`'s admitted work is on `suite` (top 8, A.7's attribution: admitted steps, share of F,
+calls, E-OR):
+
+| method | admitted steps | share of F | calls | E-OR |
+|---|---:|---:|---:|---|
+| `BlockClosure>>ensure:` | 102,074,333 | 13.7% | 27,425 | wolsg |
+| `Scanner>>indexOfByte:from:` | 67,318,483 | 9.0% | 48,008 | ol |
+| `CorpusParseTest>>classGroup:` | 67,217,564 | 9.0% | 32 | none |
+| `Parser class>>parseMethod:` | 39,423,746 | 5.3% | 8,479 | l |
+| `HashedCollection>>scanFor:` | 34,610,906 | 4.6% | 618,943 | ol |
+| `ValueSequence>>,` | 34,108,712 | 4.6% | 34,332 | l |
+| `SequenceableCollection>>do:` | 32,892,424 | 4.4% | 544,450 | wolsg |
+| `Scanner>>unquotedFrom:to:` | 29,359,283 | 3.9% | 11,801 | ol |
+
+Where `heap-blocks`'s admitted work is on `soak` (top 8, A.7's attribution: admitted steps, share of
+F, calls, E-OR):
+
+| method | admitted steps | share of F | calls | E-OR |
+|---|---:|---:|---:|---|
+| `ValueSequence>>,` | 10,636,100 | 30.8% | 5,862 | l |
+| `Object>>perform:` | 10,251,476 | 29.7% | 903 | wolsg |
+| `SystemDictionary>>allClasses` | 1,987,423 | 5.8% | 4 | none |
+| `String>>compare:` | 1,747,088 | 5.1% | 20,276 | none |
+| `ValueSequence>>do:` | 821,987 | 2.4% | 12,393 | wol |
+| `Behavior>>withAllSubclasses` | 778,558 | 2.3% | 5 | none |
+| `HandOverTest class>>filledBytes:round:` | 642,000 | 1.9% | 117 | none |
+| `PackageManager>>classesInPackage:` | 584,191 | 1.7% | 17 | none |
+
+Where `owned`'s admitted work is on `soak` (top 8, A.7's attribution: admitted steps, share of F,
+calls, E-OR):
+
+| method | admitted steps | share of F | calls | E-OR |
+|---|---:|---:|---:|---|
+| `ValueSequence>>,` | 10,591,473 | 25.7% | 5,862 | l |
+| `BlockClosure>>ensure:` | 10,251,686 | 24.9% | 7,639 | wolsg |
+| `SequenceableCollection>>sorted:` | 3,804,424 | 9.2% | 6,704 | o |
+| `HashedCollection>>scanFor:` | 2,197,308 | 5.3% | 36,692 | ol |
+| `SystemDictionary>>allClasses` | 1,987,423 | 4.8% | 4 | none |
+| `Dictionary>>at:ifAbsent:` | 1,039,756 | 2.5% | 7,606 | wo |
+| `HandOverTest class>>mismatchesIn:round:` | 873,812 | 2.1% | 88 | ol |
+| `ValueSequence>>count:` | 858,151 | 2.1% | 176 | ol |
+
+| program | form | candidacies | (a) no record at classification | (a) share | (b) record replaced later | (b) share | (a) + (b) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| c1-inject | broad | 1,882 | 147 | 7.81% | 0 | 0.00% | 7.81% |
+| c1-inject | restricted | 1,889 | 147 | 7.78% | 0 | 0.00% | 7.78% |
+| c2-select | broad | 882 | 147 | 16.67% | 0 | 0.00% | 16.67% |
+| c2-select | restricted | 889 | 147 | 16.54% | 0 | 0.00% | 16.54% |
+| c3-add | broad | 1,880 | 147 | 7.82% | 0 | 0.00% | 7.82% |
+| c3-add | restricted | 1,887 | 147 | 7.79% | 0 | 0.00% | 7.79% |
+| fixpoint | broad | 10,114,434 | 223 | 0.00% | 1,878,840 | 18.58% | 18.58% |
+| fixpoint | restricted | 10,114,344 | 223 | 0.00% | 1,838,589 | 18.18% | 18.18% |
+| k1-collect | broad | 882 | 147 | 16.67% | 0 | 0.00% | 16.67% |
+| k1-collect | restricted | 889 | 147 | 16.54% | 0 | 0.00% | 16.54% |
+| k2-store | broad | 1,880 | 147 | 7.82% | 0 | 0.00% | 7.82% |
+| k2-store | restricted | 1,887 | 147 | 7.79% | 0 | 0.00% | 7.79% |
+| soak | broad | 74,838 | 66 | 0.09% | 195 | 0.26% | 0.35% |
+| soak | restricted | 66,723 | 70 | 0.10% | 180 | 0.27% | 0.37% |
+| suite | broad | 976,312 | 3,097 | 0.32% | 27,261 | 2.79% | 3.11% |
+| suite | restricted | 947,582 | 3,609 | 0.38% | 25,132 | 2.65% | 3.03% |
+
+**The verdict, by A.3's rule as it reads.** The rule's value on each verdict program, then the
+verdict:
+
+| lever | f (suite) | π (suite) | rule (suite) | f (soak) | π (soak) | rule (soak) | verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| heap | 0.425 | 0.111 | 2.16 | 0.506 | 0.280 | 4.67 | open |
+| heap-blocks | 0.496 | 0.111 | 2.55 | 0.521 | 0.280 | 5.03 | open |
+| owned | 0.614 | 0.111 | 3.64 | 0.622 | 0.280 | 10.21 | open |
+| heap-owned | 0.661 | 0.111 | 4.39 | 0.671 | 0.280 | 20.58 | open |
+| borrowed | 0.423 | 0.111 | 2.15 | 0.509 | 0.280 | 4.74 | open |
+
+**So the census closes no lever, as A.3 said beforehand that it probably would**: `f` is far above
+what any close would need on both verdict programs. Stage 1 reports, and stage 2 (WS-P7.4) decides
+every lever. What the census says about where the work is: about 84 % of the suite's steps and 73 %
+of the soak's lie in activations without any effect bit (`pure`), but over a third of that on the
+suite is returned at once and a sixth observed at once, which no lever opens. `heap-blocks` adds 7
+points to `broad` on the suite (0.417 to 0.496) and 3 on the soak; `owned` adds 20 and 13, the most
+of the single levers; `heap-owned` is the largest ceiling on both programs, and `borrowed` is within
+two points of `broad` on the suite and the soak but reads 0.776 against 0.489 on the fixpoint, whose
+activations read much storage of other tags (the effect bit `l` is on 15 % of them).
+
+**The controls and targets, as ceilings.** C3 (`add:`) reads 1.5 % under `heap-blocks`, as A.4 says
+such a shape should, but C1 (`inject:into:`) reads `heap-blocks` 0.988 and C2 (`select:`) 0.499.
+That is A.2's explicit over-admission and not a contradiction of A.4: a block's result carried by a
+temporary (`thisValue := aBlock value: …`) counts as `temp` whatever later happens to the temporary,
+and `select:`'s block is admitted on the half of its activations that add nothing. The controls'
+"within 1.1× of 1×" is stage 2's reading, whose model does overlap; no census number is a
+prediction. K1 reads 0.982 under `heap-blocks` and K2 0.988 under `heap`, each at its own lever and
+near nothing under `broad`.
+
+**K row 6, the no-record candidacies**, on every program under the reference executor, under both
+forms: two cases, reported apart. (a) a candidate method classified without a predictor record (both
+ways of its set keep other methods' histories), whose sends are never considered: the case K row 6
+names; (b) a record replaced by another method's after its method was classified, which
+`level0_consider` no longer finds. (a) is, under `broad` (`restricted` within 0.1 point), 0.32 % of
+the suite's candidacies, 0.09 % of the soak's and 0.00 % of the fixpoint's; on the five kernel doits
+it reads 7.8 to 16.7 %, which is one method and start-up work (the constant 147 sends are
+`OrderedCollection>>at:` in the doit's own class definition and in-image compilation, a doit of that
+prelude alone showing the same 147), over a denominator of 735 to 1 742 candidacies. (b) is 2.79 %
+of the suite's, 0.26 % of the soak's and 18.58 % of the fixpoint's, and 0 on the kernels. K row 6's
+1 % bar is therefore reached by (a) on no corpus program and by (b) on the suite and the fixpoint;
+the fix is a separate slice, not this one's, and which case it answers is the integrator's to read.
+
 ## Commands
 
 ```

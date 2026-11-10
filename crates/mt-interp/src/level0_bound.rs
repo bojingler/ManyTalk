@@ -60,10 +60,10 @@
 //! of JSON to the file `MANYTALK_LEVEL0_BOUND` names (standard error for `1` or `stderr`): the
 //! census's counts, or, under `--level0`, K row 6's no-record candidacies and, with
 //! `MANYTALK_LEVEL0_BOUND_TIMING=FILE` instead, A.3's timed run for `π`: a sampling thread reads,
-//! ten thousand times a second, whether the interpreter is inside a primitive or a collection —
-//! two relaxed flags the hot path writes, so that the timed run stays within a fraction of a per
-//! cent of the plain run, against the 2× a clock around every primitive would cost — and
-//! every other hook stays idle. `tools/level0_bound.py` reads the lines into A.3's table.
+//! once per 100 µs of sleep (about 6 500 times a second on the release machine), whether the
+//! interpreter is inside a primitive or a collection — two relaxed flags the hot path writes, in
+//! place of a clock around every primitive, which would slow the run and put part of the clock
+//! inside `π` — and every other hook stays idle. `tools/level0_bound.py` reads the lines into A.3's table.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
