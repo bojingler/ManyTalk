@@ -1176,3 +1176,10 @@ forwarding with a load barrier; built only on evidence (E.6).
 | The soundness audit | The physical store layer, about fifteen holder kinds' `Held` conversion (compiler-checked), handshakes and captures, the sweep's claim; a small model check with twelve seeded defects (sixteen with the compactor); the compactor's ownership rule is the largest single item |
 | What a JIT must compile | Store: flag test, out-of-line slow path. Load: plain in the first build, through one helper. Allocation: the bump as today. Polls: as today. Frames: stack maps at polls and calls |
 | Size of the build | R0 S–M, R1 L, R2 M, R4 S–M; the compactor one more L; about six to ten slices without the compactor |
+
+## Owner decisions (D85, 2026-11-10)
+
+Open question 1 is answered: per-worker handshakes and captures are compatible with "does not stop
+the world" as D.3 reads the owner's words of 12:58, a context never interrupted and captured at its
+next park (the owner, asked whether that reading is right: "yes, that is true."). The base design is
+not chosen: a synthesis of this record and ADR-030 plans one shared evidence round (ADR-031).
