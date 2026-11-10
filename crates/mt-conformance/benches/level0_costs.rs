@@ -421,7 +421,16 @@ fn doit_with(
     check: &str,
     chain: bool,
 ) -> String {
-    doit_timed(TimedBy::Millis, bench, temps, setup, body, after, check, chain)
+    doit_timed(
+        TimedBy::Millis,
+        bench,
+        temps,
+        setup,
+        body,
+        after,
+        check,
+        chain,
+    )
 }
 
 /// [`doit_with`] with the body timed by `timed` ([`TimedBy`]).
