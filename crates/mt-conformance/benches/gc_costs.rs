@@ -63,7 +63,10 @@
 //!   control is the same loop allocating one buffer before it. The section begins
 //!   with G.2's disassembly check of the doit's bytecode (the loop inlined, no block, no frame
 //!   materialised, every store a stack slot). ADR-031 L: it reads, it compares nothing and proposes
-//!   no threshold. `--b32-iterations N` raises grid B's 32-byte cell (see [`ladder_cells`]).
+//!   no threshold. `--b32-iterations N` raises grid B's 32-byte cell (see [`ladder_cells`]). The
+//!   owner's widening of 2026-11-10 adds `--grid t`, the heap axis's full range past `run`'s step
+//!   budget, and `--grid c`, a star of single properties around one base cell (what survives, a
+//!   retained live heap, an escape), [`LadderForm`].
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -848,23 +851,58 @@ fn ladder_object_bytes(bytes: u64) -> u64 {
     (mt_heap::HEADER_WORDS as u64 + bytes.div_ceil(8)) * 8
 }
 
-/// A cell of the grids (ADR-031 G.3): the buffer's size, the iterations, the heap limit of grid B.
+/// How a cell's sample is written. Grids A and B are G.1's doit; the owner's widening of the sample
+/// (2026-11-10 15:40, "you may change it to cover the full spectrum"; the integrator's reading)
+/// adds a forked form for the heap axis's full range and grid C's star around one base cell,
+/// each one property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LadderForm {
+    /// G.1's sample, the loop in the doit's own frame.
+    Doit,
+    /// The same loop in a forked `Task`, whose steps `run`'s budget of 200 million does not count
+    /// (the doit's own steps alone count, ADR-028 O.4 item 3): the 512 and 2048 MiB rows.
+    Task,
+    /// What survives: each iteration's buffer stored into an `Array` of `slots` slots, a sliding
+    /// window that holds `percent` % of what is allocated between two collections. Stores a
+    /// reference into a heap object.
+    Window { slots: u64, percent: u64 },
+    /// A live heap of `mib` MiB of small objects built before the loop.
+    Retained { mib: u64 },
+    /// An escape: each iteration stores a value made from its buffer into a `SharedStorage` cell
+    /// that another process reads. Stores a reference into a shared object.
+    SharedCell,
+    /// An escape: each iteration a `future` allocates the buffer and answers a value made from it.
+    FutureResult,
+}
+
+/// A cell of the grids (ADR-031 G.3): the buffer's size, the iterations, the heap limit of grid
+/// B, and how the sample is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LadderCell {
     bytes: u64,
     iterations: u64,
     limit_mib: Option<u64>,
+    form: LadderForm,
 }
 
 impl LadderCell {
+    /// The bytes the loop's own allocations come to; the two escape forms allocate the buffer and
+    /// a value made from it, and a future's process records are not counted.
     fn allocated(&self) -> u64 {
-        self.iterations * ladder_object_bytes(self.bytes)
+        let objects = match self.form {
+            LadderForm::SharedCell | LadderForm::FutureResult => 2,
+            _ => 1,
+        };
+        self.iterations * objects * ladder_object_bytes(self.bytes)
     }
 
     fn checksum(&self) -> u64 {
         let n = self.iterations;
-        // The sum of i & 255 for i in 1..=n: 256 residues per full block of 256, 32640 per block.
-        n / 256 * 32_640 + (0..=n % 256).sum::<u64>()
+        match self.form {
+            LadderForm::FutureResult => n * 7,
+            // The sum of i & 255 for i in 1..=n: 32640 per full block of 256.
+            _ => n / 256 * 32_640 + (0..=n % 256).sum::<u64>(),
+        }
     }
 
     fn flags(&self, workers: Option<u32>) -> Vec<String> {
@@ -877,19 +915,57 @@ impl LadderCell {
         flags
     }
 
+    /// The table's name of the cell's sample.
+    fn sample(&self) -> String {
+        match self.form {
+            LadderForm::Doit => "as written".to_string(),
+            LadderForm::Task => "forked `Task`".to_string(),
+            LadderForm::Window { slots, percent } => format!("window {percent} % ({slots} slots)"),
+            LadderForm::Retained { mib } => format!("retained {mib} MiB"),
+            LadderForm::SharedCell => "escape: shared cell".to_string(),
+            LadderForm::FutureResult => "escape: a future's result".to_string(),
+        }
+    }
+
     fn label(&self) -> String {
         match self.limit_mib {
-            Some(l) => format!("{} B × {} at {l} MiB", self.bytes, self.iterations),
-            None => format!("{} B × {}", self.bytes, self.iterations),
+            Some(l) => format!(
+                "{} B × {} at {l} MiB, {}",
+                self.bytes,
+                self.iterations,
+                self.sample()
+            ),
+            None => format!("{} B × {}, {}", self.bytes, self.iterations, self.sample()),
         }
     }
 }
 
-/// The two grids of ADR-031 G.3 as the command line selects them: `--grid a|b|ab`, `--buffers`,
-/// `--iterations` and `--limits` narrowing their axes, and `--b32-iterations N`, grid B's raised
-/// 32-byte cell (the brief's point 1: at G.3's 2 000 000 iterations it allocates 96 MB and collects
-/// only at the 32 and 64 MiB limits).
-fn ladder_cells(args: &Args, b32_iterations: u64) -> (Vec<LadderCell>, Vec<LadderCell>) {
+/// The grids as the command line selects them (`--grid`, default `ab`; any of the letters).
+struct LadderGrids {
+    /// G.3's grid A.
+    a: Vec<LadderCell>,
+    /// G.3's grid B.
+    b: Vec<LadderCell>,
+    /// The heap axis's full range: the rows grid B's doit cannot reach, and one overlap cell.
+    t: Vec<LadderCell>,
+    /// Grid C: the star around one base cell.
+    c: Vec<LadderCell>,
+}
+
+/// Grid C's base cell (the integrator's message of 2026-11-10 15:40): 1 024 bytes, 3 000 000
+/// iterations, held at 1 024 MiB, so that the 500 MiB retained heap fits and the threshold rule
+/// stays out of it.
+const LADDER_C_BYTES: u64 = 1024;
+const LADDER_C_ITERATIONS: u64 = 3_000_000;
+const LADDER_C_LIMIT: u64 = 1024;
+/// Iterations of the future-per-iteration escape, whose iteration costs a process's creation.
+const LADDER_C_FUTURE_ITERATIONS: u64 = 200_000;
+
+/// The grids of ADR-031 G.3 as the command line selects them: `--grid a|b|t|c` or any combination,
+/// `--buffers`, `--iterations` and `--limits` narrowing grid A's and B's axes, `--b32-iterations
+/// N`, grid B's raised 32-byte cell (the brief's point 1: at G.3's 2 000 000 iterations it
+/// allocates 96 MB and collects only at the 32 and 64 MiB limits).
+fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
     let list = |key: &str, default: &[u64]| -> Vec<u64> {
         args.option(key)
             .map(|l| l.split(',').filter_map(|w| w.parse().ok()).collect())
@@ -899,15 +975,17 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> (Vec<LadderCell>, Vec<Ladde
     let buffers = list("buffers", &LADDER_BUFFERS);
     let iterations = list("iterations", &LADDER_ITERATIONS);
     let limits = list("limits", &LADDER_LIMITS);
+    let doit = |bytes, iterations, limit_mib| LadderCell {
+        bytes,
+        iterations,
+        limit_mib,
+        form: LadderForm::Doit,
+    };
     let mut a = Vec::new();
     if grid.contains('a') {
         for &bytes in &buffers {
             for &n in &iterations {
-                let cell = LadderCell {
-                    bytes,
-                    iterations: n,
-                    limit_mib: None,
-                };
+                let cell = doit(bytes, n, None);
                 if cell.allocated() <= LADDER_MAX_ALLOCATED {
                     a.push(cell);
                 }
@@ -919,16 +997,48 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> (Vec<LadderCell>, Vec<Ladde
         for &limit in &limits {
             for &(bytes, n) in &[(32, b32_iterations), (1024, 2_000_000), (65_536, 200_000)] {
                 if buffers.contains(&bytes) {
-                    b.push(LadderCell {
-                        bytes,
-                        iterations: n,
-                        limit_mib: Some(limit),
-                    });
+                    b.push(doit(bytes, n, Some(limit)));
                 }
             }
         }
     }
-    (a, b)
+    let mut t = Vec::new();
+    if grid.contains('t') {
+        let forked = |iterations, limit| LadderCell {
+            bytes: 32,
+            iterations,
+            limit_mib: Some(limit),
+            form: LadderForm::Task,
+        };
+        // The overlap with grid B's doit, then the two rows the doit's budget cannot reach: one
+        // collection at 2 048 MiB takes about 44.5 million iterations.
+        t.push(forked(5_000_000, 128));
+        t.push(forked(24_000_000, 512));
+        t.push(forked(46_000_000, 2048));
+        // G.3's 1 024-byte cell allocates 1 984 MiB and does not collect at 2 048 MiB; raised by a
+        // tenth it does, inside the budget, so it stays in the doit's form.
+        t.push(doit(1024, 2_200_000, Some(2048)));
+    }
+    let mut c = Vec::new();
+    if grid.contains('c') {
+        let star = |iterations, form| LadderCell {
+            bytes: LADDER_C_BYTES,
+            iterations,
+            limit_mib: Some(LADDER_C_LIMIT),
+            form,
+        };
+        let n = LADDER_C_ITERATIONS;
+        c.push(star(n, LadderForm::Doit));
+        for (percent, slots) in [(1, 10_000), (10, 92_000), (50, 340_000)] {
+            c.push(star(n, LadderForm::Window { slots, percent }));
+        }
+        for mib in [100, 500] {
+            c.push(star(n, LadderForm::Retained { mib }));
+        }
+        c.push(star(n, LadderForm::SharedCell));
+        c.push(star(LADDER_C_FUTURE_ITERATIONS, LadderForm::FutureResult));
+    }
+    LadderGrids { a, b, t, c }
 }
 
 /// The executors of G.3: the reference executor and the parallel executor at `workers`.
@@ -938,39 +1048,112 @@ fn ladder_executors(args: &Args) -> Vec<Option<u32>> {
     e
 }
 
-/// The sample of ADR-031 G.1 in its runnable form, or, for `control`, the same loop allocating one
-/// buffer before it (G.3: the control separates the loop's own time from allocation), around which
-/// the doit reads the clock and `RuntimeDiagnostics collections`. Answers `{ elapsed ms.
-/// collections. pause µs. maxMillis µs. lastLiveWords. lastRootsVisited }`.
+/// The statements that build a live heap of about `mib` MiB of small objects held in `pages`, as
+/// `heap_doit` builds its graph ([`LEAF_SLOTS`]-slot Arrays in pages of 1 000).
+fn ladder_retained_setup(mib: u64) -> String {
+    let objects = mib * (1 << 20) / OBJECT_BYTES;
+    let pages = objects.div_ceil(1_000);
+    let leaves: String = (1..=8)
+        .map(|k| format!("page at: b + {k} put: (Array basicNew: {LEAF_SLOTS})."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "pages := Array new: {pages}. \
+         1 to: {pages} do: [ :p | | page | page := Array new: 1000. \
+             0 to: 124 do: [ :j | | b | b := j * 8. {leaves} ]. pages at: p put: page ]."
+    )
+}
+
+/// The sample of ADR-031 G.1 in its runnable form, the forms of [`LadderForm`], or, for `control`,
+/// the same loop allocating one buffer before it (G.3: the control separates the loop's own time
+/// from allocation), around which the doit reads the clock and `RuntimeDiagnostics collections`.
+/// Answers `{ elapsed ms. collections. pause µs. maxMillis µs. lastLiveWords. lastRootsVisited }`.
 ///
 /// A `run` doit's `checksum` is the sample's own check of its own arithmetic, signalling an `Error`
 /// (which fails the run and the bench) when it is wrong, as every doit of these benches checks its
 /// own result.
 fn ladder_doit(cell: LadderCell, control: bool) -> String {
     let LadderCell {
-        bytes, iterations, ..
+        bytes,
+        iterations,
+        form,
+        ..
     } = cell;
     let expected = cell.checksum();
-    let (before, each) = if control {
-        (format!("buffer := ByteBuffer new: {bytes}."), String::new())
-    } else {
-        (
+    let answer = "{ elapsed. (c1 at: 1) - (c0 at: 1). (((c1 at: 2) - (c0 at: 2)) * 1000) rounded. \
+                  ((c1 at: 3) * 1000) rounded. c1 at: 4. c1 at: 5 }";
+    let check = format!("checksum = {expected} ifFalse: [ Error signal: 'ladder checksum' ].");
+    let allocate = format!("buffer := ByteBuffer new: {bytes}.");
+    let touch = "buffer at: 1 put: (i bitAnd: 255).";
+    let sum = "checksum := checksum + (buffer at: 1)";
+    if form == LadderForm::Task {
+        return format!(
+            "| c0 c1 t0 elapsed answer | \
+             c0 := RuntimeDiagnostics collections. t0 := SystemClock monotonicMillis. \
+             answer := (Task execute: [ | iterations var buffer var checksum | \
+                 iterations := {iterations}. checksum := 0. \
+                 1 to: iterations do: [ :i | {allocate} {touch} {sum} ]. \
+                 buffer := nil. checksum ]) value. \
+             elapsed := SystemClock monotonicMillis - t0. c1 := RuntimeDiagnostics collections. \
+             answer = {expected} ifFalse: [ Error signal: 'ladder checksum' ]. {answer}"
+        );
+    }
+    let last = iterations & 255;
+    let (temps, setup, body, teardown) = match form {
+        LadderForm::Doit | LadderForm::Task if control => (
+            "iterations var buffer var checksum".to_string(),
+            allocate.clone(),
+            format!("{touch} {sum}"),
+            "buffer := nil.".to_string(),
+        ),
+        LadderForm::Doit | LadderForm::Task => (
+            "iterations var buffer var checksum".to_string(),
             String::new(),
-            format!("buffer := ByteBuffer new: {bytes}. "),
-        )
+            format!("{allocate} {touch} {sum}"),
+            "buffer := nil.".to_string(),
+        ),
+        LadderForm::Window { slots, .. } => (
+            "iterations var buffer var checksum window".to_string(),
+            format!("window := Array new: {slots}."),
+            format!("{allocate} window at: (i \\\\ {slots}) + 1 put: buffer. {touch} {sum}"),
+            "buffer := nil.".to_string(),
+        ),
+        LadderForm::Retained { mib } => (
+            "iterations var buffer var checksum pages".to_string(),
+            ladder_retained_setup(mib),
+            format!("{allocate} {touch} {sum}"),
+            "buffer := nil. pages size > 0 ifFalse: [ Error signal: 'ladder retained' ]."
+                .to_string(),
+        ),
+        LadderForm::SharedCell => (
+            "iterations var buffer var checksum box reader".to_string(),
+            "box := SharedStorage size: 2 initial: 0. \
+             reader := [ [ (box at: 2) = 0 ] whileTrue: [ SystemClock sleepMillis: 100 ]. \
+                 box at: 1 ] future."
+                .to_string(),
+            format!("{allocate} {touch} box at: 1 put: buffer asByteArray. {sum}"),
+            format!(
+                "box at: 2 put: 1. (reader value at: 1) = {last} \
+                 ifFalse: [ Error signal: 'ladder escape' ]. buffer := nil."
+            ),
+        ),
+        LadderForm::FutureResult => (
+            "iterations var checksum".to_string(),
+            String::new(),
+            format!(
+                "| f | f := [ | b | b := ByteBuffer new: {bytes}. b at: 1 put: 7. b asByteArray ] future. \
+                 checksum := checksum + (f value at: 1)"
+            ),
+            String::new(),
+        ),
     };
     format!(
-        "| iterations var buffer var checksum c0 c1 t0 elapsed | \
-         iterations := {iterations}. checksum := 0. {before} \
+        "| {temps} c0 c1 t0 elapsed | \
+         iterations := {iterations}. checksum := 0. {setup} \
          c0 := RuntimeDiagnostics collections. t0 := SystemClock monotonicMillis. \
-         1 to: iterations do: [ :i | \
-             {each}buffer at: 1 put: (i bitAnd: 255). \
-             checksum := checksum + (buffer at: 1) ]. \
+         1 to: iterations do: [ :i | {body} ]. \
          elapsed := SystemClock monotonicMillis - t0. c1 := RuntimeDiagnostics collections. \
-         buffer := nil. \
-         checksum = {expected} ifFalse: [ Error signal: 'ladder checksum' ]. \
-         {{ elapsed. (c1 at: 1) - (c0 at: 1). (((c1 at: 2) - (c0 at: 2)) * 1000) rounded. \
-            ((c1 at: 3) * 1000) rounded. c1 at: 4. c1 at: 5 }}"
+         {teardown} {check} {answer}"
     )
 }
 
@@ -1117,7 +1300,7 @@ fn ladder_measure(
     };
     // G.3: the control belongs to grid A (it separates the loop's own time from allocation; the
     // loop's own time does not depend on the heap limit).
-    let has_control = |cell: LadderCell| cell.limit_mib.is_none();
+    let has_control = |cell: LadderCell| cell.limit_mib.is_none() && cell.form == LadderForm::Doit;
     // The warm-up pass over every doit, then the rounds.
     for &cell in cells {
         for &e in executors {
@@ -1251,14 +1434,14 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
          before it, its elapsed.\n"
     );
     println!(
-        "| buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
+        "| sample | buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
         if grid == "A" {
             "heap"
         } else {
             "heap limit, MiB"
         }
     );
-    println!("|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|");
+    println!("|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|");
     for r in results {
         let elapsed = median_of(&r.runs, |x| x.elapsed_ms);
         let (lo, hi) = range_of(&r.runs, |x| x.elapsed_ms);
@@ -1277,7 +1460,8 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
         };
         let log = &r.log;
         println!(
-            "| {} | {} | {} | {} | {} | {} ({}–{}) | {} | {} | {} | {} | {} % | {} | {} / {} / {} / {} (n {}) | {} → {} | {} | {} / {} |",
+            "| {} | {} | {} | {} | {} | {} | {} ({}–{}) | {} | {} | {} | {} | {} % | {} | {} / {} / {} / {} (n {}) | {} → {} | {} | {} / {} |",
+            r.cell.sample(),
             r.cell.bytes,
             r.cell.iterations,
             r.cell
@@ -1321,6 +1505,7 @@ fn ladder_disassembly_check() {
         bytes: 32,
         iterations: 20_000,
         limit_mib: None,
+        form: LadderForm::Doit,
     };
     let source = ladder_doit(cell, false);
     let method = compile_doit_source(
@@ -1382,8 +1567,13 @@ fn ladder(cli: &Cli, args: &Args) {
         .option("b32-iterations")
         .and_then(|v| v.parse().ok())
         .unwrap_or(LADDER_B32_ITERATIONS);
-    let (a, b) = ladder_cells(args, b32_iterations);
+    let grids = ladder_cells(args, b32_iterations);
     let executors = ladder_executors(args);
+    // The rows past the budget are 18 to 36 s each: the reference executor and 15 workers alone;
+    // the worker axis at those heaps is read on grid B's 65 536-byte cell. Grid C at 1, 8 and 15
+    // workers (the integrator's message of 2026-11-10 15:40).
+    let forked_executors = vec![None, Some(15)];
+    let star_executors = vec![Some(1), Some(8), Some(15)];
     let scratch = PathBuf::from(
         args.option("scratch")
             .map(str::to_string)
@@ -1399,20 +1589,23 @@ fn ladder(cli: &Cli, args: &Args) {
             "\n_no `--manytalk-log PATH`: the `gc-log` columns (pause distribution, threshold, words per collection, live) stay empty; the rest is the shipped binary's._\n"
         );
     }
-    let mut all = Vec::new();
-    for (name, cells) in [("A", &a), ("B", &b)] {
+    for (name, cells, executors) in [
+        ("A", &grids.a, &executors),
+        ("B", &grids.b, &executors),
+        ("T", &grids.t, &forked_executors),
+        ("C", &grids.c, &star_executors),
+    ] {
         if cells.is_empty() {
             continue;
         }
         let (results, brackets, br) =
-            ladder_measure(cli, log_binary, cells, &executors, args, log_runs, &scratch);
+            ladder_measure(cli, log_binary, cells, executors, args, log_runs, &scratch);
         ladder_table(name, &results);
         print_brackets(&brackets, &br);
-        all.push(results.len());
     }
     let _ = std::fs::remove_dir_all(&scratch);
     println!(
-        "\nThe reference executor and the parallel executor at {:?}; medians of {} timed runs, every cell's six executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution).",
+        "\nGrids A and B: the reference executor and the parallel executor at {:?}; the rows past the budget (T): the reference executor and 15 workers; grid C: 1, 8 and 15 workers. Medians of {} timed runs, every cell's executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution).",
         worker_counts(args, &[1, 2, 4, 8, 15]),
         args.runs
     );
