@@ -1,6 +1,7 @@
 # ADR-029: The Level 0 levers' round — a two-stage study and its stop rules; what would open the corpus's loops and collections to Level 0; heap-slot deferred references with block-value candidates and a sliding window; owned and borrowed reads under validation; adaptive precision and cluster-aware helpers; the form and the flag, the idle costs, the oracle, the keep rules and the hand-overs
 
-Status: Proposed (2026-11-10); defaults apply until the owner decides. Written as the design round
+Status: Proposed (2026-11-10); its five open questions decided on 2026-11-10 (D79, "Owner
+decisions" at the end), reviewed independently ("Review and revision"). Written as the design round
 of the Level 0 levers' round by the owner's decision D78 ("the first of the rounds ADR-028 places
 after 0.3.0", 2026-11-10); this round is to ManyTalk 0.3 what ADR-027 was to 0.2.1 and ADR-028 to
 0.2.2. Documents only, no code changed. Level 0 stays a flagged experiment (decision D3; ADR-006
@@ -258,9 +259,8 @@ and the ceiling must clear the opening by more than the rows' spread):
 - **Confirm *L*** when `r ≥ 2×` on a target and `r ≥ b(p)` on at least one verdict program.
 - **Otherwise the owner's** (open question 2), which takes precedence over everything else in this
   list: a target pays and no verdict program reaches its bar, whether it falls short by a little or
-  by everything. The default is **not built**: nothing here argues that the corpus would gain.
-  *Built* would rest on the kernels alone: J.3's target rows and guards, the corpus row reported and
-  not required.
+  by everything. **The owner decided it (D79): such a lever is deferred**, not built now and not
+  rejected, and re-measured later with a larger corpus ("Owner decisions" at the end).
 - **The marginal rule**: a lever added to another (`heap-owned` to `heap-blocks`, `owned-window` to
   `owned`) is built only if its `r` over the scenario it adds to reaches 1.05× on a program, and
   separately on a target by the rule above.
@@ -718,8 +718,8 @@ levers).
 
 A lever's keep rule is only for a lever the study confirmed and the owner took. **If a lever keeps
 on its kernels alone** — its target rows met, B.3's corpus row not reached — J.3 does not decide it:
-the numbers go to the owner as a keep-or-not question (open question 2's second part), default not
-kept. A lever's kept/not-kept binds on the numbers above; a confirmed lever's corpus row (B.3's) is
+the numbers go to the owner, the lever deferred by D79 unless they decide otherwise, and is not
+merged. A lever's kept/not-kept binds on the numbers above; a confirmed lever's corpus row (B.3's) is
 reported either way.
 
 **J.4 On kept**: the lever merges, its section recorded in `RESULTS.md` and this record's notes;
@@ -823,7 +823,8 @@ WS-P7.2 on the census's tree.
 
 1. **The census closes every lever**: stage 2 is not built; WS-K13 and WS-P7.2 merge; ADR-029
    accepted with the study and "not built"; **nothing ships** (M.1; G's limit is the owner's).
-2. **Stage 2 confirms nothing** (or the owner's case only, and the owner declines): the same.
+2. **Stage 2 confirms nothing** (or only D79's deferred case): the same, the deferred levers named
+   with their numbers for the re-measurement.
 3. **A confirmed lever fails its keep rule** (J.3): not merged, branch kept, the round goes on or
    closes as 1.
 4. **The soundness review finds something not fixable in the round** (I.6): as 3.
@@ -1049,3 +1050,25 @@ caller, so that a method building or reading a fresh collection through a wrappe
 primitive being one step however long it runs (A.3); *minor*, `N` made exhaustive, K5 a fan-out, a
 `heap` scenario in stage 2, the likely stop's size in L.1, and question 1's confirm naming the
 design amendment that owned and borrowed reads need.
+
+## Owner decisions (D79, 2026-11-10)
+
+The owner answered the five open questions on 2026-11-10; they stand as this record's rules.
+
+1. **The two-stage rules** (question 1): "Fix them now". The thresholds of A.3 and A.6 are fixed as
+   written, before any number exists.
+2. **A lever whose own targets pay and whose corpus does not** (question 2): the owner's own answer,
+   "Defer and recheck later with larger corpus." Such a lever is neither built now nor rejected. Its
+   numbers are recorded in `RESULTS.md` with the corpus they were read on; the census's feature and
+   its tool stay in the tree, never shipped, and stage 2's prototype stays on its branch, so that the
+   study can be read again. When the corpus has grown substantially the integrator proposes the
+   re-measurement to the owner, at the latest when the next Level 0 round is planned. A lever the
+   census closes has no stage-2 numbers and stays closed unless the owner asks for its stage 2.
+3. **The idle limits** (question 3): "Keep 2 %, decide later". ADR-022 G.5 (ii)'s and ADR-028 L.5's
+   2 % stand; the owner decides, should a release actually come, with WS-P7.2's reading in view. The
+   design author's alternative (raise `restricted`'s limit against the flag off to at most 3.5 %)
+   stays on record, not taken.
+4. **The release** (question 4): as proposed, ManyTalk 0.4.0 through both platforms' 1000-seed release
+   gates if a lever is kept, and no release otherwise.
+5. **The form** (question 5): as proposed, a kept lever changes `--level0=broad` in place;
+   `--level0=wide` stays a usage error.

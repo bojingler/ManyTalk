@@ -16,6 +16,10 @@ from 0.1.0 on.
   D78 ([ADR-029](docs/adr/ADR-029-level0-levers.md)): a measurement before a mechanism, a census of
   what each lever could give at best and an eager prototype only for the levers it leaves open,
   whose rules can say "do not build"; the levers built only on a confirm. Documentation only.
+- ADR-029's five questions decided (the owner's decision D79): the study's thresholds fixed before
+  any number exists; a lever that pays only on its own kernels deferred and re-measured later with
+  a larger corpus; the idle limits of 2 % standing; 0.4.0 if a lever is kept, in place under
+  `--level0=broad`, and no release otherwise.
 
 ## [0.3.0] - 2026-11-10
 
