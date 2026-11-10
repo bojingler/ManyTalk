@@ -568,3 +568,65 @@ hold. U4, the spike read first and its limit the owner's (E step 3, L). U5, a sa
 its reading, and the fixed `Safe` list (L, E step 4). U6, I.3's three axes and a lower bound. U7,
 `gc-log` (I.1). U8, G.5's contrasts. U9, rungs split and not accumulating. U10, B rows 4 and 6. U11,
 the composition unsized. U12, question 2 holds step 4, D85's answer stated, the fault spike kept.
+
+## Implementation notes of slice WS-P8.3 (ADR-031, 2026-11-10)
+
+**Built:** `spikes/gc-barrier/`, standard library only, release, one codegen unit, with
+`RESULTS.md` and `analyse.py`, which builds the tables from the runs' output. It reads K row 4 on
+the release machine (arm64): the forms of ADR-030 J.3 (kind table, header bit) and ADR-030A F.6
+(flag, flag with the old value inlined), I.5 and I.11 (the compactor's flag on every physical
+access, the value bit), with the ADR-002 check, a fence and a CAS for scale; and, as distributions,
+the record into a per-worker buffer with its hand-in (F.5), the translation through a side table
+(I.3) and the wait on a copier (I.6). **It produces numbers and nothing else:** no limit, no
+verdict, no weighing against a pause (L.2, E step 3). The numbers, and what they do and do not say,
+are in [its results](../../spikes/gc-barrier/RESULTS.md), in ns per store and per load so that a
+sample's rates (K row 2) can turn them into time. The x86-64 rows are a later step (O).
+
+No "to be verified" item of this record is the slice's. J.3's rule between K and H needs both
+machines and is not applied; its arm64 figures at layout L0 are K +0.155 and H +0.167 ns per store
+against the loop with no barrier.
+
+**Departures and choices.**
+
+1. *Loop unrolling off.* Every binary is built with `-C llvm-args=-unroll-count=1`. Without it LLVM
+   unrolls the load-side baseline and no other tight loop, so the baseline would be cheaper by the
+   unrolling. The integrator asked for a row without it: U0 reads `none` 0.345 against 0.427 ns per
+   load, the forms within 0.01 ns, so `c-off`'s difference on loads would read +0.144 instead of
+   +0.069 (`RESULTS.md` 4.4).
+2. *The value bit on a store* tests the store's target word. I.11 names only the loaded word; this
+   is the slice's reading, so that the form has a figure on stores at all.
+3. *Layout L1's move* was checked with `nm` on the barrier loops, since `tools/platform_study.py
+   seed` looks for `step::<Plain>`, which the spike does not have.
+4. *Efficiency cores* are reached by QoS background (`pthread_set_qos_class_self_np`), not by a pin:
+   a macOS process cannot pin a thread. `pthread_cpu_number_np` confirms where the threads ran.
+5. *Not read:* F.6's card table (candidate (c), not in the brief's list), the `WINDOW` insertion
+   half, J.3's value-kind and escaped-bit work in the slow path, healing, F.5's fallback marking
+   (the empty pool is counted only), a wait across a cluster boundary (every wait read had both
+   threads in one cluster), a copy of cold memory, x86-64.
+6. *Two holds.* H1 took 37.4 minutes against the 22 projected, because marked runs are repeated once
+   (below); H2 is a control of about 6 minutes for the marks, by the integrator's leave.
+
+**Findings.**
+
+- On the release machine `cntvct_el0` yields differences close to nanoseconds, in steps of the
+  41.67 ns quantum, not ticks of 41.67 ns each: the binary calibrates its unit and states it.
+- The interpreter shapes do not resolve the cheap fast paths: at layout L0 the barrier-free
+  `interp-tiled` baseline reads slower than eight of the cheap forms, and at L1 faster than all of
+  them, and the random stream's cheap rows disagree in sign between layouts. The tight loops do
+  resolve them, with a layout effect of up to 0.15 ns (`fi-off`).
+- F.5's empty pool happens: on efficiency cores in every run (up to 40 150 of 200 000 hand-ins) and
+  in some runs on performance cores (up to 2 459). The spike counts it and does not measure the
+  fallback; the single-reading hand-in row mixes those events, as `RESULTS.md` section 6 says.
+- Two defects of the spike itself were found by its smoke runs and fixed before any number was
+  kept: a wait that hung when a small object was copied before the mutator saw the claim, and a
+  buffer pushed twice onto the stack of full buffers when the pool was empty (it now takes the empty
+  buffer first, as F.5 words it).
+- 19 of the 25 kept runs are marked, every one by the reading after the run (over all 46 tries a
+  median of 6.2 % and a maximum of 21.9 %; every reading before a run below 5 %). The control hold
+  H2 did not reproduce it: after a no-op, a 15-second CPU-bound spin at either QoS and a short run
+  of the binary, eleven of twelve readings were below 5 %. **The marks are unexplained** and are
+  reported so; by the integrator's ruling no further control was run. The tables use the kept
+  tries as they are.
+- Efficiency-core readings are not one value: in 6 of the 19 such tries one of the three rows
+  checked ran 1.6 to 2.5 times faster than in the others, on the same cores. The cause is not
+  established.

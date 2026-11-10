@@ -57,6 +57,10 @@ from 0.1.0 on.
   D85 ([ADR-031](docs/adr/ADR-031-collector-evidence.md)): what they share, what decides each
   difference, and one shared evidence round, simple code samples first, read per sample. Documentation
   only.
+- The spike `spikes/gc-barrier` (slice WS-P8.3, ADR-031 K row 4): a first reading, on the release
+  machine alone, of what the collector's barrier forms cost as compiled code pays them, and of the
+  slow paths' latency as distributions ([its results](spikes/gc-barrier/RESULTS.md)). Numbers only:
+  no verdict and no recommended limit.
 
 ### Changed
 

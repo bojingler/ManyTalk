@@ -1,0 +1,554 @@
+# Spike `gc-barrier`: a first reading of what the collector's barriers cost
+
+Status: measured 2026-11-10 on the release machine; slice WS-P8.3 (ADR-031 K row 4, E step 3, L;
+ADR-030A F.5, F.6, I.3, I.5, I.6, I.11, E.3; ADR-030 J.3, P8.3). Code: `src/` (std only);
+`analyse.py` builds the tables from the runs' output.
+
+**This spike produces numbers and nothing else.** It sets no limit, gives no verdict and does not
+weigh a barrier against a pause; those are the owner's (ADR-031 L.2). No model: real time on a
+compiled spike. Run: `cargo run --release -- [--part a|b|all] [--qos p|e] [--rounds N] [--quick]`.
+
+## 1. Summary as read
+
+Costs in **ns per store or per load**, so that a sample's store and load rates (the census, a later
+slice) can turn them into time. Arm64 only, release machine, performance cores (QoS
+user-interactive), layout L0, median of 5 runs of 61 rounds each. L1 (a second layout) is in
+section 5. Every state of a form is the same machine code; only the data differs.
+
+| Fast path (tight loop, ns per operation) | Store | Load |
+|---|---:|---:|
+| No barrier: the loop's own cost | 0.340 | 0.427 |
+| Kind table, holder L1 (ADR-030 J.3 K) | +0.155 | |
+| Kind table, holder global, no cycle (slow path always) | +0.863 | |
+| Kind table, in a cycle, record old and new | +1.913 | |
+| Header bit, clear (ADR-030 J.3 H; against a loop that loads H0) | +0.147 | |
+| Header bit, set, no cycle | +0.845 | |
+| Flag test, clear (ADR-030A F.6 a) | +0.037 | |
+| Flag set, old immediate / `New` line (out-of-line exit) | +0.874 / +0.873 | |
+| Flag set, recorded (includes the amortised hand-in) | +3.165 | |
+| Flag + old inlined, clear / old immediate (F.6 b) | +0.027 / +0.304 | |
+| Compactor's flag, clear (I.5, every physical access) | +0.147 | +0.069 |
+| Compactor's flag, set, target not selected | +0.155 | +0.139 |
+| Compactor's flag, selected: translated every access | +4.898 | +4.954 |
+| Value bit, not stale (I.11) | +0.130 | +0.102 |
+| ADR-002 access check on a hit, for scale | +0.294 | +0.374 |
+| `fence(SeqCst)`, for scale | +0.323 | |
+| CAS AcqRel / Relaxed, uncontended, for scale | +1.283 / +1.252 | |
+
+The flag test, the header bit and the compactor's flag are each one byte or word load and one branch
+in these loops; the layout (L1) moves the small ones by up to 0.15 ns (`fi-off` +0.179 in L1).
+The interpreter shapes do not resolve these fast paths (5.3, 5.4; section 9).
+
+| Slow path, P cores, L0 | p50 | p90 | p99 | p99.9 | max as read |
+|---|---:|---:|---:|---:|---:|
+| Store barrier, record into the buffer, per record (batch of 64, no hand-in) | 2.0 | 2.6 | 3.9 | 4.5 | 315 |
+| Hand-in of a full buffer, alone (single reading; see section 6 on the empty pool) | 83 | 125 | 125 | 125 | 16 810 |
+| Translation, warm table, per lookup (batch of 32) | 1.3 | 1.3 | 2.6 | 2.6 | 623 |
+| Translation, warm table, 16 entries per line, per lookup (batch of 32) | 11.7 | 11.7 | 13.0 | 15.6 | 736 |
+| Translation, 155 MB of tables, per lookup (single reading) | 83 | 125 | 209 | 292 | 22 059 |
+| Wait on a copier, object of 16 bytes, mutator at the claim | 83 | 84 | 84 | 125 | 125 |
+| Wait on a copier, 4 KiB | 292 | 334 | 334 | 375 | 11 893 |
+| Wait on a copier, 64 KiB | 3 542 | 3 584 | 3 709 | 7 208 | 34 601 |
+| Wait on a copier, 64 KiB, arriving partway | 3 101 | 3 875 | 4 125 | 7 042 | 55 285 |
+
+All in ns, as read; in the batch rows the column is the batch's time divided by the events in it,
+which is what section 4.3 says it can and cannot show (a batch row's maximum is that batch's time
+divided by its k). On the efficiency cores most rows read 3 to 9 times these (section 7; `fence`'s
+difference is smaller there, and the load-side `c-off` difference reads below zero). The maximum
+columns hold operating-system interruptions, not barrier work (section 9).
+
+## 2. Machine and binaries
+
+| | |
+|---|---|
+| Machine | The release machine: Apple M4 Max, 12 performance + 4 efficiency cores, 16 KB pages |
+| Clock | `cntvct_el0`: a new value every 41.67 ns (24 MHz), the **quantum** of every single reading (`META quantum_ns`). On this macOS the value read moves by about 41.67 per quantum, so a difference of readings is close to nanoseconds: the binary calibrates its unit against `Instant` at start (`META ns_per_unit`: 1.0000) |
+| OS, toolchain | macOS 27.2, rustc 1.99.1 (LLVM 23.1.1), `opt-level = 3`, `codegen-units = 1` |
+| Build | From a `git archive` of commit 300b0c90, each in a target directory of its own |
+| L0 | SHA-256 `7b83384164ab13d8596e7502e7079784189f185695c572204a1eac66c1fd027f` |
+| L1 (`-C metadata=placement-1`, code moved, checked with `nm`) | SHA-256 `c75b939aa38ed0e8028a9ccce0468e2f3e5af87cab6789e4648700f14fd13d25` |
+| U0 (L0's sources, without the unroll setting, part A only) | SHA-256 `14833300ee6c0fe533f4fe8aebdeb31756a1d88721010350a01dc8dfc3f03190` |
+
+L0 and L1 are the two layouts of the round rules (ADR-028 L.3), on the spike: the second adds
+`-C metadata=placement-1`. `tools/platform_study.py seed` checks `step::<Plain>`, which this binary
+does not have, so the move was checked by the barrier loops' addresses in `nm` instead (they
+differ between L0 and L1). A form's rows at the two layouts show how much of a difference is
+placement.
+
+The counter's value moves by about 41.67 per quantum, not by one: differences of readings are
+close to nanoseconds (`ns_per_unit` read 0.99999 to 1.00000 in every run) in steps of the quantum.
+A few readings in ten thousand of `timer.floor` are other values (17, 18, 58, 59); I did not find
+out why, and they do not change a median.
+
+## 3. What was measured
+
+### 3.1 The forms (`src/fast.rs`; each `const` generic, one binary, the states are data)
+
+| Form (lane prefix) | Record | The test in the loop | Instructions added (arm64, tight store) |
+|---|---|---|---|
+| Kind table (`k`) | ADR-030 J.3 K | one byte of a table per 512-byte granule of the holder's address (`L1` or slow path) | `sub`, `lsr`, `ldrb`, `cmp`, `b.ne` |
+| Header bit (`h`) | ADR-030 J.3 H | bit 6 of H0; `h0-load` is the loop that loads H0 with no test (the interpreter's already-loaded word) | `ldr`, `tbnz` |
+| Flag (`f`) | ADR-030A F.6 (a) | the worker's flag byte, out-of-line slow path | `ldrb`, `tbnz` |
+| Flag + old (`fi`) | ADR-030A F.6 (b) | flag, then the old value loaded and filtered inline (`ldr`, `and`, `cmp`, `ccmp`, `b.ne`) | `ldrb`, `tbz` (the rest only when set) |
+| Compactor's flag (`c`) | ADR-030A I.5, I.11 flag | RELOC bit of the flag byte on every physical access; set: the `cset` byte | `ldrb`, `tbz` (+ `sub`, `lsr`, `ldrb`, `cbnz` when set) |
+| Value bit (`v`) | ADR-030A I.11 value bit | space bit and tag of the word: the loaded word on a load, the store's target on a store (a reading of the ADR: I.11 only names the loaded word) | `and`, `cmp`, `b.eq` (the mask materialised once, outside the loop) |
+| `auth` | ADR-002 as built (`mt_authority::barrier::dispatch`), for scale | H1's tag, reserved tags and region 0, the per-operation tag set | `ldr`, `lsr`, `cmp`, `b.ls`, `ubfx`, `ldr`, `cmp`, `b.eq` |
+| `fence`, `cas-ar`, `cas-rlx` | for scale | `dmb ish` on every store; `casal`/`cas` on a private word | |
+
+Each form runs in each state:
+
+| State | Meaning |
+|---|---|
+| `off` | The form's flag clear; `k-l1` and `h-clear` are the **engaged-holder-passes** state (the test runs, no slow path); ADR-030's not-engaged state is a mode twin, identical to `none` (no instruction) |
+| no record | `f-imm` (the old word is not a reference), `f-new`/`fi-new` (a `New` line), `k-global`/`h-set` (holder not L1, no cycle: the slow path always, ADR-030 J.3), `c-on` (not selected), `v-no` |
+| records | `f-rec`, `fi-rec`, `k-cycle`, `h-cycle`: the old value (F.5) or old and new (J.3) into a per-worker buffer of 1 024 words, the hand-in amortised |
+| translated | `c-hit`, `v-hit`: **every** access translates through the side table with no healing, a worst case no program has |
+
+Not modelled: ADR-030A F.2 row 2's insertion half (`WINDOW`); the value's kind and escaped-bit work
+of J.3 K's slow path; F.6's card table (candidate (c), which the slice does not ask for); healing
+under I.11 item 2.
+
+### 3.2 The shapes
+
+- **Tight store and tight load** (`tight_store`, `tight_load`): the stream of holders and values
+  from arrays, the operation, nothing else. Holders are 512 objects of 16 words (a 64 KiB heap of
+  128-byte objects), the authority spike's model.
+- **Interpreter** (`interp`, the authority spike's: a 16-way jump table, an operand stack, a
+  receiver register, 69 % reads of slot accesses): the 256-word block tiled (`interp-tiled`,
+  predictable dispatch) and the random stream (`interp-random`, the dispatch-bound shape). Unlike
+  the authority spike a stored value keeps the lane's tag bits (`(x & VAL_CLEAR) | tag`), so a
+  lane's old and new values are of one kind; every form pays that, the baseline too.
+
+### 3.3 The slow paths (`src/slow.rs`)
+
+- **Record**: `f-rec`'s slow path on a store (old word, filters, append to the buffer) with a marker
+  thread draining full buffers; batches of 64 and 256, or a single reading of the hand-in. The
+  control (`b1.control`) is the same loop with the flag clear.
+- **Translation** (I.3): tables of 1 to 1 024 blocks (one block is 256 KiB of lines), the block's
+  `cset` byte, then lookup by line and a scan of its entries (1 or 16 per line; `last`: always the
+  last entry). Uniformly random blocks, lines and entries; `big` is 9.7 MB of tables (within one
+  cluster's 16 MiB L2), `cold` 155 MB (beyond it).
+- **The wait on a copier** (I.6): two threads. A mutator's store loses the CAS and waits for
+  `Copied`. Object sizes 16 B to 64 KiB (`0 B` is the protocol alone). `at-claim` forces the
+  mutator to arrive at the copy's start (the copier spins on `arrived` after its claim, so the
+  reading includes one extra coherence hop, which the 0 B row shows); `partway` arrives a random
+  time into the copy and a mutator that finds it already copied is counted, not timed (`late=`).
+  Copies are of warm memory (one body per size), word by word `Relaxed`.
+
+## 4. Method
+
+### 4.1 One hold (the quiet-window protocol, ADR-028 L.3, the round rules)
+
+Hold H1, 15:22:53 to 16:00:19 (37.4 min, projected 22 min, see 4.5): the measuring lock, a floor of
+ten readings (median 2.93 %), a settle guard before every run and a reading after it. Each run is
+the whole binary: part A, then part B, in the order L0-P, L0-E, L1-P, L1-E, U0-P, five rounds of
+that order (the U0 runs part A only).
+
+### 4.2 Part A
+
+Round-robin over the lanes (authority spike protocol): 5 warm-up + 61 timed rounds; each lane-run
+executes the whole shape (2^20 operations for the tight loops; a 1 Mi-word program for the
+interpreters), timed with `Instant`, the median of its rounds. Each run's lane median, then the
+median over the runs. **Δ per store** is the run's lane minus its baseline, divided by the stores
+in the program (per access for `c`, `v`, `auth`: reads plus writes), median over the runs, the
+range of the runs beside it. Same data for every lane. `none` is the baseline; the `h-*` rows are
+against `h0-load` (the loop that loads H0 and tests nothing). `Δ %` is against the baseline's
+ns/op.
+
+### 4.3 Part B and what a percentile over batches means
+
+A single reading of `cntvct_el0` resolves one quantum, 41.67 ns; anything shorter reads as 0 or 41
+or 42 (the differences of readings come in quantum steps). So:
+
+- **Single readings** (k = 1): the hand-in, the wait, the cold translation. Each value is a whole
+  number of quanta, so a percentile like 83 means two quanta, and a reading of 0 means below one.
+- **Batches** (k = 32 or 64 or 256): a batch's time is read once around `k` events, and the
+  distribution is over batches; each column is `batch time / k`. A batch percentile **does not
+  give the event's percentile**. The median over batches is close to the median event only if the
+  events are alike (a tail event is spread over its batch); a batch's p99 says that about 1 % of
+  batches held something slow, not how slow one event was; a batch maximum holds whatever
+  interrupted that batch (an OS tick costs a thousand records). Comparing `k` = 64 and 256 shows
+  how much a column depends on the batch size. Batches of 64 and 256 give different per-record
+  medians (2.0 against 3.4 ns). That difference is **not explained here**: one candidate is the
+  first touch of a buffer the marker has just read, which lands differently in batches of each
+  size, but no row isolates it, so neither figure should be read as the record's own cost.
+- `timer.floor` reads two consecutive counters: its distribution is the floor of any single
+  reading.
+
+### 4.4 Loop unrolling is off, and what that changes (the integrator's condition)
+
+Every binary is built with `-C llvm-args=-unroll-count=1` (`.cargo/config.toml`) so that LLVM does
+not unroll the loops. Without it LLVM unrolls `tight_load<none>`, the load-side baseline, four
+times over (its code grows from 80 to 296 bytes); no other tight loop changes size. The baseline
+would then be cheaper by the unrolling, not only by the absence of a barrier. **The row without the
+setting** (U0, the same sources with the setting's file removed, part A, P cores, five runs):
+
+| | `none` ns/load | `c-off` ns/load | `c-on` ns/load | `v-no` ns/load | `auth` ns/load |
+|---|---:|---:|---:|---:|---:|
+| With the setting (L0) | 0.427 | 0.493 | 0.563 | 0.527 | 0.799 |
+| Without it (U0) | 0.345 | 0.489 | 0.558 | 0.518 | 0.791 |
+
+The forms are within 0.01 ns and the baseline moves by 0.08 ns: `c-off`'s Δ on loads would read
++0.144 instead of +0.069, about twice. The tight-store loops are not unrolled either way
+(0.340 against 0.334 ns, `f-off` 0.378 against 0.373 ns). Each interpreter instantiation is 120
+bytes larger without the setting: for `interp<none>`, compared with register names ignored, the
+differences are in the prologue, the cold `trap` call and the epilogue's stack-summing loop, and
+the dispatch and handlers are the same instructions (the other eleven were compared by size only).
+The setting is the spike's own: it keeps every loop at one operation per iteration, so that a form
+and its baseline are compared like for like.
+
+### 4.5 Marks and the control
+
+A run read at 5 % or more before or after is marked and run again once, the second try kept (the
+round rules; the driver). Readings before a run were all below 5 % (4.97 at most), so every mark
+comes from the reading after the run: 19 of the 25 kept tries are marked (over all 46 tries the
+after-reading has a median of 6.2 % and a maximum of 21.9 %). The hold ran 37.4 min instead of the
+projected 22 because of the repeats, within its bound. **The marks are reported, not cleared:**
+the tables use the kept tries as they are.
+
+**The control (hold H2, 16:47:45 to 16:50:26, one only).** The same reading right after four kinds
+of process, three times each:
+
+| Process | Reading after it (%, three times) |
+|---|---|
+| `/usr/bin/true` | 4.03, 3.46, 3.04 |
+| A CPU-bound spin of 15 s, normal QoS | 3.04, 3.64, 4.35 |
+| A CPU-bound spin of 15 s, background QoS | 3.00, 18.55, 2.76 |
+| `gc-barrier --quick --qos p` (0.8 s) | 3.70, 3.67, 2.99 |
+
+Eleven of the twelve readings are below 5 %. **The control does not explain the marks**: a no-op, a
+CPU-bound process and a short run of this binary do not reproduce the high readings. It did not
+run the full-length binary, which is what H1 ran, so it rules out neither the run's own tail nor
+an outside disturbance. **The marks are unexplained**, and by the integrator's ruling no further
+control was run. What the records do show: the six unmarked tries of H1 read within the range of
+the marked tries of their configuration, or at most 0.002 ns outside it, on the rows compared
+(`none`, `f-off` and `k-l1` of the tight store loop, `none` of the tight load loop; for the runs
+with a part B, `b1.record.k64` and the 64 KiB wait). L0 on efficiency cores has no unmarked try to
+compare, and six tries on a few rows do not clear the other nineteen.
+
+
+### 4.6 QoS: how the efficiency cores are reached here (the integrator's condition)
+
+Part C runs the same binary under `pthread_set_qos_class_self_np`: QoS user-interactive for the "P"
+rows and QoS background for the "E" rows, in the main thread and in the threads it spawns.
+**This is how efficiency cores are reached on macOS, and it is not a pin**: a macOS process cannot
+pin a thread to a core; background QoS keeps a thread on the efficiency cores as far as the system
+chooses. Which core a thread really ran on was read with
+`pthread_cpu_number_np` (section 7). A P-versus-E difference therefore mixes the core's kind, its
+frequency under this QoS, and whatever else the scheduler's background band does; it cannot be
+read as the efficiency cores' own cost at full clock.
+
+## 5. Part A: the fast paths, as read
+
+Columns: `L0 P ns/op` and `Δ` (ns per store or access against the row's baseline, median of the
+runs) on performance cores at layout L0, `Δ %` of the baseline's ns/op, the range of the runs,
+then the same Δ at L1 (P) and for E cores (L0, L1). `unit` is what the Δ is per.
+
+
+
+### 5.1 tight-store (a store per iteration, no dispatch)
+
+| form and state | L0 P ns/op | L0 P Δ | Δ % | range L0 P | L1 P Δ | L0 E ns/op | L0 E Δ | L1 E Δ | unit |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---|
+| none: no barrier | 0.340 | +0.000 |  | +0.000 to +0.000 | +0.000 | 3.20 | +0.000 | +0.000 | op |
+| h0-load: H0 loaded, no test (the interpreter's already-loaded word) | 0.360 | +0.020 | +5.8 % | +0.018 to +0.020 | +0.020 | 3.51 | +0.302 | +0.297 | store |
+| k-l1: K: kind byte, holder L1, test passes | 0.495 | +0.155 | +45.6 % | +0.154 to +0.156 | +0.102 | 4.56 | +1.356 | +1.354 | store |
+| k-global: K: holder global, slow path, no cycle | 1.203 | +0.863 | +254.0 % | +0.851 to +0.869 | +0.853 | 5.38 | +2.175 | +2.183 | store |
+| k-cycle: K: holder global, cycle on, record old+new | 2.253 | +1.913 | +562.9 % | +1.905 to +1.927 | +1.902 | 10.45 | +7.247 | +7.265 | store |
+| h-clear (vs h0-load): H: H0 bit 6 clear (loads H0) | 0.507 | +0.147 | +41.0 % | +0.145 to +0.149 | +0.146 | 3.74 | +0.256 | +0.254 | store |
+| h-set (vs h0-load): H: bit set, slow path, no cycle | 1.205 | +0.845 | +235.0 % | +0.833 to +0.849 | +0.827 | 5.83 | +2.316 | +2.313 | store |
+| h-cycle (vs h0-load): H: bit set, cycle on, record | 2.260 | +1.900 | +528.4 % | +1.888 to +1.928 | +1.900 | 11.21 | +7.739 | +7.872 | store |
+| f-off: F: flag clear | 0.378 | +0.037 | +11.1 % | +0.035 to +0.039 | +0.038 | 3.34 | +0.138 | +0.134 | store |
+| f-imm: F: flag set, slow path, old immediate (early exit) | 1.214 | +0.874 | +257.3 % | +0.862 to +0.879 | +0.861 | 5.76 | +2.559 | +2.568 | store |
+| f-new: F: flag set, old ref, line New (filtered) | 1.214 | +0.873 | +257.1 % | +0.864 to +0.877 | +0.865 | 7.35 | +4.131 | +4.191 | store |
+| f-rec: F: flag set, old ref, recorded | 3.505 | +3.165 | +931.4 % | +3.103 to +3.188 | +3.106 | 8.55 | +5.346 | +5.348 | store |
+| fi-off: FI: flag clear | 0.368 | +0.027 | +8.2 % | +0.026 to +0.029 | +0.179 | 3.44 | +0.230 | +0.229 | store |
+| fi-imm: FI: flag set, old immediate | 0.644 | +0.304 | +89.5 % | +0.302 to +0.307 | +0.390 | 5.19 | +1.984 | +1.976 | store |
+| fi-new: FI: flag set, old ref, New line | 1.222 | +0.881 | +259.5 % | +0.875 to +0.887 | +1.088 | 7.10 | +3.891 | +3.902 | store |
+| fi-rec: FI: flag set, recorded | 3.566 | +3.225 | +949.2 % | +3.186 to +3.252 | +3.129 | 8.30 | +5.094 | +5.097 | store |
+| c-off: C: RELOC clear | 0.487 | +0.147 | +43.4 % | +0.145 to +0.148 | +0.148 | 3.37 | +0.158 | +0.151 | access |
+| c-on: C: RELOC set, target not selected | 0.496 | +0.155 | +45.8 % | +0.154 to +0.157 | +0.157 | 4.26 | +1.064 | +1.176 | access |
+| c-hit: C: selected, translated | 5.238 | +4.898 | +1441.1 % | +4.844 to +4.938 | +4.702 | 26.45 | +23.252 | +23.180 | access |
+| v-no: V: value bit, not stale | 0.471 | +0.130 | +38.5 % | +0.129 to +0.133 | +0.130 | 3.91 | +0.701 | +0.692 | access |
+| v-hit: V: stale, translated | 5.112 | +4.771 | +1404.0 % | +4.746 to +4.817 | +4.763 | 26.26 | +23.057 | +23.067 | access |
+| auth: ADR-002 check (hit) | 0.634 | +0.294 | +86.5 % | +0.290 to +0.317 | +0.304 | 5.66 | +2.449 | +2.448 | access |
+| fence: fence(SeqCst) per store | 0.663 | +0.323 | +95.1 % | +0.319 to +0.326 | +0.320 | 3.28 | +0.076 | +0.069 | store |
+| cas-ar: CAS AcqRel per store | 1.623 | +1.283 | +377.6 % | +1.258 to +1.301 | +1.253 | 5.30 | +2.102 | +2.094 | store |
+| cas-rlx: CAS Relaxed per store | 1.593 | +1.252 | +368.6 % | +1.220 to +1.271 | +1.223 | 5.28 | +2.075 | +2.065 | store |
+
+### 5.2 tight-load (a load per iteration, no dispatch)
+
+| form and state | L0 P ns/op | L0 P Δ | Δ % | range L0 P | L1 P Δ | L0 E ns/op | L0 E Δ | L1 E Δ | unit |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---|
+| none: no barrier | 0.427 | +0.000 |  | +0.000 to +0.000 | +0.000 | 3.51 | +0.000 | +0.000 | op |
+| c-off: C: RELOC clear | 0.493 | +0.069 | +15.6 % | +0.064 to +0.072 | +0.069 | 3.44 | -0.065 | -0.072 | access |
+| c-on: C: RELOC set, target not selected | 0.563 | +0.139 | +31.9 % | +0.133 to +0.144 | +0.144 | 4.18 | +0.678 | +0.713 | access |
+| c-hit: C: selected, translated | 5.375 | +4.954 | +1159.9 % | +4.760 to +5.054 | +4.660 | 27.22 | +23.714 | +23.782 | access |
+| v-no: V: value bit, not stale | 0.527 | +0.102 | +23.5 % | +0.098 to +0.108 | +0.096 | 4.30 | +0.793 | +0.796 | access |
+| v-hit: V: stale, translated | 1.514 | +1.085 | +254.8 % | +1.068 to +1.090 | +1.071 | 13.73 | +10.218 | +10.229 | access |
+| auth: ADR-002 check (hit) | 0.799 | +0.374 | +87.4 % | +0.370 to +0.378 | +0.365 | 6.67 | +3.166 | +3.188 | access |
+
+### 5.3 interp-tiled (the authority spike's predictable dispatch)
+
+| form and state | L0 P ns/op | L0 P Δ | Δ % | range L0 P | L1 P Δ | L0 E ns/op | L0 E Δ | L1 E Δ | unit |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---|
+| none: no barrier | 0.675 | +0.000 |  | +0.000 to +0.000 | +0.000 | 4.20 | +0.000 | +0.000 | op |
+| h0-load: H0 loaded, no test (the interpreter's already-loaded word) | 0.608 | -0.444 | -9.9 % | -0.473 to -0.418 | +0.204 | 4.10 | -0.621 | -0.618 | store |
+| k-l1: K: kind byte, holder L1, test passes | 0.608 | -0.417 | -9.8 % | -0.423 to -0.409 | +0.253 | 4.24 | +0.226 | -0.591 | store |
+| k-global: K: holder global, slow path, no cycle | 0.862 | +1.158 | +27.7 % | +1.120 to +1.171 | +1.690 | 4.76 | +3.505 | +3.275 | store |
+| k-cycle: K: holder global, cycle on, record old+new | 0.845 | +1.063 | +25.3 % | +1.046 to +1.070 | +1.651 | 5.22 | +6.323 | +4.983 | store |
+| h-clear (vs h0-load): H: H0 bit 6 clear (loads H0) | 0.659 | +0.341 | +8.4 % | +0.285 to +0.391 | +0.218 | 4.21 | +0.664 | +0.863 | store |
+| h-set (vs h0-load): H: bit set, slow path, no cycle | 0.940 | +2.075 | +54.6 % | +2.059 to +2.117 | +1.694 | 4.74 | +4.004 | +4.293 | store |
+| h-cycle (vs h0-load): H: bit set, cycle on, record | 0.862 | +1.589 | +41.7 % | +1.579 to +1.627 | +1.819 | 5.17 | +6.678 | +6.809 | store |
+| f-off: F: flag clear | 0.650 | -0.172 | -3.6 % | -0.221 to -0.102 | +0.447 | 4.11 | -0.473 | -0.575 | store |
+| f-imm: F: flag set, slow path, old immediate (early exit) | 0.877 | +1.237 | +30.0 % | +1.215 to +1.282 | +1.887 | 4.75 | +3.441 | +3.646 | store |
+| f-new: F: flag set, old ref, line New (filtered) | 0.891 | +1.327 | +32.1 % | +1.296 to +1.357 | +1.876 | 4.75 | +3.397 | +3.375 | store |
+| f-rec: F: flag set, old ref, recorded | 0.830 | +0.963 | +23.1 % | +0.952 to +0.994 | +1.584 | 4.79 | +3.684 | +3.644 | store |
+| fi-off: FI: flag clear | 0.644 | -0.199 | -4.6 % | -0.212 to -0.187 | +0.343 | 4.25 | +0.292 | +0.341 | store |
+| fi-imm: FI: flag set, old immediate | 0.644 | -0.220 | -4.6 % | -0.226 to -0.164 | +0.650 | 4.11 | -0.549 | +0.358 | store |
+| fi-new: FI: flag set, old ref, New line | 0.977 | +1.893 | +44.8 % | +1.837 to +1.914 | +2.533 | 4.89 | +4.256 | +4.262 | store |
+| fi-rec: FI: flag set, recorded | 0.852 | +1.098 | +26.3 % | +1.039 to +1.153 | +1.835 | 4.77 | +3.547 | +3.572 | store |
+| c-off: C: RELOC clear | 0.993 | +0.573 | +47.2 % | +0.540 to +0.579 | +0.747 | 5.03 | +1.496 | +1.538 | access |
+| c-on: C: RELOC set, target not selected | 0.803 | +0.227 | +19.0 % | +0.214 to +0.238 | +0.480 | 4.49 | +0.525 | +0.510 | access |
+| c-hit: C: selected, translated | 1.761 | +1.972 | +161.0 % | +1.955 to +1.985 | +2.144 | 8.84 | +8.397 | +8.426 | access |
+| v-no: V: value bit, not stale | 0.837 | +0.293 | +24.1 % | +0.274 to +0.303 | +0.446 | 4.48 | +0.504 | +0.744 | access |
+| v-hit: V: stale, translated | 1.760 | +1.965 | +160.9 % | +1.922 to +1.969 | +2.136 | 8.41 | +7.611 | +7.639 | access |
+| auth: ADR-002 check (hit) | 0.764 | +0.163 | +13.3 % | +0.147 to +0.169 | +0.239 | 4.85 | +1.168 | +0.928 | access |
+| fence: fence(SeqCst) per store | 0.590 | -0.536 | -12.5 % | -0.561 to -0.529 | +0.257 | 4.11 | -0.603 | -0.595 | store |
+| cas-ar: CAS AcqRel per store | 0.645 | -0.195 | -4.3 % | -0.226 to -0.031 | +0.269 | 4.22 | +0.125 | +0.132 | store |
+| cas-rlx: CAS Relaxed per store | 0.619 | -0.381 | -8.3 % | -0.401 to -0.343 | +0.389 | 4.11 | -0.591 | +0.170 | store |
+
+### 5.4 interp-random (dispatch-bound: the authority spike's random stream)
+
+| form and state | L0 P ns/op | L0 P Δ | Δ % | range L0 P | L1 P Δ | L0 E ns/op | L0 E Δ | L1 E Δ | unit |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---|
+| none: no barrier | 5.460 | +0.000 |  | +0.000 to +0.000 | +0.000 | 21.28 | +0.000 | +0.000 | op |
+| h0-load: H0 loaded, no test (the interpreter's already-loaded word) | 5.510 | +0.159 | +0.9 % | +0.076 to +0.444 | -0.016 | 21.34 | +0.375 | -0.297 | store |
+| k-l1: K: kind byte, holder L1, test passes | 5.538 | +0.257 | +1.4 % | +0.128 to +0.478 | +0.141 | 21.67 | +2.217 | +0.616 | store |
+| k-global: K: holder global, slow path, no cycle | 5.682 | +1.245 | +4.1 % | +1.092 to +1.433 | +1.274 | 22.26 | +5.935 | +4.006 | store |
+| k-cycle: K: holder global, cycle on, record old+new | 5.866 | +2.476 | +7.5 % | +2.295 to +2.651 | +2.570 | 23.64 | +14.277 | +11.882 | store |
+| h-clear (vs h0-load): H: H0 bit 6 clear (loads H0) | 5.536 | +0.161 | +0.5 % | +0.007 to +0.182 | +0.156 | 21.53 | +1.075 | +1.454 | store |
+| h-set (vs h0-load): H: bit set, slow path, no cycle | 5.659 | +0.945 | +2.7 % | +0.829 to +1.102 | +1.016 | 22.24 | +5.320 | +5.742 | store |
+| h-cycle (vs h0-load): H: bit set, cycle on, record | 5.814 | +1.904 | +5.5 % | +1.835 to +2.146 | +1.898 | 23.90 | +15.434 | +15.760 | store |
+| f-off: F: flag clear | 5.516 | +0.294 | +1.0 % | +0.194 to +0.445 | -0.798 | 21.24 | -0.302 | -1.122 | store |
+| f-imm: F: flag set, slow path, old immediate (early exit) | 5.634 | +1.218 | +3.2 % | +1.064 to +1.223 | -0.092 | 21.82 | +3.023 | +3.026 | store |
+| f-new: F: flag set, old ref, line New (filtered) | 5.673 | +1.301 | +3.9 % | +1.177 to +1.455 | -0.107 | 22.04 | +4.579 | +4.278 | store |
+| f-rec: F: flag set, old ref, recorded | 5.709 | +1.492 | +4.6 % | +1.382 to +1.807 | +0.231 | 22.50 | +7.408 | +6.991 | store |
+| fi-off: FI: flag clear | 5.508 | +0.189 | +0.9 % | +0.033 to +0.334 | +0.082 | 21.06 | -1.343 | -1.976 | store |
+| fi-imm: FI: flag set, old immediate | 5.466 | -0.125 | +0.1 % | -0.274 to +0.060 | -0.111 | 21.31 | +0.086 | -1.091 | store |
+| fi-new: FI: flag set, old ref, New line | 5.670 | +1.084 | +3.9 % | +1.054 to +1.310 | +0.967 | 21.84 | +3.410 | +2.999 | store |
+| fi-rec: FI: flag set, recorded | 5.650 | +1.158 | +3.5 % | +0.852 to +1.365 | +0.813 | 22.24 | +5.582 | +5.270 | store |
+| c-off: C: RELOC clear | 5.504 | +0.152 | +0.8 % | -0.006 to +0.177 | +0.151 | 21.48 | +0.323 | +0.307 | access |
+| c-on: C: RELOC set, target not selected | 5.480 | +0.072 | +0.4 % | -0.019 to +0.155 | +0.117 | 22.07 | +1.501 | +1.365 | access |
+| c-hit: C: selected, translated | 7.003 | +2.937 | +28.3 % | +2.926 to +2.949 | +3.134 | 29.97 | +16.541 | +16.350 | access |
+| v-no: V: value bit, not stale | 5.505 | +0.082 | +0.8 % | +0.022 to +0.094 | +0.029 | 21.41 | +0.190 | +0.265 | access |
+| v-hit: V: stale, translated | 6.699 | +2.359 | +22.7 % | +2.327 to +2.409 | +2.414 | 28.34 | +13.420 | +13.553 | access |
+| auth: ADR-002 check (hit) | 5.640 | +0.358 | +3.3 % | +0.331 to +0.409 | +0.275 | 23.34 | +3.884 | +3.778 | access |
+| fence: fence(SeqCst) per store | 5.493 | +0.103 | +0.6 % | -0.038 to +0.262 | +0.099 | 21.41 | +0.792 | -0.126 | store |
+| cas-ar: CAS AcqRel per store | 5.567 | +0.502 | +2.0 % | +0.351 to +0.665 | +0.397 | 21.79 | +3.075 | +2.434 | store |
+| cas-rlx: CAS Relaxed per store | 5.551 | +0.446 | +1.7 % | +0.440 to +0.799 | +0.349 | 21.51 | +1.365 | +2.781 | store |
+
+
+## 6. Part B: the slow paths, as read
+
+Every cell is in ns per event: a counter difference (about 1 ns per unit) divided by `k`. The
+columns are as headed, for the performance cores (P) and the efficiency cores (E) at layouts L0
+and L1; percentiles not shown for a configuration are in the records. `max` is the largest over
+the runs; every other cell is the median over the runs of the distribution's percentile.
+
+| distribution | k | L0 P p50 | p90 | p99 | p99.9 | max | L1 P p50 | p99 | max | L0 E p50 | p99 | p99.9 | max | L1 E p50 | p99 | max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| timer.floor | 1 | 0.0 | 42.0 | 42.0 | 42.0 | 5666.0 | 0.0 | 42.0 | 21708.0 | 41.0 | 42.0 | 42.0 | 480234.2 | 41.0 | 42.0 | 571744.3 |
+| b1.control.k64 | 64 | 0.7 | 0.7 | 1.3 | 1.3 | 163.0 | 0.7 | 0.7 | 195.3 | 4.5 | 4.6 | 6.5 | 23452.0 | 3.9 | 4.6 | 36170.9 |
+| b1.record.k64 | 64 | 2.0 | 2.6 | 3.9 | 4.5 | 315.4 | 2.0 | 3.9 | 222.7 | 9.8 | 13.7 | 14.3 | 476645.3 | 9.8 | 13.7 | 62110.0 |
+| b1.record.k64.handin | 64 | 3.3 | 3.9 | 4.6 | 5.2 | 301.7 | 3.3 | 4.6 | 338.5 | 13.7 | 15.0 | 18.2 | 36039.1 | 13.7 | 15.0 | 17448.8 |
+| b1.control.k256 | 256 | 0.5 | 0.7 | 0.7 | 0.8 | 47.6 | 0.5 | 0.7 | 40.1 | 3.7 | 4.1 | 12.9 | 403677.1 | 3.7 | 4.1 | 2124.4 |
+| b1.record.k256 | 256 | 3.4 | 3.7 | 4.1 | 4.6 | 295.9 | 3.4 | 4.1 | 103.4 | 9.0 | 10.3 | 46.4 | 71838.7 | 9.1 | 10.3 | 13210.0 |
+| b1.record.k256.handin | 256 | 3.7 | 3.9 | 4.1 | 4.9 | 269.5 | 3.6 | 4.1 | 93.6 | 10.1 | 10.6 | 47.8 | 16549.7 | 10.1 | 10.6 | 8399.7 |
+| b1.handin.single | 1 | 83.0 | 125.0 | 125.0 | 125.0 | 16810.0 | 83.0 | 125.0 | 17792.0 | 292.0 | 334.0 | 458.0 | 2970758.3 | 292.0 | 334.0 | 676547.2 |
+| b2.warm.e1.k32 | 32 | 1.3 | 1.3 | 2.6 | 2.6 | 622.9 | 1.3 | 2.6 | 1585.8 | 9.1 | 10.4 | 11.7 | 56214.1 | 9.1 | 10.4 | 10448.6 |
+| b2.warm.e1.k1 | 1 | 0.0 | 42.0 | 42.0 | 42.0 | 7458.0 | 0.0 | 42.0 | 10208.0 | 42.0 | 84.0 | 84.0 | 504317.0 | 42.0 | 84.0 | 170669.3 |
+| b2.warm.e16.k32 | 32 | 11.7 | 11.7 | 13.0 | 15.6 | 736.2 | 11.7 | 13.0 | 688.1 | 53.4 | 57.3 | 184.9 | 2253954.4 | 53.4 | 57.3 | 52874.0 |
+| b2.warm.e16.k1 | 1 | 0.0 | 42.0 | 42.0 | 42.0 | 16708.0 | 0.0 | 42.0 | 10000.0 | 42.0 | 125.0 | 142.0 | 279593421.0 | 83.0 | 125.0 | 370832.3 |
+| b2.warm.e16.last.k32 | 32 | 11.7 | 11.7 | 13.0 | 16.9 | 712.2 | 11.7 | 13.0 | 658.8 | 56.0 | 59.9 | 178.4 | 331058.4 | 56.5 | 59.9 | 79784.4 |
+| b2.warm.e16.last.k1 | 1 | 0.0 | 42.0 | 42.0 | 42.0 | 11042.0 | 0.0 | 42.0 | 13435.0 | 42.0 | 125.0 | 125.0 | 3027834.7 | 83.0 | 125.0 | 324398.8 |
+| b2.big.e16.k32 | 32 | 22.2 | 23.4 | 25.3 | 32.6 | 1280.5 | 22.2 | 26.0 | 693.3 | 132.8 | 170.6 | 727.1 | 2015171.8 | 132.8 | 167.2 | 906811.5 |
+| b2.big.e16.k1 | 1 | 41.0 | 42.0 | 83.0 | 125.0 | 24309.0 | 41.0 | 42.0 | 19101.0 | 208.0 | 292.0 | 375.0 | 1889321.1 | 208.0 | 333.0 | 1544422.6 |
+| b2.cold.e16.k32 | 32 | 39.1 | 44.3 | 56.0 | 83.3 | 1211.5 | 41.7 | 56.0 | 1401.6 | 284.4 | 524.7 | 1408.1 | 2474769.2 | 285.2 | 454.4 | 10425150.9 |
+| b2.cold.e16.k1 | 1 | 83.0 | 125.0 | 209.0 | 292.0 | 22059.0 | 83.0 | 209.0 | 29767.0 | 375.0 | 1083.0 | 1417.0 | 2180019.2 | 375.0 | 1042.0 | 101910858.9 |
+| b2.cold.e16.last.k32 | 32 | 37.8 | 40.4 | 46.9 | 59.9 | 969.3 | 37.8 | 46.1 | 970.6 | 281.8 | 510.4 | 1545.4 | 204107.7 | 282.6 | 421.2 | 2591181.4 |
+| b2.cold.e16.last.k1 | 1 | 83.0 | 125.0 | 208.0 | 250.0 | 24268.0 | 83.0 | 208.0 | 27934.0 | 375.0 | 1042.0 | 1416.0 | 5399349.0 | 375.0 | 917.0 | 79547238.5 |
+| b3.at-claim.0B | 1 | 83.0 | 84.0 | 84.0 | 101.0 | 11851.0 | 83.0 | 84.0 | 12643.0 | 209.0 | 250.0 | 292.0 | 69451.3 | 209.0 | 250.0 | 7531641.7 |
+| b3.at-claim.16B | 1 | 83.0 | 84.0 | 84.0 | 125.0 | 125.0 | 83.0 | 84.0 | 23934.0 | 209.0 | 250.0 | 292.0 | 174394.3 | 166.0 | 250.0 | 451175.5 |
+| b3.partway.16B | 1 |  |  |  |  |  |  |  |  | few |  |  |  | few |  |  |
+| b3.at-claim.64B | 1 | 83.0 | 84.0 | 84.0 | 125.0 | 12226.0 | 83.0 | 84.0 | 5708.0 | 250.0 | 250.0 | 292.0 | 222512.8 | 250.0 | 250.0 | 1322967.8 |
+| b3.partway.64B | 1 |  |  |  |  |  | few |  |  | few |  |  |  | few |  |  |
+| b3.at-claim.256B | 1 | 83.0 | 84.0 | 84.0 | 125.0 | 6017.0 | 83.0 | 125.0 | 26059.0 | 333.0 | 350.0 | 500.0 | 835275.6 | 292.0 | 334.0 | 286340.1 |
+| b3.partway.256B | 1 |  |  |  |  |  | few |  |  | few |  |  |  | few |  |  |
+| b3.at-claim.1024B | 1 | 125.0 | 125.0 | 166.0 | 167.0 | 6625.0 | 125.0 | 167.0 | 13666.0 | 625.0 | 667.0 | 792.0 | 660404.4 | 334.0 | 667.0 | 301281.0 |
+| b3.partway.1024B | 1 | 42.0 | 42.0 | 42.0 | 42.0 | 125.0 | 42.0 | 42.0 | 125.0 | 250.0 | 375.0 | 417.0 | 318671.8 | 292.0 | 375.0 | 138086.6 |
+| b3.at-claim.4096B | 1 | 292.0 | 334.0 | 334.0 | 375.0 | 11893.0 | 291.0 | 292.0 | 7292.0 | 1750.0 | 1833.0 | 6915.9 | 629071.7 | 1750.0 | 1810.0 | 9837770.6 |
+| b3.partway.4096B | 1 | 167.0 | 209.0 | 250.0 | 268.0 | 22934.0 | 167.0 | 209.0 | 20084.0 | 1083.0 | 1500.0 | 5291.9 | 6337450.6 | 1208.0 | 1500.0 | 2624443.8 |
+| b3.at-claim.16384B | 1 | 958.0 | 1000.0 | 1000.0 | 1125.0 | 20208.0 | 958.0 | 1042.0 | 16017.0 | 6308.9 | 8290.9 | 26308.7 | 4057047.4 | 6332.9 | 6624.9 | 6537696.6 |
+| b3.partway.16384B | 1 | 750.0 | 958.0 | 1018.0 | 1125.0 | 26333.0 | 709.0 | 1000.0 | 22977.0 | 4667.0 | 6124.9 | 29100.7 | 2162434.4 | 4833.0 | 6099.9 | 4096774.0 |
+| b3.at-claim.65536B | 1 | 3542.0 | 3584.0 | 3709.0 | 7208.0 | 34601.0 | 3542.0 | 3642.0 | 84344.0 | 28767.7 | 37267.6 | 121361.8 | 13837282.6 | 28767.7 | 39201.6 | 98930123.7 |
+| b3.partway.65536B | 1 | 3101.0 | 3875.0 | 4125.0 | 7042.0 | 55285.0 | 3083.0 | 4084.0 | 54183.0 | 23874.8 | 31892.7 | 147361.5 | 23774996.2 | 23975.8 | 32059.7 | 231102100.0 |
+
+Readings per run: `b1.record.k64` 1.6 million batches in all (about 1.5 million without a hand-in
+and 100 000 with one), its control 400 000; `b1.record.k256` 400 000 (its control 100 000);
+`b1.handin.single` 200 000; each `b2` row 400 000; each `b3` row 40 000, less any arrival counted
+late.
+
+`few` marks a cell with fewer than 1 000 timed waits, which is no distribution. A `partway`
+arrival that finds the object already copied is counted, not timed: at 256 bytes and below on either
+core kind nearly all of the 40 000 did (at most 81 were timed in any run); at 1 KiB, about three
+quarters did on P cores (27 000 to 33 000 of 40 000) and almost none on E cores, except in three
+runs (2 396, 4 454 and 10 917).
+
+**The empty pool.** ADR-030A F.5's fallback (the pool has no empty buffer) is counted, not measured:
+the spike only resets its buffer there. It happened on both kinds of core, more on E, and differs
+widely from run to run, per run: `b1.record.k64` 0 to 14 (P), 42 to 17 494 (E); `b1.record.k256` 0
+to 27 (P), 57 to 8 219 (E); `b1.handin.single` 0 to 2 459 of 200 000 (P) and 251 to 40 150 (E).
+**The `b1.handin.single` row therefore mixes those events** (a failed `pop` with nothing handed in)
+into its distribution: at most 1.2 % of a P run, up to 20 % of one E run. The `.handin` batch rows
+do not: a batch is filed there only when a hand-in really happened.
+
+## 7. Part C: on which cores the runs landed
+
+| Runs | Rounds (part A) on E-cores (ids 0 to 3) | On P-cores (ids 4 to 15) | Cores seen (part A) |
+|---|---:|---:|---|
+| L0, L1, U0 on QoS user-interactive | 0 of 3 960 | 3 960 | 4 to 15 |
+| L0, L1 on QoS background | 2 640 of 2 640 | 0 | 0 to 3 |
+
+Part B's samples agree (mutator and helper threads together): 0 of about 73 000 samples on E-cores
+in the P-QoS runs, all of about 75 000 on them in the background-QoS runs. Core numbers are
+`pthread_cpu_number_np`, sampled once per round of part A and every 256 to 4 096 readings of part
+B, so a sample says where the thread was then, not where every reading ran.
+
+The machine's device tree gives the clusters: `logical-cluster-id` 0 is cores 0 to 3 (efficiency),
+1 is cores 4 to 9 and 2 is cores 10 to 15 (performance). In every `b3` distribution with timed waits
+(60 per configuration) the mutator's and the copier's most-sampled cores were in one cluster, and
+no distribution sampled either thread in a second cluster. **So the wait was not read across a
+cluster boundary**; on this machine it could be longer there, and this spike cannot say by how much.
+
+Efficiency against performance cores on the fast paths and the slow paths, from sections 5 and 6:
+the tight store loop's own cost is 3.20 against 0.340 ns (about 9 times); the flag's clear state
++0.138 against +0.037 ns per store (about 4 times), the kind test +1.356 against +0.155 (about 9
+times), the ADR-002 check +2.449 against +0.294 (about 8 times); a recorded store's batch per record
+9.8 against 2.0 ns (about 5 times); the wait for 64 KiB at the claim 28.8 µs against 3.5 µs (about 8
+times). Two rows go the other way: `fence`'s difference is +0.076 on E against +0.323 ns on P, and
+`c-off` on loads reads -0.065 on E (+0.069 on P). The maxima on E (up to 280 ms in `b2`, 231 ms in
+`b3`) are scheduling under the background band, not barrier work (section 9).
+
+**Efficiency-core readings are not one value.** In 6 of the 19 efficiency-core tries, one of three
+rows checked (`none` of the tight store loop, `none` of the tight load loop, the 64 KiB wait) ran
+1.6 to 2.5 times faster than in the other tries (for example 1.39 against 3.51 ns per load, 11.3
+against 28.8 µs), on cores 0 to 3 like the rest, while the other two rows of that try read their
+usual values. The median over the runs hides this. The cause is not established; a higher clock for
+part of a run is a candidate that was not read.
+
+## 8. The compiled code (the authority spike's lesson: the assembly next to the numbers)
+
+From `otool -tv` of the L0 binary, the tight-store loop's fast paths add exactly the instructions
+of the table in 3.1 to the 11 of the baseline. What I checked: no stack access on the fast path of
+any tight loop; the interpreter's fetch (`adr/ldrsw/add/br`) has none in any instantiation; in the
+interpreters of F and C every stack access is on a cold edge, prologue or epilogue. The other
+interpreter instantiations have similar counts of stack accesses and were not read line by line.
+The store baseline's loop:
+
+```
+and x11,x3,x10 ; ldr w12,[x8,x11,lsl #2] ; and x13,x12,#0x1ff ; add x13,x0,x13,lsl #7
+ubfx x12,x12,#16,#3 ; ldr x11,[x9,x11,lsl #3] ; orr x11,x11,x1 ; add x12,x13,x12,lsl #3
+str x11,[x12,#0x10] ; subs x3,x3,#1 ; b.ne loop
+```
+
+The fast paths add to that loop (hot path only, in program order at their place):
+
+| Form | Added on the hot path |
+|---|---|
+| K | `sub x9,x10,x25 ; lsr x9,x9,#9 ; ldrb w9,[x26,x9] ; cmp w9,#1 ; b.ne slow` |
+| H | `ldr x10,[x10] ; tbnz w10,#6,slow` |
+| F | `ldrb w9,[x1] ; tbnz w9,#0,slow` |
+| FI (off) | `ldrb w8,[x1] ; tbz w8,#0,skip` |
+| C (off) | `ldrb w10,[x1] ; tbz w10,#1,skip` |
+| V | `and x9,x1,x24 ; cmp x9,#0x100,lsl #12 ; b.eq slow` |
+| AUTH (store, hit) | `ldr x9,[x27,#8] ; lsr x8,x9,#32 ; cmp x8,#2 ; b.ls miss ; ubfx x9,x9,#32,#4 ; ldr w9,[x24,x9,lsl #2] ; cmp w9,w8 ; b.eq hit` |
+
+## 9. What this does and does not say
+
+**It says**, for this machine and these builds: the cost of each form's fast path and slow path in
+ns per operation, in the states named; the time a mutator waits in the one place ADR-030A has it
+wait, for an object of a given size; what the same runs read on efficiency cores under background
+QoS.
+
+**It does not say**, and nothing here should be read as saying:
+
+- **No verdict and no limit.** Which form is cheap enough is the owner's (ADR-031 L.2), on samples
+  the census will weight; a number here is neither an upper bound nor a target. Per-store and
+  per-load figures turn into time only with a sample's store and load rates; that is a later
+  slice's arithmetic and is not done here.
+- **The interpreter shapes do not resolve the fast paths.** In `interp-tiled` the barrier-free
+  baseline at L0 reads slower than eight of the cheap forms (Δ negative, down to -0.54 ns per
+  store), and at L1 every form reads above it: the sign follows the build's layout. In
+  `interp-random` the cheap forms' Δ reach from -0.80 to +0.36 ns per store or access across the two
+  layouts, and L0 and L1 disagree in sign on some rows (`f-off` +0.294 and -0.798). The whole `f-*`
+  group moves with the layout there: `f-rec` reads +1.492 at L0 and +0.231 at L1. The slow states of
+  K, H and FI and the translated states stand clear at both layouts (+0.8 to +3.1 ns per store or
+  access). **Read the tight loops for a test's cost, and do not read a cheap form's cost, or the
+  flag form's slow states, from the interpreter shapes.**
+- **A batch percentile is not an event's percentile** (4.3). Single readings are quantised at 41.67
+  ns: a p50 of 83 is two quanta. A 16-byte wait reads the same as the 0-byte protocol row (83 ns):
+  the copy is below what the hand-off between the two threads costs.
+- **`max` is not the path's cost.** The maximum holds whatever interrupted the reading (the OS;
+  on efficiency cores the background band's scheduling, up to hundreds of ms); it bounds nothing
+  about the barrier. It does show what a mutator *could* observe on this machine and OS, once, in
+  these readings.
+- **The wait's reading is one case.** Both threads were on the same cluster (section 7) and the
+  bodies warm in cache: a copier on a cold object, across a cluster or preempted (for a mutator
+  waiting on a runnable copier that the OS does not run) reads longer. `at-claim` adds one coherence
+  hop (the 0 B row) over what a real mutator pays; `partway` removes it but cannot time small
+  objects.
+- **No hit rate.** `c-hit` and `v-hit` translate every access; a real program's share of translated
+  accesses, during a relocation, is what the census of a later rung and the compactor's own
+  evidence (E.6) would read.
+- **Efficiency cores** are the same binary under background QoS (4.6), not a pin, and the ratios
+  mix the core's kind, its frequency, and the band's scheduling.
+- **ADR-030 J.3's rule between K and H** ("K unless H is more than 0.3 ns per store cheaper on the
+  tight loop on both machines") needs both machines and is not applied here. The arm64 figures it
+  will need, at L0 against `none`: K +0.155 ns, H +0.167 ns per store.
+- **Arm64 only.** The x86-64 rows are a later step on the owner's Windows machine (ADR-031 O), told
+  a day ahead. Fence and CAS cost differently on x86-64 (general knowledge, not read here).
+- **The marks.** 19 of the 25 kept runs are marked by the after-run reading (4.5). No run was
+  dropped for it, and the marked and unmarked runs have not been compared.
+
+General knowledge about what other collectors pay is deliberately not used; none of the numbers
+above comes from anywhere but these runs.
+
+## 10. How these numbers differ from what the interpreter would pay
+
+The interpreter is not this loop:
+
+- The real store path (`write_slot`, `rt_set_slot`) runs the access check, the mode dispatch and
+  `slot_ok` first; ADR-030 J.3 counts on H0 being already loaded there, so a test on H0 would pay
+  only its branch (the `h-clear` row against `h0-load`). This spike's interpreter has neither
+  `slot_ok` nor a mode dispatch.
+- In these loops the worker's pointer stays in a register (the listing). Where the interpreter
+  would keep it is not settled, and no row measures a reload of it.
+- The twelve forms here are twelve monomorphised instantiations of a small loop. The real
+  interpreter is a large `step::<M>` whose code placement moves with every added instruction, and
+  ADR-029 and ADR-026 A.1 record such moves as large as the costs being read; a not-engaged cost
+  there needs the five-placement method. What a barrier adds there cannot be read from these rows.
+- Bytecode mix and dispatch: this interpreter's 52 % slot accesses (36 % reads, 16 % stores) and
+  0.68 ns/bytecode (predictable) or 5.5 ns/bytecode (random) are the authority spike's model; the
+  real interpreter's bytecodes do more (sends, allocation, returns) and its dispatch is what it is.
+  A percentage over the spike's baseline says nothing about the interpreter's.
+- A barrier's slow path here works on a toy heap: no real object graph, no real kind table walks, no
+  real TLB footprint; the side table's memory behaviour is only what the sizes in section 3.3 give
+  it.
+
+## 11. For later: turning these into time
+
+For a sample, the census (K row 2) will give the stores and loads per step by holder kind. Then
+time per step ≈ stores × (the row's Δ per store) + loads × (the row's Δ per load), for each form,
+state by state, with the state's own shares (off, engaged-no-record, recording, translating). This
+spike supplies the ns per operation; it does not do that multiplication.

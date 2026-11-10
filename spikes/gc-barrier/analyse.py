@@ -184,12 +184,17 @@ def merged_b(all_runs):
             if not rows:
                 continue
             k = rows[0]["k"]
+            if med([r["n"] for r in rows]) < 1000:  # a handful of timed waits is not a distribution
+                row[c] = None
+                continue
             factor = float(next(iter(runs.values()))["META"].get("ns_per_unit", "1.0")) / k
             med_of = lambda f: med([r[f] for r in rows])  # noqa: E731
             row[c] = (med_of("p50") * factor, med_of("p90") * factor, med_of("p99") * factor, med_of("p999") * factor,
                       max(r["max"] for r in rows) * factor)
         def fmt(c, i):
-            return f"{row[c][i]:.1f}" if c in row else ""
+            if c not in row:
+                return ""
+            return (f"{row[c][i]:.1f}" if row[c] is not None else ("few" if i == 0 else ""))
         p = configs[0]; l1 = configs[1]; e = configs[2]; e1 = configs[3]
         print(f"| {name} | {k} | {fmt(p, 0)} | {fmt(p, 1)} | {fmt(p, 2)} | {fmt(p, 3)} | {fmt(p, 4)} "
               f"| {fmt(l1, 0)} | {fmt(l1, 2)} | {fmt(l1, 4)} | {fmt(e, 0)} | {fmt(e, 2)} | {fmt(e, 3)} | {fmt(e, 4)} "
