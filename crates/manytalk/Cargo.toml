@@ -35,6 +35,10 @@ level0-trace = ["mt-interp/level0-trace", "mt-facilities/level0-trace"]
 # no-record candidacies; `MANYTALK_LEVEL0_BOUND_TIMING=FILE` the time inside primitives and
 # collections (A.3's `π`).
 level0-bound = ["mt-interp/level0-bound"]
+# A measuring binary (ADR-031 I.1, J.1; slice WS-P8.0; never shipped): one record per collection
+# (`mt_heap::gc_log`), written as the command returns under `MANYTALK_GC_LOG` (`1` or `stderr`:
+# standard error; else a file to append to). Elapsed times are never read from it (J.1).
+gc-log = ["mt-heap/gc-log"]
 # A measuring binary (ADR-025 V3, slice WS-P3.1; never shipped): on Windows `main` asks for a 1 ms
 # system timer for the process's life (`mt_platform::TimerPeriod`, `timeBeginPeriod(1)`), so the
 # platform study prices the 15.6 ms tick in the timed waits, the idle workers' park and the

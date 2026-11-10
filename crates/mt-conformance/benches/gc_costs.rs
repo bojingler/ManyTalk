@@ -50,8 +50,21 @@
 //!   not every step its worker runs, so the tests' `Task`s spend none of it and a class's run ends
 //!   at it only where the doit's own steps do; before it, the worker's count ended such runs.
 //!
+//! - `ladder` (`manytalk run`; ADR-031 G, I.1, K row 1; slice WS-P8.0): rung 1 of the collector
+//!   study's ladder, the owner's simple buffer loop in its runnable form (`var` cells and
+//!   `ByteBuffer`, G.1), over G.3's grids (`--grid a`, `b` or `ab`): grid A varies the buffer size and
+//!   the iteration count under today's threshold rule, grid B holds the heap with `--heap-limit`,
+//!   each cell under the reference executor and the parallel executor at 1, 2, 4, 8 and 15 workers.
+//!   Elapsed times, collections and pauses come from the shipped binary (the doit's own clock and
+//!   `RuntimeDiagnostics collections`), the distribution of pauses, the threshold and the words each
+//!   collection found and kept from separate runs of the measuring build `gc-log` (`--manytalk-log
+//!   PATH`), medians over `--runs`, with `--log-runs` log runs; each run's readings are printed as
+//!   `raw:` lines. The control is the same loop allocating one buffer before it. The section begins
+//!   with G.2's disassembly check of the doit's bytecode (the loop inlined, no block, no frame
+//!   materialised, every store a stack slot). ADR-031 L: it reads, it compares nothing and proposes
+//!   no threshold. `--b32-iterations N` raises grid B's 32-byte cell (see [`ladder_cells`]).
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
-//! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak`; `--sizes 10,100,1000`;
+//! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
 //! `--workers 1,2,4,8,15` for `rate`; `--manytalk PATH`, `--image PATH`). The scaling rows of
 //! `rate` are medians of 3 whatever `--runs` says (ADR-018 G.5's method).
 
@@ -60,14 +73,15 @@ mod support;
 mod tm_support;
 
 use std::hint::black_box;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use mt_core::Oop;
 use support::image::{
-    Cli, SoakRun, executor, flags, rounds, selection_statements, soak_filters, soak_pass,
+    Cli, Doit, SoakRun, executor, flags, rounds, selection_statements, soak_filters, soak_pass,
     worker_counts,
 };
-use support::{Args, Section, f1, f2, f3, median};
+use support::{Args, Bracket, Bracketer, Section, f1, f2, f3, median, print_brackets};
 use tm_support::{ExecSession, Executors};
 
 /// The slots of one small object of the synthetic graphs and of the allocating bodies: an Array of
@@ -811,13 +825,556 @@ fn soak(cli: &Cli, args: &Args, has: bool) {
     s.end();
 }
 
+// ------------------------------------------------------------------------------------------
+// ladder: rung 1 of the collector study's ladder (ADR-031 G, I.1, K row 1; slice WS-P8.0)
+// ------------------------------------------------------------------------------------------
+
+/// Grid A's buffer sizes (ADR-031 G.3).
+const LADDER_BUFFERS: [u64; 6] = [32, 256, 1024, 8192, 65_536, 1_048_576];
+/// Grid A's iteration counts (G.3).
+const LADDER_ITERATIONS: [u64; 3] = [20_000, 200_000, 2_000_000];
+/// Grid B's heap limits, MiB (G.3).
+const LADDER_LIMITS: [u64; 5] = [32, 64, 128, 512, 2048];
+/// A cell allocating more than this is left out of grid A (G.3).
+const LADDER_MAX_ALLOCATED: u64 = 32 << 30;
+/// Grid B's 32-byte cell at the iterations G.3 names; raised by the brief's first point
+/// (`--b32-iterations`, the slice's notes).
+const LADDER_B32_ITERATIONS: u64 = 2_000_000;
+
+/// Bytes of one `ByteBuffer` of `bytes` bytes: its header and its bytes rounded up to words.
+fn ladder_object_bytes(bytes: u64) -> u64 {
+    (mt_heap::HEADER_WORDS as u64 + bytes.div_ceil(8)) * 8
+}
+
+/// A cell of the grids (ADR-031 G.3): the buffer's size, the iterations, the heap limit of grid B.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LadderCell {
+    bytes: u64,
+    iterations: u64,
+    limit_mib: Option<u64>,
+}
+
+impl LadderCell {
+    fn allocated(&self) -> u64 {
+        self.iterations * ladder_object_bytes(self.bytes)
+    }
+
+    fn checksum(&self) -> u64 {
+        let n = self.iterations;
+        // The sum of i & 255 for i in 1..=n: 256 residues per full block of 256, 32640 per block.
+        n / 256 * 32_640 + (0..=n % 256).sum::<u64>()
+    }
+
+    fn flags(&self, workers: Option<u32>) -> Vec<String> {
+        let mut extra = Vec::new();
+        if let Some(limit) = self.limit_mib {
+            extra.extend(["--heap-limit".to_string(), format!("{limit}M")]);
+        }
+        let mut flags = flags(workers, &[]);
+        flags.extend(extra);
+        flags
+    }
+
+    fn label(&self) -> String {
+        match self.limit_mib {
+            Some(l) => format!("{} B × {} at {l} MiB", self.bytes, self.iterations),
+            None => format!("{} B × {}", self.bytes, self.iterations),
+        }
+    }
+}
+
+/// The two grids of ADR-031 G.3 as the command line selects them: `--grid a|b|ab`, `--buffers`,
+/// `--iterations` and `--limits` narrowing their axes, and `--b32-iterations N`, grid B's raised
+/// 32-byte cell (the brief's point 1: at G.3's 2 000 000 iterations it allocates 96 MB and collects
+/// only at the 32 and 64 MiB limits).
+fn ladder_cells(args: &Args, b32_iterations: u64) -> (Vec<LadderCell>, Vec<LadderCell>) {
+    let list = |key: &str, default: &[u64]| -> Vec<u64> {
+        args.option(key)
+            .map(|l| l.split(',').filter_map(|w| w.parse().ok()).collect())
+            .unwrap_or_else(|| default.to_vec())
+    };
+    let grid = args.option("grid").unwrap_or("ab");
+    let buffers = list("buffers", &LADDER_BUFFERS);
+    let iterations = list("iterations", &LADDER_ITERATIONS);
+    let limits = list("limits", &LADDER_LIMITS);
+    let mut a = Vec::new();
+    if grid.contains('a') {
+        for &bytes in &buffers {
+            for &n in &iterations {
+                let cell = LadderCell { bytes, iterations: n, limit_mib: None };
+                if cell.allocated() <= LADDER_MAX_ALLOCATED {
+                    a.push(cell);
+                }
+            }
+        }
+    }
+    let mut b = Vec::new();
+    if grid.contains('b') {
+        for &limit in &limits {
+            for &(bytes, n) in &[(32, b32_iterations), (1024, 2_000_000), (65_536, 200_000)] {
+                if buffers.contains(&bytes) {
+                    b.push(LadderCell { bytes, iterations: n, limit_mib: Some(limit) });
+                }
+            }
+        }
+    }
+    (a, b)
+}
+
+/// The executors of G.3: the reference executor and the parallel executor at `workers`.
+fn ladder_executors(args: &Args) -> Vec<Option<u32>> {
+    let mut e = vec![None];
+    e.extend(worker_counts(args, &[1, 2, 4, 8, 15]).into_iter().map(Some));
+    e
+}
+
+/// The sample of ADR-031 G.1 in its runnable form, or, for `control`, the same loop allocating one
+/// buffer before it (G.3: the control separates the loop's own time from allocation), around which
+/// the doit reads the clock and `RuntimeDiagnostics collections`. Answers `{ elapsed ms.
+/// collections. pause µs. maxMillis µs. lastLiveWords. lastRootsVisited }`.
+///
+/// A `run` doit's `checksum` is the sample's own check of its own arithmetic, signalling an `Error`
+/// (which fails the run and the bench) when it is wrong, as every doit of these benches checks its
+/// own result.
+fn ladder_doit(cell: LadderCell, control: bool) -> String {
+    let LadderCell { bytes, iterations, .. } = cell;
+    let expected = cell.checksum();
+    let (before, each) = if control {
+        (format!("buffer := ByteBuffer new: {bytes}."), String::new())
+    } else {
+        (String::new(), format!("buffer := ByteBuffer new: {bytes}. "))
+    };
+    format!(
+        "| iterations var buffer var checksum c0 c1 t0 elapsed | \
+         iterations := {iterations}. checksum := 0. {before} \
+         c0 := RuntimeDiagnostics collections. t0 := SystemClock monotonicMillis. \
+         1 to: iterations do: [ :i | \
+             {each}buffer at: 1 put: (i bitAnd: 255). \
+             checksum := checksum + (buffer at: 1) ]. \
+         elapsed := SystemClock monotonicMillis - t0. c1 := RuntimeDiagnostics collections. \
+         buffer := nil. \
+         checksum = {expected} ifFalse: [ Error signal: 'ladder checksum' ]. \
+         {{ elapsed. (c1 at: 1) - (c0 at: 1). (((c1 at: 2) - (c0 at: 2)) * 1000) rounded. \
+            ((c1 at: 3) * 1000) rounded. c1 at: 4. c1 at: 5 }}"
+    )
+}
+
+/// One timed run of the shipped binary.
+#[derive(Clone, Copy, Debug, Default)]
+struct LadderRun {
+    elapsed_ms: f64,
+    collections: f64,
+    pause_us: f64,
+    max_pause_us: f64,
+    live_words: f64,
+    roots: f64,
+}
+
+impl LadderRun {
+    fn from_values(v: &[f64]) -> LadderRun {
+        LadderRun {
+            elapsed_ms: v[0],
+            collections: v[1],
+            pause_us: v[2],
+            max_pause_us: v[3],
+            live_words: v[4],
+            roots: v[5],
+        }
+    }
+}
+
+/// One collection as `gc-log` wrote it (ADR-031 I.1).
+#[derive(Clone, Copy, Debug)]
+struct LogRecord {
+    pause_ns: f64,
+    used_words: f64,
+    copied_words: f64,
+    to_top_words: f64,
+    threshold_words: f64,
+}
+
+/// The records of one `gc-log` run, parsed from `manytalk`'s `MANYTALK_GC_LOG` file.
+fn parse_gc_log(text: &str) -> Vec<LogRecord> {
+    let field = |line: &str, key: &str| -> Option<f64> {
+        line.split_whitespace()
+            .find_map(|w| w.strip_prefix(key).map(str::to_string))
+            .and_then(|v| v.parse().ok())
+    };
+    text.lines()
+        .filter(|l| l.starts_with("gc-log: n="))
+        .filter_map(|l| {
+            Some(LogRecord {
+                pause_ns: field(l, "pause_ns=")?,
+                used_words: field(l, "used_words=")?,
+                copied_words: field(l, "copied_words=")?,
+                to_top_words: field(l, "to_top_words=")?,
+                threshold_words: field(l, "threshold_after_words=")?,
+            })
+        })
+        .collect()
+}
+
+/// What the `gc-log` runs of a cell and executor say (ADR-031 I.1): the distribution over their
+/// collections of the pause, the threshold's first and last value, what each collection found.
+#[derive(Clone, Copy, Debug, Default)]
+struct LogSummary {
+    collections: usize,
+    pause_median_us: f64,
+    pause_p95_us: f64,
+    pause_max_us: f64,
+    pause_min_us: f64,
+    threshold_first_mib: f64,
+    threshold_last_mib: f64,
+    allocated_between_mib: f64,
+    copied_mib: f64,
+    to_top_mib: f64,
+}
+
+fn quantile(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return f64::NAN;
+    }
+    let i = ((sorted.len() - 1) as f64 * q).round() as usize;
+    sorted[i.min(sorted.len() - 1)]
+}
+
+fn summarize_log(runs: &[Vec<LogRecord>]) -> LogSummary {
+    const WORD: f64 = 8.0 / (1024.0 * 1024.0);
+    let mut pauses: Vec<f64> = runs
+        .iter()
+        .flat_map(|r| r.iter().map(|x| x.pause_ns / 1e3))
+        .collect();
+    pauses.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mut between: Vec<f64> = runs
+        .iter()
+        .flat_map(|r| r.windows(2).map(|w| (w[1].used_words - w[0].to_top_words) * WORD))
+        .collect();
+    between.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median_of = |f: &dyn Fn(&Vec<LogRecord>) -> Option<f64>| {
+        let mut values: Vec<f64> = runs.iter().filter_map(f).collect();
+        median(&mut values)
+    };
+    LogSummary {
+        collections: runs.iter().map(Vec::len).max().unwrap_or(0),
+        pause_median_us: quantile(&pauses, 0.5),
+        pause_p95_us: quantile(&pauses, 0.95),
+        pause_max_us: pauses.last().copied().unwrap_or(f64::NAN),
+        pause_min_us: pauses.first().copied().unwrap_or(f64::NAN),
+        threshold_first_mib: median_of(&|r| r.first().map(|x| x.threshold_words * WORD)),
+        threshold_last_mib: median_of(&|r| r.last().map(|x| x.threshold_words * WORD)),
+        allocated_between_mib: quantile(&between, 0.5),
+        copied_mib: median_of(&|r| r.last().map(|x| x.copied_words * WORD)),
+        to_top_mib: median_of(&|r| r.last().map(|x| x.to_top_words * WORD)),
+    }
+}
+
+/// A cell's result: per executor, its timed runs, its control runs and its log runs' summary.
+struct LadderResult {
+    cell: LadderCell,
+    executor: Option<u32>,
+    runs: Vec<LadderRun>,
+    control: Vec<LadderRun>,
+    log: LogSummary,
+}
+
+/// Times every cell over the executors in `runs` rounds (one warm-up pass first), brackets each
+/// cell's round with CPU readings ([`Bracketer`]), and then, under the measuring build, reads the
+/// collections of `log_runs` runs of each cell and executor.
+fn ladder_measure(
+    cli: &Cli,
+    log_binary: Option<&Path>,
+    cells: &[LadderCell],
+    executors: &[Option<u32>],
+    args: &Args,
+    log_runs: usize,
+    scratch: &Path,
+) -> (Vec<LadderResult>, Vec<(String, Vec<Bracket>)>, Bracketer) {
+    let mut br = Bracketer::from_args(args);
+    let runs = args.runs;
+    let run_cell = |cell: LadderCell, executor: Option<u32>, control: bool| -> LadderRun {
+        LadderRun::from_values(&cli.run(&cell.flags(executor), &ladder_doit(cell, control)))
+    };
+    // The warm-up pass over every doit, then the rounds.
+    for &cell in cells {
+        for &e in executors {
+            let _ = run_cell(cell, e, false);
+            let _ = run_cell(cell, e, true);
+        }
+    }
+    br.forget();
+    let mut results: Vec<LadderResult> = cells
+        .iter()
+        .flat_map(|&cell| {
+            executors.iter().map(move |&executor| LadderResult {
+                cell,
+                executor,
+                runs: Vec::new(),
+                control: Vec::new(),
+                log: LogSummary::default(),
+            })
+        })
+        .collect();
+    let mut brackets: Vec<(String, Vec<Bracket>)> = cells
+        .iter()
+        .map(|cell| (cell.label(), Vec::new()))
+        .collect();
+    for round in 0..runs {
+        for (c, &cell) in cells.iter().enumerate() {
+            let (values, bracket) = br.run(|| {
+                executors
+                    .iter()
+                    .map(|&e| (run_cell(cell, e, false), run_cell(cell, e, true)))
+                    .collect::<Vec<_>>()
+            });
+            brackets[c].1.push(bracket);
+            for (k, &(run, control)) in values.iter().enumerate() {
+                let result = &mut results[c * executors.len() + k];
+                println!(
+                    "raw: {} | {} | round {round} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} roots {} | control_ms {}",
+                    cell.label(),
+                    executor(result.executor),
+                    run.elapsed_ms,
+                    run.collections,
+                    run.pause_us,
+                    run.max_pause_us,
+                    run.live_words,
+                    run.roots,
+                    control.elapsed_ms
+                );
+                result.runs.push(run);
+                result.control.push(control);
+            }
+        }
+    }
+    if let Some(log_binary) = log_binary {
+        let log_cli = Cli {
+            manytalk: log_binary.to_path_buf(),
+            image: cli.image.clone(),
+        };
+        std::fs::create_dir_all(scratch).expect("the log scratch directory");
+        for (c, &cell) in cells.iter().enumerate() {
+            for (k, &e) in executors.iter().enumerate() {
+                let mut per_run = Vec::new();
+                for r in 0..log_runs {
+                    let file = scratch.join(format!("ladder-{c}-{k}-{r}.gclog"));
+                    let _ = std::fs::remove_file(&file);
+                    let doit = ladder_doit(cell, false);
+                    let mut run = Doit::new(&log_cli.manytalk, &doit).0;
+                    run.command()
+                        .arg("run")
+                        .arg("--image")
+                        .arg(&log_cli.image)
+                        .args(cell.flags(e))
+                        .arg("--eval")
+                        .arg(&doit)
+                        .env("MANYTALK_GC_LOG", &file);
+                    let out = run.output().expect("gc-log manytalk");
+                    assert!(
+                        out.status.success(),
+                        "the gc-log run failed: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    let text = std::fs::read_to_string(&file).unwrap_or_default();
+                    let _ = std::fs::remove_file(&file);
+                    let records = parse_gc_log(&text);
+                    for (n, x) in records.iter().enumerate() {
+                        println!(
+                            "log: {} | {} | run {r} | n {n} | pause_us {:.1} used_words {} copied_words {} to_top_words {} threshold_words {}",
+                            cell.label(),
+                            executor(e),
+                            x.pause_ns / 1e3,
+                            x.used_words,
+                            x.copied_words,
+                            x.to_top_words,
+                            x.threshold_words
+                        );
+                    }
+                    per_run.push(records);
+                }
+                results[c * executors.len() + k].log = summarize_log(&per_run);
+            }
+        }
+    }
+    (results, brackets, br)
+}
+
+fn median_of(runs: &[LadderRun], f: impl Fn(&LadderRun) -> f64) -> f64 {
+    median(&mut runs.iter().map(f).collect::<Vec<_>>())
+}
+
+fn range_of(runs: &[LadderRun], f: impl Fn(&LadderRun) -> f64) -> (f64, f64) {
+    let lo = runs.iter().map(&f).fold(f64::INFINITY, f64::min);
+    let hi = runs.iter().map(&f).fold(f64::NEG_INFINITY, f64::max);
+    (lo, hi)
+}
+
+/// Prints one grid's table: per cell and executor the medians over the runs and the spread.
+fn ladder_table(grid: &str, results: &[LadderResult]) {
+    println!(
+        "\n**Grid {grid}: per cell and executor.** Elapsed, collections and time in pauses are \
+         medians over the timed runs of the shipped binary (`RuntimeDiagnostics collections` around \
+         the loop); pause per collection (median / p95 / max), threshold, words per collection \
+         and live are from the separate runs of the measuring build `gc-log` (I.1). The mutator's \
+         own time is derived: elapsed less pauses. Control: the same loop allocating one buffer \
+         before it, its elapsed.\n"
+    );
+    println!(
+        "| buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
+        if grid == "A" { "heap" } else { "heap limit, MiB" }
+    );
+    println!("|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|");
+    for r in results {
+        let elapsed = median_of(&r.runs, |x| x.elapsed_ms);
+        let (lo, hi) = range_of(&r.runs, |x| x.elapsed_ms);
+        let collections = median_of(&r.runs, |x| x.collections);
+        let pauses_ms = median_of(&r.runs, |x| x.pause_us) / 1e3;
+        let control = median_of(&r.control, |x| x.elapsed_ms);
+        let share = if elapsed > 0.0 { pauses_ms / elapsed * 100.0 } else { f64::NAN };
+        let mean = if collections > 0.0 { pauses_ms / collections } else { f64::NAN };
+        let log = &r.log;
+        println!(
+            "| {} | {} | {} | {} | {} | {} ({}–{}) | {} | {} | {} | {} | {} % | {} | {} / {} / {} / {} | {} → {} | {} | {} / {} |",
+            r.cell.bytes,
+            r.cell.iterations,
+            r.cell.limit_mib.map_or("today's rule".to_string(), |l| l.to_string()),
+            f1(r.cell.allocated() as f64 / (1024.0 * 1024.0)),
+            executor(r.executor),
+            f1(elapsed),
+            f1(lo),
+            f1(hi),
+            f1(control),
+            f1(elapsed - pauses_ms),
+            collections,
+            f2(pauses_ms),
+            f1(share),
+            f2(mean),
+            f2(log.pause_min_us / 1e3),
+            f2(log.pause_median_us / 1e3),
+            f2(log.pause_p95_us / 1e3),
+            f2(log.pause_max_us / 1e3),
+            f1(log.threshold_first_mib),
+            f1(log.threshold_last_mib),
+            f1(log.allocated_between_mib),
+            f2(log.copied_mib),
+            f2(log.to_top_mib),
+        );
+    }
+}
+
+/// G.2's disassembly check (ADR-031): the sample's doit compiled as `manytalk run` compiles it — the
+/// loop inlined (no `createBlock` and no `to:do:` send), no context ever materialised
+/// (`pushThisContext` absent and no outer-temporary access, so the frame's temporaries stay on the
+/// stack, `Process::temp_location`), no reference store into the heap (none of the receiver-variable,
+/// outer-temporary or global stores; `at:put:` is a send to `ByteBuffer`'s primitive writing a byte).
+/// Prints the disassembly and panics when any of it does not hold.
+fn ladder_disassembly_check() {
+    use mt_bytecode::Instruction;
+    use mt_compiler::{ClassContext, PermissiveGlobals, compile_doit_source, disassemble_method};
+    let cell = LadderCell { bytes: 32, iterations: 20_000, limit_mib: None };
+    let source = ladder_doit(cell, false);
+    let method = compile_doit_source(
+        &source,
+        &ClassContext::new("Object", &[], &[], false),
+        &PermissiveGlobals,
+    )
+    .expect("the sample's doit compiles");
+    let text = disassemble_method(&method);
+    let code = Instruction::decode_all(&method.bytecodes).expect("the doit's bytecode decodes");
+    let mut stores_temps = 0usize;
+    for (pc, i) in &code {
+        match i {
+            Instruction::CreateBlock { .. } => panic!("G.2: a block closure at {pc}:\n{text}"),
+            Instruction::PushThisContext => panic!("G.2: thisContext at {pc}:\n{text}"),
+            Instruction::PushOuterTemporary { .. }
+            | Instruction::StoreOuterTemporary { .. }
+            | Instruction::PopStoreOuterTemporary { .. } => {
+                panic!("G.2: an outer temporary (a captured cell) at {pc}:\n{text}")
+            }
+            Instruction::StoreReceiverVariable(_)
+            | Instruction::PopStoreReceiverVariable(_)
+            | Instruction::StoreGlobal(_)
+            | Instruction::PopStoreGlobal(_) => {
+                panic!("G.2: a reference store into the heap at {pc}:\n{text}")
+            }
+            Instruction::PopStoreTemporary(_) | Instruction::PopBindTemporary(_) => {
+                stores_temps += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        method.blocks().is_empty(),
+        "G.2: the method carries a block:\n{text}"
+    );
+    assert!(
+        !text.contains("#to:do:"),
+        "G.2: a real send of to:do: (the loop not inlined):\n{text}"
+    );
+    println!(
+        "G.2's disassembly check of the doit (the sample of {} bytes × {} iterations; `run --eval` compiles it the same way): no `createBlock`, no `pushThisContext`, no outer-temporary access, no store to a receiver variable or a global; every store ({stores_temps}) a stack temporary (`popStoreTemporary` or `popBindTemporary`); no `to:do:` send: the loop is inlined and its frame's temporaries are stack slots (`Process::temp_location`).",
+        cell.bytes, cell.iterations
+    );
+    println!("\n```text\n{text}```");
+}
+
+fn ladder(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "the collector study's ladder, rung 1: the owner's buffer loop (ADR-031 G), through `manytalk run`",
+    );
+    ladder_disassembly_check();
+    let log_binary = args.option("manytalk-log").map(Path::new);
+    let log_runs: usize = args
+        .option("log-runs")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if args.quick { 1 } else { 3 });
+    let b32_iterations = args
+        .option("b32-iterations")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(LADDER_B32_ITERATIONS);
+    let (a, b) = ladder_cells(args, b32_iterations);
+    let executors = ladder_executors(args);
+    let scratch = PathBuf::from(
+        args.option("scratch")
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                std::env::temp_dir()
+                    .join(format!("mt-ladder-{}", std::process::id()))
+                    .display()
+                    .to_string()
+            }),
+    );
+    if log_binary.is_none() {
+        println!(
+            "\n_no `--manytalk-log PATH`: the `gc-log` columns (pause distribution, threshold, words per collection, live) stay empty; the rest is the shipped binary's._\n"
+        );
+    }
+    let mut all = Vec::new();
+    for (name, cells) in [("A", &a), ("B", &b)] {
+        if cells.is_empty() {
+            continue;
+        }
+        let (results, brackets, br) =
+            ladder_measure(cli, log_binary, cells, &executors, args, log_runs, &scratch);
+        ladder_table(name, &results);
+        print_brackets(&brackets, &br);
+        all.push(results.len());
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!(
+        "\nThe reference executor and the parallel executor at {:?}; medians of {} timed runs, every cell's six executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution).",
+        worker_counts(args, &[1, 2, 4, 8, 15]),
+        args.runs
+    );
+    section.end();
+}
+
 fn main() {
     let args = Args::parse();
     support::header(
         "ADR-021 E.1: garbage collection against live heap, roots, workers and allocation (mt-conformance bench `gc_costs`)",
         &args,
     );
-    let image = ["heap", "rate", "serial", "burst", "soak"]
+    let image = ["heap", "rate", "serial", "burst", "soak", "ladder"]
         .iter()
         .any(|s| args.wants(s));
     let cli = if image {
@@ -862,6 +1419,9 @@ fn main() {
         }
         if args.wants("soak") {
             soak(cli, &args, has);
+        }
+        if args.wants("ladder") {
+            ladder(cli, &args);
         }
     }
 }

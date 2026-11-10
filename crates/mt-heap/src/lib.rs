@@ -111,6 +111,8 @@ pub mod census;
 mod classes;
 pub mod ephemeron;
 mod gc;
+#[cfg(feature = "gc-log")]
+pub mod gc_log;
 pub mod guard;
 mod handshake;
 mod ids;
