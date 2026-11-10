@@ -1543,7 +1543,7 @@ placeholders by M9.0):
 | Name | Corpus | Semantics | Signals | Effect | `TxClass` / `L0Class` |
 |---|---|---|---|---|---|
 | `level0Mode` (changed) | `RuntimeDiagnostics class >> levelZeroMode` | `#disabled`, `#restricted` or `#broad` | never | diagnostics | Diagnostic / Guard |
-| `level0Stats` (changed) | `RuntimeDiagnostics class >> levelZero` | ADR-022 N.1's record with the chain's counters after its fields: `segments`, `released`, `recovered`, `recoveredByInterference`, `recoveredByDrop`, `recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation`, `recoveredByExhaustion`, `storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` (B.7) (corpus choice) | never | diagnostics | Diagnostic / Guard |
+| `level0Stats` (changed) | `RuntimeDiagnostics class >> levelZero` | ADR-022 N.1's record with the chain's counters after its fields: `segments`, `released`, `recovered`, `recoveredByInterference`, `recoveredByDrop`, `recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation`, `recoveredByExhaustion`, `storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` (B.7; since ADR-029 K row 10, slice WS-K13, its two cases apart: `resolvedByStepBound`, `resolvedAtPickEnd`) (corpus choice) | never | diagnostics | Diagnostic / Guard |
 | `level0ResetPredictor` (new) | `RuntimeDiagnostics class >> resetLevelZeroPredictor` (corpus choice) | every worker's predictor records forgotten and the shared table emptied (J.4 item 3); answers `nil` | never | diagnostics | Diagnostic / Guard |
 
 No application primitive is added, and no primitive changes its category. `attemptsSnapshot` lists
