@@ -83,6 +83,9 @@ Each item is an existing rule. Neither changes what the language means.
 - Weak references and ephemerons are settled in the collection's round (ADR-023).
 - Identity survives movement: H1 is never derived from an address (ADR-001), and IDs live in a side
   table.
+- M10's features that move or persist objects. Public `become:` (§28.5) and persisted non-quiescent
+  images (the battle plan's A7) depend on how objects move and how roots are found, so R0 takes
+  them as obligations even though they are built later.
 
 **The JIT**
 
@@ -149,7 +152,7 @@ What speaks against it, and how the plan contains it:
 - **§29 does not ask for it.** A stop-the-world collector stays conformant, so R0 carries a go/no-go.
 
 The rest follows from section 4. Level 0 inside transactions and the levers' re-measurement come
-after the JIT's first release. M10's features reach into frames and code, so J0 takes them as
+after the JIT's first release. M10's features reach into frames and code, so R0 and J0 take them as
 obligations; with the invariant of section 3 a process that needs a bytecode-exact frame runs
 interpreted, so M10 follows the JIT's first release and its parcels supply the larger corpus the
 levers want. Windows' processor groups can go any time, given the Windows machine.

@@ -42,6 +42,7 @@ from 0.1.0 on.
   waits for them, new work streams R and J, and the order: the concurrent collector first, its
   design round next on the owner's word, then the JIT. The Level 0 idle costs are read again in the
   tuning steps after both and are no longer a condition of the next release. Documentation only.
+- The next round (the owner's decision D83): the concurrent collector, its design first.
 
 ### Changed
 
