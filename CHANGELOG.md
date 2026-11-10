@@ -21,6 +21,21 @@ from 0.1.0 on.
   a larger corpus; the idle limits of 2 % standing; 0.4.0 if a lever is kept, in place under
   `--level0=broad`, and no release otherwise.
 
+### Changed
+
+- `RuntimeDiagnostics levelZero` counts ADR-028 B.7's two cases apart (ADR-029 K row 10):
+  `resolvedByStepBound` and `resolvedAtPickEnd` replace `resolvedByBound`, so a large reading tells
+  whether a chain reached its step bound or its owner gave its worker up. The record has 30 fields,
+  every count still 0 without the flag.
+- The release gate's procedure: the integrator runs step 4's browser legs on the release candidate
+  before the gates start (ADR-029 K row 8), so that a tool's finding costs no gate.
+
+### Fixed
+
+- The tests of the committed conformance plans read a row's status from the matrix and accept
+  `planned` or `passing`, where a pin of the status their own 1000-seed gate rewrites failed the
+  gates of 0.2.0 and 0.3.0 (ADR-029 K row 7).
+
 ## [0.3.0] - 2026-11-10
 
 ManyTalk 0.3 (milestone M9): the reference language as in 0.2, restricted Level 0 behind `--level0`

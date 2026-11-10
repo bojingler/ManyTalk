@@ -152,7 +152,7 @@
 //! `RuntimeDiagnostics levelZeroMode` answers as `#disabled`, `#restricted` or `#broad`; the three
 //! checkpoints of R.2 ([`VALIDATED`], [`PUBLISHED`], [`RECOVERED`]) registered after N.2's seven in
 //! [`CHECKPOINTS`] and arrived at by nothing; the chain's counters after N.1's in
-//! [`Level0Counters`] — `segments` to `resolvedByBound`, zero —; the stream defaults
+//! [`Level0Counters`] — `segments` to `resolvedAtPickEnd`, zero —; the stream defaults
 //! [`LEVEL0_CHAIN_ENTRIES`] and [`LEVEL0_CHAIN_STEPS`], read by nothing; and the primitive
 //! `level0ResetPredictor` registered as an always-failing placeholder (R.1; slice WS-L2.3 builds it
 //! with its façade). Under `broad` every send behaved as under `restricted` until slice WS-L2.1:
@@ -395,7 +395,8 @@ pub(crate) const SHELL_PRINCIPAL: u64 = Pid::LIMIT;
 /// sum is exact). Since slice M9.0 (ADR-028 R.1) broader Level 0's chain counters follow — the
 /// segments opened, released and recovered, the recoveries by cause, the owned stores logged, the
 /// shared reads recorded and writes buffered, the writes released and the chains B.7's bound
-/// resolved —, counted since slice WS-L2.1 (`crate::level0_chain`).
+/// resolved, since slice WS-K13 (ADR-029 K row 10) its two cases apart —, counted since slice
+/// WS-L2.1 (`crate::level0_chain`).
 #[derive(Debug, Default)]
 pub struct Level0Counters {
     /// Sends considered for an attempt (C.1): the summary says `MAY_SPECULATE` and the cost hint
@@ -454,14 +455,23 @@ pub struct Level0Counters {
     pub shared_writes: AtomicU64,
     /// Buffered writes published by the releases (D.3 step 3).
     pub writes_released: AtomicU64,
-    /// Chains resolved by B.7's bound on the steps a buffered write is held.
-    pub resolved_by_bound: AtomicU64,
+    /// Chains B.7's step bound resolved (ADR-028): a buffered write held for
+    /// [`LEVEL0_CHAIN_STEPS`] steps of its owner, or any chain open for four times as many. Since
+    /// slice WS-K13 (ADR-029 K row 10) apart from the pick's end
+    /// ([`resolved_at_pick_end`](Self::resolved_at_pick_end)): every resolution counts in one of
+    /// the two, their sum what `resolved_by_bound` counted before them. Counted when the bound is
+    /// asked and due, so a resolution that parks for a callee counts again when asked again.
+    pub resolved_by_step_bound: AtomicU64,
+    /// Chains resolved at the owner's pick's end with a write buffered, before a step bound was
+    /// due (ADR-028 B.7): the parallel executor's only, its worker about to be given up (slice
+    /// WS-K13; ADR-029 K row 10). Counted when asked and due, as the step bound's count is.
+    pub resolved_at_pick_end: AtomicU64,
 }
 
 impl Level0Counters {
     /// How many counts the record carries after the mode: ADR-022 N.1's fourteen and, since slice
-    /// M9.0, ADR-028 R.1's fourteen chain counters.
-    pub const COUNTS: usize = 28;
+    /// M9.0, ADR-028 R.1's chain counters, fifteen since slice WS-K13 (ADR-029 K row 10).
+    pub const COUNTS: usize = 29;
 
     /// The fields of `RuntimeDiagnostics levelZero`'s record, in order (ADR-022 N.1; the corpus's
     /// names, a corpus choice): the session's mode, then the counters of
@@ -495,7 +505,8 @@ impl Level0Counters {
         "sharedReads",
         "sharedWrites",
         "writesReleased",
-        "resolvedByBound",
+        "resolvedByStepBound",
+        "resolvedAtPickEnd",
     ];
 
     fn all(&self) -> [&AtomicU64; Self::COUNTS] {
@@ -527,7 +538,8 @@ impl Level0Counters {
             &self.shared_reads,
             &self.shared_writes,
             &self.writes_released,
-            &self.resolved_by_bound,
+            &self.resolved_by_step_bound,
+            &self.resolved_at_pick_end,
         ]
     }
 
@@ -689,7 +701,8 @@ pub fn prim_level0_mode(
 /// `levelZeroMode` answers it, then the session-wide counters ([`SessionCounters::snapshot`]),
 /// Integers, never a value or a location. Built over zero counters in slice M8.0; counted since
 /// WS-L1.1. Since slice M9.0 the record goes on with ADR-028 R.1's chain counters, `segments` to
-/// `resolvedByBound`, 29 fields in all, counted since slice WS-L2.1.
+/// `resolvedAtPickEnd` (B.7's two cases apart since slice WS-K13, ADR-029 K row 10), 30 fields in
+/// all, counted since slice WS-L2.1.
 /// A diagnostic: never signals.
 pub fn prim_level0_stats(
     interp: &mut Interpreter,
@@ -2778,7 +2791,8 @@ mod tests {
     fn the_vocabulary_of_adr_028_is_declared_and_inert() {
         // ADR-028 A.2, B.4, B.5, B.7, R.1, R.2 (slice M9.0): the session's three forms and their
         // bytes, `#broad` the new mode's name; the three checkpoints of the chain after N.2's
-        // seven; fourteen chain counters after N.1's, zero, each at its field; the chain's stream
+        // seven; fifteen chain counters after N.1's (B.7's two cases apart since slice WS-K13,
+        // ADR-029 K row 10), zero, each at its field; the chain's stream
         // defaults; `Mode::CHAIN` false on all four modes.
         use crate::transactions::{InAttempt, Level0 as Level0Mode, Mode, Speculative};
         assert_eq!(
@@ -2796,7 +2810,7 @@ mod tests {
             CHECKPOINTS[7..],
             ["level0Validated", "level0Published", "level0Recovered"]
         );
-        assert_eq!(Level0Counters::FIELDS.len(), 29);
+        assert_eq!(Level0Counters::FIELDS.len(), 30);
         assert_eq!(
             Level0Counters::FIELDS[15..],
             [
@@ -2813,26 +2827,36 @@ mod tests {
                 "sharedReads",
                 "sharedWrites",
                 "writesReleased",
-                "resolvedByBound",
+                "resolvedByStepBound",
+                "resolvedAtPickEnd",
             ]
         );
         let counters = SessionCounters::default();
         counters
             .worker(WorkerId(3))
-            .resolved_by_bound
+            .resolved_by_step_bound
             .fetch_add(5, Ordering::Relaxed);
+        counters
+            .worker(WorkerId(2))
+            .resolved_at_pick_end
+            .fetch_add(2, Ordering::Relaxed);
         counters
             .worker(WorkerId(1))
             .segments
             .fetch_add(1, Ordering::Relaxed);
         let sum = counters.snapshot();
         assert_eq!(
-            sum[Level0Counters::COUNTS - 1],
+            sum[Level0Counters::COUNTS - 2],
             5,
-            "resolvedByBound is last"
+            "resolvedByStepBound is the last but one"
+        );
+        assert_eq!(
+            sum[Level0Counters::COUNTS - 1],
+            2,
+            "resolvedAtPickEnd is last"
         );
         assert_eq!(sum[14], 1, "segments is the fifteenth count");
-        assert_eq!(sum.iter().sum::<u64>(), 6);
+        assert_eq!(sum.iter().sum::<u64>(), 8);
         assert_eq!(LEVEL0_CHAIN_ENTRIES, 4096);
         assert_eq!(
             LEVEL0_CHAIN_STEPS,

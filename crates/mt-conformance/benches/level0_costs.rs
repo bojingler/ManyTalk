@@ -18,7 +18,8 @@
 //! accepted, dropped and the drops by cause, helped, waited, rewinds, suppressed, live attempts) —
 //! in ADR-028 L.1's sections followed by R.1's fourteen of the chain (segments, released,
 //! recovered and the recoveries by cause, stores logged, shared reads and writes, writes released,
-//! resolved by the bound; slice M9.0's fields 16 to 29), as many as the image's record holds.
+//! resolved by the step bound and at a pick's end, B.7's two cases apart since slice WS-K13; slice
+//! M9.0's fields 16 to 29, to 30 since then), as many as the image's record holds.
 //!
 //! Sections (`--only` picks them by name — a section's whole name first, so that `--only idle` is
 //! G.1's `idle` alone and `--only broad` both of L.1's `-broad` sections —, G.1's table):
@@ -188,9 +189,11 @@ const COUNTS: [&str; 14] = [
 ];
 
 /// The chain's counts of ADR-028 R.1 (slice M9.0), after N.1's fourteen in the record: a doit of
-/// the sections of ADR-028 L.1 answers their deltas too, after `COUNTS`' (fields 16 to 29 of
-/// `RuntimeDiagnostics levelZero`; an older image's shorter record answers none of them).
-const CHAIN_COUNTS: [&str; 14] = [
+/// the sections of ADR-028 L.1 answers their deltas too, after `COUNTS`' (fields 16 to 30 of
+/// `RuntimeDiagnostics levelZero`, 16 to 29 until slice WS-K13 split `resolvedByBound`, ADR-029 K
+/// row 10; an older image's shorter record answers as many as it holds, its sum where the split
+/// counts stand, in the column of `resolvedByStepBound`).
+const CHAIN_COUNTS: [&str; 15] = [
     "segments",
     "released",
     "recovered",
@@ -204,7 +207,8 @@ const CHAIN_COUNTS: [&str; 14] = [
     "sharedReads",
     "sharedWrites",
     "writesReleased",
-    "resolvedByBound",
+    "resolvedByStepBound",
+    "resolvedAtPickEnd",
 ];
 
 /// A count's index in a doit's answer (`{ ms. candidates. attempts. … }`, the chain's counts after
@@ -391,7 +395,7 @@ fn doit_with(
         format!("{after} ")
     };
     let counts = if chain {
-        "(2 to: (z1 size min: 29))"
+        "(2 to: (z1 size min: 30))"
     } else {
         "(2 to: 15)"
     };
@@ -1843,7 +1847,8 @@ fn print_chain_counts(builds: &[Build], rows: &[Row], m: &[Vec<Measured>]) {
         "sharedReads",
         "sharedWrites",
         "writesReleased",
-        "resolvedByBound",
+        "resolvedByStepBound",
+        "resolvedAtPickEnd",
     ];
     println!(
         "\nThe counts of the timed loop (`RuntimeDiagnostics levelZero`'s deltas, medians of the runs; ADR-022 N.1's and ADR-028 R.1's):\n"
@@ -2963,7 +2968,7 @@ fn composed_counts(
              z0 := RuntimeDiagnostics levelZero. \
              (pair at: 2) do: [ :s | (Task execute: [ (cls selector: s) runCase. true ]) awaitOutcome. runs := runs + 1 ]. \
              z1 := RuntimeDiagnostics levelZero. \
-             {{ runs }} , ((2 to: (z1 size min: 29)) collect: [ :i | (z1 at: i) - (z0 at: i) ])",
+             {{ runs }} , ((2 to: (z1 size min: 30)) collect: [ :i | (z1 at: i) - (z0 at: i) ])",
             selection_statements(filters)
         );
         if let Ok(v) = cli.try_run(&fl, &doit) {

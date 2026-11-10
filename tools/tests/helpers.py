@@ -26,6 +26,13 @@ import matrixlib  # noqa: E402
 import proctree  # noqa: E402
 from matrixlib import Requirement  # noqa: E402
 
+# The statuses a committed row may read where a test checks the committed matrix (ADR-029 K row 7;
+# slice WS-K13): a stage's gate records a row `passing` in its first run over 1000 seeds, so a test
+# of the committed plan reads the status and accepts either — pinning the day's status failed the
+# gates of 0.2.0 and 0.3.0 (36c8d8e2, 700b76a8) —, and `failing`, `missing` or `withdrawn` still
+# fail it.
+GATE_STATUSES = ("planned", "passing")
+
 # The bash the scripts run under: PATH's — on Windows Git Bash's, never System32's, which is WSL's
 # (ADR-024 C.2, item 3).
 BASH = proctree.which("bash")

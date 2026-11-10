@@ -97,7 +97,7 @@ ConformanceLevel0ExhaustionTest >> assertFired: anObject [
 ConformanceLevel0ExhaustionTest >> count: aSymbol in: aRecord [
 	"The field aSymbol of aRecord, a RuntimeDiagnostics levelZero record (ADR-022 N.1; ADR-028
 	R.1's chain counts after liveAttempts)."
-	^ aRecord at: (#(#mode #candidates #attempts #accepted #dropped #droppedByGuard #droppedByException #droppedByEpoch #droppedByCancellation #droppedByPressure #helped #waited #rewinds #suppressed #liveAttempts #segments #released #recovered #recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion #storesLogged #sharedReads #sharedWrites #writesReleased #resolvedByBound) indexOf: aSymbol)
+	^ aRecord at: (#(#mode #candidates #attempts #accepted #dropped #droppedByGuard #droppedByException #droppedByEpoch #droppedByCancellation #droppedByPressure #helped #waited #rewinds #suppressed #liveAttempts #segments #released #recovered #recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion #storesLogged #sharedReads #sharedWrites #writesReleased #resolvedByStepBound #resolvedAtPickEnd) indexOf: aSymbol)
 ]
 
 { #category : #tests }

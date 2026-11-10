@@ -60,7 +60,8 @@ fn run(image: &Path, flags: &[&str], expression: &str) -> String {
 }
 
 /// The counts of `RuntimeDiagnostics levelZero` an answer of `{ value. levelZero }` carries: the
-/// record's fields, the mode first — fifteen, and since slice M9.0 twenty-nine (ADR-028 R.1).
+/// record's fields, the mode first — fifteen, since slice M9.0 twenty-nine (ADR-028 R.1), and
+/// thirty since slice WS-K13 (ADR-029 K row 10).
 fn counts(answer: &str) -> Vec<String> {
     let record = answer
         .rsplit_once("#(#")
@@ -138,7 +139,7 @@ fn broad_answers_its_mode_and_runs_its_continuation_as_a_chain_of_segments() {
             let answer = run(&image, flags, doit);
             assert_eq!(value(&answer), value(&inline), "{flags:?}: {answer}");
             let fields = counts(&answer);
-            assert_eq!(fields.len(), 29, "{flags:?}: {answer}");
+            assert_eq!(fields.len(), 30, "{flags:?}: {answer}");
             assert_eq!(fields[0], "broad", "{flags:?}: {answer}");
             assert!(count(&fields, 2) >= 2, "attempts {flags:?}: {answer}");
             assert!(count(&fields, 3) >= 2, "accepted {flags:?}: {answer}");
@@ -166,6 +167,51 @@ fn broad_answers_its_mode_and_runs_its_continuation_as_a_chain_of_segments() {
                 );
             }
         }
+    }
+}
+
+/// B.7's handshake (`Level0ProgressTest`'s fixtures; ADR-028 B.7): the owner's segment buffers
+/// `flag := 1` and polls `ack` with no barrier, the peer waits for `flag` before it sets `ack`, so
+/// only the chain's bound publishes the write. Answers the owner's value, the peer's and the deltas
+/// of the record's fields 29 and 30, `resolvedByStepBound` and `resolvedAtPickEnd`.
+const HANDSHAKE: &str = "| flag ack before peer owner value acked after | \
+     flag := SharedStorage size: 1 initial: 0. ack := SharedStorage size: 1 initial: 0. \
+     before := RuntimeDiagnostics levelZero. \
+     peer := Task execute: [ Level0ProgressTest handshakePeerOf: flag ack: ack ]. \
+     owner := Task execute: [ Level0ProgressTest handshakeOwnerOf: flag ack: ack ]. \
+     value := owner observation value. acked := peer observation value. \
+     after := RuntimeDiagnostics levelZero. \
+     { value. acked. (after at: 29) - (before at: 29). (after at: 30) - (before at: 30) }";
+
+#[test]
+fn the_step_bound_and_the_picks_end_are_counted_apart_on_the_handshake() {
+    // ADR-029 K row 10 (ADR-028 B.7; WS-P6.2's finding 3; slice WS-K13): under the reference
+    // executor, which resolves nothing at a pick's end, the handshake's chain is resolved by the
+    // step bound alone; on one worker of the parallel executor, the peer queued behind the owner,
+    // every pick ends after a quantum, long before the bound, and the pick's end resolves it.
+    // Without the flag and under `--level0` nothing opens a chain and both stay 0 (ADR-022 F.6,
+    // ADR-028 C.6).
+    let Some(image) = kernel("bound-cases") else {
+        return;
+    };
+    let deltas = |flags: &[&str]| -> (u64, u64) {
+        let answer = run(&image, flags, HANDSHAKE);
+        let fields: Vec<&str> = answer
+            .trim_start_matches("#(")
+            .trim_end_matches(')')
+            .split_whitespace()
+            .collect();
+        assert_eq!(fields[..2], ["1", "#acked"], "{flags:?}: {answer}");
+        (fields[2].parse().unwrap(), fields[3].parse().unwrap())
+    };
+    let (step_bound, pick_end) = deltas(&["--level0=broad"]);
+    assert!(step_bound >= 1, "the reference executor: {step_bound}");
+    assert_eq!(pick_end, 0, "the reference executor");
+    let (step_bound, pick_end) = deltas(&["--level0=broad", "--parallel", "--workers", "1"]);
+    assert!(pick_end >= 1, "one worker: {step_bound} {pick_end}");
+    assert_eq!(step_bound, 0, "one worker: the pick's end comes first");
+    for flags in [&[][..], &["--level0"][..], &["--parallel"][..]] {
+        assert_eq!(deltas(flags), (0, 0), "{flags:?}");
     }
 }
 

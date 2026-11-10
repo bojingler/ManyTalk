@@ -120,7 +120,7 @@ StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint [
 	the session's mode first, and the record agrees with it. Without the flag the session never
 	considers a candidate send: every count of RuntimeDiagnostics levelZero is 0 (ADR-022 F.6,
 	the flag-off invariance). Under restricted Level 0 the session never opens a chain: the
-	chain's fourteen counts, segments to resolvedByBound, are 0 (ADR-028 C.6, K.5: restricted
+	chain's fifteen counts, segments to resolvedAtPickEnd, are 0 (ADR-028 C.6, K.5: restricted
 	unchanged); under broad the counts are not asserted. The speculation the reference language
 	performs without the flag is a closed-child family's (ADR-020 J), inside transactions."
 	<conforms: 'R-21.1-01'>
@@ -151,7 +151,7 @@ StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint [
 	mode == #disabled ifTrue: [
 		self assert: (record allButFirst allSatisfy: [ :each | each = 0 ]) ].
 	mode == #restricted ifTrue: [
-		self assert: ((record copyFrom: 16 to: 29) allSatisfy: [ :each | each = 0 ]) ]
+		self assert: ((record copyFrom: 16 to: 30) allSatisfy: [ :each | each = 0 ]) ]
 ]
 
 { #category : #tests }
