@@ -1807,22 +1807,38 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
     }
     println!(
         "\n**Grid {grid}: stores by kind, per iteration** (holder and value: region/age/allocator; \
-         `init=1` initialising; `old` the word overwritten).\n"
+         `init=1` initialising; `old` the word overwritten). A kind below 0.001 per iteration — the \
+         constant part's remainder where the two runs' collections age it differently — is summed \
+         into the row `other`.\n"
     );
     println!("| sample | executor | store | per iteration |");
     println!("|---|---|---|---:|");
     for r in rows {
+        let n = r.cell.iterations as f64;
+        let mut other = 0.0;
         for (k, v) in r
             .loop_counts
             .iter()
             .filter(|(k, _)| k.starts_with("store "))
         {
+            if (v / n).abs() < 0.001 {
+                other += v;
+                continue;
+            }
             println!(
                 "| {} | {} | `{}` | {} |",
                 r.cell.sample(),
                 executor(r.executor),
                 k.trim_start_matches("store "),
-                f3(v / r.cell.iterations as f64)
+                f3(v / n)
+            );
+        }
+        if other != 0.0 {
+            println!(
+                "| {} | {} | other | {} (count {other}) |",
+                r.cell.sample(),
+                executor(r.executor),
+                format_args!("{:.4}", other / n)
             );
         }
     }
@@ -1848,13 +1864,28 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
             }
         }
         let n = r.cell.iterations as f64;
+        let mut other = (0.0, 0.0);
         for (h, (imm, refs)) in holders {
+            if (imm / n).abs() < 0.001 && (refs / n).abs() < 0.001 {
+                other.0 += imm;
+                other.1 += refs;
+                continue;
+            }
             println!(
                 "| {} | {} | `{h}` | {} | {} |",
                 r.cell.sample(),
                 executor(r.executor),
                 f3(imm / n),
                 f3(refs / n)
+            );
+        }
+        if other != (0.0, 0.0) {
+            println!(
+                "| {} | {} | other (each below 0.001) | {} | {} |",
+                r.cell.sample(),
+                executor(r.executor),
+                format_args!("{:.4}", other.0 / n),
+                format_args!("{:.4}", other.1 / n)
             );
         }
     }
@@ -1930,11 +1961,11 @@ fn derived_tables(
     );
     let header: Vec<&str> = SPIKE_FORMS.iter().map(|f| f.0).collect();
     println!(
-        "| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | {} |",
+        "| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | {} | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) |",
         header.join(" | ")
     );
     println!(
-        "|---|---:|---|---|---:|---:|---:|---:|---:|{}",
+        "|---|---:|---|---|---:|---:|---:|---:|---:|{}---:|---:|",
         "---:|".repeat(SPIKE_FORMS.len())
     );
     for r in rows {
@@ -1967,8 +1998,15 @@ fn derived_tables(
                 f1(ns / 1e3)
             })
             .collect();
+        // The census's own split of the stores a barrier sees (never of the time in a cycle): by
+        // the word a store overwrites, and by its holder's region.
+        let seen = |k: &str| k.contains(" init=0 ");
+        let old_ref = r.sum("store ", |k| seen(k) && k.ends_with(" old=ref")) / secs;
+        let own = r.sum("store ", |k| seen(k) && k.contains(" holder=own/")) / secs;
+        let by_old = old_ref * 3.165 + (stores - old_ref) * 0.874;
+        let by_holder = own * 0.155 + (stores - own) * 0.863;
         println!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             r.cell.sample(),
             r.cell.bytes,
             r.cell
@@ -1980,7 +2018,9 @@ fn derived_tables(
             format_args!("{:.3e}", stores),
             format_args!("{:.3e}", loads),
             format_args!("{:.3e}", unit_loads + unit_stores),
-            cells.join(" | ")
+            cells.join(" | "),
+            f1(by_old / 1e3),
+            f1(by_holder / 1e3)
         );
     }
 }
