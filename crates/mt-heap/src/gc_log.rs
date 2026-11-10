@@ -5,14 +5,14 @@
 //! the to-space's carved top, a whole number of copy chunks, and it has neither the threshold nor
 //! the words allocated.
 //!
-//! Timing is never read from this build: elapsed times and the totals of a run come from the shipped
-//! binary, this one's runs being separate (ADR-031 J.1). A collection's pause in a record is the same
-//! `Instant` span that [`crate::GcStats::last_pause`] reports, and the record is written after it is
-//! taken.
+//! Timing is never read from this build: elapsed times and the totals of a run come from the
+//! shipped binary, this one's runs being separate (ADR-031 J.1). A collection's pause in a record
+//! is the same `Instant` span that [`crate::GcStats::last_pause`] reports, and the record is
+//! written after it is taken.
 //!
-//! The default build compiles none of this: the collector's two call sites and the copier's counter
-//! are `#[cfg(feature = "gc-log")]`, and the machine code of a build without it is byte for byte the
-//! same (`__TEXT,__text`, ADR-029 H.3's check).
+//! The default build compiles none of this: the collector's two call sites and the copier's
+//! counter are `#[cfg(feature = "gc-log")]`, and the machine code of a build without it is byte
+//! for byte the same (`__TEXT,__text`, ADR-029 H.3's check).
 
 use std::io::Write;
 use std::sync::Mutex;
@@ -58,8 +58,8 @@ pub fn records() -> Vec<GcRecord> {
 }
 
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
-/// to_top_words=<t> threshold_after_words=<a> workers=<n>`, the fields' order fixed so that a reader
-/// splits on spaces.
+/// to_top_words=<t> threshold_after_words=<a> workers=<n>`, the fields' order fixed so that a
+/// reader splits on spaces.
 pub fn line(n: usize, r: &GcRecord) -> String {
     format!(
         "gc-log: n={n} cause={} pause_ns={} used_words={} copied_words={} to_top_words={} \
@@ -150,7 +150,10 @@ mod tests {
             .into_iter()
             .filter(|r| r.cause == "requested" && r.threshold_after_words == 64 * 1024)
             .collect();
-        assert!(!new.is_empty(), "the requested collection's record: {new:?}");
+        assert!(
+            !new.is_empty(),
+            "the requested collection's record: {new:?}"
+        );
         // The copied words fit the words carved before it; the to-space's top may exceed both by a
         // copy chunk's tail.
         assert!(new[0].copied_words > 0);

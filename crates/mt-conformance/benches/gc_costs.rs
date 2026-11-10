@@ -52,14 +52,15 @@
 //!
 //! - `ladder` (`manytalk run`; ADR-031 G, I.1, K row 1; slice WS-P8.0): rung 1 of the collector
 //!   study's ladder, the owner's simple buffer loop in its runnable form (`var` cells and
-//!   `ByteBuffer`, G.1), over G.3's grids (`--grid a`, `b` or `ab`): grid A varies the buffer size and
-//!   the iteration count under today's threshold rule, grid B holds the heap with `--heap-limit`,
-//!   each cell under the reference executor and the parallel executor at 1, 2, 4, 8 and 15 workers.
-//!   Elapsed times, collections and pauses come from the shipped binary (the doit's own clock and
-//!   `RuntimeDiagnostics collections`), the distribution of pauses, the threshold and the words each
-//!   collection found and kept from separate runs of the measuring build `gc-log` (`--manytalk-log
-//!   PATH`), medians over `--runs`, with `--log-runs` log runs; each run's readings are printed as
-//!   `raw:` lines. The control is the same loop allocating one buffer before it. The section begins
+//!   `ByteBuffer`, G.1), over G.3's grids (`--grid a`, `b` or `ab`): grid A varies the buffer size
+//!   and the iteration count under today's threshold rule, grid B holds the heap with
+//!   `--heap-limit`, each cell under the reference executor and the parallel executor at 1, 2, 4,
+//!   8 and 15 workers. Elapsed times, collections and pauses come from the shipped binary (the
+//!   doit's own clock and `RuntimeDiagnostics collections`), the distribution of pauses, the
+//!   threshold and the words each collection found and kept from separate runs of the measuring
+//!   build `gc-log` (`--manytalk-log PATH`), medians over `--runs`, with `--log-runs` log runs;
+//!   each run's readings are printed as `raw:` lines, every collection's as `log:` lines. The
+//!   control is the same loop allocating one buffer before it. The section begins
 //!   with G.2's disassembly check of the doit's bytecode (the loop inlined, no block, no frame
 //!   materialised, every store a stack slot). ADR-031 L: it reads, it compares nothing and proposes
 //!   no threshold. `--b32-iterations N` raises grid B's 32-byte cell (see [`ladder_cells`]).
@@ -902,7 +903,11 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> (Vec<LadderCell>, Vec<Ladde
     if grid.contains('a') {
         for &bytes in &buffers {
             for &n in &iterations {
-                let cell = LadderCell { bytes, iterations: n, limit_mib: None };
+                let cell = LadderCell {
+                    bytes,
+                    iterations: n,
+                    limit_mib: None,
+                };
                 if cell.allocated() <= LADDER_MAX_ALLOCATED {
                     a.push(cell);
                 }
@@ -914,7 +919,11 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> (Vec<LadderCell>, Vec<Ladde
         for &limit in &limits {
             for &(bytes, n) in &[(32, b32_iterations), (1024, 2_000_000), (65_536, 200_000)] {
                 if buffers.contains(&bytes) {
-                    b.push(LadderCell { bytes, iterations: n, limit_mib: Some(limit) });
+                    b.push(LadderCell {
+                        bytes,
+                        iterations: n,
+                        limit_mib: Some(limit),
+                    });
                 }
             }
         }
@@ -938,12 +947,17 @@ fn ladder_executors(args: &Args) -> Vec<Option<u32>> {
 /// (which fails the run and the bench) when it is wrong, as every doit of these benches checks its
 /// own result.
 fn ladder_doit(cell: LadderCell, control: bool) -> String {
-    let LadderCell { bytes, iterations, .. } = cell;
+    let LadderCell {
+        bytes, iterations, ..
+    } = cell;
     let expected = cell.checksum();
     let (before, each) = if control {
         (format!("buffer := ByteBuffer new: {bytes}."), String::new())
     } else {
-        (String::new(), format!("buffer := ByteBuffer new: {bytes}. "))
+        (
+            String::new(),
+            format!("buffer := ByteBuffer new: {bytes}. "),
+        )
     };
     format!(
         "| iterations var buffer var checksum c0 c1 t0 elapsed | \
@@ -1048,7 +1062,10 @@ fn summarize_log(runs: &[Vec<LogRecord>]) -> LogSummary {
     pauses.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mut between: Vec<f64> = runs
         .iter()
-        .flat_map(|r| r.windows(2).map(|w| (w[1].used_words - w[0].to_top_words) * WORD))
+        .flat_map(|r| {
+            r.windows(2)
+                .map(|w| (w[1].used_words - w[0].to_top_words) * WORD)
+        })
         .collect();
     between.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let median_of = |f: &dyn Fn(&Vec<LogRecord>) -> Option<f64>| {
@@ -1235,7 +1252,11 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
     );
     println!(
         "| buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
-        if grid == "A" { "heap" } else { "heap limit, MiB" }
+        if grid == "A" {
+            "heap"
+        } else {
+            "heap limit, MiB"
+        }
     );
     println!("|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|");
     for r in results {
@@ -1244,14 +1265,24 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
         let collections = median_of(&r.runs, |x| x.collections);
         let pauses_ms = median_of(&r.runs, |x| x.pause_us) / 1e3;
         let control = median_of(&r.control, |x| x.elapsed_ms);
-        let share = if elapsed > 0.0 { pauses_ms / elapsed * 100.0 } else { f64::NAN };
-        let mean = if collections > 0.0 { pauses_ms / collections } else { f64::NAN };
+        let share = if elapsed > 0.0 {
+            pauses_ms / elapsed * 100.0
+        } else {
+            f64::NAN
+        };
+        let mean = if collections > 0.0 {
+            pauses_ms / collections
+        } else {
+            f64::NAN
+        };
         let log = &r.log;
         println!(
             "| {} | {} | {} | {} | {} | {} ({}–{}) | {} | {} | {} | {} | {} % | {} | {} / {} / {} / {} (n {}) | {} → {} | {} | {} / {} |",
             r.cell.bytes,
             r.cell.iterations,
-            r.cell.limit_mib.map_or("today's rule".to_string(), |l| l.to_string()),
+            r.cell
+                .limit_mib
+                .map_or("today's rule".to_string(), |l| l.to_string()),
             f1(r.cell.allocated() as f64 / (1024.0 * 1024.0)),
             executor(r.executor),
             f1(elapsed),
@@ -1277,16 +1308,20 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
     }
 }
 
-/// G.2's disassembly check (ADR-031): the sample's doit compiled as `manytalk run` compiles it — the
-/// loop inlined (no `createBlock` and no `to:do:` send), no context ever materialised
+/// G.2's disassembly check (ADR-031): the sample's doit compiled as `manytalk run` compiles it —
+/// the loop inlined (no `createBlock` and no `to:do:` send), no context ever materialised
 /// (`pushThisContext` absent and no outer-temporary access, so the frame's temporaries stay on the
-/// stack, `Process::temp_location`), no reference store into the heap (none of the receiver-variable,
-/// outer-temporary or global stores; `at:put:` is a send to `ByteBuffer`'s primitive writing a byte).
-/// Prints the disassembly and panics when any of it does not hold.
+/// stack, `Process::temp_location`), no reference store into the heap (none of the
+/// receiver-variable, outer-temporary or global stores; `at:put:` is a send to `ByteBuffer`'s
+/// primitive writing a byte). Prints the disassembly and panics when any of it does not hold.
 fn ladder_disassembly_check() {
     use mt_bytecode::Instruction;
     use mt_compiler::{ClassContext, PermissiveGlobals, compile_doit_source, disassemble_method};
-    let cell = LadderCell { bytes: 32, iterations: 20_000, limit_mib: None };
+    let cell = LadderCell {
+        bytes: 32,
+        iterations: 20_000,
+        limit_mib: None,
+    };
     let source = ladder_doit(cell, false);
     let method = compile_doit_source(
         &source,
