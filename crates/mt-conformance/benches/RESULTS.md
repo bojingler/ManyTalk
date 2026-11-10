@@ -27879,6 +27879,18 @@ It does not say:
 No aggregate is formed across cells, nothing is weighed against a barrier, and no threshold is
 proposed: the owner reads this first and chooses the next rung (ADR-031 L.2).
 
+## The collector study's ladder, rung 2, and the store and load census (ADR-031 H row 2, I.2, E step 3; slice WS-P8.1a)
+
+The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against
+a stop-the-world." At 20:50, on the integrator's recommendation of rung 2 with the store-and-load
+count switched on: "Thank you, please go on with rung 2." (D87.) This section gives the first
+per-sample store and load rates and, from them, ADR-031 E step 3's derived figure, labelled so. It
+reads; it decides nothing, sets no limit and weighs nothing into a verdict.
+
+**Rung 2's status: not counted** (D87's default, ADR-031 L.2), recorded here before its reading.
+
+<!-- WS-P8.1a: the readings follow once hold H1 and the census runs are done. -->
+
 ## Commands
 
 ```
