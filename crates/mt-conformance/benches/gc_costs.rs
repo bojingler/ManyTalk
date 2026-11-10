@@ -63,6 +63,7 @@
 //!   with G.2's disassembly check of the doit's bytecode (the loop inlined, no block, no frame
 //!   materialised, every store a stack slot). ADR-031 L: it reads, it compares nothing and proposes
 //!   no threshold. `--b32-iterations N` raises grid B's 32-byte cell (see [`ladder_cells`]).
+//!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
 //! `--workers 1,2,4,8,15` for `rate`; `--manytalk PATH`, `--image PATH`). The scaling rows of
@@ -1077,6 +1078,9 @@ struct LadderResult {
     log: LogSummary,
 }
 
+/// The brackets of a grid's rounds, per cell ([`print_brackets`]).
+type LadderBrackets = Vec<(String, Vec<Bracket>)>;
+
 /// Times every cell over the executors in `runs` rounds (one warm-up pass first), brackets each
 /// cell's round with CPU readings ([`Bracketer`]), and then, under the measuring build, reads the
 /// collections of `log_runs` runs of each cell and executor.
@@ -1088,17 +1092,22 @@ fn ladder_measure(
     args: &Args,
     log_runs: usize,
     scratch: &Path,
-) -> (Vec<LadderResult>, Vec<(String, Vec<Bracket>)>, Bracketer) {
+) -> (Vec<LadderResult>, LadderBrackets, Bracketer) {
     let mut br = Bracketer::from_args(args);
     let runs = args.runs;
     let run_cell = |cell: LadderCell, executor: Option<u32>, control: bool| -> LadderRun {
         LadderRun::from_values(&cli.run(&cell.flags(executor), &ladder_doit(cell, control)))
     };
+    // G.3: the control belongs to grid A (it separates the loop's own time from allocation; the
+    // loop's own time does not depend on the heap limit).
+    let has_control = |cell: LadderCell| cell.limit_mib.is_none();
     // The warm-up pass over every doit, then the rounds.
     for &cell in cells {
         for &e in executors {
             let _ = run_cell(cell, e, false);
-            let _ = run_cell(cell, e, true);
+            if has_control(cell) {
+                let _ = run_cell(cell, e, true);
+            }
         }
     }
     br.forget();
@@ -1114,7 +1123,7 @@ fn ladder_measure(
             })
         })
         .collect();
-    let mut brackets: Vec<(String, Vec<Bracket>)> = cells
+    let mut brackets: LadderBrackets = cells
         .iter()
         .map(|cell| (cell.label(), Vec::new()))
         .collect();
@@ -1123,7 +1132,11 @@ fn ladder_measure(
             let (values, bracket) = br.run(|| {
                 executors
                     .iter()
-                    .map(|&e| (run_cell(cell, e, false), run_cell(cell, e, true)))
+                    .map(|&e| {
+                        let timed = run_cell(cell, e, false);
+                        let control = has_control(cell).then(|| run_cell(cell, e, true));
+                        (timed, control)
+                    })
                     .collect::<Vec<_>>()
             });
             brackets[c].1.push(bracket);
@@ -1139,10 +1152,12 @@ fn ladder_measure(
                     run.max_pause_us,
                     run.live_words,
                     run.roots,
-                    control.elapsed_ms
+                    control.map_or("-".to_string(), |x| x.elapsed_ms.to_string()),
                 );
                 result.runs.push(run);
-                result.control.push(control);
+                if let Some(control) = control {
+                    result.control.push(control);
+                }
             }
         }
     }
@@ -1219,7 +1234,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
          before it, its elapsed.\n"
     );
     println!(
-        "| buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
+        "| buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
         if grid == "A" { "heap" } else { "heap limit, MiB" }
     );
     println!("|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|");
@@ -1233,7 +1248,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
         let mean = if collections > 0.0 { pauses_ms / collections } else { f64::NAN };
         let log = &r.log;
         println!(
-            "| {} | {} | {} | {} | {} | {} ({}–{}) | {} | {} | {} | {} | {} % | {} | {} / {} / {} / {} | {} → {} | {} | {} / {} |",
+            "| {} | {} | {} | {} | {} | {} ({}–{}) | {} | {} | {} | {} | {} % | {} | {} / {} / {} / {} (n {}) | {} → {} | {} | {} / {} |",
             r.cell.bytes,
             r.cell.iterations,
             r.cell.limit_mib.map_or("today's rule".to_string(), |l| l.to_string()),
@@ -1252,6 +1267,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
             f2(log.pause_median_us / 1e3),
             f2(log.pause_p95_us / 1e3),
             f2(log.pause_max_us / 1e3),
+            log.collections,
             f1(log.threshold_first_mib),
             f1(log.threshold_last_mib),
             f1(log.allocated_between_mib),

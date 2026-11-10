@@ -144,12 +144,18 @@ mod tests {
             .unwrap();
         roots.push(live);
         heap.collect(&mut [&mut roots]);
-        let new = records().split_off(before);
-        assert_eq!(new.len(), 1, "a requested collection, one record: {new:?}");
-        assert_eq!(new[0].cause, "requested");
-        assert!(new[0].used_words_before >= new[0].to_top_words);
-        assert!(new[0].copied_words > 0 && new[0].copied_words <= new[0].to_top_words as u64);
-        assert!(new[0].threshold_after_words >= 64 * 1024);
+        // The log is global to the process; other tests may be collecting beside this one.
+        let new: Vec<GcRecord> = records()
+            .split_off(before)
+            .into_iter()
+            .filter(|r| r.cause == "requested" && r.threshold_after_words == 64 * 1024)
+            .collect();
+        assert!(!new.is_empty(), "the requested collection's record: {new:?}");
+        // The copied words fit the words carved before it; the to-space's top may exceed both by a
+        // copy chunk's tail.
+        assert!(new[0].copied_words > 0);
+        assert!(new[0].copied_words <= new[0].used_words_before as u64);
+        assert!(new[0].copied_words <= new[0].to_top_words as u64);
         assert!(line(0, &new[0]).starts_with("gc-log: n=0 cause=requested pause_ns="));
     }
 }
