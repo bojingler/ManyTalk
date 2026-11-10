@@ -186,23 +186,13 @@ impl MethodCache {
     }
 
     /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel arrays
-    /// allocated at the first call ([`level0_allocate`](Self::level0_allocate), out of line, so
-    /// that every `Send` of the `Level0` mode pays the load and not a call: the fix attempt of
-    /// slice WS-P7.2, ADR-029 G.3).
-    #[inline(always)]
+    /// allocated at the first call.
+    #[inline]
     pub(crate) fn level0_byte(&mut self, index: usize) -> u8 {
-        match self.level0.get(index) {
-            Some(&byte) => byte,
-            None => self.level0_allocate(index),
+        if self.level0.is_empty() {
+            self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; CACHE_SIZE];
+            self.level0_record = vec![0; CACHE_SIZE];
         }
-    }
-
-    /// The first [`level0_byte`](Self::level0_byte): allocates the parallel arrays.
-    #[cold]
-    #[inline(never)]
-    fn level0_allocate(&mut self, index: usize) -> u8 {
-        self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; CACHE_SIZE];
-        self.level0_record = vec![0; CACHE_SIZE];
         self.level0[index]
     }
 
