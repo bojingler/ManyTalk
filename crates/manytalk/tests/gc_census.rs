@@ -1,7 +1,8 @@
 //! ADR-031 J.3's test of the census's first part (slice WS-P8.1a), end to end under the measuring
 //! build: `cargo test -p manytalk --features gc-census --test gc_census`. The census is checked
 //! against counts known by hand, not calibrated against what it predicts: rung 1's and rung 2's
-//! samples (ADR-031 G.1, H row 2) run at two iteration counts, and the difference of the two
+//! samples (ADR-031 G.1, H row 2) and, since slice WS-P8.0b, rung 3's (H row 3, a window of 100
+//! slots) run at two iteration counts, and the difference of the two
 //! reports — which removes the constant part, the session's start and the doit's compilation —
 //! must be exactly the hand count per iteration, read from the doit's disassembly and its callee
 //! frames (ADR-031's notes of slice WS-P8.1a, where the count is derived instruction by
@@ -53,6 +54,23 @@ fn rung2(n: u64) -> String {
          buffer := nil. holder at: 1 put: nil. checksum"
     )
 }
+
+/// Rung 3's sample (ADR-031 H row 3; slice WS-P8.0b: the brief's text, `window` declared `var`,
+/// its runnable form) at `n` iterations of 32 bytes over a window of [`RUNG3_WINDOW`] slots.
+fn rung3(n: u64) -> String {
+    format!(
+        "| iterations var buffer var checksum var window | window := Array new: {RUNG3_WINDOW}. \
+         RuntimeDiagnostics collectGarbage. iterations := {n}. checksum := 0. \
+         1 to: iterations do: [ :i | buffer := ByteBuffer new: 32. \
+         window at: (i \\\\ {RUNG3_WINDOW}) + 1 put: buffer. \
+         buffer at: 1 put: (i bitAnd: 255). checksum := checksum + (buffer at: 1) ]. \
+         buffer := nil. window := nil. checksum"
+    )
+}
+
+/// Rung 3's window in the test: small, so that both counts fill it and the difference of the two
+/// runs sees only stores over a reference (the brief of slice WS-P8.0b).
+const RUNG3_WINDOW: u64 = 100;
 
 /// The census's counters of one run of `doit`: the `totals` fields under their names, and every
 /// `load`/`store` line's count under its text without the count.
@@ -167,6 +185,43 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
             ("words", 6),
             // The doit's method, aged by the sample's collection.
             ("load path=plain holder=runtime/old/runtime value=imm", 6),
+            ("load path=plain holder=runtime/old/runtime value=ref", 6),
+            ("load path=plain holder=runtime/old/before value=imm", 19),
+            ("load path=plain holder=runtime/old/before value=ref", 8),
+            ("load path=plain holder=immutable/old/before value=ref", 1),
+            (
+                "store path=plain init=0 holder=own/old/self value=ref vkind=own/young/self old=ref",
+                1,
+            ),
+        ],
+    );
+}
+
+/// Rung 3 against its hand count (ADR-031 J.3; the slice's notes of WS-P8.0b, written before the
+/// census ran it), per iteration: rung 2's counts with the index `(i \\ W) + 1` in place of the
+/// literal `1` — four more steps in the doit's frame (`pushTemporary i`, `pushLiteral W`, the
+/// special sends `\\` and `+`, both answered on SmallIntegers without a frame), one more load of
+/// an immediate from the doit's method (`W`) —, and the one store into the window, aged as rung
+/// 2's holder, over the buffer the slot held W iterations before: at 1 000 and 3 000 iterations
+/// of a window of 100 slots every store of the difference overwrites a reference.
+#[test]
+fn the_census_reproduces_the_hand_count_of_rung_three() {
+    let image = image();
+    let r3 = per_iteration(&image, rung3, "rung3");
+    expect(
+        &r3,
+        "rung 3",
+        &[
+            ("steps", 53),
+            ("loads", 41),
+            ("refloads", 15),
+            ("stores", 1),
+            ("refstores", 1),
+            ("initstores", 0),
+            ("units", 2),
+            ("objects", 1),
+            ("words", 6),
+            ("load path=plain holder=runtime/old/runtime value=imm", 7),
             ("load path=plain holder=runtime/old/runtime value=ref", 6),
             ("load path=plain holder=runtime/old/before value=imm", 19),
             ("load path=plain holder=runtime/old/before value=ref", 8),

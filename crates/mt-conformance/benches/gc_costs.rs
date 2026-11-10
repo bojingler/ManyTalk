@@ -77,7 +77,14 @@
 //!   with `--timed FILE[,FILE]` (earlier outputs of this section, their `raw:` lines) E step 3's
 //!   derived figure, labelled so: the census's rates per second of the mutator's own time times
 //!   WS-P8.3's tight-loop cost per operation, form by form and state by state. `--grid` takes the
-//!   letters (`ab`) or a list (`a2,b2,c`).
+//!   letters (`ab`) or a list (`a2,b2,c`). Since slice WS-P8.0b (ADR-031 H row 3, I.1, J.3) rung 3,
+//!   rung 2's store going into a sliding window of W buffers aged as rung 2's holder
+//!   (`LadderForm::Survivors`), at windows holding 1, 8 and 32 MiB of buffers, each cell beside
+//!   rung 2's same cell in the same round: `--grid a3` (today's threshold rule) and `--grid b3`
+//!   (`--heap-limit 64M` and `512M`), both at the reference executor and 15 workers (`--buffers`
+//!   and `--limits` narrow them), its own disassembly check, and its tables: rung 3 against rung
+//!   2, the pause against what survived collection by collection (the words exactly copied
+//!   against the brief's hand count), and how often a buffer is copied.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -888,6 +895,14 @@ enum LadderForm {
     /// iteration, `holder at: 1 put: buffer`, into an `Array` allocated before the loop and aged by
     /// one collection (`RuntimeDiagnostics collectGarbage`), its text as the brief fixes it.
     Holder,
+    /// Rung 3 (ADR-031 H row 3; slice WS-P8.0b): rung 2's loop with its store going into a sliding
+    /// window, `window at: (i \\ W) + 1 put: buffer`, an `Array` of `slots` slots allocated before
+    /// the loop and aged by one collection, so that each buffer lives `slots` iterations instead of
+    /// one: the window holds `mib` MiB of buffers ([`LADDER_RUNG3_WINDOWS`]). The brief's text with
+    /// one change, its runnable form: `window` is declared `var`, because the text assigns it twice
+    /// (`window := nil` after the loop) and a plain temporary is an assign-once binding (ADR-012
+    /// §2), as G.1's `buffer` and `checksum` are `var` for the same reason.
+    Survivors { slots: u64, mib: u64 },
 }
 
 /// A cell of the grids (ADR-031 G.3): the buffer's size, the iterations, the heap limit of grid
@@ -940,6 +955,9 @@ impl LadderCell {
             LadderForm::SharedCell => "escape: shared cell".to_string(),
             LadderForm::FutureResult => "escape: a future's result".to_string(),
             LadderForm::Holder => "rung 2: a store into an aged holder".to_string(),
+            LadderForm::Survivors { slots, mib } => {
+                format!("rung 3: a window of {mib} MiB ({slots} slots)")
+            }
         }
     }
 
@@ -970,7 +988,24 @@ struct LadderGrids {
     a2: Vec<LadderCell>,
     /// Grid B2: the same pairs held at two heap limits.
     b2: Vec<LadderCell>,
+    /// Grid A3 (slice WS-P8.0b): rung 3 at its three windows beside rung 2's same cell, under
+    /// today's threshold rule.
+    a3: Vec<LadderCell>,
+    /// Grid B3: the same cells held at two heap limits.
+    b3: Vec<LadderCell>,
 }
+
+/// Rung 3's windows (the brief of slice WS-P8.0b, fixed before any reading), by the volume of
+/// buffers they hold: 1, 8 and 32 MiB.
+const LADDER_RUNG3_MIB: [u64; 3] = [1, 8, 32];
+/// Rung 3's slots per buffer size, as the brief fixes them: each volume divided by the buffer
+/// object's bytes (the census's words per object × 8: 6, 130 and 8 194 words), to the nearest
+/// slot. [`ladder_cells`] checks each against that division.
+const LADDER_RUNG3_WINDOWS: [(u64, [u64; 3]); 3] = [
+    (32, [21_845, 174_763, 699_051]),
+    (1024, [1_008, 8_066, 32_264]),
+    (65_536, [16, 128, 512]),
+];
 
 /// Grids A2 and B2's cells (the brief of slice WS-P8.1a, fixed before any reading): buffer bytes
 /// and iterations.
@@ -997,9 +1032,10 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
             .map(|l| l.split(',').filter_map(|w| w.parse().ok()).collect())
             .unwrap_or_else(|| default.to_vec())
     };
-    // `--grid ab` (letters, the original form) or a list `--grid a2,b2,c`.
+    // `--grid ab` (letters, the original form) or a list `--grid a2,b2,c` (any name with a digit
+    // is a list's: `--grid a3`).
     let grid = args.option("grid").unwrap_or("ab");
-    let names: Vec<String> = if grid.contains(',') || grid.contains('2') {
+    let names: Vec<String> = if grid.contains(',') || grid.chars().any(|c| c.is_ascii_digit()) {
         grid.split(',').map(str::to_string).collect()
     } else {
         grid.chars().map(String::from).collect()
@@ -1094,7 +1130,72 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
             }
         }
     }
-    LadderGrids { a, b, t, c, a2, b2 }
+    // Rung 3 at its three windows beside rung 2's same cell, in the same round (the brief of slice
+    // WS-P8.0b: rung 2 is the control). `--buffers` and `--limits` narrow the fixed axes (a smoke
+    // run, or a hold split by limit); they never add a value.
+    let rung3 = |bytes: u64, iterations: u64, limit_mib| {
+        let slots = LADDER_RUNG3_WINDOWS
+            .iter()
+            .find(|(b, _)| *b == bytes)
+            .map(|(_, w)| *w)
+            .expect("rung 3's cells are rung 2's");
+        let mut cells = vec![LadderCell {
+            bytes,
+            iterations: args.scaled(iterations),
+            limit_mib,
+            form: LadderForm::Holder,
+        }];
+        for (k, mib) in LADDER_RUNG3_MIB.into_iter().enumerate() {
+            let object = ladder_object_bytes(bytes);
+            // To the nearest slot.
+            let wanted = ((mib << 20) + object / 2) / object;
+            assert_eq!(
+                slots[k], wanted,
+                "rung 3's window of {mib} MiB at {bytes} B: the brief's slots against the division"
+            );
+            cells.push(LadderCell {
+                bytes,
+                iterations: args.scaled(iterations),
+                limit_mib,
+                form: LadderForm::Survivors {
+                    slots: slots[k],
+                    mib,
+                },
+            });
+        }
+        cells
+    };
+    let mut a3 = Vec::new();
+    if wants("a3") {
+        for (bytes, n) in LADDER_RUNG2_CELLS {
+            if buffers.contains(&bytes) {
+                a3.extend(rung3(bytes, n, None));
+            }
+        }
+    }
+    let mut b3 = Vec::new();
+    if wants("b3") {
+        for limit in LADDER_RUNG2_LIMITS {
+            if !limits.contains(&limit) {
+                continue;
+            }
+            for (bytes, n) in LADDER_RUNG2_CELLS {
+                if buffers.contains(&bytes) {
+                    b3.extend(rung3(bytes, n, Some(limit)));
+                }
+            }
+        }
+    }
+    LadderGrids {
+        a,
+        b,
+        t,
+        c,
+        a2,
+        b2,
+        a3,
+        b3,
+    }
 }
 
 /// The executors of G.3: the reference executor and the parallel executor at `workers`.
@@ -1199,6 +1300,13 @@ fn ladder_doit(cell: LadderCell, control: bool) -> String {
             format!("{allocate} holder at: 1 put: buffer. {touch} {sum}"),
             "buffer := nil. holder at: 1 put: nil.".to_string(),
         ),
+        // The brief's text of rung 3, `window` declared `var` (its runnable form, [`LadderForm`]).
+        LadderForm::Survivors { slots, .. } => (
+            "iterations var buffer var checksum var window".to_string(),
+            format!("window := Array new: {slots}. RuntimeDiagnostics collectGarbage."),
+            format!("{allocate} window at: (i \\\\ {slots}) + 1 put: buffer. {touch} {sum}"),
+            "buffer := nil. window := nil.".to_string(),
+        ),
         LadderForm::FutureResult => (
             "iterations var checksum".to_string(),
             String::new(),
@@ -1246,6 +1354,9 @@ impl LadderRun {
 /// One collection as `gc-log` wrote it (ADR-031 I.1).
 #[derive(Clone, Copy, Debug)]
 struct LogRecord {
+    /// `cause=full`: an allocation found the space above the threshold; not a requested one
+    /// (rungs 2 and 3 request one before their loop).
+    full: bool,
     pause_ns: f64,
     used_words: f64,
     copied_words: f64,
@@ -1264,6 +1375,7 @@ fn parse_gc_log(text: &str) -> Vec<LogRecord> {
         .filter(|l| l.starts_with("gc-log: n="))
         .filter_map(|l| {
             Some(LogRecord {
+                full: l.split_whitespace().any(|w| w == "cause=full"),
                 pause_ns: field(l, "pause_ns=")?,
                 used_words: field(l, "used_words=")?,
                 copied_words: field(l, "copied_words=")?,
@@ -1338,6 +1450,9 @@ struct LadderResult {
     runs: Vec<LadderRun>,
     control: Vec<LadderRun>,
     log: LogSummary,
+    /// The `gc-log` runs' records, collection by collection (rung 3's pause against what
+    /// survived, slice WS-P8.0b).
+    log_runs: Vec<Vec<LogRecord>>,
 }
 
 /// The brackets of a grid's rounds, per cell ([`print_brackets`]).
@@ -1385,6 +1500,7 @@ fn ladder_measure(
                 runs: Vec::new(),
                 control: Vec::new(),
                 log: LogSummary::default(),
+                log_runs: Vec::new(),
             })
         })
         .collect();
@@ -1471,7 +1587,9 @@ fn ladder_measure(
                     }
                     per_run.push(records);
                 }
-                results[c * executors.len() + k].log = summarize_log(&per_run);
+                let result = &mut results[c * executors.len() + k];
+                result.log = summarize_log(&per_run);
+                result.log_runs = per_run;
             }
         }
     }
@@ -1500,7 +1618,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
     );
     println!(
         "| sample | buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
-        if grid == "A" || grid == "A2" {
+        if grid == "A" || grid == "A2" || grid == "A3" {
             "heap"
         } else {
             "heap limit, MiB"
@@ -1553,6 +1671,229 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
             f1(log.allocated_between_mib),
             f2(log.copied_mib),
             f2(log.to_top_mib),
+        );
+    }
+}
+
+/// One `gc-log` collection of a loop, with the words carved since the collection before it.
+struct LoopCollection {
+    pause_ms: f64,
+    copied_words: f64,
+    carved_words: Option<f64>,
+}
+
+/// The collections the loop caused (`cause=full`) in every `gc-log` run of a result; the setup's
+/// requested collection is left out, but read as the first one's predecessor for its carved words.
+fn loop_collections(r: &LadderResult) -> Vec<LoopCollection> {
+    let mut out = Vec::new();
+    for run in &r.log_runs {
+        for (k, x) in run.iter().enumerate() {
+            if !x.full {
+                continue;
+            }
+            out.push(LoopCollection {
+                pause_ms: x.pause_ns / 1e6,
+                copied_words: x.copied_words,
+                carved_words: k.checked_sub(1).map(|p| x.used_words - run[p].to_top_words),
+            });
+        }
+    }
+    out
+}
+
+/// The value most collections copied (the lowest of equals): rung 2's survivors per collection.
+fn mode_copied(collections: &[LoopCollection]) -> f64 {
+    let mut counts: std::collections::BTreeMap<u64, usize> = Default::default();
+    for c in collections {
+        *counts.entry(c.copied_words as u64).or_default() += 1;
+    }
+    counts
+        .iter()
+        .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+        .map_or(f64::NAN, |(w, _)| *w as f64)
+}
+
+/// Rung 3's readings (ADR-031 H row 3, I.1; the brief of slice WS-P8.0b), per cell beside rung 2's
+/// same cell and executor, from the shipped binary's timed runs and the `gc-log` runs: rung 3
+/// against rung 2 (the mutator's own time's difference, derived); the pause against what survived,
+/// collection by collection — the words exactly copied at a full window against rung 2's, the
+/// brief's hand count (rung 2's words, the W − 1 further buffers and the W − 1 further slots) and
+/// what remains, the pause per MiB survived and the window's own share of it per MiB and per
+/// thousand buffers —; how often a buffer is copied (the window's volume against the volume carved
+/// between collections, and the window's iterations times the collections per iteration).
+fn rung3_tables(grid: &str, results: &[LadderResult]) {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let heap = |c: &LadderCell| {
+        c.limit_mib
+            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+    };
+    let control = |r: &LadderResult| {
+        results.iter().find(|x| {
+            x.cell.form == LadderForm::Holder
+                && x.cell.bytes == r.cell.bytes
+                && x.cell.iterations == r.cell.iterations
+                && x.cell.limit_mib == r.cell.limit_mib
+                && x.executor == r.executor
+        })
+    };
+    let rung3: Vec<(&LadderResult, &LadderResult, u64, u64)> = results
+        .iter()
+        .filter_map(|r| match r.cell.form {
+            LadderForm::Survivors { slots, mib } => control(r).map(|c| (r, c, slots, mib)),
+            _ => None,
+        })
+        .collect();
+    if rung3.is_empty() {
+        return;
+    }
+    println!(
+        "\n**Grid {grid}: rung 3 against rung 2, cell by cell.** Medians of the timed runs of the \
+         shipped binary; the difference of the mutator's own time (elapsed less pauses) is a derived \
+         reading: the window's index arithmetic and the store spread over W slots, and whatever the \
+         survivors cost the mutator after a collection.\n"
+    );
+    println!(
+        "| buffer, B | iterations | heap | executor | window, MiB (slots) | collections: rung 2 / rung 3 | time in pauses, ms: rung 2 / rung 3 | mean pause, ms: rung 2 / rung 3 | mutator's own, ms: rung 2 / rung 3 | difference, ms (derived) | per iteration, µs (derived) |"
+    );
+    println!("|---:|---:|---|---|---|---|---|---|---|---:|---:|");
+    let timed = |r: &LadderResult| {
+        let elapsed = median_of(&r.runs, |x| x.elapsed_ms);
+        let collections = median_of(&r.runs, |x| x.collections);
+        let pauses = median_of(&r.runs, |x| x.pause_us) / 1e3;
+        let mean = if collections > 0.0 {
+            pauses / collections
+        } else {
+            f64::NAN
+        };
+        (collections, pauses, mean, elapsed - pauses)
+    };
+    for &(r, c, slots, mib) in &rung3 {
+        let (c2, p2, m2, u2) = timed(c);
+        let (c3, p3, m3, u3) = timed(r);
+        println!(
+            "| {} | {} | {} | {} | {mib} ({slots}) | {c2} / {c3} | {} / {} | {} / {} | {} / {} | {} | {} |",
+            r.cell.bytes,
+            r.cell.iterations,
+            heap(&r.cell),
+            executor(r.executor),
+            f2(p2),
+            f2(p3),
+            f2(m2),
+            f2(m3),
+            f1(u2),
+            f1(u3),
+            format_args!("{:+.1}", u3 - u2),
+            format_args!("{:+.3}", (u3 - u2) * 1e3 / r.cell.iterations as f64),
+        );
+    }
+    println!(
+        "\n**Grid {grid}: the pause against what survived** (`gc-log`, the loop's collections of \
+         every log run, each apart). A collection at a full window copies the most words of its run \
+         (W buffers live); `copied` is that count, exactly, and `rung 2` rung 2's same cell's count \
+         (the value most of its collections copied). The brief's hand count adds the W − 1 further \
+         buffers and the window's W − 1 further slots, `(W − 1) × (b + 1)` words for a buffer of b \
+         words; `rest` is what remains (the doit's own objects, by the slice's hand count). A \
+         collection below the full count copies `(W − k) × b` words fewer, k buffers live (before \
+         the window filled). Pauses in ms over the full-window collections; per MiB survived the \
+         median pause over the words copied; the window's share is rung 3's median pause less rung \
+         2's, per MiB of the window's further words and per thousand of its further buffers.\n"
+    );
+    println!(
+        "| buffer, B | heap | executor | window, MiB (slots) | loop collections (full window / before) | copied, words | rung 2, words | (W − 1) × (b + 1) | rest | below full, all ≡ (mod b) | pause at a full window, ms: min / median / max | rung 2's pause, ms (median) | ms per MiB survived | window's share, ms | its ms per MiB of window | its ms per 1 000 buffers |"
+    );
+    println!("|---:|---|---|---|---|---:|---:|---:|---:|---|---|---:|---:|---:|---:|---:|");
+    for &(r, c, slots, mib) in &rung3 {
+        let b = (ladder_object_bytes(r.cell.bytes) / 8) as f64;
+        let all = loop_collections(r);
+        let full_words = all.iter().map(|x| x.copied_words).fold(f64::NAN, f64::max);
+        let full: Vec<&LoopCollection> = all
+            .iter()
+            .filter(|x| x.copied_words == full_words)
+            .collect();
+        let below = all.len() - full.len();
+        let congruent = all
+            .iter()
+            .filter(|x| x.copied_words != full_words)
+            .all(|x| ((full_words - x.copied_words) % b).abs() < 0.5);
+        let control = loop_collections(c);
+        let r2_words = mode_copied(&control);
+        let formula = (slots - 1) as f64 * (b + 1.0);
+        let mut pauses: Vec<f64> = full.iter().map(|x| x.pause_ms).collect();
+        let pause = median(&mut pauses);
+        let lo = pauses.first().copied().unwrap_or(f64::NAN);
+        let hi = pauses.last().copied().unwrap_or(f64::NAN);
+        let r2_pause = median(&mut control.iter().map(|x| x.pause_ms).collect::<Vec<_>>());
+        let share = pause - r2_pause;
+        let window_mib = formula * 8.0 / MIB;
+        println!(
+            "| {} | {} | {} | {mib} ({slots}) | {} ({} / {below}) | {} | {} | {} | {} | {} | {} / {} / {} | {} | {} | {} | {} | {} |",
+            r.cell.bytes,
+            heap(&r.cell),
+            executor(r.executor),
+            all.len(),
+            full.len(),
+            if full.is_empty() {
+                "-".to_string()
+            } else {
+                format!("{full_words}")
+            },
+            r2_words,
+            formula,
+            if full.is_empty() {
+                "-".to_string()
+            } else {
+                format!("{:+}", full_words - r2_words - formula)
+            },
+            if below == 0 {
+                "-"
+            } else if congruent {
+                "yes"
+            } else {
+                "NO"
+            },
+            f2(lo),
+            f2(pause),
+            f2(hi),
+            f2(r2_pause),
+            f3(pause / (full_words * 8.0 / MIB)),
+            f2(share),
+            f3(share / window_mib),
+            f3(share / ((slots - 1) as f64 / 1e3)),
+        );
+    }
+    println!(
+        "\n**Grid {grid}: how often a buffer is copied.** A buffer lives W iterations and is copied \
+         by every collection inside them. By volume: the window's buffers (W × the buffer object's \
+         bytes) over the words carved between two full-window collections (the median; chunk tails \
+         included, so a slight underestimate); by count: W × the loop's collections (the timed runs' \
+         median) per iteration. The threshold, first to last, is in the grid's table above.\n"
+    );
+    println!(
+        "| buffer, B | heap | executor | window, MiB (slots) | window's buffers, MiB | carved between collections, MiB (median) | copies per buffer, by volume | collections (timed) | copies per buffer, by count |"
+    );
+    println!("|---:|---|---|---|---:|---:|---:|---:|---:|");
+    for &(r, _, slots, mib) in &rung3 {
+        let object = ladder_object_bytes(r.cell.bytes) as f64;
+        let all = loop_collections(r);
+        let full_words = all.iter().map(|x| x.copied_words).fold(f64::NAN, f64::max);
+        let mut carved: Vec<f64> = all
+            .iter()
+            .filter(|x| x.copied_words == full_words)
+            .filter_map(|x| x.carved_words)
+            .map(|w| w * 8.0 / MIB)
+            .collect();
+        let carved = median(&mut carved);
+        let window = slots as f64 * object / MIB;
+        let collections = median_of(&r.runs, |x| x.collections);
+        println!(
+            "| {} | {} | {} | {mib} ({slots}) | {} | {} | {} | {collections} | {} |",
+            r.cell.bytes,
+            heap(&r.cell),
+            executor(r.executor),
+            f2(window),
+            f2(carved),
+            f2(window / carved),
+            f2(slots as f64 * collections / r.cell.iterations as f64),
         );
     }
 }
@@ -1619,12 +1960,30 @@ fn ladder_disassembly_check(form: LadderForm) {
         .lines()
         .filter(|l| l.contains(" send ") && l.trim_end().ends_with("; #at:put:"))
         .count();
-    let wanted = if form == LadderForm::Holder { 3 } else { 1 };
+    let wanted = match form {
+        LadderForm::Holder => 3,
+        // Rung 3: the window's in the loop and the buffer's; its teardown stores `nil` into the
+        // temporary `window`, no send.
+        LadderForm::Survivors { .. } => 2,
+        _ => 1,
+    };
     assert_eq!(
         at_puts, wanted,
         "the doit's `at:put:` sends (rung 2: the holder's in the loop and the teardown's, and the \
-         buffer's):\n{text}"
+         buffer's; rung 3: the window's and the buffer's):\n{text}"
     );
+    // Rung 3's index arithmetic, `(i \\ W) + 1`, is two special sends on SmallIntegers, which the
+    // interpreter answers without a frame (`special_fast_path`), never a real send of `\\`.
+    if let LadderForm::Survivors { .. } = form {
+        let modulo: Vec<&str> = text
+            .lines()
+            .filter(|l| l.trim_end().ends_with("; #\\\\"))
+            .collect();
+        assert!(
+            modulo.len() == 1 && modulo[0].contains(" sendSpecial "),
+            "rung 3: `\\\\` is one special send:\n{text}"
+        );
+    }
     println!(
         "G.2's disassembly check of the doit ({}; the sample of {} bytes × {} iterations; `run --eval` compiles it the same way): no `createBlock`, no `pushThisContext`, no outer-temporary access, no store to a receiver variable or a global; every store ({stores_temps}) a stack temporary (`popStoreTemporary` or `popBindTemporary`); no `to:do:` send: the loop is inlined and its frame's temporaries are stack slots (`Process::temp_location`); {at_puts} `at:put:` send(s).",
         cell.sample(),
@@ -2059,7 +2418,7 @@ fn derived_tables(
 
 fn ladder(cli: &Cli, args: &Args) {
     let section = Section::start(
-        "the collector study's ladder, rungs 1 and 2: the owner's buffer loop (ADR-031 G) and a store into an aged holder (H row 2), through `manytalk run`",
+        "the collector study's ladder, rungs 1 to 3: the owner's buffer loop (ADR-031 G), a store into an aged holder (H row 2) and survivors over a sliding window (H row 3), through `manytalk run`",
     );
     let log_binary = args.option("manytalk-log").map(Path::new);
     let census_binary = args.option("manytalk-census").map(Path::new);
@@ -2074,8 +2433,16 @@ fn ladder(cli: &Cli, args: &Args) {
         .unwrap_or(LADDER_B32_ITERATIONS);
     let grids = ladder_cells(args, b32_iterations);
     ladder_disassembly_check(LadderForm::Doit);
-    if !grids.a2.is_empty() || !grids.b2.is_empty() {
+    let rung3 = !grids.a3.is_empty() || !grids.b3.is_empty();
+    if !grids.a2.is_empty() || !grids.b2.is_empty() || rung3 {
         ladder_disassembly_check(LadderForm::Holder);
+    }
+    if rung3 {
+        // Rung 3 at 32 bytes and its window of 1 MiB (the check's own cell, 20 000 iterations).
+        ladder_disassembly_check(LadderForm::Survivors {
+            slots: LADDER_RUNG3_WINDOWS[0].1[0],
+            mib: LADDER_RUNG3_MIB[0],
+        });
     }
     let executors = ladder_executors(args);
     // The rows past the budget are 18 to 36 s each: the reference executor and 15 workers alone;
@@ -2087,6 +2454,9 @@ fn ladder(cli: &Cli, args: &Args) {
     // the reference executor and 15 workers.
     let a2_executors = vec![None, Some(1), Some(15)];
     let b2_executors = vec![None, Some(15)];
+    // Grids A3 and B3 (the brief of slice WS-P8.0b): the reference executor and 15 workers; rung 2
+    // read 1 worker as the reference executor in every cell.
+    let rung3_executors = vec![None, Some(15)];
     let scratch = PathBuf::from(
         args.option("scratch")
             .map(str::to_string)
@@ -2110,6 +2480,8 @@ fn ladder(cli: &Cli, args: &Args) {
         ("C", &grids.c, &star_executors),
         ("A2", &grids.a2, &a2_executors),
         ("B2", &grids.b2, &b2_executors),
+        ("A3", &grids.a3, &rung3_executors),
+        ("B3", &grids.b3, &rung3_executors),
     ] {
         if cells.is_empty() {
             continue;
@@ -2126,6 +2498,7 @@ fn ladder(cli: &Cli, args: &Args) {
                 name == "A",
             );
             ladder_table(name, &results);
+            rung3_tables(name, &results);
             print_brackets(&brackets, &br);
         }
         if let Some(census) = census_binary {
@@ -2138,7 +2511,7 @@ fn ladder(cli: &Cli, args: &Args) {
     }
     let _ = std::fs::remove_dir_all(&scratch);
     println!(
-        "\nGrids A and B: the reference executor and the parallel executor at {:?}; the rows past the budget (T): the reference executor and 15 workers; grid C: 1, 8 and 15 workers; grid A2: the reference executor, 1 and 15 workers; grid B2: the reference executor and 15 workers. Medians of {} timed runs, every cell's executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution); the census (`--manytalk-census`), where given, one run per cell and executor at its iterations and one at none, untimed.",
+        "\nGrids A and B: the reference executor and the parallel executor at {:?}; the rows past the budget (T): the reference executor and 15 workers; grid C: 1, 8 and 15 workers; grid A2: the reference executor, 1 and 15 workers; grids B2, A3 and B3: the reference executor and 15 workers. Medians of {} timed runs, every cell's executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution); the census (`--manytalk-census`), where given, one run per cell and executor at its iterations and one at none, untimed.",
         worker_counts(args, &[1, 2, 4, 8, 15]),
         args.runs
     );
