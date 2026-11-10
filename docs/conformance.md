@@ -3551,6 +3551,11 @@ the quickstart's lines, the archive's size and digest); the exit status is 1 whe
 skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage gates then run
 with `--dry-run` and write no matrix (D7.1's departure 6); everything else runs as at the gate.
 
+**The browser legs come first** (ADR-029 K row 8; ADR-028 "Verification at the release"): step 4's
+legs run in no gate before the release gate, so a slice that changes what a leg relies on is found
+only there, hours into a gate. The integrator runs step 4's legs, its command below, on the release
+candidate before the gates start.
+
 On Windows (ADR-024 C.2 and E.3; slice WS-N1.2) the same script runs under Git Bash. Each step runs
 as a Job Object through `tools/proctree.py` — Git Bash's process groups do not reach a native
 program's children, a job holds every descendant —, stopped whole at its limit with exit status 124,
