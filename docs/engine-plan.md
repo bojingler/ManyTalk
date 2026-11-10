@@ -3,7 +3,10 @@
 Status: a plan, not a design (the owner's decision D82, 2026-11-10). Neither a concurrent collector
 nor a JIT exists or is designed. Each design is a future ADR, started on the owner's word. This file
 gathers what the project has said about them, what they must honour, what waits for them, and in
-which order they come. It stands to them as [the compatibility plan](compatibility-plan.md) stands
+which order they come. The collector's design has since been written to the owner's shape, as
+[ADR-030](adr/ADR-030-concurrent-collector.md), Proposed: two levels that change nothing the world can
+see, a forced collection as the only stop, and the existing collector kept, the concurrent one
+engaged by a rule. It stands to them as [the compatibility plan](compatibility-plan.md) stands
 to the compatibility parcel: the running list.
 
 ## 1. Where it stands
@@ -67,9 +70,9 @@ Each item is an existing rule. Neither changes what the language means.
   a transaction's attempt each treat the same bytecodes differently, and each would meet a barrier
   or compiled code differently.
 - **The memory model** (ADR-015): object words accessed atomically, and its ordering rules.
-- **The flag-off rows.** A collector barrier charges every mutator something it does not pay today,
-  so ADR-026 A.1's "no row above its spread" cannot hold as written. What it may cost is the owner's
-  to set in the collector's design round.
+- **The flag-off rows.** The concurrent collector is optional, so a run under the existing collector
+  aims at today's rows, though code layout alone can move them (ADR-030 R). What it may cost where
+  engaged, and what shift is tolerated where it is not, are the owner's to set.
 - **The platforms.** The release machine is arm64 macOS and binds the checks (D39); Windows x86-64
   ships.
 
@@ -161,11 +164,11 @@ levers want. Windows' processor groups can go any time, given the Windows machin
 
 | Step | What | Size |
 |---|---|---|
-| R0 | The collector's design round, a new ADR: pauses on realistic live heaps, candidate barriers priced on a spike, the contract for compiled code, the owner's questions and a go/no-go | M |
-| R1 | Parallel copying, if R0 keeps it as the first step: it needs no barrier and any later evacuation pause reuses it (D31's open question) | M |
-| R2 | The concurrent phase behind a flag, for `Plain` and the runtime, the reference executor unchanged | L |
-| R3 | Transactions and Level 0 under it: their logs, deferred references and speculative state | L |
-| R4 | The default's go/no-go, §34.4's baseline re-read, both platforms, the release | M |
+| R0 | The design, [ADR-030](adr/ADR-030-concurrent-collector.md), and its evidence round E: what dies where, realistic heaps, the barrier and fault-cost spikes, a level-one prototype, the crossover in cores, and a stop rule | M to L |
+| R1 | Level one, on the owner's go | L |
+| R2 | Level two | L |
+| R3 | Transactions and Level 0 under it | L |
+| R4 | The default's decision, §34.4's baseline re-read, both platforms, the release | M |
 | J0 | The JIT's design round, a new ADR: measure where the time goes, a spike on the release machine, the invariants of section 3, the owner's questions and a go/no-go | M |
 | J1 | `Plain` on arm64 behind a flag, off by default, mixed with the interpreter; the differential oracle and the flag-off rows | L |
 | J2 | Windows x86-64 | M to L |
@@ -176,9 +179,7 @@ levers want. Windows' processor groups can go any time, given the Windows machin
 Sizes are first estimates, and each design round replaces them. After J5 come section 4's tuning
 steps.
 
-**Questions R0 puts to the owner**: concurrent marking with a short parallel evacuation or fully
-concurrent copying; a pause target; what a barrier may cost the flag-off rows; whether the heap's
-layout may change (a runtime layout version); a flag or the default.
+**The collector's questions for the owner** are ADR-030's open questions.
 
 **J0's first question** is how much a compiler can remove. WS-P7.4's samples put the average plain
 step at about 23 ns on the release machine, against 0.6 ns for a bytecode of the barrier spike's

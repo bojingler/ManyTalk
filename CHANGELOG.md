@@ -43,6 +43,11 @@ from 0.1.0 on.
   design round next on the owner's word, then the JIT. The Level 0 idle costs are read again in the
   tuning steps after both and are no longer a condition of the next release. Documentation only.
 - The next round (the owner's decision D83): the concurrent collector, its design first.
+- ADR-030 (Proposed, 2026-11-10), the concurrent collector's design by the owner's shape
+  ([ADR-030](docs/adr/ADR-030-concurrent-collector.md)): collection decoupled from execution as far as
+  it can be, in two levels that change nothing the world can see and recycle garbage in place, the
+  forced collection as the only stop, and the existing collector kept, the concurrent one engaged by
+  a rule. An evidence round first, whose numbers can stop it. Documentation only.
 
 ### Changed
 

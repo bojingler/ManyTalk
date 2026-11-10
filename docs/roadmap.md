@@ -2406,7 +2406,9 @@ release".
   re-measurement on a larger corpus (D79), which begins by fixing the calibration; a JIT
   compiler is expected to shift these numbers.
 - **The concurrent collector** (started 2026-11-10, the owner's decisions D82 and D83; work stream
-  R; [the engine plan](engine-plan.md)). Its design first,
+  R; [the engine plan](engine-plan.md); design: [ADR-030](adr/ADR-030-concurrent-collector.md),
+  Proposed, size L: an evidence round, then level one, level two, transactions and Level 0 under
+  both, the release, with off-ramps). Its design first,
   with pauses on realistic live heaps, candidate barriers priced as compiled code would pay them,
   and a go/no-go, since §29 does not require it; then the build, the reference executor keeping
   today's stop-the-world collector.

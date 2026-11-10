@@ -303,6 +303,11 @@ levers that short futures need:
 - *Pools.* `--secondary-pool N` adds a second pool with workers of its own (`Task execute:on:
   #secondary`, §6.6).
 
+*A concurrent collector is designed (ADR-030, Proposed; the collector work stream R, not built):
+beside the stop-the-world collector described below, a non-moving one with a level one in an
+execution context and a global, partial level two, recycling garbage in place, the forced
+collection the only stop.*
+
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
 - *Semispaces.* Two semispaces of atomic words are reserved at their maximum size, so a word
