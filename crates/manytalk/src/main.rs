@@ -89,7 +89,8 @@ fn main() -> ExitCode {
         }
     };
     // The measuring builds' reports as the command returns, never shipped: the barrier counters
-    // (ADR-021 E.4 a), Level 0's attribution (WS-L1.5), the placement (ADR-025 H.4).
+    // (ADR-021 E.4 a), Level 0's attribution (WS-L1.5), the placement (ADR-025 H.4), the
+    // per-collection log (ADR-031 I.1; slice WS-P8.0).
     #[cfg(feature = "barrier-stats")]
     mt_authority::barrier_stats::report_from_env(&args.join(" "));
     #[cfg(feature = "level0-stats")]
@@ -100,5 +101,7 @@ fn main() -> ExitCode {
     mt_interp::level0_trace::finish();
     #[cfg(feature = "level0-bound")]
     mt_interp::level0_bound::report_from_env(&args.join(" "));
+    #[cfg(feature = "gc-log")]
+    mt_heap::gc_log::report_from_env(&args.join(" "));
     code
 }

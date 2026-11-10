@@ -267,6 +267,9 @@ pub(crate) struct Copier<'a> {
     new_ids: IdTable,
     nil: Oop,
     objects: u64,
+    /// The words of the copied objects, exactly (measuring build `gc-log`, ADR-031 I.1).
+    #[cfg(feature = "gc-log")]
+    copied_words: u64,
     weak_cleared: u64,
     weak_strong: u64,
     weak_values: u64,
@@ -468,6 +471,10 @@ impl Copier<'_> {
         let nref = self.to.address(dst);
         self.from.store(i, Header0::forwarding(nref.raw()).raw());
         self.objects += 1;
+        #[cfg(feature = "gc-log")]
+        {
+            self.copied_words += n as u64;
+        }
         if h0.has_id() {
             self.new_ids
                 .insert(nref, ObjectId::from_raw(self.old_ids.raw(w)));
@@ -818,6 +825,9 @@ pub(crate) struct Collected {
     pub(crate) chunks: Vec<Chunk>,
     pub(crate) ids: IdTable,
     pub(crate) objects: u64,
+    /// The words of the copied objects, exactly (measuring build `gc-log`, ADR-031 I.1).
+    #[cfg(feature = "gc-log")]
+    pub(crate) copied_words: u64,
     pub(crate) weak_cleared: u64,
     /// The weak objects the policy held strongly (ADR-023 B.2; slice WS-W2.1).
     pub(crate) weak_strong: u64,
@@ -942,6 +952,8 @@ impl SharedHeap {
             new_ids,
             nil: Oop::NULL,
             objects: 0,
+            #[cfg(feature = "gc-log")]
+            copied_words: 0,
             weak_cleared: 0,
             weak_strong: 0,
             weak_values: 0,
@@ -1020,6 +1032,8 @@ impl SharedHeap {
             chunks: cp.chunks,
             ids: cp.new_ids,
             objects: cp.objects,
+            #[cfg(feature = "gc-log")]
+            copied_words: cp.copied_words,
             weak_cleared: cp.weak_cleared,
             weak_strong: cp.weak_strong,
             weak_values: cp.weak_values,
@@ -1103,6 +1117,9 @@ impl SharedHeap {
         let started = Instant::now();
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
+        // ADR-031 I.1 (measuring build `gc-log`): the words carved when the collection starts.
+        #[cfg(feature = "gc-log")]
+        let used_words_before = from.top();
         let from_chunks = self
             .chunks
             .lock()
@@ -1188,6 +1205,19 @@ impl SharedHeap {
         stats.last_roots = collected.roots;
         stats.censuses += u64::from(censused);
         drop(stats);
+        #[cfg(feature = "gc-log")]
+        crate::gc_log::record(crate::gc_log::GcRecord {
+            cause: match cause {
+                Cause::Full => "full",
+                Cause::Requested => "requested",
+            },
+            pause,
+            used_words_before,
+            copied_words: collected.copied_words,
+            to_top_words: used,
+            threshold_after_words: target,
+            workers: workers as u32,
+        });
         self.collections.fetch_add(1, Ordering::Release);
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);

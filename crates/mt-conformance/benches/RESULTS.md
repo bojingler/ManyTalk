@@ -27221,6 +27221,664 @@ instructions at all five placements, but for 22 and 3 `add` immediates that are 
 string addresses, while 17 other functions changed size and `step::<Plain>` moved 156 bytes down in
 its page. So the flag-off cost is read as the binary's layout. That is an inference, not tested.
 
+## The collector study's ladder, rung 1: the owner's buffer loop (ADR-031 G; slice WS-P8.0)
+
+The stop-the-world side of the owner's weighing ("In the end it is about weighting in
+synchronisation overhead against a stop-the-world", 2026-11-10 14:07), on the simplest sample and,
+by the owner's widening (15:40, "My sample was meant to show level one effects, you may change it to
+cover the full spectrum"), on a star of single properties around one base cell. These are readings
+of today's collector: they decide nothing and separate no designs (ADR-031 G.6, L). There is no
+aggregate over cells, no weighing against a barrier's cost and no threshold.
+
+**The sample as the owner wrote it** (D85):
+
+```smalltalk
+| iterations buffer checksum |
+
+iterations := 20000.
+checksum := 0.
+
+1 to: iterations do: [ :i |
+    buffer := ByteArray new: 32.
+    buffer at: 1 put: (i bitAnd: 255).
+    checksum := checksum + (buffer at: 1)
+].
+
+buffer := nil.
+checksum
+```
+
+It does not run as written, for two reasons (ADR-031 G.1): a temporary assigned inside a block must
+be declared `var` (ADR-012 §2), and `ByteArray` is an immutable value here (§1.8, ADR-004), mutable
+bytes being `ByteBuffer`. The runnable form is `| iterations var buffer var checksum |` with
+`ByteBuffer new: 32`, and the bench reads the clock and `RuntimeDiagnostics collections` around the
+loop.
+
+**Method.** The release machine, under the measuring lock and the quiet-window protocol: each hold
+started after 60 s of readings below 5 % total CPU and a floor of ten readings; every cell's round
+of runs is bracketed by CPU readings and repeated once when read at 5 % or more (the bench counting
+a cell round as one run: grid A: 75 runs, 8 repeated, 5 kept marked; readings 2.0 to 7.9 %; grid B:
+75 runs, 9 repeated, 7 kept marked; readings 1.6 to 14.0 %; grid T: 20 runs, 1 repeated, 1 kept
+marked; readings 1.6 to 15.3 %; grid C: 40 runs, 5 repeated, 3 kept marked; readings 1.5 to 13.2 %).
+Three holds: grid A, grid B, grids T and C (grid A 16:17:48 to 16:43:35, 25.8 min; grid B 18:38:34
+to 19:17:08, 38.6 min, with the lock gap stated under grid B; grids T and C 19:28:39 to 20:06:12,
+37.6 min; all on 2026-11-10). The binaries are built from a `git archive` of the slice's commit in
+target directories of their own: `manytalk` (the shipped build) SHA-256 c76a8c06…, the measuring
+build `gc-log` (never shipped) SHA-256 ba656db5…, the image 799cccac…, on commit b75e0fc2 of branch
+`ws-p8.0`. Elapsed, collections and time in pauses are medians of five runs of the shipped binary
+(the doit's own clock, `SystemClock monotonicMillis`, a resolution of 1 ms, and `RuntimeDiagnostics
+collections` around the loop); the pause's distribution, the threshold, the words carved between
+collections and the live words come from separate runs of `gc-log` (ADR-031 J.1: five per cell and
+executor in grid A, three in grids B, T and C), every run's readings kept in the hold's record.
+Executors: the reference executor and the parallel executor at 1, 2, 4, 8 and 15 workers (one
+context runs); grid T at the reference executor and 15 workers (cost: a 2 048 MiB row is 36 s a
+run), grid C at 1, 8 and 15 workers.
+
+**The disassembly check (G.2).** `gc_costs --only ladder` compiles the doit as `manytalk run` does,
+prints its disassembly and fails if any of this does not hold: no `createBlock` and no `to:do:` send
+(the loop is inlined), no `pushThisContext` and no outer-temporary access (no frame materialises;
+the temporaries are stack slots, `Process::temp_location`), every store a `popStoreTemporary` or
+`popBindTemporary` (no reference store into the heap). It held. In the loop's bytecode `buffer` and
+`checksum` are `temporary` slots, `iterations` and `i` bindings: `var` adds no object. Each
+iteration allocates one `ByteBuffer`; `at:put:` is a send reaching `Object >> basicAt:put:`'s
+primitive (a byte written), `new:` reaches `ArrayedCollection class >> new:` and `Behavior >>
+basicNew:`'s primitive, `at:` `basicAt`, `bitAnd:` `Integer`'s primitive, `+` and `<=` their special
+sends. The doit, 32 bytes at 20 000 iterations, the loop being program counters 31 to 85:
+
+```text
+method Object>>DoIt
+  arguments 0 temporaries 9 max-stack 8
+  temps iterations(binding) buffer(temporary) checksum(temporary) c0(binding) c1(binding) t0(binding) elapsed(binding) limit#1(temporary) i(binding)
+  literals
+    0 20000
+    1 0
+    2 RuntimeDiagnostics (global)
+    3 #collections
+    4 SystemClock (global)
+    5 #monotonicMillis
+    6 1
+    7 ByteBuffer (global)
+    8 32
+    9 #new:
+    10 255
+    11 #bitAnd:
+    12 #at:put:
+    13 #at:
+    14 2546448
+    15 Error (global)
+    16 'ladder checksum'
+    17 #signal:
+    18 Array (global)
+    19 2
+    20 1000
+    21 #rounded
+    22 3
+    23 4
+    24 5
+    25 #with:with:with:with:with:with:
+  code
+        0 pushLiteral 0                       ; 20000
+        2 popBindTemporary 0                  ; iterations
+        4 pushLiteral 1                       ; 0
+        6 popStoreTemporary 2                 ; checksum
+        8 pushGlobal 2                        ; RuntimeDiagnostics (global)
+       10 send 3 0                            ; #collections
+       13 popBindTemporary 3                  ; c0
+       15 pushGlobal 4                        ; SystemClock (global)
+       17 send 5 0                            ; #monotonicMillis
+       20 popBindTemporary 5                  ; t0
+       22 pushLiteral 6                       ; 1
+       24 pushTemporary 0                     ; iterations
+       26 popStoreTemporary 7                 ; limit#1
+       28 dup
+       29 popBindTemporary 8                  ; i
+       31 pushTemporary 8                     ; i
+       33 pushTemporary 7                     ; limit#1
+       35 sendSpecial 8                       ; #<=
+       37 jumpIfFalse 48                      ; -> 88
+       40 pushGlobal 7                        ; ByteBuffer (global)
+       42 pushLiteral 8                       ; 32
+       44 send 9 1                            ; #new:
+       47 popStoreTemporary 1                 ; buffer
+       49 pushTemporary 1                     ; buffer
+       51 pushLiteral 6                       ; 1
+       53 pushTemporary 8                     ; i
+       55 pushLiteral 10                      ; 255
+       57 send 11 1                           ; #bitAnd:
+       60 send 12 2                           ; #at:put:
+       63 pop
+       64 pushTemporary 2                     ; checksum
+       66 pushTemporary 1                     ; buffer
+       68 pushLiteral 6                       ; 1
+       70 send 13 1                           ; #at:
+       73 sendSpecial 0                       ; #+
+       75 popStoreTemporary 2                 ; checksum
+       77 pushTemporary 8                     ; i
+       79 pushLiteral 6                       ; 1
+       81 sendSpecial 0                       ; #+
+       83 popBindTemporary 8                  ; i
+       85 jumpBackward 57                     ; -> 31
+       88 pop
+       … (the clock and the counters read again, the check, the answer's Array)
+```
+
+**The grids, and what changed from G.3 (recorded per the brief).** G.3's grid A (15 cells) and grid
+B (held by `--heap-limit`) stand, with one change the brief asked for and one consequence stated:
+
+- **Grid B's 32-byte cell is raised from 2 000 000 to 5 000 000 iterations**, the most `manytalk
+  run` allows (the step budget is 200 million steps of the doit's own process and the sample is 39
+  steps per iteration, counted from the disassembly and confirmed by the budget: 5 100 000
+  iterations pass, 5 200 000 do not). At 5 000 000 (229 MiB allocated) it collects at the 32, 64 and
+  128 MiB limits and reads **0 collections at 512 and 2 048 MiB**: a legitimate reading of what a
+  large heap does, and grid T's forked rows go past the budget for those two.
+- G.3's 1 024-byte cell at 2 000 000 iterations allocates 1 984 MiB, which does not reach 2 048 MiB:
+  it reads 0 collections there (left as fixed, by the integrator's ruling); grid T adds a 2 200 000
+  iteration row at that limit, inside the budget.
+
+**"Workers alone" is false at 32 and 64 MiB (the brief's point 2).** Grid B holds the threshold, so
+its worker axis is workers alone, except for the mutator's chunk size: `chunk_words_for` divides the
+threshold by 16 and by the workers attached. At the 32 MiB limit the chunk is 256 KiB at 8 workers
+and 137 KiB at 15 (512 KiB below that); at 64 MiB it is 273 KiB at 15 workers; from 128 MiB up it is
+512 KiB at every count. The rows at 32 and 64 MiB read with that in mind. G.5's other contrasts
+hold.
+
+### Grid A: today's threshold rule, the buffer size and the iterations
+
+**Grid A: per cell and executor.** Elapsed, collections and time in pauses are medians over the
+timed runs of the shipped binary (`RuntimeDiagnostics collections` around the loop); pause per
+collection (min / median / p95 / max), threshold, words per collection and live are from the
+separate runs of the measuring build `gc-log` (I.1). The mutator's own time is derived: elapsed less
+pauses. Control (grid A only): the same loop allocating one buffer before it, its elapsed.
+
+| sample | buffer, B | iterations | heap | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| as written | 32 | 20000 | today's rule | 0.9 | reference | 16.0 (16.0–16.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 20000 | today's rule | 0.9 | 1 worker | 16.0 (15.0–16.0) | 11.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 20000 | today's rule | 0.9 | 2 workers | 15.0 (14.0–16.0) | 12.0 | 15.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 20000 | today's rule | 0.9 | 4 workers | 16.0 (15.0–16.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 20000 | today's rule | 0.9 | 8 workers | 16.0 (15.0–16.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 20000 | today's rule | 0.9 | 15 workers | 16.0 (14.0–16.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 200000 | today's rule | 9.2 | reference | 164.0 (162.0–165.0) | 105.0 | 164.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 200000 | today's rule | 9.2 | 1 worker | 157.0 (149.0–163.0) | 117.0 | 157.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 200000 | today's rule | 9.2 | 2 workers | 157.0 (144.0–163.0) | 116.0 | 157.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 200000 | today's rule | 9.2 | 4 workers | 160.0 (155.0–165.0) | 115.0 | 160.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 200000 | today's rule | 9.2 | 8 workers | 162.0 (153.0–164.0) | 116.0 | 162.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 200000 | today's rule | 9.2 | 15 workers | 162.0 (150.0–164.0) | 122.0 | 162.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 2000000 | today's rule | 91.6 | reference | 1576.0 (1549.0–1600.0) | 1145.0 | 1549.2 | 7 | 26.82 | 1.7 % | 3.83 | 3.69 / 3.80 / 4.27 / 4.46 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 32 | 2000000 | today's rule | 91.6 | 1 worker | 1620.0 (1584.0–2020.0) | 1139.0 | 1593.2 | 7 | 26.76 | 1.7 % | 3.82 | 3.72 / 3.80 / 4.32 / 4.39 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 32 | 2000000 | today's rule | 91.6 | 2 workers | 1598.0 (1538.0–1628.0) | 1168.0 | 1571.4 | 7 | 26.63 | 1.7 % | 3.80 | 3.71 / 3.83 / 4.27 / 4.45 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 32 | 2000000 | today's rule | 91.6 | 4 workers | 1592.0 (1574.0–1615.0) | 1166.0 | 1565.0 | 7 | 27.04 | 1.7 % | 3.86 | 3.78 / 3.86 / 4.37 / 4.41 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 32 | 2000000 | today's rule | 91.6 | 8 workers | 1580.0 (1551.0–1637.0) | 1157.0 | 1552.6 | 7 | 27.44 | 1.7 % | 3.92 | 3.77 / 3.89 / 4.39 / 4.42 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 32 | 2000000 | today's rule | 91.6 | 15 workers | 1578.0 (1559.0–1631.0) | 1162.0 | 1550.9 | 7 | 27.13 | 1.7 % | 3.88 | 3.75 / 3.89 / 4.40 / 4.44 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 20000 | today's rule | 5.2 | reference | 16.0 (15.0–16.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 256 | 20000 | today's rule | 5.2 | 1 worker | 16.0 (16.0–17.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 256 | 20000 | today's rule | 5.2 | 2 workers | 15.0 (15.0–15.0) | 11.0 | 15.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 256 | 20000 | today's rule | 5.2 | 4 workers | 16.0 (16.0–16.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 256 | 20000 | today's rule | 5.2 | 8 workers | 16.0 (16.0–16.0) | 12.0 | 16.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 256 | 20000 | today's rule | 5.2 | 15 workers | 15.0 (14.0–16.0) | 11.0 | 15.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 256 | 200000 | today's rule | 51.9 | reference | 177.0 (166.0–180.0) | 121.0 | 161.7 | 4 | 15.34 | 8.7 % | 3.84 | 3.66 / 3.74 / 4.18 / 4.21 (n 4) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 200000 | today's rule | 51.9 | 1 worker | 176.0 (168.0–180.0) | 112.0 | 160.6 | 4 | 15.39 | 8.7 % | 3.85 | 3.65 / 3.76 / 4.19 / 4.20 (n 4) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 200000 | today's rule | 51.9 | 2 workers | 173.0 (171.0–174.0) | 108.0 | 157.7 | 4 | 15.34 | 8.9 % | 3.83 | 3.72 / 3.81 / 4.24 / 4.28 (n 4) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 200000 | today's rule | 51.9 | 4 workers | 171.0 (166.0–174.0) | 120.0 | 155.5 | 4 | 15.53 | 9.1 % | 3.88 | 3.75 / 3.90 / 4.28 / 4.29 (n 4) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 200000 | today's rule | 51.9 | 8 workers | 172.0 (170.0–175.0) | 113.0 | 156.4 | 4 | 15.60 | 9.1 % | 3.90 | 3.80 / 3.87 / 4.33 / 4.35 (n 4) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 200000 | today's rule | 51.9 | 15 workers | 175.0 (170.0–182.0) | 114.0 | 159.4 | 4 | 15.59 | 8.9 % | 3.90 | 3.75 / 3.86 / 4.37 / 4.41 (n 4) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 2000000 | today's rule | 518.8 | reference | 1716.0 (1695.0–1751.0) | 1124.0 | 1564.5 | 41 | 151.55 | 8.8 % | 3.70 | 3.53 / 3.68 / 3.76 / 4.17 (n 41) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 2000000 | today's rule | 518.8 | 1 worker | 1733.0 (1644.0–1765.0) | 1124.0 | 1581.8 | 41 | 151.20 | 8.7 % | 3.69 | 3.63 / 3.76 / 3.90 / 4.30 (n 41) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 2000000 | today's rule | 518.8 | 2 workers | 1740.0 (1692.0–1757.0) | 1151.0 | 1587.5 | 41 | 152.50 | 8.8 % | 3.72 | 3.54 / 3.76 / 3.86 / 4.30 (n 41) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 2000000 | today's rule | 518.8 | 4 workers | 1747.0 (1683.0–1769.0) | 1150.0 | 1593.4 | 41 | 153.63 | 8.8 % | 3.75 | 3.71 / 3.83 / 3.98 / 4.32 (n 41) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 2000000 | today's rule | 518.8 | 8 workers | 1732.0 (1659.0–1788.0) | 1148.0 | 1577.2 | 41 | 154.85 | 8.9 % | 3.78 | 3.70 / 3.90 / 4.03 / 4.40 (n 41) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 256 | 2000000 | today's rule | 518.8 | 15 workers | 1664.0 (1594.0–1709.0) | 1114.0 | 1510.1 | 41 | 153.93 | 9.3 % | 3.75 | 3.72 / 3.86 / 4.01 / 7.61 (n 41) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 1024 | 20000 | today's rule | 19.8 | reference | 21.0 (20.0–21.0) | 11.0 | 16.9 | 1 | 4.14 | 19.7 % | 4.14 | 4.17 / 4.18 / 4.23 / 4.23 (n 1) | 25.0 → 25.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 20000 | today's rule | 19.8 | 1 worker | 21.0 (21.0–21.0) | 12.0 | 16.9 | 1 | 4.13 | 19.7 % | 4.13 | 4.14 / 4.23 / 4.27 / 4.27 (n 1) | 25.0 → 25.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 20000 | today's rule | 19.8 | 2 workers | 21.0 (21.0–22.0) | 12.0 | 16.8 | 1 | 4.17 | 19.9 % | 4.17 | 4.18 / 4.24 / 4.29 / 4.29 (n 1) | 25.0 → 25.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 20000 | today's rule | 19.8 | 4 workers | 21.0 (21.0–21.0) | 12.0 | 16.7 | 1 | 4.27 | 20.3 % | 4.27 | 4.23 / 4.30 / 4.34 / 4.34 (n 1) | 25.0 → 25.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 20000 | today's rule | 19.8 | 8 workers | 21.0 (20.0–22.0) | 12.0 | 16.7 | 1 | 4.29 | 20.4 % | 4.29 | 4.26 / 4.30 / 4.32 / 4.32 (n 1) | 25.0 → 25.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 20000 | today's rule | 19.8 | 15 workers | 21.0 (21.0–22.0) | 11.0 | 16.7 | 1 | 4.31 | 20.5 % | 4.31 | 4.30 / 4.37 / 4.40 / 4.40 (n 1) | 25.0 → 25.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 200000 | today's rule | 198.4 | reference | 221.0 (217.0–226.0) | 120.0 | 165.7 | 15 | 55.28 | 25.0 % | 3.69 | 3.58 / 3.69 / 4.11 / 4.20 (n 15) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 1024 | 200000 | today's rule | 198.4 | 1 worker | 222.0 (216.0–225.0) | 113.0 | 166.5 | 15 | 55.52 | 25.0 % | 3.70 | 3.63 / 3.72 / 4.11 / 4.29 (n 15) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 1024 | 200000 | today's rule | 198.4 | 2 workers | 213.0 (212.0–220.0) | 120.0 | 157.5 | 15 | 55.54 | 26.1 % | 3.70 | 3.73 / 3.83 / 4.13 / 4.28 (n 15) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 1024 | 200000 | today's rule | 198.4 | 4 workers | 199.0 (194.0–206.0) | 117.0 | 161.3 | 10 | 37.72 | 19.0 % | 3.77 | 3.71 / 3.79 / 4.27 / 4.35 (n 10) | 25.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 200000 | today's rule | 198.4 | 8 workers | 193.0 (187.0–199.0) | 115.0 | 169.7 | 6 | 23.29 | 12.1 % | 3.88 | 3.75 / 3.88 / 4.42 / 4.42 (n 6) | 25.0 → 64.0 | 37.5 | 12.43 / 12.50 |
+| as written | 1024 | 200000 | today's rule | 198.4 | 15 workers | 188.0 (184.0–193.0) | 115.0 | 165.0 | 6 | 23.01 | 12.2 % | 3.83 | 3.81 / 3.91 / 4.37 / 4.44 (n 5) | 25.0 → 100.0 | 37.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | today's rule | 1983.6 | reference | 2186.0 (2173.0–2196.0) | 1181.0 | 1599.9 | 158 | 586.05 | 26.8 % | 3.71 | 3.49 / 3.66 / 3.74 / 4.23 (n 158) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | today's rule | 1983.6 | 1 worker | 2149.0 (2143.0–2203.0) | 1155.0 | 1573.6 | 158 | 575.43 | 26.8 % | 3.64 | 3.58 / 3.73 / 3.85 / 4.26 (n 158) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | today's rule | 1983.6 | 2 workers | 2214.0 (2114.0–2231.0) | 1138.0 | 1632.7 | 158 | 581.31 | 26.3 % | 3.68 | 3.56 / 3.73 / 3.84 / 4.26 (n 158) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | today's rule | 1983.6 | 4 workers | 1963.0 (1950.0–2015.0) | 1139.0 | 1582.8 | 102 | 380.21 | 19.4 % | 3.73 | 3.65 / 3.79 / 3.95 / 4.36 (n 102) | 25.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | today's rule | 1983.6 | 8 workers | 1765.0 (1744.0–1799.0) | 1177.0 | 1612.1 | 40 | 152.93 | 8.7 % | 3.82 | 3.72 / 3.85 / 4.02 / 4.40 (n 41) | 25.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 1688.0 (1666.0–1718.0) | 1168.0 | 1589.1 | 26 | 98.87 | 5.9 % | 3.80 | 3.68 / 3.86 / 4.01 / 4.37 (n 28) | 25.0 → 100.0 | 87.5 | 12.43 / 12.50 |
+| as written | 8192 | 20000 | today's rule | 156.6 | reference | 66.0 (65.0–67.0) | 12.0 | 22.1 | 12 | 43.90 | 66.5 % | 3.66 | 3.55 / 3.76 / 4.14 / 4.16 (n 12) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 20000 | today's rule | 156.6 | 1 worker | 67.0 (66.0–67.0) | 11.0 | 22.8 | 12 | 44.17 | 65.9 % | 3.68 | 3.70 / 3.77 / 4.19 / 4.35 (n 12) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 20000 | today's rule | 156.6 | 2 workers | 66.0 (65.0–68.0) | 11.0 | 21.1 | 12 | 44.87 | 68.0 % | 3.74 | 3.66 / 3.74 / 4.23 / 4.29 (n 12) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 20000 | today's rule | 156.6 | 4 workers | 54.0 (54.0–54.0) | 11.0 | 23.4 | 8 | 30.59 | 56.7 % | 3.82 | 3.71 / 3.84 / 4.37 / 4.42 (n 8) | 25.0 → 32.0 | 19.5 | 12.44 / 12.50 |
+| as written | 8192 | 20000 | today's rule | 156.6 | 8 workers | 41.0 (41.0–42.0) | 11.0 | 25.1 | 4 | 15.88 | 38.7 % | 3.97 | 3.76 / 3.91 / 4.29 / 4.30 (n 4) | 25.0 → 64.0 | 37.5 | 12.44 / 12.50 |
+| as written | 8192 | 20000 | today's rule | 156.6 | 15 workers | 42.0 (41.0–42.0) | 11.0 | 26.4 | 4 | 15.64 | 37.2 % | 3.91 | 3.80 / 3.93 / 4.36 / 4.40 (n 4) | 25.0 → 120.0 | 37.5 | 12.44 / 12.50 |
+| as written | 8192 | 200000 | today's rule | 1565.6 | reference | 682.0 (680.0–685.0) | 102.0 | 222.1 | 126 | 459.93 | 67.4 % | 3.65 | 3.58 / 3.67 / 3.75 / 4.24 (n 126) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 200000 | today's rule | 1565.6 | 1 worker | 685.0 (678.0–689.0) | 121.0 | 223.6 | 126 | 461.39 | 67.4 % | 3.66 | 3.60 / 3.72 / 3.81 / 4.23 (n 126) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 200000 | today's rule | 1565.6 | 2 workers | 684.0 (678.0–688.0) | 115.0 | 219.9 | 126 | 464.10 | 67.9 % | 3.68 | 3.52 / 3.76 / 3.90 / 4.57 (n 127) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| as written | 8192 | 200000 | today's rule | 1565.6 | 4 workers | 539.0 (533.0–541.0) | 110.0 | 231.5 | 82 | 307.49 | 57.0 % | 3.75 | 3.72 / 3.85 / 3.98 / 4.43 (n 82) | 25.0 → 32.0 | 19.5 | 12.44 / 12.50 |
+| as written | 8192 | 200000 | today's rule | 1565.6 | 8 workers | 355.0 (349.0–357.0) | 122.0 | 233.8 | 32 | 121.16 | 34.1 % | 3.79 | 3.71 / 3.84 / 3.99 / 4.41 (n 32) | 25.0 → 64.0 | 51.5 | 12.44 / 12.50 |
+| as written | 8192 | 200000 | today's rule | 1565.6 | 15 workers | 299.0 (297.0–301.0) | 122.0 | 234.5 | 17 | 64.47 | 21.6 % | 3.79 | 3.65 / 3.83 / 4.34 / 8.48 (n 17) | 25.0 → 120.0 | 107.5 | 12.44 / 12.50 |
+| as written | 8192 | 2000000 | today's rule | 15655.5 | reference | 6837.0 (6805.0–6862.0) | 1137.0 | 2147.1 | 1269 | 4689.90 | 68.6 % | 3.70 | 3.50 / 3.66 / 3.78 / 4.28 (n 1269) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 2000000 | today's rule | 15655.5 | 1 worker | 6778.0 (6772.0–6784.0) | 1120.0 | 2166.6 | 1269 | 4611.38 | 68.0 % | 3.63 | 3.52 / 3.71 / 3.78 / 4.30 (n 1269) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 2000000 | today's rule | 15655.5 | 2 workers | 6825.0 (6774.0–6854.0) | 1103.0 | 2178.4 | 1269 | 4646.60 | 68.1 % | 3.66 | 3.56 / 3.73 / 3.82 / 4.32 (n 1269) | 25.0 → 25.0 | 12.5 | 12.44 / 12.50 |
+| as written | 8192 | 2000000 | today's rule | 15655.5 | 4 workers | 5312.0 (5241.0–5333.0) | 1133.0 | 2273.5 | 814 | 3038.49 | 57.2 % | 3.73 | 3.66 / 3.79 / 3.92 / 4.33 (n 814) | 25.0 → 32.0 | 19.5 | 12.44 / 12.50 |
+| as written | 8192 | 2000000 | today's rule | 15655.5 | 8 workers | 3443.0 (3430.0–3460.0) | 1170.0 | 2285.1 | 310 | 1157.92 | 33.6 % | 3.74 | 3.69 / 3.84 / 3.96 / 4.41 (n 310) | 25.0 → 64.0 | 51.5 | 12.44 / 12.50 |
+| as written | 8192 | 2000000 | today's rule | 15655.5 | 15 workers | 2851.0 (2845.0–2886.0) | 1110.0 | 2290.9 | 150 | 560.11 | 19.6 % | 3.73 | 3.65 / 3.81 / 5.27 / 8.96 (n 150) | 25.0 → 120.0 | 107.5 | 12.44 / 12.50 |
+| as written | 65536 | 20000 | today's rule | 1250.3 | reference | 204.0 (204.0–207.0) | 12.0 | 60.5 | 39 | 143.49 | 70.3 % | 3.68 | 3.59 / 3.67 / 3.80 / 4.25 (n 39) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 20000 | today's rule | 1250.3 | 1 worker | 204.0 (203.0–205.0) | 12.0 | 61.1 | 39 | 142.90 | 70.1 % | 3.66 | 3.62 / 3.71 / 3.82 / 4.29 (n 39) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 20000 | today's rule | 1250.3 | 2 workers | 206.0 (202.0–206.0) | 11.0 | 61.2 | 39 | 144.76 | 70.3 % | 3.71 | 3.66 / 3.77 / 3.86 / 4.43 (n 39) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 20000 | today's rule | 1250.3 | 4 workers | 207.0 (206.0–208.0) | 12.0 | 61.0 | 39 | 145.97 | 70.5 % | 3.74 | 3.67 / 3.78 / 3.89 / 4.39 (n 39) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 20000 | today's rule | 1250.3 | 8 workers | 169.0 (169.0–170.0) | 12.0 | 62.4 | 28 | 106.65 | 63.1 % | 3.81 | 3.72 / 3.92 / 4.06 / 4.42 (n 28) | 50.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 65536 | 20000 | today's rule | 1250.3 | 15 workers | 125.0 (125.0–130.0) | 12.0 | 66.9 | 15 | 58.09 | 46.5 % | 3.87 | 3.78 / 3.89 / 4.42 / 7.08 (n 15) | 50.0 → 120.0 | 107.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | today's rule | 12503.1 | reference | 2001.0 (1995.0–2007.0) | 112.0 | 590.1 | 386 | 1410.85 | 70.5 % | 3.66 | 3.56 / 3.66 / 3.75 / 4.32 (n 386) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | today's rule | 12503.1 | 1 worker | 1995.0 (1988.0–2051.0) | 117.0 | 588.9 | 386 | 1406.13 | 70.5 % | 3.64 | 3.60 / 3.72 / 3.83 / 4.30 (n 386) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | today's rule | 12503.1 | 2 workers | 2010.0 (2002.0–2026.0) | 106.0 | 591.8 | 386 | 1418.21 | 70.6 % | 3.67 | 3.63 / 3.74 / 3.83 / 4.55 (n 386) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | today's rule | 12503.1 | 4 workers | 2020.0 (2012.0–2026.0) | 115.0 | 590.0 | 386 | 1429.97 | 70.8 % | 3.70 | 3.69 / 3.79 / 3.90 / 4.36 (n 386) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | today's rule | 12503.1 | 8 workers | 1649.0 (1642.0–1655.0) | 122.0 | 598.5 | 281 | 1050.49 | 63.7 % | 3.74 | 3.70 / 3.83 / 3.96 / 4.55 (n 281) | 50.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | today's rule | 12503.1 | 15 workers | 1112.0 (1104.0–1123.0) | 122.0 | 596.6 | 135 | 515.38 | 46.3 % | 3.82 | 3.75 / 3.88 / 4.01 / 7.36 (n 135) | 50.0 → 120.0 | 107.0 | 12.49 / 13.00 |
+| as written | 1048576 | 20000 | today's rule | 20000.3 | reference | 2733.0 (2727.0–2745.0) | 11.0 | 674.1 | 556 | 2058.94 | 75.3 % | 3.70 | 3.61 / 3.73 / 3.86 / 4.38 (n 556) | 50.0 → 50.0 | 36.0 | 13.43 / 13.50 |
+| as written | 1048576 | 20000 | today's rule | 20000.3 | 1 worker | 2736.0 (2722.0–2749.0) | 12.0 | 674.4 | 556 | 2061.57 | 75.3 % | 3.71 | 3.66 / 3.79 / 3.87 / 4.32 (n 556) | 50.0 → 50.0 | 36.0 | 13.43 / 13.50 |
+| as written | 1048576 | 20000 | today's rule | 20000.3 | 2 workers | 2751.0 (2737.0–2760.0) | 11.0 | 675.3 | 556 | 2075.69 | 75.5 % | 3.73 | 3.70 / 3.80 / 3.88 / 4.41 (n 556) | 50.0 → 50.0 | 36.0 | 13.43 / 13.50 |
+| as written | 1048576 | 20000 | today's rule | 20000.3 | 4 workers | 2773.0 (2761.0–2786.0) | 11.0 | 675.3 | 556 | 2097.74 | 75.6 % | 3.77 | 3.72 / 3.83 / 3.92 / 4.44 (n 556) | 50.0 → 50.0 | 36.0 | 13.43 / 13.50 |
+| as written | 1048576 | 20000 | today's rule | 20000.3 | 8 workers | 2236.0 (2228.0–2244.0) | 12.0 | 711.7 | 401 | 1524.26 | 68.2 % | 3.80 | 3.75 / 3.91 / 4.04 / 4.58 (n 401) | 50.0 → 64.0 | 50.0 | 13.43 / 13.50 |
+| as written | 1048576 | 20000 | today's rule | 20000.3 | 15 workers | 1423.0 (1416.0–1437.0) | 10.0 | 697.3 | 190 | 725.69 | 51.0 % | 3.82 | 3.75 / 3.89 / 4.04 / 6.30 (n 190) | 50.0 → 120.0 | 106.0 | 13.43 / 13.50 |
+
+What grid A reads (each row's numbers are in the table):
+
+- **The pause does not depend on the buffer size.** Mean pause per collection is 3.63 to 3.97 ms in
+  the 66 rows (of 90) that collect more than once, whatever the buffer and the iterations; the
+  one-collection cell (1 024 B × 20 000) reads 4.1 to 4.3 ms, because **the first collection of a
+  run is the longest**: from `gc-log`'s records in order, the first has a median of 4.29 ms (4.07 to
+  4.58 over the runs), the second 3.85, the later ones 3.75 (3.68 under the reference executor, 3.73
+  on one worker, 3.87 on 15). The workers add about 0.2 ms a collection. The longest single pause is
+  8.96 ms, and every pause of 6 ms or more is at 15 workers (6.3 to 9.0 ms in six cells; p95 up to
+  5.3 ms).
+- **The frequency follows allocation ÷ (threshold − live).** Between two collections `gc-log` reads
+  12.5 MiB carved at a threshold of 25 MiB, 19.5 at 32, up to 51.5 at 64 and up to 107.5 at 120; the
+  collections are the bytes allocated over that.
+- **The threshold rule, as G.5 said.** Reference and 1 and 2 workers stay at 25 MiB. It grows only
+  when busy (more than one worker, and the mutators ran for less than eight pauses since the last),
+  and then to `initial × workers`: 32 MiB at 4 workers, 64 at 8, up to 120 at 15 (only on the faster
+  allocating cells; the 32-byte and 256-byte cells never grow). The reference executor against one
+  worker differ by nothing here: 158 collections each at 1 024 B × 2 000 000 and 26.8 %.
+- **G.5's edge is real and moves a whole cell.** At 65 536 B and 1 MiB the first collection's
+  survivors take one more copy chunk (the to-space's top is 13.0 MiB, or 13.5, above half of 25), so
+  the threshold doubles to 50 MiB at the first collection in every executor: 39 collections at
+  65 536 B × 20 000 under the reference executor, where **G.4's smoke read 114** on the other side
+  of that edge (114 is what a threshold that stayed at 25 MiB gives). One copy chunk of survivors is
+  the difference.
+- **Time in pauses goes from 0 to 75.6 %** of elapsed: nothing at the owner's size and count (32 B ×
+  20 000: 0 collections), 1.7 % at 32 B × 2 000 000, 25 % at 1 024 B × 200 000, 66 to 71 % at 8 192
+  B and 65 536 B, 75 % at 1 MiB (reference executor). The 15-worker rows read less only because the
+  threshold grew. That share is the ceiling of what removing pauses could save on each cell.
+- **The mutator's own time (elapsed less pauses, derived)** rises with the buffer size, from 1.55 s
+  at 32 B to 2.15 s at 8 192 B over 2 000 000 iterations, against a control loop of 1.1 to 1.2 s.
+
+### Grid B: the heap held by `--heap-limit`
+
+**Grid B: per cell and executor.** Elapsed, collections and time in pauses are medians over the
+timed runs of the shipped binary (`RuntimeDiagnostics collections` around the loop); pause per
+collection (min / median / p95 / max), threshold, words per collection and live are from the
+separate runs of the measuring build `gc-log` (I.1). The mutator's own time is derived: elapsed less
+pauses. Control (grid A only): the same loop allocating one buffer before it, its elapsed.
+
+| sample | buffer, B | iterations | heap limit, MiB | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| as written | 32 | 5000000 | 32 | 228.9 | reference | 3846.0 (3815.0–3877.0) | - | 3803.9 | 11 | 42.06 | 1.1 % | 3.82 | 3.64 / 3.83 / 4.28 / 4.41 (n 11) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 32 | 228.9 | 1 worker | 3883.0 (3783.0–3949.0) | - | 3841.4 | 11 | 41.59 | 1.1 % | 3.78 | 3.61 / 3.79 / 4.13 / 4.41 (n 11) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 32 | 228.9 | 2 workers | 3871.0 (3754.0–3927.0) | - | 3828.8 | 11 | 42.20 | 1.1 % | 3.84 | 3.69 / 3.81 / 4.20 / 4.45 (n 11) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 32 | 228.9 | 4 workers | 3875.0 (3743.0–3947.0) | - | 3832.4 | 11 | 42.62 | 1.1 % | 3.87 | 3.75 / 3.86 / 4.33 / 4.65 (n 11) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 32 | 228.9 | 8 workers | 3812.0 (3786.0–3831.0) | - | 3769.2 | 11 | 42.83 | 1.1 % | 3.89 | 3.75 / 3.88 / 4.28 / 4.40 (n 11) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 32 | 228.9 | 15 workers | 3820.0 (3773.0–3936.0) | - | 3777.2 | 11 | 42.81 | 1.1 % | 3.89 | 3.68 / 3.85 / 4.52 / 4.84 (n 11) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 32 | 1983.6 | reference | 1952.0 (1945.0–2007.0) | - | 1584.4 | 101 | 367.61 | 18.8 % | 3.64 | 3.50 / 3.72 / 3.85 / 4.28 (n 101) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 32 | 1983.6 | 1 worker | 1957.0 (1938.0–1978.0) | - | 1587.5 | 101 | 369.54 | 18.9 % | 3.66 | 3.53 / 3.67 / 3.76 / 4.19 (n 101) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 32 | 1983.6 | 2 workers | 1981.0 (1954.0–2020.0) | - | 1608.8 | 101 | 372.17 | 18.8 % | 3.68 | 3.55 / 3.69 / 3.80 / 4.26 (n 101) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 32 | 1983.6 | 4 workers | 1993.0 (1960.0–2011.0) | - | 1619.1 | 101 | 373.93 | 18.8 % | 3.70 | 3.58 / 3.72 / 3.85 / 4.33 (n 101) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 32 | 1983.6 | 8 workers | 1952.0 (1929.0–1981.0) | - | 1574.5 | 101 | 377.53 | 19.3 % | 3.74 | 3.58 / 3.82 / 3.94 / 4.42 (n 101) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 32 | 1983.6 | 15 workers | 1966.0 (1930.0–1993.0) | - | 1582.3 | 102 | 383.72 | 19.5 % | 3.76 | 3.57 / 3.79 / 5.05 / 8.91 (n 102) | 32.0 → 32.0 | 19.5 | 12.43 / 12.50 |
+| as written | 65536 | 200000 | 32 | 12503.1 | reference | 3309.0 (3279.0–3315.0) | - | 580.4 | 751 | 2728.63 | 82.5 % | 3.63 | 3.56 / 3.72 / 3.81 / 4.25 (n 751) | 32.0 → 32.0 | 19.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 32 | 12503.1 | 1 worker | 3304.0 (3294.0–3316.0) | - | 579.8 | 751 | 2724.20 | 82.5 % | 3.63 | 3.45 / 3.64 / 3.76 / 4.15 (n 751) | 32.0 → 32.0 | 19.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 32 | 12503.1 | 2 workers | 3323.0 (3310.0–3334.0) | - | 577.3 | 751 | 2745.66 | 82.6 % | 3.66 | 3.52 / 3.66 / 3.74 / 4.23 (n 751) | 32.0 → 32.0 | 19.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 32 | 12503.1 | 4 workers | 3343.0 (3337.0–3360.0) | - | 579.1 | 751 | 2763.89 | 82.7 % | 3.68 | 3.55 / 3.67 / 3.75 / 4.34 (n 751) | 32.0 → 32.0 | 19.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 32 | 12503.1 | 8 workers | 3856.0 (3835.0–3860.0) | - | 590.0 | 877 | 3265.99 | 84.7 % | 3.72 | 3.59 / 3.71 / 3.82 / 4.34 (n 877) | 32.0 → 32.0 | 19.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 32 | 12503.1 | 15 workers | 3235.0 (3221.0–3259.0) | - | 592.1 | 701 | 2642.91 | 81.7 % | 3.77 | 3.62 / 3.76 / 3.85 / 6.04 (n 701) | 32.0 → 32.0 | 19.0 | 12.49 / 13.00 |
+| as written | 32 | 5000000 | 64 | 228.9 | reference | 3835.0 (3744.0–3976.0) | - | 3819.2 | 4 | 15.76 | 0.4 % | 3.94 | 3.71 / 3.92 / 4.34 / 4.50 (n 4) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 64 | 228.9 | 1 worker | 3792.0 (3709.0–3928.0) | - | 3776.5 | 4 | 15.50 | 0.4 % | 3.88 | 3.69 / 3.85 / 4.37 / 4.49 (n 4) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 64 | 228.9 | 2 workers | 3806.0 (3695.0–3853.0) | - | 3790.1 | 4 | 15.87 | 0.4 % | 3.97 | 3.75 / 3.86 / 4.28 / 4.47 (n 4) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 64 | 228.9 | 4 workers | 3855.0 (3769.0–3949.0) | - | 3839.0 | 4 | 16.01 | 0.4 % | 4.00 | 3.75 / 3.92 / 4.34 / 4.57 (n 4) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 64 | 228.9 | 8 workers | 3754.0 (3650.0–3924.0) | - | 3737.7 | 4 | 16.33 | 0.4 % | 4.08 | 3.76 / 3.94 / 4.43 / 4.56 (n 4) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 64 | 228.9 | 15 workers | 3844.0 (3741.0–3895.0) | - | 3828.0 | 4 | 16.03 | 0.4 % | 4.01 | 3.73 / 3.91 / 4.39 / 4.42 (n 4) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 64 | 1983.6 | reference | 1752.0 (1721.0–1772.0) | - | 1611.4 | 38 | 140.58 | 8.0 % | 3.70 | 3.61 / 3.75 / 3.83 / 4.26 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 64 | 1983.6 | 1 worker | 1757.0 (1712.0–1787.0) | - | 1616.8 | 38 | 140.15 | 8.0 % | 3.69 | 3.54 / 3.69 / 3.77 / 4.27 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 64 | 1983.6 | 2 workers | 1743.0 (1731.0–1815.0) | - | 1601.8 | 38 | 141.20 | 8.1 % | 3.72 | 3.61 / 3.77 / 3.87 / 4.29 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 64 | 1983.6 | 4 workers | 1735.0 (1718.0–1826.0) | - | 1592.3 | 38 | 142.72 | 8.2 % | 3.76 | 3.64 / 3.78 / 3.93 / 4.37 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 64 | 1983.6 | 8 workers | 1734.0 (1731.0–1805.0) | - | 1590.3 | 38 | 143.71 | 8.3 % | 3.78 | 3.65 / 3.78 / 3.85 / 4.37 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 64 | 1983.6 | 15 workers | 1726.0 (1723.0–1745.0) | - | 1582.3 | 38 | 143.71 | 8.3 % | 3.78 | 3.65 / 3.77 / 3.87 / 4.51 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| as written | 65536 | 200000 | 64 | 12503.1 | reference | 1611.0 (1610.0–1613.0) | - | 592.2 | 280 | 1018.81 | 63.2 % | 3.64 | 3.53 / 3.72 / 3.79 / 4.30 (n 280) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 64 | 12503.1 | 1 worker | 1611.0 (1602.0–1620.0) | - | 590.9 | 280 | 1020.05 | 63.3 % | 3.64 | 3.57 / 3.68 / 3.78 / 4.23 (n 280) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 64 | 12503.1 | 2 workers | 1630.0 (1620.0–1638.0) | - | 595.4 | 280 | 1034.57 | 63.5 % | 3.69 | 3.55 / 3.70 / 3.78 / 4.39 (n 280) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 64 | 12503.1 | 4 workers | 1638.0 (1631.0–1649.0) | - | 595.0 | 280 | 1042.97 | 63.7 % | 3.72 | 3.65 / 3.79 / 3.89 / 4.28 (n 280) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 64 | 12503.1 | 8 workers | 1644.0 (1642.0–1656.0) | - | 596.2 | 280 | 1047.78 | 63.7 % | 3.74 | 3.64 / 3.82 / 3.92 / 4.38 (n 280) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 64 | 12503.1 | 15 workers | 1610.0 (1593.0–1623.0) | - | 595.0 | 261 | 1015.05 | 63.0 % | 3.89 | 3.71 / 3.81 / 3.94 / 8.03 (n 261) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| as written | 32 | 5000000 | 128 | 228.9 | reference | 3820.0 (3771.0–3956.0) | - | 3815.8 | 1 | 4.23 | 0.1 % | 4.23 | 4.25 / 4.48 / 4.58 / 4.58 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 128 | 228.9 | 1 worker | 3850.0 (3803.0–3902.0) | - | 3845.5 | 1 | 4.48 | 0.1 % | 4.48 | 4.19 / 4.20 / 4.22 / 4.22 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 128 | 228.9 | 2 workers | 3870.0 (3733.0–3941.0) | - | 3865.8 | 1 | 4.20 | 0.1 % | 4.20 | 4.20 / 4.20 / 4.56 / 4.56 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 128 | 228.9 | 4 workers | 3842.0 (3788.0–3865.0) | - | 3837.5 | 1 | 4.54 | 0.1 % | 4.54 | 4.30 / 4.35 / 4.52 / 4.52 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 128 | 228.9 | 8 workers | 3866.0 (3804.0–3900.0) | - | 3861.6 | 1 | 4.41 | 0.1 % | 4.41 | 4.37 / 4.53 / 4.59 / 4.59 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| as written | 32 | 5000000 | 128 | 228.9 | 15 workers | 3796.0 (3698.0–3926.0) | - | 3791.5 | 1 | 4.54 | 0.1 % | 4.54 | 4.32 / 4.42 / 4.43 / 4.43 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 128 | 1983.6 | reference | 1687.0 (1641.0–1710.0) | - | 1623.5 | 17 | 63.45 | 3.8 % | 3.73 | 3.66 / 3.78 / 4.16 / 4.22 (n 17) | 128.0 → 128.0 | 115.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 128 | 1983.6 | 1 worker | 1684.0 (1632.0–1688.0) | - | 1620.6 | 17 | 63.37 | 3.8 % | 3.73 | 3.65 / 3.80 / 4.20 / 4.27 (n 17) | 128.0 → 128.0 | 115.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 128 | 1983.6 | 2 workers | 1677.0 (1645.0–1745.0) | - | 1612.5 | 17 | 64.49 | 3.8 % | 3.79 | 3.65 / 3.75 / 4.21 / 4.25 (n 17) | 128.0 → 128.0 | 115.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 128 | 1983.6 | 4 workers | 1704.0 (1646.0–1714.0) | - | 1638.9 | 17 | 65.06 | 3.8 % | 3.83 | 3.72 / 3.81 / 4.22 / 4.29 (n 17) | 128.0 → 128.0 | 115.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 128 | 1983.6 | 8 workers | 1690.0 (1666.0–1738.0) | - | 1625.0 | 17 | 64.96 | 3.8 % | 3.82 | 3.71 / 3.80 / 4.21 / 4.29 (n 17) | 128.0 → 128.0 | 115.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 128 | 1983.6 | 15 workers | 1673.0 (1618.0–1718.0) | - | 1608.0 | 17 | 65.00 | 3.9 % | 3.82 | 3.71 / 3.81 / 4.29 / 8.92 (n 17) | 128.0 → 128.0 | 115.5 | 12.43 / 12.50 |
+| as written | 65536 | 200000 | 128 | 12503.1 | reference | 1052.0 (1050.0–1055.0) | - | 597.5 | 124 | 454.48 | 43.2 % | 3.67 | 3.60 / 3.76 / 3.87 / 4.31 (n 124) | 128.0 → 128.0 | 115.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 128 | 12503.1 | 1 worker | 1052.0 (1048.0–1056.0) | - | 596.7 | 124 | 455.32 | 43.3 % | 3.67 | 3.53 / 3.68 / 3.77 / 4.25 (n 124) | 128.0 → 128.0 | 115.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 128 | 12503.1 | 2 workers | 1055.0 (1048.0–1057.0) | - | 596.1 | 124 | 458.86 | 43.5 % | 3.70 | 3.56 / 3.70 / 3.82 / 4.20 (n 124) | 128.0 → 128.0 | 115.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 128 | 12503.1 | 4 workers | 1061.0 (1052.0–1065.0) | - | 597.2 | 124 | 463.75 | 43.7 % | 3.74 | 3.65 / 3.74 / 3.86 / 4.35 (n 124) | 128.0 → 128.0 | 115.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 128 | 12503.1 | 8 workers | 1061.0 (1057.0–1072.0) | - | 594.9 | 124 | 466.06 | 43.9 % | 3.76 | 3.63 / 3.77 / 3.87 / 4.36 (n 124) | 128.0 → 128.0 | 115.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 128 | 12503.1 | 15 workers | 1071.0 (1062.0–1103.0) | - | 593.6 | 124 | 477.35 | 44.6 % | 3.85 | 3.66 / 3.80 / 3.91 / 7.39 (n 124) | 128.0 → 128.0 | 115.0 | 12.49 / 13.00 |
+| as written | 32 | 5000000 | 512 | 228.9 | reference | 3842.0 (3720.0–3854.0) | - | 3842.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 512 | 228.9 | 1 worker | 3848.0 (3763.0–3896.0) | - | 3848.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 512 | 228.9 | 2 workers | 3790.0 (3682.0–3852.0) | - | 3790.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 512 | 228.9 | 4 workers | 3871.0 (3854.0–3939.0) | - | 3871.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 512 | 228.9 | 8 workers | 3793.0 (3714.0–3937.0) | - | 3793.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 512 | 228.9 | 15 workers | 3900.0 (3738.0–3973.0) | - | 3900.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 1024 | 2000000 | 512 | 1983.6 | reference | 1663.0 (1639.0–1673.0) | - | 1651.3 | 3 | 11.70 | 0.7 % | 3.90 | 3.76 / 3.87 / 4.21 / 4.21 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 512 | 1983.6 | 1 worker | 1644.0 (1627.0–1702.0) | - | 1632.3 | 3 | 11.75 | 0.7 % | 3.92 | 3.70 / 3.83 / 4.18 / 4.18 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 512 | 1983.6 | 2 workers | 1683.0 (1662.0–1732.0) | - | 1671.1 | 3 | 11.86 | 0.7 % | 3.95 | 3.74 / 3.92 / 4.46 / 4.46 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 512 | 1983.6 | 4 workers | 1693.0 (1653.0–1721.0) | - | 1681.1 | 3 | 11.94 | 0.7 % | 3.98 | 3.74 / 3.91 / 4.27 / 4.27 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 512 | 1983.6 | 8 workers | 1643.0 (1615.0–1771.0) | - | 1630.9 | 3 | 12.10 | 0.7 % | 4.03 | 3.81 / 4.03 / 4.31 / 4.31 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| as written | 1024 | 2000000 | 512 | 1983.6 | 15 workers | 1655.0 (1633.0–1717.0) | - | 1642.9 | 3 | 12.11 | 0.7 % | 4.04 | 3.91 / 4.06 / 4.48 / 4.48 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| as written | 65536 | 200000 | 512 | 12503.1 | reference | 728.0 (725.0–728.0) | - | 623.7 | 28 | 104.34 | 14.3 % | 3.73 | 3.81 / 3.94 / 4.16 / 4.51 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 512 | 12503.1 | 1 worker | 725.0 (720.0–733.0) | - | 620.5 | 28 | 104.48 | 14.4 % | 3.73 | 3.78 / 3.94 / 4.11 / 4.36 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 512 | 12503.1 | 2 workers | 723.0 (721.0–732.0) | - | 617.7 | 28 | 105.31 | 14.6 % | 3.76 | 3.77 / 3.91 / 3.99 / 4.42 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 512 | 12503.1 | 4 workers | 727.0 (725.0–733.0) | - | 620.5 | 28 | 106.46 | 14.6 % | 3.80 | 3.89 / 3.98 / 4.14 / 4.53 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 512 | 12503.1 | 8 workers | 720.0 (719.0–729.0) | - | 613.0 | 28 | 106.98 | 14.9 % | 3.82 | 3.75 / 3.89 / 4.03 / 4.57 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 512 | 12503.1 | 15 workers | 722.0 (721.0–728.0) | - | 615.2 | 28 | 106.79 | 14.8 % | 3.81 | 3.79 / 3.87 / 4.01 / 4.61 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| as written | 32 | 5000000 | 2048 | 228.9 | reference | 3766.0 (3717.0–3844.0) | - | 3766.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 2048 | 228.9 | 1 worker | 3892.0 (3829.0–3952.0) | - | 3892.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 2048 | 228.9 | 2 workers | 3772.0 (3702.0–3874.0) | - | 3772.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 2048 | 228.9 | 4 workers | 3817.0 (3794.0–3911.0) | - | 3817.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 2048 | 228.9 | 8 workers | 3760.0 (3729.0–3943.0) | - | 3760.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 32 | 5000000 | 2048 | 228.9 | 15 workers | 3790.0 (3719.0–3879.0) | - | 3790.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 1024 | 2000000 | 2048 | 1983.6 | reference | 1706.0 (1683.0–1741.0) | - | 1706.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 1024 | 2000000 | 2048 | 1983.6 | 1 worker | 1709.0 (1668.0–1756.0) | - | 1709.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 1024 | 2000000 | 2048 | 1983.6 | 2 workers | 1696.0 (1656.0–1761.0) | - | 1696.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 1024 | 2000000 | 2048 | 1983.6 | 4 workers | 1754.0 (1723.0–1787.0) | - | 1754.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 1024 | 2000000 | 2048 | 1983.6 | 8 workers | 1694.0 (1672.0–1731.0) | - | 1694.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 1024 | 2000000 | 2048 | 1983.6 | 15 workers | 1728.0 (1658.0–1734.0) | - | 1728.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| as written | 65536 | 200000 | 2048 | 12503.1 | reference | 750.0 (746.0–752.0) | - | 723.5 | 7 | 26.54 | 3.5 % | 3.79 | 3.86 / 3.92 / 4.32 / 4.34 (n 7) | 2048.0 → 2048.0 | 2035.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 2048 | 12503.1 | 1 worker | 746.0 (745.0–750.0) | - | 719.4 | 7 | 26.60 | 3.6 % | 3.80 | 3.80 / 3.88 / 4.40 / 4.40 (n 7) | 2048.0 → 2048.0 | 2035.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 2048 | 12503.1 | 2 workers | 753.0 (744.0–754.0) | - | 726.1 | 7 | 26.86 | 3.6 % | 3.84 | 3.84 / 3.91 / 4.38 / 4.42 (n 7) | 2048.0 → 2048.0 | 2035.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 2048 | 12503.1 | 4 workers | 751.0 (748.0–758.0) | - | 723.9 | 7 | 27.12 | 3.6 % | 3.87 | 3.88 / 3.98 / 4.39 / 4.46 (n 7) | 2048.0 → 2048.0 | 2035.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 2048 | 12503.1 | 8 workers | 753.0 (743.0–756.0) | - | 725.7 | 7 | 27.26 | 3.6 % | 3.89 | 3.81 / 3.97 / 4.42 / 4.44 (n 7) | 2048.0 → 2048.0 | 2035.0 | 12.49 / 13.00 |
+| as written | 65536 | 200000 | 2048 | 12503.1 | 15 workers | 745.0 (742.0–750.0) | - | 717.8 | 7 | 27.16 | 3.6 % | 3.88 | 3.81 / 4.06 / 4.54 / 5.03 (n 7) | 2048.0 → 2048.0 | 2035.0 | 12.49 / 13.00 |
+
+What grid B reads:
+
+- **The pause does not depend on the heap's size.** Mean pause per collection is 3.63 to 4.08 ms in
+  every row with more than one collection, at every limit from 32 to 2 048 MiB; the rows with one
+  collection (32 B at 128 MiB) read 4.2 to 4.5 ms, a run's first collection being the longest (as in
+  grid A). The pause is the image's copy: the live words after each collection are 12.43 MiB exactly
+  (12.49 with a live 65 536-byte buffer), whatever the limit.
+- **The frequency is the volume over (limit − live)**: `gc-log` reads 19.5, 51.5, 115.5, 499.5 and
+  2 035 MiB carved between two collections at the five limits, the limit less 12.5 MiB.
+- **Time in pauses as a function of the heap alone**: for the 65 536-byte cell 82.5, 63.2, 43.2,
+  14.3 and 3.5 % of elapsed at 32, 64, 128, 512 and 2 048 MiB (reference executor); for the
+  1 024-byte cell 18.8, 8.0, 3.8, 0.7 and 0 %; for the 32-byte cell 1.1, 0.4, 0.1 % and no
+  collection at 512 and 2 048 MiB (grid T reads those).
+- **The mutator's own time (derived) rises with the heap** where much is allocated: the 65 536-byte
+  cell's 580, 592, 597, 620 and 723 ms from 32 to 2 048 MiB (+25 %), the 1 024-byte cell's 1 584 to
+  1 706 ms (+8 %), the 32-byte cell's flat (3.77 to 3.84 s). A reading; this grid does not separate
+  its causes (pages first touched, caches, TLB: G.3's list).
+- **Workers alone, except at 32 and 64 MiB, as stated above, and it shows.** At 32 MiB the
+  65 536-byte cell collects 751 times at 1 to 4 workers, 877 at 8 and 701 at 15, and at 64 MiB 280
+  times against 261 at 15 workers. The chunk arithmetic gives the same: a 65 552-byte buffer (8 194
+  words) leaves an eighth of a 512 KiB mutator chunk unused, a quarter of the 256 KiB one of 8
+  workers at 32 MiB and a sixteenth of the 137 KiB and 273 KiB ones of 15 workers, so 751 becomes
+  876 and 700, and 280 becomes 261. Elsewhere the worker count moves the collections by none and the
+  mean pause by about 0.1 to 0.2 ms; every pause of 6 ms or more is again at 15 workers (6.0 to 8.9
+  ms, four cells).
+- **The lock gap of hold 2.** The driver of hold 2 released MEASURING and HOLD at 19:00:53 while its
+  bench went on, and the slice took both again at 19:03:04 (no other holder and no build in
+  between); the slice's notes in ADR-031 say how. From the bench's line count read at 18:59:36 and
+  19:03:22, the cell rounds below may overlap the gap (a superset); each is set against the same
+  cell's other four rounds:
+
+| cell, round | its CPU bracket | elapsed against the cell's other rounds, per executor | pause per collection against them | the cell's other rounds, largest elapsed deviation |
+|---|---|---|---|---:|
+| 32 B × 5000000 at 128 MiB, as written, round 4 | **6.4/1.6**×2 | -1.5 to +4.0 % | -3.7 to +3.6 % | 4.2 % |
+| 1024 B × 2000000 at 128 MiB, as written, round 4 | 1.6/1.9 | -3.5 to +4.2 % | -1.0 to +0.8 % | 4.0 % |
+| 65536 B × 200000 at 128 MiB, as written, round 4 | 1.9/1.8 | -0.4 to +3.1 % | -0.3 to +3.9 % | 1.0 % |
+| 32 B × 5000000 at 512 MiB, as written, round 4 | 1.8/1.8 | -2.5 to +3.1 % | no collection | 4.6 % |
+| 1024 B × 2000000 at 512 MiB, as written, round 4 | 1.8/1.9 | -0.3 to +7.8 % | -1.7 to +1.0 % | 3.9 % |
+| 65536 B × 200000 at 512 MiB, as written, round 4 | 1.9/2.0 | -0.2 to +0.9 % | -0.5 to +2.6 % | 1.2 % |
+| 32 B × 5000000 at 2048 MiB, as written, round 4 | 2.0/2.1 | -0.8 to +5.0 % | no collection | 2.9 % |
+| 1024 B × 2000000 at 2048 MiB, as written, round 4 | 2.1/1.9 | -4.2 to +3.9 % | no collection | 3.8 % |
+| 65536 B × 200000 at 2048 MiB, as written, round 4 | 1.9/2.3 | -0.5 to +0.6 % | -0.2 to +1.0 % | 1.4 % |
+| 32 B × 5000000 at 32 MiB, as written, round 5 | 2.3/2.4 | -3.2 to +3.0 % | -1.0 to +0.5 % | 4.0 % |
+| 1024 B × 2000000 at 32 MiB, as written, round 5 | 2.4/1.6 | -1.3 to +2.0 % | -0.7 to +0.7 % | 2.8 % |
+| 65536 B × 200000 at 32 MiB, as written, round 5 | 1.6/2.6 | -0.5 to +0.3 % | -0.5 to +0.4 % | 0.9 % |
+| 32 B × 5000000 at 64 MiB, as written, round 5 | 2.6/3.2 | -3.2 to +4.5 % | -3.3 to +2.6 % | 4.8 % |
+| 1024 B × 2000000 at 64 MiB, as written, round 5 | 3.2/2.2 | -2.2 to -0.4 % | -0.3 to +0.8 % | 5.7 % |
+
+### Grid T: the heap axis's full range, past `run`'s step budget
+
+The loop in a forked `Task`, whose steps the budget does not count (the doit's own steps alone
+count, ADR-028 O.4 item 3); the block's temporaries are its own and the `to:do:` is still inlined.
+The doit reads the clock and `RuntimeDiagnostics collections` around the await:
+
+```smalltalk
+(Task execute: [ | iterations var buffer var checksum |
+    iterations := 46000000.
+    checksum := 0.
+    1 to: iterations do: [ :i |
+        buffer := ByteBuffer new: 32.
+        buffer at: 1 put: (i bitAnd: 255).
+        checksum := checksum + (buffer at: 1) ].
+    buffer := nil.
+    checksum ]) value
+```
+
+Rows: 32 B × 24 000 000 at 512 MiB and × 46 000 000 at 2 048 MiB (one collection at 2 048 MiB takes
+about 44.5 million iterations), the overlap cell 32 B × 5 000 000 at 128 MiB, and, in the doit's
+form and inside the budget, 1 024 B × 2 200 000 at 2 048 MiB. The reference executor and 15 workers.
+
+**Grid T: per cell and executor.** Elapsed, collections and time in pauses are medians over the
+timed runs of the shipped binary (`RuntimeDiagnostics collections` around the loop); pause per
+collection (min / median / p95 / max), threshold, words per collection and live are from the
+separate runs of the measuring build `gc-log` (I.1). The mutator's own time is derived: elapsed less
+pauses. Control (grid A only): the same loop allocating one buffer before it, its elapsed.
+
+| sample | buffer, B | iterations | heap limit, MiB | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| forked `Task` | 32 | 5000000 | 128 | 228.9 | reference | 3872.0 (3701.0–3904.0) | - | 3867.6 | 1 | 4.44 | 0.1 % | 4.44 | 4.55 / 4.57 / 4.57 / 4.57 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| forked `Task` | 32 | 5000000 | 128 | 228.9 | 15 workers | 3912.0 (3705.0–3971.0) | - | 3907.6 | 1 | 4.43 | 0.1 % | 4.43 | 4.33 / 4.38 / 4.57 / 4.57 (n 1) | 128.0 → 128.0 | - | 12.43 / 12.50 |
+| forked `Task` | 32 | 24000000 | 512 | 1098.6 | reference | 18086.0 (17826.0–18543.0) | - | 18077.8 | 2 | 8.23 | 0.0 % | 4.11 | 3.82 / 4.35 / 4.79 / 4.79 (n 2) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| forked `Task` | 32 | 24000000 | 512 | 1098.6 | 15 workers | 18247.0 (17987.0–18378.0) | - | 18238.6 | 2 | 8.35 | 0.0 % | 4.18 | 3.88 / 4.39 / 4.72 / 4.72 (n 2) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| forked `Task` | 32 | 46000000 | 2048 | 2105.7 | reference | 35663.0 (34358.0–36187.0) | - | 35658.6 | 1 | 4.38 | 0.0 % | 4.38 | 4.22 / 4.28 / 4.39 / 4.39 (n 1) | 2048.0 → 2048.0 | - | 12.43 / 12.50 |
+| forked `Task` | 32 | 46000000 | 2048 | 2105.7 | 15 workers | 35231.0 (34195.0–36025.0) | - | 35226.5 | 1 | 4.47 | 0.0 % | 4.47 | 4.15 / 4.58 / 4.68 / 4.68 (n 1) | 2048.0 → 2048.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 2200000 | 2048 | 2182.0 | reference | 1855.0 (1850.0–1892.0) | - | 1850.8 | 1 | 4.24 | 0.2 % | 4.24 | 4.19 / 4.22 / 4.26 / 4.26 (n 1) | 2048.0 → 2048.0 | - | 12.43 / 12.50 |
+| as written | 1024 | 2200000 | 2048 | 2182.0 | 15 workers | 1873.0 (1839.0–1909.0) | - | 1868.7 | 1 | 4.34 | 0.2 % | 4.34 | 4.34 / 4.36 / 4.38 / 4.38 (n 1) | 2048.0 → 2048.0 | - | 12.43 / 12.50 |
+
+**The overlap cell in both forms**, grid B's doit and grid T's forked `Task`:
+
+| 32 B × 5 000 000 at 128 MiB | executor | elapsed, ms | mutator's own, ms | collections | time in pauses, ms | pause per collection, ms: min / median / p95 / max |
+|---|---|---:|---:|---:|---:|---|
+| doit (grid B) | reference | 3820.0 (3771.0–3956.0) | 3815.8 | 1 | 4.23 | 4.25 / 4.48 / 4.58 / 4.58 (n 1) |
+| doit (grid B) | 15 workers | 3796.0 (3698.0–3926.0) | 3791.5 | 1 | 4.54 | 4.32 / 4.42 / 4.43 / 4.43 (n 1) |
+| forked `Task` (grid T) | reference | 3872.0 (3701.0–3904.0) | 3867.6 | 1 | 4.44 | 4.55 / 4.57 / 4.57 / 4.57 (n 1) |
+| forked `Task` (grid T) | 15 workers | 3912.0 (3705.0–3971.0) | 3907.6 | 1 | 4.43 | 4.33 / 4.38 / 4.57 / 4.57 (n 1) |
+
+What grid T reads:
+
+- **At 512 and 2 048 MiB the 32-byte sample collects, and the pause is the same**: 4.1 to 4.2 ms
+  mean over two collections at 512 MiB, 4.4 to 4.5 ms for the one collection at 2 048 MiB, which is
+  a run's first (grid A: the first is the longest). Time in pauses: 0.0 % at both, 8 ms in 18 s and
+  4 ms in 36 s. The 1 024-byte row at 2 048 MiB collects once, 4.2 to 4.3 ms, 0.2 % of 1.86 s.
+- **The mutator's own time per iteration is flat across the heap axis for 32 bytes**: 0.77, 0.75 and
+  0.78 µs at 128, 512 and 2 048 MiB (forked), against 0.75 to 0.77 µs for the doit at every limit of
+  grid B.
+- **The change of form does not move the overlap cell's reading beyond its own spread**: elapsed
+  3 820 and 3 796 ms in the doit against 3 872 and 3 912 ms forked (+1.4 % and +3.1 %, inside the
+  runs' ranges of 3 771 to 3 956 and 3 701 to 3 971 ms), one collection each, of 4.2 to 4.5 ms.
+
+### Grid C: one property at a time around one base cell
+
+The base cell is the sample at 1 024 B × 3 000 000 iterations, held at `--heap-limit 1024M` (so that
+the 500 MiB retained heap fits and the threshold rule stays out), at 1, 8 and 15 workers. Each other
+row adds **one** property to it, named in its first column; the sample's text of each:
+
+- **Base** (`as written`): G.1's loop, `buffer := ByteBuffer new: 1024`. No reference store into the
+  heap.
+- **What survives** (`window p %`): a sliding window of buffers, which **stores a reference into a
+  heap object** each iteration, unlike rung 1:
+
+  ```smalltalk
+  window := Array new: 92000.
+  1 to: iterations do: [ :i |
+      buffer := ByteBuffer new: 1024.
+      window at: (i \\ 92000) + 1 put: buffer.
+      buffer at: 1 put: (i bitAnd: 255).
+      checksum := checksum + (buffer at: 1) ]
+  ```
+
+10 000, 92 000 and 340 000 slots: the window holds about 1, 10 and 50 % of what is allocated between
+two collections at that limit, and those buffers survive one collection each.
+- **A retained live heap** (`retained N MiB`): before the loop, `pages` holds N MiB of the `heap`
+  section's small objects (16-slot Arrays in pages of 1 000, stored into the pages as they are
+  built); the loop is the base's and stores nothing.
+- **An escape into a shared cell** (`escape: shared cell`): each iteration stores a value made from
+  its buffer where another process reads it, **a reference store into a shared object**:
+
+  ```smalltalk
+  box := SharedStorage size: 2 initial: 0.
+  reader := [ [ (box at: 2) = 0 ] whileTrue: [ SystemClock sleepMillis: 100 ]. box at: 1 ] future.
+  1 to: iterations do: [ :i |
+      buffer := ByteBuffer new: 1024.
+      buffer at: 1 put: (i bitAnd: 255).
+      box at: 1 put: buffer asByteArray.
+      checksum := checksum + (buffer at: 1) ].
+  box at: 2 put: 1.
+  (reader value at: 1) = (iterations bitAnd: 255) ifFalse: [ … ]
+  ```
+
+It allocates two objects an iteration, the buffer and the value; the reader is parked in a sleeping
+poll and reads the last value at the end.
+- **An escape as a future's result** (`escape: a future's result`), 1 000 000 iterations: **a
+  process per iteration as well as an escape**, so not a single property; ADR-031 H row 8 names the
+  channel (fork, future, result), and a value is what crosses:
+
+  ```smalltalk
+  1 to: iterations do: [ :i | | f |
+      f := [ | b | b := ByteBuffer new: 1024. b at: 1 put: 7. b asByteArray ] future.
+      checksum := checksum + (f value at: 1) ]
+  ```
+
+**Grid C: per cell and executor.** Elapsed, collections and time in pauses are medians over the
+timed runs of the shipped binary (`RuntimeDiagnostics collections` around the loop); pause per
+collection (min / median / p95 / max), threshold, words per collection and live are from the
+separate runs of the measuring build `gc-log` (I.1). The mutator's own time is derived: elapsed less
+pauses. Control (grid A only): the same loop allocating one buffer before it, its elapsed.
+
+| sample | buffer, B | iterations | heap limit, MiB | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| as written | 1024 | 3000000 | 1024 | 2975.5 | 1 worker | 2473.0 (2462.0–2490.0) | - | 2465.1 | 2 | 7.94 | 0.3 % | 3.97 | 3.73 / 4.16 / 4.24 / 4.24 (n 2) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| as written | 1024 | 3000000 | 1024 | 2975.5 | 8 workers | 2467.0 (2445.0–2530.0) | - | 2458.8 | 2 | 8.21 | 0.3 % | 4.11 | 3.77 / 4.26 / 4.41 / 4.41 (n 2) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| as written | 1024 | 3000000 | 1024 | 2975.5 | 15 workers | 2552.0 (2541.0–2578.0) | - | 2543.8 | 2 | 8.19 | 0.3 % | 4.10 | 3.78 / 4.22 / 4.32 / 4.32 (n 2) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| window 1 % (10000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 1 worker | 3444.0 (3424.0–3482.0) | - | 3433.4 | 2 | 10.62 | 0.3 % | 5.31 | 4.88 / 5.73 / 5.79 / 5.79 (n 2) | 1024.0 → 1024.0 | 1001.5 | 22.43 / 22.50 |
+| window 1 % (10000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 8 workers | 3536.0 (3482.0–3588.0) | - | 3525.0 | 2 | 11.01 | 0.3 % | 5.50 | 5.03 / 5.95 / 6.06 / 6.06 (n 2) | 1024.0 → 1024.0 | 1001.5 | 22.43 / 22.50 |
+| window 1 % (10000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 15 workers | 3468.0 (3433.0–3523.0) | - | 3457.0 | 2 | 11.00 | 0.3 % | 5.50 | 5.05 / 5.87 / 6.01 / 6.01 (n 2) | 1024.0 → 1024.0 | 1001.5 | 22.43 / 22.50 |
+| window 10 % (92000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 1 worker | 3479.0 (3434.0–3543.0) | - | 3423.0 | 3 | 56.03 | 1.6 % | 18.68 | 17.33 / 17.44 / 21.26 / 21.26 (n 3) | 1024.0 → 1024.0 | 919.3 | 104.38 / 104.70 |
+| window 10 % (92000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 8 workers | 3534.0 (3456.0–3583.0) | - | 3475.8 | 3 | 58.18 | 1.6 % | 19.39 | 17.86 / 18.01 / 22.17 / 22.17 (n 3) | 1024.0 → 1024.0 | 919.3 | 104.38 / 104.70 |
+| window 10 % (92000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 15 workers | 3478.0 (3449.0–3496.0) | - | 3421.0 | 3 | 57.04 | 1.6 % | 19.01 | 17.64 / 17.77 / 21.55 / 21.55 (n 3) | 1024.0 → 1024.0 | 919.3 | 104.38 / 104.70 |
+| window 50 % (340000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 1 worker | 3595.0 (3533.0–3665.0) | - | 3416.1 | 3 | 178.87 | 5.0 % | 59.62 | 55.39 / 55.55 / 68.01 / 68.01 (n 3) | 1024.0 → 1024.0 | 671.4 | 352.24 / 352.59 |
+| window 50 % (340000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 8 workers | 3616.0 (3597.0–3715.0) | - | 3429.6 | 3 | 186.37 | 5.2 % | 62.12 | 56.94 / 57.64 / 71.41 / 71.41 (n 3) | 1024.0 → 1024.0 | 671.4 | 352.24 / 352.59 |
+| window 50 % (340000 slots) | 1024 | 3000000 | 1024 | 2975.5 | 15 workers | 3681.0 (3679.0–3717.0) | - | 3496.7 | 3 | 184.31 | 5.0 % | 61.44 | 56.63 / 56.98 / 70.78 / 70.78 (n 3) | 1024.0 → 1024.0 | 671.4 | 352.24 / 352.59 |
+| retained 100 MiB | 1024 | 3000000 | 1024 | 2975.5 | 1 worker | 2576.0 (2540.0–2623.0) | - | 2453.1 | 3 | 122.86 | 4.8 % | 40.95 | 37.86 / 39.40 / 43.51 / 43.51 (n 3) | 1024.0 → 1024.0 | 905.5 | 118.12 / 118.50 |
+| retained 100 MiB | 1024 | 3000000 | 1024 | 2975.5 | 8 workers | 2643.0 (2616.0–2766.0) | - | 2516.9 | 3 | 126.12 | 4.8 % | 42.04 | 39.45 / 40.59 / 47.94 / 47.94 (n 3) | 1024.0 → 1024.0 | 905.5 | 118.12 / 118.50 |
+| retained 100 MiB | 1024 | 3000000 | 1024 | 2975.5 | 15 workers | 2587.0 (2549.0–2649.0) | - | 2461.3 | 3 | 125.65 | 4.9 % | 41.88 | 39.99 / 40.57 / 45.57 / 45.57 (n 3) | 1024.0 → 1024.0 | 905.5 | 118.12 / 118.50 |
+| retained 500 MiB | 1024 | 3000000 | 1024 | 2975.5 | 1 worker | 3501.0 (3454.0–3533.0) | - | 2405.3 | 6 | 1095.65 | 31.3 % | 182.61 | 176.05 / 179.20 / 198.85 / 200.96 (n 6) | 1024.0 → 1024.0 | 483.0 | 540.31 / 541.00 |
+| retained 500 MiB | 1024 | 3000000 | 1024 | 2975.5 | 8 workers | 3616.0 (3531.0–3642.0) | - | 2484.4 | 6 | 1131.56 | 31.3 % | 188.59 | 178.11 / 185.12 / 208.85 / 210.99 (n 6) | 1024.0 → 1024.0 | 483.0 | 540.31 / 541.00 |
+| retained 500 MiB | 1024 | 3000000 | 1024 | 2975.5 | 15 workers | 3580.0 (3514.0–3587.0) | - | 2450.8 | 6 | 1129.21 | 31.5 % | 188.20 | 181.47 / 185.59 / 203.36 / 208.46 (n 6) | 1024.0 → 1024.0 | 483.0 | 540.31 / 541.00 |
+| escape: shared cell | 1024 | 3000000 | 1024 | 5950.9 | 1 worker | 6820.0 (6793.0–6861.0) | - | 6800.5 | 5 | 19.49 | 0.3 % | 3.90 | 3.70 / 3.76 / 4.24 / 4.26 (n 5) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| escape: shared cell | 1024 | 3000000 | 1024 | 5950.9 | 8 workers | 6843.0 (6836.0–7149.0) | - | 6822.9 | 5 | 20.08 | 0.3 % | 4.02 | 3.81 / 3.90 / 4.36 / 4.40 (n 5) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| escape: shared cell | 1024 | 3000000 | 1024 | 5950.9 | 15 workers | 6813.0 (6795.0–6861.0) | - | 6792.9 | 5 | 20.10 | 0.3 % | 4.02 | 3.81 / 3.94 / 4.33 / 4.37 (n 5) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| escape: a future's result | 1024 | 1000000 | 1024 | 1983.6 | 1 worker | 3741.0 (3673.0–3804.0) | - | 3720.7 | 2 | 20.32 | 0.5 % | 10.16 | 10.05 / 10.27 / 10.58 / 10.58 (n 2) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| escape: a future's result | 1024 | 1000000 | 1024 | 1983.6 | 8 workers | 6476.0 (6341.0–6532.0) | - | 6454.7 | 2 | 21.31 | 0.3 % | 10.65 | 10.33 / 10.59 / 10.60 / 10.60 (n 2) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+| escape: a future's result | 1024 | 1000000 | 1024 | 1983.6 | 15 workers | 6196.0 (6027.0–6202.0) | - | 6174.4 | 2 | 21.65 | 0.3 % | 10.82 | 10.38 / 10.53 / 10.69 / 10.69 (n 2) | 1024.0 → 1024.0 | 1011.5 | 12.43 / 12.50 |
+
+What grid C reads, each row against the base (1 024 B × 3 000 000 at 1 024 MiB: 2 collections of 4.0
+to 4.1 ms mean, 0.3 % of 2.47 to 2.55 s):
+
+- **What survives sets the pause.** With the window the live words after a collection are 22.4,
+  104.4 and 352.2 MiB, and the mean pause 5.3 to 5.5, 18.7 to 19.4 and 59.6 to 62.1 ms (at 1, 10 and
+  50 %): about 0.16 ms per MiB of surviving 1 KiB buffers above the base. Time in pauses stays small
+  here (0.3, 1.6 and 5.0 %) because the limit leaves 670 to 1 000 MiB between collections.
+- **The window's store, one per iteration, adds about 1.0 s to the mutator's own time** (3.42 to
+  3.50 s against 2.46 to 2.54 s), the same at 1, 10 and 50 %: the cost of the window's statement,
+  whatever survives. This row is the first in the ladder that stores a reference into a heap object.
+- **A retained live heap sets the pause the same way, and costs the mutator nothing**: 100 MiB of
+  16-slot Arrays (118 MiB live) reads 41 to 42 ms a collection, 500 MiB (540 MiB live) 183 to 189
+  ms, 0.34 to 0.35 ms per MiB above the base (the `heap` section read 0.30 to 0.34 ms per MB of the
+  same objects), with 3 and 6 collections, 4.8 and 31.3 % of elapsed; the mutator's own time is the
+  base's (2.41 to 2.52 s).
+- **The escape into a shared cell leaves the pause as the base's** (3.9 to 4.0 ms, 5 collections,
+  the two objects of each iteration dead at the next): nothing escaped survives. **The mutator's own
+  time reads 6.79 to 6.82 s against the base's 2.46 to 2.54 s**, 1.4 µs more an iteration, at every
+  worker count. That is a reading; this grid does not separate what in the row costs it.
+- **The future's result: a process per iteration as well as an escape.** 3.7 µs an iteration on one
+  worker, 6.2 to 6.5 µs on 8 and 15. Its two collections read **10.2 to 10.8 ms**, against the
+  base's 4.0 to 4.1, with the same live words (12.43 MiB) and about the same roots visited (2 656 to
+  3 162 against 2 494 to 3 040); this sample does not say what the other 6 ms are.
+- At 1, 8 and 15 workers the rows read within 4 % of each other in elapsed, and the mean pause up to
+  0.2 ms longer at 8 and 15 workers, except the future's per-iteration cost.
+
+**What this does and does not say.** It says, for today's collector on the release machine and these
+samples only:
+
+- **A stop costs what survives, not what died.** On the owner's sample the pause is 3.6 to 4.0 ms (a
+  run's first about 0.5 ms more), the copy of the image's 12.4 MiB, at every buffer size from 32
+  bytes to 1 MiB, every heap from 25 MiB to 2 GiB and every worker count; 1 to 15 workers add about
+  0.2 ms, and every pause of 6 ms or more was read at 15 workers. Survivors (grid C's window) and a
+  retained live heap lengthen it, by about 0.16 ms per MiB of 1 KiB buffers and 0.34 ms per MiB of
+  small Arrays: 59 to 62 ms at 352 MiB live, 183 to 189 ms at 540 MiB.
+- **How often is volume over (threshold − live)**, so the threshold decides time in pauses: on the
+  65 536-byte cell from 82.5 % of elapsed at 32 MiB to 3.5 % at 2 GiB for the same work. Today's
+  rule sets that threshold from the worker count when allocation is fast (`busy`), and sits on an
+  edge where one copy chunk of survivors doubles it (grid A, G.5): G.4's smoke and this reading are
+  the two sides of it on the same cell, 114 against 39 collections.
+- **The ceiling of what removing pauses could save is per cell**: 0 at the owner's size and count,
+  1.7 % at 32 B × 2 000 000, up to 75 % at 1 MiB under today's rule, 31 % with a 500 MiB retained
+  heap. That is how much there is to win on each cell, not which design wins it (G.6).
+- **The changes of form and of workers that the grids hold equal do not move these readings**: the
+  forked `Task` reads as the doit inside the runs' spread, and the worker count moves the collection
+  count only through the threshold rule (grid A) and the mutator's chunk size (grid B at 32 and 64
+  MiB, by the chunk arithmetic).
+- **Two readings without a cause here**: the escape into a shared cell costs the mutator 1.4 µs an
+  iteration more than the base, and the future-per-iteration row's pause is 10 ms where the base's
+  is 4 ms with the same live words and roots. Both are readings to be taken up by the rung that owns
+  them, not explained by this one.
+
+It does not say:
+
+- Anything about a barrier's cost: rung 1 has no reference store into the heap at all (G.2), and
+  grid C's stores are read only as the elapsed time of rows that have them; a barrier spike reads
+  that (WS-P8.3).
+- Anything about level one's yield, a whole-heap mark, fragmentation or which base to take: these
+  samples have one context, one allocating site, survivors only where grid C puts them, and they
+  favour a copying collector by construction (ADR-031 M).
+- Why the mutator's own time rises with the heap where much is allocated (grid B, +8 to +25 % from
+  32 MiB to 2 GiB): pages first touched, caches and the TLB are G.3's candidates, not separated
+  here.
+- Anything of a real program, of more than one context running, of another machine (the owner's
+  Windows machine's allocation path differs, ADR-027), or of the parallel executor beyond its
+  bookkeeping: one context runs in every row.
+
+No aggregate is formed across cells, nothing is weighed against a barrier, and no threshold is
+proposed: the owner reads this first and chooses the next rung (ADR-031 L.2).
+
 ## Commands
 
 ```
@@ -27505,6 +28163,15 @@ P23_PAD=<0, 1 280 or 2 560 bytes> <tx_costs> --runs 5 --only plain --build fin=�
 manytalk test --image <image> --parallel --coverage -o <results.json> [--level0] \
     --seeds 1..20 <the soak's filters>
 python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md [--with-benches]
+# The collector study's ladder, rung 1 (ADR-031 G; slice WS-P8.0), each binary from a git archive
+# of the commit in a target directory of its own, one hold a line or two:
+cargo build --release -p manytalk
+CARGO_TARGET_DIR=<dir>/target-log cargo build --release -p manytalk --features gc-log
+<gc_costs> --only ladder --grid a --runs 5 --log-runs 5 --manytalk <shipped> \
+    --manytalk-log <gc-log> --image <image>
+<gc_costs> --only ladder --grid b --runs 5 --log-runs 3 --b32-iterations 5000000 …
+<gc_costs> --only ladder --grid t --runs 5 --log-runs 3 …
+<gc_costs> --only ladder --grid c --runs 5 --log-runs 3 …
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
