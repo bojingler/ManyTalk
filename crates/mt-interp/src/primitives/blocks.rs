@@ -39,7 +39,12 @@ pub fn block_value(
         return Ok(PrimResult::Fail);
     }
     match interp.activate_block(heap, process, closure, call.arity) {
-        Ok(()) => Ok(PrimResult::Pushed),
+        Ok(()) => {
+            // ADR-029 A.2 (`level0-bound`): a block evaluated by `value:`.
+            #[cfg(feature = "level0-bound")]
+            crate::level0_bound::block_by_value(process);
+            Ok(PrimResult::Pushed)
+        }
         Err(VmError::WrongArity { .. }) => Ok(PrimResult::Fail),
         Err(e) => Err(e),
     }
@@ -70,6 +75,8 @@ pub fn block_value_with_arguments(
     process.stack.truncate(call.base);
     process.stack.extend(arguments);
     interp.activate_block(heap, process, closure, n)?;
+    #[cfg(feature = "level0-bound")]
+    crate::level0_bound::block_by_value(process);
     Ok(PrimResult::Pushed)
 }
 

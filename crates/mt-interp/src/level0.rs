@@ -910,6 +910,16 @@ impl Interpreter {
                 (summary, placed)
             }
         };
+        // ADR-029 K row 6 (`level0-bound`): a candidate method without a record (both ways of
+        // its set keep another method's history): the census's count of what that costs.
+        #[cfg(feature = "level0-bound")]
+        if at.is_none()
+            && summary.may_speculate()
+            && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS)
+        {
+            crate::level0_bound::no_record_classified();
+            self.cache.level0_bound_no_record(index);
+        }
         // ADR-028 J.4 item 3 (slice WS-L2.3): what the other workers learnt of the method,
         // merged into this worker's record at its classification — off the send's path.
         if let Some(at) = at {
@@ -1048,6 +1058,9 @@ impl Interpreter {
                 Box::new(Predictor::new(world.level0_lessons().generation()))
             });
             let Some(at) = predictor.find(class, selector_hash, method_hash) else {
+                // ADR-029 K row 6 (`level0-bound`): the record has gone since the classification.
+                #[cfg(feature = "level0-bound")]
+                crate::level0_bound::no_record_consider();
                 bump(&counters.suppressed);
                 #[cfg(feature = "level0-stats")]
                 self.level0_stat(heap, method, |s| s.suppressed += 1);

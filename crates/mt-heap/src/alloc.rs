@@ -318,6 +318,36 @@ impl Roots for Several<'_, '_> {
     }
 }
 
+// ADR-029 A.2 (`level0-bound`; slice WS-P7.1): the census's allocation mark.
+#[cfg(feature = "level0-bound")]
+impl Heap {
+    /// The census's allocation mark (ADR-029 A.2): the word index below which every object this
+    /// worker has allocated so far lies — the current frame's bump pointer —, or, with an open
+    /// attempt, the lowest bump pointer of the worker's allocation frames (an allocation outside
+    /// the attempt goes to the committed frame, below the attempt's chunk, and an object allocated
+    /// there must not read older than an activation entered in the attempt). Under a frame with
+    /// no chunk, or a collection that took the TLAB away, the active space's bump pointer, where
+    /// the next chunk will open. An older object can read fresh only by this over-admission: never
+    /// the reverse, which keeps the census a ceiling.
+    pub fn level0_bound_mark(&self) -> usize {
+        if self.collections_seen != self.shared.collections() {
+            return self.shared.active_space().top();
+        }
+        self.state
+            .frames
+            .iter()
+            .filter(|f| f.chunk.is_some())
+            .map(|f| f.top)
+            .min()
+            .unwrap_or_else(|| self.shared.active_space().top())
+    }
+
+    /// The word index of the object `oop` in the active space (ADR-029 A.2).
+    pub fn level0_bound_index(&self, oop: Oop) -> usize {
+        self.shared.index(oop)
+    }
+}
+
 /// The M1 allocation handle, kept as a thin view over the worker's [`Heap`] handle: bump
 /// allocation with the roots it was given traced by any collection it leads.
 pub struct Allocator<'h> {

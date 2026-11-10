@@ -21,6 +21,10 @@ commit-no-tick = []
 # caches' placement is decided by a measured collision rate; `manytalk --features barrier-stats`
 # reports them at exit under `MANYTALK_BARRIER_STATS`. `scripts/check.sh` lints it once.
 barrier-stats = []
+# ADR-029 A.2 (slice WS-P7.1): a measuring build, never shipped: the census's access events
+# (`bound`), which the barrier reports to `mt_interp::level0_bound` through a registered hook.
+# The default build compiles none of it. `scripts/check.sh` lints it.
+level0-bound = []
 
 [dependencies]
 mt-core = { path = "../mt-core" }

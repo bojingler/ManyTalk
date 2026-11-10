@@ -88,6 +88,10 @@ pub struct MethodCache {
     /// The index of each classified entry's record in the worker's predictor (slice WS-L1.2;
     /// allocated with `level0`), meaningful while the entry's byte is known.
     level0_record: Vec<u16>,
+    /// `level0-bound` (ADR-029 K row 6): the entries a candidate method was classified on
+    /// without a predictor record.
+    #[cfg(feature = "level0-bound")]
+    level0_no_record: Vec<bool>,
 }
 
 impl Default for MethodCache {
@@ -105,6 +109,8 @@ impl MethodCache {
             misses: 0,
             level0: Vec::new(),
             level0_record: Vec::new(),
+            #[cfg(feature = "level0-bound")]
+            level0_no_record: Vec::new(),
         }
     }
 
@@ -141,18 +147,42 @@ impl MethodCache {
         if !self.level0.is_empty() {
             self.level0[index] = crate::level0::SUMMARY_UNKNOWN;
         }
+        #[cfg(feature = "level0-bound")]
+        if let Some(flag) = self.level0_no_record.get_mut(index) {
+            *flag = false;
+        }
     }
 
     /// Empties the cache.
     pub fn clear(&mut self) {
         self.entries.iter_mut().for_each(|e| *e = None);
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
+        #[cfg(feature = "level0-bound")]
+        self.level0_no_record.fill(false);
     }
 
     /// Forgets every entry's Level 0 summary byte (ADR-028 R.1, the predictor's reset; slice
     /// WS-L2.3): each entry is classified again at its next `Level0` send, from a fresh record.
     pub(crate) fn level0_forget(&mut self) {
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
+        #[cfg(feature = "level0-bound")]
+        self.level0_no_record.fill(false);
+    }
+
+    /// `level0-bound` (ADR-029 K row 6): entry `index` holds a candidate method that was
+    /// classified without a predictor record.
+    #[cfg(feature = "level0-bound")]
+    pub(crate) fn level0_bound_no_record(&mut self, index: usize) {
+        if self.level0_no_record.is_empty() {
+            self.level0_no_record = vec![false; CACHE_SIZE];
+        }
+        self.level0_no_record[index] = true;
+    }
+
+    /// Whether entry `index` was classified without a predictor record (K row 6).
+    #[cfg(feature = "level0-bound")]
+    pub(crate) fn level0_bound_is_no_record(&self, index: usize) -> bool {
+        self.level0_no_record.get(index).copied().unwrap_or(false)
     }
 
     /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel arrays
@@ -496,6 +526,14 @@ impl Interpreter {
                 if byte == crate::level0::SUMMARY_UNKNOWN {
                     byte = self.level0_classify(heap, method, selector, key, index);
                 }
+                // ADR-029 K row 6 (`level0-bound`): a send of a candidate method left without a
+                // predictor record is a candidacy lost.
+                #[cfg(feature = "level0-bound")]
+                if byte & crate::level0::SUMMARY_CONSIDER == 0
+                    && self.cache.level0_bound_is_no_record(index)
+                {
+                    crate::level0_bound::no_record_send();
+                }
                 if byte & crate::level0::SUMMARY_CONSIDER != 0
                     && let Some(step) = self.level0_candidacy(
                         heap, process, site, method, selector, key, index, arity, byte,
@@ -520,6 +558,9 @@ impl Interpreter {
             Resolved::Marker(m) => m,
             Resolved::Primitive(id) => {
                 let entry = self.registry.entry(id);
+                // ADR-029 A.2 (`level0-bound`): `g` for a primitive an attempt cannot run.
+                #[cfg(feature = "level0-bound")]
+                crate::level0_bound::primitive(entry);
                 // ADR-022 C.4, B.2 (slice WS-L1.1): inside a speculative attempt a primitive runs
                 // only through its third column, and only when its row is admitted; any other
                 // ends the attempt before it runs.
@@ -610,7 +651,12 @@ impl Interpreter {
                 } else {
                     (false, 0)
                 };
+                // ADR-029 A.3 (`level0-bound`): the timed run's clock around the function.
+                #[cfg(feature = "level0-bound")]
+                let begun = crate::level0_bound::prim_begin();
                 let result = fun(self, heap, process, &call);
+                #[cfg(feature = "level0-bound")]
+                crate::level0_bound::prim_end(begun);
                 let method = self.scratch[mark];
                 // ADR-028 B.5 (slice WS-L2.1): a barrier of the chain met inside the function —
                 // a refusal meant for a transaction, a conflict, a retry, noted by the faults'
@@ -811,6 +857,9 @@ impl Interpreter {
         if M::SPECULATIVE {
             return self.level0_drop(heap, process, mt_process::DropCause::Exception);
         }
+        // ADR-029 A.2 (`level0-bound`): a signal.
+        #[cfg(feature = "level0-bound")]
+        crate::level0_bound::guard_event();
         let dnu = match require(self.selectors.does_not_understand, "doesNotUnderstand:") {
             Ok(s) => s,
             Err(e) => return Step::Error(e),

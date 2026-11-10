@@ -71,6 +71,17 @@ macro_rules! stat {
     };
 }
 
+/// Runs its statements in the `level0-bound` measuring build only ([`crate::bound`]; ADR-029
+/// A.2): the default build compiles none of them.
+macro_rules! bound {
+    ($($body:tt)*) => {
+        #[cfg(feature = "level0-bound")]
+        {
+            $($body)*
+        }
+    };
+}
+
 /// A token proving that the caller is a trusted runtime path (a primitive implementation or
 /// the interpreter reading its own structures). Application-level accesses never hold one, so
 /// a `Tag::RUNTIME` object is unreachable from bytecodes and reflection.
@@ -271,6 +282,20 @@ enum Admit {
     /// ([`AccessMode::read_shared`], [`AccessMode::write_shared`] and their unit forms), a
     /// stored reference validated for repeated sharing first (J.4).
     Shared,
+}
+
+/// A read the barrier admitted, for the census (ADR-029 A.2; `level0-bound` only).
+#[cfg(feature = "level0-bound")]
+#[inline]
+fn bound_read(heap: &Heap, tables: &SharedTables, ctx: &AuthorityContext, oop: Oop) {
+    crate::bound::note(heap, tables, Some(ctx), oop, crate::bound::Event::Read);
+}
+
+/// A store the barrier admitted, for the census (ADR-029 A.2; `level0-bound` only).
+#[cfg(feature = "level0-bound")]
+#[inline]
+fn bound_write(heap: &Heap, tables: &SharedTables, ctx: &AuthorityContext, oop: Oop) {
+    crate::bound::note(heap, tables, Some(ctx), oop, crate::bound::Event::Write);
 }
 
 /// The dispatch of ADR-002 on the H1 tag for an application-level access. `Ok(admit)` means the
@@ -694,6 +719,12 @@ pub fn resolve_object_in<M: AccessMode>(
             Err(_) => Err(AccessFault::Guard),
         };
     }
+    // ADR-029 A.2 (`level0-bound`): a bulk access of the whole object, reported whatever the
+    // verdict (a refusal signals, which sets `g` on every activation anyway).
+    bound!(match op {
+        Access::Read => bound_read(heap, tables, ctx, oop),
+        Access::Write => bound_write(heap, tables, ctx, oop),
+    });
     if !is_dynamic(tag) || ctx.permits(tag, op) {
         return match dispatch(mode, tables, ctx, tag, op, None) {
             Ok(_) | Err(Denied::Retry) => Ok(Resolution::Plain),
@@ -836,11 +867,17 @@ pub fn read_slot<M: AccessMode>(
         value: None,
     };
     match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
-        Admit::Owned => Ok(heap.slot(oop, index)),
+        Admit::Owned => {
+            bound!(bound_read(heap, tables, ctx, oop));
+            Ok(heap.slot(oop, index))
+        }
         // Shared storage (`var` class variables, class-side cells, `#globals` instances, a shared
         // region's objects): with `Plain` the versioned read under the slot's stripe, one
         // linearizable event (§3.3–3.4; D.2), inside an attempt its view (D.3).
-        Admit::Shared => read_shared_slot(mode, tables, heap, oop, index),
+        Admit::Shared => {
+            bound!(bound_read(heap, tables, ctx, oop));
+            read_shared_slot(mode, tables, heap, oop, index)
+        }
     }
 }
 
@@ -890,11 +927,15 @@ pub fn write_slot<M: AccessMode>(
     };
     match dispatch(mode, tables, ctx, tag, Access::Write, Some(at))? {
         Admit::Owned => {
+            bound!(bound_write(heap, tables, ctx, oop));
             mode.write_owned(tables, heap, location).map_err(denied)?;
             heap.set_slot(oop, index, value);
             Ok(())
         }
-        Admit::Shared => write_shared_slot(mode, tables, heap, location, value),
+        Admit::Shared => {
+            bound!(bound_write(heap, tables, ctx, oop));
+            write_shared_slot(mode, tables, heap, location, value)
+        }
     }
 }
 
@@ -977,6 +1018,13 @@ fn read_var_binding<M: AccessMode>(
     heap: &Heap,
     binding: Oop,
 ) -> Result<Oop, Denied> {
+    bound!(crate::bound::note(
+        heap,
+        tables,
+        None,
+        binding,
+        crate::bound::Event::Read
+    ));
     mode.read_shared(tables, heap, Location::Binding { binding })
         .map_err(denied)
 }
@@ -1019,6 +1067,13 @@ fn write_var_binding<M: AccessMode>(
     binding: Oop,
     value: Oop,
 ) -> Result<(), Denied> {
+    bound!(crate::bound::note(
+        heap,
+        tables,
+        None,
+        binding,
+        crate::bound::Event::Write
+    ));
     shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
     mode.write_shared(tables, heap, Location::Binding { binding }, value)
         .map_err(denied)
@@ -1143,8 +1198,12 @@ pub fn read_byte<M: AccessMode>(
     };
     let tag = heap.tag(oop);
     match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
-        Admit::Owned => Ok(heap.byte(oop, index)),
+        Admit::Owned => {
+            bound!(bound_read(heap, tables, ctx, oop));
+            Ok(heap.byte(oop, index))
+        }
         Admit::Shared => {
+            bound!(bound_read(heap, tables, ctx, oop));
             let unit = mode
                 .read_shared_unit(tables, heap, Location::byte_unit(oop, index))
                 .map_err(denied)?;
@@ -1179,11 +1238,13 @@ pub fn write_byte<M: AccessMode>(
     let location = Location::byte_unit(oop, index);
     match dispatch(mode, tables, ctx, tag, Access::Write, Some(at))? {
         Admit::Owned => {
+            bound!(bound_write(heap, tables, ctx, oop));
             mode.write_owned(tables, heap, location).map_err(denied)?;
             heap.set_byte(oop, index, value);
             Ok(())
         }
         Admit::Shared => {
+            bound!(bound_write(heap, tables, ctx, oop));
             let shift = byte_shift(index);
             mode.write_shared_unit(
                 tables,
@@ -1219,8 +1280,12 @@ pub fn read_word<M: AccessMode>(
     };
     let tag = heap.tag(oop);
     match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
-        Admit::Owned => Ok(heap.word(oop, index)),
+        Admit::Owned => {
+            bound!(bound_read(heap, tables, ctx, oop));
+            Ok(heap.word(oop, index))
+        }
         Admit::Shared => {
+            bound!(bound_read(heap, tables, ctx, oop));
             let location = Location::Slot {
                 object: oop,
                 slot: index,
@@ -1260,13 +1325,16 @@ pub fn write_word<M: AccessMode>(
     };
     match dispatch(mode, tables, ctx, tag, Access::Write, Some(at))? {
         Admit::Owned => {
+            bound!(bound_write(heap, tables, ctx, oop));
             mode.write_owned(tables, heap, location).map_err(denied)?;
             heap.set_word(oop, index, value);
             Ok(())
         }
-        Admit::Shared => mode
-            .write_shared_unit(tables, heap, location, u64::MAX, value)
-            .map_err(denied),
+        Admit::Shared => {
+            bound!(bound_write(heap, tables, ctx, oop));
+            mode.write_shared_unit(tables, heap, location, u64::MAX, value)
+                .map_err(denied)
+        }
     }
 }
 
@@ -1293,10 +1361,16 @@ pub fn read_bytes<'h, M: AccessMode>(
         value: None,
     };
     match dispatch(mode, tables, ctx, heap.tag(oop), Access::Read, Some(at))? {
-        Admit::Owned => Ok(Cow::Borrowed(heap.bytes(oop))),
-        Admit::Shared => shared_bytes(mode, tables, heap, oop)
-            .map(Cow::Owned)
-            .map_err(denied),
+        Admit::Owned => {
+            bound!(bound_read(heap, tables, ctx, oop));
+            Ok(Cow::Borrowed(heap.bytes(oop)))
+        }
+        Admit::Shared => {
+            bound!(bound_read(heap, tables, ctx, oop));
+            shared_bytes(mode, tables, heap, oop)
+                .map(Cow::Owned)
+                .map_err(denied)
+        }
     }
 }
 
