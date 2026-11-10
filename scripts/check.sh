@@ -80,6 +80,11 @@ step "Conformance-LevelZero under --level0=broad, both executors (ADR-028 N.5; s
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad --parallel \
     --filter Conformance-LevelZero
 
+step "the whole image suite, both executors, on the release binary (WS-K14; the suite's per-test limits need it)"
+cargo build --release -p manytalk
+./target/release/manytalk test --image target/check-level0/kernel.mtimage
+./target/release/manytalk test --image target/check-level0/kernel.mtimage --parallel
+
 step "conformance matrix check (with the staged-conformance statement's rows, ADR-021 A.2)"
 python3 tools/spec_matrix.py --check
 
