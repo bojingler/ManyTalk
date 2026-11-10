@@ -30,6 +30,11 @@ level0-trace = []
 # `MT_CACHE_SIMS=on`, every lookup also feeds tag-only simulations of B.5's candidate caches, whose
 # counts the report adds. The default build compiles none of it.
 placement = []
+# A measuring build, never shipped (ADR-029 A.2, A.3; slice WS-P7.1): the Level 0 levers' census
+# (`level0_bound`) over a flag-off reference run, its access events from the barrier and its
+# allocation mark from the heap; `manytalk --features level0-bound` reports under
+# `MANYTALK_LEVEL0_BOUND`. `scripts/check.sh` lints it.
+level0-bound = ["mt-authority/level0-bound", "mt-heap/level0-bound"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

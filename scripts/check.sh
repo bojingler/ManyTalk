@@ -30,6 +30,15 @@ cargo clippy -p mt-interp -p mt-facilities -p manytalk --all-targets \
     --features mt-interp/level0-trace,mt-facilities/level0-trace,manytalk/level0-trace \
     --quiet -- -D warnings
 
+step "cargo clippy --features level0-bound (ADR-029 A.2's measuring build, never shipped)"
+cargo clippy -p mt-heap -p mt-authority -p mt-interp -p manytalk --all-targets \
+    --features mt-heap/level0-bound,mt-authority/level0-bound,mt-interp/level0-bound,manytalk/level0-bound \
+    --quiet -- -D warnings
+
+step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
+cargo test -p mt-interp --lib --features mt-interp/level0-bound --quiet -- level0_bound
+cargo test -p manytalk --test level0_bound --features manytalk/level0-bound --quiet
+
 step "cargo clippy --features placement (ADR-025 H.4, H.5's measuring build, never shipped)"
 cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
     --features mt-heap/placement,mt-interp/placement,manytalk/placement --quiet -- -D warnings

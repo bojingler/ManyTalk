@@ -81,6 +81,9 @@ impl Interpreter {
             return Step::Error(e);
         }
         process.return_value(value);
+        // ADR-029 A.2 (`level0-bound`): the normal return, with the caller's next bytecode.
+        #[cfg(feature = "level0-bound")]
+        crate::level0_bound::on_return(self, heap, process, &f);
         match process.top_index() {
             None => self.finish(process, value),
             Some(below) => {
@@ -922,6 +925,9 @@ impl Interpreter {
         message: &str,
         completion: FaultCompletion,
     ) -> Step {
+        // ADR-029 A.2 (`level0-bound`): a signal sets `g` on every activation on the side stack.
+        #[cfg(feature = "level0-bound")]
+        crate::level0_bound::guard_event();
         // ADR-022 B.2 (slice WS-L1.1): a signal inside a speculative attempt drops it before the
         // exception exists; the inline send signals it at its position.
         if process.kind.is_shell() {

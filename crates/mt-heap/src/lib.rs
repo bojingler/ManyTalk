@@ -129,6 +129,8 @@ pub use alloc::{
 pub use census::{CollectionHooks, FIRST_CENSUSED_TAG, TagCensus};
 pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
 pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
+#[cfg(feature = "level0-bound")]
+pub use gc::LEVEL0_BOUND_IN_GC;
 pub use gc::{GcStats, RootSet, Roots};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};

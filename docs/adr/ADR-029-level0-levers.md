@@ -1116,3 +1116,112 @@ though the list of amendments above does not name one for this slice.
 increment comes before the resolution, and one that parks for a callee is asked and counted again.
 So the one-worker handshake reads 14 for its one chain, about the quanta its callee's loop takes.
 The old count did the same; the split changes no reading's sum.
+
+## Implementation notes of slice WS-P7.1 (ADR-029, 2026-11-10)
+
+**What was built.** The census of A.2, the Cargo feature `level0-bound`, never shipped: the module
+`mt_interp::level0_bound`, the barrier's access events (`mt_authority::bound`, a registered hook),
+the heap's allocation mark, the hooks in `exec`, `send`, `unwind`, `primitives::blocks` and
+`level0`'s predictor, the `manytalk` feature that reports as the command returns, and
+`tools/level0_bound.py` (`run`, A.4's programs; `report`, A.3's tables and rule). No Rust bench was
+needed (A.2 "if it needs it"): the controls and K1, K2 are doits in the tool, so that the census
+stays one tool. `scripts/check.sh` lints the feature, and runs the census's unit tests and its end
+to end test (`crates/manytalk/tests/level0_bound.rs`). The default build's machine code is the same:
+`__TEXT,__text` of main's and of this tree's binary, built from archives at paths of the same
+length, 3 318 524 bytes, SHA-256 of `otool`'s dump 229e4c13…, equal on d0b9922a against main's
+6e34711b, and on the merged tree d6f0cb2d against main's 57f653af (3 319 100 bytes, 9987f6c5…). The
+numbers are in `crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.3: the Level 0 levers'
+two-stage study".
+
+**How the extent is followed.** A record per activation is pushed at the first step after its frame
+appeared, by comparing the frames with the side stack by frame generation, so that every way a frame
+can appear is covered by one check; a normal return pops it from `return_from_top`, with `N` read
+from the caller's next bytecode there; a frame an unwind dropped is popped, never admitted, as stale
+(it has no `N`). A block counts as "by `value:`" when the `value` primitives (`blockValue`,
+`valueWithArguments:`) pushed its frame. The sides of A.2's rule that are the slice's:
+
+- `E`'s `w` and `o` are set by the object's word index against each record's mark, one binary search
+  finding the outermost record the object is older for, the bit applied lazily to that suffix (a
+  bit's start index kept on the top record, handed down at each pop): exactly the per-activation
+  rule of D79's third pass, and one search per access.
+- The mark is the worker's bump pointer in the current allocation frame, the lowest of its frames'
+  when an attempt is open (an allocation outside the attempt lands below the attempt's chunk), the
+  active space's top after a collection or with no chunk. Object placement can only make an older
+  object read fresh (a large object in a chunk of its own, above the mark), never the reverse, so
+  nothing under-admits; see the first answer below.
+- A primitive's row is `g` by `L0Class::of_entry` at the send, a signal at the signal's funnel
+  (`signal_class`, `doesNotUnderstand:`, `mustBeBoolean`), `thisContext` at its bytecode, a
+  non-local return on the activations above its home frame only.
+- A store or a read of a `var` binding, a region-0 object or a shared region is `s`; a `var`
+  class-side slot too, a sealed one nothing (ADR-022 B.2). A read of any other tag than the
+  process's home tag, tag 1 and the runtime's is `l`, on every activation, as A.2 lists `l`: read
+  from another subdivision of the process itself it over-admits only into `borrowed`, the one lever
+  that takes `l`. A store of any non-shared storage older than the extent is `w`.
+- A read of a captured variable from a context older than the extent is `o`, unless the block's
+  manifest names it an immutable binding (ADR-022 B.2's rule, `level0_outer_readable`); a captured
+  store into such a context is `w`. Without that test the block of `collect: [ :x | bench body: x
+  ]`, which reads the immutable `bench`, would be refused the lever designed for it.
+
+**The answers A.2 asks the slice for.**
+
+1. *After a collection during the extent everything older reads "fresh", which over-admits.*
+   Verified: a record keeps the collection count of its mark and reads every object fresh once the
+   count has moved (`a_collection_during_the_extent_over_admits`, end to end: a method that reads an
+   older object after `collectGarbage` keeps no `o`, its twin that does not collect gets `o`; the
+   record entered after the collection reads it older, as it is). The opposite outcome cannot occur:
+   a mark taken from a stale TLAB or the wrong space is prevented by the same count.
+2. *The fresh test*, the one thing that could under-admit: an object allocated inside the extent and
+   read there, also through a callee's accessor, never sets `o` on that activation
+   (`an_object_allocated_inside_the_extent_never_sets_o_on_that_activation`): the allocating method
+   keeps `E` empty of `o` and `w` while its accessors get them, and a `collect:`'s result Array is
+   older for its `at:put:` (`w`) and fresh for the `collect:` (the test asserts `w` alone there: the
+   receiver's own reads are not what it is about). The block's `N` is `store`.
+3. *`Dup` and a `Jump` followed*, checked end to end
+   (`a_jump_is_followed_and_a_dup_counts_as_temp`).
+
+**Readings the ADR leaves open** (each stated so that a reader can undo it, and the rule's verdict
+does not depend on any of them):
+
+- `N` for a root activation (no caller): `root`, admitted by no lever. A root is no send, and
+  counting it as `temp` would admit a process's whole run; `pure`'s row counts it, for information.
+- `N` under a native frame's return: `temp` (A.2's unlisted shape). `JumpBackward`: `temp`.
+  `CreateBlock`: `push`. `ReturnNonLocal`: `ret` ("returned at once"; ADR-022 E.1 row 9 resolves
+  it). A store into an outer temporary or a global: `temp`.
+- `borrowed`: A.2's table gives no `N` set for its added row, and the sentence on `seen` and `ret`
+  is general: read as `temp`, `push`, `drop`, with `borrowed-any-n` printed for information; the two
+  differ by 0.12 of a point at most on the verdict programs (3 points on the fixpoint).
+- `heap-owned`: `o` admitted for every `N` of `heap-blocks` and for a block as well as a method:
+  K3's body is a block reading each element, so the lever's own target needs it. Over-admits.
+- A block not evaluated by `value:` (a handler block, a cleanup block, a process's root block) has
+  no record, so that its callees simply belong to the nearest record below it.
+
+**π.** One timed run per verdict program, in one hold (the slice's only one, the integrator's
+approval; 02:47:06 to 02:50:01, both lock files, 60 s of quiet readings, none marked): the suite
+0.111 (30.4 s), the soak's selection 0.280 (2.1 s). A clock around every primitive would slow the
+run and put part of the clock inside `π`, so the build raises two relaxed flags (inside a
+primitive's function, inside a collection) and a sampling thread reads them about 6 500 times a
+second; `π` is the share of samples with either flag, a collection counted once even inside a
+primitive.
+
+**K row 6** is reported as two cases, the literal one and its neighbour (`RESULTS.md`): (a) a
+candidate method classified without a record, (b) a record replaced after the classification. The 1
+% bar is reached by (a) on no corpus program (0.32 % of the suite's candidacies, 0.09 % of the
+soak's, 0.00 % of the fixpoint's under `broad`) and by (b) on the suite (2.79 %) and the fixpoint
+(18.58 %). On the kernel doits (a) reads 7.8 to 16.7 %, the constant 147 sends of
+`OrderedCollection>>at:` in the doit's own class definition and in-image compilation. No fix here.
+
+**The verdict** by A.3's rule as it reads (the value of `1 / (1 − f − π)`, suite then soak, closed
+only below 1.10 on both): `heap` 2.16, 4.67; `heap-blocks` 2.55, 5.03; `owned` 3.64, 10.21;
+`heap-owned` 4.39, 20.58; `borrowed` 2.15, 4.74. **No lever closes.** Stage 2 (WS-P7.4) therefore
+decides every lever, as A.3 said beforehand it probably would.
+
+**Departures.** None from the rules or the thresholds. Findings for the next slices:
+
+- A kernel's census reading is a ceiling and not a prediction: C1 (`inject:into:`) reads
+  `heap-blocks` 0.988 because a block's result carried by a temporary counts as `temp` whatever
+  later happens to it, A.2's explicit over-admission; C3 reads 0.015. The controls' "within 1.1×" is
+  stage 2's reading.
+- The suite's `W` moves by 0.014 % between identical runs (its tests that wait on the clock); every
+  other program agrees to the step between runs.
+- The measuring binary's report names no method for the no-record sends; the 147 were named by a
+  scratch diagnostic, not committed.

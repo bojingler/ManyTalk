@@ -242,6 +242,9 @@
 
 mod barrier;
 pub mod batch;
+/// The census's access events (ADR-029 A.2; slice WS-P7.1), `level0-bound` only.
+#[cfg(feature = "level0-bound")]
+pub mod bound;
 pub mod boundary;
 mod context;
 pub mod fresh;

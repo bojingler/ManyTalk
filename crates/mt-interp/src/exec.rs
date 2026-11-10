@@ -115,6 +115,9 @@ pub(crate) fn step<M: Mode>(
     if M::CHAIN && !process.level0_chain_open() {
         return Step::ModeSwitch;
     }
+    // ADR-029 A.2 (`level0-bound`): the census's step (before `Process.steps` advances).
+    #[cfg(feature = "level0-bound")]
+    crate::level0_bound::step(interp, heap, process);
     process.steps += 1;
     match process.state {
         ProcessState::Finished(v) => return Step::Done(v),
@@ -428,6 +431,13 @@ fn exec<M: Mode>(
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
                     {
+                        // ADR-029 A.2 (`level0-bound`): a `var` class-side slot is shared.
+                        #[cfg(feature = "level0-bound")]
+                        crate::level0_bound::note_class_side(interp.is_sealed_class_side_slot(
+                            heap,
+                            frame.receiver,
+                            n as usize,
+                        ));
                         // B.10 (WS-T1.3): code modification may rebind a sealed class-side slot,
                         // which this load reads without a send, so inside an attempt the code
                         // epoch is compared first — at every class-side read, a `var` slot's
@@ -486,6 +496,14 @@ fn exec<M: Mode>(
         }
         I::PushOuterTemporary { level, index } => {
             let ctx = interp.outer_context(heap, &frame, level)?;
+            // ADR-029 A.2 (`level0-bound`): a mutable cell of a context older than the extent is
+            // `o` for the activations it is older for; a manifest-named immutable binding is free.
+            #[cfg(feature = "level0-bound")]
+            {
+                let readable =
+                    interp.level0_outer_readable(heap, process, &frame, ctx, level, index);
+                crate::level0_bound::outer_read(heap, process, ctx, readable);
+            }
             // ADR-022 B.2 (slice WS-L1.1): inside a speculative attempt an outer temporary is
             // read only from a context the attempt materialised, or as an immutable binding the
             // block's manifest names (a block argument admitted by its manifest, C.1); a mutable
@@ -591,6 +609,9 @@ fn exec<M: Mode>(
             if let Some(e) = level0_barrier::<M>(interp, heap, process) {
                 return Ok(e);
             }
+            // ADR-029 A.2 (`level0-bound`): `g` on every activation on the side stack.
+            #[cfg(feature = "level0-bound")]
+            crate::level0_bound::guard_event();
             let ctx = interp.materialise(heap, process, fi)?;
             process.stack.push(ctx);
             Ok(Exec::Next)
@@ -651,6 +672,9 @@ fn exec<M: Mode>(
                                 FaultCompletion::Discard,
                             )));
                         }
+                        // ADR-029 A.2 (`level0-bound`): a store into a `var` class-side slot is `s`.
+                        #[cfg(feature = "level0-bound")]
+                        crate::level0_bound::note_class_side(false);
                         // Class-side state is shared storage (ADR-011 E.3): the stored value
                         // must be admissible for repeated sharing.
                         if let Err(f) =
@@ -742,6 +766,9 @@ fn exec<M: Mode>(
             let pops = matches!(instruction, I::PopStoreOuterTemporary { .. });
             let value = peek(process)?;
             let ctx = interp.outer_context(heap, &frame, level)?;
+            // ADR-029 A.2 (`level0-bound`): a store into a context older than the extent.
+            #[cfg(feature = "level0-bound")]
+            crate::level0_bound::outer_write(heap, process, ctx);
             let slot = context::NAMED_SLOTS + index as usize;
             // C.3: a store into an older `Context` — the defining context of the `atomic:` block
             // or of a block created before the attempt — is undo-logged like an object slot,
@@ -1043,11 +1070,18 @@ fn exec<M: Mode>(
             }
             let value = pop(process)?;
             match interp.home_status(heap, process, frame.home)? {
-                HomeStatus::Live(home) => Ok(Exec::Control(interp.unwind(
-                    heap,
-                    process,
-                    Pending::Return { home, value },
-                ))),
+                HomeStatus::Live(home) => {
+                    // ADR-029 A.2 (`level0-bound`): the activations above the home are left.
+                    #[cfg(feature = "level0-bound")]
+                    if let Some(index) = process.live_index(home) {
+                        crate::level0_bound::non_local_return(process, index);
+                    }
+                    Ok(Exec::Control(interp.unwind(
+                        heap,
+                        process,
+                        Pending::Return { home, value },
+                    )))
+                }
                 // ADR-022 B.2: a non-local return whose home lies outside the attempt is a guard.
                 HomeStatus::Dead | HomeStatus::Foreign if M::SPECULATIVE => Ok(Exec::Control(
                     interp.level0_drop(heap, process, mt_process::DropCause::Guard),
@@ -1101,6 +1135,9 @@ fn must_be_boolean<M: Mode>(
         let _ = value;
         return interp.level0_drop(heap, process, mt_process::DropCause::Exception);
     }
+    // ADR-029 A.2 (`level0-bound`): a signal.
+    #[cfg(feature = "level0-bound")]
+    crate::level0_bound::guard_event();
     let selector = match require(interp.selectors.must_be_boolean, "mustBeBoolean") {
         Ok(s) => s,
         Err(e) => return Step::Error(e),

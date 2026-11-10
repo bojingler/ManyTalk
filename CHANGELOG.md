@@ -20,6 +20,14 @@ from 0.1.0 on.
   any number exists; a lever that pays only on its own kernels deferred and re-measured later with
   a larger corpus; the idle limits of 2 % standing; 0.4.0 if a lever is kept, in place under
   `--level0=broad`, and no release otherwise.
+- The census of the Level 0 levers' study (slice WS-P7.1, ADR-029 A.2 to A.4, A.7, K row 6): the
+  never-shipped build `level0-bound` and `tools/level0_bound.py`, which read per activation its
+  steps, its effect bits and the next bytecode's class over the suite, the soak's selection, the
+  fixpoint, the controls and two target kernels, and A.3's rule: ceilings in steps, never elapsed
+  time. No lever is closed, so the eager prototype (WS-P7.4) decides every lever. K row 6's
+  no-record candidacies are reported as two cases, a method classified without a predictor record
+  (0.32 % of the suite's candidacies) and a record replaced later (2.79 % of the suite's, 18.6 % of
+  the fixpoint's); nothing is fixed here.
 
 ### Changed
 

@@ -172,6 +172,8 @@ pub mod executor;
 pub mod families;
 mod invocations;
 pub mod level0;
+#[cfg(feature = "level0-bound")]
+pub mod level0_bound;
 pub mod level0_chain;
 pub mod level0_predictor;
 #[cfg(feature = "level0-stats")]

@@ -98,5 +98,7 @@ fn main() -> ExitCode {
     placement::report_from_env(&args.join(" "));
     #[cfg(feature = "level0-trace")]
     mt_interp::level0_trace::finish();
+    #[cfg(feature = "level0-bound")]
+    mt_interp::level0_bound::report_from_env(&args.join(" "));
     code
 }
