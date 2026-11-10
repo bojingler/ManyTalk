@@ -57,6 +57,11 @@ from 0.1.0 on.
   D85 ([ADR-031](docs/adr/ADR-031-collector-evidence.md)): what they share, what decides each
   difference, and one shared evidence round, simple code samples first, read per sample. Documentation
   only.
+- The runtime option `--heap-limit SIZE` (ADR-031 J.2, slice WS-K15; `run`, `test`, `serve`, `verify
+  --fixpoint`): the heap held at `64M`, `2G`, its collection threshold there from the start and
+  allocation bounded by it, off by default. A limit below what the image needs is a usage error
+  naming the image's size. A limit reached is what heap exhaustion is today: under a lease
+  `ResourceExhausted`, in plain code the existing fatal error, never a panic.
 
 ### Changed
 

@@ -390,10 +390,14 @@ reaches `HeapConfig`.
   where `reserve_after_collecting` and the threshold rule read `max_words`, with `initial_words` set
   to the limit; the load path, whose threshold today is `max(capacity, top × 2)`, takes it too.
 - **At the limit.** A request that does not fit under the limit leads today's collection, the forced
-  collection of both records. If it still does not fit: `AllocError::OutOfMemory`,
-  `AllocFault::HeapExhausted`, and the send signals `ResourceExhausted`, with settlement and
-  rollback still progressing without general allocation (§27.6.8). That path exists today at the 2
-  GiB reservation; the limit makes it reachable at a chosen size and adds none.
+  collection of both records. If it still does not fit: `AllocError::OutOfMemory`, and from there
+  the two cases of today's code, which the limit makes reachable at a chosen size and to which it
+  adds nothing (amended at WS-K15, the integrator's ruling). **Under a selected allocation lease**:
+  `AllocFault::HeapExhausted`, and the send signals `ResourceExhausted` (ADR-018 C.6), with
+  settlement and rollback still progressing without general allocation (§27.6.8). **In plain
+  code** — a primitive outside a lease, or a bytecode's own allocation such as a block closure —:
+  the fatal `VmError::Allocation(OutOfMemory)`, exit status 1 with the existing message, never a
+  panic. A run's failure does not change meaning because a limit was given.
 - **The threshold rule.** Under the option every branch of the rule leaves the threshold at the
   limit, since `target.min(limit).max(capacity)` is the limit: `busy` and the worker count have no
   effect, so a cell is held at a chosen heap and worker count. Without it the rule runs as today.
@@ -404,9 +408,11 @@ reaches `HeapConfig`.
   rows at two layouts as for any change to a shipped binary. A listing proves nothing here
   (ADR-030A's fact 11).
 - **Tests.** Parsing and each usage error, before and after the command; the threshold held across
-  collections at 1 and 15 workers, `busy` or not; a limit reached giving `ResourceExhausted` and
-  not a panic, in plain code, inside an attempt and across a settlement (§27.6.8); a collection with
-  live data near the limit and adversarial chunk tails completing; a limit below the image.
+  collections at 1 and 15 workers, `busy` or not; a limit reached under a lease giving
+  `ResourceExhausted`, and in plain code, inside an attempt and for a bytecode allocation the
+  existing fatal error, neither a panic (amended at WS-K15); a settlement inside the limit still
+  progressing (§27.6.8); a collection with live data near the limit and adversarial chunk tails
+  completing; a limit below the image.
 - **Documents.** The CLI's usage text; `docs/getting-started.md` beside the runtime options;
   `docs/development.md`'s `manytalk run` row; rustdoc of `HeapConfig`; `CHANGELOG.md`.
 
@@ -568,3 +574,73 @@ hold. U4, the spike read first and its limit the owner's (E step 3, L). U5, a sa
 its reading, and the fixed `Safe` list (L, E step 4). U6, I.3's three axes and a lower bound. U7,
 `gc-log` (I.1). U8, G.5's contrasts. U9, rungs split and not accumulating. U10, B rows 4 and 6. U11,
 the composition unsized. U12, question 2 holds step 4, D85's answer stated, the fault spike kept.
+
+## Implementation notes of slice WS-K15 (ADR-031 J.2, 2026-11-10)
+
+**What was built.** `--heap-limit SIZE` for `run`, `test`, `serve` and `verify --fixpoint`, before
+or after the command, under both executors (`cli::parse_heap_limit`,
+`RuntimeOptions::heap_limit_words`).
+`HeapConfig::limit_words: Option<usize>`, `None` by default, and `HeapConfig::limited(words)`:
+the limit, `initial_words` at it, `max_words` twice it. `SharedHeap::allocation_bound`, the limit
+or else the reservation, is what `reserve_after_collecting` and the threshold rule read. The rule
+moved unchanged into `SharedHeap::threshold_after`, where a test reaches every branch.
+
+**The form.** `SIZE` is a positive integer of digits with `K`, `M` or `G`, upper case, powers of
+1 024. A bare number, another unit, zero, a missing value and 32 GiB or more are usage errors, exit
+status 2. So is the option before `build`, as `--level0` is; after `build` it is an unknown option.
+
+**The margin (the brief's point 1): neither of the two named, a third way, which the integrator
+accepted.** Twice `SIZE` is not a bound. A fixed margin cannot be sized either: attempt labels are
+unbounded, each may cost a whole copy chunk, and the slice's adversarial test holds 200 labels whose
+chunks alone would take 409 600 words of a 131 072-word reservation. An `OutOfMemory` cannot take the panic's
+place, since a copy cannot stop half way and a check before it would refuse a heap of mostly
+garbage. So under a limit the copier spends its chunk tails from a budget (`Copier::tail_budget`,
+`Copier::chunk_for`): it starts as the reservation less the from-space's carved words, each chunk
+opened pays its tail beyond its first object, and a chunk the budget cannot pay is exactly its
+object's size. The first objects are distinct objects of the from-space, so a copy carves at most
+the from-space's words plus the budget, the reservation: the `.expect` is unreachable at any limit,
+with no margin. The default path changes by one branch where a chunk opens, and its chunks are
+today's. Negative control: with the budget made unbounded the adversarial test panics at that
+`.expect`.
+
+**The load (the brief's point 2).** The signature that changed is `Heap::load_configured(bytes,
+HeapConfig)`: it was Windows' alone and is now every platform's, the one body of the load, reading
+the base, reservation, initial threshold and limit from the configuration. `Heap::load_with(bytes,
+base, max_words)` keeps its signature as a wrapper over it, so its callers do not change, and the
+thread-local `LoadSemispaces`, which only carried the kind into `load_with`, is gone. `mt_boot`'s
+`open_image_with` and `open_image_bytes_with` and the `placement` build's `open_image_with` follow,
+and `Session::open_with` opens through `heap_config()` on every platform. A new test reads the
+opened heap's threshold, with the limit and without one.
+
+**A limit below the image.** `ImageError::BelowHeapLimit` carries both sizes, in two places: before
+the copy, when the saved words reach the reservation, and after it, when the relocated words reach
+the limit. `Session::open_with` answers `OpenError`, whose exit status is 2 for this case alone.
+
+**`test` and `verify --fixpoint` (the brief's point 3).** Each reads the option through
+`Session::open_with`. An integration test ends each command with a limit below the image, status 2
+and the image's size named, and `test` also passes under a limit it fits. By hand `--heap-limit 64M
+verify corpus <image> --fixpoint --package Kernel-Objects` gave 0 differences.
+
+**Departures.**
+
+- J.2's "That path exists today" holds under a lease only; the sentence and the test list are
+  amended above (the integrator's ruling: option (c)). No new path was built.
+- J.2's guard rows at two layouts are not run in this slice (the integrator's ruling): the change
+  is off by default and in slow paths only, WS-P7.2 showed those rows move by more than this could
+  through code layout alone, and the owner has said old-collector testing may wait while the new
+  one is built. The next baseline reads them.
+
+**An observation, not a change.** Heap exhaustion in plain code is fatal today, with or without a
+limit: `primitive_error` leaves `VmError::Allocation(OutOfMemory)` a `Step::Error`, and a bytecode's
+allocation is the same. Only a lease has the path to `ResourceExhausted`. A later slice can take
+this up if the collector work needs it.
+
+**Findings.**
+
+- Live data is what the limit bounds only up to chunk tails: allocation stops when the carved words
+  reach the limit, and tails count. A heap whose copy leaves many tails meets `OutOfMemory` with
+  less live data than `SIZE`; J.2's "not a target live size" covers it, and rung 1's readings of
+  a held heap should take the live words from the collection records.
+- A sweep of the debug binary from 12 784 KiB to 32 MiB, in steps of 16 KiB near the image's
+  13.1 MB, running an evaluation, an allocating loop under the reference executor and four workers,
+  and a test class, gave exit status 0, 1 or 2 throughout and no panic.

@@ -51,8 +51,7 @@ use std::time::{Duration, Instant};
 
 use mt_boot::{
     BootOptions, ImageView, InspectError, LiveError, LiveWarning, OpenedImage,
-    compile_doit_into_image,
-    doit_warnings_in_image, image_flags, plan_corpus,
+    compile_doit_into_image, doit_warnings_in_image, image_flags, plan_corpus,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::layout::special_objects;

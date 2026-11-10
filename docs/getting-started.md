@@ -161,6 +161,19 @@ per process from its start, so that on a machine with little memory a few such p
 can reach the commit limit. `run`, `test`, `serve` and `verify --fixpoint` take it, before the
 command or after it, `build` does not; it is off by default, and the macOS build does not know it.
 
+The runtime option `--heap-limit SIZE` (ADR-031 J.2) holds a run's heap at a chosen size, `64M` or
+`2G` (a positive integer with `K`, `M` or `G`, powers of 1 024, below 32 GiB), to see how a program
+behaves with that much memory or to test the collector. The heap collects when it reaches the limit
+and no later, and may hold no more. `run`, `test`, `serve` and `verify --fixpoint` take it, before
+the command or after it, `build` does not; it is off by default. A limit below what the image needs
+stops the command with the image's size. What still does not fit after a collection ends as heap
+exhaustion always does: `ResourceExhausted` under an allocation lease, and otherwise a fatal error,
+exit status 1:
+
+```sh
+target/release/manytalk run --heap-limit 64M --eval '3 + 4'
+```
+
 ## 4. Change the corpus
 
 Every class is one Tonel file (`corpus/<Package>/<Class>.class.st`): an optional class comment as

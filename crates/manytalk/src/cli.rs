@@ -556,8 +556,7 @@ fn parse_runtime_flag(
         // ADR-031 J.2 (slice WS-K15): the session's heap held at SIZE, handed to the image's load
         // (`Session::open_with`, `RuntimeOptions::heap_config`).
         "--heap-limit" => {
-            runtime.heap_limit_words =
-                Some(parse_heap_limit(&value(args, i, "--heap-limit")?)?);
+            runtime.heap_limit_words = Some(parse_heap_limit(&value(args, i, "--heap-limit")?)?);
         }
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
@@ -1818,18 +1817,18 @@ mod tests {
     #[test]
     fn heap_limit_usage_errors_before_and_after_the_command() {
         for size in [
-            "64",                     // a bare number
-            "64T",                    // another unit
-            "64k",                    // the units are upper case
+            "64",  // a bare number
+            "64T", // another unit
+            "64k", // the units are upper case
             "64m",
             "64MB",
-            "0K",                     // zero
+            "0K", // zero
             "0G",
-            "32G",                    // the reservation would not fit
+            "32G", // the reservation would not fit
             "33554432K",
-            "99999999999999999G",     // overflows
-            "G",                      // no digits
-            "+64M",                   // digits only
+            "99999999999999999G", // overflows
+            "G",                  // no digits
+            "+64M",               // digits only
             "-1M",
             "1.5G",
             " 64M",
@@ -1840,7 +1839,14 @@ mod tests {
                 vec!["run", "--eval", "3", "--heap-limit", size],
                 vec!["test", "--heap-limit", size],
                 vec!["--heap-limit", size, "serve"],
-                vec!["verify", "corpus", "k.mtimage", "--fixpoint", "--heap-limit", size],
+                vec![
+                    "verify",
+                    "corpus",
+                    "k.mtimage",
+                    "--fixpoint",
+                    "--heap-limit",
+                    size,
+                ],
             ] {
                 let error = parse(&args(&words)).unwrap_err();
                 assert!(error.contains("is not a heap limit"), "{words:?}: {error}");
@@ -1857,11 +1863,27 @@ mod tests {
         );
         // `build` takes no runtime option, before the command as after it.
         assert_eq!(
-            parse(&args(&["--heap-limit", "64M", "build", "corpus", "-o", "k"])).unwrap_err(),
+            parse(&args(&[
+                "--heap-limit",
+                "64M",
+                "build",
+                "corpus",
+                "-o",
+                "k"
+            ]))
+            .unwrap_err(),
             "`--heap-limit` is not a build option (ADR-031 J.2)"
         );
         assert_eq!(
-            parse(&args(&["build", "corpus", "-o", "k", "--heap-limit", "64M"])).unwrap_err(),
+            parse(&args(&[
+                "build",
+                "corpus",
+                "-o",
+                "k",
+                "--heap-limit",
+                "64M"
+            ]))
+            .unwrap_err(),
             "unknown build option `--heap-limit`"
         );
     }

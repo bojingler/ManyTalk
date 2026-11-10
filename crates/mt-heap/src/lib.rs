@@ -363,7 +363,9 @@ impl SharedHeap {
             "a semispace must fit below SPACE_STRIDE"
         );
         assert!(
-            config.limit_words.is_none_or(|limit| limit <= config.max_words),
+            config
+                .limit_words
+                .is_none_or(|limit| limit <= config.max_words),
             "a heap limit must fit the reservation"
         );
         assert!(config.workers > 0, "at least one worker");
@@ -1723,6 +1725,239 @@ mod tests {
         assert!(heap.capacity_words() <= budget);
         done.store(true, Ordering::Release);
         worker.join().unwrap();
+    }
+
+    /// ADR-031 J.2: under a heap limit every branch of the threshold rule leaves the threshold at
+    /// the limit, whatever the worker count and `busy`; without one the rule is today's.
+    #[test]
+    fn the_threshold_rule_is_inert_under_a_heap_limit() {
+        let limit = 1 << 12;
+        let limited = Heap::new(HeapConfig::limited(limit));
+        for workers in [1, 15] {
+            for busy in [false, true] {
+                for used in [0, limit / 4, limit / 2, limit / 2 + 1, limit, 2 * limit] {
+                    assert_eq!(
+                        limited.shared().threshold_after(limit, used, busy, workers),
+                        limit,
+                        "used {used}, busy {busy}, {workers} workers"
+                    );
+                }
+            }
+        }
+        let default = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let rule = |capacity, used, busy, workers| {
+            default
+                .shared()
+                .threshold_after(capacity, used, busy, workers)
+        };
+        assert_eq!(
+            rule(1 << 12, 3000, false, 1),
+            1 << 13,
+            "survivors above half"
+        );
+        assert_eq!(rule(1 << 12, 5000, false, 1), 10_000, "twice the survivors");
+        assert_eq!(rule(1 << 12, 100, true, 15), 1 << 13, "busy doubles it");
+        assert_eq!(rule(1 << 12, 100, true, 1), 1 << 12, "one worker's budget");
+        assert_eq!(rule(1 << 12, 100, false, 15), 1 << 12, "not busy");
+        assert_eq!(rule(1 << 15, 1 << 15, false, 1), 1 << 16, "capped at max");
+    }
+
+    /// ADR-031 J.2: the threshold starts at the limit and stays there across collections forced
+    /// by a full space, survivors above half of it, at 1 and 15 workers.
+    #[test]
+    fn a_heap_limit_holds_the_threshold_across_collections_at_1_and_15_workers() {
+        for workers in [1, 15] {
+            let limit = 1 << 14;
+            let mut heap = Heap::new(HeapConfig {
+                workers,
+                ..HeapConfig::limited(limit)
+            });
+            assert_eq!(heap.capacity_words(), limit, "from the start");
+            let class = heap.classes_mut().define(record()).unwrap();
+            let mut roots = RootSet::new();
+            for _ in 0..3500 {
+                let o = heap_alloc(&mut heap, &mut roots, class);
+                roots.push(o);
+            }
+            assert!(3500 * 3 > limit / 2, "survivors above half of the limit");
+            let mut garbage = RootSet::new();
+            while heap.stats().collections < 6 {
+                let live = roots.len();
+                assert_eq!(live, 3500);
+                let w = heap.worker();
+                let mut holders: [&mut dyn Roots; 2] = [&mut roots, &mut garbage];
+                heap.allocator(w, &mut holders)
+                    .alloc(AllocRequest::pointers(class, 1))
+                    .unwrap();
+                assert_eq!(heap.capacity_words(), limit, "{workers} workers");
+            }
+            assert_eq!(heap.config().limit_words, Some(limit));
+            assert_eq!(heap.config().max_words, 2 * limit);
+        }
+    }
+
+    /// ADR-031 J.2: allocation occupies at most the limit: a request that does not fit after the
+    /// collection it leads is `OutOfMemory`, the limit bounding it where the reservation would not
+    /// have, and a heap that has dropped its survivors allocates again.
+    #[test]
+    fn a_heap_limit_bounds_allocation_and_answers_out_of_memory() {
+        let limit = 1 << 14;
+        let mut heap = Heap::new(HeapConfig::limited(limit));
+        let w = heap.worker();
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let error = loop {
+            match heap.alloc(w, &mut roots, AllocRequest::pointers(class, 100)) {
+                Ok(o) => roots.push(o),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(
+            error,
+            AllocError::OutOfMemory {
+                requested_words: 102,
+                capacity_words: limit
+            }
+        );
+        assert!(heap.stats().collections >= 1, "a collection was led first");
+        assert!(roots.len() * 102 <= limit, "{} survivors", roots.len());
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.len(o), 100, "survivor {i}");
+        }
+        roots.clear();
+        // Larger than the limit, smaller than the reservation.
+        let error = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(class, limit + 100))
+            .unwrap_err();
+        assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
+        heap.alloc(w, &mut roots, AllocRequest::pointers(class, 100))
+            .unwrap();
+        assert_eq!(heap.capacity_words(), limit);
+    }
+
+    /// ADR-031 J.2 (slice WS-K15's tail budget): live data near the limit in the shapes that waste
+    /// the most in a copy. 200 attempt labels hold one small object each, in chunks of the 15
+    /// workers' 273 words but a 2 048-word copy chunk each: the naive copy carves 409 600 words, a
+    /// reservation of 131 072 at twice the limit. Objects of half a copy chunk and one word,
+    /// dedicated with no tail in the from-space, each waste half a chunk. The copy completes
+    /// within the reservation, keeps every object and repeats.
+    #[test]
+    fn a_copy_near_the_heap_limit_with_adversarial_chunk_tails_completes() {
+        let limit = 1 << 16;
+        let mut heap = Heap::new(HeapConfig {
+            workers: 15,
+            ..HeapConfig::limited(limit)
+        });
+        let w = heap.worker();
+        let class = heap.classes_mut().define(record()).unwrap();
+        let copy_chunk = space::copy_chunk_words_for(heap.config().max_words);
+        assert_eq!(copy_chunk, 2048);
+        let mut roots = RootSet::new();
+        for label in 1..=200_i64 {
+            let id = mt_core::AttemptId(label as u64);
+            heap.begin_attempt(w, id);
+            let o = heap
+                .alloc(w, &mut roots, AllocRequest::pointers(class, 4))
+                .unwrap();
+            heap.set_slot(o, 0, Oop::small_integer(label).unwrap());
+            roots.push(o);
+            heap.end_attempt(w, id).unwrap();
+        }
+        let half_and_one = copy_chunk / 2 + 1 - HEADER_WORDS;
+        for i in 0..10_i64 {
+            let o = heap
+                .alloc(w, &mut roots, AllocRequest::pointers(class, half_and_one))
+                .unwrap();
+            heap.set_slot(o, 0, Oop::small_integer(1000 + i).unwrap());
+            roots.push(o);
+        }
+        assert_eq!(heap.stats().collections, 0);
+        let carved = heap.used_words();
+        assert!(carved > limit * 9 / 10 && carved < limit, "{carved} words");
+        for round in 0..3 {
+            heap.collect(&mut [&mut roots]);
+            let to = heap.shared().active_space();
+            assert!(to.top() <= heap.config().max_words, "round {round}");
+            assert_eq!(heap.capacity_words(), limit, "round {round}");
+            for (i, &o) in roots.iter().enumerate() {
+                let expected = if i < 200 {
+                    1 + i as i64
+                } else {
+                    800 + i as i64
+                };
+                assert_eq!(
+                    heap.slot(o, 0),
+                    Oop::small_integer(expected).unwrap(),
+                    "round {round}, root {i}"
+                );
+                assert_eq!(heap.len(o), if i < 200 { 4 } else { half_and_one });
+            }
+        }
+    }
+
+    /// ADR-031 J.2, brief point 2: `Heap::load_configured` carries the limit: the opened heap's
+    /// threshold is the limit from the start, a default load's is today's `max(capacity, top ×
+    /// 2)`, and an image the limit leaves no room is refused, naming both sizes.
+    #[test]
+    fn a_loaded_heap_is_held_at_its_limit_and_refused_below_its_image() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        for _ in 0..1500 {
+            let o = heap_alloc(&mut heap, &mut roots, class);
+            roots.push(o);
+        }
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let default = Heap::load_with(&image, HeapConfig::default().base, 1 << 20).unwrap();
+        let top = default.heap.used_words();
+        assert_eq!(
+            default.heap.capacity_words(),
+            HeapConfig::default().initial_words.max(top * 2)
+        );
+        assert_eq!(default.heap.config().limit_words, None);
+        let limit = 1 << 14;
+        let loaded = Heap::load_configured(
+            &image,
+            HeapConfig {
+                base: HeapConfig::default().base + (1 << 40),
+                ..HeapConfig::limited(limit)
+            },
+        )
+        .unwrap();
+        assert_eq!(loaded.heap.capacity_words(), limit, "held from the start");
+        assert_eq!(loaded.heap.config().limit_words, Some(limit));
+        assert_eq!(loaded.heap.config().max_words, 2 * limit);
+        // 1 500 objects of three words: 4 000 passes the reservation and fails on the words it
+        // occupies once loaded, 1 000 fails before anything is copied.
+        for small in [4000, 1000] {
+            match Heap::load_configured(&image, HeapConfig::limited(small)) {
+                Err(ImageError::BelowHeapLimit {
+                    limit_words,
+                    image_words,
+                }) => {
+                    assert_eq!(limit_words, small);
+                    assert!(image_words >= 4500, "{image_words}");
+                }
+                Err(other) => panic!("limit {small}: {other}"),
+                Ok(_) => panic!("limit {small} opened"),
+            }
+        }
+        let error = Heap::load_configured(&image, HeapConfig::limited(1000))
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("below what the image needs"));
+        // Just above what the image occupies it opens.
+        let above = loaded.heap.used_words() + 8;
+        let loaded = Heap::load_configured(&image, HeapConfig::limited(above)).unwrap();
+        assert_eq!(loaded.heap.capacity_words(), above);
     }
 
     fn heap_alloc(heap: &mut Heap, roots: &mut RootSet, class: ClassIndex) -> Oop {

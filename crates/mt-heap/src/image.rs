@@ -328,7 +328,7 @@ impl Heap {
 
     /// [`Heap::load`] into a heap made as `config` says — its base, reservation, initial
     /// threshold and heap limit ([`HeapConfig::limit_words`]; ADR-031 J.2) and, on Windows, its
-    /// semispaces' kind ([`HeapConfig::zeroed_semispaces`]; ADR-027 B.2, the owner's decision
+    /// semispaces' kind (`HeapConfig::zeroed_semispaces`; ADR-027 B.2, the owner's decision
     /// D62) —, the hash salt, the ID key and the worker slots being the image's. Every session
     /// opens through it ([`HeapConfig::default`] without an option).
     ///
