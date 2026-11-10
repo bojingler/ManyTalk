@@ -26792,6 +26792,222 @@ of the suite's, 0.26 % of the soak's and 18.58 % of the fixpoint's, and 0 on the
 1 % bar is therefore reached by (a) on no corpus program and by (b) on the suite and the fixpoint;
 the fix is a separate slice, not this one's, and which case it answers is the integrator's to read.
 
+## ManyTalk 0.3: the Level 0 levers' idle costs
+
+ADR-029 G.2, G.3 and K row 12, slice WS-P7.2, under the owner's decision D79: the two limits of
+2 % stand, and the owner decides should a release come. This is one bounded look (the owner,
+2026-11-08; D75), and nothing here is a root cause beyond what its line says. The section's heading
+names no §34.4 baseline.
+
+**The builds.** The base is main 43c3adea. The one fix attempt is 746afeff and b366171a on the
+slice's branch, reverted there by G.3's rule (below), so none of it is on main. Each binary comes
+from a `git archive` of its commit in a tree of its own: L0 as Cargo builds it, L1 with
+`-C metadata=placement-1` (which moves `step::<Plain>` from page offset 14 336 to 1 008), then
+`placement-2`, `-3` and `-4`. Base and attempt run one image, SHA-256 `9cb85ccb4513`….
+
+| placement | base 43c3adea, SHA-256 of `manytalk` | attempt b366171a |
+|---|---|---|
+| L0 | `d71a17cdc937` | `9d01c0779c24` |
+| L1 | `2b2795c23b13` | `5188fb1b04a7` |
+| `placement-2` | `38bf0364973b` | `4701577e40d9` |
+| `placement-3` | `98fa3428f83a` | `e675f580b5b3` |
+| `placement-4` | `fc8e71521eb8` | `082d16a034f9` |
+
+**The holds** (the release machine, 2026-11-10; each `MEASURING` and `HOLD`, 60 s of quiet inside,
+300 s between holds). A run read at 5 % or more was repeated once; "kept marked" means both tries
+read so. In G1 and G2 the driver marks a whole command, its benches repeating their own runs.
+
+| hold | the lock | floor | what | runs kept marked |
+|---|---|---:|---|---|
+| R | 03:26–03:44 | 2.71 % | G.2: `restricted`, the base, five placements | 15 of 150 |
+| B | 03:49–04:19 | 2.18 % | G.2: `broad` against `restricted`, L0 and L1; first clock check | kernels 16 of 180, `Plain` 13 of 90, check 2 of 60 |
+| F | 04:24–05:18 | 2.59 % (a first floor of 13.57 % refused) | the base against the attempt, five placements; second clock check | 94 of 300 (43 in the first sixth; attempt 52, base 42), check 39 of 90 |
+| G1 | 06:36–07:08 | 2.95 % | ADR-026 A.1's guard rows: `interp` under both executors, the reference suite | 5 of 36 commands read marked |
+| G2 | 07:13–08:12 | 2.95 % (a first floor of 9.01 % refused) | A.1's guard rows: `tx_costs`, the scaling on 1 worker | 22 of 48 commands read marked |
+
+A third guard hold, G3R (the suite and the scaling at 15 workers, and a reading of the attempt
+alone), was not run: rule (ii) was already false on G1 and G2 and no further row could change it,
+so the integrator released the machine for WS-P7.4 (2026-11-10 08:13).
+
+### G.2: `restricted`'s idle cost
+
+The base, Hold R: `level0_costs --runs 5 --idle-runs 5 --only idle --idle-rows plain --pads
+0,1280,2560`, five binaries in turn, the flag off against `--level0` alternating run by run, medians
+of 5, ms and per cent; each placement the median of its three sizes, the reading the median of the
+five placements (WS-P6.3's method).
+
+| placement | 0: off | on | % | 1 280: off | on | % | 2 560: off | on | % | median of the sizes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| L0 | 2 943 | 3 046 | +3.50 | 2 951 | 3 027 | +2.58 | 2 952 | 3 028 | +2.57 | **+2.58 %** |
+| L1 | 2 957 | 3 080 | +4.16 | 2 966 | 3 059 | +3.14 | 2 945 | 3 049 | +3.53 | **+3.53 %** |
+| `placement-2` | 2 948 | 3 087 | +4.72 | 2 952 | 3 082 | +4.40 | 2 957 | 3 065 | +3.65 | **+4.40 %** |
+| `placement-3` | 2 961 | 3 069 | +3.65 | 2 958 | 3 064 | +3.58 | 2 932 | 3 063 | +4.47 | **+3.65 %** |
+| `placement-4` | 2 975 | 3 103 | +4.30 | 2 972 | 3 084 | +3.77 | 2 976 | 3 080 | +3.49 | **+3.77 %** |
+
+Median of the five placements **+3.65 %** (+2.58 to +4.40 per placement); the 15 readings'
+median +3.65 % (+2.57 to +4.72).
+
+The limit is 2 % (ADR-022 G.5 (ii), D79), so **the limit is not met**. 0.3.0's reading on the same
+method was +2.72 % (+2.57 to +3.67 % per placement). The side-by-side base of Hold F reads +3.37 %,
+so sessions differ by about 0.3 of a point here.
+
+### G.2: `broad` against `restricted`, in µs
+
+The base, Hold B: `level0_costs --runs 5 --only idle-broad` (kernels on 15 workers; the `Plain` loop
+under the reference executor, one command a size), L0 and L1, medians of 5, the three forms
+alternating run by run. Each kernel row is read alone against 2 %:
+
+| kernel | layout | flag off, µs | `restricted`, µs | `broad`, µs | `restricted` speed-up | `broad` speed-up | `broad` − `restricted` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| n = 2, class | L0 | 924 933 | 536 456 | 537 095 | 1.72× | 1.72× | +0.12 % |
+| n = 2, class | L1 | 930 637 | 539 692 | 540 491 | 1.72× | 1.72× | +0.15 % |
+| n = 2, instance | L0 | 921 995 | 536 294 | 533 628 | 1.72× | 1.73× | -0.50 % |
+| n = 2, instance | L1 | 929 917 | 537 584 | 538 773 | 1.73× | 1.73× | +0.22 % |
+| n = 4, class | L0 | 916 892 | 292 176 | 296 129 | 3.14× | 3.10× | +1.35 % |
+| n = 4, class | L1 | 932 286 | 303 395 | 302 153 | 3.07× | 3.09× | -0.41 % |
+| n = 4, instance | L0 | 1 001 337 | 293 910 | 297 972 | 3.41× | 3.36× | +1.38 % |
+| n = 4, instance | L1 | 1 008 881 | 300 952 | 305 700 | 3.35× | 3.30× | +1.58 % |
+| n = 8, class | L0 | 915 919 | 182 989 | 186 995 | 5.01× | 4.90× | **+2.19 %** |
+| n = 8, class | L1 | 925 699 | 185 576 | 189 087 | 4.99× | 4.90× | +1.89 % |
+| n = 8, instance | L0 | 995 173 | 184 856 | 190 176 | 5.38× | 5.23× | **+2.88 %** |
+| n = 8, instance | L1 | 1 001 813 | 187 444 | 189 103 | 5.34× | 5.30× | +0.89 % |
+
+2 of 12 rows over 2 %.
+
+| size, bytes | layout | flag off, µs | `restricted`, µs | `broad`, µs | `restricted` − off | `broad` − off | `broad` − `restricted` |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 0 | L0 | 2 929 402 | 2 996 000 | 2 990 841 | +2.27 % | +2.10 % | -0.17 % |
+| 0 | L1 | 2 945 649 | 2 999 864 | 3 011 975 | +1.84 % | +2.25 % | +0.40 % |
+| 1 280 | L0 | 2 918 257 | 2 969 774 | 2 981 217 | +1.77 % | +2.16 % | +0.39 % |
+| 1 280 | L1 | 2 922 077 | 3 006 532 | 2 983 750 | +2.89 % | +2.11 % | -0.76 % |
+| 2 560 | L0 | 2 918 530 | 2 960 194 | 2 978 838 | +1.43 % | +2.07 % | +0.63 % |
+| 2 560 | L1 | 2 923 809 | 2 997 209 | 3 022 357 | +2.51 % | +3.37 % | +0.84 % |
+
+0.3.0's two rows over the limit were n = 8, class, L0 (+2.72 %) and n = 4, instance, L1 (+2.03 %),
+read at the bench's millisecond resolution; this reading passes nothing retroactively (G.2). The
+paired runs of some rows range widely, up to +23.88 % on n = 8, instance, L0, which is one of the
+two rows over the limit: bimodal runs of the kind K row 11 records, undug. None of the kernel runs
+kept marked is on those two rows.
+
+### The bench's µs (K row 12) and the check of its vernier
+
+The image has one clock, `SystemClock monotonicMillis`, of whole milliseconds, and the round leaves
+the corpus untouched (L.2). So the `idle-broad` rows are read by a vernier on that clock, in the
+bench alone (`TimedBy::Micros`): the doit starts at a tick, having counted the clock's reads over
+one whole tick, and after the body counts the reads to the next tick. About 190 reads a millisecond
+here give a resolution of about 5 µs; the counting loops lie outside the timed body. `--clock-twins
+yes` runs beside each row the same row timed by the millisecond clock and the vernier's own doit
+answering its millisecond reading, in runs of their own. The second check (Hold F, L0, medians of
+5, 39 of its 90 runs kept marked):
+
+| row | form | vernier, µs (range) | its doit by the ms clock, µs | the ms doit, µs (range) | vernier − its doit's ms | its doit − ms doit | spread of the row |
+|---|---|---:|---:|---:|---:|---:|---:|
+| kernel n = 2, class | off | 916 671 (914 583–930 317) | 920 000 | 911 000 (904 000–916 000) | -0.36 % | +0.99 % | 1.72 % |
+| kernel n = 2, class | `restricted` | 533 423 (530 662–535 819) | 534 000 | 533 000 (531 000–535 000) | -0.11 % | +0.19 % | 0.97 % |
+| kernel n = 2, class | `broad` | 533 421 (532 308–536 179) | 535 000 | 534 000 (533 000–571 000) | -0.30 % | +0.19 % | 7.12 % |
+| Plain loop, 0 bytes | off | 2 919 808 (2 903 768–2 957 205) | 2 914 000 | 2 931 000 (2 913 000–2 957 000) | +0.20 % | -0.58 % | 1.83 % |
+| Plain loop, 0 bytes | `restricted` | 2 965 886 (2 957 195–2 994 516) | 2 974 000 | 3 007 000 (3 001 000–3 042 000) | -0.27 % | -1.10 % | 1.38 % |
+| Plain loop, 0 bytes | `broad` | 2 980 924 (2 941 825–3 031 114) | 2 988 000 | 3 011 000 (2 987 000–3 026 000) | -0.24 % | -0.76 % | 3.00 % |
+
+The vernier agrees with its own doit's millisecond reading within 0.11 to 0.36 %, below the rows'
+spread of 0.97 to 3.00 %, on rows of 0.5 to 3 s that the millisecond clock resolves to 0.03 to 0.2
+%. The two are separate runs of one doit, so this compares the readings and not one run read twice.
+A reading can differ by at most 1 ms. So the µs rows are not an artefact of the counting loops.
+
+On the 3 s `Plain` loop the plain millisecond doit reads 0.4 to 1.4 % above the vernier's (0.8 to
+1.3 % in Hold B). The medians' gap lies within the larger of the two rows' ranges on five of the six
+rows; on `restricted` in Hold F it equals that range (41.1 ms against 41.0 ms), and `restricted`'s
+ranges lie apart in both holds. The vernier's doit read by the millisecond clock shows the same gap
+(0.58 to 1.10 %), so it comes from the doit's text and not from the reading. All three forms share
+that text, and `broad` − `restricted` on the loop reads +0.51 % by the vernier, +0.47 % by its
+doit's millisecond reading and +0.13 % by the plain millisecond doit.
+
+### G.3: where `restricted`'s idle cost sits
+
+By machine code, identical at L0 and L1:
+
+| function | `Plain` | `Level0` |
+|---|---:|---:|
+| `step` | 7 296 bytes, 1 824 instructions | 8 692 bytes, 2 173 instructions |
+| `send_at` | 1 344 bytes, 336 instructions | 2 200 bytes, 550 instructions |
+| the cache lookup | `lookup_cached`, 620 bytes | `lookup_cached_at`, 640 bytes |
+
+- **The `level0_live` loads are calls.** `Level0Table::live`, in `mt-process`, is not inlined across
+  the crate: `step::<Level0>` calls it from 13 sites, on every `Send`, conditional jump and return
+  that reaches its test once the process has a table. ADR-022 D.6 calls this one load.
+- **The per-`Send` byte test is a call too.** `MethodCache::level0_byte`, carrying its first-call
+  allocation, stays out of line, and `send_at::<Level0>` calls it on every send resolved to a method
+  body.
+- **Around them**, `send_at::<Level0>` takes its larger result from `lookup_cached_at` through
+  memory and reads its `SendSite` from the stack. Neither was timed alone.
+- **`exec`'s outcome tree** was not timed: the attempt below leaves it as it is.
+
+The look stops here, by D75. The attempt below timed the two calls together; on its side-by-side
+reading they are worth about 1.4 of the base's 3.4 points. That attribution is an inference from one
+attempt on a disturbed hold, and the rest of the cost is not divided among the other suspects.
+
+### G.3: the one fix attempt and its rule
+
+The attempt made both calls loads: `#[inline]` on `Level0Table::live` (746afeff) and the load of
+`level0_byte` inline with its allocation `#[cold]` (b366171a). `step::<Level0>` became 8 432 bytes
+and `send_at::<Level0>` 2 284. Hold F, the base and the attempt alternating at five placements and
+three sizes, medians of 5:
+
+| placement | flag off, ms: base | fix | fix / base, % | `restricted`, ms: base | fix | idle cost: base | fix | fix − base, points |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| L0, 0 | 2 934 | 2 949 | +0.51 | 2 996 | 3 030 | +2.11 % | +2.75 % | +0.63 |
+| L0, 1 280 | 2 933 | 2 938 | +0.17 | 3 008 | 3 041 | +2.56 % | +3.51 % | +0.95 |
+| L0, 2 560 | 2 905 | 2 930 | +0.86 | 3 001 | 3 018 | +3.30 % | +3.00 % | -0.30 |
+| L1, 0 | 2 934 | 2 966 | +1.09 | 3 055 | 3 015 | +4.12 % | +1.65 % | -2.47 |
+| L1, 1 280 | 2 940 | 2 948 | +0.27 | 3 039 | 3 005 | +3.37 % | +1.93 % | -1.43 |
+| L1, 2 560 | 2 944 | 2 949 | +0.17 | 3 034 | 3 002 | +3.06 % | +1.80 % | -1.26 |
+| `placement-2`, 0 | 2 933 | 2 935 | +0.07 | 3 087 | 3 026 | +5.25 % | +3.10 % | -2.15 |
+| `placement-2`, 1 280 | 2 924 | 2 954 | +1.03 | 3 078 | 2 996 | +5.27 % | +1.42 % | -3.84 |
+| `placement-2`, 2 560 | 2 932 | 2 950 | +0.61 | 3 039 | 3 022 | +3.65 % | +2.44 % | -1.21 |
+| `placement-3`, 0 | 2 962 | 2 952 | -0.34 | 3 075 | 3 009 | +3.81 % | +1.93 % | -1.88 |
+| `placement-3`, 1 280 | 2 932 | 2 939 | +0.24 | 3 051 | 2 985 | +4.06 % | +1.57 % | -2.49 |
+| `placement-3`, 2 560 | 2 931 | 2 935 | +0.14 | 3 043 | 2 994 | +3.82 % | +2.01 % | -1.81 |
+| `placement-4`, 0 | 2 958 | 2 949 | -0.30 | 3 084 | 3 016 | +4.26 % | +2.27 % | -1.99 |
+| `placement-4`, 1 280 | 2 957 | 2 947 | -0.34 | 3 052 | 3 004 | +3.21 % | +1.93 % | -1.28 |
+| `placement-4`, 2 560 | 2 956 | 2 956 | +0.00 | 3 055 | 3 013 | +3.35 % | +1.93 % | -1.42 |
+
+The idle cost by G.2's method: base **+3.37 %** (+2.56 to +5.25), the attempt **+1.93 %** (+1.80 to
++3.00): **1.43 points** better. Paired by reading it is 1.43 points better (median of 15; 2 of 15
+worse). The flag off, the attempt over the base: +0.17 % (−0.34 to +1.09).
+
+From the unmarked runs alone (some cells down to one run) the base reads +3.35 % and the attempt
++2.27 %, 1.08 points better. So the first half of the rule holds on both readings.
+
+**The flag-off rows do not hold (ADR-026 A.1 (ii)).** `platform_study.py run lever-heap` with
+`--build base=43c3adea --build heap=b366171a --seed 1`, three rounds, the four builds alternating
+run by run (the set's name is the driver's; the role `heap` here is this attempt). `keep`, over G1
+and G2, finds 14 lines above 1 + σ, about 8 distinct rows (most print twice, in ms and in ns):
+
+| guard row | ρ₀ | ρ₁ | σ |
+|---|---:|---:|---:|
+| `interp`, 1 worker, `1 to: n do:` loop | 1.040 | 1.035 | 0.018 |
+| `interp`, 1 worker, `Float` | 1.021 | 1.010 | 0.019 |
+| `interp`, reference, `Plain` | 1.019 | 1.003 | 0.018 |
+| `interp`, reference, `Array` | 1.016 | 1.010 | 0.016 |
+| `interp`, reference, `send` | 1.010 | 1.014 | 0.011 |
+| `tx_costs`, an empty transaction | 1.021 | 1.043 | 0.041 |
+| scaling, 1 worker, 100 µs, inside, window 16, inline loop | 1.031 | 1.015 | 0.020 |
+| scaling, 1 worker, 1 µs, outside a transaction, elapsed | 0.994 | 1.038 | 0.037 |
+
+`interp`'s geometric mean reads ρ₀ 1.014 and ρ₁ 1.014 at σ 0.020, and the reference suite 1.012 and
+1.009 at σ 0.015, both within their spread. The flag-off column of Hold F reads the attempt +0.17 %
+of the base (−0.34 to +1.09 %). Every suite run of G1 exits 1 on the one test that main's 972b8d5e
+has since fixed, a stale pin of WS-K13's (`Expected 29 but was 30`, 1 726 of 1 857 passed, base and
+attempt alike); `keep` drops a run with status 1, so it read a copy of the records with those
+twelve statuses set to 0, each checked to have that failure alone, and the original records stand.
+
+**The verdict by G.3's rule: not kept.** The idle median improved by 1.43 points (1.08 on the
+unmarked runs) and the flag-off rows do not hold. The attempt is reverted on the branch (aa3ec5b2);
+746afeff and b366171a stay in its history. `step::<Plain>` and `send_at::<Plain>` keep the same
+instructions at all five placements, but for 22 and 3 `add` immediates that are the low halves of
+string addresses, while 17 other functions changed size and `step::<Plain>` moved 156 bytes down in
+its page. So the flag-off cost is read as the binary's layout. That is an inference, not tested.
+
 ## Commands
 
 ```

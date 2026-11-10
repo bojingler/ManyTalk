@@ -1255,3 +1255,74 @@ levers.** Two readings the census's numbers called for, neither of which touches
   replaced by another method's after classification (2.79 % of the suite's candidacies, 18.58 % of
   the fixpoint's), is outside the row's wording and is recorded for any later predictor work; a
   lost record only runs a send inline.
+
+
+## Implementation notes of slice WS-P7.2 (ADR-029, 2026-11-10)
+
+**What was built.** G.2's reading, G.3's bounded look with its one fix attempt, and K row 12: the
+`idle-broad` rows of `level0_costs` report µs. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.3: the Level 0 levers' idle costs". The
+measurement base is main 43c3adea, kept for every hold so that the image under measurement did not
+change mid-round. The branch merges main's 972b8d5e afterwards. No code of the runtime changed on
+the slice's final tree: only the bench.
+
+**The readings against the limits.** `restricted`'s idle cost on the `Plain` loop, by G.2's method:
+**+3.65 %** (+2.58 to +4.40 per placement; 15 readings +2.57 to +4.72), against the limit of 2 % and
+0.3.0's +2.72 %. The limit is not met. By D79 the 2 % stands and the owner decides should a release
+come. `broad` against `restricted`, in µs: 2 of 12 kernel rows over 2 % (n = 8, class, L0 +2.19 %;
+n = 8, instance, L0 +2.88 %), where 0.3.0 had two others; the `Plain` loop −0.76 to +0.84 %, within.
+
+**What the look found (G.3).** Two of the suspects are real calls where ADR-022 D.6 speaks of one
+load. `Level0Table::live` is not inlined across the crate (13 call sites in `step::<Level0>`), and
+`MethodCache::level0_byte` stays out of line with its first-call allocation (one call on every send
+resolved to a method body). Beyond them `send_at::<Level0>` takes a larger result through memory
+and reads its `SendSite` from the stack; `exec`'s outcome tree was not timed. The rest of the cost
+is not divided among the suspects: the look stopped there, by D75.
+
+**The attempt and the verdict.** 746afeff (`#[inline]` on `live`, in `mt-process`, a commit of its
+own as WS-L's file) and b366171a (`level0_byte`'s load inline, its allocation `#[cold]`). Side by
+side over five placements and three sizes (Hold F) the idle cost goes from **+3.37 % to +1.93 %**,
+1.43 points; from the unmarked runs alone (94 of the 300 runs were kept marked, 43 of them in the
+hold's first sixth, base and attempt alike) from **3.35 to 2.27 %**, 1.08 points. So the first half
+of G.3's rule holds. The second does not: ADR-026 A.1's guard rows, base against attempt at L0 and
+L1, read 14 lines above 1 + σ on holds G1 and G2, about 8 distinct rows, the worst `interp` on one
+worker's `1 to: n do:` loop at ρ₀ 1.040 and ρ₁ 1.035 (σ 0.018). `interp`'s geometric mean (1.014,
+1.014; σ 0.020) and the reference suite (1.012, 1.009; σ 0.015) lie within their spread. **By G.3's
+rule the attempt is not kept**, and aa3ec5b2 reverts it; both commits stay in the branch's history
+for the owner, should a release make them weigh it. Such a reading would be taken again on that
+release's own base.
+
+*Inference, not tested*: the flag-off cost is the binary's layout. `step::<Plain>` and
+`send_at::<Plain>` have the same instructions at all five placements but for 22 and 3 `add`
+immediates, the low halves of string addresses, while 17 other functions changed size and
+`step::<Plain>` moved 156 bytes down in its page.
+
+**Departures, each with its reason.**
+
+1. *The µs rows are a vernier* (the integrator's ruling of 2026-11-10): the image has only a
+   millisecond clock and L.2 leaves the corpus untouched, so the doit counts clock reads across the
+   ticks around its body, about 5 µs of resolution, in the bench alone. The integrator's condition
+   was that it agree with the millisecond reading on rows the clock resolves. `--clock-twins` shows
+   the vernier within 0.11 to 0.36 % of its own doit's millisecond reading (separate runs of one
+   doit), below the rows' spread of 0.97 to 3.00 %. The plain millisecond doit reads 0.4 to 1.4 %
+   higher on the 3 s loop; the vernier's doit read by that clock shows the same gap, so that gap is
+   the doit's text. On `restricted` in Hold F it equals the larger range, 41.1 ms against 41.0 ms.
+2. *G3R was not run* (the integrator, 2026-11-10 08:13). The third guard hold, the suite and the
+   scaling at 15 workers and a quiet reading of the attempt alone, could not change a rule (ii)
+   already false, and it would have held WS-P7.4 back. So the guard rows at 15 workers are not read.
+3. *The reference suite's statuses were read over a copy.* Every suite run of G1 exits 1 on one
+   test, `StagedConformanceTest>>testLevelZeroIsOffByDefaultAndHasOneEntryPoint` (`Expected 29 but
+   was 30`), a pin WS-K13's 408f06f0 left stale and main's 972b8d5e has fixed. `keep` drops a run
+   with status 1, so it read a copy of the records with those twelve statuses set to 0, each checked
+   to have that failure alone; the original records stand.
+4. *Holds.* Five holds (R, B, F, G1, G2). The plan's one guard hold became three because the guard
+   rows project 90 minutes; G2 took 52 minutes against 34 projected, under the 60-minute bound.
+
+**Findings.**
+
+- `scripts/check.sh` does not run the whole image suite, which is how the stale pin above passed it.
+- `hold.py`'s "sections marked" does not count runs a bench kept marked; each bench's own "timed
+  runs" line does, and those are the counts in `RESULTS.md`.
+- The `broad` reading is on the base; it was not re-read with the attempt, which is not kept.
+
+No process of the slice is left running and no lock of it is held.
