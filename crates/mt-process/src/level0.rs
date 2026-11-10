@@ -442,7 +442,9 @@ impl Level0Table {
     }
 
     /// How many attempts live — neither `Free` nor `Resolved` — (D.6: the one load every barrier
-    /// and send of the `Level0` mode pays while no attempt lives).
+    /// and send of the `Level0` mode pays while no attempt lives; inlined into the dispatch, so
+    /// that it is that load and no call: the fix attempt of slice WS-P7.2, ADR-029 G.3).
+    #[inline]
     pub fn live(&self) -> u8 {
         self.live.load(Ordering::Relaxed)
     }
