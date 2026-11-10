@@ -1004,9 +1004,9 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
     }
     let mut t = Vec::new();
     if grid.contains('t') {
-        let forked = |iterations, limit| LadderCell {
+        let forked = |iterations: u64, limit| LadderCell {
             bytes: 32,
-            iterations,
+            iterations: args.scaled(iterations),
             limit_mib: Some(limit),
             form: LadderForm::Task,
         };
@@ -1017,7 +1017,7 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
         t.push(forked(46_000_000, 2048));
         // G.3's 1 024-byte cell allocates 1 984 MiB and does not collect at 2 048 MiB; raised by a
         // tenth it does, inside the budget, so it stays in the doit's form.
-        t.push(doit(1024, 2_200_000, Some(2048)));
+        t.push(doit(1024, args.scaled(2_200_000), Some(2048)));
     }
     let mut c = Vec::new();
     if grid.contains('c') {
