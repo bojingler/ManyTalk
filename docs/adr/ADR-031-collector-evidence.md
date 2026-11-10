@@ -896,3 +896,8 @@ is what an escape would need, a property of a later rung.
   own frame, which the reader's block materialised (`buffer`, `checksum` and `i` are slots of a heap
   `Context`), and loads 16 of its 69 words from it: part of what WS-P8.0 read as 1.4 µs an iteration
   more than the base, not separated here. A shared cell's storage is runtime-tagged, not region 0.
+- `scripts/check.sh`'s steps after a measuring build's integration test ran that build: cargo links
+  `target/debug/manytalk` with the features of the test it last built, so `lint corpus` and the
+  Level 0 legs ran `level0-bound`'s build before this slice and `gc-census`'s with it, whose locks
+  and lookups at every slot access timed out two Level 0 tests under the parallel executor. The
+  step now rebuilds the default binary after the census's test.
