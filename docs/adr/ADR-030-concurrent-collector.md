@@ -959,7 +959,8 @@ collector's write of `nil` comes after every read already answers `nil`**.
   means a reader won and the referent is kept). The **reader** (the `basicAt:` family for
   `WeakArray`, `instVarAt:` and `PushReceiverVariable` for an `Ephemeron`'s named slots, with a
   format test in the engaged twins while a cycle is on, J.1): load; `nil`: answer `nil`; plain `R`:
-  mark `R` into the worker's log, fence, re-read: the same `R`: answer `R`; `nil`: answer `nil`;
+  set `R`'s mark in the side bitmap, where the marker reads it, and log it for scanning, fence,
+  re-read: the same `R`: answer `R`; `nil`: answer `nil`;
   `R†`: as below; `R†`: mark, CAS `R†` → `R`, then answer what the slot now holds. By the Dekker
   order on mark and slot, a reader that answers `R` has its mark seen or its restoring CAS win, so
   **`nil` is final, no reader answers `nil` while another holds the referent, and ADR-023 A.4's
