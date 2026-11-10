@@ -116,8 +116,9 @@
 //!   2 %; ADR-029 G.2); `--ways 0` leaves the kernels out and `--idle-rows none` the loop. Its rows
 //!   report µs ([`TimedBy::Micros`]; ADR-029 G.2, G.3, K row 12): the image's one clock counts
 //!   whole milliseconds, so the doit counts clock reads across the tick boundaries around its body.
-//!   `--clock-twins yes` runs each row's twin timed by that clock beside it, its reading in µs and
-//!   its label marked, the check that the vernier agrees with the clock on rows it can resolve.
+//!   `--clock-twins yes` runs beside each row its twin timed by that clock and the vernier's own
+//!   doit read by that clock, both in µs and their labels marked: the check that the vernier
+//!   agrees with the clock on rows it can resolve, and what the doit's text alone moves.
 //!
 //! On slice M9.0's base `broad` speculates as `restricted` (its chain is WS-L2.1's): each section
 //! says when no chain opened.
@@ -396,10 +397,16 @@ enum TimedBy {
     /// The millisecond clock around the body, its reading answered in µs (`--clock-twins`: the
     /// check of [`TimedBy::Micros`] on rows long enough for the clock to resolve them).
     MillisInMicros,
+    /// [`TimedBy::Micros`]'s doit answering its own millisecond reading in µs (`--clock-twins`), in
+    /// runs of its own beside the vernier's: the same doit read by the clock, so that a difference
+    /// from [`TimedBy::MillisInMicros`] is the doit's text and not the reading.
+    VernierMillis,
 }
 
 /// What a row's label ends with when it is timed by the millisecond clock (`--clock-twins`).
 const MS_TWIN: &str = "(the ms clock)";
+/// What a row's label ends with when it is the vernier's doit read by that clock (`--clock-twins`).
+const VERNIER_MS: &str = "(the vernier's doit, its ms reading)";
 
 /// [`doit`] with `after` — statements run after the timed loop and its counts, before `check`
 /// (ADR-028 L.1's `recover` and `thrash-broad`: the writer process stopped and joined) — and,
@@ -450,6 +457,17 @@ fn doit_timed(
             "",
             "t0 := SystemClock monotonicMillis.",
             "ms := SystemClock monotonicMillis - t0 * 1000.",
+        ),
+        TimedBy::VernierMillis => (
+            "e0 e1 e2 var ticks var rest ",
+            "ticks := 0. rest := 0. \
+             e0 := SystemClock monotonicMillis. [ SystemClock monotonicMillis = e0 ] whileTrue. \
+             e1 := SystemClock monotonicMillis. \
+             [ SystemClock monotonicMillis = e1 ] whileTrue: [ ticks := ticks + 1 ]. \
+             t0 := SystemClock monotonicMillis.",
+            "e2 := SystemClock monotonicMillis. \
+             [ SystemClock monotonicMillis = e2 ] whileTrue: [ rest := rest + 1 ]. \
+             ms := e2 - t0 * 1000.",
         ),
     };
     let after = if after.is_empty() {
@@ -2802,6 +2820,12 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
                             doit: d(TimedBy::MillisInMicros),
                             sends: n * reps,
                         });
+                        rows.push(Row {
+                            label: format!("{label} {VERNIER_MS}"),
+                            workers: w,
+                            doit: d(TimedBy::VernierMillis),
+                            sends: n * reps,
+                        });
                     }
                     rows.push(Row {
                         label,
@@ -2869,6 +2893,7 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
         let mut both = Vec::new();
         if twins {
             both.push(row(format!("{label} {MS_TWIN}"), TimedBy::MillisInMicros));
+            both.push(row(format!("{label} {VERNIER_MS}"), TimedBy::VernierMillis));
         }
         both.push(row(label.to_string(), TimedBy::Micros));
         both
