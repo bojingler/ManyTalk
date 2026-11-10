@@ -167,7 +167,7 @@ or 42 (the differences of readings come in quantum steps). So:
   give the event's percentile**. The median over batches is close to the median event only if the
   events are alike (a tail event is spread over its batch); a batch's p99 says that about 1 % of
   batches held something slow, not how slow one event was; a batch maximum holds whatever
-  interrupted that batch (an OS tick costs a thousand records). Comparing `k` = 64 and 256 shows
+  interrupted that batch. Comparing `k` = 64 and 256 shows
   how much a column depends on the batch size. Batches of 64 and 256 give different per-record
   medians (2.0 against 3.4 ns). That difference is **not explained here**: one candidate is the
   first touch of a buffer the marker has just read, which lands differently in batches of each
