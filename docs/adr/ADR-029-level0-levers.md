@@ -1,6 +1,7 @@
 # ADR-029: The Level 0 levers' round — a two-stage study and its stop rules; what would open the corpus's loops and collections to Level 0; heap-slot deferred references with block-value candidates and a sliding window; owned and borrowed reads under validation; adaptive precision and cluster-aware helpers; the form and the flag, the idle costs, the oracle, the keep rules and the hand-overs
 
-Status: Proposed (2026-11-10); its five open questions decided on 2026-11-10 (D79, "Owner
+Status: Accepted with the study and "not built" (2026-11-10, D81; L.6's off-ramp 2): no lever is
+built and nothing ships. Proposed 2026-11-10; its five open questions decided on 2026-11-10 (D79, "Owner
 decisions" at the end), reviewed independently ("Review and revision"). Written as the design round
 of the Level 0 levers' round by the owner's decision D78 ("the first of the rounds ADR-028 places
 after 0.3.0", 2026-11-10); this round is to ManyTalk 0.3 what ADR-027 was to 0.2.1 and ADR-028 to
@@ -1405,3 +1406,50 @@ costs alone. Measuring binary SHA-256 1268bacc…, table aa117d4f…, rates 6ffe
 **Not measured.** How `borrowed` does on its own target (above). Elapsed time (A.1). `heap-return`
 with a rewind over a frame that has gone (reading 6). The verdict is not this slice's: the
 denominators disagree and A.5's outcome (1) stands.
+
+## Owner decisions (D81, 2026-11-10)
+
+Stage 2 read A.5's outcome (1) on D80's clock: `B1(broad)` below the measured speed-up on all eight
+rows that have one, by 1.07 to 1.40×, seven of them still below with every overhead set aside. The
+verdicts differed with the denominator of `r`, the "confirm"s appearing only where drops were
+charged to `broad` and not to the lever. The owner, given those readings and the choice of closing,
+one more fix to the instrument or building a lever regardless: "We close the study and build
+nothing. Anyway, the JIT compiler will likely still shift measurements."
+
+- **L.6's off-ramp 2 applies.** No lever is built, nothing ships (M.1), the Windows machine is not
+  used (N), and this record is accepted with the study and "not built". The amendments to earlier
+  ADRs that wait on a kept lever do not apply; C's and D's designs stay as written for a later round.
+- **A.5's outcome (1) stands unfixed, so stage 2 decides nothing.** Its numbers are information. A.6
+  is not applied and no denominator is chosen; the column that charges drops to the denominator
+  alone confirms nothing.
+- **Deferred (D79), with their numbers** (`r` against `broad` under the `E` reading, `RESULTS.md`):
+  `heap` K2 4.25, suite 1.00, soak 1.00; `heap-blocks` K1 4.17, suite 1.00, soak 1.00; `owned` K4
+  2.58 and 4.61, suite 0.97, soak 0.99; `heap-owned` K3 3.70, suite 0.98, soak 0.98. C1 and C2 stay
+  outside A.4's 1.1× under `heap-blocks` and `heap-owned`, a stated limit of K1's and K3's readings.
+- **`borrowed` is not measured.** K5's sends never issue: C.1 item 3 refuses every candidacy in the
+  `TaskScope` child, which A.5's `borrowed` does not lift. A.6's "do not build" is that rule's
+  reading of an empty target, not a finding about the lever.
+- **A re-measurement** begins by fixing A.5's calibration, whose gap is on the work side. The
+  integrator proposes it when the corpus has grown substantially and at the latest when the next
+  Level 0 round is planned (D79); the owner expects a JIT compiler to shift these numbers, so a
+  reading taken before one does not carry over to it. The prototype stays on `ws-p7.4` (b1cec493).
+- **The idle costs are not changed by this.** `restricted` reads +3.65 % against the limit of 2 %
+  (WS-P7.2); D79's "decide later" binds the next release (M.1).
+
+*A ceiling from the runs' own counts* (the integrator's reading, on the owner's question why the
+predictor's learning does not help). The predictor chooses among the sends the rules admit; it
+cannot give a continuation other work to do while an attempt runs, and the `E` reading already
+grants it perfect foresight of drops. With `x` the share of `W` in attempts above the floor,
+`1/(1−x)` bounds `B1` for a perfect predictor at no cost with every such attempt fully overlapped.
+The bar `b(p)` is `1.10 · 1.15 = 1.265×` over the flag off where `B1(broad) = 1/ρ`. These shares use
+D80's weights, so they carry the calibration's defect. `B1` below 1× on the verdict programs is not
+a ceiling of this kind: the prototype, having no predictor, issues attempts that gain nothing.
+
+| lever | suite: `x` | suite: `1/(1−x)` | soak: `x` | soak: `1/(1−x)` |
+|---|---:|---:|---:|---:|
+| `broad` | 0.096 | 1.11 | 0.287 | 1.40 |
+| `heap` | 0.099 | 1.11 | 0.294 | 1.42 |
+| `heap-blocks` | 0.158 | 1.19 | 0.296 | 1.42 |
+| `owned` | 0.298 | 1.42 | 0.401 | 1.67 |
+| `heap-owned` | 0.412 | 1.70 | 0.529 | 2.12 |
+| `borrowed` | 0.096 | 1.11 | 0.290 | 1.41 |

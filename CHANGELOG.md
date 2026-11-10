@@ -31,8 +31,12 @@ from 0.1.0 on.
 - Stage 2 of the Level 0 levers' study (slice WS-P7.4, ADR-029 A.5, A.6; D79, D80): the eager
   prototype on a branch of its own, never merged, and its numbers in `RESULTS.md`. A.5's calibration
   reads outcome (1) on the clock D80 weighted, so every ratio and verdict is computed on an
-  instrument A.5 calls defective; the verdicts differ with the denominator and go to the owner.
-  Nothing ships.
+  instrument A.5 calls defective, and the verdicts differ with the denominator.
+- The Level 0 levers' study closed (the owner's decision D81; ADR-029 accepted with the study and
+  "not built"): no lever is built and nothing ships. In its model the levers read 2.6× to 4.6×
+  over `--level0=broad` on the kernels made for them and about 1× on the suite and the soak; the
+  model's calibration failed, so these are information, not verdicts. The levers stay deferred to
+  a re-measurement on a larger corpus, which begins by fixing the calibration.
 
 ### Changed
 
