@@ -55,7 +55,8 @@ All in ns, as read; in the batch rows the column is the batch's time divided by 
 which is what section 4.3 says it can and cannot show (a batch row's maximum is that batch's time
 divided by its k). On the efficiency cores most rows read 3 to 9 times these (section 7; `fence`'s
 difference is smaller there, and the load-side `c-off` difference reads below zero). The maximum
-columns hold operating-system interruptions, not barrier work (section 9).
+columns are not attributed: in one reading the spike cannot tell an operating-system interruption
+from the path's own work (section 9).
 
 ## 2. Machine and binaries
 
@@ -438,7 +439,8 @@ times), the ADR-002 check +2.449 against +0.294 (about 8 times); a recorded stor
 9.8 against 2.0 ns (about 5 times); the wait for 64 KiB at the claim 28.8 µs against 3.5 µs (about 8
 times). Two rows go the other way: `fence`'s difference is +0.076 on E against +0.323 ns on P, and
 `c-off` on loads reads -0.065 on E (+0.069 on P). The maxima on E (up to 280 ms in `b2`, 231 ms in
-`b3`) are scheduling under the background band, not barrier work (section 9).
+`b3`) are far beyond these paths' other readings; scheduling under the background band is the
+likely cause, which the spike did not observe (section 9).
 
 **Efficiency-core readings are not one value.** In 6 of the 19 efficiency-core tries, one of three
 rows checked (`none` of the tight store loop, `none` of the tight load loop, the 64 KiB wait) ran
@@ -499,10 +501,11 @@ QoS.
 - **A batch percentile is not an event's percentile** (4.3). Single readings are quantised at 41.67
   ns: a p50 of 83 is two quanta. A 16-byte wait reads the same as the 0-byte protocol row (83 ns):
   the copy is below what the hand-off between the two threads costs.
-- **`max` is not the path's cost.** The maximum holds whatever interrupted the reading (the OS;
-  on efficiency cores the background band's scheduling, up to hundreds of ms); it bounds nothing
-  about the barrier. It does show what a mutator *could* observe on this machine and OS, once, in
-  these readings.
+- **`max` is not shown to be the path's cost.** The maximum also holds whatever interrupted the
+  reading (the OS; on efficiency cores probably the background band's scheduling, up to hundreds of
+  ms). The spike does not observe interruptions, so it cannot separate them from the path's own
+  work, and the maximum bounds nothing about the barrier. It does show what a mutator *could*
+  observe on this machine and OS, once, in these readings.
 - **The wait's reading is one case.** Both threads were on the same cluster (section 7) and the
   bodies warm in cache: a copier on a cold object, across a cluster or preempted (for a mutator
   waiting on a runnable copier that the OS does not run) reads longer. `at-claim` adds one coherence
@@ -510,7 +513,10 @@ QoS.
   objects.
 - **No hit rate.** `c-hit` and `v-hit` translate every access; a real program's share of translated
   accesses, during a relocation, is what the census of a later rung and the compactor's own
-  evidence (E.6) would read.
+  evidence (E.6) would read. `v-hit` on loads (+1.085 ns) and `c-hit` on loads (+4.954 ns) are
+  different work: the first translates the loaded word and does not then load through the result,
+  the second translates the holder and loads from the copy. The gap between them was not looked
+  into.
 - **Efficiency cores** are the same binary under background QoS (4.6), not a pin, and the ratios
   mix the core's kind, its frequency, and the band's scheduling.
 - **ADR-030 J.3's rule between K and H** ("K unless H is more than 0.3 ns per store cheaper on the
@@ -519,7 +525,7 @@ QoS.
 - **Arm64 only.** The x86-64 rows are a later step on the owner's Windows machine (ADR-031 O), told
   a day ahead. Fence and CAS cost differently on x86-64 (general knowledge, not read here).
 - **The marks.** 19 of the 25 kept runs are marked by the after-run reading (4.5). No run was
-  dropped for it, and the marked and unmarked runs have not been compared.
+  dropped for it. The marked and unmarked runs were compared only on the few rows 4.5 names.
 
 General knowledge about what other collectors pay is deliberately not used; none of the numbers
 above comes from anywhere but these runs.
