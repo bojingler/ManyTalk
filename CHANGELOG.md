@@ -37,6 +37,13 @@ from 0.1.0 on.
   every count still 0 without the flag.
 - The release gate's procedure: the integrator runs step 4's browser legs on the release candidate
   before the gates start (ADR-029 K row 8), so that a tool's finding costs no gate.
+- The Level 0 idle costs' bounded look (slice WS-P7.2, ADR-029 G.2, G.3, K row 12): `restricted`'s
+  idle cost against the flag off reads +3.65 % on the base (five placements; the limit of 2 % stays
+  the owner's to weigh should a release come), and `broad` against `restricted` is over 2 % on 2 of
+  12 kernel rows. `level0_costs`' `idle-broad` rows report µs, read by a vernier on the image's
+  millisecond clock, which `--clock-twins` checks. The one fix attempt, two calls of the `Level0`
+  mode made inline, improved the idle median by 1.43 points but left ADR-026 A.1's flag-off guard
+  rows above their spread, so by G.3's rule it is not kept and is reverted.
 
 ### Fixed
 
