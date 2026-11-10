@@ -4,7 +4,8 @@ Status: a plan, not a design (the owner's decision D82, 2026-11-10). Neither a c
 nor a JIT exists or is designed. Each design is a future ADR, started on the owner's word. This file
 gathers what the project has said about them, what they must honour, what waits for them, and in
 which order they come. The collector's design has since been written to the owner's shape, as
-[ADR-030](adr/ADR-030-concurrent-collector.md), Proposed: two levels that change nothing the world can
+[ADR-030](adr/ADR-030-concurrent-collector.md), parked by D84 while an alternative, ADR-030A, is written
+to compare with it: two levels that change nothing the world can
 see, a forced collection as the only stop, and the existing collector kept, the concurrent one
 engaged by a rule. It stands to them as [the compatibility plan](compatibility-plan.md) stands
 to the compatibility parcel: the running list.

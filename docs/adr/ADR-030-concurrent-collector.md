@@ -1,6 +1,8 @@
 # ADR-030: The concurrent collector — a two-level, non-moving collector decoupled from execution, beside the existing one: level one in an execution context, level two global and partial, garbage recycled in place, a forced collection as the only stop; the evidence and its stop rule, when it engages, the smallest coupling, the contract for compiled code
 
-Status: Proposed (2026-11-10; "defaults apply until the owner decides"; the owner's words to go on:
+Status: **Parked** (the owner's decision D84, 2026-11-10: neither accepted nor rejected, an alternative,
+ADR-030A, to be written and compared; "Owner decisions (D84)" at the end). Proposed (2026-11-10;
+"defaults apply until the owner decides"; the owner's words to go on:
 D82, D83, and the design input of 2026-11-10 quoted below). The design round of work stream R (step
 R0 of `docs/engine-plan.md`). Documents only, no code changed. A concurrent collector is a goal
 beyond conformance (§29: "A stop-the-world moving collector is sufficient for baseline
@@ -1437,3 +1439,20 @@ the marker's count keeps a chunk (E.2 step 8, F.2, M.2). S6: the live bound. S7:
 type of a shared structure's `trace`, so an unconverted `Oop` no longer compiles; R2.1's audit
 stated as a rule (no walk writes). S9: J.1's full list. S10, S11, S12 (P8.3b), S13, S14, S15 as
 noted in their sections. The owner's 11:28 compaction: D.6.
+
+## Owner decisions (D84, 2026-11-10)
+
+The owner, answering this record's first questions: "Let us park ADR-030 and have an alternative
+approach ADR-030A to compare afterwards. Please try something around: tri-color marking,
+Incremental-update marking, Snapshot-at-the-beginning marking (freeze the object graph, then inspect
+it), roots protocol, coordinator for allocation and reclamation (e.g. treat newly allocated objects
+(nursery) as live for the current cycle) and GC barriers for certain objects. Coordinate sweeping
+with the allocator so they cannot disagree about whether storage is available. Before declaring
+marking complete, ensure that roots, marking queues, and pending barrier records have all been
+accounted for."
+
+**This record is parked**: neither accepted nor rejected, and round E does not start. ADR-030A is
+written beside it and the two are then compared. Of its open questions two are answered, should it
+be taken up: level one's unit is the process or actor (question 1, "Process or actor"), and twins come
+after level one on the worker (question 2, "Worker first, twin later"). Question 3, the per-worker
+handshakes, was not answered; the others wait.
