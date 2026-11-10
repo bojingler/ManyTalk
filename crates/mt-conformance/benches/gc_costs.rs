@@ -1500,7 +1500,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
     );
     println!(
         "| sample | buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
-        if grid == "A" {
+        if grid == "A" || grid == "A2" {
             "heap"
         } else {
             "heap limit, MiB"

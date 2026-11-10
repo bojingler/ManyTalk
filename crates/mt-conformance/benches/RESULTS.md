@@ -27879,7 +27879,7 @@ It does not say:
 No aggregate is formed across cells, nothing is weighed against a barrier, and no threshold is
 proposed: the owner reads this first and chooses the next rung (ADR-031 L.2).
 
-## The collector study's ladder, rung 2, and the store and load census (ADR-031 H row 2, I.2, E step 3; slice WS-P8.1a)
+## The collector study's ladder, rung 2, and the store and load census (slice WS-P8.1a)
 
 The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against
 a stop-the-world." At 20:50, on the integrator's recommendation of rung 2 with the store-and-load
