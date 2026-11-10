@@ -58,7 +58,7 @@ Class {
 Level0Case class >> fields [
 	"The fields of RuntimeDiagnostics levelZero, in the record's order (ADR-022 N.1; since slice
 	M9.0 with ADR-028 R.1's chain counts after them)."
-	^ #(#mode #candidates #attempts #accepted #dropped #droppedByGuard #droppedByException #droppedByEpoch #droppedByCancellation #droppedByPressure #helped #waited #rewinds #suppressed #liveAttempts #segments #released #recovered #recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion #storesLogged #sharedReads #sharedWrites #writesReleased #resolvedByBound)
+	^ #(#mode #candidates #attempts #accepted #dropped #droppedByGuard #droppedByException #droppedByEpoch #droppedByCancellation #droppedByPressure #helped #waited #rewinds #suppressed #liveAttempts #segments #released #recovered #recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion #storesLogged #sharedReads #sharedWrites #writesReleased #resolvedByStepBound #resolvedAtPickEnd)
 ]
 
 { #category : #roles }

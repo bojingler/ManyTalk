@@ -116,7 +116,8 @@ and levelZero's
 record goes on after liveAttempts with the chain's counts { ... segments. released. recovered.
 recoveredByInterference. recoveredByDrop. recoveredByEpoch. recoveredByAuthority.
 recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. sharedWrites.
-writesReleased. resolvedByBound }, 29 fields in all, counted since slice WS-L2.1 and 0 without
+writesReleased. resolvedByStepBound. resolvedAtPickEnd }, 30 fields in all, counted since slice
+WS-L2.1 (the last two apart since slice WS-K13, ADR-029 K row 10) and 0 without
 --level0=broad — recoveredByExhaustion since slice WS-L2.4, the recoveries of the fault-injection
 build's exhaustion after a release (ADR-028 F.2). They are implementation observations under this
 comment's rule as the others are (§21.6, §31). Since slice WS-L2.3 (ADR-028 J.4, R.1) the
@@ -260,9 +261,11 @@ RuntimeDiagnostics class >> levelZero [
 	(ADR-028 R.1) the record goes on with broader Level 0's chain counts — segments, released,
 	recovered, recoveredByInterference, recoveredByDrop, recoveredByEpoch, recoveredByAuthority,
 	recoveredByCancellation, recoveredByExhaustion, storesLogged, sharedReads, sharedWrites,
-	writesReleased, resolvedByBound: the segments opened, released and recovered, the recoveries by
-	cause, the owned stores logged, the shared reads recorded and writes buffered, the writes
-	released, the chains resolved by the bound on a buffered write —, counted since slice WS-L2.1
+	writesReleased, resolvedByStepBound, resolvedAtPickEnd: the segments opened, released and
+	recovered, the recoveries by cause, the owned stores logged, the shared reads recorded and writes
+	buffered, the writes released, the chains B.7's step bound resolved and those resolved at a
+	pick's end with a write buffered (apart since slice WS-K13, ADR-029 K row 10) —, counted since
+	slice WS-L2.1
 	(recoveredByExhaustion since WS-L2.4: the fault-injection build's exhaustion after a release,
 	ADR-028 F.2), each 0 without manytalk --level0=broad.
 	Outside the Level 0 refinement guarantee (§21.6)."

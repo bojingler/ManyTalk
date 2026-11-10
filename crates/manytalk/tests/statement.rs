@@ -266,11 +266,11 @@ fn the_image_carries_the_statement_the_binary_prints() {
     // under both executors; the session's mode is the record's one fact of the session —
     // `#restricted` with the flag, `#disabled` without —, and nothing speculates yet, so a doit
     // answers as without it. Since slice M9.0 (ADR-028 A.2, A.4) `--level0=broad` is accepted
-    // too and answered as `#broad`, the record's 29 fields (R.1); since slice WS-D9.1 its
-    // statement legs: `test`, `serve` and `verify` accept each form under both executors, and a
-    // session under either form that runs a doit counts nothing in the chain's fourteen fields
-    // (`restricted` never opens a chain, ADR-028 C.6, K.5; `broad`'s doit makes no candidate
-    // send).
+    // too and answered as `#broad`, the record's 30 fields (R.1; ADR-029 K row 10); since slice
+    // WS-D9.1 its statement legs: `test`, `serve` and `verify` accept each form under both
+    // executors, and a session under either form that runs a doit counts nothing in the chain's
+    // fifteen fields (`restricted` never opens a chain, ADR-028 C.6, K.5; `broad`'s doit makes no
+    // candidate send).
     for executor in [&[][..], &["--workers", "2"][..]] {
         let with = |flag: &str, expression: &str| {
             let mut args = vec!["run", flag, "--eval", expression, "--image"];
@@ -305,7 +305,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
                 format!("ManyTalk 0.3.0 (the reference language, stages 1 to 6, {printed})")
             );
             assert_eq!(with(flag, "RuntimeDiagnostics levelZero first"), mode);
-            assert_eq!(with(flag, "RuntimeDiagnostics levelZero size"), "29");
+            assert_eq!(with(flag, "RuntimeDiagnostics levelZero size"), "30");
             assert_eq!(
                 with(
                     flag,
@@ -317,7 +317,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
             assert_eq!(
                 with(
                     flag,
-                    "(RuntimeDiagnostics levelZero copyFrom: 16 to: 29) allSatisfy: [ :each | each = 0 ]"
+                    "(RuntimeDiagnostics levelZero copyFrom: 16 to: 30) allSatisfy: [ :each | each = 0 ]"
                 ),
                 "true",
                 "{executor:?} {flag}: the chain's counts"

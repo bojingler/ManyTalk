@@ -971,11 +971,12 @@ other processes' writes is left alone at its own site after a few recoveries, th
 sends going on speculating (§26.3; ADR-028 J.4, slice WS-L2.3); fallback is inline execution, never
 displaced (§26.3; J.3).
 
-`RuntimeDiagnostics levelZero` answers the chain's fourteen counts after section 11's fifteen
+`RuntimeDiagnostics levelZero` answers the chain's fifteen counts after section 11's fifteen
 fields — `segments`, `released`, `recovered` and its six causes `recoveredByInterference`,
 `recoveredByDrop`, `recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation` and
-`recoveredByExhaustion`, then `storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased` and
-`resolvedByBound` —, every one 0 without `--level0=broad`; `levelZeroMode` answers `#broad`, and
+`recoveredByExhaustion`, then `storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`,
+`resolvedByStepBound` and `resolvedAtPickEnd` —, every one 0 without `--level0=broad`;
+`levelZeroMode` answers `#broad`, and
 `RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every worker. All are
 diagnostics (§21.6, §31), as section 11 says of its fields: no decision of a program meant to have
 reference semantics may depend on them. `manytalk test --level0=broad` runs the suite under the

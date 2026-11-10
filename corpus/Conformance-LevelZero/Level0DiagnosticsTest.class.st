@@ -44,8 +44,9 @@ Level0DiagnosticsTest >> testTheRecordCountsAnAcceptedAttempt [
 	"ADR-022 N.1, N.3: the record's shape — fifteen fields, the mode #restricted first, then counts,
 	each a non-negative Integer; the drops by cause sum to the drops, accepted and dropped attempts
 	are attempts, attempts are candidates — and a pure send accepted: candidates, attempts and
-	accepted grew. Since slice M9.0 (ADR-028 R.1) the record has 29 fields, the chain's counts
-	after liveAttempts, and the mode is #broad under --level0=broad."
+	accepted grew. Since slice M9.0 (ADR-028 R.1) the record has 30 fields (29 until slice WS-K13
+	split the bound's count, ADR-029 K row 10), the chain's counts after liveAttempts, and the mode
+	is #broad under --level0=broad."
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.
@@ -128,9 +129,10 @@ Level0DiagnosticsTest class >> releasedSegmentOn: aCell [
 Level0DiagnosticsTest >> testTheChainsCountsAgreeAndCountAReleasedSegment [
 	| cell before answer after |
 	"ADR-028 R.1 (§21.6, §31): the chain's counts after liveAttempts — segments, released, recovered
-	and its six causes, storesLogged, sharedReads, sharedWrites, writesReleased, resolvedByBound —
-	are non-negative Integers that agree: the recoveries by cause sum to at most the recoveries — a
-	recovery from the frontier after a barrier inside a storing primitive counts in recovered alone,
+	and its six causes, storesLogged, sharedReads, sharedWrites, writesReleased, resolvedByStepBound,
+	resolvedAtPickEnd — are non-negative Integers that agree: the recoveries by cause sum to at most
+	the recoveries — a recovery from the frontier after a barrier inside a storing primitive counts in
+	recovered alone,
 	R.1 naming no cause for it (slice WS-L2.1's departure 13) —, released and recovered segments are
 	segments, released writes were buffered writes. A chain of one segment writing a shared cell,
 	released at its observation, makes segments, released, sharedWrites and writesReleased grow."

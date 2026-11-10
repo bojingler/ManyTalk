@@ -1195,7 +1195,9 @@ impl Interpreter {
     /// is a barrier's: `None` when nothing was due, else the step that ends the run — the yield,
     /// the chain closed or a segment recovered, or `Step::Parked` when it must wait for a callee a
     /// helper runs (a `ReExecute` frame above, so that the run resumes where it stood), which the
-    /// executor parks under C.5's protocol — the yield turned into a park.
+    /// executor parks under C.5's protocol — the yield turned into a park. Counted apart since
+    /// slice WS-K13 (ADR-029 K row 10): `resolvedByStepBound` when a step bound was due, at a
+    /// pick's end too, and `resolvedAtPickEnd` when only the pick's end was.
     pub(crate) fn level0_chain_bound(
         &mut self,
         heap: &mut Heap,
@@ -1214,18 +1216,20 @@ impl Interpreter {
         // across a yield, while the step bound alone keeps B.7's progress (a polling peer runs in
         // the owner's quanta' stead and the owner reaches the bound in its own).
         let give_up = at_pick_end && !self.level0_reference();
-        let due = (written
-            && (give_up || steps.saturating_sub(chain.chain.written) >= LEVEL0_CHAIN_STEPS))
+        let by_steps = (written && steps.saturating_sub(chain.chain.written) >= LEVEL0_CHAIN_STEPS)
             || steps.saturating_sub(chain.chain.opened) >= 4 * LEVEL0_CHAIN_STEPS;
-        if !due {
+        if !by_steps && !(written && give_up) {
             return None;
         }
+        // ADR-029 K row 10 (slice WS-K13): B.7's two cases counted apart, a resolution both would
+        // make the step bound's, which makes it whatever the pick does.
+        let counters = self.world.level0_counters().worker(self.worker);
         bump(
-            &self
-                .world
-                .level0_counters()
-                .worker(self.worker)
-                .resolved_by_bound,
+            if by_steps {
+                &counters.resolved_by_step_bound
+            } else {
+                &counters.resolved_at_pick_end
+            },
             1,
         );
         let nil = self.nil;
@@ -1420,5 +1424,143 @@ mod tests {
             "every segment released: the chain is closed"
         );
         assert!(owner.level0_spare.is_some(), "the record back to the spare");
+    }
+
+    /// One row of [`the_step_bound_and_the_picks_end_are_counted_apart`].
+    struct BoundCase {
+        name: &'static str,
+        parallel: bool,
+        at_pick_end: bool,
+        written: u64,
+        steps: u64,
+        step_bound: u64,
+        pick_end: u64,
+    }
+
+    #[test]
+    fn the_step_bound_and_the_picks_end_are_counted_apart() {
+        // ADR-029 K row 10, ADR-028 B.7 (slice WS-K13; WS-P6.2's finding 3): a chain resolved by
+        // a step bound and one resolved at its owner's pick's end count in different fields —
+        // a resolution both would make the step bound's, under the parallel executor alone a pick's
+        // end resolving one with a write buffered —, and nothing counts when nothing is due.
+        const BOUND: u64 = LEVEL0_CHAIN_STEPS;
+        let cases = [
+            BoundCase {
+                name: "a write held for the step bound, the reference executor",
+                parallel: false,
+                at_pick_end: false,
+                written: 5,
+                steps: 5 + BOUND,
+                step_bound: 1,
+                pick_end: 0,
+            },
+            BoundCase {
+                name: "a write held for the step bound, a quantum's end, parallel",
+                parallel: true,
+                at_pick_end: false,
+                written: 5,
+                steps: 5 + BOUND,
+                step_bound: 1,
+                pick_end: 0,
+            },
+            BoundCase {
+                name: "any chain open for four times the bound, no write",
+                parallel: true,
+                at_pick_end: false,
+                written: 0,
+                steps: 1 + 4 * BOUND,
+                step_bound: 1,
+                pick_end: 0,
+            },
+            BoundCase {
+                name: "a pick's end with a write buffered, parallel",
+                parallel: true,
+                at_pick_end: true,
+                written: 5,
+                steps: 100,
+                step_bound: 0,
+                pick_end: 1,
+            },
+            BoundCase {
+                name: "a pick's end where the step bound is due as well",
+                parallel: true,
+                at_pick_end: true,
+                written: 5,
+                steps: 5 + BOUND,
+                step_bound: 1,
+                pick_end: 0,
+            },
+            BoundCase {
+                name: "a pick's end under the reference executor resolves nothing",
+                parallel: false,
+                at_pick_end: true,
+                written: 5,
+                steps: 100,
+                step_bound: 0,
+                pick_end: 0,
+            },
+            BoundCase {
+                name: "a pick's end without a buffered write resolves nothing",
+                parallel: true,
+                at_pick_end: true,
+                written: 0,
+                steps: 100,
+                step_bound: 0,
+                pick_end: 0,
+            },
+            BoundCase {
+                name: "a quantum's end before the bound resolves nothing",
+                parallel: true,
+                at_pick_end: false,
+                written: 5,
+                steps: 100,
+                step_bound: 0,
+                pick_end: 0,
+            },
+        ];
+        for case in cases {
+            let mut heap = Heap::new(HeapConfig {
+                initial_words: 1 << 12,
+                max_words: 1 << 16,
+                ..HeapConfig::default()
+            });
+            let mut interp = Interpreter::new(&heap);
+            interp.set_scheduler(Arc::new(mt_sched::Scheduler::new(if case.parallel {
+                mt_sched::Mode::Parallel { workers: 1 }
+            } else {
+                mt_sched::Mode::Reference { seed: 1 }
+            })));
+            // A chain of no slot: its resolution closes it at once.
+            let mut chain = Box::new(Attempt::new(
+                AttemptId(11),
+                FrameRef::default(),
+                0,
+                tm::read_version(),
+                0,
+                EntryCheckpoint::default(),
+            ));
+            chain.kind = AttemptKind::Level0Chain;
+            chain.chain.opened = 1;
+            chain.chain.written = case.written;
+            let mut owner = process(7);
+            owner.attempt = Some(chain);
+            owner.steps = case.steps;
+            let due = case.step_bound + case.pick_end != 0;
+            assert_eq!(
+                interp.level0_chain_bound(&mut heap, &mut owner, case.at_pick_end),
+                due.then_some(Step::Yield),
+                "{}",
+                case.name
+            );
+            assert_eq!(owner.level0_chain_open(), !due, "{}", case.name);
+            let sum = interp.world.level0_counters().snapshot();
+            let counts = crate::level0::Level0Counters::COUNTS;
+            assert_eq!(
+                (sum[counts - 2], sum[counts - 1]),
+                (case.step_bound, case.pick_end),
+                "{}",
+                case.name
+            );
+        }
     }
 }
