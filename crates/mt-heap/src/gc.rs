@@ -270,6 +270,10 @@ pub(crate) struct Copier<'a> {
     /// The words of the copied objects, exactly (measuring build `gc-log`, ADR-031 I.1).
     #[cfg(feature = "gc-log")]
     copied_words: u64,
+    /// Every copied object's old and new address (measuring build `gc-census`, ADR-031 I.2): the
+    /// census's records follow their objects.
+    #[cfg(feature = "gc-census")]
+    census_moves: Vec<(u64, u64)>,
     weak_cleared: u64,
     weak_strong: u64,
     weak_values: u64,
@@ -475,6 +479,8 @@ impl Copier<'_> {
         {
             self.copied_words += n as u64;
         }
+        #[cfg(feature = "gc-census")]
+        self.census_moves.push((w.raw(), nref.raw()));
         if h0.has_id() {
             self.new_ids
                 .insert(nref, ObjectId::from_raw(self.old_ids.raw(w)));
@@ -828,6 +834,9 @@ pub(crate) struct Collected {
     /// The words of the copied objects, exactly (measuring build `gc-log`, ADR-031 I.1).
     #[cfg(feature = "gc-log")]
     pub(crate) copied_words: u64,
+    /// Every copied object's old and new address (measuring build `gc-census`, ADR-031 I.2).
+    #[cfg(feature = "gc-census")]
+    pub(crate) census_moves: Vec<(u64, u64)>,
     pub(crate) weak_cleared: u64,
     /// The weak objects the policy held strongly (ADR-023 B.2; slice WS-W2.1).
     pub(crate) weak_strong: u64,
@@ -954,6 +963,8 @@ impl SharedHeap {
             objects: 0,
             #[cfg(feature = "gc-log")]
             copied_words: 0,
+            #[cfg(feature = "gc-census")]
+            census_moves: Vec::new(),
             weak_cleared: 0,
             weak_strong: 0,
             weak_values: 0,
@@ -1034,6 +1045,8 @@ impl SharedHeap {
             objects: cp.objects,
             #[cfg(feature = "gc-log")]
             copied_words: cp.copied_words,
+            #[cfg(feature = "gc-census")]
+            census_moves: cp.census_moves,
             weak_cleared: cp.weak_cleared,
             weak_strong: cp.weak_strong,
             weak_values: cp.weak_values,
@@ -1114,6 +1127,9 @@ impl SharedHeap {
     ) {
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(true, Ordering::Relaxed);
+        // ADR-031 I.2 (measuring build `gc-census`): the collector's own work counts nothing.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::collection_begins();
         let started = Instant::now();
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
@@ -1219,6 +1235,9 @@ impl SharedHeap {
             workers: workers as u32,
         });
         self.collections.fetch_add(1, Ordering::Release);
+        // ADR-031 I.2 (measuring build `gc-census`): the census's records follow the copy.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::collection_ends(&collected.census_moves);
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
     }

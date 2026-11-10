@@ -111,6 +111,8 @@ pub mod census;
 mod classes;
 pub mod ephemeron;
 mod gc;
+#[cfg(feature = "gc-census")]
+pub mod gc_census;
 #[cfg(feature = "gc-log")]
 pub mod gc_log;
 pub mod guard;
@@ -989,7 +991,11 @@ impl SharedHeap {
     #[inline]
     pub fn slot(&self, oop: Oop, index: usize) -> Oop {
         let (space, b) = self.oop_body(oop, index);
-        Oop::from_raw(space.load(b + index))
+        let value = Oop::from_raw(space.load(b + index));
+        // ADR-031 I.2 (measuring build `gc-census`): a load a barrier would see.
+        #[cfg(feature = "gc-census")]
+        gc_census::load(self, oop, value, gc_census::Path::Plain);
+        value
     }
 
     /// Writes oop slot `index` (a relaxed store: process-owned storage has one writer by
@@ -1011,6 +1017,16 @@ impl SharedHeap {
              space (stale across a collection?)"
         );
         let (space, b) = self.oop_body(oop, index);
+        // ADR-031 I.2 (measuring build `gc-census`): a store a barrier would see, with the word it
+        // overwrites.
+        #[cfg(feature = "gc-census")]
+        gc_census::store(
+            self,
+            oop,
+            Oop::from_raw(space.load(b + index)),
+            value,
+            gc_census::Path::Plain,
+        );
         space.store(b + index, value.raw());
     }
 
@@ -1019,7 +1035,11 @@ impl SharedHeap {
     #[inline]
     pub fn slot_seqcst(&self, oop: Oop, index: usize) -> Oop {
         let (space, b) = self.oop_body(oop, index);
-        Oop::from_raw(space.words[b + index].load(Ordering::SeqCst))
+        let value = Oop::from_raw(space.words[b + index].load(Ordering::SeqCst));
+        // ADR-031 I.2 (measuring build `gc-census`).
+        #[cfg(feature = "gc-census")]
+        gc_census::load(self, oop, value, gc_census::Path::SeqCst);
+        value
     }
 
     /// Writes oop slot `index` with sequentially consistent ordering.
@@ -1027,6 +1047,15 @@ impl SharedHeap {
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
         debug_assert!(!value.is_deferred());
         let (space, b) = self.oop_body(oop, index);
+        // ADR-031 I.2 (measuring build `gc-census`).
+        #[cfg(feature = "gc-census")]
+        gc_census::store(
+            self,
+            oop,
+            Oop::from_raw(space.words[b + index].load(Ordering::SeqCst)),
+            value,
+            gc_census::Path::SeqCst,
+        );
         space.words[b + index].store(value.raw(), Ordering::SeqCst);
     }
 
@@ -1042,7 +1071,7 @@ impl SharedHeap {
     ) -> Result<Oop, Oop> {
         debug_assert!(!new.is_deferred());
         let (space, b) = self.oop_body(oop, index);
-        space.words[b + index]
+        let exchanged = space.words[b + index]
             .compare_exchange(
                 expected.raw(),
                 new.raw(),
@@ -1050,7 +1079,14 @@ impl SharedHeap {
                 Ordering::SeqCst,
             )
             .map(Oop::from_raw)
-            .map_err(Oop::from_raw)
+            .map_err(Oop::from_raw);
+        // ADR-031 I.2 (measuring build `gc-census`): a store when it took, apart when it did not.
+        #[cfg(feature = "gc-census")]
+        match exchanged {
+            Ok(old) => gc_census::store(self, oop, old, new, gc_census::Path::Cas),
+            Err(_) => gc_census::cas_failed(),
+        }
+        exchanged
     }
 
     /// The oop slots and the identity hash of a pointer, compiled-code, weak or ephemeron object,
@@ -1082,6 +1118,9 @@ impl SharedHeap {
     #[inline]
     pub fn word(&self, oop: Oop, index: usize) -> u64 {
         let (space, b) = self.body(oop, &[Format::Words], index);
+        // ADR-031 I.2 (measuring build `gc-census`): a word access, apart.
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, false);
         space.load(b + index)
     }
 
@@ -1089,6 +1128,9 @@ impl SharedHeap {
     #[inline]
     pub fn set_word(&self, oop: Oop, index: usize, value: u64) {
         let (space, b) = self.body(oop, &[Format::Words], index);
+        // ADR-031 I.2 (measuring build `gc-census`).
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, true);
         space.store(b + index, value);
     }
 
@@ -1096,6 +1138,9 @@ impl SharedHeap {
     #[inline]
     pub fn byte(&self, oop: Oop, index: usize) -> u8 {
         let (space, b) = self.body(oop, &[Format::Bytes], index);
+        // ADR-031 I.2 (measuring build `gc-census`): a byte access, apart.
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, false);
         (space.load(b + index / 8) >> (8 * (index % 8))) as u8
     }
 
@@ -1109,6 +1154,9 @@ impl SharedHeap {
             "writing byte {index} of {oop:?}, a completed value of the ASCII kind"
         );
         let (space, b) = self.body(oop, &[Format::Bytes], index);
+        // ADR-031 I.2 (measuring build `gc-census`).
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, true);
         let shift = 8 * (index % 8);
         let mask = !(0xFFu64 << shift);
         let byte = u64::from(value) << shift;
@@ -1136,6 +1184,9 @@ impl SharedHeap {
     /// Panics on another format or a unit out of bounds.
     pub fn unit_seqcst(&self, oop: Oop, unit: usize) -> u64 {
         let (space, word, _) = self.unit_word(oop, unit);
+        // ADR-031 I.2 (measuring build `gc-census`): a shared unit's access, apart.
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, false);
         space.words[word].load(Ordering::SeqCst)
     }
 
@@ -1154,6 +1205,9 @@ impl SharedHeap {
             "writing unit {unit} of {oop:?}, a completed value of the ASCII kind"
         );
         let (space, word, valid) = self.unit_word(oop, unit);
+        // ADR-031 I.2 (measuring build `gc-census`).
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, true);
         let mask = mask & valid;
         space.words[word].update(Ordering::SeqCst, Ordering::SeqCst, |w| {
             (w & !mask) | (bits & mask)

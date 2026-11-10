@@ -35,6 +35,11 @@ placement = []
 # allocation mark from the heap; `manytalk --features level0-bound` reports under
 # `MANYTALK_LEVEL0_BOUND`. `scripts/check.sh` lints it.
 level0-bound = ["mt-authority/level0-bound", "mt-heap/level0-bound"]
+# A measuring build, never shipped (ADR-031 I.2, J.1, J.3; slice WS-P8.1a): the census's first part
+# (`mt_heap::gc_census`) — each interpreter step names its process, its mode and its instruction,
+# and the authority tables classify the tags; `manytalk --features gc-census` reports under
+# `MANYTALK_GC_CENSUS`. `scripts/check.sh` lints it and runs its tests.
+gc-census = ["mt-authority/gc-census", "mt-heap/gc-census"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

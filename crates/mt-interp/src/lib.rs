@@ -1215,6 +1215,15 @@ impl Interpreter {
         let mut actor_symbols = interp.actor_symbols;
         actor_symbols.resolve(heap, &interp);
         interp.actor_symbols = actor_symbols;
+        // ADR-031 I.2 (measuring build `gc-census`): the census classifies a subdivision tag by
+        // these tables, without waiting for their lock.
+        #[cfg(feature = "gc-census")]
+        {
+            let tables = Arc::clone(&interp.authority);
+            mt_heap::gc_census::set_classifier(move |tag| {
+                tables.census_tag_domain(mt_core::Tag(tag))
+            });
+        }
         interp
     }
 

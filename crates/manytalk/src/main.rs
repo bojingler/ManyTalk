@@ -103,5 +103,7 @@ fn main() -> ExitCode {
     mt_interp::level0_bound::report_from_env(&args.join(" "));
     #[cfg(feature = "gc-log")]
     mt_heap::gc_log::report_from_env(&args.join(" "));
+    #[cfg(feature = "gc-census")]
+    mt_heap::gc_census::report_from_env(&args.join(" "));
     code
 }

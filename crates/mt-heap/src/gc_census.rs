@@ -1,0 +1,921 @@
+//! The measuring feature `gc-census`, its first part (ADR-031 I.2, J.1, J.3; slice WS-P8.1a; never
+//! shipped): interpreter steps per mode, the stores and loads a collector's barrier would see by the
+//! holder's kind and the value's, and the objects and words allocated. One report per run, written
+//! as the command returns under `MANYTALK_GC_CENSUS`. **Timing is never read from this build**
+//! (ADR-031 J.1): every hook takes locks and looks objects up.
+//!
+//! # What counts (the rule, fixed before the first counted run)
+//!
+//! - **A store** is a call, by a mutator thread, of one of the three physical stores of an oop slot
+//!   — [`SharedHeap::set_slot`], [`SharedHeap::set_slot_seqcst`] and a
+//!   [`SharedHeap::compare_exchange_slot`] that succeeds —, whatever the value: where ADR-030A F.1
+//!   puts its barrier, and the paths ADR-030 J.2's rows reach (the interpreter's stores, the shared
+//!   protocol's, `rt_set_slot`'s, the direct stores and the compare-exchange). Not counted: the
+//!   collector's own stores (the copy, the scan, the weak and ephemeron clears, the symbol table's
+//!   compaction: a thread inside a collection counts nothing), an allocation's own fill and the
+//!   image load (raw stores in this crate, F.2's "fills of `alloc_with`"), the orec words a shared
+//!   access updates through [`crate::PointerBody`] (immediates outside F.1's barrier). A failed
+//!   compare-exchange stores nothing and is counted apart.
+//! - **An initialising store** is one into an object the same operation created: the holder was
+//!   allocated during the interpreter step that stores into it (on any thread, the same step). It is
+//!   counted apart from the stores a barrier sees.
+//! - **A load** is a call, by a mutator thread, of [`SharedHeap::slot`] or
+//!   [`SharedHeap::slot_seqcst`], or the versioned read of a shared location's value word through
+//!   [`crate::PointerBody`] (`mt_authority`'s `load_location`, reported by [`versioned_load`]):
+//!   every load of a word from an oop slot (ADR-030A I.5's check, I.11's value bit). Loads of a
+//!   reference (`nil` included) are told apart from loads of an immediate.
+//! - **Byte and word accesses** (`byte`, `set_byte`, `word`, `set_word` and the units of a shared
+//!   byte or word object) are counted apart, by holder: no store barrier sees them (ADR-030A F.2 row
+//!   3), the compactor's flag would (I.5). Headers are never counted.
+//! - **Allocations**: every object `Heap::alloc_with` carves and its words, headers included.
+//! - **Steps**: every interpreter step `mt_interp`'s `exec::step` counts in `Process.steps`, by its
+//!   mode, and by the instruction it executes (`native` for a native frame's).
+//!
+//! # Kinds (what today's runtime can say exactly)
+//!
+//! A heap object's kind has three axes: its **region**, from its H1 tag — `own` (the running
+//! process's home region, its default allocation lease's subdivision, or any region of the running
+//! process's domain), `runtime` (tag 0), `immutable` (tag 1: completed values, literals, sealed
+//! bindings, code), `region0` (tag 2, the image's shared domain), `shared` (a shared region of
+//! ordinary objects), `process` (another process's domain), `actor`, `other` (escrow, discarded, a
+//! runtime domain), `unknown` (a retired tag, or the tables' lock was busy) —; its **age** (`young`:
+//! allocated since the last collection, or since the image load; `old` otherwise); and **who
+//! allocated it** (`self`: the running process, in one of its steps; `process`: another process's
+//! step; `runtime`: outside any step; `before`: no record, the image's objects). ADR-030's three
+//! holder kinds follow only in part: a `global` holder is every one not `own`; a plain level-one
+//! holder is an `own` one that has not escaped, which needs ADR-030 D.2's escape tracking and its
+//! routing (D.1), neither of which this census simulates.
+//!
+//! The default build compiles none of this: every hook is `#[cfg(feature = "gc-census")]`, and the
+//! machine code of a build without it is byte for byte main's (`__TEXT,__text`, ADR-029 H.3's
+//! check, slice WS-P8.1a's notes).
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+
+use mt_core::{Oop, OopKind};
+
+use crate::SharedHeap;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A tag's owning domain, as the authority tables tell it (`mt_authority`'s classifier).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TagDomain {
+    /// A region of the process with this pid (live or retired).
+    Process(u64),
+    /// An actor's region (live or retired).
+    Actor,
+    /// A shared region of ordinary objects.
+    Shared,
+    /// Escrow, discarded, a runtime domain.
+    Other,
+    /// Unknown, or the tables' lock was held.
+    Unknown,
+}
+
+/// The region axis of a kind (the module's documentation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Region {
+    /// The running process's own domain.
+    Own,
+    /// Tag 0.
+    Runtime,
+    /// Tag 1.
+    Immutable,
+    /// Tag 2, region 0.
+    Region0,
+    /// A shared region of ordinary objects.
+    Shared,
+    /// Another process's domain.
+    Process,
+    /// An actor's.
+    Actor,
+    /// Escrow, discarded, a runtime domain.
+    Other,
+    /// A retired tag, or the tables' lock was busy.
+    Unknown,
+}
+
+impl Region {
+    fn name(self) -> &'static str {
+        match self {
+            Region::Own => "own",
+            Region::Runtime => "runtime",
+            Region::Immutable => "immutable",
+            Region::Region0 => "region0",
+            Region::Shared => "shared",
+            Region::Process => "process",
+            Region::Actor => "actor",
+            Region::Other => "other",
+            Region::Unknown => "unknown",
+        }
+    }
+}
+
+/// Who allocated an object (the module's documentation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum By {
+    /// The running process.
+    Running,
+    /// Another process.
+    Process,
+    /// The runtime, outside any step.
+    Runtime,
+    /// No record: the image's objects.
+    Before,
+}
+
+impl By {
+    fn name(self) -> &'static str {
+        match self {
+            By::Running => "self",
+            By::Process => "process",
+            By::Runtime => "runtime",
+            By::Before => "before",
+        }
+    }
+}
+
+/// A heap object's kind: its region, its age and who allocated it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Kind {
+    /// The region axis.
+    pub region: Region,
+    /// Allocated since the last collection (or the image load).
+    pub young: bool,
+    /// Who allocated it.
+    pub by: By,
+}
+
+impl Kind {
+    fn text(self) -> String {
+        format!(
+            "{}/{}/{}",
+            self.region.name(),
+            if self.young { "young" } else { "old" },
+            self.by.name()
+        )
+    }
+}
+
+/// A word's class: what a store's value and old value, or a load's value, are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Word {
+    /// A SmallInteger, Character or SmallFloat.
+    Immediate,
+    /// The heap's `nil`.
+    Nil,
+    /// The null word (never initialised).
+    Null,
+    /// A reference to a heap object other than `nil`.
+    Reference,
+}
+
+impl Word {
+    fn of(heap: &SharedHeap, w: Oop) -> Word {
+        match w.kind() {
+            OopKind::Reference if w == heap.nil() => Word::Nil,
+            OopKind::Reference => Word::Reference,
+            OopKind::Null | OopKind::Deferred => Word::Null,
+            _ => Word::Immediate,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Word::Immediate => "imm",
+            Word::Nil => "nil",
+            Word::Null => "null",
+            Word::Reference => "ref",
+        }
+    }
+
+    /// A reference word, `nil` included (I.11's value bit sees both).
+    fn is_reference(self) -> bool {
+        matches!(self, Word::Nil | Word::Reference)
+    }
+}
+
+/// The physical path of a store or load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Path {
+    /// `slot` / `set_slot`: relaxed, owner-only storage.
+    Plain,
+    /// `slot_seqcst` / `set_slot_seqcst`: a shared location's word.
+    SeqCst,
+    /// `compare_exchange_slot`.
+    Cas,
+    /// A shared location's value read through `PointerBody` (the versioned protocol).
+    Versioned,
+}
+
+impl Path {
+    fn name(self) -> &'static str {
+        match self {
+            Path::Plain => "plain",
+            Path::SeqCst => "seqcst",
+            Path::Cas => "cas",
+            Path::Versioned => "versioned",
+        }
+    }
+}
+
+/// What a per-instruction counter counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum What {
+    Steps,
+    Loads,
+    RefLoads,
+    Stores,
+    RefStores,
+    InitStores,
+    Units,
+    Objects,
+    Words,
+}
+
+impl What {
+    const ALL: [What; 9] = [
+        What::Steps,
+        What::Loads,
+        What::RefLoads,
+        What::Stores,
+        What::RefStores,
+        What::InitStores,
+        What::Units,
+        What::Objects,
+        What::Words,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            What::Steps => "steps",
+            What::Loads => "loads",
+            What::RefLoads => "refloads",
+            What::Stores => "stores",
+            What::RefStores => "refstores",
+            What::InitStores => "initstores",
+            What::Units => "units",
+            What::Objects => "objects",
+            What::Words => "words",
+        }
+    }
+}
+
+/// One counter of the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Key {
+    Steps(&'static str),
+    Op(&'static str, What),
+    Load {
+        path: Path,
+        holder: Kind,
+        value: Word,
+    },
+    Store {
+        path: Path,
+        init: bool,
+        holder: Kind,
+        value: Word,
+        value_kind: Option<Kind>,
+        old: Word,
+    },
+    Unit {
+        store: bool,
+        holder: Kind,
+    },
+    CasFailed,
+}
+
+/// What the thread is doing: the step it runs, if any.
+#[derive(Clone, Copy, Debug)]
+struct Ctx {
+    in_gc: bool,
+    pid: u64,
+    op: u64,
+    mode: &'static str,
+    opcode: &'static str,
+    home: u32,
+    default: u32,
+}
+
+const NO_TAG: u32 = u32::MAX;
+
+const OUTSIDE: Ctx = Ctx {
+    in_gc: false,
+    pid: 0,
+    op: 0,
+    mode: "",
+    opcode: "outside",
+    home: NO_TAG,
+    default: NO_TAG,
+};
+
+type Counts = HashMap<Key, u64>;
+
+/// Every thread's counters, summed by the report.
+static BLOCKS: Mutex<Vec<Arc<Mutex<Counts>>>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static CTX: Cell<Ctx> = const { Cell::new(OUTSIDE) };
+    static COUNTS: Arc<Mutex<Counts>> = {
+        let block = Arc::new(Mutex::new(Counts::new()));
+        lock(&BLOCKS).push(Arc::clone(&block));
+        block
+    };
+}
+
+/// Operation ids: one per step, never 0.
+static OPS: AtomicU64 = AtomicU64::new(1);
+
+/// The record of an object allocated in this run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Birth {
+    /// The allocating process's pid, 0 outside a step.
+    pid: u64,
+    /// The operation (step) it was allocated in, 0 outside a step.
+    op: u64,
+    /// Allocated since the last collection.
+    young: bool,
+}
+
+/// Every object allocated in this run and still known to be live, by its address: allocations
+/// enter it, and each collection keeps exactly what it copied, at its new address, aged.
+static BIRTHS: Mutex<Option<HashMap<u64, Birth>>> = Mutex::new(None);
+
+/// A tag classifier the authority's owner registers (`mt_interp`'s interpreter).
+type Classifier = Box<dyn Fn(u32) -> TagDomain + Send + Sync>;
+static CLASSIFIER: RwLock<Option<Classifier>> = RwLock::new(None);
+
+/// The classifier's answers, per tag, until the next collection (a tag's domain changes rarely,
+/// and a busy lock's `Unknown` is not cached).
+static TAG_CACHE: Mutex<Option<HashMap<u32, TagDomain>>> = Mutex::new(None);
+
+/// Registers how a subdivision tag (3 and up) is classified: `mt_interp` passes the authority
+/// tables' answer, which must never block (`SharedTables::census_tag_domain` takes `try_read`).
+pub fn set_classifier(classify: impl Fn(u32) -> TagDomain + Send + Sync + 'static) {
+    *CLASSIFIER.write().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(classify));
+    *lock(&TAG_CACHE) = None;
+}
+
+/// Adds `by` to a counter, wrapping: `u64::MAX` takes one away (a step undone or moved to its
+/// instruction's row).
+fn bump(key: Key, by: u64) {
+    COUNTS.with(|c| {
+        let mut counts = lock(c);
+        let e = counts.entry(key).or_insert(0);
+        *e = e.wrapping_add(by);
+    });
+}
+
+fn bump_op(ctx: &Ctx, what: What, by: u64) {
+    bump(Key::Op(ctx.opcode, what), by);
+}
+
+fn tag_domain(tag: u32) -> TagDomain {
+    if let Some(d) = lock(&TAG_CACHE).as_ref().and_then(|m| m.get(&tag)) {
+        return *d;
+    }
+    let d = CLASSIFIER
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map_or(TagDomain::Unknown, |classify| classify(tag));
+    if d != TagDomain::Unknown {
+        lock(&TAG_CACHE)
+            .get_or_insert_with(HashMap::new)
+            .insert(tag, d);
+    }
+    d
+}
+
+fn region_of(ctx: &Ctx, tag: u32) -> Region {
+    match tag {
+        0 => Region::Runtime,
+        1 => Region::Immutable,
+        t if t == mt_core::layout::IMAGE_SHARED_TAG => Region::Region0,
+        t if t == ctx.home || t == ctx.default => Region::Own,
+        t => match tag_domain(t) {
+            TagDomain::Process(pid) if pid == ctx.pid && pid != 0 => Region::Own,
+            TagDomain::Process(_) => Region::Process,
+            TagDomain::Actor => Region::Actor,
+            TagDomain::Shared => Region::Shared,
+            TagDomain::Other => Region::Other,
+            TagDomain::Unknown => Region::Unknown,
+        },
+    }
+}
+
+/// The kind of the heap object `oop` (a reference into the active space), and whether the
+/// running step created it.
+fn kind_of(heap: &SharedHeap, ctx: &Ctx, oop: Oop) -> (Kind, bool) {
+    let region = region_of(ctx, heap.tag(oop).0);
+    let birth = lock(&BIRTHS)
+        .as_ref()
+        .and_then(|m| m.get(&oop.raw()).copied());
+    let (young, by, init) = match birth {
+        None => (false, By::Before, false),
+        Some(b) => (
+            b.young,
+            if b.pid == 0 {
+                By::Runtime
+            } else if b.pid == ctx.pid {
+                By::Running
+            } else {
+                By::Process
+            },
+            b.op != 0 && b.op == ctx.op,
+        ),
+    };
+    (Kind { region, young, by }, init)
+}
+
+/// The value's kind, for a reference other than `nil` the active space holds.
+fn value_kind(heap: &SharedHeap, ctx: &Ctx, value: Oop, class: Word) -> Option<Kind> {
+    (class == Word::Reference && heap.contains(value)).then(|| kind_of(heap, ctx, value).0)
+}
+
+/// A load of `value` from an oop slot of `holder` (the rule's loads).
+#[inline(never)]
+pub(crate) fn load(heap: &SharedHeap, holder: Oop, value: Oop, path: Path) {
+    let ctx = CTX.with(Cell::get);
+    if ctx.in_gc {
+        return;
+    }
+    let (holder, _) = kind_of(heap, &ctx, holder);
+    let value = Word::of(heap, value);
+    bump(
+        Key::Load {
+            path,
+            holder,
+            value,
+        },
+        1,
+    );
+    bump_op(&ctx, What::Loads, 1);
+    if value.is_reference() {
+        bump_op(&ctx, What::RefLoads, 1);
+    }
+}
+
+/// [`load`] for `mt_authority`'s versioned read of a shared location's value word through
+/// [`crate::PointerBody`] (the rule's loads).
+pub fn versioned_load(heap: &SharedHeap, holder: Oop, value: Oop) {
+    load(heap, holder, value, Path::Versioned);
+}
+
+/// A store of `value` over `old` into an oop slot of `holder` (the rule's stores).
+#[inline(never)]
+pub(crate) fn store(heap: &SharedHeap, holder: Oop, old: Oop, value: Oop, path: Path) {
+    let ctx = CTX.with(Cell::get);
+    if ctx.in_gc {
+        return;
+    }
+    let (holder, init) = kind_of(heap, &ctx, holder);
+    let class = Word::of(heap, value);
+    let value_kind = value_kind(heap, &ctx, value, class);
+    bump(
+        Key::Store {
+            path,
+            init,
+            holder,
+            value: class,
+            value_kind,
+            old: Word::of(heap, old),
+        },
+        1,
+    );
+    if init {
+        bump_op(&ctx, What::InitStores, 1);
+    } else {
+        bump_op(&ctx, What::Stores, 1);
+        if class.is_reference() {
+            bump_op(&ctx, What::RefStores, 1);
+        }
+    }
+}
+
+/// A compare-exchange of an oop slot that found another word: nothing stored.
+pub(crate) fn cas_failed() {
+    if CTX.with(Cell::get).in_gc {
+        return;
+    }
+    bump(Key::CasFailed, 1);
+}
+
+/// A byte or word access (no store barrier sees it; I.5's flag would).
+#[inline(never)]
+pub(crate) fn unit(heap: &SharedHeap, holder: Oop, store: bool) {
+    let ctx = CTX.with(Cell::get);
+    if ctx.in_gc {
+        return;
+    }
+    let (holder, _) = kind_of(heap, &ctx, holder);
+    bump(Key::Unit { store, holder }, 1);
+    bump_op(&ctx, What::Units, 1);
+}
+
+/// An object of `words` words allocated at `oop` by a mutator.
+#[inline(never)]
+pub(crate) fn allocated(oop: Oop, words: usize) {
+    let ctx = CTX.with(Cell::get);
+    if ctx.in_gc {
+        return;
+    }
+    lock(&BIRTHS).get_or_insert_with(HashMap::new).insert(
+        oop.raw(),
+        Birth {
+            pid: ctx.pid,
+            op: ctx.op,
+            young: true,
+        },
+    );
+    bump_op(&ctx, What::Objects, 1);
+    bump_op(&ctx, What::Words, words as u64);
+}
+
+/// A collection starts on this thread: nothing it does is counted.
+pub(crate) fn collection_begins() {
+    CTX.with(|c| {
+        let mut ctx = c.get();
+        ctx.in_gc = true;
+        c.set(ctx);
+    });
+}
+
+/// The collection ends: `moves` names every object it copied, from its old address to its new.
+/// The records of the copied objects follow them, aged; every other record is dropped (its object
+/// is dead). The tags' answers are asked again.
+pub(crate) fn collection_ends(moves: &[(u64, u64)]) {
+    {
+        let mut births = lock(&BIRTHS);
+        if let Some(old) = births.take() {
+            let mut next = HashMap::with_capacity(moves.len().min(old.len()));
+            for &(from, to) in moves {
+                if let Some(b) = old.get(&from) {
+                    next.insert(to, Birth { young: false, ..*b });
+                }
+            }
+            *births = Some(next);
+        }
+    }
+    *lock(&TAG_CACHE) = None;
+    CTX.with(|c| {
+        let mut ctx = c.get();
+        ctx.in_gc = false;
+        c.set(ctx);
+    });
+}
+
+/// The running process's own tags, for the region axis.
+#[derive(Clone, Copy, Debug)]
+pub struct Own {
+    /// Its home region's tag, `None` before it exists.
+    pub home: Option<u32>,
+    /// Its default allocation lease's subdivision tag, if it has one.
+    pub default: Option<u32>,
+}
+
+/// An interpreter step of process `pid` in mode `mode` begins on this thread: a new operation.
+/// Answers a guard that ends it (on every return of the step).
+pub fn step_begins(mode: &'static str, pid: u64, own: Own) -> StepGuard {
+    let op = OPS.fetch_add(1, Ordering::Relaxed);
+    let ctx = Ctx {
+        in_gc: false,
+        pid,
+        op,
+        mode,
+        opcode: "native",
+        home: own.home.unwrap_or(NO_TAG),
+        default: own.default.unwrap_or(NO_TAG),
+    };
+    CTX.with(|c| c.set(ctx));
+    bump(Key::Steps(mode), 1);
+    bump_op(&ctx, What::Steps, 1);
+    StepGuard(())
+}
+
+/// The instruction the running step executes (its counters' row).
+pub fn executes(opcode: &'static str) {
+    CTX.with(|c| {
+        let mut ctx = c.get();
+        if ctx.op == 0 {
+            return;
+        }
+        bump_op(&ctx, What::Steps, u64::MAX);
+        ctx.opcode = opcode;
+        bump_op(&ctx, What::Steps, 1);
+        c.set(ctx);
+    });
+}
+
+/// The running step is undone (`Process.steps` goes back: an attention yield, a mode switch).
+pub fn step_undone() {
+    let ctx = CTX.with(Cell::get);
+    if ctx.op == 0 {
+        return;
+    }
+    bump(Key::Steps(ctx.mode), u64::MAX);
+    bump_op(&ctx, What::Steps, u64::MAX);
+}
+
+/// Ends a step ([`step_begins`]): what the thread does next is outside any step.
+#[must_use]
+pub struct StepGuard(());
+
+impl Drop for StepGuard {
+    fn drop(&mut self) {
+        CTX.with(|c| c.set(OUTSIDE));
+    }
+}
+
+/// The counters summed over every thread.
+fn totals() -> Counts {
+    let mut sum = Counts::new();
+    for block in lock(&BLOCKS).iter() {
+        for (k, v) in lock(block).iter() {
+            let e = sum.entry(*k).or_insert(0);
+            *e = e.wrapping_add(*v);
+        }
+    }
+    sum
+}
+
+/// The report: `gc-census: command <label>`, then one line per counter, in a fixed order —
+/// `steps mode=…`, `op name=… steps=… loads=… …`, `load path=… holder=… value=… n=…`,
+/// `store path=… init=… holder=… value=… vkind=… old=… n=…`, `unit access=… holder=… n=…`,
+/// `cas-failed n=…` — and last `totals steps=… loads=… refloads=… stores=… refstores=…
+/// initstores=… units=… objects=… words=…`. Fields split on spaces.
+pub fn report(label: &str) -> String {
+    let counts = totals();
+    let mut text = format!("gc-census: command {label}\n");
+    let mut keys: Vec<(&Key, &u64)> = counts.iter().filter(|(_, n)| **n != 0).collect();
+    keys.sort();
+    let mut ops: std::collections::BTreeMap<&'static str, [u64; 9]> = Default::default();
+    let mut total = [0u64; 9];
+    for (key, n) in &keys {
+        match key {
+            Key::Steps(mode) => text.push_str(&format!("gc-census: steps mode={mode} n={n}\n")),
+            Key::Op(name, what) => {
+                let i = What::ALL.iter().position(|w| w == what).unwrap_or(0);
+                ops.entry(name).or_default()[i] = **n;
+                total[i] = total[i].wrapping_add(**n);
+            }
+            _ => {}
+        }
+    }
+    for (name, row) in &ops {
+        let fields: Vec<String> = What::ALL
+            .iter()
+            .zip(row)
+            .map(|(w, n)| format!("{}={n}", w.name()))
+            .collect();
+        text.push_str(&format!("gc-census: op name={name} {}\n", fields.join(" ")));
+    }
+    for (key, n) in &keys {
+        let line = match key {
+            Key::Load {
+                path,
+                holder,
+                value,
+            } => format!(
+                "load path={} holder={} value={} n={n}",
+                path.name(),
+                holder.text(),
+                value.name()
+            ),
+            Key::Store {
+                path,
+                init,
+                holder,
+                value,
+                value_kind,
+                old,
+            } => format!(
+                "store path={} init={} holder={} value={} vkind={} old={} n={n}",
+                path.name(),
+                u8::from(*init),
+                holder.text(),
+                value.name(),
+                value_kind.map_or("-".to_string(), Kind::text),
+                old.name()
+            ),
+            Key::Unit { store, holder } => format!(
+                "unit access={} holder={} n={n}",
+                if *store { "store" } else { "load" },
+                holder.text()
+            ),
+            Key::CasFailed => format!("cas-failed n={n}"),
+            Key::Steps(_) | Key::Op(..) => continue,
+        };
+        text.push_str("gc-census: ");
+        text.push_str(&line);
+        text.push('\n');
+    }
+    let fields: Vec<String> = What::ALL
+        .iter()
+        .zip(&total)
+        .map(|(w, n)| format!("{}={n}", w.name()))
+        .collect();
+    text.push_str(&format!("gc-census: totals {}\n", fields.join(" ")));
+    text
+}
+
+/// Writes the report as the command returns, as `gc-log` does: `MANYTALK_GC_CENSUS=1` (or
+/// `stderr`) to standard error, any other value names a file the lines are appended to, nothing
+/// when unset. `label` is the command line.
+pub fn report_from_env(label: &str) {
+    let Some(target) = std::env::var_os("MANYTALK_GC_CENSUS") else {
+        return;
+    };
+    let text = report(label);
+    let target = target.to_string_lossy();
+    if target == "1" || target == "stderr" {
+        eprint!("{text}");
+    } else if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(target.as_ref())
+    {
+        let _ = file.write_all(text.as_bytes());
+    } else {
+        eprintln!("gc-census: cannot append to {target}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet};
+    use mt_core::{Branch, Format};
+
+    fn pointer_class(heap: &Heap) -> mt_core::ClassIndex {
+        heap.classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Pointers,
+                branch: Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap()
+    }
+
+    /// This thread's counters (the tests run on threads of their own).
+    fn mine() -> Counts {
+        COUNTS.with(|c| lock(c).clone())
+    }
+
+    fn sum(c: &Counts, f: impl Fn(&Key) -> bool) -> u64 {
+        c.iter().filter(|(k, _)| f(k)).map(|(_, n)| *n).sum()
+    }
+
+    /// J.3's rule on a heap without an interpreter: a store into an object the same step
+    /// allocated is initialising; one in a later step is a store a barrier sees, of a reference
+    /// over `nil`; a load is counted with its value's class; after a collection the holder is
+    /// old, and the collector's own copying counts nothing (ADR-031 J.3, I.2).
+    #[test]
+    fn initialising_ageing_and_the_collectors_exclusion() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 64 * 1024,
+            max_words: 1024 * 1024,
+            ..HeapConfig::default()
+        });
+        let class = pointer_class(&heap);
+        let mut roots = RootSet::new();
+        let worker = heap.worker();
+        let own = Own {
+            home: Some(7),
+            default: None,
+        };
+        let before = mine();
+        let (holder, value) = {
+            let _step = step_begins("plain", 42, own);
+            executes("test-alloc");
+            let holder = heap
+                .alloc(worker, &mut roots, AllocRequest::pointers(class, 2))
+                .unwrap();
+            roots.push(holder);
+            let value = heap
+                .alloc(worker, &mut roots, AllocRequest::pointers(class, 1))
+                .unwrap();
+            roots.push(value);
+            // The same step: initialising.
+            heap.set_slot(holder, 0, Oop::small_integer(3).unwrap());
+            (holder, value)
+        };
+        {
+            let _step = step_begins("plain", 42, own);
+            executes("test-store");
+            heap.set_slot(holder, 1, value);
+            assert_eq!(heap.slot(holder, 1), value);
+        }
+        let c = mine();
+        let delta = |f: &dyn Fn(&Key) -> bool| sum(&c, f) - sum(&before, f);
+        assert_eq!(
+            delta(&|k| matches!(k, Key::Store { init: true, .. })),
+            1,
+            "one initialising store"
+        );
+        // This heap has no `nil` installed (the boot installs it), so a fresh slot holds the null
+        // word.
+        assert_eq!(
+            delta(&|k| matches!(
+                k,
+                Key::Store {
+                    init: false,
+                    value: Word::Reference,
+                    old: Word::Null,
+                    holder: Kind {
+                        young: true,
+                        by: By::Running,
+                        ..
+                    },
+                    ..
+                }
+            )),
+            1,
+            "one store a barrier sees, a reference into a young holder of the process"
+        );
+        assert_eq!(
+            delta(&|k| matches!(
+                k,
+                Key::Load {
+                    value: Word::Reference,
+                    ..
+                }
+            )),
+            1
+        );
+        assert_eq!(
+            delta(&|k| matches!(k, Key::Op("test-alloc", What::Objects))),
+            2
+        );
+        assert_eq!(
+            delta(&|k| matches!(k, Key::Op("test-store", What::Steps))),
+            1
+        );
+        // A collection copies both; nothing of it is counted, and the holder is old afterwards.
+        let quiet = mine();
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(mine(), quiet, "the collector's own work counts nothing");
+        let holder = roots[0];
+        {
+            let _step = step_begins("plain", 42, own);
+            executes("test-old");
+            heap.set_slot(holder, 0, Oop::small_integer(4).unwrap());
+        }
+        let c = mine();
+        assert_eq!(
+            sum(&c, |k| matches!(
+                k,
+                Key::Store {
+                    init: false,
+                    value: Word::Immediate,
+                    old: Word::Immediate,
+                    holder: Kind {
+                        young: false,
+                        by: By::Running,
+                        ..
+                    },
+                    ..
+                }
+            )) - sum(&quiet, |k| matches!(
+                k,
+                Key::Store {
+                    init: false,
+                    value: Word::Immediate,
+                    old: Word::Immediate,
+                    holder: Kind {
+                        young: false,
+                        by: By::Running,
+                        ..
+                    },
+                    ..
+                }
+            )),
+            1,
+            "an immediate over an immediate into an aged holder"
+        );
+        let report = report("test");
+        assert!(
+            report.contains("gc-census: op name=test-old steps=1 "),
+            "{report}"
+        );
+        assert!(
+            report
+                .lines()
+                .last()
+                .unwrap()
+                .starts_with("gc-census: totals steps=")
+        );
+    }
+}

@@ -601,6 +601,10 @@ impl Heap {
         let k = request.alloc_class.index();
         self.alloc_stats.count[k] += 1;
         self.alloc_stats.words[k] += total as u64;
+        // ADR-031 I.2 (measuring build `gc-census`): the object's birth, for the kinds and the
+        // allocation counts.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::allocated(space.address(start), total);
         Ok(space.address(start))
     }
 
