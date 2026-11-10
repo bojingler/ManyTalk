@@ -1226,6 +1226,17 @@ decides every lever, as A.3 said beforehand it probably would.
 - The measuring binary's report names no method for the no-record sends; the 147 were named by a
   scratch diagnostic, not committed.
 
+## Owner decisions (D80, 2026-11-10)
+
+Stage 2's calibration (A.5), fixed in advance, read below the measured speed-ups on all seven of its
+rows, by 1.25 to 1.68×: the clock counts interpreter steps, a primitive is one step, and the
+benchmark's Float bodies (about 600 steps against 7 700 for an Integer body of the same duration)
+are under-counted. A.5 has such a defect fixed before any number is used. The owner, asked which
+fix: "Weight primitives by cost". **A.5's clock counts each primitive by its measured cost**, from a
+table taken once in a short timed run and recorded with its binary's SHA-256. A.4's programs and every
+threshold of A.3 and A.6 stay as D79 fixed them; the calibration applies as written on the weighted
+clock and can still fail; the runs stay deterministic given the table.
+
 ## The first go/no-go: the integrator's reading of the census (2026-11-10)
 
 A.3's rule, fixed by D79, closes no lever: its value is at least 2.15 on the suite and 4.67 on the

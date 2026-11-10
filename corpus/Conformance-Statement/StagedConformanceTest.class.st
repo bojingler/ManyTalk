@@ -144,7 +144,7 @@ StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint [
 	mode := RuntimeDiagnostics levelZeroMode.
 	record := RuntimeDiagnostics levelZero.
 	self assert: (#(#disabled #restricted #broad) includes: mode).
-	self assert: 29 equals: record size.
+	self assert: 30 equals: record size.
 	self assert: mode equals: record first.
 	self assert: mode equals: StagedConformance current levelZero.
 	self assert: (record allButFirst allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ]).
