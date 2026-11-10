@@ -12,6 +12,10 @@ from 0.1.0 on.
   places after 0.3.0 — deferred references in heap slots of fresh owned storage, borrowed read-only
   storage and owned reads under validation, cluster-aware helpers, adaptive precision: what would
   open the corpus's loops and collections to Level 0. Its design first.
+- ADR-029 (Proposed, 2026-11-10), the design of the Level 0 levers' round by the owner's decision
+  D78 ([ADR-029](docs/adr/ADR-029-level0-levers.md)): a measurement before a mechanism, a census of
+  what each lever could give at best and an eager prototype only for the levers it leaves open,
+  whose rules can say "do not build"; the levers built only on a confirm. Documentation only.
 
 ## [0.3.0] - 2026-11-10
 
