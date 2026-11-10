@@ -24,9 +24,10 @@ from 0.1.0 on.
   never-shipped build `level0-bound` and `tools/level0_bound.py`, which read per activation its
   steps, its effect bits and the next bytecode's class over the suite, the soak's selection, the
   fixpoint, the controls and two target kernels, and A.3's rule: ceilings in steps, never elapsed
-  time. No lever is closed, so the eager prototype (WS-P7.4) decides every lever; K row 6's
-  no-record candidacies are 0.32 % of the suite's and 18.6 % of the fixpoint's (see the study's
-  section in `RESULTS.md`); nothing is fixed here.
+  time. No lever is closed, so the eager prototype (WS-P7.4) decides every lever. K row 6's
+  no-record candidacies are reported as two cases, a method classified without a predictor record
+  (0.32 % of the suite's candidacies) and a record replaced later (2.79 % of the suite's, 18.6 % of
+  the fixpoint's); nothing is fixed here.
 
 ### Changed
 
