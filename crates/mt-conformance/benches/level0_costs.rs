@@ -116,6 +116,8 @@
 //!   2 %; ADR-029 G.2); `--ways 0` leaves the kernels out and `--idle-rows none` the loop. Its rows
 //!   report µs ([`TimedBy::Micros`]; ADR-029 G.2, G.3, K row 12): the image's one clock counts
 //!   whole milliseconds, so the doit counts clock reads across the tick boundaries around its body.
+//!   `--clock-twins yes` runs each row's twin timed by that clock beside it, its reading in µs and
+//!   its label marked, the check that the vernier agrees with the clock on rows it can resolve.
 //!
 //! On slice M9.0's base `broad` speculates as `restricted` (its chain is WS-L2.1's): each section
 //! says when no chain opened.
@@ -391,7 +393,13 @@ enum TimedBy {
     /// counting loops are outside the timed body and read no Level 0 count (a clock read is a
     /// primitive). The first answer is in µs.
     Micros,
+    /// The millisecond clock around the body, its reading answered in µs (`--clock-twins`: the
+    /// check of [`TimedBy::Micros`] on rows long enough for the clock to resolve them).
+    MillisInMicros,
 }
+
+/// What a row's label ends with when it is timed by the millisecond clock (`--clock-twins`).
+const MS_TWIN: &str = "(the ms clock)";
 
 /// [`doit`] with `after` — statements run after the timed loop and its counts, before `check`
 /// (ADR-028 L.1's `recover` and `thrash-broad`: the writer process stopped and joined) — and,
@@ -437,6 +445,11 @@ fn doit_timed(
             "e2 := SystemClock monotonicMillis. \
              [ SystemClock monotonicMillis = e2 ] whileTrue: [ rest := rest + 1 ]. \
              ms := (e2 - t0 + 1 * 1000) - (rest * 1000 // (ticks max: 1)).",
+        ),
+        TimedBy::MillisInMicros => (
+            "",
+            "t0 := SystemClock monotonicMillis.",
+            "ms := SystemClock monotonicMillis - t0 * 1000.",
         ),
     };
     let after = if after.is_empty() {
@@ -2730,6 +2743,9 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
         "`broad` where it gains nothing (ADR-028 L.1 `idle-broad`, C.6, L.5 rule ii): G.1's kernels and C.1's `Plain` loop with no candidate taken, `broad` against `restricted` and the flag off, through `manytalk run`",
     );
     forms_check(builds, &TRIPLE);
+    // `--clock-twins yes` (ADR-029 G.2, the integrator's condition on slice WS-P7.2): each row's
+    // twin timed by the millisecond clock, run beside it.
+    let twins = args.option("clock-twins").is_some();
     // The kernels: G.1's, at 100 µs by default (L.5's rule), on 15 workers.
     let execs = executors(args, vec![Some(15)]);
     let bodies = numbers(args, "bodies", &[100]);
@@ -2765,21 +2781,32 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
                 if !shapes.iter().any(|s| s == shape) {
                     continue;
                 }
-                let d = doit_timed(
-                    TimedBy::Micros,
-                    &bench,
-                    "recv expected var s",
-                    &format!("recv := {receiver}. expected := recv kernel{n}. s := 0."),
-                    &format!("1 to: {reps} do: [ :r | s := s + recv kernel{n} ]."),
-                    "",
-                    &format!("s = (expected * {reps})"),
-                    true,
-                );
+                let d = |timed| {
+                    doit_timed(
+                        timed,
+                        &bench,
+                        "recv expected var s",
+                        &format!("recv := {receiver}. expected := recv kernel{n}. s := 0."),
+                        &format!("1 to: {reps} do: [ :r | s := s + recv kernel{n} ]."),
+                        "",
+                        &format!("s = (expected * {reps})"),
+                        true,
+                    )
+                };
                 for &w in &execs {
+                    let label = format!("the kernel, {body}, n = {n}, {shape}");
+                    if twins {
+                        rows.push(Row {
+                            label: format!("{label} {MS_TWIN}"),
+                            workers: w,
+                            doit: d(TimedBy::MillisInMicros),
+                            sends: n * reps,
+                        });
+                    }
                     rows.push(Row {
-                        label: format!("the kernel, {body}, n = {n}, {shape}"),
+                        label,
                         workers: w,
-                        doit: d.clone(),
+                        doit: d(TimedBy::Micros),
                         sends: n * reps,
                     });
                 }
@@ -2823,20 +2850,28 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
     ]
     .into_iter()
     .filter(|(key, _, _)| wanted.iter().any(|w| w == key))
-    .map(|(_, label, put)| Row {
-        label: label.into(),
-        workers: None,
-        doit: doit_timed(
-            TimedBy::Micros,
-            &bench,
-            temps,
-            setup,
-            &plain_loop(n, put),
-            "",
-            "oc size = 10",
-            true,
-        ),
-        sends: if put == "i" { 0 } else { n },
+    .flat_map(|(_, label, put)| {
+        let row = |label: String, timed| Row {
+            label,
+            workers: None,
+            doit: doit_timed(
+                timed,
+                &bench,
+                temps,
+                setup,
+                &plain_loop(n, put),
+                "",
+                "oc size = 10",
+                true,
+            ),
+            sends: if put == "i" { 0 } else { n },
+        };
+        let mut both = Vec::new();
+        if twins {
+            both.push(row(format!("{label} {MS_TWIN}"), TimedBy::MillisInMicros));
+        }
+        both.push(row(label.to_string(), TimedBy::Micros));
+        both
     })
     .collect();
     let pads: Vec<usize> = args
