@@ -12,9 +12,7 @@ use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize};
 
 use crate::clock::{self, Cores, Qos, ticks};
-use crate::fast::{
-    self, CLAIMED, COPIED, FLAG, LINE_WORDS, NOT_COPIED, Rng, SATB, SideTable, Streams, Worker, hand_in, record1, store_op,
-};
+use crate::fast::{self, CLAIMED, COPIED, FLAG, LINE_WORDS, NOT_COPIED, Rng, SATB, SideTable, Streams, record1, store_op};
 
 // ---------------------------------------------------------------- distributions
 
@@ -165,7 +163,6 @@ fn b1_handin(n: usize, qos: Qos, s: &Streams) {
     let dry = w.coord.dry.load(Relaxed);
     let h = head(&xs, 12);
     report("b1.handin.single", 1, &mut xs, &format!("drained={drained};dry={dry};dist={h};cores={}", cores.text()));
-    drop((hand_in as fn(&mut Worker), w));
 }
 
 // ---------------------------------------------------------------- B.2 the translation
@@ -425,6 +422,4 @@ pub fn part_b(quick: bool, qos: Qos) {
             b3_wait(bytes, PARTWAY, n, qos, t);
         }
     }
-    let _ = NOT_COPIED;
-    black_box(Worker::new as fn(_, _) -> Worker);
 }
