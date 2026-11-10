@@ -959,7 +959,7 @@ const LADDER_C_BYTES: u64 = 1024;
 const LADDER_C_ITERATIONS: u64 = 3_000_000;
 const LADDER_C_LIMIT: u64 = 1024;
 /// Iterations of the future-per-iteration escape, whose iteration costs a process's creation.
-const LADDER_C_FUTURE_ITERATIONS: u64 = 200_000;
+const LADDER_C_FUTURE_ITERATIONS: u64 = 1_000_000;
 
 /// The grids of ADR-031 G.3 as the command line selects them: `--grid a|b|t|c` or any combination,
 /// `--buffers`, `--iterations` and `--limits` narrowing grid A's and B's axes, `--b32-iterations
