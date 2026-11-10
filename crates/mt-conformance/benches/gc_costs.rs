@@ -1428,10 +1428,10 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
     println!(
         "\n**Grid {grid}: per cell and executor.** Elapsed, collections and time in pauses are \
          medians over the timed runs of the shipped binary (`RuntimeDiagnostics collections` around \
-         the loop); pause per collection (median / p95 / max), threshold, words per collection \
-         and live are from the separate runs of the measuring build `gc-log` (I.1). The mutator's \
-         own time is derived: elapsed less pauses. Control: the same loop allocating one buffer \
-         before it, its elapsed.\n"
+         the loop); pause per collection (min / median / p95 / max), threshold, words per \
+         collection and live are from the separate runs of the measuring build `gc-log` (I.1). The \
+         mutator's own time is derived: elapsed less pauses. Control (grid A only): the same loop \
+         allocating one buffer before it, its elapsed.\n"
     );
     println!(
         "| sample | buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",

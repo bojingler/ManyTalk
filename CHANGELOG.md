@@ -62,6 +62,11 @@ from 0.1.0 on.
   allocation bounded by it, off by default. A limit below what the image needs is a usage error
   naming the image's size. A limit reached is what heap exhaustion is today: under a lease
   `ResourceExhausted`, in plain code the existing fatal error, never a panic.
+- The first reading of the collector study's ladder (slice WS-P8.0, ADR-031 G, I.1, K row 1):
+  `gc_costs --only ladder` and the never-shipped build `gc-log` (one record per collection), over the
+  owner's buffer loop at chosen buffer sizes, iterations, heap limits and worker counts and, by the
+  owner's widening, a star of single properties around one base cell (survivors, a retained live
+  heap, an escape). Readings in `RESULTS.md`, one table per grid; no aggregate, nothing decided.
 
 ### Changed
 

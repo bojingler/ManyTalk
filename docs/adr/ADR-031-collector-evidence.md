@@ -644,3 +644,83 @@ this up if the collector work needs it.
 - A sweep of the debug binary from 12 784 KiB to 32 MiB, in steps of 16 KiB near the image's
   13.1 MB, running an evaluation, an allocating loop under the reference executor and four workers,
   and a test class, gave exit status 0, 1 or 2 throughout and no panic.
+
+## Implementation notes of slice WS-P8.0 (ADR-031 G, I.1, J.1, K row 1; 2026-11-10)
+
+**What was built.** The measuring feature `gc-log` (`mt_heap::gc_log`, `manytalk`'s `gc-log`; I.1,
+J.1): one record per collection — its cause, its pause, the words used at its start, the words the
+copier copied exactly, the to-space's top and the threshold after it — written as the command
+returns under `MANYTALK_GC_LOG`; nothing per allocation, never shipped. `scripts/check.sh` lints it
+and runs its unit test, and `docs/development.md` has its row. The default build's machine code is
+main's: `__TEXT,__text` of main c91edf66's binary and of this tree's (a4ee93cf), built from archives
+at paths of the same length, 3 321 916 bytes, SHA-256 of `otool -t`'s dump 9107d897…, equal.
+`gc_costs --only ladder` (K row 1): G.3's grids A and B, the owner's widening (below) as grids T and
+C, G.2's disassembly check, the medians of five runs of the shipped binary and the separate `gc-log`
+runs, each run's readings printed. It reads and decides nothing;
+`crates/mt-conformance/benches/RESULTS.md`, "The collector study's ladder, rung 1", has the
+readings, measured on b75e0fc2 in three holds.
+
+**G.2, verified from the disassembly** (`gc_costs` prints the doit's and fails on a miss): the
+`to:do:` is inlined (no `createBlock`, no `to:do:` send); no `pushThisContext` and no
+outer-temporary access, so no frame materialises and the temporaries are stack slots
+(`Process::temp_location`); every store is `popStoreTemporary` or `popBindTemporary`, none to a
+receiver variable or a global. `var` adds no object: `buffer` and `checksum` are temporary slots,
+`iterations` and `i` bindings. Each iteration allocates one object, and there is no reference store
+into the heap: `at:put:` is a send reaching `Object >> basicAt:put:`'s primitive `basicAtPut`,
+writing a byte. `ByteBuffer new:` reaches `ArrayedCollection class >> new:` and `Behavior >>
+basicNew:`'s primitive `basicNewSize`, `at:` the primitive `basicAt`, `bitAnd:` `Integer`'s
+`integerArithmetic`. The sample is 39 interpreter steps an iteration, counted from the disassembly
+and its three callee frames and confirmed by `run`'s budget: 5 100 000 iterations pass, 5 200 000
+exhaust 200 million steps.
+
+**The owner's widening** (2026-11-10 15:40, "My sample was meant to show level one effects, you may
+change it to cover the full spectrum"; the integrator's reading, approved with the revised plan):
+grids A and B as G.3 fixes them; grid T, the heap axis's full range past `run`'s step budget, the
+loop in a forked `Task` with one overlap cell in both forms; grid C, a star of single properties
+around one base cell (1 024 B × 3 000 000 at `--heap-limit 1024M`, at 1, 8 and 15 workers): what
+survives (a sliding window of 1, 10 and 50 % of the space between collections), a retained live heap
+of 100 and 500 MiB, an escape into a shared cell, and an escape as a future's result, which is a
+process per iteration as well (`gc_costs`' `LadderForm`).
+
+**Departures.**
+
+- *Grid B's 32-byte cell* (the brief's point 1): raised from 2 000 000 to 5 000 000 iterations, the
+  most `run`'s step budget allows; it collects at the 32, 64 and 128 MiB limits and reads 0
+  collections at 512 and 2 048 MiB, by the integrator's ruling a reading of what a large heap does.
+  Grid T reads those two limits past the budget (24 and 46 million iterations, forked).
+- *G.3's 1 024-byte cell at 2 048 MiB* allocates 1 984 MiB and reads 0 collections (left as G.3
+  fixes it, by the integrator's ruling); grid T adds 1 024 B × 2 200 000 there, in the doit's form.
+- *Executors*: grid T at the reference executor and 15 workers only (cost: 36 s a run at 2 048 MiB);
+  grid C at 1, 8 and 15 workers, as the integrator set it.
+- *`gc-log` runs*: five per cell and executor in grid A, three in grids B, T and C (the holds'
+  length). No control outside grid A: G.3's control belongs to grid A, the loop's own time not
+  depending on the heap limit.
+- *The hold driver* (a departure from the round's hold tool, a scratch tool as WS-P8.3 adapted it):
+  hold 2's driver ran under an outer time limit that counted its long pre-wait; at 19:00:53 the
+  limit ended the driver, which released MEASURING and HOLD on exit and left its bench running. The
+  slice took both files again at 19:03:04 for that bench's pid (no other holder and no build in the
+  gap) until it ended at 19:17:08, inside the hold's cap; `RESULTS.md` names the cell rounds that
+  may overlap the gap beside the same cells' other rounds. The driver now stops its command's
+  process group before it releases the files, and hold 3 ran without an outer limit (the driver's
+  own three-hour pre-wait and 59:50 bound apply).
+
+**Findings.**
+
+- `run`'s step budget is the hard bound on a doit's iterations: the sample is 39 steps an iteration,
+  so about 5 million at most.
+- G.5's edge moves whole cells: at 65 536 B and 1 MiB the first collection's survivors take one more
+  copy chunk (the to-space's top 13.0 MiB against half of 25), the threshold doubles to 50 MiB, and
+  the 65 536 B × 20 000 cell collects 39 times under the reference executor where G.4's smoke read
+  114.
+- The first collection of a run is about 0.5 ms longer than the later ones (4.29 against 3.75 ms,
+  medians); 15 workers add about 0.2 ms a collection, and every pause of 6 ms or more in grids A and
+  B was at 15 workers.
+- "Workers alone" at 32 and 64 MiB (the brief's point 2): the 65 536-byte cell's collections at 8
+  and 15 workers move by exactly what the mutator chunk's unused tail gives (751 to 877 and 701 at
+  32 MiB, 280 to 261 at 64 MiB).
+- Grid C's escape into a shared cell costs the mutator 1.4 µs an iteration more than the base, and
+  the future-per-iteration row's pause is 10.2 to 10.8 ms against 4.0 to 4.1 with the same live
+  words and about the same roots visited: two readings this slice does not explain.
+- 2026-11-10 15:06 this slice started a build while WS-P8.3's `HOLD` (`smoke-full`, a smoke whose
+  data P8.3 does not use) existed; stopped after about 30 s, no harm (the integrator). The build
+  script waits for `HOLD` to go first.
