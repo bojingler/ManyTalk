@@ -304,8 +304,9 @@ levers that short futures need:
   #secondary`, §6.6).
 
 *A concurrent collector is designed (ADR-030, Proposed; the collector work stream R, not built):
-beside the stop-the-world collector described below, a per-allocation-domain level one in a
-worker's context and a global, partial level two, with a forced collection as the only stop.*
+beside the stop-the-world collector described below, a non-moving one with a level one in an
+execution context and a global, partial level two, recycling garbage in place, the forced
+collection the only stop.*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
