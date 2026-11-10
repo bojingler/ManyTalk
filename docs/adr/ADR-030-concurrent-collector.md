@@ -1,6 +1,7 @@
 # ADR-030: The concurrent collector — a two-level, non-moving collector decoupled from execution, beside the existing one: level one in an execution context, level two global and partial, garbage recycled in place, a forced collection as the only stop; the evidence and its stop rule, when it engages, the smallest coupling, the contract for compiled code
 
-Status: **Parked** (the owner's decision D84, 2026-11-10: neither accepted nor rejected, an alternative,
+Status: **Parked** (the owner's decision D84, 2026-11-10: neither accepted nor rejected, an
+alternative,
 ADR-030A, to be written and compared; "Owner decisions (D84)" at the end). Proposed (2026-11-10;
 "defaults apply until the owner decides"; the owner's words to go on:
 D82, D83, and the design input of 2026-11-10 quoted below). The design round of work stream R (step
@@ -1454,6 +1455,7 @@ accounted for."
 
 **This record is parked**: neither accepted nor rejected, and round E does not start. ADR-030A is
 written beside it and the two are then compared. Of its open questions two are answered, should it
-be taken up: level one's unit is the process or actor (question 1, "Process or actor"), and twins come
+be taken up: level one's unit is the process or actor (question 1, "Process or actor"), and twins
+come
 after level one on the worker (question 2, "Worker first, twin later"). Question 3, the per-worker
 handshakes, was not answered; the others wait.
