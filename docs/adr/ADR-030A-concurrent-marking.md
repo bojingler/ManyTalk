@@ -225,11 +225,12 @@ never as a stop: its barrier flag (Arm), its class A roots, TLAB and colour (Cap
 buffer (Close), its block (Done). Shared holders need no worker: a collector thread scans them
 between Arm and Capture.
 
-**A context that does not reach a boundary for a long time** (only a long primitive can, since any
-loop passes quanta) delays its worker's part. Then the cycle waits, the program does not: marking
-starts later, garbage floats, and at worst the allocator runs out and the forced collection (L.1)
-ends the cycle, abandoning it (E.5). No object can be lost by the delay. A context spawned or
-migrated mid-cycle is covered by its epoch (above).
+**A context that does not reach a boundary for a long time** (a long primitive, or anything else a
+worker does between two `run_for` entries: `retire_settled`, `level0_end_of_pick`, a round it leads)
+delays its worker's part, and only delays it. The cycle waits, the program does not: marking starts
+later, garbage floats, and at worst the allocator runs out and the forced collection (L.1) ends the
+cycle, abandoning it (E.5). No object can be lost by the delay. A context spawned or migrated
+mid-cycle is covered by its epoch (above).
 
 **D.4 Paths that cannot poll or allocate (fact 3)** never participate: `read_slot`, the boundary
 engine, `build_judged`'s verdicts, settlement, rollback inside `NoAllocZone`, and the shared-store
@@ -246,7 +247,7 @@ through such a path and a barrier in it cannot delay one.
 | A worker waking from a managed wait | The collector thread scanning its lent roots, if it woke mid-scan (`HELD_BY_GC`, D.6) | One lent root set: microseconds |
 | A worker picking a process a collector thread is scanning | The slot's mutex | One process's stack: microseconds; the worker may instead `try_lock` and pick another |
 | A worker granting a hole | The coordinator's grant lock (E.4) | As today's chunk-table lock |
-| A weak reader of a white referent during Closing (O.3) | The verdict, at its boundaries | Only the rare reader of an undecided referent, at most the Closing window; at a boundary it still acknowledges handshakes |
+| A weak reader of a white referent during Closing (O.3) | The verdict, at its boundaries | Only the rare reader of an undecided referent, for the Closing window, which includes the slowest worker's long primitive; at a boundary it still acknowledges handshakes |
 
 **No worker waits for another worker in the first build.** The compactor (R3) adds one bounded wait:
 a store for a copy in progress of one object (I.6). The forced collection (L.1) remains the one
@@ -452,10 +453,11 @@ start in a sorted map, with label lists holding starts rather than table positio
 has no chunk record at all. `attempt_of` answers from the labelled chunks only (`None` for any
 address not in one), which is what its callers ask. Reused storage therefore cannot break an
 ascending-starts assumption: nothing assumes one. In `--gc=stw` mode the same table keeps today's
-contents. **A `discarded` entry is resolved at the transition to Reclaiming**: if the marker counted
-no strong reference into it, the entry is deleted (the sweep frees its lines as any others); if it
-did, the entry stays and its lines are made `Live`, so the copier's linear parse never meets reused
-storage.
+contents. **The sweep skips every line of any labelled or `discarded` entry**, whatever its state,
+so an abort after the transition cannot free lines that the copier's linear parse would then meet. A
+`discarded` entry is deleted at the next transition to Reclaiming if the marker counted no strong
+reference into it, and its lines are then ordinary for that sweep; if it did, the entry stays and
+its lines stay skipped.
 
 **G.2 Who may hand out what, and when.**
 
@@ -551,12 +553,14 @@ only if the evidence asks (J row E.6, V), and the first build leaves it out (I.9
 side tables; **read/load barriers** are a flag test on every physical access; that no running code
 ever observes an old address is argued in I.7.
 
-**I.2 What may be selected.** Planning runs on a collector thread at the start of Reclaiming, before
-any claim, while the cycle's marks and line map stand. A block is selectable when it is `Unswept`,
-holds no `New` line (so nothing younger than the marks and no TLAB in use), no labelled chunk, live
-words below a limit E.6 sets, and every marked object in it is **movable**. A selected block is
-withheld from claims (state `Selected`). Destinations are **whole free blocks that exist at that
-moment** (earlier sweeps' or the frontier), reserved for the plan's whole live volume
+**I.2 What may be selected.** Planning runs on a collector thread in Quiesced, before the transition
+to Reclaiming, while the cycle's marks and line map stand; workers keep granting from the
+coordinator's lists and the frontier, and planning takes the grant lock only to mark a block
+`Selected` and drop its holes from the lists, so nobody waits and only the sweep is delayed. A block
+is selectable when it is in use, holds no `New` line (so nothing younger than the marks and no TLAB
+in use), no labelled chunk, live words below a limit E.6 sets, and every marked object in it is
+**movable**. A selected block is withheld from claims. Destinations are **whole free blocks that
+exist at that moment** (earlier sweeps' or the frontier), reserved for the plan's whole live volume
 (`Destination`; committed on Windows then): a smaller plan or none if they do not exist, so a copy
 can never fail.
 
@@ -576,32 +580,38 @@ The selection consults the authority tables through one more `CollectionHooks` m
 **I.3 Forwarding information.** Where: **side tables, one per selected block, never in the object**;
 nothing is written at a destination before its copy. A table holds, per live object in address
 order, its from-offset, its destination and a state byte: `NotCopied → Claimed → Copied`. Lookup
-goes by line, then a scan of that line's entries (at most 16 objects in a 32-word line).
+goes by line, then a scan of that line's entries (at most 16 objects in a 32-word line). A
+destination block has a **reverse index**, by line to the entries placed there, so that a canonical
+address finds its entry and its from-body: a healed process holds destinations before their copies
+exist.
 
 | Question | Answer |
 |---|---|
 | When built | At planning, from the mark bitmap and the live objects' headers |
 | Destinations | **Pre-assigned at planning** (I.2) |
-| When published | One release store of the table set and the `cset` bitmap (one bit per block), before the flip (I.4) |
+| When published | One release store of the table set and the `cset` (one byte per block: selected, destination, neither), before the flip (I.4) |
 | Immutable after publication | Everything but the state bytes |
 | When discarded | After the marking of the **next** cycle has healed every remaining reference (I.8) |
-| Memory | About 9 bytes per moved object plus one bit per block; for blocks 20 % live, about 4 % of them, for one cycle |
+| Memory | About 13 bytes per moved object (9 forward, 4 reverse), 4 bytes per destination line, one byte per block; for blocks 20 % live, about 6 % of them, for one cycle |
 
 **I.4 The flip, in two steps.** *H-Prepare*: each worker sets `RELOC` at its next boundary and
 acknowledges; from then on every physical access through its `Heap` handle translates (I.5), though
 nothing has moved. Only after every worker has acknowledged does the coordinator publish
 `Relocating`: copying may begin, and at its next boundary each worker heals its class A roots and
 its current process and empties its operation caches; `Process.reloc_epoch` works as `gc_epoch` does
-(D.3). So **from the first copy on, no store on any worker reaches a from-body**, and a process's
-running code uses one address per object from its heal on. Before its heal a process may hold
-from-addresses; they stay usable, because every access translates them and `==` canonicalises (I.7).
+(D.3). So **from the first copy on, no store on any worker reaches a from-body**. Translation runs
+from H-Prepare (`RELOC`); **loads canonicalise and heal only from a worker's own heal** (a second
+bit of the flag byte, `CANON`), so a process's running code uses one address per object from its
+heal on, and before it uses from-addresses, which stay usable because every access translates them.
+Mixed forms can therefore arise only for V (a canonical word stored by a healed process and loaded
+by one not yet healed), whose `==` is by representation.
 
 **I.5 The read/load barrier.**
 
 | Operation | While `RELOC` is set |
 |---|---|
-| Any physical access through a `Heap` handle: a slot's, a header's, a byte's or a word's, read or store | The flag test; on a set flag the cset test on the target (one bit); a hit translates: the to-body when `Copied`, else the from-body for a read, or a claim and copy first for a store (I.6) |
-| A reference loaded from a heap slot, in addition | The loaded word is canonicalised, the slot healed under I.11 item 2's rule |
+| Any physical access through a `Heap` handle: a slot's, a header's, a byte's or a word's, read or store | The flag test; on a set flag the `cset` test on the target (one byte: a selected block or a destination); a hit translates by the table or the reverse index: the to-body when `Copied`, else the from-body for a read, or a claim and copy first for a store (I.6) |
+| A reference loaded from a heap slot, in addition, from the worker's own heal (`CANON`) | The loaded word is canonicalised, the slot healed under I.11 item 2's rule |
 | The stack, frames, a process's Rust state; worker-private roots | None: healed at the process's or worker's heal |
 | `Held<Oop>` reads (F.4) | As a loaded reference |
 | Shared locations and every `SharedHeap` accessor | None: region 0 and shared regions are never selected; a `debug_assert` holds it |
@@ -628,13 +638,13 @@ The copy is word by word, `Relaxed`, into storage no other thread reads before `
 - **Addresses are unobservable by design.** No primitive answers an address; `identityHash` is H1,
   independent of it (ADR-001); an ID comes from the side table; references are virtual (ADR-006 hook
   10).
-- **`==`** compares words first. While `RELOC` is set, two references with different words are
-  canonicalised before the answer (`identity_equal` and `special_fast_path`'s fallback), so a mixed
-  pair (one stale, one canonical) compares equal. Values compare by representation anyway (§1.1).
-  The runtime's own raw `Oop` comparisons and `Oop`-keyed maps: R3's first slice audits every one;
-  each must involve only unmovable objects or two canonical words of one healed process, or it adds
-  to the not-movable list; the maps (`IdTable`, `World`'s `resized`) are re-keyed at planning under
-  their locks. If the audit leaves too little movable, the compactor is not built: option A of I.11.
+- **`==`** compares words first. Mixed forms arise only for V (I.4), compared by representation
+  (§1.1); and while `RELOC` is set two references with different words are canonicalised before the
+  answer (`identity_equal` and `special_fast_path`'s fallback). **A condition on R3**: its first
+  slice audits every raw `Oop` comparison and `Oop`-keyed map of the runtime; each must involve only
+  unmovable objects or two canonical words of one healed process, or it adds to the not-movable
+  list; the maps (`IdTable`, `World`'s `resized`) are re-keyed at planning under their locks. If the
+  audit leaves too little movable, the compactor is not built: option A of I.11.
 - **Identity hash**: in H1, read through the translation, copied verbatim, never address-derived
   (§2.2). **The ID table**: `object_id` and `peek_id` canonicalise their argument.
 - **The access barrier's checks** read H1 through the translation, so the tag is the authoritative
@@ -644,10 +654,10 @@ The copy is word by word, `Relaxed`, into storage no other thread reads before `
   any two points, whether or not a heal intervened; no poll is needed inside `read_slot`, a boundary
   walk, a verdict, a settlement or a rollback, and ADR-003's discipline is unchanged.
 
-**I.8 Marking and sweeping composed.** Relocation runs between cycles: planning at the start of
-Reclaiming, flip and copy after it, the next cycle's Armed waiting for `pending_copies = 0`. The
-next cycle's marking is the update-references pass: a marker canonicalises each reference it reads,
-and heals its slot by CAS (a shared location under its stripe's lock, I.11 item 2), the slots of the
+**I.8 Marking and sweeping composed.** Relocation runs between cycles: planning in Quiesced, flip
+and copy during Reclaiming, the next cycle's Armed waiting for `pending_copies = 0`. The next
+cycle's marking is the update-references pass: a marker canonicalises each reference it reads, and
+heals its slot by CAS (a shared location under its stripe's lock, I.11 item 2), the slots of the
 weak objects it records included, so that O.5 tests the canonical referent's mark. `New` objects of
 that next cycle hold only canonical words (a process is healed before it runs in it), and storage
 granted during Reclaiming is `Occupied`, so scanned. After that cycle's Settled every root, live
@@ -753,7 +763,7 @@ before the numbers, each labelled measured, argued or judged.
 
 | After | Rule |
 |---|---|
-| E.1, pauses first | **The pause rows are read first, and the owner sets their numbers** (proposed: a p99 pause above 10 ms at the live heaps the owner cares about, against E.1's table). **Go** if a pause row is above the owner's number, or the collection share of wall time is at least 8 % at 8 workers or more in two of three families. **Stop** only if every pause row is below the owner's number *and* the share is below 3 % at every worker count on all families (under 10 % even with a labelled tripling of mutator speed by a JIT). **Between, the owner decides**, no automatic narrowing (today's 4.98 % of the suite's time, WS-P6.3, falls here). A share alone never stops the round |
+| E.1, pauses first | **The pause rows are read first, and the owner sets their numbers.** `RESULTS.md` already reads 0.35 ms of pause per MB live (352 ms at 1 GB), so a number alone is foregone: what decides is **which workloads at which live heaps count**. Proposed: the compiler's parallel fixpoint at its own heap; the parallel callbacks at 8 and 15 workers; the service-shaped workload at 100 MB and 500 MB live; each at **steady state** (after the first 60 s, the live heap within 10 % over three collections). **Go** if a p99 pause on one that counts exceeds the owner's number for it (proposed 10 ms), or the collection share of wall time is at least 8 % at 8 workers or more on two of the families. **Stop** only if every pause row is below the owner's number *and* the share is below 3 % at every worker count on all families. **Between, the owner decides**, no automatic narrowing (today's 4.98 % of the suite's time, WS-P6.3, falls here). A share alone never stops the round |
 | E.3 | The flag-test barrier must read at most 1 % on the dispatch-bound row and 5 % on the tight-loop row of the compiled spike, on each platform; otherwise variant (b) of F.6, or **stop**. Argued from ADR-002's reading |
 | R1 prototype, pauses first | Read E.7, against numbers the owner sets (proposed: no forced stop per hour at steady state on the realistic workloads, capture p99 ≤ 100 µs). A cycle's length is no pause and has no limit of its own: it reads through the floating garbage it leaves and the forced stops it provokes. Then wall time equal or better than stop-the-world at some worker count K ≤ the machine's cores, no row worse by more than 5 %. Otherwise **stop**, or engage only above K. Judged |
 | E.6 | Build the compactor only if forced collections caused by fragmentation would occur more than once per hour of a realistic run, or hole-fit failures exceed 5 % in a long run; otherwise the compactor stays designed and unbuilt. Judged |
@@ -810,9 +820,9 @@ an older image is rebuilt). The compactor (I) keeps forwarding in side tables an
 |---|---|
 | Rollback (`NoAllocZone`) | Restoring stores go through the physical barrier with fixed buffers (F.3); the undo log is class B, captured with its process |
 | Undo logs, witnesses, checkpoints as roots | Class B: part of `Process::scan`; the frozen witness words are class C (`Held`) |
-| Per-attempt chunks | A chunk is a labelled hole; its label table keeps ranges by start (G.1). The sweep skips every line of a chunk with an open label: an attempt's objects are not reclaimed before the attempt ends, so `ChunkRanges` (the attempt's "did I allocate this?") stays true of every address it answers |
+| Per-attempt chunks | A chunk is a labelled hole; its label table keeps ranges by start (G.1). The sweep skips every line of a labelled or `discarded` entry: an attempt's objects are not reclaimed before the attempt ends, so `ChunkRanges` (the attempt's "did I allocate this?") stays true of every address it answers |
 | A chunk's commit and discard | As today (`relabel`, `discard`, the chunk table's lock). After commit, the lines are ordinary `Occupied` at the next sweep |
-| A discarded chunk's objects | §29: "Abort permits reclamation only after affected execution has stopped accessing discarded state". `discard_attempt` runs after the attempt is closed on every worker; its lines are simply unmarked at the next cycle and freed by the sweep. A strong reference into a discarded chunk (the case today's copier clears and counts as `discarded_refs_cleared`) is treated by the marker as ordinary and counted; the entry then stays until no such reference is counted (G.1) |
+| A discarded chunk's objects | §29: "Abort permits reclamation only after affected execution has stopped accessing discarded state". `discard_attempt` runs after the attempt is closed on every worker; its lines stay until a later transition deletes the entry (G.1), and are then freed by the sweep. A strong reference into a discarded chunk (the case today's copier clears and counts as `discarded_refs_cleared`) is treated by the marker as ordinary and counted; the entry then stays until no such reference is counted (G.1) |
 | Weak slots into discarded chunks | Cleared as unmarked referents (O.5) |
 | Provisional and committed objects | One tracing domain (§29); no phase distinction |
 | Deferred references (§25, stack-only) | `Oop::is_reference()` is false for the deferred tag: never followed. A scan of a frame reads and ignores them ("must not force a deferred computation") |
@@ -854,16 +864,18 @@ alive.
 
 **One accessor, enforced at both ends.** Every reader of a weak format goes through
 `Heap::weak_slot`, which applies this table and answers the referent or `Pending` (the caller
-re-executes at a bytecode or primitive boundary, never inside `read_slot`). `Heap::slot` and
-`slot_ok` refuse `Format::Weak` and `Format::Ephemeron`: the format test they already make
-(`holds_oops`) becomes a strong-formats test, no added instruction; a bytecode field read of a
-weak-format object then answers `NoSuchSlot`, and a Rust caller the audit missed panics in the tests
-rather than returning a white referent. WS-R1.4's audit routes the readers: `Object >> instVarAt:`
-(`inst_var_at`), `basicAt:`, the copy primitives, and the walks over `holds_oops` objects. **The
-field read is refused where code is installed**: `behaviorInstallMethod` and `mt-boot`'s lowering
-reject a method of a weak-format class containing a read of a named slot, so a method compiled at
-run time cannot have one; the corpus's `key` and `value` become calls of a primitive
-(`ephemeronRead:`, a corpus choice), and an older image's field reads answer `NoSuchSlot`.
+re-executes at a bytecode or primitive boundary, never inside `read_slot`). A **read-side
+predicate** refuses `Format::Weak` and `Format::Ephemeron`: `Heap::slot`'s body lookup and
+`read_slot`'s check test it in place of `holds_oops`, no added instruction, while stores keep
+today's test (`write_slot`'s `slot_ok`, `set_slot`'s `oop_body`, the barrier's old-value read), so
+`Ephemeron >> value:` still stores. A bytecode field read of a weak-format object then answers
+`NoSuchSlot`, and a Rust caller the audit missed panics in the tests rather than returning a white
+referent. WS-R1.4's audit routes the readers: `Object >> instVarAt:` (`inst_var_at`), `basicAt:`,
+the copy primitives, and the walks over `holds_oops` objects. **The field read is refused where code
+is installed**: `behaviorInstallMethod` and `mt-boot`'s lowering reject a method of a weak-format
+class containing a read of a named slot, so a method compiled at run time cannot have one; the
+corpus's `key` and `value` become calls of a primitive (`ephemeronRead:`, a corpus choice), and an
+older image's field reads answer `NoSuchSlot`.
 
 The runtime's own weak tables (`WeakTable` of `World`, allocation-weak, tag 0) only compare entries
 under their locks: such a read keeps no reference and needs no gate; its entries are cleared in
@@ -1005,7 +1017,7 @@ These are judged limits; the release gate records them in `RESULTS.md`'s §34.4 
   worker's capture and heal use those maps. `Process.gc_epoch`/`reloc_epoch` checks are at the entry
   the runtime already owns (`run_for`).
 - **`==`**: a word compare; the runtime resolves value representation identity in its slow path, as
-  it does for the interpreter.
+  it does for the interpreter, and with the compactor canonicalises both words while `RELOC` is set.
 
 ### U. M10's obligations (item 19)
 
@@ -1109,8 +1121,9 @@ the release machine, under the measuring lock and quiet-machine rule (D39).
    world": each worker does its part at a boundary it reaches anyway, captures are a context's own
    short pause, none waits on another, no context is interrupted (D.3, D.5; the owner's word of
    2026-11-10 12:58 read as D.3 reads it). Default: yes; the capture's p99 is read (E.7).
-2. **Owner.** The numbers of J's pause rows (forced stops per hour, capture p99, time to a
-   handshake), and the other go/no-go thresholds (defaults as written).
+2. **Owner.** Which workloads and live heaps count for J's pause rows (proposed: J's three families,
+   with the service-shaped workload at 100 MB and 500 MB live), the numbers there (a p99 pause,
+   forced stops per hour, capture p99), and the other go/no-go thresholds (defaults as written).
 3. **Owner.** The tolerance for the not-engaged cost (S; default 1 % over five placements) and for
    the engaged rows.
 4. **Owner.** The default of the first release: `stw` (default), or `auto` once E.5 reads.
