@@ -239,6 +239,9 @@ pub(crate) struct Copier<'a> {
     from_chunks: &'a [Chunk],
     has_attempts: bool,
     chunk_words: usize,
+    /// Under a heap limit (ADR-031 J.2) the words of chunk tails this copy may still leave, `None`
+    /// without one ([`Copier::chunk_for`]).
+    tail_budget: Option<usize>,
     chunks: Vec<Chunk>,
     scan: Vec<usize>,
     frames: Vec<(Option<AttemptId>, usize)>,
@@ -318,6 +321,34 @@ fn copy_bound(from: &Space, from_chunks: &[Chunk], chunk_words: usize) -> usize 
 }
 
 impl Copier<'_> {
+    /// The words of the chunk opened for an object of `words` words, which it will hold first:
+    /// `words` when the object fills a copy chunk or more, otherwise a copy chunk, whose tail
+    /// beyond the object is at worst left empty.
+    ///
+    /// Under a heap limit (ADR-031 J.2, slice WS-K15) that tail is paid for first: a chunk the
+    /// budget cannot pay is exactly the object's size. The budget starts as the reservation less
+    /// the from-space's carved words, so a copy carves at most what its first objects need — at
+    /// most the from-space's words, those objects being distinct objects of it — plus the budget:
+    /// the reservation. `Copier::open`'s `expect` therefore cannot fail at any limit, however many
+    /// attempt labels the heap holds; each costs a chunk's tail, which no fixed margin could
+    /// bound. An `OutOfMemory` could not take its place, since a copy cannot stop half way. Without
+    /// a limit the chunk is today's.
+    fn chunk_for(&mut self, words: usize) -> usize {
+        if words >= self.chunk_words {
+            return words;
+        }
+        let Some(budget) = &mut self.tail_budget else {
+            return self.chunk_words;
+        };
+        match budget.checked_sub(self.chunk_words - words) {
+            Some(left) => {
+                *budget = left;
+                self.chunk_words
+            }
+            None => words,
+        }
+    }
+
     fn open(&mut self, attempt: Option<AttemptId>, words: usize) -> usize {
         #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         let start = self
@@ -353,7 +384,8 @@ impl Copier<'_> {
         let fi = match self.frames.iter().position(|(a, _)| *a == attempt) {
             Some(fi) => fi,
             None => {
-                let ci = self.open(attempt, words.max(self.chunk_words));
+                let chunk = self.chunk_for(words);
+                let ci = self.open(attempt, chunk);
                 self.frames.push((attempt, ci));
                 self.frames.len() - 1
             }
@@ -370,7 +402,8 @@ impl Copier<'_> {
             c.top = c.end;
             return c.start;
         }
-        let ci = self.open(attempt, self.chunk_words);
+        let chunk = self.chunk_for(words);
+        let ci = self.open(attempt, chunk);
         self.frames[fi].1 = ci;
         let c = &mut self.chunks[ci];
         c.top += words;
@@ -837,6 +870,11 @@ impl SharedHeap {
         weak_policy: WeakPolicySource<'_>,
     ) -> Collected {
         to.reset();
+        // ADR-031 J.2: under a heap limit, the tails this copy may leave (`Copier::chunk_for`).
+        let tail_budget = self
+            .config
+            .limit_words
+            .map(|_| self.config.max_words.saturating_sub(from.top()));
         // ADR-024 B.6: on Windows the to-space is committed up to the bound `Copier::open`'s
         // expectation states before anything moves, a refusal being the process's out-of-memory
         // report; a copy past the bound still commits on demand.
@@ -889,6 +927,7 @@ impl SharedHeap {
                 .any(|c| c.attempt.is_some() && !c.discarded),
             from_chunks,
             chunk_words: copy_chunk_words_for(self.config.max_words),
+            tail_budget,
             chunks: Vec::new(),
             scan: Vec::new(),
             frames: Vec::new(),
@@ -993,6 +1032,28 @@ impl SharedHeap {
         }
     }
 
+    /// The GC threshold after a collection that left `used` words in a space whose threshold was
+    /// `capacity`, `busy` when a full space forced it and the mutators ran for less than eight
+    /// pauses since the previous one ([`collect_world`](Self::collect_world)'s rule). Capped by
+    /// [`allocation_bound`](Self::allocation_bound): the reservation, or under a heap limit the
+    /// limit, which is then also `capacity`, so every branch answers it (ADR-031 J.2).
+    pub(crate) fn threshold_after(
+        &self,
+        capacity: usize,
+        used: usize,
+        busy: bool,
+        workers: usize,
+    ) -> usize {
+        let target = if used > capacity / 2 {
+            (capacity * 2).max(used * 2)
+        } else if busy {
+            (capacity * 2).min(self.config.initial_words.saturating_mul(workers))
+        } else {
+            capacity
+        };
+        target.min(self.allocation_bound()).max(capacity)
+    }
+
     /// One stop-the-world collection of the active space into the other one. The leader has
     /// stopped the world (every other worker is parked or held with its roots lent in `lent`);
     /// `roots` are the leader's own holders. Rebuilds the chunk table and the `IdTable`, flips
@@ -1006,6 +1067,9 @@ impl SharedHeap {
     /// collection never grows it by time (`RuntimeDiagnostics collectGarbage` in a loop would
     /// otherwise read as pressure), and one worker keeps the space-based rule alone, so
     /// reference mode collects where it always did.
+    ///
+    /// **Under a heap limit** (ADR-031 J.2) the rule is inert ([`Self::threshold_after`]): the
+    /// threshold starts at the limit and every branch leaves it there.
     ///
     /// **The tag census** (ADR-022 J row 5; slice WS-A12.3): when the heap has hooks
     /// ([`SharedHeap::set_collection_hooks`]) and they ask for a census before the copy
@@ -1102,14 +1166,7 @@ impl SharedHeap {
             *last_end = Some(Instant::now());
             cause == Cause::Full && workers > 1 && mutators.is_some_and(|ran| ran < pause * 8)
         };
-        let target = if used > capacity / 2 {
-            (capacity * 2).max(used * 2)
-        } else if busy {
-            (capacity * 2).min(self.config.initial_words.saturating_mul(workers))
-        } else {
-            capacity
-        };
-        let target = target.min(self.config.max_words).max(capacity);
+        let target = self.threshold_after(capacity, used, busy, workers);
         if target != capacity {
             self.threshold.store(target, Ordering::Release);
         }

@@ -205,6 +205,33 @@ pub struct HeapConfig {
     /// elsewhere a semispace is a zeroed allocation mapped lazily already.
     #[cfg(windows)]
     pub zeroed_semispaces: bool,
+    /// The heap limit in words (`manytalk --heap-limit SIZE`; ADR-031 J.2, slice WS-K15), `None`
+    /// by default: what allocation may occupy of a semispace, and with it the GC threshold, from
+    /// the start and for good. It is neither the reservation ([`HeapConfig::limited`] reserves
+    /// twice it, as a copy's chunk tails may exceed the live data) nor a target live size. Read
+    /// where the allocator's slow path and the threshold rule read
+    /// [`max_words`](Self::max_words) (`SharedHeap::allocation_bound`); under it every branch of
+    /// the rule leaves the threshold at the limit, whatever the worker count, and a request that
+    /// still does not fit after a collection is [`AllocError::OutOfMemory`]. The copy spends
+    /// its chunk tails from a budget (`Copier::tail_budget`), so that no limit can make it
+    /// overrun the to-space. Set one through [`HeapConfig::limited`], which keeps
+    /// [`initial_words`](Self::initial_words) and the reservation consistent with it.
+    pub limit_words: Option<usize>,
+}
+
+impl HeapConfig {
+    /// The default heap held at `limit_words` words (ADR-031 J.2): the limit set, the initial
+    /// threshold at it and the reservation twice it. `2 * limit_words * 8` must stay below
+    /// [`SPACE_STRIDE`], which [`SharedHeap::new`] asserts and `manytalk`'s parser refuses as a
+    /// usage error first.
+    pub fn limited(limit_words: usize) -> HeapConfig {
+        HeapConfig {
+            initial_words: limit_words,
+            max_words: limit_words.saturating_mul(2),
+            limit_words: Some(limit_words),
+            ..HeapConfig::default()
+        }
+    }
 }
 
 impl Default for HeapConfig {
@@ -222,6 +249,7 @@ impl Default for HeapConfig {
             gc_stress: false,
             #[cfg(windows)]
             zeroed_semispaces: false,
+            limit_words: None,
         }
     }
 }
@@ -328,11 +356,15 @@ impl SharedHeap {
     /// # Panics
     ///
     /// Panics when `config.base` is zero or misaligned, when `max_words · 8` reaches
-    /// [`SPACE_STRIDE`], or when `workers` is zero.
+    /// [`SPACE_STRIDE`], when `limit_words` exceeds `max_words`, or when `workers` is zero.
     pub fn new(config: HeapConfig) -> Arc<SharedHeap> {
         assert!(
             (config.max_words as u64).saturating_mul(8) < SPACE_STRIDE,
             "a semispace must fit below SPACE_STRIDE"
+        );
+        assert!(
+            config.limit_words.is_none_or(|limit| limit <= config.max_words),
+            "a heap limit must fit the reservation"
         );
         assert!(config.workers > 0, "at least one worker");
         // ADR-027 B.2, D62: on Windows the switch's zeroed semispaces, or the reservation.
@@ -403,6 +435,13 @@ impl SharedHeap {
     /// The configuration the heap was built with (`gc_stress` reflects later changes).
     pub fn config(&self) -> &HeapConfig {
         &self.config
+    }
+
+    /// What allocation may occupy of a semispace: the heap limit (ADR-031 J.2) or, without one,
+    /// the reservation. The slow path after a collection and the threshold rule read it.
+    #[inline]
+    pub(crate) fn allocation_bound(&self) -> usize {
+        self.config.limit_words.unwrap_or(self.config.max_words)
     }
 
     /// Registers the runtime's part in every later collection (ADR-022 J row 5; [`census`]): from

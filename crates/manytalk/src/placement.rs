@@ -54,11 +54,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-#[cfg(not(windows))]
-use mt_boot::open_image_bytes;
-#[cfg(windows)]
-use mt_boot::open_image_bytes_with;
-use mt_boot::{InspectError, OpenedImage};
+use mt_boot::{InspectError, OpenedImage, open_image_bytes_with};
 use mt_core::Pid;
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::send::placement::{CacheCounts, SimReport, attach_heap, hot_functions};
@@ -145,38 +141,13 @@ pub fn options() -> &'static Result<Placement, String> {
     })
 }
 
-/// `mt_boot::open_image` in the measuring build: the options read, the heap's offset set before the
-/// heap is made, and the image opened at the default base plus 8 × `shift` bytes, where the loader
-/// relocates it (`Heap::load_with`: any base that is a non-zero multiple of 8). Malformed options
-/// fail the open, so that no run measures what it was not asked to.
-#[cfg(not(windows))]
-pub fn open_image(path: &Path) -> Result<OpenedImage, InspectError> {
-    let refused = |message: String| InspectError::Io {
-        path: path.to_path_buf(),
-        message: format!("{message} (the measuring build `placement`)"),
-    };
-    let placement = (*options()).clone().map_err(refused)?;
-    mt_heap::Heap::set_placement_offset(placement.offset).map_err(refused)?;
-    let bytes = std::fs::read(path).map_err(|e| InspectError::Io {
-        path: path.to_path_buf(),
-        message: e.to_string(),
-    })?;
-    let base = HeapConfig::default().base + 8 * placement.shift;
-    let opened = open_image_bytes(&bytes, base)?;
-    // The simulations' identity index reads the selectors' hashes from this heap (ADR-026 B.5).
-    attach_heap(std::sync::Arc::clone(opened.heap.shared()));
-    let mut record = lock();
-    record.base = Some(base);
-    record.spaces = Some(opened.heap.shared().placement_addresses());
-    Ok(opened)
-}
-
-/// `mt_boot::open_image_with` in the measuring build on Windows (ADR-027 B.2; the resolution of
-/// `measure/n3.1-d`, WS-N3.1's): as `open_image` elsewhere, the image opened into the heap
-/// `config` describes at its base plus 8 × `shift` bytes (`Heap::load_configured`). With
-/// `config`'s `zeroed_semispaces` (D62) the semispaces are the switch's zeroed allocations, lent
-/// from their allocation's start, the offset there left out.
-#[cfg(windows)]
+/// `mt_boot::open_image_with` in the measuring build: the options read, the heap's offset set
+/// before the heap is made, and the image opened into the heap `config` describes at its base plus
+/// 8 × `shift` bytes, where the loader relocates it (`Heap::load_configured`: any base that is a
+/// non-zero multiple of 8). Malformed options fail the open, so that no run measures what it was
+/// not asked to. With `config`'s `zeroed_semispaces` (ADR-027 B.2, D62; Windows only) the
+/// semispaces are the switch's zeroed allocations, lent from their allocation's start, the offset
+/// there left out.
 pub fn open_image_with(path: &Path, config: HeapConfig) -> Result<OpenedImage, InspectError> {
     let refused = |message: String| InspectError::Io {
         path: path.to_path_buf(),

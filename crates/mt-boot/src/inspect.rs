@@ -839,11 +839,10 @@ pub fn open_image(path: &Path) -> Result<OpenedImage, InspectError> {
     open_image_bytes(&bytes, HeapConfig::default().base)
 }
 
-/// Loads an image from bytes into a heap made as `config` says — its base, its reservation and
-/// its semispaces' kind (`HeapConfig::zeroed_semispaces`; ADR-027 B.2, the owner's decision D62;
-/// `Heap::load_configured`) — and restores its values state, as [`open_image_bytes`] does at a
-/// base. Windows' alone (D69 question 3 (a)).
-#[cfg(windows)]
+/// Loads an image from bytes into a heap made as `config` says — its base, reservation and heap
+/// limit (ADR-031 J.2) and on Windows its semispaces' kind (`HeapConfig::zeroed_semispaces`;
+/// ADR-027 B.2, the owner's decision D62), `Heap::load_configured` — and restores its values
+/// state, as [`open_image_bytes`] does at a base.
 pub fn open_image_bytes_with(
     bytes: &[u8],
     config: HeapConfig,
@@ -862,8 +861,7 @@ pub fn open_image_bytes_with(
 
 /// Reads an image file and opens it into a heap made as `config` says
 /// ([`open_image_bytes_with`]): `manytalk`'s sessions pass the runtime options' heap (ADR-027
-/// B.2). Windows' alone.
-#[cfg(windows)]
+/// B.2, ADR-031 J.2).
 pub fn open_image_with(path: &Path, config: HeapConfig) -> Result<OpenedImage, InspectError> {
     let bytes = std::fs::read(path).map_err(|e| InspectError::Io {
         path: path.to_path_buf(),
