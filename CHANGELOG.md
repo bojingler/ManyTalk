@@ -53,6 +53,10 @@ from 0.1.0 on.
   tri-colour marking with a snapshot at the beginning, no context interrupted, one coordinator for
   allocation and sweeping, and a compactor with forwarding and a load barrier, built only on
   evidence. Documentation only.
+- ADR-031 (Proposed, 2026-11-10), the synthesis of the two collector designs by the owner's decision
+  D85 ([ADR-031](docs/adr/ADR-031-collector-evidence.md)): what they share, what decides each
+  difference, and one shared evidence round, simple code samples first, read per sample. Documentation
+  only.
 
 ### Changed
 

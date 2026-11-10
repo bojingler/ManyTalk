@@ -5,7 +5,8 @@ nor a JIT exists or is designed. Each design is a future ADR, started on the own
 gathers what the project has said about them, what they must honour, what waits for them, and in
 which order they come. The collector's design has since been written to the owner's shape, as
 [ADR-030](adr/ADR-030-concurrent-collector.md), parked by D84 beside an alternative, [ADR-030A](adr/ADR-030A-concurrent-marking.md),
-Proposed, the two to be compared: two levels that change nothing the world can
+Proposed, the two compared and synthesised in [ADR-031](adr/ADR-031-collector-evidence.md), whose
+shared evidence round comes first: two levels that change nothing the world can
 see, a forced collection as the only stop, and the existing collector kept, the concurrent one
 engaged by a rule. It stands to them as [the compatibility plan](compatibility-plan.md) stands
 to the compatibility parcel: the running list.
