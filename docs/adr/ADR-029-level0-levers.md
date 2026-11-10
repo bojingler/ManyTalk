@@ -1072,3 +1072,47 @@ The owner answered the five open questions on 2026-11-10; they stand as this rec
    gates if a lever is kept, and no release otherwise.
 5. **The form** (question 5): as proposed, a kept lever changes `--level0=broad` in place;
    `--level0=wide` stays a usage error.
+
+## Implementation notes of slice WS-K13 (ADR-029, 2026-11-10)
+
+K rows 7, 8 and 10, on main 6e34711b; three commits, one an item, and this note.
+
+- **K row 7, the plan tests.** The four pins of a status a gate rewrites — `test_stage_plan.py`'s
+  stages 6, 7 and 8 and `test_spec_matrix.py`'s stage-7 rows — read the status from the matrix and
+  accept `planned` or `passing` (`helpers.GATE_STATUSES`). What they check about the plan stands,
+  and a row reading `failing` still fails them. `WhatAGateRecordsTests` runs the committed-plan
+  tests over the matrix with the statuses rewritten to each of the two. Before the fix, the base's
+  tests over its matrix with `passing` rewritten to `planned` failed four times, the shape that
+  failed the gates of 0.2.0 and 0.3.0; after it, none. The stage gates' own tests read a status
+  only to leave out `withdrawn`, which no gate writes, and are left as they were.
+- **K row 8, the browser legs.** A paragraph in `docs/conformance.md`'s "The release gate"; no code.
+- **K row 10, `resolvedByBound`.** `Level0Counters` counts `resolved_by_step_bound` and
+  `resolved_at_pick_end` (`resolvedByStepBound`, `resolvedAtPickEnd`, fields 29 and 30 of the
+  record, 30 fields in all), in `level0_chain_bound` where the one count stood. The step bound is
+  both of B.7's limits in steps, `LEVEL0_CHAIN_STEPS` on a buffered write and four times as many on
+  any chain; a resolution both a step bound and the pick's end would make is the step bound's,
+  which makes it whatever the pick does. No execution changes: the same resolutions at the same
+  places, and with the flag off every count is 0 (ADR-022 F.6; `statement.rs`).
+- **The field goes; it does not stay as the sum** (the brief's question, decided with the code).
+  Every resolution counts in exactly one of the two, so the sum is a reader's addition, and a third
+  counter would keep the name whose ambiguity is WS-P6.2's finding 3. `dropped` and `recovered` are
+  totals beside causes because the causes partition an outcome each reader wants whole; here the
+  two cases are what a reader asks for. The field was last, so no other field moved:
+  `tools/level0_diff.py` reads fields 2, 4, 5 and 16 and needed no change. `level0_costs` prints
+  both columns; an older image's 29-field record answers its sum in the first and nothing in the
+  second.
+- **Tests.** `level0_chain::tests::the_step_bound_and_the_picks_end_are_counted_apart` drives each
+  case, the one both make and the three that resolve nothing, each executor where it differs. With
+  every resolution counted as the step bound's, as the single count did, it fails at the pick's end
+  row. `manytalk`'s `the_step_bound_and_the_picks_end_are_counted_apart_on_the_handshake` runs B.7's
+  handshake: the reference executor reads the step bound alone (1 and 0), one parallel worker the
+  pick's end alone (0 and 14; 12 runs of 12), without a chain 0 and 0. `Level0ProgressTest` asserts
+  the sum, which holds under both executors. The default parallel run read 0 and 1 in 6 runs of 6.
+
+**Departures.** ADR-028 R.1's row names the field, so it carries a one-clause amendment here,
+though the list of amendments above does not name one for this slice.
+
+**Finding, for reading the counts.** Both fields count the bound asked and due, not chains: the
+increment comes before the resolution, and one that parks for a callee is asked and counted again.
+So the one-worker handshake reads 14 for its one chain, about the quanta its callee's loop takes.
+The old count did the same; the split changes no reading's sum.
