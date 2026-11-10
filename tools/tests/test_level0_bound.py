@@ -108,7 +108,7 @@ class TableTests(unittest.TestCase):
             }
         }
         text = level0_bound.no_record_table(no_records)
-        self.assertIn("| suite | broad | 98 | 10 | 10.204% |", text)
+        self.assertIn("| suite | broad | 98 | 8 | 8.16% | 2 | 2.04% | 10.20% |", text)
 
 
 class DirectoryTests(unittest.TestCase):

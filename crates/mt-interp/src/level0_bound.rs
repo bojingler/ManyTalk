@@ -16,10 +16,10 @@
 //!
 //! A record is pushed for every frame of kind `Method` and for a `Block` frame the `value`
 //! primitives activated (`block_by_value`), at the start of the first step after the frame
-//! appeared ([`step`]: the frames are compared with the side stack by frame generation, so that
+//! appeared (`step`: the frames are compared with the side stack by frame generation, so that
 //! every way a frame can appear — a send, a primitive that re-enters Smalltalk, an unwind's
 //! continuation — is covered by one check). The record is popped at the normal return
-//! ([`on_return`], from `Interpreter::return_from_top`), or, for a frame dropped by an unwind
+//! (`on_return`, from `Interpreter::return_from_top`), or, for a frame dropped by an unwind
 //! (a non-local return's intermediates, an exception's, a cancellation's), at the next step as
 //! a stale record, never admitted: a frame that did not return has no `N`.
 //!
@@ -30,7 +30,7 @@
 //! the object was allocated before the activation's entry). Marks grow with depth within a
 //! collection cycle, so one binary search finds the outermost such activation and the bit covers
 //! every activation from there up to the top: an **event** carries the index it starts at, and
-//! the set is applied lazily ([`Stack::event`], [`Recorder::finish_top`]), one comparison per
+//! the set is applied lazily (`Recorder::event`, `Recorder::finish_top`), one comparison per
 //! activation that returns. `l`, `s` and `g` are events starting at index 0: every activation on
 //! the side stack. After a collection during an extent, marks taken before it are void and such
 //! a record reads every object fresh, which over-admits and so keeps the census a ceiling (A.2,
@@ -38,11 +38,11 @@
 //!
 //! # `N` (exhaustive)
 //!
-//! [`next_class`] classifies the caller's next bytecode at the return pc: `store`, `temp`, `push`,
+//! `next_class` classifies the caller's next bytecode at the return pc: `store`, `temp`, `push`,
 //! `drop`, `ret`, `seen`, an unconditional `Jump` followed to its target, a `Dup` and every
 //! bytecode the list does not name counted as `temp` so that an unlisted shape over-admits, a
 //! native frame's caller counted as `temp` by the same rule, and a process's root activation
-//! (which has no caller) as [`N::Root`], which no lever admits.
+//! (which has no caller) as `N::Root`, which no lever admits.
 //!
 //! # `F(L)`, the maximal admitted activations
 //!
@@ -51,7 +51,7 @@
 //! process's stack keeps per lever an arena of the admitted activations not yet covered by an
 //! admitted parent: an admitted activation truncates the arena to its own start (its nested
 //! entries are covered) and appends itself; at the bottom of the stack the arena is committed to
-//! the totals. The arena is bounded: past [`ARENA_DRAIN`] entries a lever's arena is committed as
+//! the totals. The arena is bounded: past `ARENA_DRAIN` entries a lever's arena is committed as
 //! it stands (`drained` in the report), which can only count a step twice, an over-admission.
 //!
 //! # The report
@@ -94,7 +94,7 @@ const BORROWED: usize = 5;
 /// Information: `E` empty, any kind, any `N` (A.3's "how much pure work is `seen` at once").
 const PURE: usize = 6;
 /// Information: `borrowed` without A.2's general `N` exclusion (`seen`, `ret`): the literal
-/// reading of the table's row; the verdict reads [`BORROWED`] (the notes of slice WS-P7.1).
+/// reading of the table's row; the verdict reads `BORROWED` (the notes of slice WS-P7.1).
 const BORROWED_ANY: usize = 7;
 const LEVERS: usize = 8;
 const LEVER_NAMES: [&str; LEVERS] = [
@@ -529,7 +529,7 @@ fn on_access(
     let tag = heap.tag(oop);
     // A tag-1 read (ADR-022 B.2) and a runtime object's are free; a store into tag 1 faults, and
     // the fault's signal sets `g`. A runtime-protected object is never reported by the barrier
-    // but for a class-side slot, which the bytecode's arm reports itself ([`note_class_side`]).
+    // but for a class-side slot, which the bytecode's arm reports itself (`note_class_side`).
     if tag == Tag::VALUE || tag == Tag::RUNTIME {
         return;
     }
@@ -773,7 +773,7 @@ pub(crate) fn prim_begin() {
     }
 }
 
-/// [`prim_begin`]'s other half.
+/// `prim_begin`'s other half.
 #[inline]
 pub(crate) fn prim_end() {
     if config().timing.is_some() {

@@ -315,18 +315,25 @@ def attribution_lines(report, program, lever, limit=8):
 
 
 def no_record_table(no_records):
-    """K row 6: the no-record candidacies against the 1 % bar, per program and form."""
+    """K row 6, per program and form, its two cases apart: (a) a candidate method classified
+    without a predictor record, whose sends are never considered; (b) a record replaced after its
+    method was classified, which `level0_consider` no longer finds. Shares of all candidacies."""
     lines = [
-        "| program | form | candidacies | no-record candidacies | share of candidacies |",
-        "|---|---|---:|---:|---:|",
+        "| program | form | candidacies | (a) no record at classification | (a) share "
+        "| (b) record replaced later | (b) share | (a) + (b) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     for key in sorted(no_records):
         program, form = key
         report = no_records[key]
-        lost = report["no_record_sends"] + report["no_record_consider"]
-        candidates = report["candidates"] + report["no_record_sends"]
-        share = lost / candidates if candidates else 0.0
-        lines.append(f"| {program} | {form} | {candidates:,} | {lost:,} | {share:.3%} |")
+        sends = report["no_record_sends"]
+        gone = report["no_record_consider"]
+        candidates = report["candidates"] + sends
+        share = (lambda n: n / candidates if candidates else 0.0)
+        lines.append(
+            f"| {program} | {form} | {candidates:,} | {sends:,} | {share(sends):.2%} "
+            f"| {gone:,} | {share(gone):.2%} | {share(sends + gone):.2%} |"
+        )
     return "\n".join(lines)
 
 
