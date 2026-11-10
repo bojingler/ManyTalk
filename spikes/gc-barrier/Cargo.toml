@@ -1,0 +1,15 @@
+[package]
+name = "gc-barrier"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: first reading of the collector barriers' cost (ADR-031 K row 4, WS-P8.3)"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+
+# Standalone spike: the empty table keeps it out of the parent workspace (`crates/*`).
+[workspace]
