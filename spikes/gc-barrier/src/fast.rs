@@ -200,14 +200,12 @@ impl Worker {
 }
 
 /// F.5: a full buffer goes to the coordinator's stack and an empty one is taken; never allocates,
-/// never waits. Should the pool be empty (`dry`), F.5's fallback marks directly; the spike counts
-/// the event and overwrites its current buffer instead (no bitmap here).
+/// never waits. The empty one is taken first, so a buffer is on `full` only once: should the pool
+/// be empty (`dry`), F.5's fallback marks directly; the spike counts the event and keeps its
+/// current buffer (no bitmap here). Part A has no marker thread and drains its own `full`.
 #[cold]
 #[inline(never)]
 pub fn hand_in(w: &mut Worker) {
-    let cur = w.cur;
-    w.coord.full.push(cur);
-    w.handins += 1;
     let got = match w.coord.free.pop() {
         Some(i) => Some(i),
         None if !w.has_marker => {
@@ -220,6 +218,8 @@ pub fn hand_in(w: &mut Worker) {
     };
     match got {
         Some(i) => {
+            w.coord.full.push(w.cur);
+            w.handins += 1;
             w.cur = i;
             w.buf = w.coord.buf(i);
         }

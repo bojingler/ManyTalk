@@ -344,7 +344,10 @@ fn b3_wait(bytes: usize, mode: u8, n: usize, qos: Qos, copy_ticks: u64) {
         xs.push((t1 - t0) as u32);
         if s & 0xff == 0 {
             cores.note(clock::cpu_number());
-            c_cores.note(c.copier_core.0.load(Relaxed));
+            let cc = c.copier_core.0.load(Relaxed);
+            if cc != usize::MAX {
+                c_cores.note(cc);
+            }
         }
     }
     c.stop.0.store(true, Relaxed);
@@ -393,14 +396,25 @@ fn timer_floor(n: usize) {
 
 // ---------------------------------------------------------------- part B
 
+/// A progress line: the seconds since part B began, for the hold's record and the reader who
+/// wants to know what each distribution cost in time.
+fn progress(t0: &std::time::Instant, what: &str) {
+    println!("P\t{what}\t{:.3}", t0.elapsed().as_secs_f64());
+}
+
 pub fn part_b(quick: bool, qos: Qos) {
     let scale = if quick { 40 } else { 1 };
+    let t0 = std::time::Instant::now();
     timer_floor(2_000_000 / scale);
+    progress(&t0, "timer");
     let s = fast::streams(16);
     // B.1: batches of 64 and 256 stores, the hand-in inside or not; the hand-in alone.
     b1_batches(64, 1_600_000 / scale, qos, &s);
+    progress(&t0, "b1.k64");
     b1_batches(256, 400_000 / scale, qos, &s);
+    progress(&t0, "b1.k256");
     b1_handin(200_000 / scale, qos, &s);
+    progress(&t0, "b1.handin");
     // B.2: warm tables, then a table set beyond the caches; e = 1 / 16 per line, uniform and last.
     for (name, blocks, per_line, last) in [
         ("warm.e1", 1usize, 1usize, false),
@@ -412,6 +426,7 @@ pub fn part_b(quick: bool, qos: Qos) {
     ] {
         b2_scenario(name, blocks, per_line, last, 32, 400_000 / scale);
         b2_scenario(name, blocks, per_line, last, 1, 400_000 / scale);
+        progress(&t0, name);
     }
     // B.3: the object sizes of the brief, both arrival modes, the protocol alone first.
     let n = 40_000 / scale;
@@ -421,5 +436,6 @@ pub fn part_b(quick: bool, qos: Qos) {
         if bytes > 0 {
             b3_wait(bytes, PARTWAY, n, qos, t);
         }
+        progress(&t0, &format!("b3.{bytes}"));
     }
 }
