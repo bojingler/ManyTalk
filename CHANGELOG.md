@@ -71,6 +71,12 @@ from 0.1.0 on.
   owner's buffer loop at chosen buffer sizes, iterations, heap limits and worker counts and, by the
   owner's widening, a star of single properties around one base cell (survivors, a retained live
   heap, an escape). Readings in `RESULTS.md`, one table per grid; no aggregate, nothing decided.
+- Rung 2 of the collector study's ladder and the census's first part (slice WS-P8.1a, ADR-031 H row
+  2, I.2, J.3, E step 3): the never-shipped build `gc-census` (interpreter steps, the stores and
+  loads of an oop slot a barrier would see by the holder's and the value's kind, objects and words
+  allocated), checked against counts known by hand on rungs 1 and 2; rung 2, one reference store
+  per iteration into an aged holder, timed beside rung 1; the per-sample store and load rates and
+  E step 3's derived barrier time, labelled so. Numbers only: no verdict and no limit.
 
 ### Changed
 

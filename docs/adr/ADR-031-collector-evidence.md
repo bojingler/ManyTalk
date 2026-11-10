@@ -786,3 +786,118 @@ process per iteration as well (`gc_costs`' `LadderForm`).
 - 2026-11-10 15:06 this slice started a build while WS-P8.3's `HOLD` (`smoke-full`, a smoke whose
   data P8.3 does not use) existed; stopped after about 30 s, no harm (the integrator). The build
   script waits for `HOLD` to go first.
+
+## Implementation notes of slice WS-P8.1a (ADR-031 H row 2, I.2, J.3, E step 3; 2026-11-10)
+
+**What was built.** The census's first part, the never-shipped measuring feature `gc-census`
+(`mt_heap::gc_census`, with hooks in `mt-heap`'s physical accessors, its allocator and its copier,
+`mt-authority`'s versioned reads and tag classifier, `mt-interp`'s step; `manytalk --features
+gc-census` reports under `MANYTALK_GC_CENSUS`; I.2, J.1). It counts interpreter steps per mode and
+per instruction; every store and load of an oop slot a barrier would see, by the holder's kind and,
+for a store, the value's kind and the word it overwrites, initialising stores apart; byte and word
+accesses apart; objects and words allocated. Timing is never read from it. `#[cfg]` on every line:
+the default build's `__TEXT,__text` is main's byte for byte (SHA-256 of `otool -t`'s dump 9107d897…
+for main 5b012687 and for this slice's measured commit bef2f301, both built from archives at paths
+of the same length; WS-P8.0 recorded the same hash for b75e0fc2). `scripts/check.sh` lints it and
+runs its unit test and J.3's test; `docs/development.md` has its row. In `gc_costs --only ladder`:
+rung 2 (`LadderForm::Holder`, H row 2) with its disassembly check, grids A2 and B2, and the census
+mode (`--manytalk-census`, `--census-only on`, `--timed`), which also prints E step 3's derived
+table.
+
+**The rule, fixed before the first counted run** (the module's documentation, written before the
+first census run at 21:11:34):
+
+- *A store* is a call by a mutator thread of one of the three physical stores of an oop slot,
+  `SharedHeap::set_slot`, `set_slot_seqcst` and a `compare_exchange_slot` that takes, whatever the
+  value: where ADR-030A F.1 puts its barrier, and the paths ADR-030 J.2's rows reach. Never counted:
+  the collector's own stores (a thread inside a collection counts nothing), an allocation's fill and
+  the image load (raw stores of `mt-heap`, F.2's "fills of `alloc_with`"), the orec words a shared
+  access updates through `PointerBody` (immediates outside F.1's barrier). A failed compare-exchange
+  is counted apart.
+- *An initialising store* is one into an object the same interpreter step allocated, counted apart.
+- *A load* is a call by a mutator thread of `SharedHeap::slot` or `slot_seqcst`, or the versioned
+  read of a shared location's value word through `PointerBody`: every load of a word from an oop
+  slot, the interpreter's own (a method's literals, a class's `CLASS_INDEX` at every send, an
+  activation's header slots) as much as the program's, since I.5's flag sees every physical access.
+  Loads of a reference (`nil` included) are told apart.
+- *Byte and word accesses*, one unit at a time, apart; headers and the bulk byte views (`bytes`,
+  `set_bytes`: the decoder's bytecode view among them) never.
+
+**Kinds** (the brief's point 1): what today's runtime says exactly. The region by the H1 tag — `own`
+(the running process's home region, its default lease's subdivision, or a region of its domain),
+`runtime` (0), `immutable` (1), `region0` (2), `shared`, `process`, `actor`, `other`, `unknown` —,
+the age (allocated since the last collection or not, by a record per object that the copier moves
+with its object) and who allocated it (`self`, another `process`, the `runtime` outside any step,
+`before`: the image). ADR-030's three holder kinds follow only in part: `global` is every holder not
+`own`; whether an `own` holder is plain level one or escaped needs ADR-030 D.2's escape tracking and
+D.1's routing, which the census does not simulate.
+
+**J.3, answered: the census reproduces the hand counts exactly.** The hand count was written at
+21:05, from main 5b012687's sources and before any census run (assumptions: every send of the loop
+hits the method cache, no collection between the two counts, every class record carries its class
+object): per iteration rung 1 39 steps, 32 slot loads (12 of a reference: 10 from the doit's method,
+21 from the image's three callee methods and the class objects, 1 the sealed binding's `VALUE`), no
+store, two byte accesses, one object of 6 words; rung 2 49 steps, 40 loads (15 references), one
+store into slot 0 of the aged holder (own, old, allocated by the running process) of the iteration's
+buffer (own, young) over the previous buffer. The census's difference between 1 000 and 3 000
+iterations matched every one of these on its first run, the loads by holder too. It is now
+`crates/manytalk/tests/gc_census.rs`.
+
+**The holder (the brief's point 3): a doit cannot store its mutable `ByteBuffer` into an object
+outside its own domain.** A store into a shared region's object takes only data admissible for
+repeated sharing (§4.14.5 "Stored references", §7.5; F-34.3-225), and so do `var`, write-once and
+shared-cell bindings, class-side state included (§4.9.1); a process-owned identity object is none.
+Read on the binary: into a shared region's `Array` and into a `SharedStorage` cell, a home
+`ByteBuffer` answers `BoundaryViolation`. What a store outside the domain needs is a buffer
+allocated in the shared region itself (`SharedRegion allocateDuring:`), stored into a shared
+region's holder: that moves the buffer's domain and makes its byte accesses shared, versioned
+accesses (§4.14.5 "Access"), more than one property. It is not added (the integrator's ruling); it
+is what an escape would need, a property of a later rung.
+
+**Departures and choices.**
+
+- *The census counts the loop's own work*: every sample is run at its iterations and at none, and
+  the difference is reported, so that the session's start, the doit's compilation and a sample's
+  setup (a retained heap, the holder) drop out exactly. A kind whose two runs' collections age it
+  differently leaves a small remainder (below 0.001 per iteration), summed into one row.
+- *Rung 2's doit* is the brief's text inside the bench's frame: the bench assigns `iterations` and
+  `checksum` (immediates, stack slots) before the holder's two statements, and reads the clock and
+  the collections around the loop only.
+- *E step 3's derived figure* uses WS-P8.3's tight-loop costs at layout L0 on performance cores,
+  form by form and state by state; two further columns use the census's own split of the stores a
+  barrier sees (by the word overwritten for the flag form in a cycle, by the holder's region for the
+  kind table), labelled so, and never a share of time in a cycle. Grid C's mutator times are
+  WS-P8.0's timed rows (the shipped build of b75e0fc2, SHA-256 c76a8c06…), whose `__TEXT,__text` is
+  the same as H1's shipped build's (bef2f301, daa7fe2b…): 9107d897… for both.
+- *The compactor's flag* (C) is priced on the counted accesses only: oop-slot loads and stores and
+  byte and word accesses; headers are not counted, so its figure is a floor.
+- *Grid C's escape into a shared cell* cannot run at no iteration (its reader answers the cell's
+  initial `0`, to which its check sends `at:`), so its census is the difference against one
+  iteration, over one iteration fewer; grid C's census ran with the bench of 63fe3ba4, which has
+  that change and the tables' buffer and heap columns, against H1's census binary.
+- *The derived table's mutator time* is the median over the runs of elapsed less pauses, which
+  differs from the timed tables' difference of medians by about a millisecond.
+- *Hold H1* (grid A2, then B2: 21:33:37 to 21:50:01, 16.4 min) waited 626 s for its quiet start
+  while an operating-system scan ran; both grids' after-readings were marked (10.8 and 6.9 %), and
+  in the rounds the bench repeated 3 and 3 and kept 2 and 2 marked.
+
+**Findings.**
+
+- J.3 held on the first counted run, the loads by holder included.
+- Rung 2's statement costs the mutator 0.23 to 0.28 µs an iteration in all 21 pairs, about what its
+  ten steps cost in rung 1; collections, pauses and survivors are rung 1's, except one cell where
+  today's threshold rule found the slower mutator less often `busy` and grew the threshold to 50 MiB
+  instead of 100 (1 024 B × 2 000 000 at 15 workers: 53 collections against 26; G.5).
+- 39 of rung 2's 40 slot loads an iteration are the interpreter's own (literals, `CLASS_INDEX` at
+  every send, method headers at every activation); every collection costs the mutator 490 to 510
+  slot loads afterwards, because the method cache is emptied at every collection (`send.rs`): a cost
+  of today's collector that no pause shows.
+- Grid C's escape into a shared cell stores six words an iteration, three of them into the doit's
+  own frame, which the reader's block materialised (`buffer`, `checksum` and `i` are slots of a heap
+  `Context`), and loads 16 of its 69 words from it: part of what WS-P8.0 read as 1.4 µs an iteration
+  more than the base, not separated here. A shared cell's storage is runtime-tagged, not region 0.
+- `scripts/check.sh`'s steps after a measuring build's integration test ran that build: cargo links
+  `target/debug/manytalk` with the features of the test it last built, so `lint corpus` and the
+  Level 0 legs ran `level0-bound`'s build before this slice and `gc-census`'s with it, whose locks
+  and lookups at every slot access timed out two Level 0 tests under the parallel executor. The
+  step now rebuilds the default binary after the census's test.

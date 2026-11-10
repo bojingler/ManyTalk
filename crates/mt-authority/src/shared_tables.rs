@@ -265,6 +265,32 @@ impl SharedTables {
                 && self.read().shared_region_of_tag(tag).is_some())
     }
 
+    /// The owning domain of the objects tagged `tag`, for the measuring build `gc-census` (ADR-031
+    /// I.2; slice WS-P8.1a): a live tag's region's domain, a retired tag's kind, `Unknown` when
+    /// neither or when the lock is held — the census asks from inside heap accessors, which must
+    /// never wait for the tables (`try_read`).
+    #[cfg(feature = "gc-census")]
+    pub fn census_tag_domain(&self, tag: Tag) -> mt_heap::gc_census::TagDomain {
+        use mt_heap::gc_census::TagDomain as D;
+        let Ok(tables) = self.inner.try_read() else {
+            return D::Unknown;
+        };
+        match tables.region_of_tag(tag).and_then(|r| tables.region(r)) {
+            Some(region) => match region.domain {
+                Domain::Process(pid) => D::Process(pid),
+                Domain::Actor(_) => D::Actor,
+                Domain::Shared => D::Shared,
+                Domain::Escrow | Domain::Discarded | Domain::Runtime => D::Other,
+            },
+            None => match tables.retired_tag_kind(tag) {
+                Some(crate::tables::RetiredKind::Actor) => D::Actor,
+                Some(crate::tables::RetiredKind::Discarded) => D::Other,
+                Some(crate::tables::RetiredKind::Process) => D::Process(0),
+                None => D::Unknown,
+            },
+        }
+    }
+
     /// [`AuthorityTables::manages`].
     pub fn manages(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
         self.read().manages(principal, region)

@@ -118,6 +118,10 @@ pub(crate) fn step<M: Mode>(
     // ADR-029 A.2 (`level0-bound`): the census's step (before `Process.steps` advances).
     #[cfg(feature = "level0-bound")]
     crate::level0_bound::step(interp, heap, process);
+    // ADR-031 I.2 (measuring build `gc-census`): the step's process, mode and own tags, until the
+    // step returns.
+    #[cfg(feature = "gc-census")]
+    let _census = census_step::<M>(process);
     process.steps += 1;
     match process.state {
         ProcessState::Finished(v) => return Step::Done(v),
@@ -138,6 +142,9 @@ pub(crate) fn step<M: Mode>(
             Err(e) => return Step::Error(e),
         };
     process.frames[fi].pc = next as u32;
+    // ADR-031 I.2 (measuring build `gc-census`): the instruction's row of the census.
+    #[cfg(feature = "gc-census")]
+    mt_heap::gc_census::executes(instruction.opcode().mnemonic());
     match exec::<M>(interp, heap, process, fi, pc, instruction) {
         Exec::Next => {}
         Exec::Retry => process.frames[fi].pc = pc as u32,
@@ -152,6 +159,8 @@ pub(crate) fn step<M: Mode>(
         Exec::Attention => {
             process.frames[fi].pc = pc as u32;
             process.steps -= 1;
+            #[cfg(feature = "gc-census")]
+            mt_heap::gc_census::step_undone();
             return Step::Yield;
         }
         Exec::Level0Wait(slot) => {
@@ -170,6 +179,8 @@ pub(crate) fn step<M: Mode>(
             if M::CHAIN && std::mem::take(&mut interp.level0_chain_switch) {
                 process.frames[fi].pc = pc as u32;
                 process.steps -= 1;
+                #[cfg(feature = "gc-census")]
+                mt_heap::gc_census::step_undone();
             }
             return step;
         }
@@ -178,6 +189,33 @@ pub(crate) fn step<M: Mode>(
         return Step::Yield;
     }
     Step::Continue
+}
+
+/// The census's step (ADR-031 I.2; measuring build `gc-census`, slice WS-P8.1a): the process's pid,
+/// the mode's name and the process's own tags — its home region's and its default allocation
+/// lease's subdivision's —, for the census's kinds, until the answered guard drops.
+#[cfg(feature = "gc-census")]
+fn census_step<M: Mode>(process: &Process) -> mt_heap::gc_census::StepGuard {
+    let mode = if M::CHAIN {
+        "level0chain"
+    } else if M::SPECULATIVE {
+        "speculative"
+    } else if M::LEVEL0 {
+        "level0"
+    } else if M::IN_ATTEMPT {
+        "inattempt"
+    } else {
+        "plain"
+    };
+    let authority = &process.authority;
+    let own = mt_heap::gc_census::Own {
+        home: authority.has_home().then(|| authority.home_tag().0),
+        default: match authority.default {
+            Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => Some(sub.tag().0),
+            _ => None,
+        },
+    };
+    mt_heap::gc_census::step_begins(mode, process.pid, own)
 }
 
 /// The attention poll of ADR-011 A.2 at sends and backward jumps: one relaxed load of the

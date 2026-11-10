@@ -567,7 +567,11 @@ pub(crate) fn load_location(
             let value = &body.slots[global_binding::VALUE];
             let orec = OrecAt::Inline(&body.slots[global_binding::OREC]);
             let (value, version) = load_versioned(heap, orec, false, || {
-                Oop::from_raw(value.load(Ordering::SeqCst))
+                let v = Oop::from_raw(value.load(Ordering::SeqCst));
+                // ADR-031 I.2 (measuring build `gc-census`): a load of a slot's word.
+                #[cfg(feature = "gc-census")]
+                mt_heap::gc_census::versioned_load(heap, binding, v);
+                v
             })?;
             Ok(LocationRead {
                 value,
@@ -583,7 +587,11 @@ pub(crate) fn load_location(
             let value = &body.slots[slot];
             let orec = stripe_at(tables.stripes(), body.ident_hash, slot);
             let (value, version) = load_versioned(heap, orec, false, || {
-                Oop::from_raw(value.load(Ordering::SeqCst))
+                let v = Oop::from_raw(value.load(Ordering::SeqCst));
+                // ADR-031 I.2 (measuring build `gc-census`): a load of a slot's word.
+                #[cfg(feature = "gc-census")]
+                mt_heap::gc_census::versioned_load(heap, object, v);
+                v
             })?;
             Ok(LocationRead {
                 value,

@@ -25,6 +25,10 @@ barrier-stats = []
 # (`bound`), which the barrier reports to `mt_interp::level0_bound` through a registered hook.
 # The default build compiles none of it. `scripts/check.sh` lints it.
 level0-bound = []
+# ADR-031 I.2 (slice WS-P8.1a): a measuring build, never shipped: the versioned protocol's reads
+# of a shared location's value word reach `mt_heap::gc_census`, and the tables classify a tag for
+# it without blocking (`SharedTables::census_tag_domain`). The default build compiles none of it.
+gc-census = ["mt-heap/gc-census"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }
