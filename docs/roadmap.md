@@ -2388,10 +2388,13 @@ release".
   slice in its first round for two of them (the termination sweep's lock order,
   `ActorDiagnosticsTest` run twice in one image) and six beside them (WS-K12); ManyTalk 0.3.0. The
   section above.
-- **The Level 0 levers' round** (started 2026-11-10, the owner's decision D78, its design round
-  first, ADR-029; ADR-028 M rows 1a, 1c, 1f and 1h, with G.4 and C.3): deferred references in heap slots of fresh owned storage,
-  borrowed read-only storage under validation, cluster-aware helpers, owned reads under
-  validation and adaptive precision: what would open the corpus's collections to Level 0.
+- **The Level 0 levers' round** (started 2026-11-10, the owner's decision D78; its design round
+  first, [ADR-029](adr/ADR-029-level0-levers.md), Proposed; size M if its study stops it, L if
+  it confirms levers): what would open the corpus's loops and collections to Level 0 (ADR-028 M
+  rows 1a, 1c, 1f and 1h, with G.4 and C.3), whether that pays, and if so how much of it to
+  build: a census first (WS-P7.1), an eager prototype only for levers it leaves open (WS-P7.4),
+  then, only if confirmed, deferred references in owned heap slots with block-value candidates
+  and a sliding window, and owned reads, for which a design amendment comes first.
 - **Level 0 inside transactions** (not started; ADR-028 M rows 1d and 2): speculation inside
   transactions, with the finer recovery of closed children behind whole-outer-attempt retry.
 - **A platform round** (not started; ADR-028 M rows 3b and 4a to 4c): on Windows the workers spread
