@@ -117,6 +117,85 @@ def part_a(all_runs, shapes):
                 print(f"\nCores seen per run: {'; '.join(cores)}")
 
 
+def delta_row(runs, shape, lane):
+    """(median ns/op, median base ns/op, median delta per store/access, min, max) over the runs."""
+    base = BASELINES.get(lane, "none")
+    ns, bs, ds = [], [], []
+    for one in runs.values():
+        a, b = one["A"].get((shape, lane)), one["A"].get((shape, base))
+        if a is None or b is None:
+            continue
+        ns.append(a["med"] / a["ops"]); bs.append(b["med"] / b["ops"])
+        denom = a["rd"] + a["wr"] if lane in ACCESS_FORMS else a["wr"] if lane in STORE_FORMS else a["ops"]
+        ds.append((a["med"] - b["med"]) / denom)
+    if not ds:
+        return None
+    return (med(ns), med(bs), med(ds), min(ds), max(ds))
+
+
+def merged_a(all_runs, shapes):
+    """One table per shape: the Δ per store or access at every (layout, qos), the first in detail."""
+    configs = [("L0", "p"), ("L1", "p"), ("L0", "e"), ("L1", "e")]
+    print("\n## Part A, merged (Δ ns per store or per access against the row's baseline)\n")
+    for shape, lanes in shapes:
+        print(f"\n### {shape}\n")
+        print("| form and state | L0 P ns/op | L0 P Δ per op | Δ % | range L0 P | L1 P Δ | L0 E ns/op | L0 E Δ | L1 E Δ | unit |")
+        print("|---|---:|---:|---:|---|---:|---:|---:|---:|---|")
+        for lane in lanes:
+            cells = {}
+            for c in configs:
+                runs = all_runs.get(c)
+                cells[c] = delta_row(runs, shape, lane) if runs else None
+            if cells[configs[0]] is None:
+                continue
+            m0, b0, d0, lo0, hi0 = cells[configs[0]]
+            pct = "" if lane == BASELINES.get(lane, "none") else f"{(m0 - b0) / b0 * 100:+.1f} %"
+            d1 = f"{cells[configs[1]][2]:+.3f}" if cells[configs[1]] else ""
+            ee = cells[configs[2]]
+            e_ns = f"{ee[0]:.2f}" if ee else ""
+            e_d = f"{ee[2]:+.3f}" if ee else ""
+            e1 = f"{cells[configs[3]][2]:+.3f}" if cells[configs[3]] else ""
+            unit = "access" if lane in ACCESS_FORMS else "store" if lane in STORE_FORMS else "op"
+            base = BASELINES.get(lane)
+            label = lane + (f" (vs {base})" if base else "")
+            print(f"| {label}: {NOTES.get(lane, lane)} | {m0:.3f} | {d0:+.3f} | {pct} | {lo0:+.3f} to {hi0:+.3f} | {d1} | {e_ns} | {e_d} | {e1} | {unit} |")
+
+
+def merged_b(all_runs):
+    """One table: per distribution, the ns per event at p50/p90/p99/p99.9/max for each config."""
+    configs = [("L0", "p"), ("L1", "p"), ("L0", "e"), ("L1", "e")]
+    names = []
+    for runs in all_runs.values():
+        for one in runs.values():
+            for n in one["B"]:
+                if n not in names:
+                    names.append(n)
+    print("\n## Part B, merged (ns per event; k > 1 is a batch: the batch time ÷ k)\n")
+    print("| distribution | k | L0 P p50 | p90 | p99 | p99.9 | max | L1 P p50 | p99 | max | L0 E p50 | p99 | p99.9 | max | L1 E p50 | p99 | max |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for name in names:
+        row = {}
+        k = "1"
+        for c in configs:
+            runs = all_runs.get(c)
+            if not runs:
+                continue
+            rows = [one["B"][name] for one in runs.values() if name in one["B"] and one["B"][name]["n"] > 0]
+            if not rows:
+                continue
+            k = rows[0]["k"]
+            factor = float(next(iter(runs.values()))["META"].get("ns_per_unit", "1.0")) / k
+            med_of = lambda f: med([r[f] for r in rows])  # noqa: E731
+            row[c] = (med_of("p50") * factor, med_of("p90") * factor, med_of("p99") * factor, med_of("p999") * factor,
+                      max(r["max"] for r in rows) * factor)
+        def fmt(c, i):
+            return f"{row[c][i]:.1f}" if c in row else ""
+        p = configs[0]; l1 = configs[1]; e = configs[2]; e1 = configs[3]
+        print(f"| {name} | {k} | {fmt(p, 0)} | {fmt(p, 1)} | {fmt(p, 2)} | {fmt(p, 3)} | {fmt(p, 4)} "
+              f"| {fmt(l1, 0)} | {fmt(l1, 2)} | {fmt(l1, 4)} | {fmt(e, 0)} | {fmt(e, 2)} | {fmt(e, 3)} | {fmt(e, 4)} "
+              f"| {fmt(e1, 0)} | {fmt(e1, 2)} | {fmt(e1, 4)} |")
+
+
 def part_b(all_runs):
     print("\n## Part B")
     for (layout, qos), runs in sorted(all_runs.items()):
@@ -149,6 +228,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*")
     ap.add_argument("--layout", nargs=2, action="append", default=[], metavar=("LAYOUT", "DIR"))
+    ap.add_argument("--merged", action="store_true", help="the merged tables only")
     a = ap.parse_args()
     paths = [Path(f) for f in a.files]
     for layout, d in a.layout:
@@ -156,7 +236,12 @@ def main():
     all_runs = load(paths)
     store = ORDER
     load_side = ["none", "c-off", "c-on", "c-hit", "v-no", "v-hit", "auth"]
-    part_a(all_runs, [("tight-store", store), ("tight-load", load_side), ("interp-tiled", store), ("interp-random", store)])
+    shapes = [("tight-store", store), ("tight-load", load_side), ("interp-tiled", store), ("interp-random", store)]
+    if a.merged:
+        merged_a(all_runs, shapes)
+        merged_b(all_runs)
+        return
+    part_a(all_runs, shapes)
     part_b(all_runs)
 
 
