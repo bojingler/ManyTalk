@@ -335,9 +335,10 @@ they are ready, the later rebasing. M8's shared files are in ADR-022 L.7, M7's i
   either executor; bare `--level0` stays `restricted` (the owner's decision D74, item 1). A run
   tells its form: `RuntimeDiagnostics levelZeroMode` and `StagedConformance current levelZero`
   answer `#broad`, and `StagedConformance current` prints "broader Level 0 (--level0=broad)".
-  `RuntimeDiagnostics levelZero` has 29 fields since M9.0, the mode and restricted Level 0's
-  fourteen counts followed by the chain's fourteen — `segments`, `released`, `recovered` and its
-  six causes, `storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound`
+  `RuntimeDiagnostics levelZero` has 30 fields since M9.0 (29 until slice WS-K13 split the bound's
+  count, ADR-029 K row 10), the mode and restricted Level 0's fourteen counts followed by the
+  chain's fifteen — `segments`, `released`, `recovered` and its six causes, `storesLogged`,
+  `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByStepBound`, `resolvedAtPickEnd`
   (R.1) —, counted since slice WS-L2.1 (0 under `--level0` and without the flag), and
   `Level0Case >> requireLevelZero` runs the stage-7 tests under either form.
   `RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every worker, as

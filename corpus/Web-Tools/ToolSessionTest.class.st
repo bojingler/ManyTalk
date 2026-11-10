@@ -2727,7 +2727,7 @@ ToolSessionTest >> testAnswersLevelZeroAsCountsOnly [
 	| result counts |
 	result := (self replyTo: '{"id": 1, "op": "diag.levelZero", "args": {}}') at: 'result'.
 	self
-		assert: #('accepted' 'attempts' 'candidates' 'dropped' 'droppedByCancellation' 'droppedByEpoch' 'droppedByException' 'droppedByGuard' 'droppedByPressure' 'helped' 'liveAttempts' 'mode' 'recovered' 'recoveredByAuthority' 'recoveredByCancellation' 'recoveredByDrop' 'recoveredByEpoch' 'recoveredByExhaustion' 'recoveredByInterference' 'released' 'resolvedByBound' 'rewinds' 'segments' 'sharedReads' 'sharedWrites' 'storesLogged' 'suppressed' 'waited' 'writesReleased')
+		assert: #('accepted' 'attempts' 'candidates' 'dropped' 'droppedByCancellation' 'droppedByEpoch' 'droppedByException' 'droppedByGuard' 'droppedByPressure' 'helped' 'liveAttempts' 'mode' 'recovered' 'recoveredByAuthority' 'recoveredByCancellation' 'recoveredByDrop' 'recoveredByEpoch' 'recoveredByExhaustion' 'recoveredByInterference' 'released' 'resolvedAtPickEnd' 'resolvedByStepBound' 'rewinds' 'segments' 'sharedReads' 'sharedWrites' 'storesLogged' 'suppressed' 'waited' 'writesReleased')
 		equals: (self keysOf: result).
 	self assert: RuntimeDiagnostics levelZeroMode asString equals: (result at: 'mode').
 	counts := ToolSession levelZeroFieldNames allButFirst collect: [ :key | result at: key ].

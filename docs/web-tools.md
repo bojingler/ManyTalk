@@ -882,11 +882,12 @@ causes: a guard, an exception, a moved code epoch, a cancellation, a resource re
 `waited` the observations that ran an attempt themselves or waited for one, `rewinds`, `suppressed`
 the predictor's suppressions and `liveAttempts` —, every count 0 without the flag, read generically
 (an element a later runtime appends as `field16`). Since slice M9.0 (ADR-028 R.1) the mode is also
-`broad` under `--level0=broad`, and broader Level 0's fourteen chain counts follow under their names
+`broad` under `--level0=broad`, and broader Level 0's fifteen chain counts follow under their names
 — `segments`, `released`, `recovered`, `recoveredByInterference`, `recoveredByDrop`,
 `recoveredByEpoch`, `recoveredByAuthority`, `recoveredByCancellation`, `recoveredByExhaustion`,
-`storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByBound` —, counted since
-slice WS-L2.1, a later element appearing as `field30`. Counts only, implementation observations
+`storesLogged`, `sharedReads`, `sharedWrites`, `writesReleased`, `resolvedByStepBound`,
+`resolvedAtPickEnd` —, counted since slice WS-L2.1 (the last two apart since slice WS-K13, ADR-029
+K row 10), a later element appearing as `field31`. Counts only, implementation observations
 outside the refinement guarantee (§21.6): the page shows them while the mode is `restricted` or,
 since slice WS-K12 (ADR-028 O.4), `broad` — the line opening "Restricted Level 0 (serve --level0):"
 or "Broader Level 0 (serve --level0=broad):", the badge *Level 0* beside *diagnostics* either way,

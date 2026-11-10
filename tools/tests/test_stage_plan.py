@@ -6,11 +6,14 @@ from __future__ import annotations
 import re
 import unittest
 from collections import Counter
+from unittest import mock
 
-from helpers import REPO, ToolCase, req
+from helpers import GATE_STATUSES, REPO, ToolCase, req
 from test_stage2_plan import entry, render_plan
 
+import matrixlib
 import stage_plan
+import test_spec_matrix
 
 STAGE3 = stage_plan.vocabulary(3)
 
@@ -227,7 +230,7 @@ class CommittedStage6PlanTests(unittest.TestCase):
         # since WS-C7.1 filled it, with a second test of the rollback through explicit leases.
         reqs = {r.id: r for r in stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")}
         row = reqs["R-4.22.11-02"]
-        self.assertEqual(row.status, "passing")
+        self.assertIn(row.status, GATE_STATUSES)
         self.assertEqual(len(row.tests), 5)
         self.assertIn("Examples-ProgrammingModel.Example14PartialProgress>>testAFailedBuilderLeavesWhatItInstalled", row.tests)
         self.assertEqual(sum(1 for t in row.tests if "Example15TransactionalRollback" in t), 2)
@@ -295,8 +298,8 @@ class CommittedStage7PlanTests(unittest.TestCase):
                 self.assertGreater(len(tests[rid]), len(orders), "one test per order and the sunit leg")
         self.assertEqual(plan["F-34.3-191"]["facility"], "level0-hashes")
         self.assertEqual(plan["F-34.3-192"]["facility"], "level0-barriers")
-        self.assertEqual({r.id: r.status for r in reqs if r.stage == 7},
-                         {"F-34.3-191": "passing", "F-34.3-192": "passing"})
+        for row in (r for r in reqs if r.stage == 7):
+            self.assertIn(row.status, GATE_STATUSES, row.id)
         self.assertTrue(all(t.startswith("Conformance-LevelZero.LevelZeroHashTest>>") for t in tests["F-34.3-191"]))
         self.assertTrue(all(t.startswith("Conformance-LevelZero.LevelZeroRevocationTest>>") for t in tests["F-34.3-192"]))
         report = stage_plan.render_report(rows, stage7)
@@ -457,8 +460,8 @@ class CommittedStage8PlanTests(unittest.TestCase):
                     self.assertEqual(row["injection"], {"point": "afterLevel0EffectPublished",
                                                         "class": "admission"})
                     self.assertNotIn("deterministic", row)
-        self.assertEqual({r.id: r.status for r in reqs if r.stage == 8},
-                         {rid: "passing" for rid in self.ROWS})
+        for row in (r for r in reqs if r.stage == 8):
+            self.assertIn(row.status, GATE_STATUSES, row.id)
         prefix = "Conformance-LevelZero.LevelZeroPrefixTest>>"
         for rid in ("F-34.3-127", "F-34.3-128", "F-34.3-129", "F-34.3-130", "R-23.7.5-01"):
             self.assertEqual(plan[rid]["package"], "Conformance-LevelZero")
@@ -701,6 +704,69 @@ class CommittedStage4PlanTests(unittest.TestCase):
         self.assertEqual(rows["X-27.6.10-05"]["companions"], [companion])
         self.assertIn(companion, reqs["X-27.6.10-05"].tests)
         self.assertEqual([rid for rid, row in rows.items() if "companions" in row], ["X-27.6.10-05"])
+
+
+class WhatAGateRecordsTests(unittest.TestCase):
+    """ADR-029 K row 7 (slice WS-K13): a stage's gate rewrites its rows' statuses in the committed
+    matrix, and a test of the committed plan that pinned the day's status failed the gates of 0.2.0
+    and 0.3.0 (36c8d8e2, 700b76a8). So the tests of the committed plans, and `test_spec_matrix`'s of
+    R-21.1-01, pass whichever of the two statuses the matrix records (ADR-022 A.4, ADR-028 N.4)."""
+
+    COMMITTED = (CommittedStage3PlanTests, CommittedStage4PlanTests, CommittedStage5PlanTests,
+                 CommittedStage6PlanTests, CommittedStage7PlanTests, CommittedStage8PlanTests)
+
+    def outcome(self, status: str, suite: unittest.TestSuite) -> list[str]:
+        """The tests of ``suite`` that fail when the matrix records ``status`` for every row a gate
+        may record."""
+        real_matrix = matrixlib.load_matrix
+        real_entries = matrixlib.load_entries
+
+        def rewritten(path=matrixlib.MATRIX):
+            rows = real_matrix(path)
+            for row in rows:
+                if row.status in GATE_STATUSES:
+                    row.status = status
+            return rows
+
+        def rewritten_entries(path=matrixlib.MATRIX):
+            rows = real_entries(path)
+            for row in rows.values():
+                if row.get("status") in GATE_STATUSES:
+                    row["status"] = status
+            return rows
+
+        result = unittest.TestResult()
+        with mock.patch.object(stage_plan, "load_matrix", rewritten), \
+                mock.patch.object(matrixlib, "load_entries", rewritten_entries):
+            suite.run(result)
+        self.assertEqual(result.skipped, [])
+        return [test.id() for test, _ in result.failures + result.errors]
+
+    def test_the_committed_plans_pass_whichever_status_the_gate_recorded(self):
+        for status in GATE_STATUSES:
+            loader = unittest.TestLoader()
+            suite = unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in self.COMMITTED)
+            suite.addTest(test_spec_matrix.SeededRowsTests("test_r_21_1_01_reads_off_by_default_behind_the_flag"))
+            with self.subTest(status=status):
+                self.assertEqual(self.outcome(status, suite), [])
+
+    def test_a_row_the_gate_failed_is_still_refused(self):
+        # What the tests keep: a committed row reading `failing` is not accepted.
+        test = CommittedStage7PlanTests("test_the_committed_plan_matches_the_committed_matrix")
+        real_matrix = matrixlib.load_matrix
+
+        def failing(path=matrixlib.MATRIX):
+            rows = real_matrix(path)
+            for row in rows:
+                if row.stage == 7:
+                    row.status = "failing"
+            return rows
+
+        result = unittest.TestResult()
+        with mock.patch.object(stage_plan, "load_matrix", failing):
+            test.run(result)
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("failing", result.failures[0][1])
 
 
 class CompanionTests(unittest.TestCase):

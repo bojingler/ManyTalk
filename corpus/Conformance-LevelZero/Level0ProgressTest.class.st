@@ -16,7 +16,9 @@ manytalk --level0=broad: a chain whose every segment a busy writer invalidates c
 issuing site suppressed after its recovery lessons (J.4 item 2) — fallback by inline execution,
 never displaced (J.3) —; B.7's handshake, a buffered write reaching a peer that polls for it while
 the owner polls for the peer's answer, completes under both executors, the chain resolved by its
-step bound (resolvedByBound) where the record as first written would deadlock; and one worker,
+step bound or at its pick's end (resolvedByStepBound, resolvedAtPickEnd: B.7's two cases apart
+since slice WS-K13, ADR-029 K row 10) where the record as first written would deadlock; and one
+worker,
 every attempt helped, answers the oracle's digest over the workloads' chain kinds (K.3). Written by
 WS-D9.1 as skeletons (ADR-028 N.3), each skipping until the slices it names have merged — WS-L2.1's
 chain and its bound, WS-L2.3's recovery lessons, WS-D9.2's workloads, which removes the lines. The
@@ -224,7 +226,8 @@ Level0ProgressTest >> testABufferedWriteReachesAPollingPeer [
 	after := RuntimeDiagnostics levelZero.
 	self assert: 1 equals: (flag at: 1).
 	self assert: 1 equals: (ack at: 1).
-	self assert: (self delta: #resolvedByBound from: before to: after) >= 1
+	self assert: (self delta: #resolvedByStepBound from: before to: after)
+			+ (self delta: #resolvedAtPickEnd from: before to: after) >= 1
 ]
 
 { #category : #tests }
