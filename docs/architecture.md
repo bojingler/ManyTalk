@@ -1845,6 +1845,12 @@ stays the flag-off one, and `broad` is kept, off by default, its win published b
 +2.03 % and +2.72 % on the other two, and `thrash-broad` reads 1.03× of the flag off with the site's
 suppression visible.
 
+**The Level 0 levers** ([ADR-029](adr/ADR-029-level0-levers.md), Proposed): what would open the
+corpus's loops and collections to Level 0, decided by a limit study first (the bound study, slice
+WS-P7.1, step counts under the reference executor, its stop rule written before its numbers) and
+built, only if it confirms them, as deferred references in owned heap slots with block-value
+candidates and a sliding window and as owned reads under validation; none of it is built yet.
+
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
 The image is built from the Tonel sources in three phases, each handing a heap to the next:
