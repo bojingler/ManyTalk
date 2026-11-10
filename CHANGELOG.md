@@ -48,7 +48,11 @@ from 0.1.0 on.
   it can be, in two levels that change nothing the world can see and recycle garbage in place, the
   forced collection as the only stop, and the existing collector kept, the concurrent one engaged by
   a rule. An evidence round first, whose numbers can stop it. Documentation only. Parked by the
-  owner's decision D84 while an alternative, ADR-030A, is written to compare with it.
+  owner's decision D84 beside an alternative to compare with it.
+- ADR-030A (Proposed, 2026-11-10), that alternative ([ADR-030A](docs/adr/ADR-030A-concurrent-marking.md)):
+  tri-colour marking with a snapshot at the beginning, no context interrupted, one coordinator for
+  allocation and sweeping, and a compactor with forwarding and a load barrier, built only on
+  evidence. Documentation only.
 
 ### Changed
 

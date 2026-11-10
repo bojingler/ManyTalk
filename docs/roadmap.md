@@ -2408,7 +2408,8 @@ release".
   compiler is expected to shift these numbers.
 - **The concurrent collector** (started 2026-11-10, the owner's decisions D82 and D83; work stream
   R; [the engine plan](engine-plan.md); design: [ADR-030](adr/ADR-030-concurrent-collector.md),
-  parked by D84, and an alternative, ADR-030A, being written to compare with it). Its design first,
+  parked by D84, and an alternative, [ADR-030A](adr/ADR-030A-concurrent-marking.md), to compare
+  with it). Its design first,
   with pauses on realistic live heaps, candidate barriers priced as compiled code would pay them,
   and a go/no-go, since §29 does not require it; then the build, the reference executor keeping
   today's stop-the-world collector.
