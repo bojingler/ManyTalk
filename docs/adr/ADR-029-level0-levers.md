@@ -116,20 +116,27 @@ runs, so it is no prototype — and records, at the return of every activation o
 of a block evaluated by `value:` (a side stack of per-activation records, feature-only):
 
 - `D`, the activation's inclusive steps: `Process.steps` at its return minus at its entry;
-- `E`, the effect bits accumulated over its extent and OR-ed into its caller's at its return: `w` (a
-  store into storage older than the extent), `o` (a read of a slot of an object of the process's
-  home tag older than the extent), `l` (a read of lent read-only storage), `s` (a shared read or
-  write) and `g` (a primitive an attempt cannot run — no `Speculative` column or outside
-  `L0Class::Admitted` —, `thisContext`, a signal, or a non-local return out of the extent). *Older
-  than the extent*: the object's address below the worker's allocation mark taken at the entry,
-  within one collection cycle (chunks come off the active space's bump pointer,
-  `crates/mt-heap/src/alloc.rs`, and the reference executor has one worker); after a collection
-  during the extent everything older reads "fresh", which over-admits and so keeps the census a
-  ceiling (to be verified by the slice);
-- `N`, the class of the caller's next bytecode at the return `pc`: `store` (`StoreReceiverVariable`,
-  or the last operand of an `at:put:` send), `temp` (a temporary store), `push` (another operand is
-  pushed first), `drop` (popped), `ret` (returned at once), `seen` (observed at once: any other
-  send, a conditional jump).
+- `E`, the effect bits of its extent, set at each access: `w` (a store into storage older than the
+  extent), `o` (a read of a slot of an object of the process's home tag older than the extent), `l`
+  (a read of lent read-only storage), `s` (a shared read or write) and `g` (a primitive an attempt
+  cannot run — no `Speculative` column or outside `L0Class::Admitted` —, `thisContext`, a signal, or
+  a non-local return out of the extent). *Older than the extent*: the object's address below the
+  worker's allocation mark taken at the entry of **that** activation, within one collection cycle
+  (chunks come off the active space's bump pointer, `crates/mt-heap/src/alloc.rs`, and the reference
+  executor has one worker). So `w` and `o` are per activation: at each access they are set on
+  exactly the activations on the side stack whose mark lies above the object's address, and are
+  never OR-ed from a callee into its caller. The Array a `collect:` allocates is older for the
+  `at:put:` inside it and fresh for the `collect:`, as `Attempt::owns` tests against the attempt's
+  root. Marks grow with depth, so one search finds the outermost such activation. `l`, `s` and `g`
+  are set on every activation on the side stack. After a collection during the extent everything
+  older reads "fresh", which over-admits and so keeps the census a ceiling (to be verified by the
+  slice);
+- `N`, the class of the caller's next bytecode at the return `pc`, an unconditional `Jump` followed
+  to its target: `store` (`StoreReceiverVariable`, or the last operand of an `at:put:` or
+  `basicAt:put:` send), `temp` (a temporary store), `push` (another operand is pushed first), `drop`
+  (popped), `ret` (returned at once), `seen` (observed at once: any other send, a conditional jump).
+  A `Dup` and any bytecode this list does not name count as `temp`, so that an unlisted shape
+  over-admits.
 
 Per lever *L*, **`F(L)` is the steps inside at least one activation *L* admits, at any depth** (the
 maximal admitted activations' inclusive steps; Level 0 does not nest, shells never issue,
@@ -150,21 +157,24 @@ carries (`temp`) counts for every lever, whatever later happens to the temporary
 i. r at: i put: t` counts under `heap` as a store would; after a collection older objects read
 fresh. `seen` and `ret` are left out because a result observed at the next bytecode, or returned at
 once under ADR-022 D.5, can gain nothing however it is run. The one thing that could under-admit is
-the fresh test, and the slice must test it: an object allocated inside the extent and read there
-never sets `o`. The window (C.6) admits nothing new and has no row; stage 2 measures it. `broad`'s
+the fresh test, and the slice must test it: an object allocated inside the extent and read there,
+also through a callee's accessor, never sets `o` on that activation. The window (C.6) admits
+nothing new and has no row; stage 2 measures it. `broad`'s
 row is printed for information and enters no rule.
 
 **A.3 What the census reports, and its close rule** (open question 1). Per program *p*: `W(p)`, its
 steps; **`f(L,p) = ΣF(L) / W(p)`**; **the census ceiling `C(L,p) = 1 / (1 − f(L,p))`**; the
 distribution of admitted `D` (how long: under 200 steps, 200 to 2 000, more), the `N` classes'
 shares (how much pure work is `seen` at once, which no lever opens), the effect bits' histogram,
-no-record candidacies (K row 6), and from one timed run the share of the program's time inside
-primitives and collections (A.1's limit, printed per program).
+no-record candidacies (K row 6), and from one timed run **`π(p)`**, the share of the program's time
+inside primitives and collections (A.1's limit, printed per program).
 
 *What `C` is.* A step outside `F(L)` stays on the continuation's own timeline under *L*, so the
 steps of *p* under *L* are at least `(1 − f)·W` whatever the workers: **`C(L,p)` is the most *L*
-could give *p* against the flag off at any number of workers**, in steps (A.1's limits apply). It is
-read against the flag off and nothing else: a flag-off run cannot see what `broad` overlaps (C9.1: 3
+could give *p* against the flag off at any number of workers**, in steps (A.1's limits apply). A
+primitive is one step however long it runs, so `f` can understate the time inside an admitted
+activation heavy in primitives; the close rule therefore adds `π`. `C` is read against the flag off
+and nothing else: a flag-off run cannot see what `broad` overlaps (C9.1: 3
 % of its accepted attempts overlapped anything), and a lever may also shorten waits for sends
 `broad` admits (holders, the window) or save a drop's waste (`owned`), so `broad`'s admissions are
 not subtracted anywhere.
@@ -173,12 +183,14 @@ not subtracted anywhere.
 in the census for information only: its `ρ` is measured under `--parallel` while the census runs
 `--reference`, and it has no elapsed-time reading (A.1).
 
-**The census's close rule.** *L* is **closed** when `C(L,p) < 1.10` on both programs: then no
+**The census's close rule.** *L* is **closed** when **`1 / (1 − f(L,p) − π(p)) < 1.10`** on both
+programs, the time inside primitives and collections counted as if *L* admitted all of it: then no
 overlap, however perfect, could make either run the 1.10× faster than the flag off that B.3 asks.
 Nothing else closes a lever. Against `broad` as built (`T_b = ρ(p)·W`, RESULTS "`corpus`": `ρ` 1.09×
 on the suite's tests and 1.44× on the soak's selection) the same statement reads: *L*'s gain over
-`broad` is at most `ρ·C`, and `ρ·C < 1.10·ρ`, the gain the opening would need: `ρ` cancels, so the
-rule can only close a lever that cannot pay. `broad`'s `f` and its measured overlap are printed
+`broad` is at most `ρ` times that ceiling, which is below `1.10·ρ`, the gain the opening would
+need: `ρ` cancels, so the rule can only close a lever that cannot pay. `broad`'s `f` and its
+measured overlap are printed
 beside `C` and enter no threshold.
 
 **What the census can close, said before its numbers.** Every `f(L)` contains everything `broad`
@@ -197,7 +209,7 @@ the round ends by the stop off-ramp (L.6).
 | verdict (the rules read these) | the suite's common tests (`manytalk test --reference`, the 1 727 the forms have in common); the stage-6 soak's selection, one pass | both stages |
 | information | `manytalk verify corpus <image> --fixpoint` (no verdict: A.3) | census |
 | calibration (stage 2) | G.1's `kernels` (n = 2, 4, 8, 100 µs), L.1's `segment` (s = 1, 10), `Level0Workload seed:` over seeds 1 to 5 (F.3's independent sends) | stage 2's calibration; reported, never a verdict |
-| target | K1 `collect` (G.1's row, 1 000 × 100 µs): `heap-blocks`; K2 `to:do: store` (`1 to: 1000 do: [ :i \| r at: i put: (self f: i) ]`, an inlined loop, 100 µs): `heap`; K3 K1 over an owned Array of owned objects, the body reading each element: `heap-owned`; K4 owned fan-out (the 4- and 8-way kernels over ordinary receivers whose bodies read their slots): `owned`; K5 a `TaskScope` child sending a long pure method to an Array it borrows read-only: `borrowed` | stage 2 |
+| target | K1 `collect` (G.1's row, 1 000 × 100 µs): `heap-blocks`; K2 `to:do: store` (`1 to: 1000 do: [ :i \| r at: i put: (self f: i) ]`, an inlined loop, 100 µs): `heap`; K3 K1 over an owned Array of owned objects, the body reading each element: `heap-owned`; K4 owned fan-out (the 4- and 8-way kernels over ordinary receivers whose bodies read their slots): `owned`; K5 a `TaskScope` child making eight independent long pure sends to an Array it borrows read-only: `borrowed` | stage 2 |
 | control | C1 `inject:into:`, C2 `select:` and C3 `OrderedCollection add:` with 100 µs bodies: shapes no lever opens, each to read within 1.1× of 1× | both |
 
 **A.5 Stage 2, the eager prototype (slice WS-P7.4, size M, only for levers the census leaves
@@ -208,8 +220,9 @@ the issue returns to the executor first), so the whole run keeps the reference o
 `level0_diff.py results` checks it against the oracle (a difference voids the run); no predictor;
 the static summary and operand rules stay, with each scenario's admissions, soft guards that read
 instead of dropping and soft barriers that do not resolve what the scenario allows. Scenarios, for
-open levers only: `broad`, `window` (C.6), `heap-blocks` (`window`, soft holders in A.3's stores,
-C.5's block candidates), `heap-return` (`heap` with a frame's return not resolving, against C.9),
+open levers only: `broad`, `window` (C.6), `heap` (`window`, soft holders in A.2's stores),
+`heap-blocks` (`heap` and C.5's block candidates), `heap-return` (`heap` with a frame's return not
+resolving, against C.9),
 `owned` (the receiver rule lifted, `level0.rs:1398`, callees reading owned storage softly, without
 the window), `owned-window`, `heap-owned`, `borrowed`.
 
@@ -747,8 +760,9 @@ round: the levers the study closed (recorded with their numbers) and the rows th
 
 ### L. Streams, rounds and slices (ADR-022 L; ADR-028 O)
 
-**L.1 Size.** The stop path after stage 1: S to M (WS-P7.1) with S (WS-K13, WS-P7.2). With stage 2:
-M more. The confirm path: L in all, the largest slice M (WS-L3.2). The levers' designs above are
+**L.1 Size.** The stop path after stage 1, which A.3 says is unlikely: S to M (WS-P7.1) with S
+(WS-K13, WS-P7.2). The likely stop, after stage 2: M more, so M in all. The confirm path: L in all,
+the largest slice M (WS-L3.2). The levers' designs above are
 written only to the rules' need; the slices fill in.
 
 **L.2 The streams** (`docs/development.md`'s table; the letters numbered on):
@@ -919,9 +933,11 @@ Each is the owner's and stands alone.
    *Stage 1, a census of a flag-off run, needs no prototype*: for each lever it counts the share `f`
    of a program's work inside sends the lever would admit (at any depth, over-admitting, nothing
    subtracted), and its ceiling `C = 1/(1 − f)` is the most the lever could give that program
-   against the flag off at any number of workers. It **closes a lever** when `C < 1.10` on both the
-   suite's tests and the soak's selection, i.e. when the lever could not make either 1.10× faster
-   than the flag off; a closed lever gets no stage 2. Because `f` contains everything `broad`
+   against the flag off at any number of workers. It **closes a lever** when that ceiling, with the
+   program's time inside primitives and collections counted as if the lever admitted it, stays under
+   1.10× on both the suite's tests and the soak's selection, i.e. when the lever could not make
+   either 1.10× faster than the flag off; a closed lever gets no stage 2. Because `f` contains
+   everything `broad`
    already admits, it will probably close nothing, in which case it only reports. *Stage 2, an eager
    prototype of the levers left open*, reads the ratio `r` of the lever's overlap ceiling to
    `broad`'s on the same program and asks three things of each lever: **do not build** when `r < 2×`
@@ -929,7 +945,8 @@ Each is the owner's and stands alone.
    1.15` on the suite (1.38×) or the soak (1.82×), `ρ` being `broad` over the flag off (1.09×,
    1.44×); **otherwise it comes to you** (question 2). What each leads to: closed or do-not-build,
    nothing is built; confirm, the lever is built in the next round and kept only by its measured
-   win. *Default*: these thresholds. *Alternative*: set them after seeing the table.
+   win (for owned and borrowed reads, which are not designed yet, a design amendment and a question
+   to you come first). *Default*: these thresholds. *Alternative*: set them after seeing the table.
    *Recommendation*: the default, since a rule fixed before its numbers is what lets it say "do not
    build".
 2. **A lever whose own target programs pay and whose corpus does not.** A study (or the later
@@ -1022,3 +1039,13 @@ to R15, each verified and applied, none rejected:
   is under 0.6; the stale references and the tidying.
 
 Not taken in this pass: none.
+
+**Third pass (the same day).** The re-check of 47cf162f found findings 21 to 26 resolved and the
+residuals closed, R11 to R15 honoured, every combination of stage 2's results leading to exactly one
+outcome, and made four more, applied by the integrator: *blocking*, an activation's `E` bits are
+per activation, set at each access against that activation's own mark and never OR-ed into the
+caller, so that a method building or reading a fresh collection through a wrapper stays admitted
+(A.2); *major*, the close rule adds the program's time inside primitives and collections, a
+primitive being one step however long it runs (A.3); *minor*, `N` made exhaustive, K5 a fan-out, a
+`heap` scenario in stage 2, the likely stop's size in L.1, and question 1's confirm naming the
+design amendment that owned and borrowed reads need.
