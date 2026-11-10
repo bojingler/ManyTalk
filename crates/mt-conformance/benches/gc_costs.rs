@@ -72,8 +72,8 @@
 //!   threshold rule; the reference executor, 1 and 15 workers) and `--grid b2` (`--heap-limit 64M`
 //!   and `512M`; the reference executor and 15 workers), its own disassembly check; and the
 //!   census (`--manytalk-census PATH`, the measuring build `gc-census`; `--census-only on` skips
-//!   the timed and `gc-log` runs): each cell and executor run at its iterations and at none, the
-//!   loop's own counts per iteration and per step, the stores by kind and the loads by holder;
+//!   the timed and `gc-log` runs): each cell and executor run at its iterations and at none (the
+//!   escape into a shared cell at one), the loop's own counts per iteration and per step, the stores by kind and the loads by holder;
 //!   with `--timed FILE[,FILE]` (earlier outputs of this section, their `raw:` lines) E step 3's
 //!   derived figure, labelled so: the census's rates per second of the mutator's own time times
 //!   WS-P8.3's tight-loop cost per operation, form by form and state by state. `--grid` takes the
@@ -1667,11 +1667,15 @@ fn parse_census(text: &str) -> std::collections::BTreeMap<String, f64> {
 
 /// A sample's census: the loop's own counts, the run at the cell's iterations less the same run at
 /// none, which removes the session's start, the doit's compilation and the sample's setup (a
-/// retained heap, a holder), every count an exact difference.
+/// retained heap, a holder), every count an exact difference. The escape into a shared cell cannot
+/// run at none (its reader answers the cell's initial `0`, which its check sends `at:` to), so its
+/// difference is against one iteration and covers one iteration fewer ([`CensusRow::span`]).
 struct CensusRow {
     cell: LadderCell,
     executor: Option<u32>,
     loop_counts: std::collections::BTreeMap<String, f64>,
+    /// The iterations the difference covers.
+    span: u64,
 }
 
 impl CensusRow {
@@ -1680,7 +1684,12 @@ impl CensusRow {
     }
 
     fn per_iteration(&self, key: &str) -> f64 {
-        self.get(key) / self.cell.iterations as f64
+        self.get(key) / self.span as f64
+    }
+
+    /// The counts of the cell's whole loop: per iteration times its iterations.
+    fn whole_loop(&self, count: f64) -> f64 {
+        count / self.span as f64 * self.cell.iterations as f64
     }
 
     /// The counts of the lines whose text begins with `prefix`, summed.
@@ -1738,8 +1747,9 @@ fn census_measure(
     let mut rows = Vec::new();
     for &cell in cells {
         for &e in executors {
+            let base = u64::from(cell.form == LadderForm::SharedCell);
             let full = census_run(census, image, cell, e, cell.iterations, &file);
-            let none = census_run(census, image, cell, e, 0, &file);
+            let none = census_run(census, image, cell, e, base, &file);
             let mut loop_counts = std::collections::BTreeMap::new();
             for k in full.keys().chain(none.keys()) {
                 let d = full.get(k).copied().unwrap_or(0.0) - none.get(k).copied().unwrap_or(0.0);
@@ -1750,10 +1760,17 @@ fn census_measure(
             for (k, v) in &loop_counts {
                 println!("census: {} | {} | {k} | {v}", cell.label(), executor(e));
             }
+            println!(
+                "census: {} | {} | span | {}",
+                cell.label(),
+                executor(e),
+                cell.iterations - base
+            );
             rows.push(CensusRow {
                 cell,
                 executor: e,
                 loop_counts,
+                span: cell.iterations - base,
             });
         }
     }
@@ -1811,10 +1828,15 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
          constant part's remainder where the two runs' collections age it differently — is summed \
          into the row `other`.\n"
     );
-    println!("| sample | executor | store | per iteration |");
-    println!("|---|---|---|---:|");
+    println!("| sample | buffer, B | heap | executor | store | per iteration |");
+    println!("|---|---:|---|---|---|---:|");
+    let heap = |r: &CensusRow| {
+        r.cell
+            .limit_mib
+            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+    };
     for r in rows {
-        let n = r.cell.iterations as f64;
+        let n = r.span as f64;
         let mut other = 0.0;
         for (k, v) in r
             .loop_counts
@@ -1826,8 +1848,10 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
                 continue;
             }
             println!(
-                "| {} | {} | `{}` | {} |",
+                "| {} | {} | {} | {} | `{}` | {} |",
                 r.cell.sample(),
+                r.cell.bytes,
+                heap(r),
                 executor(r.executor),
                 k.trim_start_matches("store "),
                 f3(v / n)
@@ -1835,8 +1859,10 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
         }
         if other != 0.0 {
             println!(
-                "| {} | {} | other | {} (count {other}) |",
+                "| {} | {} | {} | {} | other | {} (count {other}) |",
                 r.cell.sample(),
+                r.cell.bytes,
+                heap(r),
                 executor(r.executor),
                 format_args!("{:.4}", other / n)
             );
@@ -1845,8 +1871,10 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
     println!(
         "\n**Grid {grid}: loads by holder, per iteration** (immediates, references with `nil`).\n"
     );
-    println!("| sample | executor | path and holder | immediates | references |");
-    println!("|---|---|---|---:|---:|");
+    println!(
+        "| sample | buffer, B | heap | executor | path and holder | immediates | references |"
+    );
+    println!("|---|---:|---|---|---|---:|---:|");
     for r in rows {
         let mut holders: std::collections::BTreeMap<String, (f64, f64)> = Default::default();
         for (k, v) in r.loop_counts.iter().filter(|(k, _)| k.starts_with("load ")) {
@@ -1863,7 +1891,7 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
                 e.1 += v;
             }
         }
-        let n = r.cell.iterations as f64;
+        let n = r.span as f64;
         let mut other = (0.0, 0.0);
         for (h, (imm, refs)) in holders {
             if (imm / n).abs() < 0.001 && (refs / n).abs() < 0.001 {
@@ -1872,8 +1900,10 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
                 continue;
             }
             println!(
-                "| {} | {} | `{h}` | {} | {} |",
+                "| {} | {} | {} | {} | `{h}` | {} | {} |",
                 r.cell.sample(),
+                r.cell.bytes,
+                heap(r),
                 executor(r.executor),
                 f3(imm / n),
                 f3(refs / n)
@@ -1881,8 +1911,10 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
         }
         if other != (0.0, 0.0) {
             println!(
-                "| {} | {} | other (each below 0.001) | {} | {} |",
+                "| {} | {} | {} | {} | other (each below 0.001) | {} | {} |",
                 r.cell.sample(),
+                r.cell.bytes,
+                heap(r),
                 executor(r.executor),
                 format_args!("{:.4}", other.0 / n),
                 format_args!("{:.4}", other.1 / n)
@@ -1983,10 +2015,10 @@ fn derived_tables(
             continue;
         };
         let secs = mutator_ms / 1e3;
-        let stores = r.get("stores") / secs;
-        let loads = r.get("loads") / secs;
-        let unit_loads = r.sum("unit access=load", |_| true) / secs;
-        let unit_stores = r.sum("unit access=store", |_| true) / secs;
+        let stores = r.whole_loop(r.get("stores")) / secs;
+        let loads = r.whole_loop(r.get("loads")) / secs;
+        let unit_loads = r.whole_loop(r.sum("unit access=load", |_| true)) / secs;
+        let unit_stores = r.whole_loop(r.sum("unit access=store", |_| true)) / secs;
         let cells: Vec<String> = SPIKE_FORMS
             .iter()
             .map(|&(name, per_store, per_load)| {
@@ -2001,8 +2033,8 @@ fn derived_tables(
         // The census's own split of the stores a barrier sees (never of the time in a cycle): by
         // the word a store overwrites, and by its holder's region.
         let seen = |k: &str| k.contains(" init=0 ");
-        let old_ref = r.sum("store ", |k| seen(k) && k.ends_with(" old=ref")) / secs;
-        let own = r.sum("store ", |k| seen(k) && k.contains(" holder=own/")) / secs;
+        let old_ref = r.whole_loop(r.sum("store ", |k| seen(k) && k.ends_with(" old=ref"))) / secs;
+        let own = r.whole_loop(r.sum("store ", |k| seen(k) && k.contains(" holder=own/"))) / secs;
         let by_old = old_ref * 3.165 + (stores - old_ref) * 0.874;
         let by_holder = own * 0.155 + (stores - own) * 0.863;
         println!(
