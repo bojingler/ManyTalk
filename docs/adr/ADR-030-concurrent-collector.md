@@ -545,14 +545,15 @@ steps:
    opens from then on is recorded and excluded from step 8 until recycling ends** (S4 b). The marker
    drains its queue to empty. **Dead, for a weak referent, means: global or escaped, unmarked,
    outside every recorded black hole and `GlobalBlack` chunk**; a plain level-one referent has no
-   level-two mark and is never judged here (level one judges it, N.1). The verdict, with no wait on
-   either side (the Dekker order): the marker CASes `nil` into the slot of a dead referent, fences,
-   **re-reads the referent's mark, and if it is set restores the slot** (N.1). The fifth handshake
-   flushes the shades of reads that were in flight (a read does not span a poll) and carries the
-   census's cache flush; the marker drains again. Then the idle actors' ephemeron roots and the tag
-   census (N.2, N.4) and the filter of the `escaped` bits of unmarked objects (an object escaped
-   after its worker turned the hybrid off was given a mark by the escape, S4 c). The hybrid half
-   turns off.
+   level-two mark and is never judged here (level one judges it, N.1). The verdict, slot by slot
+   with no wait on either side (the pending state, N.1): the marker CASes the slot from `R` to the
+   pending `R†`, fences and reads the mark; **`nil` is written only if no reader has won**. The
+   marker answers a stop's poll only between slots, so it never holds a pending slot across one. The
+   fifth handshake flushes the shades of reads that were in flight (a read does not span a poll) and
+   carries the census's cache flush; the marker drains again. Then the idle actors' ephemeron roots
+   and the tag census (N.2, N.4) and the filter of the `escaped` bits of unmarked objects (an object
+   escaped after its worker turned the hybrid off was given a mark by the escape, S4 c). The hybrid
+   half turns off.
 8. **Recycle in place.** Global chunks' line maps are rebuilt from the level-two marks and the
    recorded black holes (the bitmap itself cleared lazily at the next cycle's start, S15), holes
    opened after the fourth handshake excluded until this step ends. **An `L1X` chunk of a live
@@ -601,11 +602,12 @@ settlement; on off-ramp 2 it is a forced collection, stated plainly.
 `collect_world(Cause::Full)` under the handshake's stop. The marker is one of the workers stopped;
 any level-two cycle is abandoned (its bitmaps dropped, every SATB buffer and the marker's queue
 reset); weak references, ephemerons and the census run as they do today, over slots the cycles have
-already reset to `nil` where proven dead (`copy` reads them in `gc.rs:655` and `:771`, S2). A chunk
-an abort marked `discarded` and that a cycle recycled has lost that label (E.2 step 8), so `copy`'s
-linear parse of discarded chunks (`gc.rs:855`) still parses only what it should (S5). Every live
-object ends in the to-space compacted, global, with the side tables reset (level-one chunk lists
-emptied, escaped bits cleared). The serial copy stays as long as U's numbers do not ask otherwise.
+already reset to `nil` where proven dead (`copy` reads them in `gc.rs:655` and `:771`, S2), no slot
+left pending (N.1). A chunk an abort marked `discarded` and that a cycle recycled has lost that
+label (E.2 step 8), so `copy`'s linear parse of discarded chunks (`gc.rs:855`) still parses only
+what it should (S5). Every live object ends in the to-space compacted, global, with the side tables
+reset (level-one chunk lists emptied, escaped bits cleared). The serial copy stays as long as U's
+numbers do not ask otherwise.
 
 **F.3 What it serves**: the reference executor always (H.3), a machine below the engagement
 threshold, `collectGarbage`, an image save, and the compaction level two cannot do.
@@ -781,7 +783,7 @@ full:
 4. **`RootOop` shading** on Rust-memory roots during a cycle, which cover what the log cannot see
    (references moved through the Rust runtime);
 5. **a weak read**: a format test on `PushReceiverVariable` and `instVarAt:` while a cycle is on, a
-   shade, a fence and a re-read of the slot, with no wait (N.1);
+   shade, a fence and a re-read of the slot, helping a pending slot (`R†`), with no wait (N.1);
 6. **a freeze at every unaudited Rust path** (D.2), and a level-one trace's or compaction's pause of
    its own context (the only collector wait a context sees outside a forced collection).
 
@@ -947,20 +949,37 @@ collector's write of `nil` comes after every read already answers `nil`**.
 - **Level one** (the domain stopped): the trace writes `nil` into the domain's own weak slots whose
   plain level-one referents it did not reach; no reader exists. A referent that is global or escaped
   waits for level two. Ephemerons by D.4's fixpoint.
-- **Level two.** While a cycle is on (until recycling ends) a weak read (the `basicAt:` family for
+- **Level two.** While a cycle is on (until recycling ends) a slot holds its referent `R`, the
+  pending `R†` (the same referent, distinguishable from a plain reference) or `nil`, and **`nil` is
+  written only when no reader has won**; every operation below is sequentially consistent. The
+  **marker**, for a dead referent (E.2 step 7): CAS `R` → `R†`, fence, read the mark; marked: CAS
+  `R†` → `R` (a failure means a reader already restored it); unmarked: CAS `R†` → `nil` (a failure
+  means a reader won and the referent is kept). The **reader** (the `basicAt:` family for
   `WeakArray`, `instVarAt:` and `PushReceiverVariable` for an `Ephemeron`'s named slots, with a
-  format test in the engaged twins while a cycle is on, J.1) **loads the referent, marks it into the
-  worker's log, fences, and re-reads the slot; if the slot is now `nil` it answers `nil`, otherwise
-  the referent.** The marker's verdict is the other half of the Dekker order (E.2 step 7): CAS the
-  slot to `nil`, fence, re-read the mark, restore the slot if it is set. Either the reader sees the
-  `nil` or the marker sees the mark; **neither side waits**, so no round can deadlock against a
-  reader and no worker waits for another (G). A read that loses that race may answer `nil` once
-  while the referent survives the cycle because of its own mark (floating, the next cycle judges
-  it); it never hands out a reference to something recycled. The marks a late read adds are flushed
-  by the fifth handshake and drained before recycling. So no raw reader, shading of an old value,
-  undo entry or the copier ever meets a stale slot naming reused memory: the slot is `nil` before
-  any line is recycled (S2), and the raw readers of weak formats (`shallowCopy`, transfer walks) go
-  through the same read, which works inside a stop because nothing waits (R1.5 audits them).
+  format test in the engaged twins while a cycle is on, J.1): load; `nil`: answer `nil`; plain `R`:
+  mark `R` into the worker's log, fence, re-read: the same `R`: answer `R`; `nil`: answer `nil`;
+  `R†`: as below; `R†`: mark, CAS `R†` → `R`, then answer what the slot now holds. By the Dekker
+  order on mark and slot, a reader that answers `R` has its mark seen or its restoring CAS win, so
+  **`nil` is final, no reader answers `nil` while another holds the referent, and ADR-023 A.4's
+  items 1 and 2 hold** (an entry something reaches is never lost; a vanished entry never returns); a
+  reader's mark that loses is only floating. **Neither side waits**, so no round can deadlock
+  against a reader and no worker waits for another (G). An ephemeron's key takes this protocol, its
+  value part is cleared after the key's `nil`, and a read of the value part answers `nil` once the
+  key is `nil`. Marks a late read adds are flushed by the fifth handshake and drained before
+  recycling.
+
+**`R†`'s representation (recommended: a reserved pattern in the word).** `R† = R | 0b110`, the tag
+ADR-001 reserves for deferred references, which never reach a heap slot (ADR-022 D.2; ADR-028 H.1),
+so in a heap slot the pattern is free and unambiguous, one atomic word with the referent in it. The
+alternative, a sentinel with the referent in the collector's own table, needs a lookup on the
+reader's path and a second word to keep consistent: rejected. Should heap-slot deferred references
+ever be built (ADR-029 C, not built), `R†` moves to another pattern. **A stop normalises `R†` to `R`
+before it traces**: the marker answers a stop's poll only between slots, so no slot is pending at a
+stop, and the leader's `copy` masks the tag if it meets one (a debug assertion that it does not),
+the forced collection and an abandoned cycle alike. **Raw readers treat `R†` through the same read**
+(`shallowCopy`, transfer walks; a store's old value, as the shading logs it, masks the tag; R1.5
+audits them), and so no raw reader, shading of an old value, undo entry or the copier ever meets a
+stale slot naming reused memory: the slot is `nil` before any line is recycled (S2).
 
 A weak object in level-one space is reached by level two through its domain's root scan; a referent
 reached by neither is cleared at whichever level proves it first. Weak objects ADR-023 B.2 holds
@@ -1036,15 +1055,18 @@ prices it.
 `crates/mt-conformance/tests/collector_model.rs` (WS-D10.1): two domains, a shared cell and a global
 object, level one's trace with an escape and a freeze, one marker with E.2's handshakes, a domain
 parked and woken, stores, escapes and weak reads interleaved. Checked: I1, I3, I4, that no store's
-old value escapes the hybrid shading, that a weak read's shade precedes any verdict on its referent.
+old value escapes the hybrid shading, that a weak read's shade precedes any verdict on its referent,
+and **"a vanished entry never returns" (ADR-023 A.4)**: once a slot has read `nil` it reads `nil`
+until the program stores into it, and no reader answers `nil` while another holds the referent.
 **Seeded defects, each to be found**: the freeze omitted at a grant; a black object allocated before
 its worker's scan (R4 a); a domain running when the walk passes and parked before its poll (R4 b); a
 message moved between an unscanned and a scanned root without its shade, a `RootOop` skipped (R4 c);
 a level-one chunk reused as global in the cycle (R4 d); a freeze during a cycle without its scan;
 termination before a buffer's flush; a line recycled before settlement; a weak read that does not
-shade, or shades after its own fourth handshake; a slot left stale past recycling; a worker's
-current hole freed at step 8; an object escaped after the hybrid's end recycled by the filter (S4
-c); a compaction during a cycle, or one that misses a frame or the log.
+shade, or does not help a pending slot; `nil` written while a reader holds the referent; a slot left
+stale past recycling; a worker's current hole freed at step 8; an object escaped after the hybrid's
+end recycled by the filter (S4 c); a compaction during a cycle, or one that misses a frame or the
+log.
 
 **O.3 The heap verifier.** `MANYTALK_GC_VERIFY=1`, also a debug-build mode: at the end of every
 level-one trace and level-two cycle a full walk of the heap: every reference points at a valid
@@ -1404,13 +1426,14 @@ N.5, H.3.
 
 A second review of the revised record (commit 71278ef2) found five blocking and ten further
 findings, all accepted (`plans/r/review-findings-2.md`); the owner's 11:19 and 11:28 inputs arrived
-with them. S1: the Dekker order on the slot, with no wait, after a re-check found the first fix a
-deadlock (E.2 step 7, N.1). S2: the marker writes `nil` into dead weak slots before recycling, and
-dead means global or escaped, unmarked and outside recorded black holes (E.2 step 7); no `cleared`
-bits (K.1). S3: level-one ephemeron fixpoint; the escape walk follows weak slots (D.4, D.2). S4:
-`L1X` filtered only, holes retired at the fourth handshake, an escape marks until recycling ends.
-S5: `discarded` labels reset, the marker's count keeps a chunk (E.2 step 8, F.2, M.2). S6: the live
-bound. S7: `write_ref`/`RootOop::set` test the value's kind; `atomicRun` freezes (M.1). S8:
-`RootOop` is the type of a shared structure's `trace`, so an unconverted `Oop` no longer compiles;
-R2.1's audit stated as a rule (no walk writes). S9: J.1's full list. S10, S11, S12 (P8.3b), S13,
-S14, S15 as noted in their sections. The owner's 11:28 compaction: D.6.
+with them. S1: a pending slot state `R†` with readers helping, no wait on either side, after
+re-checks found a wait a deadlock and an undo of `nil` a violation of ADR-023 A.4 (E.2 step 7, N.1).
+S2: the marker writes `nil` into dead weak slots before recycling, and dead means global or escaped,
+unmarked and outside recorded black holes (E.2 step 7); no `cleared` bits (K.1). S3: level-one
+ephemeron fixpoint; the escape walk follows weak slots (D.4, D.2). S4: `L1X` filtered only, holes
+retired at the fourth handshake, an escape marks until recycling ends. S5: `discarded` labels reset,
+the marker's count keeps a chunk (E.2 step 8, F.2, M.2). S6: the live bound. S7:
+`write_ref`/`RootOop::set` test the value's kind; `atomicRun` freezes (M.1). S8: `RootOop` is the
+type of a shared structure's `trace`, so an unconverted `Oop` no longer compiles; R2.1's audit
+stated as a rule (no walk writes). S9: J.1's full list. S10, S11, S12 (P8.3b), S13, S14, S15 as
+noted in their sections. The owner's 11:28 compaction: D.6.
