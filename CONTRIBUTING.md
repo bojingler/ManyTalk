@@ -55,6 +55,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   image (ADR-022 K.5): restricted Level 0's tests, which run only under the flag; since M9 the same
   under `--level0=broad` (ADR-028 N.5): broader Level 0's stage-8 tests, which run only under that
   value
+- `manytalk test` over the whole image suite under both executors, on the release binary (slice
+  WS-K14): the suite's per-test limits are too short for the debug binary
 - `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs, and the
   staged-conformance statement's rows as the matrix has them, ADR-021 A.2: since M9 its list of the
   rows of stages 7 and 8 exactly those, each `missing`, `planned` or `passing` behind the flag, and

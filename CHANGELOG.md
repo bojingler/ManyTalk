@@ -50,6 +50,9 @@ from 0.1.0 on.
   `resolvedByStepBound` and `resolvedAtPickEnd` replace `resolvedByBound`, so a large reading tells
   whether a chain reached its step bound or its owner gave its worker up. The record has 30 fields,
   every count still 0 without the flag.
+- `scripts/check.sh` runs the whole image suite under both executors, on the release binary since the
+  suite's per-test limits are too short for the debug one (slice WS-K14). It ran `Conformance-LevelZero`
+  alone before, which let a stale test pin through.
 - The release gate's procedure: the integrator runs step 4's browser legs on the release candidate
   before the gates start (ADR-029 K row 8), so that a tool's finding costs no gate.
 - The Level 0 idle costs' bounded look (slice WS-P7.2, ADR-029 G.2, G.3, K row 12): `restricted`'s
