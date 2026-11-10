@@ -99,19 +99,20 @@ heap is on record; **what is not on record is a realistic heap's shape, roots an
 **A.1 The recommendation, in one paragraph.** ManyTalk gets a **two-level, non-moving concurrent
 collector beside the existing stop-the-world collector** (the owner's 10:03). The governing idea is
 the owner's (11:01): collection decoupled from execution, because the collector need change nothing
-the world can see and garbage is irrelevant. So **no object moves at level one or level two**, the
-collector's knowledge lives in its **own side tables** (kinds, mark and escape bits, line maps), and
-dead space is **recycled in place**: the allocator bumps through the holes between live objects.
-**Level one** covers one *allocation domain* (an execution context: a process or an actor), run in
-the context of the worker running it (D): it traces the domain's level-one chunks and recycles their
-dead lines, without any other worker waiting, because authority sees every way a reference can
-leave. **Level two** is global (E): concurrent marking under per-worker handshakes, recycling the
-global space's dead lines. **The forced collection** — the only stop of the world and the only
-moving, compacting collection — is the existing collector, unchanged, run when the allocator is out
-of space (F); it also serves the reference executor and machines below the engagement threshold (H).
-The collector is therefore invisible to the world except for two effects, stated plainly in J: a
-store test in code where it is engaged, and a weak reference answering `nil` once it is proven dead
-(N).
+the world can see and garbage is irrelevant. So **no object moves at level one or level two** (one
+exception: level one may compact memory only its own context can see, while that context is on hold,
+D.6), the collector's knowledge lives in its **own side tables** (kinds, mark and escape bits, line
+maps), and dead space is **recycled in place**: the allocator bumps through the holes between live
+objects. **Level one** covers one *allocation domain* (an execution context: a process or an actor),
+run in the context of the worker running it (D): it traces the domain's level-one chunks and
+recycles their dead lines, without any other worker waiting, because authority sees every way a
+reference can leave. **Level two** is global (E): concurrent marking under per-worker handshakes,
+recycling the global space's dead lines. **The forced collection** — the only stop of the world and
+the only moving, compacting collection — is the existing collector, unchanged, run when the
+allocator is out of space (F); it also serves the reference executor and machines below the
+engagement threshold (H). The collector is therefore invisible to the world except for two effects,
+stated plainly in J: a store test in code where it is engaged, and a weak reference answering `nil`
+once it is proven dead (N).
 
 **A.2 The map.**
 
@@ -120,7 +121,7 @@ store test in code where it is engaged, and a weak reference answering `nil` onc
 | Covers | one domain's level-one chunks (D.1) | the global space, one snapshot per cycle (E.1) | everything, one stop |
 | Runs | on the worker running the domain, at its GC point (the twin question, D.5) | a background marker beside the workers (E.5) | the requester, as today (`collect_world`) |
 | Who waits | that domain's process only | each worker for one handshake at its own poll | every worker |
-| Moves objects | **never** | **never** | every live object (today's copy) |
+| Moves objects | never, except level-one compaction of its own plain objects (D.6) | **never** | every live object (today's copy) |
 | Reclaims | dead lines of its chunks, in place | dead lines of the global space, in place | everything, by compaction |
 | Coupling | the store test (D.3, J) | the same test's slow path shades during a cycle (E.2, J) | none (a stop) |
 | Trigger | the domain's budget, or its end | the global space's occupancy, a pressure, a long interval | the allocator out of space (F) |
@@ -172,20 +173,26 @@ record's own rules, so that its numbers are the design's and no idealisation:
 - per allocation: the domain (process, actor), the kind (home, default lease, explicit lease,
   explicit region, shared or region 0, runtime tag), words, and **the route D.1 would give it**
   (level one or global);
-- **the design's freezes**: which of D.2's defaults fires at each primitive, native step, unwind and
-  store, and **the words that freeze makes global** (whole-domain, counted as the design would
-  retain them: this is the reviewer's point, R11, that a freeze retains the whole domain while
-  "words crossing" does not count it);
+- **the design's freezes**, with exactly the `Safe` primitives named in D.2's first row counted as
+  audited, so that the numbers cannot be tuned afterwards (S10): which of D.2's defaults fires at
+  each primitive, native step, unwind and store, and **the words that freeze makes global**
+  (whole-domain, counted as the design would retain them: this is the reviewer's point, R11, that a
+  freeze retains the whole domain while "words crossing" does not count it);
 - **per escape channel of D.2**: the words the closure walk would mark escaped;
 - **at each level-one boundary** — the domain's end and a budget of 64 KiB, 256 KiB and 1 MiB of its
   allocation — a real trace from its real roots (`Process`' `Roots`, the actor record; nothing
   moved): the words reached, **and the yield measured at the granularity recycling actually
-  reclaims**: words in lines (of 64, 128 and 256 bytes) and in chunks wholly dead;
+  reclaims** — words in lines (of 64, 128 and 256 bytes) and in chunks wholly dead, each domain's
+  objects laid out in its own allocation order rather than at the shipped TLAB's addresses (S10 e) —
+  and the words re-traced at each boundary (a survivor counts every time it is traced, S6);
+- **the words that die with their allocating activation** (the owner's 11:19: the activation
+  allocating an object returns, and nothing outside it can have seen the object), by workload,
+  beside what dies at level one's boundary: a census bucket; activation-scoped reclamation is
+  designed only if this number is large (below);
 - the store census: reference stores by holder (plain level one, escaped, global) and value (level
   one, escaped, global, an immediate), by mode;
-- **for level two's yield**: at each level-one boundary and at simulated cycles, how much of the
-  global-bound space is dead at the line and at the chunk (`y`, below): what level two could
-  recycle.
+- **for level two's yield**: at simulated cycles, of the dead global-bound words, how many lie in
+  free lines (`y`, below).
 
 The workloads, none invented: **W1** the reference suite, **W2** the stage-6 soak's selection on 15
 workers, **W3** G.5's allocating callbacks and futures (`gc_costs`' `rate`), **W4**
@@ -205,16 +212,24 @@ against live heap and roots, the share of time in pauses and the serial fraction
 15 workers, for W1 to W8. The compiler selectors are the slice's to name (corpus choices).
 
 *WS-P8.3, the barrier spike (size S; `spikes/collector-barrier`, stream P's).* J.3's candidates
-compiled as generated code would pay them, beside a no-barrier baseline: a tight store loop and a
-dispatch-bound loop, arm64 on the release machine and x86-64 on the owner's Windows machine (Y).
+compiled as generated code would pay them, beside a no-barrier baseline, a tight store loop and a
+dispatch-bound loop, on arm64 and x86-64 (Y). **WS-P8.3b, the OS fault-cost spike (size S;
+`spikes/write-fault`):** the cost of a first-write fault per page and a page's protection flip, on
+macOS (`mprotect` and a Mach exception handler), Windows (`VirtualProtect` and a vectored handler)
+and Linux (`userfaultfd` write protection), so that J.1's OS rows have numbers (S12: the owner wants
+the decoupling complete).
 
-*WS-P8.4, the level-one prototype (size L, not M: it must find every escape or be sound by default,
-so it is R1.1 and R1.3's rules in small; a branch never merged; **it runs after P8.1's census has
-passed its rows, not beside it**).* Level one for `Plain` under a build feature, non-moving: the
-routing, the default freeze on every unaudited path (which makes it sound without the audit, at the
-cost of yield), the store test, line recycling and hole bumping, and the existing collector for the
-rest, enough to run W1 to W3, W7 and W8 in real time at 1 to 15 workers. It gives the rows no census
-can: pause share, throughput, level-one pause lengths, mutator cost at one worker.
+*WS-P8.4, the level-one prototype (size L: it must be sound by default, so it carries R1.1's and
+R1.3's rules in small; a branch never merged; **after P8.1's census has passed its rows**).* Level
+one for `Plain` under a build feature, non-moving: the routing, the default freeze, the store test,
+line recycling, hole bumping, the live bound, and the existing collector for the rest, running W1 to
+W3, W7 and W8 in real time at 1 to 15 workers. It gives what no census can: pause share, throughput,
+level-one pause lengths, mutator cost, the waste and the forced rate.
+
+**A later stage the census may ask for (the owner's 11:19).** If the activation bucket is large, an
+activation-scoped reclamation would need: the kind test's knowledge that an object never left its
+activation (returns, blocks and captured `Context`s make that hard), and the existing fresh and
+escape marks of ADR-018 A9.1; nothing of it is designed until the number exists.
 
 *WS-P8.5, the parallel-copying prototype (size S to M; a branch never merged).* Only `scan_all`'s
 copy parallel over the parked workers (the comparison A.3 owes): pause against live heap at 1, 4, 8
@@ -230,18 +245,20 @@ argued or labelled a judgement:**
 
 | Reading | Test (fixed now) | Its basis |
 |---|---|---|
-| L1 pays (census) | `dead` ≥ 70 % on each of W2, W3, W4 and W8 | Arithmetic plus a judgement: level one's marking cost per allocated word is `(1−dead) × trace`, at most about the copy rate of `gc_costs` (0.33 ms per MB, about 3 GB/s) and in practice cheaper because nothing is copied. At W3's rate of 107 MB/s per worker that is `(1−dead) × 3.6 %`, about 1 % at `dead` = 70 %: **a judgement that level one should cost about 1 % of a worker** |
-| Retention | `retained` ≤ 30 % on each of W2 to W4 and W8 | **A judgement**: above about a third, too much allocation becomes level two's work for the goal "most garbage dies in the execution context", and the owner's premise is not borne out. The census also reports what `Publish`-style precise escape would save (D.2), so a failure can be read and answered |
-| L1 pays (real time) | P8.4 on W3 at 15 workers: pause share ≤ 0.4 × today's (13.2 % → ≤ 5.3 %), at one worker the store test's cost ≤ 3 % on `platform_costs --only interp`'s geometric mean and ≤ 5 % on the reference suite, and a level-one pause ≤ 1 ms at the 99.9th percentile | 0.4× is a **judgement** (remove more than half of the time in pauses or the machinery does not earn itself); 3 %/5 % is the record's own precedent (ADR-002 read 2.2–2.4 % dispatch-bound and the risk register's 10 % budget, ADR-021 E.4 a's 2 %); 1 ms follows from the budget and the trace rate: a 256 KiB trace at 3 GB/s is under 0.1 ms, a 10× margin for roots and bad luck |
-| L2 has something to do | `y` ≥ 50 % on W7 and W8 | **A judgement**: level two recycles only whole lines; if under half of its candidate space is recyclable when it looks, a non-moving level two yields too little |
+| L1 pays (census) | `dead` ≥ 70 % on each of W2, W3, W4 and W8 | Arithmetic plus a judgement: level one's cost per allocated word is the words it traces per word allocated (which the census reports, S6) times the trace rate, at most about 3 GB/s (the copy rate of `gc_costs`, 0.33 ms per MB); at W3's 107 MB/s per worker and `dead` = 70 %, tracing each survivor once costs about 1 % of a worker. **A judgement that level one should cost about 1 % of a worker** |
+| Retention | `retained` ≤ 30 % on each of W2 to W4 and W8 | **A judgement**: above about a third, too much allocation becomes level two's work for "most garbage dies in the execution context" to be borne out |
+| L1 pays (real time) | P8.4 on W3 at 15 workers: pause share ≤ 0.4 × today's, at one worker the store test's cost ≤ 3 % on `interp` and ≤ 5 % on the reference suite, a level-one pause ≤ 1 ms at the 99.9th percentile | 0.4× a **judgement**; 3 %/5 % the record's precedents (ADR-002's 2.2–2.4 %, the 10 % budget, E.4 a's 2 %); 1 ms from the live bound (D.4) at 3 GB/s |
+| Fragmentation | P8.4 on W8: waste (lines lost, bytes held in holes unusable by the next allocation) ≤ 30 % of the space in use; the forced collections within open question 6 | **A judgement**, and the go/no-go for the main open variable (S10 d); level-one compaction (D.6) is built and read here |
+| L2 has something to do | `y` ≥ 50 % on W8 (S10 b: of the dead global-bound words, the share in free lines) | **A judgement**: a non-moving level two recycles only free lines; W7 retains by construction and is dropped |
 | Parallel copying pays | P8.5 on W7 at 1 GB and W3 at 15 workers: pause ≥ 3× shorter | **A judgement** (general knowledge: parallel copiers reach about half to two thirds of linear at this core count) |
 
 | Outcome (read in this order) | Then |
 |---|---|
-| **2. Two levels**: the L1 census and real-time rows and Retention hold, and L2 has something to do | level one is built (R1); level two follows on C.3's rule after R1 (off-ramp 2 = level one and the forced collection alone) |
-| **1a. Level one only**: L1's rows hold, L2 has little to do (`y` < 50 %) | level one is built; no level two |
-| **1. Parallel copying only**: L1 fails a row, parallel copying pays | off-ramp 1: build parallel copying alone (size M), no barrier, no concurrency; the goal "a concurrent collector" recorded as parked, with the numbers |
-| **0. Stop**: L1 fails a row and parallel copying does not pay | the numbers recorded, nothing built, the existing collector stays (off-ramp 0) |
+| **2. Two levels**: the L1 census and real-time rows, Retention and Fragmentation hold, and L2 has something to do | level one is built (R1); level two follows on C.3's rule after R1 |
+| **1a. Level one only**: L1's rows and Fragmentation hold, `y` < 50 %, and the forced collections within open question 6 | level one built; no level two |
+| **1. Parallel copying only**: L1 fails a row, parallel copying pays | off-ramp 1: build parallel copying alone (size M), the goal "a concurrent collector" recorded as parked |
+| **0. Stop**: L1 fails a row and parallel copying does not pay | the numbers recorded, nothing built (off-ramp 0) |
+| **Level two alone** | not an outcome of this table: open question 10, the owner's, read with the census (no level one's store test, a strictly cycle-only coupling, at the cost of level one's whole yield) |
 
 A reading between the thresholds is not "close enough": the outcome is the table's, and the owner
 may decide otherwise with the numbers before them.
@@ -268,12 +285,13 @@ the live heap; level two reclaiming the global space in the background.
 **C.2 What it costs.** A store test on every reference store where engaged (J; not charged when not
 engaged, R); a marker thread taking part of a core (E.5); space the mark-region form cannot use:
 line waste and fragmentation (I.4), which a forced collection compacts, and floating garbage until
-the next cycle (E.1); a weak reference's read consulting the collector's data (N). A forced
-collection when the space runs out still pauses every worker for time proportional to the live heap.
-Level one's coverage is deliberately narrower than "all allocation": everything the runtime
-allocates for its own records is global (D.1), and any path not audited freezes the domain (D.2), so
-the census may show less yield than the owner's premise hopes. It is not expected to help a program
-of one worker, or a program whose allocations outlive their domain.
+the next cycle (E.1); a weak reference's read consulting the collector's data (N). Level-one
+compaction adds jitter to parallel operations (D.6). A forced collection when the space runs out
+still pauses every worker for time proportional to the live heap. Level one's coverage is
+deliberately narrower than "all allocation": everything the runtime allocates for its own records is
+global (D.1), and any path not audited freezes the domain (D.2), so the census may show less yield
+than the owner's premise hopes. It is not expected to help a program of one worker, or a program
+whose allocations outlive their domain.
 
 **C.3 Level two's own rule.** After R1 is built, WS-P8.6 reads how much the global space grows under
 W5, W7 and W8 with level one and the forced collection alone: if the forced collections stay within
@@ -345,8 +363,10 @@ chunks. It is sound with no argument per site: a path that freezes first has no 
 left to mishandle. **Escape** (per object, in the collector's own side bitmap): the closure of a
 reference is walked and each level-one object reached gets the sticky **escaped** bit, its chunk
 kind becoming `L1X` so that stores into it take the slow path of J.3. It allocates nothing (a
-pre-reserved stack; on overflow the domain freezes). Escaped objects are live for level one and
-reclaimed only by level two (E) or a forced collection.
+pre-reserved stack; on overflow the domain freezes). The walk follows weak and ephemeron slots too
+(their referents escape; S3). Escaped objects are live for level one and reclaimed only by level two
+(E) or a forced collection; an escape while a cycle runs also sets the object's level-two mark until
+recycling ends (E.2, S4 c).
 
 The channels, all landing on the rows above:
 
@@ -382,13 +402,17 @@ Non-moving, mutator paused for it (the domain's own process alone):
    worker's `scratch`, read through a read-only visitor over the existing `Roots` walks (no slot is
    rewritten).
 2. **Mark.** From each root reference into the domain's `L1`/`L1X` chunks: an escaped object is left
-   alone (escaped referents are escaped or global), any other is marked in the side level-one bitmap
-   and its slots scanned; a weak or ephemeron slot is not followed (N). A reference elsewhere is not
-   followed. No object word is written.
+   alone (its referents are escaped or global), any other is marked in the side level-one bitmap and
+   its slots scanned. A weak slot is not followed. **An ephemeron**, as ADR-023 D.1's fixpoint in
+   small: a key that is global, escaped or already reached counts as reached and its value is
+   traced; a plain level-one key not yet reached defers the ephemeron until it is, and an ephemeron
+   whose key is never reached is cleared (S3).
 3. **Recycle in place.** Per chunk, the line map is rebuilt: a line is free if no marked or escaped
-   object overlaps it. The domain's chunk list records the free runs ("holes"); the bump allocator
-   goes through them (I.2); a wholly free chunk returns to the pool. The marks are cleared. Weak
-   settlement runs here for the domain's own weak objects (N).
+   object overlaps it. The domain's chunk list records the holes; a wholly free chunk returns to the
+   pool. The marks are cleared. **Above a live bound (four times the budget, a judgement) the domain
+   freezes instead of carrying its survivors from trace to trace, so that re-tracing is bounded
+   (S6).** The domain's own weak slots whose referents proved dead are set to `nil` directly (N.1),
+   the domain being stopped.
 4. **At the process's end** (`Executor::settle`, before `settle_from`; allocation-free, §27.6.8):
    the result's closure is escaped and the domain's non-escaped objects simply die: its chunks'
    lines are given up without a trace, O(chunks). An actor's domain outlives a turn and collects at
@@ -405,7 +429,41 @@ it, which is what decoupling collection from execution asks for. What it needs:
 |---|---|---|---|
 | (a) A **twin collector thread** beside each worker tracing the worker's running domain concurrently | a consistent view of a running domain: its frames at a handshake (Rust memory), and every store into its level-one objects during the twin's trace reported: the domain's chunks get kind `L1T` for the trace so that stores into them take the slow path (J.3), and recycling waits for a handshake; a thread per worker, or a small pool, kept off the workers' cores | twice the runnable threads where cores are scarce (the release machine has no SMT and 16 cores for 15 workers; the owner's Windows machine has two threads a core), the store test's slow path taken on the domain's own stores during its trace | **the owner's question**; recommended as a second stage, after level one on the worker is measured: its pause is expected to be tens of microseconds to a millisecond (B.3), and a twin removes only that |
 | (b) A twin for **parked** domains, tracing a domain while it does not run, under its slot lock | a pool of helper threads and the slot-lock path the marker uses (E.2); no store test, because no one is running the domain | one thread of work where it is free; cannot help a domain that never parks | built with (a) or before it, if the census shows L1 budget hits on domains that park |
-| (c) Two spaces per domain alternating | nothing in this design: it reads the old Cheney shape | — | withdrawn with the copying form |
+
+
+**D.6 Level-one compaction (the owner's 11:28; the one exception to "nothing moves outside the
+forced collection").** "We may allow the level 0 collector to compact "his" memory when the worker
+is on hold and a fragmentation threshold is reached." (Read as level one; the record keeps that
+name, Level 0 being speculation here.) It answers level one's fragmentation, and only that.
+
+- **What may move.** Only plain level-one objects of the domain: never an escaped object, a frozen
+  chunk, or anything another worker or the runtime can hold (I1). An object with an ID is escaped
+  (N.5).
+- **On hold.** A context no worker runs. A **parked** context compacts on the worker that takes it
+  up, or a twin, under its slot lock (no worker waits for it at all). A **running** context compacts
+  at its own GC point, and its worker waits ("the worker cannot continue before"): that worker
+  alone, for that context alone.
+- **How every reference is found.** The compaction runs from D.4's GC point: the roots' existing
+  `Roots` visitors (which rewrite) over frames, stack, handlers, the primitive's lent roots,
+  `scratch`, the domain's records; plain level-one objects' slots as they are copied. An escaped
+  object's referents are escaped or global (I1), so none refers to what moves. Rust locals: the
+  GC-point rule, unchanged (L.2). The method and operation caches hold no level-one reference (D.2).
+  **The per-context log holds references only during a level-two cycle, and no compaction runs
+  during a cycle** (below), so it is empty. Attempts: level one is off (M.1).
+- **How.** Copying into fresh level-one chunks (a Cheney over plain objects, forwarding in the
+  from-space object's H0, domain-only storage, K.1), then the freed chunks return to the pool.
+- **Level two.** Forbidden while a cycle runs (the domain's chunks are unmoved from a cycle's start
+  to its end), the simple rule; a compaction wanting to run waits for the cycle's end.
+- **The threshold** (a judgement, tuned by P8.6): after a level-one trace, if the domain's chunks
+  hold more than twice its marked words and the next allocation does not fit a hole, compact.
+- **The jitter.** The pause is the copy of the domain's live plain data, bounded by the live bound
+  (D.4), about 1 ms at 3 GB/s in the worst case; it lands on one worker at unpredictable moments,
+  which adds jitter to parallel operations that wait for that worker; **measured** by the `level1`
+  row's pause histogram with and without compaction on W2 and W3's callbacks at 15 workers, and read
+  at the keep rule (U).
+- **The forced collection with it.** Compaction removes level one's fragmentation; the global space,
+  frozen chunks and escaped objects still fragment, and they are the forced collection's to compact:
+  P8.6 reads the forced rate on W7 and W8 with compaction on.
 
 ### E. Level two: global and partial
 
@@ -416,10 +474,9 @@ one cycle").** Two readings, different in cost:
   reclaims what was unreachable at that snapshot. Everything that dies during the cycle waits for
   the next one; lines with survivors stay until they are free or a forced collection compacts. That
   is "does not collect everything in one cycle", and it costs nothing beyond J's coupling.
-- **Spatial partiality.** A cycle covers only a part of the global space. Then references into the
-  part from everywhere else must be known: a remembered set over the global space kept by a store
-  barrier between parts (what G1 keeps, general knowledge) and a way to reclaim cycles spanning
-  parts.
+- **Spatial partiality.** A cycle covers part of the global space: references into the part must
+  then be known from everywhere else (a remembered set over the global space, what G1 keeps, general
+  knowledge), and cycles spanning parts need a way out.
 
 **The record's reading of the owner's premise:** a snapshot of the whole space needs no world stop,
 only per-worker handshakes (the classic on-the-fly result, general knowledge, here tested by the
@@ -435,10 +492,11 @@ steps:
 1. **Barrier on (first handshake; an attention bit at each worker's own poll).** The worker turns on
    the slow path's **hybrid** shading (J.3): a store into a global, `L1X` or `L1T` holder shades the
    old and the new value. Global objects it allocates are **white until its own root scan** (step
-   2); after that the allocator sets the object's level-two mark (black). An **idle or held** worker
-   does not poll: the requester answers for it with the compare-and-swap `IDLE → HELD` a round's
-   leader uses (`handshake.rs`), acting on its behalf from its lent roots, and restores it; the
-   marker's own `WorkerSlot` is attached (E.5).
+   2); after it, the worker's global allocation goes into holes it records as black at the fourth
+   handshake (black per retired hole, no per-allocation mark). An **idle or held** worker does not
+   poll: the requester answers for it with the compare-and-swap `IDLE → HELD` a round's leader uses
+   (`handshake.rs`), acting on its behalf from its lent roots, and restores it; the marker's own
+   `WorkerSlot` is attached (E.5).
 2. **Roots, per domain, with a cycle stamp (second handshake).** A worker scans **its current
    domain**: frames, stack, `scratch`, and every live level-one object reachable from them, pushing
    each reference into the global space or to an escaped object; then stamps the domain. The
@@ -447,16 +505,22 @@ steps:
    the hole of a domain that runs when the walk passes and parks before its worker's poll**: a
    worker that parks a domain, picks one up or ends a quantum scans it first if its stamp is old,
    and a domain created during a cycle is stamped at creation, its initial references shaded by its
-   creator. Actors between turns are scanned by the marker under their record's lock.
-3. **Runtime structures** are scanned under their locks (the ledger's records, the authority tables,
-   the class and symbol tables, worker `Interpreter` specials); WS-R2.1 audits each walk, today done
-   only in a stop.
+   creator. Actors between turns are scanned by the marker under their record's lock, **as ephemeron
+   roots** (the reference's reach deciding the value part, ADR-023 D.4), so that a self-reference
+   held in an idle actor's state does not keep it alive (S11).
+3. **Runtime structures** are scanned under their locks, by a rule rather than a per-table argument
+   (S8): no walk writes, and every field a shared holder keeps is a `RootOop` (step 4).
 4. **Every oop entering or leaving a Rust-memory root is shaded while a cycle is on** (R4 c): frames
    are scanned at the stamp; everything else that holds references in Rust memory — a mailbox, an
    endpoint, a future result, a lease, a scope record — becomes a typed **`RootOop`** field whose
    assignment shades the old and new values and whose removal shades the value. WS-R2.0 converts the
-   fields (about 90 in `mt-ledger`: `lib.rs` 13, `scopes.rs` 43, `leases.rs` 5, `actors.rs` 31), so
-   the compiler finds every one.
+   fields of **every shared structure a level-two walk reads** — `mt-ledger` (about 90: `lib.rs` 13,
+   `scopes.rs` 43, `leases.rs` 5, `actors.rs` 31), the authority tables' grants' targets and region
+   controls, the access queues, the family words (`tm.rs:2506`) and `World` — and their `trace`
+   takes `&RootOop`, so that an unconverted `Oop` field does not compile; the walks read and never
+   write back (`mt-ledger/src/lib.rs:809` would otherwise lose a concurrent result). An exhausted
+   log block inside a `NoAllocZone` hands its full block to the marker and waits for an empty one
+   (S8).
 5. **Marking.** The marker pops references: a global object or an escaped object in level-one space
    is claimed in the side level-two bitmap (I.3) by a compare-and-swap, its slots read with relaxed
    loads (ADR-015 §5.5) and pushed; a reference to a plain level-one object is not followed (it is
@@ -468,12 +532,26 @@ steps:
 6. **Termination (third handshake).** Each worker flushes its SATB buffer (pre-reserved blocks, no
    allocation; a full block goes to the marker) to the marker; with every domain stamped, every
    structure scanned, and the queue and all buffers empty across a handshake, marking is done.
-7. **Settlement (fourth handshake).** Weak and ephemeron settlement (N.1), the filtering of
-   `escaped` bits of dead objects, the tag census and idle actors (N.2, N.4). The hybrid half turns
-   off; a final drain catches any reference shaded by a weak read that was in flight.
-8. **Recycle in place.** The line maps of the global chunks (and of `L1X` chunks for dead escaped
-   objects) are rebuilt from the level-two marks, free lines joining the pool's holes (I.2). The
-   marker never writes a program-visible word.
+7. **Settlement (fourth handshake; the marks frozen).** Each worker flushes its log, **retires its
+   current global hole** (so step 8 cannot free lines in use, S4 b), and from its handshake on a
+   weak read answers from the marks, waiting for the flag `marks_final`, set once every worker has
+   answered and the marker's queue is empty. From `marks_final` on, the marks are frozen and a
+   referent unmarked is dead; a weak read answers `nil` for it (S1: no reader shades after its own
+   handshake, so the marks cannot change under a verdict). The marker then writes `nil` by
+   compare-and-swap into each weak and ephemeron slot whose referent is unmarked (invisible, the
+   reads already answering `nil`, K.1; the CAS loses harmlessly against the owner's store) **before
+   any line is recycled, so no stale slot survives to name reused memory** (S2). The owner's policy
+   decides per tag (N.1). Then the idle actors' ephemeron roots and the tag census (N.2, N.4; the
+   census's reissue is a cache-flush handshake, a fifth, S15), and the filter of the `escaped` bits
+   of unmarked objects (an object escaped after its worker turned the hybrid off was given a mark by
+   the escape, S4 c). The hybrid half turns off.
+8. **Recycle in place.** Global chunks' line maps are rebuilt from the level-two marks (the bitmap
+   itself cleared lazily at the next cycle's start, S15). **An `L1X` chunk of a live domain has only
+   its dead objects' escaped bits filtered: the owner's next trace frees those lines, a level-two
+   mark saying nothing about plain objects there (S4 a)**; only ended domains' chunks are rebuilt by
+   level two. A chunk wholly free joins the pool; a chunk that an abort marked `discarded` has its
+   table label reset when it is recycled (S5). The marker never writes a program-visible word but
+   those `nil`s.
 
 The model of O.2 must seed each defect: R4 (a) to (d), the stamp, `RootOop`.
 
@@ -513,17 +591,21 @@ settlement; on off-ramp 2 it is a forced collection, stated plainly.
 **F.2 What it does.** **Today's code, unchanged in substance**: the requester leads
 `collect_world(Cause::Full)` under the handshake's stop. The marker is one of the workers stopped;
 any level-two cycle is abandoned (its bitmaps dropped, every SATB buffer and the marker's queue
-reset); weak references, ephemerons and the census run as they do today. Every live object ends in
-the to-space compacted, global, with the side tables reset (level-one chunk lists emptied, escaped
-bits cleared). The serial copy stays as long as U's numbers do not ask otherwise.
+reset); weak references, ephemerons and the census run as they do today, over slots the cycles have
+already reset to `nil` where proven dead (`copy` reads them in `gc.rs:655` and `:771`, S2). A chunk
+an abort marked `discarded` and that a cycle recycled has lost that label (E.2 step 8), so `copy`'s
+linear parse of discarded chunks (`gc.rs:855`) still parses only what it should (S5). Every live
+object ends in the to-space compacted, global, with the side tables reset (level-one chunk lists
+emptied, escaped bits cleared). The serial copy stays as long as U's numbers do not ask otherwise.
 
 **F.3 What it serves**: the reference executor always (H.3), a machine below the engagement
 threshold, `collectGarbage`, an image save, and the compaction level two cannot do.
 
 **F.4 How often before the design counts as failing (open question 6).** Default: on W2, W3, W5 and
 W8 no forced collection in steady state; on W7 (the retained heap) at most one per minute of a long
-run and under 1 % of its time. More than that fails the keep rule (U); the fixes are the level-two
-pacing, the budgets and the line size; if none works, an off-ramp.
+run and under 1 % of its time. More than that fails the keep rule (U); the fixes are level-one
+compaction's threshold (D.6), the level-two pacing, the budgets and the line size; if none works, an
+off-ramp.
 
 ### G. What "does not stop the world" allows, plainly (the owner's question)
 
@@ -573,13 +655,10 @@ both accepted on any machine (below T a warning at start-up, no refusal).
 | `--gc=concurrent`, or `auto` above T | level one and level two; the forced collection is the existing one |
 | `--gc=concurrent` with `--level0` before R3 | a usage error until R3 (M.3); `auto` with `--level0` before R3 (or on off-ramp 3) chooses `stw` silently |
 
-**H.4 When it is chosen.** Once, at start-up, before the heap is created (`HeapConfig` gains the
-choice). Switching at run time would need: at a world stop, every domain's level-one space flushed
-(the forced collection does exactly that), the store test's code path swapped for every process at
-its next `Step::ModeSwitch`, the side tables created or dropped, a marker started or stopped. It is
-possible, and **the record does not recommend it**: no workload on record changes its core count at
-run time, it would need its own tests, and a switch at a forced collection could be added later
-without changing this record's interfaces.
+**H.4 When it is chosen.** Once, at start-up, before the heap is created. Switching at run time is
+possible at a forced collection (the side tables created or dropped, the marker started or stopped,
+the store test's path swapped at the next `Step::ModeSwitch`), and it is **not recommended**: no
+workload on record changes its core count at run time.
 
 **H.5 What is the same under both.** One object format (the header words are unchanged, K), one
 image format (I.5), the same two semispace reservations (I.1): an image runs under either; `verify`,
@@ -625,7 +704,7 @@ visible to the world:
 
 **I.3 The bitmaps.** One bit per two words of the heap (the smallest object is two words), side
 memory, created only when engaged, never in the header (K): the level-one mark, the sticky
-**escaped** bit, the level-two mark, and the weak side table (N). 16 MiB per 2 GiB semispace each.
+**escaped** bit and the level-two mark. 16 MiB per 2 GiB semispace each.
 
 **I.4 Fragmentation and the forced collection's frequency.** Recycling at the line wastes what lies
 under a live neighbour and what a hole is too small for: a program of many small objects loses
@@ -661,7 +740,7 @@ candidates, each for both platforms, and what remains of each:
 |---|---|---|---|---|
 | **A per-context log, kept only while a cycle runs** (the owner's reasoning of 11:14: every reference move passes through a running execution context, which is the one place that sees each move): the context's own store path notes what it stores and overwrites in a buffer of its own, which the collector drains | one local check of a per-worker flag on the store path, and an append while a cycle runs | nothing: a worker-local buffer (per worker, since a quantum runs one context; pre-reserved blocks, drained at the handshakes) | during a cycle, an append per store into a global, `L1X` or `L1T` holder; no shared write per store, no stop, no change the world can see. **It is what level two's shading is** (J.3), and **it sits in the access barrier's owned store arm, after its admission**, sharing that path's cost and nothing of its tag test | **Recommended for level two**. It is cycle-only by its nature: outside a cycle it costs a flag test or, if the D.3 kind test already exits first, nothing |
 | **A store test active only where needed** (J.3): the slow path of a one-byte kind test on every reference store; the shading it does during a cycle | one load and one branch per reference store where engaged | nothing | the test everywhere (priced by P8.3), the shading during a cycle | **Recommended; it is also level one's own need** (D.3), so level two's coupling adds only the shading |
-| **No barrier in code, the operating system tracks written pages** and a final rescan of dirty pages | none | Windows: `MEM_WRITE_WATCH` + `GetWriteWatch`; Linux: soft-dirty or `userfaultfd` write protection; macOS: no write-watch API, so `mprotect` and an exception handler on first write per page; a final re-scan of dirtied pages needs a **stop** to converge | a fault per first write to each page per cycle, per-platform machinery, and a global stop at the end; Rust-memory roots unaddressed | **not recommended**: it trades a test for a stop and for three platforms' VM machinery; level one's need (D.3) remains |
+| **No barrier in code, the operating system tracks written pages**: a final rescan of dirty pages, or **fault-time SATB** (general knowledge: write-protect at the cycle's start, a first-write fault logs the page's old references, which needs no final stop) | none | Windows `MEM_WRITE_WATCH`/`GetWriteWatch` or `VirtualProtect`; Linux soft-dirty or `userfaultfd`; macOS `mprotect` and an exception handler per first write | a fault per first write to each page per cycle (P8.3b's numbers), a final stop for the dirty-page form, per-platform machinery, Rust-memory roots unaddressed; level one's need remains (D.3) | **priced by P8.3b, not recommended unless its numbers change this**: the owner wants the decoupling complete, so the fault-time form's numbers go to the owner (open question 7) |
 | **A copy-on-write snapshot of the heap** | none for the world | macOS: `mach_vm_remap` copy, Windows: `PssCaptureSnapshot`, Linux: `fork` of a multi-threaded process (only the caller survives), so three different mechanisms | a stop to take a snapshot consistent with the roots; page copies on every first write; again a stop | **not recommended**, for the same reasons |
 | **What ManyTalk's rules already give** | none | none | single-writer ownership: **the owner alone writes its owned storage**, so a domain traced while stopped needs nothing for its plain level-one stores (D.3, D.4); the authority checks catch every cross-domain store into a slow path; shared stores already pay a versioned protocol, so the slow path joins them | **Used in full**, and it removes the need on plain level-one stores; it does not remove the need for level two, whose objects a second thread reads while their owners write |
 | **None: no coupling** | — | — | a tracer would then miss a store it did not see, so **the design cannot claim zero coupling**: unsound | excluded |
@@ -678,14 +757,28 @@ one's test is always on while engaged (with a log, a remembered set; with an esc
 either way the same test); a level-two-only design (no level one at all) would be truly cycle-only,
 at the cost of level one's whole yield, which the census weighs (B.3).
 
-**What remains, stated plainly (open question 7):** (i) when engaged, a **one-byte kind test on
-every reference store**, with a slow path on non-plain-level-one holders, for level one; (ii)
-**while a level-two cycle runs**, the store path's own log of old and new references, the context's
-own buffer, drained by the marker: one local check, no stop; (iii) **per-worker handshakes** (four
-per cycle), each answered at a poll or, idle, by a compare-and-swap; (iv) **`RootOop` shading** on
-Rust-memory roots during a cycle; (v) a weak read consulting the collector's data (N). Nothing else:
-no load barrier, no moving, no remembered set, no copying, no header change. When not engaged, none
-of this is present (R).
+**What remains, stated plainly (open question 7; the full list, S9). Level one is not decoupled from
+execution until a twin exists**: it stops its own context for its trace. What the design couples, in
+full:
+
+1. when engaged, a **one-byte kind test on every reference store**, with a slow path on
+   non-plain-level-one holders (level one's need, D.3), and in `Heap::write_ref` and `RootOop::set`
+   the same test, which also tests the **value's** kind and escapes it, panicking in a debug build,
+   so that the runtime's own writes are caught by construction (S7);
+2. **while a level-two cycle runs**, the store path's own log of old and new references, a local
+   buffer drained by the marker; black allocation per retired hole, no per-allocation mark; the
+   arm64 store-store fence on publication of a global object (O.1);
+3. **per-worker handshakes**, four in a cycle and a fifth for the census's cache flush, answered at
+   a poll or, idle, by a compare-and-swap;
+4. **`RootOop` shading** on Rust-memory roots during a cycle, which cover what the log cannot see
+   (references moved through the Rust runtime);
+5. **a weak read**: a format test on `PushReceiverVariable` and `instVarAt:` while a cycle is on, a
+   shade before the worker's fourth handshake, an answer from the frozen marks after it, waiting for
+   `marks_final` (N.1);
+6. **a freeze at every unaudited Rust path** (D.2), and a level-one trace's or compaction's pause of
+   its own context (the only collector wait a context sees outside a forced collection).
+
+When not engaged, none of this is present (R). The coupling is not zero.
 
 **J.2 Every path that loads or stores a reference, classified (the full table, R6; counted on this
 tree, tests and comments excluded).** Loads need no test: nothing moves except in a stop. The store
@@ -714,9 +807,9 @@ This is more than the 7-row sketch of the first version: R1.3's inventory work f
 | **L (load barrier)** | a test on every reference load, for comparison | the price A.3 rejects, as a number |
 
 The rule for choosing: **K unless H is more than 0.3 ns per store cheaper on the tight loop on both
-machines**. So whether the layout changes is **decided by this number, not asked**: the engine
-plan's question "whether the heap's layout may change" is answered here. The store of a holder known
-fresh in level one needs no test (D.3, S.2).
+machines**. So whether the layout changes is **decided by this number, not asked of the owner, who
+is told at the go/no-go** (S14): the engine plan's question "whether the heap's layout may change"
+is answered here. The store of a holder known fresh in level one needs no test (D.3, S.2).
 
 **J.4 What a mutator pays when not engaged (the owner's aim: nothing; R5).** The record **does not
 claim** "no row above its spread" (ADR-026 A.1): WS-P7.2's notes show `step::<Plain>` kept every
@@ -742,10 +835,11 @@ the tolerance is the owner's (open question 8)**.
 
 **K.1 No new header bit in the recommended form.** The marks, the escaped bits and the line maps are
 in the collector's side tables (I.2, I.3), H0's GC_MARK and FORWARDED bits are used by the forced
-collection alone as today. No object word is written by level one or level two (not a header, not a
-slot), so ADR-015's §5.2 needs no change for them: a forced collection stays inside a round. PINNED
-and the two reserved bits stay unused. The runtime layout stays **10**, the image format 1, the
-bytecode 2.
+collection alone as today. No object word is written by level one or level two but two: the `nil`
+the marker writes into a weak slot after every read already answers `nil` (E.2 step 7), and
+level-one compaction's forwarding in the context's own from-space (D.6), on storage no other worker
+can reach; ADR-015's §5.2 is amended only for the second. PINNED and the two reserved bits stay
+unused. The runtime layout stays **10**, the image format 1, the bytecode 2.
 
 **K.2 If the spike picks form H:** bit 6 of H0 is written at escape and freeze (an owner-only write
 of a header word, in an amendment of ADR-015 §5.2), layout **11** and an ADR-001 amendment; an
@@ -773,16 +867,13 @@ reference stays valid across their work whatever it holds; level one recycles on
 not reach, and a Rust local holding a reference is covered by the rooted-locals rule at GC points
 (the allocation sites' lent roots) or is the domain's own `scratch`. Level two's handshakes are at
 polls. The moving collector is the forced collection, today's. So **the rule "no oop in a Rust local
-across a GC point" remains exactly as sufficient as it is today, and the risk the brief named as the
-largest does not grow**; what is new is that a dead object's memory can be reused, so a Rust local
-that missed a GC point would read stale memory instead of a stale oop, which the verifier (O.3) and
-the race mode (O.4) must catch, and which is the same defect class as today's.
+across a GC point" remains as sufficient as today**, for the same defect class: a Rust local that
+missed a GC point would read recycled memory, which the verifier (O.3) and the race mode (O.4) must
+catch. Level-one compaction (D.6) runs at a GC point with exactly that rule.
 
-**L.3 How it is kept sound.** The GC-stress hook (`MANYTALK_GC_STRESS=N`) keeps meaning "collect at
-every N-th allocation of each worker": under the concurrent collector the collection is a level-one
-trace of the running domain with **the recycled lines poisoned (filled with a pattern)** so that any
-stale use is seen at once, and every N-th of those a forced one; the debug assertion that a stored
-reference lies in the active space (`set_slot`) stays.
+**L.3 How it is kept sound.** `MANYTALK_GC_STRESS=N` keeps its meaning: under the concurrent
+collector a level-one trace of the running domain, **recycled lines poisoned**, and every N-th of
+those a forced collection; `set_slot`'s debug assertion stays.
 
 **L.4 The masking rule.** `mask_depth` (cancellation masking) does not touch the attention poll. A
 handshake is answered at the poll wherever it falls; a masked region delays cancellation, never a
@@ -803,8 +894,9 @@ relabels them committed global; an abort discards them, and the next level-two r
 collection reclaims them: §29's "only after affected execution has stopped accessing discarded
 state", the moment today's next collection reads (ADR-019 M: chunks marked at rollback, reclaimed
 after the process dropped its frames). **Level one does not run while a process is inside an
-attempt** (R1, R2): its level-one space waits, the attempt's allocations are global-labelled; A
-later slice may let level one run inside an attempt (U).
+attempt**: `atomicRun` is an unaudited primitive, so its entry freezes the domain by D.2's default,
+its level-one space becoming global (S7); the attempt's allocations are global-labelled. A later
+slice may let level one run inside an attempt (U).
 
 **M.2 Logs and rollback.** Undo entries (targets and old values), redo entries, read-set entries,
 witnesses, the frozen view (`AtomicU64`-held in ADR-020's M), checkpoints and `reserved_failure` are
@@ -817,7 +909,8 @@ since there is no remembered set; during a cycle the slow path shades, with SATB
 pre-reserved, so rollback stays allocation-free (ADR-019 B.7's `NoAllocZone`; R8). A commit's
 write-back of buffered shared values uses the shared path (J.2). A reference into a discarded chunk
 found by the marker is not followed and is counted (today's copy clears it,
-`discarded_refs_cleared`, normally zero).
+`discarded_refs_cleared`, normally zero); **any non-zero count keeps that chunk for the forced
+collection**, which clears such a reference as today (S5).
 
 **M.3 Level 0.** Refused with `--gc=concurrent` until R3 (H.3). In R3: shells (ADR-022 C.2) allocate
 only into attempt-labelled global chunks (M.1), and the owner's operands handed to a shell are
@@ -837,36 +930,27 @@ labelled chunks and frames; "Publication state does not determine liveness" (N.5
 
 **N.1 Weak references and ephemerons are ordinary in both levels.** A weak slot's referent is not
 traced as a strong edge; a level-one trace or a level-two cycle that finds it unreached has proven
-it dead, by the same mark that decides everything else. **Clearing is the one effect the world can
-see, so it is reconciled with the premise this way: the collector does not write the slot. A weak
-read consults the collector's data.** Weak objects (format `Weak`; ephemerons, format `Ephemeron`)
-carry a side `cleared` bit per slot in the collector's tables. The read path of a weak slot (the
-`basicAt:` family for `WeakArray`, `Ephemeron`'s `key` and value reads, which are `instVarAt:` and
-the `PushReceiverVariable` path) **answers `nil` when the slot's `cleared` bit is set**; a store
-into the slot clears the bit. The slot's stale reference is never followed; reflection and the image
-go through the same read; only the forced collection actually writes `nil` into the slots.
+it dead, by the same mark that decides everything else. Clearing is the one effect the world can
+see, so it is reconciled with the premise: **a weak read answers from the collector's data, and the
+collector's write of `nil` comes after every read already answers `nil`**.
 
-**The race between the read and the verdict, resolved.** A weak read that finds no `cleared` bit,
-while its level's trace of that referent is running, must not let a verdict of "dead" stand: a weak
-read during a level-one trace (the domain is stopped: none happens; with a twin, D.5, the read takes
-the slow path) or a level-two cycle **shades the referent** — sets its mark (level two) or marks it
-(twin), pushing it for tracing — before returning it. A verdict sets `cleared` only after the marker
-has drained and, for level two, after a handshake that no shade can be in flight behind (E.2 steps 6
-and 7); a read racing the setting of the bit either sees the bit, or got in before it, in which case
-its shade is in the marker's queue before the final drain and the referent survives this cycle (it
-is marked), and a cleared bit set by mistake is impossible because the verdict tests the mark after
-the drain. A referent's **memory is recycled only after its slot's `cleared` bit is set**, so a
-stale reference in a weak slot never names reused memory through the read path.
+- **Level one** (the domain stopped): the trace writes `nil` into the domain's own weak slots whose
+  plain level-one referents it did not reach; no reader exists. A referent that is global or escaped
+  waits for level two. Ephemerons by D.4's fixpoint.
+- **Level two.** During a cycle a weak read (the `basicAt:` family for `WeakArray`, `instVarAt:` and
+  `PushReceiverVariable` for an `Ephemeron`'s named slots, with a format test in the engaged twins
+  while a cycle is on, J.1) **shades its referent into the worker's log** before its worker's fourth
+  handshake. After that handshake the read answers from the marks, waiting for `marks_final`; from
+  then on an unmarked referent is dead and the read answers `nil` (E.2 step 7). **No reader shades
+  after its own handshake, so the frozen marks cannot change under a verdict (S1).** The marker then
+  CASes `nil` into the proven-dead slots before recycling (S2), so no raw reader, shading of an old
+  value, undo entry or the copier ever meets a stale slot naming reused memory; the raw readers of
+  weak formats (`shallowCopy`, transfer walks) go through the same read (R1.5 audits them).
 
-**Ephemerons** are traced in the same cycles, the indexed fixpoint of ADR-023 D.1 in the marker's
-own queue (a key's mark releases its value): their `key` read is the weak read above. Weak objects
-that ADR-023 B.2 keeps strong (tag 1, region 0, a shared region's, a lent region's, an owner inside
-an attempt) are simply traced strongly by the policy (`CollectionHooks::weak_policy`), asked for
-each tag during marking. Weak objects themselves hold their referents' mark status for the next
-cycle, no stale marks being read. Level one covers weak objects of its own domain over its own
-referents; a weak object whose referent is global waits for level two. A referent reached by neither
-is `cleared` at whichever level proves it first, level two seeing weak objects in level-one chunks
-through the domains' root scans.
+A weak object in level-one space is reached by level two through its domain's root scan; a referent
+reached by neither is cleared at whichever level proves it first. Weak objects ADR-023 B.2 holds
+strongly (tag 1, region 0, a shared region's, a lent region's, an owner inside an attempt) are
+traced strongly by `CollectionHooks::weak_policy`, asked per tag as the marker visits.
 
 **N.2 The tag census.** `CollectionHooks::census_limit`'s proof asks "no live object carries this
 tag". Level two's marking notes every marked object's tag (reading H1, as today's copy does); the
@@ -875,10 +959,11 @@ allocation, so the proof holds at settlement (step 7): **the census is an ordina
 cycle**, reissue under the tables' write lock with a per-worker cache-flush handshake (as the
 retirement needs today). A tag shortage starts a cycle (F.1).
 
-**N.3 The weak symbol table.** Symbols are global (D.1); the table's array is a weak object of the
-runtime: its treatment is N.1's, the cycle settling it, the compaction of the array remaining the
-forced collection's (in the meantime dropped entries read as `nil` slots behind `SIZE`, for which
-`find_symbol` and `intern` skip them; a slice-level change).
+**N.3 The weak symbol table.** Symbols are global (D.1). The array is a runtime table that today's
+copy treats as weak; level one and level two hold it strongly, and only the forced collection
+compacts it (ADR-023 D.3): **the one place weak-on-allocations treatment stays with the forced
+collection**, because a compaction `find_symbol`'s binary search could see is not worth a second
+mechanism (S15), and a Symbol's dead entry costs only its bytes until then.
 
 **N.4 Idle actors.** The ledger's ephemeron roots (ADR-023 D.4) are settled in the cycle's step 7:
 an idle record whose `reference` is unmarked at settlement, still `is_collectable` under its lock,
@@ -907,7 +992,8 @@ domain with a partition of *work*, which §29.1's text anticipates and does not 
 - **I1 (confinement; D.2).** A plain level-one object of a domain is referenced only from the
   domain's frames, rooted locals, level-one objects and records; an escaped object's referents are
   escaped or global.
-- **I2 (no mover).** Only the forced collection moves an object.
+- **I2 (no mover).** Only the forced collection moves an object, and level-one compaction moves
+  plain level-one objects of a context on hold (D.6), never during a cycle.
 - **I3 (snapshot).** Every object reachable at a cycle's snapshot is marked by the cycle's end, or
   allocated after it (black).
 - **I4 (reclaim).** A line is reused only when no reference to any object in it can exist: level one
@@ -922,12 +1008,12 @@ storage, its worker alone), the marker's reads (relaxed atomic loads of global a
 the mark bitmaps, the kind table and the SATB buffers; §2 gains **H11**, the level-two handshake
 (release by the requester, acquire by the worker at its poll, per worker, never stopping another, a
 `HELD` slot answered by the requester). §3.3's sequentially consistent shared cells and the
-versioned protocol are untouched. **Publication on arm64**: a marker that reads a reference to a
-recently allocated global object must see its initialised words; in the engaged path the allocator's
-publication of a **global** object carries a store-store fence (`dmb ishst` on arm64, nothing on
-x86-64) before the object's reference can reach a global holder or a root; a level-one allocation
-needs none, the marker not following those, and an escape carries the one fence before its object
-can be reached by the marker. WS-R2.1 puts it where a cycle needs it and P8.3 prices it.
+versioned protocol are untouched. **Publication on arm64**: the marker must see a global object's
+initialised words; the engaged allocator's publication of a **global** object carries a store-store
+fence (`dmb ishst` on arm64, nothing on x86-64) before its reference can reach a holder or a root; a
+level-one allocation needs none, the marker not following those, and an escape carries the one fence
+before its object can be reached by the marker. WS-R2.1 puts it where a cycle needs it and P8.3
+prices it.
 
 **O.2 A model check, where it earns its place** (precedents: `level0_model`, `level0_chain_model`,
 `family_model`; stateright, ADR-007's dev-dependency).
@@ -940,7 +1026,9 @@ its worker's scan (R4 a); a domain running when the walk passes and parked befor
 message moved between an unscanned and a scanned root without its shade, a `RootOop` skipped (R4 c);
 a level-one chunk reused as global in the cycle (R4 d); a freeze during a cycle without its scan;
 termination before a buffer's flush; a line recycled before settlement; a weak read that does not
-shade; a `cleared` bit set before the drain.
+shade, or shades after its own fourth handshake; a slot left stale past recycling; a worker's
+current hole freed at step 8; an object escaped after the hybrid's end recycled by the filter (S4
+c); a compaction during a cycle, or one that misses a frame or the log.
 
 **O.3 The heap verifier.** `MANYTALK_GC_VERIFY=1`, also a debug-build mode: at the end of every
 level-one trace and level-two cycle a full walk of the heap: every reference points at a valid
@@ -1047,6 +1135,9 @@ A barrier charges every mutator something. This record's position, after the rev
    literal arrays today. Shared code is published under H7 (ADR-015).
 7. **The poll answer** for a compiled frame includes flipping its store test's shading state (via
    the per-worker handshake), which the compiled store test reads as data, never as patched code.
+8. **Weak reads and primitive freezes.** A compiled read of a weak or ephemeron slot goes through
+   the weak read (N.1); a compiled send of a primitive whose registry row is `Freeze` freezes the
+   domain first (D.2).
 
 ### T. M10's obligations (item 15): what this design must not preclude
 
@@ -1060,21 +1151,19 @@ Nothing here is built. M10's own design records its use of the forced stop.
 
 ### U. The measurement and the keep rules (item 16)
 
-**U.1 The method** is ADR-028 L.3's: the release machine (D39 binds there), a quiet machine, the
-measuring lock, medians of 5 (the HOLD protocol), each change at L0 and L1
-(`-C metadata=placement-1`), the base and the change alternating run by run where the bench takes
-two builds, each table naming its commit, binary and command; the not-engaged rows at five
-placements (R). New rows: `gc_costs --only level1` (level-one pause, lines recycled per domain, the
-census's yield), `level2` (handshake wait, cycle length, marker CPU, occupancy), `fragmentation`
-(waste by line size, hole sizes, forced rate on long runs) and P8.2's `realistic`. `RESULTS.md`
-sections "ManyTalk 0.4: the concurrent collector" (no baseline name, ADR-022 G.1's rule).
+**U.1 The method** is ADR-028 L.3's on the release machine (D39 binds there), the not-engaged rows
+at five placements (R). New rows: `gc_costs --only level1` (level-one pause with and without
+compaction, lines recycled per domain, the census's yield), `level2` (handshake wait, cycle length,
+marker CPU, occupancy), `fragmentation` (waste by line size, hole sizes, forced rate on long runs)
+and P8.2's `realistic`. `RESULTS.md` sections "ManyTalk 0.4: the concurrent collector" (no baseline
+name, ADR-022 G.1's rule).
 
 **U.2 The keep rule, per stage** (fixed now, in ADR-026 A.1's form; each threshold is at both
 layouts).
 
 | Stage | Kept when | Guards (not engaged, `--gc=stw`) |
 |---|---|---|
-| R1 (level one) | W3's callbacks at 15 workers pause share ≤ 0.4 × `stw`'s; W2 and W4 at 15 workers no slower than `stw` beyond the spread; level-one pause ≤ 1 ms at the 99.9th percentile (open question 5); the engaged costs within the owner's limit (open question 7) | `Plain`'s listing shows no added instructions; the guard rows at five placements within open question 8's tolerance |
+| R1 (level one) | W3's callbacks at 15 workers pause share ≤ 0.4 × `stw`'s; W2 and W4 at 15 workers no slower than `stw` beyond the spread; level-one pause ≤ 1 ms at the 99.9th percentile (open question 5), compaction's included, its jitter on W2 and W3 read (D.6); the engaged costs within the owner's limit (open question 7) | `Plain`'s listing shows no added instructions; the guard rows at five placements within open question 8's tolerance |
 | R2 (level two) | no forced collection in steady state on W2, W3, W5, W8; W7 within open question 6; each worker's handshake wait ≤ 200 µs at the 99th percentile; the marker's CPU ≤ 1 core-equivalent while running; T re-read (B.4) | as R1 |
 | R3 (transactions, Level 0) | `tx_costs --only plain,rollback` and `level0_costs`' rows under the concurrent collector within 1.10 × of `stw`'s (a judgement: attempts add their own costs and the collector should not add a tenth); the stage-7 and stage-8 gates' forms pass (X.2) | as R1 |
 | R4 (default and release) | the engagement rule's T measured on the machines of B.4; D39's three checks hold under `--gc=stw`; if the default becomes `auto` the owner reads them also under `auto` | as R1 |
@@ -1114,8 +1203,8 @@ their paths. **Stream P**: benches and spikes (B.2, U), `RESULTS.md`. **Stream D
 
 | Round | Slices (size) | Exit |
 |---|---|---|
-| **E, the evidence** | WS-P8.1 census (M), P8.2 realistic heaps (S–M), P8.3 barrier spike (S), P8.5 parallel copy prototype (S–M, branch), in parallel; then, **gated on P8.1's rows**, P8.4 the level-one prototype (L, branch) | B.3's table read by the integrator and put to the owner (with open questions 1 to 9) |
-| **R1, level one** (after the owner's go) | WS-R1.0 vocabulary (the flag, `RuntimeDiagnostics collector`, the statement's fact, usage errors; S); R1.1 the kind table, line maps, holes and the hole allocator, the chunk pool (M–L); R1.2 the level-one trace and recycling (M); R1.3 the escape catalog: the registry column and its audit, freeze, the escape walk, `write_ref` (L); R1.4 the engaged twins of `Plain` and `InAttempt`, the store test (M); R1.5 weak references and ephemerons in level one: `cleared` bits, the weak read (M); WS-D10.1 verifier, race mode, `collector_model` (M); WS-D10.2 `gc_diff.py`, gate forms (S); WS-R1.R the review; WS-P8.6 the keep rows, C.3's reading | U's R1 rule; C.3 |
+| **E, the evidence** | WS-P8.1 census (M), P8.2 realistic heaps (S–M), P8.3 barrier spike and P8.3b fault-cost spike (S), P8.5 parallel copy prototype (S–M, branch), in parallel; then, **gated on P8.1's rows**, P8.4 the level-one prototype (L, branch) | B.3's table read by the integrator and put to the owner (with open questions 1 to 9) |
+| **R1, level one** (after the owner's go) | WS-R1.0 vocabulary (the flag, `RuntimeDiagnostics collector`, the statement's fact, usage errors; S); R1.1 the kind table, line maps, holes and the hole allocator, the chunk pool (M–L); R1.2 the level-one trace, recycling, the live bound and compaction (M–L); R1.3 the escape catalog: the registry column and its audit, freeze, the escape walk, `write_ref` (L); R1.4 the engaged twins of `Plain` and `InAttempt`, the store test (M); R1.5 weak references and ephemerons in level one, the weak read (M); WS-D10.1 verifier, race mode, `collector_model` (M); WS-D10.2 `gc_diff.py`, gate forms (S); WS-R1.R the review; WS-P8.6 the keep rows, C.3's reading | U's R1 rule; C.3 |
 | **R2, level two** | WS-R2.0 the `RootOop` conversion (M); R2.1 the cycle, handshakes, stamps, marking (L); R2.2 recycling in the global space (M); R2.3 the shading in every store path; settlement: weak, ephemeron, census, idle actors, `L1X` lines (L); WS-D10.3 model and verifier for the cycle (S); WS-R2.R the review; WS-P8.7 keep rows, the second low-core T | U's R2 rule |
 | **R3, transactions and Level 0** | WS-R3.1 attempts under the collector, `InAttempt` engaged in full, level one around attempts (M); R3.2 Level 0's three modes engaged, the `--level0` refusal lifted (L); WS-D10.4 the Level 0 forms (S); WS-R3.R the review; WS-P8.8 | U's R3 rule |
 | **R4, the default and the release** | WS-P8.9 the 0.4 baseline (S–M); WS-H6 documents (M); the owner's answer to open question 4; both release gates (X) | R's and D39's rows; acceptance |
@@ -1234,7 +1323,7 @@ each use.
 - **ADR-019, -020, -022, -028**: M.1 to M.3's rules (attempts, labels and rollback; §29's
   reclamation under a non-moving heap).
 - **ADR-023**: under the concurrent collector the weak treatment is applied by the cycles of both
-  levels with the `cleared` side bits (N.1), `nil` written only by the forced collection.
+  levels: the reads answer from the marks, and the `nil` is written after they do (N.1).
 - **ADR-024/-026/-027**: no change (I.5).
 - **`docs/engine-plan.md`** section 6's R rows and "Questions R0 puts to the owner" replaced by W
   and the open questions below.
@@ -1260,14 +1349,18 @@ each use.
    worker's handshake wait ≤ 200 µs at the 99th; no stop of the world but a forced collection (U).
 6. **How often a forced collection may happen.** *Recommended*: never in steady state on W2, W3, W5,
    W8; on W7 at most one per minute of a long run and under 1 % of its time (F.4).
-7. **What coupling is acceptable, and what it may cost** (J.1, R). *Recommended*: J.1's list: a
-   one-byte store test, cycle-only shading, per-worker handshakes, `RootOop` shading, a weak read
-   that consults the collector's data; its cost at most 3 % on `interp` and 5 % on the reference
-   suite where engaged.
+7. **What coupling is acceptable, and what it may cost** (J.1's full list, S9; R). *Recommended*:
+   J.1's list as it stands, the fault-time OS form judged on P8.3b's numbers, level one not
+   decoupled until a twin exists; its cost at most 3 % on `interp` and 5 % on the reference suite
+   where engaged.
 8. **The tolerance not engaged** (R, J.4). *Recommended*: a shift of at most 1 % of the
    median-of-five on `interp`'s geometric mean and the reference suite, measured by ADR-029 G.2's
    five placements, with the listing showing no added instructions; above it, explained.
 9. **Versions.** *Recommended*: 0.4.0 at R4 (X.1).
+10. **Level two alone** (the owner's question, read with the census): a strictly cycle-only
+    coupling, no store test outside a cycle, against level one's yield. *Recommended*: decide with
+    P8.1's numbers; if level one's yield is at the census's thresholds, two levels; otherwise level
+    two alone.
 
 **Defaults this record takes without asking** (they can change at the slice that reads the numbers):
 the level-one budget of 256 KiB; the line size of 128 bytes; a level-two cycle's occupancy trigger
@@ -1280,26 +1373,24 @@ this record's expectations.*
 ## Review and revision (2026-11-10)
 
 An independent review of the first version (commit 9d256449) found five blocking and nine major
-findings; the integrator accepted them all (`plans/r/review-findings.md`). The owner's governing
-idea of 11:01 then replaced the copying level one by a non-moving one, which dissolved several
-findings. Their disposition:
+findings, all accepted (`plans/r/review-findings.md`); the owner's governing idea of 11:01 then
+replaced the copying level one by a non-moving one. Disposition: R1 and R2 by D.1's default-global
+routing, D.2's default `Freeze` and `Context` classified; R3 dissolved (nothing is copied, no new GC
+points); R4 (a) to (d) in E.2 with `collector_model`'s seeded defects; R5 withdrawn (J.4, R, open
+question 8); R6 J.2's table; R7, R8, R9 mostly dissolved (nothing moves: L.1, D.4, M.2, I.2); R10 N;
+R11 B.3; R12 X.2; R13 E.5 and E.2; R14 S; R15 D.5 and open question 2; R16 J.3; R17 E.2's trigger,
+N.5, H.3.
 
-| Finding | Disposition |
-|---|---|
-| R1 (I1 false: runtime holders, `Tag::RUNTIME`, `Collect` results, `SafeCallable`, `binding_snapshot`) | D.1's default-global routing, D.2's default-`Freeze` on every unaudited Rust path; I1 restated |
-| R2 (initialising writes, `Context`) | D.1 classifies `Context` as level one; D.3 exempts only a holder known level one; S.2 |
-| R3 (copy-out at non-GC points) | **dissolved**: nothing is copied; escape is a non-allocating walk or a freeze, no new GC points |
-| R4 (a) to (d) (the snapshot) | E.2 steps 1, 2, 4, 5; the model and O.2's seeded defects cover each |
-| R5 (flag-off claim) | withdrawn; J.4, R: the aim, what is measured, five placements, open question 8 |
-| R6 (inventory) | J.2's full table, counted without tests and comments |
-| R7 (level-one roots, caches) | **mostly dissolved**: level one reads through a read-only visitor and nothing moves, so no cache is emptied (L.1) |
-| R8 (allocation failure inside level one, settlement, rollback) | **mostly dissolved**: no promotion, no remembered set; settlement's escape is allocation-free (D.4); SATB buffers pre-reserved; rollback stays inside `NoAllocZone` (M.2) |
-| R9 (chunk claims) | **mostly dissolved**: the chunk table stays append-only, recycling inside chunks (I.2); kinds, granule alignment, the pool's caches |
-| R10 (complete-pass work) | N: weak references, ephemerons, the census and idle actors settle in ordinary cycles (the owner's "no special treatment") |
-| R11 (the stop rule) | B.3: each number argued or called a judgement; freezes counted; W8; `y` for level two; P8.4 sized L and gated; T re-read at R2's end |
-| R12 (the gate gap) | X.2: parallel `restricted` and `broad` kept under `stw` until R3, at the cost stated |
-| R13 (marker, idle workers) | E.5: the marker a `WorkerSlot`; E.2 step 1's idle answer; F.2 resets the SATB buffers |
-| R14 (section S) | S rewritten (S.2, S.3, S.6, the slow path) |
-| R15 (twins) | D.5 and open question 2 ask it plainly, threads first |
-| R16 (layout) | J.3: decided by the spike's number, not asked |
-| R17 (minor) | E.2's trigger stated as a new rule; N.5's ID table; H.3's `auto` with `--level0` |
+## Second review and revision (2026-11-10)
+
+A second review of the revised record (commit 71278ef2) found five blocking and ten further
+findings, all accepted (`plans/r/review-findings-2.md`); the owner's 11:19 and 11:28 inputs arrived
+with them. S1: frozen marks and `marks_final` (E.2 step 7, N.1). S2: the marker writes `nil` into
+dead weak slots before recycling; no `cleared` bits (K.1). S3: level-one ephemeron fixpoint; the
+escape walk follows weak slots (D.4, D.2). S4: `L1X` filtered only, holes retired at the fourth
+handshake, an escape marks until recycling ends. S5: `discarded` labels reset, the marker's count
+keeps a chunk (E.2 step 8, F.2, M.2). S6: the live bound. S7: `write_ref`/`RootOop::set` test the
+value's kind; `atomicRun` freezes (M.1). S8: `RootOop` is the type of a shared structure's `trace`,
+so an unconverted `Oop` no longer compiles; R2.1's audit stated as a rule (no walk writes). S9:
+J.1's full list. S10, S11, S12 (P8.3b), S13, S14, S15 as noted in their sections. The owner's 11:28
+compaction: D.6.
