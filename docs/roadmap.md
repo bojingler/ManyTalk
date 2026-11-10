@@ -2396,6 +2396,7 @@ release".
   build: a census first (WS-P7.1), an eager prototype only for levers it leaves open (WS-P7.4),
   then, only if confirmed, deferred references in owned heap slots with block-value candidates
   and a sliding window, and owned reads, for which a design amendment comes first.
+  The census (WS-P7.1, 2026-11-10) closed no lever, so the eager prototype decides all five.
 - **Level 0 inside transactions** (not started; ADR-028 M rows 1d and 2): speculation inside
   transactions, with the finer recovery of closed children behind whole-outer-attempt retry.
 - **A platform round** (not started; ADR-028 M rows 3b and 4a to 4c): on Windows the workers spread

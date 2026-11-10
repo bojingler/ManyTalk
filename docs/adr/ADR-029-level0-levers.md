@@ -1225,3 +1225,22 @@ decides every lever, as A.3 said beforehand it probably would.
   other program agrees to the step between runs.
 - The measuring binary's report names no method for the no-record sends; the 147 were named by a
   scratch diagnostic, not committed.
+
+## The first go/no-go: the integrator's reading of the census (2026-11-10)
+
+A.3's rule, fixed by D79, closes no lever: its value is at least 2.15 on the suite and 4.67 on the
+soak's selection against 1.10, as A.3 said it probably would. **Stage 2 (WS-P7.4) decides all five
+levers.** Two readings the census's numbers called for, neither of which touches a threshold:
+
+- **A.4's controls** are stage 2's to hold "within 1.1× of 1×". The census over-admits by design (a
+  result a temporary carries counts for every lever), so `inject:into:` reads `heap-blocks` at an `f`
+  of 0.988. That number is the measure of how loose a census ceiling is, not of what the lever could
+  do, and A.3's rule reads the verdict programs alone. A.4's "both" is read as: reported by the
+  census, held to its figure by stage 2.
+- **K row 6.** The row's own case, a method classified with no predictor record, is 0.32 % of the
+  suite's candidacies, 0.09 % of the soak's and none of the fixpoint's, below the 1 % bar. On the
+  kernel doits it is the same 147 sends of `OrderedCollection >> at:`, which a doit of the prelude
+  alone also shows: start-up, not the kernels' work. **No fix slice follows.** The other case, a record
+  replaced by another method's after classification (2.79 % of the suite's candidacies, 18.58 % of
+  the fixpoint's), is outside the row's wording and is recorded for any later predictor work; a
+  lost record only runs a send inline.
