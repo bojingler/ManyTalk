@@ -66,7 +66,18 @@
 //!   no threshold. `--b32-iterations N` raises grid B's 32-byte cell (see [`ladder_cells`]). The
 //!   owner's widening of 2026-11-10 adds `--grid t`, the heap axis's full range past `run`'s step
 //!   budget, and `--grid c`, a star of single properties around one base cell (what survives, a
-//!   retained live heap, an escape), [`LadderForm`].
+//!   retained live heap, an escape), [`LadderForm`]. Since slice WS-P8.1a (ADR-031 H row 2, I.2,
+//!   J.1, E step 3) rung 2, one reference store per iteration into an aged holder
+//!   (`LadderForm::Holder`), beside rung 1's same cell in the same round: `--grid a2` (today's
+//!   threshold rule; the reference executor, 1 and 15 workers) and `--grid b2` (`--heap-limit 64M`
+//!   and `512M`; the reference executor and 15 workers), its own disassembly check; and the
+//!   census (`--manytalk-census PATH`, the measuring build `gc-census`; `--census-only on` skips
+//!   the timed and `gc-log` runs): each cell and executor run at its iterations and at none, the
+//!   loop's own counts per iteration and per step, the stores by kind and the loads by holder;
+//!   with `--timed FILE[,FILE]` (earlier outputs of this section, their `raw:` lines) E step 3's
+//!   derived figure, labelled so: the census's rates per second of the mutator's own time times
+//!   WS-P8.3's tight-loop cost per operation, form by form and state by state. `--grid` takes the
+//!   letters (`ab`) or a list (`a2,b2,c`).
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -873,6 +884,10 @@ enum LadderForm {
     SharedCell,
     /// An escape: each iteration a `future` allocates the buffer and answers a value made from it.
     FutureResult,
+    /// Rung 2 (ADR-031 H row 2; slice WS-P8.1a): G.1's loop plus one reference store per
+    /// iteration, `holder at: 1 put: buffer`, into an `Array` allocated before the loop and aged by
+    /// one collection (`RuntimeDiagnostics collectGarbage`), its text as the brief fixes it.
+    Holder,
 }
 
 /// A cell of the grids (ADR-031 G.3): the buffer's size, the iterations, the heap limit of grid
@@ -924,6 +939,7 @@ impl LadderCell {
             LadderForm::Retained { mib } => format!("retained {mib} MiB"),
             LadderForm::SharedCell => "escape: shared cell".to_string(),
             LadderForm::FutureResult => "escape: a future's result".to_string(),
+            LadderForm::Holder => "rung 2: a store into an aged holder".to_string(),
         }
     }
 
@@ -950,7 +966,17 @@ struct LadderGrids {
     t: Vec<LadderCell>,
     /// Grid C: the star around one base cell.
     c: Vec<LadderCell>,
+    /// Grid A2 (slice WS-P8.1a): rung 2 beside rung 1, cell by cell, under today's threshold rule.
+    a2: Vec<LadderCell>,
+    /// Grid B2: the same pairs held at two heap limits.
+    b2: Vec<LadderCell>,
 }
+
+/// Grids A2 and B2's cells (the brief of slice WS-P8.1a, fixed before any reading): buffer bytes
+/// and iterations.
+const LADDER_RUNG2_CELLS: [(u64, u64); 3] = [(32, 2_000_000), (1024, 2_000_000), (65_536, 200_000)];
+/// Grid B2's heap limits, MiB.
+const LADDER_RUNG2_LIMITS: [u64; 2] = [64, 512];
 
 /// Grid C's base cell (the integrator's message of 2026-11-10 15:40): 1 024 bytes, 3 000 000
 /// iterations, held at 1 024 MiB, so that the 500 MiB retained heap fits and the threshold rule
@@ -971,7 +997,14 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
             .map(|l| l.split(',').filter_map(|w| w.parse().ok()).collect())
             .unwrap_or_else(|| default.to_vec())
     };
+    // `--grid ab` (letters, the original form) or a list `--grid a2,b2,c`.
     let grid = args.option("grid").unwrap_or("ab");
+    let names: Vec<String> = if grid.contains(',') || grid.contains('2') {
+        grid.split(',').map(str::to_string).collect()
+    } else {
+        grid.chars().map(String::from).collect()
+    };
+    let wants = |g: &str| names.iter().any(|n| n == g);
     let buffers = list("buffers", &LADDER_BUFFERS);
     let iterations = list("iterations", &LADDER_ITERATIONS);
     let limits = list("limits", &LADDER_LIMITS);
@@ -982,7 +1015,7 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
         form: LadderForm::Doit,
     };
     let mut a = Vec::new();
-    if grid.contains('a') {
+    if wants("a") {
         for &bytes in &buffers {
             for &n in &iterations {
                 let cell = doit(bytes, n, None);
@@ -993,7 +1026,7 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
         }
     }
     let mut b = Vec::new();
-    if grid.contains('b') {
+    if wants("b") {
         for &limit in &limits {
             for &(bytes, n) in &[(32, b32_iterations), (1024, 2_000_000), (65_536, 200_000)] {
                 if buffers.contains(&bytes) {
@@ -1003,7 +1036,7 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
         }
     }
     let mut t = Vec::new();
-    if grid.contains('t') {
+    if wants("t") {
         let forked = |iterations: u64, limit| LadderCell {
             bytes: 32,
             iterations: args.scaled(iterations),
@@ -1020,7 +1053,7 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
         t.push(doit(1024, args.scaled(2_200_000), Some(2048)));
     }
     let mut c = Vec::new();
-    if grid.contains('c') {
+    if wants("c") {
         let star = |iterations, form| LadderCell {
             bytes: LADDER_C_BYTES,
             iterations,
@@ -1038,7 +1071,30 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
         c.push(star(n, LadderForm::SharedCell));
         c.push(star(LADDER_C_FUTURE_ITERATIONS, LadderForm::FutureResult));
     }
-    LadderGrids { a, b, t, c }
+    // Rung 2 beside rung 1's same cell, in the same round (the brief's control).
+    let pair = |bytes, iterations, limit_mib| {
+        [LadderForm::Doit, LadderForm::Holder].map(|form| LadderCell {
+            bytes,
+            iterations: args.scaled(iterations),
+            limit_mib,
+            form,
+        })
+    };
+    let mut a2 = Vec::new();
+    if wants("a2") {
+        for (bytes, n) in LADDER_RUNG2_CELLS {
+            a2.extend(pair(bytes, n, None));
+        }
+    }
+    let mut b2 = Vec::new();
+    if wants("b2") {
+        for limit in LADDER_RUNG2_LIMITS {
+            for (bytes, n) in LADDER_RUNG2_CELLS {
+                b2.extend(pair(bytes, n, Some(limit)));
+            }
+        }
+    }
+    LadderGrids { a, b, t, c, a2, b2 }
 }
 
 /// The executors of G.3: the reference executor and the parallel executor at `workers`.
@@ -1136,6 +1192,12 @@ fn ladder_doit(cell: LadderCell, control: bool) -> String {
                 "box at: 2 put: 1. (reader value at: 1) = {last} \
                  ifFalse: [ Error signal: 'ladder escape' ]. buffer := nil."
             ),
+        ),
+        LadderForm::Holder => (
+            "iterations var buffer var checksum holder".to_string(),
+            "holder := Array new: 1. RuntimeDiagnostics collectGarbage.".to_string(),
+            format!("{allocate} holder at: 1 put: buffer. {touch} {sum}"),
+            "buffer := nil. holder at: 1 put: nil.".to_string(),
         ),
         LadderForm::FutureResult => (
             "iterations var checksum".to_string(),
@@ -1283,7 +1345,8 @@ type LadderBrackets = Vec<(String, Vec<Bracket>)>;
 
 /// Times every cell over the executors in `runs` rounds (one warm-up pass first), brackets each
 /// cell's round with CPU readings ([`Bracketer`]), and then, under the measuring build, reads the
-/// collections of `log_runs` runs of each cell and executor.
+/// collections of `log_runs` runs of each cell and executor. `controls`: grid A's G.3 control.
+#[allow(clippy::too_many_arguments)]
 fn ladder_measure(
     cli: &Cli,
     log_binary: Option<&Path>,
@@ -1292,6 +1355,7 @@ fn ladder_measure(
     args: &Args,
     log_runs: usize,
     scratch: &Path,
+    controls: bool,
 ) -> (Vec<LadderResult>, LadderBrackets, Bracketer) {
     let mut br = Bracketer::from_args(args);
     let runs = args.runs;
@@ -1299,8 +1363,9 @@ fn ladder_measure(
         LadderRun::from_values(&cli.run(&cell.flags(executor), &ladder_doit(cell, control)))
     };
     // G.3: the control belongs to grid A (it separates the loop's own time from allocation; the
-    // loop's own time does not depend on the heap limit).
-    let has_control = |cell: LadderCell| cell.limit_mib.is_none() && cell.form == LadderForm::Doit;
+    // loop's own time does not depend on the heap limit). Grids A2 and B2 have rung 1 for theirs.
+    let has_control =
+        |cell: LadderCell| controls && cell.limit_mib.is_none() && cell.form == LadderForm::Doit;
     // The warm-up pass over every doit, then the rounds.
     for &cell in cells {
         for &e in executors {
@@ -1492,20 +1557,24 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
     }
 }
 
-/// G.2's disassembly check (ADR-031): the sample's doit compiled as `manytalk run` compiles it —
-/// the loop inlined (no `createBlock` and no `to:do:` send), no context ever materialised
+/// G.2's disassembly check (ADR-031), for rung 1's doit (`LadderForm::Doit`) or rung 2's
+/// (`LadderForm::Holder`, H row 2): the sample's doit compiled as `manytalk run` compiles it — the
+/// loop inlined (no `createBlock` and no `to:do:` send), no context ever materialised
 /// (`pushThisContext` absent and no outer-temporary access, so the frame's temporaries stay on the
-/// stack, `Process::temp_location`), no reference store into the heap (none of the
-/// receiver-variable, outer-temporary or global stores; `at:put:` is a send to `ByteBuffer`'s
-/// primitive writing a byte). Prints the disassembly and panics when any of it does not hold.
-fn ladder_disassembly_check() {
+/// stack, `Process::temp_location`), no reference store into the heap by a bytecode (none of the
+/// receiver-variable, outer-temporary or global stores): rung 1's `at:put:` is a send to
+/// `ByteBuffer`'s primitive writing a byte, and rung 2's one heap reference store is the `at:put:`
+/// send to its holder, whose primitive (`basicAtPut`) stores the buffer — the doit's `at:put:`
+/// sends are counted (rung 1: one; rung 2: two in the loop and the teardown's). Prints the
+/// disassembly and panics when any of it does not hold.
+fn ladder_disassembly_check(form: LadderForm) {
     use mt_bytecode::Instruction;
     use mt_compiler::{ClassContext, PermissiveGlobals, compile_doit_source, disassemble_method};
     let cell = LadderCell {
         bytes: 32,
         iterations: 20_000,
         limit_mib: None,
-        form: LadderForm::Doit,
+        form,
     };
     let source = ladder_doit(cell, false);
     let method = compile_doit_source(
@@ -1546,19 +1615,383 @@ fn ladder_disassembly_check() {
         !text.contains("#to:do:"),
         "G.2: a real send of to:do: (the loop not inlined):\n{text}"
     );
+    let at_puts = text
+        .lines()
+        .filter(|l| l.contains(" send ") && l.trim_end().ends_with("; #at:put:"))
+        .count();
+    let wanted = if form == LadderForm::Holder { 3 } else { 1 };
+    assert_eq!(
+        at_puts, wanted,
+        "the doit's `at:put:` sends (rung 2: the holder's in the loop and the teardown's, and the \
+         buffer's):\n{text}"
+    );
     println!(
-        "G.2's disassembly check of the doit (the sample of {} bytes × {} iterations; `run --eval` compiles it the same way): no `createBlock`, no `pushThisContext`, no outer-temporary access, no store to a receiver variable or a global; every store ({stores_temps}) a stack temporary (`popStoreTemporary` or `popBindTemporary`); no `to:do:` send: the loop is inlined and its frame's temporaries are stack slots (`Process::temp_location`).",
-        cell.bytes, cell.iterations
+        "G.2's disassembly check of the doit ({}; the sample of {} bytes × {} iterations; `run --eval` compiles it the same way): no `createBlock`, no `pushThisContext`, no outer-temporary access, no store to a receiver variable or a global; every store ({stores_temps}) a stack temporary (`popStoreTemporary` or `popBindTemporary`); no `to:do:` send: the loop is inlined and its frame's temporaries are stack slots (`Process::temp_location`); {at_puts} `at:put:` send(s).",
+        cell.sample(),
+        cell.bytes,
+        cell.iterations
     );
     println!("\n```text\n{text}```");
 }
 
+// ------------------------------------------------------------------------------------------
+// The census over the ladder's samples (ADR-031 I.2, J.1, E step 3; slice WS-P8.1a)
+// ------------------------------------------------------------------------------------------
+
+/// One census report's counters ([`mt_heap`]'s `gc_census` format): the `totals` fields under
+/// their names, every `load`, `store` and `unit` line's count under its text without the count.
+fn parse_census(text: &str) -> std::collections::BTreeMap<String, f64> {
+    let mut counts = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        match fields.get(1) {
+            Some(&"totals") => {
+                for f in &fields[2..] {
+                    if let Some((k, v)) = f.split_once('=') {
+                        counts.insert(k.to_string(), v.parse().unwrap_or(f64::NAN));
+                    }
+                }
+            }
+            Some(&("load" | "store" | "unit")) => {
+                if let Some((n, rest)) = fields.split_last()
+                    && let Some(n) = n.strip_prefix("n=").and_then(|v| v.parse::<f64>().ok())
+                {
+                    *counts.entry(rest[1..].join(" ")).or_insert(0.0) += n;
+                }
+            }
+            _ => {}
+        }
+    }
+    counts
+}
+
+/// A sample's census: the loop's own counts, the run at the cell's iterations less the same run at
+/// none, which removes the session's start, the doit's compilation and the sample's setup (a
+/// retained heap, a holder), every count an exact difference.
+struct CensusRow {
+    cell: LadderCell,
+    executor: Option<u32>,
+    loop_counts: std::collections::BTreeMap<String, f64>,
+}
+
+impl CensusRow {
+    fn get(&self, key: &str) -> f64 {
+        self.loop_counts.get(key).copied().unwrap_or(0.0)
+    }
+
+    fn per_iteration(&self, key: &str) -> f64 {
+        self.get(key) / self.cell.iterations as f64
+    }
+
+    /// The counts of the lines whose text begins with `prefix`, summed.
+    fn sum(&self, prefix: &str, filter: impl Fn(&str) -> bool) -> f64 {
+        self.loop_counts
+            .iter()
+            .filter(|(k, _)| k.starts_with(prefix) && filter(k))
+            .map(|(_, v)| v)
+            .sum()
+    }
+}
+
+/// Runs the census binary on `cell` under `executor` at `iterations`: its report's counters.
+fn census_run(
+    census: &Path,
+    image: &Path,
+    cell: LadderCell,
+    executor: Option<u32>,
+    iterations: u64,
+    file: &Path,
+) -> std::collections::BTreeMap<String, f64> {
+    let cell = LadderCell { iterations, ..cell };
+    let doit = ladder_doit(cell, false);
+    let _ = std::fs::remove_file(file);
+    let mut run = Doit::new(census, &doit).0;
+    run.command()
+        .arg("run")
+        .arg("--image")
+        .arg(image)
+        .args(cell.flags(executor))
+        .arg("--eval")
+        .arg(&doit)
+        .env("MANYTALK_GC_CENSUS", file);
+    let out = run.output().expect("gc-census manytalk");
+    assert!(
+        out.status.success(),
+        "the gc-census run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let _ = std::fs::remove_file(file);
+    parse_census(&text)
+}
+
+/// The census of every cell and executor (untimed: no quiet machine needed, never inside a hold).
+fn census_measure(
+    census: &Path,
+    image: &Path,
+    cells: &[LadderCell],
+    executors: &[Option<u32>],
+    scratch: &Path,
+) -> Vec<CensusRow> {
+    std::fs::create_dir_all(scratch).expect("the census scratch directory");
+    let file = scratch.join("census.txt");
+    let mut rows = Vec::new();
+    for &cell in cells {
+        for &e in executors {
+            let full = census_run(census, image, cell, e, cell.iterations, &file);
+            let none = census_run(census, image, cell, e, 0, &file);
+            let mut loop_counts = std::collections::BTreeMap::new();
+            for k in full.keys().chain(none.keys()) {
+                let d = full.get(k).copied().unwrap_or(0.0) - none.get(k).copied().unwrap_or(0.0);
+                if d != 0.0 {
+                    loop_counts.insert(k.clone(), d);
+                }
+            }
+            for (k, v) in &loop_counts {
+                println!("census: {} | {} | {k} | {v}", cell.label(), executor(e));
+            }
+            rows.push(CensusRow {
+                cell,
+                executor: e,
+                loop_counts,
+            });
+        }
+    }
+    rows
+}
+
+/// The census tables of one grid: per sample the rates, the stores by kind and the loads by
+/// holder, every count the loop's own per iteration and the rates per step.
+fn census_tables(grid: &str, rows: &[CensusRow]) {
+    println!(
+        "\n**Grid {grid}: the census per sample (counts only, the loop's own: the run less the same \
+         run at 0 iterations), per iteration and per step.** Stores: of an oop slot, those a \
+         barrier sees (initialising ones apart); loads: of an oop slot, references (`nil` \
+         included) among them; units: byte and word accesses.\n"
+    );
+    println!(
+        "| sample | buffer, B | iterations | heap | executor | steps/it | stores/it (ref) | initialising/it | loads/it (ref) | units/it | objects/it | words/it | stores/step | loads/step | objects/step |"
+    );
+    println!("|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for r in rows {
+        let steps = r.get("steps");
+        let per_step = |k: &str| {
+            if steps > 0.0 {
+                r.get(k) / steps
+            } else {
+                f64::NAN
+            }
+        };
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} ({}) | {} | {} ({}) | {} | {} | {} | {} | {} | {} |",
+            r.cell.sample(),
+            r.cell.bytes,
+            r.cell.iterations,
+            r.cell
+                .limit_mib
+                .map_or("today's rule".to_string(), |l| format!("{l} MiB")),
+            executor(r.executor),
+            f3(r.per_iteration("steps")),
+            f3(r.per_iteration("stores")),
+            f3(r.per_iteration("refstores")),
+            f3(r.per_iteration("initstores")),
+            f3(r.per_iteration("loads")),
+            f3(r.per_iteration("refloads")),
+            f3(r.per_iteration("units")),
+            f3(r.per_iteration("objects")),
+            f3(r.per_iteration("words")),
+            format_args!("{:.5}", per_step("stores")),
+            format_args!("{:.4}", per_step("loads")),
+            format_args!("{:.5}", per_step("objects")),
+        );
+    }
+    println!(
+        "\n**Grid {grid}: stores by kind, per iteration** (holder and value: region/age/allocator; \
+         `init=1` initialising; `old` the word overwritten).\n"
+    );
+    println!("| sample | executor | store | per iteration |");
+    println!("|---|---|---|---:|");
+    for r in rows {
+        for (k, v) in r
+            .loop_counts
+            .iter()
+            .filter(|(k, _)| k.starts_with("store "))
+        {
+            println!(
+                "| {} | {} | `{}` | {} |",
+                r.cell.sample(),
+                executor(r.executor),
+                k.trim_start_matches("store "),
+                f3(v / r.cell.iterations as f64)
+            );
+        }
+    }
+    println!(
+        "\n**Grid {grid}: loads by holder, per iteration** (immediates, references with `nil`).\n"
+    );
+    println!("| sample | executor | path and holder | immediates | references |");
+    println!("|---|---|---|---:|---:|");
+    for r in rows {
+        let mut holders: std::collections::BTreeMap<String, (f64, f64)> = Default::default();
+        for (k, v) in r.loop_counts.iter().filter(|(k, _)| k.starts_with("load ")) {
+            let head = k
+                .trim_start_matches("load ")
+                .split(" value=")
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let e = holders.entry(head).or_default();
+            if k.ends_with("value=imm") {
+                e.0 += v;
+            } else {
+                e.1 += v;
+            }
+        }
+        let n = r.cell.iterations as f64;
+        for (h, (imm, refs)) in holders {
+            println!(
+                "| {} | {} | `{h}` | {} | {} |",
+                r.cell.sample(),
+                executor(r.executor),
+                f3(imm / n),
+                f3(refs / n)
+            );
+        }
+    }
+}
+
+/// WS-P8.3's tight-loop cost per operation, ns, at layout L0 on performance cores
+/// (`spikes/gc-barrier/RESULTS.md`, sections 1, 5.1 and 5.2): the forms and states the brief of
+/// slice WS-P8.1a names, `(name, per store, per load)`; a store-only form has no load cost.
+const SPIKE_FORMS: [(&str, f64, f64); 10] = [
+    ("F clear (`f-off`)", 0.037, 0.0),
+    ("F set, no record (`f-imm`)", 0.874, 0.0),
+    ("F set, record (`f-rec`)", 3.165, 0.0),
+    ("FI clear (`fi-off`)", 0.027, 0.0),
+    ("FI set, old immediate (`fi-imm`)", 0.304, 0.0),
+    ("FI set, record (`fi-rec`)", 3.225, 0.0),
+    ("K, holder L1 (`k-l1`)", 0.155, 0.0),
+    ("K, holder global (`k-global`)", 0.863, 0.0),
+    ("C clear (`c-off`)", 0.147, 0.069),
+    ("C set, not selected (`c-on`)", 0.155, 0.139),
+];
+
+/// The timed rows' medians per sample and executor, read from benches' outputs (`raw:` lines):
+/// `(label, executor) → (mutator's own ms, time in pauses ms)`.
+fn timed_medians(files: &str) -> std::collections::HashMap<(String, String), (f64, f64)> {
+    let mut runs: std::collections::HashMap<(String, String), Vec<(f64, f64)>> = Default::default();
+    for file in files.split(',') {
+        let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("--timed {file}: {e}"));
+        for line in text.lines().filter(|l| l.starts_with("raw: ")) {
+            let parts: Vec<&str> = line.trim_start_matches("raw: ").split(" | ").collect();
+            if parts.len() < 4 {
+                continue;
+            }
+            let field = |key: &str| -> Option<f64> {
+                let w: Vec<&str> = parts[3].split_whitespace().collect();
+                w.iter()
+                    .position(|x| *x == key)
+                    .and_then(|i| w.get(i + 1))
+                    .and_then(|v| v.parse().ok())
+            };
+            if let (Some(elapsed), Some(pause_us)) = (field("elapsed_ms"), field("pause_us")) {
+                runs.entry((parts[0].to_string(), parts[1].to_string()))
+                    .or_default()
+                    .push((elapsed - pause_us / 1e3, pause_us / 1e3));
+            }
+        }
+    }
+    runs.into_iter()
+        .map(|(k, v)| {
+            let mut m: Vec<f64> = v.iter().map(|x| x.0).collect();
+            let mut p: Vec<f64> = v.iter().map(|x| x.1).collect();
+            (k, (median(&mut m), median(&mut p)))
+        })
+        .collect()
+}
+
+/// E step 3's derived figure, labelled so (ADR-031 E step 3; the brief of slice WS-P8.1a): per
+/// sample, the census's stores and loads per second of the mutator's own time (the timed rows'
+/// median elapsed less pauses) times WS-P8.3's tight-loop cost per operation, form by form and
+/// state by state — never blended —, in µs of barrier time per second of the mutator's own time,
+/// beside the sample's time in pauses per second of it.
+fn derived_tables(
+    grid: &str,
+    rows: &[CensusRow],
+    timed: &std::collections::HashMap<(String, String), (f64, f64)>,
+) {
+    println!(
+        "\n**Grid {grid}: derived: the census's rate × the spike's tight-loop cost per operation; \
+         the spike's cheap forms are not resolved in an interpreter (WS-P8.3, section 9).** µs of \
+         barrier time per second of the mutator's own time, each state as if every store (or \
+         access) were in it; the stores are those a barrier sees (initialising ones apart); C counts \
+         every load and store of an oop slot and the byte and word accesses (headers not counted). \
+         Beside it the sample's time in pauses per second of the mutator's own time, and the rates.\n"
+    );
+    let header: Vec<&str> = SPIKE_FORMS.iter().map(|f| f.0).collect();
+    println!(
+        "| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | {} |",
+        header.join(" | ")
+    );
+    println!(
+        "|---|---:|---|---|---:|---:|---:|---:|---:|{}",
+        "---:|".repeat(SPIKE_FORMS.len())
+    );
+    for r in rows {
+        let key = (r.cell.label(), executor(r.executor));
+        let Some(&(mutator_ms, pause_ms)) = timed.get(&key) else {
+            println!(
+                "| {} | {} | {} | {} | (no timed row) |",
+                r.cell.sample(),
+                r.cell.bytes,
+                r.cell
+                    .limit_mib
+                    .map_or("today's rule".to_string(), |l| format!("{l} MiB")),
+                executor(r.executor)
+            );
+            continue;
+        };
+        let secs = mutator_ms / 1e3;
+        let stores = r.get("stores") / secs;
+        let loads = r.get("loads") / secs;
+        let unit_loads = r.sum("unit access=load", |_| true) / secs;
+        let unit_stores = r.sum("unit access=store", |_| true) / secs;
+        let cells: Vec<String> = SPIKE_FORMS
+            .iter()
+            .map(|&(name, per_store, per_load)| {
+                let ns = if name.starts_with('C') {
+                    (stores + unit_stores) * per_store + (loads + unit_loads) * per_load
+                } else {
+                    stores * per_store
+                };
+                f1(ns / 1e3)
+            })
+            .collect();
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            r.cell.sample(),
+            r.cell.bytes,
+            r.cell
+                .limit_mib
+                .map_or("today's rule".to_string(), |l| format!("{l} MiB")),
+            executor(r.executor),
+            f1(mutator_ms),
+            f1(pause_ms / secs),
+            format_args!("{:.3e}", stores),
+            format_args!("{:.3e}", loads),
+            format_args!("{:.3e}", unit_loads + unit_stores),
+            cells.join(" | ")
+        );
+    }
+}
+
 fn ladder(cli: &Cli, args: &Args) {
     let section = Section::start(
-        "the collector study's ladder, rung 1: the owner's buffer loop (ADR-031 G), through `manytalk run`",
+        "the collector study's ladder, rungs 1 and 2: the owner's buffer loop (ADR-031 G) and a store into an aged holder (H row 2), through `manytalk run`",
     );
-    ladder_disassembly_check();
     let log_binary = args.option("manytalk-log").map(Path::new);
+    let census_binary = args.option("manytalk-census").map(Path::new);
+    let census_only = args.option("census-only").is_some_and(|v| v != "off");
     let log_runs: usize = args
         .option("log-runs")
         .and_then(|v| v.parse().ok())
@@ -1568,12 +2001,20 @@ fn ladder(cli: &Cli, args: &Args) {
         .and_then(|v| v.parse().ok())
         .unwrap_or(LADDER_B32_ITERATIONS);
     let grids = ladder_cells(args, b32_iterations);
+    ladder_disassembly_check(LadderForm::Doit);
+    if !grids.a2.is_empty() || !grids.b2.is_empty() {
+        ladder_disassembly_check(LadderForm::Holder);
+    }
     let executors = ladder_executors(args);
     // The rows past the budget are 18 to 36 s each: the reference executor and 15 workers alone;
     // the worker axis at those heaps is read on grid B's 65 536-byte cell. Grid C at 1, 8 and 15
     // workers (the integrator's message of 2026-11-10 15:40).
     let forked_executors = vec![None, Some(15)];
     let star_executors = vec![Some(1), Some(8), Some(15)];
+    // Grid A2 (the brief of slice WS-P8.1a): the reference executor, 1 and 15 workers; grid B2:
+    // the reference executor and 15 workers.
+    let a2_executors = vec![None, Some(1), Some(15)];
+    let b2_executors = vec![None, Some(15)];
     let scratch = PathBuf::from(
         args.option("scratch")
             .map(str::to_string)
@@ -1584,28 +2025,48 @@ fn ladder(cli: &Cli, args: &Args) {
                     .to_string()
             }),
     );
-    if log_binary.is_none() {
+    if log_binary.is_none() && !census_only {
         println!(
             "\n_no `--manytalk-log PATH`: the `gc-log` columns (pause distribution, threshold, words per collection, live) stay empty; the rest is the shipped binary's._\n"
         );
     }
+    let timed = args.option("timed").map(timed_medians);
     for (name, cells, executors) in [
         ("A", &grids.a, &executors),
         ("B", &grids.b, &executors),
         ("T", &grids.t, &forked_executors),
         ("C", &grids.c, &star_executors),
+        ("A2", &grids.a2, &a2_executors),
+        ("B2", &grids.b2, &b2_executors),
     ] {
         if cells.is_empty() {
             continue;
         }
-        let (results, brackets, br) =
-            ladder_measure(cli, log_binary, cells, executors, args, log_runs, &scratch);
-        ladder_table(name, &results);
-        print_brackets(&brackets, &br);
+        if !census_only {
+            let (results, brackets, br) = ladder_measure(
+                cli,
+                log_binary,
+                cells,
+                executors,
+                args,
+                log_runs,
+                &scratch,
+                name == "A",
+            );
+            ladder_table(name, &results);
+            print_brackets(&brackets, &br);
+        }
+        if let Some(census) = census_binary {
+            let rows = census_measure(census, &cli.image, cells, executors, &scratch);
+            census_tables(name, &rows);
+            if let Some(timed) = &timed {
+                derived_tables(name, &rows, timed);
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(&scratch);
     println!(
-        "\nGrids A and B: the reference executor and the parallel executor at {:?}; the rows past the budget (T): the reference executor and 15 workers; grid C: 1, 8 and 15 workers. Medians of {} timed runs, every cell's executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution).",
+        "\nGrids A and B: the reference executor and the parallel executor at {:?}; the rows past the budget (T): the reference executor and 15 workers; grid C: 1, 8 and 15 workers; grid A2: the reference executor, 1 and 15 workers; grid B2: the reference executor and 15 workers. Medians of {} timed runs, every cell's executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution); the census (`--manytalk-census`), where given, one run per cell and executor at its iterations and one at none, untimed.",
         worker_counts(args, &[1, 2, 4, 8, 15]),
         args.runs
     );
