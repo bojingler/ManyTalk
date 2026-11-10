@@ -925,9 +925,9 @@ pub fn run(args: &TestArgs) -> ExitCode {
     };
     let mut session = match Session::open_with(&image, false, &args.runtime) {
         Ok(session) => session,
-        Err(message) => {
-            errln!("manytalk test: {message}");
-            return ExitCode::from(1);
+        Err(error) => {
+            errln!("manytalk test: {error}");
+            return error.exit_code();
         }
     };
     session.warn_if_pre_boot("test");

@@ -57,9 +57,9 @@ pub fn run(args: &RunArgs) -> ExitCode {
     };
     let mut session = match Session::open_with(&image, true, &options) {
         Ok(session) => session,
-        Err(message) => {
-            errln!("manytalk run: {message}");
-            return ExitCode::from(1);
+        Err(error) => {
+            errln!("manytalk run: {error}");
+            return error.exit_code();
         }
     };
     session.warn_if_pre_boot("run");

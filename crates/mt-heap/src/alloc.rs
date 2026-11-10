@@ -135,7 +135,8 @@ impl AllocRequest {
 /// Why an allocation failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocError {
-    /// Even after a collection the request does not fit the reserved semispace.
+    /// Even after a collection the request does not fit the reserved semispace, or the heap limit
+    /// when there is one (ADR-031 J.2).
     OutOfMemory {
         /// Words the request needed, headers included.
         requested_words: usize,
@@ -604,8 +605,9 @@ impl Heap {
     }
 
     /// The slow path of a full space: lead a collection (then the request may use the whole
-    /// reservation) or park through the round another requester leads and retry; out of memory
-    /// only when a collection led here leaves no room.
+    /// reservation, or under a heap limit everything up to the limit, ADR-031 J.2) or park through
+    /// the round another requester leads and retry; out of memory only when a collection led here
+    /// leaves no room.
     #[cold]
     fn reserve_after_collecting(
         &mut self,
@@ -615,7 +617,7 @@ impl Heap {
     ) -> Result<usize, AllocError> {
         loop {
             if self.lead(roots, RoundKind::Collect, Cause::Full, |_, _| ()) {
-                let limit = self.shared.config.max_words;
+                let limit = self.shared.allocation_bound();
                 return self
                     .reserve(total, limit, fi)
                     .ok_or(AllocError::OutOfMemory {

@@ -53,6 +53,14 @@ pub enum ImageError {
     Corrupt(&'static str),
     /// Saving while an attempt is open or undecided (assumption A7: saves happen at quiescence).
     AttemptOpen(AttemptId),
+    /// The heap limit leaves the image no room (ADR-031 J.2): the words it occupies once
+    /// loaded (or, when it does not even fit the reservation, as saved).
+    BelowHeapLimit {
+        /// The heap limit in words.
+        limit_words: usize,
+        /// The words the image needs.
+        image_words: usize,
+    },
 }
 
 impl std::fmt::Display for ImageError {
@@ -63,6 +71,15 @@ impl std::fmt::Display for ImageError {
             ImageError::UnsupportedVersion(v) => write!(f, "unsupported image format version {v}"),
             ImageError::Corrupt(what) => write!(f, "corrupt image: {what}"),
             ImageError::AttemptOpen(a) => write!(f, "cannot save: attempt {} is open", a.0),
+            ImageError::BelowHeapLimit {
+                limit_words,
+                image_words,
+            } => write!(
+                f,
+                "the heap limit of {} bytes is below what the image needs: {} bytes",
+                limit_words * 8,
+                image_words * 8
+            ),
         }
     }
 }
@@ -296,24 +313,29 @@ impl Heap {
         Heap::load_with(bytes, base, HeapConfig::default().max_words)
     }
 
-    /// [`Heap::load`] into a heap made as `config` says — its base, its reservation and its
-    /// semispaces' kind ([`HeapConfig::zeroed_semispaces`]; ADR-027 B.2, the owner's decision D62)
-    /// —, the rest as [`Heap::load_with`] makes it: the initial threshold and the stress mode the
-    /// default's, the hash salt, the ID key and the worker slots the image's. Windows' alone (D69
-    /// question 3 (a)).
-    ///
-    /// It is `load_with` with the semispaces' kind handed in on this thread (the private scope
-    /// `LoadSemispaces`): `load_with`'s body stays one text, the Mac's code as before (ADR-027
-    /// C.7), and reads the kind where it makes the heap.
-    #[cfg(windows)]
-    pub fn load_configured(bytes: &[u8], config: HeapConfig) -> Result<LoadedImage, ImageError> {
-        let _scope = LoadSemispaces::enter(config.zeroed_semispaces);
-        Heap::load_with(bytes, config.base, config.max_words)
-    }
-
     /// [`Heap::load`] into a heap whose semispaces reserve `max_words` words each (the default
     /// reservation is [`HeapConfig::default`]'s; a smaller one is cheaper to create).
     pub fn load_with(bytes: &[u8], base: u64, max_words: usize) -> Result<LoadedImage, ImageError> {
+        Heap::load_configured(
+            bytes,
+            HeapConfig {
+                base,
+                max_words,
+                ..HeapConfig::default()
+            },
+        )
+    }
+
+    /// [`Heap::load`] into a heap made as `config` says — its base, reservation, initial
+    /// threshold and heap limit ([`HeapConfig::limit_words`]; ADR-031 J.2) and, on Windows, its
+    /// semispaces' kind (`HeapConfig::zeroed_semispaces`; ADR-027 B.2, the owner's decision
+    /// D62) —, the hash salt, the ID key and the worker slots being the image's. Every session
+    /// opens through it ([`HeapConfig::default`] without an option).
+    ///
+    /// The threshold is `max(capacity, top × 2)` capped by the reservation, or under a heap limit
+    /// the limit, and an image the limit leaves no room is [`ImageError::BelowHeapLimit`].
+    pub fn load_configured(bytes: &[u8], config: HeapConfig) -> Result<LoadedImage, ImageError> {
+        let base = config.base;
         assert!(
             base != 0 && base & 7 == 0,
             "a heap base is a non-zero multiple of 8"
@@ -493,18 +515,19 @@ impl Heap {
         validate(&words, &chunks, saved_base, nil, roots, &ids)?;
 
         let config = HeapConfig {
-            base,
             hash_salt,
             id_key,
             workers: streams.len() as u32,
-            max_words,
-            // ADR-027 B.2: the semispaces `Heap::load_configured` asked for, on Windows alone.
-            #[cfg(windows)]
-            zeroed_semispaces: LoadSemispaces::zeroed(),
-            ..HeapConfig::default()
+            ..config
         };
         if used >= config.max_words {
-            return Err(ImageError::Corrupt("heap larger than the reservation"));
+            return Err(match config.limit_words {
+                Some(limit_words) => ImageError::BelowHeapLimit {
+                    limit_words,
+                    image_words: used,
+                },
+                None => ImageError::Corrupt("heap larger than the reservation"),
+            });
         }
         let shared = SharedHeap::new(config);
         shared.set_nil(nil);
@@ -545,10 +568,21 @@ impl Heap {
         // ADR-023 D.4: no holder names ephemeron roots among the persisted roots, but the
         // relocation settles any it took, as every collection does.
         collected.ephemeron_roots.settle();
-        let threshold = shared
-            .capacity_words()
-            .max(shared.active_space().top() * 2)
-            .min(shared.config.max_words);
+        let top = shared.active_space().top();
+        // ADR-031 J.2: the limit is the threshold from the start, and must leave the image room.
+        let threshold = match shared.config.limit_words {
+            Some(limit_words) if top >= limit_words => {
+                return Err(ImageError::BelowHeapLimit {
+                    limit_words,
+                    image_words: top,
+                });
+            }
+            Some(limit_words) => limit_words,
+            None => shared
+                .capacity_words()
+                .max(top * 2)
+                .min(shared.config.max_words),
+        };
         shared.threshold.store(threshold, Ordering::Release);
         let mut heap = shared.attach(WorkerId(0));
         heap.state = WorkerState::restore(streams[0]);
@@ -557,42 +591,6 @@ impl Heap {
             roots: persisted.oops,
             meta,
         })
-    }
-}
-
-/// The semispaces' kind of the loads on this thread (ADR-027 B.2; Windows only): zeroed
-/// allocations while a [`Heap::load_configured`] that asked for them runs, the reservation
-/// otherwise. A scope, not a parameter, so that [`Heap::load_with`]'s body — the Mac's code —
-/// stays as it is; the scope's drop restores what it found, a panicking load's too.
-#[cfg(windows)]
-struct LoadSemispaces {
-    outer: bool,
-}
-
-#[cfg(windows)]
-thread_local! {
-    static LOAD_ZEROED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(windows)]
-impl LoadSemispaces {
-    /// The loads on this thread make zeroed semispaces when `zeroed` says so, until the drop.
-    fn enter(zeroed: bool) -> LoadSemispaces {
-        LoadSemispaces {
-            outer: LOAD_ZEROED.replace(zeroed),
-        }
-    }
-
-    /// Whether a load on this thread makes zeroed semispaces.
-    fn zeroed() -> bool {
-        LOAD_ZEROED.get()
-    }
-}
-
-#[cfg(windows)]
-impl Drop for LoadSemispaces {
-    fn drop(&mut self) {
-        LOAD_ZEROED.set(self.outer);
     }
 }
 

@@ -72,6 +72,7 @@ impl Fx {
             // ADR-027 B.2 (D62): Windows' switch, off — the reservation, as before.
             #[cfg(windows)]
             zeroed_semispaces: false,
+            limit_words: None,
         });
         let define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
         let object = define(Format::Pointers, Branch::Identity, 1);

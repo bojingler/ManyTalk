@@ -460,7 +460,13 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         clock: Clock::Monotonic,
         ..args.runtime.clone()
     };
-    let mut session = Session::open_with(&image, false, &options)?;
+    let mut session = match Session::open_with(&image, false, &options) {
+        Ok(session) => session,
+        Err(error) => {
+            errln!("manytalk serve: {error}");
+            return Ok(error.exit_code());
+        }
+    };
     session.warn_if_pre_boot("serve");
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();

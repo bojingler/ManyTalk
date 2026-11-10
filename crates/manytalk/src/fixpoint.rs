@@ -106,9 +106,9 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
     };
     let mut session = match Session::open_with(image, false, &options) {
         Ok(session) => session,
-        Err(message) => {
-            errln!("manytalk verify --fixpoint: {message}");
-            return ExitCode::from(1);
+        Err(error) => {
+            errln!("manytalk verify --fixpoint: {error}");
+            return error.exit_code();
         }
     };
     session.warn_if_pre_boot("verify --fixpoint");

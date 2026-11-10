@@ -50,8 +50,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mt_boot::{
-    BootOptions, ImageView, LiveError, LiveWarning, OpenedImage, compile_doit_into_image,
-    doit_warnings_in_image, image_flags, plan_corpus,
+    BootOptions, ImageView, InspectError, LiveError, LiveWarning, OpenedImage,
+    compile_doit_into_image, doit_warnings_in_image, image_flags, plan_corpus,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::layout::special_objects;
@@ -187,6 +187,11 @@ pub struct RuntimeOptions {
     /// is built on the reservation, as `build` builds it.
     #[cfg(windows)]
     pub zeroed_semispaces: bool,
+    /// `--heap-limit SIZE` in words (ADR-031 J.2, slice WS-K15; `None` by default): the session's
+    /// heap held at SIZE, its GC threshold there from the start and its allocation bounded by it
+    /// ([`RuntimeOptions::heap_config`], `HeapConfig::limit_words`). `run`, `test`, `serve` and
+    /// `verify --fixpoint` load their image so; `build` takes no runtime option.
+    pub heap_limit_words: Option<usize>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -212,6 +217,7 @@ impl Default for RuntimeOptions {
             level0: mt_interp::Level0Form::Off,
             #[cfg(windows)]
             zeroed_semispaces: false,
+            heap_limit_words: None,
             clock: Clock::Virtual,
         }
     }
@@ -226,14 +232,21 @@ impl RuntimeOptions {
         }
     }
 
-    /// The heap a session's image is loaded into on Windows: the default heap, its semispaces as
-    /// [`zeroed_semispaces`](Self::zeroed_semispaces) asks (ADR-027 B.2, D62).
-    #[cfg(windows)]
+    /// The heap a session's image is loaded into: the default heap, held at
+    /// [`heap_limit_words`](Self::heap_limit_words) (ADR-031 J.2) and on Windows its semispaces as
+    /// `zeroed_semispaces` asks (ADR-027 B.2, D62). Without an option, exactly
+    /// `HeapConfig::default()`.
     pub fn heap_config(&self) -> mt_heap::HeapConfig {
-        mt_heap::HeapConfig {
+        let config = match self.heap_limit_words {
+            Some(limit) => mt_heap::HeapConfig::limited(limit),
+            None => mt_heap::HeapConfig::default(),
+        };
+        #[cfg(windows)]
+        let config = mt_heap::HeapConfig {
             zeroed_semispaces: self.zeroed_semispaces,
-            ..mt_heap::HeapConfig::default()
-        }
+            ..config
+        };
+        config
     }
 
     /// Whether the parallel executor runs.
@@ -439,6 +452,28 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     Ok(path)
 }
 
+/// Why [`Session::open_with`] could not open its image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenError {
+    /// What to tell the user, the image named.
+    message: String,
+    /// A usage error (ADR-031 J.2: `--heap-limit` below what the image needs), exit status 2.
+    usage: bool,
+}
+
+impl OpenError {
+    /// The status the command ends with: 2 for a usage error, 1 otherwise.
+    pub fn exit_code(&self) -> std::process::ExitCode {
+        std::process::ExitCode::from(if self.usage { 2 } else { 1 })
+    }
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// A heap with its interpreter, value semantics, host, scheduler and ledger.
 pub struct Session {
     /// The heap.
@@ -589,13 +624,19 @@ impl Session {
         image: &Path,
         echo: bool,
         options: &RuntimeOptions,
-    ) -> Result<Session, String> {
-        #[cfg(not(windows))]
-        let opened = open_image(image).map_err(|e| format!("{}: {e}", image.display()))?;
-        // ADR-027 B.2: on Windows into the heap the options configure (`heap_config`).
-        #[cfg(windows)]
-        let opened = open_image_with(image, options.heap_config())
-            .map_err(|e| format!("{}: {e}", image.display()))?;
+    ) -> Result<Session, OpenError> {
+        let failed = |message: String, usage: bool| OpenError {
+            message: format!("{}: {message}", image.display()),
+            usage,
+        };
+        // Into the heap the options configure (`heap_config`; ADR-027 B.2, ADR-031 J.2).
+        let opened = open_image_with(image, options.heap_config()).map_err(|error| {
+            let usage = matches!(
+                error,
+                InspectError::Image(mt_heap::ImageError::BelowHeapLimit { .. })
+            );
+            failed(error.to_string(), usage)
+        })?;
         let OpenedImage {
             heap,
             values,
@@ -610,7 +651,7 @@ impl Session {
         session
             .interp
             .restore_actors(&session.heap, &roots)
-            .map_err(|e| format!("{}: {e}", image.display()))?;
+            .map_err(|e| failed(e.to_string(), false))?;
         Ok(session)
     }
 
@@ -967,16 +1008,10 @@ impl Session {
     }
 }
 
-// The `placement` build's own; on Windows the image opens into a configured heap (ADR-027 B.2).
+// The `placement` build's own.
 #[cfg(feature = "placement")]
-use crate::placement::Executor;
-#[cfg(all(feature = "placement", not(windows)))]
-use crate::placement::open_image;
-#[cfg(all(feature = "placement", windows))]
-use crate::placement::open_image_with;
-#[cfg(all(not(feature = "placement"), not(windows)))]
-use mt_boot::open_image;
-#[cfg(all(not(feature = "placement"), windows))]
+use crate::placement::{Executor, open_image_with};
+#[cfg(not(feature = "placement"))]
 use mt_boot::open_image_with;
 #[cfg(not(feature = "placement"))]
 use mt_interp::Executor;
