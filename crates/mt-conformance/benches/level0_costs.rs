@@ -113,7 +113,9 @@
 //! - `idle-broad`: `kernels`' rows (100 µs bodies, n = 2, 4, 8, both receivers, 15 workers by
 //!   default) and C.1's `Plain` loop with no candidate taken (`--idle-rows`, `plain` by default)
 //!   over the environment sizes, `broad` against `restricted` in per cent (L.5's rule ii: within
-//!   2 %); `--ways 0` leaves the kernels out and `--idle-rows none` the loop.
+//!   2 %; ADR-029 G.2); `--ways 0` leaves the kernels out and `--idle-rows none` the loop. Its rows
+//!   report µs ([`TimedBy::Micros`]; ADR-029 G.2, G.3, K row 12): the image's one clock counts
+//!   whole milliseconds, so the doit counts clock reads across the tick boundaries around its body.
 //!
 //! On slice M9.0's base `broad` speculates as `restricted` (its chain is WS-L2.1's): each section
 //! says when no chain opened.
@@ -376,6 +378,21 @@ fn doit(bench: &Bench, temps: &str, setup: &str, body: &str, check: &str) -> Str
     doit_with(bench, temps, setup, body, "", check, false)
 }
 
+/// How a doit reads the time around its timed body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimedBy {
+    /// `SystemClock monotonicMillis` around the body: the first answer in ms.
+    Millis,
+    /// A vernier on the same clock, whose reads take about 5 µs (ADR-029 G.2, G.3, K row 12; slice
+    /// WS-P7.2): the image has no finer clock, and giving it one is outside the round (L.2: no
+    /// corpus change). The doit starts at a tick of the clock, having counted the clock's reads
+    /// in one whole tick (`ticks`), and after the body counts the reads until the next tick
+    /// (`rest`): the time is `(ticks of the clock read + 1) * 1000 - (rest * 1000 / ticks)` µs. The
+    /// counting loops are outside the timed body and read no Level 0 count (a clock read is a
+    /// primitive). The first answer is in µs.
+    Micros,
+}
+
 /// [`doit`] with `after` — statements run after the timed loop and its counts, before `check`
 /// (ADR-028 L.1's `recover` and `thrash-broad`: the writer process stopped and joined) — and,
 /// when `chain`, the chain's counts of ADR-028 R.1 answered after N.1's (`CHAIN_COUNTS`; as many
@@ -389,6 +406,39 @@ fn doit_with(
     check: &str,
     chain: bool,
 ) -> String {
+    doit_timed(TimedBy::Millis, bench, temps, setup, body, after, check, chain)
+}
+
+/// [`doit_with`] with the body timed by `timed` ([`TimedBy`]).
+#[allow(clippy::too_many_arguments)]
+fn doit_timed(
+    timed: TimedBy,
+    bench: &Bench,
+    temps: &str,
+    setup: &str,
+    body: &str,
+    after: &str,
+    check: &str,
+    chain: bool,
+) -> String {
+    let (clock_temps, start, stop) = match timed {
+        TimedBy::Millis => (
+            "",
+            "t0 := SystemClock monotonicMillis.",
+            "ms := SystemClock monotonicMillis - t0.",
+        ),
+        TimedBy::Micros => (
+            "e0 e1 e2 var ticks var rest ",
+            "ticks := 0. rest := 0. \
+             e0 := SystemClock monotonicMillis. [ SystemClock monotonicMillis = e0 ] whileTrue. \
+             e1 := SystemClock monotonicMillis. \
+             [ SystemClock monotonicMillis = e1 ] whileTrue: [ ticks := ticks + 1 ]. \
+             t0 := SystemClock monotonicMillis.",
+            "e2 := SystemClock monotonicMillis. \
+             [ SystemClock monotonicMillis = e2 ] whileTrue: [ rest := rest + 1 ]. \
+             ms := (e2 - t0 + 1 * 1000) - (rest * 1000 // (ticks max: 1)).",
+        ),
+    };
     let after = if after.is_empty() {
         String::new()
     } else {
@@ -400,14 +450,14 @@ fn doit_with(
         "(2 to: 15)"
     };
     format!(
-        "| bench z0 z1 t0 ms var idleWaits {temps} | {} {setup} \
+        "| bench z0 z1 t0 ms {clock_temps}var idleWaits {temps} | {} {setup} \
          idleWaits := 0. \
          RuntimeDiagnostics withoutLevelZeroDo: [ \
              [ (RuntimeDiagnostics actors allSatisfy: [ :e | (e at: 3) isNil and: [ (e at: 4) = 0 ] ]) \
                  or: [ idleWaits > 1000000 ] ] whileFalse: [ idleWaits := idleWaits + 1. Processor yield ] ]. \
-         z0 := RuntimeDiagnostics levelZero. t0 := SystemClock monotonicMillis. \
+         z0 := RuntimeDiagnostics levelZero. {start} \
          {body} \
-         ms := SystemClock monotonicMillis - t0. z1 := RuntimeDiagnostics levelZero. \
+         {stop} z1 := RuntimeDiagnostics levelZero. \
          {after}({check}) ifFalse: [ Error signal: 'level0_costs check' ]. \
          {{ ms }} , ({counts} collect: [ :i | (z1 at: i) - (z0 at: i) ])",
         bench.prelude()
@@ -854,13 +904,18 @@ fn bracket_rows<'a>(builds: &[Build], rows: &[Row], m: &'a [Vec<Measured>]) -> V
 
 /// Prints every timed run's CPU bracket of a section (G.2), then the section's summary of them.
 fn print_brackets(rows: &[BracketRow<'_>], br: &Bracketer) {
+    print_brackets_in(rows, br, "ms");
+}
+
+/// [`print_brackets`], the runs' first answer in `unit` (`idle-broad`'s µs: [`TimedBy::Micros`]).
+fn print_brackets_in(rows: &[BracketRow<'_>], br: &Bracketer, unit: &str) {
     let all: Vec<Bracket> = rows.iter().flat_map(|r| r.m.brackets()).collect();
     if !br.enabled {
         println!("\nThe runs were not bracketed (`--brackets off` or `--quick`).");
         return;
     }
     println!(
-        "\nEvery timed run in run order — its time in ms, then its CPU bracket: the total CPU usage (user + sys, the second sample of `top -l 2 -n 0 -s 2`) before / after it, %; `×n` a run that took n tries after a reading of 5 % or more, **bold** a run kept marked:\n"
+        "\nEvery timed run in run order — its time in {unit}, then its CPU bracket: the total CPU usage (user + sys, the second sample of `top -l 2 -n 0 -s 2`) before / after it, %; `×n` a run that took n tries after a reading of 5 % or more, **bold** a run kept marked:\n"
     );
     let names = form_names(rows.first().map_or(2, |r| r.m.runs.len()));
     println!("| row | executor | build | {} |", names.join(" | "));
@@ -1793,12 +1848,23 @@ fn forms_check(builds: &[Build], forms: &[Form]) {
 /// the three times, each form's ratio to the flag off with its range over the paired runs, and
 /// `broad` against `restricted`.
 fn print_forms_table(builds: &[Build], rows: &[Row], m: &[Vec<Measured>], ratio: Ratio) {
+    print_forms_table_in(builds, rows, m, ratio, "ms");
+}
+
+/// [`print_forms_table`], the rows' times in `unit` (`idle-broad`'s µs: [`TimedBy::Micros`]).
+fn print_forms_table_in(
+    builds: &[Build],
+    rows: &[Row],
+    m: &[Vec<Measured>],
+    ratio: Ratio,
+    unit: &str,
+) {
     let name = match ratio {
         Ratio::OnOverOff => "on / off",
         Ratio::SpeedUp => "speed-up, off / on",
     };
     println!(
-        "| row | executor | build | flag off, ms | restricted, ms | broad, ms | restricted: {name} (paired runs) | broad: {name} (paired runs) | broad / restricted, time (paired runs) |"
+        "| row | executor | build | flag off, {unit} | restricted, {unit} | broad, {unit} | restricted: {name} (paired runs) | broad: {name} (paired runs) | broad / restricted, time (paired runs) |"
     );
     println!("|---|---|---|---:|---:|---:|---:|---:|---:|");
     for (r, row) in rows.iter().enumerate() {
@@ -2699,7 +2765,8 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
                 if !shapes.iter().any(|s| s == shape) {
                     continue;
                 }
-                let d = doit_with(
+                let d = doit_timed(
+                    TimedBy::Micros,
                     &bench,
                     "recv expected var s",
                     &format!("recv := {receiver}. expected := recv kernel{n}. s := 0."),
@@ -2722,7 +2789,7 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
     // `--ways 0` leaves the kernels out, `--idle-rows none` the `Plain` loop (a hold's parts).
     let m = measure_forms(builds, &rows, &TRIPLE, args.runs, 0, br);
     if !rows.is_empty() {
-        print_forms_table(builds, &rows, &m, Ratio::SpeedUp);
+        print_forms_table_in(builds, &rows, &m, Ratio::SpeedUp, "µs");
         print_chain_counts(builds, &rows, &m);
     }
     // The Plain loop, as `idle`'s rows, over the environment sizes.
@@ -2759,7 +2826,8 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
     .map(|(_, label, put)| Row {
         label: label.into(),
         workers: None,
-        doit: doit_with(
+        doit: doit_timed(
+            TimedBy::Micros,
             &bench,
             temps,
             setup,
@@ -2789,7 +2857,7 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
             "\nC.1's `Plain` loop under the reference executor, over the environment sizes (`MT_PAD`, E.2's trap):\n"
         );
         println!(
-            "| row | build | environment, bytes | flag off, ms | restricted, ms | broad, ms | restricted − off, % | broad − off, % | **broad − restricted, %** (paired runs) | candidates under broad |"
+            "| row | build | environment, bytes | flag off, µs | restricted, µs | broad, µs | restricted − off, % | broad − off, % | **broad − restricted, %** (paired runs) | candidates under broad |"
         );
         println!("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|");
     }
@@ -2869,9 +2937,9 @@ fn idle_broad(builds: &[Build], args: &Args, br: &mut Bracketer) {
             brackets.push(b);
         }
     }
-    print_brackets(&brackets, br);
+    print_brackets_in(&brackets, br, "µs");
     println!(
-        "\nThe `Level0Chain` mode (B.5) runs only while a chain is open, and no chain opens on these rows: the kernels have no store between their sends, and the `Plain` loop takes no candidate. So `broad`'s cost over `restricted` here is its dispatch's — `run_level0`'s test of the form and of the process's open chain — and is to be within the rows' spread (C.6; L.5's rule ii: within 2 %). The kernels as `kernels`' (G.1), the `Plain` loop as `idle`'s `plain` row (`--idle-rows plain,rejected,pure`), every doit reading the chain's counts too."
+        "\nThe `Level0Chain` mode (B.5) runs only while a chain is open, and no chain opens on these rows: the kernels have no store between their sends, and the `Plain` loop takes no candidate. So `broad`'s cost over `restricted` here is its dispatch's — `run_level0`'s test of the form and of the process's open chain — and is to be within the rows' spread (C.6; L.5's rule ii: within 2 %). The kernels as `kernels`' (G.1), the `Plain` loop as `idle`'s `plain` row (`--idle-rows plain,rejected,pure`), every doit reading the chain's counts too. Every time of this section is in µs (ADR-029 K row 12, slice WS-P7.2): the image has one clock, of whole milliseconds, so the doit starts at a tick of it, having counted its reads over one whole tick, and after the body counts the reads to the next tick (about 190 reads a millisecond here, a resolution of about 5 µs)."
     );
     forms_note(args, args.runs, builds, br);
     s.end();
