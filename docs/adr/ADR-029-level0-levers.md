@@ -1255,3 +1255,83 @@ levers.** Two readings the census's numbers called for, neither of which touches
   replaced by another method's after classification (2.79 % of the suite's candidacies, 18.58 % of
   the fixpoint's), is outside the row's wording and is recorded for any later predictor work; a
   lost record only runs a send inline.
+
+## Implementation notes of slice WS-P7.4 (ADR-029, 2026-11-10)
+
+**The state first.** A.5's calibration reads outcome (1) on the clock of D80: `B1(broad)` is below
+the measured speed-up on all eight rows that have one. So every `r` and verdict of this slice is
+computed on an instrument A.5 calls defective, and the next step is the owner's. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.3: the Level 0 levers' two-stage study",
+stage 2.
+
+**What was built.** The eager prototype of A.5, on the branch `ws-p7.4` (head b1cec493), which never
+merges (D79): the module `mt_interp::level0_eager` (the scenarios, the clock, the holders' shadow,
+the report), hooks in `exec`, `send`, `level0`, `level0_chain`, the executor, `mt-authority`'s
+guarded dispatch and `mt-process` behind the feature `level0-bound`, and `tools/level0_eager.py`. An
+issue returns to the executor, which runs the attempt's shell to completion on the owner's worker,
+the owner lent to the roots and its chain's label closed, before the continuation's next
+instruction. The default build's machine code is main's: `__TEXT,__text` SHA-256 9987f6c5…, 207 444
+lines of `otool`'s dump, equal between b1cec493 and main 972b8d5e and between 01cca539, the commit
+of the measuring binary, and main 23b3e2c5.
+
+**D80's table.** Per primitive its sampled time over its calls, over the time of a plain step, from
+one timed run of each of A.4's programs in the holds of 2026-11-10 (05:53:47 to 06:15:42 and a
+disturbance's restart, 06:20:14 to 06:33:59); a primitive under 3 samples stays one step. The table
+and the rates were committed (2e662635) before any calibration was read, and hold per-primitive
+costs alone. Measuring binary SHA-256 1268bacc…, table aa117d4f…, rates 6ffec5ed….
+
+**Readings of A.5 and departures**, each stated so that a reader can undo it:
+
+1. *`N` at the issue* (the integrator's ruling, 2026-11-10). A.5's "each scenario's admissions" are
+   read as A.2's table, `N` included, tested at the issue in every scenario, `broad` too: a perfect
+   predictor's, and A.3 says a `seen` or `ret` result can gain nothing. Read literally (no `N` test,
+   a switch of the prototype), the doit's own `collect:` is one attempt and shells never issue: K1
+   reads about 0.92 under every lever; K2 reads 0.87 under `broad` and `window` and 4.24 under
+   `heap`.
+2. *`E` at the issue* (the same ruling's principle; the integrator asked that the verdicts also be
+   printed without it). An attempt the eager run found dropped counts as never issued, with no wait
+   and no replay: its frame is restored to the send and its segment popped, before the continuation
+   has moved. The verdict programs are printed four ways: this reading, drops charged in `broad`'s
+   denominator alone, `1/ρ`, and like for like.
+3. *The costs.* `i` and `a` are half of 1.37 µs each; `h`, `i`, `a` and the floor are converted by
+   the program's weighted steps over its timed run; `D` under the floor runs inline on the clock but
+   still holds a table slot in the run.
+4. *Holders.* A store the scenario allows writes the attempt's real result, the attempt having run,
+   and remembers the location in a shadow (object identity hash and physical slot); a read of it is
+   an observation (C.3), and C.4's default-deny applies while one lives. `Array >> at:put:` is not
+   skipped as C.4 would skip it: the send runs with the real value, a few more continuation steps. A
+   callee's soft read of a holder location reads the real value with no dependency: it over-admits.
+5. *Soft guards* read only what the owner's own read would be admitted to (its verdict `Owner` or
+   `Lease`), since a suspended owner's storage must stay a guard for the reference outcome to hold.
+6. *`heap-return`.* A return does not resolve when every live slot issued from the frame up is done
+   in the current code epoch; the root frame's return, a dropped attempt and a stale one go the real
+   way; an accepted slot whose frame has gone is substituted over the whole stack. The frame-pop log
+   of C.9 is not modelled: a stale slot whose frame has gone is not rewound; no run differed from
+   the oracle.
+7. *No Level 0 checkpoint passes* under a scenario: with no predictor the attempts' passes
+   overflowed the trace's Level 0 budget and moved the indices a test reads (`checkpointTrace`), a
+   difference from the oracle that was the prototype's own.
+8. *The cost hint* stays for methods (H.2) and does not apply to blocks (C.5).
+
+**Findings.**
+
+- The sensitivity pass (information only): with `h`, `σ`, `i + a` and the floor all set aside, seven
+  of the eight calibration rows stay below their measured speed-ups: the gap is on the work side.
+  The kernels' weighted rate, 53 steps per µs against 68 for K1 and K2 with Integer bodies alone,
+  says the Float bodies still weigh less in the clock than in time.
+- K5 never issues: every candidacy in its `TaskScope` child is refused at C.1 item 3 (no home
+  region, a default allocation lease), which A.5's `borrowed` does not lift; a variant with
+  `AllocationRequest private` reads the same. The doit realises A.4's K5, so `borrowed`'s "do not
+  build" is A.6's rule on a target the lever cannot reach as C.1 stands.
+- The controls C1 (0.867) and C2 (1.877) fall outside 1.1× under `heap-blocks` and `heap-owned`. A.6
+  has no rule for it; they are limits of those levers' readings. C2's cause fits the counts (504
+  block attempts, about half the work on helpers) and was not traced attempt by attempt.
+- `Conformance-Statement.StagedConformanceTest>>testLevelZeroIsOffByDefaultAndHasOneEntryPoint`'s
+  `29` failed flag-off in every run of this study: a pin WS-K13 left, fixed on main since. It fails
+  alike in the oracle and in every scenario.
+- Like for like, three of the suite's runs are void (one test under `heap-blocks`, five under
+  `owned` and `heap-owned`, the step budget exhausted).
+
+**Not measured.** How `borrowed` does on its own target (above). Elapsed time (A.1). `heap-return`
+with a rewind over a frame that has gone (reading 6). The verdict is not this slice's: the
+denominators disagree and A.5's outcome (1) stands.

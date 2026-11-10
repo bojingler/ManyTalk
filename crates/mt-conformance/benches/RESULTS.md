@@ -26792,6 +26792,219 @@ of the suite's, 0.26 % of the soak's and 18.58 % of the fixpoint's, and 0 on the
 1 % bar is therefore reached by (a) on no corpus program and by (b) on the suite and the fixpoint;
 the fix is a separate slice, not this one's, and which case it answers is the integrator's to read.
 
+### Stage 2, the eager prototype (slice WS-P7.4; ADR-029 A.5, A.6; D79, D80)
+
+**A.5's calibration reads outcome (1) on every row it can compare: `B1(broad)` lies below the
+measured speed-up.** D80's fix, a clock that counts each primitive by its measured cost, narrowed
+the gap and did not close it. A.5 says of this outcome that no number is used until the instrument
+is fixed, and D80 says a failure is reported as it stands. **Every `B1`, `r` and verdict below is
+computed on an instrument A.5 calls defective.** What to do next is the owner's. They are printed
+because the rules ask for them and so that the owner can choose; none of them decides anything.
+
+**The prototype.** Under `--reference --level0=broad` the real Level 0 machinery runs one scenario
+of A.5 per run, each attempt run to completion on its owner before the continuation's next
+instruction, so that a run keeps the reference order and is checked against the flag-off run (a
+test's outcome through `tools/level0_diff.py results` over A.4's common tests, a doit's printed
+result; a difference voids the run). No predictor; the static summary, the cost hint and the operand
+rules stay. The code is the feature `level0-bound` on the branch `ws-p7.4` and never merges (D79);
+its tool is `tools/level0_eager.py`. Every number is a ceiling in steps over a program's work, never
+elapsed time (A.1).
+
+**The clock** (A.5, D80). Per process `c`, advanced by the continuation's steps; at an issue
+`start = max(c + h, next free of 14 helpers)`, `ready = start + D·σ`, `c += i`; at a resolution
+`c = max(c, ready) + a`; an attempt with `D` under the floor runs inline. `B1(L,p) = W(p) / Σ c` and
+`r(L,p) = B1(L,p) / B1(broad,p)`. The costs are A.5's: `h` 7 µs, `i + a` 1.37 µs (taken as half
+each), the floor 15 µs, each converted through the program's own rate, its weighted steps over its
+timed run. σ is 1.087, `Speculative`'s one-worker ratio (`level0_costs --only kernels --executors 1
+--bodies 1000 --ways 2 --shapes class --runs 5`: medians 920 ms off and 1 000 ms on; the first
+hold's reading was 1.091). D80's weight is a primitive's cost in steps beyond its send's one step:
+its sampled time over its calls, divided by the time of a plain step (22.67 ns), over the timed
+runs of all of A.4's programs (399 125 samples, 52.5 s; 248 primitives, 93 with a weight, a
+primitive under 3 samples staying one step). `W`, `c` and `D` all count the weights.
+
+**The readings of A.5 the integrator ruled on**, each applied alike in every scenario, `broad`
+included, and each kept as a switch of the prototype:
+
+- *`N` at the issue.* A scenario admits by A.2's table, as a perfect predictor would, so a send
+  whose next bytecode observes or returns its result (`seen`, `ret`) runs inline. Without this the
+  doit's own `collect:` is issued as one attempt, its whole loop runs in the shell, and shells never
+  issue: the table of the literal reading below shows K1 at about 0.92 under every lever.
+- *`E` at the issue.* An attempt the eager run found dropped counts as never issued: no wait and no
+  replay. The verdict programs are also printed with drops charged (below), since the fixed bar
+  `b(p)` was derived with `broad` as built in the denominator.
+
+**What was run** (the release machine, 2026-11-10). `manytalk` built with `--features level0-bound`
+from a `git archive` of 01cca539 in its own target directory (SHA-256 1268bacc…, image 9cb85ccb…),
+through `tools/level0_eager.py`: the table and the rates first, committed before any calibration
+was read (2e662635 on `ws-p7.4`; `tools/level0_eager_prim_weights.json` aa117d4f…,
+`tools/level0_eager_clock.json` 6ffec5ed…), then each program's flag-off census for `W` and one run
+per scenario. Later commits on the branch are formatting, the tool, the frozen table and a merge of
+main.
+The default build of that branch is byte for byte main's (`__TEXT,__text`, the notes of the slice
+in ADR-029). The timings come from two holds, both lock files, 60 s of quiet readings first:
+05:53:47 to 06:15:42 (timed runs from 06:10:23) and, a disturbance's restart, 06:20:14 to 06:33:59.
+Marks: in the first hold eight programs read 5 % or more on both attempts (a load not of this
+slice's, from 06:12:34) and were repeated in the second, where one of them, `segment` n = 8, s = 10,
+read high again and keeps its marked run (a row without a measured value). Six of σ's ten runs in
+the second hold are marked; the first hold's ratio agrees within 0.4 %.
+
+**Calibration** (A.5, D80's clock), against WS-P6.3's measured speed-ups of `broad` on 15 workers.
+The columns after `measured / B1` are one sensitivity pass the integrator asked for, information
+only: `B1(broad)` with each overhead set aside in turn, then all four together, on the same frozen
+table and rates.
+
+| row | measured | B1(broad) | measured / B1 | h = 0 | σ = 1 | i + a = 0 | floor = 0 | all four | all four reach measured |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| kernels n = 2, class | 1.73× | 1.34 | 1.29 | 1.40 | 1.44 | 1.35 | 1.32 | 1.53 | no |
+| kernels n = 2, instance | 1.72× | 1.34 | 1.28 | 1.40 | 1.44 | 1.35 | 1.32 | 1.53 | no |
+| kernels n = 4, class | 3.08× | 2.45 | 1.26 | 2.55 | 2.61 | 2.48 | 2.38 | 2.78 | no |
+| kernels n = 4, instance | 3.08× | 2.45 | 1.26 | 2.55 | 2.61 | 2.48 | 2.38 | 2.78 | no |
+| kernels n = 8, class | 5.68× | 4.06 | 1.40 | 4.22 | 4.30 | 4.17 | 3.86 | 4.61 | no |
+| kernels n = 8, instance | 4.88× | 4.07 | 1.20 | 4.22 | 4.30 | 4.17 | 3.86 | 4.61 | no |
+| segment n = 4, s = 1 | 3.05× | 2.63 | 1.16 | 2.74 | 2.83 | 2.67 | 2.60 | 3.02 | no |
+| segment n = 8, s = 1 | 4.84× | 4.54 | 1.07 | 4.73 | 4.84 | 4.67 | 4.39 | 5.22 | yes |
+
+**Outcome (1), as it stands.** `B1(broad)` is below the measured speed-up on all eight rows
+(`measured / B1` 1.07 to 1.40; before D80's weights, on development constants, 1.25 to 1.68 on seven
+rows). With all four overheads set aside, seven of the eight rows stay below: the gap is on the work
+side (`W`, or the conversion of steps to time), not in the overheads. What is known of it, neither
+part adjusted for: the kernels' weighted rate (53 steps per µs) is below that of K1 and K2 (68),
+whose bodies are Integer alone, so that the Float bodies still weigh less in the clock than in
+time; and a collection counts for nothing (A.1). Rows without a measured value, for information:
+
+| row (no measured value in WS-P6.3) | B1(broad) |
+|---|---:|
+| segment-4-10 | 2.58 |
+| segment-8-10 | 4.19 |
+| workload-1 | 1.07 |
+| workload-2 | 1.15 |
+| workload-3 | 1.09 |
+| workload-4 | 1.15 |
+| workload-5 | 1.07 |
+
+**The targets** (A.4), `r` against `broad` on each lever's own program, under the `E` reading:
+
+| target | lever | B1(broad) | B1(lever) | r | issues | holders | soft reads | check |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| K1 `collect` | heap-blocks | 0.999 | 4.169 | 4.17 | 809 | 800 | 0 | ok |
+| K2 `to:do:` store | heap | 0.999 | 4.245 | 4.25 | 809 | 800 | 0 | ok |
+| K3 owned `collect` | heap-owned | 0.998 | 3.691 | 3.70 | 828 | 802 | 9,519 | ok |
+| K4 owned 4-way | owned | 0.999 | 2.580 | 2.58 | 10,167 | 0 | 41,328 | ok |
+| K4 owned 8-way | owned | 0.999 | 4.601 | 4.61 | 10,201 | 0 | 46,834 | ok |
+| K5 borrowed | borrowed | 1.000 | 1.000 | 1.00 | 87 | 0 | 0 | ok |
+
+K5 reads 1.00 because no send of it is ever issued: every candidacy in the `TaskScope` child is
+refused at C.1 item 3 (the child has no home region and a default allocation lease), which A.5's
+`borrowed` scenario does not lift. The doit realises A.4's K5; a variant with `AllocationRequest
+private`, for information, reads the same. The prototype therefore cannot say how the lever would
+do on its own target as C.1 stands: `do not build` below follows A.6's rule from that reading.
+
+**The controls** (A.4: within 1.1× of 1×). C3 holds everywhere, and C1 and C2 hold in every
+scenario but `heap-blocks` and `heap-owned`, where C1 reads 0.867 and C2 1.877 (1.876 under
+`heap-owned`). A.6 has no rule for a failing control, so neither changes a verdict; both are stated
+limits of K1 and K3's levers. C1: a fold's result is carried by a temporary, which A.2's `temp`
+admits, so each attempt pays σ and the hand-off with no overlap. C2: `select:`'s block is attempted
+per element and the half its predicate rejects write nothing, so those attempts complete (504 block
+attempts and about half the work on helpers fit that; it was not traced attempt by attempt). There
+the `E` reading works as a per-element oracle, which no real predictor is.
+
+**The verdict programs**, every scenario, under the `E` reading:
+
+| program | W (weighted) | scenario | Σc | B1 | r | attempts over the floor | under the floor | dropped at the issue | advances | holders | soft reads |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| suite | 1,390,106,195 | broad | 1,423,715,678 | 0.976 | 1.000 | 31,736 | 542,853 | 135,159 | 0 | 0 | 0 |
+| suite | 1,390,106,195 | window | 1,423,750,554 | 0.976 | 1.000 | 31,736 | 542,857 | 135,159 | 0 | 0 | 0 |
+| suite | 1,390,106,195 | heap | 1,425,042,176 | 0.975 | 0.999 | 32,084 | 546,312 | 134,771 | 242 | 2,362 | 0 |
+| suite | 1,390,106,195 | heap-blocks | 1,425,819,996 | 0.975 | 0.999 | 40,640 | 1,205,988 | 1,671,014 | 24,995 | 13,246 | 0 |
+| suite | 1,390,106,195 | heap-return | 1,425,969,867 | 0.975 | 0.998 | 32,043 | 546,189 | 134,806 | 242 | 2,362 | 0 |
+| suite | 1,390,106,195 | owned | 1,461,599,193 | 0.951 | 0.974 | 78,361 | 1,252,279 | 1,192,212 | 0 | 0 | 29,296,233 |
+| suite | 1,390,106,195 | owned-window | 1,460,089,754 | 0.952 | 0.975 | 78,226 | 1,256,389 | 1,192,204 | 452 | 0 | 29,324,376 |
+| suite | 1,390,106,195 | heap-owned | 1,457,035,419 | 0.954 | 0.977 | 82,863 | 1,720,803 | 2,695,836 | 13,289 | 10,167 | 27,639,453 |
+| suite | 1,390,106,195 | borrowed | 1,425,726,324 | 0.975 | 0.999 | 31,747 | 542,836 | 135,224 | 0 | 0 | 4,162 |
+| soak | 84,638,231 | broad | 103,087,510 | 0.821 | 1.000 | 4,038 | 23,366 | 13,636 | 0 | 0 | 0 |
+| soak | 84,638,231 | window | 103,087,510 | 0.821 | 1.000 | 4,038 | 23,366 | 13,636 | 0 | 0 | 0 |
+| soak | 84,638,231 | heap | 102,759,304 | 0.824 | 1.003 | 4,110 | 23,835 | 13,647 | 0 | 72 | 0 |
+| soak | 84,638,231 | heap-blocks | 103,470,780 | 0.818 | 0.996 | 4,155 | 86,252 | 407,738 | 2,679 | 1,091 | 0 |
+| soak | 84,638,231 | heap-return | 102,759,276 | 0.824 | 1.003 | 4,110 | 23,835 | 13,647 | 0 | 72 | 0 |
+| soak | 84,638,231 | owned | 103,885,148 | 0.815 | 0.992 | 4,337 | 56,837 | 41,505 | 0 | 0 | 388,159 |
+| soak | 84,638,231 | owned-window | 103,885,153 | 0.815 | 0.992 | 4,337 | 56,842 | 41,506 | 4 | 0 | 388,159 |
+| soak | 84,638,231 | heap-owned | 104,944,978 | 0.807 | 0.982 | 4,414 | 147,740 | 253,425 | 2,137 | 604 | 821,047 |
+| soak | 84,638,231 | borrowed | 103,163,100 | 0.820 | 0.999 | 4,048 | 23,396 | 13,697 | 0 | 0 | 4,162 |
+
+The check against the oracle voids none of these runs. **The verdicts by A.6**, on an instrument
+A.5 calls defective, with `B1(broad)` on the verdict programs taken four ways, none chosen (the
+integrator's condition; `b(p) = 1.10·ρ(p)·1.15`). *Drops charged* is denominator only: its
+numerators keep the `E` reading, so its "confirm"s come from the denominator alone. *Like for like*
+charges each scenario's own drops on both sides; three of its suite runs are void, one test
+(`heap-blocks`) or five (`owned`, `heap-owned`) exhausting the step budget. The verdict differs
+between the denominators, so A.6's outcome for `heap`, `heap-blocks` and `heap-owned` is the
+owner's to read.
+
+| program | B1(broad): E reading | drops charged | 1/rho | bar b(p) |
+|---|---:|---:|---:|---:|
+| suite | 0.976 | 0.692 | 0.917 | 1.38 |
+| soak | 0.821 | 0.780 | 0.694 | 1.82 |
+
+**Denominator: E reading**
+
+| lever | targets r | suite r (bar) | soak r (bar) | verdict |
+|---|---|---|---|---|
+| heap | k2-store: 4.25 | 1.00 (1.38) | 1.00 (1.82) | the owner's: deferred (D79) |
+| heap-blocks | k1-collect: 4.17 | 1.00 (1.38) | 1.00 (1.82) | the owner's: deferred (D79) |
+| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 0.97 (1.38) | 0.99 (1.82) | the owner's: deferred (D79) |
+| heap-owned | k3-owned-collect: 3.70 | 0.98 (1.38) | 0.98 (1.82) | the owner's: deferred (D79) |
+| borrowed | k5-borrowed: 1.00 | 1.00 (1.38) | 1.00 (1.82) | do not build |
+
+**Denominator: drops charged (denominator only: the numerators keep the E reading)**
+
+| lever | targets r | suite r (bar) | soak r (bar) | verdict |
+|---|---|---|---|---|
+| heap | k2-store: 4.25 | 1.41 (1.38) | 1.06 (1.82) | confirm |
+| heap-blocks | k1-collect: 4.17 | 1.41 (1.38) | 1.05 (1.82) | confirm |
+| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 1.38 (1.38) | 1.04 (1.82) | the owner's: deferred (D79) |
+| heap-owned | k3-owned-collect: 3.70 | 1.38 (1.38) | 1.03 (1.82) | confirm |
+| borrowed | k5-borrowed: 1.00 | 1.41 (1.38) | 1.05 (1.82) | do not build |
+
+**Denominator: 1/rho**
+
+| lever | targets r | suite r (bar) | soak r (bar) | verdict |
+|---|---|---|---|---|
+| heap | k2-store: 4.25 | 1.06 (1.38) | 1.19 (1.82) | the owner's: deferred (D79) |
+| heap-blocks | k1-collect: 4.17 | 1.06 (1.38) | 1.18 (1.82) | the owner's: deferred (D79) |
+| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 1.04 (1.38) | 1.17 (1.82) | the owner's: deferred (D79) |
+| heap-owned | k3-owned-collect: 3.70 | 1.04 (1.38) | 1.16 (1.82) | the owner's: deferred (D79) |
+| borrowed | k5-borrowed: 1.00 | 1.06 (1.38) | 1.18 (1.82) | do not build |
+
+**Denominator: like for like (each scenario's own drops charged, numerator and denominator)**
+
+| lever | targets r | suite r (bar) | soak r (bar) | verdict |
+|---|---|---|---|---|
+| heap | k2-store: 4.25 | 1.00 (1.38) | 1.00 (1.82) | the owner's: deferred (D79) |
+| heap-blocks | k1-collect: 4.17 | 0.43 (1.38) VOID | 0.19 (1.82) | no verdict (a run differs from the oracle: void) |
+| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 0.38 (1.38) VOID | 0.89 (1.82) | no verdict (a run differs from the oracle: void) |
+| heap-owned | k3-owned-collect: 3.70 | 0.23 (1.38) VOID | 0.19 (1.82) | no verdict (a run differs from the oracle: void) |
+| borrowed | k5-borrowed: 1.00 | 1.00 (1.38) | 1.00 (1.82) | do not build |
+
+Marginal rule (A.6): a lever added to another, r(L) / r(base) >= 1.05 on a program:
+
+- heap-owned over heap-blocks: k3-owned-collect 3.70, k4-owned-4 2.58, k4-owned-8 4.61
+- owned-window over owned: none reaches 1.05×
+
+**The literal reading of A.5** (no `N` test at the issue), for comparison, on the same clock. The
+`N` test decides K1; on K2 it moves only the denominator, the loop standing in the doit's own
+frame:
+
+| program | scenario | B1 literal | B1 with the N test |
+|---|---|---:|---:|
+| k1-collect | broad | 0.921 | 0.999 |
+| k1-collect | window | 0.921 | 0.999 |
+| k1-collect | heap | 0.921 | 0.999 |
+| k1-collect | heap-blocks | 0.921 | 4.169 |
+| k2-store | broad | 0.867 | 0.999 |
+| k2-store | window | 0.867 | 0.999 |
+| k2-store | heap | 4.236 | 4.245 |
+| k2-store | heap-blocks | 4.235 | 4.245 |
+
 ## Commands
 
 ```
