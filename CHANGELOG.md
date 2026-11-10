@@ -37,6 +37,11 @@ from 0.1.0 on.
   over `--level0=broad` on the kernels made for them and about 1× on the suite and the soak; the
   model's calibration failed, so these are information, not verdicts. The levers stay deferred to
   a re-measurement on a larger corpus, which begins by fixing the calibration.
+- The execution engine's next steps planned (the owner's decision D82; `docs/engine-plan.md`): the
+  project's references to a JIT gathered, what a JIT and a concurrent collector must honour, what
+  waits for them, new work streams R and J, and the order: the concurrent collector first, its
+  design round next on the owner's word, then the JIT. The Level 0 idle costs are read again in the
+  tuning steps after both and are no longer a condition of the next release. Documentation only.
 
 ### Changed
 

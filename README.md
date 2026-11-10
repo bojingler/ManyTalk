@@ -194,6 +194,8 @@ directory you do not trust.
   executable class with its narrative
 - [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately
   lacks, and the deferred bridges
+- [Engine plan](docs/engine-plan.md) — the concurrent collector and the JIT compiler: what is on
+  record, what they must honour and in which order they come
 - [Glossary](docs/glossary.md) — the specification's vocabulary and ManyTalk's
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md)
 

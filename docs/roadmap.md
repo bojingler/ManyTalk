@@ -40,6 +40,7 @@ and the production VM must agree on every row.
 | D79 | ADR-029's five questions (the owner, 2026-11-10: "Fix them now", "Defer and recheck later with larger corpus.", "Keep 2 %, decide later", "As proposed"): the two-stage study's thresholds fixed before any number exists (1); a lever whose own target kernels pay and whose corpus does not is deferred, neither built nor rejected, its numbers kept and re-measured later with a larger corpus (2); the idle limits of 2 % stand, the owner deciding should a release come (3); ManyTalk 0.4.0 if a lever is kept, no release otherwise (4); a kept lever changes `--level0=broad` in place (5) | ADR-029 "Owner decisions (D79, 2026-11-10)" |
 | D80 | The study's calibration failing as fixed (the owner, 2026-11-10: "Weight primitives by cost"): stage 2's clock counts each primitive by its measured cost, from a table taken once; A.4's programs and every threshold stay as D79 fixed them, and the calibration can still fail | ADR-029 "Owner decisions (D80, 2026-11-10)" |
 | D81 | The Level 0 levers' study closed (the owner, 2026-11-10: "We close the study and build nothing. Anyway, the JIT compiler will likely still shift measurements."): stage 2's calibration read A.5's outcome (1) on D80's clock, so its numbers are information; no lever is built, nothing ships, ADR-029 is accepted with the study and "not built" (L.6's off-ramp 2), and the levers stay deferred to a re-measurement on a larger corpus (D79), which begins by fixing the calibration | ADR-029 "Owner decisions (D81, 2026-11-10)" |
+| D82 | The engine's next steps planned (the owner, 2026-11-10, asking that the references to a JIT be consolidated and planned where it best fits, adding that "one other goal still is to have a concurrent GC" and asking the integrator to decide before or after the JIT, and "We then defer idle cost to later tuning steps."): `docs/engine-plan.md` gathers the record; the integrator's decision, the concurrent collector before the JIT, because a compiler bakes in its barrier, allocation path, header bits and frame scanning; new work streams R and J, the collector's design round the next round on the owner's word, ahead of the JIT, Level 0 inside transactions, the platform round's LTO rows and M10; the idle costs read again in the tuning after both and no longer a condition of the next release | [The engine plan](engine-plan.md); ADR-029 "Owner decisions (D82, 2026-11-10)" |
 | D73 | M9 started (the owner, 2026-11-07: "Please go on.", on the integrator's recommendation after 0.2.2's release): M9 Broader Level 0 (stage 8) is the next milestone, its design round first (ADR-028), which also places every follow-up recorded at M8's close (ADR-022, "Verification at M8's close") and in the levers' rounds (ADR-026, ADR-027) in a slice of M9 or defers it with its reason; two of them, the termination sweep reading the producer's child record inside the endpoint slab's lock against ADR-018 D.1's order (WS-K11's notes) and `ActorDiagnosticsTest` failing when it runs a second time in one image (WS-P2.3's notes), a fix slice in M9's first round; the performance questions (WS-L1.7's rows, fat LTO for the Windows build alone, the transaction rows both LTO forms slowed) left to a later round unless the design places them | this row; ADR-028 (to come) |
 | D72 | ADR-027 accepted as built (the owner, 2026-11-07: "Accept and release"): the heap's access path for Windows alone kept with D62's switch, thin and fat LTO not, with the departures in its slices' notes and the amendments made at the merges; the release verified by the release gate over 1000 seeds on the release machine and, from a `git clone`, on the owner's Windows machine; 0.2.2 tagged `v0.2.2` with both archives, replacing 0.2.1's (D45); the round's worktrees and merged branches, and the work directories and transfer folders on the owner's machine, removed after the release. Fat LTO for the Windows build alone (on the owner's machine `interp`'s mean at 0.760 / 0.754 of the base's): "Record for later", an open question for a later round, nothing designed or measured now | ADR-027 "Verification at the release" |
 | D71 | The holds' plan (the owner, 2026-11-06: "E5: 15 holds, ~9.8 h"), after `plan` put the sets with fat LTO's pairs at 24 holds on the owner's Windows machine and 6 on the release machine: on the owner's Windows machine A.1's guard commands at three rounds, the heap's own target rows over the thin group alone, D59's rows at three rounds and the data configurations at L0 alone — 15 holds, about 9.8 hours —; on the release machine the guard rows at three rounds — 5 holds, about 3.3 hours —; the levers' target rows at five rounds, the rules unchanged | ADR-027 "Owner decisions (D71, 2026-11-06)" |
@@ -2403,12 +2404,25 @@ release".
   closed the study (D81): no lever is built, nothing ships, and the levers stay deferred to a
   re-measurement on a larger corpus (D79), which begins by fixing the calibration; a JIT
   compiler is expected to shift these numbers.
-- **Level 0 inside transactions** (not started; ADR-028 M rows 1d and 2): speculation inside
+- **The concurrent collector** (not started; the owner's decision D82; work stream R;
+  [the engine plan](engine-plan.md)): the next round, on the owner's word. Its design first,
+  with pauses on realistic live heaps, candidate barriers priced as compiled code would pay them,
+  and a go/no-go, since §29 does not require it; then the build, the reference executor keeping
+  today's stop-the-world collector.
+- **The JIT compiler** (not started; D82; work stream J; the same plan): after the collector,
+  whose barrier, allocation path and frame scanning it compiles. Its design first, with a
+  measurement of what a compiler could remove and a spike on the release machine; then `Plain`
+  behind a flag, off by default, every other mode interpreted and the reference executor staying
+  the interpreter and the oracle; then Windows, transactions and the Level 0 modes.
+- **Tuning after both** (not started; D60, D79, D81, D82; the plan's section 4): the idle costs, D60's optimisations, the LTO rows and the Level 0 levers'
+  re-measurement on a larger corpus, its calibration fixed first.
+- **Level 0 inside transactions** (not started; after the JIT's first release, the plan's
+  section 5; ADR-028 M rows 1d and 2): speculation inside
   transactions, with the finer recovery of closed children behind whole-outer-attempt retry.
 - **A platform round** (not started; ADR-028 M rows 3b and 4a to 4c): on Windows the workers spread
-  over the processor groups, fat LTO for the Windows build alone, and what LTO did to the release
-  machine's transaction rows.
-- **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
+  over the processor groups, which can go any time, and, after the collector and the JIT (the plan's section 4), fat
+  LTO for the Windows build alone and what LTO did to the release machine's transaction rows.
+- **M10 Extensions** (stage 9; after the JIT's first release, the plan's section 5): replay (§32, including deterministic service completions in
   reference mode, ADR-011), broader native integration, public `become:`, parcels, persisted
   non-quiescent images, Linux VM, debugger edit/restart.
 

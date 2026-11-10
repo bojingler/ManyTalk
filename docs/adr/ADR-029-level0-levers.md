@@ -1453,3 +1453,14 @@ a ceiling of this kind: the prototype, having no predictor, issues attempts that
 | `owned` | 0.298 | 1.42 | 0.401 | 1.67 |
 | `heap-owned` | 0.412 | 1.70 | 0.529 | 2.12 |
 | `borrowed` | 0.096 | 1.11 | 0.290 | 1.41 |
+
+## Owner decisions (D82, 2026-11-10)
+
+The owner, on having the JIT's references consolidated into [a plan](../engine-plan.md): "We then
+defer idle cost to later tuning steps." **G's idle costs are no longer a condition of the next release.**
+`restricted`'s +3.65 % against the limit of 2 % and `broad` against `restricted` on 2 of 12 kernel
+rows (WS-P7.2) are read again in the tuning steps after the concurrent collector and the JIT (the
+plan's section 4). This replaces
+D81's bullet on the idle costs, M.1's clause that the idle-cost decision binds the next release and
+L.6's off-ramp 6. WS-P7.2's reverted fix (746afeff, b366171a) stays in the history as a candidate for
+those steps.
