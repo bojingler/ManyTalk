@@ -187,7 +187,21 @@ fn per_iteration_of(
     tag: &str,
     named: bool,
 ) -> HashMap<String, i64> {
-    let (a, b) = (1_000, 3_000);
+    per_iteration_between(image, doit, tag, named, 1_000, 3_000)
+}
+
+/// [`per_iteration_of`] between `a` and `b` iterations. Rung 10 (slice WS-P8.0e) runs at 1 001 and
+/// 3 001: its sample has the literal 1 000 (a page's size), with which `iterations := 1000` shares
+/// one literal slot, so its doit's method would be a word smaller at 1 000 than at 3 000 (the
+/// test's first run, 2026-11-11 09:21: one word and one store into the young `CompiledMethod`).
+fn per_iteration_between(
+    image: &Path,
+    doit: fn(u64) -> String,
+    tag: &str,
+    named: bool,
+    a: u64,
+    b: u64,
+) -> HashMap<String, i64> {
     let small = census_of(image, &doit(a), &format!("{tag}-{a}"), named);
     let large = census_of(image, &doit(b), &format!("{tag}-{b}"), named);
     let mut d = HashMap::new();
@@ -725,10 +739,14 @@ fn the_census_reproduces_the_hand_count_of_rung_ten() {
         ("calloc class=Array what=objects", 1),
         ("calloc class=Array what=words", 18),
     ];
-    let doit = per_iteration(&image, rung10, "rung10");
+    // 1 001 and 3 001 iterations: no iteration count equal to one of the sample's literals
+    // ([`per_iteration_between`]).
+    let (a, b) = (1_001, 3_001);
+    let doit = per_iteration_between(&image, rung10, "rung10", false, a, b);
     expect(&doit, "rung 10, in the doit's frame", wanted);
-    let forked = per_iteration(&image, rung10_forked, "rung10-forked");
+    let forked = per_iteration_between(&image, rung10_forked, "rung10-forked", false, a, b);
     expect(&forked, "rung 10, forked", wanted);
-    let forked_named = per_iteration_of(&image, rung10_forked, "named-rung10-forked", true);
+    let forked_named =
+        per_iteration_between(&image, rung10_forked, "named-rung10-forked", true, a, b);
     expect(&forked_named, "rung 10, forked, named", named);
 }
