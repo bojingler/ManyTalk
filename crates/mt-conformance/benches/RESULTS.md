@@ -31516,6 +31516,85 @@ It does not say:
 No aggregate is formed across samples or cells, nothing is weighed against a barrier, and no
 threshold or limit is proposed: the owner reads this first (ADR-031 L.2).
 
+## The collector study's parallel copying on a branch (E step 2)
+
+The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
+pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed. ADR-031 E step 2: "If
+parallel copying brings the counted samples within the numbers and the owner accepts a shorter stop
+in place of none: **parallel copying alone**." This section (slice WS-P8.5; ADR-031 K row 6) reads
+whether it can: today's stop-the-world copy, its copy run in parallel by the stopped workers during
+the same stop, as a prototype on a branch that never merges (N), beside main's serial copy in the
+same rounds. It reads; it decides nothing, sets no number and weighs nothing into a verdict.
+
+**Counted (D92): rung 10's three heaps and rung 11's eight programs; main's binary and the unchanged
+form are controls.** Recorded here before any reading of this section, and committed before its
+first hold. The counted samples are rung 10's churn over 128 MiB, 512 MiB and 1 GiB and rung 11's S,
+T1 to T5, F and F1, each read on the prototype's binary at every worker count of its grid. Read in
+the same rounds and not counted: main's shipped binary (the control: its copy is serial at any
+worker count), rung 10's unchanged retained heaps, and rung 11's base `run --eval nil`.
+
+**The prototype** (branch `ws-p8.5`; `mt_heap::gc_par`; the branch's last commit and the binaries'
+hashes below). Under the parallel executor (`--parallel --workers N`) a collection has N copying
+threads, the executor's workers: the leader and every other worker, which joins from where the
+round stopped it — a parked worker from its safepoint's spin, an idle one, which the leader holds,
+from its managed wait, its thread unparked by the leader so that it does not sleep out its 2 ms idle
+slice. Under the reference executor the copy stays today's serial one, unchanged. An object is
+copied once: a thread claims it by a compare-and-swap of its from-space header to a busy mark,
+copies it into a copy chunk of its own and stores the forwarding header; a thread that meets the
+busy mark waits for the forwarding header and takes the winner's copy. Each thread fills copy chunks
+of its own, one open chunk per attempt label as the serial copier keeps one, a thread's chunk the
+serial copy chunk divided by the thread count; at the end the threads' chunks, sorted, are the chunk
+table, a partition of the to-space. The work is scan ranges: whole objects copied and not yet
+scanned (each thread's frontier, Cheney's scan pointer per chunk) and slices of 256 slots of a
+larger pointer object; a busy thread that sees an idle one while the shared pool is empty gives the
+pool the older half of its ranges, or half of its one range; a scan ends when every thread that
+joined it is idle with the pool empty. **The serial rest stays serial**, on the leader, while the
+others wait for the next scan: the roots (the weak policy's reports and the ephemeron roots' naming
+are the leader thread's), the weak policy's decisions, the ephemerons' fixpoint outside the scans,
+the symbol table's compaction, the weak pass, the threads' chunks merged and sorted, the `IdTable`
+rebuilt from the pairs the threads collected and the tag census from the tags they noted. The
+branch's measuring build `gc-log` times each step per collection and names the threads that took
+part (`threads=`, `prep_ns=` to `install_ns=`, after the fixed fields). Windows' reservation arm
+keeps the serial copy. **`MANYTALK_GC_THREADS=N` is a test knob of the branch alone**: any heap gets
+N copying threads, N − 1 of them spawned for each collection, under either executor; the checks
+below use it, no timed cell does (every timed cell: copy threads = workers, the knob unset).
+
+**What is read, fixed before any reading** (the brief of slice WS-P8.5). Every cell runs the
+prototype's shipped binary and main's side by side in the same round, their order alternating by
+round. **Grid P10, rung 10** (WS-P8.0e's forked form): the churn and the unchanged form at 128 MiB,
+512 MiB and 1 GiB, under today's threshold rule and held at about 1.8 times the live set
+(`--heap-limit` 256M, 1G, 2G), each at `--parallel --workers` 1, 4, 8 and 15. **Grid P11, rung
+11** (WS-P8.0d's programs and T1 to T5): S and F at 1, 4, 8 and 15 workers, T1 to T5 and F1 at 15,
+today's rule. Medians of five timed runs (three for a cell over 60 s: F at one worker); three
+`gc-log` runs a cell and build; no census runs.
+
+**The definitions, fixed before any reading, as WS-P8.2's** (so that the two readings judge alike;
+the integrator's ruling of 2026-11-11). Per counted sample, worker count and build, never as one
+aggregate:
+
+- **The longest pause**: the longest of every pause read in the cell's `gc-log` runs, given as the
+  most and as the median of the runs' maxima. *Rung 10*: the loop's, as the sample defines its
+  reading: every loop collection of the `gc-log` runs (the records after the setup's requested
+  collection). **The setup's own `RuntimeDiagnostics collectGarbage`**, before the loop, is shown
+  beside it, marked "setup, not the loop's", and is not counted. At 1 GiB it is the first collection
+  to copy the whole retained heap into its to-space, whose pages no collection had touched (held at
+  2 GiB) or only the setup's smaller collections had (today's rule): in the smoke run 68 to 75 ms
+  and 46 to 55 ms at 8 and 15 threads, against 38 to 55 ms for the loop's — many threads touching
+  fresh pages at once, not root-caused (D75). *Rung 11*: every collection of the `gc-log` runs,
+  whatever its cause.
+- **The time in pauses**, as a share of elapsed. *Rung 10*: the timed runs' own readings around the
+  loop, the median pauses over the median elapsed, each run's share for the range. *Rung 11*: the
+  median of the `gc-log` runs' sums over the timed runs' median elapsed less the start-up base, as
+  WS-P8.0d and WS-P8.2 read it.
+- **Pass or fail** against 50 ms and against 5 %, each number apart, on the prototype's own reading.
+  A cell without a loop collection passes both by the run's length, on a line of its own.
+- **Beside each time in pauses, the collection counts and the threshold first → last**, because the
+  prototype's collections need not be main's (below: the threshold rule reads the to-space's top,
+  and its `busy` growth reads the pause), and **the speed-ups** of the pause per collection: against
+  the prototype at one copying thread and against main at the same worker count.
+- **The serial steps**, per collection from the prototype's `gc-log`: the medians of each, and the
+  serial time, the pause less its parallel scans.
+
 ## Commands
 
 ```
