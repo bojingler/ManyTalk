@@ -30,6 +30,27 @@ fn class(i: u32) -> ClassIndex {
     ClassIndex::new(i).unwrap()
 }
 
+thread_local! {
+    /// The copy threads of every heap this thread's test builds (ADR-032 G.4; [`at_every_count`]).
+    static COPIES: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
+
+/// The copy threads of the heaps the running test builds, created with each heap.
+fn copies() -> u32 {
+    COPIES.with(std::cell::Cell::get)
+}
+
+/// ADR-032 G.4 (slice WS-R1P.1): runs `body` once for each of the release machine's thread counts,
+/// 1, 4, 8 and 15, every heap it builds copying with that many threads, its copy threads created
+/// with it (`mt-heap` reads no environment variable, A.6: the test sets the count).
+fn at_every_count(body: impl Fn()) {
+    for n in [1, 4, 8, 15] {
+        COPIES.with(|c| c.set(n));
+        body();
+    }
+    COPIES.with(|c| c.set(1));
+}
+
 fn heap(seed: u64, workers: u32) -> Heap {
     Heap::new(HeapConfig {
         base: BASE_A,
@@ -37,6 +58,8 @@ fn heap(seed: u64, workers: u32) -> Heap {
         max_words: 1 << 28,
         workers,
         id_key: mix64(seed),
+        copy_threads: copies(),
+        copy_threads_at_live_words: 0,
         ..HeapConfig::default()
     })
 }
@@ -359,14 +382,18 @@ fn fuzz(seed: u64, total: usize, rounds: usize, gc_stress: bool) -> Fuzz {
 
 #[test]
 fn fuzz_10k_graphs() {
-    for seed in 1..=6 {
-        fuzz(seed, 10_000, 8, false);
-    }
+    at_every_count(|| {
+        for seed in 1..=6 {
+            fuzz(seed, 10_000, 8, false);
+        }
+    });
 }
 
 #[test]
 fn fuzz_100k_graph() {
-    fuzz(77, 100_000, 10, false);
+    at_every_count(|| {
+        fuzz(77, 100_000, 10, false);
+    });
 }
 
 #[test]
@@ -387,8 +414,10 @@ fn fuzz_1m_graph() {
 
 #[test]
 fn fuzz_under_gc_stress_collects_at_every_allocation() {
-    let fz = fuzz(5, 1_500, 4, true);
-    assert!(fz.model.len() >= 1_500);
+    at_every_count(|| {
+        let fz = fuzz(5, 1_500, 4, true);
+        assert!(fz.model.len() >= 1_500);
+    });
 }
 
 #[test]
@@ -426,202 +455,212 @@ fn spearman(xs: &[u64], ys: &[u64]) -> f64 {
 
 #[test]
 fn ids_carry_no_allocation_order() {
-    let mut heap = heap(0xC0FFEE, 1);
-    let mut roots = RootSet::new();
-    let (mut order, mut ids) = (Vec::new(), Vec::new());
-    for i in 0..100_000u64 {
-        let r = heap
-            .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 1))
-            .unwrap();
-        roots.push(r);
-        let id = heap.object_id(W0, r).unwrap();
-        assert_eq!(id.reserved(), 0);
-        order.push(i);
-        ids.push(id.raw());
-    }
-    assert_eq!(
-        ids.iter().collect::<HashSet<_>>().len(),
-        ids.len(),
-        "IDs unique"
-    );
-    let rho = spearman(&order, &ids);
-    eprintln!("Spearman rho(allocation order, ID) over 100 k objects = {rho:+.5}");
-    assert!(rho.abs() < 0.05, "Spearman rho = {rho}");
+    at_every_count(|| {
+        let mut heap = heap(0xC0FFEE, 1);
+        let mut roots = RootSet::new();
+        let (mut order, mut ids) = (Vec::new(), Vec::new());
+        for i in 0..100_000u64 {
+            let r = heap
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 1))
+                .unwrap();
+            roots.push(r);
+            let id = heap.object_id(W0, r).unwrap();
+            assert_eq!(id.reserved(), 0);
+            order.push(i);
+            ids.push(id.raw());
+        }
+        assert_eq!(
+            ids.iter().collect::<HashSet<_>>().len(),
+            ids.len(),
+            "IDs unique"
+        );
+        let rho = spearman(&order, &ids);
+        eprintln!("Spearman rho(allocation order, ID) over 100 k objects = {rho:+.5}");
+        assert!(rho.abs() < 0.05, "Spearman rho = {rho}");
+    });
 }
 
 #[test]
 fn exhaustion_is_an_error_not_a_wrap() {
-    let mut heap = heap(42, 2);
-    heap.advance_id_high_water_mark(ObjectId::COUNTER_LIMIT - 1500); // one full block, one short
-    let mut roots = RootSet::new();
-    let mut issued = HashSet::new();
-    for _ in 0..1500 {
-        let r = heap
-            .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 0))
+    at_every_count(|| {
+        let mut heap = heap(42, 2);
+        heap.advance_id_high_water_mark(ObjectId::COUNTER_LIMIT - 1500); // one full block, one short
+        let mut roots = RootSet::new();
+        let mut issued = HashSet::new();
+        for _ in 0..1500 {
+            let r = heap
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 0))
+                .unwrap();
+            roots.push(r);
+            let id = heap.object_id(W0, r).unwrap();
+            assert!(id.reserved() == 0 && issued.insert(id));
+        }
+        let mut other = heap.shared().clone().attach(W1);
+        let r = other
+            .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
             .unwrap();
-        roots.push(r);
-        let id = heap.object_id(W0, r).unwrap();
-        assert!(id.reserved() == 0 && issued.insert(id));
-    }
-    let mut other = heap.shared().clone().attach(W1);
-    let r = other
-        .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
-        .unwrap();
-    assert_eq!(heap.object_id(W0, r), Err(mt_heap::IdExhausted));
-    assert_eq!(
-        other.object_id(W1, r),
-        Err(mt_heap::IdExhausted),
-        "every worker is exhausted"
-    );
-    drop(other);
-    assert_eq!(
-        (
-            heap.id_generator().high_water_mark(),
-            heap.has_id(r),
-            heap.peek_id(r)
-        ),
-        (ObjectId::COUNTER_LIMIT, false, None),
-        "no wrap, no trace"
-    );
-    let existing = roots[7];
-    assert_eq!(
-        heap.object_id(W0, existing),
-        Ok(heap.peek_id(existing).unwrap()),
-        "old IDs still answer"
-    );
+        assert_eq!(heap.object_id(W0, r), Err(mt_heap::IdExhausted));
+        assert_eq!(
+            other.object_id(W1, r),
+            Err(mt_heap::IdExhausted),
+            "every worker is exhausted"
+        );
+        drop(other);
+        assert_eq!(
+            (
+                heap.id_generator().high_water_mark(),
+                heap.has_id(r),
+                heap.peek_id(r)
+            ),
+            (ObjectId::COUNTER_LIMIT, false, None),
+            "no wrap, no trace"
+        );
+        let existing = roots[7];
+        assert_eq!(
+            heap.object_id(W0, existing),
+            Ok(heap.peek_id(existing).unwrap()),
+            "old IDs still answer"
+        );
+    });
 }
 
 #[test]
 fn hash_stream_is_address_independent_and_per_worker() {
-    let mut a = heap(7, 2);
-    let mut a1 = a.shared().clone().attach(W1);
-    let mut b = Heap::new(HeapConfig {
-        base: BASE_B,
-        ..*a.config()
+    at_every_count(|| {
+        let mut a = heap(7, 2);
+        let mut a1 = a.shared().clone().attach(W1);
+        let mut b = Heap::new(HeapConfig {
+            base: BASE_B,
+            ..*a.config()
+        });
+        let mut roots = RootSet::new();
+        for i in 0..1000 {
+            let ra = a
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(1), i % 3))
+                .unwrap();
+            let rb = b
+                .alloc(
+                    W0,
+                    &mut roots,
+                    AllocRequest::pointers(class(1), (i + 1) % 5),
+                )
+                .unwrap();
+            assert_ne!(ra, rb, "different addresses");
+            assert_eq!(
+                a.ident_hash(ra),
+                b.ident_hash(rb),
+                "same stream position, same hash"
+            );
+            let rw = a1
+                .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
+                .unwrap();
+            assert_ne!(
+                a.ident_hash(rw),
+                a.ident_hash(ra),
+                "workers have independent streams"
+            );
+            roots.clear();
+        }
     });
-    let mut roots = RootSet::new();
-    for i in 0..1000 {
-        let ra = a
-            .alloc(W0, &mut roots, AllocRequest::pointers(class(1), i % 3))
-            .unwrap();
-        let rb = b
-            .alloc(
-                W0,
-                &mut roots,
-                AllocRequest::pointers(class(1), (i + 1) % 5),
-            )
-            .unwrap();
-        assert_ne!(ra, rb, "different addresses");
-        assert_eq!(
-            a.ident_hash(ra),
-            b.ident_hash(rb),
-            "same stream position, same hash"
-        );
-        let rw = a1
-            .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
-            .unwrap();
-        assert_ne!(
-            a.ident_hash(rw),
-            a.ident_hash(ra),
-            "workers have independent streams"
-        );
-        roots.clear();
-    }
 }
 
 #[test]
 fn ids_are_never_reissued_after_death_and_dead_entries_leave_the_table() {
-    let mut heap = heap(99, 1);
-    let mut roots = RootSet::new();
-    let mut issued = HashSet::new();
-    for round in 0..20 {
-        for _ in 0..500 {
-            let r = heap
-                .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 2))
-                .unwrap();
-            roots.push(r);
-            assert!(
-                issued.insert(heap.object_id(W0, r).unwrap()),
-                "re-issued ID"
+    at_every_count(|| {
+        let mut heap = heap(99, 1);
+        let mut roots = RootSet::new();
+        let mut issued = HashSet::new();
+        for round in 0..20 {
+            for _ in 0..500 {
+                let r = heap
+                    .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 2))
+                    .unwrap();
+                roots.push(r);
+                assert!(
+                    issued.insert(heap.object_id(W0, r).unwrap()),
+                    "re-issued ID"
+                );
+            }
+            assert_eq!(heap.id_count(), 500 * (round % 2 + 1));
+            if round % 2 == 1 {
+                roots.clear(); // everything dies
+            }
+            heap.collect(&mut [&mut roots]);
+            assert_eq!(
+                heap.id_count(),
+                roots.len(),
+                "IdTable holds exactly the live ID'd objects"
             );
         }
-        assert_eq!(heap.id_count(), 500 * (round % 2 + 1));
-        if round % 2 == 1 {
-            roots.clear(); // everything dies
-        }
-        heap.collect(&mut [&mut roots]);
-        assert_eq!(
-            heap.id_count(),
-            roots.len(),
-            "IdTable holds exactly the live ID'd objects"
-        );
-    }
-    assert_eq!(issued.len(), 10_000);
+        assert_eq!(issued.len(), 10_000);
+    });
 }
 
 #[test]
 fn restore_at_a_different_base_is_identical_up_to_relocation() {
-    let mut heap = heap(0x5EED, 2);
-    let mut fz = Fuzz::new(5);
-    fz.grow(&mut heap, W0, 20_000, 20);
-    fz.mutate(&mut heap, 5_000);
-    // Worker 1 takes the IDs through its own handle, then leaves; its stream is saved too.
-    let mut h1 = heap.shared().clone().attach(W1);
-    fz.take_ids(&mut h1, W1, 50);
-    drop(h1);
-    let image = heap
-        .save(&mut fz.roots_dyn(), &ImageMeta::default())
-        .unwrap();
-    let with_id = fz.check(&heap);
-    let loaded = Heap::load(&image, BASE_B).unwrap();
-    let mut restored = loaded.heap;
-    let saved_roots = std::mem::replace(&mut fz.roots, RootSet { oops: loaded.roots });
-    assert_eq!(fz.check(&restored), with_id);
-    assert_eq!(restored.used_words(), heap.used_words());
-    assert_eq!(restored.chunks().len(), heap.chunks().len());
-    let (ba, bb) = (heap.base(), restored.base());
-    for (ca, cb) in heap.chunks().iter().zip(restored.chunks()) {
-        assert_eq!(
-            (ca.start, ca.top, ca.attempt),
-            (cb.start, cb.top, cb.attempt)
-        );
-        for (&a, &b) in saved_roots.iter().zip(fz.roots.iter()) {
-            assert_eq!(a.raw() - ba, b.raw() - bb);
-        }
-        for (&a, &b) in heap.raw_words()[ca.start..ca.top]
-            .iter()
-            .zip(&restored.raw_words()[cb.start..cb.top])
-        {
-            let (oa, ob) = (Oop::from_raw(a), Oop::from_raw(b));
-            assert!(
-                a == b || (oa.is_reference() && ob.is_reference() && a - ba == b - bb),
-                "{a:#x} vs {b:#x}"
+    at_every_count(|| {
+        let mut heap = heap(0x5EED, 2);
+        let mut fz = Fuzz::new(5);
+        fz.grow(&mut heap, W0, 20_000, 20);
+        fz.mutate(&mut heap, 5_000);
+        // Worker 1 takes the IDs through its own handle, then leaves; its stream is saved too.
+        let mut h1 = heap.shared().clone().attach(W1);
+        fz.take_ids(&mut h1, W1, 50);
+        drop(h1);
+        let image = heap
+            .save(&mut fz.roots_dyn(), &ImageMeta::default())
+            .unwrap();
+        let with_id = fz.check(&heap);
+        let loaded = Heap::load(&image, BASE_B).unwrap();
+        let mut restored = loaded.heap;
+        let saved_roots = std::mem::replace(&mut fz.roots, RootSet { oops: loaded.roots });
+        assert_eq!(fz.check(&restored), with_id);
+        assert_eq!(restored.used_words(), heap.used_words());
+        assert_eq!(restored.chunks().len(), heap.chunks().len());
+        let (ba, bb) = (heap.base(), restored.base());
+        for (ca, cb) in heap.chunks().iter().zip(restored.chunks()) {
+            assert_eq!(
+                (ca.start, ca.top, ca.attempt),
+                (cb.start, cb.top, cb.attempt)
             );
+            for (&a, &b) in saved_roots.iter().zip(fz.roots.iter()) {
+                assert_eq!(a.raw() - ba, b.raw() - bb);
+            }
+            for (&a, &b) in heap.raw_words()[ca.start..ca.top]
+                .iter()
+                .zip(&restored.raw_words()[cb.start..cb.top])
+            {
+                let (oa, ob) = (Oop::from_raw(a), Oop::from_raw(b));
+                assert!(
+                    a == b || (oa.is_reference() && ob.is_reference() && a - ba == b - bb),
+                    "{a:#x} vs {b:#x}"
+                );
+            }
         }
-    }
-    assert_eq!(
-        (
-            restored.id_generator(),
-            restored.hash_stream_state(W0),
-            restored.hash_stream_state(W1)
-        ),
-        (
-            heap.id_generator(),
-            heap.hash_stream_state(W0),
-            heap.hash_stream_state(W1)
-        )
-    );
-    // Worker 1 used part of a block; the remainder is abandoned: the next counter value in the
-    // restored heap is at or beyond the saved high-water mark, never a reused one.
-    let r = restored
-        .alloc(W0, &mut fz.roots, AllocRequest::pointers(class(1), 0))
-        .unwrap();
-    let id = restored.object_id(W0, r).unwrap();
-    assert!(
-        feistel48_inverse(restored.id_generator().key(), id.counter())
-            >= heap.id_generator().high_water_mark()
-    );
-    assert!(!fz.issued.contains(&id.raw()));
+        assert_eq!(
+            (
+                restored.id_generator(),
+                restored.hash_stream_state(W0),
+                restored.hash_stream_state(W1)
+            ),
+            (
+                heap.id_generator(),
+                heap.hash_stream_state(W0),
+                heap.hash_stream_state(W1)
+            )
+        );
+        // Worker 1 used part of a block; the remainder is abandoned: the next counter value in the
+        // restored heap is at or beyond the saved high-water mark, never a reused one.
+        let r = restored
+            .alloc(W0, &mut fz.roots, AllocRequest::pointers(class(1), 0))
+            .unwrap();
+        let id = restored.object_id(W0, r).unwrap();
+        assert!(
+            feistel48_inverse(restored.id_generator().key(), id.counter())
+                >= heap.id_generator().high_water_mark()
+        );
+        assert!(!fz.issued.contains(&id.raw()));
+    });
 }
 
 #[test]
@@ -729,436 +768,449 @@ fn corrupt_images_are_rejected_without_panicking() {
 
 #[test]
 fn attempt_chunks_discard_reclaims_exactly_the_discarded_objects() {
-    let mut heap = heap(3, 2);
-    let mut roots = RootSet::new();
-    let alloc = |heap: &mut Heap, roots: &mut RootSet, w: WorkerId, n: usize| -> Vec<Oop> {
-        (0..n)
-            .map(|_| {
-                let r = heap
-                    .alloc(w, roots, AllocRequest::pointers(class(2), 1))
-                    .unwrap();
-                roots.push(r);
-                r
-            })
-            .collect()
-    };
-    let collected = |heap: &mut Heap, roots: &mut RootSet| {
-        let before = heap.stats().objects_copied;
-        heap.collect(&mut [roots]);
-        heap.stats().objects_copied - before
-    };
-    let a = alloc(&mut heap, &mut roots, W0, 100);
-    heap.begin_attempt(W0, AttemptId(1));
-    assert_eq!(
-        heap.end_attempt(W0, AttemptId(2)),
-        Err(AttemptError::NotCurrent(W0))
-    );
-    let b = alloc(&mut heap, &mut roots, W0, 100);
-    assert_eq!(
-        heap.discard_attempt(AttemptId(1)),
-        Err(AttemptError::StillOpen(W0))
-    );
-    heap.end_attempt(W0, AttemptId(1)).unwrap();
-    let mut h1 = heap.shared().clone().attach(W1);
-    h1.begin_attempt(W1, AttemptId(2));
-    let c = alloc(&mut h1, &mut roots, W1, 100);
-    h1.end_attempt(W1, AttemptId(2)).unwrap();
-    drop(h1);
-    assert_eq!(
-        heap.stats().collections,
-        0,
-        "no collection yet, so the local oops are current"
-    );
-    for i in 0..100 {
-        heap.set_slot(a[i], 0, b[i]); // committed objects pointing into the attempt
-        heap.set_slot(c[i], 0, a[i]);
+    at_every_count(|| {
+        let mut heap = heap(3, 2);
+        let mut roots = RootSet::new();
+        let alloc = |heap: &mut Heap, roots: &mut RootSet, w: WorkerId, n: usize| -> Vec<Oop> {
+            (0..n)
+                .map(|_| {
+                    let r = heap
+                        .alloc(w, roots, AllocRequest::pointers(class(2), 1))
+                        .unwrap();
+                    roots.push(r);
+                    r
+                })
+                .collect()
+        };
+        let collected = |heap: &mut Heap, roots: &mut RootSet| {
+            let before = heap.stats().objects_copied;
+            heap.collect(&mut [roots]);
+            heap.stats().objects_copied - before
+        };
+        let a = alloc(&mut heap, &mut roots, W0, 100);
+        heap.begin_attempt(W0, AttemptId(1));
         assert_eq!(
-            (
-                heap.attempt_of(a[i]),
-                heap.attempt_of(b[i]),
-                heap.attempt_of(c[i])
-            ),
-            (None, Some(AttemptId(1)), Some(AttemptId(2)))
+            heap.end_attempt(W0, AttemptId(2)),
+            Err(AttemptError::NotCurrent(W0))
         );
-    }
-    let ids: Vec<ObjectId> = b.iter().map(|&o| heap.object_id(W0, o).unwrap()).collect();
-    assert_eq!(heap.open_attempt(), Some(AttemptId(1)));
-    assert_eq!(
-        heap.save(&mut [&mut roots], &ImageMeta::default()),
-        Err(ImageError::AttemptOpen(AttemptId(1)))
-    );
-    assert!(heap.discard_attempt(AttemptId(1)).unwrap() >= 1);
-    assert!(heap.commit_attempt(AttemptId(2), None).unwrap() >= 1);
-    assert_eq!((heap.attempt_of(c[0]), heap.open_attempt()), (None, None));
-    assert_eq!(
-        collected(&mut heap, &mut roots),
-        200,
-        "a and c survive, b is gone"
-    );
-    assert_eq!(
-        heap.stats().discarded_refs_cleared,
-        200,
-        "100 roots and 100 slots cleared"
-    );
-    assert_eq!(roots.iter().filter(|o| o.is_null()).count(), 100);
-    for i in 0..100 {
-        assert_eq!(heap.slot(roots[i], 0), heap.nil(), "a[{i}] slot cleared");
-    }
-    assert_eq!(heap.id_count(), 0, "IDs of discarded objects are gone");
-    // Nested attempts: a child committed into its parent dies with the parent's discard; an
-    // attempt open across a collection keeps its label.
-    roots.retain(|o| !o.is_null());
-    heap.begin_attempt(W0, AttemptId(3));
-    let d = alloc(&mut heap, &mut roots, W0, 10);
-    heap.begin_attempt(W0, AttemptId(4));
-    let e = alloc(&mut heap, &mut roots, W0, 10);
-    heap.end_attempt(W0, AttemptId(4)).unwrap();
-    heap.commit_attempt(AttemptId(4), Some(AttemptId(3)))
-        .unwrap();
-    assert_eq!(collected(&mut heap, &mut roots), 220);
-    for (k, &o) in roots.iter().enumerate() {
+        let b = alloc(&mut heap, &mut roots, W0, 100);
         assert_eq!(
-            heap.attempt_of(o),
-            (k >= 200).then_some(AttemptId(3)),
-            "root {k}"
+            heap.discard_attempt(AttemptId(1)),
+            Err(AttemptError::StillOpen(W0))
         );
-    }
-    assert_eq!(heap.current_attempt(W0), Some(AttemptId(3)));
-    let f = alloc(&mut heap, &mut roots, W0, 5);
-    heap.end_attempt(W0, AttemptId(3)).unwrap();
-    heap.discard_attempt(AttemptId(3)).unwrap();
-    assert_eq!(collected(&mut heap, &mut roots), 200, "d, e and f are gone");
-    assert_eq!(
-        roots.iter().filter(|o| o.is_null()).count(),
-        d.len() + e.len() + f.len()
-    );
-    let mut fresh = Vec::new();
-    for _ in 0..100 {
-        let r = heap
-            .alloc(W0, &mut roots, AllocRequest::pointers(class(2), 0))
+        heap.end_attempt(W0, AttemptId(1)).unwrap();
+        let mut h1 = heap.shared().clone().attach(W1);
+        h1.begin_attempt(W1, AttemptId(2));
+        let c = alloc(&mut h1, &mut roots, W1, 100);
+        h1.end_attempt(W1, AttemptId(2)).unwrap();
+        drop(h1);
+        assert_eq!(
+            heap.stats().collections,
+            0,
+            "no collection yet, so the local oops are current"
+        );
+        for i in 0..100 {
+            heap.set_slot(a[i], 0, b[i]); // committed objects pointing into the attempt
+            heap.set_slot(c[i], 0, a[i]);
+            assert_eq!(
+                (
+                    heap.attempt_of(a[i]),
+                    heap.attempt_of(b[i]),
+                    heap.attempt_of(c[i])
+                ),
+                (None, Some(AttemptId(1)), Some(AttemptId(2)))
+            );
+        }
+        let ids: Vec<ObjectId> = b.iter().map(|&o| heap.object_id(W0, o).unwrap()).collect();
+        assert_eq!(heap.open_attempt(), Some(AttemptId(1)));
+        assert_eq!(
+            heap.save(&mut [&mut roots], &ImageMeta::default()),
+            Err(ImageError::AttemptOpen(AttemptId(1)))
+        );
+        assert!(heap.discard_attempt(AttemptId(1)).unwrap() >= 1);
+        assert!(heap.commit_attempt(AttemptId(2), None).unwrap() >= 1);
+        assert_eq!((heap.attempt_of(c[0]), heap.open_attempt()), (None, None));
+        assert_eq!(
+            collected(&mut heap, &mut roots),
+            200,
+            "a and c survive, b is gone"
+        );
+        assert_eq!(
+            heap.stats().discarded_refs_cleared,
+            200,
+            "100 roots and 100 slots cleared"
+        );
+        assert_eq!(roots.iter().filter(|o| o.is_null()).count(), 100);
+        for i in 0..100 {
+            assert_eq!(heap.slot(roots[i], 0), heap.nil(), "a[{i}] slot cleared");
+        }
+        assert_eq!(heap.id_count(), 0, "IDs of discarded objects are gone");
+        // Nested attempts: a child committed into its parent dies with the parent's discard; an
+        // attempt open across a collection keeps its label.
+        roots.retain(|o| !o.is_null());
+        heap.begin_attempt(W0, AttemptId(3));
+        let d = alloc(&mut heap, &mut roots, W0, 10);
+        heap.begin_attempt(W0, AttemptId(4));
+        let e = alloc(&mut heap, &mut roots, W0, 10);
+        heap.end_attempt(W0, AttemptId(4)).unwrap();
+        heap.commit_attempt(AttemptId(4), Some(AttemptId(3)))
             .unwrap();
-        roots.push(r);
-        fresh.push(heap.object_id(W0, r).unwrap());
-    }
-    assert!(
-        fresh.iter().all(|id| !ids.contains(id)),
-        "IDs of discarded objects are never re-issued"
-    );
+        assert_eq!(collected(&mut heap, &mut roots), 220);
+        for (k, &o) in roots.iter().enumerate() {
+            assert_eq!(
+                heap.attempt_of(o),
+                (k >= 200).then_some(AttemptId(3)),
+                "root {k}"
+            );
+        }
+        assert_eq!(heap.current_attempt(W0), Some(AttemptId(3)));
+        let f = alloc(&mut heap, &mut roots, W0, 5);
+        heap.end_attempt(W0, AttemptId(3)).unwrap();
+        heap.discard_attempt(AttemptId(3)).unwrap();
+        assert_eq!(collected(&mut heap, &mut roots), 200, "d, e and f are gone");
+        assert_eq!(
+            roots.iter().filter(|o| o.is_null()).count(),
+            d.len() + e.len() + f.len()
+        );
+        let mut fresh = Vec::new();
+        for _ in 0..100 {
+            let r = heap
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(2), 0))
+                .unwrap();
+            roots.push(r);
+            fresh.push(heap.object_id(W0, r).unwrap());
+        }
+        assert!(
+            fresh.iter().all(|id| !ids.contains(id)),
+            "IDs of discarded objects are never re-issued"
+        );
+    });
 }
 
 #[test]
 fn outside_attempt_allocations_survive_the_attempts_discard() {
-    // ADR-019 C.6 (slice M5.0): inside an open attempt — nested here — a request marked
-    // `outside_attempt` is allocated in the worker's committed frame, interleaved with the
-    // attempt's own allocations; a discard of the attempt takes the attempt's objects and leaves
-    // the others, and the committed frame's chunk goes on serving committed allocations.
-    let mut heap = heap(3, 1);
-    let mut roots = RootSet::new();
-    let alloc = |heap: &mut Heap, roots: &mut RootSet, outside: bool| -> Oop {
-        let request = AllocRequest::pointers(class(2), 1);
-        let request = if outside {
-            request.outside_attempt()
-        } else {
-            request
+    at_every_count(|| {
+        // ADR-019 C.6 (slice M5.0): inside an open attempt — nested here — a request marked
+        // `outside_attempt` is allocated in the worker's committed frame, interleaved with the
+        // attempt's own allocations; a discard of the attempt takes the attempt's objects and leaves
+        // the others, and the committed frame's chunk goes on serving committed allocations.
+        let mut heap = heap(3, 1);
+        let mut roots = RootSet::new();
+        let alloc = |heap: &mut Heap, roots: &mut RootSet, outside: bool| -> Oop {
+            let request = AllocRequest::pointers(class(2), 1);
+            let request = if outside {
+                request.outside_attempt()
+            } else {
+                request
+            };
+            let r = heap.alloc(W0, roots, request).unwrap();
+            roots.push(r);
+            r
         };
-        let r = heap.alloc(W0, roots, request).unwrap();
-        roots.push(r);
-        r
-    };
-    let before = alloc(&mut heap, &mut roots, false);
-    heap.begin_attempt(W0, AttemptId(1));
-    heap.begin_attempt(W0, AttemptId(2));
-    let mut inside = Vec::new();
-    let mut outside = Vec::new();
-    for i in 0..300 {
-        if i % 3 == 0 {
-            outside.push(alloc(&mut heap, &mut roots, true));
-        } else {
-            inside.push(alloc(&mut heap, &mut roots, false));
+        let before = alloc(&mut heap, &mut roots, false);
+        heap.begin_attempt(W0, AttemptId(1));
+        heap.begin_attempt(W0, AttemptId(2));
+        let mut inside = Vec::new();
+        let mut outside = Vec::new();
+        for i in 0..300 {
+            if i % 3 == 0 {
+                outside.push(alloc(&mut heap, &mut roots, true));
+            } else {
+                inside.push(alloc(&mut heap, &mut roots, false));
+            }
         }
-    }
-    assert!(
-        inside
-            .iter()
-            .all(|&o| heap.attempt_of(o) == Some(AttemptId(2)))
-    );
-    assert!(outside.iter().all(|&o| heap.attempt_of(o).is_none()));
-    assert_eq!(heap.attempt_of(before), None);
-    heap.end_attempt(W0, AttemptId(2)).unwrap();
-    heap.end_attempt(W0, AttemptId(1)).unwrap();
-    heap.commit_attempt(AttemptId(2), Some(AttemptId(1)))
-        .unwrap();
-    heap.discard_attempt(AttemptId(1)).unwrap();
-    let after = alloc(&mut heap, &mut roots, false);
-    assert_eq!(heap.attempt_of(after), None);
-    let copied = heap.stats().objects_copied;
-    heap.collect(&mut [&mut roots]);
-    assert_eq!(
-        heap.stats().objects_copied - copied,
-        1 + 100 + 1,
-        "the committed objects survive, the attempt's are gone"
-    );
-    assert_eq!(roots.iter().filter(|o| o.is_null()).count(), 200);
-    assert_eq!(heap.open_attempt(), None);
+        assert!(
+            inside
+                .iter()
+                .all(|&o| heap.attempt_of(o) == Some(AttemptId(2)))
+        );
+        assert!(outside.iter().all(|&o| heap.attempt_of(o).is_none()));
+        assert_eq!(heap.attempt_of(before), None);
+        heap.end_attempt(W0, AttemptId(2)).unwrap();
+        heap.end_attempt(W0, AttemptId(1)).unwrap();
+        heap.commit_attempt(AttemptId(2), Some(AttemptId(1)))
+            .unwrap();
+        heap.discard_attempt(AttemptId(1)).unwrap();
+        let after = alloc(&mut heap, &mut roots, false);
+        assert_eq!(heap.attempt_of(after), None);
+        let copied = heap.stats().objects_copied;
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(
+            heap.stats().objects_copied - copied,
+            1 + 100 + 1,
+            "the committed objects survive, the attempt's are gone"
+        );
+        assert_eq!(roots.iter().filter(|o| o.is_null()).count(), 200);
+        assert_eq!(heap.open_attempt(), None);
+    });
 }
 
 #[test]
 fn attempt_chunk_ranges_hold_exactly_the_attempts_own_allocations_across_workers() {
-    // ADR-019 B.8, C.2 (slice WS-T1.1): an attempt is attached to the worker that runs its
-    // process and detached when the run ends, so its chunks lie on every worker that ran it. Its
-    // ranges cover each object it allocated, on any worker, and nothing allocated outside it,
-    // before and after a collection; a discard empties them. A worker's stamp changes with each
-    // attach, detach and new attempt chunk and with each collection, and not while the attempt
-    // fills a chunk it has; another worker's stamp differs (a migration).
-    let attempt = AttemptId(7);
-    let mut heap = heap(5, 2);
-    let mut roots = RootSet::new();
-    let mut own = Vec::new(); // own[k]: whether roots[k] is the attempt's allocation
-    let alloc = |heap: &mut Heap, roots: &mut RootSet, own: &mut Vec<bool>, w, outside: bool| {
-        let request = AllocRequest::pointers(class(2), 1);
-        let attempts = heap.current_attempt(w).is_some() && !outside;
-        let request = if outside {
-            request.outside_attempt()
-        } else {
-            request
+    at_every_count(|| {
+        // ADR-019 B.8, C.2 (slice WS-T1.1): an attempt is attached to the worker that runs its
+        // process and detached when the run ends, so its chunks lie on every worker that ran it. Its
+        // ranges cover each object it allocated, on any worker, and nothing allocated outside it,
+        // before and after a collection; a discard empties them. A worker's stamp changes with each
+        // attach, detach and new attempt chunk and with each collection, and not while the attempt
+        // fills a chunk it has; another worker's stamp differs (a migration).
+        let attempt = AttemptId(7);
+        let mut heap = heap(5, 2);
+        let mut roots = RootSet::new();
+        let mut own = Vec::new(); // own[k]: whether roots[k] is the attempt's allocation
+        let alloc =
+            |heap: &mut Heap, roots: &mut RootSet, own: &mut Vec<bool>, w, outside: bool| {
+                let request = AllocRequest::pointers(class(2), 1);
+                let attempts = heap.current_attempt(w).is_some() && !outside;
+                let request = if outside {
+                    request.outside_attempt()
+                } else {
+                    request
+                };
+                let r = heap.alloc(w, roots, request).unwrap();
+                roots.push(r);
+                own.push(attempts);
+            };
+        let ranges = |heap: &Heap| {
+            let mut out = Vec::new();
+            heap.attempt_chunk_ranges(attempt, &mut out);
+            out
         };
-        let r = heap.alloc(w, roots, request).unwrap();
-        roots.push(r);
-        own.push(attempts);
-    };
-    let ranges = |heap: &Heap| {
-        let mut out = Vec::new();
-        heap.attempt_chunk_ranges(attempt, &mut out);
-        out
-    };
-    let exact = |heap: &Heap, roots: &RootSet, own: &[bool], what: &str| {
-        let ranges = ranges(heap);
-        for (k, (&o, &own)) in roots.iter().zip(own).enumerate() {
-            let inside = ranges.iter().any(|&(s, e)| (s..e).contains(&o.raw()));
-            assert_eq!(inside, own, "{what}: root {k}");
+        let exact = |heap: &Heap, roots: &RootSet, own: &[bool], what: &str| {
+            let ranges = ranges(heap);
+            for (k, (&o, &own)) in roots.iter().zip(own).enumerate() {
+                let inside = ranges.iter().any(|&(s, e)| (s..e).contains(&o.raw()));
+                assert_eq!(inside, own, "{what}: root {k}");
+            }
+        };
+        alloc(&mut heap, &mut roots, &mut own, W0, false);
+        let s0 = heap.attempt_stamp();
+        assert!(ranges(&heap).is_empty(), "nothing allocated yet");
+        heap.begin_attempt(W0, attempt);
+        let s1 = heap.attempt_stamp();
+        assert_ne!(s1, s0, "an attach changes the stamp");
+        alloc(&mut heap, &mut roots, &mut own, W0, false);
+        let s2 = heap.attempt_stamp();
+        assert_ne!(s2, s1, "the attempt's first chunk changes the stamp");
+        for i in 0..60 {
+            alloc(&mut heap, &mut roots, &mut own, W0, i % 3 == 0);
         }
-    };
-    alloc(&mut heap, &mut roots, &mut own, W0, false);
-    let s0 = heap.attempt_stamp();
-    assert!(ranges(&heap).is_empty(), "nothing allocated yet");
-    heap.begin_attempt(W0, attempt);
-    let s1 = heap.attempt_stamp();
-    assert_ne!(s1, s0, "an attach changes the stamp");
-    alloc(&mut heap, &mut roots, &mut own, W0, false);
-    let s2 = heap.attempt_stamp();
-    assert_ne!(s2, s1, "the attempt's first chunk changes the stamp");
-    for i in 0..60 {
-        alloc(&mut heap, &mut roots, &mut own, W0, i % 3 == 0);
-    }
-    assert_eq!(heap.attempt_stamp(), s2, "filling a chunk changes nothing");
-    for i in 0..1200 {
-        alloc(&mut heap, &mut roots, &mut own, W0, i % 4 == 0);
-    }
-    assert_ne!(
-        heap.attempt_stamp(),
-        s2,
-        "a further attempt chunk changes it"
-    );
-    heap.end_attempt(W0, attempt).unwrap();
-    let s3 = heap.attempt_stamp();
-    alloc(&mut heap, &mut roots, &mut own, W0, false); // committed, after the detach
-    let mut h1 = heap.shared().clone().attach(W1);
-    h1.begin_attempt(W1, attempt);
-    assert_ne!(h1.attempt_stamp(), heap.attempt_stamp(), "another worker");
-    for i in 0..400 {
-        alloc(&mut h1, &mut roots, &mut own, W1, i % 5 == 0);
-    }
-    h1.end_attempt(W1, attempt).unwrap();
-    drop(h1);
-    assert_eq!(heap.attempt_stamp(), s3, "W0 saw no change of its own");
-    assert!(ranges(&heap).len() >= 3, "chunks on both workers");
-    exact(&heap, &roots, &own, "before the collection");
-    heap.collect(&mut [&mut roots]);
-    assert_ne!(heap.attempt_stamp(), s3, "a collection changes the stamp");
-    assert!(
-        roots.iter().all(|o| !o.is_null()),
-        "undecided objects survive"
-    );
-    exact(&heap, &roots, &own, "after the collection");
-    heap.discard_attempt(attempt).unwrap();
-    assert!(
-        ranges(&heap).is_empty(),
-        "a discarded chunk leaves the ranges"
-    );
+        assert_eq!(heap.attempt_stamp(), s2, "filling a chunk changes nothing");
+        for i in 0..1200 {
+            alloc(&mut heap, &mut roots, &mut own, W0, i % 4 == 0);
+        }
+        assert_ne!(
+            heap.attempt_stamp(),
+            s2,
+            "a further attempt chunk changes it"
+        );
+        heap.end_attempt(W0, attempt).unwrap();
+        let s3 = heap.attempt_stamp();
+        alloc(&mut heap, &mut roots, &mut own, W0, false); // committed, after the detach
+        let mut h1 = heap.shared().clone().attach(W1);
+        h1.begin_attempt(W1, attempt);
+        assert_ne!(h1.attempt_stamp(), heap.attempt_stamp(), "another worker");
+        for i in 0..400 {
+            alloc(&mut h1, &mut roots, &mut own, W1, i % 5 == 0);
+        }
+        h1.end_attempt(W1, attempt).unwrap();
+        drop(h1);
+        assert_eq!(heap.attempt_stamp(), s3, "W0 saw no change of its own");
+        assert!(ranges(&heap).len() >= 3, "chunks on both workers");
+        exact(&heap, &roots, &own, "before the collection");
+        heap.collect(&mut [&mut roots]);
+        assert_ne!(heap.attempt_stamp(), s3, "a collection changes the stamp");
+        assert!(
+            roots.iter().all(|o| !o.is_null()),
+            "undecided objects survive"
+        );
+        exact(&heap, &roots, &own, "after the collection");
+        heap.discard_attempt(attempt).unwrap();
+        assert!(
+            ranges(&heap).is_empty(),
+            "a discarded chunk leaves the ranges"
+        );
+    });
 }
 
 #[test]
 fn random_relabels_keep_every_labels_ranges_exact_and_in_address_order() {
-    // ADR-020 A.5, B.2, D.4 (slice WS-F4.3): labels take turns on a worker in a random order —
-    // each turn opens a fresh chunk, so the labels' chunk positions interleave — and are
-    // relabelled into one another (a merge or an establishment into a parent label whose chunks
-    // lie below, between and above the child's), committed, discarded and collected at random.
-    // After every step each label's ranges are in address order, hold exactly the objects its
-    // shadow says it owns and nothing else, and number its chunks in the table; the relabel
-    // answers how many chunks it moved. Optionally under collector stress (every 3rd allocation).
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    enum Owner {
-        Committed,
-        Label(AttemptId),
-        Discarded,
-    }
-    for seed in 0..32u64 {
-        let mut rng = Rng(seed);
-        let mut heap = heap(seed, 1);
-        if seed % 4 == 3 {
-            heap.set_gc_stress_every(3);
+    at_every_count(|| {
+        // ADR-020 A.5, B.2, D.4 (slice WS-F4.3): labels take turns on a worker in a random order —
+        // each turn opens a fresh chunk, so the labels' chunk positions interleave — and are
+        // relabelled into one another (a merge or an establishment into a parent label whose chunks
+        // lie below, between and above the child's), committed, discarded and collected at random.
+        // After every step each label's ranges are in address order, hold exactly the objects its
+        // shadow says it owns and nothing else, and number its chunks in the table; the relabel
+        // answers how many chunks it moved. Optionally under collector stress (every 3rd allocation).
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        enum Owner {
+            Committed,
+            Label(AttemptId),
+            Discarded,
         }
-        let labels: Vec<AttemptId> = (1..=5).map(|l| AttemptId(100 * seed + l)).collect();
-        let mut roots = RootSet::new();
-        let mut owner: Vec<Owner> = Vec::new();
-        for step in 0..300 {
-            match rng.below(10) {
-                0..=5 => {
-                    let label = labels[rng.below(5) as usize];
-                    heap.begin_attempt(W0, label);
-                    for _ in 0..=rng.below(12) {
-                        let len = 1 + rng.below(200) as usize;
+        for seed in 0..32u64 {
+            let mut rng = Rng(seed);
+            let mut heap = heap(seed, 1);
+            if seed % 4 == 3 {
+                heap.set_gc_stress_every(3);
+            }
+            let labels: Vec<AttemptId> = (1..=5).map(|l| AttemptId(100 * seed + l)).collect();
+            let mut roots = RootSet::new();
+            let mut owner: Vec<Owner> = Vec::new();
+            for step in 0..300 {
+                match rng.below(10) {
+                    0..=5 => {
+                        let label = labels[rng.below(5) as usize];
+                        heap.begin_attempt(W0, label);
+                        for _ in 0..=rng.below(12) {
+                            let len = 1 + rng.below(200) as usize;
+                            let o = heap
+                                .alloc(W0, &mut roots, AllocRequest::pointers(class(2), len))
+                                .unwrap();
+                            roots.push(o);
+                            owner.push(Owner::Label(label));
+                        }
+                        heap.end_attempt(W0, label).unwrap();
                         let o = heap
-                            .alloc(W0, &mut roots, AllocRequest::pointers(class(2), len))
+                            .alloc(W0, &mut roots, AllocRequest::pointers(class(2), 1))
                             .unwrap();
                         roots.push(o);
-                        owner.push(Owner::Label(label));
+                        owner.push(Owner::Committed);
                     }
-                    heap.end_attempt(W0, label).unwrap();
-                    let o = heap
-                        .alloc(W0, &mut roots, AllocRequest::pointers(class(2), 1))
-                        .unwrap();
-                    roots.push(o);
-                    owner.push(Owner::Committed);
+                    6 | 7 => {
+                        let from = labels[rng.below(5) as usize];
+                        let into = if rng.chance(20) {
+                            None
+                        } else {
+                            Some(labels[rng.below(5) as usize]).filter(|&l| l != from)
+                        };
+                        let chunks = heap
+                            .chunks()
+                            .iter()
+                            .filter(|c| c.attempt == Some(from) && !c.discarded)
+                            .count();
+                        assert_eq!(
+                            heap.commit_attempt(from, into),
+                            Ok(chunks),
+                            "seed {seed} step {step}: the relabel moves every chunk of its label"
+                        );
+                        let to = into.map_or(Owner::Committed, Owner::Label);
+                        for o in owner.iter_mut().filter(|o| **o == Owner::Label(from)) {
+                            *o = to;
+                        }
+                    }
+                    8 => {
+                        let label = labels[rng.below(5) as usize];
+                        heap.discard_attempt(label).unwrap();
+                        for o in owner.iter_mut().filter(|o| **o == Owner::Label(label)) {
+                            *o = Owner::Discarded;
+                        }
+                    }
+                    _ => heap.collect(&mut [&mut roots]),
                 }
-                6 | 7 => {
-                    let from = labels[rng.below(5) as usize];
-                    let into = if rng.chance(20) {
-                        None
-                    } else {
-                        Some(labels[rng.below(5) as usize]).filter(|&l| l != from)
-                    };
-                    let chunks = heap
-                        .chunks()
-                        .iter()
-                        .filter(|c| c.attempt == Some(from) && !c.discarded)
-                        .count();
-                    assert_eq!(
-                        heap.commit_attempt(from, into),
-                        Ok(chunks),
-                        "seed {seed} step {step}: the relabel moves every chunk of its label"
-                    );
-                    let to = into.map_or(Owner::Committed, Owner::Label);
-                    for o in owner.iter_mut().filter(|o| **o == Owner::Label(from)) {
-                        *o = to;
-                    }
-                }
-                8 => {
-                    let label = labels[rng.below(5) as usize];
-                    heap.discard_attempt(label).unwrap();
-                    for o in owner.iter_mut().filter(|o| **o == Owner::Label(label)) {
-                        *o = Owner::Discarded;
-                    }
-                }
-                _ => heap.collect(&mut [&mut roots]),
-            }
-            let chunks = heap.chunks();
-            for &label in &labels {
-                let mut ranges = Vec::new();
-                heap.attempt_chunk_ranges(label, &mut ranges);
-                assert!(
-                    ranges.windows(2).all(|w| w[0].1 <= w[1].0),
-                    "seed {seed} step {step}: label {} in address order",
-                    label.0
-                );
-                assert_eq!(
-                    ranges.len(),
-                    chunks
-                        .iter()
-                        .filter(|c| c.attempt == Some(label) && !c.discarded)
-                        .count(),
-                    "seed {seed} step {step}: label {}'s chunks",
-                    label.0
-                );
-                for (k, (&o, &who)) in roots.iter().zip(&owner).enumerate() {
-                    if o.is_null() {
-                        assert_eq!(who, Owner::Discarded, "seed {seed} step {step}: root {k}");
-                        continue;
-                    }
-                    let inside = ranges.iter().any(|&(s, e)| (s..e).contains(&o.raw()));
-                    assert_eq!(
-                        inside,
-                        who == Owner::Label(label),
-                        "seed {seed} step {step}: root {k} ({who:?}) against label {}",
+                let chunks = heap.chunks();
+                for &label in &labels {
+                    let mut ranges = Vec::new();
+                    heap.attempt_chunk_ranges(label, &mut ranges);
+                    assert!(
+                        ranges.windows(2).all(|w| w[0].1 <= w[1].0),
+                        "seed {seed} step {step}: label {} in address order",
                         label.0
                     );
+                    assert_eq!(
+                        ranges.len(),
+                        chunks
+                            .iter()
+                            .filter(|c| c.attempt == Some(label) && !c.discarded)
+                            .count(),
+                        "seed {seed} step {step}: label {}'s chunks",
+                        label.0
+                    );
+                    for (k, (&o, &who)) in roots.iter().zip(&owner).enumerate() {
+                        if o.is_null() {
+                            assert_eq!(who, Owner::Discarded, "seed {seed} step {step}: root {k}");
+                            continue;
+                        }
+                        let inside = ranges.iter().any(|&(s, e)| (s..e).contains(&o.raw()));
+                        assert_eq!(
+                            inside,
+                            who == Owner::Label(label),
+                            "seed {seed} step {step}: root {k} ({who:?}) against label {}",
+                            label.0
+                        );
+                    }
                 }
             }
         }
-    }
+    });
 }
 
 #[test]
 fn workers_opening_chunks_at_once_keep_the_chunk_table_sorted() {
-    // ADR-006 hook 11: the chunk table is sorted by `start`, and the collector finds an object's
-    // chunk by halves. A worker bumps the space and appends its chunk as one step under the
-    // table's lock; before, two workers opening chunks at once could append them in the
-    // opposite order, and a collection under the parallel executor met an object "in no chunk"
-    // (`attempts_migrate_between_workers_under_collector_stress` in `mt-interp`, slice
-    // WS-T1.1). Every attempt opens a fresh chunk, so four workers running one-object attempts
-    // open over a thousand while racing for the table; no collection re-sorts it meanwhile.
-    let mut heap = Heap::new(HeapConfig {
-        base: BASE_A,
-        initial_words: 1 << 22,
-        max_words: 1 << 28,
-        workers: 4,
-        ..HeapConfig::default()
-    });
-    let go = std::sync::Arc::new(std::sync::Barrier::new(3));
-    let workers: Vec<_> = (1..4u32)
-        .map(|t| {
-            let mut h = heap.shared().clone().attach(WorkerId(t));
-            let go = go.clone();
-            std::thread::spawn(move || {
-                let w = WorkerId(t);
-                let mut roots = RootSet::new();
-                go.wait();
-                for i in 0..400 {
-                    let attempt = AttemptId(u64::from(t) << 32 | i);
-                    h.begin_attempt(w, attempt);
-                    let o = h
-                        .alloc(w, &mut roots, AllocRequest::pointers(class(2), 1))
-                        .unwrap();
-                    roots.push(o);
-                    h.end_attempt(w, attempt).unwrap();
-                    h.commit_attempt(attempt, None).unwrap();
-                    h.safepoint(&mut [&mut roots]);
-                }
+    at_every_count(|| {
+        // ADR-006 hook 11: the chunk table is sorted by `start`, and the collector finds an object's
+        // chunk by halves. A worker bumps the space and appends its chunk as one step under the
+        // table's lock; before, two workers opening chunks at once could append them in the
+        // opposite order, and a collection under the parallel executor met an object "in no chunk"
+        // (`attempts_migrate_between_workers_under_collector_stress` in `mt-interp`, slice
+        // WS-T1.1). Every attempt opens a fresh chunk, so four workers running one-object attempts
+        // open over a thousand while racing for the table; no collection re-sorts it meanwhile.
+        let mut heap = Heap::new(HeapConfig {
+            base: BASE_A,
+            initial_words: 1 << 22,
+            max_words: 1 << 28,
+            workers: 4,
+            copy_threads: copies(),
+            copy_threads_at_live_words: 0,
+            ..HeapConfig::default()
+        });
+        let go = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (1..4u32)
+            .map(|t| {
+                let mut h = heap.shared().clone().attach(WorkerId(t));
+                let go = go.clone();
+                std::thread::spawn(move || {
+                    let w = WorkerId(t);
+                    let mut roots = RootSet::new();
+                    go.wait();
+                    for i in 0..400 {
+                        let attempt = AttemptId(u64::from(t) << 32 | i);
+                        h.begin_attempt(w, attempt);
+                        let o = h
+                            .alloc(w, &mut roots, AllocRequest::pointers(class(2), 1))
+                            .unwrap();
+                        roots.push(o);
+                        h.end_attempt(w, attempt).unwrap();
+                        h.commit_attempt(attempt, None).unwrap();
+                        h.safepoint(&mut [&mut roots]);
+                    }
+                })
             })
-        })
-        .collect();
-    // Worker 0 waits idle, so a collection (none is due) could hold it.
-    let mut none = RootSet::new();
-    heap.idle(&mut [&mut none], || {
-        for w in workers {
-            w.join().unwrap();
-        }
+            .collect();
+        // Worker 0 waits idle, so a collection (none is due) could hold it.
+        let mut none = RootSet::new();
+        heap.idle(&mut [&mut none], || {
+            for w in workers {
+                w.join().unwrap();
+            }
+        });
+        let chunks = heap.chunks();
+        assert_eq!(
+            heap.stats().collections,
+            0,
+            "no collection rebuilt the table"
+        );
+        assert!(
+            chunks.len() >= 1200,
+            "an attempt opens a chunk: {}",
+            chunks.len()
+        );
+        assert!(
+            chunks.windows(2).all(|c| c[0].end <= c[1].start),
+            "the chunk table is sorted by start"
+        );
     });
-    let chunks = heap.chunks();
-    assert_eq!(
-        heap.stats().collections,
-        0,
-        "no collection rebuilt the table"
-    );
-    assert!(
-        chunks.len() >= 1200,
-        "an attempt opens a chunk: {}",
-        chunks.len()
-    );
-    assert!(
-        chunks.windows(2).all(|c| c[0].end <= c[1].start),
-        "the chunk table is sorted by start"
-    );
 }
 
 /// A holder with several fields, each a root.
@@ -1178,74 +1230,76 @@ impl Roots for Holder {
 
 #[test]
 fn roots_are_rewritten_in_place_and_weak_slots_are_cleared() {
-    let mut heap = heap(8, 1);
-    let mut scratch = RootSet::new();
-    let make = |heap: &mut Heap, scratch: &mut RootSet, format| {
-        heap.alloc(W0, scratch, AllocRequest::new(class(5), format, 3))
-            .unwrap()
-    };
-    let a = make(&mut heap, &mut scratch, Format::Pointers);
-    let b = make(&mut heap, &mut scratch, Format::Pointers);
-    let dying = make(&mut heap, &mut scratch, Format::Pointers);
-    let weak = make(&mut heap, &mut scratch, Format::Weak);
-    let compiled = make(&mut heap, &mut scratch, Format::CompiledCode);
-    heap.set_slot(a, 0, b);
-    heap.set_slot(weak, 0, a);
-    heap.set_slot(weak, 1, dying);
-    heap.set_slot(weak, 2, Oop::small_integer(9).unwrap());
-    heap.set_slot(compiled, 0, dying);
-    let mut holder = Holder {
-        a,
-        b: Oop::small_integer(-1).unwrap(),
-        table: HashMap::from([("weak", weak), ("code", compiled)]),
-    };
-    let (hash_a, hash_w) = (heap.ident_hash(a), heap.ident_hash(weak));
-    let mut extra = vec![b];
-    heap.collect(&mut [&mut holder, &mut extra]);
-    assert_eq!(
-        heap.stats().objects_copied,
-        5,
-        "a, b, weak, compiled, dying (kept by compiled code)"
-    );
-    assert!(
-        holder.a != a
-            && heap.contains(holder.a)
-            && heap.contains(extra[0])
-            && heap.contains(holder.table["weak"])
-    );
-    assert_eq!(
-        holder.b,
-        Oop::small_integer(-1).unwrap(),
-        "immediates are untouched"
-    );
-    assert_eq!(heap.slot(holder.a, 0), extra[0]);
-    assert_eq!(
-        (
-            heap.ident_hash(holder.a),
-            heap.ident_hash(holder.table["weak"])
-        ),
-        (hash_a, hash_w)
-    );
-    let w = holder.table["weak"];
-    assert_eq!(
-        heap.slot(w, 0),
-        holder.a,
-        "weak slot follows the moved referent"
-    );
-    assert!(
-        heap.slot(w, 1).is_reference() && heap.slot(w, 1) == heap.slot(holder.table["code"], 0),
-        "still alive through the compiled code"
-    );
-    assert_eq!(heap.slot(w, 2), Oop::small_integer(9).unwrap());
-    holder.table.remove("code");
-    heap.collect(&mut [&mut holder, &mut extra]);
-    let w = holder.table["weak"];
-    assert_eq!(
-        (heap.slot(w, 1), heap.stats().weak_refs_cleared),
-        (heap.nil(), 1),
-        "dead weak referent cleared to nil"
-    );
-    assert_eq!(heap.stats().objects_copied, 5 + 3);
+    at_every_count(|| {
+        let mut heap = heap(8, 1);
+        let mut scratch = RootSet::new();
+        let make = |heap: &mut Heap, scratch: &mut RootSet, format| {
+            heap.alloc(W0, scratch, AllocRequest::new(class(5), format, 3))
+                .unwrap()
+        };
+        let a = make(&mut heap, &mut scratch, Format::Pointers);
+        let b = make(&mut heap, &mut scratch, Format::Pointers);
+        let dying = make(&mut heap, &mut scratch, Format::Pointers);
+        let weak = make(&mut heap, &mut scratch, Format::Weak);
+        let compiled = make(&mut heap, &mut scratch, Format::CompiledCode);
+        heap.set_slot(a, 0, b);
+        heap.set_slot(weak, 0, a);
+        heap.set_slot(weak, 1, dying);
+        heap.set_slot(weak, 2, Oop::small_integer(9).unwrap());
+        heap.set_slot(compiled, 0, dying);
+        let mut holder = Holder {
+            a,
+            b: Oop::small_integer(-1).unwrap(),
+            table: HashMap::from([("weak", weak), ("code", compiled)]),
+        };
+        let (hash_a, hash_w) = (heap.ident_hash(a), heap.ident_hash(weak));
+        let mut extra = vec![b];
+        heap.collect(&mut [&mut holder, &mut extra]);
+        assert_eq!(
+            heap.stats().objects_copied,
+            5,
+            "a, b, weak, compiled, dying (kept by compiled code)"
+        );
+        assert!(
+            holder.a != a
+                && heap.contains(holder.a)
+                && heap.contains(extra[0])
+                && heap.contains(holder.table["weak"])
+        );
+        assert_eq!(
+            holder.b,
+            Oop::small_integer(-1).unwrap(),
+            "immediates are untouched"
+        );
+        assert_eq!(heap.slot(holder.a, 0), extra[0]);
+        assert_eq!(
+            (
+                heap.ident_hash(holder.a),
+                heap.ident_hash(holder.table["weak"])
+            ),
+            (hash_a, hash_w)
+        );
+        let w = holder.table["weak"];
+        assert_eq!(
+            heap.slot(w, 0),
+            holder.a,
+            "weak slot follows the moved referent"
+        );
+        assert!(
+            heap.slot(w, 1).is_reference() && heap.slot(w, 1) == heap.slot(holder.table["code"], 0),
+            "still alive through the compiled code"
+        );
+        assert_eq!(heap.slot(w, 2), Oop::small_integer(9).unwrap());
+        holder.table.remove("code");
+        heap.collect(&mut [&mut holder, &mut extra]);
+        let w = holder.table["weak"];
+        assert_eq!(
+            (heap.slot(w, 1), heap.stats().weak_refs_cleared),
+            (heap.nil(), 1),
+            "dead weak referent cleared to nil"
+        );
+        assert_eq!(heap.stats().objects_copied, 5 + 3);
+    });
 }
 
 /// ADR-023 B.2 (slice WS-W2.1): a policy function standing for the authority tables — tags 5 and
@@ -1334,227 +1388,234 @@ fn weak_fixture(heap: &mut Heap, roots: &mut RootSet, tag: u32, live: usize) {
 
 #[test]
 fn the_weak_policy_treats_each_weak_object_as_its_tag_decides() {
-    // ADR-023 B.2 (slice WS-W2.1), the policy table under a policy function standing for the
-    // tables: tag 0 (the runtime's tables) allocation-weak — every unreached referent cleared,
-    // the value too —; region 0's tag 2, a lent region's tag 6 and the region of a process the
-    // traced roots report inside an attempt (tag 7) strong — every referent kept with what it
-    // reaches, the inner weak object's referent included —; a private region's tag 5
-    // application-weak — the unreached identity referents cleared, the value kept with the
-    // identity object it embeds; tag 8 the same once its process's attempt has ended.
-    let mut heap = heap(41, 1);
-    let hooks = std::sync::Arc::new(TablesStandIn {
-        lent: vec![6],
-        owners: vec![(70, 7), (80, 8)],
-        reported: std::sync::Mutex::new(Vec::new()),
-    });
-    assert!(heap.set_collection_hooks(hooks.clone() as std::sync::Arc<dyn CollectionHooks>));
-    // roots[0] the live referent, roots[1 + k] the weak object of tags[k].
-    let mut roots = RootSet::new();
-    let live = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(14), 0))
-        .unwrap();
-    roots.push(live);
-    let tags = [0u32, 2, 5, 6, 7, 8];
-    for &tag in &tags {
-        weak_fixture(&mut heap, &mut roots, tag, 0);
-    }
-    let mut inside = InsideAttempt {
-        pid: 70,
-        roots: RootSet::new(),
-    };
-    let before = heap.stats();
-    heap.collect(&mut [&mut roots, &mut inside]);
-    assert_eq!(
-        hooks.reported.lock().unwrap().as_slice(),
-        [AttemptOwner {
-            pid: 70,
-            actor: None
-        }],
-        "the traced holder reported its process inside an attempt"
-    );
-    let live = roots[0];
-    for (k, &tag) in tags.iter().enumerate() {
-        let weak = roots[1 + k];
-        assert_eq!(heap.format(weak), Format::Weak, "tag {tag}");
-        assert_eq!(
-            heap.slot(weak, 3),
-            live,
-            "tag {tag}: a reached referent is kept"
-        );
-        let (identity, value, inner) = (heap.slot(weak, 0), heap.slot(weak, 1), heap.slot(weak, 2));
-        match tag {
-            0 => {
-                assert_eq!([identity, value, inner], [heap.nil(); 3], "tag 0");
-            }
-            2 | 6 | 7 => {
-                assert!(
-                    [identity, value, inner].iter().all(|o| *o != heap.nil()),
-                    "tag {tag} is strong"
-                );
-                assert_eq!(heap.format(inner), Format::Weak);
-                assert_ne!(
-                    heap.slot(inner, 0),
-                    heap.nil(),
-                    "tag {tag}: the inner weak object, reached strongly, is decided as its tag says"
-                );
-                assert_eq!(heap.branch(value), Branch::Value);
-                assert_ne!(heap.slot(value, 0), heap.nil());
-            }
-            5 | 8 => {
-                assert_eq!(identity, heap.nil(), "tag {tag}: identity cleared");
-                assert_eq!(
-                    inner,
-                    heap.nil(),
-                    "tag {tag}: the unreached weak object is gone"
-                );
-                assert_ne!(value, heap.nil(), "tag {tag}: a value referent kept");
-                assert_eq!(heap.ident_hash(value), 0x5EED);
-                assert_ne!(
-                    heap.slot(value, 0),
-                    heap.nil(),
-                    "tag {tag}: what the kept value embeds lives with it"
-                );
-            }
-            _ => unreachable!(),
+    at_every_count(|| {
+        // ADR-023 B.2 (slice WS-W2.1), the policy table under a policy function standing for the
+        // tables: tag 0 (the runtime's tables) allocation-weak — every unreached referent cleared,
+        // the value too —; region 0's tag 2, a lent region's tag 6 and the region of a process the
+        // traced roots report inside an attempt (tag 7) strong — every referent kept with what it
+        // reaches, the inner weak object's referent included —; a private region's tag 5
+        // application-weak — the unreached identity referents cleared, the value kept with the
+        // identity object it embeds; tag 8 the same once its process's attempt has ended.
+        let mut heap = heap(41, 1);
+        let hooks = std::sync::Arc::new(TablesStandIn {
+            lent: vec![6],
+            owners: vec![(70, 7), (80, 8)],
+            reported: std::sync::Mutex::new(Vec::new()),
+        });
+        assert!(heap.set_collection_hooks(hooks.clone() as std::sync::Arc<dyn CollectionHooks>));
+        // roots[0] the live referent, roots[1 + k] the weak object of tags[k].
+        let mut roots = RootSet::new();
+        let live = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(14), 0))
+            .unwrap();
+        roots.push(live);
+        let tags = [0u32, 2, 5, 6, 7, 8];
+        for &tag in &tags {
+            weak_fixture(&mut heap, &mut roots, tag, 0);
         }
-    }
-    let after = heap.stats();
-    assert_eq!(
-        after.weak_values_kept - before.weak_values_kept,
-        2,
-        "tags 5 and 8"
-    );
-    assert_eq!(
-        after.weak_held_strongly - before.weak_held_strongly,
-        6,
-        "the weak objects of tags 2, 6 and 7 and the inner ones they reached"
-    );
-    assert_eq!(
-        after.weak_refs_cleared - before.weak_refs_cleared,
-        3 + 2 + 2,
-        "tag 0's three, tags 5 and 8 two each"
-    );
-    // Process 70's attempt has ended: the next collection treats tag 7 as a private region's —
-    // its identity referent and its inner weak object, which only weak slots reach now, go.
-    heap.collect(&mut [&mut roots]);
-    assert!(hooks.reported.lock().unwrap().is_empty());
-    let tag7 = roots[1 + 4];
-    assert_eq!(heap.slot(tag7, 0), heap.nil(), "tag 7 private again");
-    assert_eq!(heap.slot(tag7, 2), heap.nil());
-    assert_ne!(heap.slot(tag7, 1), heap.nil(), "the value still kept");
-    assert_eq!(heap.slot(tag7, 3), roots[0]);
+        let mut inside = InsideAttempt {
+            pid: 70,
+            roots: RootSet::new(),
+        };
+        let before = heap.stats();
+        heap.collect(&mut [&mut roots, &mut inside]);
+        assert_eq!(
+            hooks.reported.lock().unwrap().as_slice(),
+            [AttemptOwner {
+                pid: 70,
+                actor: None
+            }],
+            "the traced holder reported its process inside an attempt"
+        );
+        let live = roots[0];
+        for (k, &tag) in tags.iter().enumerate() {
+            let weak = roots[1 + k];
+            assert_eq!(heap.format(weak), Format::Weak, "tag {tag}");
+            assert_eq!(
+                heap.slot(weak, 3),
+                live,
+                "tag {tag}: a reached referent is kept"
+            );
+            let (identity, value, inner) =
+                (heap.slot(weak, 0), heap.slot(weak, 1), heap.slot(weak, 2));
+            match tag {
+                0 => {
+                    assert_eq!([identity, value, inner], [heap.nil(); 3], "tag 0");
+                }
+                2 | 6 | 7 => {
+                    assert!(
+                        [identity, value, inner].iter().all(|o| *o != heap.nil()),
+                        "tag {tag} is strong"
+                    );
+                    assert_eq!(heap.format(inner), Format::Weak);
+                    assert_ne!(
+                        heap.slot(inner, 0),
+                        heap.nil(),
+                        "tag {tag}: the inner weak object, reached strongly, is decided as its tag says"
+                    );
+                    assert_eq!(heap.branch(value), Branch::Value);
+                    assert_ne!(heap.slot(value, 0), heap.nil());
+                }
+                5 | 8 => {
+                    assert_eq!(identity, heap.nil(), "tag {tag}: identity cleared");
+                    assert_eq!(
+                        inner,
+                        heap.nil(),
+                        "tag {tag}: the unreached weak object is gone"
+                    );
+                    assert_ne!(value, heap.nil(), "tag {tag}: a value referent kept");
+                    assert_eq!(heap.ident_hash(value), 0x5EED);
+                    assert_ne!(
+                        heap.slot(value, 0),
+                        heap.nil(),
+                        "tag {tag}: what the kept value embeds lives with it"
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+        let after = heap.stats();
+        assert_eq!(
+            after.weak_values_kept - before.weak_values_kept,
+            2,
+            "tags 5 and 8"
+        );
+        assert_eq!(
+            after.weak_held_strongly - before.weak_held_strongly,
+            6,
+            "the weak objects of tags 2, 6 and 7 and the inner ones they reached"
+        );
+        assert_eq!(
+            after.weak_refs_cleared - before.weak_refs_cleared,
+            3 + 2 + 2,
+            "tag 0's three, tags 5 and 8 two each"
+        );
+        // Process 70's attempt has ended: the next collection treats tag 7 as a private region's —
+        // its identity referent and its inner weak object, which only weak slots reach now, go.
+        heap.collect(&mut [&mut roots]);
+        assert!(hooks.reported.lock().unwrap().is_empty());
+        let tag7 = roots[1 + 4];
+        assert_eq!(heap.slot(tag7, 0), heap.nil(), "tag 7 private again");
+        assert_eq!(heap.slot(tag7, 2), heap.nil());
+        assert_ne!(heap.slot(tag7, 1), heap.nil(), "the value still kept");
+        assert_eq!(heap.slot(tag7, 3), roots[0]);
+    });
 }
 
 #[test]
 fn a_heap_without_hooks_applies_the_table_without_the_tables_and_clears_discarded_referents() {
-    // ADR-023 B.2, C.3: without hooks every tag but the reserved ones is application-weak; a
-    // referent in a discarded attempt's chunk is cleared, weak or strong (§28.4), and a strong
-    // weak object's slot into a discarded chunk too.
-    let mut heap = heap(42, 1);
-    let mut roots = RootSet::new();
-    let private = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(9)),
-        )
-        .unwrap();
-    roots.push(private);
-    let shared = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(2)),
-        )
-        .unwrap();
-    roots.push(shared);
-    heap.begin_attempt(W0, AttemptId(5));
-    let provisional = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
-        .unwrap();
-    roots.push(provisional);
-    heap.end_attempt(W0, AttemptId(5)).unwrap();
-    let kept = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
-        .unwrap();
-    roots.push(kept);
-    let (private, shared, provisional, kept) = (roots[0], roots[1], roots[2], roots[3]);
-    heap.set_slot(private, 0, provisional);
-    heap.set_slot(private, 1, kept);
-    heap.set_slot(shared, 0, provisional);
-    heap.set_slot(shared, 1, kept);
-    roots.remove(2);
-    heap.discard_attempt(AttemptId(5)).unwrap();
-    heap.collect(&mut [&mut roots]);
-    let (private, shared, kept) = (roots[0], roots[1], roots[2]);
-    assert_eq!(
-        [heap.slot(private, 0), heap.slot(shared, 0)],
-        [heap.nil(); 2],
-        "a discarded allocation is never exposed through a weak slot, strong or not"
-    );
-    assert_eq!([heap.slot(private, 1), heap.slot(shared, 1)], [kept; 2]);
-    assert_eq!(heap.stats().weak_held_strongly, 1, "region 0's");
+    at_every_count(|| {
+        // ADR-023 B.2, C.3: without hooks every tag but the reserved ones is application-weak; a
+        // referent in a discarded attempt's chunk is cleared, weak or strong (§28.4), and a strong
+        // weak object's slot into a discarded chunk too.
+        let mut heap = heap(42, 1);
+        let mut roots = RootSet::new();
+        let private = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(9)),
+            )
+            .unwrap();
+        roots.push(private);
+        let shared = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(2)),
+            )
+            .unwrap();
+        roots.push(shared);
+        heap.begin_attempt(W0, AttemptId(5));
+        let provisional = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
+            .unwrap();
+        roots.push(provisional);
+        heap.end_attempt(W0, AttemptId(5)).unwrap();
+        let kept = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
+            .unwrap();
+        roots.push(kept);
+        let (private, shared, provisional, kept) = (roots[0], roots[1], roots[2], roots[3]);
+        heap.set_slot(private, 0, provisional);
+        heap.set_slot(private, 1, kept);
+        heap.set_slot(shared, 0, provisional);
+        heap.set_slot(shared, 1, kept);
+        roots.remove(2);
+        heap.discard_attempt(AttemptId(5)).unwrap();
+        heap.collect(&mut [&mut roots]);
+        let (private, shared, kept) = (roots[0], roots[1], roots[2]);
+        assert_eq!(
+            [heap.slot(private, 0), heap.slot(shared, 0)],
+            [heap.nil(); 2],
+            "a discarded allocation is never exposed through a weak slot, strong or not"
+        );
+        assert_eq!([heap.slot(private, 1), heap.slot(shared, 1)], [kept; 2]);
+        assert_eq!(heap.stats().weak_held_strongly, 1, "region 0's");
+    });
 }
 
 #[test]
 fn weak_objects_keep_their_format_and_live_referents_through_save_and_load() {
-    // ADR-023 D.6 (slice WS-W2.1): kind 4 travels in the image; the save's collection applies the
-    // session's policy — here a lent tag 6 strong, tag 5 application-weak — and the load holds
-    // every weak object strongly but the runtime's (tag 0), so a referent the save kept under a
-    // strong treatment survives the relocation, where B.2's table without the tables would clear
-    // it.
-    let mut heap = heap(43, 1);
-    let hooks = std::sync::Arc::new(TablesStandIn {
-        lent: vec![6],
-        owners: Vec::new(),
-        reported: std::sync::Mutex::new(Vec::new()),
+    at_every_count(|| {
+        // ADR-023 D.6 (slice WS-W2.1): kind 4 travels in the image; the save's collection applies the
+        // session's policy — here a lent tag 6 strong, tag 5 application-weak — and the load holds
+        // every weak object strongly but the runtime's (tag 0), so a referent the save kept under a
+        // strong treatment survives the relocation, where B.2's table without the tables would clear
+        // it.
+        let mut heap = heap(43, 1);
+        let hooks = std::sync::Arc::new(TablesStandIn {
+            lent: vec![6],
+            owners: Vec::new(),
+            reported: std::sync::Mutex::new(Vec::new()),
+        });
+        assert!(heap.set_collection_hooks(hooks as std::sync::Arc<dyn CollectionHooks>));
+        let mut roots = RootSet::new();
+        for tag in [5u32, 6] {
+            let weak = heap
+                .alloc(
+                    W0,
+                    &mut roots,
+                    AllocRequest::new(class(11), Format::Weak, 1).with_tag(Tag(tag)),
+                )
+                .unwrap();
+            roots.push(weak);
+            let referent = heap
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
+                .unwrap();
+            let weak = *roots.last().unwrap();
+            heap.set_slot(weak, 0, referent);
+        }
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let (private, lent) = (roots[0], roots[1]);
+        assert_eq!(
+            heap.slot(private, 0),
+            heap.nil(),
+            "the save cleared tag 5's"
+        );
+        assert_ne!(
+            heap.slot(lent, 0),
+            heap.nil(),
+            "the save kept the lent one's"
+        );
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+        let h = &loaded.heap;
+        let (private, lent) = (loaded.roots[0], loaded.roots[1]);
+        assert_eq!(
+            [h.format(private), h.format(lent)],
+            [Format::Weak; 2],
+            "kind 4 restored"
+        );
+        assert_eq!(h.slot(private, 0), h.nil());
+        let referent = h.slot(lent, 0);
+        assert_ne!(
+            referent,
+            h.nil(),
+            "the load holds the weak object strongly (D.6)"
+        );
+        assert_eq!(h.format(referent), Format::Pointers);
+        assert_eq!(h.tag(lent), Tag(6));
     });
-    assert!(heap.set_collection_hooks(hooks as std::sync::Arc<dyn CollectionHooks>));
-    let mut roots = RootSet::new();
-    for tag in [5u32, 6] {
-        let weak = heap
-            .alloc(
-                W0,
-                &mut roots,
-                AllocRequest::new(class(11), Format::Weak, 1).with_tag(Tag(tag)),
-            )
-            .unwrap();
-        roots.push(weak);
-        let referent = heap
-            .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
-            .unwrap();
-        let weak = *roots.last().unwrap();
-        heap.set_slot(weak, 0, referent);
-    }
-    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let (private, lent) = (roots[0], roots[1]);
-    assert_eq!(
-        heap.slot(private, 0),
-        heap.nil(),
-        "the save cleared tag 5's"
-    );
-    assert_ne!(
-        heap.slot(lent, 0),
-        heap.nil(),
-        "the save kept the lent one's"
-    );
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
-    let h = &loaded.heap;
-    let (private, lent) = (loaded.roots[0], loaded.roots[1]);
-    assert_eq!(
-        [h.format(private), h.format(lent)],
-        [Format::Weak; 2],
-        "kind 4 restored"
-    );
-    assert_eq!(h.slot(private, 0), h.nil());
-    let referent = h.slot(lent, 0);
-    assert_ne!(
-        referent,
-        h.nil(),
-        "the load holds the weak object strongly (D.6)"
-    );
-    assert_eq!(h.format(referent), Format::Pointers);
-    assert_eq!(h.tag(lent), Tag(6));
 }
 
 /// The spellings of the image's symbol table at the image root's special object 5, in table
@@ -1578,137 +1639,141 @@ fn symbol_table_of(heap: &Heap) -> (Vec<String>, usize, usize) {
 
 #[test]
 fn the_symbol_table_drops_the_symbols_nothing_else_reaches_and_stays_compact() {
-    // ADR-023 D.3 (slice WS-W2.3): the image's symbol table, special object 5 laid out as
-    // `mt-boot` lays it out, is weak on allocations. A Symbol only the table holds is dropped at
-    // the next collection; one a field reaches (an object the image root reaches, as a method's
-    // literal frame) or a root reaches is kept, even when the array itself is a root too (a
-    // grower's): its slots are never traced. The array is compacted in the same round in its
-    // order, `SIZE` lowered, every slot past it nil, and its capacity kept. The image travels
-    // compacted and the load's relocation, which treats the table alike (D.6), drops nothing more.
-    use mt_core::layout::{special_objects, symbol_table};
-    let small = |n: i64| Oop::small_integer(n).unwrap();
-    let mut heap = heap(47, 1);
-    let mut roots = RootSet::new();
-    let names = [
-        "alpha", "beta", "delta", "epsilon", "gamma", "kappa", "omega",
-    ];
-    for (i, name) in names.iter().enumerate() {
-        let symbol = heap
-            .alloc(
-                W0,
-                &mut roots,
-                AllocRequest::bytes(class(30), name.len()).in_branch(Branch::Value),
-            )
-            .unwrap();
-        heap.set_bytes(symbol, name.as_bytes());
-        heap.complete_value(symbol, 100 + i as u32).unwrap();
-        roots.push(symbol);
-    }
-    for len in [16, symbol_table::SLOT_COUNT, special_objects::COUNT, 1] {
-        let object = heap
-            .alloc(W0, &mut roots, AllocRequest::pointers(class(31), len))
-            .unwrap();
-        roots.push(object);
-    }
-    let (array, table, special, literals) = (roots[7], roots[8], roots[9], roots[10]);
-    for i in 0..names.len() {
-        heap.set_slot(array, i, roots[i]);
-    }
-    heap.set_slot(table, symbol_table::SYMBOLS, array);
-    heap.set_slot(table, symbol_table::SIZE, small(names.len() as i64));
-    heap.set_slot(special, special_objects::SYMBOL_TABLE, table);
-    heap.set_slot(special, special_objects::SPECIAL_SELECTORS, literals);
-    heap.set_slot(literals, 0, roots[2]);
-    heap.set_image_root(special);
-    // Rooted from here on: `beta` and `omega`, and the array itself.
-    roots.oops = vec![roots[1], roots[6], array];
-    let dropped = heap.stats().symbols_dropped;
-    heap.collect(&mut [&mut roots]);
-    let kept = (
-        vec!["beta".to_string(), "delta".into(), "omega".into()],
-        3,
-        16,
-    );
-    assert_eq!(symbol_table_of(&heap), kept);
-    assert_eq!(
-        heap.stats().symbols_dropped - dropped,
-        4,
-        "alpha, epsilon, gamma, kappa"
-    );
-    let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
-    let array = heap.slot(table, symbol_table::SYMBOLS);
-    assert_eq!(
-        roots[2], array,
-        "the array is the same object, compacted in place"
-    );
-    assert_eq!(
-        heap.slot(array, 0),
-        roots[0],
-        "beta is the rooted Symbol itself"
-    );
-    assert_eq!(heap.slot(array, 2), roots[1]);
-    assert_eq!(
-        heap.ident_hash(roots[0]),
-        101,
-        "a kept Symbol keeps its hash"
-    );
-    heap.collect(&mut [&mut roots]);
-    assert_eq!(
-        symbol_table_of(&heap),
-        kept,
-        "a second collection drops nothing"
-    );
-    assert_eq!(heap.stats().symbols_dropped - dropped, 4);
-    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
-    assert_eq!(
-        symbol_table_of(&loaded.heap),
-        kept,
-        "saved compacted, loaded alike"
-    );
-    assert_eq!(
-        loaded.heap.slot(loaded.roots[2], 2),
-        loaded.roots[1],
-        "omega, the persisted root, is the table's entry"
-    );
-    // A Symbol let go of goes at the next collection; the rest close up in order.
-    roots.oops.remove(0);
-    heap.collect(&mut [&mut roots]);
-    let after = (vec!["delta".to_string(), "omega".into()], 2, 16);
-    assert_eq!(symbol_table_of(&heap), after);
-    assert_eq!(heap.stats().symbols_dropped - dropped, 5);
+    at_every_count(|| {
+        // ADR-023 D.3 (slice WS-W2.3): the image's symbol table, special object 5 laid out as
+        // `mt-boot` lays it out, is weak on allocations. A Symbol only the table holds is dropped at
+        // the next collection; one a field reaches (an object the image root reaches, as a method's
+        // literal frame) or a root reaches is kept, even when the array itself is a root too (a
+        // grower's): its slots are never traced. The array is compacted in the same round in its
+        // order, `SIZE` lowered, every slot past it nil, and its capacity kept. The image travels
+        // compacted and the load's relocation, which treats the table alike (D.6), drops nothing more.
+        use mt_core::layout::{special_objects, symbol_table};
+        let small = |n: i64| Oop::small_integer(n).unwrap();
+        let mut heap = heap(47, 1);
+        let mut roots = RootSet::new();
+        let names = [
+            "alpha", "beta", "delta", "epsilon", "gamma", "kappa", "omega",
+        ];
+        for (i, name) in names.iter().enumerate() {
+            let symbol = heap
+                .alloc(
+                    W0,
+                    &mut roots,
+                    AllocRequest::bytes(class(30), name.len()).in_branch(Branch::Value),
+                )
+                .unwrap();
+            heap.set_bytes(symbol, name.as_bytes());
+            heap.complete_value(symbol, 100 + i as u32).unwrap();
+            roots.push(symbol);
+        }
+        for len in [16, symbol_table::SLOT_COUNT, special_objects::COUNT, 1] {
+            let object = heap
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(31), len))
+                .unwrap();
+            roots.push(object);
+        }
+        let (array, table, special, literals) = (roots[7], roots[8], roots[9], roots[10]);
+        for i in 0..names.len() {
+            heap.set_slot(array, i, roots[i]);
+        }
+        heap.set_slot(table, symbol_table::SYMBOLS, array);
+        heap.set_slot(table, symbol_table::SIZE, small(names.len() as i64));
+        heap.set_slot(special, special_objects::SYMBOL_TABLE, table);
+        heap.set_slot(special, special_objects::SPECIAL_SELECTORS, literals);
+        heap.set_slot(literals, 0, roots[2]);
+        heap.set_image_root(special);
+        // Rooted from here on: `beta` and `omega`, and the array itself.
+        roots.oops = vec![roots[1], roots[6], array];
+        let dropped = heap.stats().symbols_dropped;
+        heap.collect(&mut [&mut roots]);
+        let kept = (
+            vec!["beta".to_string(), "delta".into(), "omega".into()],
+            3,
+            16,
+        );
+        assert_eq!(symbol_table_of(&heap), kept);
+        assert_eq!(
+            heap.stats().symbols_dropped - dropped,
+            4,
+            "alpha, epsilon, gamma, kappa"
+        );
+        let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
+        let array = heap.slot(table, symbol_table::SYMBOLS);
+        assert_eq!(
+            roots[2], array,
+            "the array is the same object, compacted in place"
+        );
+        assert_eq!(
+            heap.slot(array, 0),
+            roots[0],
+            "beta is the rooted Symbol itself"
+        );
+        assert_eq!(heap.slot(array, 2), roots[1]);
+        assert_eq!(
+            heap.ident_hash(roots[0]),
+            101,
+            "a kept Symbol keeps its hash"
+        );
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(
+            symbol_table_of(&heap),
+            kept,
+            "a second collection drops nothing"
+        );
+        assert_eq!(heap.stats().symbols_dropped - dropped, 4);
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+        assert_eq!(
+            symbol_table_of(&loaded.heap),
+            kept,
+            "saved compacted, loaded alike"
+        );
+        assert_eq!(
+            loaded.heap.slot(loaded.roots[2], 2),
+            loaded.roots[1],
+            "omega, the persisted root, is the table's entry"
+        );
+        // A Symbol let go of goes at the next collection; the rest close up in order.
+        roots.oops.remove(0);
+        heap.collect(&mut [&mut roots]);
+        let after = (vec!["delta".to_string(), "omega".into()], 2, 16);
+        assert_eq!(symbol_table_of(&heap), after);
+        assert_eq!(heap.stats().symbols_dropped - dropped, 5);
+    });
 }
 
 #[test]
 fn a_root_that_is_no_special_objects_array_has_no_symbol_table() {
-    // ADR-023 D.3: only an image root laid out as `mt-boot` lays it out — exactly
-    // `special_objects::COUNT` slots, slot 5 a two-slot table over a pointer array, `SIZE` within
-    // it — has a table the collection treats as weak; any other root's objects are strong.
-    use mt_core::layout::{special_objects, symbol_table};
-    let mut heap = heap(53, 1);
-    let mut roots = RootSet::new();
-    let symbol = heap
-        .alloc(W0, &mut roots, AllocRequest::bytes(class(30), 1))
-        .unwrap();
-    roots.push(symbol);
-    for len in [4, symbol_table::SLOT_COUNT, special_objects::COUNT + 1] {
-        let object = heap
-            .alloc(W0, &mut roots, AllocRequest::pointers(class(31), len))
+    at_every_count(|| {
+        // ADR-023 D.3: only an image root laid out as `mt-boot` lays it out — exactly
+        // `special_objects::COUNT` slots, slot 5 a two-slot table over a pointer array, `SIZE` within
+        // it — has a table the collection treats as weak; any other root's objects are strong.
+        use mt_core::layout::{special_objects, symbol_table};
+        let mut heap = heap(53, 1);
+        let mut roots = RootSet::new();
+        let symbol = heap
+            .alloc(W0, &mut roots, AllocRequest::bytes(class(30), 1))
             .unwrap();
-        roots.push(object);
-    }
-    let (array, table, root) = (roots[1], roots[2], roots[3]);
-    heap.set_slot(array, 0, roots[0]);
-    heap.set_slot(table, symbol_table::SYMBOLS, array);
-    heap.set_slot(table, symbol_table::SIZE, Oop::small_integer(1).unwrap());
-    heap.set_slot(root, special_objects::SYMBOL_TABLE, table);
-    heap.set_image_root(root);
-    roots.oops.clear();
-    heap.collect(&mut [&mut roots]);
-    let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
-    let array = heap.slot(table, symbol_table::SYMBOLS);
-    assert_ne!(heap.slot(array, 0), heap.nil(), "an ordinary array: strong");
-    assert_eq!(heap.stats().symbols_dropped, 0);
+        roots.push(symbol);
+        for len in [4, symbol_table::SLOT_COUNT, special_objects::COUNT + 1] {
+            let object = heap
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(31), len))
+                .unwrap();
+            roots.push(object);
+        }
+        let (array, table, root) = (roots[1], roots[2], roots[3]);
+        heap.set_slot(array, 0, roots[0]);
+        heap.set_slot(table, symbol_table::SYMBOLS, array);
+        heap.set_slot(table, symbol_table::SIZE, Oop::small_integer(1).unwrap());
+        heap.set_slot(root, special_objects::SYMBOL_TABLE, table);
+        heap.set_image_root(root);
+        roots.oops.clear();
+        heap.collect(&mut [&mut roots]);
+        let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
+        let array = heap.slot(table, symbol_table::SYMBOLS);
+        assert_ne!(heap.slot(array, 0), heap.nil(), "an ordinary array: strong");
+        assert_eq!(heap.stats().symbols_dropped, 0);
+    });
 }
 
 /// An ephemeron of `tag` (ADR-023 D.1, format kind 5) with a key slot and `values` value-part
@@ -1736,180 +1801,184 @@ fn plain(heap: &mut Heap, roots: &mut RootSet, slots: usize) -> Oop {
 
 #[test]
 fn an_ephemeron_keeps_its_value_part_only_while_its_key_is_reached_from_elsewhere() {
-    // ADR-023 D.1 (slice WS-W2.2) on a heap without hooks — tag 5 a private region's, so
-    // application-weak, tag 2 region 0's, strong (B.2) —, the roots holding the ephemerons and
-    // only what each case says: (a) a key the roots reach keeps key and value part; (c) a key
-    // reached only through a surviving ephemeron's value part is kept; (b) a key only its own
-    // value part reaches is not — key and value part cleared together, the value part's objects
-    // gone —, and (d) neither is a key reached only through a cleared ephemeron's value part; (e)
-    // an immediate key and (f) a completed value as the key never clear (the collector's defence:
-    // D47 refuses a value key at the store); (g) region 0's ephemeron holds strongly; (h) a key in
-    // a discarded chunk clears it at once (§28.4); and a weak slot keeps what a surviving
-    // ephemeron's value part keeps — the weak pass runs after the fixpoint — and loses what a
-    // cleared one held.
-    let mut heap = heap(51, 1);
-    let mut r = RootSet::new();
-    let a = ephemeron(&mut heap, &mut r, 5, 1);
-    let a_key = plain(&mut heap, &mut r, 0);
-    let b = ephemeron(&mut heap, &mut r, 5, 1);
-    let b_key = plain(&mut heap, &mut r, 0);
-    let b_value = plain(&mut heap, &mut r, 2);
-    let c = ephemeron(&mut heap, &mut r, 5, 1);
-    let c_key = plain(&mut heap, &mut r, 0);
-    let c_value = plain(&mut heap, &mut r, 0);
-    let d = ephemeron(&mut heap, &mut r, 5, 1);
-    let d_key = plain(&mut heap, &mut r, 0);
-    let d_value = plain(&mut heap, &mut r, 0);
-    let e = ephemeron(&mut heap, &mut r, 5, 1);
-    let e_value = plain(&mut heap, &mut r, 0);
-    let f = ephemeron(&mut heap, &mut r, 5, 1);
-    let f_key = heap
-        .alloc(
-            W0,
-            &mut r,
-            AllocRequest::pointers(class(13), 0).in_branch(Branch::Value),
-        )
-        .unwrap();
-    r.push(f_key);
-    let f_value = plain(&mut heap, &mut r, 0);
-    let g = ephemeron(&mut heap, &mut r, 2, 1);
-    let g_key = plain(&mut heap, &mut r, 0);
-    let g_value = plain(&mut heap, &mut r, 0);
-    let h = ephemeron(&mut heap, &mut r, 5, 1);
-    let h_value = plain(&mut heap, &mut r, 0);
-    let weak = heap
-        .alloc(
-            W0,
-            &mut r,
-            AllocRequest::new(class(11), Format::Weak, 3).with_tag(Tag(5)),
-        )
-        .unwrap();
-    r.push(weak);
-    heap.begin_attempt(W0, AttemptId(9));
-    let h_key = plain(&mut heap, &mut r, 0);
-    heap.end_attempt(W0, AttemptId(9)).unwrap();
-    // No allocation from here on: the oops stay where they are.
-    heap.complete_value(f_key, 0xE7E7).unwrap();
-    let pairs = [
-        (a, a_key, c_key),
-        (b, b_key, b_value),
-        (c, c_key, c_value),
-        (d, d_key, d_value),
-        (e, Oop::small_integer(7).unwrap(), e_value),
-        (f, f_key, f_value),
-        (g, g_key, g_value),
-        (h, h_key, h_value),
-    ];
-    for (eph, key, value) in pairs {
-        heap.set_slot(eph, 0, key);
-        heap.set_slot(eph, 1, value);
-    }
-    heap.set_slot(b_value, 0, b_key);
-    heap.set_slot(b_value, 1, d_key);
-    heap.set_slot(weak, 0, c_key);
-    heap.set_slot(weak, 1, b_key);
-    heap.set_slot(weak, 2, b_value);
-    r.oops = vec![a, a_key, b, c, d, e, f, g, h, weak];
-    heap.discard_attempt(AttemptId(9)).unwrap();
-    let before = heap.stats();
-    heap.collect(&mut [&mut r]);
-    let after = heap.stats();
-    let nil = heap.nil();
-    let [a, a_key, b, c, d, e, f, g, h, weak] = <[Oop; 10]>::try_from(&r[..]).unwrap();
-    for eph in [a, b, c, d, e, f, g, h] {
-        assert_eq!(heap.format(eph), Format::Ephemeron, "kind 5 is kept");
-    }
-    assert_eq!(heap.slot(a, 0), a_key, "(a) its key is a root");
-    let c_key = heap.slot(a, 1);
-    assert_ne!(c_key, nil, "(a) its value part is kept");
-    assert_eq!(heap.slot(c, 0), c_key, "(c) reached through a's value part");
-    assert_ne!(heap.slot(c, 1), nil, "(c) its value part is kept");
-    assert_eq!([heap.slot(b, 0), heap.slot(b, 1)], [nil; 2], "(b) cleared");
-    assert_eq!([heap.slot(d, 0), heap.slot(d, 1)], [nil; 2], "(d) cleared");
-    assert_eq!(heap.slot(e, 0), Oop::small_integer(7).unwrap(), "(e)");
-    assert_ne!(heap.slot(e, 1), nil, "(e) never clears");
-    assert_eq!(heap.ident_hash(heap.slot(f, 0)), 0xE7E7, "(f)");
-    assert_ne!(heap.slot(f, 1), nil, "(f) never clears");
-    assert!(
-        heap.slot(g, 0) != nil && heap.slot(g, 1) != nil,
-        "(g) region 0 holds strongly"
-    );
-    assert_eq!([heap.slot(h, 0), heap.slot(h, 1)], [nil; 2], "(h) cleared");
-    assert_eq!(
-        heap.slot(weak, 0),
-        c_key,
-        "kept by a's surviving value part"
-    );
-    assert_eq!(
-        [heap.slot(weak, 1), heap.slot(weak, 2)],
-        [nil; 2],
-        "b's key and value part gone with b"
-    );
-    assert_eq!(
-        after.ephemerons_cleared - before.ephemerons_cleared,
-        3,
-        "b, d and h"
-    );
-    assert_eq!(after.weak_held_strongly - before.weak_held_strongly, 1, "g");
+    at_every_count(|| {
+        // ADR-023 D.1 (slice WS-W2.2) on a heap without hooks — tag 5 a private region's, so
+        // application-weak, tag 2 region 0's, strong (B.2) —, the roots holding the ephemerons and
+        // only what each case says: (a) a key the roots reach keeps key and value part; (c) a key
+        // reached only through a surviving ephemeron's value part is kept; (b) a key only its own
+        // value part reaches is not — key and value part cleared together, the value part's objects
+        // gone —, and (d) neither is a key reached only through a cleared ephemeron's value part; (e)
+        // an immediate key and (f) a completed value as the key never clear (the collector's defence:
+        // D47 refuses a value key at the store); (g) region 0's ephemeron holds strongly; (h) a key in
+        // a discarded chunk clears it at once (§28.4); and a weak slot keeps what a surviving
+        // ephemeron's value part keeps — the weak pass runs after the fixpoint — and loses what a
+        // cleared one held.
+        let mut heap = heap(51, 1);
+        let mut r = RootSet::new();
+        let a = ephemeron(&mut heap, &mut r, 5, 1);
+        let a_key = plain(&mut heap, &mut r, 0);
+        let b = ephemeron(&mut heap, &mut r, 5, 1);
+        let b_key = plain(&mut heap, &mut r, 0);
+        let b_value = plain(&mut heap, &mut r, 2);
+        let c = ephemeron(&mut heap, &mut r, 5, 1);
+        let c_key = plain(&mut heap, &mut r, 0);
+        let c_value = plain(&mut heap, &mut r, 0);
+        let d = ephemeron(&mut heap, &mut r, 5, 1);
+        let d_key = plain(&mut heap, &mut r, 0);
+        let d_value = plain(&mut heap, &mut r, 0);
+        let e = ephemeron(&mut heap, &mut r, 5, 1);
+        let e_value = plain(&mut heap, &mut r, 0);
+        let f = ephemeron(&mut heap, &mut r, 5, 1);
+        let f_key = heap
+            .alloc(
+                W0,
+                &mut r,
+                AllocRequest::pointers(class(13), 0).in_branch(Branch::Value),
+            )
+            .unwrap();
+        r.push(f_key);
+        let f_value = plain(&mut heap, &mut r, 0);
+        let g = ephemeron(&mut heap, &mut r, 2, 1);
+        let g_key = plain(&mut heap, &mut r, 0);
+        let g_value = plain(&mut heap, &mut r, 0);
+        let h = ephemeron(&mut heap, &mut r, 5, 1);
+        let h_value = plain(&mut heap, &mut r, 0);
+        let weak = heap
+            .alloc(
+                W0,
+                &mut r,
+                AllocRequest::new(class(11), Format::Weak, 3).with_tag(Tag(5)),
+            )
+            .unwrap();
+        r.push(weak);
+        heap.begin_attempt(W0, AttemptId(9));
+        let h_key = plain(&mut heap, &mut r, 0);
+        heap.end_attempt(W0, AttemptId(9)).unwrap();
+        // No allocation from here on: the oops stay where they are.
+        heap.complete_value(f_key, 0xE7E7).unwrap();
+        let pairs = [
+            (a, a_key, c_key),
+            (b, b_key, b_value),
+            (c, c_key, c_value),
+            (d, d_key, d_value),
+            (e, Oop::small_integer(7).unwrap(), e_value),
+            (f, f_key, f_value),
+            (g, g_key, g_value),
+            (h, h_key, h_value),
+        ];
+        for (eph, key, value) in pairs {
+            heap.set_slot(eph, 0, key);
+            heap.set_slot(eph, 1, value);
+        }
+        heap.set_slot(b_value, 0, b_key);
+        heap.set_slot(b_value, 1, d_key);
+        heap.set_slot(weak, 0, c_key);
+        heap.set_slot(weak, 1, b_key);
+        heap.set_slot(weak, 2, b_value);
+        r.oops = vec![a, a_key, b, c, d, e, f, g, h, weak];
+        heap.discard_attempt(AttemptId(9)).unwrap();
+        let before = heap.stats();
+        heap.collect(&mut [&mut r]);
+        let after = heap.stats();
+        let nil = heap.nil();
+        let [a, a_key, b, c, d, e, f, g, h, weak] = <[Oop; 10]>::try_from(&r[..]).unwrap();
+        for eph in [a, b, c, d, e, f, g, h] {
+            assert_eq!(heap.format(eph), Format::Ephemeron, "kind 5 is kept");
+        }
+        assert_eq!(heap.slot(a, 0), a_key, "(a) its key is a root");
+        let c_key = heap.slot(a, 1);
+        assert_ne!(c_key, nil, "(a) its value part is kept");
+        assert_eq!(heap.slot(c, 0), c_key, "(c) reached through a's value part");
+        assert_ne!(heap.slot(c, 1), nil, "(c) its value part is kept");
+        assert_eq!([heap.slot(b, 0), heap.slot(b, 1)], [nil; 2], "(b) cleared");
+        assert_eq!([heap.slot(d, 0), heap.slot(d, 1)], [nil; 2], "(d) cleared");
+        assert_eq!(heap.slot(e, 0), Oop::small_integer(7).unwrap(), "(e)");
+        assert_ne!(heap.slot(e, 1), nil, "(e) never clears");
+        assert_eq!(heap.ident_hash(heap.slot(f, 0)), 0xE7E7, "(f)");
+        assert_ne!(heap.slot(f, 1), nil, "(f) never clears");
+        assert!(
+            heap.slot(g, 0) != nil && heap.slot(g, 1) != nil,
+            "(g) region 0 holds strongly"
+        );
+        assert_eq!([heap.slot(h, 0), heap.slot(h, 1)], [nil; 2], "(h) cleared");
+        assert_eq!(
+            heap.slot(weak, 0),
+            c_key,
+            "kept by a's surviving value part"
+        );
+        assert_eq!(
+            [heap.slot(weak, 1), heap.slot(weak, 2)],
+            [nil; 2],
+            "b's key and value part gone with b"
+        );
+        assert_eq!(
+            after.ephemerons_cleared - before.ephemerons_cleared,
+            3,
+            "b, d and h"
+        );
+        assert_eq!(after.weak_held_strongly - before.weak_held_strongly, 1, "g");
+    });
 }
 
 #[test]
 fn a_chain_of_ephemerons_defers_and_releases_each_once() {
-    // ADR-023 D.1: n ephemerons in a chain — each value part the next key —, copied and decided
-    // last link first, so that every link but the first waits for its key: the first key a root,
-    // n − 1 deferrals, each released once by the copy of its key, every link kept; the same chain
-    // without its first key rooted defers all n and clears all n.
-    for rooted in [true, false] {
-        let n = 1_000;
-        let mut heap = heap(52, 1);
-        let mut r = RootSet::new();
-        let links = plain(&mut heap, &mut r, n);
-        let mut keys = Vec::new();
-        for _ in 0..=n {
-            keys.push(plain(&mut heap, &mut r, 0));
-        }
-        let mut chain = Vec::new();
-        for _ in 0..n {
-            chain.push(ephemeron(&mut heap, &mut r, 5, 1));
-        }
-        // No allocation from here on.
-        for (k, &eph) in chain.iter().enumerate() {
-            heap.set_slot(eph, 0, keys[k]);
-            heap.set_slot(eph, 1, keys[k + 1]);
-            heap.set_slot(links, n - 1 - k, eph);
-        }
-        r.oops = vec![links];
-        if rooted {
-            r.push(keys[0]);
-        }
-        let before = heap.stats();
-        heap.collect(&mut [&mut r]);
-        let after = heap.stats();
-        let links = r[0];
-        let deferred = after.ephemerons_deferred - before.ephemerons_deferred;
-        let cleared = after.ephemerons_cleared - before.ephemerons_cleared;
-        if rooted {
-            assert_eq!((deferred, cleared), (n as u64 - 1, 0));
-            for k in 0..n {
-                let eph = heap.slot(links, n - 1 - k);
-                assert_ne!(heap.slot(eph, 0), heap.nil(), "link {k} kept");
-                if k + 1 < n {
-                    let next = heap.slot(links, n - 2 - k);
-                    assert_eq!(
-                        heap.slot(eph, 1),
-                        heap.slot(next, 0),
-                        "link {k} reaches the next"
-                    );
+    at_every_count(|| {
+        // ADR-023 D.1: n ephemerons in a chain — each value part the next key —, copied and decided
+        // last link first, so that every link but the first waits for its key: the first key a root,
+        // n − 1 deferrals, each released once by the copy of its key, every link kept; the same chain
+        // without its first key rooted defers all n and clears all n.
+        for rooted in [true, false] {
+            let n = 1_000;
+            let mut heap = heap(52, 1);
+            let mut r = RootSet::new();
+            let links = plain(&mut heap, &mut r, n);
+            let mut keys = Vec::new();
+            for _ in 0..=n {
+                keys.push(plain(&mut heap, &mut r, 0));
+            }
+            let mut chain = Vec::new();
+            for _ in 0..n {
+                chain.push(ephemeron(&mut heap, &mut r, 5, 1));
+            }
+            // No allocation from here on.
+            for (k, &eph) in chain.iter().enumerate() {
+                heap.set_slot(eph, 0, keys[k]);
+                heap.set_slot(eph, 1, keys[k + 1]);
+                heap.set_slot(links, n - 1 - k, eph);
+            }
+            r.oops = vec![links];
+            if rooted {
+                r.push(keys[0]);
+            }
+            let before = heap.stats();
+            heap.collect(&mut [&mut r]);
+            let after = heap.stats();
+            let links = r[0];
+            let deferred = after.ephemerons_deferred - before.ephemerons_deferred;
+            let cleared = after.ephemerons_cleared - before.ephemerons_cleared;
+            if rooted {
+                assert_eq!((deferred, cleared), (n as u64 - 1, 0));
+                for k in 0..n {
+                    let eph = heap.slot(links, n - 1 - k);
+                    assert_ne!(heap.slot(eph, 0), heap.nil(), "link {k} kept");
+                    if k + 1 < n {
+                        let next = heap.slot(links, n - 2 - k);
+                        assert_eq!(
+                            heap.slot(eph, 1),
+                            heap.slot(next, 0),
+                            "link {k} reaches the next"
+                        );
+                    }
+                }
+            } else {
+                assert_eq!((deferred, cleared), (n as u64, n as u64));
+                for k in 0..n {
+                    let eph = heap.slot(links, k);
+                    assert_eq!([heap.slot(eph, 0), heap.slot(eph, 1)], [heap.nil(); 2]);
                 }
             }
-        } else {
-            assert_eq!((deferred, cleared), (n as u64, n as u64));
-            for k in 0..n {
-                let eph = heap.slot(links, k);
-                assert_eq!([heap.slot(eph, 0), heap.slot(eph, 1)], [heap.nil(); 2]);
-            }
         }
-    }
+    });
 }
 
 /// The model of one node of [`the_ephemeron_fixpoint_agrees_with_a_model_of_reachability`]'s
@@ -1928,180 +1997,182 @@ type MSlot = Option<Result<usize, i64>>;
 
 #[test]
 fn the_ephemeron_fixpoint_agrees_with_a_model_of_reachability() {
-    // ADR-023 D.1 against a model: random graphs of plain objects, ephemerons and weak objects,
-    // private (tag 5, application-weak) and region 0's (strong), with immediates among their
-    // slots and keys; the model's survivors are the least fixpoint of the strong edges — a weak
-    // object's slots none unless it is strong, an ephemeron's slots once its key is an immediate
-    // or a survivor. After one collection every node survives exactly when the model says — read
-    // through an allocation-weak registry (tag 0), which keeps nothing —, every surviving
-    // ephemeron is whole or cleared and every surviving weak slot kept or cleared as the model
-    // says, and no ephemeron was deferred twice.
-    for seed in 0..40u64 {
-        let mut rng = Rng(seed * 7_919 + 3);
-        let n = 60 + rng.below(240) as usize;
-        let mut heap = heap(60 + seed, 1);
-        let mut all = RootSet::new();
-        let registry = heap
-            .alloc(
-                W0,
-                &mut all,
-                AllocRequest::new(class(11), Format::Weak, n).with_tag(Tag(0)),
-            )
-            .unwrap();
-        all.push(registry);
-        let mut nodes = Vec::with_capacity(n);
-        let mut slots: Vec<Vec<MSlot>> = Vec::with_capacity(n);
-        for _ in 0..n {
-            let strong = rng.chance(15);
-            let node = match rng.below(10) {
-                0..=3 => Node::Plain,
-                4..=7 => Node::Ephemeron(strong),
-                _ => Node::Weak(strong),
-            };
-            let tag = |s: bool| if s { 2 } else { 5 };
-            let (format, len, tag) = match node {
-                Node::Plain => (Format::Pointers, rng.below(4) as usize, 5),
-                Node::Ephemeron(s) => (Format::Ephemeron, 1 + rng.below(3) as usize, tag(s)),
-                Node::Weak(s) => (Format::Weak, 1 + rng.below(3) as usize, tag(s)),
-            };
-            let o = heap
+    at_every_count(|| {
+        // ADR-023 D.1 against a model: random graphs of plain objects, ephemerons and weak objects,
+        // private (tag 5, application-weak) and region 0's (strong), with immediates among their
+        // slots and keys; the model's survivors are the least fixpoint of the strong edges — a weak
+        // object's slots none unless it is strong, an ephemeron's slots once its key is an immediate
+        // or a survivor. After one collection every node survives exactly when the model says — read
+        // through an allocation-weak registry (tag 0), which keeps nothing —, every surviving
+        // ephemeron is whole or cleared and every surviving weak slot kept or cleared as the model
+        // says, and no ephemeron was deferred twice.
+        for seed in 0..40u64 {
+            let mut rng = Rng(seed * 7_919 + 3);
+            let n = 60 + rng.below(240) as usize;
+            let mut heap = heap(60 + seed, 1);
+            let mut all = RootSet::new();
+            let registry = heap
                 .alloc(
                     W0,
                     &mut all,
-                    AllocRequest::new(class(16), format, len).with_tag(Tag(tag)),
+                    AllocRequest::new(class(11), Format::Weak, n).with_tag(Tag(0)),
                 )
                 .unwrap();
-            all.push(o);
-            nodes.push(node);
-            slots.push(vec![None; len]);
-        }
-        // No allocation from here on.
-        for i in 0..n {
-            for k in 0..slots[i].len() {
-                let slot = match rng.below(10) {
-                    0 => None,
-                    1 => Some(Err(rng.below(100) as i64)),
-                    _ => Some(Ok(rng.below(n as u64) as usize)),
+            all.push(registry);
+            let mut nodes = Vec::with_capacity(n);
+            let mut slots: Vec<Vec<MSlot>> = Vec::with_capacity(n);
+            for _ in 0..n {
+                let strong = rng.chance(15);
+                let node = match rng.below(10) {
+                    0..=3 => Node::Plain,
+                    4..=7 => Node::Ephemeron(strong),
+                    _ => Node::Weak(strong),
                 };
-                slots[i][k] = slot;
-                let oop = match slot {
-                    None => heap.nil(),
-                    Some(Err(v)) => Oop::small_integer(v).unwrap(),
-                    Some(Ok(j)) => all[1 + j],
+                let tag = |s: bool| if s { 2 } else { 5 };
+                let (format, len, tag) = match node {
+                    Node::Plain => (Format::Pointers, rng.below(4) as usize, 5),
+                    Node::Ephemeron(s) => (Format::Ephemeron, 1 + rng.below(3) as usize, tag(s)),
+                    Node::Weak(s) => (Format::Weak, 1 + rng.below(3) as usize, tag(s)),
                 };
-                heap.set_slot(all[1 + i], k, oop);
+                let o = heap
+                    .alloc(
+                        W0,
+                        &mut all,
+                        AllocRequest::new(class(16), format, len).with_tag(Tag(tag)),
+                    )
+                    .unwrap();
+                all.push(o);
+                nodes.push(node);
+                slots.push(vec![None; len]);
             }
-            heap.set_slot(all[0], i, all[1 + i]);
-        }
-        let roots: Vec<usize> = (0..n).filter(|_| rng.chance(8)).collect();
-        // The model: the least fixpoint.
-        let mut live = vec![false; n];
-        for &i in &roots {
-            live[i] = true;
-        }
-        loop {
-            let mut changed = false;
+            // No allocation from here on.
             for i in 0..n {
+                for k in 0..slots[i].len() {
+                    let slot = match rng.below(10) {
+                        0 => None,
+                        1 => Some(Err(rng.below(100) as i64)),
+                        _ => Some(Ok(rng.below(n as u64) as usize)),
+                    };
+                    slots[i][k] = slot;
+                    let oop = match slot {
+                        None => heap.nil(),
+                        Some(Err(v)) => Oop::small_integer(v).unwrap(),
+                        Some(Ok(j)) => all[1 + j],
+                    };
+                    heap.set_slot(all[1 + i], k, oop);
+                }
+                heap.set_slot(all[0], i, all[1 + i]);
+            }
+            let roots: Vec<usize> = (0..n).filter(|_| rng.chance(8)).collect();
+            // The model: the least fixpoint.
+            let mut live = vec![false; n];
+            for &i in &roots {
+                live[i] = true;
+            }
+            loop {
+                let mut changed = false;
+                for i in 0..n {
+                    if !live[i] {
+                        continue;
+                    }
+                    let traced = match nodes[i] {
+                        Node::Plain | Node::Ephemeron(true) | Node::Weak(true) => true,
+                        Node::Ephemeron(false) => match slots[i][0] {
+                            Some(Ok(key)) => live[key],
+                            _ => true,
+                        },
+                        Node::Weak(false) => false,
+                    };
+                    if traced {
+                        for slot in &slots[i] {
+                            if let Some(Ok(j)) = *slot
+                                && !live[j]
+                            {
+                                live[j] = true;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            let mut held = RootSet::new();
+            held.push(all[0]);
+            for &i in &roots {
+                held.push(all[1 + i]);
+            }
+            drop(all);
+            let before = heap.stats();
+            heap.collect(&mut [&mut held]);
+            let after = heap.stats();
+            let registry = held[0];
+            let nil = heap.nil();
+            let now = |i: usize| heap.slot(registry, i);
+            let expect = |slot: MSlot| match slot {
+                None => nil,
+                Some(Err(v)) => Oop::small_integer(v).unwrap(),
+                Some(Ok(j)) => now(j),
+            };
+            let mut cleared = 0;
+            let mut ephemerons = 0;
+            for i in 0..n {
+                assert_eq!(
+                    now(i) != nil,
+                    live[i],
+                    "seed {seed}: node {i} ({:?})",
+                    nodes[i]
+                );
                 if !live[i] {
                     continue;
                 }
-                let traced = match nodes[i] {
-                    Node::Plain | Node::Ephemeron(true) | Node::Weak(true) => true,
-                    Node::Ephemeron(false) => match slots[i][0] {
-                        Some(Ok(key)) => live[key],
-                        _ => true,
-                    },
-                    Node::Weak(false) => false,
-                };
-                if traced {
-                    for slot in &slots[i] {
-                        if let Some(Ok(j)) = *slot
-                            && !live[j]
-                        {
-                            live[j] = true;
-                            changed = true;
+                let o = now(i);
+                let whole: Vec<Oop> = slots[i].iter().map(|&s| expect(s)).collect();
+                let actual: Vec<Oop> = (0..slots[i].len()).map(|k| heap.slot(o, k)).collect();
+                match nodes[i] {
+                    Node::Plain | Node::Ephemeron(true) | Node::Weak(true) => {
+                        assert_eq!(actual, whole, "seed {seed}: node {i} whole")
+                    }
+                    Node::Ephemeron(false) => {
+                        ephemerons += 1;
+                        let reached = match slots[i][0] {
+                            Some(Ok(key)) => live[key],
+                            _ => true,
+                        };
+                        if reached {
+                            assert_eq!(actual, whole, "seed {seed}: ephemeron {i} kept");
+                        } else {
+                            cleared += 1;
+                            assert!(
+                                actual.iter().all(|&o| o == nil),
+                                "seed {seed}: ephemeron {i} cleared"
+                            );
+                        }
+                    }
+                    Node::Weak(false) => {
+                        for (k, &slot) in slots[i].iter().enumerate() {
+                            let kept = match slot {
+                                Some(Ok(j)) => live[j],
+                                _ => true,
+                            };
+                            let want = if kept { expect(slot) } else { nil };
+                            assert_eq!(actual[k], want, "seed {seed}: weak {i} slot {k}");
                         }
                     }
                 }
             }
-            if !changed {
-                break;
-            }
-        }
-        let mut held = RootSet::new();
-        held.push(all[0]);
-        for &i in &roots {
-            held.push(all[1 + i]);
-        }
-        drop(all);
-        let before = heap.stats();
-        heap.collect(&mut [&mut held]);
-        let after = heap.stats();
-        let registry = held[0];
-        let nil = heap.nil();
-        let now = |i: usize| heap.slot(registry, i);
-        let expect = |slot: MSlot| match slot {
-            None => nil,
-            Some(Err(v)) => Oop::small_integer(v).unwrap(),
-            Some(Ok(j)) => now(j),
-        };
-        let mut cleared = 0;
-        let mut ephemerons = 0;
-        for i in 0..n {
             assert_eq!(
-                now(i) != nil,
-                live[i],
-                "seed {seed}: node {i} ({:?})",
-                nodes[i]
+                after.ephemerons_cleared - before.ephemerons_cleared,
+                cleared,
+                "seed {seed}"
             );
-            if !live[i] {
-                continue;
-            }
-            let o = now(i);
-            let whole: Vec<Oop> = slots[i].iter().map(|&s| expect(s)).collect();
-            let actual: Vec<Oop> = (0..slots[i].len()).map(|k| heap.slot(o, k)).collect();
-            match nodes[i] {
-                Node::Plain | Node::Ephemeron(true) | Node::Weak(true) => {
-                    assert_eq!(actual, whole, "seed {seed}: node {i} whole")
-                }
-                Node::Ephemeron(false) => {
-                    ephemerons += 1;
-                    let reached = match slots[i][0] {
-                        Some(Ok(key)) => live[key],
-                        _ => true,
-                    };
-                    if reached {
-                        assert_eq!(actual, whole, "seed {seed}: ephemeron {i} kept");
-                    } else {
-                        cleared += 1;
-                        assert!(
-                            actual.iter().all(|&o| o == nil),
-                            "seed {seed}: ephemeron {i} cleared"
-                        );
-                    }
-                }
-                Node::Weak(false) => {
-                    for (k, &slot) in slots[i].iter().enumerate() {
-                        let kept = match slot {
-                            Some(Ok(j)) => live[j],
-                            _ => true,
-                        };
-                        let want = if kept { expect(slot) } else { nil };
-                        assert_eq!(actual[k], want, "seed {seed}: weak {i} slot {k}");
-                    }
-                }
-            }
+            assert!(
+                after.ephemerons_deferred - before.ephemerons_deferred <= ephemerons,
+                "seed {seed}: each ephemeron deferred at most once"
+            );
         }
-        assert_eq!(
-            after.ephemerons_cleared - before.ephemerons_cleared,
-            cleared,
-            "seed {seed}"
-        );
-        assert!(
-            after.ephemerons_deferred - before.ephemerons_deferred <= ephemerons,
-            "seed {seed}: each ephemeron deferred at most once"
-        );
-    }
+    });
 }
 
 /// A root holder standing in for slice WS-W2.3's ledger (ADR-023 D.4): pairs `(tag, key, value
@@ -2162,257 +2233,263 @@ impl Roots for StandInRoots {
 
 #[test]
 fn a_root_holder_names_ephemeron_roots_and_learns_which_keys_were_not_reached() {
-    // ADR-023 D.4 (slice WS-W2.2's interface, for WS-W2.3's idle actors): a stand-in holder names
-    // pairs — a key it does not trace, a value part traced only once the key is reached — and,
-    // after the fixpoint, learns which keys were not reached: (1) a key a strong root reaches,
-    // (2) a key only its own value part reaches, (3) a key reached only through a heap
-    // ephemeron's value part whose key is a root, (4) a key reached only through pair 1's value
-    // part, (5) a key reached only through its own value part and pair 2's (unreached with 2),
-    // (6) an immediate key, (7) a key in a discarded chunk. The reached pairs come back
-    // relocated, and the holder writes them back; a weak slot of an unreached key is cleared in
-    // the same collection. Outside a collection — an image save's enumeration of its persisted
-    // roots — the holder traces its pairs strongly, and they travel in the image.
-    let mut heap = heap(53, 1);
-    let mut r = RootSet::new();
-    let k1 = plain(&mut heap, &mut r, 0);
-    let v1 = plain(&mut heap, &mut r, 1);
-    let k2 = plain(&mut heap, &mut r, 0);
-    let v2 = plain(&mut heap, &mut r, 2);
-    let k3 = plain(&mut heap, &mut r, 0);
-    let v3 = plain(&mut heap, &mut r, 0);
-    let k4 = plain(&mut heap, &mut r, 0);
-    let k5 = plain(&mut heap, &mut r, 0);
-    let v6 = plain(&mut heap, &mut r, 0);
-    let heap_eph = ephemeron(&mut heap, &mut r, 5, 1);
-    let heap_key = plain(&mut heap, &mut r, 0);
-    let weak = heap
-        .alloc(
-            W0,
-            &mut r,
-            AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(5)),
-        )
-        .unwrap();
-    r.push(weak);
-    heap.begin_attempt(W0, AttemptId(4));
-    let k7 = plain(&mut heap, &mut r, 0);
-    heap.end_attempt(W0, AttemptId(4)).unwrap();
-    // No allocation from here on.
-    heap.set_slot(v1, 0, k4);
-    heap.set_slot(v2, 0, k2);
-    heap.set_slot(v2, 1, k5);
-    heap.set_slot(heap_eph, 0, heap_key);
-    heap.set_slot(heap_eph, 1, k3);
-    heap.set_slot(weak, 0, k2);
-    heap.set_slot(weak, 1, k4);
-    let seven = Oop::small_integer(7).unwrap();
-    let holder = std::sync::Arc::new(StandInHolder {
-        pairs: std::sync::Mutex::new(vec![
-            (1, k1, vec![v1]),
-            (2, k2, vec![v2]),
-            (3, k3, vec![v3, seven]),
-            (4, k4, vec![]),
-            (5, k5, vec![k5]),
-            (6, seven, vec![v6]),
-            (7, k7, vec![v1]),
-        ]),
-        unreached: std::sync::Mutex::new(Vec::new()),
+    at_every_count(|| {
+        // ADR-023 D.4 (slice WS-W2.2's interface, for WS-W2.3's idle actors): a stand-in holder names
+        // pairs — a key it does not trace, a value part traced only once the key is reached — and,
+        // after the fixpoint, learns which keys were not reached: (1) a key a strong root reaches,
+        // (2) a key only its own value part reaches, (3) a key reached only through a heap
+        // ephemeron's value part whose key is a root, (4) a key reached only through pair 1's value
+        // part, (5) a key reached only through its own value part and pair 2's (unreached with 2),
+        // (6) an immediate key, (7) a key in a discarded chunk. The reached pairs come back
+        // relocated, and the holder writes them back; a weak slot of an unreached key is cleared in
+        // the same collection. Outside a collection — an image save's enumeration of its persisted
+        // roots — the holder traces its pairs strongly, and they travel in the image.
+        let mut heap = heap(53, 1);
+        let mut r = RootSet::new();
+        let k1 = plain(&mut heap, &mut r, 0);
+        let v1 = plain(&mut heap, &mut r, 1);
+        let k2 = plain(&mut heap, &mut r, 0);
+        let v2 = plain(&mut heap, &mut r, 2);
+        let k3 = plain(&mut heap, &mut r, 0);
+        let v3 = plain(&mut heap, &mut r, 0);
+        let k4 = plain(&mut heap, &mut r, 0);
+        let k5 = plain(&mut heap, &mut r, 0);
+        let v6 = plain(&mut heap, &mut r, 0);
+        let heap_eph = ephemeron(&mut heap, &mut r, 5, 1);
+        let heap_key = plain(&mut heap, &mut r, 0);
+        let weak = heap
+            .alloc(
+                W0,
+                &mut r,
+                AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(5)),
+            )
+            .unwrap();
+        r.push(weak);
+        heap.begin_attempt(W0, AttemptId(4));
+        let k7 = plain(&mut heap, &mut r, 0);
+        heap.end_attempt(W0, AttemptId(4)).unwrap();
+        // No allocation from here on.
+        heap.set_slot(v1, 0, k4);
+        heap.set_slot(v2, 0, k2);
+        heap.set_slot(v2, 1, k5);
+        heap.set_slot(heap_eph, 0, heap_key);
+        heap.set_slot(heap_eph, 1, k3);
+        heap.set_slot(weak, 0, k2);
+        heap.set_slot(weak, 1, k4);
+        let seven = Oop::small_integer(7).unwrap();
+        let holder = std::sync::Arc::new(StandInHolder {
+            pairs: std::sync::Mutex::new(vec![
+                (1, k1, vec![v1]),
+                (2, k2, vec![v2]),
+                (3, k3, vec![v3, seven]),
+                (4, k4, vec![]),
+                (5, k5, vec![k5]),
+                (6, seven, vec![v6]),
+                (7, k7, vec![v1]),
+            ]),
+            unreached: std::sync::Mutex::new(Vec::new()),
+        });
+        let mut stand_in = StandInRoots {
+            holder: holder.clone(),
+            strong: RootSet {
+                oops: vec![k1, heap_eph, heap_key, weak],
+            },
+        };
+        drop(r);
+        heap.discard_attempt(AttemptId(4)).unwrap();
+        heap.collect(&mut [&mut stand_in]);
+        let mut unreached = holder.unreached.lock().unwrap().clone();
+        unreached.sort_unstable();
+        assert_eq!(unreached, [2, 5, 7], "pairs 2, 5 and 7 were not reached");
+        let pairs = holder.pairs.lock().unwrap().clone();
+        let [k1, heap_eph, _, weak] = <[Oop; 4]>::try_from(&stand_in.strong[..]).unwrap();
+        let pair = |tag: u64| pairs.iter().find(|p| p.0 == tag).unwrap().clone();
+        assert_eq!(pair(1).1, k1, "pair 1's key relocated with the root");
+        let v1 = pair(1).2[0];
+        let k4 = heap.slot(v1, 0);
+        assert_eq!(pair(4).1, k4, "pair 4 reached through pair 1's value part");
+        assert_eq!(
+            pair(3).1,
+            heap.slot(heap_eph, 1),
+            "pair 3 reached through a heap ephemeron's value part"
+        );
+        assert_eq!(pair(3).2[1], seven);
+        assert_eq!(pair(6).1, seven, "an immediate key is reached");
+        assert!(heap.contains(pair(6).2[0]));
+        assert_eq!(
+            heap.slot(weak, 0),
+            heap.nil(),
+            "the unreached key's weak slot cleared"
+        );
+        assert_eq!(
+            heap.slot(weak, 1),
+            k4,
+            "a reached pair's key keeps its weak slot"
+        );
+        // A second collection: every pair left is reached again, nothing more is dropped.
+        heap.collect(&mut [&mut stand_in]);
+        assert_eq!(holder.unreached.lock().unwrap().len(), 3);
+        assert_eq!(holder.pairs.lock().unwrap().len(), 4);
+        // An image save: its collection names the pairs; its enumeration of the persisted roots,
+        // outside the collection's root tracing, traces them strongly, after the strong roots.
+        let image = heap
+            .save(&mut [&mut stand_in], &ImageMeta::default())
+            .unwrap();
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+        let tags: Vec<u64> = holder.pairs.lock().unwrap().iter().map(|p| p.0).collect();
+        assert_eq!(tags, [1, 3, 4, 6]);
+        // The four strong roots, then each pair's key and value part: 1 (k1, v1), 3 (k3, v3, 7),
+        // 4 (k4) and 6 (7, v6).
+        let persisted = &loaded.roots;
+        assert_eq!(persisted.len(), 4 + 2 + 3 + 1 + 2);
+        assert_eq!(
+            persisted[4], persisted[0],
+            "pair 1's key is the strong root k1"
+        );
+        assert_eq!(
+            loaded.heap.slot(persisted[5], 0),
+            persisted[9],
+            "v1 reaches pair 4's key"
+        );
+        assert_eq!([persisted[8], persisted[10]], [seven; 2]);
     });
-    let mut stand_in = StandInRoots {
-        holder: holder.clone(),
-        strong: RootSet {
-            oops: vec![k1, heap_eph, heap_key, weak],
-        },
-    };
-    drop(r);
-    heap.discard_attempt(AttemptId(4)).unwrap();
-    heap.collect(&mut [&mut stand_in]);
-    let mut unreached = holder.unreached.lock().unwrap().clone();
-    unreached.sort_unstable();
-    assert_eq!(unreached, [2, 5, 7], "pairs 2, 5 and 7 were not reached");
-    let pairs = holder.pairs.lock().unwrap().clone();
-    let [k1, heap_eph, _, weak] = <[Oop; 4]>::try_from(&stand_in.strong[..]).unwrap();
-    let pair = |tag: u64| pairs.iter().find(|p| p.0 == tag).unwrap().clone();
-    assert_eq!(pair(1).1, k1, "pair 1's key relocated with the root");
-    let v1 = pair(1).2[0];
-    let k4 = heap.slot(v1, 0);
-    assert_eq!(pair(4).1, k4, "pair 4 reached through pair 1's value part");
-    assert_eq!(
-        pair(3).1,
-        heap.slot(heap_eph, 1),
-        "pair 3 reached through a heap ephemeron's value part"
-    );
-    assert_eq!(pair(3).2[1], seven);
-    assert_eq!(pair(6).1, seven, "an immediate key is reached");
-    assert!(heap.contains(pair(6).2[0]));
-    assert_eq!(
-        heap.slot(weak, 0),
-        heap.nil(),
-        "the unreached key's weak slot cleared"
-    );
-    assert_eq!(
-        heap.slot(weak, 1),
-        k4,
-        "a reached pair's key keeps its weak slot"
-    );
-    // A second collection: every pair left is reached again, nothing more is dropped.
-    heap.collect(&mut [&mut stand_in]);
-    assert_eq!(holder.unreached.lock().unwrap().len(), 3);
-    assert_eq!(holder.pairs.lock().unwrap().len(), 4);
-    // An image save: its collection names the pairs; its enumeration of the persisted roots,
-    // outside the collection's root tracing, traces them strongly, after the strong roots.
-    let image = heap
-        .save(&mut [&mut stand_in], &ImageMeta::default())
-        .unwrap();
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
-    let tags: Vec<u64> = holder.pairs.lock().unwrap().iter().map(|p| p.0).collect();
-    assert_eq!(tags, [1, 3, 4, 6]);
-    // The four strong roots, then each pair's key and value part: 1 (k1, v1), 3 (k3, v3, 7),
-    // 4 (k4) and 6 (7, v6).
-    let persisted = &loaded.roots;
-    assert_eq!(persisted.len(), 4 + 2 + 3 + 1 + 2);
-    assert_eq!(
-        persisted[4], persisted[0],
-        "pair 1's key is the strong root k1"
-    );
-    assert_eq!(
-        loaded.heap.slot(persisted[5], 0),
-        persisted[9],
-        "v1 reaches pair 4's key"
-    );
-    assert_eq!([persisted[8], persisted[10]], [seven; 2]);
 }
 
 #[test]
 fn ephemerons_keep_their_format_and_live_referents_through_save_and_load() {
-    // ADR-023 D.6 (slice WS-W2.2): kind 5 travels in the image; the save's collection applies the
-    // session's policy — a lent tag 6 strong, tag 5 application-weak —, so of two ephemerons
-    // whose key only their own value part reaches, the private one is cleared and the lent one
-    // kept; and the load holds every ephemeron strongly, so the kept one survives the relocation,
-    // where B.2's table without the tables would clear it — as the loaded heap's own collection
-    // then does. An ephemeron is never a value's: completion refuses it, and so does the loader.
-    let mut heap = heap(54, 1);
-    let hooks = std::sync::Arc::new(TablesStandIn {
-        lent: vec![6],
-        owners: Vec::new(),
-        reported: std::sync::Mutex::new(Vec::new()),
+    at_every_count(|| {
+        // ADR-023 D.6 (slice WS-W2.2): kind 5 travels in the image; the save's collection applies the
+        // session's policy — a lent tag 6 strong, tag 5 application-weak —, so of two ephemerons
+        // whose key only their own value part reaches, the private one is cleared and the lent one
+        // kept; and the load holds every ephemeron strongly, so the kept one survives the relocation,
+        // where B.2's table without the tables would clear it — as the loaded heap's own collection
+        // then does. An ephemeron is never a value's: completion refuses it, and so does the loader.
+        let mut heap = heap(54, 1);
+        let hooks = std::sync::Arc::new(TablesStandIn {
+            lent: vec![6],
+            owners: Vec::new(),
+            reported: std::sync::Mutex::new(Vec::new()),
+        });
+        assert!(heap.set_collection_hooks(hooks as std::sync::Arc<dyn CollectionHooks>));
+        let mut r = RootSet::new();
+        for tag in [5u32, 6] {
+            ephemeron(&mut heap, &mut r, tag, 1);
+            plain(&mut heap, &mut r, 0);
+            plain(&mut heap, &mut r, 1);
+            let [eph, key, value] = <[Oop; 3]>::try_from(&r[r.len() - 3..]).unwrap();
+            heap.set_slot(value, 0, key);
+            heap.set_slot(eph, 0, key);
+            heap.set_slot(eph, 1, value);
+            r.oops.truncate(r.len() - 2);
+        }
+        let image = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+        let (private, lent) = (r[0], r[1]);
+        assert_eq!(
+            [heap.slot(private, 0), heap.slot(private, 1)],
+            [heap.nil(); 2],
+            "the save cleared tag 5's"
+        );
+        assert_ne!(heap.slot(lent, 0), heap.nil(), "the save kept the lent one");
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+        let mut h = loaded.heap;
+        let (private, lent) = (loaded.roots[0], loaded.roots[1]);
+        assert_eq!(
+            [h.format(private), h.format(lent)],
+            [Format::Ephemeron; 2],
+            "kind 5 restored"
+        );
+        assert_eq!(h.slot(private, 0), h.nil());
+        let key = h.slot(lent, 0);
+        assert_ne!(key, h.nil(), "the load holds the ephemeron strongly (D.6)");
+        assert_eq!(
+            h.slot(h.slot(lent, 1), 0),
+            key,
+            "its value part reaches its key"
+        );
+        assert_eq!(h.tag(lent), Tag(6));
+        let mut held = RootSet {
+            oops: loaded.roots.clone(),
+        };
+        h.collect(&mut [&mut held]);
+        assert_eq!(
+            h.slot(held[1], 0),
+            h.nil(),
+            "without hooks tag 6 is private: cleared by the loaded heap's collection"
+        );
+        let mut r = RootSet::new();
+        let value_eph = h
+            .alloc(
+                W0,
+                &mut r,
+                AllocRequest::new(class(15), Format::Ephemeron, 2).in_branch(Branch::Value),
+            )
+            .unwrap();
+        assert_eq!(
+            h.complete_value(value_eph, 1),
+            Err(mt_heap::CompletionError::Ephemeron)
+        );
+        assert!(!h.is_completed(value_eph));
+        r.push(value_eph);
+        let forged = h.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+        assert_eq!(
+            Heap::load_with(&forged, BASE_A, 1 << 20).err(),
+            Some(ImageError::Corrupt("an ephemeron in the value branch"))
+        );
     });
-    assert!(heap.set_collection_hooks(hooks as std::sync::Arc<dyn CollectionHooks>));
-    let mut r = RootSet::new();
-    for tag in [5u32, 6] {
-        ephemeron(&mut heap, &mut r, tag, 1);
-        plain(&mut heap, &mut r, 0);
-        plain(&mut heap, &mut r, 1);
-        let [eph, key, value] = <[Oop; 3]>::try_from(&r[r.len() - 3..]).unwrap();
-        heap.set_slot(value, 0, key);
-        heap.set_slot(eph, 0, key);
-        heap.set_slot(eph, 1, value);
-        r.oops.truncate(r.len() - 2);
-    }
-    let image = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
-    let (private, lent) = (r[0], r[1]);
-    assert_eq!(
-        [heap.slot(private, 0), heap.slot(private, 1)],
-        [heap.nil(); 2],
-        "the save cleared tag 5's"
-    );
-    assert_ne!(heap.slot(lent, 0), heap.nil(), "the save kept the lent one");
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
-    let mut h = loaded.heap;
-    let (private, lent) = (loaded.roots[0], loaded.roots[1]);
-    assert_eq!(
-        [h.format(private), h.format(lent)],
-        [Format::Ephemeron; 2],
-        "kind 5 restored"
-    );
-    assert_eq!(h.slot(private, 0), h.nil());
-    let key = h.slot(lent, 0);
-    assert_ne!(key, h.nil(), "the load holds the ephemeron strongly (D.6)");
-    assert_eq!(
-        h.slot(h.slot(lent, 1), 0),
-        key,
-        "its value part reaches its key"
-    );
-    assert_eq!(h.tag(lent), Tag(6));
-    let mut held = RootSet {
-        oops: loaded.roots.clone(),
-    };
-    h.collect(&mut [&mut held]);
-    assert_eq!(
-        h.slot(held[1], 0),
-        h.nil(),
-        "without hooks tag 6 is private: cleared by the loaded heap's collection"
-    );
-    let mut r = RootSet::new();
-    let value_eph = h
-        .alloc(
-            W0,
-            &mut r,
-            AllocRequest::new(class(15), Format::Ephemeron, 2).in_branch(Branch::Value),
-        )
-        .unwrap();
-    assert_eq!(
-        h.complete_value(value_eph, 1),
-        Err(mt_heap::CompletionError::Ephemeron)
-    );
-    assert!(!h.is_completed(value_eph));
-    r.push(value_eph);
-    let forged = h.save(&mut [&mut r], &ImageMeta::default()).unwrap();
-    assert_eq!(
-        Heap::load_with(&forged, BASE_A, 1 << 20).err(),
-        Some(ImageError::Corrupt("an ephemeron in the value branch"))
-    );
 }
 
 #[test]
 fn value_completion_sets_hash_and_tag_and_survives_relocation() {
-    let mut heap = heap(21, 1);
-    let mut roots = RootSet::new();
-    let v = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::pointers(class(9), 2)
-                .in_branch(Branch::Value)
-                .with_tag(Tag::subdivision(5).unwrap()),
-        )
-        .unwrap();
-    let i = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(9), 0))
-        .unwrap();
-    roots.extend([v, i]);
-    assert_eq!(
-        (heap.branch(v), heap.is_completed(v), heap.tag(v)),
-        (Branch::Value, false, Tag(5))
-    );
-    assert_eq!(
-        heap.complete_value(i, 1),
-        Err(mt_heap::CompletionError::NotValueBranch)
-    );
-    heap.complete_value(v, 0xFEED_FACE).unwrap();
-    assert_eq!(
-        (heap.is_completed(v), heap.ident_hash(v), heap.tag(v)),
-        (true, 0xFEED_FACE, Tag::VALUE)
-    );
-    assert_eq!(
-        heap.complete_value(v, 1),
-        Err(mt_heap::CompletionError::AlreadyCompleted)
-    );
-    heap.set_tag(i, Tag::subdivision(7).unwrap());
-    heap.collect(&mut [&mut roots]);
-    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
-    for (h, r) in [(&heap, &roots.oops), (&loaded.heap, &loaded.roots)] {
+    at_every_count(|| {
+        let mut heap = heap(21, 1);
+        let mut roots = RootSet::new();
+        let v = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::pointers(class(9), 2)
+                    .in_branch(Branch::Value)
+                    .with_tag(Tag::subdivision(5).unwrap()),
+            )
+            .unwrap();
+        let i = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(9), 0))
+            .unwrap();
+        roots.extend([v, i]);
         assert_eq!(
-            (
-                h.is_completed(r[0]),
-                h.ident_hash(r[0]),
-                h.tag(r[0]),
-                h.header0(r[0]).branch()
-            ),
-            (true, 0xFEED_FACE, Tag::VALUE, Branch::Value)
+            (heap.branch(v), heap.is_completed(v), heap.tag(v)),
+            (Branch::Value, false, Tag(5))
         );
-        assert_eq!(h.tag(r[1]), Tag(7));
-    }
+        assert_eq!(
+            heap.complete_value(i, 1),
+            Err(mt_heap::CompletionError::NotValueBranch)
+        );
+        heap.complete_value(v, 0xFEED_FACE).unwrap();
+        assert_eq!(
+            (heap.is_completed(v), heap.ident_hash(v), heap.tag(v)),
+            (true, 0xFEED_FACE, Tag::VALUE)
+        );
+        assert_eq!(
+            heap.complete_value(v, 1),
+            Err(mt_heap::CompletionError::AlreadyCompleted)
+        );
+        heap.set_tag(i, Tag::subdivision(7).unwrap());
+        heap.collect(&mut [&mut roots]);
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+        for (h, r) in [(&heap, &roots.oops), (&loaded.heap, &loaded.roots)] {
+            assert_eq!(
+                (
+                    h.is_completed(r[0]),
+                    h.ident_hash(r[0]),
+                    h.tag(r[0]),
+                    h.header0(r[0]).branch()
+                ),
+                (true, 0xFEED_FACE, Tag::VALUE, Branch::Value)
+            );
+            assert_eq!(h.tag(r[1]), Tag(7));
+        }
+    });
 }
 
 /// ADR-016 §2 and the ADR-001 amendment: completion computes the reference-free mark (FORMAT
@@ -2421,128 +2498,130 @@ fn value_completion_sets_hash_and_tag_and_survives_relocation() {
 /// the loader rejects a mark that a value's slots do not support.
 #[test]
 fn reference_free_marks_follow_completion_and_survive_collection_and_images() {
-    let mut heap = heap(23, 1);
-    let mut roots = RootSet::new();
-    let value = |heap: &mut Heap, roots: &mut RootSet, slots: &[Oop]| -> Oop {
-        let v = heap
+    at_every_count(|| {
+        let mut heap = heap(23, 1);
+        let mut roots = RootSet::new();
+        let value = |heap: &mut Heap, roots: &mut RootSet, slots: &[Oop]| -> Oop {
+            let v = heap
+                .alloc(
+                    W0,
+                    roots,
+                    AllocRequest::pointers(class(9), slots.len()).in_branch(Branch::Value),
+                )
+                .unwrap();
+            for (k, &s) in slots.iter().enumerate() {
+                heap.set_slot(v, k, s);
+            }
+            heap.complete_value(v, 7).unwrap();
+            roots.push(v);
+            v
+        };
+        // Root 0: a value over an identity object (the first object copied into the image).
+        let identity = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
+            .unwrap();
+        roots.push(identity);
+        let over_identity = value(&mut heap, &mut roots, &[identity]);
+        roots.oops.swap(0, 1);
+        assert!(!heap.is_reference_free(over_identity));
+        // nil (an identity object in this heap) counts as reference-free by definition.
+        let nil = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
+            .unwrap();
+        roots.push(nil);
+        heap.set_nil(nil);
+        let one = Oop::small_integer(1).unwrap();
+        let a = Oop::character(97).unwrap();
+        let flat = value(&mut heap, &mut roots, &[one, a, nil]);
+        assert!(heap.is_reference_free(flat));
+        assert!(heap.header0(flat).completed() && heap.header0(flat).reference_free());
+        // Byte and word values qualify at once; construction storage never carries the mark.
+        let text = heap
             .alloc(
                 W0,
-                roots,
-                AllocRequest::pointers(class(9), slots.len()).in_branch(Branch::Value),
+                &mut roots,
+                AllocRequest::bytes(class(10), 5000).in_branch(Branch::Value),
             )
             .unwrap();
-        for (k, &s) in slots.iter().enumerate() {
-            heap.set_slot(v, k, s);
+        roots.push(text);
+        assert!(
+            !heap.is_reference_free(text),
+            "construction storage is unmarked"
+        );
+        heap.complete_value(text, 3).unwrap();
+        let words = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::new(class(11), Format::Words, 1).in_branch(Branch::Value),
+            )
+            .unwrap();
+        roots.push(words);
+        heap.complete_value(words, 4).unwrap();
+        assert!(heap.is_reference_free(text) && heap.is_reference_free(words));
+        // A deep chain of values: each completion reads only its own slots' marks.
+        let mut chain = flat;
+        for _ in 0..1000 {
+            chain = value(&mut heap, &mut roots, &[chain, text]);
         }
-        heap.complete_value(v, 7).unwrap();
-        roots.push(v);
-        v
-    };
-    // Root 0: a value over an identity object (the first object copied into the image).
-    let identity = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
-        .unwrap();
-    roots.push(identity);
-    let over_identity = value(&mut heap, &mut roots, &[identity]);
-    roots.oops.swap(0, 1);
-    assert!(!heap.is_reference_free(over_identity));
-    // nil (an identity object in this heap) counts as reference-free by definition.
-    let nil = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
-        .unwrap();
-    roots.push(nil);
-    heap.set_nil(nil);
-    let one = Oop::small_integer(1).unwrap();
-    let a = Oop::character(97).unwrap();
-    let flat = value(&mut heap, &mut roots, &[one, a, nil]);
-    assert!(heap.is_reference_free(flat));
-    assert!(heap.header0(flat).completed() && heap.header0(flat).reference_free());
-    // Byte and word values qualify at once; construction storage never carries the mark.
-    let text = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::bytes(class(10), 5000).in_branch(Branch::Value),
-        )
-        .unwrap();
-    roots.push(text);
-    assert!(
-        !heap.is_reference_free(text),
-        "construction storage is unmarked"
-    );
-    heap.complete_value(text, 3).unwrap();
-    let words = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::new(class(11), Format::Words, 1).in_branch(Branch::Value),
-        )
-        .unwrap();
-    roots.push(words);
-    heap.complete_value(words, 4).unwrap();
-    assert!(heap.is_reference_free(text) && heap.is_reference_free(words));
-    // A deep chain of values: each completion reads only its own slots' marks.
-    let mut chain = flat;
-    for _ in 0..1000 {
-        chain = value(&mut heap, &mut roots, &[chain, text]);
-    }
-    assert!(heap.is_reference_free(chain));
-    // One identity reference anywhere below poisons every value above it.
-    let mut poisoned = over_identity;
-    for _ in 0..10 {
-        poisoned = value(&mut heap, &mut roots, &[flat, poisoned]);
-        assert!(!heap.is_reference_free(poisoned));
-    }
-    // Identity objects never carry the mark, even read-only ones.
-    let literal = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::pointers(class(8), 1).with_tag(Tag::VALUE),
-        )
-        .unwrap();
-    roots.push(literal);
-    assert!(!heap.is_reference_free(literal));
-    assert!(heap.keeps_reference_free(one) && heap.keeps_reference_free(nil));
-    assert!(!heap.keeps_reference_free(literal) && !heap.keeps_reference_free(Oop::NULL));
-    let expected: Vec<bool> = roots
-        .oops
-        .iter()
-        .map(|&o| heap.is_reference_free(o))
-        .collect();
-    assert!(expected.iter().filter(|&&m| m).count() > 1000);
-    // The collector copies the mark with the header; the image saves and restores it.
-    heap.collect(&mut [&mut roots]);
-    let after_gc: Vec<bool> = roots
-        .oops
-        .iter()
-        .map(|&o| heap.is_reference_free(o))
-        .collect();
-    assert_eq!(after_gc, expected);
-    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 22).unwrap();
-    let restored: Vec<bool> = loaded
-        .roots
-        .iter()
-        .map(|&o| loaded.heap.is_reference_free(o))
-        .collect();
-    assert_eq!(restored, expected);
-    // A mark the slots do not support is a corrupt image: set it on the first object copied,
-    // the value over an identity object.
-    let heap_segment =
-        u64::from_le_bytes(image[80 + 24 + 8..80 + 24 + 16].try_into().unwrap()) as usize;
-    let first_header = heap_segment
-        + 8
-        + 16 * u64::from_le_bytes(image[heap_segment..heap_segment + 8].try_into().unwrap())
-            as usize;
-    let mut forged = image.clone();
-    forged[first_header + 1] |= 1 << 6;
-    assert_eq!(
-        Heap::load_with(&forged, BASE_B, 1 << 22).err(),
-        Some(ImageError::Corrupt(
-            "reference-free mark on an object that is not a reference-free value"
-        ))
-    );
+        assert!(heap.is_reference_free(chain));
+        // One identity reference anywhere below poisons every value above it.
+        let mut poisoned = over_identity;
+        for _ in 0..10 {
+            poisoned = value(&mut heap, &mut roots, &[flat, poisoned]);
+            assert!(!heap.is_reference_free(poisoned));
+        }
+        // Identity objects never carry the mark, even read-only ones.
+        let literal = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::pointers(class(8), 1).with_tag(Tag::VALUE),
+            )
+            .unwrap();
+        roots.push(literal);
+        assert!(!heap.is_reference_free(literal));
+        assert!(heap.keeps_reference_free(one) && heap.keeps_reference_free(nil));
+        assert!(!heap.keeps_reference_free(literal) && !heap.keeps_reference_free(Oop::NULL));
+        let expected: Vec<bool> = roots
+            .oops
+            .iter()
+            .map(|&o| heap.is_reference_free(o))
+            .collect();
+        assert!(expected.iter().filter(|&&m| m).count() > 1000);
+        // The collector copies the mark with the header; the image saves and restores it.
+        heap.collect(&mut [&mut roots]);
+        let after_gc: Vec<bool> = roots
+            .oops
+            .iter()
+            .map(|&o| heap.is_reference_free(o))
+            .collect();
+        assert_eq!(after_gc, expected);
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 22).unwrap();
+        let restored: Vec<bool> = loaded
+            .roots
+            .iter()
+            .map(|&o| loaded.heap.is_reference_free(o))
+            .collect();
+        assert_eq!(restored, expected);
+        // A mark the slots do not support is a corrupt image: set it on the first object copied,
+        // the value over an identity object.
+        let heap_segment =
+            u64::from_le_bytes(image[80 + 24 + 8..80 + 24 + 16].try_into().unwrap()) as usize;
+        let first_header = heap_segment
+            + 8
+            + 16 * u64::from_le_bytes(image[heap_segment..heap_segment + 8].try_into().unwrap())
+                as usize;
+        let mut forged = image.clone();
+        forged[first_header + 1] |= 1 << 6;
+        assert_eq!(
+            Heap::load_with(&forged, BASE_B, 1 << 22).err(),
+            Some(ImageError::Corrupt(
+                "reference-free mark on an object that is not a reference-free value"
+            ))
+        );
+    });
 }
 
 /// The byte offset in `image` of the H0 word of the completed value whose H1 is `hash` with
@@ -2572,397 +2651,409 @@ fn with_kind(image: &[u8], h0: usize, kind: u8) -> Vec<u8> {
 /// bytes — an image of layout 8's — is valid.
 #[test]
 fn ascii_kind_follows_completion_and_survives_collection_and_images() {
-    let mut heap = heap(25, 1);
-    let mut roots = RootSet::new();
-    let nil = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
-        .unwrap();
-    roots.push(nil);
-    heap.set_nil(nil);
-    let mut long = b"0123456789abcdef".repeat(1024);
-    long.push(0x7F);
-    let mut late = vec![b'a'; 16];
-    late.push(0x80);
-    // (bytes, whether all ASCII); each completed with the hash 0xA5C1_0000 + its position.
-    let cases: Vec<(Vec<u8>, bool)> = vec![
-        (Vec::new(), true),
-        (b"abc".to_vec(), true),
-        (b"exactly8".to_vec(), true),
-        (long, true),
-        ("h\u{e9}llo".as_bytes().to_vec(), false),
-        (late, false),
-        (vec![0xFF], false),
-        (vec![0x7F; 9], true),
-    ];
-    let mut values = Vec::new();
-    for (k, (bytes, _)) in cases.iter().enumerate() {
-        let v = heap
+    at_every_count(|| {
+        let mut heap = heap(25, 1);
+        let mut roots = RootSet::new();
+        let nil = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
+            .unwrap();
+        roots.push(nil);
+        heap.set_nil(nil);
+        let mut long = b"0123456789abcdef".repeat(1024);
+        long.push(0x7F);
+        let mut late = vec![b'a'; 16];
+        late.push(0x80);
+        // (bytes, whether all ASCII); each completed with the hash 0xA5C1_0000 + its position.
+        let cases: Vec<(Vec<u8>, bool)> = vec![
+            (Vec::new(), true),
+            (b"abc".to_vec(), true),
+            (b"exactly8".to_vec(), true),
+            (long, true),
+            ("h\u{e9}llo".as_bytes().to_vec(), false),
+            (late, false),
+            (vec![0xFF], false),
+            (vec![0x7F; 9], true),
+        ];
+        let mut values = Vec::new();
+        for (k, (bytes, _)) in cases.iter().enumerate() {
+            let v = heap
+                .alloc(
+                    W0,
+                    &mut roots,
+                    AllocRequest::bytes(class(10), bytes.len()).in_branch(Branch::Value),
+                )
+                .unwrap();
+            heap.set_bytes(v, bytes);
+            assert!(!heap.is_ascii(v), "construction storage is the plain kind");
+            heap.complete_value(v, 0xA5C1_0000 + k as u32).unwrap();
+            roots.push(v);
+            values.push(v);
+        }
+        for (v, (bytes, ascii)) in values.iter().zip(&cases) {
+            assert_eq!(heap.is_ascii(*v), *ascii, "{bytes:?}");
+            assert_eq!(heap.header0(*v).ascii(), *ascii);
+            assert_eq!(heap.format(*v), Format::Bytes, "the kind reads as Bytes");
+            assert_eq!(heap.bytes(*v), &bytes[..]);
+            assert!(heap.is_reference_free(*v) && heap.is_completed(*v));
+        }
+        // Words, pointer values and byte identity objects never take the kind, nor do immediates.
+        let words = heap
             .alloc(
                 W0,
                 &mut roots,
-                AllocRequest::bytes(class(10), bytes.len()).in_branch(Branch::Value),
+                AllocRequest::new(class(11), Format::Words, 1).in_branch(Branch::Value),
             )
             .unwrap();
-        heap.set_bytes(v, bytes);
-        assert!(!heap.is_ascii(v), "construction storage is the plain kind");
-        heap.complete_value(v, 0xA5C1_0000 + k as u32).unwrap();
-        roots.push(v);
-        values.push(v);
-    }
-    for (v, (bytes, ascii)) in values.iter().zip(&cases) {
-        assert_eq!(heap.is_ascii(*v), *ascii, "{bytes:?}");
-        assert_eq!(heap.header0(*v).ascii(), *ascii);
-        assert_eq!(heap.format(*v), Format::Bytes, "the kind reads as Bytes");
-        assert_eq!(heap.bytes(*v), &bytes[..]);
-        assert!(heap.is_reference_free(*v) && heap.is_completed(*v));
-    }
-    // Words, pointer values and byte identity objects never take the kind, nor do immediates.
-    let words = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::new(class(11), Format::Words, 1).in_branch(Branch::Value),
-        )
-        .unwrap();
-    heap.complete_value(words, 4).unwrap();
-    roots.push(words);
-    let pointers = heap
-        .alloc(
-            W0,
-            &mut roots,
-            AllocRequest::pointers(class(9), 0).in_branch(Branch::Value),
-        )
-        .unwrap();
-    heap.complete_value(pointers, 5).unwrap();
-    roots.push(pointers);
-    let buffer = heap
-        .allocator(W0, &mut [&mut roots])
-        .alloc_bytes(
-            class(3),
-            b"ascii",
-            Tag::RUNTIME,
-            AllocationClass::Application,
-        )
-        .unwrap();
-    roots.push(buffer);
-    assert!(!heap.is_ascii(words) && !heap.is_ascii(pointers) && !heap.is_ascii(buffer));
-    assert!(!heap.is_ascii(Oop::small_integer(1).unwrap()) && !heap.is_ascii(Oop::NULL));
-    let expected: Vec<bool> = roots.oops.iter().map(|&o| heap.is_ascii(o)).collect();
-    assert_eq!(expected.iter().filter(|&&a| a).count(), 5);
-    // The collector copies the kind with the header; the image saves and restores it.
-    heap.collect(&mut [&mut roots]);
-    let after_gc: Vec<bool> = roots.oops.iter().map(|&o| heap.is_ascii(o)).collect();
-    assert_eq!(after_gc, expected);
-    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 22).unwrap();
-    let restored: Vec<bool> = loaded
-        .roots
-        .iter()
-        .map(|&o| loaded.heap.is_ascii(o))
-        .collect();
-    assert_eq!(restored, expected);
-    for (k, (bytes, _)) in cases.iter().enumerate() {
-        assert_eq!(loaded.heap.bytes(loaded.roots[k + 1]), &bytes[..]);
-    }
-    // The kind on bytes that are not all ASCII — the first byte, the last of a partial word —
-    // or on construction storage is a corrupt image.
-    let corrupt = Some(ImageError::Corrupt(
-        "ASCII kind on an object that is not an all-ASCII byte value",
-    ));
-    for k in [4, 5, 6] {
-        let h0 = header_of_value(&image, 0xA5C1_0000 + k);
-        assert_eq!(
-            image[h0 + 1] & 0x3F,
-            1,
-            "a non-ASCII value has the plain kind"
+        heap.complete_value(words, 4).unwrap();
+        roots.push(words);
+        let pointers = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::pointers(class(9), 0).in_branch(Branch::Value),
+            )
+            .unwrap();
+        heap.complete_value(pointers, 5).unwrap();
+        roots.push(pointers);
+        let buffer = heap
+            .allocator(W0, &mut [&mut roots])
+            .alloc_bytes(
+                class(3),
+                b"ascii",
+                Tag::RUNTIME,
+                AllocationClass::Application,
+            )
+            .unwrap();
+        roots.push(buffer);
+        assert!(!heap.is_ascii(words) && !heap.is_ascii(pointers) && !heap.is_ascii(buffer));
+        assert!(!heap.is_ascii(Oop::small_integer(1).unwrap()) && !heap.is_ascii(Oop::NULL));
+        let expected: Vec<bool> = roots.oops.iter().map(|&o| heap.is_ascii(o)).collect();
+        assert_eq!(expected.iter().filter(|&&a| a).count(), 5);
+        // The collector copies the kind with the header; the image saves and restores it.
+        heap.collect(&mut [&mut roots]);
+        let after_gc: Vec<bool> = roots.oops.iter().map(|&o| heap.is_ascii(o)).collect();
+        assert_eq!(after_gc, expected);
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 22).unwrap();
+        let restored: Vec<bool> = loaded
+            .roots
+            .iter()
+            .map(|&o| loaded.heap.is_ascii(o))
+            .collect();
+        assert_eq!(restored, expected);
+        for (k, (bytes, _)) in cases.iter().enumerate() {
+            assert_eq!(loaded.heap.bytes(loaded.roots[k + 1]), &bytes[..]);
+        }
+        // The kind on bytes that are not all ASCII — the first byte, the last of a partial word —
+        // or on construction storage is a corrupt image.
+        let corrupt = Some(ImageError::Corrupt(
+            "ASCII kind on an object that is not an all-ASCII byte value",
+        ));
+        for k in [4, 5, 6] {
+            let h0 = header_of_value(&image, 0xA5C1_0000 + k);
+            assert_eq!(
+                image[h0 + 1] & 0x3F,
+                1,
+                "a non-ASCII value has the plain kind"
+            );
+            let forged = with_kind(&image, h0, Format::BYTES_ASCII_KIND);
+            assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 22).err(), corrupt);
+        }
+        let abc = header_of_value(&image, 0xA5C1_0001);
+        let mut storage = image.clone();
+        // COMPLETED and REFERENCE_FREE cleared: construction storage of the ASCII kind.
+        storage[abc] &= !(1 << 4);
+        storage[abc + 1] &= !(1 << 6);
+        assert_eq!(Heap::load_with(&storage, BASE_B, 1 << 22).err(), corrupt);
+        // A completed ASCII value of the plain kind, as a binary of layout 8 wrote it, is valid and
+        // reads as before: "not known to be all ASCII".
+        let old = with_kind(&image, abc, Format::Bytes as u8);
+        let reloaded = Heap::load_with(&old, BASE_B, 1 << 22).unwrap();
+        let twin = reloaded.roots[2];
+        assert!(!reloaded.heap.is_ascii(twin) && reloaded.heap.is_completed(twin));
+        assert_eq!(reloaded.heap.bytes(twin), b"abc");
+        assert!(
+            reloaded.heap.is_ascii(reloaded.roots[4]),
+            "the others keep theirs"
         );
-        let forged = with_kind(&image, h0, Format::BYTES_ASCII_KIND);
-        assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 22).err(), corrupt);
-    }
-    let abc = header_of_value(&image, 0xA5C1_0001);
-    let mut storage = image.clone();
-    // COMPLETED and REFERENCE_FREE cleared: construction storage of the ASCII kind.
-    storage[abc] &= !(1 << 4);
-    storage[abc + 1] &= !(1 << 6);
-    assert_eq!(Heap::load_with(&storage, BASE_B, 1 << 22).err(), corrupt);
-    // A completed ASCII value of the plain kind, as a binary of layout 8 wrote it, is valid and
-    // reads as before: "not known to be all ASCII".
-    let old = with_kind(&image, abc, Format::Bytes as u8);
-    let reloaded = Heap::load_with(&old, BASE_B, 1 << 22).unwrap();
-    let twin = reloaded.roots[2];
-    assert!(!reloaded.heap.is_ascii(twin) && reloaded.heap.is_completed(twin));
-    assert_eq!(reloaded.heap.bytes(twin), b"abc");
-    assert!(
-        reloaded.heap.is_ascii(reloaded.roots[4]),
-        "the others keep theirs"
-    );
+    });
 }
 
 #[test]
 fn byte_word_and_overflow_length_objects() {
-    let mut heap = heap(4, 1);
-    let mut roots = RootSet::new();
-    let s = heap
-        .allocator(W0, &mut [&mut roots])
-        .alloc_bytes(
-            class(3),
-            b"ManyTalk!",
-            Tag::RUNTIME,
-            AllocationClass::Application,
-        )
-        .unwrap();
-    roots.push(s);
-    assert_eq!(
-        (
-            heap.len(s),
-            heap.object_words(s),
-            heap.bytes(s),
-            heap.byte(s, 8)
-        ),
-        (9, 4, &b"ManyTalk!"[..], b'!')
-    );
-    heap.set_byte(s, 0, b'm');
-    heap.set_byte(s, 1, b'A');
-    assert_eq!(heap.bytes(s), b"mAnyTalk!");
-    let w = heap
-        .alloc(W0, &mut roots, AllocRequest::words(class(3), 2))
-        .unwrap();
-    roots.push(w);
-    heap.set_word(w, 1, u64::MAX);
-    assert_eq!((heap.word(w, 0), heap.word(w, 1)), (0, u64::MAX));
-    let big_len = mt_core::Header0::MAX_SIZE as usize + 1;
-    let big = heap
-        .alloc(W0, &mut roots, AllocRequest::bytes(class(3), big_len))
-        .unwrap();
-    roots.push(big);
-    assert!(heap.header0(big).overflow_length());
-    assert_eq!(
-        (heap.len(big), heap.object_words(big)),
-        (big_len, 3 + big_len / 8)
-    );
-    heap.set_byte(big, big_len - 1, 0xAB);
-    heap.collect(&mut [&mut roots]);
-    assert_eq!(
-        (
-            heap.bytes(roots[0]),
-            heap.word(roots[1], 1),
-            heap.len(roots[2]),
-            heap.byte(roots[2], big_len - 1)
-        ),
-        (&b"mAnyTalk!"[..], u64::MAX, big_len, 0xAB)
-    );
-    assert_eq!(
-        heap.alloc(
-            W0,
-            &mut roots,
-            AllocRequest::bytes(class(3), mt_heap::MAX_LEN + 1)
-        ),
-        Err(AllocError::LengthTooLarge(mt_heap::MAX_LEN + 1))
-    );
+    at_every_count(|| {
+        let mut heap = heap(4, 1);
+        let mut roots = RootSet::new();
+        let s = heap
+            .allocator(W0, &mut [&mut roots])
+            .alloc_bytes(
+                class(3),
+                b"ManyTalk!",
+                Tag::RUNTIME,
+                AllocationClass::Application,
+            )
+            .unwrap();
+        roots.push(s);
+        assert_eq!(
+            (
+                heap.len(s),
+                heap.object_words(s),
+                heap.bytes(s),
+                heap.byte(s, 8)
+            ),
+            (9, 4, &b"ManyTalk!"[..], b'!')
+        );
+        heap.set_byte(s, 0, b'm');
+        heap.set_byte(s, 1, b'A');
+        assert_eq!(heap.bytes(s), b"mAnyTalk!");
+        let w = heap
+            .alloc(W0, &mut roots, AllocRequest::words(class(3), 2))
+            .unwrap();
+        roots.push(w);
+        heap.set_word(w, 1, u64::MAX);
+        assert_eq!((heap.word(w, 0), heap.word(w, 1)), (0, u64::MAX));
+        let big_len = mt_core::Header0::MAX_SIZE as usize + 1;
+        let big = heap
+            .alloc(W0, &mut roots, AllocRequest::bytes(class(3), big_len))
+            .unwrap();
+        roots.push(big);
+        assert!(heap.header0(big).overflow_length());
+        assert_eq!(
+            (heap.len(big), heap.object_words(big)),
+            (big_len, 3 + big_len / 8)
+        );
+        heap.set_byte(big, big_len - 1, 0xAB);
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(
+            (
+                heap.bytes(roots[0]),
+                heap.word(roots[1], 1),
+                heap.len(roots[2]),
+                heap.byte(roots[2], big_len - 1)
+            ),
+            (&b"mAnyTalk!"[..], u64::MAX, big_len, 0xAB)
+        );
+        assert_eq!(
+            heap.alloc(
+                W0,
+                &mut roots,
+                AllocRequest::bytes(class(3), mt_heap::MAX_LEN + 1)
+            ),
+            Err(AllocError::LengthTooLarge(mt_heap::MAX_LEN + 1))
+        );
+    });
 }
 
 #[test]
 fn units_of_byte_and_word_objects_read_and_update_whole() {
-    // ADR-019 D.1 (WS-T2.2): shared byte and word objects stripe by their 64-bit units, which the
-    // protocol reads and updates whole: a word object's words, the words holding a byte object's
-    // bytes (little-endian). An update keeps the bits its mask leaves out, and a byte object's
-    // bytes past its end stay zero whatever the mask selects.
-    let mut heap = heap(4, 1);
-    let mut roots = RootSet::new();
-    let s = heap
-        .allocator(W0, &mut [&mut roots])
-        .alloc_bytes(
-            class(3),
-            b"ManyTalk!",
-            Tag::RUNTIME,
-            AllocationClass::Application,
-        )
-        .unwrap();
-    roots.push(s);
-    let w = heap
-        .alloc(W0, &mut roots, AllocRequest::words(class(3), 2))
-        .unwrap();
-    roots.push(w);
-    assert_eq!((heap.units(s), heap.units(w)), (Some(2), Some(2)));
-    assert_eq!(heap.unit_seqcst(s, 0), u64::from_le_bytes(*b"ManyTalk"));
-    assert_eq!(heap.unit_seqcst(s, 1), u64::from(b'!'));
-    heap.update_unit_seqcst(s, 1, u64::MAX, u64::MAX);
-    assert_eq!(heap.unit_seqcst(s, 1), 0xFF, "past the end stays zero");
-    assert_eq!(heap.byte(s, 8), 0xFF);
-    heap.update_unit_seqcst(s, 0, 0xFF << 8, u64::from(b'A') << 8);
-    assert_eq!(heap.bytes(s), b"MAnyTalk\xFF");
-    heap.update_unit_seqcst(w, 1, 0xFFFF, 0x1234_5678);
-    assert_eq!(heap.word(w, 1), 0x5678, "the mask selects");
-    assert_eq!(heap.unit_seqcst(w, 1), 0x5678);
-    let p = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(3), 1))
-        .unwrap();
-    assert_eq!(heap.units(p), None, "a pointer object has no units");
+    at_every_count(|| {
+        // ADR-019 D.1 (WS-T2.2): shared byte and word objects stripe by their 64-bit units, which the
+        // protocol reads and updates whole: a word object's words, the words holding a byte object's
+        // bytes (little-endian). An update keeps the bits its mask leaves out, and a byte object's
+        // bytes past its end stay zero whatever the mask selects.
+        let mut heap = heap(4, 1);
+        let mut roots = RootSet::new();
+        let s = heap
+            .allocator(W0, &mut [&mut roots])
+            .alloc_bytes(
+                class(3),
+                b"ManyTalk!",
+                Tag::RUNTIME,
+                AllocationClass::Application,
+            )
+            .unwrap();
+        roots.push(s);
+        let w = heap
+            .alloc(W0, &mut roots, AllocRequest::words(class(3), 2))
+            .unwrap();
+        roots.push(w);
+        assert_eq!((heap.units(s), heap.units(w)), (Some(2), Some(2)));
+        assert_eq!(heap.unit_seqcst(s, 0), u64::from_le_bytes(*b"ManyTalk"));
+        assert_eq!(heap.unit_seqcst(s, 1), u64::from(b'!'));
+        heap.update_unit_seqcst(s, 1, u64::MAX, u64::MAX);
+        assert_eq!(heap.unit_seqcst(s, 1), 0xFF, "past the end stays zero");
+        assert_eq!(heap.byte(s, 8), 0xFF);
+        heap.update_unit_seqcst(s, 0, 0xFF << 8, u64::from(b'A') << 8);
+        assert_eq!(heap.bytes(s), b"MAnyTalk\xFF");
+        heap.update_unit_seqcst(w, 1, 0xFFFF, 0x1234_5678);
+        assert_eq!(heap.word(w, 1), 0x5678, "the mask selects");
+        assert_eq!(heap.unit_seqcst(w, 1), 0x5678);
+        let p = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(3), 1))
+            .unwrap();
+        assert_eq!(heap.units(p), None, "a pointer object has no units");
+    });
 }
 
 #[test]
 fn class_table_oops_are_roots_and_immediates_resolve() {
-    let mut heap = heap(12, 1);
-    let mut roots = RootSet::new();
-    let name = heap
-        .allocator(W0, &mut [&mut roots])
-        .alloc_bytes(
-            class(0),
-            b"Point",
-            Tag::RUNTIME,
-            AllocationClass::Application,
-        )
-        .unwrap();
-    let nil = heap
-        .alloc(W0, &mut roots, AllocRequest::pointers(class(0), 0))
-        .unwrap();
-    heap.set_nil(nil);
-    let symbol_class = heap
-        .classes_mut()
-        .define(record(Format::Bytes, Branch::Identity, 0))
-        .unwrap();
-    let point = heap
-        .classes_mut()
-        .define(ClassRecord {
-            name_symbol: name,
-            superclass: Some(symbol_class),
-            ..record(Format::Pointers, Branch::Value, 2)
-        })
-        .unwrap();
-    heap.classes_mut().set_immediates(ImmediateClasses {
-        small_integer: Some(symbol_class),
-        ..ImmediateClasses::default()
-    });
-    let p = heap
-        .allocator(W0, &mut [&mut roots])
-        .instantiate(point, 0, Tag::RUNTIME, AllocationClass::Admission)
-        .unwrap();
-    heap.set_image_root(p);
-    assert_eq!(
-        (
-            heap.len(p),
-            heap.branch(p),
-            heap.class_index(p),
-            heap.slot(p, 0)
-        ),
-        (2, Branch::Value, point, nil)
-    );
-    assert_eq!(
-        heap.allocator(W0, &mut [&mut roots]).instantiate(
-            class(77),
-            0,
-            Tag::RUNTIME,
-            AllocationClass::Application
-        ),
-        Err(AllocError::NoSuchClass(class(77)))
-    );
-    assert_eq!(
-        (
-            heap.class_index_of(Oop::small_integer(3).unwrap()),
-            heap.class_index_of(Oop::character(65).unwrap()),
-            heap.class_index_of(Oop::NULL)
-        ),
-        (Some(symbol_class), None, None)
-    );
-    assert_eq!(heap.alloc_stats().count, [2, 1, 0, 0]);
-    heap.collect(&mut [&mut roots]);
-    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
-    for h in [&heap, &loaded.heap] {
-        let rec = h.classes().get(point).unwrap();
+    at_every_count(|| {
+        let mut heap = heap(12, 1);
+        let mut roots = RootSet::new();
+        let name = heap
+            .allocator(W0, &mut [&mut roots])
+            .alloc_bytes(
+                class(0),
+                b"Point",
+                Tag::RUNTIME,
+                AllocationClass::Application,
+            )
+            .unwrap();
+        let nil = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(0), 0))
+            .unwrap();
+        heap.set_nil(nil);
+        let symbol_class = heap
+            .classes_mut()
+            .define(record(Format::Bytes, Branch::Identity, 0))
+            .unwrap();
+        let point = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: name,
+                superclass: Some(symbol_class),
+                ..record(Format::Pointers, Branch::Value, 2)
+            })
+            .unwrap();
+        heap.classes_mut().set_immediates(ImmediateClasses {
+            small_integer: Some(symbol_class),
+            ..ImmediateClasses::default()
+        });
+        let p = heap
+            .allocator(W0, &mut [&mut roots])
+            .instantiate(point, 0, Tag::RUNTIME, AllocationClass::Admission)
+            .unwrap();
+        heap.set_image_root(p);
         assert_eq!(
             (
-                h.bytes(rec.name_symbol),
-                rec.superclass,
-                rec.branch,
-                h.classes().len()
+                heap.len(p),
+                heap.branch(p),
+                heap.class_index(p),
+                heap.slot(p, 0)
             ),
-            (&b"Point"[..], Some(symbol_class), Branch::Value, 2)
+            (2, Branch::Value, point, nil)
         );
-        assert_eq!(h.classes().immediates().small_integer, Some(symbol_class));
         assert_eq!(
-            (h.slot(h.image_root(), 1), h.class_index(h.nil())),
-            (h.nil(), class(0))
+            heap.allocator(W0, &mut [&mut roots]).instantiate(
+                class(77),
+                0,
+                Tag::RUNTIME,
+                AllocationClass::Application
+            ),
+            Err(AllocError::NoSuchClass(class(77)))
         );
-    }
+        assert_eq!(
+            (
+                heap.class_index_of(Oop::small_integer(3).unwrap()),
+                heap.class_index_of(Oop::character(65).unwrap()),
+                heap.class_index_of(Oop::NULL)
+            ),
+            (Some(symbol_class), None, None)
+        );
+        assert_eq!(heap.alloc_stats().count, [2, 1, 0, 0]);
+        heap.collect(&mut [&mut roots]);
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+        for h in [&heap, &loaded.heap] {
+            let rec = h.classes().get(point).unwrap();
+            assert_eq!(
+                (
+                    h.bytes(rec.name_symbol),
+                    rec.superclass,
+                    rec.branch,
+                    h.classes().len()
+                ),
+                (&b"Point"[..], Some(symbol_class), Branch::Value, 2)
+            );
+            assert_eq!(h.classes().immediates().small_integer, Some(symbol_class));
+            assert_eq!(
+                (h.slot(h.image_root(), 1), h.class_index(h.nil())),
+                (h.nil(), class(0))
+            );
+        }
+    });
 }
 
 #[test]
 fn allocation_faults_and_out_of_memory_are_errors() {
-    let mut heap = Heap::new(HeapConfig {
-        base: BASE_A,
-        initial_words: 1 << 10,
-        max_words: 1 << 12,
-        ..HeapConfig::default()
-    });
-    let mut roots = RootSet::new();
-    heap.inject_allocation_failure(AllocationClass::Settlement, 1);
-    let ok = heap.alloc(
-        W0,
-        &mut roots,
-        AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement),
-    );
-    assert!(ok.is_ok());
-    assert_eq!(
-        heap.alloc(
+    at_every_count(|| {
+        let mut heap = Heap::new(HeapConfig {
+            base: BASE_A,
+            initial_words: 1 << 10,
+            max_words: 1 << 12,
+            copy_threads: copies(),
+            copy_threads_at_live_words: 0,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        heap.inject_allocation_failure(AllocationClass::Settlement, 1);
+        let ok = heap.alloc(
             W0,
             &mut roots,
-            AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Application)
-        )
-        .map(|_| ()),
-        Ok(()),
-        "other classes are unaffected"
-    );
-    assert_eq!(
-        heap.alloc(
-            W0,
-            &mut roots,
-            AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement)
-        ),
-        Err(AllocError::InjectedFault(AllocationClass::Settlement))
-    );
-    assert!(
-        heap.alloc(
-            W0,
-            &mut roots,
-            AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement)
-        )
-        .is_ok(),
-        "one shot"
-    );
-    let mut n = 0;
-    let err = loop {
-        match heap.alloc(W0, &mut roots, AllocRequest::words(class(1), 100)) {
-            Ok(o) => {
-                roots.push(o);
-                n += 1;
-            }
-            Err(e) => break e,
-        }
-    };
-    assert!(
-        matches!(
-            err,
-            AllocError::OutOfMemory {
-                requested_words: 102,
-                ..
-            }
-        ),
-        "{err}"
-    );
-    assert!(
-        n >= 30 && heap.stats().collections >= 1,
-        "{n} objects before OOM, {} collections",
-        heap.stats().collections
-    );
-    roots.clear();
-    assert!(
-        heap.alloc(W0, &mut roots, AllocRequest::words(class(1), 100))
+            AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement),
+        );
+        assert!(ok.is_ok());
+        assert_eq!(
+            heap.alloc(
+                W0,
+                &mut roots,
+                AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Application)
+            )
+            .map(|_| ()),
+            Ok(()),
+            "other classes are unaffected"
+        );
+        assert_eq!(
+            heap.alloc(
+                W0,
+                &mut roots,
+                AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement)
+            ),
+            Err(AllocError::InjectedFault(AllocationClass::Settlement))
+        );
+        assert!(
+            heap.alloc(
+                W0,
+                &mut roots,
+                AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement)
+            )
             .is_ok(),
-        "usable after a failed allocation"
-    );
-    assert_eq!(heap.epoch(), heap.stats().collections);
-    assert!(!heap.in_progress());
+            "one shot"
+        );
+        let mut n = 0;
+        let err = loop {
+            match heap.alloc(W0, &mut roots, AllocRequest::words(class(1), 100)) {
+                Ok(o) => {
+                    roots.push(o);
+                    n += 1;
+                }
+                Err(e) => break e,
+            }
+        };
+        assert!(
+            matches!(
+                err,
+                AllocError::OutOfMemory {
+                    requested_words: 102,
+                    ..
+                }
+            ),
+            "{err}"
+        );
+        assert!(
+            n >= 30 && heap.stats().collections >= 1,
+            "{n} objects before OOM, {} collections",
+            heap.stats().collections
+        );
+        roots.clear();
+        assert!(
+            heap.alloc(W0, &mut roots, AllocRequest::words(class(1), 100))
+                .is_ok(),
+            "usable after a failed allocation"
+        );
+        assert_eq!(heap.epoch(), heap.stats().collections);
+        assert!(!heap.in_progress());
+    });
 }
 
 #[test]

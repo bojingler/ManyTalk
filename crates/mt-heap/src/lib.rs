@@ -120,6 +120,9 @@ mod classes;
 mod copier;
 pub mod ephemeron;
 mod gc;
+// ADR-032 G.4 (slice WS-R1P.1): the parallel copy against the oracle, `Copier`.
+#[cfg(all(test, any(not(windows), feature = "zeroed-semispaces")))]
+mod copy_tests;
 #[cfg(feature = "gc-census")]
 pub mod gc_census;
 #[cfg(feature = "gc-log")]
