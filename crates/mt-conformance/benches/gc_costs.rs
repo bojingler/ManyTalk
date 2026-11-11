@@ -107,8 +107,9 @@
 //!   rule, `--grid b11` S and F at the reference executor held at `--heap-limit 64M` and `512M`
 //!   (`--programs` and `--limits` narrow them). Each run is the command's wall time, bracketed
 //!   (`raw11:` lines, the tests' or the fixpoint's counts and every failing test's name in
-//!   `fail11:` lines); `--runs`, and `--runs-long` for the programs `--long` names; the `gc-log`
-//!   runs (`--log-runs`, `--log-runs-long` for `--log-long`) give the collections by cause —
+//!   `fail11:` lines); `--runs`, and `--runs-long` for the cells `--long` names by a prefix of
+//!   their key (`F/reference`); the `gc-log` runs (`--log-runs`, `--log-runs-long` for the cells
+//!   `--log-long` names) give the collections by cause —
 //!   `full`, the test runner's `runner`, `requested` — and every pause (`log11:` lines); the
 //!   tables add the mutator's own time, derived (elapsed − base − pauses). The census
 //!   (`--manytalk-census`, `--census-only on`) runs every cell and its base once, untimed, `test`
@@ -3468,9 +3469,9 @@ struct Result11 {
 
 /// Times every cell in `runs` rounds — the bases of the grid's executors and heaps once each round,
 /// then each cell once, its own number of runs ([`Args`]: `--runs`, and `--runs-long` for the
-/// programs `--long` names) —, each run bracketed with CPU readings and a marked one repeated; then
-/// under the measuring build `gc-log` its runs per cell (`--log-runs`, `--log-runs-long` for the
-/// programs `--log-long` names). Prints every run as a `raw11:` line, every collection as a
+/// cells `--long` names by a prefix of their key, `F/reference`) —, each run bracketed with CPU
+/// readings and a marked one repeated; then under the measuring build `gc-log` its runs per cell
+/// (`--log-runs`, `--log-runs-long` for the cells `--log-long` names). Prints every run as a `raw11:` line, every collection as a
 /// `log11:` line, every failing test as a `fail11:` line.
 fn rung11_measure(
     cli: &Cli,
@@ -3498,8 +3499,11 @@ fn rung11_measure(
         .option("log-runs-long")
         .and_then(|v| v.parse().ok())
         .unwrap_or(2);
+    // `--long` and `--log-long` name cells by a prefix of their key (`F/reference`): the brief's
+    // runs are per cell, five under 60 s and three above, `gc-log`'s three and two above 5 minutes.
+    let named = |list: &[String], c: &Cell11| list.iter().any(|l| c.key().starts_with(l.as_str()));
     let runs_of = |c: &Cell11| {
-        if long.contains(&c.program.label()) {
+        if named(&long, c) {
             runs_long
         } else {
             args.runs
@@ -3590,7 +3594,7 @@ fn rung11_measure(
             let cell = if is_base { &bases[i] } else { &cells[i] };
             let n = if is_base {
                 1
-            } else if log_long.contains(&cell.program.label()) {
+            } else if named(&log_long, cell) {
                 log_runs_long
             } else {
                 log_runs
@@ -3859,6 +3863,13 @@ impl Census11 {
             .map(|(_, v)| v)
             .sum()
     }
+
+    /// The command's own count outside any step (`outside loads`, …), not less the base's: the
+    /// base's are other work (`run` compiles its doit outside a step).
+    fn outside(&self, what: &str) -> f64 {
+        let key = format!("outside {what}");
+        self.get(&key) + self.base.get(&key).copied().unwrap_or(0.0)
+    }
 }
 
 /// Runs the census binary over every cell and over each cell's base (untimed: no quiet machine
@@ -4029,7 +4040,7 @@ fn named_holder(key: &str) -> &str {
 fn rung11_census_tables(grid: &str, rows: &[Census11], timed: Option<&Timed11>) {
     let top: usize = 10;
     println!(
-        "\n**Grid {grid}: the census per program** (counts of the command less the base's, `run --eval nil` under the same executor and heap, labelled so; per step; and per second of the mutator's own time where the timed outputs give it, derived). Stores: of an oop slot, those a barrier sees; initialising ones apart; loads: of an oop slot, references (`nil` included) among them; units: byte and word accesses. `outside`: the accesses outside any interpreter step (the runner's, the fixpoint's report's and the session's own, in Rust), part of the counts.\n"
+        "\n**Grid {grid}: the census per program** (counts of the command less the base's, `run --eval nil` under the same executor and heap, labelled so; per step; and per second of the mutator's own time where the timed outputs give it, derived). Stores: of an oop slot, those a barrier sees; initialising ones apart; loads: of an oop slot, references (`nil` included) among them; units: byte and word accesses. `outside`: the accesses outside any interpreter step (the runner's, the fixpoint's report's and the session's own, in Rust), part of the counts, shown as the command's own (not less the base's, whose are other work: `run` compiles its doit).\n"
     );
     println!(
         "| program | executor | heap | census run, s | steps (by mode) | stores (ref) | initialising | loads (ref) | units | objects | words | stores/step | loads/step | objects/step | words/step | mutator's own, s (derived) | stores/s | objects/s | words/s | outside: loads / stores / objects |"
@@ -4071,9 +4082,9 @@ fn rung11_census_tables(grid: &str, rows: &[Census11], timed: Option<&Timed11>) 
             per_s(r.get("stores")),
             per_s(r.get("objects")),
             per_s(r.get("words")),
-            r.get("outside loads") as i64,
-            r.get("outside stores") as i64,
-            r.get("outside objects") as i64,
+            r.outside("loads") as i64,
+            r.outside("stores") as i64,
+            r.outside("objects") as i64,
         );
     }
     println!(
