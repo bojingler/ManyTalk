@@ -2424,7 +2424,8 @@ release".
   rung 4, real blocks, D89; rung 11's first part,
   real code, D90; rung 10, churn over a large retained heap, D91;
   E step 1's numbers, 50 ms and 5 %, and the counted samples, D92; the outcome, parallel copying
-  alone and the concurrent collector parked, D93). Its design first,
+  alone and the concurrent collector parked, D93; the build's design,
+  [ADR-032](adr/ADR-032-parallel-copying.md), Proposed). Its design first,
   with pauses on realistic live heaps, candidate barriers priced as compiled code would pay them,
   and a go/no-go, since §29 does not require it; then the build, the reference executor keeping
   today's stop-the-world collector.
