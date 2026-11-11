@@ -2624,8 +2624,17 @@ fn rung10_tables(grid: &str, results: &[LadderResult]) {
             heap(&r.cell),
             executor(r.executor),
             all.len(),
-            lo,
-            hi,
+            // A cell without a loop collection (a held heap larger than the run): `-`.
+            if all.is_empty() {
+                "-".to_string()
+            } else {
+                lo.to_string()
+            },
+            if all.is_empty() {
+                "-".to_string()
+            } else {
+                hi.to_string()
+            },
             f1(hi * 8.0 / MIB),
             f2(pauses.first().copied().unwrap_or(f64::NAN)),
             f2(pause),

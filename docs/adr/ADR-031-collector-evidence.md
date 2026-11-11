@@ -1176,3 +1176,86 @@ produced a report (05:30:48); the four earlier tests kept their hand counts.
 - **The suite's own shape** shows in its counts: its forced collections (`runner`, `requested`), and
   2.7 million oop loads, 234 000 stores and 58 000 objects outside any interpreter step (the
   runner's and the session's own, in Rust).
+
+## Implementation notes of slice WS-P8.0e (ADR-031 H row 10, I.1, I.2, J.3, E step 3; 2026-11-11)
+
+**What was built.** Rung 10 in `gc_costs --only ladder` (H row 10; D91): rung 1's loop over a
+retained heap of R = 128 MiB, 512 MiB and 1 GiB (grid C's `retained` heap: 933, 3 729 and 7 457
+pages of 1 000 16-slot Arrays) of which one Array is replaced each iteration (`LadderForm::Rung10`,
+`Rung10::Churn`), beside its two controls in every round, rung 1 (`Rung10::Base`) and the same heap
+left unchanged with the same setup collection (`Rung10::Unchanged`); grids A10 (today's threshold
+rule; the reference executor and 15 workers) and B10 (`--heap-limit` 256M and 512M for 128 MiB, 1G
+and 2G for 512 MiB, 2G and 4G for 1 GiB; the reference executor), `--mibs` and `--limits` narrowing
+them; its disassembly check on the code it measures; its tables (rung 10 against both controls with
+the churn's and the retained heap's cost to the mutator, derived; the overlap pair; the pause
+against what survives over the loop's collections alone; the copy against the controls'); and in the
+census mode the named lines per sample and, with the timed outputs, the stores a barrier sees per
+second and the counts a whole-heap marker would face, as counts. `gc-log`'s `log:` lines carry each
+collection's cause, so that the census mode tells the loop's collections from the setup's. J.3's
+test gained rung 10 over two pages in both frames. No change to the runtime: the three `manytalk`
+builds and the image measured are WS-P8.0d's byte for byte, the shipped one main's code
+(`__TEXT,__text` 9107d897…). The readings are in `crates/mt-conformance/benches/RESULTS.md`, "The
+collector study's ladder, rung 10: churn over a large retained heap"; rung 10's status is not
+counted (D91's default, L.2), recorded there before its reading.
+
+**The runnable form (the integrator's ruling, before any timed reading).** As written the sample
+exceeds `run`'s budget of 200 million of the doit's own steps at 512 MiB (201.3 million: the setup
+15.9 steps an Array, the loop 71 an iteration) and 1 GiB (260.7 million); the shipped binary ended
+the 512 MiB cell `step budget exhausted` after 5.2 s (09:07:51). Every sample runs forked, the whole
+sample in a `Task` whose steps the budget does not count (ADR-028 O.4 item 3, grid T's precedent),
+the clock and the collections read around the loop inside it, its readings answered as a String (a
+process-owned `Array` cannot cross back); plus one overlap pair as written in the doit's frame at
+128 MiB, timed in the same rounds as its forked twins.
+
+**J.3, answered: both hand counts held.** Written at 09:19:58 before the census ran J.3's test of
+rung 10 and before any `gc-log` run of rung 10; at 09:06 the census's `totals` line of the churn had
+been read for the budget question (71 steps, 59 loads with 22 references, one store, two objects an
+iteration), and that is said where the counts are. *The census*: 71 steps, 59 loads (code 11 / 9,
+image 26 / 10, two sealed bindings, the page from `pages`), one store a barrier sees (the page, own
+and old, the new `Array`, young, over a reference), two objects of 24 words at 32 B; matched on its
+first comparison in both frames (09:22:57) after the test's first run (09:21) had stopped on the
+test's own check: at 1 000 iterations `iterations := 1000` shares a literal slot with the sample's
+1000, so rung 10's test runs at 1 001 and 3 001 iterations. *The copy*: rung 10 − unchanged = d (+23
+at 128 MiB, +24 at 512 MiB and 1 GiB and in the doit's frame), unchanged − rung 1 = P × 19 002 + P +
+2 + 149; all 616 loop collections of the smoke and the holds matched (12 of them against rung 1's
+count from the other cells, their own control collecting nothing).
+
+**Departures and choices.**
+
+- *The runnable form* above, and *the overlap pair* (the integrator's ruling).
+- *J.3's test at 1 001 and 3 001 iterations* for rung 10 (the shared literal), rungs 1 to 4 at 1 000
+  and 3 000 as before.
+- *H1's repeat* (the integrator's rule, fixed before the repeat's numbers): H1 (09:51:25 to
+  10:10:42) kept 35 of its 45 cell rounds marked; its repeat H1r (11:29:15 to 11:43:23) 8, and is
+  kept; H1's medians are in the section beside H1r's, never mixed. H2 (10:51:52 to 11:07:45) kept 21
+  of 85 marked, under the third that would have repeated it. H2's quiet start waited 41 minutes (an
+  operating-system media-analysis process), H1r's 21.5.
+- *Cells without a loop collection* (rung 1 at a held 2 GiB and 4 GiB, both 1 GiB forms at 4 GiB),
+  found by the smoke, are reported as read, as the brief fixes them.
+- *The census's tables* were printed by the bench of a later commit, which differs only in printing
+  a dash where a cell has no loop collection.
+
+**Findings** (numbers only; `RESULTS.md` has every table):
+
+- **The pause is what survives, to the word, and churn lengthens the copy of the same words**: every
+  loop collection copies 147.7, 553.1 or 1 093.6 MiB; unchanged it pauses 48.7 to 49.9, 182.2 to
+  189.4 and 362.2 to 374.2 ms (0.33 to 0.34 ms per MiB live, grid C's figure), churned 52.7 to 63.6,
+  202.5 to 254.7 and 409.7 to 438.3 ms (0.36 to 0.46), the longest pause of a run 64, 258 and 428
+  ms. At 128 MiB and 512 MiB the churned figure is higher where more was carved between two
+  collections; reported beside the copy's hand count, not attributed further.
+- **Time in pauses**: under today's rule 470 to 850 ms in 8, 2 and 2 pauses (10 to 21 % of elapsed);
+  held at about 1.8 times the live set 799 to 1 054 ms (20 to 21 %), at 3.6 times 247 and 374 ms (7
+  to 8 %) and none for the 1 GiB heap at 4 GiB.
+- **The churn's cost to the mutator** (derived): 0.72 to 0.76 µs an iteration at 512 MiB and 1 GiB
+  at every heap and in the doit's frame at 128 MiB; 1.29 to 1.38 µs in the forked cells at 128 MiB,
+  whose census counts 154 to 174 further slot loads an iteration from the image's methods and class
+  objects with the same 71 steps (reported, not examined: D75). The retained heap alone costs the
+  mutator −0.05 to +0.05 µs an iteration.
+- **The barrier's side**: one store an iteration, an old `Array` holder, a young `Array` value, over
+  a reference; 6.25 to 6.56 × 10⁵ a second of the mutator's own time (4.62 to 4.76 × 10⁵ in the
+  forked cells at 128 MiB), no initialising store. E step 3's derived figure, labelled so: F set
+  with a record 1 978 to 2 076 µs a second, F set without one 546 to 573, K global 539 to 566,
+  beside 78 to 266 ms of pauses a second where the loop collects.
+- **What a whole-heap marker would face**, counts only: 19 359 525, 72 491 914 and 143 335 098 live
+  words at every loop collection, while 4.62 to 6.56 × 10⁵ stores a second overwrite a reference. No
+  marking time is estimated.
