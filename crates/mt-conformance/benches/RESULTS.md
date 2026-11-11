@@ -31516,6 +31516,62 @@ It does not say:
 No aggregate is formed across samples or cells, nothing is weighed against a barrier, and no
 threshold or limit is proposed: the owner reads this first (ADR-031 L.2).
 
+## The collector study's counted reading: today's collector against D92's numbers (E step 1)
+
+The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
+pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed; memory may grow up to
+a quarter of physical memory by default (the release machine has 128 GiB: 32 GiB). ADR-031 E step 1:
+"If every counted sample's pause per collection and time in pauses are below the owner's numbers as
+the runtime stands: **stop**. If they are below them only at a larger held heap, and the owner
+accepts the memory: **the threshold rule alone**." This section (slice WS-P8.2; ADR-031 K row 3)
+reads the counted samples again with today's collector and states, sample by sample, which pass. It
+sets no number and draws nothing beyond E step 1's own words.
+
+**Counted (D92): rung 11's eight programs and rung 10's three heaps; the controls are not counted.**
+Recorded here before any reading of this section, and committed before its first hold. The counted
+samples are S, T1 to T5, F and F1 (rung 11's first part, above) and rung 10's churn over 128 MiB,
+512 MiB and 1 GiB (rung 10, above). The controls are read in the same rounds but not counted: rung
+11's base `run --eval nil`; rung 10's rung 1 and its unchanged retained heaps, forked, and its
+overlap pair in the doit's frame. Rungs 1 to 4 are not counted (D92).
+
+**The earlier readings keep their status.** WS-P8.0d's readings of rung 11 and WS-P8.0e's of rung 10
+(the two sections above) were recorded as not counted, by D90's and D91's defaults, and stay as they
+are. ADR-031 L.2: "a status changed later keeps both readings and says why". Why the status changed:
+D92 counted these samples after their readings existed. So they are read again here, as counted,
+and each earlier reading is given beside the new one, marked "not counted", never merged into it.
+
+**What is read, fixed before any reading** (the brief of slice WS-P8.2): the same commands, grids
+and binaries' sources as WS-P8.0d's and WS-P8.0e's, on main af4a54a6, whose runtime has not changed
+since WS-P8.0e (the shipped binary's `__TEXT,__text` checked below). Grids A11 and B11 (rung 11):
+every program under today's threshold rule at the reference executor and at 15 workers; S and F at
+the reference executor held at 64 and 512 MiB; the same T1 to T5, not chosen again. Grids A10 and
+B10 (rung 10, the forked form): the three heaps under today's rule at both executors, and held at
+256 and 512 MiB (128 MiB), 1 and 2 GiB (512 MiB), 2 and 4 GiB (1 GiB) at the reference executor,
+with the controls in every round. Runs as before: five timed runs of the shipped binary per cell
+(three for F at the reference executor, over 60 s), three `gc-log` runs per cell. No census runs:
+the runtime is unchanged and the counts stand.
+
+**The definitions, fixed before any reading** (the brief; the integrator's ruling of 2026-11-11 on
+rung 10's setup). Per counted sample and condition (today's rule at each executor; each held heap),
+never as one aggregate:
+
+- **The longest pause**: the longest of every pause read in the cell's runs; given as the most and
+  as the median of the runs' maxima. *Rung 10*: the loop's, as the sample defines its reading (the
+  clock and the collections read around the loop): every loop collection of the `gc-log` runs (the
+  records after the setup's requested collection). **The setup's own `RuntimeDiagnostics
+  collectGarbage`**, before the loop, is shown beside it, marked "setup, not the loop's", and is not
+  counted; so are the timed runs' longest pauses, which `RuntimeDiagnostics collections` reads over
+  the whole process, the setup's included. *Rung 11*: every collection of the `gc-log` runs,
+  whatever its cause (`full`, `runner`, `requested`); its timed runs, `manytalk test` and `manytalk
+  verify`, print no pause.
+- **The time in pauses**: the median over the runs, as a share of elapsed. *Rung 10*: the timed
+  runs' own readings around the loop (its pauses over its elapsed). *Rung 11*: the median of the
+  `gc-log` runs' sums over the timed runs' median elapsed less the start-up base, as WS-P8.0d read
+  it.
+- **Pass or fail** against 50 ms and against 5 %, each number apart. A cell without a loop
+  collection passes both numbers by the run's length, not by a short pause, and is said so beside
+  the pause a collection of its heap takes (its setup's).
+
 ## Commands
 
 ```
