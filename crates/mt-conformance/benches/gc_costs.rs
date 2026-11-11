@@ -3798,8 +3798,16 @@ fn rung10_census_table(
             per_s(r.get("stores")),
             per_s(over_ref),
             words.map_or("-".to_string(), |w| w.len().to_string()),
-            lo,
-            hi,
+            if lo.is_nan() {
+                "-".to_string()
+            } else {
+                lo.to_string()
+            },
+            if hi.is_nan() {
+                "-".to_string()
+            } else {
+                hi.to_string()
+            },
             f1(hi * 8.0 / (1024.0 * 1024.0)),
         );
     }
