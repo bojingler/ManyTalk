@@ -2772,14 +2772,14 @@ fn rung10_disassembly_check(sample: Rung10, forked: bool) {
     let (start, end) = code
         .iter()
         .enumerate()
-        .filter_map(|(k, (pc, i))| match i {
+        .rev()
+        .find_map(|(k, (pc, i))| match i {
             Instruction::JumpBackward(d) => {
                 let next = code.get(k + 1).map_or(bytecodes.len(), |n| n.0);
                 Some((next - usize::from(*d), *pc))
             }
             _ => None,
         })
-        .last()
         .expect("rung 10: a loop");
     let selector = |i: &Instruction| -> Option<String> {
         match i {
@@ -3613,10 +3613,18 @@ fn census_context_table(grid: &str, rows: &[CensusRow]) {
     }
 }
 
+/// The timed rows' medians per sample and executor ([`timed_medians`]): `(label, executor) →
+/// (mutator's own ms, time in pauses ms)`.
+type TimedMedians = std::collections::HashMap<(String, String), (f64, f64)>;
+
+/// The timed outputs' loop collections per sample and executor: each one's words exactly copied
+/// ([`timed_loop_copies`]).
+type LoopCopies = std::collections::HashMap<(String, String), Vec<f64>>;
+
 /// The loop's collections of the timed outputs' `gc-log` runs (`log:` lines with their `cause`,
 /// rung 10's since slice WS-P8.0e), per sample and executor: each collection's words exactly
 /// copied, those after a run's last requested collection (the loop's).
-fn timed_loop_copies(files: &str) -> std::collections::HashMap<(String, String), Vec<f64>> {
+fn timed_loop_copies(files: &str) -> LoopCopies {
     let mut runs: std::collections::BTreeMap<(String, String, String), Vec<(String, f64)>> =
         Default::default();
     for file in files.split(',') {
@@ -3645,7 +3653,7 @@ fn timed_loop_copies(files: &str) -> std::collections::HashMap<(String, String),
             .push((cause, copied.parse().unwrap_or(f64::NAN)));
         }
     }
-    let mut out: std::collections::HashMap<(String, String), Vec<f64>> = Default::default();
+    let mut out: LoopCopies = Default::default();
     for ((label, exec, _), records) in runs {
         let start = records
             .iter()
@@ -3669,8 +3677,8 @@ fn timed_loop_copies(files: &str) -> std::collections::HashMap<(String, String),
 fn rung10_census_table(
     grid: &str,
     rows: &[CensusRow],
-    timed: Option<&std::collections::HashMap<(String, String), (f64, f64)>>,
-    copies: Option<&std::collections::HashMap<(String, String), Vec<f64>>>,
+    timed: Option<&TimedMedians>,
+    copies: Option<&LoopCopies>,
 ) {
     let rows: Vec<&CensusRow> = rows
         .iter()
