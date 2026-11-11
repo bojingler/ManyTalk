@@ -901,3 +901,83 @@ is what an escape would need, a property of a later rung.
   Level 0 legs ran `level0-bound`'s build before this slice and `gc-census`'s with it, whose locks
   and lookups at every slot access timed out two Level 0 tests under the parallel executor. The
   step now rebuilds the default binary after the census's test.
+
+## Implementation notes of slice WS-P8.0b (ADR-031 H row 3, I.1, I.2, J.3, E step 3; 2026-11-11)
+
+**What was built.** Rung 3 in `gc_costs --only ladder` (`LadderForm::Survivors`, H row 3): rung 2's
+loop with its store going into a sliding window, `window at: (i \\ W) + 1 put: buffer`, an `Array`
+of W slots allocated before the loop and aged by one collection, at windows holding 1, 8 and 32 MiB
+of buffers (W as the brief fixes it, checked by the bench against the volume over the buffer
+object's bytes); grids A3 (today's threshold rule) and B3 (`--heap-limit 64M` and `512M`), each
+rung-3 cell beside rung 2's same cell in every round, at the reference executor and 15 workers; its
+disassembly check; three tables (rung 3 against rung 2; the pause against what survived, collection
+by collection, with the words copied against the hand count; how often a buffer is copied). J.3's
+test `crates/manytalk/tests/gc_census.rs` gained rung 3 over a window of 100 slots. No change to the
+runtime: the three `manytalk` builds and the image measured are byte for byte WS-P8.1a's, and the
+shipped build's `__TEXT,__text` is main's (9107d897…). The readings are in
+`crates/mt-conformance/benches/RESULTS.md`, "The collector study's ladder, rung 3: survivors over a
+sliding window".
+
+**The sample's runnable form** (the brief's point 1, accepted by the integrator): as written it does
+not compile, because `window := nil` after the loop assigns the plain temporary `window` a second
+time (ADR-012 §2); declared `var window`, as G.1 declared `buffer` and `checksum`. `var` adds no
+object: the temporary is a stack slot (`popStoreTemporary`), the frame not materialised.
+
+**J.3, answered: both hand counts held exactly.** Written at 00:23:18, before the census ran rung 3
+and before any `gc-log` run read a collection inside its loop. *The census*: 53 steps, 41 loads (15
+of a reference), one store into the own, old window of the own, young buffer over a reference, two
+byte accesses, one object of six words per iteration; it matched on its first run (00:23:43) and is
+now the third case of J.3's test. *The copy*: a collection after the window filled copies rung 2's
+same cell's words plus (W − 1) × (b + 1) (the brief's W − 1 further buffers of b words and the
+window's W − 1 further slots) plus d = 4 words (3 at 65 536 B and W = 16), the doit's own objects: a
+`run --eval` doit keeps its method, bytecodes, temporaries and source string, and rung 3's has one
+literal more, two bytecode bytes more (one word) and a source one or two words longer. d is the
+slice's hand count; the method was checked first on rung 1 → rung 2 (+27 words in WS-P8.1a's
+records, exactly what it gives). Every loop collection of every cell matched, the smoke's and the
+holds'; a collection before the window filled copies the full count less whole buffers.
+
+**Departures and choices.**
+
+- *The doit's frame*: as rung 2's, the bench assigns `iterations` and `checksum` before the window's
+  two statements and reads the clock and the collections around the loop only.
+- *`--grid a3`* is read as a list name: before, a name was a list's only with a comma or a `2`, so
+  `--grid a3` would have run grid A (found by the first smoke, before any reading).
+- *`--buffers` and `--limits`* narrow grids A3 and B3 (smoke runs; a hold split by limit, not
+  needed).
+- *The pause against what survived* is read per collection from `gc-log` (the measuring build), the
+  elapsed times and totals from the shipped binary, as I.1 and J.1 say. `gc-log` records words, not
+  objects, so the per-object figure is the window's own: rung 3's median full-window pause less rung
+  2's, over its W − 1 further buffers.
+- *The census* ran over grids A3 and B3, both rungs, every cell and executor, at its iterations and
+  at none, untimed and outside the holds.
+- *Holds*: H1 grid A3 (00:38:46 to 00:51:35, 12.8 min), H2 grid B3 (01:07:41 to 01:35:02, 27.3 min),
+  each after a quiet start (H2 waited 16 min: an operating-system file-provider process after a
+  reboot). H2 kept 20 of its 120 rounds marked (readings to 26.4 %, its run's after-reading 7.08 %);
+  every kept marked round's mutator time lies inside its cell's unmarked range or within 99 ms (2.7
+  %) of it, so no hold was repeated. The split of H2 by limit the plan allowed was not needed.
+- *The smoke* (full size, one run a cell, 00:24 to 00:35, not quiet) ran under the measuring lock
+  and `HOLD` as WS-P8.1a's did; it showed every cell runnable (no cell out of memory at 64 MiB) and
+  is not a reading.
+
+**Findings.**
+
+- **Survivors set the pause, and the three buffer sizes do not separate one per-object from one
+  per-byte cost**: at a window of 32 MiB the full-window pause is 13 to 15 ms at 32 B, 7.4 to 9.0 at
+  1 024 B and 6.3 to 6.6 at 65 536 B (rung 2: 3.7 to 4.0); the window's share is 0.26 to 0.31 ms per
+  MiB at 32 B, 0.11 to 0.16 at 1 024 B and 0.08 to 0.09 at 65 536 B. Against the 65 536 B rate per
+  MiB the rest per buffer is 9 to 12 ns at 32 B and 19 to 73 ns at 1 024 B (derived).
+- **Today's threshold rule doubles the threshold when survivors fill half of it**, so the windows
+  collect less often than rung 2 at 32 and 1 024 B under it; at a held 64 MiB the window of 32 MiB
+  leaves 14 to 19 MiB between collections, and its 65 536 B cell spends 90 % of elapsed (6.3 s) in
+  949 pauses, each buffer copied about twice.
+- **The mutator's own time of rung 3 exceeds rung 2's by up to 0.82 µs an iteration in some cells,
+  not monotonically in the window and also at 512 MiB where nothing is collected; the census counts
+  41 to 201 further slot loads an iteration there, all from the image's methods and class objects,
+  the steps and the store unchanged**, and the time follows them (0.06 µs plus 3.65 ns a load over
+  all 54 cells, derived). The integrator's ruling (D75): reported, not attributed. Their size is one
+  or two method lookups an iteration (WS-P8.1a read about 500 loads to refill the loop's six method
+  cache entries).
+- At 512 MiB the 32 B cells, rung 2 and rung 3 alike, have no collection inside the loop (91.6 MiB
+  allocated); reported as read, no cell added (the integrator's ruling).
+- **The census's counts and the copy's words are exact to the word in every reading**, so the
+  per-collection survivors of rung 3 are known without the census's per-object records.

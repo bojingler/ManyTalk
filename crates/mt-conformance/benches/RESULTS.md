@@ -28563,6 +28563,833 @@ It does not say:
 - **A verdict, a limit or an aggregate**: none is formed; rung 2's status stays not counted (D87's
   default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
 
+## The collector study's ladder, rung 3: survivors over a sliding window
+
+The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
+stop-the-world." After reading rung 2, on the integrator's recommendation ("rung 3: survivors over a
+sliding window of buffers, with the census switched on. The pause side is where the cost sits, and
+rung 3 makes pauses grow while the store count stays at one per iteration"), 2026-11-11 00:06:
+"Please continue with rung 3." (D88.) This section (slice WS-P8.0b) reads what survivors cost
+today's stop-the-world copying collector, cell by cell, while the barrier's side stays rung 2's. It
+reads; it decides nothing, sets no limit and weighs nothing into a verdict.
+
+**Rung 3's status: not counted** (D88's default, ADR-031 L.2), recorded here before its reading.
+
+**The sample, fixed before any reading** (the brief of slice WS-P8.0b; ADR-031 H row 3): rung 2 and
+one property, the holder has W slots, so each buffer lives until W iterations later instead of one.
+Its runnable form:
+
+```smalltalk
+| iterations var buffer var checksum var window |
+
+window := Array new: W.
+RuntimeDiagnostics collectGarbage.
+iterations := 2000000.
+checksum := 0.
+
+1 to: iterations do: [ :i |
+    buffer := ByteBuffer new: B.
+    window at: (i \\ W) + 1 put: buffer.
+    buffer at: 1 put: (i bitAnd: 255).
+    checksum := checksum + (buffer at: 1)
+].
+
+buffer := nil.
+window := nil.
+checksum
+```
+
+**As the brief wrote it, it does not run**: `window` was a plain temporary, and `window := nil`
+assigns it a second time, which ADR-012 §2 refuses at compile time ("`window` is assigned more than
+once, but a plain temporary is an assign-once binding"). The runnable form declares it `var`, as G.1
+declared `buffer` and `checksum`; a `var` temporary that no block captures is a stack slot
+(`popStoreTemporary`), so it adds no object and no store into the heap. In the bench's doit
+(`gc_costs`' `LadderForm::Survivors`) the clock and `RuntimeDiagnostics collections` are read around
+the loop only, and `iterations` and `checksum` are assigned before the window's two statements, as
+in rung 2.
+
+**The windows, fixed before any reading, by the volume of buffers they hold: 1, 8 and 32 MiB.** W is
+that volume over the buffer object's bytes (the census's words per object × 8), to the nearest slot:
+32 B (6 words) 21 845, 174 763 and 699 051 slots; 1 024 B (130 words) 1 008, 8 066 and 32 264;
+65 536 B (8 194 words) 16, 128 and 512. The bench checks each against that division.
+
+**The disassembly check (as G.2's).** `gc_costs --only ladder` compiles rung 3's doit as `manytalk
+run` does (at 32 B, 20 000 iterations and W = 21 845), prints it and fails if any of this does not
+hold: no `createBlock`, no `to:do:` send (the loop inlined), no `pushThisContext` and no
+outer-temporary access (no frame materialised), no store to a receiver variable or a global, two
+`at:put:` sends (the window's at pc 78 and the buffer's at pc 93), and `\\` one special send (pc
+70). The one heap reference store per iteration is the first `at:put:`'s primitive, `Object >>
+basicAt:put:`'s `basicAtPut` on an `Array`. `window` is `popStoreTemporary 3`, a stack slot. The
+loop, program counters 46 to 118:
+
+```text
+       46 pushTemporary 9                     ; i
+       48 pushTemporary 8                     ; limit#1
+       50 sendSpecial 8                       ; #<=
+       52 jumpIfFalse 66                      ; -> 121
+       55 pushGlobal 11                       ; ByteBuffer (global)
+       57 pushLiteral 12                      ; 32
+       59 send 4 1                            ; #new:
+       62 popStoreTemporary 1                 ; buffer
+       64 pushTemporary 3                     ; window
+       66 pushTemporary 9                     ; i
+       68 pushLiteral 3                       ; 21845
+       70 sendSpecial 5                       ; #\\
+       72 pushLiteral 10                      ; 1
+       74 sendSpecial 0                       ; #+
+       76 pushTemporary 1                     ; buffer
+       78 send 13 2                           ; #at:put:
+       81 pop
+       82 pushTemporary 1                     ; buffer
+       84 pushLiteral 10                      ; 1
+       86 pushTemporary 9                     ; i
+       88 pushLiteral 14                      ; 255
+       90 send 15 1                           ; #bitAnd:
+       93 send 13 2                           ; #at:put:
+       96 pop
+       97 pushTemporary 2                     ; checksum
+       99 pushTemporary 1                     ; buffer
+      101 pushLiteral 10                      ; 1
+      103 send 16 1                           ; #at:
+      106 sendSpecial 0                       ; #+
+      108 popStoreTemporary 2                 ; checksum
+      110 pushTemporary 9                     ; i
+      112 pushLiteral 10                      ; 1
+      114 sendSpecial 0                       ; #+
+      116 popBindTemporary 9                  ; i
+      118 jumpBackward 75                     ; -> 46
+```
+
+**Method.** The release machine (D39), under the measuring lock and the quiet-window protocol. Two
+holds on 2026-11-11, each started after 60 s of readings below 5 % total CPU and a floor of ten
+readings: H1 grid A3 (00:38:46 to 00:51:35, 12.8 min; its quiet start after 63 s), H2 grid B3
+(01:07:41 to 01:35:02, 27.3 min; its quiet start after 16 min, while a file-provider process of the
+operating system ran after a reboot). Every cell's round of runs is bracketed by CPU readings and
+repeated once when read at 5 % or more (the bench counts a cell's round, its two executors together,
+as one run): grid A3 60 rounds, 6 repeated, 4 kept marked, readings 1.6 to 15.1 %; grid B3 120
+rounds, 28 repeated, 20 kept marked, readings 1.4 to 26.4 %. Every kept marked round's mutator's own
+time lies inside the unmarked rounds' range of its cell, or within 99 ms (2.7 %) of it. The driver's
+readings after each grid were 4.1 and 7.1 % (H2's run marked). Binaries built from a `git archive`
+of the slice's commit f555c1f8 in target directories of their own: `manytalk` (the shipped build)
+SHA-256 daa7fe2b…, the measuring build `gc-log` fb4470b5…, the measuring build `gc-census`
+062ed729…, the bench `gc_costs` 788d7881…, the image 799cccac…. The three `manytalk` builds and the
+image are byte for byte WS-P8.1a's (its commit bef2f301 built at a path of the same length): the
+slice changes the bench and a test only. The shipped build's `__TEXT,__text` is main's (SHA-256 of
+`otool -t`'s dump 9107d897…). Elapsed, collections and time in pauses are medians of five runs of
+the shipped binary (the doit's own clock around the loop, `RuntimeDiagnostics collections`); the
+pause of each collection, the words it copied, the threshold and the words carved between
+collections from three separate `gc-log` runs per cell and executor. **Each rung-3 cell runs beside
+rung 2's same cell, in the same round of the same hold**: rung 2 is its control, and the difference
+of their mutator's own time (elapsed less pauses) is a derived reading.
+
+**The census** (counts only; untimed, outside any hold): the measuring build `gc-census` over every
+cell and executor of A3 and B3, both rungs, each at its iterations and at none (the loop's own work;
+the setup, the window's allocation and its collection drop out).
+
+### The census and the copy against counts known by hand (ADR-031 J.3)
+
+Both hand counts were written at 00:23:18 on 2026-11-11, from main 149da5b2's sources, rung 3's
+disassembly and WS-P8.1a's hand count and records, before the census ran rung 3 and before any
+`gc-log` run read a collection inside rung 3's loop. (A quick smoke at 125 000 iterations, run
+before, read only the setup's requested collection with the window empty, at 32 B.)
+
+**The census, per iteration.** Rung 2's loop with `pushTemporary holder; pushLiteral 1` replaced by
+`pushTemporary window; pushTemporary i; pushLiteral W; sendSpecial \\; pushLiteral 1; sendSpecial
++`: four more steps, all in the doit's frame (`\\` and `+` on SmallIntegers are answered by the
+interpreter's special-send fast path, no frame and no load), one more load of an immediate (the
+literal `W`), the same callees. The census ran rung 3 at a window of 100 slots, at 1 000 and 3 000
+iterations (so that every store of the difference overwrites a reference), under the reference
+executor at 32 bytes; the difference over 2 000 matched on its first run (00:23:43), and it is now a
+test beside rungs 1 and 2 (`crates/manytalk/tests/gc_census.rs`).
+
+| Per iteration | rung 2 (WS-P8.1a) | rung 3, by hand | rung 3, census |
+|---|---:|---:|---:|
+| interpreter steps | 49 | 53 | 53 |
+| slot loads | 40 | 41 | 41 |
+| of which a reference (`nil` included) | 15 | 15 | 15 |
+| from the doit's method: immediates / references | 6 / 6 | 7 / 6 | 7 / 6 |
+| from the image's methods and class objects: immediates / references | 19 / 8 | 19 / 8 | 19 / 8 |
+| the sealed binding's `VALUE` | 1 | 1 | 1 |
+| slot stores a barrier sees | 1 | 1 | 1 |
+| of which: holder own, old, the process's; value own, young, the process's; over a reference | 1 | 1 | 1 |
+| initialising stores | 0 | 0 | 0 |
+| byte accesses (a store and a load) | 2 | 2 | 2 |
+| objects, words allocated | 1, 6 | 1, 6 | 1, 6 |
+
+One object per iteration: the survivors at any collection are the last W buffers allocated (or all
+of them before the window fills). The store's old word is `nil` for the first W iterations of a run
+and a reference after, so over N iterations the stores split min(N, W) over `nil` and N − W over a
+reference (the census tables below).
+
+**The copy: the words a collection after the window has filled must copy.** At such a collection (it
+starts inside `ByteBuffer new: B` of an iteration i > W) the window holds the buffers of iterations
+i − W to i − 1 and `buffer` the last of them, where rung 2's holder and `buffer` hold one. So,
+against rung 2's same cell: its words, plus the W − 1 further buffers of b words (b = 2 + ⌈B/8⌉: 6,
+130 and 8 194; no window needs a third header word, the largest has 699 053 slots against a SIZE
+field of 2²⁴ − 1), plus the window's W − 1 further slots (W + 2 words against the holder's 3), plus
+d, the difference of the doit's own objects. **d is the slice's hand count, not the brief's**: a
+`run --eval` doit is lowered with its source (`lower_method`), so its method (2 + 11 + literals),
+its bytecodes (2 + ⌈bytes/8⌉), its temporaries (an Array with a pair per temporary) and its source
+String (2 + ⌈chars/8⌉) survive every collection. Rung 3's has one literal more (`W`), 242 bytecode
+bytes against 240 (one word), the same ten temporaries (`#window` is already in the image, as
+`#holder` is), and a source two words longer (one at 65 536 B and W = 16): d = 4 (3 there). The
+method was checked first on a known pair: rung 1 → rung 2 is +27 words in every cell of WS-P8.1a's
+records, and it gives the holder 3 + a literal 1 + bytecodes 4 + a temporary 5 + source 14 = 27.
+
+A collection before the window filled, with k buffers live, copies (W − k) × b words fewer: every
+loop collection's count is the full one or congruent to it modulo b.
+
+Every loop collection `gc-log` recorded, in the smoke run (one run a cell and executor) and the two
+holds (three a cell and executor), by the words it copied (the setup's requested collection, the
+window empty, matched its count too: rung 2's 1 629 335 words plus W − 1 plus d, all 162 times in
+the holds):
+
+| B | W | hand count, words | loop collections at it | below it, whole buffers fewer | other |
+|---:|---:|---:|---:|---:|---:|
+| 32 | 21845 | 1782266 | 24 | 0 | 0 |
+| 32 | 174763 | 2852692 | 24 | 0 | 0 |
+| 32 | 699051 | 6522708 | 48 | 0 | 0 |
+| 1024 | 1008 | 1761399 | 776 | 0 | 0 |
+| 1024 | 8066 | 2685997 | 772 | 0 | 0 |
+| 1024 | 32264 | 5855935 | 1140 | 0 | 0 |
+| 65536 | 16 | 1760470 | 4560 | 0 | 0 |
+| 65536 | 128 | 2678311 | 5480 | 4 | 0 |
+| 65536 | 512 | 5825191 | 9504 | 8 | 0 |
+
+Rung 2's loop collections copied 1 629 354, 1 629 478 and 1 637 542 words at 32, 1 024 and 65 536 B,
+every one of them (5 707), as in WS-P8.1a's records.
+
+### Grid A3: today's threshold rule
+
+**Grid A3: per cell and executor**, rung 2's same cell beside each rung-3 cell. Elapsed, collections
+and time in pauses are medians over the five timed runs of the shipped binary; pause per collection
+(min / median / p95 / max), threshold, words between collections and live from three separate runs
+of `gc-log` (I.1), which include the collection each rung's setup requests before the loop (`n` one
+more than the loop's). The mutator's own time is derived: elapsed less pauses.
+
+| sample | buffer, B | iterations | heap | allocated, MiB | executor | elapsed, ms (median, range) | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| rung 2 | 32 | 2000000 | today's rule | 91.6 | reference | 2091.0 (2071.0–2122.0) | 2064.6 | 7 | 26.44 | 1.3 % | 3.78 | 3.66 / 3.79 / 4.22 / 4.28 (n 8) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| rung 2 | 32 | 2000000 | today's rule | 91.6 | 15 workers | 2068.0 (2032.0–2094.0) | 2041.2 | 7 | 26.82 | 1.3 % | 3.83 | 3.69 / 3.82 / 4.22 / 4.25 (n 8) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| rung 3, 1 MiB (21845 slots) | 32 | 2000000 | today's rule | 91.6 | reference | 2538.0 (2485.0–2581.0) | 2529.7 | 2 | 8.28 | 0.3 % | 4.14 | 4.01 / 4.10 / 4.20 / 4.20 (n 3) | 50.0 → 50.0 | 37.0 | 13.60 / 14.00 |
+| rung 3, 1 MiB (21845 slots) | 32 | 2000000 | today's rule | 91.6 | 15 workers | 2449.0 (2423.0–2505.0) | 2440.4 | 2 | 8.65 | 0.4 % | 4.32 | 4.16 / 4.26 / 4.54 / 4.54 (n 3) | 50.0 → 50.0 | 37.0 | 13.60 / 14.00 |
+| rung 3, 8 MiB (174763 slots) | 32 | 2000000 | today's rule | 91.6 | reference | 2755.0 (2730.0–2793.0) | 2742.4 | 2 | 12.60 | 0.5 % | 6.30 | 4.54 / 6.07 / 6.72 / 6.72 (n 3) | 50.0 → 50.0 | 36.2 | 21.76 / 21.83 |
+| rung 3, 8 MiB (174763 slots) | 32 | 2000000 | today's rule | 91.6 | 15 workers | 2775.0 (2718.0–2811.0) | 2761.7 | 2 | 13.32 | 0.5 % | 6.66 | 4.66 / 6.30 / 6.82 / 6.82 (n 3) | 50.0 → 50.0 | 36.2 | 21.76 / 21.83 |
+| rung 3, 32 MiB (699051 slots) | 32 | 2000000 | today's rule | 91.6 | reference | 2746.0 (2679.0–2810.0) | 2717.9 | 2 | 28.13 | 1.0 % | 14.06 | 5.92 / 13.40 / 14.58 / 14.58 (n 3) | 50.0 → 100.0 | 50.2 | 49.76 / 49.83 |
+| rung 3, 32 MiB (699051 slots) | 32 | 2000000 | today's rule | 91.6 | 15 workers | 2681.0 (2636.0–2724.0) | 2650.9 | 2 | 30.09 | 1.1 % | 15.04 | 6.15 / 13.81 / 15.77 / 15.77 (n 3) | 50.0 → 100.0 | 50.2 | 49.76 / 49.83 |
+| rung 2 | 1024 | 2000000 | today's rule | 1983.6 | reference | 2667.0 (2653.0–2703.0) | 2094.6 | 158 | 572.43 | 21.5 % | 3.62 | 3.45 / 3.68 / 3.80 / 4.14 (n 159) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| rung 2 | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 2285.0 (2265.0–2369.0) | 2086.5 | 53 | 198.51 | 8.7 % | 3.75 | 3.63 / 3.78 / 3.95 / 7.48 (n 54) | 25.0 → 50.0 | 37.5 | 12.43 / 12.50 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 2000000 | today's rule | 1983.6 | reference | 3779.0 (3726.0–3822.0) | 3571.1 | 55 | 207.87 | 5.5 % | 3.78 | 3.66 / 3.78 / 3.89 / 4.13 (n 56) | 25.0 → 50.0 | 36.5 | 13.44 / 13.50 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 3783.0 (3748.0–3856.0) | 3564.6 | 55 | 218.38 | 5.8 % | 3.97 | 3.76 / 3.93 / 4.07 / 4.27 (n 56) | 25.0 → 50.0 | 36.5 | 13.44 / 13.50 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 2000000 | today's rule | 1983.6 | reference | 2529.0 (2508.0–2557.0) | 2221.0 | 68 | 307.97 | 12.2 % | 4.53 | 4.14 / 4.54 / 4.63 / 4.91 (n 69) | 25.0 → 50.0 | 29.0 | 20.49 / 21.00 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 2348.0 (2309.0–2422.0) | 2221.2 | 26 | 126.75 | 5.4 % | 4.88 | 4.26 / 4.73 / 4.90 / 5.16 (n 27) | 25.0 → 100.0 | 79.0 | 20.49 / 21.00 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 2000000 | today's rule | 1983.6 | reference | 3909.0 (3894.0–3967.0) | 3630.0 | 36 | 279.04 | 7.1 % | 7.75 | 4.22 / 7.84 / 8.06 / 8.98 (n 37) | 50.0 → 100.0 | 55.0 | 44.68 / 45.00 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 3912.0 (3904.0–3962.0) | 3609.7 | 36 | 302.26 | 7.7 % | 8.40 | 4.32 / 7.97 / 8.20 / 9.44 (n 37) | 50.0 → 100.0 | 55.0 | 44.68 / 45.00 |
+| rung 2 | 65536 | 200000 | today's rule | 12503.1 | reference | 2053.0 (2037.0–2057.0) | 644.2 | 386 | 1408.79 | 68.6 % | 3.65 | 3.48 / 3.68 / 3.78 / 4.20 (n 387) | 25.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| rung 2 | 65536 | 200000 | today's rule | 12503.1 | 15 workers | 1149.0 (1141.0–1159.0) | 640.9 | 135 | 508.11 | 44.2 % | 3.76 | 3.59 / 3.78 / 3.90 / 7.27 (n 136) | 25.0 → 120.0 | 107.0 | 12.49 / 13.00 |
+| rung 3, 1 MiB (16 slots) | 65536 | 200000 | today's rule | 12503.1 | reference | 2133.0 (2117.0–2139.0) | 656.8 | 397 | 1476.15 | 69.2 % | 3.72 | 3.56 / 3.74 / 3.85 / 4.18 (n 398) | 25.0 → 50.0 | 36.0 | 13.43 / 14.00 |
+| rung 3, 1 MiB (16 slots) | 65536 | 200000 | today's rule | 12503.1 | 15 workers | 1197.0 (1187.0–1206.0) | 657.1 | 136 | 539.86 | 45.1 % | 3.97 | 3.73 / 3.87 / 5.11 / 7.75 (n 137) | 25.0 → 120.0 | 106.0 | 13.43 / 14.00 |
+| rung 3, 8 MiB (128 slots) | 65536 | 200000 | today's rule | 12503.1 | reference | 2843.0 (2837.0–2846.0) | 650.9 | 510 | 2192.08 | 77.1 % | 4.30 | 4.18 / 4.38 / 4.46 / 4.70 (n 511) | 25.0 → 50.0 | 28.0 | 20.43 / 22.00 |
+| rung 3, 8 MiB (128 slots) | 65536 | 200000 | today's rule | 12503.1 | 15 workers | 1350.0 (1339.0–1355.0) | 655.1 | 147 | 694.90 | 51.5 % | 4.73 | 4.17 / 4.49 / 4.64 / 8.97 (n 148) | 25.0 → 120.0 | 98.0 | 20.43 / 22.00 |
+| rung 3, 32 MiB (512 slots) | 65536 | 200000 | today's rule | 12503.1 | reference | 2425.0 (2423.0–2433.0) | 651.8 | 281 | 1773.19 | 73.1 % | 6.31 | 4.18 / 6.31 / 6.42 / 7.28 (n 282) | 25.0 → 100.0 | 51.0 | 44.44 / 49.00 |
+| rung 3, 32 MiB (512 slots) | 65536 | 200000 | today's rule | 12503.1 | 15 workers | 2052.0 (2046.0–2073.0) | 660.8 | 202 | 1391.15 | 67.8 % | 6.89 | 4.25 / 6.48 / 7.08 / 11.88 (n 203) | 25.0 → 120.0 | 71.0 | 44.44 / 49.00 |
+
+**Rung 3 against rung 2, cell by cell** (derived: the difference of the medians of the mutator's own
+time).
+
+| buffer, B | iterations | heap | executor | window, MiB (slots) | collections: rung 2 / rung 3 | time in pauses, ms: rung 2 / rung 3 | mean pause, ms: rung 2 / rung 3 | mutator's own, ms: rung 2 / rung 3 | difference, ms (derived) | per iteration, µs (derived) |
+|---:|---:|---|---|---|---|---|---|---|---:|---:|
+| 32 | 2000000 | today's rule | reference | 1 (21845) | 7 / 2 | 26.44 / 8.28 | 3.78 / 4.14 | 2064.6 / 2529.7 | +465.2 | +0.233 |
+| 32 | 2000000 | today's rule | 15 workers | 1 (21845) | 7 / 2 | 26.82 / 8.65 | 3.83 / 4.32 | 2041.2 / 2440.4 | +399.2 | +0.200 |
+| 32 | 2000000 | today's rule | reference | 8 (174763) | 7 / 2 | 26.44 / 12.60 | 3.78 / 6.30 | 2064.6 / 2742.4 | +677.8 | +0.339 |
+| 32 | 2000000 | today's rule | 15 workers | 8 (174763) | 7 / 2 | 26.82 / 13.32 | 3.83 / 6.66 | 2041.2 / 2761.7 | +720.5 | +0.360 |
+| 32 | 2000000 | today's rule | reference | 32 (699051) | 7 / 2 | 26.44 / 28.13 | 3.78 / 14.06 | 2064.6 / 2717.9 | +653.3 | +0.327 |
+| 32 | 2000000 | today's rule | 15 workers | 32 (699051) | 7 / 2 | 26.82 / 30.09 | 3.83 / 15.04 | 2041.2 / 2650.9 | +609.7 | +0.305 |
+| 1024 | 2000000 | today's rule | reference | 1 (1008) | 158 / 55 | 572.43 / 207.87 | 3.62 / 3.78 | 2094.6 / 3571.1 | +1476.6 | +0.738 |
+| 1024 | 2000000 | today's rule | 15 workers | 1 (1008) | 53 / 55 | 198.51 / 218.38 | 3.75 / 3.97 | 2086.5 / 3564.6 | +1478.1 | +0.739 |
+| 1024 | 2000000 | today's rule | reference | 8 (8066) | 158 / 68 | 572.43 / 307.97 | 3.62 / 4.53 | 2094.6 / 2221.0 | +126.5 | +0.063 |
+| 1024 | 2000000 | today's rule | 15 workers | 8 (8066) | 53 / 26 | 198.51 / 126.75 | 3.75 / 4.88 | 2086.5 / 2221.2 | +134.8 | +0.067 |
+| 1024 | 2000000 | today's rule | reference | 32 (32264) | 158 / 36 | 572.43 / 279.04 | 3.62 / 7.75 | 2094.6 / 3630.0 | +1535.4 | +0.768 |
+| 1024 | 2000000 | today's rule | 15 workers | 32 (32264) | 53 / 36 | 198.51 / 302.26 | 3.75 / 8.40 | 2086.5 / 3609.7 | +1523.2 | +0.762 |
+| 65536 | 200000 | today's rule | reference | 1 (16) | 386 / 397 | 1408.79 / 1476.15 | 3.65 / 3.72 | 644.2 / 656.8 | +12.6 | +0.063 |
+| 65536 | 200000 | today's rule | 15 workers | 1 (16) | 135 / 136 | 508.11 / 539.86 | 3.76 / 3.97 | 640.9 / 657.1 | +16.2 | +0.081 |
+| 65536 | 200000 | today's rule | reference | 8 (128) | 386 / 510 | 1408.79 / 2192.08 | 3.65 / 4.30 | 644.2 / 650.9 | +6.7 | +0.034 |
+| 65536 | 200000 | today's rule | 15 workers | 8 (128) | 135 / 147 | 508.11 / 694.90 | 3.76 / 4.73 | 640.9 / 655.1 | +14.2 | +0.071 |
+| 65536 | 200000 | today's rule | reference | 32 (512) | 386 / 281 | 1408.79 / 1773.19 | 3.65 / 6.31 | 644.2 / 651.8 | +7.6 | +0.038 |
+| 65536 | 200000 | today's rule | 15 workers | 32 (512) | 135 / 202 | 508.11 / 1391.15 | 3.76 / 6.89 | 640.9 / 660.8 | +20.0 | +0.100 |
+
+What grid A3 reads (today's threshold rule):
+
+- **The threshold rule reacts to the survivors.** A collection that leaves more than half of the
+  threshold occupied doubles it (G.5's space rule): under the reference executor every window ends
+  at 50 MiB and the window of 32 MiB at 100 MiB, where rung 2 stays at 25 (50 at 65 536 B); under 15
+  workers the rule's time branch grows some further, to 100 or 120 MiB (rung 2: 50 at 1 024 B, 120
+  at 65 536 B). So how often a collection comes changes with the window, not with the survivors
+  alone.
+- **Collections and time in pauses therefore move both ways against rung 2's.** At 32 B the windows
+  collect twice where rung 2 collects seven times (8 to 30 ms in pauses against 26 to 27); at 1 024
+  B 36 to 68 times against 158 under the reference executor (208 to 308 ms against 572), and under
+  15 workers 26 to 55 against 53 (127 to 302 ms against 199); at 65 536 B 281 to 510 times against
+  386 (1.48 to 2.19 s against 1.41 s) and 136 to 202 against 135 under 15 workers (0.54 to 1.39 s
+  against 0.51 s), where the time in pauses is 45 to 77 % of elapsed.
+- **The mean pause grows with the window**: from rung 2's 3.6 to 3.8 ms to 3.7 to 4.3 ms at 1 MiB,
+  4.3 to 6.7 ms at 8 MiB and 6.3 to 15.0 ms at 32 MiB, the most at 32 B.
+
+### Grid B3: the heap held by `--heap-limit`
+
+**Grid B3: per cell and executor**, the same columns at 64 and 512 MiB.
+
+| sample | buffer, B | iterations | heap limit, MiB | allocated, MiB | executor | elapsed, ms (median, range) | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| rung 2 | 32 | 2000000 | 64 | 91.6 | reference | 2038.0 (2023.0–2097.0) | 2034.1 | 1 | 3.89 | 0.2 % | 3.89 | 3.80 / 4.10 / 4.15 / 4.15 (n 2) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| rung 2 | 32 | 2000000 | 64 | 91.6 | 15 workers | 2035.0 (2026.0–2081.0) | 2031.1 | 1 | 3.92 | 0.2 % | 3.92 | 3.82 / 4.17 / 4.47 / 4.47 (n 2) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| rung 3, 1 MiB (21845 slots) | 32 | 2000000 | 64 | 91.6 | reference | 2162.0 (2142.0–2209.0) | 2157.8 | 1 | 4.17 | 0.2 % | 4.17 | 4.10 / 4.19 / 4.29 / 4.29 (n 2) | 64.0 → 64.0 | 51.0 | 13.60 / 14.00 |
+| rung 3, 1 MiB (21845 slots) | 32 | 2000000 | 64 | 91.6 | 15 workers | 2175.0 (2142.0–2209.0) | 2170.7 | 1 | 4.34 | 0.2 % | 4.34 | 4.15 / 4.27 / 4.36 / 4.36 (n 2) | 64.0 → 64.0 | 51.0 | 13.60 / 14.00 |
+| rung 3, 8 MiB (174763 slots) | 32 | 2000000 | 64 | 91.6 | reference | 3036.0 (2943.0–3065.0) | 3029.6 | 1 | 6.39 | 0.2 % | 6.39 | 4.54 / 6.22 / 6.63 / 6.63 (n 2) | 64.0 → 64.0 | 50.2 | 21.76 / 21.83 |
+| rung 3, 8 MiB (174763 slots) | 32 | 2000000 | 64 | 91.6 | 15 workers | 2987.0 (2936.0–2998.0) | 2980.0 | 1 | 6.99 | 0.2 % | 6.99 | 4.68 / 6.57 / 6.89 / 6.89 (n 2) | 64.0 → 64.0 | 50.2 | 21.76 / 21.83 |
+| rung 3, 32 MiB (699051 slots) | 32 | 2000000 | 64 | 91.6 | reference | 2973.0 (2928.0–2999.0) | 2920.1 | 4 | 52.91 | 1.8 % | 13.23 | 5.90 / 13.13 / 14.39 / 14.91 (n 5) | 64.0 → 64.0 | 14.2 | 49.76 / 49.83 |
+| rung 3, 32 MiB (699051 slots) | 32 | 2000000 | 64 | 91.6 | 15 workers | 2915.0 (2878.0–3044.0) | 2855.8 | 4 | 59.21 | 2.0 % | 14.80 | 6.11 / 13.52 / 15.18 / 15.60 (n 5) | 64.0 → 64.0 | 14.2 | 49.76 / 49.83 |
+| rung 2 | 1024 | 2000000 | 64 | 1983.6 | reference | 2279.0 (2256.0–2297.0) | 2136.2 | 38 | 142.83 | 6.3 % | 3.76 | 3.60 / 3.69 / 3.92 / 4.26 (n 39) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| rung 2 | 1024 | 2000000 | 64 | 1983.6 | 15 workers | 2244.0 (2199.0–2320.0) | 2098.4 | 38 | 145.62 | 6.5 % | 3.83 | 3.61 / 3.81 / 3.93 / 4.36 (n 39) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 2000000 | 64 | 1983.6 | reference | 3715.0 (3697.0–3725.0) | 3567.3 | 39 | 147.69 | 4.0 % | 3.79 | 3.71 / 3.80 / 3.89 / 4.23 (n 40) | 64.0 → 64.0 | 50.5 | 13.44 / 13.50 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 2000000 | 64 | 1983.6 | 15 workers | 3746.0 (3693.0–3843.0) | 3590.3 | 39 | 155.66 | 4.2 % | 3.99 | 3.78 / 3.94 / 4.08 / 4.29 (n 40) | 64.0 → 64.0 | 50.5 | 13.44 / 13.50 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 2000000 | 64 | 1983.6 | reference | 2421.0 (2399.0–2477.0) | 2216.6 | 45 | 204.44 | 8.4 % | 4.54 | 4.13 / 4.64 / 4.75 / 4.95 (n 46) | 64.0 → 64.0 | 43.0 | 20.49 / 21.00 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 2000000 | 64 | 1983.6 | 15 workers | 2482.0 (2455.0–2518.0) | 2258.9 | 46 | 223.14 | 9.0 % | 4.85 | 4.26 / 4.71 / 4.82 / 8.40 (n 47) | 64.0 → 64.0 | 43.0 | 20.49 / 21.00 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 2000000 | 64 | 1983.6 | reference | 4368.0 (4340.0–4454.0) | 3618.1 | 102 | 749.87 | 17.2 % | 7.35 | 4.21 / 7.35 / 7.76 / 9.02 (n 103) | 64.0 → 64.0 | 19.0 | 44.68 / 45.00 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 2000000 | 64 | 1983.6 | 15 workers | 4432.0 (4406.0–4446.0) | 3593.4 | 103 | 838.59 | 18.9 % | 8.14 | 4.35 / 7.66 / 8.01 / 9.43 (n 104) | 64.0 → 64.0 | 19.0 | 44.68 / 45.00 |
+| rung 2 | 65536 | 200000 | 64 | 12503.1 | reference | 1683.0 (1679.0–1688.0) | 642.4 | 280 | 1040.60 | 61.8 % | 3.72 | 3.52 / 3.65 / 3.72 / 4.11 (n 281) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| rung 2 | 65536 | 200000 | 64 | 12503.1 | 15 workers | 1656.0 (1641.0–1673.0) | 634.9 | 261 | 1021.13 | 61.7 % | 3.91 | 3.72 / 3.83 / 3.99 / 8.40 (n 262) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| rung 3, 1 MiB (16 slots) | 65536 | 200000 | 64 | 12503.1 | reference | 1739.0 (1739.0–1744.0) | 655.6 | 285 | 1083.43 | 62.3 % | 3.80 | 3.61 / 3.76 / 3.87 / 4.15 (n 286) | 64.0 → 64.0 | 50.0 | 13.43 / 14.00 |
+| rung 3, 1 MiB (16 slots) | 65536 | 200000 | 64 | 12503.1 | 15 workers | 1727.0 (1725.0–1741.0) | 649.9 | 266 | 1077.08 | 62.4 % | 4.05 | 3.76 / 3.92 / 4.07 / 8.66 (n 267) | 64.0 → 64.0 | 50.0 | 13.43 / 14.00 |
+| rung 3, 8 MiB (128 slots) | 65536 | 200000 | 64 | 12503.1 | reference | 2158.0 (2155.0–2163.0) | 651.3 | 339 | 1506.73 | 69.8 % | 4.44 | 4.08 / 4.31 / 4.38 / 4.77 (n 340) | 64.0 → 64.0 | 42.0 | 20.43 / 22.00 |
+| rung 3, 8 MiB (128 slots) | 65536 | 200000 | 64 | 12503.1 | 15 workers | 2163.0 (2136.0–2173.0) | 656.5 | 317 | 1506.46 | 69.6 % | 4.75 | 4.22 / 4.50 / 4.63 / 9.52 (n 318) | 64.0 → 64.0 | 42.0 | 20.43 / 22.00 |
+| rung 3, 32 MiB (512 slots) | 65536 | 200000 | 64 | 12503.1 | reference | 6948.0 (6932.0–7012.0) | 653.1 | 949 | 6294.86 | 90.6 % | 6.63 | 4.11 / 6.30 / 6.45 / 7.68 (n 950) | 64.0 → 64.0 | 15.0 | 44.44 / 49.00 |
+| rung 3, 32 MiB (512 slots) | 65536 | 200000 | 64 | 12503.1 | 15 workers | 6931.0 (6608.0–6943.0) | 671.7 | 886 | 6259.32 | 90.3 % | 7.06 | 4.25 / 6.52 / 6.67 / 12.55 (n 887) | 64.0 → 64.0 | 15.0 | 44.44 / 49.00 |
+| rung 2 | 32 | 2000000 | 512 | 91.6 | reference | 2042.0 (2019.0–2065.0) | 2042.0 | 0 | 0.00 | 0.0 % | - | 4.18 / 4.19 / 4.26 / 4.26 (n 1) | 512.0 → 512.0 | - | 12.43 / 12.50 |
+| rung 2 | 32 | 2000000 | 512 | 91.6 | 15 workers | 2037.0 (2025.0–2107.0) | 2037.0 | 0 | 0.00 | 0.0 % | - | 4.27 / 4.34 / 4.35 / 4.35 (n 1) | 512.0 → 512.0 | - | 12.43 / 12.50 |
+| rung 3, 1 MiB (21845 slots) | 32 | 2000000 | 512 | 91.6 | reference | 2213.0 (2192.0–2232.0) | 2213.0 | 0 | 0.00 | 0.0 % | - | 4.22 / 4.25 / 4.39 / 4.39 (n 1) | 512.0 → 512.0 | - | 12.60 / 13.00 |
+| rung 3, 1 MiB (21845 slots) | 32 | 2000000 | 512 | 91.6 | 15 workers | 2148.0 (2134.0–2179.0) | 2148.0 | 0 | 0.00 | 0.0 % | - | 4.32 / 4.38 / 4.48 / 4.48 (n 1) | 512.0 → 512.0 | - | 12.60 / 13.00 |
+| rung 3, 8 MiB (174763 slots) | 32 | 2000000 | 512 | 91.6 | reference | 3639.0 (3596.0–3715.0) | 3639.0 | 0 | 0.00 | 0.0 % | - | 4.59 / 4.59 / 4.70 / 4.70 (n 1) | 512.0 → 512.0 | - | 13.76 / 13.83 |
+| rung 3, 8 MiB (174763 slots) | 32 | 2000000 | 512 | 91.6 | 15 workers | 3678.0 (3585.0–3728.0) | 3678.0 | 0 | 0.00 | 0.0 % | - | 4.71 / 4.78 / 4.78 / 4.78 (n 1) | 512.0 → 512.0 | - | 13.76 / 13.83 |
+| rung 3, 32 MiB (699051 slots) | 32 | 2000000 | 512 | 91.6 | reference | 3615.0 (3593.0–3621.0) | 3615.0 | 0 | 0.00 | 0.0 % | - | 6.02 / 6.02 / 6.03 / 6.03 (n 1) | 512.0 → 512.0 | - | 17.76 / 17.83 |
+| rung 3, 32 MiB (699051 slots) | 32 | 2000000 | 512 | 91.6 | 15 workers | 3647.0 (3624.0–3759.0) | 3647.0 | 0 | 0.00 | 0.0 % | - | 6.07 / 6.17 / 6.24 / 6.24 (n 1) | 512.0 → 512.0 | - | 17.76 / 17.83 |
+| rung 2 | 1024 | 2000000 | 512 | 1983.6 | reference | 2170.0 (2151.0–2217.0) | 2158.5 | 3 | 11.54 | 0.5 % | 3.85 | 3.68 / 3.81 / 4.14 / 4.14 (n 4) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| rung 2 | 1024 | 2000000 | 512 | 1983.6 | 15 workers | 2136.0 (2129.0–2160.0) | 2124.1 | 3 | 11.86 | 0.6 % | 3.95 | 3.79 / 3.90 / 4.23 / 4.26 (n 4) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 2000000 | 512 | 1983.6 | reference | 3365.0 (3297.0–3405.0) | 3353.1 | 3 | 11.87 | 0.4 % | 3.96 | 3.80 / 3.96 / 4.11 / 4.13 (n 4) | 512.0 → 512.0 | 498.5 | 13.44 / 13.50 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 2000000 | 512 | 1983.6 | 15 workers | 3286.0 (3269.0–3336.0) | 3273.8 | 3 | 12.21 | 0.4 % | 4.07 | 3.89 / 4.03 / 4.28 / 4.29 (n 4) | 512.0 → 512.0 | 498.5 | 13.44 / 13.50 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 2000000 | 512 | 1983.6 | reference | 2309.0 (2282.0–2347.0) | 2289.6 | 4 | 19.36 | 0.8 % | 4.84 | 4.14 / 4.85 / 5.05 / 5.05 (n 5) | 512.0 → 512.0 | 491.0 | 20.49 / 21.00 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 2000000 | 512 | 1983.6 | 15 workers | 2345.0 (2258.0–2377.0) | 2324.8 | 4 | 20.23 | 0.9 % | 5.06 | 4.22 / 4.95 / 5.12 / 5.18 (n 5) | 512.0 → 512.0 | 491.0 | 20.49 / 21.00 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 2000000 | 512 | 1983.6 | reference | 3458.0 (3368.0–3513.0) | 3423.0 | 4 | 35.04 | 1.0 % | 8.76 | 4.17 / 8.58 / 9.08 / 9.16 (n 5) | 512.0 → 512.0 | 467.0 | 44.68 / 45.00 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 2000000 | 512 | 1983.6 | 15 workers | 3426.0 (3340.0–3445.0) | 3390.4 | 4 | 35.63 | 1.0 % | 8.91 | 4.30 / 8.49 / 9.44 / 9.54 (n 5) | 512.0 → 512.0 | 467.0 | 44.68 / 45.00 |
+| rung 2 | 65536 | 200000 | 512 | 12503.1 | reference | 781.0 (773.0–784.0) | 675.6 | 28 | 105.41 | 13.5 % | 3.76 | 3.56 / 3.71 / 3.78 / 4.21 (n 29) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| rung 2 | 65536 | 200000 | 512 | 12503.1 | 15 workers | 768.0 (765.0–779.0) | 660.8 | 28 | 107.16 | 14.0 % | 3.83 | 3.66 / 3.82 / 3.97 / 6.23 (n 29) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| rung 3, 1 MiB (16 slots) | 65536 | 200000 | 512 | 12503.1 | reference | 802.0 (799.0–811.0) | 694.1 | 28 | 107.90 | 13.5 % | 3.85 | 3.69 / 3.78 / 3.92 / 4.37 (n 29) | 512.0 → 512.0 | 498.0 | 13.43 / 14.00 |
+| rung 3, 1 MiB (16 slots) | 65536 | 200000 | 512 | 12503.1 | 15 workers | 794.0 (785.0–803.0) | 683.3 | 28 | 110.72 | 13.9 % | 3.95 | 3.70 / 3.88 / 4.25 / 7.30 (n 29) | 512.0 → 512.0 | 498.0 | 13.43 / 14.00 |
+| rung 3, 8 MiB (128 slots) | 65536 | 200000 | 512 | 12503.1 | reference | 820.0 (816.0–825.0) | 690.0 | 29 | 130.01 | 15.9 % | 4.48 | 4.11 / 4.44 / 4.64 / 4.72 (n 30) | 512.0 → 512.0 | 490.0 | 20.43 / 22.00 |
+| rung 3, 8 MiB (128 slots) | 65536 | 200000 | 512 | 12503.1 | 15 workers | 810.0 (808.0–813.0) | 675.6 | 29 | 134.44 | 16.6 % | 4.64 | 4.21 / 4.49 / 4.81 / 8.09 (n 30) | 512.0 → 512.0 | 490.0 | 20.43 / 22.00 |
+| rung 3, 32 MiB (512 slots) | 65536 | 200000 | 512 | 12503.1 | reference | 880.0 (877.0–888.0) | 678.4 | 30 | 201.60 | 22.9 % | 6.72 | 4.14 / 6.38 / 6.83 / 7.53 (n 31) | 512.0 → 512.0 | 463.0 | 44.44 / 49.00 |
+| rung 3, 32 MiB (512 slots) | 65536 | 200000 | 512 | 12503.1 | 15 workers | 894.0 (885.0–902.0) | 674.1 | 30 | 219.88 | 24.6 % | 7.33 | 4.19 / 6.54 / 7.83 / 13.32 (n 31) | 512.0 → 512.0 | 463.0 | 44.44 / 49.00 |
+
+**Rung 3 against rung 2, cell by cell** (derived).
+
+| buffer, B | iterations | heap | executor | window, MiB (slots) | collections: rung 2 / rung 3 | time in pauses, ms: rung 2 / rung 3 | mean pause, ms: rung 2 / rung 3 | mutator's own, ms: rung 2 / rung 3 | difference, ms (derived) | per iteration, µs (derived) |
+|---:|---:|---|---|---|---|---|---|---|---:|---:|
+| 32 | 2000000 | 64 MiB | reference | 1 (21845) | 1 / 1 | 3.89 / 4.17 | 3.89 / 4.17 | 2034.1 / 2157.8 | +123.7 | +0.062 |
+| 32 | 2000000 | 64 MiB | 15 workers | 1 (21845) | 1 / 1 | 3.92 / 4.34 | 3.92 / 4.34 | 2031.1 / 2170.7 | +139.6 | +0.070 |
+| 32 | 2000000 | 64 MiB | reference | 8 (174763) | 1 / 1 | 3.89 / 6.39 | 3.89 / 6.39 | 2034.1 / 3029.6 | +995.5 | +0.498 |
+| 32 | 2000000 | 64 MiB | 15 workers | 8 (174763) | 1 / 1 | 3.92 / 6.99 | 3.92 / 6.99 | 2031.1 / 2980.0 | +948.9 | +0.474 |
+| 32 | 2000000 | 64 MiB | reference | 32 (699051) | 1 / 4 | 3.89 / 52.91 | 3.89 / 13.23 | 2034.1 / 2920.1 | +886.0 | +0.443 |
+| 32 | 2000000 | 64 MiB | 15 workers | 32 (699051) | 1 / 4 | 3.92 / 59.21 | 3.92 / 14.80 | 2031.1 / 2855.8 | +824.7 | +0.412 |
+| 1024 | 2000000 | 64 MiB | reference | 1 (1008) | 38 / 39 | 142.83 / 147.69 | 3.76 / 3.79 | 2136.2 / 3567.3 | +1431.1 | +0.716 |
+| 1024 | 2000000 | 64 MiB | 15 workers | 1 (1008) | 38 / 39 | 145.62 / 155.66 | 3.83 / 3.99 | 2098.4 / 3590.3 | +1492.0 | +0.746 |
+| 1024 | 2000000 | 64 MiB | reference | 8 (8066) | 38 / 45 | 142.83 / 204.44 | 3.76 / 4.54 | 2136.2 / 2216.6 | +80.4 | +0.040 |
+| 1024 | 2000000 | 64 MiB | 15 workers | 8 (8066) | 38 / 46 | 145.62 / 223.14 | 3.83 / 4.85 | 2098.4 / 2258.9 | +160.5 | +0.080 |
+| 1024 | 2000000 | 64 MiB | reference | 32 (32264) | 38 / 102 | 142.83 / 749.87 | 3.76 / 7.35 | 2136.2 / 3618.1 | +1482.0 | +0.741 |
+| 1024 | 2000000 | 64 MiB | 15 workers | 32 (32264) | 38 / 103 | 145.62 / 838.59 | 3.83 / 8.14 | 2098.4 / 3593.4 | +1495.0 | +0.748 |
+| 65536 | 200000 | 64 MiB | reference | 1 (16) | 280 / 285 | 1040.60 / 1083.43 | 3.72 / 3.80 | 642.4 / 655.6 | +13.2 | +0.066 |
+| 65536 | 200000 | 64 MiB | 15 workers | 1 (16) | 261 / 266 | 1021.13 / 1077.08 | 3.91 / 4.05 | 634.9 / 649.9 | +15.1 | +0.075 |
+| 65536 | 200000 | 64 MiB | reference | 8 (128) | 280 / 339 | 1040.60 / 1506.73 | 3.72 / 4.44 | 642.4 / 651.3 | +8.9 | +0.044 |
+| 65536 | 200000 | 64 MiB | 15 workers | 8 (128) | 261 / 317 | 1021.13 / 1506.46 | 3.91 / 4.75 | 634.9 / 656.5 | +21.7 | +0.108 |
+| 65536 | 200000 | 64 MiB | reference | 32 (512) | 280 / 949 | 1040.60 / 6294.86 | 3.72 / 6.63 | 642.4 / 653.1 | +10.7 | +0.054 |
+| 65536 | 200000 | 64 MiB | 15 workers | 32 (512) | 261 / 886 | 1021.13 / 6259.32 | 3.91 / 7.06 | 634.9 / 671.7 | +36.8 | +0.184 |
+| 32 | 2000000 | 512 MiB | reference | 1 (21845) | 0 / 0 | 0.00 / 0.00 | - / - | 2042.0 / 2213.0 | +171.0 | +0.086 |
+| 32 | 2000000 | 512 MiB | 15 workers | 1 (21845) | 0 / 0 | 0.00 / 0.00 | - / - | 2037.0 / 2148.0 | +111.0 | +0.056 |
+| 32 | 2000000 | 512 MiB | reference | 8 (174763) | 0 / 0 | 0.00 / 0.00 | - / - | 2042.0 / 3639.0 | +1597.0 | +0.798 |
+| 32 | 2000000 | 512 MiB | 15 workers | 8 (174763) | 0 / 0 | 0.00 / 0.00 | - / - | 2037.0 / 3678.0 | +1641.0 | +0.821 |
+| 32 | 2000000 | 512 MiB | reference | 32 (699051) | 0 / 0 | 0.00 / 0.00 | - / - | 2042.0 / 3615.0 | +1573.0 | +0.786 |
+| 32 | 2000000 | 512 MiB | 15 workers | 32 (699051) | 0 / 0 | 0.00 / 0.00 | - / - | 2037.0 / 3647.0 | +1610.0 | +0.805 |
+| 1024 | 2000000 | 512 MiB | reference | 1 (1008) | 3 / 3 | 11.54 / 11.87 | 3.85 / 3.96 | 2158.5 / 3353.1 | +1194.7 | +0.597 |
+| 1024 | 2000000 | 512 MiB | 15 workers | 1 (1008) | 3 / 3 | 11.86 / 12.21 | 3.95 / 4.07 | 2124.1 / 3273.8 | +1149.6 | +0.575 |
+| 1024 | 2000000 | 512 MiB | reference | 8 (8066) | 3 / 4 | 11.54 / 19.36 | 3.85 / 4.84 | 2158.5 / 2289.6 | +131.2 | +0.066 |
+| 1024 | 2000000 | 512 MiB | 15 workers | 8 (8066) | 3 / 4 | 11.86 / 20.23 | 3.95 / 5.06 | 2124.1 / 2324.8 | +200.6 | +0.100 |
+| 1024 | 2000000 | 512 MiB | reference | 32 (32264) | 3 / 4 | 11.54 / 35.04 | 3.85 / 8.76 | 2158.5 / 3423.0 | +1264.5 | +0.632 |
+| 1024 | 2000000 | 512 MiB | 15 workers | 32 (32264) | 3 / 4 | 11.86 / 35.63 | 3.95 / 8.91 | 2124.1 / 3390.4 | +1266.2 | +0.633 |
+| 65536 | 200000 | 512 MiB | reference | 1 (16) | 28 / 28 | 105.41 / 107.90 | 3.76 / 3.85 | 675.6 / 694.1 | +18.5 | +0.093 |
+| 65536 | 200000 | 512 MiB | 15 workers | 1 (16) | 28 / 28 | 107.16 / 110.72 | 3.83 / 3.95 | 660.8 / 683.3 | +22.4 | +0.112 |
+| 65536 | 200000 | 512 MiB | reference | 8 (128) | 28 / 29 | 105.41 / 130.01 | 3.76 / 4.48 | 675.6 / 690.0 | +14.4 | +0.072 |
+| 65536 | 200000 | 512 MiB | 15 workers | 8 (128) | 28 / 29 | 107.16 / 134.44 | 3.83 / 4.64 | 660.8 / 675.6 | +14.7 | +0.074 |
+| 65536 | 200000 | 512 MiB | reference | 32 (512) | 28 / 30 | 105.41 / 201.60 | 3.76 / 6.72 | 675.6 / 678.4 | +2.8 | +0.014 |
+| 65536 | 200000 | 512 MiB | 15 workers | 32 (512) | 28 / 30 | 107.16 / 219.88 | 3.83 / 7.33 | 660.8 / 674.1 | +13.3 | +0.066 |
+
+What grid B3 reads (the heap held):
+
+- **At 64 MiB the threshold stays at the limit, so the space left after the survivors sets the
+  frequency.** The window of 32 MiB leaves 14 to 19 MiB to allocate between collections against rung
+  2's 51: at 1 024 B 102 to 103 collections against 38 (750 to 839 ms in pauses against 143 to 146),
+  at 65 536 B 886 to 949 against 261 to 280 (6.26 to 6.29 s against 1.02 to 1.04 s, **90 % of
+  elapsed**), at 32 B 4 against 1 (53 to 59 ms against 4). The windows of 1 and 8 MiB add 0 to 59
+  collections and up to 0.47 s.
+- **At 512 MiB the 32 B cells collect nothing inside the loop**, rung 2 as rung 3 (91.6 MiB
+  allocated, the window included): they read the mutator alone. The 1 024 B cells collect 3 to 4
+  times and the 65 536 B cells 28 to 30, a mean pause of 3.8 to 8.9 ms.
+- **Workers alone** (B3 holds the threshold): 15 workers against the reference executor move the
+  collections by up to 7 % (65 536 B at 64 MiB: the mutator chunk's tail, as WS-P8.0 read) and the
+  median pause at a full window by 0.0 to 0.5 ms.
+
+**Rung 3 against rung 2, the mutator's own time** (a derived reading: elapsed less pauses, rung 3's
+median less rung 2's, cell by cell in the tables above). The window's index arithmetic is four more
+interpreter steps and one more load an iteration (J.3 above), about 0.1 µs at the rate per step
+rungs 1 and 2 read (0.02 to 0.025 µs). What the pairs read:
+
+- **65 536 B**: +3 to +37 ms over 200 000 iterations, +0.01 to +0.18 µs an iteration, at every
+  window, heap and executor.
+- **32 B**: under today's rule +0.20 to +0.36 µs an iteration at every window; at 64 MiB +0.06 to
+  +0.07 at 1 MiB and +0.41 to +0.50 at 8 and 32 MiB; **at 512 MiB, where no collection falls inside
+  the loop of either rung**, +0.06 to +0.09 at 1 MiB and +0.79 to +0.82 at 8 and 32 MiB.
+- **1 024 B**: +0.58 to +0.77 µs an iteration (1.15 to 1.54 s over 2 000 000) at the windows of 1
+  and 32 MiB, and +0.04 to +0.10 at 8 MiB, at every heap and executor (the smoke read the same).
+
+So the difference is not monotonic in the window, it is as large where nothing is collected as where
+the collector runs, and the two executors agree within 0.13 µs an iteration in every cell.
+
+### The pause against what survived
+
+Per collection, from `gc-log`: a collection at a full window copies the most words of its run;
+`copied` is that count, `rung 2` rung 2's same cell's, `(W − 1) × (b + 1)` the brief's further words
+and `rest` what remains (d, above); a collection below the full count copied whole buffers fewer.
+The pause is the median over the full-window collections of three runs; per MiB survived, that
+median over every word copied (the image's 12.4 MiB included); the window's share is rung 3's median
+less rung 2's, per MiB of the window's further words and per thousand of its further buffers
+(derived).
+
+**Grid A3.**
+
+| buffer, B | heap | executor | window, MiB (slots) | loop collections (full window / before) | copied, words | rung 2, words | (W − 1) × (b + 1) | rest | below full, all ≡ (mod b) | pause at a full window, ms: min / median / max | rung 2's pause, ms (median) | ms per MiB survived | window's share, ms | its ms per MiB of window | its ms per 1 000 buffers |
+|---:|---|---|---|---|---:|---:|---:|---:|---|---|---:|---:|---:|---:|---:|
+| 32 | today's rule | reference | 1 (21845) | 6 (6 / 0) | 1782266 | 1629354 | 152908 | +4 | - | 4.01 / 4.10 / 4.20 | 3.76 | 0.301 | 0.34 | 0.288 | 0.015 |
+| 32 | today's rule | 15 workers | 1 (21845) | 6 (6 / 0) | 1782266 | 1629354 | 152908 | +4 | - | 4.16 / 4.26 / 4.36 | 3.80 | 0.313 | 0.46 | 0.396 | 0.021 |
+| 32 | today's rule | reference | 8 (174763) | 6 (6 / 0) | 2852692 | 1629354 | 1223334 | +4 | - | 6.00 / 6.33 / 6.72 | 3.76 | 0.291 | 2.57 | 0.275 | 0.015 |
+| 32 | today's rule | 15 workers | 8 (174763) | 6 (6 / 0) | 2852692 | 1629354 | 1223334 | +4 | - | 6.28 / 6.70 / 6.82 | 3.80 | 0.308 | 2.90 | 0.310 | 0.017 |
+| 32 | today's rule | reference | 32 (699051) | 6 (6 / 0) | 6522708 | 1629354 | 4893350 | +4 | - | 13.04 / 13.85 / 14.58 | 3.76 | 0.278 | 10.10 | 0.270 | 0.014 |
+| 32 | today's rule | 15 workers | 32 (699051) | 6 (6 / 0) | 6522708 | 1629354 | 4893350 | +4 | - | 13.32 / 15.19 / 15.77 | 3.80 | 0.305 | 11.39 | 0.305 | 0.016 |
+| 1024 | today's rule | reference | 1 (1008) | 165 (165 / 0) | 1761399 | 1629478 | 131917 | +4 | - | 3.66 / 3.78 / 4.09 | 3.68 | 0.281 | 0.11 | 0.106 | 0.106 |
+| 1024 | today's rule | 15 workers | 1 (1008) | 165 (165 / 0) | 1761399 | 1629478 | 131917 | +4 | - | 3.76 / 3.93 / 4.09 | 3.78 | 0.293 | 0.15 | 0.152 | 0.152 |
+| 1024 | today's rule | reference | 8 (8066) | 204 (204 / 0) | 2685997 | 1629478 | 1056515 | +4 | - | 4.39 / 4.54 / 4.91 | 3.68 | 0.221 | 0.86 | 0.107 | 0.107 |
+| 1024 | today's rule | 15 workers | 8 (8066) | 78 (78 / 0) | 2685997 | 1629478 | 1056515 | +4 | - | 4.58 / 4.73 / 5.16 | 3.78 | 0.231 | 0.96 | 0.118 | 0.118 |
+| 1024 | today's rule | reference | 32 (32264) | 108 (108 / 0) | 5855935 | 1629478 | 4226453 | +4 | - | 7.52 / 7.84 / 8.98 | 3.68 | 0.175 | 4.16 | 0.129 | 0.129 |
+| 1024 | today's rule | 15 workers | 32 (32264) | 108 (108 / 0) | 5855935 | 1629478 | 4226453 | +4 | - | 7.59 / 7.98 / 9.44 | 3.78 | 0.179 | 4.20 | 0.130 | 0.130 |
+| 65536 | today's rule | reference | 1 (16) | 1191 (1191 / 0) | 1760470 | 1637542 | 122925 | +3 | - | 3.56 / 3.74 / 3.95 | 3.68 | 0.279 | 0.06 | 0.063 | 3.919 |
+| 65536 | today's rule | 15 workers | 1 (16) | 408 (408 / 0) | 1760470 | 1637542 | 122925 | +3 | - | 3.73 / 3.87 / 7.75 | 3.78 | 0.288 | 0.08 | 0.090 | 5.600 |
+| 65536 | today's rule | reference | 8 (128) | 1530 (1530 / 0) | 2678311 | 1637542 | 1040765 | +4 | - | 4.20 / 4.38 / 4.70 | 3.68 | 0.215 | 0.70 | 0.088 | 5.512 |
+| 65536 | today's rule | 15 workers | 8 (128) | 441 (438 / 3) | 2678311 | 1637542 | 1040765 | +4 | yes | 4.33 / 4.49 / 8.97 | 3.78 | 0.220 | 0.70 | 0.088 | 5.528 |
+| 65536 | today's rule | reference | 32 (512) | 843 (840 / 3) | 5825191 | 1637542 | 4187645 | +4 | yes | 6.16 / 6.31 / 7.28 | 3.68 | 0.142 | 2.62 | 0.082 | 5.136 |
+| 65536 | today's rule | 15 workers | 32 (512) | 606 (603 / 3) | 5825191 | 1637542 | 4187645 | +4 | yes | 6.33 / 6.48 / 11.88 | 3.78 | 0.146 | 2.70 | 0.085 | 5.285 |
+
+**Grid B3.** At 512 MiB the 32 B cells have no collection in the loop to read.
+
+| buffer, B | heap | executor | window, MiB (slots) | loop collections (full window / before) | copied, words | rung 2, words | (W − 1) × (b + 1) | rest | below full, all ≡ (mod b) | pause at a full window, ms: min / median / max | rung 2's pause, ms (median) | ms per MiB survived | window's share, ms | its ms per MiB of window | its ms per 1 000 buffers |
+|---:|---|---|---|---|---:|---:|---:|---:|---|---|---:|---:|---:|---:|---:|
+| 32 | 64 MiB | reference | 1 (21845) | 3 (3 / 0) | 1782266 | 1629354 | 152908 | +4 | - | 4.10 / 4.21 / 4.29 | 3.81 | 0.309 | 0.39 | 0.338 | 0.018 |
+| 32 | 64 MiB | 15 workers | 1 (21845) | 3 (3 / 0) | 1782266 | 1629354 | 152908 | +4 | - | 4.15 / 4.22 / 4.36 | 3.99 | 0.311 | 0.24 | 0.202 | 0.011 |
+| 32 | 64 MiB | reference | 8 (174763) | 3 (3 / 0) | 2852692 | 1629354 | 1223334 | +4 | - | 6.22 / 6.51 / 6.63 | 3.81 | 0.299 | 2.70 | 0.289 | 0.015 |
+| 32 | 64 MiB | 15 workers | 8 (174763) | 3 (3 / 0) | 2852692 | 1629354 | 1223334 | +4 | - | 6.57 / 6.57 / 6.89 | 3.99 | 0.302 | 2.58 | 0.277 | 0.015 |
+| 32 | 64 MiB | reference | 32 (699051) | 12 (12 / 0) | 6522708 | 1629354 | 4893350 | +4 | - | 12.48 / 13.32 / 14.91 | 3.81 | 0.268 | 9.50 | 0.255 | 0.014 |
+| 32 | 64 MiB | 15 workers | 32 (699051) | 12 (12 / 0) | 6522708 | 1629354 | 4893350 | +4 | - | 13.20 / 13.77 / 15.60 | 3.99 | 0.277 | 9.78 | 0.262 | 0.014 |
+| 1024 | 64 MiB | reference | 1 (1008) | 117 (117 / 0) | 1761399 | 1629478 | 131917 | +4 | - | 3.71 / 3.80 / 3.96 | 3.69 | 0.282 | 0.10 | 0.104 | 0.104 |
+| 1024 | 64 MiB | 15 workers | 1 (1008) | 117 (117 / 0) | 1761399 | 1629478 | 131917 | +4 | - | 3.78 / 3.94 / 4.12 | 3.81 | 0.293 | 0.13 | 0.130 | 0.130 |
+| 1024 | 64 MiB | reference | 8 (8066) | 135 (135 / 0) | 2685997 | 1629478 | 1056515 | +4 | - | 4.42 / 4.64 / 4.95 | 3.69 | 0.227 | 0.95 | 0.118 | 0.118 |
+| 1024 | 64 MiB | 15 workers | 8 (8066) | 138 (138 / 0) | 2685997 | 1629478 | 1056515 | +4 | - | 4.57 / 4.71 / 8.40 | 3.81 | 0.230 | 0.90 | 0.112 | 0.112 |
+| 1024 | 64 MiB | reference | 32 (32264) | 306 (306 / 0) | 5855935 | 1629478 | 4226453 | +4 | - | 7.11 / 7.35 / 9.02 | 3.69 | 0.165 | 3.66 | 0.113 | 0.113 |
+| 1024 | 64 MiB | 15 workers | 32 (32264) | 309 (309 / 0) | 5855935 | 1629478 | 4226453 | +4 | - | 7.45 / 7.66 / 9.43 | 3.81 | 0.172 | 3.85 | 0.119 | 0.119 |
+| 65536 | 64 MiB | reference | 1 (16) | 855 (855 / 0) | 1760470 | 1637542 | 122925 | +3 | - | 3.61 / 3.76 / 4.07 | 3.65 | 0.280 | 0.11 | 0.123 | 7.661 |
+| 65536 | 64 MiB | 15 workers | 1 (16) | 798 (798 / 0) | 1760470 | 1637542 | 122925 | +3 | - | 3.76 / 3.92 / 8.66 | 3.83 | 0.292 | 0.09 | 0.093 | 5.822 |
+| 65536 | 64 MiB | reference | 8 (128) | 1017 (1017 / 0) | 2678311 | 1637542 | 1040765 | +4 | - | 4.19 / 4.31 / 4.77 | 3.65 | 0.211 | 0.66 | 0.083 | 5.204 |
+| 65536 | 64 MiB | 15 workers | 8 (128) | 951 (951 / 0) | 2678311 | 1637542 | 1040765 | +4 | - | 4.35 / 4.50 / 9.52 | 3.83 | 0.220 | 0.67 | 0.084 | 5.278 |
+| 65536 | 64 MiB | reference | 32 (512) | 2847 (2847 / 0) | 5825191 | 1637542 | 4187645 | +4 | - | 6.17 / 6.30 / 7.68 | 3.65 | 0.142 | 2.65 | 0.083 | 5.187 |
+| 65536 | 64 MiB | 15 workers | 32 (512) | 2658 (2658 / 0) | 5825191 | 1637542 | 4187645 | +4 | - | 6.35 / 6.52 / 12.55 | 3.83 | 0.147 | 2.69 | 0.084 | 5.272 |
+| 32 | 512 MiB | reference | 1 (21845) | 0 (0 / 0) | - | NaN | 152908 | - | - | - / - / - | - | - | - | - | - |
+| 32 | 512 MiB | 15 workers | 1 (21845) | 0 (0 / 0) | - | NaN | 152908 | - | - | - / - / - | - | - | - | - | - |
+| 32 | 512 MiB | reference | 8 (174763) | 0 (0 / 0) | - | NaN | 1223334 | - | - | - / - / - | - | - | - | - | - |
+| 32 | 512 MiB | 15 workers | 8 (174763) | 0 (0 / 0) | - | NaN | 1223334 | - | - | - / - / - | - | - | - | - | - |
+| 32 | 512 MiB | reference | 32 (699051) | 0 (0 / 0) | - | NaN | 4893350 | - | - | - / - / - | - | - | - | - | - |
+| 32 | 512 MiB | 15 workers | 32 (699051) | 0 (0 / 0) | - | NaN | 4893350 | - | - | - / - / - | - | - | - | - | - |
+| 1024 | 512 MiB | reference | 1 (1008) | 9 (9 / 0) | 1761399 | 1629478 | 131917 | +4 | - | 3.80 / 3.93 / 4.05 | 3.73 | 0.293 | 0.20 | 0.198 | 0.198 |
+| 1024 | 512 MiB | 15 workers | 1 (1008) | 9 (9 / 0) | 1761399 | 1629478 | 131917 | +4 | - | 3.89 / 3.98 / 4.18 | 3.88 | 0.296 | 0.11 | 0.108 | 0.108 |
+| 1024 | 512 MiB | reference | 8 (8066) | 12 (12 / 0) | 2685997 | 1629478 | 1056515 | +4 | - | 4.68 / 4.92 / 5.05 | 3.73 | 0.240 | 1.18 | 0.147 | 0.147 |
+| 1024 | 512 MiB | 15 workers | 8 (8066) | 12 (12 / 0) | 2685997 | 1629478 | 1056515 | +4 | - | 4.80 / 5.01 / 5.18 | 3.88 | 0.245 | 1.14 | 0.141 | 0.141 |
+| 1024 | 512 MiB | reference | 32 (32264) | 12 (12 / 0) | 5855935 | 1629478 | 4226453 | +4 | - | 7.85 / 8.80 / 9.16 | 3.73 | 0.197 | 5.06 | 0.157 | 0.157 |
+| 1024 | 512 MiB | 15 workers | 32 (32264) | 12 (12 / 0) | 5855935 | 1629478 | 4226453 | +4 | - | 8.16 / 8.97 / 9.54 | 3.88 | 0.201 | 5.09 | 0.158 | 0.158 |
+| 65536 | 512 MiB | reference | 1 (16) | 84 (84 / 0) | 1760470 | 1637542 | 122925 | +3 | - | 3.69 / 3.78 / 3.95 | 3.71 | 0.281 | 0.07 | 0.080 | 4.981 |
+| 65536 | 512 MiB | 15 workers | 1 (16) | 84 (84 / 0) | 1760470 | 1637542 | 122925 | +3 | - | 3.70 / 3.87 / 7.30 | 3.81 | 0.288 | 0.06 | 0.064 | 4.008 |
+| 65536 | 512 MiB | reference | 8 (128) | 87 (87 / 0) | 2678311 | 1637542 | 1040765 | +4 | - | 4.28 / 4.44 / 4.72 | 3.71 | 0.217 | 0.73 | 0.092 | 5.776 |
+| 65536 | 512 MiB | 15 workers | 8 (128) | 87 (87 / 0) | 2678311 | 1637542 | 1040765 | +4 | - | 4.35 / 4.50 / 8.09 | 3.81 | 0.220 | 0.68 | 0.086 | 5.393 |
+| 65536 | 512 MiB | reference | 32 (512) | 90 (90 / 0) | 5825191 | 1637542 | 4187645 | +4 | - | 6.22 / 6.39 / 7.53 | 3.71 | 0.144 | 2.68 | 0.084 | 5.244 |
+| 65536 | 512 MiB | 15 workers | 32 (512) | 90 (90 / 0) | 5825191 | 1637542 | 4187645 | +4 | - | 6.37 / 6.55 / 13.32 | 3.81 | 0.147 | 2.73 | 0.086 | 5.350 |
+
+What the pause against what survived reads, per buffer size (every heap and executor; the window's
+share is rung 3's median full-window pause less rung 2's, a derived reading):
+
+| buffer, B | rung 2's pause, ms | full-window pause, ms: 1 / 8 / 32 MiB | ms per MiB survived (all of it, the image included) | window's share at 8 and 32 MiB: ms per MiB of the window | the same: ms per 1 000 buffers |
+|---:|---:|---|---:|---:|---:|
+| 32 | 3.76 to 3.99 | 4.1 to 4.3 / 6.3 to 6.7 / 13.3 to 15.2 | 0.27 to 0.31 | 0.26 to 0.31 | 0.014 to 0.017 |
+| 1 024 | 3.68 to 3.88 | 3.8 to 4.0 / 4.5 to 5.0 / 7.4 to 9.0 | 0.17 to 0.30 | 0.11 to 0.16 | 0.11 to 0.16 |
+| 65 536 | 3.65 to 3.83 | 3.7 to 3.9 / 4.3 to 4.5 / 6.3 to 6.6 | 0.14 to 0.29 | 0.082 to 0.092 | 5.1 to 5.8 |
+
+- **What survives sets the pause**, at a full window 1.7 to 4 times rung 2's at 32 MiB, and the
+  pause is the same at today's rule and at either held heap within 2 ms (the 1 024 B window of 32
+  MiB reads 8.8 to 9.0 ms at 512 MiB against 7.4 to 8.0 elsewhere, from 12 collections).
+- **The three sizes at one volume do not separate one per-object cost from one per-byte cost.** Per
+  MiB of the window, 32 B costs three times what 65 536 B costs and 1 024 B 1.3 to 1.9 times; per
+  buffer, 65 536 B costs about 350 times what 32 B costs. Taking the 65 536 B windows' rate per MiB
+  (0.082 to 0.092 ms, where 16 to 512 buffers make any per-buffer part small) as the per-byte part,
+  the rest per buffer (derived) is 9 to 12 ns at 32 B but 19 to 73 ns at 1 024 B, in the windows of
+  8 and 32 MiB: not one constant. The windows of 1 MiB add 0.06 to 0.46 ms, about as far as rung 2's
+  own 95th percentile lies above its median (0.0 to 0.4 ms).
+- Per word of the window at 8 and 32 MiB (derived): 1.9 to 2.4 ns at 32 B, 0.8 to 1.2 ns at 1 024 B,
+  0.63 to 0.70 ns at 65 536 B.
+
+### How often a buffer is copied
+
+By volume: the window's buffers (W × the buffer object's bytes) over the median of the words carved
+between two full-window collections (chunk tails included); by count: W × the loop's collections
+(the timed runs' median) per iteration, an average over the whole run.
+
+**Grid A3.**
+
+| buffer, B | heap | executor | window, MiB (slots) | window's buffers, MiB | carved between collections, MiB (median) | copies per buffer, by volume | collections (timed) | copies per buffer, by count |
+|---:|---|---|---|---:|---:|---:|---:|---:|
+| 32 | today's rule | reference | 1 (21845) | 1.00 | 37.00 | 0.03 | 2 | 0.02 |
+| 32 | today's rule | 15 workers | 1 (21845) | 1.00 | 37.00 | 0.03 | 2 | 0.02 |
+| 32 | today's rule | reference | 8 (174763) | 8.00 | 36.17 | 0.22 | 2 | 0.17 |
+| 32 | today's rule | 15 workers | 8 (174763) | 8.00 | 36.17 | 0.22 | 2 | 0.17 |
+| 32 | today's rule | reference | 32 (699051) | 32.00 | 50.17 | 0.64 | 2 | 0.70 |
+| 32 | today's rule | 15 workers | 32 (699051) | 32.00 | 50.17 | 0.64 | 2 | 0.70 |
+| 1024 | today's rule | reference | 1 (1008) | 1.00 | 36.50 | 0.03 | 55 | 0.03 |
+| 1024 | today's rule | 15 workers | 1 (1008) | 1.00 | 36.50 | 0.03 | 55 | 0.03 |
+| 1024 | today's rule | reference | 8 (8066) | 8.00 | 29.00 | 0.28 | 68 | 0.27 |
+| 1024 | today's rule | 15 workers | 8 (8066) | 8.00 | 79.00 | 0.10 | 26 | 0.10 |
+| 1024 | today's rule | reference | 32 (32264) | 32.00 | 55.00 | 0.58 | 36 | 0.58 |
+| 1024 | today's rule | 15 workers | 32 (32264) | 32.00 | 55.00 | 0.58 | 36 | 0.58 |
+| 65536 | today's rule | reference | 1 (16) | 1.00 | 36.00 | 0.03 | 397 | 0.03 |
+| 65536 | today's rule | 15 workers | 1 (16) | 1.00 | 106.00 | 0.01 | 136 | 0.01 |
+| 65536 | today's rule | reference | 8 (128) | 8.00 | 28.00 | 0.29 | 510 | 0.33 |
+| 65536 | today's rule | 15 workers | 8 (128) | 8.00 | 98.00 | 0.08 | 147 | 0.09 |
+| 65536 | today's rule | reference | 32 (512) | 32.01 | 51.00 | 0.63 | 281 | 0.72 |
+| 65536 | today's rule | 15 workers | 32 (512) | 32.01 | 71.00 | 0.45 | 202 | 0.52 |
+
+**Grid B3.**
+
+| buffer, B | heap | executor | window, MiB (slots) | window's buffers, MiB | carved between collections, MiB (median) | copies per buffer, by volume | collections (timed) | copies per buffer, by count |
+|---:|---|---|---|---:|---:|---:|---:|---:|
+| 32 | 64 MiB | reference | 1 (21845) | 1.00 | 51.00 | 0.02 | 1 | 0.01 |
+| 32 | 64 MiB | 15 workers | 1 (21845) | 1.00 | 51.00 | 0.02 | 1 | 0.01 |
+| 32 | 64 MiB | reference | 8 (174763) | 8.00 | 50.17 | 0.16 | 1 | 0.09 |
+| 32 | 64 MiB | 15 workers | 8 (174763) | 8.00 | 50.17 | 0.16 | 1 | 0.09 |
+| 32 | 64 MiB | reference | 32 (699051) | 32.00 | 14.17 | 2.26 | 4 | 1.40 |
+| 32 | 64 MiB | 15 workers | 32 (699051) | 32.00 | 14.17 | 2.26 | 4 | 1.40 |
+| 1024 | 64 MiB | reference | 1 (1008) | 1.00 | 50.50 | 0.02 | 39 | 0.02 |
+| 1024 | 64 MiB | 15 workers | 1 (1008) | 1.00 | 50.50 | 0.02 | 39 | 0.02 |
+| 1024 | 64 MiB | reference | 8 (8066) | 8.00 | 43.00 | 0.19 | 45 | 0.18 |
+| 1024 | 64 MiB | 15 workers | 8 (8066) | 8.00 | 43.00 | 0.19 | 46 | 0.19 |
+| 1024 | 64 MiB | reference | 32 (32264) | 32.00 | 19.00 | 1.68 | 102 | 1.65 |
+| 1024 | 64 MiB | 15 workers | 32 (32264) | 32.00 | 19.00 | 1.68 | 103 | 1.66 |
+| 65536 | 64 MiB | reference | 1 (16) | 1.00 | 50.00 | 0.02 | 285 | 0.02 |
+| 65536 | 64 MiB | 15 workers | 1 (16) | 1.00 | 50.00 | 0.02 | 266 | 0.02 |
+| 65536 | 64 MiB | reference | 8 (128) | 8.00 | 42.00 | 0.19 | 339 | 0.22 |
+| 65536 | 64 MiB | 15 workers | 8 (128) | 8.00 | 42.00 | 0.19 | 317 | 0.20 |
+| 65536 | 64 MiB | reference | 32 (512) | 32.01 | 15.00 | 2.13 | 949 | 2.43 |
+| 65536 | 64 MiB | 15 workers | 32 (512) | 32.01 | 15.00 | 2.13 | 886 | 2.27 |
+| 32 | 512 MiB | reference | 1 (21845) | 1.00 | - | - | 0 | 0.00 |
+| 32 | 512 MiB | 15 workers | 1 (21845) | 1.00 | - | - | 0 | 0.00 |
+| 32 | 512 MiB | reference | 8 (174763) | 8.00 | - | - | 0 | 0.00 |
+| 32 | 512 MiB | 15 workers | 8 (174763) | 8.00 | - | - | 0 | 0.00 |
+| 32 | 512 MiB | reference | 32 (699051) | 32.00 | - | - | 0 | 0.00 |
+| 32 | 512 MiB | 15 workers | 32 (699051) | 32.00 | - | - | 0 | 0.00 |
+| 1024 | 512 MiB | reference | 1 (1008) | 1.00 | 498.50 | 0.00 | 3 | 0.00 |
+| 1024 | 512 MiB | 15 workers | 1 (1008) | 1.00 | 498.50 | 0.00 | 3 | 0.00 |
+| 1024 | 512 MiB | reference | 8 (8066) | 8.00 | 491.00 | 0.02 | 4 | 0.02 |
+| 1024 | 512 MiB | 15 workers | 8 (8066) | 8.00 | 491.00 | 0.02 | 4 | 0.02 |
+| 1024 | 512 MiB | reference | 32 (32264) | 32.00 | 467.00 | 0.07 | 4 | 0.06 |
+| 1024 | 512 MiB | 15 workers | 32 (32264) | 32.00 | 467.00 | 0.07 | 4 | 0.06 |
+| 65536 | 512 MiB | reference | 1 (16) | 1.00 | 498.00 | 0.00 | 28 | 0.00 |
+| 65536 | 512 MiB | 15 workers | 1 (16) | 1.00 | 498.00 | 0.00 | 28 | 0.00 |
+| 65536 | 512 MiB | reference | 8 (128) | 8.00 | 490.00 | 0.02 | 29 | 0.02 |
+| 65536 | 512 MiB | 15 workers | 8 (128) | 8.00 | 490.00 | 0.02 | 29 | 0.02 |
+| 65536 | 512 MiB | reference | 32 (512) | 32.01 | 463.00 | 0.07 | 30 | 0.08 |
+| 65536 | 512 MiB | 15 workers | 32 (512) | 32.01 | 463.00 | 0.07 | 30 | 0.08 |
+
+What it reads: **a buffer is copied at most 2.4 times in its life, and less than once except at 64
+MiB with the window of 32 MiB.** At 64 MiB that window leaves 14 to 19 MiB to carve between
+collections, so each buffer is copied 1.7 to 2.3 times by volume (by count over the whole run, its
+filling included, 1.4 to 2.4); the windows of 8 MiB 0.16 to 0.19 times and of 1 MiB 0.02. Under
+today's rule the threshold's growth to 100 or 120 MiB keeps the window of 32 MiB at 0.45 to 0.72
+copies, the windows of 8 MiB at 0.08 to 0.33 and of 1 MiB at 0.01 to 0.03; at 512 MiB at most 0.08.
+The two readings agree within 0.03 at 1 024 B; at 65 536 B the volume reads lower by the copy
+chunks' tails (seven buffers fill seven eighths of a 512 KiB chunk); at 32 B, which collects one to
+four times a run, they differ (0.64 against 0.70 under today's rule, 2.26 against 1.40 at 64 MiB):
+an average over so few collections includes the window's filling.
+
+### The census per cell, and what it says of the mutator's difference
+
+Counts only, from the measuring build `gc-census` (untimed, outside any hold: grids A3 and B3 at
+both limits, three jobs, 01:35 to 01:46 on 2026-11-11), the loop's own: each sample's run less the
+same run at no iteration. Rung 2's rows read as WS-P8.1a's: 49 steps, 40 to 41.3 loads (15 to 16.2
+of a reference), one store over a reference, one object of b words an iteration. Rung 3's, per
+iteration, beside rung 2's same cell (the last column is the timed rows' derived difference, as in
+the tables above):
+
+| buffer, B | heap | executor | window, MiB (slots) | steps/it | stores/it over nil / over a reference | loads/it (ref) | of which from the image's methods and classes | loads/it over rung 2's | mutator's own, µs/it over rung 2's (derived) |
+|---:|---|---|---|---:|---|---:|---:|---:|---:|
+| 32 | today's rule | reference | 1 (21845) | 53.001 | 0.011 / 0.989 | 81.540 (53.715) | 67.540 | +41.537 | +0.233 |
+| 32 | today's rule | reference | 8 (174763) | 53.001 | 0.087 / 0.913 | 120.003 (90.448) | 106.003 | +80.000 | +0.339 |
+| 32 | today's rule | reference | 32 (699051) | 53.001 | 0.350 / 0.650 | 111.266 (82.103) | 97.265 | +71.263 | +0.327 |
+| 32 | today's rule | 15 workers | 1 (21845) | 53.001 | 0.011 / 0.989 | 81.530 (53.706) | 67.530 | +41.528 | +0.200 |
+| 32 | today's rule | 15 workers | 8 (174763) | 53.001 | 0.087 / 0.913 | 120.008 (90.452) | 106.008 | +80.005 | +0.360 |
+| 32 | today's rule | 15 workers | 32 (699051) | 53.001 | 0.350 / 0.650 | 111.270 (82.107) | 97.270 | +71.267 | +0.305 |
+| 1024 | today's rule | reference | 1 (1008) | 53.001 | 0.001 / 0.999 | 223.855 (189.904) | 209.855 | +183.801 | +0.739 |
+| 1024 | today's rule | reference | 8 (8066) | 53.001 | 0.004 / 0.996 | 41.023 (15.022) | 27.023 | +0.969 | +0.063 |
+| 1024 | today's rule | reference | 32 (32264) | 53.001 | 0.016 / 0.984 | 237.280 (202.446) | 223.279 | +197.225 | +0.767 |
+| 1024 | today's rule | 15 workers | 1 (1008) | 53.001 | 0.001 / 0.999 | 223.855 (189.904) | 209.855 | +183.801 | +0.738 |
+| 1024 | today's rule | 15 workers | 8 (8066) | 53.001 | 0.004 / 0.996 | 41.023 (15.022) | 27.023 | +0.969 | +0.067 |
+| 1024 | today's rule | 15 workers | 32 (32264) | 53.001 | 0.016 / 0.984 | 237.280 (202.447) | 223.279 | +197.225 | +0.761 |
+| 65536 | today's rule | reference | 1 (16) | 53.009 | 0.000 / 1.000 | 42.502 (16.415) | 28.500 | +1.207 | +0.053 |
+| 65536 | today's rule | reference | 8 (128) | 53.009 | 0.001 / 0.999 | 42.706 (16.606) | 28.705 | +1.412 | +0.034 |
+| 65536 | today's rule | reference | 32 (512) | 53.009 | 0.003 / 0.997 | 41.949 (15.892) | 27.948 | +0.655 | +0.043 |
+| 65536 | today's rule | 15 workers | 1 (16) | 53.009 | 0.000 / 1.000 | 41.576 (15.541) | 27.574 | +1.119 | +0.068 |
+| 65536 | today's rule | 15 workers | 8 (128) | 53.009 | 0.001 / 0.999 | 41.496 (15.464) | 27.494 | +1.039 | +0.073 |
+| 65536 | today's rule | 15 workers | 32 (512) | 53.009 | 0.003 / 0.997 | 41.686 (15.643) | 27.685 | +1.229 | +0.106 |
+| 32 | 64 MiB | reference | 1 (21845) | 53.001 | 0.011 / 0.989 | 41.001 (15.001) | 27.001 | +1.000 | +0.062 |
+| 32 | 64 MiB | reference | 8 (174763) | 53.001 | 0.087 / 0.913 | 150.584 (119.653) | 136.584 | +110.584 | +0.498 |
+| 32 | 64 MiB | reference | 32 (699051) | 53.001 | 0.350 / 0.650 | 141.848 (111.309) | 127.848 | +101.847 | +0.443 |
+| 32 | 64 MiB | 15 workers | 1 (21845) | 53.001 | 0.011 / 0.989 | 41.001 (15.001) | 27.001 | +1.000 | +0.070 |
+| 32 | 64 MiB | 15 workers | 8 (174763) | 53.001 | 0.087 / 0.913 | 150.585 (119.653) | 136.585 | +110.584 | +0.474 |
+| 32 | 64 MiB | 15 workers | 32 (699051) | 53.001 | 0.350 / 0.650 | 141.848 (111.310) | 127.848 | +101.847 | +0.413 |
+| 1024 | 64 MiB | reference | 1 (1008) | 53.001 | 0.001 / 0.999 | 220.234 (186.441) | 206.234 | +180.220 | +0.716 |
+| 1024 | 64 MiB | reference | 8 (8066) | 53.001 | 0.004 / 0.996 | 41.016 (15.014) | 27.015 | +1.002 | +0.040 |
+| 1024 | 64 MiB | reference | 32 (32264) | 53.001 | 0.016 / 0.984 | 235.884 (201.113) | 221.884 | +195.870 | +0.743 |
+| 1024 | 64 MiB | 15 workers | 1 (1008) | 53.001 | 0.001 / 0.999 | 220.248 (186.455) | 206.248 | +180.234 | +0.749 |
+| 1024 | 64 MiB | 15 workers | 8 (8066) | 53.001 | 0.004 / 0.996 | 41.016 (15.015) | 27.016 | +1.002 | +0.081 |
+| 1024 | 64 MiB | 15 workers | 32 (32264) | 53.001 | 0.016 / 0.984 | 235.899 (201.128) | 221.899 | +195.885 | +0.752 |
+| 65536 | 64 MiB | reference | 1 (16) | 53.009 | 0.000 / 1.000 | 42.677 (16.586) | 28.675 | +1.736 | +0.080 |
+| 65536 | 64 MiB | reference | 8 (128) | 53.009 | 0.001 / 0.999 | 42.136 (16.068) | 28.135 | +1.196 | +0.056 |
+| 65536 | 64 MiB | reference | 32 (512) | 53.009 | 0.003 / 0.997 | 44.177 (17.993) | 30.176 | +3.237 | +0.063 |
+| 65536 | 64 MiB | 15 workers | 1 (16) | 53.009 | 0.000 / 1.000 | 42.665 (16.576) | 28.663 | +1.787 | +0.073 |
+| 65536 | 64 MiB | 15 workers | 8 (128) | 53.009 | 0.001 / 0.999 | 42.063 (15.999) | 28.061 | +1.186 | +0.087 |
+| 65536 | 64 MiB | 15 workers | 32 (512) | 53.010 | 0.003 / 0.997 | 43.968 (17.795) | 29.966 | +3.090 | +0.152 |
+| 32 | 512 MiB | reference | 1 (21845) | 53.000 | 0.011 / 0.989 | 41.000 (15.000) | 27.000 | +1.000 | +0.086 |
+| 32 | 512 MiB | reference | 8 (174763) | 53.000 | 0.087 / 0.913 | 241.000 (206.000) | 227.000 | +201.000 | +0.798 |
+| 32 | 512 MiB | reference | 32 (699051) | 53.000 | 0.350 / 0.650 | 241.000 (206.000) | 227.000 | +201.000 | +0.786 |
+| 32 | 512 MiB | 15 workers | 1 (21845) | 53.000 | 0.011 / 0.989 | 41.000 (15.000) | 27.000 | +1.000 | +0.056 |
+| 32 | 512 MiB | 15 workers | 8 (174763) | 53.000 | 0.087 / 0.913 | 241.000 (206.000) | 227.000 | +201.000 | +0.821 |
+| 32 | 512 MiB | 15 workers | 32 (699051) | 53.000 | 0.350 / 0.650 | 241.001 (206.000) | 227.001 | +201.000 | +0.805 |
+| 1024 | 512 MiB | reference | 1 (1008) | 53.001 | 0.001 / 0.999 | 178.680 (146.693) | 164.680 | +138.678 | +0.597 |
+| 1024 | 512 MiB | reference | 8 (8066) | 53.001 | 0.004 / 0.996 | 41.002 (15.001) | 27.002 | +1.000 | +0.065 |
+| 1024 | 512 MiB | reference | 32 (32264) | 53.001 | 0.016 / 0.984 | 190.702 (157.965) | 176.702 | +150.700 | +0.632 |
+| 1024 | 512 MiB | 15 workers | 1 (1008) | 53.001 | 0.001 / 0.999 | 178.680 (146.693) | 164.680 | +138.678 | +0.575 |
+| 1024 | 512 MiB | 15 workers | 8 (8066) | 53.001 | 0.004 / 0.996 | 41.002 (15.001) | 27.002 | +1.000 | +0.100 |
+| 1024 | 512 MiB | 15 workers | 32 (32264) | 53.001 | 0.016 / 0.984 | 190.702 (157.965) | 176.702 | +150.700 | +0.634 |
+| 65536 | 512 MiB | reference | 1 (16) | 53.008 | 0.000 / 1.000 | 48.121 (21.798) | 34.120 | +8.022 | +0.082 |
+| 65536 | 512 MiB | reference | 8 (128) | 53.008 | 0.001 / 0.999 | 41.101 (15.093) | 27.100 | +1.002 | +0.064 |
+| 65536 | 512 MiB | reference | 32 (512) | 53.008 | 0.003 / 0.997 | 41.111 (15.102) | 27.110 | +1.012 | +0.003 |
+| 65536 | 512 MiB | 15 workers | 1 (16) | 53.008 | 0.000 / 1.000 | 48.121 (21.798) | 34.120 | +8.022 | +0.108 |
+| 65536 | 512 MiB | 15 workers | 8 (128) | 53.008 | 0.001 / 0.999 | 41.101 (15.092) | 27.100 | +1.002 | +0.062 |
+| 65536 | 512 MiB | 15 workers | 32 (512) | 53.008 | 0.003 / 0.997 | 41.111 (15.102) | 27.110 | +1.012 | +0.058 |
+
+What the census says:
+
+- **The work the hand count names is the same in every cell**: 53 steps (53.008 to 53.010 at 65 536
+  B, where the counts' constant part leaves a remainder), one store into the own, old window of the
+  own, young buffer, two byte accesses, one object of b words. The store's old word is `nil` for the
+  first W iterations and a reference after: over 2 000 000 iterations 0.011, 0.087 and 0.350 of the
+  stores at 32 B, 0.001 to 0.016 at 1 024 B, at most 0.003 at 65 536 B.
+- **The loads are not.** Where the mutator is slower than rung 2 by more than the four steps, the
+  census counts 41 to 201 more slot loads an iteration, every one from the image's methods and class
+  objects (`runtime`, old, the image's), with the same steps: at 1 024 B and windows of 1 and 32 MiB
+  139 to 197 more, at 32 B and 8 and 32 MiB 71 to 201 more (201 exactly, constant over the run, at
+  512 MiB, where no collection falls in the loop), at 32 B and 1 MiB 41.5 more under today's rule
+  and 1 more at either held heap. At 1 024 B and 8 MiB they are rung 2's plus the literal's one
+  load, at 65 536 B plus 0.7 to 8.
+- **The mutator's difference follows them**: a line through all 54 cells (derived) gives 0.06 µs an
+  iteration plus 3.65 ns for each further load, no cell more than 0.08 µs from it. The census
+  therefore does **not** rule out a difference in work: it counts one, of the size of one or two
+  method lookups an iteration (WS-P8.1a read about 500 loads to refill the loop's six method-cache
+  entries after a collection), which depends on the window and the heap but not monotonically. Where
+  it comes from is not attributed here (D75).
+
+### E step 3's derived figure, labelled so
+
+**Derived: the census's rate × the spike's tight-loop cost per operation; the spike's cheap forms
+are not resolved in an interpreter (WS-P8.3, section 9).** As WS-P8.1a's table: per sample, the
+census's stores a barrier sees and its loads per second of the mutator's own time (the median over
+H1's and H2's timed runs of elapsed less pauses), times WS-P8.3's tight-loop Δ per store or load at
+layout L0 on performance cores, form by form and state by state, never blended: each column is the
+state as if every store (or access) were in it. In µs of barrier time per second of the mutator's
+own time, beside the sample's time in pauses per second of it. The last two columns use the census's
+own split of the stores, labelled so. Initialising stores are apart and in no column (there are none
+here).
+
+**Grid A3.**
+
+| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | F clear (`f-off`) | F set, no record (`f-imm`) | F set, record (`f-rec`) | FI clear (`fi-off`) | FI set, old immediate (`fi-imm`) | FI set, record (`fi-rec`) | K, holder L1 (`k-l1`) | K, holder global (`k-global`) | C clear (`c-off`) | C set, not selected (`c-on`) | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rung 2 | 32 | today's rule | reference | 2064.4 | 12.8 | 9.689e5 | 3.876e7 | 1.938e6 | 35.8 | 846.8 | 3066.4 | 26.2 | 294.5 | 3124.5 | 150.2 | 836.1 | 3025.8 | 5822.1 | 3066.4 | 150.2 |
+| rung 2 | 32 | today's rule | 15 workers | 2041.3 | 13.1 | 9.798e5 | 3.919e7 | 1.960e6 | 36.3 | 856.3 | 3101.0 | 26.5 | 297.9 | 3159.8 | 151.9 | 845.6 | 3060.0 | 5887.8 | 3101.0 | 151.9 |
+| rung 3, 1 MiB (21845 slots) | 32 | today's rule | reference | 2529.9 | 3.3 | 7.906e5 | 6.446e7 | 1.581e6 | 29.3 | 690.9 | 2502.1 | 21.3 | 240.3 | 2549.5 | 122.5 | 682.2 | 4734.7 | 9314.9 | 2482.3 | 122.5 |
+| rung 3, 1 MiB (21845 slots) | 32 | today's rule | 15 workers | 2440.5 | 3.5 | 8.195e5 | 6.681e7 | 1.639e6 | 30.3 | 716.3 | 2593.8 | 22.1 | 249.1 | 2642.9 | 127.0 | 707.2 | 4907.6 | 9655.1 | 2573.2 | 127.0 |
+| rung 3, 8 MiB (174763 slots) | 32 | today's rule | reference | 2742.1 | 4.6 | 7.294e5 | 8.753e7 | 1.459e6 | 27.0 | 637.5 | 2308.5 | 19.7 | 221.7 | 2352.3 | 113.1 | 629.5 | 6304.0 | 12493.5 | 2162.4 | 113.1 |
+| rung 3, 8 MiB (174763 slots) | 32 | today's rule | 15 workers | 2761.4 | 4.8 | 7.243e5 | 8.692e7 | 1.449e6 | 26.8 | 633.0 | 2292.4 | 19.6 | 220.2 | 2335.8 | 112.3 | 625.1 | 6260.3 | 12406.9 | 2147.3 | 112.3 |
+| rung 3, 32 MiB (699051 slots) | 32 | today's rule | reference | 2717.9 | 10.3 | 7.359e5 | 8.188e7 | 1.472e6 | 27.2 | 643.2 | 2329.1 | 19.9 | 223.7 | 2373.2 | 114.1 | 635.1 | 5916.5 | 11711.1 | 1739.8 | 114.1 |
+| rung 3, 32 MiB (699051 slots) | 32 | today's rule | 15 workers | 2650.9 | 11.4 | 7.545e5 | 8.395e7 | 1.509e6 | 27.9 | 659.4 | 2388.0 | 20.4 | 229.4 | 2433.2 | 116.9 | 651.1 | 6066.4 | 12007.8 | 1783.8 | 116.9 |
+| rung 2 | 1024 | today's rule | reference | 2095.0 | 273.2 | 9.547e5 | 3.824e7 | 1.909e6 | 35.3 | 834.4 | 3021.7 | 25.8 | 290.2 | 3078.9 | 148.0 | 823.9 | 2985.0 | 5743.8 | 3021.6 | 148.0 |
+| rung 2 | 1024 | today's rule | 15 workers | 2087.0 | 95.1 | 9.584e5 | 3.839e7 | 1.917e6 | 35.5 | 837.6 | 3033.3 | 25.9 | 291.3 | 3090.8 | 148.5 | 827.1 | 2996.5 | 5765.9 | 3033.2 | 148.6 |
+| rung 3, 1 MiB (1008 slots) | 1024 | today's rule | reference | 3572.0 | 58.2 | 5.599e5 | 1.253e8 | 1.120e6 | 20.7 | 489.4 | 1772.2 | 15.1 | 170.2 | 1805.8 | 86.8 | 483.2 | 8851.6 | 17673.4 | 1771.5 | 86.8 |
+| rung 3, 1 MiB (1008 slots) | 1024 | today's rule | 15 workers | 3563.8 | 61.3 | 5.612e5 | 1.256e8 | 1.122e6 | 20.8 | 490.5 | 1776.3 | 15.2 | 170.6 | 1809.9 | 87.0 | 484.3 | 8872.0 | 17714.1 | 1775.6 | 87.0 |
+| rung 3, 8 MiB (8066 slots) | 1024 | today's rule | reference | 2221.8 | 138.6 | 9.002e5 | 3.693e7 | 1.800e6 | 33.3 | 786.8 | 2849.2 | 24.3 | 273.7 | 2903.2 | 139.5 | 776.9 | 2874.8 | 5537.2 | 2840.8 | 139.5 |
+| rung 3, 8 MiB (8066 slots) | 1024 | today's rule | 15 workers | 2221.2 | 57.1 | 9.004e5 | 3.694e7 | 1.801e6 | 33.3 | 787.0 | 2849.9 | 24.3 | 273.7 | 2903.9 | 139.6 | 777.1 | 2875.5 | 5538.6 | 2841.5 | 139.6 |
+| rung 3, 32 MiB (32264 slots) | 1024 | today's rule | reference | 3630.0 | 76.9 | 5.510e5 | 1.307e8 | 1.102e6 | 20.4 | 481.6 | 1743.9 | 14.9 | 167.5 | 1777.0 | 85.4 | 475.5 | 9220.7 | 18419.4 | 1723.5 | 85.4 |
+| rung 3, 32 MiB (32264 slots) | 1024 | today's rule | 15 workers | 3609.7 | 83.7 | 5.541e5 | 1.315e8 | 1.108e6 | 20.5 | 484.3 | 1753.7 | 15.0 | 168.4 | 1786.9 | 85.9 | 478.2 | 9272.3 | 18522.6 | 1733.1 | 85.9 |
+| rung 2 | 65536 | today's rule | reference | 644.4 | 2186.0 | 3.105e5 | 1.282e7 | 6.207e5 | 11.5 | 271.4 | 982.7 | 8.4 | 94.4 | 1001.3 | 48.1 | 267.9 | 996.9 | 1920.7 | 982.4 | 48.1 |
+| rung 2 | 65536 | today's rule | 15 workers | 640.5 | 793.3 | 3.124e5 | 1.263e7 | 6.246e5 | 11.6 | 273.0 | 988.7 | 8.4 | 95.0 | 1007.4 | 48.4 | 269.6 | 985.0 | 1896.2 | 988.4 | 48.4 |
+| rung 3, 1 MiB (16 slots) | 65536 | today's rule | reference | 655.1 | 2253.3 | 3.054e5 | 1.298e7 | 6.106e5 | 11.3 | 266.9 | 966.7 | 8.2 | 92.8 | 985.0 | 47.3 | 263.6 | 1006.2 | 1940.7 | 966.3 | 47.3 |
+| rung 3, 1 MiB (16 slots) | 65536 | today's rule | 15 workers | 654.1 | 825.3 | 3.059e5 | 1.271e7 | 6.116e5 | 11.3 | 267.3 | 968.1 | 8.3 | 93.0 | 986.4 | 47.4 | 264.0 | 988.1 | 1904.2 | 967.8 | 47.4 |
+| rung 3, 8 MiB (128 slots) | 65536 | today's rule | reference | 651.2 | 3366.4 | 3.073e5 | 1.312e7 | 6.143e5 | 11.4 | 268.6 | 972.5 | 8.3 | 93.4 | 991.0 | 47.6 | 265.2 | 1016.6 | 1961.2 | 971.8 | 47.6 |
+| rung 3, 8 MiB (128 slots) | 65536 | today's rule | 15 workers | 655.0 | 1060.9 | 3.055e5 | 1.267e7 | 6.107e5 | 11.3 | 267.0 | 966.8 | 8.2 | 92.9 | 985.1 | 47.3 | 263.6 | 985.1 | 1898.2 | 966.0 | 47.4 |
+| rung 3, 32 MiB (512 slots) | 65536 | today's rule | reference | 653.0 | 2715.6 | 3.064e5 | 1.285e7 | 6.127e5 | 11.3 | 267.8 | 969.9 | 8.3 | 93.2 | 988.2 | 47.5 | 264.5 | 997.8 | 1923.6 | 967.8 | 47.5 |
+| rung 3, 32 MiB (512 slots) | 65536 | today's rule | 15 workers | 661.7 | 2102.4 | 3.024e5 | 1.260e7 | 6.046e5 | 11.2 | 264.3 | 957.1 | 8.2 | 91.9 | 975.2 | 46.9 | 261.0 | 979.2 | 1887.1 | 955.0 | 46.9 |
+
+**Grid B3, 64 MiB.**
+
+| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | F clear (`f-off`) | F set, no record (`f-imm`) | F set, record (`f-rec`) | FI clear (`fi-off`) | FI set, old immediate (`fi-imm`) | FI set, record (`fi-rec`) | K, holder L1 (`k-l1`) | K, holder global (`k-global`) | C clear (`c-off`) | C set, not selected (`c-on`) | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rung 2 | 32 | 64 MiB | reference | 2034.1 | 1.9 | 9.833e5 | 3.933e7 | 1.966e6 | 36.4 | 859.4 | 3112.0 | 26.5 | 298.9 | 3171.0 | 152.4 | 848.6 | 3070.7 | 5908.4 | 3112.0 | 152.4 |
+| rung 2 | 32 | 64 MiB | 15 workers | 2031.2 | 1.9 | 9.847e5 | 3.939e7 | 1.969e6 | 36.4 | 860.6 | 3116.5 | 26.6 | 299.3 | 3175.5 | 152.6 | 849.8 | 3075.1 | 5916.8 | 3116.4 | 152.6 |
+| rung 3, 1 MiB (21845 slots) | 32 | 64 MiB | reference | 2157.8 | 1.9 | 9.269e5 | 3.800e7 | 1.854e6 | 34.3 | 810.1 | 2933.6 | 25.0 | 281.8 | 2989.2 | 143.7 | 799.9 | 2958.6 | 5698.4 | 2910.3 | 143.7 |
+| rung 3, 1 MiB (21845 slots) | 32 | 64 MiB | 15 workers | 2170.6 | 2.0 | 9.214e5 | 3.778e7 | 1.843e6 | 34.1 | 805.3 | 2916.3 | 24.9 | 280.1 | 2971.6 | 142.8 | 795.2 | 2941.2 | 5664.9 | 2893.2 | 142.8 |
+| rung 3, 8 MiB (174763 slots) | 32 | 64 MiB | reference | 3029.6 | 2.1 | 6.602e5 | 9.941e7 | 1.320e6 | 24.4 | 577.0 | 2089.4 | 17.8 | 200.7 | 2129.0 | 102.3 | 569.7 | 7098.8 | 14114.2 | 1957.2 | 102.3 |
+| rung 3, 8 MiB (174763 slots) | 32 | 64 MiB | 15 workers | 2980.0 | 2.3 | 6.712e5 | 1.011e8 | 1.342e6 | 24.8 | 586.6 | 2124.2 | 18.1 | 204.0 | 2164.5 | 104.0 | 579.2 | 7216.9 | 14349.0 | 1989.8 | 104.0 |
+| rung 3, 32 MiB (699051 slots) | 32 | 64 MiB | reference | 2920.1 | 18.1 | 6.849e5 | 9.715e7 | 1.370e6 | 25.3 | 598.6 | 2167.8 | 18.5 | 208.2 | 2208.9 | 106.2 | 591.1 | 6952.2 | 13811.8 | 1619.3 | 106.2 |
+| rung 3, 32 MiB (699051 slots) | 32 | 64 MiB | 15 workers | 2856.7 | 20.7 | 7.001e5 | 9.931e7 | 1.400e6 | 25.9 | 611.9 | 2215.9 | 18.9 | 212.8 | 2257.9 | 108.5 | 604.2 | 7106.5 | 14118.4 | 1655.2 | 108.5 |
+| rung 2 | 1024 | 64 MiB | reference | 2135.2 | 66.9 | 9.367e5 | 3.748e7 | 1.873e6 | 34.7 | 818.7 | 2964.7 | 25.3 | 284.8 | 3020.9 | 145.2 | 808.4 | 2926.2 | 5630.4 | 2964.6 | 145.2 |
+| rung 2 | 1024 | 64 MiB | 15 workers | 2093.8 | 69.5 | 9.552e5 | 3.822e7 | 1.910e6 | 35.3 | 834.9 | 3023.3 | 25.8 | 290.4 | 3080.6 | 148.1 | 824.4 | 2984.0 | 5741.6 | 3023.2 | 148.1 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 64 MiB | reference | 3567.7 | 41.4 | 5.606e5 | 1.235e8 | 1.121e6 | 20.7 | 490.0 | 1774.3 | 15.1 | 170.4 | 1808.0 | 86.9 | 483.8 | 8722.2 | 17412.6 | 1773.6 | 86.9 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 64 MiB | 15 workers | 3591.4 | 43.3 | 5.569e5 | 1.227e8 | 1.114e6 | 20.6 | 486.7 | 1762.6 | 15.0 | 169.3 | 1796.0 | 86.3 | 480.6 | 8665.2 | 17298.7 | 1761.9 | 86.3 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 64 MiB | reference | 2215.7 | 92.3 | 9.027e5 | 3.702e7 | 1.805e6 | 33.4 | 788.9 | 2857.0 | 24.4 | 274.4 | 2911.1 | 139.9 | 779.0 | 2882.2 | 5551.4 | 2848.6 | 139.9 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 64 MiB | 15 workers | 2255.5 | 98.9 | 8.868e5 | 3.637e7 | 1.773e6 | 32.8 | 775.0 | 2806.6 | 23.9 | 269.6 | 2859.8 | 137.4 | 765.3 | 2831.4 | 5453.5 | 2798.3 | 137.4 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 64 MiB | reference | 3620.2 | 207.1 | 5.525e5 | 1.303e8 | 1.105e6 | 20.4 | 482.9 | 1748.6 | 14.9 | 168.0 | 1781.7 | 85.6 | 476.8 | 9192.3 | 18361.8 | 1728.1 | 85.6 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 64 MiB | 15 workers | 3597.4 | 233.1 | 5.560e5 | 1.311e8 | 1.112e6 | 20.6 | 485.9 | 1759.7 | 15.0 | 169.0 | 1793.0 | 86.2 | 479.8 | 9251.0 | 18479.2 | 1739.1 | 86.2 |
+| rung 2 | 65536 | 64 MiB | reference | 642.4 | 1619.8 | 3.115e5 | 1.275e7 | 6.227e5 | 11.5 | 272.2 | 985.8 | 8.4 | 94.7 | 1004.5 | 48.3 | 268.8 | 992.5 | 1911.5 | 985.5 | 48.3 |
+| rung 2 | 65536 | 64 MiB | 15 workers | 638.1 | 1600.4 | 3.136e5 | 1.281e7 | 6.270e5 | 11.6 | 274.1 | 992.5 | 8.5 | 95.3 | 1011.3 | 48.6 | 270.6 | 997.9 | 1921.8 | 992.2 | 48.6 |
+| rung 3, 1 MiB (16 slots) | 65536 | 64 MiB | reference | 658.5 | 1645.3 | 3.039e5 | 1.296e7 | 6.075e5 | 11.2 | 265.6 | 961.7 | 8.2 | 92.4 | 979.9 | 47.1 | 262.2 | 1004.6 | 1938.1 | 961.4 | 47.1 |
+| rung 3, 1 MiB (16 slots) | 65536 | 64 MiB | 15 workers | 652.7 | 1650.1 | 3.065e5 | 1.307e7 | 6.129e5 | 11.3 | 267.9 | 970.2 | 8.3 | 93.2 | 988.6 | 47.5 | 264.5 | 1013.3 | 1954.7 | 969.9 | 47.5 |
+| rung 3, 8 MiB (128 slots) | 65536 | 64 MiB | reference | 653.6 | 2305.4 | 3.062e5 | 1.289e7 | 6.121e5 | 11.3 | 267.6 | 969.0 | 8.3 | 93.1 | 987.3 | 47.5 | 264.2 | 1000.8 | 1929.8 | 968.2 | 47.5 |
+| rung 3, 8 MiB (128 slots) | 65536 | 64 MiB | 15 workers | 655.5 | 2298.3 | 3.053e5 | 1.283e7 | 6.103e5 | 11.3 | 266.8 | 966.1 | 8.2 | 92.8 | 984.5 | 47.3 | 263.4 | 996.4 | 1921.0 | 965.4 | 47.3 |
+| rung 3, 32 MiB (512 slots) | 65536 | 64 MiB | reference | 655.1 | 9609.4 | 3.055e5 | 1.349e7 | 6.107e5 | 11.3 | 267.0 | 966.8 | 8.2 | 92.9 | 985.1 | 47.3 | 263.6 | 1041.5 | 2011.9 | 964.7 | 47.4 |
+| rung 3, 32 MiB (512 slots) | 65536 | 64 MiB | 15 workers | 668.5 | 9362.8 | 2.993e5 | 1.315e7 | 5.984e5 | 11.1 | 261.6 | 947.3 | 8.1 | 91.0 | 965.3 | 46.4 | 258.3 | 1016.2 | 1962.7 | 945.2 | 46.4 |
+
+**Grid B3, 512 MiB.**
+
+| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | F clear (`f-off`) | F set, no record (`f-imm`) | F set, record (`f-rec`) | FI clear (`fi-off`) | FI set, old immediate (`fi-imm`) | FI set, record (`fi-rec`) | K, holder L1 (`k-l1`) | K, holder global (`k-global`) | C clear (`c-off`) | C set, not selected (`c-on`) | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rung 2 | 32 | 512 MiB | reference | 2042.0 | 0.0 | 9.794e5 | 3.918e7 | 1.959e6 | 36.2 | 856.0 | 3099.9 | 26.4 | 297.8 | 3158.7 | 151.8 | 845.3 | 3058.8 | 5885.5 | 3099.9 | 151.8 |
+| rung 2 | 32 | 512 MiB | 15 workers | 2037.0 | 0.0 | 9.819e5 | 3.927e7 | 1.964e6 | 36.3 | 858.1 | 3107.6 | 26.5 | 298.5 | 3166.5 | 152.2 | 847.3 | 3066.3 | 5899.9 | 3107.5 | 152.2 |
+| rung 3, 1 MiB (21845 slots) | 32 | 512 MiB | reference | 2213.0 | 0.0 | 9.038e5 | 3.705e7 | 1.808e6 | 33.4 | 789.9 | 2860.4 | 24.4 | 274.7 | 2914.6 | 140.1 | 779.9 | 2884.8 | 5556.3 | 2837.8 | 140.1 |
+| rung 3, 1 MiB (21845 slots) | 32 | 512 MiB | 15 workers | 2148.0 | 0.0 | 9.311e5 | 3.818e7 | 1.862e6 | 34.5 | 813.8 | 2947.0 | 25.1 | 283.1 | 3002.8 | 144.3 | 803.5 | 2972.1 | 5724.5 | 2923.6 | 144.3 |
+| rung 3, 8 MiB (174763 slots) | 32 | 512 MiB | reference | 3639.0 | 0.0 | 5.496e5 | 1.325e8 | 1.099e6 | 20.3 | 480.4 | 1739.5 | 14.8 | 167.1 | 1772.5 | 85.2 | 474.3 | 9338.8 | 18657.9 | 1629.5 | 85.2 |
+| rung 3, 8 MiB (174763 slots) | 32 | 512 MiB | 15 workers | 3678.0 | 0.0 | 5.438e5 | 1.310e8 | 1.088e6 | 20.1 | 475.3 | 1721.1 | 14.7 | 165.3 | 1753.7 | 84.3 | 469.3 | 9239.8 | 18460.1 | 1612.2 | 84.3 |
+| rung 3, 32 MiB (699051 slots) | 32 | 512 MiB | reference | 3615.0 | 0.0 | 5.533e5 | 1.333e8 | 1.107e6 | 20.5 | 483.5 | 1751.1 | 14.9 | 168.2 | 1784.3 | 85.8 | 477.5 | 9400.8 | 18781.8 | 1308.0 | 85.8 |
+| rung 3, 32 MiB (699051 slots) | 32 | 512 MiB | 15 workers | 3647.0 | 0.0 | 5.484e5 | 1.322e8 | 1.097e6 | 20.3 | 479.3 | 1735.7 | 14.8 | 166.7 | 1768.6 | 85.0 | 473.3 | 9318.4 | 18617.0 | 1296.5 | 85.0 |
+| rung 2 | 1024 | 512 MiB | reference | 2158.6 | 5.3 | 9.266e5 | 3.706e7 | 1.853e6 | 34.3 | 809.8 | 2932.6 | 25.0 | 281.7 | 2988.2 | 143.6 | 799.6 | 2893.7 | 5567.9 | 2932.5 | 143.6 |
+| rung 2 | 1024 | 512 MiB | 15 workers | 2124.3 | 5.6 | 9.415e5 | 3.766e7 | 1.883e6 | 34.8 | 822.9 | 2979.8 | 25.4 | 286.2 | 3036.3 | 145.9 | 812.5 | 2940.4 | 5657.6 | 2979.8 | 145.9 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 512 MiB | reference | 3353.3 | 3.5 | 5.964e5 | 1.066e8 | 1.193e6 | 22.1 | 521.3 | 1887.8 | 16.1 | 181.3 | 1923.5 | 92.4 | 514.7 | 7569.8 | 15081.0 | 1887.0 | 92.5 |
+| rung 3, 1 MiB (1008 slots) | 1024 | 512 MiB | 15 workers | 3273.7 | 3.7 | 6.109e5 | 1.092e8 | 1.222e6 | 22.6 | 534.0 | 1933.6 | 16.5 | 185.7 | 1970.3 | 94.7 | 527.2 | 7753.8 | 15447.5 | 1932.9 | 94.7 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 512 MiB | reference | 2289.5 | 8.5 | 8.736e5 | 3.582e7 | 1.747e6 | 32.3 | 763.5 | 2764.8 | 23.6 | 265.6 | 2817.3 | 135.4 | 753.9 | 2788.5 | 5370.8 | 2756.7 | 135.4 |
+| rung 3, 8 MiB (8066 slots) | 1024 | 512 MiB | 15 workers | 2324.7 | 8.7 | 8.604e5 | 3.528e7 | 1.721e6 | 31.8 | 752.0 | 2723.1 | 23.2 | 261.6 | 2774.7 | 133.4 | 742.5 | 2746.3 | 5289.6 | 2715.1 | 133.4 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 512 MiB | reference | 3422.3 | 10.2 | 5.844e5 | 1.114e8 | 1.169e6 | 21.6 | 510.8 | 1849.7 | 15.8 | 177.7 | 1884.8 | 90.6 | 504.4 | 7902.1 | 15753.7 | 1828.1 | 90.6 |
+| rung 3, 32 MiB (32264 slots) | 1024 | 512 MiB | 15 workers | 3391.6 | 10.5 | 5.897e5 | 1.125e8 | 1.179e6 | 21.8 | 515.4 | 1866.4 | 15.9 | 179.3 | 1901.8 | 91.4 | 508.9 | 7973.4 | 15896.0 | 1844.6 | 91.4 |
+| rung 2 | 65536 | 512 MiB | reference | 677.8 | 155.5 | 2.952e5 | 1.183e7 | 5.902e5 | 10.9 | 258.0 | 934.2 | 8.0 | 89.7 | 951.9 | 45.8 | 254.7 | 923.5 | 1777.1 | 934.0 | 45.8 |
+| rung 2 | 65536 | 512 MiB | 15 workers | 661.7 | 161.9 | 3.024e5 | 1.212e7 | 6.046e5 | 11.2 | 264.3 | 957.0 | 8.2 | 91.9 | 975.1 | 46.9 | 260.9 | 946.0 | 1820.4 | 956.7 | 46.9 |
+| rung 3, 1 MiB (16 slots) | 65536 | 512 MiB | reference | 694.2 | 155.4 | 2.882e5 | 1.386e7 | 5.763e5 | 10.7 | 251.9 | 912.2 | 7.8 | 87.6 | 929.5 | 44.7 | 248.7 | 1061.2 | 2056.4 | 911.9 | 44.7 |
+| rung 3, 1 MiB (16 slots) | 65536 | 512 MiB | 15 workers | 683.3 | 162.0 | 2.928e5 | 1.409e7 | 5.855e5 | 10.8 | 255.9 | 926.8 | 7.9 | 89.0 | 944.3 | 45.4 | 252.7 | 1078.2 | 2089.3 | 926.5 | 45.4 |
+| rung 3, 8 MiB (128 slots) | 65536 | 512 MiB | reference | 690.6 | 188.2 | 2.897e5 | 1.190e7 | 5.792e5 | 10.7 | 253.2 | 916.9 | 7.8 | 88.1 | 934.3 | 44.9 | 250.0 | 926.4 | 1784.5 | 916.2 | 44.9 |
+| rung 3, 8 MiB (128 slots) | 65536 | 512 MiB | 15 workers | 674.2 | 199.4 | 2.968e5 | 1.219e7 | 5.934e5 | 11.0 | 259.4 | 939.2 | 8.0 | 90.2 | 957.0 | 46.0 | 256.1 | 949.0 | 1828.0 | 938.6 | 46.0 |
+| rung 3, 32 MiB (512 slots) | 65536 | 512 MiB | reference | 678.4 | 297.2 | 2.949e5 | 1.212e7 | 5.897e5 | 10.9 | 257.8 | 933.4 | 8.0 | 89.7 | 951.1 | 45.7 | 254.5 | 943.3 | 1817.1 | 931.5 | 45.7 |
+| rung 3, 32 MiB (512 slots) | 65536 | 512 MiB | 15 workers | 673.3 | 326.6 | 2.972e5 | 1.221e7 | 5.942e5 | 11.0 | 259.7 | 940.5 | 8.0 | 90.3 | 958.3 | 46.1 | 256.5 | 950.5 | 1830.9 | 938.5 | 46.1 |
+
+What the derived figure reads, per sample and never as one figure (rung 3's rows; rung 2's beside
+them, as WS-P8.1a read them):
+
+- **Rung 3 stores once an iteration, as rung 2 does**: 0.54 to 0.93 million stores a second of the
+  mutator's own time at 32 and 1 024 B, fewer than rung 2's 0.93 to 0.98 million where the extra
+  loads slow the mutator, and 0.29 to 0.31 million at 65 536 B. F set with a record reads 1 721 to
+  2 947 µs a second at 32 B, 1 744 to 2 857 at 1 024 B and 912 to 973 at 65 536 B; by the census's
+  own words (a store over `nil` without a record) 1 297 to 2 924 at 32 B, where up to a third of the
+  stores overwrite `nil`, and within 2 % of the record column elsewhere. F clear 10.7 to 34.5, K
+  with an L1 holder 45 to 144, with a global one 249 to 804.
+- **Beside them the pauses**: 0 to 21 ms a second of the mutator's own time at 32 B, 3.5 to 233 at
+  1 024 B, and 155 to 9 609 at 65 536 B, the last at 64 MiB with the window of 32 MiB, where the
+  pauses take 9.6 times the mutator's own time.
+- **The form that tests every physical access (C) rises with the further loads**: clear 2 746 to
+  9 401 µs a second at 32 and 1 024 B (rung 2: 2 894 to 3 075), set 5 290 to 18 782.
+
+**What rung 3 cannot say** (H row 3 names three things; two cannot be read here):
+
+- *Lines pinned and the first fragmentation* need a non-moving collector, and no mark-region
+  collector exists: today's copies every survivor and leaves no hole. Neither is read.
+- *A property of the sample, not a reading*: the survivors are the last W buffers allocated, one
+  object per iteration (the census: one object of b words per iteration, rung 2's and rung 3's
+  alike), so in allocation order they are contiguous by construction, and they die in the order they
+  were made, W iterations later. Whatever a mark-region collector would pin or leave fragmented here
+  follows from that construction; nothing here measures it.
+- *Level one's yield* is not read either: no level-one prototype exists, and the census's allocation
+  part (death point, boundaries) is not this slice's.
+
+**What this does and does not say.** It says, for today's stop-the-world copying collector and
+interpreter on the release machine and these samples only:
+
+- **The instruments count what they were built to count**: the census reproduces rung 3's hand count
+  exactly (J.3, now a test), and every collection `gc-log` recorded inside rung 3's loops, 22 340 of
+  them over the smoke and the two holds, copied exactly the words counted by hand before any of them
+  was read: rung 2's survivors, the W − 1 further buffers and slots, and the doit's own 4 (or 3)
+  words, or whole buffers fewer before the window filled.
+- **What survivors cost a pause, per buffer size**: a window of 32 MiB makes a pause of 13 to 15 ms
+  at 32 B, 7.4 to 9.0 ms at 1 024 B and 6.3 to 6.6 ms at 65 536 B, where rung 2's is 3.7 to 4.0 ms;
+  the window's share is 0.26 to 0.31 ms per MiB at 32 B, 0.11 to 0.16 at 1 024 B and 0.08 to 0.09 at
+  65 536 B, and it does not separate into one cost per object and one per byte.
+- **What survivors cost the time in pauses depends on the heap**: today's threshold rule doubles the
+  threshold when survivors fill half of it, so the windows collect less often than rung 2, or about
+  as often, at 32 and 1 024 B; at a held 64 MiB the window of 32 MiB leaves 14 to 19 MiB between
+  collections and its 65 536 B cell spends 90 % of elapsed in pauses, a buffer copied about twice in
+  its life; at 512 MiB the 32 B cells collect nothing in the loop.
+- **The mutator's own time differs between rung 3 and rung 2 by more than the index arithmetic in
+  some cells (up to 0.82 µs an iteration, not monotonic in the window, also where nothing is
+  collected), and the census counts a difference in work there**: 41 to 201 more slot loads an
+  iteration from the image's methods and class objects, the steps and the store unchanged. The
+  difference is **not attributed** here (D75); it is today's interpreter's, and it is in the
+  mutator, not in the pause.
+- **E step 3's derived figure, per sample and form and state**, labelled so.
+
+It does not say:
+
+- **What a barrier costs in this interpreter**, nor the share of time in a cycle (as WS-P8.1a): the
+  derived figure multiplies tight-loop costs an interpreter does not resolve.
+- **Lines pinned, fragmentation or level one's yield** (the paragraph above): no non-moving
+  collector or level-one prototype exists.
+- **Where the further loads come from**: the census counts them by holder only.
+- **Anything at 2 or 4 or 8 workers, on x86-64, or of the allocation census** (death point, site):
+  not this slice's.
+- **A verdict, a limit or an aggregate**: none is formed; rung 3's status stays not counted (D88's
+  default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
+
 ## Commands
 
 ```
@@ -28856,6 +29683,12 @@ CARGO_TARGET_DIR=<dir>/target-log cargo build --release -p manytalk --features g
 <gc_costs> --only ladder --grid b --runs 5 --log-runs 3 --b32-iterations 5000000 …
 <gc_costs> --only ladder --grid t --runs 5 --log-runs 3 …
 <gc_costs> --only ladder --grid c --runs 5 --log-runs 3 …
+# Rung 3 (ADR-031 H row 3; slice WS-P8.0b), one hold a grid, then the census outside any hold:
+<gc_costs> --only ladder --grid a3 --runs 5 --log-runs 3 --manytalk <shipped> \
+    --manytalk-log <gc-log> --image <image>
+<gc_costs> --only ladder --grid b3 --runs 5 --log-runs 3 …
+<gc_costs> --only ladder --grid a3 --census-only on --manytalk-census <gc-census> \
+    --timed <a3's output>,<b3's output> …   # and --grid b3 --limits 64, --limits 512
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
