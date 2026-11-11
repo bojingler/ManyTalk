@@ -382,8 +382,10 @@ pub struct SharedHeap {
     /// census clearing only the words it set ([`census`]) — and lent to the leader's copy.
     census: Mutex<TagCensus>,
     /// The copy threads and the job slot every helper of a collection looks at (ADR-032 B;
-    /// `gc_par`).
-    copiers: gc_par::CopyThreads,
+    /// `gc_par`), boxed: inline they would move the fields the allocation path loads with acquire
+    /// (`active`, `threshold`) past the reach of a load's offset, an instruction more per load
+    /// (ADR-032 A.1: nothing added on the mutator's path; slice WS-R1P.1's notes).
+    copiers: Box<gc_par::CopyThreads>,
     config: HeapConfig,
 }
 
@@ -471,7 +473,7 @@ impl SharedHeap {
             fault: Mutex::new(None),
             hooks: OnceLock::new(),
             census: Mutex::new(TagCensus::new()),
-            copiers: gc_par::CopyThreads::new(),
+            copiers: Box::new(gc_par::CopyThreads::new()),
             config,
         };
         heap.warm_locks();
