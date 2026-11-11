@@ -981,3 +981,104 @@ holds'; a collection before the window filled copies the full count less whole b
   allocated); reported as read, no cell added (the integrator's ruling).
 - **The census's counts and the copy's words are exact to the word in every reading**, so the
   per-collection survivors of rung 3 are known without the census's per-object records.
+
+## Implementation notes of slice WS-P8.0c (ADR-031 H row 4, I.1, I.2, J.3, E step 3; 2026-11-11)
+
+**What was built.** Rung 4 in `gc_costs --only ladder` (H row 4): rung 1's loop plus a block created
+each iteration that captures the doit's binding, in two forms fixed by the brief — 4a the block in
+the doit's own frame (`LadderForm::BlockInDoit`), 4b a frame entered each iteration that creates it
+(`LadderForm::BlockInCallee`) —; grids A4 (today's threshold rule) and B4 (`--heap-limit 64M` and
+`512M`), rung 1, 4a and 4b of each cell side by side in every round, at the reference executor and
+15 workers; rung 4's disassembly check; its tables (4a and 4b against rung 1 with the derived
+differences of the mutator's own time; every loop collection's copied words against rung 1's); the
+census's rung-4 table (the stores a barrier sees into a `Context` apart, old or young, by the word
+overwritten; the initialising stores and the allocations by class); and in E step 3's derived table
+one pair of columns more, the stores into a `Context` per second and the kind table's figure under
+ADR-030 D.1's routing (a store into a `Context` `k-l1`, every other `k-global`), labelled so. The
+census (`mt_heap::gc_census`, the measuring build `gc-census` only, `#[cfg]` on every line) gained a
+class axis (I.2) on every kind, holder and value alike — `Context`, `BlockClosure` or `other`, read
+from the object's header against the classes `mt_interp` registers (`set_classes`, the image's
+well-known `Context` and `BlockClosure`) — and the allocations by the same class (`alloc class=…
+what=objects|words`, the request's class index), which the integrator accepted as part of the class
+axis. A kind is written `region/age/allocator/class`. J.3's test gained both forms; rungs 1 to 3
+keep their counts under the new labels. The default build's `__TEXT,__text` is main's byte for byte:
+main 8534e5b1 and the measured commit bd32fe14, built from archives at paths of the same length,
+SHA-256 of `otool -t`'s dump 9107d897… (3 321 916 bytes each); the whole shipped files differ
+(daa7fe2b… against 0d7a10d9…) only outside the text section, by the line numbers of the cfg-gated
+lines added to `mt-interp`'s `lib.rs`.
+
+**The sample's runnable form** (the brief's point 1, accepted by the integrator): both forms run as
+written, but the compiler inlines a literal block sent `value` (ADR-004's binding block,
+`inline_shape`), so 4a as written creates no block and 4b's `add` none inside it. Each block is
+named in a temporary of its body (`| step | step := [ … ]. step value`), the same change in both;
+the inlined loop resets `step` to `nil` at each iteration (one more store into 4a's `Context`).
+
+**J.3, answered: both hand counts held.** Written at 03:47:32, before the census ran rung 4 and
+before any `gc-log` run of rung 4. *The census* (32 B, 1 000 and 3 000 iterations): 4a 47 steps, 52
+loads (24 of a reference), five stores a barrier sees, all into the doit's `Context` (`step := nil`,
+`buffer`, `step :=` the closure, `checksum`, `i`), three initialising (the closure's), two objects
+of 11 words; 4b 49 steps, 67 loads (36), five stores, all into `Context`s (the doit's `buffer`,
+`checksum` and `i`, `add`'s `step` and its `PC` at the return), fourteen initialising (`add`'s new
+`Context` and the closure), three objects of 25 words. The first run (03:49:27) matched every count;
+one line's label differed — the census splits a load of `nil` (the closure's `RECEIVER`) from one of
+another reference, which the hand count had written on one line —, and the test was corrected to
+that split before 4b's comparison ran; 4b matched every count and line (03:49:48). *The copy*: a
+loop collection copies rung 1's same cell's words plus, in 4a, the doit's `Context` (22 words), the
+doit's own objects (69) and one buffer more (b: below), and in 4b the `Context` (22), `add`'s
+closure (5) and the doit's own objects (138, the new Symbol `#add` among them), plus `add`'s
+`Context` of the iteration (14) when the collection falls on the inner closure's allocation. Every
+loop collection of the smoke and both holds matched (counts in `RESULTS.md`).
+
+**Departures and choices.**
+
+- *The census's base* for rung 4 is one iteration, not none, so that 4a's frame is materialised (at
+  its first iteration) in both runs, as the shared-cell sample's base is one.
+- *4b's `add :=`* follows the bench's assignments of `iterations` and `checksum`, as rung 2's holder
+  did; the clock and the collections are read around the loop only.
+- *The absolute rung-1 counts* the hand count quoted were rung 2's (WS-P8.0b's table): rung 1's are
+  27 words fewer; the count is relative to rung 1's same cell, read beside it, and unaffected.
+- *The allocations by class* (the brief's point 2 asked for the holder's and the value's class):
+  added inside the census, the request's class index passed to its allocation hook; accepted by the
+  integrator as part of the class axis, so that the census sees the `Context` objects (none an
+  iteration in 4a's loop, one in 4b's) and counts objects and words by class.
+- *Holds*: H1 grid A4 (03:59:22 to 04:08:35, 9.2 min, its quiet start after 63 s) and H2 grid B4
+  (04:16:46 to 04:32:03, 15.3 min, after 8 min of short bursts), as planned and approved; 13 of 45
+  and 13 of 90 cell rounds kept marked (readings to 12.9 and 37.0 %; H2's after-reading 29.6 %, its
+  run marked). Every kept marked round lies inside its cell's unmarked range or within 50 ms (2.0 %)
+  in H1 and 116 ms (4.8 %) in H2; leaving them out moves no median mutator time by more than 23 ms
+  (0.94 %). Neither hold was repeated. The smoke (03:51:54 to 03:57:07) ran under the measuring lock
+  and `HOLD`, not held quiet, and is not a reading.
+- *The bench's "allocated" column* printed the buffers' volume alone during the holds; `allocated()`
+  now counts rung 4's closure and `Context`, and `RESULTS.md` gives the loop's whole allocation.
+
+**Findings.**
+
+- **Every store a barrier sees in rung 4 goes into a `Context`**: five an iteration in both forms,
+  none into a closure or any other object. 4a's go into the doit's one `Context`, young until the
+  loop's first collection and old after it (old 4.63 of 5 at 32 B under today's rule, up to 5.00 at
+  65 536 B; young throughout where nothing is collected); 4b's three into the doit's `Context` age
+  likewise, and its two into `add`'s `Context` of the iteration (its `step` and its `PC` at the
+  return) are young. Old words: 4a two immediates, one `nil`, two references; 4b three, one, one.
+  Initialising stores apart: 4a three (the closure's fill), 4b fourteen (`add`'s `Context` and the
+  closure).
+- **The pause does not move; the collections follow the words allocated**: 3.6 to 4.1 ms per
+  collection for rung 1, 4a and 4b alike; 4a allocates 11 words an iteration at 32 B where rung 1
+  allocates 6, 4b 25, and the collections go 7 / 13 / 30 (today's rule, 32 B). What an iteration
+  leaves alive at a collection is 97 to 8 285 words against rung 1's 1.63 million.
+- **The mutator's own time** (derived): 4a less rung 1 0.15 to 0.27 µs an iteration, 4b less 4a 0.20
+  to 0.27, in every cell of both grids, collected or not.
+- **A finding of today's runtime, not of the sample, not changed here**: materialising a frame
+  copies its temporaries into the `Context` and leaves the frame's stack slots as they were, and the
+  process's trace still reads them (`Process::trace`), so 4a keeps iteration 1's buffer alive for
+  the whole loop and every collection copies it (b words of 4a's difference, in the copy's hand
+  count). How much such slots retain in other programs is not read.
+- **Today's threshold rule reads the slower mutator** (G.5's `busy` edge, as at rung 2): at 1 024 B
+  and 15 workers rung 1's threshold grows to 100 MiB and 4a's and 4b's to 50 MiB, so they collect
+  twice as often (56 and 62 against 28); a held heap removes it.
+- **The class axis changes E step 3's kind-table reading**: by the census's region alone a
+  `Context`, tagged as the runtime's, is a global holder (4a 4 155 to 4 432 µs a second at 32 and
+  1 024 B); with ADR-030 D.1's routing (a store into a `Context` the L1 holder's path) 746 to 796.
+  Derived, labelled so, never a share of time.
+- 4b's collections at the inner closure's allocation (179 words over rung 1's) were all at 32 B
+  under 15 workers (12 of 11 929 checked); under the reference executor none fell there. Reported,
+  not examined.

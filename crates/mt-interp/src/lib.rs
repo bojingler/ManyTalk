@@ -1216,13 +1216,23 @@ impl Interpreter {
         actor_symbols.resolve(heap, &interp);
         interp.actor_symbols = actor_symbols;
         // ADR-031 I.2 (measuring build `gc-census`): the census classifies a subdivision tag by
-        // these tables, without waiting for their lock.
+        // these tables, without waiting for their lock, and, since slice WS-P8.0c, an object's
+        // class by the image's well-known `Context` and `BlockClosure` (H row 4).
         #[cfg(feature = "gc-census")]
         {
             let tables = Arc::clone(&interp.authority);
             mt_heap::gc_census::set_classifier(move |tag| {
                 tables.census_tag_domain(mt_core::Tag(tag))
             });
+            use mt_core::layout::well_known_classes as wk;
+            mt_heap::gc_census::set_classes(
+                interp
+                    .well_known_class(wk::CONTEXT)
+                    .map(mt_core::ClassIndex::get),
+                interp
+                    .well_known_class(wk::BLOCK_CLOSURE)
+                    .map(mt_core::ClassIndex::get),
+            );
         }
         interp
     }

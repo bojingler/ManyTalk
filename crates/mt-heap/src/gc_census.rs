@@ -27,24 +27,30 @@
 //! - **Byte and word accesses** (`byte`, `set_byte`, `word`, `set_word` and the units of a shared
 //!   byte or word object) are counted apart, by holder: no store barrier sees them (ADR-030A F.2 row
 //!   3), the compactor's flag would (I.5). Headers are never counted.
-//! - **Allocations**: every object `Heap::alloc_with` carves and its words, headers included.
+//! - **Allocations**: every object `Heap::alloc_with` carves and its words, headers included,
+//!   and since slice WS-P8.0c the same by the class axis (`Context`, `BlockClosure`, `other`).
 //! - **Steps**: every interpreter step `mt_interp`'s `exec::step` counts in `Process.steps`, by its
 //!   mode, and by the instruction it executes (`native` for a native frame's).
 //!
 //! # Kinds (what today's runtime can say exactly)
 //!
-//! A heap object's kind has three axes: its **region**, from its H1 tag — `own` (the running
+//! A heap object's kind has four axes: its **region**, from its H1 tag — `own` (the running
 //! process's home region, its default allocation lease's subdivision, or any region of the running
 //! process's domain), `runtime` (tag 0), `immutable` (tag 1: completed values, literals, sealed
 //! bindings, code), `region0` (tag 2, the image's shared domain), `shared` (a shared region of
 //! ordinary objects), `process` (another process's domain), `actor`, `other` (escrow, discarded, a
 //! runtime domain), `unknown` (a retired tag, or the tables' lock was busy) —; its **age** (`young`:
-//! allocated since the last collection, or since the image load; `old` otherwise); and **who
+//! allocated since the last collection, or since the image load; `old` otherwise); **who
 //! allocated it** (`self`: the running process, in one of its steps; `process`: another process's
-//! step; `runtime`: outside any step; `before`: no record, the image's objects). ADR-030's three
-//! holder kinds follow only in part: a `global` holder is every one not `own`; a plain level-one
-//! holder is an `own` one that has not escaped, which needs ADR-030 D.2's escape tracking and its
-//! routing (D.1), neither of which this census simulates.
+//! step; `runtime`: outside any step; `before`: no record, the image's objects); and, since slice
+//! WS-P8.0c (ADR-031 I.2, H row 4), its **class**, read from its header's class index for every
+//! object: `Context` (a materialised frame, `mt_core::layout::context`), `BlockClosure`, or `other`
+//! — the two classes `mt_interp` registers with [`set_classes`] (the image's well-known classes;
+//! every object is `other` before it does). A kind is written `region/age/allocator/class`
+//! (`runtime/old/self/Context`). ADR-030's three holder kinds follow only in part: a `global` holder
+//! is every one not `own`; a plain level-one holder is an `own` one that has not escaped, which
+//! needs ADR-030 D.2's escape tracking and its routing (D.1), neither of which this census
+//! simulates; its one exception to the global route, a `Context` (D.1), the class axis tells apart.
 //!
 //! The default build compiles none of this: every hook is `#[cfg(feature = "gc-census")]`, and the
 //! machine code of a build without it is byte for byte main's (`__TEXT,__text`, ADR-029 H.3's
@@ -53,7 +59,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use mt_core::{Oop, OopKind};
@@ -142,7 +148,59 @@ impl By {
     }
 }
 
-/// A heap object's kind: its region, its age and who allocated it.
+/// The class axis of a kind (slice WS-P8.0c; ADR-031 I.2, H row 4): what ADR-030 routes apart
+/// (D.1: a `Context` is its one exception to the global route) and what pins a block in ADR-030A.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Class {
+    /// A `Context`: a materialised frame (`mt_core::layout::context`).
+    Context,
+    /// A `BlockClosure`.
+    BlockClosure,
+    /// Any other class, and every object before the classes are registered.
+    Other,
+}
+
+impl Class {
+    fn name(self) -> &'static str {
+        match self {
+            Class::Context => "Context",
+            Class::BlockClosure => "BlockClosure",
+            Class::Other => "other",
+        }
+    }
+}
+
+/// No class registered.
+const NO_CLASS: u32 = u32::MAX;
+
+/// The class indices of `Context` and `BlockClosure` ([`set_classes`]).
+static CLASSES: [AtomicU32; 2] = [AtomicU32::new(NO_CLASS), AtomicU32::new(NO_CLASS)];
+
+/// Registers the class indices of `Context` and `BlockClosure` for the class axis: `mt_interp`
+/// passes the image's well-known classes when its interpreter is made (slice WS-P8.0c).
+pub fn set_classes(context: Option<u32>, block_closure: Option<u32>) {
+    CLASSES[0].store(context.unwrap_or(NO_CLASS), Ordering::Relaxed);
+    CLASSES[1].store(block_closure.unwrap_or(NO_CLASS), Ordering::Relaxed);
+}
+
+/// The class axis of the heap object `oop`, from its header's class index.
+fn class_of(heap: &SharedHeap, oop: Oop) -> Class {
+    heap.class_index_of(oop)
+        .map_or(Class::Other, |index| class_by_index(index.get()))
+}
+
+/// The class axis of class index `index`.
+fn class_by_index(index: u32) -> Class {
+    if index == CLASSES[0].load(Ordering::Relaxed) {
+        Class::Context
+    } else if index == CLASSES[1].load(Ordering::Relaxed) {
+        Class::BlockClosure
+    } else {
+        Class::Other
+    }
+}
+
+/// A heap object's kind: its region, its age, who allocated it and its class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Kind {
     /// The region axis.
@@ -151,15 +209,18 @@ pub struct Kind {
     pub young: bool,
     /// Who allocated it.
     pub by: By,
+    /// Its class: `Context`, `BlockClosure` or another (slice WS-P8.0c).
+    pub class: Class,
 }
 
 impl Kind {
     fn text(self) -> String {
         format!(
-            "{}/{}/{}",
+            "{}/{}/{}/{}",
             self.region.name(),
             if self.young { "young" } else { "old" },
-            self.by.name()
+            self.by.name(),
+            self.class.name()
         )
     }
 }
@@ -289,6 +350,11 @@ enum Key {
     Unit {
         store: bool,
         holder: Kind,
+    },
+    /// Objects (`words` false) or words allocated, by the class axis (slice WS-P8.0c).
+    Alloc {
+        class: Class,
+        words: bool,
     },
     CasFailed,
 }
@@ -433,7 +499,16 @@ fn kind_of(heap: &SharedHeap, ctx: &Ctx, oop: Oop) -> (Kind, bool) {
             b.op != 0 && b.op == ctx.op,
         ),
     };
-    (Kind { region, young, by }, init)
+    let class = class_of(heap, oop);
+    (
+        Kind {
+            region,
+            young,
+            by,
+            class,
+        },
+        init,
+    )
 }
 
 /// The value's kind, for a reference other than `nil` the active space holds.
@@ -521,13 +596,22 @@ pub(crate) fn unit(heap: &SharedHeap, holder: Oop, store: bool) {
     bump_op(&ctx, What::Units, 1);
 }
 
-/// An object of `words` words allocated at `oop` by a mutator.
+/// An object of `words` words of class index `class` allocated at `oop` by a mutator.
 #[inline(never)]
-pub(crate) fn allocated(oop: Oop, words: usize) {
+pub(crate) fn allocated(oop: Oop, words: usize, class: mt_core::ClassIndex) {
     let ctx = CTX.with(Cell::get);
     if ctx.in_gc {
         return;
     }
+    let class = class_by_index(class.get());
+    bump(
+        Key::Alloc {
+            class,
+            words: false,
+        },
+        1,
+    );
+    bump(Key::Alloc { class, words: true }, words as u64);
     lock(&BIRTHS).get_or_insert_with(HashMap::new).insert(
         oop.raw(),
         Birth {
@@ -650,8 +734,10 @@ fn totals() -> Counts {
 /// The report: `gc-census: command <label>`, then one line per counter, in a fixed order —
 /// `steps mode=…`, `op name=… steps=… loads=… …`, `load path=… holder=… value=… n=…`,
 /// `store path=… init=… holder=… value=… vkind=… old=… n=…`, `unit access=… holder=… n=…`,
-/// `cas-failed n=…` — and last `totals steps=… loads=… refloads=… stores=… refstores=…
-/// initstores=… units=… objects=… words=…`. Fields split on spaces.
+/// since slice WS-P8.0c `alloc class=… what=objects|words n=…` (the allocations by the class
+/// axis), `cas-failed n=…` — and last `totals steps=… loads=… refloads=… stores=… refstores=…
+/// initstores=… units=… objects=… words=…`. A kind is `region/age/allocator/class`. Fields split
+/// on spaces.
 pub fn report(label: &str) -> String {
     let counts = totals();
     let mut text = format!("gc-census: command {label}\n");
@@ -710,6 +796,11 @@ pub fn report(label: &str) -> String {
                 "unit access={} holder={} n={n}",
                 if *store { "store" } else { "load" },
                 holder.text()
+            ),
+            Key::Alloc { class, words } => format!(
+                "alloc class={} what={} n={n}",
+                class.name(),
+                if *words { "words" } else { "objects" }
             ),
             Key::CasFailed => format!("cas-failed n={n}"),
             Key::Steps(_) | Key::Op(..) => continue,
@@ -917,5 +1008,61 @@ mod tests {
                 .unwrap()
                 .starts_with("gc-census: totals steps=")
         );
+    }
+
+    /// The class axis (slice WS-P8.0c): an object of the class registered as `Context` is a
+    /// `Context`, one of the class registered as `BlockClosure` a `BlockClosure`, any other
+    /// `other`, read from each object's header.
+    #[test]
+    fn the_class_axis_reads_the_header() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 64 * 1024,
+            max_words: 1024 * 1024,
+            ..HeapConfig::default()
+        });
+        let (frame, closure, plain) = (
+            pointer_class(&heap),
+            pointer_class(&heap),
+            pointer_class(&heap),
+        );
+        let mut roots = RootSet::new();
+        let worker = heap.worker();
+        let objects: Vec<Oop> = [frame, closure, plain]
+            .into_iter()
+            .map(|class| {
+                heap.alloc(worker, &mut roots, AllocRequest::pointers(class, 1))
+                    .unwrap()
+            })
+            .collect();
+        set_classes(Some(frame.get()), Some(closure.get()));
+        let classes: Vec<Class> = objects.iter().map(|o| class_of(&heap, *o)).collect();
+        let before = mine();
+        heap.alloc(worker, &mut roots, AllocRequest::pointers(frame, 3))
+            .unwrap();
+        let after = mine();
+        set_classes(None, None);
+        let alloc = |c: &Counts, words: bool| {
+            sum(c, |k| {
+                *k == Key::Alloc {
+                    class: Class::Context,
+                    words,
+                }
+            })
+        };
+        assert_eq!(alloc(&after, false) - alloc(&before, false), 1);
+        assert_eq!(alloc(&after, true) - alloc(&before, true), 5);
+        assert_eq!(
+            classes,
+            [Class::Context, Class::BlockClosure, Class::Other],
+            "the class axis"
+        );
+        assert_eq!(class_of(&heap, objects[0]), Class::Other, "none registered");
+        let kind = Kind {
+            region: Region::Runtime,
+            young: false,
+            by: By::Running,
+            class: Class::Context,
+        };
+        assert_eq!(kind.text(), "runtime/old/self/Context");
     }
 }

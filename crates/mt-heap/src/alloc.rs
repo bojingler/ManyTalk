@@ -604,7 +604,7 @@ impl Heap {
         // ADR-031 I.2 (measuring build `gc-census`): the object's birth, for the kinds and the
         // allocation counts.
         #[cfg(feature = "gc-census")]
-        crate::gc_census::allocated(space.address(start), total);
+        crate::gc_census::allocated(space.address(start), total, request.class);
         Ok(space.address(start))
     }
 

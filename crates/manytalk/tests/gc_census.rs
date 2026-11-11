@@ -1,8 +1,10 @@
 //! ADR-031 J.3's test of the census's first part (slice WS-P8.1a), end to end under the measuring
 //! build: `cargo test -p manytalk --features gc-census --test gc_census`. The census is checked
 //! against counts known by hand, not calibrated against what it predicts: rung 1's and rung 2's
-//! samples (ADR-031 G.1, H row 2) and, since slice WS-P8.0b, rung 3's (H row 3, a window of 100
-//! slots) run at two iteration counts, and the difference of the two
+//! samples (ADR-031 G.1, H row 2), since slice WS-P8.0b rung 3's (H row 3, a window of 100 slots)
+//! and since slice WS-P8.0c rung 4's two forms (H row 4, real blocks; the kinds with their class,
+//! `Context`, `BlockClosure` or `other`, and the allocations by class) run at two iteration
+//! counts, and the difference of the two
 //! reports — which removes the constant part, the session's start and the doit's compilation —
 //! must be exactly the hand count per iteration, read from the doit's disassembly and its callee
 //! frames (ADR-031's notes of slice WS-P8.1a, where the count is derived instruction by
@@ -68,12 +70,38 @@ fn rung3(n: u64) -> String {
     )
 }
 
+/// Rung 4's form 4a (ADR-031 H row 4; the brief of slice WS-P8.0c, its runnable form: the block
+/// named in a temporary of the loop's body, because the compiler inlines `[ … ] value`) at `n`
+/// iterations of 32 bytes: a block created each iteration in the doit's own frame.
+fn rung4a(n: u64) -> String {
+    format!(
+        "| iterations var buffer var checksum | iterations := {n}. checksum := 0. \
+         1 to: iterations do: [ :i | | step | buffer := ByteBuffer new: 32. \
+         buffer at: 1 put: (i bitAnd: 255). \
+         step := [ checksum := checksum + (buffer at: 1) ]. step value ]. \
+         buffer := nil. checksum"
+    )
+}
+
+/// Rung 4's form 4b at `n` iterations of 32 bytes: a frame entered each iteration (`add`'s) that
+/// creates the block, the same runnable change inside `add`.
+fn rung4b(n: u64) -> String {
+    format!(
+        "| iterations var buffer var checksum add | \
+         add := [ :b | | step | step := [ checksum := checksum + (b at: 1) ]. step value ]. \
+         iterations := {n}. checksum := 0. \
+         1 to: iterations do: [ :i | buffer := ByteBuffer new: 32. \
+         buffer at: 1 put: (i bitAnd: 255). add value: buffer ]. \
+         buffer := nil. checksum"
+    )
+}
+
 /// Rung 3's window in the test: small, so that both counts fill it and the difference of the two
 /// runs sees only stores over a reference (the brief of slice WS-P8.0b).
 const RUNG3_WINDOW: u64 = 100;
 
 /// The census's counters of one run of `doit`: the `totals` fields under their names, and every
-/// `load`/`store` line's count under its text without the count.
+/// `load`/`store`/`alloc` line's count under its text without the count.
 fn census(image: &Path, doit: &str, tag: &str) -> HashMap<String, i64> {
     let file = image.with_file_name(format!("census-{tag}.txt"));
     let _ = std::fs::remove_file(&file);
@@ -94,7 +122,7 @@ fn census(image: &Path, doit: &str, tag: &str) -> HashMap<String, i64> {
                     counts.insert(k.to_string(), v.parse().unwrap());
                 }
             }
-            Some(&("load" | "store")) => {
+            Some(&("load" | "store" | "alloc")) => {
                 let (n, rest) = fields.split_last().unwrap();
                 let n: i64 = n.strip_prefix("n=").unwrap().parse().unwrap();
                 *counts.entry(rest[1..].join(" ")).or_insert(0) += n;
@@ -159,14 +187,32 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
             ("units", 2),
             ("objects", 1),
             ("words", 6),
+            // The buffer, by the class axis (slice WS-P8.0c).
+            ("alloc class=other what=objects", 1),
+            ("alloc class=other what=words", 6),
             // The doit's method: compiled for this run outside any step, young (no collection).
-            ("load path=plain holder=runtime/young/runtime value=imm", 5),
-            ("load path=plain holder=runtime/young/runtime value=ref", 5),
+            (
+                "load path=plain holder=runtime/young/runtime/other value=imm",
+                5,
+            ),
+            (
+                "load path=plain holder=runtime/young/runtime/other value=ref",
+                5,
+            ),
             // The image's three callee methods and the class objects.
-            ("load path=plain holder=runtime/old/before value=imm", 15),
-            ("load path=plain holder=runtime/old/before value=ref", 6),
+            (
+                "load path=plain holder=runtime/old/before/other value=imm",
+                15,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=ref",
+                6,
+            ),
             // `ByteBuffer`'s sealed binding.
-            ("load path=plain holder=immutable/old/before value=ref", 1),
+            (
+                "load path=plain holder=immutable/old/before/other value=ref",
+                1,
+            ),
         ],
     );
     let r2 = per_iteration(&image, rung2, "rung2");
@@ -183,14 +229,32 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
             ("units", 2),
             ("objects", 1),
             ("words", 6),
+            // The buffer, by the class axis (slice WS-P8.0c).
+            ("alloc class=other what=objects", 1),
+            ("alloc class=other what=words", 6),
             // The doit's method, aged by the sample's collection.
-            ("load path=plain holder=runtime/old/runtime value=imm", 6),
-            ("load path=plain holder=runtime/old/runtime value=ref", 6),
-            ("load path=plain holder=runtime/old/before value=imm", 19),
-            ("load path=plain holder=runtime/old/before value=ref", 8),
-            ("load path=plain holder=immutable/old/before value=ref", 1),
             (
-                "store path=plain init=0 holder=own/old/self value=ref vkind=own/young/self old=ref",
+                "load path=plain holder=runtime/old/runtime/other value=imm",
+                6,
+            ),
+            (
+                "load path=plain holder=runtime/old/runtime/other value=ref",
+                6,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=imm",
+                19,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=ref",
+                8,
+            ),
+            (
+                "load path=plain holder=immutable/old/before/other value=ref",
+                1,
+            ),
+            (
+                "store path=plain init=0 holder=own/old/self/other value=ref vkind=own/young/self/other old=ref",
                 1,
             ),
         ],
@@ -221,13 +285,260 @@ fn the_census_reproduces_the_hand_count_of_rung_three() {
             ("units", 2),
             ("objects", 1),
             ("words", 6),
-            ("load path=plain holder=runtime/old/runtime value=imm", 7),
-            ("load path=plain holder=runtime/old/runtime value=ref", 6),
-            ("load path=plain holder=runtime/old/before value=imm", 19),
-            ("load path=plain holder=runtime/old/before value=ref", 8),
-            ("load path=plain holder=immutable/old/before value=ref", 1),
+            // The buffer, by the class axis (slice WS-P8.0c).
+            ("alloc class=other what=objects", 1),
+            ("alloc class=other what=words", 6),
             (
-                "store path=plain init=0 holder=own/old/self value=ref vkind=own/young/self old=ref",
+                "load path=plain holder=runtime/old/runtime/other value=imm",
+                7,
+            ),
+            (
+                "load path=plain holder=runtime/old/runtime/other value=ref",
+                6,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=imm",
+                19,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=ref",
+                8,
+            ),
+            (
+                "load path=plain holder=immutable/old/before/other value=ref",
+                1,
+            ),
+            (
+                "store path=plain init=0 holder=own/old/self/other value=ref vkind=own/young/self/other old=ref",
+                1,
+            ),
+        ],
+    );
+}
+
+/// Rung 4's two forms against their hand counts (ADR-031 J.3, H row 4; the slice's notes of
+/// WS-P8.0c, written before the census ran them), per iteration, with the census's class axis.
+/// The doit's frame is materialised in both runs (4a at its first iteration, 4b before the loop),
+/// so every temporary of the loop is read and written in its heap `Context` (`blocks.rs`,
+/// "Materialisation rules"), and no collection ages it: every holder made in the run is young.
+///
+/// 4a, 47 steps: the doit's 27 (rung 1's 26 with the block's five steps and the temporary's reset
+/// in place of the sum's six), `new:` 4, `at:put:` 5, the block 7 (it reads `checksum` and
+/// `buffer` one scope out and stores `checksum` there), `at:` 4. 52 loads: rung 1's 32 (the
+/// literal `1` and `#at:` read from the block), eight from the `Context` (`i` three times, the
+/// limit, `buffer`, `step`, and the block's `checksum` and `buffer`), the block literal, the
+/// `value` send's two and `activate_block`'s nine (the closure's COMPILED_BLOCK, OUTER_CONTEXT
+/// twice and RECEIVER; the block's NUM_ARGS, NUM_TEMPS, BYTECODES; the `Context`'s PROCESS and
+/// HOME). Five stores a barrier sees, all into the doit's `Context`: `step := nil` over the last
+/// closure, `buffer`, `step :=` the closure over `nil`, `checksum` and `i`. The closure's three
+/// initialising stores. Two objects: the buffer (6 words), the closure (5).
+///
+/// 4b, 49 steps: the doit's 24, `new:` 4, `at:put:` 5, `add`'s block 5, the inner block 7, `at:`
+/// 4. 67 loads: the doit frame's 42 (rung 1's literals, global and sends but `at:`, seven from the
+/// doit's `Context`, the `value:` send's two and `activate_block`'s nine), `add`'s frame's 13 (the
+/// block literal, `step` from its `Context`, the `value` send's two, `activate_block`'s nine), the
+/// inner block's 12 (`checksum` two scopes out — the `OUTER` slot, then the slot —, `b`, the
+/// literal, `at:`'s five and its callee's two, the store's `OUTER`). Five stores a barrier sees,
+/// all into `Context`s: the doit's `buffer`, `checksum` and `i`, `add`'s `step` and its PC at the
+/// return (`return_from_top` of a materialised frame). Fourteen initialising stores: `add`'s new
+/// `Context` (nine named slots and its two temporaries) and the closure's three. Three objects:
+/// the buffer, `add`'s `Context` (2 + 10 + 2 words) and the closure.
+#[test]
+fn the_census_reproduces_the_hand_counts_of_rung_four() {
+    let image = image();
+    let r4a = per_iteration(&image, rung4a, "rung4a");
+    expect(
+        &r4a,
+        "rung 4a",
+        &[
+            ("steps", 47),
+            ("loads", 52),
+            ("refloads", 24),
+            ("stores", 5),
+            ("refstores", 3),
+            ("initstores", 3),
+            ("units", 2),
+            ("objects", 2),
+            ("words", 11),
+            ("alloc class=other what=objects", 1),
+            ("alloc class=other what=words", 6),
+            ("alloc class=BlockClosure what=objects", 1),
+            ("alloc class=BlockClosure what=words", 5),
+            // The doit's method (4 / 6) and its block (3 / 2), compiled for this run.
+            (
+                "load path=plain holder=runtime/young/runtime/other value=imm",
+                7,
+            ),
+            (
+                "load path=plain holder=runtime/young/runtime/other value=ref",
+                8,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=imm",
+                16,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=ref",
+                6,
+            ),
+            (
+                "load path=plain holder=immutable/old/before/other value=ref",
+                1,
+            ),
+            (
+                "load path=plain holder=runtime/young/self/Context value=imm",
+                5,
+            ),
+            (
+                "load path=plain holder=runtime/young/self/Context value=ref",
+                5,
+            ),
+            // The closures' COMPILED_BLOCK and OUTER_CONTEXT twice; their RECEIVER, `nil`, apart.
+            (
+                "load path=plain holder=own/young/self/BlockClosure value=ref",
+                3,
+            ),
+            (
+                "load path=plain holder=own/young/self/BlockClosure value=nil",
+                1,
+            ),
+            (
+                "store path=plain init=0 holder=runtime/young/self/Context value=nil vkind=- old=ref",
+                1,
+            ),
+            (
+                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/other old=ref",
+                1,
+            ),
+            (
+                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/BlockClosure old=nil",
+                1,
+            ),
+            (
+                "store path=plain init=0 holder=runtime/young/self/Context value=imm vkind=- old=imm",
+                2,
+            ),
+            (
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/runtime/other old=nil",
+                1,
+            ),
+            (
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/self/Context old=nil",
+                1,
+            ),
+            (
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=nil vkind=- old=nil",
+                1,
+            ),
+        ],
+    );
+    let r4b = per_iteration(&image, rung4b, "rung4b");
+    expect(
+        &r4b,
+        "rung 4b",
+        &[
+            ("steps", 49),
+            ("loads", 67),
+            ("refloads", 36),
+            ("stores", 5),
+            ("refstores", 2),
+            ("initstores", 14),
+            ("units", 2),
+            ("objects", 3),
+            ("words", 25),
+            ("alloc class=other what=objects", 1),
+            ("alloc class=other what=words", 6),
+            ("alloc class=BlockClosure what=objects", 1),
+            ("alloc class=BlockClosure what=words", 5),
+            ("alloc class=Context what=objects", 1),
+            ("alloc class=Context what=words", 14),
+            // The doit's method (4 / 5), `add`'s block (2 / 3) and the inner block (3 / 2).
+            (
+                "load path=plain holder=runtime/young/runtime/other value=imm",
+                9,
+            ),
+            (
+                "load path=plain holder=runtime/young/runtime/other value=ref",
+                10,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=imm",
+                17,
+            ),
+            (
+                "load path=plain holder=runtime/old/before/other value=ref",
+                6,
+            ),
+            (
+                "load path=plain holder=immutable/old/before/other value=ref",
+                1,
+            ),
+            (
+                "load path=plain holder=runtime/young/self/Context value=imm",
+                5,
+            ),
+            (
+                "load path=plain holder=runtime/young/self/Context value=ref",
+                11,
+            ),
+            // The closures' COMPILED_BLOCK and OUTER_CONTEXT twice; their RECEIVER, `nil`, apart.
+            (
+                "load path=plain holder=own/young/self/BlockClosure value=ref",
+                6,
+            ),
+            (
+                "load path=plain holder=own/young/self/BlockClosure value=nil",
+                2,
+            ),
+            (
+                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/other old=ref",
+                1,
+            ),
+            (
+                "store path=plain init=0 holder=runtime/young/self/Context value=imm vkind=- old=imm",
+                3,
+            ),
+            (
+                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/BlockClosure old=nil",
+                1,
+            ),
+            // `add`'s new `Context`: PROCESS and CODE, PC, FRAME_ID and GENERATION, RECEIVER and
+            // `step`, CLOSURE, OUTER and HOME, `b`.
+            (
+                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=runtime/young/runtime/other old=nil",
+                2,
+            ),
+            (
+                "store path=plain init=1 holder=runtime/young/self/Context value=imm vkind=- old=nil",
+                3,
+            ),
+            (
+                "store path=plain init=1 holder=runtime/young/self/Context value=nil vkind=- old=nil",
+                2,
+            ),
+            (
+                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=own/young/self/BlockClosure old=nil",
+                1,
+            ),
+            (
+                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=runtime/young/self/Context old=nil",
+                2,
+            ),
+            (
+                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=own/young/self/other old=nil",
+                1,
+            ),
+            // The inner closure's.
+            (
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/runtime/other old=nil",
+                1,
+            ),
+            (
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/self/Context old=nil",
+                1,
+            ),
+            (
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=nil vkind=- old=nil",
                 1,
             ),
         ],

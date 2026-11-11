@@ -29390,6 +29390,682 @@ It does not say:
 - **A verdict, a limit or an aggregate**: none is formed; rung 3's status stays not counted (D88's
   default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
 
+## The collector study's ladder, rung 4: real blocks
+
+The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
+stop-the-world." After reading rung 3, on the integrator's recommendation ("Rung 3 moved the pause
+side; rung 4 moves the barrier side. Rung 2's shared-cell sample already showed it: a block put the
+doit's frame on the heap, and half of that sample's stores went into the frame."), 2026-11-11 03:27:
+"please do rung 4 as you suggest." (D89.) This section (slice WS-P8.0c) reads what real blocks add
+to the stores a barrier sees, and where their `Context`s and closures die, beside rung 1. It reads;
+it decides nothing, sets no limit and weighs nothing into a verdict.
+
+**Rung 4's status: not counted** (D89's default, ADR-031 L.2), recorded here before its reading.
+
+**The sample, fixed before any reading** (the brief of slice WS-P8.0c; ADR-031 H row 4): rung 1 and
+one property, a block created each iteration that captures the doit's binding, in two forms. Form
+4a, the block in the doit's own frame:
+
+```smalltalk
+| iterations var buffer var checksum |
+
+iterations := 2000000.
+checksum := 0.
+
+1 to: iterations do: [ :i |
+    buffer := ByteBuffer new: B.
+    buffer at: 1 put: (i bitAnd: 255).
+    [ checksum := checksum + (buffer at: 1) ] value
+].
+
+buffer := nil.
+checksum
+```
+
+Form 4b, a frame entered each iteration that creates the block:
+
+```smalltalk
+| iterations var buffer var checksum add |
+
+add := [ :b | [ checksum := checksum + (b at: 1) ] value ].
+iterations := 2000000.
+checksum := 0.
+
+1 to: iterations do: [ :i |
+    buffer := ByteBuffer new: B.
+    buffer at: 1 put: (i bitAnd: 255).
+    add value: buffer
+].
+
+buffer := nil.
+checksum
+```
+
+**As the brief wrote them, both run, but neither creates a block where it must**: the compiler
+inlines a literal block sent `value` (`inline_shape` in `crates/mt-compiler/src/codegen.rs`,
+ADR-004's binding block), so 4a's bytecode is rung 1's but for `storeTemporary; pop` in place of
+`popStoreTemporary`, and `add`'s activation in 4b creates no block. The runnable form names each
+block in a temporary of its body, the brief's rule, the same change in both forms:
+
+- 4a's loop body: `| step | buffer := ByteBuffer new: B. buffer at: 1 put: (i bitAnd: 255). step :=
+  [ checksum := checksum + (buffer at: 1) ]. step value`;
+- 4b's `add`: `[ :b | | step | step := [ checksum := checksum + (b at: 1) ]. step value ]`.
+
+`step` is a binding of the block's body; the inlined loop resets it to `nil` at each iteration's
+start (`pushNil; popBindTemporary`), so in 4a it is one more slot of the doit's `Context` and one
+more store into it an iteration. In the bench's doit (`gc_costs`' `LadderForm::BlockInDoit` and
+`BlockInCallee`) the clock and `RuntimeDiagnostics collections` are read around the loop only, and
+4b's `add :=` comes after `iterations` and `checksum` are assigned, as rung 2's holder did.
+
+**The disassembly check (as G.2's, for what rung 4 must have).** `gc_costs --only ladder` compiles
+both doits as `manytalk run` does (at 32 B and 20 000 iterations), prints them and fails if any of
+this does not hold: no `to:do:` send and one backward jump (the loop inlined); 4a one `createBlock`,
+inside the loop (pc 67 of the loop's 31 to 86), a real `value` send in it, and its block reading
+`checksum` and `buffer` one scope out and storing `checksum` there; 4b one `createBlock` before the
+loop (pc 8, `add`), a real `value:` send in the loop (pc 73), `add`'s block creating the inner block
+and sending it `value`, the inner block reading `b` one scope out and `checksum` two, and storing
+`checksum` two scopes out. That the frames are materialised is the census's to show, and it does: it
+counts one `Context` an iteration in 4b and none in 4a's loop, and every store of the loop's
+temporaries goes into a `Context` (below). 4a's loop and block:
+
+```text
+       31 pushTemporary 8                     ; i
+       33 pushTemporary 7                     ; limit#1
+       35 sendSpecial 8                       ; #<=
+       37 jumpIfFalse 49                      ; -> 89
+       40 pushNil
+       41 popBindTemporary 9                  ; step
+       43 pushGlobal 7                        ; ByteBuffer (global)
+       45 pushLiteral 8                       ; 32
+       47 send 9 1                            ; #new:
+       50 popStoreTemporary 1                 ; buffer
+       52 pushTemporary 1                     ; buffer
+       54 pushLiteral 6                       ; 1
+       56 pushTemporary 8                     ; i
+       58 pushLiteral 10                      ; 255
+       60 send 11 1                           ; #bitAnd:
+       63 send 12 2                           ; #at:put:
+       66 pop
+       67 createBlock 13 0                    ; block 13
+       70 popBindTemporary 9                  ; step
+       72 pushTemporary 9                     ; step
+       74 send 14 0                           ; #value
+       77 pop
+       78 pushTemporary 8                     ; i
+       80 pushLiteral 6                       ; 1
+       82 sendSpecial 0                       ; #+
+       84 popBindTemporary 8                  ; i
+       86 jumpBackward 58                     ; -> 31
+  block 13 depth 1
+    manifest buffer (mutable cell, level 1, index 1); checksum (mutable cell, level 1, index 2)
+          0 pushOuterTemporary 1 2              ; checksum
+          3 pushOuterTemporary 1 1              ; buffer
+          6 pushLiteral 0                       ; 1
+          8 send 1 1                            ; #at:
+         11 sendSpecial 0                       ; #+
+         13 storeOuterTemporary 1 2             ; checksum
+         16 returnBlock
+```
+
+4b's loop is rung 1's with `pushTemporary add; pushTemporary buffer; send #value:; pop` in place of
+the sum's statement (pcs 69 to 76); `add`'s block and the inner one:
+
+```text
+  block 2 depth 1
+    temps b(argument) step(binding)
+    manifest checksum (mutable cell, level 1, index 2)
+          0 createBlock 0 0                     ; block 0
+          3 popBindTemporary 1                  ; step
+          5 pushTemporary 1                     ; step
+          7 send 1 0                            ; #value
+         10 returnBlock
+    block 0 depth 2
+      manifest b (immutable binding, level 1, index 0); checksum (mutable cell, level 2, index 2)
+            0 pushOuterTemporary 2 2              ; checksum
+            3 pushOuterTemporary 1 0              ; b
+            6 pushLiteral 0                       ; 1
+            8 send 1 1                            ; #at:
+           11 sendSpecial 0                       ; #+
+           13 storeOuterTemporary 2 2             ; checksum
+           16 returnBlock
+```
+
+**Method.** The release machine (D39), under the measuring lock and the quiet-window protocol. Two
+holds on 2026-11-11, each started after 60 s of readings below 5 % total CPU and a floor of ten
+readings: H1 grid A4 (03:59:22 to 04:08:35, 9.2 min; its quiet start after 63 s), H2 grid B4
+(04:16:46 to 04:32:03, 15.3 min; its quiet start after 8 min of short bursts). Every cell's round of
+runs is bracketed by CPU readings and repeated once when read at 5 % or more (the bench counts a
+cell's round, its two executors together, as one run): grid A4 45 rounds, 13 repeated, 13 kept
+marked, readings 1.3 to 12.9 %; grid B4 90 rounds, 15 repeated, 13 kept marked, readings 2.1 to 37.0
+%. Every kept marked round's mutator's own time lies inside its cell's unmarked range or within 50
+ms (2.0 %) of it in H1 and 116 ms (4.8 %) in H2, the largest in H2's last rounds, after which the
+driver read 29.6 % (H2's run marked; H1's reading after it 3.7 %); leaving the marked rounds out
+moves no cell's median mutator's own time by more than 23 ms (0.94 %). Neither hold was repeated.
+Binaries built from a `git archive` of the slice's commit bd32fe14 in target directories of their
+own: `manytalk` (the shipped build) SHA-256 0d7a10d9…, the measuring build `gc-log` 03ff0bcc…, the
+measuring build `gc-census` e1f42c91…, the bench `gc_costs` 1cfdbd82…, the image 799cccac…
+(WS-P8.0b's: the corpus is unchanged). **The default build's machine code is main's**:
+`__TEXT,__text` of main 8534e5b1's shipped binary and of bd32fe14's, built from archives at paths of
+the same length, SHA-256 of `otool -t`'s dump 9107d897… for both, 3 321 916 bytes each (WS-P8.0,
+WS-P8.1a and WS-P8.0b recorded the same hash). The whole files differ (main's daa7fe2b…), only
+outside the text section: the census's cfg-gated lines in `mt-interp`'s `lib.rs` move the line
+numbers its panic locations record. Elapsed, collections and time in pauses are medians of five runs
+of the shipped binary (the doit's own clock around the loop, `RuntimeDiagnostics collections`); the
+pause of each collection, the words it copied, the threshold and the words carved between
+collections from three separate `gc-log` runs per cell and executor. **Each cell runs rung 1, 4a and
+4b side by side, in the same round of the same hold**: rung 1 is the control, and the differences of
+their mutator's own time (elapsed less pauses) are derived readings. The holds' bench printed the
+buffers' volume alone under "allocated"; the tables below give the loop's whole allocation, the
+closure (40 bytes) and in 4b `add`'s `Context` (112 bytes) an iteration included, as the census
+counts them (the bench now prints it so).
+
+**The smoke** (grids A4 and B4 at full size, one run a cell and executor, 03:51:54 to 03:57:07,
+under the measuring lock and `HOLD`, not held quiet) showed every cell runnable and is not a
+reading; its `gc-log` runs are among the copy's checks below.
+
+**The census** (counts only; untimed, outside any hold): the measuring build `gc-census` over every
+cell and executor of A4 and B4, rung 1, 4a and 4b, each at its iterations and at its base — none for
+rung 1, **one iteration for 4a and 4b**, as for grid C's escape into a shared cell: 4a's frame is
+materialised at its first iteration, so the base holds that `Context` too and the difference is the
+steady loop's alone. **Since this slice the census's kinds carry a class axis**, read from each
+object's header against the image's well-known classes: `Context`, `BlockClosure` or `other`, on
+every holder and value (a kind written `region/age/allocator/class`), **and the census counts the
+allocations by the same class** (objects and words); both in the measuring build only, `#[cfg]` on
+every line (`mt_heap::gc_census`), the allocations by class accepted by the integrator as part of
+the axis.
+
+### The census and the copy against counts known by hand (ADR-031 J.3)
+
+Both hand counts were written at 03:47:32 on 2026-11-11, from the branch's sources (main 8534e5b1
+and the census's class axis, which changes no count) and the doits' disassembly, before the census
+ran rung 4 and before any `gc-log` run of rung 4. Nothing of rung 4 had run before them but the two
+forms as the brief writes them, once each at 20 000 iterations, to see that they run.
+
+**What the interpreter does, read from the sources** (`crates/mt-interp/src/blocks.rs`, `exec.rs`,
+`unwind.rs`, `primitives/blocks.rs`). A frame's temporaries live in its heap `Context` once it is
+materialised: `pushTemporary` is then a slot load of the `Context` and `popStoreTemporary` and
+`popBindTemporary` a slot store into it, which a barrier sees (`rt_set_slot`). An outer temporary
+one scope out is a slot of the closure's defining `Context` (the frame's `outer`, no load to find
+it); two scopes out costs one more load, that `Context`'s `OUTER` slot; its store is
+`rt_set_owned_slot`, under `Plain` the store alone. `createBlock` materialises the frame the first
+time (a `Context` of 2 + 10 named + the frame's temporaries words, its nine named slots but `SENDER`
+and its temporaries filled in the same step: initialising stores) and allocates the closure (5
+words), filling its three slots (initialising), after one load of the block literal. A `value` or
+`value:` send to a closure is the send's two loads and the primitive `blockValue`, whose
+`activate_block` loads nine slots: the closure's `COMPILED_BLOCK`, `OUTER_CONTEXT` (twice, once for
+`foreign_cells`) and `RECEIVER` (`nil` here), the block's `NUM_ARGS`, `NUM_TEMPS` and `BYTECODES`,
+and the defining `Context`'s `PROCESS` (the same process: no manifest walk) and `HOME`. The return
+of a materialised frame stores its `PC` into its `Context` (`return_from_top`); a frame never
+materialised stores nothing.
+
+**The census, per iteration** (32 B, 1 000 and 3 000 iterations, the reference executor; the test's
+own doits, the brief's runnable forms, without the bench's clock):
+
+| Per iteration | rung 1 (WS-P8.1a) | 4a, by hand | 4a, census | 4b, by hand | 4b, census |
+|---|---:|---:|---:|---:|---:|
+| interpreter steps | 39 | 47 | 47 | 49 | 49 |
+| slot loads | 32 | 52 | 52 | 67 | 67 |
+| of which a reference (`nil` included) | 12 | 24 | 24 | 36 | 36 |
+| from the doit's method and its blocks: immediates / references | 5 / 5 | 7 / 8 | 7 / 8 | 9 / 10 | 9 / 10 |
+| from the image's methods and class objects: immediates / references | 15 / 6 | 16 / 6 | 16 / 6 | 17 / 6 | 17 / 6 |
+| the sealed binding's `VALUE` | 1 | 1 | 1 | 1 | 1 |
+| from `Context`s: immediates / references | 0 / 0 | 5 / 5 | 5 / 5 | 5 / 11 | 5 / 11 |
+| from closures: references / `nil` | 0 / 0 | 4 (3 / 1) | 3 / 1 | 8 (6 / 2) | 6 / 2 |
+| slot stores a barrier sees | 0 | 5 | 5 | 5 | 5 |
+| into a `Context` | 0 | 5 | 5 | 5 | 5 |
+| into a closure, into anything else | 0 | 0 | 0 | 0 | 0 |
+| of which a reference (`nil` included) | 0 | 3 | 3 | 2 | 2 |
+| initialising stores: `Context` / `BlockClosure` | 0 / 0 | 0 / 3 | 0 / 3 | 11 / 3 | 11 / 3 |
+| byte accesses (a store and a load) | 2 | 2 | 2 | 2 | 2 |
+| objects (words): other / `BlockClosure` / `Context` | 1 (6) / 0 / 0 | 1 (6) / 1 (5) / 0 | 1 (6) / 1 (5) / 0 | 1 (6) / 1 (5) / 1 (14) | 1 (6) / 1 (5) / 1 (14) |
+
+4a's five stores, all into the doit's `Context`: `step := nil` over the last iteration's closure,
+`buffer` (a reference over a reference), `step :=` the closure over `nil`, `checksum` and `i` (an
+immediate over an immediate). 4b's five, all into `Context`s: the doit's `buffer`, `checksum` and
+`i`, and in `add`'s `Context` of the iteration `step :=` the closure over `nil` and its `PC` at the
+return. 4b's eleven initialising stores fill `add`'s new `Context` (`PROCESS`, `CODE`, `PC`,
+`RECEIVER`, `CLOSURE`, `OUTER`, `HOME`, `FRAME_ID`, `GENERATION`, `b` and `step`).
+
+**One line's label differed on the first run, no count did.** The census ran rung 4 for the first
+time at 03:49:27: 4a matched every count, every store line and every load line by holder but one,
+the closure's four reference loads, which the hand count wrote as one line although it named the
+fourth, the closure's `RECEIVER`, `nil`: the census's line splits a load of `nil` from one of
+another reference (`value=nil`, `value=ref`; the totals' references count both). The test's
+expectation was corrected to that split for both forms before 4b's comparison had run (the test
+stops at the first form that differs); 4b then matched every count and line (03:49:48). Both forms
+are now a test beside rungs 1 to 3 (`crates/manytalk/tests/gc_census.rs`), whose counts are
+unchanged and whose labels gain the class (`/other`) and the allocations by class.
+
+**The copy: the words a loop collection must copy, against rung 1's same cell.** A collection falls
+only on an allocation: the buffer's, in 4a also the closure's, in 4b also `add`'s `Context`'s and
+the inner closure's. Beyond rung 1's survivors it finds:
+
+- in 4a the doit's `Context`, 2 + 10 named + 10 temporaries = 22 words; one buffer in its `buffer`
+  slot, as rung 1's stack slot holds one; and **the first iteration's buffer** (b words: 6, 130,
+  8 194). Materialising a frame copies its temporaries into the `Context` and leaves the frame's
+  stack slots as they were, and the process's trace reads its whole stack (`Process::trace`): the
+  stack slot `buffer` still holds the buffer of iteration 1, the one being made when the frame was
+  materialised, for the whole loop. **This is a finding of today's runtime, not of the sample**, and
+  it is in the hand count; it is not changed here. `step` is `nil` at every allocation point (reset
+  at the iteration's start, set after the closure's allocation), so no closure survives;
+- in 4b the doit's `Context` (22 words; materialised in the setup, when its stack slot `buffer` held
+  `nil`) and `add`'s closure (5 words); at the inner closure's allocation also `add`'s `Context` of
+  the running iteration (14 words), which is that frame's; nothing of an earlier iteration: `add`'s
+  `Context` and closure die at its return;
+- **d, the doit's own objects** (`lower_method`, `lower_block`, `manifest`, `temps_array`, the
+  source kept): counted with the method WS-P8.0b used, checked on its known pairs (rung 2 − rung 1 =
+  24 + the holder's 3 = 27, rung 3 − rung 2 = 4, 3 at 65 536 B × 16): rung 1's doit lowers to 195
+  words, 4a's to 264 (two literals more, one bytecode word, the temporary `step` 5, the source 4,
+  and the block 58: its object 15, bytecodes 5, temporaries 2, source span 4, capture manifest 32),
+  4b's to 330 (`add`'s block 120 with the inner one 58) plus the Symbol `#add` (3 words: the image
+  has none; `#step`, `#b`, `#value` and `#value:` it has, and its symbol table, 10 061 of 16 384
+  slots, does not grow): d = 69 and 138.
+
+Every loop collection `gc-log` recorded, in the smoke (one run a cell and executor) and the two
+holds (three), against rung 1's same cell, by the words it copied over rung 1's:
+
+| B | b, words | form | hand count over rung 1's, words | loop collections at it | at the other count | any other |
+|---:|---:|---|---|---:|---:|---:|
+| 32 | 6 | rung 1 | 0 (1629327 words) | 64 | – | 0 |
+| 32 | 6 | 4a | 22 + b + 69 = 97 | 128 | – | 0 |
+| 32 | 6 | 4b | 22 + 5 + 138 = 165 (+ 14 = 179 at the inner closure's allocation) | 284 | 12 | 0 |
+| 1024 | 130 | rung 1 | 0 (1629451 words) | 1067 | – | 0 |
+| 1024 | 130 | 4a | 22 + b + 69 = 221 | 1223 | – | 0 |
+| 1024 | 130 | 4b | 22 + 5 + 138 = 165 (+ 14 = 179 at the inner closure's allocation) | 1338 | 0 | 0 |
+| 65536 | 8194 | rung 1 | 0 (1637515 words) | 4472 | – | 0 |
+| 65536 | 8194 | 4a | 22 + b + 69 = 8285 | 4472 | – | 0 |
+| 65536 | 8194 | 4b | 22 + 5 + 138 = 165 (+ 14 = 179 at the inner closure's allocation) | 4472 | 0 | 0 |
+
+11 929 loop collections of 4a and 4b over all cells and executors, every one at its hand count; 4b's
+twelve at 179 were all at 32 B under 15 workers, at the inner closure's allocation. Rung 1's 5 603
+copied 1 629 327, 1 629 451 and 1 637 515 words at 32, 1 024 and 65 536 B, every one (27 fewer than
+rung 2's, as WS-P8.1a's +27 says; the hand count quoted rung 2's figures as rung 1's, a quotation
+corrected after the smoke, the count being relative to rung 1's same cell read beside it).
+
+### Grid A4: today's threshold rule
+
+**Grid A4: per cell and executor**, rung 1, 4a and 4b of each cell side by side. Elapsed,
+collections and time in pauses are medians over the five timed runs of the shipped binary; pause per
+collection (min / median / p95 / max), threshold, words carved between collections and live from the
+three `gc-log` runs; the mutator's own time is elapsed less pauses (derived); "allocated" is the
+loop's whole allocation, rung 4's closure and `Context` included.
+
+| sample | buffer, B | iterations | heap | allocated, MiB | executor | elapsed, ms (median, range) | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | --- |
+| 1 | 32 | 2000000 | today's rule | 91.6 | reference | 1562.0 (1539.0–1582.0) | 1535.3 | 7 | 26.67 | 1.7 % | 3.81 | 3.66 / 3.74 / 4.16 / 4.23 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 1 | 32 | 2000000 | today's rule | 91.6 | 15 workers | 1562.0 (1527.0–1601.0) | 1535.1 | 7 | 26.95 | 1.7 % | 3.85 | 3.75 / 3.85 / 4.46 / 4.61 (n 7) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 4a | 32 | 2000000 | today's rule | 167.8 | reference | 1996.0 (1986.0–2016.0) | 1947.3 | 13 | 48.72 | 2.4 % | 3.75 | 3.52 / 3.73 / 4.16 / 4.18 (n 13) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 4a | 32 | 2000000 | today's rule | 167.8 | 15 workers | 2001.0 (1995.0–2010.0) | 1951.6 | 13 | 49.41 | 2.5 % | 3.80 | 3.64 / 3.82 / 4.25 / 4.39 (n 13) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 4b | 32 | 2000000 | today's rule | 381.5 | reference | 2495.0 (2469.0–2510.0) | 2382.2 | 30 | 112.84 | 4.5 % | 3.76 | 3.48 / 3.69 / 3.87 / 4.24 (n 30) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 4b | 32 | 2000000 | today's rule | 381.5 | 15 workers | 2477.0 (2461.0–2516.0) | 2363.8 | 30 | 113.22 | 4.6 % | 3.77 | 3.59 / 3.83 / 3.96 / 4.38 (n 30) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 1 | 1024 | 2000000 | today's rule | 1983.6 | reference | 2177.0 (2145.0–2193.0) | 1605.4 | 158 | 571.57 | 26.3 % | 3.62 | 3.38 / 3.64 / 3.72 / 4.16 (n 158) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 1 | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 1715.0 (1678.0–1737.0) | 1609.3 | 28 | 105.74 | 6.2 % | 3.78 | 3.73 / 3.84 / 3.95 / 4.43 (n 30) | 25.0 → 100.0 | 87.5 | 12.43 / 12.50 |
+| 4a | 1024 | 2000000 | today's rule | 2059.9 | reference | 2623.0 (2605.0–2640.0) | 2028.1 | 164 | 594.89 | 22.7 % | 3.63 | 3.44 / 3.66 / 3.73 / 4.20 (n 164) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 4a | 1024 | 2000000 | today's rule | 2059.9 | 15 workers | 2223.0 (2199.0–2237.0) | 2012.5 | 56 | 210.45 | 9.5 % | 3.76 | 3.62 / 3.82 / 3.93 / 4.98 (n 56) | 25.0 → 50.0 | 37.5 | 12.43 / 12.50 |
+| 4b | 1024 | 2000000 | today's rule | 2273.6 | reference | 3113.0 (3075.0–3129.0) | 2455.0 | 182 | 657.99 | 21.1 % | 3.62 | 3.46 / 3.69 / 3.81 / 4.14 (n 182) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| 4b | 1024 | 2000000 | today's rule | 2273.6 | 15 workers | 2686.0 (2659.0–2708.0) | 2451.8 | 62 | 234.18 | 8.7 % | 3.78 | 3.61 / 3.79 / 3.92 / 5.59 (n 62) | 25.0 → 50.0 | 37.5 | 12.43 / 12.50 |
+| 1 | 65536 | 200000 | today's rule | 12503.1 | reference | 1984.0 (1977.0–1992.0) | 584.7 | 386 | 1399.28 | 70.5 % | 3.63 | 3.44 / 3.65 / 3.73 / 4.15 (n 386) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| 1 | 65536 | 200000 | today's rule | 12503.1 | 15 workers | 1095.0 (1085.0–1107.0) | 584.9 | 135 | 510.11 | 46.6 % | 3.78 | 3.65 / 3.81 / 3.97 / 7.09 (n 135) | 50.0 → 120.0 | 107.0 | 12.49 / 13.00 |
+| 4a | 65536 | 200000 | today's rule | 12510.7 | reference | 2043.0 (2033.0–2063.0) | 639.2 | 386 | 1403.84 | 68.7 % | 3.64 | 3.41 / 3.65 / 3.74 / 4.21 (n 386) | 50.0 → 50.0 | 37.0 | 12.56 / 13.00 |
+| 4a | 65536 | 200000 | today's rule | 12510.7 | 15 workers | 1155.0 (1143.0–1158.0) | 637.2 | 135 | 517.84 | 44.8 % | 3.84 | 3.66 / 3.84 / 4.00 / 7.36 (n 135) | 50.0 → 120.0 | 107.0 | 12.56 / 13.00 |
+| 4b | 65536 | 200000 | today's rule | 12532.0 | reference | 2076.0 (2075.0–2097.0) | 678.5 | 386 | 1397.47 | 67.3 % | 3.62 | 3.53 / 3.67 / 3.74 / 4.12 (n 386) | 50.0 → 50.0 | 37.0 | 12.49 / 13.00 |
+| 4b | 65536 | 200000 | today's rule | 12532.0 | 15 workers | 1206.0 (1192.0–1214.0) | 678.8 | 135 | 527.17 | 43.7 % | 3.90 | 3.69 / 3.81 / 3.90 / 7.79 (n 135) | 50.0 → 120.0 | 107.0 | 12.49 / 13.00 |
+
+**Grid A4: rung 4 against rung 1, cell by cell.** Medians of the timed runs; the differences of the
+mutator's own time are derived readings: 4a less rung 1 is the closure and the frame's temporaries
+in the heap, 4b less 4a the per-iteration `Context`.
+
+| buffer, B | iterations | heap | executor | collections: 1 / 4a / 4b | time in pauses, ms: 1 / 4a / 4b | mean pause, ms: 1 / 4a / 4b | mutator's own, ms: 1 / 4a / 4b | 4a − 1, ms (µs/it), derived | 4b − 4a, ms (µs/it), derived |
+|---:|---:|---|---|---|---|---|---|---:|---:|
+| 32 | 2000000 | today's rule | reference | 7 / 13 / 30 | 26.67 / 48.72 / 112.84 | 3.81 / 3.75 / 3.76 | 1535.3 / 1947.3 / 2382.2 | +412.0 (+0.206) | +434.9 (+0.217) |
+| 32 | 2000000 | today's rule | 15 workers | 7 / 13 / 30 | 26.95 / 49.41 / 113.22 | 3.85 / 3.80 / 3.77 | 1535.1 / 1951.6 / 2363.8 | +416.5 (+0.208) | +412.2 (+0.206) |
+| 1024 | 2000000 | today's rule | reference | 158 / 164 / 182 | 571.57 / 594.89 / 657.99 | 3.62 / 3.63 / 3.62 | 1605.4 / 2028.1 / 2455.0 | +422.7 (+0.211) | +426.9 (+0.213) |
+| 1024 | 2000000 | today's rule | 15 workers | 28 / 56 / 62 | 105.74 / 210.45 / 234.18 | 3.78 / 3.76 / 3.78 | 1609.3 / 2012.5 / 2451.8 | +403.3 (+0.202) | +439.3 (+0.220) |
+| 65536 | 200000 | today's rule | reference | 386 / 386 / 386 | 1399.28 / 1403.84 / 1397.47 | 3.63 / 3.64 / 3.62 | 584.7 / 639.2 / 678.5 | +54.4 (+0.272) | +39.4 (+0.197) |
+| 65536 | 200000 | today's rule | 15 workers | 135 / 135 / 135 | 510.11 / 517.84 / 527.17 | 3.78 / 3.84 / 3.90 | 584.9 / 637.2 / 678.8 | +52.3 (+0.261) | +41.7 (+0.208) |
+
+**What grid A4 reads.**
+
+- **The mutator's own time**: 4a costs 0.20 to 0.27 µs an iteration more than rung 1 in all six
+  cells and executors, and 4b 0.20 to 0.22 µs more than 4a (derived readings: the closure and the
+  frame's temporaries in the heap; the per-iteration `Context`). 4a executes 8 steps and 20 slot
+  loads more than rung 1 an iteration, 4b 2 and 15 more than 4a (the census below); the time is not
+  attributed further (D75).
+- **Collections follow the words allocated an iteration**: 4a allocates 11 words where rung 1
+  allocates 6 (at 32 B), 4b 25, and under the reference executor the collections go 7 / 13 / 30 at
+  32 B and 158 / 164 / 182 at 1 024 B, in the ratio of the volumes; at 65 536 B the closure and the
+  `Context` add 0.06 and 0.2 % to the volume and the 386 collections stay.
+- **The pause per collection does not move**: 3.62 to 3.90 ms for rung 1, 4a and 4b alike, every
+  cell and executor (mean pauses; the `gc-log` medians 3.64 to 3.85). What an iteration leaves alive
+  at a collection is 97 to 8 285 words against rung 1's 1.63 million (the copy table above): at most
+  0.5 %, which the pause does not resolve.
+- **At 15 workers today's threshold rule reads the slower mutator**: at 1 024 B rung 1's threshold
+  grows to 100 MiB and 4a's and 4b's to 50 MiB (G.5's `busy` edge, as at rung 2's same cell), so 4a
+  and 4b collect twice as often (56 and 62 against 28) at the same pause, 210 and 234 ms in pauses
+  against 106.
+
+### Grid B4: the heap held by `--heap-limit`
+
+**Grid B4: per cell and executor**, at 64 and 512 MiB, columns as grid A4's.
+
+| sample | buffer, B | iterations | heap limit, MiB | allocated, MiB | executor | elapsed, ms (median, range) | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | --- |
+| 1 | 32 | 2000000 | 64 | 91.6 | reference | 1562.0 (1538.0–1626.0) | 1557.6 | 1 | 4.41 | 0.3 % | 4.41 | 4.37 / 4.38 / 4.64 / 4.64 (n 1) | 64.0 → 64.0 | - | 12.43 / 12.50 |
+| 1 | 32 | 2000000 | 64 | 91.6 | 15 workers | 1578.0 (1517.0–1632.0) | 1573.6 | 1 | 4.36 | 0.3 % | 4.36 | 5.11 / 5.14 / 6.01 / 6.01 (n 1) | 64.0 → 64.0 | - | 12.43 / 12.50 |
+| 4a | 32 | 2000000 | 64 | 167.8 | reference | 1967.0 (1947.0–1986.0) | 1955.0 | 3 | 12.00 | 0.6 % | 4.00 | 3.63 / 4.01 / 4.34 / 4.34 (n 3) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 4a | 32 | 2000000 | 64 | 167.8 | 15 workers | 1991.0 (1971.0–2001.0) | 1978.9 | 3 | 12.06 | 0.6 % | 4.02 | 3.81 / 4.06 / 4.60 / 4.60 (n 3) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 4b | 32 | 2000000 | 64 | 381.5 | reference | 2429.0 (2413.0–2449.0) | 2402.1 | 7 | 26.91 | 1.1 % | 3.84 | 3.77 / 3.93 / 4.41 / 4.45 (n 7) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 4b | 32 | 2000000 | 64 | 381.5 | 15 workers | 2429.0 (2413.0–2439.0) | 2401.5 | 7 | 27.47 | 1.1 % | 3.92 | 3.81 / 3.89 / 4.52 / 5.35 (n 7) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 1 | 1024 | 2000000 | 64 | 1983.6 | reference | 1768.0 (1736.0–1784.0) | 1627.2 | 38 | 140.78 | 8.0 % | 3.70 | 3.62 / 3.77 / 3.95 / 4.39 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 1 | 1024 | 2000000 | 64 | 1983.6 | 15 workers | 1751.0 (1728.0–1807.0) | 1606.1 | 38 | 144.89 | 8.3 % | 3.81 | 3.72 / 3.86 / 4.27 / 5.02 (n 38) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 4a | 1024 | 2000000 | 64 | 2059.9 | reference | 2179.0 (2147.0–2204.0) | 2030.9 | 40 | 148.12 | 6.8 % | 3.70 | 3.64 / 3.76 / 4.05 / 4.35 (n 40) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 4a | 1024 | 2000000 | 64 | 2059.9 | 15 workers | 2172.0 (2129.0–2187.0) | 2019.4 | 40 | 152.56 | 7.0 % | 3.81 | 3.77 / 3.91 / 4.04 / 4.62 (n 40) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 4b | 1024 | 2000000 | 64 | 2273.6 | reference | 2604.0 (2582.0–2633.0) | 2441.7 | 44 | 162.32 | 6.2 % | 3.69 | 3.63 / 3.80 / 3.93 / 4.54 (n 44) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 4b | 1024 | 2000000 | 64 | 2273.6 | 15 workers | 2626.0 (2603.0–2640.0) | 2455.7 | 44 | 170.29 | 6.5 % | 3.87 | 3.71 / 3.82 / 3.97 / 4.52 (n 44) | 64.0 → 64.0 | 51.5 | 12.43 / 12.50 |
+| 1 | 65536 | 200000 | 64 | 12503.1 | reference | 1607.0 (1590.0–1613.0) | 590.4 | 280 | 1016.60 | 63.3 % | 3.63 | 3.59 / 3.72 / 3.94 / 4.50 (n 280) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| 1 | 65536 | 200000 | 64 | 12503.1 | 15 workers | 1610.0 (1576.0–1620.0) | 593.4 | 261 | 1016.62 | 63.1 % | 3.90 | 3.74 / 3.88 / 4.07 / 8.59 (n 261) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| 4a | 65536 | 200000 | 64 | 12510.7 | reference | 1663.0 (1649.0–1678.0) | 644.0 | 280 | 1019.05 | 61.3 % | 3.64 | 3.60 / 3.71 / 3.81 / 4.42 (n 280) | 64.0 → 64.0 | 51.0 | 12.56 / 13.00 |
+| 4a | 65536 | 200000 | 64 | 12510.7 | 15 workers | 1647.0 (1638.0–1668.0) | 624.3 | 261 | 1022.73 | 62.1 % | 3.92 | 3.67 / 3.87 / 4.01 / 8.87 (n 261) | 64.0 → 64.0 | 51.0 | 12.56 / 13.00 |
+| 4b | 65536 | 200000 | 64 | 12532.0 | reference | 1714.0 (1687.0–1735.0) | 691.9 | 280 | 1022.06 | 59.6 % | 3.65 | 3.59 / 3.80 / 3.91 / 5.01 (n 280) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| 4b | 65536 | 200000 | 64 | 12532.0 | 15 workers | 1676.0 (1648.0–1709.0) | 677.8 | 261 | 998.20 | 59.6 % | 3.82 | 3.60 / 3.77 / 3.90 / 6.27 (n 261) | 64.0 → 64.0 | 51.0 | 12.49 / 13.00 |
+| 1 | 32 | 2000000 | 512 | 91.6 | reference | 1556.0 (1539.0–1582.0) | 1556.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| 1 | 32 | 2000000 | 512 | 91.6 | 15 workers | 1537.0 (1525.0–1571.0) | 1537.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| 4a | 32 | 2000000 | 512 | 167.8 | reference | 1979.0 (1965.0–1995.0) | 1979.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| 4a | 32 | 2000000 | 512 | 167.8 | 15 workers | 1972.0 (1949.0–1991.0) | 1972.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| 4b | 32 | 2000000 | 512 | 381.5 | reference | 2412.0 (2409.0–2541.0) | 2412.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| 4b | 32 | 2000000 | 512 | 381.5 | 15 workers | 2402.0 (2382.0–2499.0) | 2402.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| 1 | 1024 | 2000000 | 512 | 1983.6 | reference | 1714.0 (1669.0–1794.0) | 1702.3 | 3 | 11.71 | 0.7 % | 3.90 | 3.74 / 3.97 / 4.43 / 4.43 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| 1 | 1024 | 2000000 | 512 | 1983.6 | 15 workers | 1632.0 (1625.0–1748.0) | 1620.0 | 3 | 12.03 | 0.7 % | 4.01 | 3.79 / 4.13 / 4.54 / 4.54 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| 4a | 1024 | 2000000 | 512 | 2059.9 | reference | 2092.0 (2061.0–2115.0) | 2076.5 | 4 | 15.48 | 0.7 % | 3.87 | 3.72 / 3.92 / 4.29 / 4.35 (n 4) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| 4a | 1024 | 2000000 | 512 | 2059.9 | 15 workers | 2093.0 (2077.0–2141.0) | 2077.1 | 4 | 15.93 | 0.8 % | 3.98 | 3.82 / 4.25 / 4.71 / 4.91 (n 4) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| 4b | 1024 | 2000000 | 512 | 2273.6 | reference | 2527.0 (2492.0–2571.0) | 2511.5 | 4 | 15.52 | 0.6 % | 3.88 | 3.70 / 3.87 / 4.28 / 4.39 (n 4) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| 4b | 1024 | 2000000 | 512 | 2273.6 | 15 workers | 2517.0 (2496.0–2540.0) | 2500.7 | 4 | 16.26 | 0.6 % | 4.07 | 3.79 / 4.03 / 4.46 / 4.62 (n 4) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| 1 | 65536 | 200000 | 512 | 12503.1 | reference | 723.0 (715.0–764.0) | 618.9 | 28 | 104.10 | 14.4 % | 3.72 | 3.66 / 3.76 / 3.94 / 4.26 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| 1 | 65536 | 200000 | 512 | 12503.1 | 15 workers | 719.0 (707.0–764.0) | 612.0 | 28 | 106.95 | 14.9 % | 3.82 | 3.74 / 3.88 / 4.09 / 4.47 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| 4a | 65536 | 200000 | 512 | 12510.7 | reference | 767.0 (761.0–781.0) | 662.9 | 28 | 104.14 | 13.6 % | 3.72 | 3.66 / 3.78 / 4.24 / 4.52 (n 28) | 512.0 → 512.0 | 499.0 | 12.56 / 13.00 |
+| 4a | 65536 | 200000 | 512 | 12510.7 | 15 workers | 767.0 (756.0–798.0) | 659.6 | 28 | 107.44 | 14.0 % | 3.84 | 3.74 / 3.88 / 4.36 / 4.72 (n 28) | 512.0 → 512.0 | 499.0 | 12.56 / 13.00 |
+| 4b | 65536 | 200000 | 512 | 12532.0 | reference | 817.0 (811.0–835.0) | 712.8 | 28 | 104.16 | 12.7 % | 3.72 | 3.63 / 3.75 / 3.99 / 4.28 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+| 4b | 65536 | 200000 | 512 | 12532.0 | 15 workers | 818.0 (810.0–843.0) | 708.5 | 28 | 109.48 | 13.4 % | 3.91 | 3.76 / 3.89 / 4.36 / 4.54 (n 28) | 512.0 → 512.0 | 499.0 | 12.49 / 13.00 |
+
+**Grid B4: rung 4 against rung 1, cell by cell**, as grid A4's.
+
+| buffer, B | iterations | heap | executor | collections: 1 / 4a / 4b | time in pauses, ms: 1 / 4a / 4b | mean pause, ms: 1 / 4a / 4b | mutator's own, ms: 1 / 4a / 4b | 4a − 1, ms (µs/it), derived | 4b − 4a, ms (µs/it), derived |
+|---:|---:|---|---|---|---|---|---|---:|---:|
+| 32 | 2000000 | 64 MiB | reference | 1 / 3 / 7 | 4.41 / 12.00 / 26.91 | 4.41 / 4.00 / 3.84 | 1557.6 / 1955.0 / 2402.1 | +397.4 (+0.199) | +447.1 (+0.224) |
+| 32 | 2000000 | 64 MiB | 15 workers | 1 / 3 / 7 | 4.36 / 12.06 / 27.47 | 4.36 / 4.02 / 3.92 | 1573.6 / 1978.9 / 2401.5 | +405.3 (+0.203) | +422.6 (+0.211) |
+| 1024 | 2000000 | 64 MiB | reference | 38 / 40 / 44 | 140.78 / 148.12 / 162.32 | 3.70 / 3.70 / 3.69 | 1627.2 / 2030.9 / 2441.7 | +403.7 (+0.202) | +410.8 (+0.205) |
+| 1024 | 2000000 | 64 MiB | 15 workers | 38 / 40 / 44 | 144.89 / 152.56 / 170.29 | 3.81 / 3.81 / 3.87 | 1606.1 / 2019.4 / 2455.7 | +413.3 (+0.207) | +436.3 (+0.218) |
+| 65536 | 200000 | 64 MiB | reference | 280 / 280 / 280 | 1016.60 / 1019.05 / 1022.06 | 3.63 / 3.64 / 3.65 | 590.4 / 644.0 / 691.9 | +53.6 (+0.268) | +48.0 (+0.240) |
+| 65536 | 200000 | 64 MiB | 15 workers | 261 / 261 / 261 | 1016.62 / 1022.73 / 998.20 | 3.90 / 3.92 / 3.82 | 593.4 / 624.3 / 677.8 | +30.9 (+0.154) | +53.5 (+0.268) |
+| 32 | 2000000 | 512 MiB | reference | 0 / 0 / 0 | 0.00 / 0.00 / 0.00 | - / - / - | 1556.0 / 1979.0 / 2412.0 | +423.0 (+0.211) | +433.0 (+0.216) |
+| 32 | 2000000 | 512 MiB | 15 workers | 0 / 0 / 0 | 0.00 / 0.00 / 0.00 | - / - / - | 1537.0 / 1972.0 / 2402.0 | +435.0 (+0.217) | +430.0 (+0.215) |
+| 1024 | 2000000 | 512 MiB | reference | 3 / 4 / 4 | 11.71 / 15.48 / 15.52 | 3.90 / 3.87 / 3.88 | 1702.3 / 2076.5 / 2511.5 | +374.2 (+0.187) | +435.0 (+0.217) |
+| 1024 | 2000000 | 512 MiB | 15 workers | 3 / 4 / 4 | 12.03 / 15.93 / 16.26 | 4.01 / 3.98 / 4.07 | 1620.0 / 2077.1 / 2500.7 | +457.1 (+0.229) | +423.7 (+0.212) |
+| 65536 | 200000 | 512 MiB | reference | 28 / 28 / 28 | 104.10 / 104.14 / 104.16 | 3.72 / 3.72 / 3.72 | 618.9 / 662.9 / 712.8 | +44.0 (+0.220) | +50.0 (+0.250) |
+| 65536 | 200000 | 512 MiB | 15 workers | 28 / 28 / 28 | 106.95 / 107.44 / 109.48 | 3.82 / 3.84 / 3.91 | 612.0 / 659.6 / 708.5 | +47.5 (+0.238) | +49.0 (+0.245) |
+
+**What grid B4 reads.**
+
+- **The mutator's own time**: 4a less rung 1 0.15 to 0.27 µs an iteration, 4b less 4a 0.21 to 0.27
+  (derived), in all twelve cells and executors; at 512 MiB the 32 B cells collect nothing in the
+  loop and read the same differences (0.21 and 0.22 µs; 0.22 and 0.22).
+- **Collections follow the words allocated**: at 64 MiB 1 / 3 / 7 at 32 B and 38 / 40 / 44 at 1 024
+  B (both executors), at 512 MiB 3 / 4 / 4 at 1 024 B; at 65 536 B the counts are equal (280 and 261
+  at 64 MiB, 28 at 512 MiB).
+- **The pause per collection does not move**: 3.63 to 4.07 ms (means) where a cell collects more
+  than once; rung 1's 4.41 and 4.36 ms at 32 B and 64 MiB is its one collection, the first of its
+  run, which WS-P8.0 found about 0.5 ms longer than the later ones.
+- **A held heap removes the threshold's edge**: at 64 MiB and 512 MiB 15 workers collect as often as
+  the reference executor at 32 and 1 024 B, for rung 1, 4a and 4b alike.
+
+### The census per sample: the stores a barrier sees, into a `Context` apart
+
+Counts only, from the measuring build `gc-census` (untimed, outside any hold: grid A4 and grid B4 at
+64 and at 512 MiB, three jobs, 04:32:49 to 04:40:10 on 2026-11-11), the loop's own: each sample's
+run less the same run at its base (none for rung 1, one iteration for 4a and 4b). **Every cell and
+executor reproduces the hand count**: the steps, the stores, the initialising stores, the byte
+accesses and the allocations by class to the third decimal, the loads above it by what refills the
+method cache after each collection (WS-P8.1a read about 500 loads a collection, the cache being
+emptied at every collection), equally in rung 1. Per form and buffer size, the lowest and highest
+over the heaps and executors (a remainder below 0.0005 an iteration prints as 0.000):
+
+| buffer, B | form | steps/it | stores/it (ref) | initialising/it | loads/it (ref): lowest – highest | units/it | objects/it | words/it |
+|---:|---|---|---|---:|---|---:|---:|---:|
+| 32 | rung 1 | 39.000 – 39.001 | 0.000 (0.000) | 0.000 | 32.001 (12.000) – 32.003 (12.002) | 2.000 | 1.000 | 6.000 |
+| 32 | 4a | 47.000 – 47.002 | 5.000 (3.000) | 3.000 | 52.000 (24.000) – 52.005 (24.004) | 2.000 | 2.000 | 11.000 |
+| 32 | 4b | 49.000 – 49.002 | 5.000 (2.000) | 14.000 | 67.000 (36.000) – 67.010 (36.008) | 2.000 | 3.000 | 25.000 |
+| 1024 | rung 1 | 39.001 – 39.002 | 0.000 (0.000) | 0.000 | 32.002 (12.002) – 32.040 (12.037) | 2.000 | 1.000 | 130.000 |
+| 1024 | 4a | 47.001 – 47.002 | 5.000 (3.000) | 3.000 | 52.002 (24.002) – 52.042 (24.039) | 2.000 | 2.000 | 135.000 |
+| 1024 | 4b | 49.001 – 49.002 | 5.000 (2.000) | 14.000 | 67.003 (36.002) – 67.048 (36.044) | 2.000 | 3.000 | 149.000 |
+| 65536 | rung 1 | 39.017 – 39.018 | 0.001 (0.000) | 0.000 | 32.084 (12.072) – 32.950 (12.884) | 2.000 | 1.000 | 8194.002 |
+| 65536 | 4a | 47.017 – 47.018 | 5.001 (3.000) | 3.000 | 52.086 (24.074) – 52.966 (24.898) | 2.000 | 2.000 | 8199.002 |
+| 65536 | 4b | 49.017 – 49.018 | 5.001 (2.000) | 14.000 | 67.085 (36.073) – 67.981 (36.911) | 2.000 | 3.000 | 8213.002 |
+
+**The stores a barrier sees, per iteration, by the census's class axis**, every cell and executor:
+into a `Context`, by its age at the store (`old`: it has survived a collection) and by the word the
+store overwrites; into a `BlockClosure`; into any other holder; the initialising stores by the
+holder's class; the objects and words allocated by class.
+
+| sample | buffer, B | heap | executor | stores/it | into a `Context`: old / young | its old word: imm / nil / ref | into `BlockClosure` | into other holders: old / young | initialising: `Context` / `BlockClosure` / other | allocated `Context`: objects (words) | `BlockClosure` | other |
+|---|---:|---|---|---:|---|---|---:|---|---|---|---|---|
+| 1 | 32 | today's rule | reference | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (6.000) |
+| 1 | 32 | today's rule | 15 workers | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (6.000) |
+| 4a | 32 | today's rule | reference | 5.000 | 4.628 / 0.372 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4a | 32 | today's rule | 15 workers | 5.000 | 4.628 / 0.372 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4b | 32 | today's rule | reference | 5.000 | 2.902 / 2.098 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4b | 32 | today's rule | 15 workers | 5.000 | 2.902 / 2.098 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 1 | 1024 | today's rule | reference | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (130.000) |
+| 1 | 1024 | today's rule | 15 workers | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (130.000) |
+| 4a | 1024 | today's rule | reference | 5.000 | 4.970 / 0.030 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4a | 1024 | today's rule | 15 workers | 5.000 | 4.970 / 0.030 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4b | 1024 | today's rule | reference | 5.000 | 2.984 / 2.016 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4b | 1024 | today's rule | 15 workers | 5.000 | 2.984 / 2.016 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 1 | 65536 | today's rule | reference | 0.001 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.001 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (8194.001) |
+| 1 | 65536 | today's rule | 15 workers | 0.001 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.001 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (8194.001) |
+| 4a | 65536 | today's rule | reference | 5.001 | 4.996 / 0.004 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.001 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4a | 65536 | today's rule | 15 workers | 5.001 | 4.997 / 0.003 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.001 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4b | 65536 | today's rule | reference | 5.001 | 2.997 / 2.003 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.001 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4b | 65536 | today's rule | 15 workers | 5.001 | 2.998 / 2.002 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.001 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 1 | 32 | 64 MiB | reference | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (6.000) |
+| 1 | 32 | 64 MiB | 15 workers | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (6.000) |
+| 4a | 32 | 64 MiB | reference | 5.000 | 3.466 / 1.534 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4a | 32 | 64 MiB | 15 workers | 5.000 | 3.466 / 1.534 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4b | 32 | 64 MiB | reference | 5.000 | 2.595 / 2.405 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4b | 32 | 64 MiB | 15 workers | 5.000 | 2.595 / 2.405 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 1 | 1024 | 64 MiB | reference | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (130.000) |
+| 1 | 1024 | 64 MiB | 15 workers | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (130.000) |
+| 4a | 1024 | 64 MiB | reference | 5.000 | 4.875 / 0.125 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4a | 1024 | 64 MiB | 15 workers | 5.000 | 4.875 / 0.125 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4b | 1024 | 64 MiB | reference | 5.000 | 2.932 / 2.068 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4b | 1024 | 64 MiB | 15 workers | 5.000 | 2.932 / 2.068 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 1 | 65536 | 64 MiB | reference | 0.001 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.001 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (8194.001) |
+| 1 | 65536 | 64 MiB | 15 workers | 0.001 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.001 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (8194.001) |
+| 4a | 65536 | 64 MiB | reference | 5.001 | 4.982 / 0.018 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.001 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4a | 65536 | 64 MiB | 15 workers | 5.001 | 4.981 / 0.019 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.001 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4b | 65536 | 64 MiB | reference | 5.001 | 2.989 / 2.011 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.001 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4b | 65536 | 64 MiB | 15 workers | 5.001 | 2.988 / 2.012 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.001 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 1 | 32 | 512 MiB | reference | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (6.000) |
+| 1 | 32 | 512 MiB | 15 workers | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (6.000) |
+| 4a | 32 | 512 MiB | reference | 5.000 | 0.000 / 5.000 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4a | 32 | 512 MiB | 15 workers | 5.000 | 0.000 / 5.000 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4b | 32 | 512 MiB | reference | 5.000 | 0.000 / 5.000 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 4b | 32 | 512 MiB | 15 workers | 5.000 | 0.000 / 5.000 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (6.000) |
+| 1 | 1024 | 512 MiB | reference | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (130.000) |
+| 1 | 1024 | 512 MiB | 15 workers | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (130.000) |
+| 4a | 1024 | 512 MiB | reference | 5.000 | 3.789 / 1.211 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4a | 1024 | 512 MiB | 15 workers | 5.000 | 3.789 / 1.211 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.000 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4b | 1024 | 512 MiB | reference | 5.000 | 2.342 / 2.658 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 4b | 1024 | 512 MiB | 15 workers | 5.000 | 2.342 / 2.658 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.000 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (130.000) |
+| 1 | 65536 | 512 MiB | reference | 0.001 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.001 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (8194.001) |
+| 1 | 65536 | 512 MiB | 15 workers | 0.001 | 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 | 0.000 / 0.001 | 0.000 / 0.000 / 0.000 | 0.000 (0.000) | 0.000 (0.000) | 1.000 (8194.001) |
+| 4a | 65536 | 512 MiB | reference | 5.001 | 4.825 / 0.175 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.001 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4a | 65536 | 512 MiB | 15 workers | 5.001 | 4.825 / 0.175 | 2.000 / 1.000 / 2.000 | 0.000 | 0.000 / 0.001 | 0.000 / 3.000 / 0.000 | 0.000 (0.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4b | 65536 | 512 MiB | reference | 5.001 | 2.895 / 2.105 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.001 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (8194.001) |
+| 4b | 65536 | 512 MiB | 15 workers | 5.001 | 2.895 / 2.105 | 3.000 / 1.000 / 1.000 | 0.000 | 0.000 / 0.001 | 11.000 / 3.000 / 0.000 | 1.000 (14.000) | 1.000 (5.000) | 1.000 (8194.001) |
+
+- **Every store a barrier sees is into a `Context`**, five an iteration in both forms; none goes
+  into a closure or into any other object (the remainders 0.001 at 65 536 B are the setup's, over
+  200 000 iterations, rung 1's too).
+- **4a's five go into the doit's one `Context`**, young until the loop's first collection and old
+  after it: old 4.63 of 5 at 32 B under today's rule, 4.97 at 1 024 B, 5.00 at 65 536 B; at 64 MiB
+  3.47 at 32 B (the first collection comes later); at 512 MiB young throughout at 32 B, where
+  nothing is collected. Their old words: two immediates (`checksum`, `i`), one `nil` (the closure
+  stored over the reset `step`), two references (the buffer over the last one, `nil` over the last
+  closure).
+- **4b's three into the doit's `Context` age as 4a's; its two into `add`'s `Context` of the
+  iteration are young** (that `Context` is allocated in the step before, and dies at `add`'s
+  return): old 2.90 of 5 at 32 B under today's rule, 2.98 at 1 024 B, 3.00 at 65 536 B. Old words:
+  three immediates (`checksum`, `i`, `add`'s `PC`), one `nil` (`step`), one reference (the buffer).
+- **The ages are the census build's own**: its collections fall where its own run's do, and that
+  build, slower, never finds today's rule `busy`, so at 15 workers its ages are the reference
+  executor's (the timed runs' threshold grows at 1 024 B and 65 536 B, grid A4's table).
+- **Initialising stores**: 4a three (the closure's own fill), 4b fourteen (eleven into `add`'s new
+  `Context`, three into the closure).
+- **Allocations by class**: 4a one `BlockClosure` (5 words) and no `Context` an iteration (its one
+  `Context` is in the base's iteration too), 4b one `Context` (14 words) and one `BlockClosure` (5);
+  the buffer in every form.
+
+### E step 3's derived figure, labelled so
+
+**Derived: the census's rate × the spike's tight-loop cost per operation; the spike's cheap forms
+are not resolved in an interpreter (WS-P8.3, section 9).** As WS-P8.1a's table: per sample, the
+census's stores a barrier sees and its loads per second of the mutator's own time (the median over
+H1's and H2's timed runs of elapsed less pauses), times WS-P8.3's tight-loop Δ per store or load at
+layout L0 on performance cores, form by form and state by state, never blended: each column is the
+state as if every store (or access) were in it. In µs of barrier time per second of the mutator's
+own time, beside the sample's time in pauses per second of it. The two columns before the last pair
+use the census's own split of the stores, labelled so. **The last pair is this slice's**: the stores
+into a `Context` per second, and the kind table's figure with every store into a `Context` taking
+the L1 holder's path (ADR-030 D.1's routing, its one exception to the global route) and every other
+store the global holder's. Initialising stores are apart and in no column (4a three, 4b fourteen an
+iteration).
+
+| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | F clear (`f-off`) | F set, no record (`f-imm`) | F set, record (`f-rec`) | FI clear (`fi-off`) | FI set, old immediate (`fi-imm`) | FI set, record (`fi-rec`) | K, holder L1 (`k-l1`) | K, holder global (`k-global`) | C clear (`c-off`) | C set, not selected (`c-on`) | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) | stores into a `Context`/s | K, ADR-030 D.1's routing (a store into a `Context` `k-l1`, every other `k-global`) |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 32 | today's rule | reference | 1535.2 | 17.4 | 9.510e1 | 4.169e7 | 2.606e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 3158.1 | 6178.2 | 0.1 | 0.0 | 3.257e0 | 0.1 |
+| 1 | 32 | today's rule | 15 workers | 1535.1 | 17.6 | 9.511e1 | 4.169e7 | 2.606e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 3158.3 | 6178.6 | 0.1 | 0.0 | 3.257e0 | 0.1 |
+| 4a | 32 | today's rule | reference | 1947.2 | 25.0 | 5.136e6 | 5.341e7 | 2.054e6 | 190.0 | 4488.5 | 16254.3 | 138.7 | 1561.2 | 16562.4 | 796.0 | 4432.1 | 4662.4 | 8522.7 | 9194.8 | 4432.0 | 5.136e6 | 796.1 |
+| 4a | 32 | today's rule | 15 workers | 1951.4 | 25.3 | 5.125e6 | 5.330e7 | 2.050e6 | 189.6 | 4478.9 | 16219.5 | 138.4 | 1557.9 | 16526.9 | 794.3 | 4422.6 | 4652.4 | 8504.4 | 9175.1 | 4422.5 | 5.125e6 | 794.4 |
+| 4b | 32 | today's rule | reference | 2382.0 | 47.4 | 4.198e6 | 5.626e7 | 1.679e6 | 155.3 | 3669.2 | 13287.1 | 113.3 | 1276.2 | 13539.0 | 650.7 | 3623.0 | 4680.6 | 8718.0 | 5592.7 | 3623.0 | 4.198e6 | 650.8 |
+| 4b | 32 | today's rule | 15 workers | 2362.3 | 47.9 | 4.233e6 | 5.673e7 | 1.693e6 | 156.6 | 3699.8 | 13398.0 | 114.3 | 1286.9 | 13652.0 | 656.1 | 3653.2 | 4719.6 | 8790.8 | 5639.4 | 3653.2 | 4.233e6 | 656.2 |
+| 1 | 1024 | today's rule | reference | 1606.1 | 355.9 | 1.102e2 | 3.990e7 | 2.490e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.4 | 0.0 | 0.1 | 3021.9 | 5911.8 | 0.1 | 0.0 | 3.736e0 | 0.1 |
+| 1 | 1024 | today's rule | 15 workers | 1609.9 | 65.7 | 1.099e2 | 3.980e7 | 2.485e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.4 | 0.0 | 0.1 | 3014.8 | 5897.9 | 0.1 | 0.0 | 3.727e0 | 0.1 |
+| 4a | 1024 | today's rule | reference | 2022.7 | 294.1 | 4.944e6 | 5.146e7 | 1.978e6 | 182.9 | 4321.1 | 15647.8 | 133.5 | 1503.0 | 15944.5 | 766.3 | 4266.7 | 4491.0 | 8209.8 | 8851.7 | 4266.6 | 4.944e6 | 766.4 |
+| 4a | 1024 | today's rule | 15 workers | 2011.3 | 104.6 | 4.972e6 | 5.175e7 | 1.989e6 | 184.0 | 4345.6 | 15736.5 | 134.2 | 1511.5 | 16034.9 | 770.7 | 4290.9 | 4516.5 | 8256.3 | 8901.9 | 4290.8 | 4.972e6 | 770.7 |
+| 4b | 1024 | today's rule | reference | 2445.4 | 269.1 | 4.089e6 | 5.483e7 | 1.636e6 | 151.3 | 3574.1 | 12942.7 | 110.4 | 1243.2 | 13188.0 | 633.8 | 3529.1 | 4561.4 | 8496.3 | 5447.8 | 3529.0 | 4.089e6 | 633.9 |
+| 4b | 1024 | today's rule | 15 workers | 2451.7 | 95.5 | 4.079e6 | 5.469e7 | 1.632e6 | 150.9 | 3564.9 | 12909.4 | 110.1 | 1240.0 | 13154.1 | 632.2 | 3520.0 | 4549.7 | 8474.5 | 5433.8 | 3520.0 | 4.079e6 | 632.3 |
+| 1 | 65536 | today's rule | reference | 584.5 | 2394.1 | 3.028e2 | 1.128e7 | 6.845e5 | 0.0 | 0.3 | 1.0 | 0.0 | 0.1 | 1.0 | 0.0 | 0.3 | 851.9 | 1667.9 | 0.3 | 0.1 | 1.027e1 | 0.3 |
+| 1 | 65536 | today's rule | 15 workers | 582.6 | 875.5 | 2.969e2 | 1.110e7 | 6.866e5 | 0.0 | 0.3 | 0.9 | 0.0 | 0.1 | 1.0 | 0.0 | 0.3 | 840.3 | 1644.2 | 0.3 | 0.1 | 1.030e1 | 0.2 |
+| 4a | 65536 | today's rule | reference | 639.2 | 2196.4 | 1.565e6 | 1.657e7 | 6.259e5 | 57.9 | 1367.7 | 4952.7 | 42.3 | 475.7 | 5046.6 | 242.5 | 1350.4 | 1441.2 | 2638.3 | 2801.4 | 1350.3 | 1.565e6 | 242.7 |
+| 4a | 65536 | today's rule | 15 workers | 631.5 | 820.0 | 1.584e6 | 1.658e7 | 6.335e5 | 58.6 | 1384.2 | 5012.4 | 42.8 | 481.4 | 5107.5 | 245.5 | 1366.7 | 1445.1 | 2643.0 | 2835.3 | 1366.6 | 1.583e6 | 245.7 |
+| 4b | 65536 | today's rule | reference | 678.5 | 2059.6 | 1.474e6 | 2.004e7 | 5.896e5 | 54.5 | 1288.3 | 4665.3 | 39.8 | 448.1 | 4753.8 | 228.5 | 1272.1 | 1663.0 | 3100.4 | 1963.6 | 1271.9 | 1.474e6 | 228.7 |
+| 4b | 65536 | today's rule | 15 workers | 681.9 | 773.1 | 1.467e6 | 1.976e7 | 5.867e5 | 54.3 | 1282.0 | 4642.5 | 39.6 | 445.9 | 4730.5 | 227.4 | 1265.9 | 1642.1 | 3059.6 | 1954.0 | 1265.7 | 1.467e6 | 227.5 |
+| 1 | 32 | 64 MiB | reference | 1557.6 | 2.8 | 9.117e1 | 4.109e7 | 2.568e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 3112.7 | 6089.2 | 0.1 | 0.0 | 3.210e0 | 0.1 |
+| 1 | 32 | 64 MiB | 15 workers | 1573.6 | 2.8 | 9.024e1 | 4.067e7 | 2.542e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 3080.9 | 6027.1 | 0.1 | 0.0 | 3.177e0 | 0.1 |
+| 4a | 32 | 64 MiB | reference | 1955.2 | 6.1 | 5.115e6 | 5.319e7 | 2.046e6 | 189.2 | 4470.2 | 16187.7 | 138.1 | 1554.8 | 16494.6 | 792.8 | 4413.9 | 4643.2 | 8487.4 | 9157.1 | 4413.9 | 5.115e6 | 792.8 |
+| 4a | 32 | 64 MiB | 15 workers | 1978.9 | 6.1 | 5.053e6 | 5.256e7 | 2.021e6 | 187.0 | 4416.6 | 15993.8 | 136.4 | 1536.2 | 16297.0 | 783.3 | 4361.0 | 4587.6 | 8385.8 | 9047.5 | 4361.0 | 5.053e6 | 783.3 |
+| 4b | 32 | 64 MiB | reference | 2402.4 | 11.2 | 4.163e6 | 5.578e7 | 1.665e6 | 154.0 | 3638.0 | 13174.3 | 112.4 | 1265.4 | 13424.1 | 645.2 | 3592.2 | 4640.5 | 8643.3 | 5545.3 | 3592.2 | 4.162e6 | 645.2 |
+| 4b | 32 | 64 MiB | 15 workers | 2401.6 | 11.4 | 4.164e6 | 5.580e7 | 1.666e6 | 154.1 | 3639.2 | 13178.7 | 112.4 | 1265.8 | 13428.6 | 645.4 | 3593.4 | 4642.0 | 8646.2 | 5547.1 | 3593.4 | 4.164e6 | 645.4 |
+| 1 | 1024 | 64 MiB | reference | 1625.2 | 86.6 | 1.034e2 | 3.939e7 | 2.461e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 2984.0 | 5837.5 | 0.1 | 0.0 | 3.692e0 | 0.1 |
+| 1 | 1024 | 64 MiB | 15 workers | 1608.3 | 90.1 | 1.045e2 | 3.981e7 | 2.487e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 3015.4 | 5898.9 | 0.1 | 0.0 | 3.731e0 | 0.1 |
+| 4a | 1024 | 64 MiB | reference | 2029.8 | 73.0 | 4.927e6 | 5.125e7 | 1.971e6 | 182.3 | 4306.0 | 15593.2 | 133.0 | 1497.7 | 15888.8 | 763.6 | 4251.8 | 4473.2 | 8176.9 | 8820.8 | 4251.7 | 4.927e6 | 763.7 |
+| 4a | 1024 | 64 MiB | 15 workers | 2017.0 | 75.6 | 4.958e6 | 5.157e7 | 1.983e6 | 183.4 | 4333.3 | 15691.9 | 133.9 | 1507.2 | 15989.4 | 768.5 | 4278.7 | 4501.6 | 8228.7 | 8876.7 | 4278.7 | 4.958e6 | 768.5 |
+| 4b | 1024 | 64 MiB | reference | 2442.6 | 66.5 | 4.094e6 | 5.487e7 | 1.638e6 | 151.5 | 3578.1 | 12957.5 | 110.5 | 1244.6 | 13203.1 | 634.6 | 3533.1 | 4564.6 | 8502.1 | 5454.0 | 3533.1 | 4.094e6 | 634.6 |
+| 4b | 1024 | 64 MiB | 15 workers | 2455.7 | 69.3 | 4.072e6 | 5.458e7 | 1.629e6 | 150.7 | 3559.1 | 12888.6 | 109.9 | 1238.0 | 13132.9 | 631.2 | 3514.3 | 4540.4 | 8456.8 | 5425.0 | 3514.3 | 4.072e6 | 631.2 |
+| 1 | 65536 | 64 MiB | reference | 590.2 | 1722.3 | 2.999e2 | 1.108e7 | 6.778e5 | 0.0 | 0.3 | 0.9 | 0.0 | 0.1 | 1.0 | 0.0 | 0.3 | 837.6 | 1639.5 | 0.3 | 0.1 | 1.017e1 | 0.3 |
+| 1 | 65536 | 64 MiB | 15 workers | 585.5 | 1736.2 | 3.023e2 | 1.115e7 | 6.832e5 | 0.0 | 0.3 | 1.0 | 0.0 | 0.1 | 1.0 | 0.0 | 0.3 | 843.3 | 1650.5 | 0.3 | 0.1 | 1.025e1 | 0.3 |
+| 4a | 65536 | 64 MiB | reference | 644.0 | 1582.5 | 1.553e6 | 1.637e7 | 6.212e5 | 57.5 | 1357.5 | 4915.8 | 41.9 | 472.2 | 5009.0 | 240.7 | 1340.4 | 1424.9 | 2607.4 | 2780.6 | 1340.2 | 1.553e6 | 240.9 |
+| 4a | 65536 | 64 MiB | 15 workers | 626.7 | 1632.0 | 1.596e6 | 1.681e7 | 6.384e5 | 59.1 | 1394.9 | 5051.4 | 43.1 | 485.2 | 5147.1 | 247.4 | 1377.4 | 1463.2 | 2677.2 | 2857.3 | 1377.2 | 1.596e6 | 247.6 |
+| 4b | 65536 | 64 MiB | reference | 684.4 | 1493.4 | 1.461e6 | 1.979e7 | 5.846e5 | 54.1 | 1277.3 | 4625.5 | 39.5 | 444.3 | 4713.2 | 226.5 | 1261.2 | 1643.4 | 3063.2 | 1946.9 | 1261.1 | 1.461e6 | 226.7 |
+| 4b | 65536 | 64 MiB | 15 workers | 674.3 | 1480.4 | 1.483e6 | 2.007e7 | 5.933e5 | 54.9 | 1296.5 | 4694.9 | 40.1 | 450.9 | 4783.9 | 229.9 | 1280.2 | 1667.1 | 3107.1 | 1976.1 | 1280.0 | 1.483e6 | 230.1 |
+| 1 | 32 | 512 MiB | reference | 1556.0 | 0.0 | 1.864e1 | 4.113e7 | 2.571e6 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 3115.7 | 6095.2 | 0.0 | 0.0 | 6.427e-1 | 0.0 |
+| 1 | 32 | 512 MiB | 15 workers | 1537.0 | 0.0 | 1.887e1 | 4.164e7 | 2.602e6 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 3154.3 | 6170.6 | 0.0 | 0.0 | 6.506e-1 | 0.0 |
+| 4a | 32 | 512 MiB | reference | 1979.0 | 0.0 | 5.053e6 | 5.255e7 | 2.021e6 | 187.0 | 4416.4 | 15993.0 | 136.4 | 1536.1 | 16296.2 | 783.2 | 4360.8 | 4587.2 | 8385.1 | 9047.0 | 4360.8 | 5.053e6 | 783.2 |
+| 4a | 32 | 512 MiB | 15 workers | 1972.0 | 0.0 | 5.071e6 | 5.274e7 | 2.028e6 | 187.6 | 4432.1 | 16049.7 | 136.9 | 1541.6 | 16354.0 | 786.0 | 4376.3 | 4603.5 | 8414.9 | 9079.1 | 4376.3 | 5.071e6 | 786.0 |
+| 4b | 32 | 512 MiB | reference | 2412.0 | 0.0 | 4.146e6 | 5.556e7 | 1.658e6 | 153.4 | 3623.6 | 13121.9 | 111.9 | 1260.4 | 13370.7 | 642.6 | 3578.0 | 4621.9 | 8608.7 | 5523.2 | 3577.9 | 4.146e6 | 642.6 |
+| 4b | 32 | 512 MiB | 15 workers | 2402.0 | 0.0 | 4.163e6 | 5.579e7 | 1.665e6 | 154.0 | 3638.6 | 13176.6 | 112.4 | 1265.6 | 13426.4 | 645.3 | 3592.8 | 4641.2 | 8644.5 | 5546.2 | 3592.8 | 4.163e6 | 645.3 |
+| 1 | 1024 | 512 MiB | reference | 1702.4 | 6.9 | 8.576e1 | 3.760e7 | 2.350e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 2848.0 | 5571.4 | 0.1 | 0.0 | 2.937e0 | 0.1 |
+| 1 | 1024 | 512 MiB | 15 workers | 1619.8 | 7.4 | 9.013e1 | 3.951e7 | 2.469e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 2993.2 | 5855.4 | 0.1 | 0.0 | 3.087e0 | 0.1 |
+| 4a | 1024 | 512 MiB | reference | 2076.7 | 7.5 | 4.815e6 | 5.008e7 | 1.926e6 | 178.2 | 4208.7 | 15240.8 | 130.0 | 1463.9 | 15529.7 | 746.4 | 4155.7 | 4371.5 | 7990.9 | 8621.5 | 4155.7 | 4.815e6 | 746.4 |
+| 4a | 1024 | 512 MiB | 15 workers | 2077.2 | 7.7 | 4.814e6 | 5.007e7 | 1.926e6 | 178.1 | 4207.6 | 15236.9 | 130.0 | 1463.5 | 15525.8 | 746.2 | 4154.6 | 4370.4 | 7988.9 | 8619.3 | 4154.6 | 4.814e6 | 746.2 |
+| 4b | 1024 | 512 MiB | reference | 2511.6 | 6.2 | 3.982e6 | 5.335e7 | 1.593e6 | 147.3 | 3479.9 | 12601.8 | 107.5 | 1210.4 | 12840.7 | 617.2 | 3436.1 | 4438.8 | 8267.6 | 5304.3 | 3436.1 | 3.982e6 | 617.2 |
+| 4b | 1024 | 512 MiB | 15 workers | 2500.7 | 6.5 | 3.999e6 | 5.359e7 | 1.600e6 | 148.0 | 3495.0 | 12656.5 | 108.0 | 1215.7 | 12896.4 | 619.8 | 3451.0 | 4458.0 | 8303.5 | 5327.3 | 3451.0 | 3.999e6 | 619.9 |
+| 1 | 65536 | 512 MiB | reference | 618.9 | 168.2 | 2.650e2 | 1.037e7 | 6.464e5 | 0.0 | 0.2 | 0.8 | 0.0 | 0.1 | 0.9 | 0.0 | 0.2 | 785.3 | 1536.2 | 0.3 | 0.1 | 9.695e0 | 0.2 |
+| 1 | 65536 | 512 MiB | 15 workers | 612.6 | 174.6 | 2.677e2 | 1.047e7 | 6.530e5 | 0.0 | 0.2 | 0.8 | 0.0 | 0.1 | 0.9 | 0.0 | 0.2 | 793.3 | 1552.0 | 0.3 | 0.1 | 9.794e0 | 0.2 |
+| 4a | 65536 | 512 MiB | reference | 662.7 | 157.2 | 1.509e6 | 1.572e7 | 6.037e5 | 55.8 | 1319.2 | 4777.0 | 40.8 | 458.8 | 4867.6 | 233.9 | 1302.5 | 1371.8 | 2507.8 | 2702.1 | 1302.4 | 1.509e6 | 234.1 |
+| 4a | 65536 | 512 MiB | 15 workers | 659.1 | 163.0 | 1.517e6 | 1.580e7 | 6.069e5 | 56.1 | 1326.2 | 4802.5 | 41.0 | 461.3 | 4893.6 | 235.2 | 1309.5 | 1379.1 | 2521.2 | 2716.5 | 1309.3 | 1.517e6 | 235.4 |
+| 4b | 65536 | 512 MiB | reference | 712.7 | 146.2 | 1.403e6 | 1.883e7 | 5.613e5 | 51.9 | 1226.6 | 4441.8 | 37.9 | 426.6 | 4526.0 | 217.5 | 1211.1 | 1566.0 | 2916.9 | 1869.5 | 1211.0 | 1.403e6 | 217.7 |
+| 4b | 65536 | 512 MiB | 15 workers | 710.3 | 154.1 | 1.408e6 | 1.889e7 | 5.632e5 | 52.1 | 1230.7 | 4456.8 | 38.0 | 428.1 | 4541.3 | 218.3 | 1215.2 | 1571.2 | 2926.8 | 1875.9 | 1215.1 | 1.408e6 | 218.4 |
+
+- **The stores a barrier sees, per second of the mutator's own time**: 4a 4.81 to 5.14 million at 32
+  and 1 024 B and 1.51 to 1.60 million at 65 536 B, 4b 3.98 to 4.23 and 1.40 to 1.48 million; every
+  one into a `Context` (rung 1: none but the setup's remainder).
+- **The kind table (K)**: with every store into a `Context` on the L1 holder's path (D.1's routing)
+  746 to 796 µs a second for 4a at 32 and 1 024 B and 234 to 248 at 65 536 B, 617 to 656 and 218 to
+  230 for 4b; by the census's region alone, where a `Context`, tagged as the runtime's, counts as a
+  global holder, 4 155 to 4 432 and 1 302 to 1 377 for 4a, 3 436 to 3 653 and 1 211 to 1 280 for 4b.
+- **The flag forms (F, FI)**: F clear 178 to 190 µs a second for 4a and 147 to 157 for 4b at 32 and
+  1 024 B; F set with a record 15 237 to 16 254 and 12 602 to 13 398; by the census's old words (a
+  store over a reference with a record, over an immediate or `nil` without) 8 619 to 9 195 and 5 304
+  to 5 639, two of 4a's five stores and one of 4b's overwriting a reference.
+- **The form that tests every physical access (C)**: clear 4 370 to 4 662 µs a second for 4a and
+  4 439 to 4 720 for 4b at 32 and 1 024 B, set 7 989 to 8 523 and 8 268 to 8 791.
+- **Beside them the pauses**: 0 to 294 ms a second of the mutator's own time at 32 and 1 024 B, 146
+  to 2 196 at 65 536 B (4a and 4b), rung 1's same cells 0 to 356 and 168 to 2 394.
+
+**What rung 4 cannot say** (the brief's point 6):
+
+- *Level one's yield and what a mark-region collector would pin*: no prototype of either exists.
+  What the census shows is where each `Context` and closure dies, by construction and by its counts:
+  4a's one `Context` is allocated at the first iteration and lives the whole loop (no `Context` is
+  allocated after it: the census counts none an iteration), aged by the first loop collection; each
+  closure is unreachable once the next iteration's first statement resets `step` (`step := nil` over
+  it, a store the census counts), so it dies within its iteration. 4b's `Context` and closure of an
+  iteration die at `add`'s return: one `Context` and one closure an iteration in the census, none of
+  them in any later collection's copy (the copy's hand count holds without them, but for the running
+  iteration's own `Context` at the inner closure's allocation).
+- *Escapes*: nothing here escapes; a block that outlives its frame is a later rung's property.
+- *What a stale stack slot retains in other programs*: the slot that keeps 4a's first buffer alive
+  is a property of today's runtime that this sample happens to show (one buffer, by construction);
+  how much such slots retain elsewhere is not read.
+
+**What this does and does not say.** It says, for today's stop-the-world copying collector and
+interpreter on the release machine and these samples only:
+
+- **The instruments count what they were built to count**: the census reproduces both forms' hand
+  counts (J.3, now a test; one line's label corrected after its first run, no count), and every loop
+  collection `gc-log` recorded in rung 4's loops, 11 929 of them over the smoke and the two holds,
+  copied exactly the words counted by hand before any of them was read.
+- **Real blocks move the barrier's side, not the pause's**: rung 1 stores nothing into the heap; 4a
+  and 4b store five words an iteration that a barrier sees, every one of them into a `Context` —
+  4a's into the doit's one `Context`, old after the first loop collection, 4b's three into the
+  doit's (old likewise) and two into `add`'s `Context` of the iteration, young —, beside three and
+  fourteen initialising stores. The pause per collection stays rung 1's (3.6 to 4.1 ms), the
+  collections follow the words allocated, and the copy grows by 97 to 8 285 words of 1.63 million.
+- **What the mutator pays for them** (derived): 0.15 to 0.27 µs an iteration for 4a's closure and
+  its frame's temporaries in the heap, 0.20 to 0.27 µs for 4b's `Context` an iteration, in every
+  cell of both grids, collected or not.
+- **A finding of today's runtime**: materialising a frame copies its temporaries into the `Context`
+  and leaves the frame's stack slots as they were, and the process's trace still reads them; so 4a
+  keeps iteration 1's buffer alive for the whole loop, copied by every collection (it is in the
+  copy's hand count: b words of 4a's difference). Not changed here.
+- **E step 3's derived figure, per sample and form and state**, labelled so, now also with every
+  store into a `Context` on the L1 holder's path (ADR-030 D.1's routing).
+
+It does not say:
+
+- **What a barrier costs in this interpreter**, nor the share of time in a cycle (as WS-P8.1a): the
+  derived figure multiplies tight-loop costs an interpreter does not resolve.
+- **Level one's yield or what a mark-region collector would pin** (the paragraph above): no
+  prototype of either exists; the census shows where the `Context`s and closures die.
+- **Escapes**: nothing escapes here; a block that outlives its frame is a later rung's property.
+- **How much stale stack slots retain in other programs**: this sample shows one buffer, by
+  construction; nothing here reads the effect elsewhere.
+- **Anything at 2 or 4 or 8 workers, on x86-64, at two layouts, or of the allocation census** (death
+  point, site): not this slice's.
+- **A verdict, a limit or an aggregate**: none is formed; rung 4's status stays not counted (D89's
+  default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
+
 ## Commands
 
 ```
@@ -29689,6 +30365,12 @@ CARGO_TARGET_DIR=<dir>/target-log cargo build --release -p manytalk --features g
 <gc_costs> --only ladder --grid b3 --runs 5 --log-runs 3 …
 <gc_costs> --only ladder --grid a3 --census-only on --manytalk-census <gc-census> \
     --timed <a3's output>,<b3's output> …   # and --grid b3 --limits 64, --limits 512
+# Rung 4 (ADR-031 H row 4; slice WS-P8.0c), one hold a grid, then the census outside any hold:
+<gc_costs> --only ladder --grid a4 --runs 5 --log-runs 3 --manytalk <shipped> \
+    --manytalk-log <gc-log> --image <image>
+<gc_costs> --only ladder --grid b4 --runs 5 --log-runs 3 …
+<gc_costs> --only ladder --grid a4 --census-only on --manytalk-census <gc-census> \
+    --timed <a4's output>,<b4's output> …   # and --grid b4 --limits 64, --limits 512
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
