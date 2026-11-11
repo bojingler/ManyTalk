@@ -24,10 +24,10 @@
 //! step 2 the leader of a collection first wakes the heap's parked copy threads its seats need
 //! beyond the stopped workers, so that their wake overlaps the stop; in step 3 every stopped worker
 //! looks at the job slot between its looks at `released` — a `PARKED` one in its safepoint's spin
-//! (`Heap::park_if_requested`), a `HELD` one in its managed wait's spin ([`WorkerSlot::wake_helping`],
-//! its thread unparked by the leader so that it does not sleep out its idle slice) — and takes a
-//! seat when one is left, copying with the leader until the copy ends; the copy never waits for a
-//! seat to be taken. A look without a job costs two relaxed loads of the slot's line, inside a stop
+//! (`Heap::park_if_requested`), a `HELD` one in its managed wait's spin
+//! ([`WorkerSlot::wake_helping`], its thread unparked by the leader so that it does not sleep out
+//! its idle slice) — and takes a seat when one is left, copying with the leader until the copy
+//! ends; the copy never waits for a seat to be taken. A look without a job costs two relaxed loads of the slot's line, inside a stop
 //! only: nothing on a mutator's path (A.1).
 //!
 //! # Lending roots

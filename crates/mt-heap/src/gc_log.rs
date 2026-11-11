@@ -1,18 +1,19 @@
 //! The measuring feature `gc-log` (ADR-031 I.1, J.1; slice WS-P8.0; never shipped): one record per
 //! collection, nothing per allocation, written as the command returns under `MANYTALK_GC_LOG`.
 //! `gc_costs --only ladder` (`crates/mt-conformance/benches/gc_costs.rs`) reads it to get what
-//! `RuntimeDiagnostics collections` cannot say (ADR-031 I.1): that protocol's `lastLiveWords` is
-//! the to-space's carved top, a whole number of copy chunks, and it has neither the threshold nor
-//! the words allocated.
+//! `RuntimeDiagnostics collections` cannot say (ADR-031 I.1): that protocol's `lastLiveWords` was
+//! the to-space's carved top, a whole number of copy chunks, until slice WS-R1P.1 made it the
+//! copied words (ADR-032 C.3), and it has neither the threshold nor the words allocated.
 //!
 //! Timing is never read from this build: elapsed times and the totals of a run come from the
 //! shipped binary, this one's runs being separate (ADR-031 J.1). A collection's pause in a record
 //! is the same `Instant` span that [`crate::GcStats::last_pause`] reports, and the record is
 //! written after it is taken.
 //!
-//! The default build compiles none of this: the collector's two call sites and the copier's
-//! counter are `#[cfg(feature = "gc-log")]`, and the machine code of a build without it is byte
-//! for byte the same (`__TEXT,__text`, ADR-029 H.3's check).
+//! The default build compiles none of this: the collector's call sites and the parallel copy's
+//! clock are `#[cfg(feature = "gc-log")]`, and the machine code of a build without it is byte for
+//! byte the same (`__TEXT,__text`, ADR-029 H.3's check); since slice WS-R1P.1 the copied words are
+//! counted in every build, the threshold reading them (ADR-032 C.3).
 
 use std::cell::Cell;
 use std::io::Write;

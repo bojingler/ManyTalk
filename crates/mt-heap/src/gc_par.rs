@@ -568,6 +568,11 @@ mod imp {
         lane_chunk_words: usize,
         /// A label's chunk: the serial copy chunk.
         label_chunk_words: usize,
+        /// The slots a pointer object is scanned in at a time: [`PIECE`] with helpers; with none,
+        /// the whole body, so that the one-thread setting scans as the serial copy scans — each
+        /// object's slots in place, in copy order — and lays the heap out as it did (the image's
+        /// save and load; the reference executor below the copy threads' mark).
+        piece: usize,
         /// Under a heap limit (ADR-031 J.2), the chunk tails the copy may still leave
         /// (`Copier::chunk_for`), shared by the threads (A.4).
         tail_budget: Option<AtomicUsize>,
@@ -867,7 +872,7 @@ mod imp {
                         let total = shape.total_words();
                         if matches!(shape.format, Format::Pointers | Format::CompiledCode) {
                             let (b, e) = (at + shape.body_offset, at + total);
-                            if e - b > PIECE {
+                            if e - b > self.piece {
                                 lane.work.push(Work::Slots(b, e));
                             } else {
                                 self.forward(lane, b, e);
@@ -877,9 +882,9 @@ mod imp {
                     }
                 }
                 Work::Slots(b, e) => {
-                    if e - b > PIECE {
-                        lane.work.push(Work::Slots(b + PIECE, e));
-                        self.forward(lane, b, b + PIECE);
+                    if e - b > self.piece {
+                        lane.work.push(Work::Slots(b + self.piece, e));
+                        self.forward(lane, b, b + self.piece);
                     } else {
                         self.forward(lane, b, e);
                     }
@@ -1505,6 +1510,7 @@ mod imp {
                 labels,
                 lane_chunk_words: super::lane_chunk_words(serial_chunk, threads, live),
                 label_chunk_words: serial_chunk,
+                piece: if threads > 1 { PIECE } else { usize::MAX },
                 tail_budget,
                 old_ids,
                 nil: AtomicU64::new(0),

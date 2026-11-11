@@ -176,8 +176,9 @@ use crate::space::{ChunkTable, Shape, Space, View};
 /// for every copy of a heap. `manytalk` accepts `--gc-threads 0` only then.
 pub const COPIER_ORACLE: bool = cfg!(feature = "copier-oracle");
 
-/// The live words past which a heap creates its copy threads, by default (ADR-032 B.4: 32 MiB, about
-/// 11 ms of serial copy at 0.33 ms per MB; a judgement): [`HeapConfig::copy_threads_at_live_words`].
+/// The live words past which a heap creates its copy threads, by default (ADR-032 B.4: 32 MiB,
+/// about 11 ms of serial copy at 0.33 ms per MB; a judgement):
+/// [`HeapConfig::copy_threads_at_live_words`].
 pub const COPY_THREADS_AT_LIVE_WORDS: usize = (32 << 20) / 8;
 
 #[cfg(target_endian = "big")]
@@ -246,9 +247,9 @@ pub struct HeapConfig {
     pub limit_words: Option<usize>,
     /// The threads a collection copies with, the leader included (ADR-032 B, D.6; slice WS-R1P.1):
     /// the stopped workers take its seats first, then the heap's copy threads. 1 by default —
-    /// the copy's one-thread setting, no helper —; `manytalk`'s session fills it from `--gc-threads`
-    /// or `MANYTALK_GC_THREADS`, by default ADR-032 D.6's value for the machine, until slice
-    /// WS-R1P.4's count-up chooses it per collection. Clamped to [`MAX_COPY_THREADS`]. An image's
+    /// the copy's one-thread setting, no helper —; `manytalk`'s session fills it from
+    /// `--gc-threads` or `MANYTALK_GC_THREADS`, by default ADR-032 D.6's value for the machine,
+    /// until slice WS-R1P.4's count-up chooses it per collection. Clamped to [`MAX_COPY_THREADS`]. An image's
     /// save and its load copy at one thread whatever it says (A.2). 0 selects the serial copy, the
     /// collector's oracle, for every copy of the heap where the oracle is compiled (the tests, the
     /// measuring feature `copier-oracle`; [`COPIER_ORACLE`]), and counts as 1 elsewhere.

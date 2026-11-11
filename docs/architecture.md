@@ -303,10 +303,13 @@ levers that short futures need:
 - *Pools.* `--secondary-pool N` adds a second pool with workers of its own (`Task execute:on:
   #secondary`, §6.6).
 
-*A concurrent collector is designed (ADR-030, parked by D84 beside an alternative, ADR-030A; the collector work stream R, not built):
-beside the stop-the-world collector described below, a non-moving one with a level one in an
-execution context and a global, partial level two, recycling garbage in place, the forced
-collection the only stop.*
+*A concurrent collector was designed (ADR-030, parked by D84 beside an alternative, ADR-030A,
+parked by D93; the collector work stream R, not built): beside the stop-the-world collector
+described below, a non-moving one with a level one in an execution context and a global, partial
+level two, recycling garbage in place, the forced collection the only stop. The owner chose
+parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
+copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
+("Rounds" below).*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
@@ -327,9 +330,29 @@ collection the only stop.*
   so a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
   The threshold doubles when the survivors fill half of it and, with several workers, when
   collections forced by a full space come less than eight pauses apart (up to 8 MB per worker
-  by default). Authority quiescence and image save are the same round without a copy. A code
-  modification (§28.3) rewrites its method dictionary or the globals table inside such a round
-  (a *world stop*, ADR-015 H7).
+  by default). Authority quiescence is the same round without a copy. A code modification
+  (§28.3) rewrites its method dictionary or the globals table inside such a round (a *world
+  stop*, ADR-015 H7).
+- *The copy, parallel* (ADR-032 A to C; slice WS-R1P.1, the owner's decision D94). Since slice
+  WS-R1P.1 the copy is `mt_heap`'s `gc_par`: the leader offers a collection's seats — k − 1 for
+  k copying threads, `--gc-threads`, `MANYTALK_GC_THREADS` or the processors less one, at most
+  16 (15 on the release machine) until slice WS-R1P.4's count-up — through the heap's job slot.
+  The stopped workers take them first, a parked one from its safepoint's spin and a held idle one
+  from its managed wait, whose thread the leader unparks; then the heap's **copy threads**,
+  parked between collections, created after the round of the first collection past 32 MiB live
+  and woken by the leader before it waits for the workers to park. The copy never waits for a
+  seat, so under the reference executor, whose only worker leads, the copy threads are its
+  helpers. Threads claim objects by a compare-and-swap of their header, scan from private
+  stacks, hand work to idle threads through donation deques, and end each scan phase on one
+  busy count; an attempt label's open chunk is shared by the threads, so its ranges stay as few
+  as the serial copy's. Only the stops change: allocation, stores and the safepoint poll are as
+  they were (A.1). The threshold, the TLAB size and `RuntimeDiagnostics collections`'
+  `lastLiveWords` read the words the copy counted, not the to-space's top with its chunk
+  tails, so a collection falls at the same word of a program at any thread count (C.3). An
+  image's save and its load copy at one thread, the same code with no helper, so a heap and its
+  restored image lay their objects out alike. The serial copy that came before, `Copier`, stays
+  in the tests as the oracle the copy is checked against, and is still the copy on Windows'
+  reservation arm until slice WS-R1P.2.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service

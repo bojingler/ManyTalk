@@ -366,7 +366,8 @@ pub(crate) fn process_weak(from: View<'_>, to: View<'_>, nil: Oop, weak_pass: &[
 pub(crate) enum WeakPolicySource<'h> {
     /// A collection: the hooks' policy ([`CollectionHooks::weak_policy`]), given the owners the
     /// traced processes reported inside attempts, or B.2's table without the tables
-    /// ([`DefaultWeakPolicy`](crate::weak::DefaultWeakPolicy)) when the runtime registered no hooks.
+    /// ([`DefaultWeakPolicy`](crate::weak::DefaultWeakPolicy)) when the runtime registered no
+    /// hooks.
     Collection(Option<&'h dyn CollectionHooks>),
     /// An image's relocation (`Heap::load`): [`LoadPolicy`](crate::weak::LoadPolicy), every weak
     /// object strong but the runtime's tables (D.6).
