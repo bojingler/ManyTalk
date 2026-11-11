@@ -95,6 +95,13 @@ from 0.1.0 on.
   sees by the holder's class, allocation by class, and E step 3's derived figure. The measuring
   build `gc-census` names every class, and `gc-log` tells the test runner's collections apart.
   Numbers only: no verdict and no limit.
+- Rung 10 of the collector study's ladder (slice WS-P8.0e, ADR-031 H row 10, I.1, I.2, J.3, E step
+  3): churn over a retained heap of 128 MiB, 512 MiB and 1 GiB, one of its 16-slot Arrays replaced
+  each iteration, timed beside rung 1 and the same heap left unchanged under today's threshold rule
+  and at held heaps of about 1.8 and 3.6 times each live set, forked into a `Task` because the
+  doit's own steps exceed `run`'s budget; the pause against what survives, the copy against a
+  count made by hand, the stores a barrier sees and what a whole-heap marker would face, as counts.
+  Numbers only: no verdict and no limit.
 
 ### Changed
 

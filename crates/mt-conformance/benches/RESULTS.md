@@ -30660,6 +30660,862 @@ It does not say:
 - **A verdict, a limit or an aggregate**: none is formed; rung 11's status stays not counted (D90's
   default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
 
+## The collector study's ladder, rung 10: churn over a large retained heap
+
+The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
+stop-the-world." Rung 11's first part read the corpus's real code: both sides were small and of the
+same order, and each pause was mostly the copy of the 12.4 MiB image. The integrator then
+recommended rung 10: "churn over a large retained heap at held heap sizes, with the census on. That
+is where both sides peak, and real code here never got there." 2026-11-11 09:01: "please go on as
+you suggest." (D91.) The owner named no heap sizes; the integrator chose 128 MiB, 512 MiB and 1 GiB.
+This section (slice WS-P8.0e) reads both sides where the live heap is large and changes all the
+time. It reads; it decides nothing, sets no limit and weighs nothing into a verdict.
+
+**Rung 10's status: not counted** (D91's default, ADR-031 L.2), recorded here before its reading.
+
+**The sample, fixed before any reading** (the brief of slice WS-P8.0e; ADR-031 H row 10): rung 1 and
+one property, a large retained heap that churns. Each iteration replaces one of the heap's 16-slot
+Arrays with a new one, so the live set keeps its size while its objects are born, age and die; the
+replacement is a reference store into an old holder over a reference, rung 2's store, which H row 10
+needs as row 3 needed it. R is the retained volume and P its pages as grid C's
+`ladder_retained_setup` computes them (R over 144 bytes, in pages of 1 000), n = P × 1 000:
+
+```smalltalk
+| iterations var buffer var checksum pages |
+
+"the retained heap: grid C's text, P pages of 1 000 Arrays of 16 slots"
+pages := Array new: P.
+1 to: P do: [ :p | | page |
+    page := Array new: 1000.
+    0 to: 124 do: [ :j | | b |
+        b := j * 8.
+        page at: b + 1 put: (Array basicNew: 16).
+        "… b + 2 to b + 8 the same"
+        page at: b + 8 put: (Array basicNew: 16) ].
+    pages at: p put: page ].
+RuntimeDiagnostics collectGarbage.
+iterations := 2000000.
+checksum := 0.
+
+1 to: iterations do: [ :i |
+    | k |
+    buffer := ByteBuffer new: 1024.
+    k := i \\ n.
+    (pages at: k // 1000 + 1) at: k \\ 1000 + 1 put: (Array basicNew: 16).
+    buffer at: 1 put: (i bitAnd: 255).
+    checksum := checksum + (buffer at: 1)
+].
+
+buffer := nil.
+pages size > 0 ifFalse: [ Error signal: 'ladder churn' ].
+checksum
+```
+
+**Its two controls, in the same round as each cell**: rung 1 (G.1's loop at 1 024 B × 2 000 000, no
+retained heap); and the same retained heap left unchanged, grid C's `retained R MiB` form with the
+same setup collection, so that it differs from rung 10 by the churn's two statements alone (`k` and
+the store).
+
+**The sizes, fixed before any reading**: R = 128 MiB, 512 MiB and 1 GiB, P = 933, 3 729 and 7 457
+pages (the bench checks each against grid C's computation). The live sets are then about 148, 553
+and 1 094 MiB with the image. Over 2 000 000 iterations the churn replaces the 128 MiB heap's Arrays
+2.14 times over, the 512 MiB heap's 0.54 of a time and the 1 GiB heap's 0.27: at 512 MiB and 1 GiB
+most of the retained Arrays are never replaced in a run, and the ones replaced lie in the order the
+churn walks them (k = i mod n, page by page).
+
+**As the brief wrote it, the sample does not run at 512 MiB and 1 GiB**: `run`'s step budget, 200
+million of the doit's own steps (ADR-028 O.4 item 3), is too small for it. Read before any timed
+reading, on the census build of the measured code (09:06, the counts' `totals` line only): the setup
+is 15 912 steps a page (15.9 an Array), the churn's loop 71 steps an iteration (rung 1's 39 and 32
+for the churn's statements, below). So the doit's own steps come to 14.8 + 142 = 157 million at 128
+MiB, 59.3 + 142 = 201.3 million at 512 MiB and 118.7 + 142 = 260.7 million at 1 GiB; the unchanged
+form at 1 GiB to 196.7 million, just inside. Read on the shipped binary of the measured code
+(2026-11-11 09:07:45 to 09:07:51): rung 10 as written at 512 MiB ends `manytalk run: step budget
+exhausted; the expression does not finish` after 5.2 s.
+
+**The runnable form** (the integrator's ruling, before any timed reading): the whole sample, its
+setup included, runs in a forked `Task`, whose steps the doit's budget does not count (ADR-028 O.4
+item 3), as grid T ran rung 1 past the budget:
+
+```smalltalk
+(Task execute: [ | iterations var buffer var checksum pages c0 c1 t0 elapsed |
+    … the sample, the clock and RuntimeDiagnostics collections read around the loop …
+    { elapsed. collections. pauses. longest. live. roots } printString ]) value
+```
+
+The clock and the collections are read around the loop inside the Task, and its readings cross back
+as a String: a process-owned `Array` cannot cross the boundary (`BoundaryViolation`), a String, a
+value, can. The pages, the leaves and the buffers are then the Task's process's own, which runs the
+loop (the census's `own/…/self`), and every temporary of the block is a stack slot. **The same frame
+for all three samples of every round**: rung 1, the unchanged form and rung 10 are each forked.
+**One overlap pair as written** (the integrator's ruling): rung 10 and the unchanged form at 128 MiB
+in the doit's own frame, under today's rule and the reference executor, timed in the same rounds as
+their forked twins, so that the section can show whether the fork reads as the doit (as grid T's
+overlap cell did for rung 1).
+
+**The disassembly check (G.2's, as rung 10 needs it).** `gc_costs --only ladder --grid a10,b10`
+compiles each sample's doit as `manytalk run` does (at 20 000 iterations and 128 MiB), prints the
+code it reads and fails if any of this does not hold. Forked: the doit creates one block and sends
+it to `Task execute:`, and the checks read that block's bytecode; in the doit's frame (the overlap
+pair) the method's. No `createBlock` in the code read (every loop inlined: the setup's two and the
+sample's), no `pushThisContext` and no outer-temporary access (no frame materialised: every
+temporary a stack slot, `Process::temp_location`), no store to a receiver variable or a global. The
+sample's loop is the last backward jump; its sends, in order, are rung 1's `new:`, `bitAnd:`,
+`at:put:`, `at:` and two special `+`, and in rung 10 also `\\`, `//`, `+`, `at:` (`pages at:`),
+`\\`, `+`, `basicNew:` and the churn's `at:put:`, the first `at:put:` of the iteration: its
+primitive, `Object >> basicAt:put:`'s `basicAtPut` on an `Array` (a page), is the iteration's one
+heap reference store. `\\`, `//` and `+` are special sends, answered on SmallIntegers without a
+frame. The forked rung 10's loop, program counters 283 to 384 of the block:
+
+```text
+    283 pushTemporary 13                    ; i
+    285 pushTemporary 12                    ; limit#1
+    287 sendSpecial 8                       ; #<=
+    289 jumpIfFalse 95                      ; -> 387
+    292 pushNil
+    293 popBindTemporary 14                 ; k
+    295 pushGlobal 23                       ; ByteBuffer (global)
+    297 pushLiteral 24                      ; 1024
+    299 send 4 1                            ; #new:
+    302 popStoreTemporary 1                 ; buffer
+    304 pushTemporary 13                    ; i
+    306 pushLiteral 25                      ; 933000
+    308 sendSpecial 5                       ; #\\
+    310 popBindTemporary 14                 ; k
+    312 pushTemporary 3                     ; pages
+    314 pushTemporary 14                    ; k
+    316 pushLiteral 6                       ; 1000
+    318 sendSpecial 4                       ; #//
+    320 pushLiteral 5                       ; 1
+    322 sendSpecial 0                       ; #+
+    324 send 26 1                           ; #at:
+    327 pushTemporary 14                    ; k
+    329 pushLiteral 6                       ; 1000
+    331 sendSpecial 5                       ; #\\
+    333 pushLiteral 5                       ; 1
+    335 sendSpecial 0                       ; #+
+    337 pushGlobal 2                        ; Array (global)
+    339 pushLiteral 9                       ; 16
+    341 send 10 1                           ; #basicNew:
+    344 send 11 2                           ; #at:put:
+    347 pop
+    348 pushTemporary 1                     ; buffer
+    350 pushLiteral 5                       ; 1
+    352 pushTemporary 13                    ; i
+    354 pushLiteral 27                      ; 255
+    356 send 28 1                           ; #bitAnd:
+    359 send 11 2                           ; #at:put:
+    362 pop
+    363 pushTemporary 2                     ; checksum
+    365 pushTemporary 1                     ; buffer
+    367 pushLiteral 5                       ; 1
+    369 send 26 1                           ; #at:
+    372 sendSpecial 0                       ; #+
+    374 popStoreTemporary 2                 ; checksum
+    376 pushTemporary 13                    ; i
+    378 pushLiteral 5                       ; 1
+    380 sendSpecial 0                       ; #+
+    382 popBindTemporary 13                 ; i
+    384 jumpBackward 104                    ; -> 283
+```
+
+**The grids, fixed before any reading** (the brief): **grid A10**, today's threshold rule, the
+reference executor and 15 workers: rung 1 once per executor, the unchanged form and rung 10 at each
+R, and the overlap pair (reference executor). **Grid B10**, held heaps of about 1.8 and 3.6 times
+each live set, the reference executor: `--heap-limit 256M` and `512M` for 128 MiB, `1G` and `2G` for
+512 MiB, `2G` and `4G` for 1 GiB; rung 1 once per limit (one at 2 GiB serves both heaps), the
+unchanged form and rung 10 at the R of that limit. Buffer 1 024 B, 2 000 000 iterations.
+
+**Status: not counted** (above). **Runs**: medians of five runs of the shipped binary in every cell
+(no cell's run, its setup included, takes over 60 s: the longest, rung 10 at 1 GiB, 7.4 s in the
+smoke), the cells of a round side by side; three `gc-log` runs per cell, after the timed rounds in
+the same hold; the census separate, untimed, outside any hold.
+
+**Method.** The release machine (D39), under the measuring lock and the quiet-window protocol, each
+hold started after 60 s of readings below 5 % total CPU and a floor of ten readings; every cell's
+round of runs (its executors together) bracketed by CPU readings and repeated once when read at 5 %
+or more. Three holds on 2026-11-11:
+
+| hold | grid | ran | its quiet start after | cell rounds: repeated / kept marked | readings | worst kept marked round outside its cell's unmarked range | largest median shift if the marked rounds were dropped |
+|---|---|---|---:|---|---|---|---|
+| H1 | A10 | 09:51:25 to 10:10:42 (19.3 min) | 9.6 min | 45: 36 / 35 | 2.6 to 35.6 % | 280 ms (6.7 %), rung 10 at 128 MiB, 15 workers | 139 ms (3.3 %), the same cell |
+| H2 | B10 | 10:51:52 to 11:07:45 (15.9 min) | 41.2 min | 85: 24 / 21 | 1.5 to 27.6 % | 53 ms (3.1 %), the unchanged 1 GiB heap at 4 GiB | 36.5 ms (1.17 %), rung 10 at 1 GiB, 4 GiB |
+| H1r | A10, H1's repeat | 11:29:15 to 11:43:23 (14.1 min) | 21.5 min | 45: 8 / 8 | 2.0 to 15.8 % | 109 ms (2.6 %), rung 10 at 128 MiB, 15 workers | 27.4 ms (0.65 %), rung 10 at 128 MiB, reference |
+
+H1's first round read quiet; from its second on, readings before as well as after the rounds rose to
+5 to 35.6 % (`top` read the window server at about 20 % CPU at 10:12). **The integrator's rule,
+fixed before the repeat's numbers existed**: repeat H1 once after H2, the same command with its own
+quiet start, and keep the hold with fewer kept-marked rounds (a tie keeps the repeat), the other
+reported beside it and never mixed in; the same for H2 had more than a third of its rounds been kept
+marked (21 of 85 were not). **H1r is kept**; H1's medians are given beside it below. H2's quiet
+start waited 41 minutes while an operating-system media-analysis process ran at about 320 % CPU. The
+driver's reading after each hold's command, after its `gc-log` runs, which are not bracketed: 8.39 %
+(H1), 6.07 % (H2), 6.15 % (H1r). The smoke (09:26:12 to 09:35:28, one run a cell, under the
+measuring lock and `HOLD`, not held quiet) is not a reading.
+
+Binaries built from a `git archive` of the slice's commit 77725ff5 in target directories of their
+own: `manytalk` (the shipped build) SHA-256 0d7a10d9…, the measuring build `gc-log` 8562f409…, the
+measuring build `gc-census` face7992…, the bench `gc_costs` c8bbb3f2…, the image 799cccac…. The
+three `manytalk` builds and the image are WS-P8.0d's byte for byte: the slice changes the bench, a
+test and documents only, so the shipped build is main's (its `__TEXT,__text` 9107d897…, SHA-256 of
+`otool -t`'s dump, as WS-P8.0 to WS-P8.0d recorded it). The census's tables were printed by the
+bench of ce4edb1a (d8bea037…), which differs from 77725ff5's only in printing a dash where a cell
+has no loop collection. Elapsed, collections and time in pauses are the sample's own readings
+around the loop inside the `Task` (the overlap pair's inside the doit; `SystemClock
+monotonicMillis`, `RuntimeDiagnostics collections`); every
+collection's pause, words copied, threshold and words carved come from the `gc-log` runs; the
+mutator's own time is derived, elapsed less pauses.
+
+### The census and the copy against counts known by hand (ADR-031 J.3)
+
+Both hand counts were written at 09:19:58 on 2026-11-11, from main c52d16d5's sources (the send
+path's loads, `send.rs` `lookup_cached`: a class's CLASS_INDEX at every real send; `basicNew:`'s,
+`primitives/objects.rs` `new_instance`: the class's CLASS_INDEX and KIND), rung 10's disassembly
+(the bench's check), WS-P8.1a's count of rung 1 and a scratch tool that applies `mt_boot::lower`'s
+rules to a doit (WS-P8.0c's), before the census ran J.3's test of rung 10 and before any `gc-log`
+run of rung 10. **What was known before the hand count, said here so that it is not taken for
+blind.** At 09:06, for the question whether the sample fits `run`'s budget, the census build of the
+measured code ran the churn as written, in the doit's frame at 1 024 B over two pages, at 0, 1 000
+and 3 000 iterations (and the unchanged form at 1 000 and 3 000), and the reports' `totals` lines
+alone were read: per iteration 71 steps, 59 loads of which 22 references, 1 store a barrier sees (a
+reference), 0 initialising, 2 byte accesses, 2 objects of 148 words (the stores and words with a
+remainder of one over 2 000 iterations, the literal below), and 15 912 steps a page of the setup.
+**Not seen before the hand count**: any count by holder, value, age or class (the `load`, `store`,
+`alloc`, `cstore` and `calloc` lines), and any collection's copied words (no `gc-log` run of rung 10
+had run). The count below is derived from the sources and agrees with those totals, which were
+known.
+
+**The census, per iteration.** The churn adds to rung 1's loop the block-local `k`'s reset
+(`pushNil; popBindTemporary`, two steps), `k := i \\ n` (four) and the churn's statement (17 steps:
+`\\`, `//` and `+` on SmallIntegers are special sends answered without a frame), and two callee
+bodies: `pages at:` (`Object >> at:`, 4 steps) and the page's `at:put:` (`Object >> at:put:`, 5);
+`Array basicNew: 16` is answered by its primitive at the send, as `bitAnd:` is. Its loads: the six
+literals and four references (three selectors, `Array`'s binding) of the code, the image's 11
+immediates and 4 references (`at:` and `at:put:` 4 / 2 each, `basicNew:` 3 / 0: `Array class`'s
+CLASS_INDEX at the send, `Array`'s CLASS_INDEX and KIND in the primitive), `Array`'s sealed
+binding's `VALUE`, and the page read from `pages`. J.3's test runs rung 10 over a retained heap of
+two pages at 32 bytes, in the doit's frame and forked as the bench measures it.
+
+| Per iteration | rung 1 (WS-P8.1a) | rung 10, by hand | rung 10, census (both frames) |
+|---|---:|---:|---:|
+| interpreter steps | 39 | 71 | 71 |
+| slot loads | 32 | 59 | 59 |
+| of which a reference (`nil` included) | 12 | 22 | 22 |
+| from the doit's code (forked: the `Task`'s block): immediates / references | 5 / 5 | 11 / 9 | 11 / 9 |
+| from the image's methods and class objects: immediates / references | 15 / 6 | 26 / 10 | 26 / 10 |
+| the sealed bindings' `VALUE` | 1 | 2 | 2 |
+| from `pages` (own, old, the process's) | 0 | 1 | 1 |
+| slot stores a barrier sees | 0 | 1 | 1 |
+| of which: holder own, old, the process's (an `Array`, a page); value own, young, the process's (an `Array`); over a reference | 0 | 1 | 1 |
+| initialising stores | 0 | 0 | 0 |
+| byte accesses (a store and a load) | 2 | 2 | 2 |
+| objects, words: `ByteBuffer` / `Array` | 1, 6 / 0 | 1, 6 / 1, 18 | 1, 6 / 1, 18 |
+
+**The test's first run** (09:21:3x) stopped before any comparison, by the test's own check that each
+count's difference is whole per iteration: at 3 000 iterations the run had one word and one store
+more than 2 000 × 24 and 2 000 × 1, the doit's own `CompiledMethod` one word larger (a store of an
+immediate over `nil` into it). At 1 000 iterations `iterations := 1000` shares its literal slot with
+the sample's literal 1000 (a page's size), so that run's method has one literal fewer: a property of
+the test's counts, not of the census or the sample. Rung 10's test runs at 1 001 and 3 001
+iterations; **the second run (09:22:57) matched every count, every line by holder and value and the
+named lines (`cstore init=0 holder=Array age=old value=Array old=ref`; `calloc` `ByteBuffer` 1 / 6,
+`Array` 1 / 18) on its first comparison, in both frames**. Rungs 1 to 4 kept theirs.
+
+**The copy: the words a loop collection must copy** (the hand count of 09:19:58). A loop collection
+falls at one of the loop's allocations, the buffer's in all three samples and in rung 10 also the
+new Array's. At either point one buffer is alive (the last one at the buffer's allocation, this
+iteration's at the Array's, when the page still holds the Array being replaced), and the retained
+heap holds its P × 1 000 Arrays in both heap forms: the churn keeps their number. So:
+
+- **rung 10 − the unchanged form = d**, the doit's own objects' difference (`mt_boot::lower`'s
+  rules, counted by the scratch tool on the bench's doits): the block's one literal more (`n`; 1000
+  is the setup's), 6 words of bytecode, the temporary `k` (5 words; `#k` is in the image), the
+  source 11 words longer at 128 MiB and 12 at 512 MiB and 1 GiB (one digit more in `n`): **+23 at
+  128 MiB, +24 at 512 MiB and 1 GiB, +24 in the doit's frame**;
+- **the unchanged form − rung 1 (forked) = P × 19 002 + P + 2 + 149**: P pages of 1 002 words, P ×
+  1 000 Arrays of 18 words, the `pages` Array (P + 2), the doit's own objects' difference (395 − 249
+  = 146 words) and the new Symbol `#pages` (3 words; no method of the image names it):
+  **+17 729 950, +70 862 338 and +141 705 522**.
+
+**Every loop collection matched** (`gc-log`, the loop's collections after the setup's requested one;
+a script over every `log:` line): 604 in the smoke and the three holds, each against its control's
+count in the same file, heap and executor, and 12 more whose control collects nothing in its loop
+(the unchanged forms at a held 2 GiB, rung 1 there collecting none) against rung 1's count in every
+other cell, 1 629 552 in all 1 334 of rung 1's loop collections. The tables:
+
+**Grid A10: the copy against the controls'** (`gc-log`, the loop's collections of every log run).
+Each distinct count of words exactly copied, with the number of collections that copied it; its
+difference from the unchanged form's same cell (the value most of its loop collections copied) and,
+for the unchanged form, from rung 1's; the retained heap's own words, P pages of 1 000 Arrays of 16
+slots and the `pages` Array, P × (1 002 + 18 000) + P + 2, beside it. The slice's hand count says
+what each difference must be.
+
+| sample | heap | executor | copied, words (collections) | against | its words | difference(s), words | retained heap's words |
+|---|---|---|---|---|---:|---|---:|
+| rung 10's control: rung 1, forked | today's rule | reference | 1629552 (474) | - | - | - | - |
+| rung 10's control: rung 1, forked | today's rule | 15 workers | 1629552 (77) | - | - | - | - |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | reference | 19359502 (21) | rung 10's control: rung 1, forked | 1629552 | +17729950 | 17729801 |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | 15 workers | 19359502 (21) | rung 10's control: rung 1, forked | 1629552 | +17729950 | 17729801 |
+| rung 10: churn over 128 MiB, forked | today's rule | reference | 19359525 (24) | rung 10's control: 128 MiB unchanged, forked | 19359502 | +23 | 17729801 |
+| rung 10: churn over 128 MiB, forked | today's rule | 15 workers | 19359525 (24) | rung 10's control: 128 MiB unchanged, forked | 19359502 | +23 | 17729801 |
+| rung 10's control: 128 MiB unchanged, in the doit | today's rule | reference | 19359402 (21) | - | - | - | 17729801 |
+| rung 10: churn over 128 MiB, in the doit | today's rule | reference | 19359426 (24) | rung 10's control: 128 MiB unchanged, in the doit | 19359402 | +24 | 17729801 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | reference | 72491890 (3) | rung 10's control: rung 1, forked | 1629552 | +70862338 | 70862189 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | 15 workers | 72491890 (3) | rung 10's control: rung 1, forked | 1629552 | +70862338 | 70862189 |
+| rung 10: churn over 512 MiB, forked | today's rule | reference | 72491914 (6) | rung 10's control: 512 MiB unchanged, forked | 72491890 | +24 | 70862189 |
+| rung 10: churn over 512 MiB, forked | today's rule | 15 workers | 72491914 (6) | rung 10's control: 512 MiB unchanged, forked | 72491890 | +24 | 70862189 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | reference | 143335074 (6) | rung 10's control: rung 1, forked | 1629552 | +141705522 | 141705373 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | 15 workers | 143335074 (6) | rung 10's control: rung 1, forked | 1629552 | +141705522 | 141705373 |
+| rung 10: churn over 1024 MiB, forked | today's rule | reference | 143335098 (6) | rung 10's control: 1024 MiB unchanged, forked | 143335074 | +24 | 141705373 |
+| rung 10: churn over 1024 MiB, forked | today's rule | 15 workers | 143335098 (6) | rung 10's control: 1024 MiB unchanged, forked | 143335074 | +24 | 141705373 |
+
+**Grid B10: the copy against the controls'** (`gc-log`, the loop's collections of every log run).
+Each distinct count of words exactly copied, with the number of collections that copied it; its
+difference from the unchanged form's same cell (the value most of its loop collections copied) and,
+for the unchanged form, from rung 1's; the retained heap's own words, P pages of 1 000 Arrays of 16
+slots and the `pages` Array, P × (1 002 + 18 000) + P + 2, beside it. The slice's hand count says
+what each difference must be.
+
+| sample | heap | executor | copied, words (collections) | against | its words | difference(s), words | retained heap's words |
+|---|---|---|---|---|---:|---|---:|
+| rung 10's control: rung 1, forked | 256 MiB | reference | 1629552 (24) | - | - | - | - |
+| rung 10's control: 128 MiB unchanged, forked | 256 MiB | reference | 19359502 (54) | rung 10's control: rung 1, forked | 1629552 | +17729950 | 17729801 |
+| rung 10: churn over 128 MiB, forked | 256 MiB | reference | 19359525 (60) | rung 10's control: 128 MiB unchanged, forked | 19359502 | +23 | 17729801 |
+| rung 10's control: rung 1, forked | 512 MiB | reference | 1629552 (9) | - | - | - | - |
+| rung 10's control: 128 MiB unchanged, forked | 512 MiB | reference | 19359502 (15) | rung 10's control: rung 1, forked | 1629552 | +17729950 | 17729801 |
+| rung 10: churn over 128 MiB, forked | 512 MiB | reference | 19359525 (18) | rung 10's control: 128 MiB unchanged, forked | 19359502 | +23 | 17729801 |
+| rung 10's control: rung 1, forked | 1024 MiB | reference | 1629552 (3) | - | - | - | - |
+| rung 10's control: 512 MiB unchanged, forked | 1024 MiB | reference | 72491890 (12) | rung 10's control: rung 1, forked | 1629552 | +70862338 | 70862189 |
+| rung 10: churn over 512 MiB, forked | 1024 MiB | reference | 72491914 (12) | rung 10's control: 512 MiB unchanged, forked | 72491890 | +24 | 70862189 |
+| rung 10's control: rung 1, forked | 2048 MiB | reference | - | - | - | - | - |
+| rung 10's control: 512 MiB unchanged, forked | 2048 MiB | reference | 72491890 (3) | rung 10's control: rung 1, forked | - | - | 70862189 |
+| rung 10: churn over 512 MiB, forked | 2048 MiB | reference | 72491914 (3) | rung 10's control: 512 MiB unchanged, forked | 72491890 | +24 | 70862189 |
+| rung 10's control: 1024 MiB unchanged, forked | 2048 MiB | reference | 143335074 (6) | rung 10's control: rung 1, forked | - | - | 141705373 |
+| rung 10: churn over 1024 MiB, forked | 2048 MiB | reference | 143335098 (6) | rung 10's control: 1024 MiB unchanged, forked | 143335074 | +24 | 141705373 |
+| rung 10's control: rung 1, forked | 4096 MiB | reference | - | - | - | - | - |
+| rung 10's control: 1024 MiB unchanged, forked | 4096 MiB | reference | - | rung 10's control: rung 1, forked | - | - | 141705373 |
+| rung 10: churn over 1024 MiB, forked | 4096 MiB | reference | - | rung 10's control: 1024 MiB unchanged, forked | - | - | 141705373 |
+
+### Grid A10: today's threshold rule
+
+**Grid A10: per cell and executor.** Elapsed, collections and time in pauses are medians over the
+timed runs of the shipped binary (`RuntimeDiagnostics collections` around the loop); pause per
+collection (min / median / p95 / max), threshold, words per collection and live are from the
+separate runs of the measuring build `gc-log` (I.1). The mutator's own time is derived: elapsed less
+pauses. Control (grid A only): the same loop allocating one buffer before it, its elapsed.
+
+| sample | buffer, B | iterations | heap | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| rung 10's control: rung 1, forked | 1024 | 2000000 | today's rule | 1983.6 | reference | 2182.0 (2155.0–2214.0) | - | 1602.2 | 158 | 579.82 | 26.6 % | 3.67 | 3.54 / 3.65 / 3.73 / 4.27 (n 158) | 25.0 → 25.0 | 12.5 | 12.43 / 12.50 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 1709.0 (1684.0–1743.0) | - | 1610.0 | 26 | 98.99 | 5.8 % | 3.81 | 3.69 / 3.81 / 3.93 / 4.36 (n 27) | 25.0 → 100.0 | 87.5 | 12.43 / 12.50 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | today's rule | 1983.6 | reference | 1971.0 (1938.0–2006.0) | - | 1630.6 | 7 | 340.38 | 17.3 % | 48.63 | 48.32 / 49.21 / 49.78 / 49.81 (n 7) | 400.0 → 400.0 | 252.0 | 147.70 / 148.00 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 1949.0 (1919.0–1961.0) | - | 1601.1 | 7 | 347.88 | 17.8 % | 49.70 | 48.72 / 49.85 / 51.09 / 53.75 (n 7) | 400.0 → 400.0 | 252.0 | 147.70 / 148.00 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | today's rule | 2258.3 | reference | 4714.0 (4622.0–4756.0) | - | 4243.9 | 8 | 470.06 | 10.0 % | 58.76 | 57.48 / 59.83 / 61.94 / 62.61 (n 8) | 400.0 → 400.0 | 252.0 | 147.70 / 148.00 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | today's rule | 2258.3 | 15 workers | 4713.0 (4684.0–4822.0) | - | 4230.3 | 8 | 482.73 | 10.2 % | 60.34 | 59.59 / 60.76 / 63.69 / 64.59 (n 8) | 400.0 → 400.0 | 252.0 | 147.70 / 148.00 |
+| rung 10's control: 128 MiB unchanged, in the doit | 1024 | 2000000 | today's rule | 1983.6 | reference | 1949.0 (1906.0–1971.0) | - | 1609.1 | 7 | 339.93 | 17.4 % | 48.56 | 48.36 / 49.04 / 49.82 / 49.86 (n 7) | 400.0 → 400.0 | 252.0 | 147.70 / 148.00 |
+| rung 10: churn over 128 MiB, in the doit | 1024 | 2000000 | today's rule | 2258.3 | reference | 3554.0 (3478.0–3597.0) | - | 3089.0 | 8 | 465.02 | 13.1 % | 58.13 | 57.20 / 59.38 / 61.04 / 61.28 (n 8) | 400.0 → 400.0 | 252.0 | 147.70 / 148.00 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | today's rule | 1983.6 | reference | 1875.0 (1846.0–1899.0) | - | 1691.5 | 1 | 183.55 | 9.8 % | 183.55 | 181.54 / 182.16 / 182.70 / 182.70 (n 1) | 1600.0 → 1600.0 | - | 553.07 / 553.50 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 1872.0 (1856.0–1914.0) | - | 1683.3 | 1 | 188.72 | 10.1 % | 188.72 | 184.96 / 189.39 / 189.78 / 189.78 (n 1) | 1600.0 → 1600.0 | - | 553.07 / 553.50 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | today's rule | 2258.3 | reference | 3615.0 (3603.0–3675.0) | - | 3148.7 | 2 | 466.32 | 12.9 % | 233.16 | 234.57 / 238.74 / 248.94 / 248.94 (n 2) | 1600.0 → 1600.0 | 1046.5 | 553.07 / 553.50 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | today's rule | 2258.3 | 15 workers | 3670.0 (3659.0–3696.0) | - | 3166.2 | 2 | 503.81 | 13.7 % | 251.91 | 249.03 / 252.61 / 262.88 / 262.88 (n 2) | 1600.0 → 1600.0 | 1046.5 | 553.07 / 553.50 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | today's rule | 1983.6 | reference | 2404.0 (2374.0–2478.0) | - | 1681.5 | 2 | 722.53 | 30.1 % | 361.26 | 359.00 / 362.23 / 364.67 / 364.67 (n 2) | 2048.0 → 2048.0 | 953.5 | 1093.56 / 1094.50 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | today's rule | 1983.6 | 15 workers | 2442.0 (2420.0–2469.0) | - | 1699.5 | 2 | 742.46 | 30.4 % | 371.23 | 368.44 / 374.19 / 380.45 / 380.45 (n 2) | 2048.0 → 2048.0 | 953.5 | 1093.56 / 1094.50 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | today's rule | 2258.3 | reference | 3967.0 (3946.0–3998.0) | - | 3153.1 | 2 | 813.87 | 20.5 % | 406.93 | 412.05 / 416.53 / 417.58 / 417.58 (n 2) | 2048.0 → 2048.0 | 953.5 | 1093.56 / 1094.50 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | today's rule | 2258.3 | 15 workers | 4052.0 (4009.0–4111.0) | - | 3201.6 | 2 | 850.43 | 21.0 % | 425.22 | 425.01 / 438.29 / 461.32 / 461.32 (n 2) | 2048.0 → 2048.0 | 953.5 | 1093.56 / 1094.50 |
+
+**Grid A10: rung 10 against both controls, cell by cell.** Medians of the timed runs of the shipped
+binary, rung 1 (b), the retained heap left unchanged (u) and rung 10 (c) side by side in every
+round, all forked. The longest pause is the median over the runs of each run's longest. Derived,
+labelled so: the churn's cost to the mutator, c − u, and the retained heap's, u − b (the mutator's
+own time, elapsed less pauses). Replaced: the share of the retained heap's Arrays the churn replaces
+over the run (iterations ÷ pages × 1 000).
+
+| heap | executor | retained, MiB (pages) | replaced | collections: b / u / c | time in pauses, ms: b / u / c | pauses' share: b / u / c | mean pause, ms: b / u / c | longest pause, ms: b / u / c | mutator's own, ms: b / u / c | c − u, ms (µs/it), derived | u − b, ms (µs/it), derived |
+|---|---|---|---:|---|---|---|---|---|---|---:|---:|
+| today's rule | reference | 128 (933) | 2.14 | 158 / 7 / 8 | 579.82 / 340.38 / 470.06 | 26.6 / 17.3 / 10.0 % | 3.67 / 48.63 / 58.76 | 4.25 / 50.64 / 60.28 | 1602.2 / 1630.6 / 4243.9 | +2613.3 (+1.307) | +28.4 (+0.014) |
+| today's rule | 15 workers | 128 (933) | 2.14 | 26 / 7 / 8 | 98.99 / 347.88 / 482.73 | 5.8 / 17.8 / 10.2 % | 3.81 / 49.70 / 60.34 | 4.31 / 51.43 / 61.07 | 1610.0 / 1601.1 / 4230.3 | +2629.1 (+1.315) | -8.9 (-0.004) |
+| today's rule | reference | 512 (3729) | 0.54 | 158 / 1 / 2 | 579.82 / 183.55 / 466.32 | 26.6 / 9.8 / 12.9 % | 3.67 / 183.55 / 233.16 | 4.25 / 190.72 / 237.60 | 1602.2 / 1691.5 / 3148.7 | +1457.2 (+0.729) | +89.3 (+0.045) |
+| today's rule | 15 workers | 512 (3729) | 0.54 | 26 / 1 / 2 | 98.99 / 188.72 / 503.81 | 5.8 / 10.1 / 13.7 % | 3.81 / 188.72 / 251.91 | 4.31 / 198.98 / 257.69 | 1610.0 / 1683.3 / 3166.2 | +1482.9 (+0.741) | +73.3 (+0.037) |
+| today's rule | reference | 1024 (7457) | 0.27 | 158 / 2 / 2 | 579.82 / 722.53 / 813.87 | 26.6 / 30.1 / 20.5 % | 3.67 / 361.26 / 406.93 | 4.25 / 378.14 / 408.07 | 1602.2 / 1681.5 / 3153.1 | +1471.7 (+0.736) | +79.3 (+0.040) |
+| today's rule | 15 workers | 1024 (7457) | 0.27 | 26 / 2 / 2 | 98.99 / 742.46 / 850.43 | 5.8 / 30.4 / 21.0 % | 3.81 / 371.23 / 425.22 | 4.31 / 390.97 / 427.94 | 1610.0 / 1699.5 / 3201.6 | +1502.0 (+0.751) | +89.5 (+0.045) |
+
+**Grid A10: the overlap pair, in the doit's frame against forked**, the same rounds (medians of the
+timed runs; the brief's text as written runs inside `run`'s budget at 128 MiB).
+
+| sample | heap | executor | elapsed, ms: doit / forked | collections: doit / forked | time in pauses, ms: doit / forked | mutator's own, ms: doit / forked | doit − forked, ms (derived) |
+|---|---|---|---|---|---|---|---:|
+| rung 10's control: 128 MiB unchanged, in the doit | today's rule | reference | 1949.0 / 1971.0 | 7 / 7 | 339.93 / 340.38 | 1609.1 / 1630.6 | -21.6 |
+| rung 10: churn over 128 MiB, in the doit | today's rule | reference | 3554.0 / 4714.0 | 8 / 8 | 465.02 / 470.06 | 3089.0 / 4243.9 | -1155.0 |
+
+What grid A10 reads (H1r), cell by cell against both controls:
+
+- **Collections and the pause.** Rung 1 collects 158 times under the reference executor and 26 at 15
+  workers (the threshold 25 MiB, grown to 100 MiB under `busy` at 15 workers: G.5), 3.65 to 3.81 ms
+  each. With the retained heap today's rule sets the threshold at twice the live set or the
+  reservation (400 MiB at 128 MiB, 1 600 MiB at 512 MiB, 2 048 MiB at 1 GiB, first to last): the
+  unchanged form collects 7, 1 and 2 times, at 49.2 to 49.9, 182.2 to 189.4 and 362.2 to 374.2 ms
+  (medians of the loop's collections), rung 10 8, 2 and 2 times (it allocates its 144-byte Array as
+  well), at 59.8 to 60.8, 238.7 to 252.6 and 416.5 to 438.3 ms. The longest pause of a run: 50.6 to
+  51.4 / 60.3 to 61.1 ms at 128 MiB, 190.7 to 199.0 / 237.6 to 257.7 ms at 512 MiB, 378.1 to 391.0 /
+  408.1 to 427.9 ms at 1 GiB (unchanged / churned).
+- **Time in pauses**: unchanged 340 to 348, 184 to 189 and 723 to 742 ms (17.3 to 17.8, 9.8 to 10.1
+  and 30.1 to 30.4 % of elapsed), churned 470 to 483, 466 to 504 and 814 to 850 ms (10.0 to 10.2,
+  12.9 to 13.7 and 20.5 to 21.0 %; the share is lower where the churn's mutator is longer).
+- **The churn's cost to the mutator** (derived: rung 10's mutator's own time less the unchanged
+  form's, the same round): +1 457 to +1 502 ms at 512 MiB and 1 GiB, **0.73 to 0.75 µs an
+  iteration**; at 128 MiB +2 613 and +2 629 ms, 1.31 µs an iteration at both executors, forked.
+  **The overlap pair at 128 MiB** reads the unchanged form at 1 609.1 ms in the doit's frame against
+  1 630.6 forked, and rung 10 at 3 089.0 against 4 243.9 forked (8 collections and 465.0 against
+  470.1 ms of pauses in both): in the doit's frame the churn's cost is 3 089.0 − 1 609.1 =
+  **+1 479.9 ms, 0.74 µs an iteration**, the forked cells' 0.73 to 0.75 at 512 MiB and 1 GiB. **The
+  forked churn at 128 MiB carries the extra loads**: the census (below) counts the same 71 steps and
+  the same store an iteration in both frames, and 221.6 slot loads (177.5 of a reference) forked
+  against 59.0 (22.0) in the doit's frame, 155.5 references and 7 immediates more from the image's
+  methods and class objects (`runtime/old/before`), a method lookup's worth an iteration, as
+  WS-P8.0b's rung 3 read. Which lookup it is, and why only the forked cells at 128 MiB make it, is
+  not examined (D75).
+- **The retained heap's own cost to the mutator** (derived, the unchanged form less rung 1): −9 to
+  +90 ms, −0.004 to +0.045 µs an iteration.
+
+**H1, not kept, beside H1r** (each hold's medians of its own five timed runs, never mixed; the
+mutator's own time here is the median of each run's elapsed less its pauses):
+
+| sample | executor | elapsed, ms: H1r / H1 | time in pauses, ms: H1r / H1 | mutator's own, ms: H1r / H1 |
+|---|---|---|---|---|
+| rung 10's control: rung 1, forked | reference | 2182.0 / 2215.0 | 579.82 / 576.68 | 1600.1 / 1634.6 |
+| rung 10's control: rung 1, forked | 15 workers | 1709.0 / 1729.0 | 98.99 / 102.25 | 1611.3 / 1627.2 |
+| rung 10's control: 128 MiB unchanged, forked | reference | 1971.0 / 1982.0 | 340.38 / 342.62 | 1631.9 / 1642.7 |
+| rung 10's control: 128 MiB unchanged, forked | 15 workers | 1949.0 / 2001.0 | 347.88 / 350.04 | 1600.3 / 1649.5 |
+| rung 10: churn over 128 MiB, forked | reference | 4714.0 / 4805.0 | 470.06 / 471.72 | 4243.9 / 4331.0 |
+| rung 10: churn over 128 MiB, forked | 15 workers | 4713.0 / 4822.0 | 482.73 / 488.05 | 4228.8 / 4333.9 |
+| rung 10's control: 128 MiB unchanged, in the doit | reference | 1949.0 / 2028.0 | 339.93 / 345.23 | 1610.6 / 1682.8 |
+| rung 10: churn over 128 MiB, in the doit | reference | 3554.0 / 3618.0 | 465.02 / 472.62 | 3085.1 / 3151.8 |
+| rung 10's control: 512 MiB unchanged, forked | reference | 1875.0 / 1912.0 | 183.55 / 183.77 | 1693.4 / 1728.9 |
+| rung 10's control: 512 MiB unchanged, forked | 15 workers | 1872.0 / 1913.0 | 188.72 / 189.27 | 1682.6 / 1723.7 |
+| rung 10: churn over 512 MiB, forked | reference | 3615.0 / 3749.0 | 466.32 / 478.18 | 3153.5 / 3259.5 |
+| rung 10: churn over 512 MiB, forked | 15 workers | 3670.0 / 3730.0 | 503.81 / 501.05 | 3169.8 / 3216.6 |
+| rung 10's control: 1024 MiB unchanged, forked | reference | 2404.0 / 2517.0 | 722.53 / 739.21 | 1681.5 / 1777.8 |
+| rung 10's control: 1024 MiB unchanged, forked | 15 workers | 2442.0 / 2445.0 | 742.46 / 749.93 | 1695.7 / 1694.8 |
+| rung 10: churn over 1024 MiB, forked | reference | 3967.0 / 4077.0 | 813.87 / 838.96 | 3156.1 / 3253.8 |
+| rung 10: churn over 1024 MiB, forked | 15 workers | 4052.0 / 4106.0 | 850.43 / 871.62 | 3200.0 / 3228.4 |
+
+### Grid B10: the heap held by `--heap-limit`
+
+**Grid B10: per cell and executor.** Elapsed, collections and time in pauses are medians over the
+timed runs of the shipped binary (`RuntimeDiagnostics collections` around the loop); pause per
+collection (min / median / p95 / max), threshold, words per collection and live are from the
+separate runs of the measuring build `gc-log` (I.1). The mutator's own time is derived: elapsed less
+pauses. Control (grid A only): the same loop allocating one buffer before it, its elapsed.
+
+| sample | buffer, B | iterations | heap limit, MiB | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 256 | 1983.6 | reference | 1661.0 (1628.0–1670.0) | - | 1630.5 | 8 | 30.52 | 1.8 % | 3.81 | 3.64 / 3.82 / 4.26 / 4.28 (n 8) | 256.0 → 256.0 | 243.5 | 12.43 / 12.50 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | 256 | 1983.6 | reference | 2462.0 (2424.0–2519.0) | - | 1575.2 | 18 | 886.84 | 36.0 % | 49.27 | 46.88 / 48.71 / 49.77 / 50.14 (n 18) | 256.0 → 256.0 | 108.0 | 147.70 / 148.00 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | 256 | 2258.3 | reference | 5381.0 (5314.0–5453.0) | - | 4327.4 | 20 | 1053.63 | 19.6 % | 52.68 | 52.08 / 52.77 / 54.06 / 54.54 (n 20) | 256.0 → 256.0 | 108.0 | 147.70 / 148.00 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 512 | 1983.6 | reference | 1682.0 (1669.0–1697.0) | - | 1670.2 | 3 | 11.79 | 0.7 % | 3.93 | 3.77 / 3.91 / 4.30 / 4.30 (n 3) | 512.0 → 512.0 | 499.5 | 12.43 / 12.50 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | 512 | 1983.6 | reference | 1861.0 (1826.0–1885.0) | - | 1618.5 | 5 | 242.51 | 13.0 % | 48.50 | 48.08 / 48.78 / 49.64 / 49.79 (n 5) | 512.0 → 512.0 | 364.0 | 147.70 / 148.00 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | 512 | 2258.3 | reference | 4576.0 (4547.0–4594.0) | - | 4202.0 | 6 | 373.96 | 8.2 % | 62.33 | 61.57 / 63.56 / 66.11 / 66.12 (n 6) | 512.0 → 512.0 | 364.0 | 147.70 / 148.00 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 1024 | 1983.6 | reference | 1695.0 (1667.0–1712.0) | - | 1690.8 | 1 | 4.22 | 0.2 % | 4.22 | 4.25 / 4.26 / 4.28 / 4.28 (n 1) | 1024.0 → 1024.0 | - | 12.43 / 12.50 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | 1024 | 1983.6 | reference | 2328.0 (2298.0–2369.0) | - | 1600.1 | 4 | 727.92 | 31.3 % | 181.98 | 179.29 / 183.68 / 184.71 / 185.37 (n 4) | 1024.0 → 1024.0 | 470.5 | 553.07 / 553.50 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | 1024 | 2258.3 | reference | 3848.0 (3802.0–3965.0) | - | 3048.9 | 4 | 799.12 | 20.8 % | 199.78 | 198.58 / 202.52 / 204.61 / 212.20 (n 4) | 1024.0 → 1024.0 | 470.5 | 553.07 / 553.50 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 2048 | 1983.6 | reference | 1702.0 (1672.0–1757.0) | - | 1702.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | 2048 | 1983.6 | reference | 1806.0 (1799.0–1835.0) | - | 1622.6 | 1 | 183.41 | 10.2 % | 183.41 | 184.48 / 184.49 / 184.68 / 184.68 (n 1) | 2048.0 → 2048.0 | - | 553.07 / 553.50 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | 2048 | 2258.3 | reference | 3393.0 (3338.0–3442.0) | - | 3146.0 | 1 | 247.01 | 7.3 % | 247.01 | 249.86 / 254.71 / 262.85 / 262.85 (n 1) | 2048.0 → 2048.0 | - | 553.07 / 553.50 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | 2048 | 1983.6 | reference | 2433.0 (2393.0–2455.0) | - | 1690.3 | 2 | 742.65 | 30.5 % | 371.33 | 361.26 / 364.25 / 366.12 / 366.12 (n 2) | 2048.0 → 2048.0 | 953.5 | 1093.56 / 1094.50 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | 2048 | 2258.3 | reference | 3966.0 (3889.0–4008.0) | - | 3163.4 | 2 | 802.61 | 20.2 % | 401.31 | 399.06 / 409.66 / 415.09 / 415.09 (n 2) | 2048.0 → 2048.0 | 953.5 | 1093.56 / 1094.50 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 4096 | 1983.6 | reference | 1703.0 (1699.0–1715.0) | - | 1703.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | 4096 | 1983.6 | reference | 1690.0 (1671.0–1749.0) | - | 1690.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | 4096 | 2258.3 | reference | 3160.0 (3071.0–3207.0) | - | 3160.0 | 0 | 0.00 | 0.0 % | - | - / - / - / - (n 0) | - → - | - | - / - |
+
+**Grid B10: rung 10 against both controls, cell by cell.** Medians of the timed runs of the shipped
+binary, rung 1 (b), the retained heap left unchanged (u) and rung 10 (c) side by side in every
+round, all forked. The longest pause is the median over the runs of each run's longest. Derived,
+labelled so: the churn's cost to the mutator, c − u, and the retained heap's, u − b (the mutator's
+own time, elapsed less pauses). Replaced: the share of the retained heap's Arrays the churn replaces
+over the run (iterations ÷ pages × 1 000).
+
+| heap | executor | retained, MiB (pages) | replaced | collections: b / u / c | time in pauses, ms: b / u / c | pauses' share: b / u / c | mean pause, ms: b / u / c | longest pause, ms: b / u / c | mutator's own, ms: b / u / c | c − u, ms (µs/it), derived | u − b, ms (µs/it), derived |
+|---|---|---|---:|---|---|---|---|---|---|---:|---:|
+| 256 MiB | reference | 128 (933) | 2.14 | 8 / 18 / 20 | 30.52 / 886.84 / 1053.63 | 1.8 / 36.0 / 19.6 % | 3.81 / 49.27 / 52.68 | 4.17 / 54.15 / 54.70 | 1630.5 / 1575.2 / 4327.4 | +2752.2 (+1.376) | -55.3 (-0.028) |
+| 512 MiB | reference | 128 (933) | 2.14 | 3 / 5 / 6 | 11.79 / 242.51 / 373.96 | 0.7 / 13.0 / 8.2 % | 3.93 / 48.50 / 62.33 | 4.20 / 54.72 / 63.63 | 1670.2 / 1618.5 / 4202.0 | +2583.6 (+1.292) | -51.7 (-0.026) |
+| 1024 MiB | reference | 512 (3729) | 0.54 | 1 / 4 / 4 | 4.22 / 727.92 / 799.12 | 0.2 / 31.3 / 20.8 % | 4.22 / 181.98 / 199.78 | 4.22 / 206.86 / 209.44 | 1690.8 / 1600.1 / 3048.9 | +1448.8 (+0.724) | -90.7 (-0.045) |
+| 2048 MiB | reference | 512 (3729) | 0.54 | 0 / 1 / 1 | 0.00 / 183.41 / 247.01 | 0.0 / 10.2 / 7.3 % | - / 183.41 / 247.01 | 0.00 / 207.45 / 247.01 | 1702.0 / 1622.6 / 3146.0 | +1523.4 (+0.762) | -79.4 (-0.040) |
+| 2048 MiB | reference | 1024 (7457) | 0.27 | 0 / 2 / 2 | 0.00 / 742.65 / 802.61 | 0.0 / 30.5 / 20.2 % | - / 371.33 / 401.31 | 0.00 / 419.88 / 415.32 | 1702.0 / 1690.3 / 3163.4 | +1473.0 (+0.737) | -11.7 (-0.006) |
+| 4096 MiB | reference | 1024 (7457) | 0.27 | 0 / 0 / 0 | 0.00 / 0.00 / 0.00 | 0.0 / 0.0 / 0.0 % | - / - / - | 0.00 / 418.88 / 417.19 | 1703.0 / 1690.0 / 3160.0 | +1470.0 (+0.735) | -13.0 (-0.006) |
+
+**Cells without a loop collection, reported as read, as fixed.** Rung 1 at a held 2 GiB and 4 GiB
+(2 000 000 buffers of 1 040 bytes, 1.98 GB, allocate less than the limit leaves free) and both 1 GiB
+forms at 4 GiB (about 2.9 GiB free above the 1.07 GiB live set, the churn allocating 2.2 GiB)
+collect nothing inside the loop: their rows read the mutator alone — rung 1 1 702.0 and 1 703.0 ms,
+the unchanged 1 GiB heap 1 690.0 ms, the churn over it 3 160.0 ms (+1 470.0 ms, +0.735 µs an
+iteration, the same as at 2 GiB: +1 473.0, +0.737). The 512 MiB forms at 2 GiB collect once. Found
+by the smoke before any timed reading and kept as the brief fixes them.
+
+What grid B10 reads (H2), the reference executor, cell by cell:
+
+- **At about 1.8 times each live set** (256 MiB for 128 MiB, 1 GiB for 512 MiB, 2 GiB for 1 GiB):
+  the unchanged form collects 18, 4 and 2 times, rung 10 20, 4 and 2 times; its pauses are 52.7,
+  202.5 and 409.7 ms (median of the loop's collections) against the unchanged form's 48.7, 183.7 and
+  364.3; time in pauses 1 054, 799 and 803 ms (19.6, 20.8 and 20.2 % of elapsed) against 887, 728
+  and 743 ms (36.0, 31.3 and 30.5 %).
+- **At about 3.6 times** (512 MiB, 2 GiB, 4 GiB): the unchanged form collects 5, 1 and 0 times, rung
+  10 6, 1 and 0; pauses 63.6 and 254.7 ms against 48.8 and 184.5; time in pauses 374 and 247 ms (8.2
+  and 7.3 %) against 243 and 183 ms (13.0 and 10.2 %), and none at 4 GiB.
+- **The churn's cost to the mutator** (derived, c − u): 0.72 to 0.76 µs an iteration at 512 MiB and
+  1 GiB at every limit (+1 449 to +1 523 ms), 1.29 and 1.38 µs at 128 MiB (+2 584 and +2 752 ms),
+  the forked frame's figure at 128 MiB as in grid A10. The retained heap's own cost (u − b): −91 to
+  −12 ms.
+
+### The pause against what survives
+
+**Grid A10: the pause against what survives** (`gc-log`, the loop's collections of every log run:
+those after the setup's requested collection; rung 1 has none). Per collection the words exactly
+copied are what survived it; live, MiB, is that count. The pause per MiB live is each collection's
+pause over its live MiB (the median); above rung 1, the median pause less rung 1's over the live
+words less rung 1's, as grid C read it. Time in pauses and its share are the timed runs' medians;
+the threshold after the loop's first and last collection, and the words carved between two loop
+collections (the median; the first counted from the setup's collection), from the log runs.
+
+| sample | heap | executor | loop collections (log runs) | copied, words: min / max | live, MiB | pause, ms: min / median / max | ms per MiB live | above rung 1: ms per MiB | time in pauses, ms (share) | threshold after: first → last, MiB | carved between, MiB |
+|---|---|---|---:|---|---:|---|---:|---:|---|---|---:|
+| rung 10's control: rung 1, forked | today's rule | reference | 474 | 1629552 / 1629552 | 12.4 | 3.54 / 3.65 / 4.27 | 0.293 | - | 579.82 (26.6 %) | 25.0 → 25.0 | 12.5 |
+| rung 10's control: rung 1, forked | today's rule | 15 workers | 77 | 1629552 / 1629552 | 12.4 | 3.69 / 3.81 / 4.36 | 0.307 | - | 98.99 (5.8 %) | 25.0 → 100.0 | 87.5 |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | reference | 21 | 19359502 / 19359502 | 147.7 | 48.32 / 49.21 / 49.81 | 0.333 | 0.337 | 340.38 (17.3 %) | 400.0 → 400.0 | 252.0 |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | 15 workers | 21 | 19359502 / 19359502 | 147.7 | 48.72 / 49.85 / 53.75 | 0.338 | 0.340 | 347.88 (17.8 %) | 400.0 → 400.0 | 252.0 |
+| rung 10: churn over 128 MiB, forked | today's rule | reference | 24 | 19359525 / 19359525 | 147.7 | 57.48 / 59.83 / 62.61 | 0.405 | 0.415 | 470.06 (10.0 %) | 400.0 → 400.0 | 252.0 |
+| rung 10: churn over 128 MiB, forked | today's rule | 15 workers | 24 | 19359525 / 19359525 | 147.7 | 59.59 / 60.76 / 64.59 | 0.411 | 0.421 | 482.73 (10.2 %) | 400.0 → 400.0 | 252.0 |
+| rung 10's control: 128 MiB unchanged, in the doit | today's rule | reference | 21 | 19359402 / 19359402 | 147.7 | 48.36 / 49.04 / 49.86 | 0.332 | - | 339.93 (17.4 %) | 400.0 → 400.0 | 252.0 |
+| rung 10: churn over 128 MiB, in the doit | today's rule | reference | 24 | 19359426 / 19359426 | 147.7 | 57.20 / 59.38 / 61.28 | 0.402 | - | 465.02 (13.1 %) | 400.0 → 400.0 | 252.0 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | reference | 3 | 72491890 / 72491890 | 553.1 | 181.54 / 182.16 / 182.70 | 0.329 | 0.330 | 183.55 (9.8 %) | 1600.0 → 1600.0 | 1046.5 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | 15 workers | 3 | 72491890 / 72491890 | 553.1 | 184.96 / 189.39 / 189.78 | 0.342 | 0.343 | 188.72 (10.1 %) | 1600.0 → 1600.0 | 1046.5 |
+| rung 10: churn over 512 MiB, forked | today's rule | reference | 6 | 72491914 / 72491914 | 553.1 | 234.57 / 238.74 / 248.94 | 0.432 | 0.435 | 466.32 (12.9 %) | 1600.0 → 1600.0 | 1046.5 |
+| rung 10: churn over 512 MiB, forked | today's rule | 15 workers | 6 | 72491914 / 72491914 | 553.1 | 249.03 / 252.61 / 262.88 | 0.457 | 0.460 | 503.81 (13.7 %) | 1600.0 → 1600.0 | 1046.5 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | reference | 6 | 143335074 / 143335074 | 1093.6 | 359.00 / 362.23 / 364.67 | 0.331 | 0.332 | 722.53 (30.1 %) | 2048.0 → 2048.0 | 953.5 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | 15 workers | 6 | 143335074 / 143335074 | 1093.6 | 368.44 / 374.19 / 380.45 | 0.342 | 0.343 | 742.46 (30.4 %) | 2048.0 → 2048.0 | 953.5 |
+| rung 10: churn over 1024 MiB, forked | today's rule | reference | 6 | 143335098 / 143335098 | 1093.6 | 412.05 / 416.53 / 417.58 | 0.381 | 0.382 | 813.87 (20.5 %) | 2048.0 → 2048.0 | 953.5 |
+| rung 10: churn over 1024 MiB, forked | today's rule | 15 workers | 6 | 143335098 / 143335098 | 1093.6 | 425.01 / 438.29 / 461.32 | 0.401 | 0.402 | 850.43 (21.0 %) | 2048.0 → 2048.0 | 953.5 |
+
+**Grid B10: the pause against what survives** (`gc-log`, the loop's collections of every log run:
+those after the setup's requested collection; rung 1 has none). Per collection the words exactly
+copied are what survived it; live, MiB, is that count. The pause per MiB live is each collection's
+pause over its live MiB (the median); above rung 1, the median pause less rung 1's over the live
+words less rung 1's, as grid C read it. Time in pauses and its share are the timed runs' medians;
+the threshold after the loop's first and last collection, and the words carved between two loop
+collections (the median; the first counted from the setup's collection), from the log runs.
+
+| sample | heap | executor | loop collections (log runs) | copied, words: min / max | live, MiB | pause, ms: min / median / max | ms per MiB live | above rung 1: ms per MiB | time in pauses, ms (share) | threshold after: first → last, MiB | carved between, MiB |
+|---|---|---|---:|---|---:|---|---:|---:|---|---|---:|
+| rung 10's control: rung 1, forked | 256 MiB | reference | 24 | 1629552 / 1629552 | 12.4 | 3.64 / 3.82 / 4.28 | 0.308 | - | 30.52 (1.8 %) | 256.0 → 256.0 | 243.5 |
+| rung 10's control: 128 MiB unchanged, forked | 256 MiB | reference | 54 | 19359502 / 19359502 | 147.7 | 46.88 / 48.71 / 50.14 | 0.330 | 0.332 | 886.84 (36.0 %) | 256.0 → 256.0 | 108.0 |
+| rung 10: churn over 128 MiB, forked | 256 MiB | reference | 60 | 19359525 / 19359525 | 147.7 | 52.08 / 52.77 / 54.54 | 0.357 | 0.362 | 1053.63 (19.6 %) | 256.0 → 256.0 | 108.0 |
+| rung 10's control: rung 1, forked | 512 MiB | reference | 9 | 1629552 / 1629552 | 12.4 | 3.77 / 3.91 / 4.30 | 0.315 | - | 11.79 (0.7 %) | 512.0 → 512.0 | 499.5 |
+| rung 10's control: 128 MiB unchanged, forked | 512 MiB | reference | 15 | 19359502 / 19359502 | 147.7 | 48.08 / 48.78 / 49.79 | 0.330 | 0.332 | 242.51 (13.0 %) | 512.0 → 512.0 | 364.0 |
+| rung 10: churn over 128 MiB, forked | 512 MiB | reference | 18 | 19359525 / 19359525 | 147.7 | 61.57 / 63.56 / 66.12 | 0.430 | 0.441 | 373.96 (8.2 %) | 512.0 → 512.0 | 364.0 |
+| rung 10's control: rung 1, forked | 1024 MiB | reference | 3 | 1629552 / 1629552 | 12.4 | 4.25 / 4.26 / 4.28 | 0.342 | - | 4.22 (0.2 %) | 1024.0 → 1024.0 | - |
+| rung 10's control: 512 MiB unchanged, forked | 1024 MiB | reference | 12 | 72491890 / 72491890 | 553.1 | 179.29 / 183.68 / 185.37 | 0.332 | 0.332 | 727.92 (31.3 %) | 1024.0 → 1024.0 | 470.5 |
+| rung 10: churn over 512 MiB, forked | 1024 MiB | reference | 12 | 72491914 / 72491914 | 553.1 | 198.58 / 202.52 / 212.20 | 0.366 | 0.367 | 799.12 (20.8 %) | 1024.0 → 1024.0 | 470.5 |
+| rung 10's control: rung 1, forked | 2048 MiB | reference | 0 | - / - | - | - / - / - | - | - | 0.00 (0.0 %) | - → - | - |
+| rung 10's control: 512 MiB unchanged, forked | 2048 MiB | reference | 3 | 72491890 / 72491890 | 553.1 | 184.48 / 184.49 / 184.68 | 0.334 | - | 183.41 (10.2 %) | 2048.0 → 2048.0 | 1494.5 |
+| rung 10: churn over 512 MiB, forked | 2048 MiB | reference | 3 | 72491914 / 72491914 | 553.1 | 249.86 / 254.71 / 262.85 | 0.461 | - | 247.01 (7.3 %) | 2048.0 → 2048.0 | 1494.5 |
+| rung 10's control: 1024 MiB unchanged, forked | 2048 MiB | reference | 6 | 143335074 / 143335074 | 1093.6 | 361.26 / 364.25 / 366.12 | 0.333 | - | 742.65 (30.5 %) | 2048.0 → 2048.0 | 953.5 |
+| rung 10: churn over 1024 MiB, forked | 2048 MiB | reference | 6 | 143335098 / 143335098 | 1093.6 | 399.06 / 409.66 / 415.09 | 0.375 | - | 802.61 (20.2 %) | 2048.0 → 2048.0 | 953.5 |
+| rung 10's control: rung 1, forked | 4096 MiB | reference | 0 | - / - | - | - / - / - | - | - | 0.00 (0.0 %) | - → - | - |
+| rung 10's control: 1024 MiB unchanged, forked | 4096 MiB | reference | 0 | - / - | - | - / - / - | - | - | 0.00 (0.0 %) | - → - | - |
+| rung 10: churn over 1024 MiB, forked | 4096 MiB | reference | 0 | - / - | - | - / - / - | - | - | 0.00 (0.0 %) | - → - | - |
+
+**The pause against what survives, read.** Every loop collection of a cell copies the same words
+(the table's minimum and maximum are equal in every cell): 1 629 552 for rung 1 (12.4 MiB, the image
+and the doit's objects), 19 359 502, 72 491 890 and 143 335 074 for the unchanged form (147.7, 553.1
+and 1 093.6 MiB), and 23 or 24 words more for rung 10, the copy's hand count. So the live set is the
+same to the word, and the pauses compare one collector's work on the same survivors:
+
+- **Unchanged, the pause per MiB live is grid C's**: 0.329 to 0.342 ms per MiB live in grid A10,
+  0.330 to 0.334 in grid B10; above rung 1, as grid C read it (0.34 to 0.35 ms per MiB of the same
+  objects), 0.330 to 0.343.
+- **Churned, the same words take longer to copy**: 0.381 to 0.457 ms per MiB live in grid A10 and
+  0.357 to 0.461 in grid B10 (above rung 1 0.362 to 0.460), against the unchanged form's 0.329 to
+  0.342 at the same cell; the pause 52.7 to 63.6 ms against 48.7 to 49.9 at 128 MiB, 202.5 to 254.7
+  against 182.2 to 189.4 at 512 MiB, 409.7 to 438.3 against 362.2 to 374.2 at 1 GiB. **A reading,
+  beside the copy's hand count, not attributed further**: at 128 MiB and 512 MiB the churned figure
+  is higher in the cells where more was carved between two collections — at 128 MiB 0.357 (108.0 MiB
+  carved), 0.405 to 0.411 (252.0) and 0.430 (364.0); at 512 MiB 0.366 (470.5), 0.432 to 0.457
+  (1 046.5) and 0.461 (1 494.5) —, that is, where more of the retained Arrays had been replaced
+  since the last collection; at 1 GiB both grids carve 953.5 MiB between collections and read 0.375
+  to 0.401.
+
+### The census per sample: the stores a barrier sees, loads, allocation
+
+The measuring build `gc-census` over every cell of both grids, each at its iterations and at none
+(the loop's own counts: the setup, the retained heap's build and its collection drop out), untimed,
+after the holds and outside them (11:43:37 to 12:11:26); the rates per second are over the kept
+holds' mutator's own time (H1r for A10, H2 for B10).
+
+- **The stores a barrier sees: one an iteration in rung 10, in every cell, and none in its two
+  controls.** Its kind is the same everywhere: a page (`Array`, the process's own, old: aged by the
+  setup's collection and every loop collection since) stores a new `Array` (own, young: this
+  iteration's) over a reference, the `Array` it replaces (`cstore init=0 holder=Array age=old
+  value=Array old=ref`; `store … holder=own/old/self/other value=ref vkind=own/young/self/other
+  old=ref`). Every store is over a reference: the stores over a reference are the stores. **No
+  initialising store** in any loop (the new `Array`'s and the buffer's fill is the allocator's). Per
+  second of the mutator's own time: 6.25 to 6.56 × 10⁵ in the forked cells at 512 MiB and 1 GiB and
+  in the doit's frame at 128 MiB, 4.62 to 4.76 × 10⁵ forked at 128 MiB (its longer mutator). The
+  controls read 0.000 an iteration, 22 to 140 a second: a remainder outside the iterations' count,
+  not examined.
+- **Loads**: rung 1 and the unchanged form 32.0 an iteration (12.0 references), rung 10 59.0 (22.0)
+  in every cell but the forked ones at 128 MiB: **there 221.6 (177.5) under today's rule at both
+  executors, 233.3 (188.7) and 212.6 (168.8) at the held 256 MiB and 512 MiB**, with the same 71
+  steps, the further loads all from the image's methods and class objects (above).
+- **Allocation**: rung 10 two objects of 148 words an iteration, a `ByteBuffer` (130) and an `Array`
+  (18); the controls one, the `ByteBuffer`.
+
+**The churn's loads from the image's methods and class objects** (`runtime/old/before`, per
+iteration, immediates / references; the census; every other holder's loads are the hand count's in
+every cell: the code's 11 / 9, the two sealed bindings' 2, the page's 1):
+
+| sample | heap | executor | image: immediates / references | loads in all (references) |
+|---|---|---|---|---|
+| rung 10, forked, 128 MiB | today's rule | reference and 15 workers | 33.109 / 165.511 | 221.621 (177.512) |
+| rung 10, forked, 128 MiB | 256 MiB | reference | 33.619 / 176.654 | 233.273 (188.654) |
+| rung 10, forked, 128 MiB | 512 MiB | reference | 32.713 / 156.848 | 212.561 (168.848) |
+| rung 10 in the doit's frame, 128 MiB | today's rule | reference | 26.000 / 10.004 | 59.004 (22.004) |
+| rung 10, forked, 512 MiB and 1 GiB | every heap | every executor | 26.000 / 10.000 to 10.002 | 59.000 to 59.003 |
+| hand count (J.3's test, both frames) | | | 26 / 10 | 59 (22) |
+
+**Grid A10: the census per sample (counts only, the loop's own: the run less the same run at 0
+iterations), per iteration and per step.** Stores: of an oop slot, those a barrier sees
+(initialising ones apart); loads: of an oop slot, references (`nil` included) among them; units:
+byte and word accesses.
+
+| sample | buffer, B | iterations | heap | executor | steps/it | stores/it (ref) | initialising/it | loads/it (ref) | units/it | objects/it | words/it | stores/step | loads/step | objects/step |
+|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rung 10's control: rung 1, forked | 1024 | 2000000 | today's rule | reference | 39.002 | 0.000 (0.000) | 0.000 | 32.041 (12.038) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8215 | 0.02564 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | today's rule | 15 workers | 39.002 | 0.000 (0.000) | 0.000 | 32.041 (12.038) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8215 | 0.02564 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | today's rule | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.003 (12.002) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8206 | 0.02564 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | today's rule | 15 workers | 39.001 | 0.000 (0.000) | 0.000 | 32.003 (12.002) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8206 | 0.02564 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | today's rule | reference | 71.001 | 1.000 (1.000) | 0.000 | 221.621 (177.512) | 2.000 | 2.000 | 148.000 | 0.01408 | 3.1214 | 0.02817 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | today's rule | 15 workers | 71.001 | 1.000 (1.000) | 0.000 | 221.621 (177.512) | 2.000 | 2.000 | 148.000 | 0.01408 | 3.1214 | 0.02817 |
+| rung 10's control: 128 MiB unchanged, in the doit | 1024 | 2000000 | today's rule | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.002 (12.002) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8206 | 0.02564 |
+| rung 10: churn over 128 MiB, in the doit | 1024 | 2000000 | today's rule | reference | 71.001 | 1.000 (1.000) | 0.000 | 59.004 (22.004) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | today's rule | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.001 (12.001) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | today's rule | 15 workers | 39.001 | 0.000 (0.000) | 0.000 | 32.001 (12.001) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | today's rule | reference | 71.001 | 1.000 (1.000) | 0.000 | 59.002 (22.001) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | today's rule | 15 workers | 71.001 | 1.000 (1.000) | 0.000 | 59.002 (22.001) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | today's rule | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.002 (12.001) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | today's rule | 15 workers | 39.001 | 0.000 (0.000) | 0.000 | 32.002 (12.001) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | today's rule | reference | 71.001 | 1.000 (1.000) | 0.000 | 59.002 (22.002) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | today's rule | 15 workers | 71.001 | 1.000 (1.000) | 0.000 | 59.002 (22.002) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+
+**Grid B10: the census per sample (counts only, the loop's own: the run less the same run at 0
+iterations), per iteration and per step.** Stores: of an oop slot, those a barrier sees
+(initialising ones apart); loads: of an oop slot, references (`nil` included) among them; units:
+byte and word accesses.
+
+| sample | buffer, B | iterations | heap | executor | steps/it | stores/it (ref) | initialising/it | loads/it (ref) | units/it | objects/it | words/it | stores/step | loads/step | objects/step |
+|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 256 MiB | reference | 39.002 | 0.000 (0.000) | 0.000 | 32.004 (12.003) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8206 | 0.02564 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | 256 MiB | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.005 (12.005) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8206 | 0.02564 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | 256 MiB | reference | 71.001 | 1.000 (1.000) | 0.000 | 233.273 (188.654) | 2.000 | 2.000 | 148.000 | 0.01409 | 3.2855 | 0.02817 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 512 MiB | reference | 39.002 | 0.000 (0.000) | 0.000 | 32.003 (12.002) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 2000000 | 512 MiB | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.002 (12.002) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10: churn over 128 MiB, forked | 1024 | 2000000 | 512 MiB | reference | 71.001 | 1.000 (1.000) | 0.000 | 212.561 (168.848) | 2.000 | 2.000 | 148.000 | 0.01408 | 2.9938 | 0.02817 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 1024 MiB | reference | 39.002 | 0.000 (0.000) | 0.000 | 32.002 (12.001) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | 1024 MiB | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.002 (12.002) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | 1024 MiB | reference | 71.001 | 1.000 (1.000) | 0.000 | 59.003 (22.002) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 2048 MiB | reference | 39.000 | 0.000 (0.000) | 0.000 | 32.001 (12.000) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2000000 | 2048 MiB | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.001 (12.001) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2000000 | 2048 MiB | reference | 71.001 | 1.000 (1.000) | 0.000 | 59.001 (22.001) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | 2048 MiB | reference | 39.001 | 0.000 (0.000) | 0.000 | 32.002 (12.001) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | 2048 MiB | reference | 71.001 | 1.000 (1.000) | 0.000 | 59.002 (22.002) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+| rung 10's control: rung 1, forked | 1024 | 2000000 | 4096 MiB | reference | 39.000 | 0.000 (0.000) | 0.000 | 32.001 (12.000) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2000000 | 4096 MiB | reference | 39.000 | 0.000 (0.000) | 0.000 | 32.000 (12.000) | 2.000 | 1.000 | 130.000 | 0.00000 | 0.8205 | 0.02564 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2000000 | 4096 MiB | reference | 71.000 | 1.000 (1.000) | 0.000 | 59.000 (22.000) | 2.000 | 2.000 | 148.000 | 0.01408 | 0.8310 | 0.02817 |
+
+### E step 3's derived figure, labelled so, and what a whole-heap marker would face
+
+E step 3's figure (ADR-031 E step 3; WS-P8.0d's table): the census's rate per second of the
+mutator's own time times WS-P8.3's tight-loop cost per operation, per sample, form by form and state
+by state, beside the sample's time in pauses per second of it, never blended. Rung 10's one store an
+iteration is over a reference into an own holder that is not a `Context`, so the census's own splits
+read F set by the old words as `f-rec`, K by the holders as `k-l1` and ADR-030 D.1's routing as
+`k-global`. The mutator's own time here is the median over the timed runs of each run's elapsed less
+its pauses (a few ms from the grid tables' difference of medians).
+
+**Grid A10: derived: the census's rate × the spike's tight-loop cost per operation; the spike's
+cheap forms are not resolved in an interpreter (WS-P8.3, section 9).** µs of barrier time per second
+of the mutator's own time, each state as if every store (or access) were in it; the stores are those
+a barrier sees (initialising ones apart); C counts every load and store of an oop slot and the byte
+and word accesses (headers not counted). Beside it the sample's time in pauses per second of the
+mutator's own time, and the rates.
+
+| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | F clear (`f-off`) | F set, no record (`f-imm`) | F set, record (`f-rec`) | FI clear (`fi-off`) | FI set, old immediate (`fi-imm`) | FI set, record (`fi-rec`) | K, holder L1 (`k-l1`) | K, holder global (`k-global`) | C clear (`c-off`) | C set, not selected (`c-on`) | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) | stores into a `Context`/s | K, ADR-030 D.1's routing (a store into a `Context` `k-l1`, every other `k-global`) |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rung 10's control: rung 1, forked | 1024 | today's rule | reference | 1600.1 | 362.4 | 1.400e2 | 4.005e7 | 2.500e6 | 0.0 | 0.1 | 0.4 | 0.0 | 0.0 | 0.5 | 0.0 | 0.1 | 3033.5 | 5934.5 | 0.1 | 0.0 | 3.750e0 | 0.1 |
+| rung 10's control: rung 1, forked | 1024 | today's rule | 15 workers | 1611.3 | 61.4 | 1.390e2 | 3.977e7 | 2.483e6 | 0.0 | 0.1 | 0.4 | 0.0 | 0.0 | 0.4 | 0.0 | 0.1 | 3012.3 | 5893.1 | 0.1 | 0.0 | 3.724e0 | 0.1 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | today's rule | reference | 1631.9 | 208.6 | 5.393e1 | 3.922e7 | 2.451e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2971.1 | 5812.2 | 0.1 | 0.0 | 1.226e0 | 0.0 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | today's rule | 15 workers | 1600.3 | 217.4 | 5.499e1 | 3.999e7 | 2.500e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 3029.6 | 5926.7 | 0.1 | 0.0 | 1.250e0 | 0.0 |
+| rung 10: churn over 128 MiB, forked | 1024 | today's rule | reference | 4243.9 | 110.8 | 4.713e5 | 1.044e8 | 9.425e5 | 17.4 | 411.9 | 1491.6 | 12.7 | 143.3 | 1519.9 | 73.0 | 406.7 | 7377.5 | 14728.9 | 1491.6 | 73.0 | 4.713e-1 | 406.7 |
+| rung 10: churn over 128 MiB, forked | 1024 | today's rule | 15 workers | 4228.8 | 114.2 | 4.730e5 | 1.048e8 | 9.459e5 | 17.5 | 413.4 | 1496.9 | 12.8 | 143.8 | 1525.3 | 73.3 | 408.2 | 7403.9 | 14781.6 | 1496.9 | 73.3 | 4.729e-1 | 408.2 |
+| rung 10's control: 128 MiB unchanged, in the doit | 1024 | today's rule | reference | 1610.6 | 211.1 | 4.284e1 | 3.974e7 | 2.484e6 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 3010.3 | 5888.9 | 0.0 | 0.0 | 1.242e0 | 0.0 |
+| rung 10: churn over 128 MiB, in the doit | 1024 | today's rule | reference | 3085.1 | 150.7 | 6.483e5 | 3.825e7 | 1.297e6 | 24.0 | 566.6 | 2051.8 | 17.5 | 197.1 | 2090.7 | 100.5 | 559.5 | 2874.6 | 5607.9 | 2051.8 | 100.5 | 6.483e-1 | 559.5 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | today's rule | reference | 1693.4 | 108.4 | 5.197e1 | 3.779e7 | 2.362e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2862.9 | 5600.7 | 0.1 | 0.0 | 1.181e0 | 0.0 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | today's rule | 15 workers | 1682.6 | 112.2 | 5.230e1 | 3.804e7 | 2.377e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2881.4 | 5636.9 | 0.1 | 0.0 | 1.189e0 | 0.0 |
+| rung 10: churn over 512 MiB, forked | 1024 | today's rule | reference | 3153.5 | 147.9 | 6.342e5 | 3.742e7 | 1.268e6 | 23.5 | 554.3 | 2007.4 | 17.1 | 192.8 | 2045.4 | 98.3 | 547.4 | 2812.2 | 5486.1 | 2007.3 | 98.3 | 6.342e-1 | 547.4 |
+| rung 10: churn over 512 MiB, forked | 1024 | today's rule | 15 workers | 3169.8 | 158.9 | 6.310e5 | 3.723e7 | 1.262e6 | 23.3 | 551.5 | 1997.0 | 17.0 | 191.8 | 2034.9 | 97.8 | 544.5 | 2797.7 | 5457.9 | 1997.0 | 97.8 | 6.309e-1 | 544.5 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | today's rule | reference | 1681.5 | 429.7 | 5.234e1 | 3.806e7 | 2.379e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2883.3 | 5640.6 | 0.1 | 0.0 | 1.189e0 | 0.0 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | today's rule | 15 workers | 1695.7 | 437.9 | 5.190e1 | 3.775e7 | 2.359e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2859.2 | 5593.4 | 0.1 | 0.0 | 1.179e0 | 0.0 |
+| rung 10: churn over 1024 MiB, forked | 1024 | today's rule | reference | 3156.1 | 257.9 | 6.337e5 | 3.739e7 | 1.267e6 | 23.4 | 553.9 | 2005.7 | 17.1 | 192.6 | 2043.7 | 98.2 | 546.9 | 2809.9 | 5481.6 | 2005.6 | 98.2 | 6.337e-1 | 546.9 |
+| rung 10: churn over 1024 MiB, forked | 1024 | today's rule | 15 workers | 3200.0 | 265.8 | 6.250e5 | 3.688e7 | 1.250e6 | 23.1 | 546.3 | 1978.2 | 16.9 | 190.0 | 2015.7 | 96.9 | 539.4 | 2771.4 | 5406.5 | 1978.2 | 96.9 | 6.250e-1 | 539.4 |
+
+**Grid B10: derived: the census's rate × the spike's tight-loop cost per operation; the spike's
+cheap forms are not resolved in an interpreter (WS-P8.3, section 9).** µs of barrier time per second
+of the mutator's own time, each state as if every store (or access) were in it; the stores are those
+a barrier sees (initialising ones apart); C counts every load and store of an oop slot and the byte
+and word accesses (headers not counted). Beside it the sample's time in pauses per second of the
+mutator's own time, and the rates.
+
+| sample | buffer, B | heap | executor | mutator's own, ms | pauses, ms per s | stores/s | loads/s | units/s | F clear (`f-off`) | F set, no record (`f-imm`) | F set, record (`f-rec`) | FI clear (`fi-off`) | FI set, old immediate (`fi-imm`) | FI set, record (`fi-rec`) | K, holder L1 (`k-l1`) | K, holder global (`k-global`) | C clear (`c-off`) | C set, not selected (`c-on`) | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) | stores into a `Context`/s | K, ADR-030 D.1's routing (a store into a `Context` `k-l1`, every other `k-global`) |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rung 10's control: rung 1, forked | 1024 | 256 MiB | reference | 1630.5 | 18.7 | 1.147e2 | 3.926e7 | 2.453e6 | 0.0 | 0.1 | 0.4 | 0.0 | 0.0 | 0.4 | 0.0 | 0.1 | 2973.8 | 5817.5 | 0.1 | 0.0 | 3.067e0 | 0.1 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 256 MiB | reference | 1575.2 | 563.0 | 6.349e1 | 4.064e7 | 2.539e6 | 0.0 | 0.1 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.1 | 3078.3 | 6021.9 | 0.1 | 0.0 | 1.905e0 | 0.1 |
+| rung 10: churn over 128 MiB, forked | 1024 | 256 MiB | reference | 4326.9 | 243.5 | 4.623e5 | 1.078e8 | 9.245e5 | 17.1 | 404.0 | 1463.0 | 12.5 | 140.5 | 1490.8 | 71.6 | 398.9 | 7607.8 | 15195.3 | 1463.0 | 71.7 | 6.933e-1 | 398.9 |
+| rung 10's control: rung 1, forked | 1024 | 512 MiB | reference | 1670.2 | 7.1 | 1.120e2 | 3.832e7 | 2.395e6 | 0.0 | 0.1 | 0.4 | 0.0 | 0.0 | 0.4 | 0.0 | 0.1 | 2902.9 | 5678.8 | 0.1 | 0.0 | 2.994e0 | 0.1 |
+| rung 10's control: 128 MiB unchanged, forked | 1024 | 512 MiB | reference | 1621.0 | 149.6 | 5.429e1 | 3.948e7 | 2.468e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2990.9 | 5851.0 | 0.1 | 0.0 | 1.234e0 | 0.0 |
+| rung 10: churn over 128 MiB, forked | 1024 | 512 MiB | reference | 4198.6 | 89.1 | 4.764e5 | 1.013e8 | 9.527e5 | 17.6 | 416.4 | 1507.7 | 12.9 | 144.8 | 1536.3 | 73.8 | 411.1 | 7159.5 | 14288.3 | 1507.7 | 73.8 | 4.764e-1 | 411.1 |
+| rung 10's control: rung 1, forked | 1024 | 1024 MiB | reference | 1690.8 | 2.5 | 1.070e2 | 3.785e7 | 2.366e6 | 0.0 | 0.1 | 0.3 | 0.0 | 0.0 | 0.3 | 0.0 | 0.1 | 2867.4 | 5609.5 | 0.1 | 0.0 | 2.957e0 | 0.1 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 1024 MiB | reference | 1602.0 | 454.4 | 5.493e1 | 3.995e7 | 2.497e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 3026.4 | 5920.4 | 0.1 | 0.0 | 1.248e0 | 0.0 |
+| rung 10: churn over 512 MiB, forked | 1024 | 1024 MiB | reference | 3048.9 | 262.1 | 6.560e5 | 3.870e7 | 1.312e6 | 24.3 | 573.3 | 2076.3 | 17.7 | 199.4 | 2115.6 | 101.7 | 566.1 | 2908.7 | 5674.4 | 2076.2 | 101.7 | 6.560e-1 | 566.1 |
+| rung 10's control: rung 1, forked | 1024 | 2048 MiB | reference | 1702.0 | 0.0 | 2.174e1 | 3.760e7 | 2.350e6 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 2848.5 | 5572.4 | 0.0 | 0.0 | 5.875e-1 | 0.0 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 | 2048 MiB | reference | 1622.6 | 113.0 | 5.423e1 | 3.944e7 | 2.465e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2988.0 | 5845.2 | 0.1 | 0.0 | 1.233e0 | 0.0 |
+| rung 10: churn over 512 MiB, forked | 1024 | 2048 MiB | reference | 3146.8 | 78.5 | 6.356e5 | 3.750e7 | 1.271e6 | 23.5 | 555.5 | 2011.6 | 17.2 | 193.2 | 2049.8 | 98.5 | 548.5 | 2818.1 | 5497.7 | 2011.6 | 98.5 | 6.356e-1 | 548.5 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 2048 MiB | reference | 1691.9 | 439.0 | 5.201e1 | 3.783e7 | 2.364e6 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 0.2 | 0.0 | 0.0 | 2865.6 | 5605.9 | 0.1 | 0.0 | 1.182e0 | 0.0 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 2048 MiB | reference | 3154.2 | 254.5 | 6.341e5 | 3.741e7 | 1.268e6 | 23.5 | 554.2 | 2006.9 | 17.1 | 192.8 | 2045.0 | 98.3 | 547.2 | 2811.6 | 5484.9 | 2006.9 | 98.3 | 6.341e-1 | 547.2 |
+| rung 10's control: rung 1, forked | 1024 | 4096 MiB | reference | 1703.0 | 0.0 | 2.173e1 | 3.758e7 | 2.349e6 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 2846.8 | 5569.1 | 0.0 | 0.0 | 5.872e-1 | 0.0 |
+| rung 10's control: 1024 MiB unchanged, forked | 1024 | 4096 MiB | reference | 1690.0 | 0.0 | 2.308e1 | 3.787e7 | 2.367e6 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 0.1 | 0.0 | 0.0 | 2868.7 | 5611.9 | 0.0 | 0.0 | 5.917e-1 | 0.0 |
+| rung 10: churn over 1024 MiB, forked | 1024 | 4096 MiB | reference | 3160.0 | 0.0 | 6.329e5 | 3.734e7 | 1.266e6 | 23.4 | 553.2 | 2003.2 | 17.1 | 192.4 | 2041.2 | 98.1 | 546.2 | 2806.4 | 5474.7 | 2003.2 | 98.1 | 3.165e-1 | 546.2 |
+
+**What a whole-heap marker would face, as counts only.** Per cell, the live words a whole-heap mark
+would trace — each loop collection's words exactly copied, from the timed holds' `gc-log` runs — and
+the stores over a reference per second of the mutator's own time, which ADR-030A's snapshot at the
+beginning records during a cycle. **No marking time and no cycle length is estimated: no marker
+exists** (ADR-031 K row 7, WS-R0.3), and nothing here says how long a mark of these words would take
+or how many of these stores would fall inside one.
+
+**Grid A10: the stores a barrier sees, and what a whole-heap marker would face** (counts only). Per
+iteration: the stores a barrier sees, those over a reference, the initialising stores, the loads
+(references), the objects and words allocated. Per second of the mutator's own time (the timed runs'
+median elapsed less pauses, `--timed`): the stores a barrier sees and those over a reference (what
+ADR-030A records during a cycle). The live words a whole-heap mark would trace: each loop
+collection's words exactly copied (the timed outputs' `gc-log` runs; min / max, and in MiB). No
+marking time is estimated: no marker exists (ADR-031 K row 7, WS-R0.3).
+
+| sample | heap | executor | stores/it | over a ref/it | initialising/it | loads/it (ref) | objects/it | words/it | mutator's own, ms | stores/s | over a ref/s | loop collections | live words a mark would trace: min / max | MiB |
+|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---:|
+| rung 10's control: rung 1, forked | today's rule | reference | 0.000 | 0.000 | 0.000 | 32.041 (12.038) | 1.000 | 130.000 | 1600.1 | 1.400e2 | 6.250e0 | 474 | 1629552 / 1629552 | 12.4 |
+| rung 10's control: rung 1, forked | today's rule | 15 workers | 0.000 | 0.000 | 0.000 | 32.041 (12.038) | 1.000 | 130.000 | 1611.3 | 1.390e2 | 6.206e0 | 77 | 1629552 / 1629552 | 12.4 |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | reference | 0.000 | 0.000 | 0.000 | 32.003 (12.002) | 1.000 | 130.000 | 1631.9 | 5.393e1 | 3.064e0 | 21 | 19359502 / 19359502 | 147.7 |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | 15 workers | 0.000 | 0.000 | 0.000 | 32.003 (12.002) | 1.000 | 130.000 | 1600.3 | 5.499e1 | 3.124e0 | 21 | 19359502 / 19359502 | 147.7 |
+| rung 10: churn over 128 MiB, forked | today's rule | reference | 1.000 | 1.000 | 0.000 | 221.621 (177.512) | 2.000 | 148.000 | 4243.9 | 4.713e5 | 4.713e5 | 24 | 19359525 / 19359525 | 147.7 |
+| rung 10: churn over 128 MiB, forked | today's rule | 15 workers | 1.000 | 1.000 | 0.000 | 221.621 (177.512) | 2.000 | 148.000 | 4228.8 | 4.730e5 | 4.729e5 | 24 | 19359525 / 19359525 | 147.7 |
+| rung 10's control: 128 MiB unchanged, in the doit | today's rule | reference | 0.000 | 0.000 | 0.000 | 32.002 (12.002) | 1.000 | 130.000 | 1610.6 | 4.284e1 | 2.484e0 | 21 | 19359402 / 19359402 | 147.7 |
+| rung 10: churn over 128 MiB, in the doit | today's rule | reference | 1.000 | 1.000 | 0.000 | 59.004 (22.004) | 2.000 | 148.000 | 3085.1 | 6.483e5 | 6.483e5 | 24 | 19359426 / 19359426 | 147.7 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | reference | 0.000 | 0.000 | 0.000 | 32.001 (12.001) | 1.000 | 130.000 | 1693.4 | 5.197e1 | 2.953e0 | 3 | 72491890 / 72491890 | 553.1 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | 15 workers | 0.000 | 0.000 | 0.000 | 32.001 (12.001) | 1.000 | 130.000 | 1682.6 | 5.230e1 | 2.972e0 | 3 | 72491890 / 72491890 | 553.1 |
+| rung 10: churn over 512 MiB, forked | today's rule | reference | 1.000 | 1.000 | 0.000 | 59.002 (22.001) | 2.000 | 148.000 | 3153.5 | 6.342e5 | 6.342e5 | 6 | 72491914 / 72491914 | 553.1 |
+| rung 10: churn over 512 MiB, forked | today's rule | 15 workers | 1.000 | 1.000 | 0.000 | 59.002 (22.001) | 2.000 | 148.000 | 3169.8 | 6.310e5 | 6.310e5 | 6 | 72491914 / 72491914 | 553.1 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | reference | 0.000 | 0.000 | 0.000 | 32.002 (12.001) | 1.000 | 130.000 | 1681.5 | 5.234e1 | 2.974e0 | 6 | 143335074 / 143335074 | 1093.6 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | 15 workers | 0.000 | 0.000 | 0.000 | 32.002 (12.001) | 1.000 | 130.000 | 1695.7 | 5.190e1 | 2.949e0 | 6 | 143335074 / 143335074 | 1093.6 |
+| rung 10: churn over 1024 MiB, forked | today's rule | reference | 1.000 | 1.000 | 0.000 | 59.002 (22.002) | 2.000 | 148.000 | 3156.1 | 6.337e5 | 6.337e5 | 6 | 143335098 / 143335098 | 1093.6 |
+| rung 10: churn over 1024 MiB, forked | today's rule | 15 workers | 1.000 | 1.000 | 0.000 | 59.002 (22.002) | 2.000 | 148.000 | 3200.0 | 6.250e5 | 6.250e5 | 6 | 143335098 / 143335098 | 1093.6 |
+
+**Grid B10: the stores a barrier sees, and what a whole-heap marker would face** (counts only). Per
+iteration: the stores a barrier sees, those over a reference, the initialising stores, the loads
+(references), the objects and words allocated. Per second of the mutator's own time (the timed runs'
+median elapsed less pauses, `--timed`): the stores a barrier sees and those over a reference (what
+ADR-030A records during a cycle). The live words a whole-heap mark would trace: each loop
+collection's words exactly copied (the timed outputs' `gc-log` runs; min / max, and in MiB). No
+marking time is estimated: no marker exists (ADR-031 K row 7, WS-R0.3).
+
+| sample | heap | executor | stores/it | over a ref/it | initialising/it | loads/it (ref) | objects/it | words/it | mutator's own, ms | stores/s | over a ref/s | loop collections | live words a mark would trace: min / max | MiB |
+|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---:|
+| rung 10's control: rung 1, forked | 256 MiB | reference | 0.000 | 0.000 | 0.000 | 32.004 (12.003) | 1.000 | 130.000 | 1630.5 | 1.147e2 | 4.907e0 | 24 | 1629552 / 1629552 | 12.4 |
+| rung 10's control: 128 MiB unchanged, forked | 256 MiB | reference | 0.000 | 0.000 | 0.000 | 32.005 (12.005) | 1.000 | 130.000 | 1575.2 | 6.349e1 | 3.174e0 | 54 | 19359502 / 19359502 | 147.7 |
+| rung 10: churn over 128 MiB, forked | 256 MiB | reference | 1.000 | 1.000 | 0.000 | 233.273 (188.654) | 2.000 | 148.000 | 4326.9 | 4.623e5 | 4.622e5 | 60 | 19359525 / 19359525 | 147.7 |
+| rung 10's control: rung 1, forked | 512 MiB | reference | 0.000 | 0.000 | 0.000 | 32.003 (12.002) | 1.000 | 130.000 | 1670.2 | 1.120e2 | 4.790e0 | 9 | 1629552 / 1629552 | 12.4 |
+| rung 10's control: 128 MiB unchanged, forked | 512 MiB | reference | 0.000 | 0.000 | 0.000 | 32.002 (12.002) | 1.000 | 130.000 | 1621.0 | 5.429e1 | 3.084e0 | 15 | 19359502 / 19359502 | 147.7 |
+| rung 10: churn over 128 MiB, forked | 512 MiB | reference | 1.000 | 1.000 | 0.000 | 212.561 (168.848) | 2.000 | 148.000 | 4198.6 | 4.764e5 | 4.764e5 | 18 | 19359525 / 19359525 | 147.7 |
+| rung 10's control: rung 1, forked | 1024 MiB | reference | 0.000 | 0.000 | 0.000 | 32.002 (12.001) | 1.000 | 130.000 | 1690.8 | 1.070e2 | 4.731e0 | 3 | 1629552 / 1629552 | 12.4 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 MiB | reference | 0.000 | 0.000 | 0.000 | 32.002 (12.002) | 1.000 | 130.000 | 1602.0 | 5.493e1 | 3.121e0 | 12 | 72491890 / 72491890 | 553.1 |
+| rung 10: churn over 512 MiB, forked | 1024 MiB | reference | 1.000 | 1.000 | 0.000 | 59.003 (22.002) | 2.000 | 148.000 | 3048.9 | 6.560e5 | 6.560e5 | 12 | 72491914 / 72491914 | 553.1 |
+| rung 10's control: rung 1, forked | 2048 MiB | reference | 0.000 | 0.000 | 0.000 | 32.001 (12.000) | 1.000 | 130.000 | 1702.0 | 2.174e1 | 5.875e-1 | - | - / - | - |
+| rung 10's control: 512 MiB unchanged, forked | 2048 MiB | reference | 0.000 | 0.000 | 0.000 | 32.001 (12.001) | 1.000 | 130.000 | 1622.6 | 5.423e1 | 3.081e0 | 3 | 72491890 / 72491890 | 553.1 |
+| rung 10: churn over 512 MiB, forked | 2048 MiB | reference | 1.000 | 1.000 | 0.000 | 59.001 (22.001) | 2.000 | 148.000 | 3146.8 | 6.356e5 | 6.356e5 | 3 | 72491914 / 72491914 | 553.1 |
+| rung 10's control: 1024 MiB unchanged, forked | 2048 MiB | reference | 0.000 | 0.000 | 0.000 | 32.002 (12.001) | 1.000 | 130.000 | 1691.9 | 5.201e1 | 2.955e0 | 6 | 143335074 / 143335074 | 1093.6 |
+| rung 10: churn over 1024 MiB, forked | 2048 MiB | reference | 1.000 | 1.000 | 0.000 | 59.002 (22.002) | 2.000 | 148.000 | 3154.2 | 6.341e5 | 6.341e5 | 6 | 143335098 / 143335098 | 1093.6 |
+| rung 10's control: rung 1, forked | 4096 MiB | reference | 0.000 | 0.000 | 0.000 | 32.001 (12.000) | 1.000 | 130.000 | 1703.0 | 2.173e1 | 5.872e-1 | - | - / - | - |
+| rung 10's control: 1024 MiB unchanged, forked | 4096 MiB | reference | 0.000 | 0.000 | 0.000 | 32.000 (12.000) | 1.000 | 130.000 | 1690.0 | 2.308e1 | 1.775e0 | 0 | - / - | - |
+| rung 10: churn over 1024 MiB, forked | 4096 MiB | reference | 1.000 | 1.000 | 0.000 | 59.000 (22.000) | 2.000 | 148.000 | 3160.0 | 6.329e5 | 6.329e5 | 0 | - / - | - |
+
+### What this does and does not say
+
+It says, for today's collector on the release machine and this sample only:
+
+- **The pause is still what survives, and the live set's words are exact**: a loop collection of the
+  unchanged heap copies 147.7, 553.1 and 1 093.6 MiB and pauses 48.7 to 49.9, 182.2 to 189.4 and
+  362.2 to 374.2 ms, 0.33 to 0.34 ms per MiB live, grid C's figure for these objects; churned, the
+  same words to within 24 copy in 52.7 to 63.6, 202.5 to 254.7 and 409.7 to 438.3 ms, 0.36 to 0.46
+  ms per MiB live. The longest pause of a run reaches 55 to 64 ms at 128 MiB, 209 to 258 ms at 512
+  MiB and 408 to 428 ms at 1 GiB.
+- **Time in pauses at each heap**: under today's rule (the threshold at twice the live set, the
+  reservation's 2 GiB at 1 GiB) rung 10 spends 470 to 483, 466 to 504 and 814 to 850 ms in 8, 2 and
+  2 pauses, 10 to 21 % of elapsed; held at about 1.8 times the live set 1 054, 799 and 803 ms (20 to
+  21 %); at about 3.6 times 374 and 247 ms (7 to 8 %) and none at 4 GiB, where the 1 GiB heap meets
+  no collection in its 2 000 000 iterations.
+- **The churn's own cost to the mutator** (derived, rung 10 less the unchanged form): 0.72 to 0.76
+  µs an iteration, the same at 512 MiB, at 1 GiB and in the doit's frame at 128 MiB, whatever the
+  heap or the limit; the forked cells at 128 MiB read 1.29 to 1.38 µs, where the census counts 163
+  more slot loads an iteration (above). The retained heap alone costs the mutator −0.05 to +0.05 µs
+  an iteration.
+- **The barrier's side**: one store an iteration, into an old holder, of a young value, over a
+  reference: 6.25 to 6.56 × 10⁵ a second of the mutator's own time (4.62 to 4.76 × 10⁵ in the forked
+  cells at 128 MiB, whose mutator is longer), every one over a reference (ADR-030A's snapshot
+  records the old value of each during a cycle), none initialising.
+- **What a whole-heap marker would face, as counts**: at every loop collection 19 359 525,
+  72 491 914 and 143 335 098 live words (147.7, 553.1 and 1 093.6 MiB) to trace, while the mutator
+  stores over a reference 4.62 to 6.56 × 10⁵ times a second.
+- **E step 3's derived figure** (labelled so, the spike's tight-loop costs): for one store an
+  iteration, F set with a record 1 978 to 2 076 µs a second of the mutator's own time, F set without
+  one 546 to 573, F clear 23 to 24, K global 539 to 566 (1 463 to 1 508, 404 to 416, 17 and 399 to
+  411 in the forked cells at 128 MiB), beside 78 to 266 ms of pauses a second of it where the loop
+  collects.
+
+It does not say:
+
+- **A whole-heap mark's price.** No marker exists (ADR-031 K row 7, WS-R0.3). The section gives what
+  one would trace — each loop collection's words exactly copied, which is what a whole-heap mark of
+  the same moment would have to visit — and the stores over a reference per second that ADR-030A
+  records during a cycle, as counts. It does not estimate a marking time, a cycle's length, the
+  marker's CPU or the words a cycle floats.
+- **Lines pinned, holes and fragmentation** under a non-moving collector: none exists. As a property
+  of the sample, not a reading: the churn replaces the retained Arrays in the order it walks them, k
+  = i mod n, slot by slot and page by page, one 144-byte Array an iteration, so the dying Arrays are
+  spread through the retained heap in that order — over the whole heap 2.14 times at 128 MiB, over
+  its first 54 % and 27 % at 512 MiB and 1 GiB — and the new ones are allocated between the buffers;
+  a copying collector compacts both at every collection, and what a mark-region heap would make of
+  them is not read here.
+- **Level one's yield and escapes**: the sample has one context and no escape; its retained heap is
+  the context's own (the forked `Task`'s process's), and nothing here traces a domain.
+- **Whether the owner's programs keep heaps like these**: the sizes are the integrator's choice
+  (D91), the object shape is grid C's (16-slot Arrays in pages of 1 000), and rung 11's real code
+  kept its live set near the image's 12.4 MiB.
+- **Anything of another machine, of more than one context running, or of the parallel executor
+  beyond its bookkeeping**: one context runs in every cell.
+- **Why the forked churn at 128 MiB loads more** than the same churn in the doit's frame (the
+  overlap pair, above): the census counts the loads, by holder; which lookups they are, and why only
+  the forked cells at 128 MiB make them, are not examined (D75).
+
+No aggregate is formed across samples or cells, nothing is weighed against a barrier, and no
+threshold or limit is proposed: the owner reads this first (ADR-031 L.2).
+
 ## Commands
 
 ```

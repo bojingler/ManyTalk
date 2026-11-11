@@ -4,8 +4,9 @@
 //! samples (ADR-031 G.1, H row 2), since slice WS-P8.0b rung 3's (H row 3, a window of 100 slots)
 //! and since slice WS-P8.0c rung 4's two forms (H row 4, real blocks; the kinds with their class,
 //! `Context`, `BlockClosure` or `other`, and the allocations by class; since slice WS-P8.0d the
-//! census's names of every class, its `cstore` and `calloc` lines) run at two iteration
-//! counts, and the difference of the two
+//! census's names of every class, its `cstore` and `calloc` lines; since slice WS-P8.0e rung 10's,
+//! H row 10, churn over a retained heap of two pages, in the doit's frame and forked as `gc_costs`
+//! measures it) run at two iteration counts, and the difference of the two
 //! reports — which removes the constant part, the session's start and the doit's compilation —
 //! must be exactly the hand count per iteration, read from the doit's disassembly and its callee
 //! frames (ADR-031's notes of slice WS-P8.1a, where the count is derived instruction by
@@ -17,10 +18,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A kernel image built by this binary, in a per-test directory.
+/// A kernel image built by this binary, in a per-test directory: the process's id and a count of
+/// the calls, since the tests run on threads of one process (slice WS-P8.0e: with a directory per
+/// process, one test's `remove_dir_all` and build met another's run, "truncated image").
 fn image() -> PathBuf {
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let dir = std::env::temp_dir().join(format!("manytalk-gc-census-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("manytalk-gc-census-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
@@ -101,6 +107,39 @@ fn rung4b(n: u64) -> String {
 /// runs sees only stores over a reference (the brief of slice WS-P8.0b).
 const RUNG3_WINDOW: u64 = 100;
 
+/// Rung 10's retained heap in the test (the brief of slice WS-P8.0e): two pages of 1 000 Arrays of
+/// 16 slots, built as `gc_costs`' grid C builds its `retained` heap, so `n` is 2 000 and every
+/// store of the difference overwrites a reference.
+const RUNG10_PAGES: u64 = 2;
+
+/// Rung 10's sample (ADR-031 H row 10; the brief of slice WS-P8.0e) at `n` iterations of 32 bytes
+/// over [`RUNG10_PAGES`] pages, in the doit's own frame: the retained heap, the setup's
+/// collection, and each iteration one of the heap's Arrays replaced.
+fn rung10(n: u64) -> String {
+    let leaves: String = (1..=8)
+        .map(|k| format!("page at: b + {k} put: (Array basicNew: 16)."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "| iterations var buffer var checksum pages | pages := Array new: {RUNG10_PAGES}. \
+         1 to: {RUNG10_PAGES} do: [ :p | | page | page := Array new: 1000. \
+         0 to: 124 do: [ :j | | b | b := j * 8. {leaves} ]. pages at: p put: page ]. \
+         RuntimeDiagnostics collectGarbage. iterations := {n}. checksum := 0. \
+         1 to: iterations do: [ :i | | k | buffer := ByteBuffer new: 32. \
+         k := i \\\\ {}. \
+         (pages at: k // 1000 + 1) at: k \\\\ 1000 + 1 put: (Array basicNew: 16). \
+         buffer at: 1 put: (i bitAnd: 255). checksum := checksum + (buffer at: 1) ]. \
+         buffer := nil. pages size > 0 ifFalse: [ Error signal: 'ladder churn' ]. checksum",
+        RUNG10_PAGES * 1_000
+    )
+}
+
+/// Rung 10's runnable form as `gc_costs` measures it (the integrator's ruling of slice WS-P8.0e):
+/// the whole sample in a forked `Task`, its answer crossing back as a String.
+fn rung10_forked(n: u64) -> String {
+    format!("(Task execute: [ {} printString ]) value", rung10(n))
+}
+
 /// The census's counters of one run of `doit`: the `totals` fields under their names, and every
 /// `load`/`store`/`alloc` line's count under its text without the count; or with `named` the named
 /// lines alone (slice WS-P8.0d), every `cstore`/`calloc` line's count under its text without the
@@ -153,7 +192,21 @@ fn per_iteration_of(
     tag: &str,
     named: bool,
 ) -> HashMap<String, i64> {
-    let (a, b) = (1_000, 3_000);
+    per_iteration_between(image, doit, tag, named, 1_000, 3_000)
+}
+
+/// [`per_iteration_of`] between `a` and `b` iterations. Rung 10 (slice WS-P8.0e) runs at 1 001 and
+/// 3 001: its sample has the literal 1 000 (a page's size), with which `iterations := 1000` shares
+/// one literal slot, so its doit's method would be a word smaller at 1 000 than at 3 000 (the
+/// test's first run, 2026-11-11 09:21: one word and one store into the young `CompiledMethod`).
+fn per_iteration_between(
+    image: &Path,
+    doit: fn(u64) -> String,
+    tag: &str,
+    named: bool,
+    a: u64,
+    b: u64,
+) -> HashMap<String, i64> {
     let small = census_of(image, &doit(a), &format!("{tag}-{a}"), named);
     let large = census_of(image, &doit(b), &format!("{tag}-{b}"), named);
     let mut d = HashMap::new();
@@ -626,4 +679,79 @@ fn the_census_names_every_class() {
             ("calloc class=BlockClosure what=words", 5),
         ],
     );
+}
+
+/// Rung 10 against its hand count (ADR-031 J.3, H row 10; the slice's notes of WS-P8.0e, written
+/// before the census ran it), per iteration, in the doit's own frame and forked as `gc_costs`
+/// measures it — the same counts in both: every temporary a stack slot, the code's literals those
+/// of the doit's method or of the Task's block (both lowered with the doit, aged by the setup's
+/// collection), the Task's process the running one. 71 steps: the frame's 49 (rung 1's 26, the
+/// block-local `k`'s reset 2, `k := i \\ n` 4, the churn's statement 17) and the callees' 22
+/// (rung 1's 13, `pages at:` 4, the page's `at:put:` 5; `basicNew:` answered by its primitive at
+/// the send). 59 loads: the code's 11 / 9 (rung 1's 5 / 5, the literals `n`, 1000, 1, 1000, 1, 16,
+/// the selectors `at:`, `basicNew:`, `at:put:` and `Array`'s binding), the image's 26 / 10 (rung
+/// 1's 15 / 6; `at:` and `at:put:` 4 / 2 each — the class's CLASS_INDEX, the body's NUM_ARGS and
+/// NUM_TEMPS, the inner send's CLASS_INDEX / BYTECODES, the inner selector —, `basicNew:` 3 / 0 —
+/// `Array class`'s CLASS_INDEX at the send, `Array`'s CLASS_INDEX and KIND in the primitive), the
+/// two sealed bindings' VALUE and the page read from `pages`. One store a barrier sees: into the
+/// page (the process's own, old), the new Array (young) over the Array it replaces. Two objects,
+/// the buffer (6 words) and the Array (18).
+#[test]
+fn the_census_reproduces_the_hand_count_of_rung_ten() {
+    let image = image();
+    let wanted: &[(&str, i64)] = &[
+        ("steps", 71),
+        ("loads", 59),
+        ("refloads", 22),
+        ("stores", 1),
+        ("refstores", 1),
+        ("initstores", 0),
+        ("units", 2),
+        ("objects", 2),
+        ("words", 24),
+        ("alloc class=other what=objects", 2),
+        ("alloc class=other what=words", 24),
+        (
+            "load path=plain holder=runtime/old/runtime/other value=imm",
+            11,
+        ),
+        (
+            "load path=plain holder=runtime/old/runtime/other value=ref",
+            9,
+        ),
+        (
+            "load path=plain holder=runtime/old/before/other value=imm",
+            26,
+        ),
+        (
+            "load path=plain holder=runtime/old/before/other value=ref",
+            10,
+        ),
+        (
+            "load path=plain holder=immutable/old/before/other value=ref",
+            2,
+        ),
+        ("load path=plain holder=own/old/self/other value=ref", 1),
+        (
+            "store path=plain init=0 holder=own/old/self/other value=ref vkind=own/young/self/other old=ref",
+            1,
+        ),
+    ];
+    let named: &[(&str, i64)] = &[
+        ("cstore init=0 holder=Array age=old value=Array old=ref", 1),
+        ("calloc class=ByteBuffer what=objects", 1),
+        ("calloc class=ByteBuffer what=words", 6),
+        ("calloc class=Array what=objects", 1),
+        ("calloc class=Array what=words", 18),
+    ];
+    // 1 001 and 3 001 iterations: no iteration count equal to one of the sample's literals
+    // ([`per_iteration_between`]).
+    let (a, b) = (1_001, 3_001);
+    let doit = per_iteration_between(&image, rung10, "rung10", false, a, b);
+    expect(&doit, "rung 10, in the doit's frame", wanted);
+    let forked = per_iteration_between(&image, rung10_forked, "rung10-forked", false, a, b);
+    expect(&forked, "rung 10, forked", wanted);
+    let forked_named =
+        per_iteration_between(&image, rung10_forked, "named-rung10-forked", true, a, b);
+    expect(&forked_named, "rung 10, forked, named", named);
 }

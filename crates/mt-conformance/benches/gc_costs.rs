@@ -117,7 +117,20 @@
 //!   the stores into a `Context` apart, the top holder classes by stores and the top classes by
 //!   words allocated from the census's named lines, and with `--timed FILE,…` (the timed outputs)
 //!   the rates per second of the mutator's own time, E step 3's derived figure per program and
-//!   the failing tests per build.
+//!   the failing tests per build. Since slice WS-P8.0e (ADR-031 H row 10, I.1, I.2, J.3, E step
+//!   3) rung 10, churn over a large retained heap: grid C's `retained` heap of 128 MiB, 512 MiB
+//!   and 1 GiB (933, 3 729 and 7 457 pages of 1 000 16-slot Arrays), one of whose Arrays the loop
+//!   replaces each iteration (`LadderForm::Rung10`), beside rung 1 and the same heap left
+//!   unchanged in every round: `--grid a10` (today's threshold rule; the reference executor and
+//!   15 workers) and `--grid b10` (`--heap-limit` at about 1.8 and 3.6 times each live set; the
+//!   reference executor), `--mibs` and `--limits` narrowing them. Every sample runs forked, the
+//!   whole sample in a `Task` whose steps `run`'s budget does not count (the doit's own steps
+//!   exceed it at 512 MiB and 1 GiB), its clock and collections read around the loop inside it;
+//!   one overlap pair runs in the doit's own frame at 128 MiB. Its disassembly check reads the
+//!   block's bytecode; its tables read rung 10 against both controls, the pause against what
+//!   survives over the loop's collections alone, and the copy against the controls'; the census
+//!   adds the named lines per sample and, with `--timed`, the stores a barrier sees per second and
+//!   what a whole-heap marker would face, as counts.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -951,6 +964,31 @@ enum LadderForm {
     /// the doit's frame is materialised as in 4a (it creates `add`). The same runnable change as
     /// 4a's, inside `add`'s block.
     BlockInCallee,
+    /// Rung 10 (ADR-031 H row 10; slice WS-P8.0e) and its two controls, [`Rung10`]: rung 1's loop
+    /// at 1 024 bytes, the same loop over a retained heap of `mib` MiB left unchanged, and the
+    /// churn, one of that heap's 16-slot Arrays replaced each iteration. `forked`: the whole
+    /// sample, its setup included, runs in a forked `Task`, the clock and the collections read
+    /// around the loop inside it ([`ladder_doit`]); the runnable form, because the doit's own
+    /// steps exceed `run`'s budget at 512 MiB and 1 GiB (the slice's notes); unforked, the brief's
+    /// text in the doit's own frame, the overlap pair at 128 MiB.
+    Rung10 {
+        sample: Rung10,
+        mib: u64,
+        forked: bool,
+    },
+}
+
+/// Rung 10's three samples (ADR-031 H row 10; the brief of slice WS-P8.0e): its two controls and
+/// the churn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rung10 {
+    /// Rung 1's loop, no retained heap (`mib` 0).
+    Base,
+    /// Grid C's `retained` heap with the setup's collection, left unchanged by the loop.
+    Unchanged,
+    /// The same heap, one of its Arrays replaced each iteration:
+    /// `(pages at: k // 1000 + 1) at: k \\ 1000 + 1 put: (Array basicNew: 16)`, `k := i \\ n`.
+    Churn,
 }
 
 /// A cell of the grids (ADR-031 G.3): the buffer's size, the iterations, the heap limit of grid
@@ -976,6 +1014,11 @@ impl LadderCell {
         let blocks = match self.form {
             LadderForm::BlockInDoit => 5 * 8,
             LadderForm::BlockInCallee => (5 + 14) * 8,
+            // Rung 10's churn: the new 16-slot Array an iteration (slice WS-P8.0e).
+            LadderForm::Rung10 {
+                sample: Rung10::Churn,
+                ..
+            } => OBJECT_BYTES,
             _ => 0,
         };
         self.iterations * (objects * ladder_object_bytes(self.bytes) + blocks)
@@ -1015,6 +1058,18 @@ impl LadderCell {
             }
             LadderForm::BlockInDoit => "rung 4a: a block in the doit's frame".to_string(),
             LadderForm::BlockInCallee => "rung 4b: a block in a frame entered".to_string(),
+            LadderForm::Rung10 {
+                sample,
+                mib,
+                forked,
+            } => {
+                let frame = if forked { "forked" } else { "in the doit" };
+                match sample {
+                    Rung10::Base => format!("rung 10's control: rung 1, {frame}"),
+                    Rung10::Unchanged => format!("rung 10's control: {mib} MiB unchanged, {frame}"),
+                    Rung10::Churn => format!("rung 10: churn over {mib} MiB, {frame}"),
+                }
+            }
         }
     }
 
@@ -1055,7 +1110,22 @@ struct LadderGrids {
     a4: Vec<LadderCell>,
     /// Grid B4: the same cells held at two heap limits.
     b4: Vec<LadderCell>,
+    /// Grid A10 (slice WS-P8.0e): rung 1, then per retained heap the unchanged form and rung 10,
+    /// forked, under today's threshold rule, and the overlap pair at 128 MiB in the doit's frame.
+    a10: Vec<LadderCell>,
+    /// Grid B10: per heap limit rung 1, then the unchanged form and rung 10 at that limit's heap.
+    b10: Vec<LadderCell>,
 }
+
+/// Rung 10's retained heaps, MiB, and their pages as [`ladder_retained_pages`] computes them (the
+/// brief of slice WS-P8.0e, fixed before any reading; [`ladder_cells`] checks the pages).
+const LADDER_RUNG10_HEAPS: [(u64, u64); 3] = [(128, 933), (512, 3_729), (1024, 7_457)];
+/// Rung 10's buffer and iterations (rung 1's 1 024-byte cell).
+const LADDER_RUNG10_BYTES: u64 = 1024;
+const LADDER_RUNG10_ITERATIONS: u64 = 2_000_000;
+/// Grid B10's heap limits per retained heap, MiB: about 1.8 and 3.6 times each live set.
+const LADDER_RUNG10_LIMITS: [(u64, [u64; 2]); 3] =
+    [(128, [256, 512]), (512, [1024, 2048]), (1024, [2048, 4096])];
 
 /// Rung 3's windows (the brief of slice WS-P8.0b, fixed before any reading), by the volume of
 /// buffers they hold: 1, 8 and 32 MiB.
@@ -1284,6 +1354,65 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
             }
         }
     }
+    // Rung 10 (the brief of slice WS-P8.0e): rung 1, the unchanged form and rung 10, forked (the
+    // runnable form, the integrator's ruling), in every round; `--mibs` and `--limits` narrow the
+    // fixed axes, never adding a value.
+    let mibs = list("mibs", &LADDER_RUNG10_HEAPS.map(|(mib, _)| mib));
+    let rung10 = |sample, mib, forked, limit_mib| LadderCell {
+        bytes: LADDER_RUNG10_BYTES,
+        iterations: args.scaled(LADDER_RUNG10_ITERATIONS),
+        limit_mib,
+        form: LadderForm::Rung10 {
+            sample,
+            mib,
+            forked,
+        },
+    };
+    for (mib, pages) in LADDER_RUNG10_HEAPS {
+        assert_eq!(
+            ladder_retained_pages(mib),
+            pages,
+            "rung 10's {mib} MiB: the brief's pages against grid C's computation"
+        );
+    }
+    let mut a10 = Vec::new();
+    if wants("a10") {
+        a10.push(rung10(Rung10::Base, 0, true, None));
+        for (mib, _) in LADDER_RUNG10_HEAPS {
+            if !mibs.contains(&mib) {
+                continue;
+            }
+            a10.push(rung10(Rung10::Unchanged, mib, true, None));
+            a10.push(rung10(Rung10::Churn, mib, true, None));
+            // The overlap pair (the integrator's ruling): the brief's text in the doit's frame at
+            // 128 MiB, which runs inside the budget, timed in the same rounds as its forked twins
+            // under the reference executor ([`ladder_measure`] runs it there alone).
+            if mib == 128 {
+                a10.push(rung10(Rung10::Unchanged, mib, false, None));
+                a10.push(rung10(Rung10::Churn, mib, false, None));
+            }
+        }
+    }
+    let mut b10 = Vec::new();
+    if wants("b10") {
+        let mut held: Vec<u64> = LADDER_RUNG10_LIMITS
+            .iter()
+            .filter(|(mib, _)| mibs.contains(mib))
+            .flat_map(|(_, l)| *l)
+            .filter(|l| args.option("limits").is_none() || limits.contains(l))
+            .collect();
+        held.sort_unstable();
+        held.dedup();
+        for limit in held {
+            b10.push(rung10(Rung10::Base, 0, true, Some(limit)));
+            for (mib, l) in LADDER_RUNG10_LIMITS {
+                if mibs.contains(&mib) && l.contains(&limit) {
+                    b10.push(rung10(Rung10::Unchanged, mib, true, Some(limit)));
+                    b10.push(rung10(Rung10::Churn, mib, true, Some(limit)));
+                }
+            }
+        }
+    }
     LadderGrids {
         a,
         b,
@@ -1295,6 +1424,8 @@ fn ladder_cells(args: &Args, b32_iterations: u64) -> LadderGrids {
         b3,
         a4,
         b4,
+        a10,
+        b10,
     }
 }
 
@@ -1305,11 +1436,16 @@ fn ladder_executors(args: &Args) -> Vec<Option<u32>> {
     e
 }
 
+/// The pages of 1 000 small objects that [`ladder_retained_setup`] builds for `mib` MiB: the MiB
+/// over [`OBJECT_BYTES`], rounded up to whole pages.
+fn ladder_retained_pages(mib: u64) -> u64 {
+    (mib * (1 << 20) / OBJECT_BYTES).div_ceil(1_000)
+}
+
 /// The statements that build a live heap of about `mib` MiB of small objects held in `pages`, as
 /// `heap_doit` builds its graph ([`LEAF_SLOTS`]-slot Arrays in pages of 1 000).
 fn ladder_retained_setup(mib: u64) -> String {
-    let objects = mib * (1 << 20) / OBJECT_BYTES;
-    let pages = objects.div_ceil(1_000);
+    let pages = ladder_retained_pages(mib);
     let leaves: String = (1..=8)
         .map(|k| format!("page at: b + {k} put: (Array basicNew: {LEAF_SLOTS})."))
         .collect::<Vec<_>>()
@@ -1434,15 +1570,58 @@ fn ladder_doit(cell: LadderCell, control: bool) -> String {
             ),
             String::new(),
         ),
+        // Rung 10 and its controls (the brief of slice WS-P8.0e): the retained heap as grid C
+        // builds it, then the setup's collection; the churn replaces the Array at `k`, `n` being
+        // the heap's pages × 1 000.
+        LadderForm::Rung10 { sample, mib, .. } => match sample {
+            Rung10::Base => (
+                "iterations var buffer var checksum".to_string(),
+                String::new(),
+                format!("{allocate} {touch} {sum}"),
+                "buffer := nil.".to_string(),
+            ),
+            Rung10::Unchanged => (
+                "iterations var buffer var checksum pages".to_string(),
+                format!(
+                    "{} RuntimeDiagnostics collectGarbage.",
+                    ladder_retained_setup(mib)
+                ),
+                format!("{allocate} {touch} {sum}"),
+                "buffer := nil. pages size > 0 ifFalse: [ Error signal: 'ladder retained' ]."
+                    .to_string(),
+            ),
+            Rung10::Churn => (
+                "iterations var buffer var checksum pages".to_string(),
+                format!(
+                    "{} RuntimeDiagnostics collectGarbage.",
+                    ladder_retained_setup(mib)
+                ),
+                format!(
+                    "| k | {allocate} k := i \\\\ {}. \
+                     (pages at: k // 1000 + 1) at: k \\\\ 1000 + 1 put: (Array basicNew: {LEAF_SLOTS}). \
+                     {touch} {sum}",
+                    ladder_retained_pages(mib) * 1_000
+                ),
+                "buffer := nil. pages size > 0 ifFalse: [ Error signal: 'ladder churn' ]."
+                    .to_string(),
+            ),
+        },
     };
-    format!(
+    let sample = format!(
         "| {temps} c0 c1 t0 elapsed | \
          iterations := {iterations}. checksum := 0. {setup} \
          c0 := RuntimeDiagnostics collections. t0 := SystemClock monotonicMillis. \
          1 to: iterations do: [ :i | {body} ]. \
          elapsed := SystemClock monotonicMillis - t0. c1 := RuntimeDiagnostics collections. \
          {teardown} {check} {answer}"
-    )
+    );
+    // Rung 10's runnable form (slice WS-P8.0e, the integrator's ruling): the whole sample in a
+    // forked `Task`, whose steps `run`'s budget does not count (ADR-028 O.4 item 3); its readings
+    // cross back as a String, a process-owned Array being refused at the boundary.
+    if let LadderForm::Rung10 { forked: true, .. } = form {
+        return format!("(Task execute: [ {sample} printString ]) value");
+    }
+    sample
 }
 
 /// One timed run of the shipped binary.
@@ -1610,7 +1789,7 @@ fn ladder_measure(
         |cell: LadderCell| controls && cell.limit_mib.is_none() && cell.form == LadderForm::Doit;
     // The warm-up pass over every doit, then the rounds.
     for &cell in cells {
-        for &e in executors {
+        for &e in executors.iter().filter(|e| ladder_runs_under(cell, **e)) {
             let _ = run_cell(cell, e, false);
             if has_control(cell) {
                 let _ = run_cell(cell, e, true);
@@ -1640,15 +1819,17 @@ fn ladder_measure(
             let (values, bracket) = br.run(|| {
                 executors
                     .iter()
-                    .map(|&e| {
+                    .enumerate()
+                    .filter(|(_, e)| ladder_runs_under(cell, **e))
+                    .map(|(k, &e)| {
                         let timed = run_cell(cell, e, false);
                         let control = has_control(cell).then(|| run_cell(cell, e, true));
-                        (timed, control)
+                        (k, timed, control)
                     })
                     .collect::<Vec<_>>()
             });
             brackets[c].1.push(bracket);
-            for (k, &(run, control)) in values.iter().enumerate() {
+            for &(k, run, control) in &values {
                 let result = &mut results[c * executors.len() + k];
                 println!(
                     "raw: {} | {} | round {round} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} roots {} | control_ms {}",
@@ -1677,6 +1858,9 @@ fn ladder_measure(
         std::fs::create_dir_all(scratch).expect("the log scratch directory");
         for (c, &cell) in cells.iter().enumerate() {
             for (k, &e) in executors.iter().enumerate() {
+                if !ladder_runs_under(cell, e) {
+                    continue;
+                }
                 let mut per_run = Vec::new();
                 for r in 0..log_runs {
                     let file = scratch.join(format!("ladder-{c}-{k}-{r}.gclog"));
@@ -1702,25 +1886,56 @@ fn ladder_measure(
                     let records = parse_gc_log(&text);
                     for (n, x) in records.iter().enumerate() {
                         println!(
-                            "log: {} | {} | run {r} | n {n} | pause_us {:.1} used_words {} copied_words {} to_top_words {} threshold_words {}",
+                            "log: {} | {} | run {r} | n {n} | pause_us {:.1} used_words {} copied_words {} to_top_words {} threshold_words {} cause {}",
                             cell.label(),
                             executor(e),
                             x.pause_ns / 1e3,
                             x.used_words,
                             x.copied_words,
                             x.to_top_words,
-                            x.threshold_words
+                            x.threshold_words,
+                            x.cause
                         );
                     }
                     per_run.push(records);
                 }
                 let result = &mut results[c * executors.len() + k];
-                result.log = summarize_log(&per_run);
+                result.log = summarize_log(
+                    &per_run
+                        .iter()
+                        .map(|run| ladder_loop_records(cell, run).to_vec())
+                        .collect::<Vec<_>>(),
+                );
                 result.log_runs = per_run;
             }
         }
     }
+    // Rung 10's overlap pair runs under the reference executor alone.
+    results.retain(|r| !r.runs.is_empty());
     (results, brackets, br)
+}
+
+/// Whether `cell` runs under `executor`: every cell does, but rung 10's overlap pair in the
+/// doit's own frame, which runs under the reference executor alone (the integrator's ruling of
+/// slice WS-P8.0e).
+fn ladder_runs_under(cell: LadderCell, executor: Option<u32>) -> bool {
+    !matches!(cell.form, LadderForm::Rung10 { forked: false, .. }) || executor.is_none()
+}
+
+/// The records of a `gc-log` run that the loop caused: for rung 10's retained heaps (slice
+/// WS-P8.0e) those after the setup's requested collection, the heap's build and its collection
+/// left out; for every other form the run's records as they are.
+fn ladder_loop_records(cell: LadderCell, run: &[LogRecord]) -> &[LogRecord] {
+    match cell.form {
+        LadderForm::Rung10 { .. } => {
+            let start = run
+                .iter()
+                .rposition(|x| x.cause == "requested")
+                .map_or(0, |k| k + 1);
+            &run[start..]
+        }
+        _ => run,
+    }
 }
 
 fn median_of(runs: &[LadderRun], f: impl Fn(&LadderRun) -> f64) -> f64 {
@@ -1745,7 +1960,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
     );
     println!(
         "| sample | buffer, B | iterations | {} | allocated, MiB | executor | elapsed, ms (median, range) | control, ms | mutator's own, ms (derived) | collections | time in pauses, ms | pauses' share | mean pause, ms | pause, ms: min / median / p95 / max (gc-log; n, the most collections of its runs) | threshold after: first → last, MiB | carved between collections, MiB | live after: exact / to-space top, MiB |",
-        if grid == "A" || grid == "A2" || grid == "A3" || grid == "A4" {
+        if grid == "A" || grid == "A2" || grid == "A3" || grid == "A4" || grid == "A10" {
             "heap"
         } else {
             "heap limit, MiB"
@@ -2163,6 +2378,503 @@ fn rung4_tables(grid: &str, results: &[LadderResult]) {
     }
 }
 
+/// The rung-10 sample of a result (slice WS-P8.0e): `(sample, mib, forked)`, or `None`.
+fn rung10_of(cell: &LadderCell) -> Option<(Rung10, u64, bool)> {
+    match cell.form {
+        LadderForm::Rung10 {
+            sample,
+            mib,
+            forked,
+        } => Some((sample, mib, forked)),
+        _ => None,
+    }
+}
+
+/// One `gc-log` collection of rung 10's loop, as [`ladder_loop_records`] keeps it, with the
+/// words carved since the record before it (the setup's requested collection for the first).
+struct Rung10Collection {
+    pause_ms: f64,
+    copied_words: f64,
+    carved_words: Option<f64>,
+    threshold_words: f64,
+}
+
+/// The loop's collections of every `gc-log` run of a rung-10 result, run by run.
+fn rung10_collections(r: &LadderResult) -> Vec<Vec<Rung10Collection>> {
+    r.log_runs
+        .iter()
+        .map(|run| {
+            let kept = ladder_loop_records(r.cell, run);
+            let first = run.len() - kept.len();
+            kept.iter()
+                .enumerate()
+                .map(|(k, x)| Rung10Collection {
+                    pause_ms: x.pause_ns / 1e6,
+                    copied_words: x.copied_words,
+                    carved_words: (first + k)
+                        .checked_sub(1)
+                        .map(|p| x.used_words - run[p].to_top_words),
+                    threshold_words: x.threshold_words,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Rung 10's readings (ADR-031 H row 10, I.1; the brief of slice WS-P8.0e), from the shipped
+/// binary's timed runs and the `gc-log` runs, each churn cell beside its two controls of the same
+/// round, heap and executor — rung 1, and the same retained heap left unchanged —: collections,
+/// time in pauses, the mean and longest pause and the mutator's own time of the three, the
+/// churn's cost to the mutator (rung 10 less the unchanged form) and the retained heap's (the
+/// unchanged form less rung 1), derived and labelled so; the overlap pair against its forked
+/// twins; the pause against what survives, collection by collection (the loop's collections
+/// only, the heap's build and the setup's collection left out); and the copy, every loop
+/// collection's words exactly copied against the unchanged form's and rung 1's, for the slice's
+/// hand count.
+fn rung10_tables(grid: &str, results: &[LadderResult]) {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let churns: Vec<&LadderResult> = results
+        .iter()
+        .filter(|r| matches!(rung10_of(&r.cell), Some((Rung10::Churn, _, true))))
+        .collect();
+    if churns.is_empty() {
+        return;
+    }
+    let find = |r: &LadderResult, sample: Rung10, mib: u64, forked: bool| {
+        results.iter().find(|x| {
+            rung10_of(&x.cell) == Some((sample, mib, forked))
+                && x.cell.limit_mib == r.cell.limit_mib
+                && x.executor == r.executor
+        })
+    };
+    let heap = |c: &LadderCell| {
+        c.limit_mib
+            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+    };
+    let timed = |r: &LadderResult| {
+        let elapsed = median_of(&r.runs, |x| x.elapsed_ms);
+        let collections = median_of(&r.runs, |x| x.collections);
+        let pauses = median_of(&r.runs, |x| x.pause_us) / 1e3;
+        let max = median_of(&r.runs, |x| x.max_pause_us) / 1e3;
+        let mean = if collections > 0.0 {
+            pauses / collections
+        } else {
+            f64::NAN
+        };
+        (elapsed, collections, pauses, mean, max, elapsed - pauses)
+    };
+    println!(
+        "\n**Grid {grid}: rung 10 against both controls, cell by cell.** Medians of the timed runs \
+         of the shipped binary, rung 1 (b), the retained heap left unchanged (u) and rung 10 (c) \
+         side by side in every round, all forked. The longest pause is the median over the runs of \
+         each run's longest. Derived, labelled so: the churn's cost to the mutator, c − u, and the \
+         retained heap's, u − b (the mutator's own time, elapsed less pauses). Replaced: the share \
+         of the retained heap's Arrays the churn replaces over the run (iterations ÷ pages × 1 000).\n"
+    );
+    println!(
+        "| heap | executor | retained, MiB (pages) | replaced | collections: b / u / c | time in pauses, ms: b / u / c | pauses' share: b / u / c | mean pause, ms: b / u / c | longest pause, ms: b / u / c | mutator's own, ms: b / u / c | c − u, ms (µs/it), derived | u − b, ms (µs/it), derived |"
+    );
+    println!("|---|---|---|---:|---|---|---|---|---|---|---:|---:|");
+    for &c in &churns {
+        let Some((_, mib, _)) = rung10_of(&c.cell) else {
+            continue;
+        };
+        let (Some(b), Some(u)) = (
+            find(c, Rung10::Base, 0, true),
+            find(c, Rung10::Unchanged, mib, true),
+        ) else {
+            continue;
+        };
+        let pages = ladder_retained_pages(mib);
+        let n = c.cell.iterations as f64;
+        let (eb, cb, pb, mb, xb, ub) = timed(b);
+        let (eu, cu, pu, mu, xu, uu) = timed(u);
+        let (ec, cc, pc, mc, xc, uc) = timed(c);
+        println!(
+            "| {} | {} | {mib} ({pages}) | {} | {cb} / {cu} / {cc} | {} / {} / {} | {} / {} / {} % | {} / {} / {} | {} / {} / {} | {} / {} / {} | {:+.1} ({:+.3}) | {:+.1} ({:+.3}) |",
+            heap(&c.cell),
+            executor(c.executor),
+            f2(n / (pages * 1_000) as f64),
+            f2(pb),
+            f2(pu),
+            f2(pc),
+            f1(pb / eb * 100.0),
+            f1(pu / eu * 100.0),
+            f1(pc / ec * 100.0),
+            f2(mb),
+            f2(mu),
+            f2(mc),
+            f2(xb),
+            f2(xu),
+            f2(xc),
+            f1(ub),
+            f1(uu),
+            f1(uc),
+            uc - uu,
+            (uc - uu) * 1e3 / n,
+            uu - ub,
+            (uu - ub) * 1e3 / n,
+        );
+    }
+    // The overlap pair (the integrator's ruling): in the doit's frame against its forked twins.
+    let overlap: Vec<&LadderResult> = results
+        .iter()
+        .filter(|r| matches!(rung10_of(&r.cell), Some((_, _, false))))
+        .collect();
+    if !overlap.is_empty() {
+        println!(
+            "\n**Grid {grid}: the overlap pair, in the doit's frame against forked**, the same rounds \
+             (medians of the timed runs; the brief's text as written runs inside `run`'s budget at \
+             128 MiB).\n"
+        );
+        println!(
+            "| sample | heap | executor | elapsed, ms: doit / forked | collections: doit / forked | time in pauses, ms: doit / forked | mutator's own, ms: doit / forked | doit − forked, ms (derived) |"
+        );
+        println!("|---|---|---|---|---|---|---|---:|");
+        for &o in &overlap {
+            let Some((sample, mib, _)) = rung10_of(&o.cell) else {
+                continue;
+            };
+            let Some(f) = find(o, sample, mib, true) else {
+                continue;
+            };
+            let (eo, co, po, _, _, uo) = timed(o);
+            let (ef, cf, pf, _, _, uf) = timed(f);
+            println!(
+                "| {} | {} | {} | {} / {} | {co} / {cf} | {} / {} | {} / {} | {:+.1} |",
+                o.cell.sample(),
+                heap(&o.cell),
+                executor(o.executor),
+                f1(eo),
+                f1(ef),
+                f2(po),
+                f2(pf),
+                f1(uo),
+                f1(uf),
+                uo - uf,
+            );
+        }
+    }
+    println!(
+        "\n**Grid {grid}: the pause against what survives** (`gc-log`, the loop's collections of \
+         every log run: those after the setup's requested collection; rung 1 has none). Per \
+         collection the words exactly copied are what survived it; live, MiB, is that count. The \
+         pause per MiB live is each collection's pause over its live MiB (the median); above rung \
+         1, the median pause less rung 1's over the live words less rung 1's, as grid C read it. \
+         Time in pauses and its share are the timed runs' medians; the threshold after the loop's \
+         first and last collection, and the words carved between two loop collections (the \
+         median; the first counted from the setup's collection), from the log runs.\n"
+    );
+    println!(
+        "| sample | heap | executor | loop collections (log runs) | copied, words: min / max | live, MiB | pause, ms: min / median / max | ms per MiB live | above rung 1: ms per MiB | time in pauses, ms (share) | threshold after: first → last, MiB | carved between, MiB |"
+    );
+    println!("|---|---|---|---:|---|---:|---|---:|---:|---|---|---:|");
+    let rows: Vec<&LadderResult> = results
+        .iter()
+        .filter(|r| rung10_of(&r.cell).is_some())
+        .collect();
+    for &r in &rows {
+        let Some((_, _, forked)) = rung10_of(&r.cell) else {
+            continue;
+        };
+        let runs = rung10_collections(r);
+        let all: Vec<&Rung10Collection> = runs.iter().flatten().collect();
+        let lo = all.iter().map(|x| x.copied_words).fold(f64::NAN, f64::min);
+        let hi = all.iter().map(|x| x.copied_words).fold(f64::NAN, f64::max);
+        let mut pauses: Vec<f64> = all.iter().map(|x| x.pause_ms).collect();
+        let pause = median(&mut pauses);
+        let mut per_mib: Vec<f64> = all
+            .iter()
+            .map(|x| x.pause_ms / (x.copied_words * 8.0 / MIB))
+            .collect();
+        let per_mib = median(&mut per_mib);
+        let base = if forked {
+            find(r, Rung10::Base, 0, true)
+        } else {
+            None
+        };
+        let above = base.map_or(f64::NAN, |b| {
+            let bc: Vec<Rung10Collection> = rung10_collections(b).into_iter().flatten().collect();
+            let bp = median(&mut bc.iter().map(|x| x.pause_ms).collect::<Vec<_>>());
+            let bw = median(&mut bc.iter().map(|x| x.copied_words).collect::<Vec<_>>());
+            let w = median(&mut all.iter().map(|x| x.copied_words).collect::<Vec<_>>());
+            (pause - bp) / ((w - bw) * 8.0 / MIB)
+        });
+        let (elapsed, _, pauses_ms, _, _, _) = timed(r);
+        let first = median(
+            &mut runs
+                .iter()
+                .filter_map(|x| x.first().map(|c| c.threshold_words * 8.0 / MIB))
+                .collect::<Vec<_>>(),
+        );
+        let last = median(
+            &mut runs
+                .iter()
+                .filter_map(|x| x.last().map(|c| c.threshold_words * 8.0 / MIB))
+                .collect::<Vec<_>>(),
+        );
+        let mut carved: Vec<f64> = all
+            .iter()
+            .filter_map(|x| x.carved_words)
+            .map(|w| w * 8.0 / MIB)
+            .collect();
+        println!(
+            "| {} | {} | {} | {} | {} / {} | {} | {} / {} / {} | {} | {} | {} ({} %) | {} → {} | {} |",
+            r.cell.sample(),
+            heap(&r.cell),
+            executor(r.executor),
+            all.len(),
+            // A cell without a loop collection (a held heap larger than the run): `-`.
+            if all.is_empty() {
+                "-".to_string()
+            } else {
+                lo.to_string()
+            },
+            if all.is_empty() {
+                "-".to_string()
+            } else {
+                hi.to_string()
+            },
+            f1(hi * 8.0 / MIB),
+            f2(pauses.first().copied().unwrap_or(f64::NAN)),
+            f2(pause),
+            f2(pauses.last().copied().unwrap_or(f64::NAN)),
+            f3(per_mib),
+            f3(above),
+            f2(pauses_ms),
+            f1(pauses_ms / elapsed * 100.0),
+            f1(first),
+            f1(last),
+            f1(median(&mut carved)),
+        );
+    }
+    println!(
+        "\n**Grid {grid}: the copy against the controls'** (`gc-log`, the loop's collections of every \
+         log run). Each distinct count of words exactly copied, with the number of collections \
+         that copied it; its difference from the unchanged form's same cell (the value most of its \
+         loop collections copied) and, for the unchanged form, from rung 1's; the retained heap's \
+         own words, P pages of 1 000 Arrays of 16 slots and the `pages` Array, P × (1 002 + 18 \
+         000) + P + 2, beside it. The slice's hand count says what each difference must be.\n"
+    );
+    println!(
+        "| sample | heap | executor | copied, words (collections) | against | its words | difference(s), words | retained heap's words |"
+    );
+    println!("|---|---|---|---|---|---:|---|---:|");
+    let mode = |r: &LadderResult| {
+        let mut counts: std::collections::BTreeMap<u64, usize> = Default::default();
+        for x in rung10_collections(r).iter().flatten() {
+            *counts.entry(x.copied_words as u64).or_default() += 1;
+        }
+        let m = counts
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+            .map_or(f64::NAN, |(w, _)| *w as f64);
+        (counts, m)
+    };
+    for &r in &rows {
+        let Some((sample, mib, forked)) = rung10_of(&r.cell) else {
+            continue;
+        };
+        let against = match sample {
+            Rung10::Churn => find(r, Rung10::Unchanged, mib, forked),
+            Rung10::Unchanged if forked => find(r, Rung10::Base, 0, true),
+            _ => None,
+        };
+        let (counts, _) = mode(r);
+        let copied: Vec<String> = counts.iter().map(|(w, k)| format!("{w} ({k})")).collect();
+        let (name, words) = against.map_or(("-".to_string(), f64::NAN), |a| {
+            (a.cell.sample(), mode(a).1)
+        });
+        let differences: Vec<String> = counts
+            .keys()
+            .map(|w| format!("{:+}", *w as f64 - words))
+            .collect();
+        let pages = ladder_retained_pages(mib);
+        // A control with no loop collection (rung 1 at a held 2 GiB or 4 GiB) has no count to
+        // compare with: `-`.
+        println!(
+            "| {} | {} | {} | {} | {name} | {} | {} | {} |",
+            r.cell.sample(),
+            heap(&r.cell),
+            executor(r.executor),
+            if copied.is_empty() {
+                "-".to_string()
+            } else {
+                copied.join(", ")
+            },
+            if words.is_nan() {
+                "-".to_string()
+            } else {
+                words.to_string()
+            },
+            if words.is_nan() || differences.is_empty() {
+                "-".to_string()
+            } else {
+                differences.join(", ")
+            },
+            if mib == 0 {
+                "-".to_string()
+            } else {
+                (pages * (1_002 + 18_000) + pages + 2).to_string()
+            },
+        );
+    }
+}
+
+/// Rung 10's disassembly check (ADR-031 H row 10, G.2's check as rung 10 needs it; the brief of
+/// slice WS-P8.0e), on the doit `manytalk run` compiles. Forked (the runnable form): the doit
+/// creates one block and sends it to `Task execute:`, and the checks below read that block's
+/// bytecode; in the doit's frame (the overlap pair) the method's. In the code read: no
+/// `createBlock` (every loop inlined), no `pushThisContext` and no outer-temporary access (no frame
+/// materialised: its temporaries are stack slots), no store to a receiver variable or a global;
+/// the sample's loop — the last backward jump, after the setup's two loops — sends `#at:put:`
+/// once (the buffer's byte) or, in rung 10, twice: first the churn's into a page, whose primitive
+/// (`basicAtPut` on an `Array`) is the one heap reference store of the iteration, then the
+/// buffer's; `\\` and `//` are special sends. Prints the code read and panics when any of it does
+/// not hold.
+fn rung10_disassembly_check(sample: Rung10, forked: bool) {
+    use mt_bytecode::{Instruction, Literal, disassemble_code};
+    use mt_compiler::{ClassContext, PermissiveGlobals, compile_doit_source};
+    let cell = LadderCell {
+        bytes: LADDER_RUNG10_BYTES,
+        iterations: 20_000,
+        limit_mib: None,
+        form: LadderForm::Rung10 {
+            sample,
+            mib: if sample == Rung10::Base { 0 } else { 128 },
+            forked,
+        },
+    };
+    let source = ladder_doit(cell, false);
+    let method = compile_doit_source(
+        &source,
+        &ClassContext::new("Object", &[], &[], false),
+        &PermissiveGlobals,
+    )
+    .expect("rung 10's doit compiles");
+    let whole = mt_compiler::disassemble_method(&method);
+    let (bytecodes, literals, temps) = if forked {
+        let doit = Instruction::decode_all(&method.bytecodes).expect("the doit's bytecode decodes");
+        let creates = doit
+            .iter()
+            .filter(|(_, i)| matches!(i, Instruction::CreateBlock { .. }))
+            .count();
+        assert!(
+            creates == 1 && method.blocks().len() == 1 && whole.contains("; #execute:"),
+            "rung 10, forked: the doit creates one block and sends `execute:`:\n{whole}"
+        );
+        let block = method.blocks()[0];
+        (&block.bytecodes, &block.literals, &block.temps)
+    } else {
+        assert!(
+            method.blocks().is_empty(),
+            "rung 10 in the doit's frame: no block:\n{whole}"
+        );
+        (&method.bytecodes, &method.literals, &method.temps)
+    };
+    let text = disassemble_code(bytecodes, literals, temps);
+    let code = Instruction::decode_all(bytecodes).expect("the code decodes");
+    for (pc, i) in &code {
+        match i {
+            Instruction::CreateBlock { .. } => panic!("rung 10: a block closure at {pc}:\n{text}"),
+            Instruction::PushThisContext => panic!("rung 10: thisContext at {pc}:\n{text}"),
+            Instruction::PushOuterTemporary { .. }
+            | Instruction::StoreOuterTemporary { .. }
+            | Instruction::PopStoreOuterTemporary { .. } => {
+                panic!("rung 10: an outer temporary at {pc}:\n{text}")
+            }
+            Instruction::StoreReceiverVariable(_)
+            | Instruction::PopStoreReceiverVariable(_)
+            | Instruction::StoreGlobal(_)
+            | Instruction::PopStoreGlobal(_) => {
+                panic!("rung 10: a reference store into the heap by a bytecode at {pc}:\n{text}")
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        !text.contains("#to:do:"),
+        "rung 10: a real send of to:do:\n{text}"
+    );
+    // The sample's loop: the last backward jump's range.
+    let (start, end) = code
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(k, (pc, i))| match i {
+            Instruction::JumpBackward(d) => {
+                let next = code.get(k + 1).map_or(bytecodes.len(), |n| n.0);
+                Some((next - usize::from(*d), *pc))
+            }
+            _ => None,
+        })
+        .expect("rung 10: a loop");
+    let selector = |i: &Instruction| -> Option<String> {
+        match i {
+            Instruction::Send { selector, .. } => match literals.get(usize::from(*selector)) {
+                Some(Literal::Symbol(s)) => Some(s.clone()),
+                _ => None,
+            },
+            Instruction::SendSpecial(s) => Some(format!("special {}", s.selector())),
+            _ => None,
+        }
+    };
+    let sends: Vec<String> = code
+        .iter()
+        .filter(|(pc, _)| (start..end).contains(pc))
+        .filter_map(|(_, i)| selector(i))
+        .collect();
+    let wanted: &[&str] = match sample {
+        Rung10::Churn => &[
+            "new:",
+            "special \\\\",
+            "special //",
+            "special +",
+            "at:",
+            "special \\\\",
+            "special +",
+            "basicNew:",
+            "at:put:",
+            "bitAnd:",
+            "at:put:",
+            "at:",
+            "special +",
+            "special +",
+        ],
+        _ => &[
+            "new:",
+            "bitAnd:",
+            "at:put:",
+            "at:",
+            "special +",
+            "special +",
+        ],
+    };
+    let sends_loop: Vec<&str> = sends
+        .iter()
+        .map(String::as_str)
+        .filter(|s| *s != "special <=")
+        .collect();
+    assert_eq!(
+        sends_loop, wanted,
+        "rung 10's loop ({start}..{end}): its sends in order:\n{text}"
+    );
+    println!(
+        "Rung 10's disassembly check ({}; {} × {} iterations at {} MiB; `run --eval` compiles it the same way): the code read is {}; no `createBlock`, no `pushThisContext`, no outer-temporary access, no store to a receiver variable or a global; the loop (pcs {start} to {end}, the last backward jump) sends {:?}.",
+        cell.sample(),
+        cell.bytes,
+        cell.iterations,
+        if sample == Rung10::Base { 0 } else { 128 },
+        if forked {
+            "the forked `Task`'s block"
+        } else {
+            "the doit's method"
+        },
+        sends_loop
+    );
+    println!("\n```text\n{text}```");
+}
+
 /// G.2's disassembly check (ADR-031), for rung 1's doit (`LadderForm::Doit`) or rung 2's
 /// (`LadderForm::Holder`, H row 2): the sample's doit compiled as `manytalk run` compiles it — the
 /// loop inlined (no `createBlock` and no `to:do:` send), no context ever materialised
@@ -2420,7 +3132,7 @@ fn rung4_disassembly_check(form: LadderForm) {
 
 /// One census report's counters ([`mt_heap`]'s `gc_census` format): the `totals` fields under
 /// their names, every `load`, `store`, `unit` and (since slice WS-P8.0c) `alloc` line's count under
-/// its text without the count.
+/// its text without the count, and since slice WS-P8.0e the named `cstore` and `calloc` lines.
 fn parse_census(text: &str) -> std::collections::BTreeMap<String, f64> {
     let mut counts = std::collections::BTreeMap::new();
     for line in text.lines() {
@@ -2433,7 +3145,9 @@ fn parse_census(text: &str) -> std::collections::BTreeMap<String, f64> {
                     }
                 }
             }
-            Some(&("load" | "store" | "unit" | "alloc")) => {
+            // Since slice WS-P8.0e also the named lines (`cstore`, `calloc`; slice WS-P8.0d), whose
+            // keys begin with their own word, for rung 10's table.
+            Some(&("load" | "store" | "unit" | "alloc" | "cstore" | "calloc")) => {
                 if let Some((n, rest)) = fields.split_last()
                     && let Some(n) = n.strip_prefix("n=").and_then(|v| v.parse::<f64>().ok())
                 {
@@ -2528,7 +3242,7 @@ fn census_measure(
     let file = scratch.join("census.txt");
     let mut rows = Vec::new();
     for &cell in cells {
-        for &e in executors {
+        for &e in executors.iter().filter(|e| ladder_runs_under(cell, **e)) {
             // The escape into a shared cell cannot run at none; rung 4's forms run their base at
             // one iteration, so that 4a's frame is materialised (at its first iteration) in both
             // runs and the difference is the steady loop's alone (slice WS-P8.0c).
@@ -2927,6 +3641,187 @@ fn census_context_table(grid: &str, rows: &[CensusRow]) {
     }
 }
 
+/// The timed rows' medians per sample and executor ([`timed_medians`]): `(label, executor) →
+/// (mutator's own ms, time in pauses ms)`.
+type TimedMedians = std::collections::HashMap<(String, String), (f64, f64)>;
+
+/// The timed outputs' loop collections per sample and executor: each one's words exactly copied
+/// ([`timed_loop_copies`]).
+type LoopCopies = std::collections::HashMap<(String, String), Vec<f64>>;
+
+/// The loop's collections of the timed outputs' `gc-log` runs (`log:` lines with their `cause`,
+/// rung 10's since slice WS-P8.0e), per sample and executor: each collection's words exactly
+/// copied, those after a run's last requested collection (the loop's).
+fn timed_loop_copies(files: &str) -> LoopCopies {
+    let mut runs: std::collections::BTreeMap<(String, String, String), Vec<(String, f64)>> =
+        Default::default();
+    for file in files.split(',') {
+        let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("--timed {file}: {e}"));
+        for line in text.lines().filter(|l| l.starts_with("log: ")) {
+            let parts: Vec<&str> = line.trim_start_matches("log: ").split(" | ").collect();
+            if parts.len() < 5 {
+                continue;
+            }
+            let w: Vec<&str> = parts[4].split_whitespace().collect();
+            let field = |key: &str| {
+                w.iter()
+                    .position(|x| *x == key)
+                    .and_then(|i| w.get(i + 1))
+                    .map(|v| v.to_string())
+            };
+            let (Some(copied), Some(cause)) = (field("copied_words"), field("cause")) else {
+                continue;
+            };
+            runs.entry((
+                parts[0].to_string(),
+                parts[1].to_string(),
+                format!("{file} {}", parts[2]),
+            ))
+            .or_default()
+            .push((cause, copied.parse().unwrap_or(f64::NAN)));
+        }
+    }
+    let mut out: LoopCopies = Default::default();
+    for ((label, exec, _), records) in runs {
+        let start = records
+            .iter()
+            .rposition(|(c, _)| c == "requested")
+            .map_or(0, |k| k + 1);
+        out.entry((label, exec))
+            .or_default()
+            .extend(records[start..].iter().map(|(_, w)| *w));
+    }
+    out
+}
+
+/// Rung 10's census table (ADR-031 I.2, H row 10; the brief of slice WS-P8.0e), per sample from
+/// the census's named lines: the stores a barrier sees per iteration by the holder's class and
+/// age, the value's class and the word overwritten; the initialising stores apart; the loads; the
+/// objects and words allocated by class. With the timed outputs (`--timed`): the same per second
+/// of the mutator's own time, and the counts a whole-heap marker would face, as counts only — the
+/// live words it would trace (each loop collection's words exactly copied, from the timed outputs'
+/// `gc-log` runs) and the stores over a reference per second, which ADR-030A records during a
+/// cycle. No marking time is estimated: no marker exists (ADR-031 K row 7).
+fn rung10_census_table(
+    grid: &str,
+    rows: &[CensusRow],
+    timed: Option<&TimedMedians>,
+    copies: Option<&LoopCopies>,
+) {
+    let rows: Vec<&CensusRow> = rows
+        .iter()
+        .filter(|r| rung10_of(&r.cell).is_some())
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let heap = |r: &CensusRow| {
+        r.cell
+            .limit_mib
+            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+    };
+    println!(
+        "\n**Grid {grid}: the census's named lines per iteration** (the loop's own: the run less the \
+         same run at none). Each store a barrier sees (`init=0`) or initialising (`init=1`) by \
+         holder class and age at the store, value class (`imm`, `nil` or a class) and the word it \
+         overwrites; the allocations by class. A line below 0.001 per iteration is summed into \
+         `other`.\n"
+    );
+    println!("| sample | heap | executor | line | per iteration |");
+    println!("|---|---|---|---|---:|");
+    for r in &rows {
+        let n = r.span as f64;
+        let mut other = 0.0;
+        for (k, v) in r
+            .loop_counts
+            .iter()
+            .filter(|(k, _)| k.starts_with("cstore ") || k.starts_with("calloc "))
+        {
+            if (v / n).abs() < 0.001 {
+                other += v;
+                continue;
+            }
+            println!(
+                "| {} | {} | {} | `{k}` | {} |",
+                r.cell.sample(),
+                heap(r),
+                executor(r.executor),
+                f3(v / n)
+            );
+        }
+        if other != 0.0 {
+            println!(
+                "| {} | {} | {} | other | {} (count {other}) |",
+                r.cell.sample(),
+                heap(r),
+                executor(r.executor),
+                format_args!("{:.4}", other / n)
+            );
+        }
+    }
+    println!(
+        "\n**Grid {grid}: the stores a barrier sees, and what a whole-heap marker would face** \
+         (counts only). Per iteration: the stores a barrier sees, those over a reference, the \
+         initialising stores, the loads (references), the objects and words allocated. Per second \
+         of the mutator's own time (the timed runs' median elapsed less pauses, `--timed`): the \
+         stores a barrier sees and those over a reference (what ADR-030A records during a cycle). \
+         The live words a whole-heap mark would trace: each loop collection's words exactly copied \
+         (the timed outputs' `gc-log` runs; min / max, and in MiB). No marking time is estimated: \
+         no marker exists (ADR-031 K row 7, WS-R0.3).\n"
+    );
+    println!(
+        "| sample | heap | executor | stores/it | over a ref/it | initialising/it | loads/it (ref) | objects/it | words/it | mutator's own, ms | stores/s | over a ref/s | loop collections | live words a mark would trace: min / max | MiB |"
+    );
+    println!("|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---:|");
+    for r in &rows {
+        let n = r.span as f64;
+        let seen = |k: &str| k.starts_with("cstore init=0 ");
+        let over_ref = r.sum("cstore ", |k| seen(k) && k.ends_with(" old=ref"));
+        let key = (r.cell.label(), executor(r.executor));
+        let own = timed.and_then(|t| t.get(&key)).map(|x| x.0);
+        let per_s = |count: f64| {
+            own.map_or("-".to_string(), |ms| {
+                format!("{:.3e}", r.whole_loop(count) / (ms / 1e3))
+            })
+        };
+        let words = copies.and_then(|c| c.get(&key));
+        let (lo, hi) = words.map_or((f64::NAN, f64::NAN), |w| {
+            (
+                w.iter().copied().fold(f64::NAN, f64::min),
+                w.iter().copied().fold(f64::NAN, f64::max),
+            )
+        });
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} ({}) | {} | {} | {} | {} | {} | {} | {} / {} | {} |",
+            r.cell.sample(),
+            heap(r),
+            executor(r.executor),
+            f3(r.per_iteration("stores")),
+            f3(over_ref / n),
+            f3(r.per_iteration("initstores")),
+            f3(r.per_iteration("loads")),
+            f3(r.per_iteration("refloads")),
+            f3(r.per_iteration("objects")),
+            f3(r.per_iteration("words")),
+            own.map_or("-".to_string(), f1),
+            per_s(r.get("stores")),
+            per_s(over_ref),
+            words.map_or("-".to_string(), |w| w.len().to_string()),
+            if lo.is_nan() {
+                "-".to_string()
+            } else {
+                lo.to_string()
+            },
+            if hi.is_nan() {
+                "-".to_string()
+            } else {
+                hi.to_string()
+            },
+            f1(hi * 8.0 / (1024.0 * 1024.0)),
+        );
+    }
+}
+
 fn ladder(cli: &Cli, args: &Args) {
     // Rung 11's first part (slice WS-P8.0d): its own grids and programs, no doit.
     let grid = args.option("grid").unwrap_or("");
@@ -2951,7 +3846,7 @@ fn ladder(cli: &Cli, args: &Args) {
         return;
     }
     let section = Section::start(
-        "the collector study's ladder, rungs 1 to 4: the owner's buffer loop (ADR-031 G), a store into an aged holder (H row 2), survivors over a sliding window (H row 3) and real blocks (H row 4), through `manytalk run`",
+        "the collector study's ladder, rungs 1 to 4 and 10: the owner's buffer loop (ADR-031 G), a store into an aged holder (H row 2), survivors over a sliding window (H row 3), real blocks (H row 4) and churn over a large retained heap (H row 10), through `manytalk run`",
     );
     let log_binary = args.option("manytalk-log").map(Path::new);
     let census_binary = args.option("manytalk-census").map(Path::new);
@@ -2981,6 +3876,21 @@ fn ladder(cli: &Cli, args: &Args) {
         rung4_disassembly_check(LadderForm::BlockInDoit);
         rung4_disassembly_check(LadderForm::BlockInCallee);
     }
+    if !grids.a10.is_empty() || !grids.b10.is_empty() {
+        // Rung 10 (slice WS-P8.0e): its three samples forked, and the churn in the doit's frame
+        // (the overlap pair's); every cell's doit printed once, as `run --eval` receives it.
+        for sample in [Rung10::Base, Rung10::Unchanged, Rung10::Churn] {
+            rung10_disassembly_check(sample, true);
+        }
+        rung10_disassembly_check(Rung10::Churn, false);
+        let mut seen = std::collections::HashSet::new();
+        for cell in grids.a10.iter().chain(&grids.b10) {
+            let text = ladder_doit(*cell, false);
+            if seen.insert(text.clone()) {
+                println!("doit: {} | {text}", cell.sample());
+            }
+        }
+    }
     let executors = ladder_executors(args);
     // The rows past the budget are 18 to 36 s each: the reference executor and 15 workers alone;
     // the worker axis at those heaps is read on grid B's 65 536-byte cell. Grid C at 1, 8 and 15
@@ -2996,6 +3906,10 @@ fn ladder(cli: &Cli, args: &Args) {
     let rung3_executors = vec![None, Some(15)];
     // Grids A4 and B4 (the brief of slice WS-P8.0c): the reference executor and 15 workers.
     let rung4_executors = vec![None, Some(15)];
+    // Grid A10 (the brief of slice WS-P8.0e): the reference executor and 15 workers, the overlap
+    // pair the reference executor alone ([`ladder_runs_under`]); grid B10 the reference executor.
+    let a10_executors = vec![None, Some(15)];
+    let b10_executors = vec![None];
     let scratch = PathBuf::from(
         args.option("scratch")
             .map(str::to_string)
@@ -3012,6 +3926,7 @@ fn ladder(cli: &Cli, args: &Args) {
         );
     }
     let timed = args.option("timed").map(timed_medians);
+    let copies = args.option("timed").map(timed_loop_copies);
     for (name, cells, executors) in [
         ("A", &grids.a, &executors),
         ("B", &grids.b, &executors),
@@ -3023,6 +3938,8 @@ fn ladder(cli: &Cli, args: &Args) {
         ("B3", &grids.b3, &rung3_executors),
         ("A4", &grids.a4, &rung4_executors),
         ("B4", &grids.b4, &rung4_executors),
+        ("A10", &grids.a10, &a10_executors),
+        ("B10", &grids.b10, &b10_executors),
     ] {
         if cells.is_empty() {
             continue;
@@ -3041,6 +3958,7 @@ fn ladder(cli: &Cli, args: &Args) {
             ladder_table(name, &results);
             rung3_tables(name, &results);
             rung4_tables(name, &results);
+            rung10_tables(name, &results);
             print_brackets(&brackets, &br);
         }
         if let Some(census) = census_binary {
@@ -3049,6 +3967,9 @@ fn ladder(cli: &Cli, args: &Args) {
             if name == "A4" || name == "B4" {
                 census_context_table(name, &rows);
             }
+            if name == "A10" || name == "B10" {
+                rung10_census_table(name, &rows, timed.as_ref(), copies.as_ref());
+            }
             if let Some(timed) = &timed {
                 derived_tables(name, &rows, timed);
             }
@@ -3056,7 +3977,7 @@ fn ladder(cli: &Cli, args: &Args) {
     }
     let _ = std::fs::remove_dir_all(&scratch);
     println!(
-        "\nGrids A and B: the reference executor and the parallel executor at {:?}; the rows past the budget (T): the reference executor and 15 workers; grid C: 1, 8 and 15 workers; grid A2: the reference executor, 1 and 15 workers; grids B2, A3, B3, A4 and B4: the reference executor and 15 workers. Medians of {} timed runs, every cell's executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution); the census (`--manytalk-census`), where given, one run per cell and executor at its iterations and one at none, untimed.",
+        "\nGrids A and B: the reference executor and the parallel executor at {:?}; the rows past the budget (T): the reference executor and 15 workers; grid C: 1, 8 and 15 workers; grid A2: the reference executor, 1 and 15 workers; grids B2, A3, B3, A4, B4 and A10: the reference executor and 15 workers (A10's overlap pair the reference executor alone); grid B10: the reference executor. Medians of {} timed runs, every cell's executors and its controls one run each in a round, one bracket per cell and round; {log_runs} `gc-log` run(s) per cell and executor (pooled for the pause's distribution); the census (`--manytalk-census`), where given, one run per cell and executor at its iterations and one at none, untimed.",
         worker_counts(args, &[1, 2, 4, 8, 15]),
         args.runs
     );
