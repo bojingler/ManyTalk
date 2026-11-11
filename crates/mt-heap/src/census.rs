@@ -107,6 +107,13 @@ impl TagCensus {
         self.last = 0;
     }
 
+    /// `limit - FIRST_CENSUSED_TAG`, saturating: the range [`note`](Self::note) filters by, which
+    /// the parallel copy's threads filter by before the leader notes their tags (ADR-032 A.5).
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    pub(crate) fn span(&self) -> u32 {
+        self.span
+    }
+
     /// One past the last tag the census covers (the limit its hooks asked for); 0 when no census
     /// was taken.
     pub fn limit(&self) -> u32 {

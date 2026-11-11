@@ -109,12 +109,22 @@
 mod alloc;
 pub mod census;
 mod classes;
+// ADR-032 A.2 (slice WS-R1P.1): the serial copy, the tests' oracle, compiled for the tests, the
+// measuring feature `copier-oracle` and Windows' reservation arm, whose shipped copy it stays until
+// slice WS-R1P.2.
+#[cfg(any(
+    test,
+    feature = "copier-oracle",
+    all(windows, not(feature = "zeroed-semispaces"))
+))]
+mod copier;
 pub mod ephemeron;
 mod gc;
 #[cfg(feature = "gc-census")]
 pub mod gc_census;
 #[cfg(feature = "gc-log")]
 pub mod gc_log;
+mod gc_par;
 pub mod guard;
 mod handshake;
 mod ids;
@@ -136,6 +146,7 @@ pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 #[cfg(feature = "level0-bound")]
 pub use gc::LEVEL0_BOUND_IN_GC;
 pub use gc::{GcStats, RootSet, Roots};
+pub use gc_par::MAX_COPY_THREADS;
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
@@ -156,6 +167,15 @@ use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
 use crate::space::{ChunkTable, Shape, Space, View};
+
+/// Whether this build compiles the serial copy as the collector's oracle (ADR-032 A.2): the
+/// measuring feature `copier-oracle` (never shipped), where `HeapConfig::copy_threads` 0 selects it
+/// for every copy of a heap. `manytalk` accepts `--gc-threads 0` only then.
+pub const COPIER_ORACLE: bool = cfg!(feature = "copier-oracle");
+
+/// The live words past which a heap creates its copy threads, by default (ADR-032 B.4: 32 MiB, about
+/// 11 ms of serial copy at 0.33 ms per MB; a judgement): [`HeapConfig::copy_threads_at_live_words`].
+pub const COPY_THREADS_AT_LIVE_WORDS: usize = (32 << 20) / 8;
 
 #[cfg(target_endian = "big")]
 compile_error!(
@@ -221,6 +241,22 @@ pub struct HeapConfig {
     /// overrun the to-space. Set one through [`HeapConfig::limited`], which keeps
     /// [`initial_words`](Self::initial_words) and the reservation consistent with it.
     pub limit_words: Option<usize>,
+    /// The threads a collection copies with, the leader included (ADR-032 B, D.6; slice WS-R1P.1):
+    /// the stopped workers take its seats first, then the heap's copy threads. 1 by default —
+    /// the copy's one-thread setting, no helper —; `manytalk`'s session fills it from `--gc-threads`
+    /// or `MANYTALK_GC_THREADS`, by default ADR-032 D.6's value for the machine, until slice
+    /// WS-R1P.4's count-up chooses it per collection. Clamped to [`MAX_COPY_THREADS`]. An image's
+    /// save and its load copy at one thread whatever it says (A.2). 0 selects the serial copy, the
+    /// collector's oracle, for every copy of the heap where the oracle is compiled (the tests, the
+    /// measuring feature `copier-oracle`; [`COPIER_ORACLE`]), and counts as 1 elsewhere.
+    pub copy_threads: u32,
+    /// The live words of the first collection after whose round the heap creates its copy threads
+    /// — as many as `copy_threads` asks beyond the stopped workers, parked between collections
+    /// (ADR-032 B.4) —: [`COPY_THREADS_AT_LIVE_WORDS`] (32 MiB) by default, so that a heap smaller
+    /// than that is copied by the leader and the stopped workers alone; 0 creates them with the
+    /// heap (the tests that read the copy at N threads on small heaps, `manytalk`'s test knob
+    /// `MANYTALK_GC_EAGER`).
+    pub copy_threads_at_live_words: usize,
 }
 
 impl HeapConfig {
@@ -254,6 +290,8 @@ impl Default for HeapConfig {
             #[cfg(windows)]
             zeroed_semispaces: false,
             limit_words: None,
+            copy_threads: 1,
+            copy_threads_at_live_words: COPY_THREADS_AT_LIVE_WORDS,
         }
     }
 }
@@ -296,7 +334,15 @@ pub(crate) struct FaultPoint {
 pub struct SharedHeap {
     spaces: [Space; 2],
     active: AtomicUsize,
+    /// The index allocation collects at (ADR-032 C.3): the copy's top plus the budget the rule
+    /// placed above it ([`SharedHeap::place_threshold`]), read on the allocation path as before.
     threshold: AtomicUsize,
+    /// The logical threshold — the live words and the budget above them —, what the threshold rule,
+    /// the TLAB size and [`SharedHeap::capacity_words`] read (ADR-032 C.3; slice WS-R1P.1).
+    capacity: AtomicUsize,
+    /// The live words of the last copy, a collection's or the load's, exactly (ADR-032 C.3): the
+    /// threads' copy chunks grow with it (A.4).
+    live: AtomicUsize,
     /// The chunk table with its chunk list per label (ADR-020 A.5).
     chunks: Mutex<ChunkTable>,
     /// Every attempt label open on a worker, with that worker: one worker at a time (ADR-020
@@ -331,6 +377,9 @@ pub struct SharedHeap {
     /// The census's bitmap, kept from one collection to the next — all zero between censuses, a
     /// census clearing only the words it set ([`census`]) — and lent to the leader's copy.
     census: Mutex<TagCensus>,
+    /// The copy threads and the job slot every helper of a collection looks at (ADR-032 B;
+    /// `gc_par`).
+    copiers: gc_par::CopyThreads,
     config: HeapConfig,
 }
 
@@ -392,6 +441,8 @@ impl SharedHeap {
             spaces: [space(config.base), space(config.base + SPACE_STRIDE)],
             active: AtomicUsize::new(0),
             threshold: AtomicUsize::new(config.initial_words.min(config.max_words)),
+            capacity: AtomicUsize::new(config.initial_words.min(config.max_words)),
+            live: AtomicUsize::new(0),
             chunks: Mutex::new(ChunkTable::default()),
             open_attempts: Mutex::new(HashMap::new()),
             nil: AtomicU64::new(0),
@@ -416,9 +467,14 @@ impl SharedHeap {
             fault: Mutex::new(None),
             hooks: OnceLock::new(),
             census: Mutex::new(TagCensus::new()),
+            copiers: gc_par::CopyThreads::new(),
             config,
         };
         heap.warm_locks();
+        // ADR-032 B.4: the tests' heaps that read the copy at N threads from the start.
+        if config.copy_threads_at_live_words == 0 {
+            heap.ensure_copy_threads(0);
+        }
         Arc::new(heap)
     }
 
@@ -441,6 +497,39 @@ impl SharedHeap {
     /// The configuration the heap was built with (`gc_stress` reflects later changes).
     pub fn config(&self) -> &HeapConfig {
         &self.config
+    }
+
+    /// The copy threads a round wakes for a collection with `others` stopped workers (ADR-032 B.3,
+    /// B.4): the seats of [`collection_threads`](Self::collection_threads) the stopped workers
+    /// leave, at most the threads that exist.
+    fn copy_threads_wanted(&self, cause: Cause, others: usize) -> usize {
+        self.collection_threads(cause)
+            .saturating_sub(1)
+            .saturating_sub(others)
+    }
+
+    /// Creates the copy threads a collection with `others` stopped workers takes beside them
+    /// (ADR-032 B.4): after a round, never inside one; none on Windows' reservation arm, whose
+    /// copy stays serial until slice WS-R1P.2.
+    fn ensure_copy_threads(&self, others: usize) {
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        self.copiers
+            .ensure(self.copy_threads_wanted(Cause::Requested, others));
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let _ = others;
+    }
+
+    /// The copy threads that exist (ADR-032 B.4; tests and diagnostics).
+    pub fn copy_threads_created(&self) -> usize {
+        self.copiers.created()
+    }
+
+    /// A stopped worker's look for a collection's copy to join (ADR-032 B.1): `true` once it took
+    /// part in one. Two relaxed loads of the job slot's line when no copy is offered; called only
+    /// inside a stop (A.1).
+    #[inline]
+    pub(crate) fn help_copy(&self) -> bool {
+        self.copiers.slot().help()
     }
 
     /// What allocation may occupy of a semispace: the heap limit (ADR-031 J.2) or, without one,
@@ -485,6 +574,9 @@ impl SharedHeap {
         while self.handshake.in_progress() {
             backoff.snooze();
         }
+        // ADR-032 A.1: the attaching thread waits in the handle's managed waits until the handle
+        // moves (`Heap::register_idle_thread`).
+        slot.register_thread();
         // A slot that was attached before (in this run or in the saved image) continues its
         // hash stream where it stopped; a fresh slot starts a stream seeded from the image key.
         let state = match slot.published_hash_state() {
@@ -690,8 +782,18 @@ impl SharedHeap {
     }
 
     /// The GC threshold of the active semispace in words (the "capacity" that grows after
-    /// collections).
+    /// collections): since slice WS-R1P.1 the logical threshold, the live words and the budget the
+    /// rule placed above them, which the threshold rule and the TLAB size read (ADR-032 C.3); the
+    /// index allocation collects at lies the copy chunks' tails above it.
     pub fn capacity_words(&self) -> usize {
+        self.capacity.load(Ordering::Acquire)
+    }
+
+    /// The index in the active semispace allocation collects at: [`capacity_words`]
+    /// (Self::capacity_words) plus the last copy's chunk tails (ADR-032 C.3), the allocator's one
+    /// load of the threshold.
+    #[inline]
+    pub(crate) fn threshold_words(&self) -> usize {
         self.threshold.load(Ordering::Acquire)
     }
 
@@ -1481,6 +1583,11 @@ impl Heap {
         self.slot.park(&mut several, self.state.hash_state());
         let mut backoff = handshake::Backoff::new();
         while !self.shared.handshake.released(epoch) {
+            // ADR-032 B.1: a parked worker takes a seat of the round's copy when one is offered.
+            if self.shared.help_copy() {
+                backoff.reset();
+                continue;
+            }
             backoff.snooze();
         }
         self.slot.unpark();
@@ -1517,14 +1624,34 @@ impl Heap {
         self.lead_backoff.reset();
         let slots = self.shared.slots();
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
+        // ADR-032 B.4: a collection wakes the copy threads its seats need beyond the stopped
+        // workers before it waits for them, so that the wake overlaps the stop.
+        let woken = if kind == RoundKind::Collect {
+            self.shared
+                .copiers
+                .wake(self.shared.copy_threads_wanted(cause, others.len()))
+        } else {
+            0
+        };
         self.shared.handshake.wait_parked(&others);
         self.publish_tlab();
         if kind == RoundKind::Collect {
-            self.shared.collect_world(roots, &others, cause);
+            let threads = self.shared.collection_threads(cause);
+            self.shared.collect_world(roots, &others, cause, threads);
+            self.shared.copiers.end(woken);
         }
         f(self, roots);
         self.refresh();
+        let stopped = others.len();
         self.shared.handshake.close(epoch, &others);
+        // ADR-032 B.4: once a collection's live words pass the mark, the copy threads are created,
+        // after the round, never inside one.
+        if kind == RoundKind::Collect
+            && self.shared.live.load(Ordering::Acquire)
+                >= self.shared.config.copy_threads_at_live_words
+        {
+            self.shared.ensure_copy_threads(stopped);
+        }
         true
     }
 
@@ -1605,9 +1732,22 @@ impl Heap {
         let mut several = Several(roots);
         self.slot.go_idle(&mut several, self.state.hash_state());
         let result = wait();
-        self.slot.wake();
+        // ADR-032 B.1: while a leader holds this worker, it takes a seat of the round's copy when
+        // one is offered.
+        let shared = &self.shared;
+        self.slot.wake_helping(|| shared.help_copy());
         self.refresh();
         result
+    }
+
+    /// Registers the calling thread as the one that waits in this handle's managed waits
+    /// ([`Heap::idle`]; ADR-032 A.1, B.1, the review's finding M1): a collection's leader unparks
+    /// it while it holds the worker, so that it joins the copy instead of sleeping out its idle
+    /// slice. [`SharedHeap::attach`] registers the attaching thread; whoever moves a handle to
+    /// another thread registers that one once — the executor's `run_worker` at its start, the
+    /// session on its own thread. Nothing is stored per idle entry.
+    pub fn register_idle_thread(&self) {
+        self.slot.register_thread();
     }
 }
 

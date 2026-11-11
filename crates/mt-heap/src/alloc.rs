@@ -385,7 +385,9 @@ impl Heap {
         self.alloc_with(&mut [roots], request)
     }
 
-    /// Ordinary chunk size for the active space (see [`chunk_words_for`]).
+    /// Ordinary chunk size for the active space (see [`chunk_words_for`]): since slice WS-R1P.1
+    /// from the logical threshold, the live words and the budget above them, not the index the
+    /// copy's chunk tails move (ADR-032 C.3), so a TLAB's size is the same at any copy thread count.
     fn chunk_words(&self) -> usize {
         chunk_words_for(
             self.shared.capacity_words(),
@@ -550,7 +552,7 @@ impl Heap {
         }
         // The frame is chosen once: a collection keeps every frame of the attempt stack.
         let fi = self.frame_for(request.outside_attempt);
-        let start = match self.reserve(total, self.shared.capacity_words(), fi) {
+        let start = match self.reserve(total, self.shared.threshold_words(), fi) {
             Some(s) => s,
             None => self.reserve_after_collecting(roots, total, fi)?,
         };
@@ -630,7 +632,7 @@ impl Heap {
                     });
             }
             // Another requester led a round meanwhile (this worker parked through it).
-            if let Some(start) = self.reserve(total, self.shared.capacity_words(), fi) {
+            if let Some(start) = self.reserve(total, self.shared.threshold_words(), fi) {
                 return Ok(start);
             }
         }

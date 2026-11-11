@@ -184,7 +184,9 @@ impl<'a> Reader<'a> {
 impl Heap {
     /// Serialises the heap. Leads a round of the handshake (every other worker parked), collects
     /// first (so the image holds only live objects and no discarded chunk) and records the oops
-    /// of `roots`, in trace order, as the persisted roots that [`Heap::load`] hands back.
+    /// of `roots`, in trace order, as the persisted roots that [`Heap::load`] hands back. The
+    /// collection copies at one thread, as the loader's relocation does, so that the saved heap and
+    /// its restored image lay their objects out alike (ADR-032 A.2, C.4; `Cause::Save`).
     pub fn save(
         &mut self,
         roots: &mut [&mut dyn Roots],
@@ -195,16 +197,11 @@ impl Heap {
         }
         let mut out = None;
         let mut target = Some(&mut out);
-        while !self.lead(
-            roots,
-            RoundKind::Collect,
-            Cause::Requested,
-            |heap, roots| {
-                if let Some(slot) = target.take() {
-                    *slot = Some(heap.write_image(roots, meta));
-                }
-            },
-        ) {}
+        while !self.lead(roots, RoundKind::Collect, Cause::Save, |heap, roots| {
+            if let Some(slot) = target.take() {
+                *slot = Some(heap.write_image(roots, meta));
+            }
+        }) {}
         Ok(out.expect("the save ran inside the round it led"))
     }
 
@@ -551,7 +548,9 @@ impl Heap {
         // (ADR-023 D.6: the save cleared what nothing reached, and no attempt or lend exists yet).
         // The saved words keep their plain allocation; on Windows the copy commits the active
         // space up to the saved words and its chunks' tails before anything moves, and a refusal
-        // is the process's out-of-memory report (ADR-024 B.6; `Space::commit_for_copy`).
+        // is the process's out-of-memory report (ADR-024 B.6; `Space::commit_for_copy`). The copy
+        // runs at one thread, as the save's did (ADR-032 A.2, C.4), so that the restored heap
+        // lays its objects out as the saved one did.
         let from = Space::over(saved_base, words);
         let collected = shared.copy(
             &from,
@@ -562,6 +561,9 @@ impl Heap {
             &[],
             &mut crate::census::TagCensus::new(),
             crate::gc::WeakPolicySource::Load,
+            1,
+            #[cfg(feature = "gc-log")]
+            std::time::Instant::now(),
         );
         lock(&shared.chunks).replace(collected.chunks);
         *lock(&shared.ids) = collected.ids;
@@ -569,8 +571,10 @@ impl Heap {
         // relocation settles any it took, as every collection does.
         collected.ephemeron_roots.settle();
         let top = shared.active_space().top();
+        // ADR-032 C.3: the image's live words, exactly, and the copy's chunk tails above them.
+        let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         // ADR-031 J.2: the limit is the threshold from the start, and must leave the image room.
-        let threshold = match shared.config.limit_words {
+        let capacity = match shared.config.limit_words {
             Some(limit_words) if top >= limit_words => {
                 return Err(ImageError::BelowHeapLimit {
                     limit_words,
@@ -580,10 +584,11 @@ impl Heap {
             Some(limit_words) => limit_words,
             None => shared
                 .capacity_words()
-                .max(top * 2)
+                .max(live * 2)
                 .min(shared.config.max_words),
         };
-        shared.threshold.store(threshold, Ordering::Release);
+        shared.place_threshold(capacity, top.saturating_sub(live));
+        shared.live.store(live, Ordering::Release);
         let mut heap = shared.attach(WorkerId(0));
         heap.state = WorkerState::restore(streams[0]);
         Ok(LoadedImage {

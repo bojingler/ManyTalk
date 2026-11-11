@@ -33,15 +33,73 @@ pub struct GcRecord {
     /// chunk tail. Less the last record's [`to_top_words`](Self::to_top_words), what the mutators
     /// carved since the last collection.
     pub used_words_before: usize,
-    /// The words of the objects it copied, exactly (chunk tails excluded): the survivors.
+    /// The words of the objects it copied, exactly (chunk tails excluded): the survivors, what
+    /// `RuntimeDiagnostics collections` reports as `lastLiveWords` since slice WS-R1P.1.
     pub copied_words: u64,
-    /// The to-space's carved top after it (`Space::top`), a whole number of copy chunks: what
-    /// `RuntimeDiagnostics collections` reports as `lastLiveWords`.
+    /// The to-space's carved top after it (`Space::top`): the survivors and the copy chunks'
+    /// tails (`lastLiveWords` before slice WS-R1P.1).
     pub to_top_words: usize,
-    /// The threshold after it, in words (the capacity the next collection is triggered at).
+    /// The threshold after it, in words: since slice WS-R1P.1 the logical threshold, the live
+    /// words and the budget above them (ADR-032 C.3), the index the next collection is triggered
+    /// at lying the copy's chunk tails above it.
     pub threshold_after_words: usize,
     /// The worker slots attached when it ran.
     pub workers: u32,
+    /// The weak slots it cleared (ADR-023 B.2; slice WS-R1P.1: C.3's determinism test compares
+    /// them collection by collection).
+    pub weak_cleared: u64,
+    /// The ephemerons it cleared (ADR-023 D.1; slice WS-R1P.1).
+    pub ephemerons_cleared: u64,
+    /// The Symbols it dropped from the symbol table (ADR-023 D.3; slice WS-R1P.1).
+    pub symbols_dropped: u64,
+    /// The parallel copy's threads and steps (ADR-032 A.5, D.5; slice WS-R1P.1, the prototype of
+    /// slice WS-P8.5 before it): `None` for the serial copy.
+    pub par: Option<ParLog>,
+}
+
+/// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
+/// its steps, the serial ones apart from the parallel scans, and the words its busiest and idlest
+/// thread copied. The steps cover the pause: from the collection's start, `prep` (the chunk table
+/// and the `IdTable` taken, the census opened, the to-space reset, a discarded chunk's objects
+/// marked, the symbol table found, the job set up), `roots` (the symbol array, `nil`, the image
+/// root, the class table, the leader's and the lent roots, traced by the leader), `scan` (every
+/// parallel scan phase), `weak` (the weak policy's decisions), `eph` (the ephemeron roots taken and
+/// the fixpoint's end), `symbols` (the symbol table's compaction), `weakpass` (the weak pass),
+/// `join` (the helpers' end and the chunks merged), `ids` (the `IdTable` rebuilt), `census` (the
+/// tags noted), `install` (the chunk table, the `IdTable` and the space installed, the ephemeron
+/// roots settled, the census's hooks, the threshold and the statistics).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParLog {
+    /// The copying threads that took part, the leader included.
+    pub threads: u32,
+    /// Nanoseconds of each step (see the type's documentation).
+    pub prep_ns: u64,
+    /// The roots' tracing.
+    pub roots_ns: u64,
+    /// The parallel scans.
+    pub scan_ns: u64,
+    /// The weak policy's decisions.
+    pub weak_ns: u64,
+    /// The ephemerons' fixpoint outside the scans.
+    pub eph_ns: u64,
+    /// The symbol table's compaction.
+    pub symbols_ns: u64,
+    /// The weak pass.
+    pub weakpass_ns: u64,
+    /// The helpers' end and the chunks' merge.
+    pub join_ns: u64,
+    /// The `IdTable`'s rebuild.
+    pub ids_ns: u64,
+    /// The tag census.
+    pub census_ns: u64,
+    /// The installation, after the copy.
+    pub install_ns: u64,
+    /// The fewest words a copying thread copied (0 when one copied nothing).
+    pub lane_words_min: u64,
+    /// The most words a copying thread copied.
+    pub lane_words_max: u64,
+    /// The clock's last reading, for the installation's step.
+    pub last: Option<std::time::Instant>,
 }
 
 /// The records of this process, in order.
@@ -96,20 +154,48 @@ pub fn records() -> Vec<GcRecord> {
 }
 
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
-/// to_top_words=<t> threshold_after_words=<a> workers=<n>`, the fields' order fixed so that a
-/// reader splits on spaces.
+/// to_top_words=<t> threshold_after_words=<a> workers=<n> weak_cleared=<x> ephemerons_cleared=<y>
+/// symbols_dropped=<z>`, and after them, for the parallel copy, its threads and steps (`threads=`,
+/// then each [`ParLog`] field as `<name>=`), the fields' order fixed so that a reader splits on
+/// spaces.
 pub fn line(n: usize, r: &GcRecord) -> String {
-    format!(
+    let mut line = format!(
         "gc-log: n={n} cause={} pause_ns={} used_words={} copied_words={} to_top_words={} \
-         threshold_after_words={} workers={}",
+         threshold_after_words={} workers={} weak_cleared={} ephemerons_cleared={} \
+         symbols_dropped={}",
         r.cause,
         r.pause.as_nanos(),
         r.used_words_before,
         r.copied_words,
         r.to_top_words,
         r.threshold_after_words,
-        r.workers
-    )
+        r.workers,
+        r.weak_cleared,
+        r.ephemerons_cleared,
+        r.symbols_dropped
+    );
+    if let Some(p) = &r.par {
+        line.push_str(&format!(
+            " threads={} prep_ns={} roots_ns={} scan_ns={} weak_ns={} eph_ns={} symbols_ns={} \
+             weakpass_ns={} join_ns={} ids_ns={} census_ns={} install_ns={} lane_words_min={} \
+             lane_words_max={}",
+            p.threads,
+            p.prep_ns,
+            p.roots_ns,
+            p.scan_ns,
+            p.weak_ns,
+            p.eph_ns,
+            p.symbols_ns,
+            p.weakpass_ns,
+            p.join_ns,
+            p.ids_ns,
+            p.census_ns,
+            p.install_ns,
+            p.lane_words_min,
+            p.lane_words_max
+        ));
+    }
+    line
 }
 
 /// Writes the records as the command returns, as `barrier-stats` and `level0-stats` report:
