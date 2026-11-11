@@ -30066,6 +30066,60 @@ It does not say:
 - **A verdict, a limit or an aggregate**: none is formed; rung 4's status stays not counted (D89's
   default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
 
+## The collector study's ladder, rung 11's first part: real code
+
+The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
+stop-the-world." After reading rung 4, the integrator recommended real code next: the four synthetic
+rungs had mapped each side on its own, and the weighing turns on what real programs do — how many
+frame stores they make, how much they allocate and keep, and what their pauses are ("rung 11's
+first part: real code, the corpus's test suites and the compiler, with the census on"). 2026-11-11
+05:12: "please go on as you suggest." (D90.) This section (slice WS-P8.0d) gives the first
+per-program reading of both sides on real code. It reads; it decides nothing, sets no limit and
+weighs nothing into a verdict. Rungs 5 to 10 are skipped for now; the service session is rung 11's
+later part, not this section.
+
+**Rung 11's status: not counted** (D90's default, ADR-031 L.2), recorded here before its reading.
+
+**The programs, fixed before any reading** (the brief of slice WS-P8.0d; ADR-031 H row 11), each a
+`manytalk` command over one image built by the measured binary:
+
+- **S, the suite**: `manytalk test --image IMG --seed 1`, every test of the image, its pass, fail
+  and skip counts recorded per run.
+- **T1 to T5, the five heaviest test classes**, each alone (`--filter .CLASS>>`), chosen before any
+  timed reading by the brief's rule: the five test classes with the most total `duration_ms` in one
+  untimed `--coverage` run of S under the reference executor, seed 1 (`gc_costs --only ladder
+  --choose11 on`, 2026-11-11 05:32:34 to 05:35:07, a shipped binary byte for byte the measured
+  one, the machine not held quiet: 8 to 9 % total CPU). The ranking's first eight:
+
+  | rank | test class | tests | total `duration_ms` |
+  |---:|---|---:|---:|
+  | T1 | `Kernel-Compiler-Tests.CorpusParseTest` | 18 | 9 661 |
+  | T2 | `Web-Tools.ToolSessionTest` | 98 | 4 705 |
+  | T3 | `Kernel-Compiler-Tests.RecompilerTest` | 10 | 1 664 |
+  | T4 | `Kernel-Tests.ClassDefinitionTest` | 48 | 1 610 |
+  | T5 | `Kernel-Compiler-Tests.CodeGeneratorTest` | 26 | 1 189 |
+  | 6 | `Kernel-Compiler-Tests.ParserTest` | 22 | 1 171 |
+  | 7 | `Web-Server.WebSocketFrameTest` | 13 | 1 167 |
+  | 8 | `Kernel-Compiler-Tests.MethodCompilerTest` | 11 | 1 107 |
+
+  Ranks 5 to 8 lie within 82 ms of one another: another run could have chosen another fifth. The
+  rule was applied once, as fixed.
+- **F, the compiler, whole**: `manytalk verify CORPUS IMG --fixpoint`, every package (7 091 methods,
+  7 978 blocks). Its elapsed includes `verify`'s own checks before the fixpoint, the corpus
+  recompiled and compared in Rust; the fixpoint's own reported time is beside it.
+- **F1, the compiler, one package**: the same with `--package Kernel-Objects`, the package
+  `scripts/check.sh`'s fixpoint test uses (179 methods, 12 blocks).
+- **The base**: `manytalk run --image IMG --eval 'nil'`, timed in every round of every hold under
+  each grid's executors and heaps: the start-up's and the image load's time, subtracted from each
+  program's elapsed time as a derived reading, labelled so.
+
+**The grids, fixed now**: grid A11, today's threshold rule, every program under the reference
+executor and with `--parallel --workers 15`; grid B11, `--heap-limit 64M` and `512M`, S and F under
+the reference executor. Runs: the shipped binary five times per cell for a program under 60 s,
+three times above (F under the reference executor, 68 s in the smoke read before the plan);
+`gc-log` three times per cell (no cell is above 5 minutes); census runs separate, untimed, outside
+any hold.
+
 ## Commands
 
 ```
