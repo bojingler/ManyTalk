@@ -509,3 +509,26 @@ fn a_read_only_plan_lends_a_collection_wider_than_the_lease_capacity() {
     }
     let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
+
+/// A frame's stack slots keep nothing alive once the frame is materialised (ADR-032 F item 1;
+/// slice WS-R1P.5, WS-P8.0c's finding): `step := [ x ]` moves the doit's temporaries into its
+/// `Context`, then `x := nil` clears the `Context`'s slot, so the object is held by the
+/// `WeakArray` alone, and the collection clears it. Before the fix the stack slot `x` had moved
+/// out of still held it (`Process::trace` reads the whole value stack), and the doit printed
+/// `false`. Under the reference executor and the parallel one.
+#[test]
+fn a_materialised_frames_stack_slots_keep_nothing_alive() {
+    let Some(image) = kernel("stale-slots") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    let doit = "| var x step weak | x := OrderedCollection new. weak := WeakArray with: x. \
+                step := [ x ]. x := nil. RuntimeDiagnostics collectGarbage. \
+                { (weak at: 1) isNil. step value isNil }";
+    for flags in [&[][..], &["--workers", "2"][..]] {
+        let output = manytalk(&[&["run", "--image", image, "--eval", doit][..], flags].concat());
+        assert!(output.status.success(), "{flags:?}: {}", stderr(&output));
+        assert_eq!(stdout(&output), "#(true true)\n", "{flags:?}");
+    }
+    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
+}

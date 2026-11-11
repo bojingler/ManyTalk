@@ -1137,6 +1137,8 @@ impl Process {
 impl Roots for Process {
     fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.object);
+        // The whole value stack: the slots a materialised frame's temporaries left hold `nil`,
+        // which the interpreter's materialisation stores there (ADR-032 F item 1).
         self.stack.iter_mut().for_each(&mut *visitor);
         self.frames.iter_mut().for_each(|f| f.trace(visitor));
         self.alloc_authorities.iter_mut().for_each(&mut *visitor);

@@ -1147,6 +1147,42 @@ fn cannot_return_for_a_dead_home_and_for_a_foreign_process() {
     );
 }
 
+/// ADR-032 F item 1 (slice WS-R1P.5, WS-P8.0c's finding): materialising a frame moves its
+/// temporaries into its `Context` and sets the value-stack slots they leave to `nil`, so that
+/// what a collection traces of the process (`Process::trace`, every value-stack slot) reaches
+/// nothing through them: once the `Context`'s slot is overwritten, the object it held is no
+/// root of the process. Before the fix the stack slot still held it.
+#[test]
+fn materialising_a_frame_clears_the_stack_slots_its_temporaries_leave() {
+    let mut w = World::new();
+    script(&mut w, "twoTemps", &[], &["a", "b"], vec![], &[ps(), ret()]);
+    let held = w.instance("TestObject", 0);
+    w.finish_with_stress(false);
+    let receiver = w.nil();
+    let mut process = w.spawn(receiver, "Script", "twoTemps", &[]);
+    let (held, nil) = (w.oop(held), w.nil());
+    let interp = w.interp.as_mut().unwrap();
+    let frame = process.top_index().unwrap();
+    let base = process.frames[frame].base as usize;
+    // `b := held` while the temporaries are stack slots.
+    process.stack[base + 1] = held;
+    interp
+        .materialise(&mut w.heap, &mut process, frame)
+        .unwrap();
+    assert_eq!(
+        interp.read_temp(&w.heap, &process, frame, 1).unwrap(),
+        held,
+        "the Context took the temporary"
+    );
+    interp
+        .write_temp(&mut w.heap, &mut process, frame, 1, nil)
+        .unwrap();
+    let mut reached = false;
+    mt_heap::Roots::trace(&mut process, &mut |oop| reached |= *oop == held);
+    assert!(!reached, "a stale stack slot keeps the object alive");
+    assert_eq!(&process.stack[base..base + 2], &[nil, nil]);
+}
+
 #[test]
 fn this_context_reflection_and_context_primitives() {
     let mut w = World::new();

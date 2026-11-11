@@ -1017,3 +1017,70 @@ replaced.
 | N6 a test API for the thread count | fixed: `HeapConfig::copy_threads` and a test helper | G.4 |
 | N7 refusing `sysctlbyname` | fixed: its effect on the ceiling and on E.6 stated; `sysctl` as a process the recommended fallback | D.8, question 13 |
 | N8 the reference executor's memory | fixed: about 10.7 GiB of threshold, about 21 GiB held, for the 1 GiB churn | Consequences |
+
+## Implementation notes of slice WS-R1P.5 (ADR-032 F item 1; D94; 2026-11-12)
+
+**F item 1 is done** (2026-11-12 00:24 CET, commit 9c04c176 and this note's). Built:
+`Interpreter::materialise` sets the value-stack slots its frame's temporaries leave
+(`base..base + num_temps`) to `nil` in the step that copies them into the `Context`, after the
+copy and before `Frame::context` is set, so that `Process::trace`, which reads the whole value
+stack, keeps nothing alive through them (`blocks.rs`, "Materialisation rules"; the rustdoc of
+`Frame` and of `Process::trace` say so).
+
+**Cleared, not skipped in the trace.** Skipping the moved ranges would walk the frames at every
+collection and leave stale addresses in slots a collection no longer updates; Level 0 copies a
+frame's whole region, those slots included, into the issue's snapshot (`issue.temps`, ADR-022
+C.7), a record the attempt table traces, so a skipped slot would reach the collector as a
+reference into a space it had left. Clearing costs `num_temps` word stores into the process's own
+vector at materialisation, keeps the trace as it was, and leaves every slot a valid reference.
+
+**The readers of those slots after materialisation**, each checked: `Process::temp_location`
+answers the `Context`, and with it every read and write of a temporary (`read_temp`,
+`write_temp`, `exec`'s temporary instructions, `arm_cleanup`'s cleanup block), `Context>>tempAt:`
+and `tempAt:put:`, through which every reflective view of a frame reads (the tools have no view
+of a value stack); the diagnostics
+(`frame_context`, the unhandled error's frame list, `level0-bound`'s records) read frame records
+only. Otherwise the slots are read only as part of the frame's region: Level 0's issue snapshot,
+its acceptance's search for the deferred reference (D.5), its rewind (`level0_restore`) and broader
+Level 0's recovery (ADR-028 D.4), which write the snapshot back. No materialisation falls between
+an issue and its rewind: its four occasions are barriers that resolve every live slot first —
+`thisContext` (E.1 row 8), a signal (row 9), a block's creation (row 11 with D.2) and
+`contextSender`, a `ProcessState` primitive the gate stops — in the chain as well (ADR-028 I.1),
+so a frame materialised at a rewind was materialised at its issue and its snapshot holds `nil`
+there. A transaction's entry checkpoint keeps the stack's height, not its contents (ADR-019 C.4);
+only `materialise` sets `Frame::context` and nothing resets it, and a context of a frame older
+than an attempt is allocated outside the attempt's chunks (C.3), so an abort or a retry never
+returns a frame to its cleared stack slots. Native frames, whose own temporaries the transaction,
+family and access frames read at `base`, are never materialised. A callee's arguments are slots of
+its caller's operand area, which the callee's return cuts off.
+
+**The interpreter's path.** The fix adds one fill of `num_temps` words to `materialise`, which
+already allocates the `Context` and makes 9 + `num_temps` initialising stores; no heap store and
+no barrier. `exec.rs` and the stores (`write_temp`, `rt_set_slot`, the modes' paths) are
+unchanged; in the shipped release builds of 79938907 and 9c04c176 (archives, target directories of
+their own; SHA-256 0d7a10d9… and ed724799…) `step::<Plain>` sits at the same address with the same
+7 296 bytes and the same instructions (external addresses aside), as do the other modes' steps,
+`send_at::<Plain>` and `create_block`; `materialise` stays out of line, 1 148 bytes to 1 336.
+G.3's guard rows, which read this mutator path apart, are WS-P9.1's.
+
+**Tests.** `interp.rs`'s `materialising_a_frame_clears_the_stack_slots_its_temporaries_leave`
+(the process's trace reaches no object through a temporary's old slot once the `Context`'s slot
+is overwritten) and `run.rs`'s `a_materialised_frames_stack_slots_keep_nothing_alive` (end to end,
+the reference executor and two workers: a `WeakArray`'s referent that only the old slot held is
+cleared by `RuntimeDiagnostics collectGarbage`); both fail without the fix, the second printing
+`#(false true)`. J.3's census test (`gc_census.rs`) counts steps, loads, stores and allocations,
+not copied words, and a stack slot's store is none of them: no hand count of it changes.
+
+**The reading** (untimed: one `gc-log` run of each sample and executor, no hold), rung 4a at one
+cell, 1 024 B × 2 000 000 iterations at `--heap-limit 64M` (b = 130 words), beside rung 1's same
+cell, the reference executor and 15 workers, `gc_costs`' doit text; `gc-log` binaries from
+archives of 79938907 (8562f409…) and 9c04c176 (ac23adfe…), the image built by each (799cccac…,
+the same). Every loop collection, 40 of 4a and 38 of rung 1 per executor:
+
+| Commit | rung 1, words | rung 4a, words | 4a − rung 1 | WS-P8.0c's hand count |
+|---|---:|---:|---:|---|
+| 79938907 (before) | 1 629 451 | 1 629 672 | +221 | 22 + b + 69 |
+| 9c04c176 (after) | 1 629 451 | 1 629 542 | +91 | 22 + 69 |
+
+130 words fewer, b, in every one, under both executors. **Departure**: the brief's reading, rung
+4a at one cell, in place of F item 1's rung 11 (its copied words not read here).

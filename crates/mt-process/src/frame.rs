@@ -504,7 +504,9 @@ pub enum ExitTransfer {
 /// A frame record. Temporaries and operands live in the process's value stack from `base`
 /// (the receiver slot is `base - 1`; arguments are the first temporaries, in place) until the
 /// frame is materialised as a heap `Context`, after which the temporaries live in the context's
-/// indexed part and `base..base + num_temps` is unused. The caller is always the frame below.
+/// indexed part and `base..base + num_temps` is unused: the interpreter's materialisation sets
+/// those slots to `nil`, so that the process's trace keeps nothing alive through them (ADR-032 F
+/// item 1). The caller is always the frame below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
     /// The kind.
