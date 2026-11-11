@@ -39,6 +39,11 @@ level0-bound = ["mt-interp/level0-bound"]
 # (`mt_heap::gc_log`), written as the command returns under `MANYTALK_GC_LOG` (`1` or `stderr`:
 # standard error; else a file to append to). Elapsed times are never read from it (J.1).
 gc-log = ["mt-heap/gc-log"]
+# A test binary (ADR-032 A.2, G.4; slice WS-R1P.1; never shipped): `mt-heap`'s serial copy, the
+# collector's oracle, compiled beside the parallel copy; `--gc-threads 0` (or
+# `MANYTALK_GC_THREADS=0`) runs it for every copy of the session's heap, for the aligned comparison
+# of the copied words.
+copier-oracle = ["mt-heap/copier-oracle"]
 # A measuring binary (ADR-031 I.2, J.1, J.3; slice WS-P8.1a; never shipped): the census's first
 # part (`mt_heap::gc_census`), interpreter steps, the stores and loads a barrier would see by kind
 # and the objects and words allocated, written as the command returns under `MANYTALK_GC_CENSUS`
