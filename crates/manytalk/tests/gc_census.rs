@@ -393,9 +393,14 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 "load path=plain holder=runtime/young/self/Context value=ref",
                 5,
             ),
+            // The closures' COMPILED_BLOCK and OUTER_CONTEXT twice; their RECEIVER, `nil`, apart.
             (
                 "load path=plain holder=own/young/self/BlockClosure value=ref",
-                4,
+                3,
+            ),
+            (
+                "load path=plain holder=own/young/self/BlockClosure value=nil",
+                1,
             ),
             (
                 "store path=plain init=0 holder=runtime/young/self/Context value=nil vkind=- old=ref",
@@ -476,9 +481,14 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 "load path=plain holder=runtime/young/self/Context value=ref",
                 11,
             ),
+            // The closures' COMPILED_BLOCK and OUTER_CONTEXT twice; their RECEIVER, `nil`, apart.
             (
                 "load path=plain holder=own/young/self/BlockClosure value=ref",
-                8,
+                6,
+            ),
+            (
+                "load path=plain holder=own/young/self/BlockClosure value=nil",
+                2,
             ),
             (
                 "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/other old=ref",
