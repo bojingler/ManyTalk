@@ -30120,6 +30120,546 @@ three times above (F under the reference executor, 68 s in the smoke read before
 `gc-log` three times per cell (no cell is above 5 minutes); census runs separate, untimed, outside
 any hold.
 
+**The census names every class** (a measuring-build change of this slice; ADR-031 I.2): real code
+stores into many classes, which the kinds' class axis (`Context`, `BlockClosure`, `other`) would
+hide under `other`. Beside the kind lines, which stay as they were, the measuring build `gc-census`
+counts every store a barrier sees and every initialising store by the holder's class, its age, the
+value's class (for a reference other than `nil`; else `imm`, `nil`, `null`) and the word
+overwritten (`cstore` lines), and the objects and words allocated by class (`calloc` lines), each
+class by its index, its name read once from the class table's name Symbol when the census first
+meets it (a metaclass's `Foo class` written `Foo_class`). `#[cfg]` on every line
+(`mt_heap::gc_census`). J.3's test keeps its hand counts and gained one hand-countable check of the
+names, written at 05:20:51 before their first run: rung 2's one store a barrier sees has an `Array`
+holder and a `ByteBuffer` value over a reference, and rung 4a's five go into the doit's `Context` (a
+`ByteBuffer`, a `BlockClosure`, `nil` and two immediates), the closure's three initialising stores
+into the `BlockClosure` (its `CompiledBlock`, its outer `Context`, `nil`); every line matched on
+the first run that produced a report. **A departure, the census inside a settlement zone**: the
+first run of the extended test (05:28:47) panicked before any report — in a debug build the
+allocator refuses an allocation inside a `NoAllocZone` (§27.6.8), and the census's new keys grew
+its table and read names there. Fixed in the census alone, `#[cfg]` as the rest: each thread's
+table is reserved before its first count, and a class met inside a zone is named at its next
+meeting (one never met outside a zone with its record named reads `class#N`: below, after the top
+classes).
+
+**`gc-log` tells the test runner's collections apart** (the integrator's approval, 2026-11-11): a
+requested collection the runner leads between two tests, after every 16 idle actors its tests left
+(`Session::collect`), is recorded as `cause=runner` (`gc_log::Label`, `#[cfg]` on every line);
+`requested` stays every other requested collection — a program's own `RuntimeDiagnostics
+collectGarbage` and the collection a full actor table leads (`mt-interp`'s `actors.rs`, not told
+apart, by the integrator's ruling) —, and `full` the threshold's.
+
+**Method.** The release machine (D39), under the measuring lock and the quiet-window protocol. Two
+holds on 2026-11-11, each started after 60 s of readings below 5 % total CPU and a floor of ten
+readings: H1 grid A11 (06:36:13 to 07:04:00, 27.8 min; its quiet start after 18.8 min of short
+bursts) and H2 grid B11 (07:25:17 to 07:47:54, 22.6 min; its quiet start after 21.3 min). A first
+start of H1 (06:10:47) was stopped by the slice at 06:17:14, 6.5 min in: its command passed
+`--classes` and the five names as one argument, which took `--runs` as its value, so it ran no T1
+to T5 and seven runs a cell; its records are kept apart and are not a reading, and H1 ran again as
+planned. Every timed run (each program once,
+and each round's bases together) is bracketed by CPU readings and repeated once when read at 5 % or
+more: H1 83 runs, 9 repeated, 8 kept marked, readings 1.6 to 16.7 %, every kept marked run inside
+its cell's unmarked range or within 23 ms (1.4 %) of it, and leaving them out moves no cell's median
+by more than 0.71 %; H2 21 runs, none repeated, readings 1.5 to 4.7 %. The driver's reading after
+each hold was 6.1 % (H1) and 13.5 % (H2), after their `gc-log` runs, which are not bracketed.
+Elapsed is the command's wall time, process start to exit, the median of five runs of the shipped
+binary (three for F under the reference executor, 68 s); the base `run --eval nil` ran once in
+every round under each executor and heap of the grid (median 13.2 ms at the reference executor,
+15.3 ms at 15 workers, 13.2 and 11.6 ms at 64 and 512 MiB). The collections — every pause, the
+words each copied, the threshold, the words carved between them, the cause — come from three
+separate runs of the measuring build `gc-log` per cell, after the timed rounds in the same hold;
+the time in pauses is the median over those runs of each run's sum, and the mutator's own time is
+derived: the timed median less the base's less that time in pauses, two builds' medians combined.
+Binaries built from a `git archive` of the slice's commit e26fa0a6 in target directories of their
+own: `manytalk` (the shipped build) SHA-256 0d7a10d9…, the measuring build `gc-log` 8562f409…, the
+measuring build `gc-census` face7992…, the bench `gc_costs` 941144fd…, the image 799cccac…
+(WS-P8.0b's and WS-P8.0c's: the corpus is unchanged). **The default build's machine code is
+main's**: the shipped binary of main 9bf308ca, built from an archive at a path of the same length,
+is the same file byte for byte (SHA-256 0d7a10d9… for both), and `__TEXT,__text` of both, after
+both measuring builds' changes, hashes 9107d897… (SHA-256 of `otool -t`'s dump, as WS-P8.0 to
+WS-P8.0c recorded it). **The census** (counts only, untimed, after both holds and outside them):
+the measuring build over every cell of both grids and its base, `test` with a per-test limit of
+3 600 s so that the build's slowness fails no test.
+
+### Grid A11: today's threshold rule
+
+Every program at the reference executor and with `--parallel --workers 15`, under today's threshold
+rule. Elapsed is the command's wall time, process start to exit (median and range of the runs); the
+base under the same executor beside it; the tests' counts (passed / failed / errors / skipped) or
+the fixpoint's (methods / blocks / differences); the command's own reported time (the runner's
+summary, the fixpoint's line). The collections from the `gc-log` runs: per run the collections by
+cause — `full` the threshold's, `runner` the test runner's between two tests, `requested` a
+program's own `RuntimeDiagnostics collectGarbage` or a full actor table — and the time in pauses,
+medians over the runs; the pause per collection pooled over the runs; the words each copied (live
+after it, exactly); the threshold after the first collection and after the last; the words carved
+between two collections.
+
+**Grid A11: the timed runs.**
+
+| program | executor | heap | runs | elapsed, ms (min – max) | base, ms | counts | own reported, s | status ≠ 0 |
+|---|---|---|---:|---:|---:|---|---:|---:|
+| S, the suite | reference | today's rule | 5 | 27582.6 (27219.8 – 27923.4) | 13.2 | 1727 / 0 / 0 / 130 | 27.57 | 0 |
+| S, the suite | 15 workers | today's rule | 5 | 27969.7 (27608.1 – 28101.3) | 15.3 | 1727 / 0 / 0 / 130 | 27.95 | 0 |
+| T1, `CorpusParseTest` | reference | today's rule | 5 | 9691.7 (9655.3 – 9992.3) | 13.2 | 18 / 0 / 0 / 0 | 9.68 | 0 |
+| T1, `CorpusParseTest` | 15 workers | today's rule | 5 | 9694.0 (9604.0 – 9773.8) | 15.3 | 18 / 0 / 0 / 0 | 9.68 | 0 |
+| T2, `ToolSessionTest` | reference | today's rule | 5 | 4698.0 (4673.3 – 4837.8) | 13.2 | 98 / 0 / 0 / 0 | 4.68 | 0 |
+| T2, `ToolSessionTest` | 15 workers | today's rule | 5 | 4732.7 (4719.3 – 4766.0) | 15.3 | 98 / 0 / 0 / 0 | 4.72 | 0 |
+| T3, `RecompilerTest` | reference | today's rule | 5 | 1663.2 (1648.2 – 1722.8) | 13.2 | 10 / 0 / 0 / 0 | 1.65 | 0 |
+| T3, `RecompilerTest` | 15 workers | today's rule | 5 | 1401.2 (1387.0 – 1418.6) | 15.3 | 10 / 0 / 0 / 0 | 1.38 | 0 |
+| T4, `ClassDefinitionTest` | reference | today's rule | 5 | 1575.3 (1573.6 – 1607.7) | 13.2 | 48 / 0 / 0 / 0 | 1.56 | 0 |
+| T4, `ClassDefinitionTest` | 15 workers | today's rule | 5 | 1578.6 (1553.5 – 1581.0) | 15.3 | 48 / 0 / 0 / 0 | 1.56 | 0 |
+| T5, `CodeGeneratorTest` | reference | today's rule | 5 | 1236.7 (1226.2 – 1294.5) | 13.2 | 26 / 0 / 0 / 0 | 1.22 | 0 |
+| T5, `CodeGeneratorTest` | 15 workers | today's rule | 5 | 1218.3 (1205.7 – 1235.1) | 15.3 | 26 / 0 / 0 / 0 | 1.20 | 0 |
+| F, the fixpoint, whole | reference | today's rule | 3 | 68763.7 (68462.6 – 68991.9) | 13.2 | 7091 / 7978 / 0 | 68.54 | 0 |
+| F, the fixpoint, whole | 15 workers | today's rule | 5 | 17426.8 (17263.8 – 17806.3) | 15.3 | 7091 / 7978 / 0 | 17.20 | 0 |
+| F1, the fixpoint of `Kernel-Objects` | reference | today's rule | 5 | 617.7 (607.0 – 620.2) | 13.2 | 179 / 12 / 0 | 0.38 | 0 |
+| F1, the fixpoint of `Kernel-Objects` | 15 workers | today's rule | 5 | 393.1 (389.4 – 396.1) | 15.3 | 179 / 12 / 0 | 0.16 | 0 |
+
+**Grid A11: the collections.**
+
+| program | executor | heap | log runs | collections: full / runner / requested | pause, ms: min / median / p95 / max | time in pauses, ms | live after (copied), MiB: min / median / max | threshold first → last, MiB | carved between, MiB: median / max |
+|---|---|---|---:|---|---|---:|---|---|---|
+| S, the suite | reference | today's rule | 3 | 15 / 4 / 128 | 3.55 / 3.80 / 4.26 / 5.20 | 565.1 | 12.4 / 12.5 / 13.9 | 25.0 → 50.0 | 0.5 / 37.5 |
+| S, the suite | 15 workers | today's rule | 3 | 15 / 4 / 126 | 3.60 / 3.89 / 4.44 / 8.93 | 576.0 | 12.4 / 12.6 / 13.9 | 25.0 → 50.0 | 0.6 / 37.5 |
+| T1, `CorpusParseTest` | reference | today's rule | 3 | 15 / 0 / 0 | 3.66 / 3.75 / 4.20 / 4.23 | 56.7 | 12.4 / 12.4 / 12.5 | 25.0 → 25.0 | 12.5 / 12.5 |
+| T1, `CorpusParseTest` | 15 workers | today's rule | 3 | 16 / 0 / 0 | 3.70 / 3.86 / 4.43 / 4.54 | 62.5 | 12.4 / 12.4 / 12.5 | 25.0 → 25.0 | 12.5 / 12.5 |
+| T2, `ToolSessionTest` | reference | today's rule | 3 | 4 / 0 / 1 | 3.73 / 4.04 / 4.17 / 4.22 | 20.1 | 12.4 / 12.8 / 13.0 | 25.0 → 50.0 | 36.5 / 37.0 |
+| T2, `ToolSessionTest` | 15 workers | today's rule | 3 | 4 / 0 / 1 | 4.08 / 4.20 / 4.34 / 4.39 | 21.1 | 12.4 / 12.8 / 12.9 | 25.0 → 50.0 | 37.0 / 37.0 |
+| T3, `RecompilerTest` | reference | today's rule | 3 | 4 / 0 / 0 | 3.77 / 4.05 / 4.21 / 4.29 | 16.0 | 12.4 / 12.5 / 12.8 | 25.0 → 50.0 | 37.0 / 37.5 |
+| T3, `RecompilerTest` | 15 workers | today's rule | 3 | 4 / 0 / 0 | 3.79 / 4.38 / 6.35 / 6.40 | 18.5 | 12.4 / 12.4 / 13.0 | 25.0 → 50.0 | 37.0 / 37.5 |
+| T4, `ClassDefinitionTest` | reference | today's rule | 3 | 1 / 0 / 0 | 4.29 / 4.30 / 4.35 / 4.35 | 4.3 | 12.5 / 12.5 / 12.5 | 50.0 → 50.0 | - / - |
+| T4, `ClassDefinitionTest` | 15 workers | today's rule | 3 | 2 / 0 / 0 | 3.90 / 4.45 / 4.66 / 4.66 | 8.4 | 12.5 / 12.5 / 12.5 | 50.0 → 50.0 | 37.0 / 37.0 |
+| T5, `CodeGeneratorTest` | reference | today's rule | 3 | 2 / 0 / 0 | 3.78 / 4.20 / 4.26 / 4.26 | 8.0 | 12.4 / 12.4 / 12.4 | 25.0 → 25.0 | 12.5 / 12.5 |
+| T5, `CodeGeneratorTest` | 15 workers | today's rule | 3 | 2 / 0 / 0 | 3.87 / 4.38 / 4.41 / 4.41 | 8.3 | 12.4 / 12.4 / 12.4 | 25.0 → 25.0 | 12.5 / 12.5 |
+| F, the fixpoint, whole | reference | today's rule | 3 | 55 / 0 / 0 | 3.85 / 5.08 / 10.19 / 10.63 | 328.5 | 12.5 / 14.4 / 22.8 | 50.0 → 50.0 | 35.5 / 37.0 |
+| F, the fixpoint, whole | 15 workers | today's rule | 3 | 41 / 0 / 0 | 4.04 / 5.24 / 11.10 / 12.29 | 245.4 | 12.5 / 13.8 / 22.5 | 50.0 → 100.0 | 37.0 / 85.5 |
+| F1, the fixpoint of `Kernel-Objects` | reference | today's rule | 3 | 1 / 0 / 0 | 4.61 / 4.65 / 4.67 / 4.67 | 4.6 | 12.8 / 12.8 / 12.8 | 50.0 → 50.0 | - / - |
+| F1, the fixpoint of `Kernel-Objects` | 15 workers | today's rule | 3 | 1 / 0 / 0 | 4.97 / 5.01 / 5.04 / 5.04 | 5.0 | 12.9 / 12.9 / 13.0 | 50.0 → 50.0 | - / - |
+| base, `run --eval nil` | reference | today's rule | 1 | 0 / 0 / 0 | - / - / - / - | 0.0 | - / - / - | - → - | - / - |
+| base, `run --eval nil` | 15 workers | today's rule | 1 | 0 / 0 / 0 | - / - / - / - | 0.0 | - / - / - | - → - | - / - |
+
+**Grid A11: derived: the mutator's own time.**
+
+| program | executor | heap | elapsed − base, ms | time in pauses, ms | mutator's own, ms (derived) | pauses' share of elapsed − base |
+|---|---|---|---:|---:|---:|---:|
+| S, the suite | reference | today's rule | 27569.5 | 565.1 | 27004.4 | 2.0 % |
+| S, the suite | 15 workers | today's rule | 27954.4 | 576.0 | 27378.4 | 2.1 % |
+| T1, `CorpusParseTest` | reference | today's rule | 9678.5 | 56.7 | 9621.8 | 0.6 % |
+| T1, `CorpusParseTest` | 15 workers | today's rule | 9678.7 | 62.5 | 9616.2 | 0.6 % |
+| T2, `ToolSessionTest` | reference | today's rule | 4684.8 | 20.1 | 4664.7 | 0.4 % |
+| T2, `ToolSessionTest` | 15 workers | today's rule | 4717.4 | 21.1 | 4696.3 | 0.4 % |
+| T3, `RecompilerTest` | reference | today's rule | 1650.0 | 16.0 | 1634.0 | 1.0 % |
+| T3, `RecompilerTest` | 15 workers | today's rule | 1385.9 | 18.5 | 1367.4 | 1.3 % |
+| T4, `ClassDefinitionTest` | reference | today's rule | 1562.2 | 4.3 | 1557.9 | 0.3 % |
+| T4, `ClassDefinitionTest` | 15 workers | today's rule | 1563.3 | 8.4 | 1554.9 | 0.5 % |
+| T5, `CodeGeneratorTest` | reference | today's rule | 1223.6 | 8.0 | 1215.6 | 0.7 % |
+| T5, `CodeGeneratorTest` | 15 workers | today's rule | 1203.0 | 8.3 | 1194.7 | 0.7 % |
+| F, the fixpoint, whole | reference | today's rule | 68750.5 | 328.5 | 68422.0 | 0.5 % |
+| F, the fixpoint, whole | 15 workers | today's rule | 17411.5 | 245.4 | 17166.1 | 1.4 % |
+| F1, the fixpoint of `Kernel-Objects` | reference | today's rule | 604.5 | 4.6 | 599.9 | 0.8 % |
+| F1, the fixpoint of `Kernel-Objects` | 15 workers | today's rule | 377.8 | 5.0 | 372.8 | 1.3 % |
+
+What grid A11 reads (numbers only):
+
+- **The pause per collection is the image's copy, as at rungs 1 to 4**: its median 3.75 to 5.24 ms
+  in every program and executor, its minimum 3.55 ms; F's pauses spread further (p95 10.2 ms at the
+  reference executor, 11.1 at 15 workers, the most 12.3 ms), its survivors up to 22.8 MiB where the
+  image is 12.4: the compiler's own objects live across a collection.
+- **The time in pauses**: S 565 ms of 27.6 s (2.0 % of elapsed less the base) at the reference
+  executor, 576 ms at 15 workers; T1 to T5 0.3 to 1.3 %; F 329 ms (0.5 %) at the reference executor
+  and 245 ms (1.4 %) at 15 workers, where its compilation spreads over the workers and its elapsed
+  falls from 68.8 to 17.4 s; F1 one collection (0.8 and 1.3 %).
+- **S's collections by cause: 15 full, 4 `runner`, 128 `requested`** at the reference executor (126
+  at 15 workers): most of S's pauses are not the threshold's. The `requested` ones are the tests'
+  own `RuntimeDiagnostics collectGarbage` calls (below), the runner's 4 its collections between two
+  tests after every 16 idle actors; both belong to the suite's shape, not to the code under test's
+  allocation. T2 (`ToolSessionTest`) has one `requested` collection of its own; T1, T3, T4, T5 and
+  F, F1 none.
+- **Today's threshold rule** (the threshold after the first collection → after the last): S, T2
+  and T3 25 → 50 MiB, doubled when survivors filled half of it (G.5's edge); T1 and T5 25 → 25;
+  T4, F and F1 50 → 50, and F at 15 workers 50 → 100 MiB by the `busy` rule.
+- **The executor**: S, T1, T2, T4 and T5 run one test at a time and read within 1.5 % of the
+  reference executor at 15 workers; T3's elapsed is 16 % less there, F's 75 % less (3.9 times
+  faster: the fixpoint compiles each package's methods in the callbacks of a `parallelCollect:`,
+  ADR-021 B.5), F1's 37 % less.
+
+### Grid B11: the heap held by `--heap-limit`
+
+S and F at the reference executor, the heap held at 64 and 512 MiB (`--heap-limit`, J.2): the
+threshold at the limit from the start and for good. No cell ran out of memory in the smoke, so
+every cell was read.
+
+**Grid B11: the timed runs.**
+
+| program | executor | heap | runs | elapsed, ms (min – max) | base, ms | counts | own reported, s | status ≠ 0 |
+|---|---|---|---:|---:|---:|---|---:|---:|
+| S, the suite | reference | 64 MiB | 5 | 27655.1 (27032.2 – 27857.5) | 13.2 | 1727 / 0 / 0 / 130 | 27.64 | 0 |
+| S, the suite | reference | 512 MiB | 5 | 27792.1 (27708.7 – 27939.9) | 11.6 | 1727 / 0 / 0 / 130 | 27.78 | 0 |
+| F, the fixpoint, whole | reference | 64 MiB | 3 | 68247.2 (68052.1 – 68546.5) | 13.2 | 7091 / 7978 / 0 | 68.02 | 0 |
+| F, the fixpoint, whole | reference | 512 MiB | 3 | 68940.4 (68436.7 – 69272.3) | 11.6 | 7091 / 7978 / 0 | 68.71 | 0 |
+
+**Grid B11: the collections.**
+
+| program | executor | heap | log runs | collections: full / runner / requested | pause, ms: min / median / p95 / max | time in pauses, ms | live after (copied), MiB: min / median / max | threshold first → last, MiB | carved between, MiB: median / max |
+|---|---|---|---:|---|---|---:|---|---|---|
+| S, the suite | reference | 64 MiB | 3 | 11 / 4 / 128 | 3.57 / 3.83 / 4.29 / 5.15 | 554.1 | 12.4 / 12.6 / 13.9 | 64.0 → 64.0 | 0.5 / 51.5 |
+| S, the suite | reference | 512 MiB | 3 | 0 / 4 / 129 | 3.55 / 3.82 / 4.26 / 5.35 | 511.1 | 12.4 / 12.6 / 13.9 | 512.0 → 512.0 | 0.5 / 412.8 |
+| F, the fixpoint, whole | reference | 64 MiB | 3 | 38 / 0 / 0 | 3.94 / 5.48 / 10.55 / 10.95 | 232.8 | 12.6 / 14.4 / 22.9 | 64.0 → 64.0 | 49.5 / 51.0 |
+| F, the fixpoint, whole | reference | 512 MiB | 3 | 3 / 0 / 0 | 3.99 / 5.29 / 8.23 / 8.23 | 17.5 | 12.4 / 13.4 / 16.5 | 512.0 → 512.0 | 498.5 / 498.5 |
+| base, `run --eval nil` | reference | 64 MiB | 1 | 0 / 0 / 0 | - / - / - / - | 0.0 | - / - / - | - → - | - / - |
+| base, `run --eval nil` | reference | 512 MiB | 1 | 0 / 0 / 0 | - / - / - / - | 0.0 | - / - / - | - → - | - / - |
+
+**Grid B11: derived: the mutator's own time.**
+
+| program | executor | heap | elapsed − base, ms | time in pauses, ms | mutator's own, ms (derived) | pauses' share of elapsed − base |
+|---|---|---|---:|---:|---:|---:|
+| S, the suite | reference | 64 MiB | 27641.9 | 554.1 | 27087.8 | 2.0 % |
+| S, the suite | reference | 512 MiB | 27780.5 | 511.1 | 27269.4 | 1.8 % |
+| F, the fixpoint, whole | reference | 64 MiB | 68234.0 | 232.8 | 68001.2 | 0.3 % |
+| F, the fixpoint, whole | reference | 512 MiB | 68928.8 | 17.5 | 68911.3 | 0.0 % |
+
+What grid B11 reads:
+
+- **At a held 512 MiB S still pauses 133 times** (no threshold collection, 4 `runner`, 129
+  `requested`) and spends 511 ms in pauses, 1.8 % of elapsed less the base: holding a larger heap
+  removes only S's 11 to 15 threshold collections. At 64 MiB: 11 full, 4 `runner`, 128 `requested`,
+  554 ms.
+- **F at 64 MiB** collects 38 times (233 ms, 0.3 %), at 512 MiB 3 times (17.5 ms, 0.03 %), where
+  today's rule reads 55 (329 ms); the pause per collection stays 3.9 to 11 ms.
+- **F's mutator's own time moves with the held heap** (derived): 68.00 s at 64 MiB, 68.42 s under
+  today's rule (50 MiB, grid A11), 68.91 s at 512 MiB, each the median of three runs whose ranges
+  (68.05 to 68.55, 68.46 to 68.99, 68.44 to 69.27 s elapsed) touch; 0.9 s, 1.3 %, more at 512 than
+  at 64 MiB, with fewer collections. The census beside it (below): the same steps (within 2 000 of
+  2 913.5 million), stores, initialising stores, byte and word accesses and allocation to the
+  word in all three, and loads of 3 262 million at 64 MiB, 3 277 million under today's rule and
+  3 378 million at 512 MiB (+3.6 % against 64 MiB, the references +6.0 %): more loads where there
+  are fewer collections. S reads the same way, more mildly: its mutator's own time 27.09 s at 64
+  MiB and 27.27 s at 512 MiB, its loads 1 195 and 1 260 million. Reported, not attributed (D75).
+
+### S's `requested` collections: the tests' own `collectGarbage`
+
+Which tests S's `requested` collections are, as far as the runner's output and `gc-log` can tell
+(the integrator's point; no further attribution): every test class whose source names
+`RuntimeDiagnostics collectGarbage`, run alone under the measuring build `gc-log` (`test --seed 1
+--filter .CLASS>>`, the reference executor; untimed, after the holds, 07:48:31 to 07:48:37), and the
+package `Examples-ProgrammingModel` (whose examples 15, 17 and 18 call it). Together they read 129
+`requested` collections, S 128 (129 at 512 MiB): within one, the suite's `requested` collections are
+these classes' own calls. Weak references, ephemerons and the actors' reclamation account for most;
+`ToolSessionTest` (T2) has one.
+
+| test class (alone) | tests | `requested` | `full` |
+|---|---:|---:|---:|
+| `ActorReclamationTest` | 11 | 20 | 0 |
+| `WeakReferencesTest` | 10 | 19 | 0 |
+| `WeakArrayTest` | 17 | 13 | 0 |
+| `WeakIdentityKeyDictionaryTest` | 19 | 12 | 0 |
+| `EphemeronTest` | 12 | 12 | 0 |
+| `WeakIdentitySetTest` | 15 | 9 | 0 |
+| `NestedTransactionTest` | 28 | 8 | 0 |
+| `HandOverTest` | 6 | 6 | 0 |
+| `TransactionalCollectionTest` | 28 | 5 | 0 |
+| `RuntimeTablesTest` | 5 | 5 | 0 |
+| `Examples-ProgrammingModel` (the package) | 50 | 5 | 0 |
+| `TransactionTest` | 53 | 4 | 0 |
+| `TransactionFailureTest` | 11 | 3 | 0 |
+| `InspectorPrimitivesTest` | 6 | 3 | 0 |
+| `ToolSessionTest` | 98 | 1 | 4 |
+| `FamilyDiagnosticsTest` | 3 | 1 | 0 |
+| `ChildFailureExportTest` | 4 | 1 | 0 |
+| `AsciiKindTest` | 5 | 1 | 0 |
+| `ConformanceTransactionExportTest` | 8 | 1 | 0 |
+| `LevelZeroHashTest` | 4 | 0 | 0 |
+| sum | | 129 | |
+
+### The census per program
+
+The measuring build `gc-census` (counts only; untimed, after both holds, 07:48:30 to 08:21:41, three
+jobs side by side) over every cell and its base. **Each row is the command's counts less the
+base's** (`run --eval nil` under the same executor and heap: 132 steps, 5 577 stores, 40
+initialising, 69 935 loads at the reference executor and 80 058 at 15 workers, 22 objects of 125
+words), labelled so; `test`'s and `verify`'s own start-up beyond `run`'s — the runner's enumeration
+of the test classes, `verify`'s recompilation of the corpus in Rust and its comparison before the
+fixpoint — is inside them. `outside` is what ran outside any interpreter step (the runner's, the
+fixpoint's report's and the session's own accesses, in Rust), shown as the command's own. Per
+second: of the mutator's own time, derived from the timed tables above; at 15 workers that is per
+second of wall time, every worker's counts together. **Every census run passed the same tests as
+every shipped and `gc-log` run**: no test failed or errored in any run of any build, S 1 727 passed
+and 130 skipped each time (the census's `test` runs with a per-test limit of 3 600 s; the shipped
+and `gc-log` runs with the executor's own: none in reference mode, 10 s at 15 workers).
+
+| program | executor | heap | census run, s | steps (by mode) | stores (ref) | initialising | loads (ref) | units | objects | words | stores/step | loads/step | objects/step | words/step | mutator's own, s (derived) | stores/s | objects/s | words/s | outside: loads / stores / objects |
+|---|---|---|---:|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| S, the suite | reference | today's rule | 267.4 | 1210991056 (inattempt 4850745, plain 1206140311) | 35550093 (12140197) | 42814602 | 1168265296 (654799879) | 27487480 | 10135815 | 87525947 | 0.02936 | 0.9647 | 0.00837 | 0.0723 | 27.004 | 1.316e6 | 3.753e5 | 3.241e6 | 2719846 / 234056 / 57618 |
+| S, the suite | 15 workers | today's rule | 281.4 | 1208957921 (inattempt 5087257, plain 1203870664) | 35483784 (12088987) | 42621183 | 1191828573 (678955446) | 27488472 | 10110007 | 87269775 | 0.02935 | 0.9858 | 0.00836 | 0.0722 | 27.378 | 1.296e6 | 3.693e5 | 3.188e6 | 2699886 / 223781 / 54193 |
+| T1, `CorpusParseTest` | reference | today's rule | 96.7 | 471322158 (plain 471322158) | 12498849 (3791978) | 11521327 | 385382282 (198506219) | 7310020 | 3392435 | 26202401 | 0.02652 | 0.8177 | 0.00720 | 0.0556 | 9.622 | 1.299e6 | 3.526e5 | 2.723e6 | 48772 / 1239 / 344 |
+| T1, `CorpusParseTest` | 15 workers | today's rule | 98.2 | 471322158 (plain 471322158) | 12498849 (3791978) | 11521327 | 382369421 (195424545) | 7310020 | 3392435 | 26202401 | 0.02652 | 0.8113 | 0.00720 | 0.0556 | 9.616 | 1.300e6 | 3.528e5 | 2.725e6 | 58915 / 1239 / 344 |
+| T2, `ToolSessionTest` | reference | today's rule | 46.3 | 171456037 (inattempt 287193, plain 171168844) | 3698027 (1372491) | 8774654 | 217069594 (134658629) | 2213936 | 1773223 | 15711759 | 0.02157 | 1.2660 | 0.01034 | 0.0916 | 4.665 | 7.928e5 | 3.801e5 | 3.368e6 | 161130 / 7489 / 1891 |
+| T2, `ToolSessionTest` | 15 workers | today's rule | 45.9 | 170299034 (inattempt 287207, plain 170011827) | 3671439 (1359720) | 8563847 | 212917359 (131479612) | 2216421 | 1739933 | 15420861 | 0.02156 | 1.2503 | 0.01022 | 0.0906 | 4.696 | 7.818e5 | 3.705e5 | 3.284e6 | 172858 / 7477 / 1887 |
+| T3, `RecompilerTest` | reference | today's rule | 18.9 | 67434039 (plain 67434039) | 1915804 (632313) | 8622087 | 83287015 (49907944) | 151673 | 1677372 | 13932937 | 0.02841 | 1.2351 | 0.02487 | 0.2066 | 1.634 | 1.172e6 | 1.027e6 | 8.527e6 | 43095 / 1313 / 398 |
+| T3, `RecompilerTest` | 15 workers | today's rule | 20.4 | 67434080 (plain 67434080) | 1915804 (632313) | 8622087 | 82666862 (49322672) | 151673 | 1677372 | 13932937 | 0.02841 | 1.2259 | 0.02487 | 0.2066 | 1.367 | 1.401e6 | 1.227e6 | 1.019e7 | 53504 / 1313 / 398 |
+| T4, `ClassDefinitionTest` | reference | today's rule | 18.4 | 70820197 (inattempt 5927, plain 70814270) | 3611922 (1912234) | 2915187 | 78908935 (47004284) | 652099 | 699815 | 6134522 | 0.05100 | 1.1142 | 0.00988 | 0.0866 | 1.558 | 2.318e6 | 4.492e5 | 3.938e6 | 97475 / 6141 / 940 |
+| T4, `ClassDefinitionTest` | 15 workers | today's rule | 19.2 | 70827398 (inattempt 5927, plain 70821471) | 3613118 (1912732) | 2915196 | 91560647 (59126168) | 652306 | 699827 | 6136516 | 0.05101 | 1.2927 | 0.00988 | 0.0866 | 1.555 | 2.324e6 | 4.501e5 | 3.947e6 | 107676 / 6141 / 940 |
+| T5, `CodeGeneratorTest` | reference | today's rule | 13.4 | 52775861 (plain 52775861) | 1861178 (365378) | 2200873 | 59048016 (33039743) | 682730 | 546170 | 4599524 | 0.03527 | 1.1188 | 0.01035 | 0.0872 | 1.216 | 1.531e6 | 4.493e5 | 3.784e6 | 58536 / 1783 / 496 |
+| T5, `CodeGeneratorTest` | 15 workers | today's rule | 13.6 | 52775861 (plain 52775861) | 1861181 (365381) | 2200873 | 58635202 (32610434) | 682730 | 546170 | 4599524 | 0.03527 | 1.1110 | 0.01035 | 0.0872 | 1.195 | 1.558e6 | 4.571e5 | 3.850e6 | 69044 / 1783 / 496 |
+| F, the fixpoint, whole | reference | today's rule | 701.2 | 2913505041 (plain 2913505041) | 75225156 (15971806) | 133193570 | 3277221112 (1869460798) | 17707788 | 29000920 | 243839331 | 0.02582 | 1.1248 | 0.00995 | 0.0837 | 68.422 | 1.099e6 | 4.239e5 | 3.564e6 | 480361 / 21312 / 7099 |
+| F, the fixpoint, whole | 15 workers | today's rule | 807.4 | 2913508486 (plain 2913508486) | 75225156 (15971806) | 133193570 | 3266386059 (1859578675) | 17707788 | 29000920 | 243839331 | 0.02582 | 1.1211 | 0.00995 | 0.0837 | 17.166 | 4.382e6 | 1.689e6 | 1.420e7 | 467474 / 21312 / 7099 |
+| F1, the fixpoint of `Kernel-Objects` | reference | today's rule | 4.1 | 15429920 (plain 15429920) | 428734 (123475) | 1208119 | 18405741 (10778391) | 71033 | 261358 | 2135814 | 0.02779 | 1.1929 | 0.01694 | 0.1384 | 0.600 | 7.147e5 | 4.357e5 | 3.560e6 | 30853 / 577 / 188 |
+| F1, the fixpoint of `Kernel-Objects` | 15 workers | today's rule | 4.6 | 15429925 (plain 15429925) | 428734 (123475) | 1208119 | 18650494 (10996108) | 71033 | 261358 | 2135814 | 0.02779 | 1.2087 | 0.01694 | 0.1384 | 0.373 | 1.150e6 | 7.011e5 | 5.729e6 | 41308 / 577 / 188 |
+| S, the suite | reference | 64 MiB | 270.1 | 1210776041 (inattempt 4850927, plain 1205925114) | 35546805 (12138496) | 42817026 | 1194869332 (680245816) | 27484300 | 10135781 | 87526293 | 0.02936 | 0.9869 | 0.00837 | 0.0723 | 27.088 | 1.312e6 | 3.742e5 | 3.231e6 | 2720510 / 234059 / 57619 |
+| S, the suite | reference | 512 MiB | 283.7 | 1210803409 (inattempt 4849485, plain 1205953924) | 35476529 (12068586) | 42808896 | 1259679913 (741581799) | 27486396 | 10134721 | 87516366 | 0.02930 | 1.0404 | 0.00837 | 0.0723 | 27.269 | 1.301e6 | 3.717e5 | 3.209e6 | 2720386 / 234059 / 57619 |
+| F, the fixpoint, whole | reference | 64 MiB | 721.5 | 2913504645 (plain 2913504645) | 75225156 (15971806) | 133193570 | 3262234374 (1855299961) | 17707788 | 29000920 | 243839331 | 0.02582 | 1.1197 | 0.00995 | 0.0837 | 68.001 | 1.106e6 | 4.265e5 | 3.586e6 | 476313 / 21312 / 7099 |
+| F, the fixpoint, whole | reference | 512 MiB | 706.3 | 2913502930 (plain 2913502930) | 75225156 (15971806) | 133193570 | 3378244578 (1966396967) | 17707788 | 29000920 | 243839331 | 0.02582 | 1.1595 | 0.00995 | 0.0837 | 68.911 | 1.092e6 | 4.208e5 | 3.538e6 | 454101 / 21312 / 7099 |
+
+**The stores a barrier sees, into a `Context` apart** (the kinds' class axis): the holder's age at
+the store (old: allocated before the last collection), the word each overwrites (immediate, `nil`,
+`null`, reference), and the initialising stores (into an object the same step allocated) by the
+holder's class:
+
+| program | executor | heap | stores | into a `Context`: old / young (share) | its old word: imm / nil / ref | into a `BlockClosure` | elsewhere: old / young | elsewhere, old word: imm / nil / null / ref | initialising: `Context` / `BlockClosure` / other |
+|---|---|---|---:|---|---|---:|---|---|---|
+| S, the suite | reference | today's rule | 35550093 | 9579 / 4292641 (12.1 %) | 3904757 / 357948 / 39515 | 0 | 4758164 / 26489709 | 14547118 / 10552943 / 0 / 6147812 | 30908329 / 9598128 / 2308145 |
+| S, the suite | 15 workers | today's rule | 35483784 | 10774 / 4280178 (12.1 %) | 3891540 / 359864 / 39548 | 0 | 4710285 / 26482547 | 14549641 / 10544722 / 0 / 6098469 | 30760395 / 9570735 / 2290053 |
+| T1, `CorpusParseTest` | reference | today's rule | 12498849 | 855 / 1098868 (8.8 %) | 1045943 / 53294 / 486 | 0 | 65007 / 11334119 | 6309249 / 3849567 / 0 / 1240310 | 8812377 / 2671797 / 37153 |
+| T1, `CorpusParseTest` | 15 workers | today's rule | 12498849 | 756 / 1098967 (8.8 %) | 1045943 / 53294 / 486 | 0 | 58330 / 11340796 | 6309249 / 3849567 / 0 / 1240310 | 8812377 / 2671797 / 37153 |
+| T2, `ToolSessionTest` | reference | today's rule | 3698027 | 95 / 715886 (19.4 %) | 621876 / 84842 / 9263 | 0 | 523264 / 2458782 | 1443052 / 997016 / 0 / 541978 | 6396711 / 1874958 / 502985 |
+| T2, `ToolSessionTest` | 15 workers | today's rule | 3671439 | 34 / 699034 (19.0 %) | 604963 / 84842 / 9263 | 0 | 506080 / 2466291 | 1445471 / 997906 / 0 / 528994 | 6236107 / 1824243 / 503497 |
+| T3, `RecompilerTest` | reference | today's rule | 1915804 | 895 / 691160 (36.1 %) | 658965 / 28336 / 4754 | 0 | 9912 / 1213837 | 427057 / 774789 / 0 / 21903 | 6431858 / 1951236 / 238993 |
+| T3, `RecompilerTest` | 15 workers | today's rule | 1915804 | 1062 / 690993 (36.1 %) | 658965 / 28336 / 4754 | 0 | 10107 / 1213642 | 427057 / 774789 / 0 / 21903 | 6431858 / 1951236 / 238993 |
+| T4, `ClassDefinitionTest` | reference | today's rule | 3611922 | 12 / 523107 (14.5 %) | 487140 / 34403 / 1576 | 0 | 1395892 / 1692911 | 777133 / 894685 / 0 / 1416985 | 2151891 / 691509 / 71787 |
+| T4, `ClassDefinitionTest` | 15 workers | today's rule | 3613118 | 8 / 523248 (14.5 %) | 487277 / 34403 / 1576 | 0 | 1397415 / 1692447 | 777636 / 894678 / 0 / 1417548 | 2151891 / 691509 / 71796 |
+| T5, `CodeGeneratorTest` | reference | today's rule | 1861178 | 13 / 249978 (13.4 %) | 175937 / 62437 / 11617 | 0 | 110924 / 1500263 | 804526 / 659377 / 0 / 147284 | 1600157 / 566787 / 33929 |
+| T5, `CodeGeneratorTest` | 15 workers | today's rule | 1861181 | 12 / 249979 (13.4 %) | 175937 / 62437 / 11617 | 0 | 110393 / 1500797 | 804526 / 659377 / 0 / 147287 | 1600157 / 566787 / 33929 |
+| F, the fixpoint, whole | reference | today's rule | 75225156 | 919744 / 16629184 (23.3 %) | 11857718 / 4656957 / 1034253 | 0 | 2965489 / 54710739 | 28285500 / 27293701 / 0 / 2097027 | 98488149 / 32957130 / 1748291 |
+| F, the fixpoint, whole | 15 workers | today's rule | 75225156 | 688896 / 16860032 (23.3 %) | 11857718 / 4656957 / 1034253 | 0 | 3958112 / 53718116 | 28285500 / 27293701 / 0 / 2097027 | 98488149 / 32957130 / 1748291 |
+| F1, the fixpoint of `Kernel-Objects` | reference | today's rule | 428734 | 1011 / 120272 (28.3 %) | 97013 / 20864 / 3406 | 0 | 3130 / 304321 | 123978 / 173881 / 0 / 9592 | 896817 / 285795 / 25507 |
+| F1, the fixpoint of `Kernel-Objects` | 15 workers | today's rule | 428734 | 1169 / 120114 (28.3 %) | 97013 / 20864 / 3406 | 0 | 4662 / 302789 | 123978 / 173881 / 0 / 9592 | 896817 / 285795 / 25507 |
+| S, the suite | reference | 64 MiB | 35546805 | 10287 / 4292161 (12.1 %) | 3904957 / 357972 / 39519 | 0 | 4755341 / 26489016 | 14545772 / 10552427 / 0 / 6146158 | 30909056 / 9598431 / 2309539 |
+| S, the suite | reference | 512 MiB | 35476529 | 9338 / 4292219 (12.1 %) | 3904030 / 357980 / 39547 | 0 | 4672013 / 26502959 | 14546338 / 10552152 / 0 / 6076482 | 30902852 / 9596472 / 2309572 |
+| F, the fixpoint, whole | reference | 64 MiB | 75225156 | 623354 / 16925574 (23.3 %) | 11857718 / 4656957 / 1034253 | 0 | 2205601 / 55470627 | 28285500 / 27293701 / 0 / 2097027 | 98488149 / 32957130 / 1748291 |
+| F, the fixpoint, whole | reference | 512 MiB | 75225156 | 6913 / 17542015 (23.3 %) | 11857718 / 4656957 / 1034253 | 0 | 305985 / 57370243 | 28285500 / 27293701 / 0 / 2097027 | 98488149 / 32957130 / 1748291 |
+
+**The classes by name** (the census's named lines), per program at the reference executor under
+today's rule: the ten holder classes with the most stores a barrier sees and the ten classes with
+the most words allocated (headers included), side by side by rank, the rest summed; per second of
+the mutator's own time, derived. At 15 workers and at the held heaps every program's two top ten
+are the same classes in the same order, their counts within 0.7 % (T2 within 2.7 %).
+
+**S, the suite** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `Array` | 10 710 840 | 30.1 % | 3.97e5 | `Context` | 39 888 461 | 45.6 % | 1.48e6 |
+| 2 | `Scanner` | 4 351 209 | 12.2 % | 1.61e5 | `BlockClosure` | 15 996 880 | 18.3 % | 5.92e5 |
+| 3 | `Context` | 4 302 220 | 12.1 % | 1.59e5 | `Array` | 14 634 886 | 16.7 % | 5.42e5 |
+| 4 | `StringBuilder` | 3 851 178 | 10.8 % | 1.43e5 | `ByteBuffer` | 3 724 483 | 4.3 % | 1.38e5 |
+| 5 | `OrderedCollection` | 3 488 307 | 9.8 % | 1.29e5 | `String` | 3 259 135 | 3.7 % | 1.21e5 |
+| 6 | `Parser` | 3 358 925 | 9.4 % | 1.24e5 | `OrderedCollection` | 1 713 470 | 2.0 % | 6.35e4 |
+| 7 | `ByteWriter` | 1 076 577 | 3.0 % | 3.99e4 | `ByteArray` | 1 364 593 | 1.6 % | 5.05e4 |
+| 8 | `Association` | 626 728 | 1.8 % | 2.32e4 | `Association` | 1 288 892 | 1.5 % | 4.77e4 |
+| 9 | `SendNode` | 512 636 | 1.4 % | 1.90e4 | `SendNode` | 647 912 | 0.7 % | 2.40e4 |
+| 10 | `Json` | 491 756 | 1.4 % | 1.82e4 | `StringBuilder` | 601 345 | 0.7 % | 2.23e4 |
+| | the other 463 | 2 779 717 | 7.8 % | 1.03e5 | the other 628 | 4 405 890 | 5.0 % | 1.63e5 |
+
+**T1, `CorpusParseTest`** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `Scanner` | 3 419 028 | 27.4 % | 3.55e5 | `Context` | 11 361 315 | 43.4 % | 1.18e6 |
+| 2 | `Parser` | 3 213 536 | 25.7 % | 3.34e5 | `BlockClosure` | 4 452 995 | 17.0 % | 4.63e5 |
+| 3 | `Array` | 1 321 494 | 10.6 % | 1.37e5 | `Array` | 4 008 597 | 15.3 % | 4.17e5 |
+| 4 | `OrderedCollection` | 1 105 070 | 8.8 % | 1.15e5 | `String` | 1 434 336 | 5.5 % | 1.49e5 |
+| 5 | `Context` | 1 099 723 | 8.8 % | 1.14e5 | `OrderedCollection` | 939 220 | 3.6 % | 9.76e4 |
+| 6 | `SendNode` | 503 452 | 4.0 % | 5.23e4 | `SendNode` | 635 832 | 2.4 % | 6.61e4 |
+| 7 | `StringBuilder` | 461 684 | 3.7 % | 4.80e4 | `ByteArray` | 576 250 | 2.2 % | 5.99e4 |
+| 8 | `VariableNode` | 307 044 | 2.5 % | 3.19e4 | `VariableNode` | 511 740 | 2.0 % | 5.32e4 |
+| 9 | `NumberParts` | 270 872 | 2.2 % | 2.82e4 | `ByteBuffer` | 433 065 | 1.7 % | 4.50e4 |
+| 10 | `LiteralNode` | 218 080 | 1.7 % | 2.27e4 | `NumberParts` | 338 590 | 1.3 % | 3.52e4 |
+| | the other 31 | 578 866 | 4.6 % | 6.02e4 | the other 40 | 1 510 461 | 5.8 % | 1.57e5 |
+
+**T2, `ToolSessionTest`** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `Array` | 1 131 040 | 30.6 % | 2.42e5 | `Context` | 8 223 252 | 52.3 % | 1.76e6 |
+| 2 | `Context` | 715 981 | 19.4 % | 1.53e5 | `BlockClosure` | 3 124 930 | 19.9 % | 6.70e5 |
+| 3 | `ByteWriter` | 559 030 | 15.1 % | 1.20e5 | `Array` | 1 856 667 | 11.8 % | 3.98e5 |
+| 4 | `Json` | 461 447 | 12.5 % | 9.89e4 | `ByteBuffer` | 1 306 370 | 8.3 % | 2.80e5 |
+| 5 | `Association` | 232 750 | 6.3 % | 4.99e4 | `Association` | 465 508 | 3.0 % | 9.98e4 |
+| 6 | `StringBuilder` | 181 959 | 4.9 % | 3.90e4 | `String` | 219 105 | 1.4 % | 4.70e4 |
+| 7 | `IdentityDictionary` | 165 185 | 4.5 % | 3.54e4 | `ByteArray` | 197 693 | 1.3 % | 4.24e4 |
+| 8 | `OrderedCollection` | 152 752 | 4.1 % | 3.27e4 | `ByteWriter` | 125 524 | 0.8 % | 2.69e4 |
+| 9 | `Dictionary` | 46 423 | 1.3 % | 9.95e3 | `OrderedCollection` | 49 350 | 0.3 % | 1.06e4 |
+| 10 | `IdentitySet` | 7 129 | 0.2 % | 1.53e3 | `Dictionary` | 34 164 | 0.2 % | 7.32e3 |
+| | the other 90 | 44 331 | 1.2 % | 9.50e3 | the other 133 | 109 196 | 0.7 % | 2.34e4 |
+
+**T3, `RecompilerTest`** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `Context` | 692 055 | 36.1 % | 4.24e5 | `Context` | 8 343 004 | 59.9 % | 5.11e6 |
+| 2 | `Array` | 441 735 | 23.1 % | 2.70e5 | `BlockClosure` | 3 252 060 | 23.3 % | 1.99e6 |
+| 3 | `Association` | 196 092 | 10.2 % | 1.20e5 | `Array` | 1 533 123 | 11.0 % | 9.38e5 |
+| 4 | `IdentityDictionary` | 192 312 | 10.0 % | 1.18e5 | `Association` | 419 016 | 3.0 % | 2.56e5 |
+| 5 | `OrderedCollection` | 182 960 | 9.6 % | 1.12e5 | `OrderedCollection` | 102 310 | 0.7 % | 6.26e4 |
+| 6 | `StringBuilder` | 124 994 | 6.5 % | 7.65e4 | `String` | 99 368 | 0.7 % | 6.08e4 |
+| 7 | `Scanner` | 22 653 | 1.2 % | 1.39e4 | `IdentityDictionary` | 61 436 | 0.4 % | 3.76e4 |
+| 8 | `Parser` | 19 365 | 1.0 % | 1.19e4 | `ByteBuffer` | 37 886 | 0.3 % | 2.32e4 |
+| 9 | `Dictionary` | 7 902 | 0.4 % | 4.84e3 | `StringBuilder` | 23 450 | 0.2 % | 1.44e4 |
+| 10 | `CodeScope` | 6 355 | 0.3 % | 3.89e3 | `Dictionary` | 7 520 | 0.1 % | 4.60e3 |
+| | the other 38 | 29 381 | 1.5 % | 1.80e4 | the other 48 | 53 764 | 0.4 % | 3.29e4 |
+
+**T4, `ClassDefinitionTest`** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `Array` | 2 067 566 | 57.2 % | 1.33e6 | `Context` | 2 747 392 | 44.8 % | 1.76e6 |
+| 2 | `Context` | 523 119 | 14.5 % | 3.36e5 | `Array` | 1 504 400 | 24.5 % | 9.66e5 |
+| 3 | `OrderedCollection` | 444 259 | 12.3 % | 2.85e5 | `BlockClosure` | 1 152 515 | 18.8 % | 7.40e5 |
+| 4 | `StringBuilder` | 378 589 | 10.5 % | 2.43e5 | `OrderedCollection` | 225 215 | 3.7 % | 1.45e5 |
+| 5 | `ClassDefinitionReader` | 105 092 | 2.9 % | 6.75e4 | `String` | 209 134 | 3.4 % | 1.34e5 |
+| 6 | `Scanner` | 12 950 | 0.4 % | 8.31e3 | `ByteBuffer` | 107 416 | 1.8 % | 6.90e4 |
+| 7 | `Association` | 12 868 | 0.4 % | 8.26e3 | `StringBuilder` | 37 575 | 0.6 % | 2.41e4 |
+| 8 | `Set` | 11 486 | 0.3 % | 7.37e3 | `Association` | 25 736 | 0.4 % | 1.65e4 |
+| 9 | `ClassDefinition` | 11 305 | 0.3 % | 7.26e3 | `ByteArray` | 21 150 | 0.3 % | 1.36e4 |
+| 10 | `Parser` | 9 465 | 0.3 % | 6.08e3 | `Set` | 14 288 | 0.2 % | 9.17e3 |
+| | the other 68 | 35 223 | 1.0 % | 2.26e4 | the other 131 | 89 701 | 1.5 % | 5.76e4 |
+
+**T5, `CodeGeneratorTest`** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `StringBuilder` | 581 671 | 31.3 % | 4.79e5 | `Context` | 2 042 741 | 44.4 % | 1.68e6 |
+| 2 | `Array` | 566 110 | 30.4 % | 4.66e5 | `BlockClosure` | 944 645 | 20.5 % | 7.77e5 |
+| 3 | `OrderedCollection` | 309 655 | 16.6 % | 2.55e5 | `Array` | 900 448 | 19.6 % | 7.41e5 |
+| 4 | `Context` | 249 991 | 13.4 % | 2.06e5 | `ByteBuffer` | 212 932 | 4.6 % | 1.75e5 |
+| 5 | `Parser` | 39 419 | 2.1 % | 3.24e4 | `String` | 153 178 | 3.3 % | 1.26e5 |
+| 6 | `Scanner` | 31 599 | 1.7 % | 2.60e4 | `OrderedCollection` | 118 605 | 2.6 % | 9.76e4 |
+| 7 | `CodeScope` | 12 419 | 0.7 % | 1.02e4 | `StringBuilder` | 117 915 | 2.6 % | 9.70e4 |
+| 8 | `Dictionary` | 11 388 | 0.6 % | 9.37e3 | `Association` | 20 360 | 0.4 % | 1.67e4 |
+| 9 | `Association` | 10 178 | 0.5 % | 8.37e3 | `Dictionary` | 9 372 | 0.2 % | 7.71e3 |
+| 10 | `Set` | 7 510 | 0.4 % | 6.18e3 | `NumberParts` | 6 900 | 0.2 % | 5.68e3 |
+| | the other 38 | 41 238 | 2.2 % | 3.39e4 | the other 48 | 72 428 | 1.6 % | 5.96e4 |
+
+**F, the fixpoint, whole** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `Array` | 19 253 580 | 25.6 % | 2.81e5 | `Context` | 126 022 715 | 51.7 % | 1.84e6 |
+| 2 | `Context` | 17 548 928 | 23.3 % | 2.56e5 | `BlockClosure` | 54 928 550 | 22.5 % | 8.03e5 |
+| 3 | `StringBuilder` | 14 988 483 | 19.9 % | 2.19e5 | `Array` | 38 393 450 | 15.7 % | 5.61e5 |
+| 4 | `OrderedCollection` | 11 229 081 | 14.9 % | 1.64e5 | `String` | 5 238 963 | 2.1 % | 7.66e4 |
+| 5 | `Scanner` | 3 415 859 | 4.5 % | 4.99e4 | `ByteBuffer` | 4 740 760 | 1.9 % | 6.93e4 |
+| 6 | `Parser` | 3 211 969 | 4.3 % | 4.69e4 | `OrderedCollection` | 4 438 815 | 1.8 % | 6.49e4 |
+| 7 | `Dictionary` | 891 440 | 1.2 % | 1.30e4 | `StringBuilder` | 3 347 705 | 1.4 % | 4.89e4 |
+| 8 | `Association` | 888 338 | 1.2 % | 1.30e4 | `Association` | 1 780 776 | 0.7 % | 2.60e4 |
+| 9 | `CodeScope` | 763 805 | 1.0 % | 1.12e4 | `ByteArray` | 775 918 | 0.3 % | 1.13e4 |
+| 10 | `Set` | 675 295 | 0.9 % | 9.87e3 | `SendNode` | 635 504 | 0.3 % | 9.29e3 |
+| | the other 33 | 2 358 378 | 3.1 % | 3.45e4 | the other 43 | 3 536 175 | 1.5 % | 5.17e4 |
+
+**F1, the fixpoint of `Kernel-Objects`** (the reference executor, today's rule):
+
+| rank | holder class | stores a barrier sees | share | per s (derived) | class allocated | words | share | per s (derived) |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | `Context` | 121 283 | 28.3 % | 2.02e5 | `Context` | 1 155 731 | 54.1 % | 1.93e6 |
+| 2 | `Array` | 93 308 | 21.8 % | 1.56e5 | `BlockClosure` | 476 325 | 22.3 % | 7.94e5 |
+| 3 | `OrderedCollection` | 65 429 | 15.3 % | 1.09e5 | `Array` | 316 394 | 14.8 % | 5.27e5 |
+| 4 | `StringBuilder` | 52 091 | 12.1 % | 8.68e4 | `OrderedCollection` | 43 820 | 2.1 % | 7.30e4 |
+| 5 | `Association` | 18 488 | 4.3 % | 3.08e4 | `Association` | 39 040 | 1.8 % | 6.51e4 |
+| 6 | `Scanner` | 18 267 | 4.3 % | 3.05e4 | `String` | 23 042 | 1.1 % | 3.84e4 |
+| 7 | `IdentityDictionary` | 15 134 | 3.5 % | 2.52e4 | `ByteBuffer` | 17 321 | 0.8 % | 2.89e4 |
+| 8 | `Parser` | 14 894 | 3.5 % | 2.48e4 | `StringBuilder` | 13 390 | 0.6 % | 2.23e4 |
+| 9 | `CodeScope` | 4 779 | 1.1 % | 7.97e3 | `Dictionary` | 5 924 | 0.3 % | 9.88e3 |
+| 10 | `Dictionary` | 4 645 | 1.1 % | 7.74e3 | `ByteArray` | 5 594 | 0.3 % | 9.33e3 |
+| | the other 30 | 20 416 | 4.8 % | 3.40e4 | the other 37 | 39 233 | 1.8 % | 6.54e4 |
+
+Unnamed classes (`class#N`, the census never met them outside a settlement zone with their records
+named): in S, three classes its tests define at run time, whose class objects (18 words each) are
+allocated before their records are named, and their 48 initialising stores; in the base, one value
+stored into a `Future` (one store). Nothing else.
+
+### E step 3's derived figure, labelled so
+
+**Derived: the census's rate × the spike's tight-loop cost per operation; the spike's cheap forms
+are not resolved in an interpreter (WS-P8.3, section 9).** Per program, form by form and state by
+state, never blended: µs of barrier time per second of the mutator's own time (itself derived), each
+state as if every store (or access) were in it, the stores those a barrier sees (initialising ones
+apart); C counts every load and store of an oop slot and the byte and word accesses (headers not
+counted). WS-P8.3's costs at layout L0 on performance cores, as WS-P8.1a's table. Beside it the
+program's time in pauses per second of the mutator's own time, and the rates. Two columns use the
+census's own split of the stores (by the word overwritten for F set; by the holder's region for K,
+escape not tracked), and the last pair puts every store into a `Context` on the L1 holder's path and
+every other store on the global holder's (ADR-030 D.1's routing).
+
+| program | executor | heap | mutator's own, s | pauses, ms per s | stores/s | loads/s | units/s | F clear (`f-off`) | F set, no record (`f-imm`) | F set, record (`f-rec`) | FI clear (`fi-off`) | FI set, old immediate (`fi-imm`) | FI set, record (`fi-rec`) | K, holder L1 (`k-l1`) | K, holder global (`k-global`) | C clear (`c-off`) | C set, not selected (`c-on`) | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) | stores into a `Context`/s | K, ADR-030 D.1's routing (a store into a `Context` `k-l1`, every other `k-global`) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| S, the suite | reference | today's rule | 27.004 | 20.9 | 1.316e6 | 4.326e7 | 1.018e6 | 48.7 | 1150.6 | 4166.6 | 35.5 | 400.2 | 4245.6 | 204.1 | 1136.1 | 3290.2 | 6367.5 | 1675.5 | 448.5 | 1.593e5 | 1023.3 |
+| S, the suite | 15 workers | today's rule | 27.378 | 21.0 | 1.296e6 | 4.353e7 | 1.004e6 | 48.0 | 1132.7 | 4102.0 | 35.0 | 394.0 | 4179.8 | 200.9 | 1118.5 | 3304.3 | 6399.7 | 1646.4 | 440.2 | 1.567e5 | 1007.5 |
+| T1, `CorpusParseTest` | reference | today's rule | 9.622 | 5.9 | 1.299e6 | 4.005e7 | 7.597e5 | 48.1 | 1135.3 | 4111.4 | 35.1 | 394.9 | 4189.3 | 201.3 | 1121.1 | 3016.8 | 5876.3 | 1430.8 | 285.9 | 1.143e5 | 1040.1 |
+| T1, `CorpusParseTest` | 15 workers | today's rule | 9.616 | 6.5 | 1.300e6 | 3.976e7 | 7.602e5 | 48.1 | 1136.0 | 4113.8 | 35.1 | 395.1 | 4191.8 | 201.5 | 1121.7 | 2996.9 | 5836.2 | 1431.6 | 286.0 | 1.144e5 | 1040.7 |
+| T2, `ToolSessionTest` | reference | today's rule | 4.665 | 4.3 | 7.928e5 | 4.653e7 | 4.746e5 | 29.3 | 692.9 | 2509.1 | 21.4 | 241.0 | 2556.7 | 122.9 | 684.2 | 3383.2 | 6661.9 | 963.6 | 311.1 | 1.535e5 | 575.5 |
+| T2, `ToolSessionTest` | 15 workers | today's rule | 4.696 | 4.5 | 7.818e5 | 4.534e7 | 4.720e5 | 28.9 | 683.3 | 2474.3 | 21.1 | 237.7 | 2521.2 | 121.2 | 674.7 | 3298.6 | 6493.3 | 945.8 | 303.6 | 1.489e5 | 569.3 |
+| T3, `RecompilerTest` | reference | today's rule | 1.634 | 9.8 | 1.172e6 | 5.097e7 | 9.282e4 | 43.4 | 1024.7 | 3710.8 | 31.7 | 356.4 | 3781.1 | 181.7 | 1011.8 | 3700.8 | 7280.5 | 1062.1 | 483.3 | 4.235e5 | 712.0 |
+| T3, `RecompilerTest` | 15 workers | today's rule | 1.367 | 13.5 | 1.401e6 | 6.046e7 | 1.109e5 | 51.8 | 1224.6 | 4434.4 | 37.8 | 425.9 | 4518.5 | 217.2 | 1209.1 | 4391.2 | 8637.3 | 1269.2 | 577.6 | 5.061e5 | 850.8 |
+| T4, `ClassDefinitionTest` | reference | today's rule | 1.558 | 2.8 | 2.318e6 | 5.065e7 | 4.186e5 | 85.8 | 2026.4 | 7338.0 | 62.6 | 704.8 | 7477.2 | 359.4 | 2000.9 | 3888.6 | 7463.0 | 4112.5 | 1234.3 | 3.358e5 | 1763.1 |
+| T4, `ClassDefinitionTest` | 15 workers | today's rule | 1.555 | 5.4 | 2.324e6 | 5.889e7 | 4.195e5 | 86.0 | 2030.9 | 7354.6 | 62.7 | 706.4 | 7494.0 | 360.2 | 2005.4 | 4457.6 | 8608.5 | 4121.9 | 1237.1 | 3.365e5 | 1767.1 |
+| T5, `CodeGeneratorTest` | reference | today's rule | 1.216 | 6.6 | 1.531e6 | 4.858e7 | 5.617e5 | 56.7 | 1338.2 | 4846.0 | 41.3 | 465.5 | 4937.9 | 237.3 | 1321.4 | 3656.7 | 7076.0 | 1637.7 | 448.2 | 2.057e5 | 1175.8 |
+| T5, `CodeGeneratorTest` | 15 workers | today's rule | 1.195 | 6.9 | 1.558e6 | 4.908e7 | 5.714e5 | 57.6 | 1361.5 | 4930.5 | 42.1 | 473.6 | 5024.0 | 241.5 | 1344.4 | 3696.6 | 7151.3 | 1666.2 | 456.0 | 2.092e5 | 1196.3 |
+| F, the fixpoint, whole | reference | today's rule | 68.422 | 4.8 | 1.099e6 | 4.790e7 | 2.588e5 | 40.7 | 960.9 | 3479.7 | 29.7 | 334.2 | 3545.7 | 170.4 | 948.8 | 3497.1 | 6866.7 | 1065.7 | 352.3 | 2.565e5 | 767.2 |
+| F, the fixpoint, whole | 15 workers | today's rule | 17.166 | 14.3 | 4.382e6 | 1.903e8 | 1.032e6 | 162.1 | 3830.0 | 13869.6 | 118.3 | 1332.2 | 14132.5 | 679.2 | 3781.8 | 13895.5 | 27282.1 | 4247.9 | 1404.1 | 1.022e6 | 3058.0 |
+| F1, the fixpoint of `Kernel-Objects` | reference | today's rule | 0.600 | 7.7 | 7.147e5 | 3.068e7 | 1.184e5 | 26.4 | 624.7 | 2262.1 | 19.3 | 217.3 | 2304.9 | 110.8 | 616.8 | 2234.5 | 4393.0 | 674.3 | 254.6 | 2.022e5 | 473.7 |
+| F1, the fixpoint of `Kernel-Objects` | 15 workers | today's rule | 0.373 | 13.4 | 1.150e6 | 5.003e7 | 1.905e5 | 42.6 | 1005.1 | 3639.9 | 31.1 | 349.6 | 3708.9 | 178.3 | 992.5 | 3640.9 | 7160.1 | 1085.0 | 409.6 | 3.253e5 | 762.2 |
+| S, the suite | reference | 64 MiB | 27.088 | 20.5 | 1.312e6 | 4.411e7 | 1.015e6 | 48.6 | 1146.9 | 4153.4 | 35.4 | 398.9 | 4232.1 | 203.4 | 1132.5 | 3347.8 | 6484.3 | 1670.1 | 447.0 | 1.588e5 | 1020.0 |
+| S, the suite | reference | 512 MiB | 27.269 | 18.7 | 1.301e6 | 4.619e7 | 1.008e6 | 48.1 | 1137.0 | 4117.6 | 35.1 | 395.5 | 4195.6 | 201.6 | 1122.7 | 3489.2 | 6771.1 | 1650.9 | 441.8 | 1.577e5 | 1011.1 |
+| F, the fixpoint, whole | reference | 64 MiB | 68.001 | 3.4 | 1.106e6 | 4.797e7 | 2.604e5 | 40.9 | 966.8 | 3501.2 | 29.9 | 336.3 | 3567.6 | 171.5 | 954.7 | 3503.6 | 6878.6 | 1072.3 | 354.4 | 2.581e5 | 772.0 |
+| F, the fixpoint, whole | reference | 512 MiB | 68.911 | 0.3 | 1.092e6 | 4.902e7 | 2.570e5 | 40.4 | 954.1 | 3455.0 | 29.5 | 331.9 | 3520.5 | 169.2 | 942.1 | 3573.4 | 7021.7 | 1058.2 | 349.8 | 2.547e5 | 761.8 |
+
+At 15 workers the rates are per second of wall time with every worker's counts together, so F's
+row there reads four times its reference row's for the same counts.
+
+### What this does and does not say
+
+It says, per program and never as one figure:
+
+- **The pause side on real code is the image's copy.** Every program's pause per collection has a
+  median of 3.7 to 5.5 ms; the fixpoint's survivors reach 22.9 MiB and its pauses 12.3 ms. The time
+  in pauses is 0.3 to 2.1 % of elapsed less the base under today's rule; S's is the most, and of
+  S's 147 collections only 15 are the threshold's: 128 are its weak-reference, ephemeron,
+  transaction and actor tests' own `collectGarbage` calls and 4 the runner's between tests. A held
+  512 MiB removes the threshold's and leaves S 1.8 % in pauses; F there pauses 3 times.
+- **The barrier side on real code**: 0.8 to 2.3 million stores a barrier sees per second of the
+  mutator's own time at the reference executor (0.022 to 0.051 a step), beside 31 to 51 million oop
+  loads a second; 8.8 to 36.1 % of the stores go into a `Context`, almost all young (S: 9 579 of 4.3
+  million old; F: 5.2 % old); `Array` is among the first three holder classes in every program, and
+  the compiler's `Scanner` and `Parser` among the first six in S, T1 and F.
+- **Allocation**: 2.7 to 8.5 million words a second (22 to 68 MB/s); `Context` is 43 to 60 % of
+  the words in every program and `BlockClosure` 17 to 23 %: frames and closures are most of what
+  this code allocates.
+- **E step 3's derived figure per program**, labelled so: at the reference executor F set without a
+  record 625 to 2 026 µs of barrier time per second of the mutator's own time, with a record 2 262
+  to 7 338, K for a global holder 617 to 2 001; ADR-030 D.1's routing 474 to 1 763; beside 2.8 to
+  20.9 ms of pauses per second. These multiply tight-loop costs; they are not this interpreter's.
+- **The mutator's own time moves by up to 1.3 % with the held heap** (F: 68.0 s at 64 MiB, 68.9 s
+  at 512 MiB), with the same steps, stores and allocation and 3.6 % more loads at 512 MiB:
+  reported, not attributed.
+
+It does not say:
+
+- **What a barrier costs in this interpreter**, nor the share of time in a cycle (as WS-P8.1a): the
+  derived figure multiplies tight-loop costs an interpreter does not resolve (WS-P8.3, section 9).
+- **How representative the corpus is.** The suite's tests and the compiler are the corpus's own
+  code, which may not resemble the programs the owner has in mind (ADR-031 M).
+- **Level one's yield and escapes**: the census does not track escapes or death points (the
+  allocation census, WS-P8.1's later part); a `young` holder here is one allocated since the last
+  collection, not one that stays in a domain.
+- **How much stale stack slots retain** (WS-P8.0c's finding): not read; the census counts
+  accesses, not what a frame's stale slots keep alive, and reading it needs a runtime change.
+- **The suite's own shape as the code under test's**: S's forced collections between tests (the
+  runner's, `runner` above) and its process per test belong to the runner, not to the code under
+  test; the tests' own `RuntimeDiagnostics collectGarbage` calls (`requested`) are the weak
+  reference and transaction tests' way of checking reclamation, not a program's allocation.
+- **Anything at 2, 4 or 8 workers, on x86-64 or at two layouts**: not this slice's.
+- **A verdict, a limit or an aggregate**: none is formed; rung 11's status stays not counted (D90's
+  default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
+
 ## Commands
 
 ```
