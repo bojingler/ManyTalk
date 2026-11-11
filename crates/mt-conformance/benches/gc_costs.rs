@@ -943,13 +943,20 @@ struct LadderCell {
 
 impl LadderCell {
     /// The bytes the loop's own allocations come to; the two escape forms allocate the buffer and
-    /// a value made from it, and a future's process records are not counted.
+    /// a value made from it, and a future's process records are not counted. Rung 4 (slice
+    /// WS-P8.0c) adds its closure (5 words) an iteration, and 4b `add`'s `Context` (2 + 10 + 2
+    /// words), as the census counts them.
     fn allocated(&self) -> u64 {
         let objects = match self.form {
             LadderForm::SharedCell | LadderForm::FutureResult => 2,
             _ => 1,
         };
-        self.iterations * objects * ladder_object_bytes(self.bytes)
+        let blocks = match self.form {
+            LadderForm::BlockInDoit => 5 * 8,
+            LadderForm::BlockInCallee => (5 + 14) * 8,
+            _ => 0,
+        };
+        self.iterations * (objects * ladder_object_bytes(self.bytes) + blocks)
     }
 
     fn checksum(&self) -> u64 {
