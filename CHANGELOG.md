@@ -82,6 +82,12 @@ from 0.1.0 on.
   beside rung 2 under today's threshold rule and at held heaps; each collection's pause against the
   words it copied, which match a count made by hand in every cell, and the census's count of rung 3
   in J.3's test. Numbers only: no verdict and no limit.
+- Rung 4 of the collector study's ladder (slice WS-P8.0c, ADR-031 H row 4, I.1, I.2, J.3, E step
+  3): real blocks, a block created each iteration that captures the doit's binding, in the doit's
+  own frame (4a) and in a frame entered each iteration (4b), timed beside rung 1; the census of the
+  measuring build `gc-census` tells a `Context` and a `BlockClosure` from other objects, so that
+  the stores a barrier sees into a `Context` are read apart, and J.3's test counts both forms.
+  Numbers only: no verdict and no limit.
 
 ### Changed
 
