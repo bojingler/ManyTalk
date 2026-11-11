@@ -31,6 +31,14 @@
 //!   and since slice WS-P8.0c the same by the class axis (`Context`, `BlockClosure`, `other`).
 //! - **Steps**: every interpreter step `mt_interp`'s `exec::step` counts in `Process.steps`, by its
 //!   mode, and by the instruction it executes (`native` for a native frame's).
+//! - **Method lookups** (slice WS-R1P.1; ADR-032 A.1 item 1): every fill of the interpreter's
+//!   method cache after a miss — the lookup through the class chain and the primitive's resolution
+//!   ([`lookup_begins`]) — is counted (`lookups`), and the slot loads it makes, of the image's
+//!   methods and classes, are counted apart from the loads of execution: path `lookup` on their
+//!   lines and `lookuploads` in the totals, never in `loads` or `refloads`. The cache is
+//!   direct-mapped and indexed by the selector's address, so a copy's layout decides which sends
+//!   share an entry; a pair that does misses at every send, which the execution counts must not
+//!   see (the hand counts of J.3 assume every send hits).
 //!
 //! # Kinds (what today's runtime can say exactly)
 //!
@@ -288,6 +296,9 @@ pub enum Path {
     Cas,
     /// A shared location's value read through `PointerBody` (the versioned protocol).
     Versioned,
+    /// Any load a method lookup makes while it fills the method cache (slice WS-R1P.1;
+    /// [`lookup_begins`]).
+    Lookup,
 }
 
 impl Path {
@@ -297,6 +308,7 @@ impl Path {
             Path::SeqCst => "seqcst",
             Path::Cas => "cas",
             Path::Versioned => "versioned",
+            Path::Lookup => "lookup",
         }
     }
 }
@@ -324,10 +336,12 @@ enum What {
     Units,
     Objects,
     Words,
+    Lookups,
+    LookupLoads,
 }
 
 impl What {
-    const ALL: [What; 9] = [
+    const ALL: [What; 11] = [
         What::Steps,
         What::Loads,
         What::RefLoads,
@@ -337,6 +351,8 @@ impl What {
         What::Units,
         What::Objects,
         What::Words,
+        What::Lookups,
+        What::LookupLoads,
     ];
 
     fn name(self) -> &'static str {
@@ -350,6 +366,8 @@ impl What {
             What::Units => "units",
             What::Objects => "objects",
             What::Words => "words",
+            What::Lookups => "lookups",
+            What::LookupLoads => "lookuploads",
         }
     }
 }
@@ -402,6 +420,8 @@ enum Key {
 #[derive(Clone, Copy, Debug)]
 struct Ctx {
     in_gc: bool,
+    /// Inside a method lookup that fills the cache ([`lookup_begins`]).
+    lookup: bool,
     pid: u64,
     op: u64,
     mode: &'static str,
@@ -414,6 +434,7 @@ const NO_TAG: u32 = u32::MAX;
 
 const OUTSIDE: Ctx = Ctx {
     in_gc: false,
+    lookup: false,
     pid: 0,
     op: 0,
     mode: "",
@@ -621,6 +642,8 @@ pub(crate) fn load(heap: &SharedHeap, holder: Oop, value: Oop, path: Path) {
     }
     let (holder, _) = kind_of(heap, &ctx, holder);
     let value = Word::of(heap, value);
+    // Slice WS-R1P.1: a lookup's loads apart from execution's.
+    let path = if ctx.lookup { Path::Lookup } else { path };
     bump(
         Key::Load {
             path,
@@ -629,9 +652,45 @@ pub(crate) fn load(heap: &SharedHeap, holder: Oop, value: Oop, path: Path) {
         },
         1,
     );
+    if ctx.lookup {
+        bump_op(&ctx, What::LookupLoads, 1);
+        return;
+    }
     bump_op(&ctx, What::Loads, 1);
     if value.is_reference() {
         bump_op(&ctx, What::RefLoads, 1);
+    }
+}
+
+/// A method lookup that fills the interpreter's method cache after a miss begins on this thread
+/// (slice WS-R1P.1; the module's documentation, "Method lookups"): it is counted, and every load
+/// until the answer's guard is dropped is the lookup's. Outside a step it counts nothing apart.
+pub fn lookup_begins() -> LookupGuard {
+    CTX.with(|c| {
+        let mut ctx = c.get();
+        if ctx.in_gc || ctx.op == 0 {
+            return LookupGuard(false);
+        }
+        bump_op(&ctx, What::Lookups, 1);
+        ctx.lookup = true;
+        c.set(ctx);
+        LookupGuard(true)
+    })
+}
+
+/// Ends a method lookup ([`lookup_begins`]).
+#[must_use]
+pub struct LookupGuard(bool);
+
+impl Drop for LookupGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            CTX.with(|c| {
+                let mut ctx = c.get();
+                ctx.lookup = false;
+                c.set(ctx);
+            });
+        }
     }
 }
 
@@ -805,6 +864,7 @@ pub fn step_begins(mode: &'static str, pid: u64, own: Own) -> StepGuard {
     let op = OPS.fetch_add(1, Ordering::Relaxed);
     let ctx = Ctx {
         in_gc: false,
+        lookup: false,
         pid,
         op,
         mode,
@@ -872,7 +932,9 @@ fn totals() -> Counts {
 /// age=old|young value=NAME|imm|nil|null|ref old=… n=…` (the stores by the holder's class and the
 /// value's) and `calloc class=NAME what=objects|words n=…` (the allocations by class) — and last
 /// `totals steps=… loads=… refloads=… stores=… refstores=… initstores=… units=… objects=…
-/// words=…`. A kind is `region/age/allocator/class`. Fields split on spaces (a name's spaces are
+/// words=… lookups=… lookuploads=…` (the last two since slice WS-R1P.1: the method lookups and
+/// their loads, apart from `loads`).
+/// A kind is `region/age/allocator/class`. Fields split on spaces (a name's spaces are
 /// written `_`).
 pub fn report(label: &str) -> String {
     let counts = totals();
@@ -880,8 +942,8 @@ pub fn report(label: &str) -> String {
     let mut text = format!("gc-census: command {label}\n");
     let mut keys: Vec<(&Key, &u64)> = counts.iter().filter(|(_, n)| **n != 0).collect();
     keys.sort();
-    let mut ops: std::collections::BTreeMap<&'static str, [u64; 9]> = Default::default();
-    let mut total = [0u64; 9];
+    let mut ops: std::collections::BTreeMap<&'static str, [u64; 11]> = Default::default();
+    let mut total = [0u64; 11];
     for (key, n) in &keys {
         match key {
             Key::Steps(mode) => text.push_str(&format!("gc-census: steps mode={mode} n={n}\n")),

@@ -361,6 +361,9 @@ impl Interpreter {
         if let Some((method, resolved)) = self.cache.get(key, selector, epoch) {
             return Ok(Some((method, resolved, key, index)));
         }
+        // The measuring build `gc-census` (slice WS-R1P.1): the fill's loads apart.
+        #[cfg(feature = "gc-census")]
+        let _lookup = mt_heap::gc_census::lookup_begins();
         let Some(method) = self.lookup_method(heap, class, selector)? else {
             return Ok(None);
         };
@@ -381,6 +384,10 @@ impl Interpreter {
         if let Some(hit) = self.cache.get(key, selector, epoch) {
             return Ok(Some(hit));
         }
+        // The measuring build `gc-census` (slice WS-R1P.1): a method lookup that fills the cache
+        // is counted, its loads apart from execution's (`mt_heap::gc_census::lookup_begins`).
+        #[cfg(feature = "gc-census")]
+        let _lookup = mt_heap::gc_census::lookup_begins();
         let Some(method) = self.lookup_method(heap, class, selector)? else {
             return Ok(None);
         };
