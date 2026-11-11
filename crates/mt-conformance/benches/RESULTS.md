@@ -29348,8 +29348,8 @@ them, as WS-P8.1a read them):
 - *A property of the sample, not a reading*: the survivors are the last W buffers allocated, one
   object per iteration (the census: one object of b words per iteration, rung 2's and rung 3's
   alike), so in allocation order they are contiguous by construction, and they die in the order they
-  were made, W iterations later. A mark-region collector would find them in whole lines or blocks;
-  what it would pin or leave fragmented is the sample's construction, not a measurement.
+  were made, W iterations later. Whatever a mark-region collector would pin or leave fragmented here
+  follows from that construction; nothing here measures it.
 - *Level one's yield* is not read either: no level-one prototype exists, and the census's allocation
   part (death point, boundaries) is not this slice's.
 
@@ -29366,10 +29366,10 @@ interpreter on the release machine and these samples only:
   the window's share is 0.26 to 0.31 ms per MiB at 32 B, 0.11 to 0.16 at 1 024 B and 0.08 to 0.09 at
   65 536 B, and it does not separate into one cost per object and one per byte.
 - **What survivors cost the time in pauses depends on the heap**: today's threshold rule doubles the
-  threshold when survivors fill half of it, so the windows collect less often than rung 2 at 32 and
-  1 024 B; at a held 64 MiB the window of 32 MiB leaves 14 to 19 MiB between collections and its
-  65 536 B cell spends 90 % of elapsed in pauses, a buffer copied about twice in its life; at 512
-  MiB the 32 B cells collect nothing in the loop.
+  threshold when survivors fill half of it, so the windows collect less often than rung 2, or about
+  as often, at 32 and 1 024 B; at a held 64 MiB the window of 32 MiB leaves 14 to 19 MiB between
+  collections and its 65 536 B cell spends 90 % of elapsed in pauses, a buffer copied about twice in
+  its life; at 512 MiB the 32 B cells collect nothing in the loop.
 - **The mutator's own time differs between rung 3 and rung 2 by more than the index arithmetic in
   some cells (up to 0.82 µs an iteration, not monotonic in the window, also where nothing is
   collected), and the census counts a difference in work there**: 41 to 201 more slot loads an
