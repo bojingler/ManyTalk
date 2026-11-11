@@ -117,7 +117,20 @@
 //!   the stores into a `Context` apart, the top holder classes by stores and the top classes by
 //!   words allocated from the census's named lines, and with `--timed FILE,…` (the timed outputs)
 //!   the rates per second of the mutator's own time, E step 3's derived figure per program and
-//!   the failing tests per build.
+//!   the failing tests per build. Since slice WS-P8.0e (ADR-031 H row 10, I.1, I.2, J.3, E step
+//!   3) rung 10, churn over a large retained heap: grid C's `retained` heap of 128 MiB, 512 MiB
+//!   and 1 GiB (933, 3 729 and 7 457 pages of 1 000 16-slot Arrays), one of whose Arrays the loop
+//!   replaces each iteration (`LadderForm::Rung10`), beside rung 1 and the same heap left
+//!   unchanged in every round: `--grid a10` (today's threshold rule; the reference executor and
+//!   15 workers) and `--grid b10` (`--heap-limit` at about 1.8 and 3.6 times each live set; the
+//!   reference executor), `--mibs` and `--limits` narrowing them. Every sample runs forked, the
+//!   whole sample in a `Task` whose steps `run`'s budget does not count (the doit's own steps
+//!   exceed it at 512 MiB and 1 GiB), its clock and collections read around the loop inside it;
+//!   one overlap pair runs in the doit's own frame at 128 MiB. Its disassembly check reads the
+//!   block's bytecode; its tables read rung 10 against both controls, the pause against what
+//!   survives over the loop's collections alone, and the copy against the controls'; the census
+//!   adds the named lines per sample and, with `--timed`, the stores a barrier sees per second and
+//!   what a whole-heap marker would face, as counts.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -2668,6 +2681,8 @@ fn rung10_tables(grid: &str, results: &[LadderResult]) {
             .map(|w| format!("{:+}", *w as f64 - words))
             .collect();
         let pages = ladder_retained_pages(mib);
+        // A control with no loop collection (rung 1 at a held 2 GiB or 4 GiB) has no count to
+        // compare with: `-`.
         println!(
             "| {} | {} | {} | {} | {name} | {} | {} | {} |",
             r.cell.sample(),
@@ -2678,8 +2693,12 @@ fn rung10_tables(grid: &str, results: &[LadderResult]) {
             } else {
                 copied.join(", ")
             },
-            words,
-            if against.is_none() || differences.is_empty() {
+            if words.is_nan() {
+                "-".to_string()
+            } else {
+                words.to_string()
+            },
+            if words.is_nan() || differences.is_empty() {
                 "-".to_string()
             } else {
                 differences.join(", ")
