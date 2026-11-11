@@ -1263,3 +1263,54 @@ count from the other cells, their own control collecting nothing).
 - **What a whole-heap marker would face**, counts only: 19 359 525, 72 491 914 and 143 335 098 live
   words at every loop collection, while 4.62 to 6.56 × 10⁵ stores a second overwrite a reference. No
   marking time is estimated.
+
+## Implementation notes of slice WS-P8.2 (ADR-031 E step 1, K row 3, L.1, L.2; D92; 2026-11-11)
+
+**What was built.** No code: the counted reading of D92's counted samples with today's collector,
+in `crates/mt-conformance/benches/RESULTS.md`, "The collector study's counted reading: today's
+collector against D92's numbers (E step 1)". Its status line ("Counted (D92): rung 11's eight
+programs and rung 10's three heaps; the controls are not counted"), the earlier readings' status
+and the definitions were committed (a710450c) before the first hold. The commands and grids are
+WS-P8.0d's (A11, B11, the same T1 to T5) and WS-P8.0e's (A10, B10), on main af4a54a6, whose
+shipped binary is their file byte for byte (SHA-256 0d7a10d9…, `__TEXT,__text` 9107d897…), as are
+`gc-log` and the image; three holds (H1 grid A11, H2 grid B11, H3 grids A10 and B10), none near the
+repeat rule's third of marked runs; no census runs (the brief). No "to be verified" item of this
+record is the slice's.
+
+**The definitions** (fixed before any reading; the integrator's ruling on rung 10's setup): per
+counted sample and condition, the longest pause (the most and the median of the runs' maxima) and
+the time in pauses as a share of elapsed, against 50 ms and 5 % each apart. *Rung 10*: the loop's,
+as the sample defines its reading; its setup's own `collectGarbage`, before the loop, is shown
+beside it as "setup, not the loop's" and not counted. *Rung 11*: its timed commands print no pause,
+so the longest pause comes from every `gc-log` record and the time in pauses is the `gc-log` runs'
+median over the timed elapsed less the base, as WS-P8.0d read it.
+
+**E step 1, read** (numbers only; the statement is in `RESULTS.md`):
+
+- Rung 11's eight programs pass both numbers as the runtime stands, at both executors (the longest
+  pause at most 12.10 ms, the time in pauses at most 2.06 %), and S and F at 64 and 512 MiB too.
+- Rung 10's three heaps fail both numbers under today's rule. The 128 MiB and 512 MiB churn fail
+  the pause number at every heap read (56.26 to 65.02 ms; 205.29 to 256.54 ms) and the share as
+  well (8.19 to 19.66 %; 7.13 to 20.97 %): for these two samples "stop" and "the threshold rule
+  alone" are closed, and E step 2 (WS-P8.5) reads them next. The 1 GiB churn fails both under
+  today's rule and at 2 GiB (410.69 to 432.69 ms; 20.43 to 21.28 %); held at 4 GiB (3.1 % of the
+  release machine's 128 GiB) it **passes by the run's length; its heap's collection is ~409 ms**: no
+  collection falls in its 2 000 000 iterations, and its setup's collection pauses 408.66 ms.
+- **The new readings repeat the earlier ones**, which keep their status (not counted) and stand
+  beside them (L.2): the same collections in every counted cell, the most within −1.95 to +0.41 ms
+  (rung 11) and −28.63 to +2.80 ms (rung 10), the share within −0.14 to +0.02 and −0.60 to +0.29
+  points; no cell's pass or fail differs.
+
+**Departures and choices.**
+
+- *The smoke* was narrowed (each grid's command once, at one or two programs or heaps; 3.6 min under
+  the measuring lock and `HOLD`), with the integrator's approval, so that WS-P8.5's builds waited
+  less; the holds' minutes were projected from WS-P8.0d's and WS-P8.0e's holds of the same commands.
+- *The earlier readings* were read from WS-P8.0d's and WS-P8.0e's records (WS-P8.0e's kept H1r for
+  grid A10) by this slice's tool and definitions; their most, time in pauses and share equal the
+  figures of their sections, which checked the tool before any reading.
+- *The bench* is af4a54a6's (7985f918…), which differs from the one WS-P8.0e measured with only in
+  printing a dash for a cell without a loop collection.
+- *The holds*: H1 13:57:55 to 14:26:23, H2 14:48:02 to 15:12:12, H3 15:16:39 to 15:43:54; their
+  quiet starts waited 10.6, 21.7 and 4.4 minutes; 9 of 83, 2 of 21, and 3 of 45 and 6 of 85 timed
+  runs or rounds kept marked.

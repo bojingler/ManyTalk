@@ -31516,6 +31516,302 @@ It does not say:
 No aggregate is formed across samples or cells, nothing is weighed against a barrier, and no
 threshold or limit is proposed: the owner reads this first (ADR-031 L.2).
 
+## The collector study's counted reading: today's collector against D92's numbers (E step 1)
+
+The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
+pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed; memory may grow up to
+a quarter of physical memory by default (the release machine has 128 GiB: 32 GiB). ADR-031 E step 1:
+"If every counted sample's pause per collection and time in pauses are below the owner's numbers as
+the runtime stands: **stop**. If they are below them only at a larger held heap, and the owner
+accepts the memory: **the threshold rule alone**." This section (slice WS-P8.2; ADR-031 K row 3)
+reads the counted samples again with today's collector and states, sample by sample, which pass. It
+sets no number and draws nothing beyond E step 1's own words.
+
+**Counted (D92): rung 11's eight programs and rung 10's three heaps; the controls are not counted.**
+Recorded here before any reading of this section, and committed before its first hold. The counted
+samples are S, T1 to T5, F and F1 (rung 11's first part, above) and rung 10's churn over 128 MiB,
+512 MiB and 1 GiB (rung 10, above). The controls are read in the same rounds but not counted: rung
+11's base `run --eval nil`; rung 10's rung 1 and its unchanged retained heaps, forked, and its
+overlap pair in the doit's frame. Rungs 1 to 4 are not counted (D92).
+
+**The earlier readings keep their status.** WS-P8.0d's readings of rung 11 and WS-P8.0e's of rung 10
+(the two sections above) were recorded as not counted, by D90's and D91's defaults, and stay as they
+are. ADR-031 L.2: "a status changed later keeps both readings and says why". Why the status changed:
+D92 counted these samples after their readings existed. So they are read again here, as counted,
+and each earlier reading is given beside the new one, marked "not counted", never merged into it.
+
+**What is read, fixed before any reading** (the brief of slice WS-P8.2): the same commands, grids
+and binaries' sources as WS-P8.0d's and WS-P8.0e's, on main af4a54a6, whose runtime has not changed
+since WS-P8.0e (the shipped binary's `__TEXT,__text` checked below). Grids A11 and B11 (rung 11):
+every program under today's threshold rule at the reference executor and at 15 workers; S and F at
+the reference executor held at 64 and 512 MiB; the same T1 to T5, not chosen again. Grids A10 and
+B10 (rung 10, the forked form): the three heaps under today's rule at both executors, and held at
+256 and 512 MiB (128 MiB), 1 and 2 GiB (512 MiB), 2 and 4 GiB (1 GiB) at the reference executor,
+with the controls in every round. Runs as before: five timed runs of the shipped binary per cell
+(three for F at the reference executor, over 60 s), three `gc-log` runs per cell. No census runs:
+the runtime is unchanged and the counts stand.
+
+**The definitions, fixed before any reading** (the brief; the integrator's ruling of 2026-11-11 on
+rung 10's setup). Per counted sample and condition (today's rule at each executor; each held heap),
+never as one aggregate:
+
+- **The longest pause**: the longest of every pause read in the cell's runs; given as the most and
+  as the median of the runs' maxima. *Rung 10*: the loop's, as the sample defines its reading (the
+  clock and the collections read around the loop): every loop collection of the `gc-log` runs (the
+  records after the setup's requested collection). **The setup's own `RuntimeDiagnostics
+  collectGarbage`**, before the loop, is shown beside it, marked "setup, not the loop's", and is not
+  counted; so are the timed runs' longest pauses, which `RuntimeDiagnostics collections` reads over
+  the whole process, the setup's included. *Rung 11*: every collection of the `gc-log` runs,
+  whatever its cause (`full`, `runner`, `requested`); its timed runs, `manytalk test` and `manytalk
+  verify`, print no pause.
+- **The time in pauses**: the median over the runs, as a share of elapsed. *Rung 10*: the timed
+  runs' own readings around the loop (its pauses over its elapsed). *Rung 11*: the median of the
+  `gc-log` runs' sums over the timed runs' median elapsed less the start-up base, as WS-P8.0d read
+  it.
+- **Pass or fail** against 50 ms and against 5 %, each number apart. A cell without a loop
+  collection passes both numbers by the run's length, not by a short pause, and is said so beside
+  the pause a collection of its heap takes (its setup's).
+
+**Method.** The release machine (D39; 128 GiB of physical memory, a quarter of it 32 GiB), under
+the measuring lock and the quiet-window protocol, each hold started after 60 s of readings below
+5 % total CPU and a floor of ten readings, every timed run of rung 11 or cell's round of runs of
+rung 10 bracketed by CPU readings and repeated once when read at 5 % or more. **The rule for a hold
+with many marked runs, fixed before any of its numbers** (the integrator's approval of the plan,
+as WS-P8.0e's): a hold with more than a third of its timed runs or rounds kept marked is repeated
+once after the others, and the one with fewer kept marked is kept. Three holds on 2026-11-11:
+
+| hold | grids | ran | its quiet start after | timed runs or rounds: repeated / kept marked | readings | worst kept marked run outside its cell's unmarked range | largest median shift if the marked ones were dropped |
+|---|---|---|---:|---|---|---|---|
+| H1 | A11 | 13:57:55 to 14:26:23 (28.5 min) | 10.6 min | 83 runs: 12 / 9 | 1.7 to 24.4 % | 90.3 ms (1.9 %), T2 at the reference executor | 257.5 ms (0.37 %), F at the reference executor |
+| H2 | B11 | 14:48:02 to 15:12:12 (24.2 min) | 21.7 min | 21 runs: 3 / 2 | 1.9 to 8.6 % | none: both inside their cells' ranges | 64.2 ms (0.23 %), S at 512 MiB |
+| H3 | A10, then B10 | 15:16:39 to 15:43:54 (27.3 min; A10 to 15:30:13) | 4.4 min | A10 45 rounds: 4 / 3; B10 85 rounds: 8 / 6 | 1.9 to 11.9 %; 1.2 to 14.2 % | 18.8 ms (1.1 %), the unchanged 1 GiB heap at 15 workers (A10); 56.7 ms (1.3 %), the 128 MiB churn at 512 MiB (B10) | 8.2 ms (0.49 %), the unchanged 1 GiB heap at the reference executor (A10); 24.5 ms (1.42 %), rung 1 at 2 GiB (B10) |
+
+No hold reached the repeat rule's third. The driver's reading after each hold's command, after its
+`gc-log` runs, which are not bracketed: 3.06 % (H1), 11.86 % (H2), 7.83 % (H3's A10) and 5.86 %
+(B10). The smoke (13:42:45 to 13:46:18, each grid's command once, narrowed to T5 and F1, S at 64
+MiB, rung 10 at 128 MiB and the 1 GiB heap at 4 GiB, under the measuring lock and `HOLD`, not held
+quiet) is not a reading.
+
+**The commands**, each argument its own (the holds' records; the grids are WS-P8.0d's and
+WS-P8.0e's, their T1 to T5 not chosen again):
+
+```
+<gc_costs> --only ladder --grid a11 --classes CorpusParseTest,ToolSessionTest,RecompilerTest,\
+ClassDefinitionTest,CodeGeneratorTest --runs 5 --long F/reference --runs-long 3 --log-runs 3 \
+    --manytalk <shipped> --manytalk-log <gc-log> --image <image> --corpus <corpus> --scratch <dir>
+<gc_costs> --only ladder --grid b11 …   # the same arguments
+<gc_costs> --only ladder --grid a10 --runs 5 --log-runs 3 --manytalk <shipped> \
+    --manytalk-log <gc-log> --image <image> --scratch <dir>
+<gc_costs> --only ladder --grid b10 …   # the same arguments
+```
+
+**The binaries**, each from a `git archive` of main af4a54a6 in a target directory of its own, at
+an archive path as long as WS-P8.0e's: `manytalk` (the shipped build) SHA-256 0d7a10d9…, **the same
+file, byte for byte, as WS-P8.0d's and WS-P8.0e's shipped binary**; its `__TEXT,__text` 9107d897…
+(SHA-256 of `otool -t`'s dump, as WS-P8.0 to WS-P8.0e recorded it): the runtime has not changed
+since those readings. The measuring build `gc-log` 8562f409… and the image 799cccac… are theirs
+byte for byte too; the bench `gc_costs` 7985f918… differs from WS-P8.0e's (c8bbb3f2…) only in
+printing a dash where a cell of rung 10 has no loop collection. No census build: no census runs.
+The base `run --eval nil` of rung 11 read a median of 13.4 ms at the reference executor and 15.9
+ms at 15 workers (grid A11), 13.3 and 12.2 ms at 64 and 512 MiB (grid B11). Every timed and
+`gc-log` run of rung 11 ended with status 0 and its tests or fixpoint whole (S 1 727 passed, 0
+failed, 0 errors, 130 skipped; F 7 091 methods, 7 978 blocks, no difference).
+
+**The earlier readings beside the new ones** are WS-P8.0d's holds H1 and H2 and WS-P8.0e's H1r
+(its kept hold of grid A10) and H2, read from their records by the same tool and definitions as
+this section's: their longest pause (the most), time in pauses and share are the figures of their
+sections above to the digit, which is how the tool was checked before any reading here.
+
+### Rung 11's eight programs, counted
+
+Per program and condition: grid A11 (today's threshold rule, the reference executor and 15
+workers) and grid B11 (S and F at the reference executor, held at 64 and 512 MiB). The longest
+pause from every collection of the cell's three `gc-log` runs, whatever its cause: the most, and
+the median of the three runs' maxima. The time in pauses: the median of the `gc-log` runs' sums;
+its share of the timed runs' median elapsed less the median base `run --eval nil` of the same
+executor and heap (both from this section's holds). Collections: the median of the `gc-log` runs.
+Beside it the earlier reading, WS-P8.0d's (H1 and H2 of 2026-11-11, **not counted**), by the same
+definitions from its records: its most and its share are the figures of WS-P8.0d's section above
+("pause, ms: … max" and "pauses' share of elapsed − base"). The difference is new less earlier.
+
+**Rung 11, counted: the longest pause and the time in pauses per program and condition.**
+
+| program | executor | heap | collections (`gc-log`, median of the runs) | longest pause, ms: the most / median of the runs' maxima | 50 ms | time in pauses, ms | elapsed − base, ms | share | 5 % | earlier, not counted: the most, ms / share | difference: the most, ms / share, points |
+|---|---|---|---:|---|---|---:|---:|---:|---|---|---|
+| S | reference | today's rule | 147 | 5.20 / 5.13 | pass | 567.6 | 27687.9 | 2.05 % | pass | 5.20 / 2.05 % | +0.01 / +0.00 |
+| S | 15 workers | today's rule | 145 | 8.61 / 5.58 | pass | 577.9 | 28009.0 | 2.06 % | pass | 8.93 / 2.06 % | -0.32 / +0.00 |
+| T1 | reference | today's rule | 15 | 4.24 / 4.23 | pass | 56.8 | 9655.8 | 0.59 % | pass | 4.23 / 0.59 % | +0.01 / +0.00 |
+| T1 | 15 workers | today's rule | 16 | 4.41 / 4.39 | pass | 62.3 | 9651.0 | 0.65 % | pass | 4.54 / 0.65 % | -0.14 / -0.00 |
+| T2 | reference | today's rule | 5 | 4.27 / 4.23 | pass | 20.2 | 4679.6 | 0.43 % | pass | 4.22 / 0.43 % | +0.05 / +0.00 |
+| T2 | 15 workers | today's rule | 5 | 4.45 / 4.43 | pass | 21.1 | 4714.1 | 0.45 % | pass | 4.39 / 0.45 % | +0.05 / +0.00 |
+| T3 | reference | today's rule | 4 | 4.34 / 4.23 | pass | 15.8 | 1646.2 | 0.96 % | pass | 4.29 / 0.97 % | +0.05 / -0.01 |
+| T3 | 15 workers | today's rule | 4 | 4.45 / 4.44 | pass | 16.6 | 1395.0 | 1.19 % | pass | 6.40 / 1.34 % | -1.95 / -0.14 |
+| T4 | reference | today's rule | 1 | 4.36 / 4.28 | pass | 4.3 | 1565.0 | 0.27 % | pass | 4.35 / 0.28 % | +0.01 / -0.00 |
+| T4 | 15 workers | today's rule | 2 | 4.52 / 4.44 | pass | 8.4 | 1563.8 | 0.54 % | pass | 4.66 / 0.54 % | -0.14 / -0.00 |
+| T5 | reference | today's rule | 2 | 4.21 / 4.20 | pass | 7.9 | 1224.1 | 0.65 % | pass | 4.26 / 0.65 % | -0.05 / -0.01 |
+| T5 | 15 workers | today's rule | 2 | 4.46 / 4.39 | pass | 8.2 | 1207.0 | 0.68 % | pass | 4.41 / 0.69 % | +0.05 / -0.01 |
+| F | reference | today's rule | 55 | 10.60 / 10.37 | pass | 325.7 | 69010.3 | 0.47 % | pass | 10.63 / 0.48 % | -0.04 / -0.01 |
+| F | 15 workers | today's rule | 41 | 12.10 / 11.91 | pass | 249.0 | 17396.4 | 1.43 % | pass | 12.29 / 1.41 % | -0.20 / +0.02 |
+| F1 | reference | today's rule | 1 | 4.66 / 4.65 | pass | 4.6 | 602.1 | 0.77 % | pass | 4.67 / 0.77 % | -0.01 / +0.00 |
+| F1 | 15 workers | today's rule | 1 | 5.00 / 4.98 | pass | 5.0 | 379.2 | 1.31 % | pass | 5.04 / 1.33 % | -0.04 / -0.01 |
+| S | reference | 64 MiB | 143 | 5.20 / 5.13 | pass | 554.5 | 27551.1 | 2.01 % | pass | 5.15 / 2.00 % | +0.05 / +0.01 |
+| S | reference | 512 MiB | 133 | 5.51 / 5.21 | pass | 514.4 | 27909.0 | 1.84 % | pass | 5.35 / 1.84 % | +0.16 / +0.00 |
+| F | reference | 64 MiB | 38 | 11.37 / 10.85 | pass | 232.4 | 68223.5 | 0.34 % | pass | 10.95 / 0.34 % | +0.41 / -0.00 |
+| F | reference | 512 MiB | 3 | 8.07 / 8.05 | pass | 17.5 | 68627.3 | 0.03 % | pass | 8.23 / 0.03 % | -0.16 / +0.00 |
+
+What rung 11 reads, program by program (numbers only):
+
+- **Every program passes both numbers in every condition read.** The longest pause of any cell is
+  12.10 ms (F at 15 workers; F 10.60 at the reference executor, 11.37 at 64 MiB and 8.07 at 512
+  MiB); S's most is 5.20 to 8.61 ms, T1 to T5's 4.21 to 4.52 and F1's 4.66 and 5.00. The time in
+  pauses is at most 2.06 % (S at 15 workers): S 1.84 to 2.06 %, T1 to T5 0.27 to 1.19 %, F 0.03
+  to 1.43 %, F1 0.77 and 1.31 %.
+- **The held heaps change only the count of S's and F's collections**: at the reference executor S
+  pauses 147, 143 and 133 times (today's rule, 64 and 512 MiB; 4 of them the runner's and 128 or
+  129 its tests' own `collectGarbage`), F 55, 38 and 3 times; the longest pause stays within 5.20
+  to 5.51 ms for S and 8.07 to 11.37 ms for F.
+- **Against the earlier, not-counted reading**: every cell's collections are the same counts, its
+  most within −1.95 to +0.41 ms (T3 at 15 workers 4.45 against 6.40 ms; every other cell within
+  ±0.41 ms) and its share within −0.14 to +0.02 points. No cell's pass or fail differs.
+
+### Rung 10's three heaps, counted
+
+Per heap and condition: grid A10 (today's threshold rule, the reference executor and 15 workers)
+and grid B10 (the reference executor, held at about 1.8 and 3.6 times each live set). The loop's
+longest pause from the loop collections of the cell's three `gc-log` runs (the records after the
+setup's requested collection): the most, and the median of the three runs' maxima. The time in
+pauses and elapsed: the medians of the five timed runs' own readings around the loop; the share is
+the one over the other, and the five runs' own shares give its range. Loop collections: the timed
+runs' median. **The setup, not the loop's**: the pause of the sample's own `RuntimeDiagnostics
+collectGarbage` after building its retained heap (the median and the most of the `gc-log` runs),
+shown and not counted. Beside it the earlier reading, WS-P8.0e's (H1r for grid A10 and H2 for grid
+B10 of 2026-11-11, **not counted**), by the same definitions from its records: its most is the
+"max" of WS-P8.0e's "pause against what survives" tables above, its share the "pauses' share" of
+its grid tables. The difference is new less earlier.
+
+**Rung 10, counted: the loop's longest pause and time in pauses per heap and condition.**
+
+| sample | heap | executor | loop collections (timed, median) | the loop's longest pause, ms: the most / median of the runs' maxima | 50 ms | time in pauses, ms (median) | elapsed, ms (median) | share: median (runs' range) | 5 % | setup, not the loop's: pause, ms, median (most) | earlier, not counted: the loop's most, ms / share | difference: the most, ms / share, points |
+|---|---|---|---:|---|---|---:|---:|---|---|---|---|---|
+| rung 10: churn over 128 MiB, forked | today's rule | reference | 8 | 62.34 / 61.51 | **fail** | 469.48 | 4707.0 | 9.97 % (9.96–10.11) | **fail** | 50.60 (51.63) | 62.61 / 9.97 % | -0.26 / +0.00 |
+| rung 10: churn over 128 MiB, forked | today's rule | 15 workers | 8 | 61.98 / 61.35 | **fail** | 481.99 | 4705.0 | 10.24 % (10.00–10.31) | **fail** | 51.66 (51.76) | 64.59 / 10.24 % | -2.61 / +0.00 |
+| rung 10: churn over 512 MiB, forked | today's rule | reference | 2 | 233.74 / 233.08 | **fail** | 455.20 | 3605.0 | 12.63 % (12.44–12.76) | **fail** | 193.18 (193.94) | 248.94 / 12.90 % | -15.20 / -0.27 |
+| rung 10: churn over 512 MiB, forked | today's rule | 15 workers | 2 | 256.54 / 249.70 | **fail** | 476.01 | 3625.0 | 13.13 % (12.95–13.45) | **fail** | 193.80 (195.66) | 262.88 / 13.73 % | -6.34 / -0.60 |
+| rung 10: churn over 1024 MiB, forked | today's rule | reference | 2 | 420.38 / 418.64 | **fail** | 807.96 | 3955.0 | 20.43 % (20.17–20.55) | **fail** | 378.30 (379.91) | 417.58 / 20.52 % | +2.80 / -0.09 |
+| rung 10: churn over 1024 MiB, forked | today's rule | 15 workers | 2 | 432.69 / 431.47 | **fail** | 853.27 | 4010.0 | 21.28 % (20.96–21.57) | **fail** | 388.85 (389.32) | 461.32 / 20.99 % | -28.63 / +0.29 |
+| rung 10: churn over 128 MiB, forked | 256 MiB | reference | 20 | 56.26 / 54.74 | **fail** | 1050.10 | 5341.0 | 19.66 % (19.36–19.86) | **fail** | 54.95 (55.68) | 54.54 / 19.58 % | +1.71 / +0.08 |
+| rung 10: churn over 128 MiB, forked | 512 MiB | reference | 6 | 65.02 / 64.70 | **fail** | 375.32 | 4581.0 | 8.19 % (8.18–8.37) | **fail** | 55.03 (55.59) | 66.12 / 8.17 % | -1.10 / +0.02 |
+| rung 10: churn over 512 MiB, forked | 1024 MiB | reference | 4 | 205.29 / 203.79 | **fail** | 801.05 | 3820.0 | 20.97 % (20.58–21.12) | **fail** | 205.86 (206.62) | 212.20 / 20.77 % | -6.91 / +0.20 |
+| rung 10: churn over 512 MiB, forked | 2048 MiB | reference | 1 | 242.64 / 241.84 | **fail** | 243.02 | 3409.0 | 7.13 % (7.07–7.26) | **fail** | 207.18 (207.27) | 262.85 / 7.28 % | -20.21 / -0.15 |
+| rung 10: churn over 1024 MiB, forked | 2048 MiB | reference | 2 | 410.69 / 409.72 | **fail** | 804.78 | 3922.0 | 20.52 % (20.44–20.85) | **fail** | 406.77 (407.18) | 415.09 / 20.24 % | -4.40 / +0.28 |
+| rung 10: churn over 1024 MiB, forked | 4096 MiB | reference | 0 | none in the loop | pass (no loop collection) | 0.00 | 3114.0 | 0.00 % (0.00–0.00) | pass | 408.66 (409.33) | - / 0.00 % | - / +0.00 |
+
+What rung 10 reads, heap by heap (numbers only):
+
+- **128 MiB**: every loop collection pauses over 50 ms in every condition read (the least of its
+  126 loop collections 52.27 ms, at 256 MiB): the most 62.34 and 61.98 ms under today's rule
+  (reference executor, 15 workers), 56.26 ms held at 256 MiB, 65.02 ms at 512 MiB; the median of
+  the runs' maxima 54.74 to 64.70 ms. The time in pauses is 9.97 and 10.24 % under today's rule,
+  19.66 % at 256 MiB and 8.19 % at 512 MiB. The unchanged heap (a control) pauses 49.11 to 51.04 ms
+  at most, the churned one 7 to 16 ms longer, as WS-P8.0e read.
+- **512 MiB**: the most 233.74 and 256.54 ms under today's rule, 205.29 ms at 1 GiB and 242.64 ms
+  at 2 GiB; the time in pauses 12.63 and 13.13 %, 20.97 % and 7.13 %.
+- **1 GiB**: the most 420.38 and 432.69 ms under today's rule and 410.69 ms at 2 GiB; the time in
+  pauses 20.43, 21.28 and 20.52 %. **Held at 4 GiB no collection falls inside the loop** (none in
+  any of the five timed or three `gc-log` runs): its time in pauses is 0 and it has no loop pause.
+  A collection of this heap pauses about 409 ms: its setup's requested collection, before the
+  loop, reads 408.66 ms (median) and 409.33 ms (the most) in this cell, 378.30 to 406.77 ms in the
+  others.
+- **Against the earlier, not-counted reading**: the same loop collections in every cell; the most
+  within −28.63 to +2.80 ms (1 GiB at 15 workers 432.69 against 461.32 ms; 512 MiB at 2 GiB 242.64
+  against 262.85) and the share within −0.60 to +0.29 points. No cell's pass or fail differs.
+
+The controls, read in the same rounds and **not counted** (rung 1, the retained heaps left
+unchanged, the overlap pair in the doit's frame), with the earlier reading of each beside it:
+
+| sample | heap | executor | loop collections (timed, median) | the loop's longest pause, ms: the most / median of the runs' maxima | 50 ms | time in pauses, ms (median) | elapsed, ms (median) | share: median (runs' range) | 5 % | setup, not the loop's: pause, ms, median (most) | earlier, not counted: the loop's most, ms / share | difference: the most, ms / share, points |
+|---|---|---|---:|---|---|---:|---:|---|---|---|---|---|
+| rung 10's control: rung 1, forked | today's rule | reference | 158 | 4.24 / 4.19 | not counted | 587.36 | 2161.0 | 27.18 % (27.02–27.41) | not counted | - | 4.27 / 26.57 % | -0.03 / +0.61 |
+| rung 10's control: rung 1, forked | today's rule | 15 workers | 27 | 4.34 / 4.28 | not counted | 102.10 | 1680.0 | 6.08 % (5.41–6.51) | not counted | - | 4.36 / 5.79 % | -0.01 / +0.28 |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | reference | 7 | 49.85 / 49.03 | not counted | 344.34 | 2013.0 | 17.11 % (16.78–17.27) | not counted | 49.98 (50.84) | 49.81 / 17.27 % | +0.04 / -0.16 |
+| rung 10's control: 128 MiB unchanged, forked | today's rule | 15 workers | 7 | 51.04 / 50.86 | not counted | 346.89 | 1945.0 | 17.83 % (17.58–18.15) | not counted | 51.80 (52.07) | 53.75 / 17.85 % | -2.71 / -0.01 |
+| rung 10's control: 128 MiB unchanged, in the doit | today's rule | reference | 7 | 50.24 / 49.73 | not counted | 354.35 | 1980.0 | 17.90 % (17.67–18.37) | not counted | 50.80 (51.11) | 49.86 / 17.44 % | +0.38 / +0.45 |
+| rung 10: churn over 128 MiB, in the doit | today's rule | reference | 8 | 61.05 / 60.29 | not counted | 470.05 | 3540.0 | 13.28 % (13.10–13.56) | not counted | 50.92 (51.72) | 61.28 / 13.08 % | -0.22 / +0.19 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | reference | 1 | 184.24 / 183.15 | not counted | 183.36 | 1889.0 | 9.71 % (9.61–10.12) | not counted | 191.13 (191.56) | 182.70 / 9.79 % | +1.54 / -0.08 |
+| rung 10's control: 512 MiB unchanged, forked | today's rule | 15 workers | 1 | 192.26 / 186.00 | not counted | 189.42 | 1866.0 | 10.15 % (9.80–10.21) | not counted | 193.80 (193.83) | 189.78 / 10.08 % | +2.48 / +0.07 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | reference | 2 | 364.63 / 362.76 | not counted | 716.50 | 2386.0 | 30.03 % (29.24–30.76) | not counted | 371.97 (377.07) | 364.67 / 30.06 % | -0.04 / -0.03 |
+| rung 10's control: 1024 MiB unchanged, forked | today's rule | 15 workers | 2 | 377.25 / 375.71 | not counted | 743.90 | 2447.0 | 30.40 % (29.81–30.92) | not counted | 379.70 (386.81) | 380.45 / 30.40 % | -3.21 / -0.00 |
+| rung 10's control: rung 1, forked | 256 MiB | reference | 8 | 4.28 / 4.21 | not counted | 30.97 | 1657.0 | 1.87 % (1.85–1.88) | not counted | - | 4.28 / 1.84 % | +0.00 / +0.03 |
+| rung 10's control: 128 MiB unchanged, forked | 256 MiB | reference | 18 | 49.54 / 49.43 | not counted | 888.52 | 2491.0 | 35.67 % (34.91–36.61) | not counted | 54.23 (55.06) | 50.14 / 36.02 % | -0.60 / -0.35 |
+| rung 10's control: rung 1, forked | 512 MiB | reference | 3 | 4.32 / 4.21 | not counted | 11.77 | 1657.0 | 0.71 % (0.70–0.72) | not counted | - | 4.30 / 0.70 % | +0.02 / +0.01 |
+| rung 10's control: 128 MiB unchanged, forked | 512 MiB | reference | 5 | 49.11 / 49.09 | not counted | 251.28 | 1851.0 | 13.58 % (13.13–13.88) | not counted | 52.97 (54.59) | 49.79 / 13.03 % | -0.67 / +0.54 |
+| rung 10's control: rung 1, forked | 1024 MiB | reference | 1 | 4.50 / 4.29 | not counted | 4.20 | 1705.0 | 0.25 % (0.24–0.25) | not counted | - | 4.28 / 0.25 % | +0.22 / -0.00 |
+| rung 10's control: 512 MiB unchanged, forked | 1024 MiB | reference | 4 | 185.76 / 183.98 | not counted | 760.83 | 2352.0 | 32.35 % (31.45–32.70) | not counted | 204.74 (205.02) | 185.37 / 31.27 % | +0.39 / +1.08 |
+| rung 10's control: rung 1, forked | 2048 MiB | reference | 0 | none in the loop | not counted | 0.00 | 1701.0 | 0.00 % (0.00–0.00) | not counted | - | - / 0.00 % | - / +0.00 |
+| rung 10's control: 512 MiB unchanged, forked | 2048 MiB | reference | 1 | 184.21 / 182.60 | not counted | 187.63 | 1807.0 | 10.38 % (9.95–10.44) | not counted | 203.78 (204.71) | 184.68 / 10.16 % | -0.47 / +0.23 |
+| rung 10's control: 1024 MiB unchanged, forked | 2048 MiB | reference | 2 | 365.02 / 361.32 | not counted | 745.12 | 2350.0 | 31.71 % (30.75–31.80) | not counted | 399.77 (402.33) | 366.12 / 30.52 % | -1.10 / +1.18 |
+| rung 10's control: rung 1, forked | 4096 MiB | reference | 0 | none in the loop | not counted | 0.00 | 1696.0 | 0.00 % (0.00–0.00) | not counted | - | - / 0.00 % | - / +0.00 |
+| rung 10's control: 1024 MiB unchanged, forked | 4096 MiB | reference | 0 | none in the loop | not counted | 0.00 | 1685.0 | 0.00 % (0.00–0.00) | not counted | 405.94 (407.01) | - / 0.00 % | - / +0.00 |
+
+### E step 1's statement, sample by sample (ADR-031 L.2's form)
+
+The outcome is a statement of which samples pass (L.2), against 50 ms and 5 % each apart (D92),
+the counted samples only, on this machine:
+
+- **Pass both numbers as the runtime stands (today's threshold rule), at both executors**: rung
+  11's eight programs, S, T1, T2, T3, T4, T5, F and F1 (the longest pause at most 12.10 ms, the time
+  in pauses at most 2.06 %). S and F pass at both held heaps read as well (64 and 512 MiB). None of
+  rung 10's three heaps passes as the runtime stands: each fails both numbers under today's rule.
+- **Pass only at a held heap**: none by its pauses. **The 1 GiB churn held at 4 GiB passes by the
+  run's length; its heap's collection is ~409 ms**: no collection falls inside its 2 000 000
+  iterations, so it has no loop pause and 0 % in pauses; a collection of that heap pauses 408.66 ms
+  (its setup's, the median; 437.09 in the earlier reading). The held heap is 4 GiB, 3.1 % of the
+  release machine's 128 GiB (its reservation, twice the limit, 6.3 %; J.2).
+- **Pass at no heap read here**:
+  - *the 128 MiB churn*: fails the pause number at every heap read (the most 56.26 to 65.02 ms) and
+    the share at every heap read (8.19 to 19.66 %);
+  - *the 512 MiB churn*: fails both at every heap read (205.29 to 256.54 ms; 7.13 to 20.97 %);
+  - *the 1 GiB churn*: fails both at every heap where its loop collects (today's rule and 2 GiB:
+    410.69 to 432.69 ms; 20.43 to 21.28 %); at 4 GiB as the line above says.
+
+**What E step 1's rule makes of it**, in its own words. "Stop" needs every counted sample below
+the numbers as the runtime stands: rung 10's three heaps are not, so it is not reached. "The
+threshold rule alone" needs them below the numbers at a larger held heap: the 128 MiB and 512 MiB
+churn fail the pause number at every heap read here, so for these two samples "stop" and "the
+threshold rule alone" are closed, and E step 2 (parallel copying, K row 6, slice WS-P8.5) reads
+them next. The 1 GiB churn fails the pause number at every heap where a collection falls in its
+loop, and is within both numbers only at 4 GiB by the run's length, as stated; the rule's words do
+not say whether a pass by the run's length counts, and that is the owner's. Rung 11's eight
+programs pass both numbers as the runtime stands.
+
+### What this does and does not say
+
+It says, for today's collector on the release machine and these eleven samples only:
+
+- **Which counted samples pass D92's two numbers, condition by condition**, read as fixed before the
+  reading: the tables and E step 1's statement above.
+- **That the new readings repeat the earlier ones**: the same runtime, binaries and commands give
+  the same collections and pauses within the differences in the tables; no sample's pass or fail
+  differs from what the earlier readings, not counted, would have given under the same definitions.
+
+It does not say:
+
+- **Anything of other programs or another machine.** The numbers judge these eleven samples on the
+  release machine only: rung 11's code is the corpus's own (ADR-031 M), rung 10's heaps and object
+  shape are the integrator's choice (D91), and a held heap's pause and share are this machine's
+  copy rate. Nothing here is read at 2, 4 or 8 workers, on x86-64 or at two layouts.
+- **Heaps larger than those read.** The grids are WS-P8.0e's, fixed. A held heap that holds a
+  run's whole allocation meets no collection in the loop whatever a collection of it would cost, as
+  4 GiB does for the 1 GiB heap; for the 128 MiB and 512 MiB heaps no such limit was read, and a
+  collection of them paused 56 to 65 ms and 205 to 257 ms (each cell's most) wherever one fell.
+- **What a threshold rule would give.** The held heaps are `--heap-limit`'s fixed thresholds, read
+  as WS-P8.0e fixed them; D92's 5 % rule (a threshold from each collection's own readings, under a
+  quarter of physical memory) does not exist yet, and nothing here predicts its heap or its pauses.
+- **What parallel copying would give** (E step 2, WS-P8.5), nor anything of a barrier, a marker or
+  level one: no such reading is made here.
+- **A verdict beyond E step 1's own words**: which outcome follows is the owner's, with the readings
+  before them (ADR-031 E, F, L.2). No number is set or proposed here.
+
 ## Commands
 
 ```
