@@ -95,7 +95,28 @@
 //!   rung 1, with the derived differences of the mutator's own time; the copy against rung 1's),
 //!   and with the census (whose kinds since this slice carry the class axis) the stores a barrier
 //!   sees into a `Context` apart, old or young, and in E step 3's derived table one pair of
-//!   columns more, ADR-030 D.1's routing (a store into a `Context` the L1 holder's path).
+//!   columns more, ADR-030 D.1's routing (a store into a `Context` the L1 holder's path). Since
+//!   slice WS-P8.0d (ADR-031 H row 11, I.1, I.2, K row 2, E step 3) rung 11's first part, real
+//!   code: no doit, but `manytalk` commands over the image — S the suite (`test --seed 1`), T1 to
+//!   T5 its five heaviest test classes alone (`--classes A,B,C,D,E`, each `--filter .CLASS>>`;
+//!   `--choose11 on` applies the rule that chose them, the most total `duration_ms` in one
+//!   `--coverage` run of S under the reference executor), F the in-image compiler's bootstrap
+//!   fixpoint (`verify CORPUS IMG --fixpoint`, `--corpus DIR`) and F1 the same over the package
+//!   `Kernel-Objects` —, beside the base `run --eval nil` (start-up and image load) in every round:
+//!   `--grid a11` every program at the reference executor and 15 workers under today's threshold
+//!   rule, `--grid b11` S and F at the reference executor held at `--heap-limit 64M` and `512M`
+//!   (`--programs` and `--limits` narrow them). Each run is the command's wall time, bracketed
+//!   (`raw11:` lines, the tests' or the fixpoint's counts and every failing test's name in
+//!   `fail11:` lines); `--runs`, and `--runs-long` for the programs `--long` names; the `gc-log`
+//!   runs (`--log-runs`, `--log-runs-long` for `--log-long`) give the collections by cause —
+//!   `full`, the test runner's `runner`, `requested` — and every pause (`log11:` lines); the
+//!   tables add the mutator's own time, derived (elapsed − base − pauses). The census
+//!   (`--manytalk-census`, `--census-only on`) runs every cell and its base once, untimed, `test`
+//!   with a generous per-test limit, and reads the command's counts less the base's: the rates,
+//!   the stores into a `Context` apart, the top holder classes by stores and the top classes by
+//!   words allocated from the census's named lines, and with `--timed FILE,…` (the timed outputs)
+//!   the rates per second of the mutator's own time, E step 3's derived figure per program and
+//!   the failing tests per build.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -1453,6 +1474,9 @@ struct LogRecord {
     /// `cause=full`: an allocation found the space above the threshold; not a requested one
     /// (rungs 2 and 3 request one before their loop).
     full: bool,
+    /// The cause as `gc-log` wrote it: `full`, `requested` or, since slice WS-P8.0d, `runner`
+    /// (the test runner's collection between two tests); `other` for any other text.
+    cause: &'static str,
     pause_ns: f64,
     used_words: f64,
     copied_words: f64,
@@ -1472,6 +1496,12 @@ fn parse_gc_log(text: &str) -> Vec<LogRecord> {
         .filter_map(|l| {
             Some(LogRecord {
                 full: l.split_whitespace().any(|w| w == "cause=full"),
+                cause: match l.split_whitespace().find_map(|w| w.strip_prefix("cause=")) {
+                    Some("full") => "full",
+                    Some("requested") => "requested",
+                    Some("runner") => "runner",
+                    _ => "other",
+                },
                 pause_ns: field(l, "pause_ns=")?,
                 used_words: field(l, "used_words=")?,
                 copied_words: field(l, "copied_words=")?,
@@ -2897,6 +2927,28 @@ fn census_context_table(grid: &str, rows: &[CensusRow]) {
 }
 
 fn ladder(cli: &Cli, args: &Args) {
+    // Rung 11's first part (slice WS-P8.0d): its own grids and programs, no doit.
+    let grid = args.option("grid").unwrap_or("");
+    if args.option("choose11").is_some_and(|v| v != "off")
+        || grid.split(',').any(|g| g == "a11" || g == "b11")
+    {
+        let section = Section::start(
+            "the collector study's ladder, rung 11's first part: real code (ADR-031 H row 11), the suite, its five heaviest test classes and the in-image compiler's fixpoint through `manytalk test` and `manytalk verify --fixpoint`",
+        );
+        let scratch = PathBuf::from(args.option("scratch").map_or_else(
+            || {
+                std::env::temp_dir()
+                    .join(format!("mt-ladder-{}", std::process::id()))
+                    .display()
+                    .to_string()
+            },
+            str::to_string,
+        ));
+        rung11(cli, args, &scratch);
+        let _ = std::fs::remove_dir_all(&scratch);
+        section.end();
+        return;
+    }
     let section = Section::start(
         "the collector study's ladder, rungs 1 to 4: the owner's buffer loop (ADR-031 G), a store into an aged holder (H row 2), survivors over a sliding window (H row 3) and real blocks (H row 4), through `manytalk run`",
     );
@@ -3064,6 +3116,1291 @@ fn main() {
         }
         if args.wants("ladder") {
             ladder(cli, &args);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Rung 11's first part: real code (ADR-031 H row 11, I.1, I.2, K row 2, E step 3; slice WS-P8.0d)
+// ------------------------------------------------------------------------------------------
+
+/// The package of F1, the fixpoint of one package: the one `scripts/check.sh`'s fixpoint test
+/// uses (the brief of slice WS-P8.0d).
+const RUNG11_PACKAGE: &str = "Kernel-Objects";
+
+/// A census run's per-test limit for `test` (s): the census build takes locks at every slot access,
+/// and a generous limit keeps its slowness from failing tests (the brief of slice WS-P8.0d).
+const RUNG11_CENSUS_TIMEOUT: &str = "3600";
+
+/// A program of rung 11's first part (ADR-031 H row 11; the brief of slice WS-P8.0d, fixed before
+/// any reading): the suite, its five heaviest test classes, the in-image compiler's bootstrap
+/// fixpoint whole and of one package, and the base, each a `manytalk` command over one image built
+/// by the measured binary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Program {
+    /// S: `manytalk test`, every test of the image, seed 1.
+    Suite,
+    /// T1 to T5: one test class alone, `--filter .Class>>`, by its rank in the choice
+    /// ([`rung11_choose`]).
+    Class(usize, String),
+    /// F: `verify CORPUS IMG --fixpoint`, every package.
+    Fixpoint,
+    /// F1: `--fixpoint --package Kernel-Objects`.
+    FixpointPackage,
+    /// The base: `run --eval nil`, the start-up's and the image load's time.
+    Base,
+}
+
+impl Program {
+    fn label(&self) -> String {
+        match self {
+            Program::Suite => "S".to_string(),
+            Program::Class(rank, _) => format!("T{rank}"),
+            Program::Fixpoint => "F".to_string(),
+            Program::FixpointPackage => "F1".to_string(),
+            Program::Base => "base".to_string(),
+        }
+    }
+
+    /// The table's name of the program.
+    fn shown(&self) -> String {
+        match self {
+            Program::Suite => "S, the suite".to_string(),
+            Program::Class(rank, name) => format!("T{rank}, `{name}`"),
+            Program::Fixpoint => "F, the fixpoint, whole".to_string(),
+            Program::FixpointPackage => format!("F1, the fixpoint of `{RUNG11_PACKAGE}`"),
+            Program::Base => "base, `run --eval nil`".to_string(),
+        }
+    }
+
+    fn is_test(&self) -> bool {
+        matches!(self, Program::Suite | Program::Class(..))
+    }
+
+    /// The command after the binary, without the executor's and the heap's options.
+    fn argv(&self, image: &Path, corpus: &Path) -> Vec<String> {
+        let image = image.display().to_string();
+        let corpus = corpus.display().to_string();
+        let test = |filter: Option<&str>| {
+            let mut v = vec!["test".into(), "--image".into(), image.clone()];
+            v.extend(["--seed".to_string(), "1".to_string()]);
+            if let Some(f) = filter {
+                v.extend(["--filter".to_string(), f.to_string()]);
+            }
+            v
+        };
+        match self {
+            Program::Suite => test(None),
+            Program::Class(_, name) => test(Some(&format!(".{name}>>"))),
+            Program::Fixpoint => vec!["verify".into(), corpus, image, "--fixpoint".into()],
+            Program::FixpointPackage => vec![
+                "verify".into(),
+                corpus,
+                image,
+                "--fixpoint".into(),
+                "--package".into(),
+                RUNG11_PACKAGE.into(),
+            ],
+            Program::Base => vec![
+                "run".into(),
+                "--image".into(),
+                image,
+                "--eval".into(),
+                "nil".into(),
+            ],
+        }
+    }
+}
+
+/// One cell of grids A11 and B11: a program under an executor and a heap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Cell11 {
+    program: Program,
+    /// `None`: the reference executor; `Some(n)`: the parallel executor at n workers.
+    workers: Option<u32>,
+    /// `--heap-limit` in MiB; `None`: today's threshold rule.
+    limit_mib: Option<u64>,
+}
+
+impl Cell11 {
+    /// The executor's and the heap's options.
+    fn flags(&self) -> Vec<String> {
+        let mut f = Vec::new();
+        if let Some(n) = self.workers {
+            f.extend([
+                "--parallel".to_string(),
+                "--workers".to_string(),
+                n.to_string(),
+            ]);
+        }
+        if let Some(l) = self.limit_mib {
+            f.extend(["--heap-limit".to_string(), format!("{l}M")]);
+        }
+        f
+    }
+
+    fn heap(&self) -> String {
+        self.limit_mib
+            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+    }
+
+    /// The cell's key in the `raw11:` lines: `S/reference/today's rule`.
+    fn key(&self) -> String {
+        format!(
+            "{}/{}/{}",
+            self.program.label(),
+            executor(self.workers),
+            self.heap()
+        )
+    }
+
+    /// The base under this cell's executor and heap.
+    fn base(&self) -> Cell11 {
+        Cell11 {
+            program: Program::Base,
+            ..self.clone()
+        }
+    }
+}
+
+/// What one run of a program printed: the exit status, the tests' counts (`test`) or the
+/// fixpoint's (`verify`), the runner's or the fixpoint's own reported time, the failing tests.
+#[derive(Clone, Debug, Default)]
+struct Outcome11 {
+    status: i32,
+    /// `test`: passed, failed, errors, skipped; `verify`: methods, blocks, differences, 0.
+    counts: [u64; 4],
+    /// The command's own time as it reports it, s (`(27.599 s, seed 1)`, `fixpoint over …: 69.0
+    /// s`); NaN where none.
+    own_s: f64,
+    /// The tests reported `FAIL` or `ERROR`, by name.
+    failing: Vec<String>,
+}
+
+/// Reads a program's output (standard output and error together).
+fn outcome11(status: i32, text: &str) -> Outcome11 {
+    let mut o = Outcome11 {
+        status,
+        own_s: f64::NAN,
+        ..Outcome11::default()
+    };
+    let numbers = |s: &str| -> Vec<f64> {
+        s.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .filter_map(|w| w.parse().ok())
+            .collect()
+    };
+    for line in text.lines() {
+        if let Some((name, rest)) = line.split_once(" ... ")
+            && (rest.starts_with("FAIL") || rest.starts_with("ERROR"))
+            && !name.contains(' ')
+        {
+            o.failing.push(name.to_string());
+        }
+        if line.contains(" tests: ") && line.contains(" passed, ") && line.contains(" skipped (") {
+            let n = numbers(line);
+            if n.len() >= 6 {
+                o.counts = [n[1] as u64, n[2] as u64, n[3] as u64, n[4] as u64];
+                o.own_s = n[5];
+            }
+        }
+        if let Some(rest) = line.strip_prefix("fixpoint: ") {
+            let n = numbers(rest);
+            if n.len() >= 3 {
+                o.counts = [n[0] as u64, n[1] as u64, n[2] as u64, 0];
+            }
+        }
+        if line.starts_with("fixpoint over ")
+            && let Some(at) = line.rfind(": ")
+        {
+            o.own_s = numbers(&line[at..]).first().copied().unwrap_or(f64::NAN);
+        }
+    }
+    o
+}
+
+/// Runs `cell`'s program on `manytalk` with `env` (a measuring build's report variable and file),
+/// and `extra` options after the cell's: its elapsed wall time in ms (process start to exit) and
+/// its outcome.
+fn run11(
+    manytalk: &Path,
+    image: &Path,
+    corpus: &Path,
+    cell: &Cell11,
+    extra: &[&str],
+    env: Option<(&str, &Path)>,
+) -> (f64, Outcome11) {
+    let mut c = std::process::Command::new(manytalk);
+    c.args(cell.program.argv(image, corpus))
+        .args(cell.flags())
+        .args(extra);
+    if let Some((k, v)) = env {
+        c.env(k, v);
+    }
+    let started = Instant::now();
+    let out = c.output().expect("manytalk runs");
+    let elapsed = started.elapsed().as_secs_f64() * 1e3;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    (elapsed, outcome11(out.status.code().unwrap_or(-1), &text))
+}
+
+/// The grids' cells: A11 every program at the reference executor and 15 workers under today's
+/// threshold rule, B11 S and F at the reference executor held at 64 and 512 MiB; `--programs
+/// S,F,…` and `--limits 64,…` narrow them.
+fn rung11_cells(args: &Args, classes: &[String]) -> (Vec<Cell11>, Vec<Cell11>) {
+    let grid = args.option("grid").unwrap_or("");
+    let wants = |g: &str| grid.split(',').any(|n| n == g);
+    let only: Option<Vec<String>> = args
+        .option("programs")
+        .map(|l| l.split(',').map(str::to_string).collect());
+    let keep = |p: &Program| only.as_ref().is_none_or(|o| o.contains(&p.label()));
+    let mut programs = vec![Program::Suite];
+    programs.extend(
+        classes
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Program::Class(i + 1, c.clone())),
+    );
+    programs.extend([Program::Fixpoint, Program::FixpointPackage]);
+    let mut a = Vec::new();
+    if wants("a11") {
+        for p in programs.iter().filter(|p| keep(p)) {
+            for workers in [None, Some(15)] {
+                a.push(Cell11 {
+                    program: p.clone(),
+                    workers,
+                    limit_mib: None,
+                });
+            }
+        }
+    }
+    let limits: Vec<u64> = args
+        .option("limits")
+        .map(|l| l.split(',').filter_map(|w| w.parse().ok()).collect())
+        .unwrap_or_else(|| vec![64, 512]);
+    let mut b = Vec::new();
+    if wants("b11") {
+        for p in [Program::Suite, Program::Fixpoint]
+            .into_iter()
+            .filter(|p| keep(p))
+        {
+            for &l in &limits {
+                b.push(Cell11 {
+                    program: p.clone(),
+                    workers: None,
+                    limit_mib: Some(l),
+                });
+            }
+        }
+    }
+    (a, b)
+}
+
+/// T1 to T5's rule (the brief of slice WS-P8.0d, applied before any timed reading): the five test
+/// classes with the most total `duration_ms` in one untimed `--coverage` run of S under the
+/// reference executor, seed 1. Prints the ranking (the first fifteen) and the five.
+fn rung11_choose(cli: &Cli, scratch: &Path) {
+    std::fs::create_dir_all(scratch).expect("the scratch directory");
+    let file = scratch.join("coverage.json");
+    let _ = std::fs::remove_file(&file);
+    let started = Instant::now();
+    let out = std::process::Command::new(&cli.manytalk)
+        .args(["test", "--image"])
+        .arg(&cli.image)
+        .args(["--seed", "1", "--coverage", "-o"])
+        .arg(&file)
+        .output()
+        .expect("manytalk test --coverage");
+    let elapsed = started.elapsed().as_secs_f64();
+    let text = std::fs::read_to_string(&file).expect("the results file");
+    // Each entry `{"test": "P.C>>sel", "status": …, "duration_ms": N}`, read without a JSON
+    // library: the name, then the entry's `duration_ms`.
+    let mut by_class: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
+    for entry in text.split("{\"test\": \"").skip(1) {
+        let Some((name, rest)) = entry.split_once('"') else {
+            continue;
+        };
+        let Some(class) = name.split(">>").next() else {
+            continue;
+        };
+        let ms = rest
+            .split_once("\"duration_ms\": ")
+            .and_then(|(_, r)| {
+                r.split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .and_then(|d| d.parse::<u64>().ok())
+            })
+            .unwrap_or(0);
+        let e = by_class.entry(class.to_string()).or_default();
+        e.0 += ms;
+        e.1 += 1;
+    }
+    let mut ranked: Vec<(String, (u64, u64))> = by_class.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(&b.0)));
+    let summary = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .rev()
+        .find(|l| l.contains(" tests: "))
+        .unwrap_or("")
+        .to_string();
+    println!(
+        "\n**T1 to T5's choice** (`test --coverage`, the reference executor, seed 1; untimed, {elapsed:.1} s; {summary}): the test classes by their tests' total `duration_ms`, the first fifteen.\n"
+    );
+    println!("| rank | test class (Package.Class) | tests | total `duration_ms` |");
+    println!("|---:|---|---:|---:|");
+    for (i, (class, (ms, n))) in ranked.iter().take(15).enumerate() {
+        println!("| {} | `{class}` | {n} | {ms} |", i + 1);
+    }
+    let five: Vec<&str> = ranked
+        .iter()
+        .take(5)
+        .map(|(c, _)| c.rsplit('.').next().unwrap_or(c))
+        .collect();
+    println!("\nchoose11: {}", five.join(","));
+}
+
+/// One cell's results: its timed runs (elapsed ms and outcome) and its `gc-log` runs' records.
+struct Result11 {
+    cell: Cell11,
+    runs: Vec<(f64, Outcome11)>,
+    log_runs: Vec<(f64, Outcome11, Vec<LogRecord>)>,
+}
+
+/// Times every cell in `runs` rounds — the bases of the grid's executors and heaps once each round,
+/// then each cell once, its own number of runs ([`Args`]: `--runs`, and `--runs-long` for the
+/// programs `--long` names) —, each run bracketed with CPU readings and a marked one repeated; then
+/// under the measuring build `gc-log` its runs per cell (`--log-runs`, `--log-runs-long` for the
+/// programs `--log-long` names). Prints every run as a `raw11:` line, every collection as a
+/// `log11:` line, every failing test as a `fail11:` line.
+fn rung11_measure(
+    cli: &Cli,
+    corpus: &Path,
+    log_binary: Option<&Path>,
+    cells: &[Cell11],
+    args: &Args,
+    scratch: &Path,
+) -> (Vec<Result11>, Vec<Result11>, LadderBrackets, Bracketer) {
+    let list = |key: &str| -> Vec<String> {
+        args.option(key)
+            .map(|l| l.split(',').map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    let (long, log_long) = (list("long"), list("log-long"));
+    let runs_long: usize = args
+        .option("runs-long")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let log_runs: usize = args
+        .option("log-runs")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let log_runs_long: usize = args
+        .option("log-runs-long")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    let runs_of = |c: &Cell11| {
+        if long.contains(&c.program.label()) {
+            runs_long
+        } else {
+            args.runs
+        }
+    };
+    let mut bases: Vec<Cell11> = Vec::new();
+    for c in cells {
+        if !bases.contains(&c.base()) {
+            bases.push(c.base());
+        }
+    }
+    let mut br = Bracketer::from_args(args);
+    let fail_lines = |key: &str, build: &str, r: usize, o: &Outcome11| {
+        for name in &o.failing {
+            println!("fail11: {key} | {build} | run {r} | {name}");
+        }
+    };
+    // The warm-up: each base once, unbracketed (the image file read once).
+    for b in &bases {
+        let _ = run11(&cli.manytalk, &cli.image, corpus, b, &[], None);
+    }
+    br.forget();
+    let mut results: Vec<Result11> = cells
+        .iter()
+        .map(|c| Result11 {
+            cell: c.clone(),
+            runs: Vec::new(),
+            log_runs: Vec::new(),
+        })
+        .collect();
+    let mut base_results: Vec<Result11> = bases
+        .iter()
+        .map(|c| Result11 {
+            cell: c.clone(),
+            runs: Vec::new(),
+            log_runs: Vec::new(),
+        })
+        .collect();
+    let mut brackets: LadderBrackets = std::iter::once("bases".to_string())
+        .chain(cells.iter().map(Cell11::key))
+        .map(|k| (k, Vec::new()))
+        .collect();
+    let rounds = cells.iter().map(runs_of).max().unwrap_or(0);
+    for round in 0..rounds {
+        let (values, bracket) = br.run(|| {
+            bases
+                .iter()
+                .map(|b| run11(&cli.manytalk, &cli.image, corpus, b, &[], None))
+                .collect::<Vec<_>>()
+        });
+        brackets[0].1.push(bracket);
+        for (k, (ms, o)) in values.into_iter().enumerate() {
+            println!(
+                "raw11: {} | round {round} | elapsed_ms {ms:.3} status {}",
+                bases[k].key(),
+                o.status
+            );
+            base_results[k].runs.push((ms, o));
+        }
+        for (c, cell) in cells.iter().enumerate() {
+            if round >= runs_of(cell) {
+                continue;
+            }
+            let ((ms, o), bracket) =
+                br.run(|| run11(&cli.manytalk, &cli.image, corpus, cell, &[], None));
+            brackets[c + 1].1.push(bracket);
+            println!(
+                "raw11: {} | round {round} | elapsed_ms {ms:.3} status {} counts {} {} {} {} own_s {} | bracket {}",
+                cell.key(),
+                o.status,
+                o.counts[0],
+                o.counts[1],
+                o.counts[2],
+                o.counts[3],
+                o.own_s,
+                bracket.shown()
+            );
+            fail_lines(&cell.key(), "shipped", round, &o);
+            results[c].runs.push((ms, o));
+        }
+    }
+    if let Some(log_binary) = log_binary {
+        std::fs::create_dir_all(scratch).expect("the log scratch directory");
+        let file = scratch.join("rung11.gclog");
+        let mut log_cells: Vec<(usize, bool)> = (0..bases.len()).map(|k| (k, true)).collect();
+        log_cells.extend((0..cells.len()).map(|c| (c, false)));
+        for (i, is_base) in log_cells {
+            let cell = if is_base { &bases[i] } else { &cells[i] };
+            let n = if is_base {
+                1
+            } else if log_long.contains(&cell.program.label()) {
+                log_runs_long
+            } else {
+                log_runs
+            };
+            for r in 0..n {
+                let _ = std::fs::remove_file(&file);
+                let (ms, o) = run11(
+                    log_binary,
+                    &cli.image,
+                    corpus,
+                    cell,
+                    &[],
+                    Some(("MANYTALK_GC_LOG", &file)),
+                );
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let records = parse_gc_log(&text);
+                let total: f64 = records.iter().map(|x| x.pause_ns).sum::<f64>() / 1e3;
+                println!(
+                    "logrun11: {} | run {r} | elapsed_ms {ms:.3} status {} collections {} pause_us {total:.1} counts {} {} {} {}",
+                    cell.key(),
+                    o.status,
+                    records.len(),
+                    o.counts[0],
+                    o.counts[1],
+                    o.counts[2],
+                    o.counts[3]
+                );
+                for (k, x) in records.iter().enumerate() {
+                    println!(
+                        "log11: {} | run {r} | n {k} | cause {} pause_us {:.1} used_words {} copied_words {} to_top_words {} threshold_words {}",
+                        cell.key(),
+                        x.cause,
+                        x.pause_ns / 1e3,
+                        x.used_words,
+                        x.copied_words,
+                        x.to_top_words,
+                        x.threshold_words
+                    );
+                }
+                fail_lines(&cell.key(), "gc-log", r, &o);
+                let target = if is_base {
+                    &mut base_results[i]
+                } else {
+                    &mut results[i]
+                };
+                target.log_runs.push((ms, o, records));
+            }
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+    (results, base_results, brackets, br)
+}
+
+/// The median of `f` over a cell's timed runs.
+fn median11(r: &Result11, f: impl Fn(&(f64, Outcome11)) -> f64) -> f64 {
+    median(&mut r.runs.iter().map(f).collect::<Vec<_>>())
+}
+
+/// The base's median elapsed ms under `cell`'s executor and heap.
+fn base_ms(bases: &[Result11], cell: &Cell11) -> f64 {
+    bases
+        .iter()
+        .find(|b| b.cell == cell.base())
+        .map_or(f64::NAN, |b| median11(b, |x| x.0))
+}
+
+/// The time in pauses of a cell's `gc-log` runs, ms: the median over the runs of each run's sum.
+fn pauses11(r: &Result11) -> f64 {
+    median(
+        &mut r
+            .log_runs
+            .iter()
+            .map(|(_, _, recs)| recs.iter().map(|x| x.pause_ns).sum::<f64>() / 1e6)
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Rung 11's tables of one grid: the timed runs, the collections from `gc-log`, the derived
+/// mutator's own time.
+fn rung11_tables(grid: &str, results: &[Result11], bases: &[Result11]) {
+    const WORD_MIB: f64 = 8.0 / (1024.0 * 1024.0);
+    println!(
+        "\n**Grid {grid}: the timed runs** (the shipped binary; elapsed is the command's wall time, process start to exit, median and range over the runs; the base `run --eval nil` beside it under the same executor and heap; the tests' counts — passed, failed, errors, skipped — or the fixpoint's — methods, blocks, differences —; the command's own reported time, median).\n"
+    );
+    println!(
+        "| program | executor | heap | runs | elapsed, ms (min – max) | base, ms | counts | own reported, s | status ≠ 0 |"
+    );
+    println!("|---|---|---|---:|---:|---:|---|---:|---:|");
+    for r in results {
+        let lo = r.runs.iter().map(|x| x.0).fold(f64::INFINITY, f64::min);
+        let hi = r.runs.iter().map(|x| x.0).fold(f64::NEG_INFINITY, f64::max);
+        let counts: Vec<String> = {
+            let mut c: Vec<[u64; 4]> = r.runs.iter().map(|x| x.1.counts).collect();
+            c.dedup();
+            c.iter()
+                .map(|c| {
+                    if r.cell.program.is_test() {
+                        format!("{} / {} / {} / {}", c[0], c[1], c[2], c[3])
+                    } else {
+                        format!("{} / {} / {}", c[0], c[1], c[2])
+                    }
+                })
+                .collect()
+        };
+        println!(
+            "| {} | {} | {} | {} | {} ({} – {}) | {} | {} | {} | {} |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            r.runs.len(),
+            f1(median11(r, |x| x.0)),
+            f1(lo),
+            f1(hi),
+            f1(base_ms(bases, &r.cell)),
+            counts.join("; "),
+            f2(median11(r, |x| x.1.own_s)),
+            r.runs.iter().filter(|x| x.1.status != 0).count()
+        );
+    }
+    println!(
+        "\n**Grid {grid}: the collections** (`gc-log`, its runs per cell; per run the collections by cause — `full` the threshold's, `runner` the test runner's between two tests, `requested` a program's own `RuntimeDiagnostics collectGarbage` or a full actor table — and the time in pauses, medians over the runs; the pause per collection pooled over the runs, min / median / p95 / max; the words copied per collection, live after it, min / median / max; the threshold first and last, medians; the words carved between two collections, median and max, pooled).\n"
+    );
+    println!(
+        "| program | executor | heap | log runs | collections: full / runner / requested | pause, ms: min / median / p95 / max | time in pauses, ms | live after (copied), MiB: min / median / max | threshold first → last, MiB | carved between, MiB: median / max |"
+    );
+    println!("|---|---|---|---:|---|---|---:|---|---|---|");
+    let pooled = |r: &Result11| -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let mut pauses = Vec::new();
+        let mut copied = Vec::new();
+        let mut between = Vec::new();
+        for (_, _, recs) in &r.log_runs {
+            for x in recs {
+                pauses.push(x.pause_ns / 1e6);
+                copied.push(x.copied_words * WORD_MIB);
+            }
+            for w in recs.windows(2) {
+                between.push((w[1].used_words - w[0].to_top_words) * WORD_MIB);
+            }
+        }
+        for v in [&mut pauses, &mut copied, &mut between] {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        (pauses, copied, between)
+    };
+    for r in results.iter().chain(bases.iter()) {
+        if r.log_runs.is_empty() {
+            continue;
+        }
+        let (pauses, copied, between) = pooled(r);
+        let by = |cause: &str| {
+            median(
+                &mut r
+                    .log_runs
+                    .iter()
+                    .map(|(_, _, recs)| recs.iter().filter(|x| x.cause == cause).count() as f64)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let first_last = |first: bool| {
+            median(
+                &mut r
+                    .log_runs
+                    .iter()
+                    .filter_map(|(_, _, recs)| {
+                        if first { recs.first() } else { recs.last() }
+                            .map(|x| x.threshold_words * WORD_MIB)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        println!(
+            "| {} | {} | {} | {} | {} / {} / {} | {} / {} / {} / {} | {} | {} / {} / {} | {} → {} | {} / {} |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            r.log_runs.len(),
+            by("full"),
+            by("runner"),
+            by("requested"),
+            f2(pauses.first().copied().unwrap_or(f64::NAN)),
+            f2(quantile(&pauses, 0.5)),
+            f2(quantile(&pauses, 0.95)),
+            f2(pauses.last().copied().unwrap_or(f64::NAN)),
+            f1(pauses11(r)),
+            f1(copied.first().copied().unwrap_or(f64::NAN)),
+            f1(quantile(&copied, 0.5)),
+            f1(copied.last().copied().unwrap_or(f64::NAN)),
+            f1(first_last(true)),
+            f1(first_last(false)),
+            f1(quantile(&between, 0.5)),
+            f1(between.last().copied().unwrap_or(f64::NAN)),
+        );
+    }
+    println!(
+        "\n**Grid {grid}: derived: the mutator's own time** = the timed runs' median elapsed − the base's median elapsed (start-up and image load) − the `gc-log` runs' median time in pauses, two builds' medians combined; the pauses' share of elapsed less the base. `test`'s and `verify`'s own start-up beyond `run`'s (the runner's enumeration, the corpus's recompilation and comparison before the fixpoint) stays inside.\n"
+    );
+    println!(
+        "| program | executor | heap | elapsed − base, ms | time in pauses, ms | mutator's own, ms (derived) | pauses' share of elapsed − base |"
+    );
+    println!("|---|---|---|---:|---:|---:|---:|");
+    for r in results {
+        let net = median11(r, |x| x.0) - base_ms(bases, &r.cell);
+        let p = pauses11(r);
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} % |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            f1(net),
+            f1(p),
+            f1(net - p),
+            f1(p / net * 100.0)
+        );
+    }
+}
+
+/// A census report's counters for rung 11: [`parse_census`]'s, and also the named lines (`cstore`,
+/// `calloc`, slice WS-P8.0d), the steps by mode (`steps mode=…`) and the `outside` row's counters
+/// (`op name=outside`: the accesses outside any interpreter step), each under its text.
+fn parse_census11(text: &str) -> std::collections::BTreeMap<String, f64> {
+    let mut counts = parse_census(text);
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        match fields.get(1) {
+            Some(&("cstore" | "calloc" | "steps")) => {
+                if let Some((n, rest)) = fields.split_last()
+                    && let Some(n) = n.strip_prefix("n=").and_then(|v| v.parse::<f64>().ok())
+                {
+                    *counts.entry(rest[1..].join(" ")).or_insert(0.0) += n;
+                }
+            }
+            Some(&"op") if fields.get(2) == Some(&"name=outside") => {
+                for f in &fields[3..] {
+                    if let Some((k, v)) = f.split_once('=')
+                        && let Ok(v) = v.parse::<f64>()
+                    {
+                        counts.insert(format!("outside {k}"), v);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    counts
+}
+
+/// One cell's census: the command's counters less the base's under the same executor and heap
+/// (labelled so), and the failing tests of the census run.
+struct Census11 {
+    cell: Cell11,
+    counts: std::collections::BTreeMap<String, f64>,
+    base: std::collections::BTreeMap<String, f64>,
+    elapsed_s: f64,
+    outcome: Outcome11,
+}
+
+impl Census11 {
+    fn get(&self, key: &str) -> f64 {
+        self.counts.get(key).copied().unwrap_or(0.0)
+    }
+
+    fn sum(&self, prefix: &str, filter: impl Fn(&str) -> bool) -> f64 {
+        self.counts
+            .iter()
+            .filter(|(k, _)| k.starts_with(prefix) && filter(k))
+            .map(|(_, v)| v)
+            .sum()
+    }
+}
+
+/// Runs the census binary over every cell and over each cell's base (untimed: no quiet machine
+/// needed, never inside a hold); `test` with a per-test limit of [`RUNG11_CENSUS_TIMEOUT`] s.
+fn rung11_census(
+    census: &Path,
+    cli: &Cli,
+    corpus: &Path,
+    cells: &[Cell11],
+    scratch: &Path,
+) -> Vec<Census11> {
+    std::fs::create_dir_all(scratch).expect("the census scratch directory");
+    let file = scratch.join("rung11.census");
+    let run = |cell: &Cell11| {
+        let _ = std::fs::remove_file(&file);
+        let extra: &[&str] = if cell.program.is_test() {
+            &["--timeout", RUNG11_CENSUS_TIMEOUT]
+        } else {
+            &[]
+        };
+        let (ms, o) = run11(
+            census,
+            &cli.image,
+            corpus,
+            cell,
+            extra,
+            Some(("MANYTALK_GC_CENSUS", &file)),
+        );
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        (ms, o, parse_census11(&text))
+    };
+    let mut bases: Vec<(Cell11, std::collections::BTreeMap<String, f64>)> = Vec::new();
+    let mut rows = Vec::new();
+    for cell in cells {
+        if !bases.iter().any(|(b, _)| *b == cell.base()) {
+            let (_, _, counts) = run(&cell.base());
+            for (k, v) in &counts {
+                println!("census11: {} | {k} | {v}", cell.base().key());
+            }
+            bases.push((cell.base(), counts));
+        }
+        let base = bases
+            .iter()
+            .find(|(b, _)| *b == cell.base())
+            .map(|(_, c)| c.clone())
+            .unwrap_or_default();
+        let (ms, o, full) = run(cell);
+        let mut counts = std::collections::BTreeMap::new();
+        for k in full.keys().chain(base.keys()) {
+            let d = full.get(k).copied().unwrap_or(0.0) - base.get(k).copied().unwrap_or(0.0);
+            if d != 0.0 {
+                counts.insert(k.clone(), d);
+            }
+        }
+        println!(
+            "census11run: {} | elapsed_ms {ms:.0} status {} counts {} {} {} {}",
+            cell.key(),
+            o.status,
+            o.counts[0],
+            o.counts[1],
+            o.counts[2],
+            o.counts[3]
+        );
+        for name in &o.failing {
+            println!("fail11: {} | gc-census | run 0 | {name}", cell.key());
+        }
+        for (k, v) in &counts {
+            println!("census11: {} | {k} | {v}", cell.key());
+        }
+        rows.push(Census11 {
+            cell: cell.clone(),
+            counts,
+            base,
+            elapsed_s: ms / 1e3,
+            outcome: o,
+        });
+    }
+    let _ = std::fs::remove_file(&file);
+    rows
+}
+
+/// The timed outputs' medians per cell key (`raw11:` and `logrun11:` lines of earlier runs of this
+/// section): `key → (elapsed ms, time in pauses ms)`, and the failing tests per key and build.
+type Timed11 = (
+    std::collections::HashMap<String, (f64, f64)>,
+    std::collections::BTreeMap<(String, String), std::collections::BTreeSet<String>>,
+);
+
+fn timed11(files: &str) -> Timed11 {
+    let mut elapsed: std::collections::HashMap<String, Vec<f64>> = Default::default();
+    let mut pauses: std::collections::HashMap<String, Vec<f64>> = Default::default();
+    let mut failing: std::collections::BTreeMap<
+        (String, String),
+        std::collections::BTreeSet<String>,
+    > = Default::default();
+    let field = |s: &str, key: &str| -> Option<f64> {
+        let w: Vec<&str> = s.split_whitespace().collect();
+        w.iter()
+            .position(|x| *x == key)
+            .and_then(|i| w.get(i + 1))
+            .and_then(|v| v.parse().ok())
+    };
+    for file in files.split(',') {
+        let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("--timed {file}: {e}"));
+        for line in text.lines() {
+            let parts: Vec<&str> = line.splitn(2, ": ").collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let fields: Vec<&str> = parts[1].split(" | ").collect();
+            match parts[0] {
+                "raw11" if fields.len() >= 3 => {
+                    if let Some(ms) = field(fields[2], "elapsed_ms") {
+                        elapsed.entry(fields[0].to_string()).or_default().push(ms);
+                    }
+                }
+                "logrun11" if fields.len() >= 3 => {
+                    if let Some(us) = field(fields[2], "pause_us") {
+                        pauses
+                            .entry(fields[0].to_string())
+                            .or_default()
+                            .push(us / 1e3);
+                    }
+                }
+                "fail11" if fields.len() >= 4 => {
+                    failing
+                        .entry((fields[0].to_string(), fields[1].to_string()))
+                        .or_default()
+                        .insert(fields[3].to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    let keys: std::collections::BTreeSet<String> =
+        elapsed.keys().chain(pauses.keys()).cloned().collect();
+    let medians = keys
+        .into_iter()
+        .map(|k| {
+            let e = elapsed.get_mut(&k).map_or(f64::NAN, |v| median(v));
+            let p = pauses.get_mut(&k).map_or(f64::NAN, |v| median(v));
+            (k, (e, p))
+        })
+        .collect();
+    (medians, failing)
+}
+
+/// The mutator's own time of `cell` in s, derived from the timed outputs (elapsed − base −
+/// pauses), and its time in pauses in ms.
+fn own11(timed: &Timed11, cell: &Cell11) -> Option<(f64, f64)> {
+    let &(elapsed, pauses) = timed.0.get(&cell.key())?;
+    let &(base, _) = timed.0.get(&cell.base().key())?;
+    let own = (elapsed - base - pauses) / 1e3;
+    (own > 0.0).then_some((own, pauses))
+}
+
+/// The class of a named store line (`cstore init=… holder=NAME …`), or `""`.
+fn named_holder(key: &str) -> &str {
+    key.split_whitespace()
+        .find_map(|f| f.strip_prefix("holder="))
+        .unwrap_or("")
+}
+
+/// Rung 11's census tables, per program and never aggregated (ADR-031 I.2; the brief of slice
+/// WS-P8.0d): the counts and rates; the stores a barrier sees, into a `Context` apart; the top
+/// holder classes by stores and the top classes by words allocated, the rest summed; with the
+/// timed outputs, E step 3's derived figure.
+fn rung11_census_tables(grid: &str, rows: &[Census11], timed: Option<&Timed11>) {
+    let top: usize = 10;
+    println!(
+        "\n**Grid {grid}: the census per program** (counts of the command less the base's, `run --eval nil` under the same executor and heap, labelled so; per step; and per second of the mutator's own time where the timed outputs give it, derived). Stores: of an oop slot, those a barrier sees; initialising ones apart; loads: of an oop slot, references (`nil` included) among them; units: byte and word accesses. `outside`: the accesses outside any interpreter step (the runner's, the fixpoint's report's and the session's own, in Rust), part of the counts.\n"
+    );
+    println!(
+        "| program | executor | heap | census run, s | steps (by mode) | stores (ref) | initialising | loads (ref) | units | objects | words | stores/step | loads/step | objects/step | words/step | mutator's own, s (derived) | stores/s | objects/s | words/s | outside: loads / stores / objects |"
+    );
+    println!(
+        "|---|---|---|---:|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"
+    );
+    for r in rows {
+        let steps = r.get("steps");
+        let modes: Vec<String> = r
+            .counts
+            .iter()
+            .filter(|(k, _)| k.starts_with("steps mode="))
+            .map(|(k, v)| format!("{} {}", k.trim_start_matches("steps mode="), *v as i64))
+            .collect();
+        let own = timed.and_then(|t| own11(t, &r.cell)).map(|x| x.0);
+        let per_s = |x: f64| own.map_or("-".to_string(), |s| format!("{:.3e}", x / s));
+        println!(
+            "| {} | {} | {} | {} | {} ({}) | {} ({}) | {} | {} ({}) | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} / {} / {} |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            f1(r.elapsed_s),
+            steps as i64,
+            modes.join(", "),
+            r.get("stores") as i64,
+            r.get("refstores") as i64,
+            r.get("initstores") as i64,
+            r.get("loads") as i64,
+            r.get("refloads") as i64,
+            r.get("units") as i64,
+            r.get("objects") as i64,
+            r.get("words") as i64,
+            format_args!("{:.5}", r.get("stores") / steps),
+            format_args!("{:.4}", r.get("loads") / steps),
+            format_args!("{:.5}", r.get("objects") / steps),
+            format_args!("{:.4}", r.get("words") / steps),
+            own.map_or("-".to_string(), f3),
+            per_s(r.get("stores")),
+            per_s(r.get("objects")),
+            per_s(r.get("words")),
+            r.get("outside loads") as i64,
+            r.get("outside stores") as i64,
+            r.get("outside objects") as i64,
+        );
+    }
+    println!(
+        "\nThe base's census (`run --eval nil` under the row's executor and heap), subtracted from each row above:\n"
+    );
+    println!(
+        "| program | executor | heap | base: steps | stores | initialising | loads | objects | words |"
+    );
+    println!("|---|---|---|---:|---:|---:|---:|---:|---:|");
+    for r in rows {
+        let b = |k: &str| r.base.get(k).copied().unwrap_or(0.0) as i64;
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            b("steps"),
+            b("stores"),
+            b("initstores"),
+            b("loads"),
+            b("objects"),
+            b("words")
+        );
+    }
+    println!(
+        "\n**Grid {grid}: the stores a barrier sees into a `Context` and elsewhere** (the kind lines' class axis; the holder's age at the store; the word overwritten: immediate / `nil` / reference; counts, and the share of every store a barrier sees). Initialising stores apart, by the holder's class axis.\n"
+    );
+    println!(
+        "| program | executor | heap | stores | into a `Context`: old / young (share) | its old word: imm / nil / ref | into a `BlockClosure` | elsewhere: old / young | elsewhere, old word: imm / nil / null / ref | initialising: `Context` / `BlockClosure` / other |"
+    );
+    println!("|---|---|---|---:|---|---|---:|---|---|---|");
+    for r in rows {
+        let seen = |k: &str| k.contains(" init=0 ");
+        let init = |k: &str| k.contains(" init=1 ");
+        let count = |f: &dyn Fn(&str) -> bool| r.sum("store ", |k| f(k)) as i64;
+        let ctx = |k: &str| holder_class(k) == "Context";
+        let other = |k: &str| holder_class(k) == "other";
+        let stores = r.get("stores");
+        let into = count(&|k| seen(k) && ctx(k));
+        println!(
+            "| {} | {} | {} | {} | {} / {} ({} %) | {} / {} / {} | {} | {} / {} | {} / {} / {} / {} | {} / {} / {} |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            stores as i64,
+            count(&|k| seen(k) && ctx(k) && holder_age(k) == "old"),
+            count(&|k| seen(k) && ctx(k) && holder_age(k) == "young"),
+            f1(into as f64 / stores * 100.0),
+            count(&|k| seen(k) && ctx(k) && k.ends_with(" old=imm")),
+            count(&|k| seen(k) && ctx(k) && k.ends_with(" old=nil")),
+            count(&|k| seen(k) && ctx(k) && k.ends_with(" old=ref")),
+            count(&|k| seen(k) && holder_class(k) == "BlockClosure"),
+            count(&|k| seen(k) && other(k) && holder_age(k) == "old"),
+            count(&|k| seen(k) && other(k) && holder_age(k) == "young"),
+            count(&|k| seen(k) && other(k) && k.ends_with(" old=imm")),
+            count(&|k| seen(k) && other(k) && k.ends_with(" old=nil")),
+            count(&|k| seen(k) && other(k) && k.ends_with(" old=null")),
+            count(&|k| seen(k) && other(k) && k.ends_with(" old=ref")),
+            count(&|k| init(k) && ctx(k)),
+            count(&|k| init(k) && holder_class(k) == "BlockClosure"),
+            count(&|k| init(k) && other(k)),
+        );
+    }
+    for r in rows {
+        // The top holder classes by the stores a barrier sees (the named lines).
+        let mut by_holder: std::collections::BTreeMap<String, [f64; 4]> = Default::default();
+        for (k, v) in r.counts.iter().filter(|(k, _)| k.starts_with("cstore ")) {
+            let e = by_holder.entry(named_holder(k).to_string()).or_default();
+            if k.contains(" init=1 ") {
+                e[3] += v;
+                continue;
+            }
+            e[0] += v;
+            if k.contains(" age=young ") {
+                e[1] += v;
+            }
+            if k.ends_with(" old=ref") {
+                e[2] += v;
+            }
+        }
+        let mut ranked: Vec<(String, [f64; 4])> = by_holder.into_iter().collect();
+        ranked.sort_by(|a, b| {
+            b.1[0]
+                .partial_cmp(&a.1[0])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let total: f64 = ranked.iter().map(|x| x.1[0]).sum();
+        let own = timed.and_then(|t| own11(t, &r.cell)).map(|x| x.0);
+        println!(
+            "\n**Grid {grid}, {} ({}, {}): the holder classes by the stores a barrier sees** (the named lines; the first {top}, the rest summed; young: the holder allocated since the last collection; over a reference: the word overwritten; initialising stores beside, not in the stores).\n",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap()
+        );
+        println!(
+            "| holder class | stores | share | per step | per s of the mutator's own (derived) | young | over a reference | initialising |"
+        );
+        println!("|---|---:|---:|---:|---:|---:|---:|---:|");
+        let steps = r.get("steps");
+        let line = |name: &str, v: [f64; 4]| {
+            println!(
+                "| {name} | {} | {} % | {} | {} | {} | {} | {} |",
+                v[0] as i64,
+                f1(v[0] / total * 100.0),
+                format_args!("{:.6}", v[0] / steps),
+                own.map_or("-".to_string(), |s| format!("{:.3e}", v[0] / s)),
+                v[1] as i64,
+                v[2] as i64,
+                v[3] as i64
+            );
+        };
+        let mut rest = [0.0; 4];
+        for (i, (name, v)) in ranked.iter().enumerate() {
+            if i < top {
+                line(&format!("`{name}`"), *v);
+            } else {
+                for j in 0..4 {
+                    rest[j] += v[j];
+                }
+            }
+        }
+        if ranked.len() > top {
+            line(&format!("the other {} classes", ranked.len() - top), rest);
+        }
+        // The top classes by words allocated.
+        let mut by_class: std::collections::BTreeMap<String, [f64; 2]> = Default::default();
+        for (k, v) in r.counts.iter().filter(|(k, _)| k.starts_with("calloc ")) {
+            let class = k
+                .split_whitespace()
+                .find_map(|f| f.strip_prefix("class="))
+                .unwrap_or("");
+            let e = by_class.entry(class.to_string()).or_default();
+            if k.ends_with("what=words") {
+                e[1] += v;
+            } else {
+                e[0] += v;
+            }
+        }
+        let mut ranked: Vec<(String, [f64; 2])> = by_class.into_iter().collect();
+        ranked.sort_by(|a, b| {
+            b.1[1]
+                .partial_cmp(&a.1[1])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let words: f64 = ranked.iter().map(|x| x.1[1]).sum();
+        println!(
+            "\n**Grid {grid}, {} ({}, {}): the classes by words allocated** (the named lines; the first {top}, the rest summed; headers included).\n",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap()
+        );
+        println!(
+            "| class | objects | words | share of words | words per step | words per s of the mutator's own (derived) |"
+        );
+        println!("|---|---:|---:|---:|---:|---:|");
+        let line = |name: &str, v: [f64; 2]| {
+            println!(
+                "| {name} | {} | {} | {} % | {} | {} |",
+                v[0] as i64,
+                v[1] as i64,
+                f1(v[1] / words * 100.0),
+                format_args!("{:.5}", v[1] / steps),
+                own.map_or("-".to_string(), |s| format!("{:.3e}", v[1] / s))
+            );
+        };
+        let mut rest = [0.0; 2];
+        for (i, (name, v)) in ranked.iter().enumerate() {
+            if i < top {
+                line(&format!("`{name}`"), *v);
+            } else {
+                rest[0] += v[0];
+                rest[1] += v[1];
+            }
+        }
+        if ranked.len() > top {
+            line(&format!("the other {} classes", ranked.len() - top), rest);
+        }
+    }
+    let Some(timed) = timed else {
+        println!(
+            "\n_no `--timed FILE[,FILE]`: E step 3's derived figure and the per-second rates need the timed outputs._"
+        );
+        return;
+    };
+    println!(
+        "\n**Grid {grid}: derived: the census's rate × the spike's tight-loop cost per operation; the spike's cheap forms are not resolved in an interpreter (WS-P8.3, section 9).** µs of barrier time per second of the mutator's own time (derived: the timed runs' median elapsed − the base's − the `gc-log` runs' time in pauses), each state as if every store (or access) were in it; the stores are those a barrier sees (initialising ones apart); C counts every load and store of an oop slot and the byte and word accesses (headers not counted). Beside it the program's time in pauses per second of the mutator's own time. Per program, never blended.\n"
+    );
+    let header: Vec<&str> = SPIKE_FORMS.iter().map(|f| f.0).collect();
+    println!(
+        "| program | executor | heap | mutator's own, s | pauses, ms per s | stores/s | loads/s | units/s | {} | F set, by the census's old words (imm/nil `f-imm`, ref `f-rec`) | K, by the census's holders (own `k-l1`, else `k-global`; escape not tracked) | stores into a `Context`/s | K, ADR-030 D.1's routing (a store into a `Context` `k-l1`, every other `k-global`) |",
+        header.join(" | ")
+    );
+    println!(
+        "|---|---|---|---:|---:|---:|---:|---:|{}---:|---:|---:|---:|",
+        "---:|".repeat(SPIKE_FORMS.len())
+    );
+    for r in rows {
+        let Some((secs, pause_ms)) = own11(timed, &r.cell) else {
+            println!(
+                "| {} | {} | {} | (no timed row) |",
+                r.cell.program.shown(),
+                executor(r.cell.workers),
+                r.cell.heap()
+            );
+            continue;
+        };
+        let stores = r.get("stores") / secs;
+        let loads = r.get("loads") / secs;
+        let unit_loads = r.sum("unit access=load", |_| true) / secs;
+        let unit_stores = r.sum("unit access=store", |_| true) / secs;
+        let cells: Vec<String> = SPIKE_FORMS
+            .iter()
+            .map(|&(name, per_store, per_load)| {
+                let ns = if name.starts_with('C') {
+                    (stores + unit_stores) * per_store + (loads + unit_loads) * per_load
+                } else {
+                    stores * per_store
+                };
+                f1(ns / 1e3)
+            })
+            .collect();
+        let seen = |k: &str| k.contains(" init=0 ");
+        let old_ref = r.sum("store ", |k| seen(k) && k.ends_with(" old=ref")) / secs;
+        let own = r.sum("store ", |k| seen(k) && k.contains(" holder=own/")) / secs;
+        let by_old = old_ref * 3.165 + (stores - old_ref) * 0.874;
+        let by_holder = own * 0.155 + (stores - own) * 0.863;
+        let into_context = r.sum("store ", |k| seen(k) && holder_class(k) == "Context") / secs;
+        let by_routing = into_context * 0.155 + (stores - into_context) * 0.863;
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            f3(secs),
+            f1(pause_ms / secs),
+            format_args!("{:.3e}", stores),
+            format_args!("{:.3e}", loads),
+            format_args!("{:.3e}", unit_loads + unit_stores),
+            cells.join(" | "),
+            f1(by_old / 1e3),
+            f1(by_holder / 1e3),
+            format_args!("{:.3e}", into_context),
+            f1(by_routing / 1e3)
+        );
+    }
+    // The failing tests per build: the shipped and `gc-log` runs (from the timed outputs) and
+    // the census run, where they differ the census and the timing do not read the same program.
+    println!(
+        "\n**Grid {grid}: the failing tests per build** (`FAIL` or `ERROR` in any run; the shipped and `gc-log` runs from the timed outputs, the census run here).\n"
+    );
+    println!("| program | executor | heap | shipped | gc-log | gc-census |");
+    println!("|---|---|---|---|---|---|");
+    for r in rows.iter().filter(|r| r.cell.program.is_test()) {
+        let names = |build: &str| -> String {
+            let set: Vec<String> = if build == "gc-census" {
+                r.outcome.failing.clone()
+            } else {
+                timed
+                    .1
+                    .get(&(r.cell.key(), build.to_string()))
+                    .map(|s| s.iter().cloned().collect())
+                    .unwrap_or_default()
+            };
+            if set.is_empty() {
+                "none".to_string()
+            } else {
+                set.iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        println!(
+            "| {} | {} | {} | {} | {} | {} |",
+            r.cell.program.shown(),
+            executor(r.cell.workers),
+            r.cell.heap(),
+            names("shipped"),
+            names("gc-log"),
+            names("gc-census")
+        );
+    }
+}
+
+/// Rung 11's first part, real code (ADR-031 H row 11; slice WS-P8.0d): `--grid a11,b11` with
+/// `--classes A,B,C,D,E` (T1 to T5) and `--corpus DIR` (the image's corpus, for `verify`);
+/// `--choose11 on` applies T1 to T5's rule and prints the five.
+fn rung11(cli: &Cli, args: &Args, scratch: &Path) {
+    if args.option("choose11").is_some_and(|v| v != "off") {
+        rung11_choose(cli, scratch);
+        return;
+    }
+    let classes: Vec<String> = args
+        .option("classes")
+        .map(|l| l.split(',').map(str::to_string).collect())
+        .unwrap_or_default();
+    let (a, b) = rung11_cells(args, &classes);
+    if a.is_empty() && b.is_empty() {
+        return;
+    }
+    let corpus = PathBuf::from(args.option("corpus").unwrap_or("corpus"));
+    let log_binary = args.option("manytalk-log").map(Path::new);
+    let census_binary = args.option("manytalk-census").map(Path::new);
+    let census_only = args.option("census-only").is_some_and(|v| v != "off");
+    let timed = args.option("timed").map(timed11);
+    println!(
+        "\nRung 11's programs: S `test --seed 1`; T1 to T5 `test --seed 1 --filter .CLASS>>` for {}; F `verify CORPUS IMG --fixpoint`; F1 the same with `--package {RUNG11_PACKAGE}`; the base `run --eval nil`. Corpus {}.",
+        if classes.is_empty() {
+            "(no `--classes`: none)".to_string()
+        } else {
+            classes.join(", ")
+        },
+        corpus.display()
+    );
+    for (name, cells) in [("A11", &a), ("B11", &b)] {
+        if cells.is_empty() {
+            continue;
+        }
+        if !census_only {
+            let (results, bases, brackets, br) =
+                rung11_measure(cli, &corpus, log_binary, cells, args, scratch);
+            rung11_tables(name, &results, &bases);
+            print_brackets(&brackets, &br);
+        }
+        if let Some(census) = census_binary {
+            let rows = rung11_census(census, cli, &corpus, cells, scratch);
+            rung11_census_tables(name, &rows, timed.as_ref());
         }
     }
 }

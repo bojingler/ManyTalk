@@ -52,17 +52,31 @@
 //! needs ADR-030 D.2's escape tracking and its routing (D.1), neither of which this census
 //! simulates; its one exception to the global route, a `Context` (D.1), the class axis tells apart.
 //!
+//! # Every class by name (slice WS-P8.0d; ADR-031 I.2, H row 11)
+//!
+//! Real code stores into many classes, which `other` would hide. Beside the kind lines, whose class
+//! axis stays `Context`, `BlockClosure` or `other`, the census counts the stores a barrier sees
+//! and the initialising ones by the **holder's class**, its age, the **value's class** (for a
+//! reference other than `nil`; else the word's class, `imm`, `nil`, `null`) and the word
+//! overwritten, and the objects and words allocated by **class**, each class by its index. A name
+//! is read once, when the census first meets the class, from the class table's name Symbol
+//! (`ClassRecord::name_symbol`, its bytes through the bulk view, which no hook counts) and kept for
+//! the report; a class whose record has no name yet, or met inside a settlement zone (where the
+//! read would allocate), is asked again at its next meeting, and one never named is reported as
+//! `class#N`. A metaclass's name is `Foo class` in the image; a report
+//! writes every space of a name as `_` (`Foo_class`), so that its fields still split on spaces.
+//!
 //! The default build compiles none of this: every hook is `#[cfg(feature = "gc-census")]`, and the
 //! machine code of a build without it is byte for byte main's (`__TEXT,__text`, ADR-029 H.3's
 //! check, slice WS-P8.1a's notes).
 
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
-use mt_core::{Oop, OopKind};
+use mt_core::{Format, Oop, OopKind};
 
 use crate::SharedHeap;
 
@@ -287,6 +301,17 @@ impl Path {
     }
 }
 
+/// What a named line says a store's value is (slice WS-P8.0d): a heap object of a class, by its
+/// index, or a word that is none — an immediate, `nil`, the null word, a reference the active space
+/// does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Named {
+    /// A reference other than `nil` to a heap object of this class index.
+    Class(u32),
+    /// Any other word, by its class.
+    Word(Word),
+}
+
 /// What a per-instruction counter counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum What {
@@ -357,6 +382,20 @@ enum Key {
         words: bool,
     },
     CasFailed,
+    /// A store by class (slice WS-P8.0d): initialising or not, the holder's class index (or
+    /// [`NO_CLASS`]) and age, the value's class or word, the word overwritten.
+    NamedStore {
+        init: bool,
+        holder: u32,
+        young: bool,
+        value: Named,
+        old: Word,
+    },
+    /// Objects (`words` false) or words allocated, by class index (slice WS-P8.0d).
+    NamedAlloc {
+        class: u32,
+        words: bool,
+    },
 }
 
 /// What the thread is doing: the step it runs, if any.
@@ -385,16 +424,73 @@ const OUTSIDE: Ctx = Ctx {
 
 type Counts = HashMap<Key, u64>;
 
+/// The keys a thread's table holds before it grows (slice WS-P8.0d): more than a whole suite's
+/// run meets on one thread.
+const COUNTS_CAPACITY: usize = 1 << 15;
+
 /// Every thread's counters, summed by the report.
 static BLOCKS: Mutex<Vec<Arc<Mutex<Counts>>>> = Mutex::new(Vec::new());
 
 thread_local! {
     static CTX: Cell<Ctx> = const { Cell::new(OUTSIDE) };
     static COUNTS: Arc<Mutex<Counts>> = {
-        let block = Arc::new(Mutex::new(Counts::new()));
+        // Room for every key a thread meets, reserved before its first count (slice WS-P8.0d): a
+        // count inside a settlement zone (a `NoAllocZone`, §27.6.8) must not grow the table, which
+        // a debug build's allocator refuses there.
+        let block = Arc::new(Mutex::new(Counts::with_capacity(COUNTS_CAPACITY)));
         lock(&BLOCKS).push(Arc::clone(&block));
         block
     };
+    /// The class indices whose names [`NAMES`] holds, as this thread knows (slice WS-P8.0d), so
+    /// that a class met again takes no lock.
+    static NAMED: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
+}
+
+/// Every class's name the census has met, by class index (slice WS-P8.0d; the module's
+/// documentation, "Every class by name").
+static NAMES: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+
+/// Notes the name of class index `index` when the census first meets it ([`NAMES`]): read from
+/// the class table's name Symbol, through no counted accessor. A class whose record has no name
+/// yet, or met inside a settlement zone (a `NoAllocZone`, §27.6.8, where reading it would allocate
+/// and a debug build's allocator refuses), is asked again at its next meeting.
+fn note_name(heap: &SharedHeap, index: u32) {
+    if index == NO_CLASS
+        || mt_core::no_alloc::is_active()
+        || NAMED.with(|n| n.borrow().contains(&index))
+    {
+        return;
+    }
+    let mut names = lock(&NAMES);
+    let names = names.get_or_insert_with(HashMap::new);
+    if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(index) {
+        let Some(name) = read_name(heap, index) else {
+            return;
+        };
+        entry.insert(name);
+    }
+    NAMED.with(|n| n.borrow_mut().insert(index));
+}
+
+/// The name of class index `index` from its record's name Symbol, every space written `_`; `None`
+/// when the record or its name is missing (a class being defined).
+fn read_name(heap: &SharedHeap, index: u32) -> Option<String> {
+    let record = heap.classes().get(mt_core::ClassIndex::new(index)?)?;
+    let symbol = record.name_symbol;
+    (heap.contains(symbol) && heap.format(symbol) == Format::Bytes)
+        .then(|| String::from_utf8_lossy(heap.bytes(symbol)).replace(' ', "_"))
+}
+
+/// The report's text of class index `index`: its name, `class#N` when it was never named, `-` for
+/// none.
+fn name_text(names: &HashMap<u32, String>, index: u32) -> String {
+    if index == NO_CLASS {
+        return "-".to_string();
+    }
+    names
+        .get(&index)
+        .cloned()
+        .unwrap_or_else(|| format!("class#{index}"))
 }
 
 /// Operation ids: one per step, never 0.
@@ -552,9 +648,11 @@ pub(crate) fn store(heap: &SharedHeap, holder: Oop, old: Oop, value: Oop, path: 
     if ctx.in_gc {
         return;
     }
+    let holder_index = heap.class_index_of(holder).map_or(NO_CLASS, |c| c.get());
     let (holder, init) = kind_of(heap, &ctx, holder);
     let class = Word::of(heap, value);
     let value_kind = value_kind(heap, &ctx, value, class);
+    let old = Word::of(heap, old);
     bump(
         Key::Store {
             path,
@@ -562,7 +660,26 @@ pub(crate) fn store(heap: &SharedHeap, holder: Oop, old: Oop, value: Oop, path: 
             holder,
             value: class,
             value_kind,
-            old: Word::of(heap, old),
+            old,
+        },
+        1,
+    );
+    // Slice WS-P8.0d: the same store by the holder's class and the value's.
+    let named = if value_kind.is_some() {
+        let index = heap.class_index(value).get();
+        note_name(heap, index);
+        Named::Class(index)
+    } else {
+        Named::Word(class)
+    };
+    note_name(heap, holder_index);
+    bump(
+        Key::NamedStore {
+            init,
+            holder: holder_index,
+            young: holder.young,
+            value: named,
+            old,
         },
         1,
     );
@@ -596,13 +713,29 @@ pub(crate) fn unit(heap: &SharedHeap, holder: Oop, store: bool) {
     bump_op(&ctx, What::Units, 1);
 }
 
-/// An object of `words` words of class index `class` allocated at `oop` by a mutator.
+/// An object of `words` words of class index `class` allocated at `oop` by a mutator of `heap`.
 #[inline(never)]
-pub(crate) fn allocated(oop: Oop, words: usize, class: mt_core::ClassIndex) {
+pub(crate) fn allocated(heap: &SharedHeap, oop: Oop, words: usize, class: mt_core::ClassIndex) {
     let ctx = CTX.with(Cell::get);
     if ctx.in_gc {
         return;
     }
+    // Slice WS-P8.0d: by the class's index, named.
+    note_name(heap, class.get());
+    bump(
+        Key::NamedAlloc {
+            class: class.get(),
+            words: false,
+        },
+        1,
+    );
+    bump(
+        Key::NamedAlloc {
+            class: class.get(),
+            words: true,
+        },
+        words as u64,
+    );
     let class = class_by_index(class.get());
     bump(
         Key::Alloc {
@@ -735,11 +868,15 @@ fn totals() -> Counts {
 /// `steps mode=…`, `op name=… steps=… loads=… …`, `load path=… holder=… value=… n=…`,
 /// `store path=… init=… holder=… value=… vkind=… old=… n=…`, `unit access=… holder=… n=…`,
 /// since slice WS-P8.0c `alloc class=… what=objects|words n=…` (the allocations by the class
-/// axis), `cas-failed n=…` — and last `totals steps=… loads=… refloads=… stores=… refstores=…
-/// initstores=… units=… objects=… words=…`. A kind is `region/age/allocator/class`. Fields split
-/// on spaces.
+/// axis), `cas-failed n=…`, since slice WS-P8.0d the named lines `cstore init=… holder=NAME
+/// age=old|young value=NAME|imm|nil|null|ref old=… n=…` (the stores by the holder's class and the
+/// value's) and `calloc class=NAME what=objects|words n=…` (the allocations by class) — and last
+/// `totals steps=… loads=… refloads=… stores=… refstores=… initstores=… units=… objects=…
+/// words=…`. A kind is `region/age/allocator/class`. Fields split on spaces (a name's spaces are
+/// written `_`).
 pub fn report(label: &str) -> String {
     let counts = totals();
+    let names = lock(&NAMES).clone().unwrap_or_default();
     let mut text = format!("gc-census: command {label}\n");
     let mut keys: Vec<(&Key, &u64)> = counts.iter().filter(|(_, n)| **n != 0).collect();
     keys.sort();
@@ -803,6 +940,28 @@ pub fn report(label: &str) -> String {
                 if *words { "words" } else { "objects" }
             ),
             Key::CasFailed => format!("cas-failed n={n}"),
+            Key::NamedStore {
+                init,
+                holder,
+                young,
+                value,
+                old,
+            } => format!(
+                "cstore init={} holder={} age={} value={} old={} n={n}",
+                u8::from(*init),
+                name_text(&names, *holder),
+                if *young { "young" } else { "old" },
+                match value {
+                    Named::Class(index) => name_text(&names, *index),
+                    Named::Word(word) => word.name().to_string(),
+                },
+                old.name()
+            ),
+            Key::NamedAlloc { class, words } => format!(
+                "calloc class={} what={} n={n}",
+                name_text(&names, *class),
+                if *words { "words" } else { "objects" }
+            ),
             Key::Steps(_) | Key::Op(..) => continue,
         };
         text.push_str("gc-census: ");
