@@ -31595,6 +31595,545 @@ aggregate:
 - **The serial steps**, per collection from the prototype's `gc-log`: the medians of each, and the
   serial time, the pause less its parallel scans.
 
+### The correctness checks, before any timed reading
+
+On the branch, the release machine, outside the holds and untimed. The checks' builds are of commit
+6b2b456b, whose machine code is the measured commit's (51f5bec0's shipped and `gc-log` builds are
+byte for byte 0a74eb6f's, and 0a74eb6f's `__TEXT,__text` is 6b2b456b's: the two commits between
+format the code and move two test helpers' `cfg`):
+
+- **The collector's tests at 1, 4, 8 and 15 copying threads.** `cargo test -p mt-heap` (its unit
+  tests, `properties` and `ephemeron_costs`) under `MANYTALK_GC_THREADS` unset, 1, 4, 8 and 15: all
+  pass. The branch's own test copies a heap of 40 000 objects (sharing, a wide object, byte, word
+  and weak objects, IDs) twice at each thread count and keeps the serial copy's graph (up to
+  isomorphism), its object count, every ID and a sorted partition of chunks. One test failed under
+  the prototype before a fix of the prototype (below, the image save), none after.
+- **`scripts/check.sh` green** on the measured commit 51f5bec0 (2026-11-11 17:42:51 to 18:04:53),
+  the whole image suite under both executors included (1 727 passed, 0 failed, 0 errors, 130
+  skipped, each). Three runs before it failed and were fixed or repeated: at rustfmt (16:52) and at
+  the Windows clippy (17:14, the two test helpers dead on the reservation arm), each fixed by a
+  commit that leaves the binaries' code as it was; and at 17:38:35 (run 3, 51f5bec0) the image suite
+  under `--parallel` at 15 workers failed one test of `Web-Tools`,
+  `ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles`, "Expected 43628 but was 43630" (the
+  turn's pid the actor's record answered against the `lifecycle.actors` row's), every other step and
+  test green. It
+  is not the prototype's: the test alone fails on main's shipped binary (af4a54a6) as on the
+  prototype's, the turn's pid off by two each time, in each of three runs of `manytalk test --image
+  IMG --filter 'ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles' --parallel --workers 15
+  --seeds 1..3000` per build (first failing seeds 714, 115 and 11 on main; 371, 473 and 249 on the
+  prototype); a race of the test against the turns' start under the parallel executor, by its
+  reading, not examined. The test is unchanged (the integrator's ruling: the race is main's and gets
+  a slice of its own); run 4 passed it.
+- **The image suite at every thread count**: S under the reference executor with
+  `MANYTALK_GC_THREADS` 1, 4, 8 and 15, and under `--parallel --workers 8` (both builds): 1 727
+  passed, 0 failed, 0 errors, 130 skipped in every run; F 7 091 methods, 7 978 blocks, 0
+  differences in every run. Under GC stress at 15 workers (`MANYTALK_GC_STRESS=2000`: every 2 000th
+  allocation of a worker collects), the prototype: S 5 174 collections, F 14 493, the same counts
+  and no difference; 5 143 of S's collections and all of F's had all 15 threads.
+- **The knob does what it says**: every collection the measuring build `gc-log` records under
+  `MANYTALK_GC_THREADS=N` names `threads=N` (a collection too short for a spawned thread to join
+  names fewer: F at 4 threads, a few with 3), so the reference executor's deterministic schedule
+  copies with N threads.
+- **The words copied, collection by collection, against the serial collector's same collection.**
+  Under today's threshold rule two builds do not collect the same collections: the to-space's top
+  after a collection includes the tails of its copy chunks, which the parallel copy lays out
+  otherwise (and even at one thread its scan order is not Cheney's), so the next threshold
+  collection falls at another allocation and copies another state of the program. So read (S and F,
+  reference executor, the knob at 1, 4, 8 and 15, against main's `gc-log`): the first 31 (S) and 20
+  (F) collections equal at one thread, the first one or two at 4 to 15, the rest apart. **Aligned**
+  — each build collecting at every 10 000th allocation (`MANYTALK_GC_STRESS=10000`: requested
+  collections at the same allocations, whatever the tails) —: **F's 2 900 collections copy exactly
+  the serial collector's words, every one, at 1, 4, 8 and 15 threads** (5 814 566 444 words in all),
+  as main's two runs agree with each other; **S's first 955 collections equal main's at every thread
+  count**, and from the 956th main's two runs differ from each other (the suite is not deterministic
+  past that point: 194 of its 1 153 collections differ between two runs of main, by −11 691 to
+  +49 422 words), and the prototype's differ from main's as main's own do. **Under the parallel
+  executor** (`--parallel --workers 8`, both builds; the integrator's ask) the collections cannot
+  align: S 148 (main) and 150 (prototype) collections, their causes equal for the first 58, 32 of
+  which copy the same words, the rest within −14 175 to +26 021 words of main's; F 56 and 49
+  collections, none copying main's words (its threshold differs: below). **Rung 10's three heaps**,
+  whose loop collections copy a fixed set, against WS-P8.0e's hand count (churn 19 359 525,
+  72 491 914 and 143 335 098 words, the unchanged form 23 or 24 fewer): every loop collection of
+  the smoke run and of the holds H1 and H2, both builds, every worker count and rule, 2 315 of them,
+  copied exactly the hand-counted words; one more collection, of one `gc-log` run of the prototype
+  (128 MiB held at 256 MiB, 8 workers), fell after the loop had ended — its `Task`'s process gone —
+  and copied 1 629 104 words, the image and the doit: not a loop collection, it is left out of the
+  loop's readings.
+- **Weak references, ephemerons and the symbol table** as the suite tests them: the suite passes
+  under both executors at every thread count above, and `mt-heap`'s weak, ephemeron and symbol
+  tests pass at 1, 4, 8 and 15 threads.
+
+**A departure, the image save's collection kept serial** (the integrator's ruling, 2026-11-11):
+`Heap::save` leads its collection with the serial copy (`gc_par::SerialCopy`), because properties'
+restore test (`restore_at_a_different_base_is_identical_up_to_relocation`) asserts that a saved heap
+and its restored image lay their objects out alike, and the loader's relocation is serial; the test
+failed under `MANYTALK_GC_THREADS=8` before the fix. Only `manytalk build` saves an image; no timed
+cell does.
+
+### Method
+
+The release machine (D39), under the measuring lock and the quiet-window protocol; four holds on
+2026-11-11, each started after 60 s of readings below 5 % total CPU and a floor of ten readings,
+each cell's runs at one worker count — both builds, their order alternating by round — bracketed by
+CPU readings and repeated once when read at 5 % or more. **The integrator's repeat rule, fixed
+before the first hold**: a hold that keeps more than a third of its rounds marked is repeated once
+after the others, the one with fewer kept-marked rounds kept (a tie keeps the repeat), the other
+reported beside it, never mixed in, no further repeats.
+
+| hold | grid | ran | its quiet start after | rounds: repeated / kept marked | readings | worst kept marked run outside its cell's unmarked range | largest median shift if the marked were dropped |
+|---|---|---|---:|---|---|---|---|
+| H1 | P10, today's rule | 18:10:31 to 18:50:38 (40.1 min) | 5.6 min | 120: 14 / 11 | 1.2 to 15.7 % | 174.6 ms (11.1 %), the 128 MiB unchanged control, 15 workers, prototype | 22.9 ms (1.39 %), the 512 MiB unchanged control, 4 workers, prototype |
+| H2 | P10, held | 18:54:46 to 19:34:51 (40.1 min) | 4.1 min | 120: 11 / 11 | 1.2 to 15.6 % | 52.0 ms (3.1 %), the 512 MiB unchanged control at 1 GiB, 8 workers, main | 59.9 ms (3.57 %), the 1 GiB unchanged control at 2 GiB, 4 workers, prototype |
+| H3 | P11, S | 19:39:17 to 20:13:34 (34.3 min) | 4.4 min | 25: 3 / 3 | 1.3 to 11.1 % | 80.6 ms (0.3 %), S at 15 workers, prototype | 45.5 ms (0.16 %), S at 15 workers, main |
+| H4 | P11, F, T1 to T5, F1 | 20:21:43 to 21:08:59 (47.3 min) | 8.2 min | 53: 11 / 9 | 1.2 to 14.7 % | 191.2 ms (0.3 %), F at 1 worker, main | 156.9 ms (0.23 %), F at 1 worker, prototype |
+
+A round is one cell at one worker count, both builds; P10's rounds are read on the mutator's own
+time (elapsed less pauses), P11's on elapsed. No hold kept more than a third of its rounds marked:
+none was repeated. The driver's reading after each hold's command, after its `gc-log` runs, which
+are not bracketed: 5.07 % (H1), 7.36 % (H2), 3.33 % (H3), 6.12 % (H4).
+
+**Binaries**, each built from a `git archive` of its commit in target directories of its own: the
+prototype, branch `ws-p8.5` at 51f5bec0 — `manytalk` (shipped) SHA-256 1f7ebf83…, its measuring
+build `gc-log` 3bb45224…, the bench `gc_costs` d21a3094…, `__TEXT,__text` c478fc87… (SHA-256 of
+`otool -t`'s dump); main af4a54a6 — `manytalk` 0d7a10d9…, `gc-log` 8562f409…, `__TEXT,__text`
+9107d897…, WS-P8.0d's, WS-P8.0e's and WS-P8.2's byte for byte. The image 799cccac…, the same file
+whichever build builds it (WS-P8.0b's to WS-P8.0e's). **Elapsed, collections and time in pauses**:
+rung 10's from the sample's own readings around the loop (`SystemClock monotonicMillis`,
+`RuntimeDiagnostics collections`), rung 11's elapsed the command's wall time; every pause, the words
+each collection copied, the threshold and the prototype's steps and threads from the three `gc-log`
+runs per cell and build, after the timed rounds in the same hold. The smoke run (16:11:26 to
+16:51:49, one run of every cell and build, under the measuring lock and `HOLD`, not held quiet) is
+not a reading; it gave the holds' estimates.
+
+### Grid P10: rung 10's three heaps
+
+**Grid P10: per sample, heap, worker count and build, against 50 ms and 5 % (D92).** The counted
+churn is judged on the prototype's own reading (pass, FAIL); the controls — the unchanged form and
+main's binary — in parentheses. The loop's longest pause from the `gc-log` runs' loop collections
+(the most / the median of the runs' maxima); the time in pauses from the timed runs around the loop
+(median pauses over median elapsed; each run's share for the range); the collections (timed, median)
+and the threshold first → last (`gc-log`, MiB); the setup's requested collection beside, not the
+loop's.
+
+| sample | R, MiB | heap | workers | build | loop collections | threshold first → last, MiB | the loop's longest pause, ms: most / median of maxima | 50 ms | time in pauses, ms / elapsed, ms | share: median (runs' range) | 5 % | setup, not the loop's: ms, median (most) |
+|---|---:|---|---:|---|---:|---|---|---|---|---|---|---|
+| churn | 128 | today's rule | 1 | proto | 8 | 400 → 400 | 60.01 / 60.01 | FAIL | 468.4 / 3496 | 13.4 % (13.0 – 13.5) | FAIL | 48.52 (48.95) |
+| churn | 128 | today's rule | 1 | main | 8 | 400 → 400 | 61.87 / 61.10 | (fail) | 473.7 / 4706 | 10.1 % (9.9 – 10.2) | (fail) | 50.35 (50.65) |
+| churn | 128 | today's rule | 4 | proto | 8 | 401 → 401 | 17.35 / 17.12 | pass | 125.2 / 3215 | 3.9 % (3.8 – 3.9) | pass | 13.31 (13.34) |
+| churn | 128 | today's rule | 4 | main | 8 | 400 → 400 | 63.62 / 61.96 | (fail) | 489.7 / 4715 | 10.4 % (10.3 – 10.4) | (fail) | 50.70 (51.77) |
+| churn | 128 | today's rule | 8 | proto | 8 | 401 → 401 | 10.34 / 9.70 | pass | 70.9 / 3157 | 2.2 % (2.0 – 2.3) | pass | 7.89 (7.99) |
+| churn | 128 | today's rule | 8 | main | 8 | 400 → 400 | 64.27 / 63.51 | (fail) | 483.5 / 4739 | 10.2 % (10.1 – 10.3) | (fail) | 51.91 (52.17) |
+| churn | 128 | today's rule | 15 | proto | 8 | 407 → 407 | 28.84 / 8.99 | pass | 53.4 / 3247 | 1.6 % (1.5 – 1.8) | pass | 6.87 (7.04) |
+| churn | 128 | today's rule | 15 | main | 8 | 400 → 400 | 62.27 / 62.01 | (fail) | 481.0 / 4740 | 10.1 % (10.0 – 10.3) | (fail) | 51.97 (52.01) |
+| unchanged | 128 | today's rule | 1 | proto | 7 | 404 → 404 | 48.85 / 48.71 | (pass) | 332.2 / 1935 | 17.2 % (17.0 – 17.5) | (fail) | 48.82 (49.64) |
+| unchanged | 128 | today's rule | 1 | main | 7 | 400 → 400 | 49.66 / 49.09 | (pass) | 339.9 / 1971 | 17.2 % (16.9 – 17.6) | (fail) | 49.25 (49.93) |
+| unchanged | 128 | today's rule | 4 | proto | 7 | 401 → 401 | 13.05 / 12.82 | (pass) | 88.5 / 1688 | 5.2 % (5.1 – 5.4) | (fail) | 13.16 (13.30) |
+| unchanged | 128 | today's rule | 4 | main | 7 | 400 → 400 | 51.12 / 51.12 | (fail) | 345.4 / 1930 | 17.9 % (17.7 – 18.1) | (fail) | 51.18 (51.98) |
+| unchanged | 128 | today's rule | 8 | proto | 7 | 401 → 401 | 7.43 / 7.31 | (pass) | 50.2 / 1673 | 3.0 % (2.7 – 3.1) | (pass) | 7.61 (7.87) |
+| unchanged | 128 | today's rule | 8 | main | 7 | 400 → 400 | 51.36 / 50.95 | (fail) | 347.0 / 1975 | 17.6 % (17.2 – 18.0) | (fail) | 51.07 (52.07) |
+| unchanged | 128 | today's rule | 15 | proto | 7 | 407 → 407 | 6.01 / 5.91 | (pass) | 37.0 / 1627 | 2.3 % (2.2 – 2.4) | (pass) | 6.80 (7.09) |
+| unchanged | 128 | today's rule | 15 | main | 7 | 400 → 400 | 50.95 / 50.93 | (fail) | 346.1 / 1935 | 17.9 % (17.5 – 18.1) | (fail) | 51.64 (52.07) |
+| churn | 512 | today's rule | 1 | proto | 2 | 1600 → 1600 | 219.95 / 219.77 | FAIL | 433.4 / 3532 | 12.3 % (12.2 – 12.8) | FAIL | 182.70 (187.37) |
+| churn | 512 | today's rule | 1 | main | 2 | 1600 → 1600 | 227.50 / 227.47 | (fail) | 445.5 / 3513 | 12.7 % (12.5 – 12.8) | (fail) | 189.29 (190.55) |
+| churn | 512 | today's rule | 4 | proto | 2 | 1601 → 1601 | 58.65 / 58.63 | FAIL | 115.7 / 3255 | 3.6 % (3.5 – 3.6) | pass | 48.22 (48.54) |
+| churn | 512 | today's rule | 4 | main | 2 | 1600 → 1600 | 233.65 / 231.87 | (fail) | 458.4 / 3570 | 12.8 % (12.7 – 13.2) | (fail) | 191.02 (196.51) |
+| churn | 512 | today's rule | 8 | proto | 2 | 1607 → 1607 | 31.18 / 31.09 | pass | 62.0 / 3200 | 1.9 % (1.9 – 2.0) | pass | 27.52 (27.63) |
+| churn | 512 | today's rule | 8 | main | 2 | 1600 → 1600 | 235.08 / 234.92 | (fail) | 461.7 / 3614 | 12.8 % (12.7 – 13.0) | (fail) | 196.98 (197.61) |
+| churn | 512 | today's rule | 15 | proto | 2 | 1641 → 1641 | 22.84 / 22.67 | pass | 45.0 / 3172 | 1.4 % (1.1 – 1.4) | pass | 23.85 (23.92) |
+| churn | 512 | today's rule | 15 | main | 2 | 1600 → 1600 | 237.04 / 235.44 | (fail) | 465.0 / 3622 | 12.8 % (12.8 – 13.1) | (fail) | 193.92 (196.00) |
+| unchanged | 512 | today's rule | 1 | proto | 1 | 1600 → 1600 | 180.76 / 173.74 | (fail) | 174.5 / 1819 | 9.6 % (9.3 – 9.8) | (fail) | 183.92 (186.12) |
+| unchanged | 512 | today's rule | 1 | main | 1 | 1600 → 1600 | 184.40 / 183.22 | (fail) | 182.1 / 1832 | 9.9 % (9.8 – 10.2) | (fail) | 186.43 (190.09) |
+| unchanged | 512 | today's rule | 4 | proto | 1 | 1602 → 1602 | 47.10 / 46.11 | (pass) | 45.9 / 1665 | 2.8 % (2.6 – 2.8) | (pass) | 48.47 (48.84) |
+| unchanged | 512 | today's rule | 4 | main | 1 | 1600 → 1600 | 191.01 / 187.13 | (fail) | 189.3 / 1864 | 10.2 % (10.0 – 10.4) | (fail) | 194.52 (195.49) |
+| unchanged | 512 | today's rule | 8 | proto | 1 | 1605 → 1605 | 24.99 / 24.82 | (pass) | 24.8 / 1668 | 1.5 % (1.4 – 1.5) | (pass) | 27.68 (28.12) |
+| unchanged | 512 | today's rule | 8 | main | 1 | 1600 → 1600 | 191.33 / 189.11 | (fail) | 188.4 / 1867 | 10.1 % (10.0 – 10.3) | (fail) | 194.73 (195.63) |
+| unchanged | 512 | today's rule | 15 | proto | 1 | 1641 → 1641 | 19.14 / 18.32 | (pass) | 18.3 / 1720 | 1.1 % (1.0 – 1.1) | (pass) | 23.74 (23.91) |
+| unchanged | 512 | today's rule | 15 | main | 1 | 1600 → 1600 | 190.93 / 190.31 | (fail) | 187.2 / 1865 | 10.0 % (9.8 – 10.4) | (fail) | 194.94 (196.70) |
+| churn | 1024 | today's rule | 1 | proto | 2 | 2048 → 2048 | 388.69 / 387.02 | FAIL | 787.5 / 3938 | 20.0 % (19.5 – 20.2) | FAIL | 355.37 (356.60) |
+| churn | 1024 | today's rule | 1 | main | 2 | 2048 → 2048 | 402.36 / 400.76 | (fail) | 795.7 / 3943 | 20.2 % (20.1 – 20.2) | (fail) | 372.80 (375.37) |
+| churn | 1024 | today's rule | 4 | proto | 2 | 2048 → 2048 | 103.12 / 102.12 | FAIL | 204.7 / 3351 | 6.1 % (6.0 – 6.2) | FAIL | 94.72 (95.52) |
+| churn | 1024 | today's rule | 4 | main | 2 | 2048 → 2048 | 417.19 / 411.63 | (fail) | 815.4 / 3975 | 20.5 % (20.3 – 20.8) | (fail) | 381.53 (383.11) |
+| churn | 1024 | today's rule | 8 | proto | 2 | 2048 → 2048 | 54.50 / 54.28 | FAIL | 108.5 / 3190 | 3.4 % (3.3 – 3.5) | pass | 53.56 (53.57) |
+| churn | 1024 | today's rule | 8 | main | 2 | 2048 → 2048 | 419.28 / 418.43 | (fail) | 820.0 / 3978 | 20.6 % (20.5 – 21.0) | (fail) | 386.17 (390.17) |
+| churn | 1024 | today's rule | 15 | proto | 2 | 2048 → 2048 | 38.82 / 38.76 | pass | 76.8 / 3232 | 2.4 % (2.4 – 2.4) | pass | 45.80 (45.97) |
+| churn | 1024 | today's rule | 15 | main | 2 | 2048 → 2048 | 420.29 / 419.04 | (fail) | 831.0 / 4007 | 20.7 % (20.5 – 21.0) | (fail) | 385.36 (386.38) |
+| unchanged | 1024 | today's rule | 1 | proto | 2 | 2048 → 2048 | 352.67 / 351.02 | (fail) | 691.2 / 2309 | 29.9 % (28.8 – 30.3) | (fail) | 357.21 (363.00) |
+| unchanged | 1024 | today's rule | 1 | main | 2 | 2048 → 2048 | 363.72 / 362.06 | (fail) | 718.3 / 2345 | 30.6 % (29.6 – 31.1) | (fail) | 373.31 (375.80) |
+| unchanged | 1024 | today's rule | 4 | proto | 2 | 2048 → 2048 | 92.74 / 92.71 | (fail) | 181.6 / 1801 | 10.1 % (9.7 – 10.3) | (fail) | 97.54 (98.14) |
+| unchanged | 1024 | today's rule | 4 | main | 2 | 2048 → 2048 | 372.53 / 371.33 | (fail) | 737.8 / 2412 | 30.6 % (30.3 – 30.6) | (fail) | 382.27 (385.03) |
+| unchanged | 1024 | today's rule | 8 | proto | 2 | 2048 → 2048 | 49.49 / 48.56 | (pass) | 97.3 / 1781 | 5.5 % (5.4 – 5.7) | (fail) | 53.62 (54.05) |
+| unchanged | 1024 | today's rule | 8 | main | 2 | 2048 → 2048 | 380.52 / 380.17 | (fail) | 746.9 / 2447 | 30.5 % (30.0 – 30.6) | (fail) | 386.45 (387.10) |
+| unchanged | 1024 | today's rule | 15 | proto | 2 | 2048 → 2048 | 36.59 / 35.23 | (pass) | 69.5 / 1712 | 4.1 % (3.9 – 4.2) | (pass) | 46.11 (46.14) |
+| unchanged | 1024 | today's rule | 15 | main | 2 | 2048 → 2048 | 376.23 / 374.88 | (fail) | 740.9 / 2455 | 30.2 % (30.0 – 30.8) | (fail) | 379.95 (387.40) |
+| churn | 128 | 256 MiB | 1 | proto | 20 | 256 → 256 | 53.22 / 53.18 | FAIL | 1043.2 / 4064 | 25.7 % (25.3 – 26.0) | FAIL | 53.79 (54.89) |
+| churn | 128 | 256 MiB | 1 | main | 20 | 256 → 256 | 56.06 / 55.55 | (fail) | 1067.8 / 5350 | 20.0 % (19.7 – 20.1) | (fail) | 54.71 (55.38) |
+| churn | 128 | 256 MiB | 4 | proto | 21 | 256 → 256 | 14.58 / 14.00 | pass | 288.1 / 3377 | 8.5 % (8.5 – 8.7) | FAIL | 15.02 (15.05) |
+| churn | 128 | 256 MiB | 4 | main | 20 | 256 → 256 | 57.28 / 56.95 | (fail) | 1093.5 / 5396 | 20.3 % (20.1 – 20.4) | (fail) | 56.73 (56.78) |
+| churn | 128 | 256 MiB | 8 | proto | 20 | 256 → 256 | 8.17 / 8.10 | pass | 152.9 / 3208 | 4.8 % (4.5 – 5.0) | pass | 10.16 (10.61) |
+| churn | 128 | 256 MiB | 8 | main | 20 | 256 → 256 | 57.71 / 56.76 | (fail) | 1096.6 / 5481 | 20.0 % (19.8 – 20.2) | (fail) | 56.21 (57.12) |
+| churn | 128 | 256 MiB | 15 | proto | 21 | 256 → 256 | 6.57 / 5.98 | pass | 116.4 / 3173 | 3.7 % (3.6 – 3.7) | pass | 11.02 (11.11) |
+| churn | 128 | 256 MiB | 15 | main | 20 | 256 → 256 | 55.44 / 55.32 | (fail) | 1081.5 / 5356 | 20.2 % (20.0 – 20.4) | (fail) | 56.12 (56.16) |
+| unchanged | 128 | 256 MiB | 1 | proto | 18 | 256 → 256 | 49.20 / 48.88 | (pass) | 852.4 / 2417 | 35.3 % (34.5 – 35.7) | (fail) | 54.01 (55.17) |
+| unchanged | 128 | 256 MiB | 1 | main | 18 | 256 → 256 | 49.55 / 49.52 | (pass) | 866.0 / 2439 | 35.5 % (35.1 – 36.1) | (fail) | 54.52 (54.84) |
+| unchanged | 128 | 256 MiB | 4 | proto | 18 | 256 → 256 | 12.75 / 12.72 | (pass) | 222.5 / 1811 | 12.3 % (11.5 – 12.5) | (fail) | 14.85 (15.18) |
+| unchanged | 128 | 256 MiB | 4 | main | 18 | 256 → 256 | 51.07 / 50.89 | (fail) | 897.8 / 2496 | 36.0 % (35.5 – 36.2) | (fail) | 55.53 (56.03) |
+| unchanged | 128 | 256 MiB | 8 | proto | 18 | 256 → 256 | 7.26 / 7.16 | (pass) | 121.6 / 1731 | 7.0 % (6.8 – 7.4) | (fail) | 10.28 (10.56) |
+| unchanged | 128 | 256 MiB | 8 | main | 18 | 256 → 256 | 51.44 / 51.27 | (fail) | 898.0 / 2521 | 35.6 % (35.4 – 36.1) | (fail) | 55.90 (56.56) |
+| unchanged | 128 | 256 MiB | 15 | proto | 18 | 256 → 256 | 5.55 / 5.52 | (pass) | 91.4 / 1665 | 5.5 % (5.2 – 5.6) | (fail) | 10.83 (11.02) |
+| unchanged | 128 | 256 MiB | 15 | main | 18 | 256 → 256 | 51.32 / 51.23 | (fail) | 891.5 / 2492 | 35.8 % (35.4 – 36.2) | (fail) | 55.48 (55.96) |
+| churn | 512 | 1024 MiB | 1 | proto | 4 | 1024 → 1024 | 198.65 / 197.64 | FAIL | 773.7 / 3876 | 20.0 % (19.9 – 20.4) | FAIL | 200.13 (201.97) |
+| churn | 512 | 1024 MiB | 1 | main | 4 | 1024 → 1024 | 205.20 / 202.85 | (fail) | 805.2 / 3900 | 20.6 % (20.4 – 21.0) | (fail) | 203.59 (206.66) |
+| churn | 512 | 1024 MiB | 4 | proto | 4 | 1024 → 1024 | 53.52 / 53.34 | FAIL | 206.7 / 3279 | 6.3 % (6.2 – 6.4) | FAIL | 54.68 (54.85) |
+| churn | 512 | 1024 MiB | 4 | main | 4 | 1024 → 1024 | 212.48 / 208.59 | (fail) | 828.6 / 3891 | 21.3 % (21.0 – 21.4) | (fail) | 209.50 (214.51) |
+| churn | 512 | 1024 MiB | 8 | proto | 4 | 1024 → 1024 | 29.20 / 28.62 | pass | 111.8 / 3204 | 3.5 % (3.4 – 3.5) | pass | 34.54 (34.73) |
+| churn | 512 | 1024 MiB | 8 | main | 4 | 1024 → 1024 | 211.59 / 211.51 | (fail) | 832.0 / 3955 | 21.0 % (20.9 – 21.2) | (fail) | 212.33 (212.43) |
+| churn | 512 | 1024 MiB | 15 | proto | 4 | 1024 → 1024 | 24.56 / 21.96 | pass | 80.3 / 3194 | 2.5 % (2.4 – 2.6) | pass | 38.59 (38.67) |
+| churn | 512 | 1024 MiB | 15 | main | 4 | 1024 → 1024 | 212.65 / 211.74 | (fail) | 835.2 / 3948 | 21.2 % (20.8 – 21.2) | (fail) | 210.70 (212.74) |
+| unchanged | 512 | 1024 MiB | 1 | proto | 4 | 1024 → 1024 | 183.34 / 179.61 | (fail) | 707.2 / 2363 | 29.9 % (29.5 – 31.1) | (fail) | 201.80 (203.61) |
+| unchanged | 512 | 1024 MiB | 1 | main | 4 | 1024 → 1024 | 186.87 / 186.74 | (fail) | 731.2 / 2372 | 30.8 % (30.6 – 31.9) | (fail) | 204.63 (205.94) |
+| unchanged | 512 | 1024 MiB | 4 | proto | 4 | 1024 → 1024 | 47.35 / 46.51 | (pass) | 185.7 / 1754 | 10.6 % (10.3 – 10.7) | (fail) | 54.15 (54.76) |
+| unchanged | 512 | 1024 MiB | 4 | main | 4 | 1024 → 1024 | 192.12 / 191.45 | (fail) | 748.1 / 2375 | 31.5 % (31.3 – 32.4) | (fail) | 210.35 (210.75) |
+| unchanged | 512 | 1024 MiB | 8 | proto | 4 | 1024 → 1024 | 26.29 / 26.11 | (pass) | 100.0 / 1711 | 5.8 % (5.7 – 6.0) | (fail) | 35.13 (35.26) |
+| unchanged | 512 | 1024 MiB | 8 | main | 4 | 1024 → 1024 | 193.22 / 192.09 | (fail) | 757.7 / 2410 | 31.4 % (30.7 – 31.6) | (fail) | 211.90 (215.87) |
+| unchanged | 512 | 1024 MiB | 15 | proto | 4 | 1024 → 1024 | 20.54 / 19.52 | (pass) | 74.1 / 1680 | 4.4 % (4.3 – 4.5) | (pass) | 38.84 (39.05) |
+| unchanged | 512 | 1024 MiB | 15 | main | 4 | 1024 → 1024 | 192.24 / 191.62 | (fail) | 753.2 / 2417 | 31.2 % (30.8 – 31.3) | (fail) | 211.93 (213.70) |
+| churn | 1024 | 2048 MiB | 1 | proto | 2 | 2048 → 2048 | 388.20 / 386.77 | FAIL | 771.1 / 3894 | 19.8 % (19.7 – 20.0) | FAIL | 393.98 (395.55) |
+| churn | 1024 | 2048 MiB | 1 | main | 2 | 2048 → 2048 | 402.04 / 401.70 | (fail) | 793.3 / 3921 | 20.2 % (19.7 – 20.4) | (fail) | 403.98 (404.88) |
+| churn | 1024 | 2048 MiB | 4 | proto | 2 | 2048 → 2048 | 102.73 / 102.73 | FAIL | 202.9 / 3357 | 6.0 % (6.0 – 6.2) | FAIL | 107.47 (107.61) |
+| churn | 1024 | 2048 MiB | 4 | main | 2 | 2048 → 2048 | 415.83 / 411.21 | (fail) | 815.8 / 3944 | 20.7 % (20.4 – 20.8) | (fail) | 415.02 (417.53) |
+| churn | 1024 | 2048 MiB | 8 | proto | 2 | 2048 → 2048 | 55.74 / 55.64 | FAIL | 108.8 / 3324 | 3.3 % (2.9 – 3.4) | pass | 67.66 (68.09) |
+| churn | 1024 | 2048 MiB | 8 | main | 2 | 2048 → 2048 | 419.25 / 416.64 | (fail) | 823.4 / 3995 | 20.6 % (20.4 – 20.7) | (fail) | 418.31 (422.93) |
+| churn | 1024 | 2048 MiB | 15 | proto | 2 | 2048 → 2048 | 41.55 / 40.95 | pass | 77.8 / 3253 | 2.4 % (2.4 – 2.4) | pass | 74.04 (74.82) |
+| churn | 1024 | 2048 MiB | 15 | main | 2 | 2048 → 2048 | 419.07 / 417.49 | (fail) | 820.5 / 4009 | 20.5 % (20.2 – 20.6) | (fail) | 419.05 (419.82) |
+| unchanged | 1024 | 2048 MiB | 1 | proto | 2 | 2048 → 2048 | 351.72 / 348.95 | (fail) | 691.2 / 2314 | 29.9 % (29.4 – 30.3) | (fail) | 394.74 (395.76) |
+| unchanged | 1024 | 2048 MiB | 1 | main | 2 | 2048 → 2048 | 364.93 / 364.61 | (fail) | 719.1 / 2341 | 30.7 % (30.5 – 31.2) | (fail) | 404.85 (404.89) |
+| unchanged | 1024 | 2048 MiB | 4 | proto | 2 | 2048 → 2048 | 93.57 / 93.09 | (fail) | 183.4 / 1802 | 10.2 % (9.6 – 10.4) | (fail) | 106.96 (107.35) |
+| unchanged | 1024 | 2048 MiB | 4 | main | 2 | 2048 → 2048 | 373.02 / 371.50 | (fail) | 733.3 / 2415 | 30.4 % (29.8 – 31.4) | (fail) | 413.82 (414.72) |
+| unchanged | 1024 | 2048 MiB | 8 | proto | 2 | 2048 → 2048 | 49.65 / 49.47 | (pass) | 97.6 / 1711 | 5.7 % (5.4 – 5.8) | (fail) | 67.48 (67.82) |
+| unchanged | 1024 | 2048 MiB | 8 | main | 2 | 2048 → 2048 | 374.25 / 373.60 | (fail) | 741.2 / 2437 | 30.4 % (30.0 – 31.1) | (fail) | 418.71 (419.07) |
+| unchanged | 1024 | 2048 MiB | 15 | proto | 2 | 2048 → 2048 | 37.75 / 37.42 | (pass) | 70.6 / 1710 | 4.1 % (4.0 – 4.2) | (pass) | 74.10 (74.68) |
+| unchanged | 1024 | 2048 MiB | 15 | main | 2 | 2048 → 2048 | 378.38 / 376.93 | (fail) | 743.6 / 2448 | 30.4 % (29.2 – 30.6) | (fail) | 419.33 (424.34) |
+
+**Grid P10: speed-ups and the serial steps.** Speed-up of the mean pause (timed runs) against the
+prototype at one copying thread and against main's serial copy at the same worker count; the
+prototype's steps per loop collection (`gc-log`, medians), ms; serial = pause less the parallel
+scans.
+
+| sample | R, MiB | heap | workers | threads | mean pause, ms: proto / main | speed-up: vs 1 thread / vs main | prep / roots / scan / weak / eph / symbols / weakpass / join / ids / census / install, ms | serial, ms (share of pause) | words per thread: min / max, M |
+|---|---:|---|---:|---:|---|---|---|---|---|
+| churn | 128 | today's rule | 1 | 1 | 58.55 / 59.22 | 1.00× / 1.01× | 0.00 / 0.07 / 57.15 / 0.00 / 0.00 / 0.03 / 0.00 / 0.00 / 0.00 / 0.00 / 0.00 | 0.11 (0.2 %) | 19.36 / 19.36 |
+| churn | 128 | today's rule | 4 | 4 | 15.65 / 61.21 | 3.74× / 3.91× | 0.01 / 0.08 / 15.52 / 0.00 / 0.00 / 0.07 / 0.00 / 0.04 / 0.00 / 0.00 / 0.00 | 0.20 (1.3 %) | 4.54 / 5.17 |
+| churn | 128 | today's rule | 8 | 8 | 8.86 / 60.44 | 6.61× / 6.82× | 0.02 / 0.08 / 8.70 / 0.00 / 0.00 / 0.07 / 0.00 / 0.07 / 0.00 / 0.00 / 0.01 | 0.26 (2.9 %) | 1.99 / 2.97 |
+| churn | 128 | today's rule | 15 | 15 | 6.68 / 60.12 | 8.77× / 9.01× | 0.03 / 0.07 / 6.57 / 0.00 / 0.00 / 0.07 / 0.00 / 0.16 / 0.00 / 0.00 / 0.01 | 0.35 (5.1 %) | 0.59 / 1.84 |
+| unchanged | 128 | today's rule | 1 | 1 | 47.45 / 48.56 | 1.00× / 1.02× | 0.00 / 0.06 / 46.95 / 0.00 / 0.00 / 0.03 / 0.00 / 0.00 / 0.00 / 0.00 / 0.00 | 0.10 (0.2 %) | 19.36 / 19.36 |
+| unchanged | 128 | today's rule | 4 | 4 | 12.64 / 49.35 | 3.75× / 3.90× | 0.01 / 0.07 / 12.42 / 0.00 / 0.00 / 0.05 / 0.00 / 0.04 / 0.00 / 0.00 / 0.00 | 0.17 (1.4 %) | 4.65 / 5.10 |
+| unchanged | 128 | today's rule | 8 | 8 | 7.17 / 49.57 | 6.61× / 6.91× | 0.01 / 0.07 / 6.89 / 0.00 / 0.00 / 0.06 / 0.00 / 0.07 / 0.00 / 0.00 / 0.01 | 0.23 (3.2 %) | 2.05 / 2.68 |
+| unchanged | 128 | today's rule | 15 | 15 | 5.28 / 49.44 | 8.98× / 9.36× | 0.03 / 0.07 / 4.87 / 0.00 / 0.00 / 0.06 / 0.00 / 0.17 / 0.00 / 0.00 / 0.01 | 0.34 (6.5 %) | 0.61 / 1.65 |
+| churn | 512 | today's rule | 1 | 1 | 216.69 / 222.74 | 1.00× / 1.03× | 0.00 / 0.06 / 219.02 / 0.00 / 0.00 / 0.03 / 0.00 / 0.01 / 0.00 / 0.00 / 0.00 | 0.11 (0.1 %) | 72.49 / 72.49 |
+| churn | 512 | today's rule | 4 | 4 | 57.84 / 229.18 | 3.75× / 3.96× | 0.01 / 0.07 / 58.03 / 0.00 / 0.00 / 0.07 / 0.00 / 0.11 / 0.00 / 0.00 / 0.01 | 0.27 (0.5 %) | 17.60 / 18.65 |
+| churn | 512 | today's rule | 8 | 8 | 30.98 / 230.85 | 7.00× / 7.45× | 0.02 / 0.07 / 30.61 / 0.00 / 0.00 / 0.07 / 0.00 / 0.23 / 0.00 / 0.00 / 0.01 | 0.41 (1.3 %) | 8.61 / 9.57 |
+| churn | 512 | today's rule | 15 | 15 | 22.52 / 232.50 | 9.62× / 10.32× | 0.04 / 0.08 / 21.62 / 0.00 / 0.00 / 0.07 / 0.00 / 0.47 / 0.00 / 0.00 / 0.01 | 0.67 (3.0 %) | 3.30 / 5.95 |
+| unchanged | 512 | today's rule | 1 | 1 | 174.46 / 182.12 | 1.00× / 1.04× | 0.00 / 0.06 / 173.62 / 0.00 / 0.00 / 0.03 / 0.00 / 0.01 / 0.00 / 0.00 / 0.00 | 0.11 (0.1 %) | 72.49 / 72.49 |
+| unchanged | 512 | today's rule | 4 | 4 | 45.86 / 189.35 | 3.80× / 4.13× | 0.01 / 0.07 / 45.85 / 0.00 / 0.00 / 0.06 / 0.00 / 0.11 / 0.00 / 0.00 / 0.00 | 0.26 (0.6 %) | 17.56 / 19.25 |
+| unchanged | 512 | today's rule | 8 | 8 | 24.75 / 188.37 | 7.05× / 7.61× | 0.02 / 0.07 / 24.41 / 0.00 / 0.00 / 0.07 / 0.00 / 0.24 / 0.00 / 0.00 / 0.01 | 0.41 (1.6 %) | 8.62 / 9.40 |
+| unchanged | 512 | today's rule | 15 | 15 | 18.33 / 187.19 | 9.52× / 10.21× | 0.04 / 0.08 / 17.59 / 0.00 / 0.00 / 0.07 / 0.00 / 0.53 / 0.00 / 0.00 / 0.01 | 0.73 (4.0 %) | 3.55 / 6.05 |
+| churn | 1024 | today's rule | 1 | 1 | 393.74 / 397.86 | 1.00× / 1.01× | 0.01 / 0.06 / 384.96 / 0.00 / 0.00 / 0.04 / 0.00 / 0.01 / 0.00 / 0.00 / 0.01 | 0.13 (0.0 %) | 143.34 / 143.34 |
+| churn | 1024 | today's rule | 4 | 4 | 102.34 / 407.70 | 3.85× / 3.98× | 0.01 / 0.07 / 100.98 / 0.00 / 0.00 / 0.07 / 0.00 / 0.21 / 0.00 / 0.00 / 0.01 | 0.37 (0.4 %) | 35.13 / 36.98 |
+| churn | 1024 | today's rule | 8 | 8 | 54.27 / 409.98 | 7.26× / 7.55× | 0.03 / 0.07 / 53.50 / 0.00 / 0.00 / 0.07 / 0.00 / 0.46 / 0.00 / 0.00 / 0.01 | 0.65 (1.2 %) | 17.38 / 18.56 |
+| churn | 1024 | today's rule | 15 | 15 | 38.40 / 415.50 | 10.25× / 10.82× | 0.06 / 0.08 / 37.14 / 0.00 / 0.00 / 0.07 / 0.00 / 0.95 / 0.00 / 0.00 / 0.02 | 1.17 (3.1 %) | 7.31 / 11.06 |
+| unchanged | 1024 | today's rule | 1 | 1 | 345.59 / 359.14 | 1.00× / 1.04× | 0.01 / 0.06 / 345.73 / 0.00 / 0.00 / 0.04 / 0.00 / 0.01 / 0.00 / 0.00 / 0.00 | 0.13 (0.0 %) | 143.34 / 143.34 |
+| unchanged | 1024 | today's rule | 4 | 4 | 90.78 / 368.88 | 3.81× / 4.06× | 0.01 / 0.07 / 92.09 / 0.00 / 0.00 / 0.06 / 0.00 / 0.21 / 0.00 / 0.00 / 0.01 | 0.37 (0.4 %) | 34.94 / 36.92 |
+| unchanged | 1024 | today's rule | 8 | 8 | 48.63 / 373.44 | 7.11× / 7.68× | 0.03 / 0.07 / 47.83 / 0.00 / 0.00 / 0.07 / 0.00 / 0.46 / 0.00 / 0.00 / 0.01 | 0.64 (1.3 %) | 17.36 / 18.43 |
+| unchanged | 1024 | today's rule | 15 | 15 | 34.77 / 370.44 | 9.94× / 10.66× | 0.05 / 0.08 / 33.90 / 0.00 / 0.00 / 0.07 / 0.00 / 0.97 / 0.00 / 0.00 / 0.02 | 1.19 (3.4 %) | 7.28 / 11.13 |
+| churn | 128 | 256 MiB | 1 | 1 | 52.16 / 53.39 | 1.00× / 1.02× | 0.00 / 0.06 / 50.91 / 0.00 / 0.00 / 0.03 / 0.00 / 0.00 / 0.00 / 0.00 / 0.00 | 0.10 (0.2 %) | 19.36 / 19.36 |
+| churn | 128 | 256 MiB | 4 | 4 | 13.72 / 54.67 | 3.80× / 3.99× | 0.01 / 0.06 / 13.57 / 0.00 / 0.00 / 0.06 / 0.00 / 0.03 / 0.00 / 0.00 / 0.00 | 0.18 (1.3 %) | 4.56 / 5.18 |
+| churn | 128 | 256 MiB | 8 | 8 | 7.65 / 54.83 | 6.82× / 7.17× | 0.01 / 0.07 / 7.53 / 0.00 / 0.00 / 0.06 / 0.00 / 0.07 / 0.00 / 0.00 / 0.00 | 0.22 (2.9 %) | 2.13 / 2.79 |
+| churn | 128 | 256 MiB | 15 | 15 | 5.54 / 54.08 | 9.41× / 9.75× | 0.03 / 0.07 / 5.37 / 0.00 / 0.00 / 0.06 / 0.00 / 0.16 / 0.00 / 0.00 / 0.01 | 0.33 (5.8 %) | 0.61 / 1.74 |
+| unchanged | 128 | 256 MiB | 1 | 1 | 47.36 / 48.11 | 1.00× / 1.02× | 0.00 / 0.05 / 46.87 / 0.00 / 0.00 / 0.02 / 0.00 / 0.00 / 0.00 / 0.00 / 0.00 | 0.08 (0.2 %) | 19.36 / 19.36 |
+| unchanged | 128 | 256 MiB | 4 | 4 | 12.36 / 49.88 | 3.83× / 4.04× | 0.01 / 0.06 / 12.20 / 0.00 / 0.00 / 0.05 / 0.00 / 0.03 / 0.00 / 0.00 / 0.00 | 0.16 (1.3 %) | 4.66 / 5.13 |
+| unchanged | 128 | 256 MiB | 8 | 8 | 6.76 / 49.89 | 7.01× / 7.38× | 0.01 / 0.07 / 6.66 / 0.00 / 0.00 / 0.06 / 0.00 / 0.07 / 0.00 / 0.00 / 0.00 | 0.21 (3.1 %) | 2.28 / 2.62 |
+| unchanged | 128 | 256 MiB | 15 | 15 | 5.08 / 49.53 | 9.32× / 9.75× | 0.03 / 0.07 / 4.98 / 0.00 / 0.00 / 0.06 / 0.00 / 0.16 / 0.00 / 0.00 / 0.01 | 0.33 (6.2 %) | 0.64 / 1.65 |
+| churn | 512 | 1024 MiB | 1 | 1 | 193.42 / 201.30 | 1.00× / 1.04× | 0.00 / 0.06 / 193.29 / 0.00 / 0.00 / 0.03 / 0.00 / 0.00 / 0.00 / 0.00 / 0.00 | 0.11 (0.1 %) | 72.49 / 72.49 |
+| churn | 512 | 1024 MiB | 4 | 4 | 51.67 / 207.15 | 3.74× / 4.01× | 0.01 / 0.07 / 51.68 / 0.00 / 0.00 / 0.07 / 0.00 / 0.10 / 0.00 / 0.00 / 0.01 | 0.26 (0.5 %) | 17.54 / 18.66 |
+| churn | 512 | 1024 MiB | 8 | 8 | 27.95 / 208.00 | 6.92× / 7.44× | 0.03 / 0.08 / 27.97 / 0.00 / 0.00 / 0.07 / 0.00 / 0.23 / 0.00 / 0.00 / 0.01 | 0.43 (1.5 %) | 8.56 / 9.71 |
+| churn | 512 | 1024 MiB | 15 | 15 | 20.08 / 208.80 | 9.63× / 10.40× | 0.04 / 0.08 / 20.70 / 0.00 / 0.00 / 0.07 / 0.00 / 0.49 / 0.00 / 0.00 / 0.01 | 0.69 (3.2 %) | 3.34 / 5.92 |
+| unchanged | 512 | 1024 MiB | 1 | 1 | 176.79 / 182.80 | 1.00× / 1.03× | 0.00 / 0.06 / 177.92 / 0.00 / 0.00 / 0.03 / 0.00 / 0.00 / 0.00 / 0.00 / 0.00 | 0.11 (0.1 %) | 72.49 / 72.49 |
+| unchanged | 512 | 1024 MiB | 4 | 4 | 46.43 / 187.02 | 3.81× / 4.03× | 0.01 / 0.07 / 46.06 / 0.00 / 0.00 / 0.07 / 0.00 / 0.10 / 0.00 / 0.00 / 0.00 | 0.26 (0.6 %) | 17.87 / 18.43 |
+| unchanged | 512 | 1024 MiB | 8 | 8 | 24.99 / 189.42 | 7.07× / 7.58× | 0.02 / 0.07 / 25.00 / 0.00 / 0.00 / 0.07 / 0.00 / 0.23 / 0.00 / 0.00 / 0.01 | 0.40 (1.6 %) | 8.59 / 9.42 |
+| unchanged | 512 | 1024 MiB | 15 | 15 | 18.53 / 188.30 | 9.54× / 10.16× | 0.04 / 0.07 / 18.54 / 0.00 / 0.00 / 0.06 / 0.00 / 0.50 / 0.00 / 0.00 / 0.01 | 0.71 (3.7 %) | 3.38 / 5.82 |
+| churn | 1024 | 2048 MiB | 1 | 1 | 385.55 / 396.63 | 1.00× / 1.03× | 0.01 / 0.06 / 385.44 / 0.00 / 0.00 / 0.04 / 0.00 / 0.01 / 0.00 / 0.00 / 0.00 | 0.13 (0.0 %) | 143.34 / 143.34 |
+| churn | 1024 | 2048 MiB | 4 | 4 | 101.46 / 407.89 | 3.80× / 4.02× | 0.01 / 0.07 / 100.90 / 0.00 / 0.00 / 0.07 / 0.00 / 0.21 / 0.00 / 0.00 / 0.01 | 0.38 (0.4 %) | 34.99 / 36.54 |
+| churn | 1024 | 2048 MiB | 8 | 8 | 54.40 / 411.70 | 7.09× / 7.57× | 0.03 / 0.07 / 54.58 / 0.00 / 0.00 / 0.07 / 0.00 / 0.47 / 0.00 / 0.00 / 0.01 | 0.66 (1.2 %) | 17.41 / 18.41 |
+| churn | 1024 | 2048 MiB | 15 | 15 | 38.88 / 410.25 | 9.92× / 10.55× | 0.06 / 0.08 / 38.96 / 0.00 / 0.00 / 0.07 / 0.00 / 0.98 / 0.00 / 0.00 / 0.02 | 1.21 (3.0 %) | 7.79 / 11.32 |
+| unchanged | 1024 | 2048 MiB | 1 | 1 | 345.60 / 359.54 | 1.00× / 1.04× | 0.01 / 0.06 / 347.40 / 0.00 / 0.00 / 0.04 / 0.00 / 0.01 / 0.00 / 0.00 / 0.00 | 0.13 (0.0 %) | 143.34 / 143.34 |
+| unchanged | 1024 | 2048 MiB | 4 | 4 | 91.68 / 366.67 | 3.77× / 4.00× | 0.01 / 0.07 / 91.28 / 0.00 / 0.00 / 0.07 / 0.00 / 0.22 / 0.00 / 0.00 / 0.01 | 0.38 (0.4 %) | 35.14 / 36.68 |
+| unchanged | 1024 | 2048 MiB | 8 | 8 | 48.82 / 370.59 | 7.08× / 7.59× | 0.03 / 0.07 / 48.80 / 0.00 / 0.00 / 0.07 / 0.00 / 0.44 / 0.00 / 0.00 / 0.01 | 0.63 (1.3 %) | 17.46 / 18.37 |
+| unchanged | 1024 | 2048 MiB | 15 | 15 | 35.31 / 371.79 | 9.79× / 10.53× | 0.06 / 0.08 / 36.07 / 0.00 / 0.00 / 0.07 / 0.00 / 0.93 / 0.00 / 0.00 / 0.02 | 1.18 (3.2 %) | 7.15 / 11.16 |
+
+**Grid P10: the mutator's own time, prototype against main** (derived: the timed runs' median
+elapsed less their median time in pauses, around the loop), ms, and the difference.
+
+| sample | R, MiB | heap | 1 w: proto / main (diff) | 4 w: proto / main (diff) | 8 w: proto / main (diff) | 15 w: proto / main (diff) |
+|---|---:|---|---|---|---|---|
+| churn | 128 | today's rule | 3028 / 4232 (-1205, -28.5 %) | 3090 / 4225 (-1136, -26.9 %) | 3086 / 4255 (-1169, -27.5 %) | 3194 / 4259 (-1065, -25.0 %) |
+| unchanged | 128 | today's rule | 1603 / 1631 (-28, -1.7 %) | 1600 / 1585 (+15, +0.9 %) | 1623 / 1628 (-5, -0.3 %) | 1590 / 1589 (+1, +0.1 %) |
+| churn | 512 | today's rule | 3099 / 3068 (+31, +1.0 %) | 3139 / 3112 (+28, +0.9 %) | 3138 / 3152 (-14, -0.5 %) | 3127 / 3157 (-30, -1.0 %) |
+| unchanged | 512 | today's rule | 1645 / 1650 (-5, -0.3 %) | 1619 / 1675 (-56, -3.3 %) | 1643 / 1679 (-35, -2.1 %) | 1702 / 1678 (+24, +1.4 %) |
+| churn | 1024 | today's rule | 3151 / 3147 (+3, +0.1 %) | 3146 / 3160 (-13, -0.4 %) | 3081 / 3158 (-77, -2.4 %) | 3155 / 3176 (-21, -0.7 %) |
+| unchanged | 1024 | today's rule | 1618 / 1627 (-9, -0.5 %) | 1619 / 1674 (-55, -3.3 %) | 1684 / 1700 (-16, -1.0 %) | 1642 / 1714 (-72, -4.2 %) |
+| churn | 128 | 256 MiB | 3021 / 4282 (-1261, -29.5 %) | 3089 / 4303 (-1214, -28.2 %) | 3055 / 4384 (-1329, -30.3 %) | 3057 / 4274 (-1218, -28.5 %) |
+| unchanged | 128 | 256 MiB | 1565 / 1573 (-8, -0.5 %) | 1589 / 1598 (-10, -0.6 %) | 1609 / 1623 (-14, -0.8 %) | 1574 / 1601 (-27, -1.7 %) |
+| churn | 512 | 1024 MiB | 3102 / 3095 (+8, +0.2 %) | 3072 / 3062 (+10, +0.3 %) | 3092 / 3123 (-31, -1.0 %) | 3114 / 3113 (+1, +0.0 %) |
+| unchanged | 512 | 1024 MiB | 1656 / 1641 (+15, +0.9 %) | 1568 / 1627 (-59, -3.6 %) | 1611 / 1652 (-41, -2.5 %) | 1606 / 1664 (-58, -3.5 %) |
+| churn | 1024 | 2048 MiB | 3123 / 3128 (-5, -0.2 %) | 3154 / 3128 (+26, +0.8 %) | 3215 / 3172 (+44, +1.4 %) | 3175 / 3188 (-13, -0.4 %) |
+| unchanged | 1024 | 2048 MiB | 1623 / 1622 (+1, +0.1 %) | 1619 / 1682 (-63, -3.7 %) | 1613 / 1696 (-82, -4.9 %) | 1639 / 1704 (-65, -3.8 %) |
+
+What grid P10 reads (H1 today's rule, H2 held), numbers only:
+
+- **The counted churn on the prototype, against 50 ms and 5 %.** At **15 workers every heap passes
+  both, under today's rule and held**: the loop's longest pause 28.8, 22.8 and 38.8 ms (today's
+  rule; at 128 MiB one pause of one `gc-log` run, the median of the runs' maxima 9.0 ms) and 6.6,
+  24.6 and 41.6 ms (held), the time in pauses 1.4 to 3.7 %. **At 8 workers** 128 MiB and 512 MiB
+  pass both (10.3 and 31.2 ms, 2.2 and 1.9 %; held 8.2 and 29.2 ms, 4.8 and 3.5 %); **1 GiB misses
+  50 ms** by 4.5 and 5.7 ms (54.5 and 55.7 ms; its share 3.4 and 3.3 % passes). **At 4 workers**
+  only 128 MiB under today's rule passes both (17.4 ms, 3.9 %); 512 MiB misses 50 ms (58.7 ms
+  today's rule, 53.5 ms and 6.3 % held), 1 GiB misses both (103.1 and 102.7 ms, 6.1 and 6.0 %), and
+  128 MiB held misses 5 % (8.5 %: 21 collections in the run). **At 1 worker** every heap misses
+  both, as main does at every count.
+- **Main beside them, the control**: 55.4 to 64.3 ms, 205.2 to 237.0 ms and 402.0 to 420.3 ms of
+  longest pause and 10 to 21 % of the time in pauses at every worker count, its copy serial: the
+  prototype's one-thread reading is within 1 to 4 % of it (58.6 against 59.2, 216.7 against 222.7,
+  393.7 against 397.9 ms of mean pause, today's rule).
+- **The speed-up of the pause** (the mean loop pause of the timed runs): against the prototype at
+  one thread 3.7 to 3.9 times at 4 workers, 6.6 to 7.3 at 8 and 8.8 to 10.3 at 15; against main at
+  the same worker count 3.9 to 4.1, 6.8 to 7.7 and 9.0 to 10.8 times. Rung 10's pages and leaves are
+  wide; the one-thread run of the parallel code is 1 to 4 % faster than main's serial copy.
+- **The serial steps** per loop collection, the pause less its parallel scans: 0.08 to 0.13 ms at
+  one thread, 0.16 to 0.38 at 4, 0.21 to 0.66 at 8 and 0.33 to 1.21 at 15, 0.0 to 6.5 % of the
+  pause; most of it at 15 threads is `join` (0.16 to 0.98 ms: the helpers' end and the threads'
+  copy chunks, about 33 000 at 1 GiB, merged and sorted), the roots 0.06 to 0.08 ms, the symbol
+  table 0.06 to 0.07 ms; the weak policy, the ephemerons, the weak pass, the `IdTable` and the tag
+  census each under 0.01 ms (this heap has almost none of them). The words the busiest thread copied
+  against the idlest: 1.84 against 0.59 million at 128 MiB and 11.1 against 7.3 million at 1 GiB, 15
+  threads.
+- **The setup's requested collection, not the loop's**: at 1 GiB the first collection to copy the
+  whole retained heap into its to-space is the cell's longest pause on the prototype at 8 and 15
+  workers — 45.8 to 53.6 ms under today's rule, 67.7 and 74.0 ms held at 2 GiB (whose to-space no
+  collection had touched before), against 38.8 to 55.7 ms for the loop's —; not root-caused (D75).
+- **The collections and the threshold beside each time in pauses**: the same counts as main in
+  every cell but one collection more in three held cells at 128 MiB (21 against 20 at 4 and 15
+  workers; the to-space's top a few chunk tails higher), the threshold first → last the same up to
+  those tails (400 → 407 MiB at 15 workers against 400 → 400).
+- **The mutator's own time, prototype against main** (derived): within −4.9 to +1.4 % in every cell
+  but the churn at 128 MiB, where the prototype's is 25 to 30 % shorter at every worker count and
+  both rules (3 021 to 3 194 ms against 4 225 to 4 384): the forked churn at 128 MiB was the cell
+  whose mutator WS-P8.0e found 1.29 to 1.38 µs an iteration slower than the same churn in the doit's
+  frame and at 512 MiB and 1 GiB, with 154 to 174 further slot loads an iteration in the census.
+  On the prototype the churn's cost at 128 MiB (its mutator less the unchanged form's, derived)
+  reads 0.71 to 0.80 µs an iteration, the figure of the other heaps and of the doit's frame, where
+  main's reads 1.30 to 1.38. The prototype's copy lays the heap out otherwise (its scan order is not
+  Cheney's); which of that the loads followed is not examined (D75).
+- **The copy, against WS-P8.0e's hand count**: every loop collection of H1 and H2, both builds, at
+  every worker count and rule (2 315 with the smoke run's), copied exactly the hand-counted words;
+  one collection of one `gc-log` run of the prototype (128 MiB held, 8 workers) fell after the loop
+  had ended, its `Task`'s process gone, and copied 1 629 104 words, the image and the doit: not a
+  loop collection, left out of the loop's readings.
+
+### Grid P11: rung 11's eight programs
+
+**Grid P11: per program, worker count and build.** Elapsed from the timed runs (median and range),
+the base `run --eval nil` under the same worker count and build; from the `gc-log` runs the
+collections (median per run; by cause summed over the runs), the time in pauses (median of the runs'
+sums), the pause per collection pooled and the longest; the mutator's own time derived (elapsed less
+the base less the time in pauses).
+
+| program | workers | build | runs | elapsed, ms (min – max) | base, ms | gc-log runs | collections (all runs: full / runner / requested) | time in pauses, ms | share of elapsed − base | pause, ms: median / p95 / max | longest pause, ms: median of runs (max) | mutator's own, ms |
+|---|---:|---|---:|---:|---:|---:|---|---:|---:|---|---|---:|
+| S | 1 | proto | 5 | 27844.0 (27738.2 – 28044.6) | 14.3 | 3 | 143 (48 / 9 / 372) | 565.0 | 2.03 % | 3.93 / 4.34 / 5.28 | 5.27 (5.28) | 27264.7 |
+| S | 1 | main | 5 | 27656.8 (27554.3 – 27802.8) | 14.2 | 3 | 143 (45 / 9 / 375) | 553.8 | 2.00 % | 3.85 / 4.28 / 5.29 | 5.25 (5.29) | 27088.8 |
+| S | 4 | proto | 5 | 28062.7 (27781.5 – 28707.2) | 14.8 | 3 | 156 (45 / 12 / 409) | 200.1 | 0.71 % | 1.24 / 1.55 / 2.94 | 2.51 (2.94) | 27847.8 |
+| S | 4 | main | 5 | 28403.2 (28118.3 – 28434.8) | 13.3 | 3 | 146 (45 / 12 / 389) | 577.1 | 2.03 % | 3.85 / 4.62 / 5.61 | 5.22 (5.61) | 27812.7 |
+| S | 8 | proto | 5 | 27677.3 (27357.5 – 28019.0) | 16.2 | 3 | 145 (45 / 12 / 378) | 134.4 | 0.49 % | 0.90 / 1.15 / 2.10 | 2.09 (2.10) | 27526.7 |
+| S | 8 | main | 5 | 27770.8 (27692.3 – 28002.0) | 15.9 | 3 | 145 (45 / 12 / 380) | 571.8 | 2.06 % | 3.90 / 4.36 / 5.45 | 5.31 (5.45) | 27183.1 |
+| S | 15 | proto | 5 | 27511.9 (27413.9 – 27788.5) | 16.3 | 3 | 145 (45 / 12 / 378) | 143.3 | 0.52 % | 0.95 / 1.19 / 2.87 | 2.74 (2.87) | 27352.3 |
+| S | 15 | main | 5 | 28118.5 (28013.5 – 28301.2) | 16.2 | 3 | 145 (45 / 12 / 378) | 577.3 | 2.05 % | 3.93 / 4.49 / 9.20 | 6.56 (9.20) | 27525.1 |
+| T1 | 15 | proto | 5 | 9660.0 (9608.9 – 9692.7) | 16.3 | 3 | 6 (18 / 0 / 0) | 6.1 | 0.06 % | 0.97 / 1.43 / 1.46 | 1.43 (1.46) | 9637.7 |
+| T1 | 15 | main | 5 | 9668.7 (9639.1 – 9715.4) | 16.2 | 3 | 16 (48 / 0 / 0) | 62.3 | 0.65 % | 3.87 / 4.33 / 4.46 | 4.43 (4.46) | 9590.2 |
+| T2 | 15 | proto | 5 | 4736.9 (4702.7 – 4761.7) | 16.3 | 3 | 4 (9 / 0 / 3) | 4.6 | 0.10 % | 1.09 / 1.37 / 1.40 | 1.37 (1.40) | 4716.0 |
+| T2 | 15 | main | 5 | 4761.6 (4690.3 – 4866.3) | 16.2 | 3 | 4 (9 / 0 / 3) | 17.0 | 0.36 % | 4.22 / 4.41 / 4.44 | 4.41 (4.44) | 4728.4 |
+| T3 | 15 | proto | 5 | 1401.3 (1392.8 – 1410.3) | 16.3 | 3 | 3 (9 / 0 / 0) | 3.4 | 0.24 % | 1.06 / 1.35 / 1.35 | 1.34 (1.35) | 1381.6 |
+| T3 | 15 | main | 5 | 1426.6 (1411.4 – 1443.1) | 16.2 | 3 | 4 (12 / 0 / 0) | 16.4 | 1.16 % | 4.09 / 4.36 / 4.38 | 4.36 (4.38) | 1394.1 |
+| T4 | 15 | proto | 5 | 1589.7 (1570.2 – 1612.9) | 16.3 | 3 | 1 (3 / 0 / 0) | 1.6 | 0.10 % | 1.57 / 1.57 / 1.57 | 1.57 (1.57) | 1571.9 |
+| T4 | 15 | main | 5 | 1598.3 (1580.8 – 1620.4) | 16.2 | 3 | 2 (5 / 0 / 0) | 8.2 | 0.52 % | 4.37 / 4.51 / 4.51 | 4.42 (4.51) | 1574.0 |
+| T5 | 15 | proto | 5 | 1232.1 (1215.1 – 1242.0) | 16.3 | 3 | 1 (3 / 0 / 0) | 1.4 | 0.12 % | 1.44 / 1.46 / 1.46 | 1.44 (1.46) | 1214.4 |
+| T5 | 15 | main | 5 | 1232.8 (1228.9 – 1246.4) | 16.2 | 3 | 2 (6 / 0 / 0) | 8.2 | 0.68 % | 4.10 / 4.42 / 4.42 | 4.35 (4.42) | 1208.4 |
+| F | 1 | proto | 3 | 67771.7 (67768.5 – 67928.6) | 14.3 | 3 | 56 (168 / 0 / 0) | 356.2 | 0.53 % | 5.26 / 10.75 / 10.98 | 10.88 (10.98) | 67401.3 |
+| F | 1 | main | 3 | 68118.1 (68057.1 – 68248.3) | 14.2 | 3 | 56 (168 / 0 / 0) | 353.1 | 0.52 % | 5.12 / 10.81 / 11.36 | 10.96 (11.36) | 67750.8 |
+| F | 4 | proto | 5 | 26469.8 (26289.9 – 26742.0) | 14.8 | 3 | 57 (171 / 0 / 0) | 119.4 | 0.45 % | 1.68 / 3.87 / 4.19 | 4.15 (4.19) | 26335.6 |
+| F | 4 | main | 5 | 26928.6 (26712.4 – 27241.7) | 13.3 | 3 | 57 (171 / 0 / 0) | 363.7 | 1.35 % | 5.29 / 10.84 / 11.52 | 10.95 (11.52) | 26551.6 |
+| F | 8 | proto | 5 | 20155.2 (20099.0 – 20456.6) | 16.2 | 3 | 58 (173 / 0 / 0) | 97.2 | 0.48 % | 1.38 / 3.27 / 3.81 | 3.58 (3.81) | 20041.7 |
+| F | 8 | main | 5 | 20333.5 (20169.3 – 20968.0) | 15.9 | 3 | 57 (171 / 0 / 0) | 383.6 | 1.89 % | 5.76 / 11.52 / 12.18 | 11.99 (12.18) | 19933.9 |
+| F | 15 | proto | 5 | 17852.8 (17687.7 – 17878.3) | 16.3 | 3 | 58 (173 / 0 / 0) | 100.5 | 0.56 % | 1.42 / 3.32 / 5.06 | 3.82 (5.06) | 17736.0 |
+| F | 15 | main | 5 | 18012.3 (17763.3 – 18526.5) | 16.2 | 3 | 41 (124 / 0 / 0) | 263.9 | 1.47 % | 5.42 / 11.15 / 12.39 | 12.05 (12.39) | 17732.3 |
+| F1 | 15 | proto | 5 | 400.0 (395.4 – 403.1) | 16.3 | 3 | 1 (3 / 0 / 0) | 1.5 | 0.40 % | 1.52 / 1.58 / 1.58 | 1.52 (1.58) | 382.2 |
+| F1 | 15 | main | 5 | 403.0 (400.4 – 406.7) | 16.2 | 3 | 1 (3 / 0 / 0) | 4.9 | 1.27 % | 4.91 / 4.97 / 4.97 | 4.91 (4.97) | 381.9 |
+
+**Grid P11: the counted programs against 50 ms and 5 % (D92), on the prototype's own reading (pass,
+FAIL); main's in parentheses.** The longest pause from every `gc-log` record (the most / the median
+of the runs' maxima); the time in pauses the median of the `gc-log` runs' sums over the timed median
+elapsed less the base; the collections (`gc-log`, median) and the threshold first → last (MiB)
+beside.
+
+| program | workers | build | collections | threshold first → last, MiB | longest pause, ms: most / median of maxima | 50 ms | time in pauses, ms / elapsed − base, ms | share | 5 % |
+|---|---:|---|---:|---|---|---|---|---|---|
+| S | 1 | proto | 143 | 25 → 50 | 5.28 / 5.27 | pass | 565.0 / 27830 | 2.03 % | pass |
+| S | 1 | main | 143 | 25 → 50 | 5.29 / 5.25 | (pass) | 553.8 / 27643 | 2.00 % | (pass) |
+| S | 4 | proto | 156 | 50 → 50 | 2.94 / 2.51 | pass | 200.1 / 28048 | 0.71 % | pass |
+| S | 4 | main | 146 | 25 → 50 | 5.61 / 5.22 | (pass) | 577.1 / 28390 | 2.03 % | (pass) |
+| S | 8 | proto | 145 | 50 → 50 | 2.10 / 2.09 | pass | 134.4 / 27661 | 0.49 % | pass |
+| S | 8 | main | 145 | 25 → 50 | 5.45 / 5.31 | (pass) | 571.8 / 27755 | 2.06 % | (pass) |
+| S | 15 | proto | 145 | 50 → 50 | 2.87 / 2.74 | pass | 143.3 / 27496 | 0.52 % | pass |
+| S | 15 | main | 145 | 25 → 50 | 9.20 / 6.56 | (pass) | 577.3 / 28102 | 2.05 % | (pass) |
+| T1 | 15 | proto | 6 | 50 → 50 | 1.46 / 1.43 | pass | 6.1 / 9644 | 0.06 % | pass |
+| T1 | 15 | main | 16 | 25 → 25 | 4.46 / 4.43 | (pass) | 62.3 / 9653 | 0.65 % | (pass) |
+| T2 | 15 | proto | 4 | 50 → 50 | 1.40 / 1.37 | pass | 4.6 / 4721 | 0.10 % | pass |
+| T2 | 15 | main | 4 | 25 → 50 | 4.44 / 4.41 | (pass) | 17.0 / 4745 | 0.36 % | (pass) |
+| T3 | 15 | proto | 3 | 50 → 50 | 1.35 / 1.34 | pass | 3.4 / 1385 | 0.24 % | pass |
+| T3 | 15 | main | 4 | 25 → 50 | 4.38 / 4.36 | (pass) | 16.4 / 1410 | 1.16 % | (pass) |
+| T4 | 15 | proto | 1 | 50 → 50 | 1.57 / 1.57 | pass | 1.6 / 1573 | 0.10 % | pass |
+| T4 | 15 | main | 2 | 50 → 50 | 4.51 / 4.42 | (pass) | 8.2 / 1582 | 0.52 % | (pass) |
+| T5 | 15 | proto | 1 | 50 → 50 | 1.46 / 1.44 | pass | 1.4 / 1216 | 0.12 % | pass |
+| T5 | 15 | main | 2 | 25 → 25 | 4.42 / 4.35 | (pass) | 8.2 / 1217 | 0.68 % | (pass) |
+| F | 1 | proto | 56 | 50 → 50 | 10.98 / 10.88 | pass | 356.2 / 67757 | 0.53 % | pass |
+| F | 1 | main | 56 | 50 → 50 | 11.36 / 10.96 | (pass) | 353.1 / 68104 | 0.52 % | (pass) |
+| F | 4 | proto | 57 | 50 → 50 | 4.19 / 4.15 | pass | 119.4 / 26455 | 0.45 % | pass |
+| F | 4 | main | 57 | 50 → 50 | 11.52 / 10.95 | (pass) | 363.7 / 26915 | 1.35 % | (pass) |
+| F | 8 | proto | 58 | 50 → 50 | 3.81 / 3.58 | pass | 97.2 / 20139 | 0.48 % | pass |
+| F | 8 | main | 57 | 50 → 50 | 12.18 / 11.99 | (pass) | 383.6 / 20318 | 1.89 % | (pass) |
+| F | 15 | proto | 58 | 50 → 50 | 5.06 / 3.82 | pass | 100.5 / 17836 | 0.56 % | pass |
+| F | 15 | main | 41 | 50 → 100 | 12.39 / 12.05 | (pass) | 263.9 / 17996 | 1.47 % | (pass) |
+| F1 | 15 | proto | 1 | 50 → 50 | 1.58 / 1.52 | pass | 1.5 / 384 | 0.40 % | pass |
+| F1 | 15 | main | 1 | 50 → 50 | 4.97 / 4.91 | (pass) | 4.9 / 387 | 1.27 % | (pass) |
+
+**Grid P11: speed-ups and the serial steps.** The median pause per collection (`gc-log`, pooled)
+against the prototype at one copying thread and against main at the same worker count; the
+prototype's steps per collection (medians), ms.
+
+| program | workers | threads | median pause, ms: proto / main | speed-up: vs 1 thread / vs main | prep / roots / scan / weak / eph / symbols / weakpass / join / ids / census / install, ms | serial, ms (share of pause) |
+|---|---:|---:|---|---|---|---|
+| S | 1 | 1 | 3.93 / 3.85 | 1.00× / 0.98× | 0.000 / 0.054 / 3.854 / 0.000 / 0.001 / 0.017 / 0.000 / 0.000 / 0.000 / 0.000 / 0.002 | 0.08 (1.9 %) |
+| S | 4 | 4 | 1.24 / 3.85 | 3.16× / 3.10× | 0.002 / 0.062 / 1.136 / 0.001 / 0.001 / 0.021 / 0.000 / 0.005 / 0.000 / 0.000 / 0.003 | 0.10 (7.8 %) |
+| S | 8 | 8 | 0.90 / 3.90 | 4.37× / 4.33× | 0.007 / 0.068 / 0.753 / 0.001 / 0.002 / 0.023 / 0.000 / 0.021 / 0.000 / 0.000 / 0.004 | 0.13 (14.5 %) |
+| S | 15 | 15 | 0.95 / 3.93 | 4.13× / 4.12× | 0.024 / 0.073 / 0.729 / 0.001 / 0.002 / 0.027 / 0.000 / 0.057 / 0.000 / 0.000 / 0.006 | 0.20 (20.9 %) |
+| T1 | 15 | 15 | 0.97 / 3.87 | -× / 3.97× | 0.022 / 0.070 / 0.804 / 0.001 / 0.002 / 0.026 / 0.000 / 0.055 / 0.000 / 0.000 / 0.006 | 0.19 (19.3 %) |
+| T2 | 15 | 15 | 1.09 / 4.22 | -× / 3.88× | 0.020 / 0.079 / 0.891 / 0.001 / 0.002 / 0.027 / 0.000 / 0.063 / 0.000 / 0.000 / 0.009 | 0.20 (18.3 %) |
+| T3 | 15 | 15 | 1.06 / 4.09 | -× / 3.87× | 0.015 / 0.070 / 0.808 / 0.001 / 0.002 / 0.028 / 0.000 / 0.062 / 0.000 / 0.000 / 0.005 | 0.19 (17.6 %) |
+| T4 | 15 | 15 | 1.57 / 4.37 | -× / 2.79× | 0.015 / 0.096 / 1.190 / 0.003 / 0.004 / 0.097 / 0.000 / 0.112 / 0.000 / 0.001 / 0.012 | 0.34 (21.5 %) |
+| T5 | 15 | 15 | 1.44 / 4.10 | -× / 2.85× | 0.019 / 0.090 / 1.208 / 0.001 / 0.004 / 0.028 / 0.000 / 0.058 / 0.000 / 0.000 / 0.008 | 0.23 (15.9 %) |
+| F | 1 | 1 | 5.26 / 5.12 | 1.00× / 0.97× | 0.001 / 0.263 / 4.979 / 0.001 / 0.002 / 0.019 / 0.000 / 0.001 / 0.000 / 0.000 / 0.002 | 0.30 (5.8 %) |
+| F | 4 | 4 | 1.68 / 5.29 | 3.13× / 3.15× | 0.001 / 0.220 / 1.375 / 0.001 / 0.002 / 0.022 / 0.000 / 0.012 / 0.000 / 0.000 / 0.002 | 0.28 (16.5 %) |
+| F | 8 | 8 | 1.38 / 5.76 | 3.82× / 4.18× | 0.001 / 0.336 / 0.945 / 0.001 / 0.002 / 0.027 / 0.000 / 0.029 / 0.000 / 0.000 / 0.003 | 0.43 (31.5 %) |
+| F | 15 | 15 | 1.42 / 5.42 | 3.71× / 3.82× | 0.002 / 0.399 / 0.883 / 0.001 / 0.002 / 0.031 / 0.000 / 0.065 / 0.000 / 0.000 / 0.008 | 0.52 (36.4 %) |
+| F1 | 15 | 15 | 1.52 / 4.91 | -× / 3.23× | 0.001 / 0.303 / 1.098 / 0.001 / 0.002 / 0.029 / 0.000 / 0.060 / 0.000 / 0.002 / 0.018 | 0.42 (27.9 %) |
+
+What grid P11 reads (H3 S, H4 F, T1 to T5 and F1), numbers only:
+
+- **Every counted program passes both numbers on the prototype at every worker count read, as on
+  main**: the longest pause 1.35 to 5.28 ms (F 10.98 ms at one worker), the time in pauses 0.06 to
+  2.03 % (S at one worker); main's 4.38 to 12.39 ms and 0.36 to 2.06 % beside it.
+- **The pause on a small heap** (the image's 12.4 MiB, about 1.63 million words): the median pause
+  per collection 3.93 ms at one thread (main 3.85), **1.24 at 4, 0.90 at 8 and 0.95 at 15** (S); F
+  5.26, 1.68, 1.38 and 1.42 ms; T1 to T5 and F1 0.97 to 1.57 ms at 15 against main's 3.87 to 4.91.
+  The speed-up against one thread stops at 8 workers: 3.1 to 3.2 times at 4, 3.8 to 4.4 at 8 and
+  3.7 to 4.1 at 15. At one worker the prototype's pause is 2 to 3 % longer than main's (3.93
+  against 3.85 ms, 5.26 against 5.12); at 4 workers and more it is shorter in every program, and no
+  program's is longer at 15 workers than at 4.
+- **The serial steps** per collection, the pause less its parallel scans: 0.08 ms (S) and 0.30 ms
+  (F) at one thread, 0.13 to 0.20 ms (S) and 0.43 to 0.52 ms (F) at 8 and 15 — 15 to 36 % of the
+  pause there. The roots are most of it: 0.05 to 0.10 ms in S and T1 to T5, 0.22 to 0.40 ms in F
+  and F1, whose compiler processes' stacks the leader traces alone; then `join` (0.02 to 0.11 ms),
+  the symbol table (0.02 to 0.10 ms) and the leader's start (`prep`, up to 0.02 ms at 15 threads,
+  the job published and the idle workers' threads unparked); the weak policy, the ephemerons, the
+  weak pass, the `IdTable` and the tag census each under 0.01 ms.
+- **The collections and the threshold beside each time in pauses** (findings 1 and 2, reported, not
+  changed): **the threshold rule reads the prototype's to-space otherwise.** Main's serial copy of
+  the image ends at 25 copy chunks, 1 638 400 words, exactly half of the 25 MiB threshold, so the
+  rule does not grow it; the prototype's copy ends with one open chunk per thread and its top
+  higher (T1 at 15 workers: 1 685 823 words for the same 1 629 997 copied), past half, so its
+  threshold grows to 50 MiB at the first collection:
+  T1 collects 6 times against main's 16, T3 to T5 once fewer, S at 4 workers 156 against 146 (its
+  `requested` collections differ with the runs). **And the `busy` growth reads the pause**: F at 15
+  workers keeps 50 MiB on the prototype (58 collections), where main's longer pauses grow it to 100
+  MiB (41). Each time in pauses is read on its own build's collections, as the definitions fix: on
+  T1 the prototype's 0.06 % against main's 0.65 % is a third of the collections as well as a
+  quarter of the pause.
+- **The mutator's own time** (derived; elapsed less the base and the time in pauses): within −0.9
+  to +1.3 % of main's for every program and worker count; F at 15 workers the same to 4 ms with 17
+  more collections, T1 47 ms (0.5 %) longer with 10 fewer.
+- **Every collection had its full thread count**: 4, 8 and 15 threads in each of the prototype's
+  `gc-log` records of the four holds.
+
+### The serial fraction
+
+What the parallel copy cannot remove, per collection on the prototype (its `gc-log`, the pause less
+its parallel scans; the tables above have each step):
+
+- **Rung 10** (19.4 to 143.3 million words live): 0.08 to 0.13 ms at one thread, 0.33 to 1.21 ms at
+  15, at most 6.5 % of the pause; the most is `join` at 1 GiB with 15 threads, 0.93 to 0.98 ms, the
+  helpers' end and the threads' copy chunks (about 33 000 at 1 GiB) merged and sorted, not split
+  further.
+- **Rung 11** (the 12.4 MiB image): 0.08 to 0.30 ms at one thread, 0.13 to 0.52 ms at 8 and 15
+  workers, 15 to 36 % of a pause of about 1 ms; the roots the leader traces alone are most of it
+  (up to 0.40 ms in F, whose compiler processes' stacks are deep).
+- The weak policy's decisions, the ephemerons' fixpoint outside the scans, the weak pass, the
+  `IdTable`'s rebuild and the tag census each took under 0.01 ms a collection in every cell, the
+  symbol table's compaction 0.02 to 0.10 ms: these heaps hold few weak objects and few IDs, and no
+  census was asked for. A heap with many of them is not read here.
+
+### E step 2's statement, sample by sample
+
+E step 2: "If parallel copying brings the counted samples within the numbers and the owner accepts a
+shorter stop in place of none: **parallel copying alone**." On the prototype, per counted sample and
+worker count, against 50 ms and 5 % (the owner's acceptance of a shorter stop is not this section's
+to read):
+
+- **Rung 10, the churn over 128 MiB**: within both numbers at 4, 8 and 15 workers under today's
+  threshold rule (the longest pause 17.4, 10.3 and 28.8 ms; 3.9, 2.2 and 1.6 %), and at 8 and 15
+  held at 256 MiB (8.2 and 6.6 ms; 4.8 and 3.7 %); held at 4 workers it misses 5 % (8.5 %, by 3.5
+  points) with a 14.6 ms pause; at one worker it misses both (60.0 and 53.2 ms; 13.4 and 25.7 %).
+- **Rung 10, the churn over 512 MiB**: within both at 8 and 15 workers under both rules (31.2 and
+  22.8 ms today's rule, 29.2 and 24.6 ms held; 1.4 to 3.5 %); at 4 workers it misses 50 ms by 8.7
+  ms (58.7 ms, 3.6 %) under today's rule and by 3.5 ms held, where it misses 5 % too (6.3 %); at
+  one worker both.
+- **Rung 10, the churn over 1 GiB**: within both at **15 workers only** (38.8 ms and 2.4 % today's
+  rule, 41.6 ms and 2.4 % held); at 8 workers it misses 50 ms by 4.5 and 5.7 ms (54.5 and 55.7 ms;
+  its share 3.4 and 3.3 % within 5 %); at 4 both (103.1 and 102.7 ms; 6.1 and 6.0 %); at one both.
+  The setup's collection, not the loop's, is longer still at 8 and 15 workers: 45.8 to 74.0 ms.
+- **Rung 11, all eight programs** (S, T1 to T5, F, F1): within both at every worker count read, on
+  the prototype as on main (E step 1's reading of today's collector, WS-P8.2): the longest pause at
+  most 5.28 ms (10.98 for F at one worker) and the time in pauses at most 2.03 %, main's 12.39 ms
+  and 2.06 %.
+
+So the counted samples that today's collector does not bring within the numbers, rung 10's three
+heaps, come within them at 15 workers under both rules, at 8 workers but for 1 GiB's pause (by 4.5
+to 5.7 ms), and at 4 workers at 128 MiB alone under today's rule. Nothing here is a decision (E is
+the order of decisions, L.2's numbers are the owner's).
+
+### What this does and does not say
+
+It says, per counted sample on the release machine, what today's collector's pauses become when its
+copy runs on every stopped worker, beside main's serial copy in the same rounds, and how much of
+each pause stays serial. It does not say:
+
+- **A production collector's numbers.** This is a prototype, built to measure, on one machine
+  (arm64, the release machine); off-ramp 1's WS-R1P would be its own design, review and build.
+- **Heaps shaped worse for parallel copying.** Rung 10's pages are wide (1 000 slots each, 933 to
+  7 457 of them), the image is bushy; a long single chain (a linked list) parallelises badly, and
+  nothing here reads it.
+- **x86-64 and Windows.** Windows' reservation arm keeps the serial copy in the prototype, and no
+  other machine ran it.
+- **Anything of a concurrent collector**: no barrier, no marker, no level one.
+
 ## Commands
 
 ```

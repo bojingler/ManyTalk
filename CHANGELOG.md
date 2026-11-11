@@ -102,6 +102,13 @@ from 0.1.0 on.
   doit's own steps exceed `run`'s budget; the pause against what survives, the copy against a
   count made by hand, the stores a barrier sees and what a whole-heap marker would face, as counts.
   Numbers only: no verdict and no limit.
+- Parallel copying, measured on a branch, not shipped (slice WS-P8.5, ADR-031 E step 2, K row 6):
+  today's stop-the-world copy run in parallel by the stopped workers, a prototype on branch
+  `ws-p8.5` that never merges, read on the counted samples of D92 — rung 10's churn over 128 MiB,
+  512 MiB and 1 GiB under today's threshold rule and held, rung 11's suite, five test classes and
+  the compiler's fixpoint — at 1, 4, 8 and 15 workers beside main's serial copy in the same rounds,
+  each against 50 ms and 5 %, with each collection's serial steps and the copied words checked
+  against the serial collector's. Numbers only: no verdict and no limit.
 
 ### Changed
 
