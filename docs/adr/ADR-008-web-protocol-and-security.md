@@ -1305,3 +1305,8 @@ answered against the `lifecycle.actors` row's.
   wait). Outside these packages `ActorReclamationTest >> spawnBusyNamed:until:` waits for any
   active turn, which the init turn satisfies, but reads no pid: the actor is kept busy either
   way.
+- **Verification** (the slice's commit, the same release build): the command above, three sweeps
+  of 3 000 seeds, no failure (9 000 runs; about 35 s a sweep, where main's took 25 s: the held
+  init turn); the test under the reference executor over 3 000 seeds, and under `--level0` and
+  `--level0=broad` over 300 seeds of each executor; `Web-Tools` and `Web-Server` (194 tests) under
+  both executors.
