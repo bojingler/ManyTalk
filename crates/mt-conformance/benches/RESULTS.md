@@ -30733,9 +30733,9 @@ form at 1 GiB to 196.7 million, just inside. Read on the shipped binary of the m
 (2026-11-11 09:07:45 to 09:07:51): rung 10 as written at 512 MiB ends `manytalk run: step budget
 exhausted; the expression does not finish` after 5.2 s.
 
-**The runnable form** (the integrator's ruling, 09:1x): the whole sample, its setup included, runs
-in a forked `Task`, whose steps the doit's budget does not count (ADR-028 O.4 item 3), as grid T ran
-rung 1 past the budget:
+**The runnable form** (the integrator's ruling, before any timed reading): the whole sample, its
+setup included, runs in a forked `Task`, whose steps the doit's budget does not count (ADR-028 O.4
+item 3), as grid T ran rung 1 past the budget:
 
 ```smalltalk
 (Task execute: [ | iterations var buffer var checksum pages c0 c1 t0 elapsed |
@@ -30750,8 +30750,8 @@ loop (the census's `own/…/self`), and every temporary of the block is a stack 
 for all three samples of every round**: rung 1, the unchanged form and rung 10 are each forked.
 **One overlap pair as written** (the integrator's ruling): rung 10 and the unchanged form at 128 MiB
 in the doit's own frame, under today's rule and the reference executor, timed in the same rounds as
-their forked twins, so that the section can show the fork reads as the doit (as grid T's overlap
-cell did).
+their forked twins, so that the section can show whether the fork reads as the doit (as grid T's
+overlap cell did for rung 1).
 
 **The disassembly check (G.2's, as rung 10 needs it).** `gc_costs --only ladder --grid a10,b10`
 compiles each sample's doit as `manytalk run` does (at 20 000 iterations and 128 MiB), prints the
@@ -30860,8 +30860,9 @@ three `manytalk` builds and the image are WS-P8.0d's byte for byte: the slice ch
 test and documents only, so the shipped build is main's (its `__TEXT,__text` 9107d897…, SHA-256 of
 `otool -t`'s dump, as WS-P8.0 to WS-P8.0d recorded it). The census's tables were printed by the
 bench of ce4edb1a (d8bea037…), which differs from 77725ff5's only in printing a dash where a cell
-has no loop collection. Elapsed, collections and time in pauses are the doit's own readings around
-the loop inside the `Task` (`SystemClock monotonicMillis`, `RuntimeDiagnostics collections`); every
+has no loop collection. Elapsed, collections and time in pauses are the sample's own readings
+around the loop inside the `Task` (the overlap pair's inside the doit; `SystemClock
+monotonicMillis`, `RuntimeDiagnostics collections`); every
 collection's pause, words copied, threshold and words carved come from the `gc-log` runs; the
 mutator's own time is derived, elapsed less pauses.
 

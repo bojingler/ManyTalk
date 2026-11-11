@@ -1234,6 +1234,10 @@ count from the other cells, their own control collecting nothing).
   found by the smoke, are reported as read, as the brief fixes them.
 - *The census's tables* were printed by the bench of a later commit, which differs only in printing
   a dash where a cell has no loop collection.
+- *J.3's test's image* (a fix of the test, found by `scripts/check.sh` at 12:34): every test built
+  its image in one directory per process, and the five tests run on threads of one process, so one
+  test's rebuild met another's run (`truncated image`, rung 3's and rung 10's tests); each test now
+  builds its own (`gc_census.rs`, `image()`). No count changed.
 
 **Findings** (numbers only; `RESULTS.md` has every table):
 

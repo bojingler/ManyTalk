@@ -18,10 +18,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A kernel image built by this binary, in a per-test directory.
+/// A kernel image built by this binary, in a per-test directory: the process's id and a count of
+/// the calls, since the tests run on threads of one process (slice WS-P8.0e: with a directory per
+/// process, one test's `remove_dir_all` and build met another's run, "truncated image").
 fn image() -> PathBuf {
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let dir = std::env::temp_dir().join(format!("manytalk-gc-census-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("manytalk-gc-census-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
