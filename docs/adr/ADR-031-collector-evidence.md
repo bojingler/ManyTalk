@@ -1314,3 +1314,106 @@ median over the timed elapsed less the base, as WS-P8.0d read it.
 - *The holds*: H1 13:57:55 to 14:26:23, H2 14:48:02 to 15:12:12, H3 15:16:39 to 15:43:54; their
   quiet starts waited 10.6, 21.7 and 4.4 minutes; 9 of 83, 2 of 21, and 3 of 45 and 6 of 85 timed
   runs or rounds kept marked.
+
+## Implementation notes of slice WS-P8.5 (ADR-031 E step 2, K row 6, L.2, N; 2026-11-11)
+
+**What was built, on a branch that never merges** (N). Branch `ws-p8.5`, its last commit
+51f5bec0: `mt_heap::gc_par`, today's stop-the-world copy run in parallel by the stopped workers
+during the same stop, under the parallel executor; the reference executor keeps `crate::gc`'s serial
+copy unchanged. ADR-030's sketch ("only `scan_all`'s copy parallel over the parked workers") and its
+off-ramp 1 (WS-R1P), with the brief's constraints:
+
+- *Forwarding*: a compare-and-swap of the from-space H0 to a busy mark (the GC mark and FORWARDED
+  with address 0, which no other header carries during a copy), the copy, then the forwarding header
+  (release); a loser waits for it and takes the winner's copy. A key deferred ephemerons wait on is
+  released by the claim's winner alone, the index under a lock.
+- *Space*: each thread fills copy chunks of its own, one open chunk per attempt label, carved off
+  the to-space's bump pointer by its compare-and-swap; the threads' chunks sorted are the chunk
+  table. A thread's chunk is the serial copy chunk over the thread count, the heap limit's tail
+  budget shared.
+- *Work*: scan ranges — each thread's frontier (Cheney's scan pointer per chunk) and slices of 256
+  slots of larger pointer objects —, a shared pool that busy threads feed when another is idle and
+  the pool is empty, a scan ending when every thread that joined it is idle with the pool empty.
+- *Who copies*: the leader and the other workers, from where the round stopped them — a parked
+  worker from its safepoint's spin (`Heap::park_if_requested`), a held idle one from its managed
+  wait (`WorkerSlot::wake_helping`), whose thread the leader unparks (`unpark_if_held`) so that it
+  does not sleep out its 2 ms idle slice; they find the job through the heap's job slot, one seat
+  per worker but the leader, which the leader withdraws, waiting until nobody is inside, before the
+  job ends. `--workers N` gives N copying threads (`SharedHeap::set_copy_threads`, from the
+  session).
+- *Serial*: the roots (on the leader, whose thread the weak policy's reports and the ephemeron
+  roots' naming are), the weak policy's decisions, the ephemerons' fixpoint outside the scans, the
+  symbol table, the weak pass, the merge of the chunks, the `IdTable` and the tag census; each timed
+  per collection by the branch's `gc-log` (`threads=`, `prep_ns=` … `install_ns=`).
+- *Windows' reservation arm* keeps the serial copy (its views are one thread's, re-taken after
+  every carve; this slice reads the release machine alone).
+- *A test knob of the branch alone*, `MANYTALK_GC_THREADS=N`: N copying threads, N − 1 spawned per
+  collection, under either executor; no timed cell sets it.
+- `gc_costs --only ladder --grid p10,p11` with `--control` and `--control-log` (main's binaries):
+  both builds in every round, their order alternating by round; the slice's tools make the tables
+  from its lines.
+
+**K row 6's reading, answered** (ADR-030's sketch: "pause against live heap at 1, 4, 8 and 15
+workers"). On rung 10's heaps (19.4 to 143.3 million words live) the loop's mean pause falls with
+the copying threads to 1/3.7 to 1/3.9 of the prototype's one-thread pause at 4, 1/6.6 to 1/7.3 at 8
+and 1/8.8 to 1/10.3 at 15, and to 1/3.9 to 1/4.1, 1/6.8 to 1/7.7 and 1/9.0 to 1/10.8 of main's at
+the same worker count; the one-thread parallel code is within 1 to 4 % of main's serial copy.
+ADR-030 B.3 judged, as general knowledge, that "parallel copiers reach about half to two thirds of
+linear at this core count": here about 0.9 to 1.0 of linear at 4, 0.8 to 1.0 at 8 and 0.6 to 0.7 at
+15 on these wide heaps; its row "pause ≥ 3× shorter" named W7 and W3, which this round's ladder
+replaced (L.3: neither record's table applies as written), so it is information, not a verdict. On
+rung 11's image (12.4 MiB) the pause per collection falls from about 3.9 ms (S) and 5.3 ms (F) to
+0.9 to 1.7 ms at 4 to 15 workers, the speed-up 3.1 to 4.4 times and no further from 8 to 15 workers:
+15 to 36 % of the pause there is serial, mostly the roots the leader traces alone.
+
+**Departures and choices.**
+
+- *The image save's collection stays serial* (the integrator's ruling): properties' restore test
+  asserts that a saved heap and its restored image lay their objects out alike, and the loader's
+  relocation is serial; it failed under `MANYTALK_GC_THREADS=8` before the fix
+  (`gc_par::SerialCopy`). Only `manytalk build` saves an image; no timed cell does.
+- *The copied words, aligned by GC stress*: under today's threshold rule the collections of two
+  builds are not the same ones (the to-space's top includes the copy chunks' tails, laid out
+  otherwise, so the next threshold collection falls at another allocation); the comparison with the
+  serial collector's same collection is made with a requested collection every 10 000th allocation
+  (`MANYTALK_GC_STRESS`), where both builds collect at the same allocations.
+- *Three `check.sh` runs failed before the green one* (17:42:51 to 18:04:53 on 51f5bec0): at rustfmt
+  and at the Windows clippy (the test helpers on the reservation arm), each fixed by a commit that
+  leaves the binaries' code as it was (the measured commit's shipped and `gc-log` builds are byte
+  for byte those of the commit before the second fix); and once on a test of main's, not the
+  prototype's: `ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles` under `--parallel` at 15
+  workers, "Expected 43628 but was 43630", which fails on main's shipped binary (af4a54a6) as on the
+  prototype's when `manytalk test` runs it alone under `--parallel --workers 15 --seeds 1..3000`
+  (first failing seeds 714, 115 and 11 on main, 371, 473 and 249 on the prototype); the test is
+  unchanged and the race gets its own slice (the integrator's ruling); `RESULTS.md` has the command
+  in full.
+- *A collection after the loop*: one `gc-log` collection of the prototype (128 MiB held at 256 MiB,
+  8 workers) fell after the forked `Task` had ended and copied 1 629 104 words; it is left out of
+  the loop's readings, which the definitions (WS-P8.2's) take after the setup's requested
+  collection.
+
+**Findings** (numbers only; `RESULTS.md` has every table, "The collector study's parallel copying
+on a branch (E step 2)"):
+
+- **E step 2, per counted sample on the prototype**: rung 10's churn comes within 50 ms and 5 % at
+  15 workers on every heap under both rules (the loop's longest pause 6.6 to 41.6 ms, the time in
+  pauses 1.4 to 3.7 %); at 8 workers at 128 MiB and 512 MiB, the 1 GiB heap missing 50 ms by 4.5
+  and 5.7 ms; at 4 workers at 128 MiB under today's rule alone; at one worker nowhere. Main's serial
+  copy misses both at every worker count (55.4 to 420.3 ms, 10 to 21 %). Rung 11's eight programs
+  pass on both builds at every worker count read.
+- **The setup's collection**, not the loop's: at 1 GiB the first collection to copy the whole heap
+  into its to-space takes 45.8 to 74.0 ms at 8 and 15 workers against 38.8 to 55.7 ms for the
+  loop's; not root-caused (D75).
+- **The threshold rule reads the prototype's to-space otherwise** (reported, not changed, by the
+  integrator's ruling): the image's serial copy ends exactly at half of the 25 MiB threshold, the
+  parallel copy's open per-thread tails above it, so the threshold grows to 50 MiB and T1 collects 6
+  times against 16; and the `busy` growth reads the pause, so F at 15 workers keeps 50 MiB (58
+  collections) where main reaches 100 MiB (41).
+- **The mutator** moves in one place: the forked churn's own time at 128 MiB is 25 to 30 % shorter
+  on the prototype at every worker count (its churn costs 0.71 to 0.80 µs an iteration, the other
+  heaps' figure, against main's 1.30 to 1.38), the cell WS-P8.0e found slower than the same churn in
+  the doit's frame; elsewhere within −4.9 to +1.4 % (rung 10) and −0.9 to +1.3 % (rung 11). Not
+  examined (D75).
+- **Every collection of the holds had its full thread count** (3 851 records of the prototype's
+  `gc-log`); the busiest thread copied up to three times the idlest's words at 128 MiB with 15
+  threads, 1.5 times at 1 GiB.
