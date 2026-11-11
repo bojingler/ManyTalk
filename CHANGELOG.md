@@ -102,6 +102,13 @@ from 0.1.0 on.
   doit's own steps exceed `run`'s budget; the pause against what survives, the copy against a
   count made by hand, the stores a barrier sees and what a whole-heap marker would face, as counts.
   Numbers only: no verdict and no limit.
+- The collector study's counted reading (slice WS-P8.2, ADR-031 E step 1, K row 3; D92): rung 11's
+  eight programs and rung 10's three heaps read again as counted, by the same commands and grids,
+  against the owner's 50 ms and 5 %, sample by sample, beside their earlier readings, which stay
+  not counted. Rung 11's eight pass both numbers as the runtime stands; the 128 MiB and 512 MiB
+  churn fail the pause number at every heap read; the 1 GiB churn passes only at a held 4 GiB, by
+  the run's length (no collection falls in its loop; a collection of its heap pauses about 409 ms).
+  No code change.
 
 ### Changed
 
