@@ -141,6 +141,10 @@ from 0.1.0 on.
 - The tests of the committed conformance plans read a row's status from the matrix and accept
   `planned` or `passing`, where a pin of the status their own 1000-seed gate rewrites failed the
   gates of 0.2.0 and 0.3.0 (ADR-029 K row 7).
+- A frame's stack slots no longer keep its temporaries' old values alive once the frame is
+  materialised into a `Context`: materialising sets them to `nil`, where the collector still
+  traced them for the frame's life, so that a loop creating a block in a doit kept its first
+  iteration's buffer through every collection (ADR-032 F item 1; slice WS-R1P.5).
 
 ## [0.3.0] - 2026-11-10
 

@@ -15,28 +15,27 @@
 //! `CannotReturn` fires when the home's `PROCESS` is not the executing process (§5.4) or when
 //! its `(FRAME_ID, GENERATION)` no longer denotes a live frame.
 //!
-//! The value-stack slots the temporaries leave (`base..base + num_temps`) are set to `nil` in
-//! the same step (ADR-032 F item 1; slice WS-R1P.5, after WS-P8.0c's finding): the process's
-//! trace reads its whole value stack (`Process::trace`), so a slot left as it was would keep its
-//! value alive for the frame's life — rung 4a of ADR-031's ladder kept its first iteration's
-//! buffer through every collection of its loop. Nothing reads those slots as temporaries once
-//! the frame is materialised: `Process::temp_location` answers the context, and with it every
-//! read and write of a temporary (`read_temp`, `write_temp`, `arm_cleanup`'s cleanup block),
-//! `Context>>tempAt:` and the tools' frame views; the slots are not read otherwise but as a
-//! range of the frame's region, which Level 0 copies at an issue (`issue.temps`, ADR-022 C.7)
-//! and writes back at a rewind (`level0_restore`) or a chain's recovery (ADR-028 D.4) and
-//! searches at an acceptance for deferred references (D.5), all of it `nil` from here on.
-//! Materialisation never falls between an issue and its rewind: each of its four occasions is a
-//! barrier that resolves every live slot first — `thisContext` (E.1 row 8), a signal (row 9), a
-//! block's creation (row 11 with D.2) and a sender's request (`contextSender`, a `ProcessState`
-//! primitive the gate stops) —, in broader Level 0's chain as well (ADR-028 I.1), so a frame
-//! materialised at a rewind was materialised at the issue, and its snapshot holds `nil` in
-//! those slots. A transaction's entry checkpoint keeps no stack contents (ADR-019 C.4),
-//! and a frame keeps its context for good: only `materialise` sets `Frame::context`, and a
-//! context of a frame older than an attempt outlives the attempt's discard (C.3). Clearing the
-//! slots rather than skipping them in the trace keeps every slot the trace visits a valid
-//! reference: a skipped slot would hold an address the next collection leaves behind, which
-//! Level 0's snapshot copies into its own traced record.
+//! The value-stack slots the temporaries leave (`base..base + num_temps`) are set to `nil` in the
+//! same step (ADR-032 F item 1; slice WS-R1P.5, after WS-P8.0c's finding): the process's trace
+//! reads its whole value stack (`Process::trace`), so a slot left as it was would keep its value
+//! alive for the frame's life — rung 4a of ADR-031's ladder kept its first iteration's buffer
+//! through every collection of its loop. Nothing reads those slots as temporaries once the frame is
+//! materialised: `Process::temp_location` answers the context, and with it every read and write of
+//! a temporary (`read_temp`, `write_temp`, `arm_cleanup`'s cleanup block), and a frame's every
+//! reflective view reads its context (`Context>>tempAt:`); the slots are not read otherwise but as
+//! a range of the frame's region, which Level 0 copies at an issue (`issue.temps`, ADR-022 C.7) and
+//! writes back at a rewind (`level0_restore`) or a chain's recovery (ADR-028 D.4) and searches at
+//! an acceptance for deferred references (D.5), all of it `nil` from here on. Materialisation never
+//! falls between an issue and its rewind: each of its four occasions is a barrier that resolves
+//! every live slot first — `thisContext` (E.1 row 8), a signal (row 9), a block's creation (row 11
+//! with D.2) and a sender's request (`contextSender`, a `ProcessState` primitive the gate stops) —,
+//! in broader Level 0's chain as well (ADR-028 I.1), so a frame materialised at a rewind was
+//! materialised at the issue, and its snapshot holds `nil` in those slots. A transaction's entry
+//! checkpoint keeps no stack contents (ADR-019 C.4), and a frame keeps its context for good: only
+//! `materialise` sets `Frame::context`, and a context of a frame older than an attempt outlives the
+//! attempt's discard (C.3). Clearing the slots rather than skipping them in the trace keeps every
+//! slot the trace visits a valid reference: a skipped slot would hold an address the next
+//! collection leaves behind, which Level 0's snapshot copies into its own traced record.
 
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
