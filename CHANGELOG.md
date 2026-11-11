@@ -77,6 +77,11 @@ from 0.1.0 on.
   allocated), checked against counts known by hand on rungs 1 and 2; rung 2, one reference store
   per iteration into an aged holder, timed beside rung 1; the per-sample store and load rates and
   E step 3's derived barrier time, labelled so. Numbers only: no verdict and no limit.
+- Rung 3 of the collector study's ladder (slice WS-P8.0b, ADR-031 H row 3, I.1, J.3, E step 3):
+  rung 2's store going into a sliding window of buffers, at windows holding 1, 8 and 32 MiB, timed
+  beside rung 2 under today's threshold rule and at held heaps; each collection's pause against the
+  words it copied, which match a count made by hand in every cell, and the census's count of rung 3
+  in J.3's test. Numbers only: no verdict and no limit.
 
 ### Changed
 
