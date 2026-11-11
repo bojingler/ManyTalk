@@ -14,6 +14,7 @@
 //! counter are `#[cfg(feature = "gc-log")]`, and the machine code of a build without it is byte
 //! for byte the same (`__TEXT,__text`, ADR-029 H.3's check).
 
+use std::cell::Cell;
 use std::io::Write;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -22,7 +23,9 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GcRecord {
     /// `full`: an allocation found the active space above the threshold; `requested`:
-    /// `RuntimeDiagnostics collectGarbage`, the stress mode, an image save.
+    /// `RuntimeDiagnostics collectGarbage`, the stress mode, an image save, a full actor table;
+    /// since slice WS-P8.0d `runner`: a requested collection the test runner leads between two
+    /// tests (`Session::collect`, under a [`Label`]).
     pub cause: &'static str,
     /// The collection's pause, as `GcStats::last_pause`.
     pub pause: Duration,
@@ -43,6 +46,41 @@ pub struct GcRecord {
 
 /// The records of this process, in order.
 static RECORDS: Mutex<Vec<GcRecord>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// The cause a requested collection this thread leads is recorded under, while a [`Label`]
+    /// lives (slice WS-P8.0d).
+    static LABEL: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// While it lives, every requested collection its thread leads is recorded under its cause in
+/// place of `requested` (slice WS-P8.0d; ADR-031 I.1, the collections by cause): the test runner's
+/// collection between two tests, `runner`, apart from a program's own `RuntimeDiagnostics
+/// collectGarbage`. A collection the space's threshold forced keeps `full`.
+#[must_use]
+pub struct Label(Option<&'static str>);
+
+impl Label {
+    /// Labels this thread's requested collections `cause` until the answer is dropped.
+    pub fn set(cause: &'static str) -> Label {
+        Label(LABEL.with(|l| l.replace(Some(cause))))
+    }
+}
+
+impl Drop for Label {
+    fn drop(&mut self) {
+        LABEL.with(|l| l.set(self.0));
+    }
+}
+
+/// The cause a collection is recorded under: a requested one's label on this thread, if any.
+pub(crate) fn cause(cause: &'static str) -> &'static str {
+    if cause == "requested" {
+        LABEL.with(Cell::get).unwrap_or(cause)
+    } else {
+        cause
+    }
+}
 
 /// Appends one collection's record; the world is still stopped, but the pause was already read.
 pub(crate) fn record(record: GcRecord) {
@@ -160,5 +198,21 @@ mod tests {
         assert!(new[0].copied_words <= new[0].used_words_before as u64);
         assert!(new[0].copied_words <= new[0].to_top_words as u64);
         assert!(line(0, &new[0]).starts_with("gc-log: n=0 cause=requested pause_ns="));
+        // Slice WS-P8.0d: under a label the same requested collection is the runner's, and the
+        // label ends with its guard.
+        let before = records().len();
+        {
+            let _label = Label::set("runner");
+            assert_eq!((cause("requested"), cause("full")), ("runner", "full"));
+            heap.collect(&mut [&mut roots]);
+        }
+        assert_eq!(cause("requested"), "requested");
+        assert!(
+            records()
+                .split_off(before)
+                .iter()
+                .any(|r| r.cause == "runner"),
+            "the runner's record"
+        );
     }
 }

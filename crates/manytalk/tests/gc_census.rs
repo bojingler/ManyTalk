@@ -3,7 +3,8 @@
 //! against counts known by hand, not calibrated against what it predicts: rung 1's and rung 2's
 //! samples (ADR-031 G.1, H row 2), since slice WS-P8.0b rung 3's (H row 3, a window of 100 slots)
 //! and since slice WS-P8.0c rung 4's two forms (H row 4, real blocks; the kinds with their class,
-//! `Context`, `BlockClosure` or `other`, and the allocations by class) run at two iteration
+//! `Context`, `BlockClosure` or `other`, and the allocations by class; since slice WS-P8.0d the
+//! census's names of every class, its `cstore` and `calloc` lines) run at two iteration
 //! counts, and the difference of the two
 //! reports — which removes the constant part, the session's start and the doit's compilation —
 //! must be exactly the hand count per iteration, read from the doit's disassembly and its callee
@@ -101,8 +102,10 @@ fn rung4b(n: u64) -> String {
 const RUNG3_WINDOW: u64 = 100;
 
 /// The census's counters of one run of `doit`: the `totals` fields under their names, and every
-/// `load`/`store`/`alloc` line's count under its text without the count.
-fn census(image: &Path, doit: &str, tag: &str) -> HashMap<String, i64> {
+/// `load`/`store`/`alloc` line's count under its text without the count; or with `named` the named
+/// lines alone (slice WS-P8.0d), every `cstore`/`calloc` line's count under its text without the
+/// count.
+fn census_of(image: &Path, doit: &str, tag: &str, named: bool) -> HashMap<String, i64> {
     let file = image.with_file_name(format!("census-{tag}.txt"));
     let _ = std::fs::remove_file(&file);
     let out = Command::new(env!("CARGO_BIN_EXE_manytalk"))
@@ -116,13 +119,18 @@ fn census(image: &Path, doit: &str, tag: &str) -> HashMap<String, i64> {
     for line in text.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
         match fields.get(1) {
-            Some(&"totals") => {
+            Some(&"totals") if !named => {
                 for f in &fields[2..] {
                     let (k, v) = f.split_once('=').unwrap();
                     counts.insert(k.to_string(), v.parse().unwrap());
                 }
             }
-            Some(&("load" | "store" | "alloc")) => {
+            Some(&("load" | "store" | "alloc")) if !named => {
+                let (n, rest) = fields.split_last().unwrap();
+                let n: i64 = n.strip_prefix("n=").unwrap().parse().unwrap();
+                *counts.entry(rest[1..].join(" ")).or_insert(0) += n;
+            }
+            Some(&("cstore" | "calloc")) if named => {
                 let (n, rest) = fields.split_last().unwrap();
                 let n: i64 = n.strip_prefix("n=").unwrap().parse().unwrap();
                 *counts.entry(rest[1..].join(" ")).or_insert(0) += n;
@@ -135,9 +143,19 @@ fn census(image: &Path, doit: &str, tag: &str) -> HashMap<String, i64> {
 
 /// The per-iteration difference of the two runs' counters, for every counter either has.
 fn per_iteration(image: &Path, doit: fn(u64) -> String, tag: &str) -> HashMap<String, i64> {
+    per_iteration_of(image, doit, tag, false)
+}
+
+/// [`per_iteration`] of [`census_of`]'s counters, the named lines alone with `named`.
+fn per_iteration_of(
+    image: &Path,
+    doit: fn(u64) -> String,
+    tag: &str,
+    named: bool,
+) -> HashMap<String, i64> {
     let (a, b) = (1_000, 3_000);
-    let small = census(image, &doit(a), &format!("{tag}-{a}"));
-    let large = census(image, &doit(b), &format!("{tag}-{b}"));
+    let small = census_of(image, &doit(a), &format!("{tag}-{a}"), named);
+    let large = census_of(image, &doit(b), &format!("{tag}-{b}"), named);
     let mut d = HashMap::new();
     for k in small.keys().chain(large.keys()) {
         let diff = large.get(k).copied().unwrap_or(0) - small.get(k).copied().unwrap_or(0);
@@ -541,6 +559,71 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 "store path=plain init=1 holder=own/young/self/BlockClosure value=nil vkind=- old=nil",
                 1,
             ),
+        ],
+    );
+}
+
+/// The census's names (slice WS-P8.0d; ADR-031 I.2, H row 11), read from its `cstore` and `calloc`
+/// lines per iteration against the hand count, written before their first run: rung 2's one store
+/// a barrier sees has an `Array` holder (its aged `holder`) and a `ByteBuffer` value over the last
+/// buffer, and its one object is a `ByteBuffer` of six words; rung 4a's five go into the doit's
+/// `Context`, young here (no collection) — `step := nil` over the last closure, `buffer` over the
+/// last buffer, `step :=` the new `BlockClosure` over `nil`, `checksum` and `i` immediates over
+/// immediates —, and the closure's three initialising stores into the `BlockClosure`: its
+/// `CompiledBlock`, its outer `Context` and its `nil` receiver.
+#[test]
+fn the_census_names_every_class() {
+    let image = image();
+    let r2 = per_iteration_of(&image, rung2, "named-rung2", true);
+    expect(
+        &r2,
+        "rung 2, named",
+        &[
+            (
+                "cstore init=0 holder=Array age=old value=ByteBuffer old=ref",
+                1,
+            ),
+            ("calloc class=ByteBuffer what=objects", 1),
+            ("calloc class=ByteBuffer what=words", 6),
+        ],
+    );
+    let r4a = per_iteration_of(&image, rung4a, "named-rung4a", true);
+    expect(
+        &r4a,
+        "rung 4a, named",
+        &[
+            (
+                "cstore init=0 holder=Context age=young value=nil old=ref",
+                1,
+            ),
+            (
+                "cstore init=0 holder=Context age=young value=ByteBuffer old=ref",
+                1,
+            ),
+            (
+                "cstore init=0 holder=Context age=young value=BlockClosure old=nil",
+                1,
+            ),
+            (
+                "cstore init=0 holder=Context age=young value=imm old=imm",
+                2,
+            ),
+            (
+                "cstore init=1 holder=BlockClosure age=young value=CompiledBlock old=nil",
+                1,
+            ),
+            (
+                "cstore init=1 holder=BlockClosure age=young value=Context old=nil",
+                1,
+            ),
+            (
+                "cstore init=1 holder=BlockClosure age=young value=nil old=nil",
+                1,
+            ),
+            ("calloc class=ByteBuffer what=objects", 1),
+            ("calloc class=ByteBuffer what=words", 6),
+            ("calloc class=BlockClosure what=objects", 1),
+            ("calloc class=BlockClosure what=words", 5),
         ],
     );
 }

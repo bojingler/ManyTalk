@@ -88,6 +88,13 @@ from 0.1.0 on.
   measuring build `gc-census` tells a `Context` and a `BlockClosure` from other objects, so that
   the stores a barrier sees into a `Context` are read apart, and J.3's test counts both forms.
   Numbers only: no verdict and no limit.
+- Rung 11's first part of the collector study's ladder, real code (slice WS-P8.0d, ADR-031 H row
+  11, I.1, I.2, K row 2, E step 3): the image's test suite, its five heaviest test classes and the
+  in-image compiler's bootstrap fixpoint, whole and of one package, timed beside the base start-up,
+  each read per program, never aggregated: pauses and collections by cause, the stores a barrier
+  sees by the holder's class, allocation by class, and E step 3's derived figure. The measuring
+  build `gc-census` names every class, and `gc-log` tells the test runner's collections apart.
+  Numbers only: no verdict and no limit.
 
 ### Changed
 

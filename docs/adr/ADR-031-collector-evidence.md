@@ -1082,3 +1082,97 @@ loop collection of the smoke and both holds matched (counts in `RESULTS.md`).
 - 4b's collections at the inner closure's allocation (179 words over rung 1's) were all at 32 B
   under 15 workers (12 of 11 929 checked); under the reference executor none fell there. Reported,
   not examined.
+
+## Implementation notes of slice WS-P8.0d (ADR-031 H row 11, I.1, I.2, K row 2; 2026-11-11)
+
+**What was built.** Rung 11's first part in `gc_costs --only ladder` (H row 11; D90): no doit, but
+`manytalk` commands over one image built by the measured binary — S the suite (`test --seed 1`), T1
+to T5 its five heaviest test classes alone (`--classes`, each `--filter .CLASS>>`; `--choose11 on`
+applies the rule that chose them), F the in-image compiler's bootstrap fixpoint (`verify CORPUS IMG
+--fixpoint`) and F1 the same over `Kernel-Objects` —, beside the base `run --eval nil` in every
+round: grid A11 (every program at the reference executor and 15 workers, today's threshold rule) and
+grid B11 (S and F at the reference executor, `--heap-limit 64M` and `512M`). It times each command's
+wall time, bracketed, with its tests' or fixpoint's counts and its failing tests; reads the
+collections by cause from `gc-log` runs; runs the census per program (the command less its base,
+labelled so) with its top classes and E step 3's derived figure per program. The bench was the
+slice's choice over a tool under `tools/`, for its brackets, its `gc-log` reader and E step 3's
+code. Two measuring-build changes, `#[cfg]` on every line: **the census names every class**
+(`mt_heap::gc_census`'s named lines `cstore` and `calloc`, beside the kind lines, which are
+unchanged, so that rungs 1 to 4's tables read as before; I.2), and **`gc-log` records the test
+runner's collection between two tests as `runner`** (`gc_log::Label`, set by `Session::collect`; the
+integrator's approval, which declined the same label for the actor table's collection). J.3's test
+gained one hand-countable check of the names. The default build's machine code is main's: the
+shipped binary of main 9bf308ca and of the measured commit e26fa0a6, built from archives at paths of
+the same length, are the same file (SHA-256 0d7a10d9…), `__TEXT,__text` 9107d897… after both
+changes. The readings are in `crates/mt-conformance/benches/RESULTS.md`, "The collector study's
+ladder, rung 11's first part: real code"; rung 11's status is not counted (D90's default, L.2),
+recorded there before its reading.
+
+**T1 to T5, chosen before any timed reading** by the brief's rule (one untimed `--coverage` run of S
+under the reference executor, seed 1, 05:32:34 to 05:35:07, the machine at 8 to 9 %: a selection,
+not a reading): `Kernel-Compiler-Tests.CorpusParseTest` (9 661 ms), `Web-Tools.ToolSessionTest`
+(4 705), `Kernel-Compiler-Tests.RecompilerTest` (1 664), `Kernel-Tests.ClassDefinitionTest` (1 610),
+`Kernel-Compiler-Tests.CodeGeneratorTest` (1 189). Ranks 5 to 8 lay within 82 ms of one another; the
+rule was applied once.
+
+**J.3, answered: the names held.** The hand count of the named lines was written at 05:20:51, before
+any census run of them: rung 2's one store a barrier sees has an `Array` holder (old) and a
+`ByteBuffer` value over a reference, its one object a `ByteBuffer` of six words; rung 4a's five go
+into the doit's `Context` (young: no collection) — `nil` over a reference, a `ByteBuffer` over a
+reference, a `BlockClosure` over `nil`, two immediates over immediates — and the closure's three
+initialising stores into the `BlockClosure` (its `CompiledBlock`, its outer `Context`, `nil`), its
+objects a `ByteBuffer` (6 words) and a `BlockClosure` (5). Every line matched on the first run that
+produced a report (05:30:48); the four earlier tests kept their hand counts.
+
+**Departures and choices.**
+
+- *The census inside a settlement zone* (a departure, the integrator's point): the extended test's
+  first run (05:28:47) panicked before any report: a debug build's allocator refuses an allocation
+  inside a `NoAllocZone` (§27.6.8), and the census's new keys grew its per-thread table and read
+  class names there. Fixed in the census alone, `#[cfg]` as the rest: each thread's table is
+  reserved (2¹⁵ keys) before its first count, and a class met inside a zone is named at its next
+  meeting outside one (else `class#N`).
+- *H1's first start* (06:10:47) was stopped by the slice at 06:17:14, by its exact pid (the driver
+  stopped the bench's group and released both lock files): its command passed `--classes` and the
+  five names as one argument, which took `--runs` as its value, so the bench ran no T1 to T5 and
+  seven runs a cell. Not a reading; H1 ran again as planned (the integrator told).
+- *The census's counts* are each command's less its base's under the same executor and heap, as the
+  integrator accepted; `test`'s and `verify`'s own start-up beyond `run`'s (the runner's
+  enumeration, `verify`'s recompilation and comparison in Rust before the fixpoint) is inside them.
+  The accesses outside any interpreter step (`op name=outside`) are shown as the command's own, not
+  less the base's, whose are other work (`run` compiles its doit).
+- *`requested`* mixes a program's own `RuntimeDiagnostics collectGarbage` and the collection a full
+  actor table leads (the integrator's ruling); which test classes' calls they are is read by running
+  each class whose source names `collectGarbage` alone under `gc-log` (`RESULTS.md`).
+- *Runs*: five of the shipped binary per cell, three for F under the reference executor (68 s);
+  three `gc-log` runs per cell (no cell above 5 minutes); one census run per cell, untimed, after
+  both holds. The holds' quiet starts waited 15.8 (the stopped first start), 18.8 and 21.3 minutes:
+  short bursts of 5 to 16 % every one to two minutes broke the 60-second spans. No "to be verified"
+  item of this record is the slice's.
+
+**Findings** (numbers only; `RESULTS.md` has every table):
+
+- **The pause side on real code is the image's copy**: every program's median pause per collection
+  is 3.7 to 5.5 ms, F's survivors reach 22.9 MiB and its longest pause 12.3 ms; the time in pauses
+  is 0.3 to 2.1 % of elapsed less the base under today's rule. Of S's 147 collections 15 are the
+  threshold's, 4 the runner's (`runner`) and 128 its tests' own `RuntimeDiagnostics collectGarbage`
+  (`requested`; the classes whose source calls it, run alone, read 129: weak references, ephemerons,
+  the actors' reclamation, transactions); at a held 512 MiB S still pauses 133 times (1.8 %), F 3
+  times (0.03 %).
+- **The barrier side**: 0.8 to 2.3 million stores a barrier sees per second of the mutator's own
+  time (0.022 to 0.051 a step), 8.8 to 36.1 % of them into a `Context`, almost all young; `Array`
+  among the first three holder classes in every program. **Allocation**: 2.7 to 8.5 million words a
+  second, `Context` 43 to 60 % of the words and `BlockClosure` 17 to 23 %.
+- **E step 3's derived figure**, labelled so, at the reference executor: F set without a record 625
+  to 2 026 µs a second of the mutator's own time, with a record 2 262 to 7 338, K global 617 to
+  2 001, ADR-030 D.1's routing 474 to 1 763, beside 2.8 to 20.9 ms of pauses a second.
+- **The mutator's own time moves with the held heap**: F 68.00 s at 64 MiB, 68.42 s under today's
+  rule, 68.91 s at 512 MiB (+1.3 %), with the same steps, stores and allocation to the word and 3.6
+  % more oop loads at 512 than at 64 MiB; S the same way, more mildly (+0.7 %, loads +5.4 %).
+  Reported with the census's counts beside it, not attributed (D75).
+- **Unnamed classes**: three classes S's tests define at run time (their class objects are allocated
+  before their records are named) and one class the base meets only inside a settlement zone read
+  `class#N`; nothing else.
+- **The suite's own shape** shows in its counts: its forced collections (`runner`, `requested`), and
+  2.7 million oop loads, 234 000 stores and 58 000 objects outside any interpreter step (the
+  runner's and the session's own, in Rust).

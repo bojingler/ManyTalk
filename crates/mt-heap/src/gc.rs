@@ -1223,10 +1223,11 @@ impl SharedHeap {
         drop(stats);
         #[cfg(feature = "gc-log")]
         crate::gc_log::record(crate::gc_log::GcRecord {
-            cause: match cause {
+            // Slice WS-P8.0d: a requested collection under a `gc_log::Label` takes its cause.
+            cause: crate::gc_log::cause(match cause {
                 Cause::Full => "full",
                 Cause::Requested => "requested",
-            },
+            }),
             pause,
             used_words_before,
             copied_words: collected.copied_words,

@@ -834,6 +834,9 @@ impl Session {
     /// after a test that left idle actors of its own, which it reclaims when nothing reaches them
     /// (ADR-023 D.4; slice WS-W2.3).
     pub fn collect(&mut self) {
+        // ADR-031 I.1 (measuring build `gc-log`; slice WS-P8.0d): recorded as the runner's.
+        #[cfg(feature = "gc-log")]
+        let _label = mt_heap::gc_log::Label::set("runner");
         let mut roots: [&mut dyn Roots; 1] = [&mut self.interp];
         self.heap.collect(&mut roots);
     }
