@@ -3611,7 +3611,8 @@ fn rung11_measure(
                 );
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
                 let records = parse_gc_log(&text);
-                let total: f64 = records.iter().map(|x| x.pause_ns).sum::<f64>() / 1e3;
+                // `+ 0.0`: an empty sum of floats is −0.0.
+                let total: f64 = records.iter().map(|x| x.pause_ns).sum::<f64>() / 1e3 + 0.0;
                 println!(
                     "logrun11: {} | run {r} | elapsed_ms {ms:.3} status {} collections {} pause_us {total:.1} counts {} {} {} {}",
                     cell.key(),
@@ -3667,7 +3668,7 @@ fn pauses11(r: &Result11) -> f64 {
         &mut r
             .log_runs
             .iter()
-            .map(|(_, _, recs)| recs.iter().map(|x| x.pause_ns).sum::<f64>() / 1e6)
+            .map(|(_, _, recs)| recs.iter().map(|x| x.pause_ns).sum::<f64>() / 1e6 + 0.0)
             .collect::<Vec<_>>(),
     )
 }
