@@ -10,13 +10,15 @@
 //! value `broad`: accepted by `run`, `test`, `serve` and `verify`, refused by `build`, every other
 //! value refused, the help naming it.
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use mt_interp::PrimitiveRegistry;
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")
@@ -383,7 +385,7 @@ fn serves_and_stops(image: &Path, executor: &[&str], flag: &str) {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
-    let mut child = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let mut child = common::manytalk_command()
         .args(["serve", flag, "--port", "0", "--image"])
         .arg(image)
         .args(executor)

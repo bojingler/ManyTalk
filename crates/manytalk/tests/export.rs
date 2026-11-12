@@ -7,8 +7,9 @@
 //! (`tonelOfExtensionsOf:inPackage:`) through `parse_extension`. The texts come through
 //! `manytalk run --eval` on an image built from the corpus.
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use mt_syntax::tonel::{ClassDef, MethodDef, parse_class, parse_extension};
 
@@ -27,7 +28,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
-    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let built = common::manytalk_command()
         .args([
             "build",
             corpus.to_str().unwrap(),
@@ -48,7 +49,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
 /// Evaluates `expression` in the image and answers the String it answers: `run --eval` prints
 /// the result's printString, so the quotes are stripped and doubled quotes undone.
 fn evaluated_string(image: &Path, expression: &str) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let output = common::manytalk_command()
         .args([
             "run",
             "--eval",

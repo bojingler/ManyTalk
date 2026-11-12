@@ -18,6 +18,8 @@
 
 #![cfg(feature = "gc-census")]
 
+mod common;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -34,7 +36,7 @@ fn image() -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
-    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let built = common::manytalk_command()
         .args([
             "build",
             corpus.to_str().unwrap(),
@@ -151,7 +153,7 @@ fn rung10_forked(n: u64) -> String {
 fn census_of(image: &Path, doit: &str, tag: &str, named: bool) -> HashMap<String, i64> {
     let file = image.with_file_name(format!("census-{tag}.txt"));
     let _ = std::fs::remove_file(&file);
-    let out = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let out = common::manytalk_command()
         .args(["run", "--image", image.to_str().unwrap(), "--eval", doit])
         .env("MANYTALK_GC_CENSUS", &file)
         .output()

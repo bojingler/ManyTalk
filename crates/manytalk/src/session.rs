@@ -199,6 +199,44 @@ pub fn ceiling_words_of(physical: Option<u64>) -> usize {
     usize::try_from(bytes.clamp(1 << 20, most) / 8).unwrap_or(usize::MAX)
 }
 
+/// `--gc-placement NAME`'s and `MANYTALK_GC_PLACEMENT`'s value (ADR-032 D.3, D.4; slice
+/// WS-R1P.4): `spread`, `compact` or `none`.
+pub fn parse_gc_placement(text: &str) -> Result<mt_platform::Placement, String> {
+    mt_platform::Placement::parse(text).ok_or_else(|| {
+        format!(
+            "`{text}` is not a placement of the copy threads: spread, compact or none (ADR-032 D.3)"
+        )
+    })
+}
+
+/// The environment's placement of the copy threads (ADR-032 D.4: the option first), read by the
+/// session alone: `MANYTALK_GC_PLACEMENT=NAME`. A value that is no placement is reported on
+/// standard error and ignored.
+fn env_gc_placement() -> Option<mt_platform::Placement> {
+    let text = std::env::var("MANYTALK_GC_PLACEMENT").ok()?;
+    match parse_gc_placement(&text) {
+        Ok(placement) => Some(placement),
+        Err(e) => {
+            errln!("manytalk: MANYTALK_GC_PLACEMENT ignored: {e}");
+            None
+        }
+    }
+}
+
+/// The copy threads a session's start chose (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the pool
+/// whose threads the session's heap takes over — holding the count-up's result when one ran —,
+/// its collections' thread count — the count-up's knee, `--gc-threads`' count or D.6's fallback
+/// — and the break-even volume V₀ (0 without a count-up).
+#[derive(Debug)]
+pub struct CopySetting {
+    /// The copy threads, placed, the count-up's kept.
+    pub pool: mt_heap::CopyPool,
+    /// `HeapConfig::copy_threads`.
+    pub threads: u32,
+    /// `HeapConfig::copy_break_even_words`.
+    pub break_even_words: usize,
+}
+
 /// What the runtime flags configure (`docs/development.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeOptions {
@@ -279,6 +317,13 @@ pub struct RuntimeOptions {
     /// thread whatever the count says ([`RuntimeOptions::copy_threads`]; ADR-032 question 2's
     /// scope as amended on 2026-11-12).
     pub gc_threads: Option<u32>,
+    /// `--gc-placement NAME` (ADR-032 D.3, D.4; slice WS-R1P.4; `None` by default): where the copy
+    /// threads go — `compact` (fill an L3 slice's cores, then the next slice's), `spread` (one
+    /// core of each slice in turn) or `none`; SMT siblings last; on macOS `spread` and `compact`
+    /// both set the copy threads' QoS class and `none` sets none. Without it
+    /// `MANYTALK_GC_PLACEMENT`, then `compact` where the count-up runs (D.4, its order) and
+    /// `spread` where it does not (D.6) ([`RuntimeOptions::gc_placement`]).
+    pub gc_placement: Option<mt_platform::Placement>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -307,6 +352,7 @@ impl Default for RuntimeOptions {
             heap_limit_words: None,
             heap_fixed_words: None,
             gc_threads: None,
+            gc_placement: None,
             clock: Clock::Virtual,
         }
     }
@@ -409,6 +455,83 @@ impl RuntimeOptions {
         self.gc_threads
             .or_else(env_gc_threads)
             .unwrap_or_else(default_gc_threads)
+    }
+
+    /// Whether the session's start counts the copy threads up (ADR-032 D.4; slice WS-R1P.4):
+    /// unless `--gc-threads` or `MANYTALK_GC_THREADS` sets the count, the reference executor
+    /// runs a Level 0 form (one thread whatever is counted), or the build's collections copy
+    /// serially (Windows' reservation arm until slice WS-R1P.2; `mt_heap::PARALLEL_COPY`).
+    pub fn counts_up(&self) -> bool {
+        mt_heap::PARALLEL_COPY
+            && self.gc_threads.is_none()
+            && std::env::var_os("MANYTALK_GC_THREADS").is_none()
+            && self.copy_threads() != 1
+    }
+
+    /// Where the copy threads go (ADR-032 D.3, D.4): `--gc-placement`, else
+    /// `MANYTALK_GC_PLACEMENT`, else `compact` where the count-up runs — its order, a slice's
+    /// cores and then the next's — and `spread` where it does not (D.6).
+    pub fn gc_placement(&self) -> mt_platform::Placement {
+        self.gc_placement
+            .or_else(env_gc_placement)
+            .unwrap_or(if self.counts_up() {
+                mt_platform::Placement::Compact
+            } else {
+                mt_platform::Placement::Spread
+            })
+    }
+
+    /// The copy threads of the session's start (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the
+    /// machine's processors read, a pool placed as [`gc_placement`](Self::gc_placement) says, and
+    /// where [`counts_up`](Self::counts_up) the count-up on a scratch heap of its own, within its
+    /// 5 ms: its knee and V₀ the collections' count, its threads the pool's. Without a count-up,
+    /// [`copy_threads`](Self::copy_threads) and no break-even, the pool's threads created after
+    /// the first collection past 32 MiB live (B.4). Where the count-up cannot run (its scratch
+    /// heap refused), D.6's fallback: the processors less one within 1 and 16, placed `spread`.
+    /// Nothing is kept between starts.
+    pub fn copy_setting(&self) -> CopySetting {
+        let placement = self.gc_placement();
+        let counts_up = self.counts_up();
+        let topology =
+            (counts_up || placement != mt_platform::Placement::None).then(mt_platform::topology);
+        let pool = |placement| {
+            mt_heap::CopyPool::new(
+                topology
+                    .as_ref()
+                    .map(|t| mt_platform::ThreadPlacement::new(t, placement)),
+            )
+        };
+        let (Some(machine), true) = (&topology, counts_up) else {
+            return CopySetting {
+                pool: pool(placement),
+                threads: self.copy_threads(),
+                break_even_words: 0,
+            };
+        };
+        // D.4, D.6: the cores less one, a slice's cores a step past eight threads where the
+        // machine has several slices, else four; the performance cores among the steps.
+        let cap = machine.cores().saturating_sub(1).max(1);
+        let stride = if machine.slices.len() > 1 {
+            machine.slice_cores()
+        } else {
+            4
+        };
+        let plan =
+            mt_heap::count_up::CountUpPlan::for_machine(cap, stride, machine.performance_cores);
+        let counted = pool(placement);
+        let result = mt_heap::count_up::count_up(&counted, &plan);
+        if result.ended == mt_heap::count_up::Ended::Refused {
+            return CopySetting {
+                pool: pool(mt_platform::Placement::Spread),
+                threads: default_gc_threads(),
+                break_even_words: 0,
+            };
+        }
+        CopySetting {
+            pool: counted,
+            threads: u32::try_from(result.knee).unwrap_or(1),
+            break_even_words: result.break_even_words,
+        }
     }
 
     /// Whether the parallel executor runs.
@@ -622,10 +745,24 @@ static GRANTED_CEILING: std::sync::atomic::AtomicUsize = std::sync::atomic::Atom
 /// options chose is opened as it is, its refusal the caller's usage error; the default ceiling, a
 /// quarter of physical memory, is halved while the system refuses its reservation, down to
 /// [`LEAST_DEFAULT_CEILING_BYTES`], the ceiling lowered with it and said once on standard error.
-fn open_heap(image: &Path, options: &RuntimeOptions) -> Result<OpenedImage, InspectError> {
+fn open_heap(
+    image: &Path,
+    options: &RuntimeOptions,
+    setting: &CopySetting,
+) -> Result<OpenedImage, InspectError> {
     use std::sync::atomic::Ordering;
+    // ADR-032 D.4 (slice WS-R1P.4): the start's copy threads — the count-up's knee and V₀ — and
+    // its pool lent to the heap the load makes.
+    let open = |config: mt_heap::HeapConfig| {
+        let config = mt_heap::HeapConfig {
+            copy_threads: setting.threads,
+            copy_break_even_words: setting.break_even_words,
+            ..config
+        };
+        setting.pool.lend(|| open_image_with(image, config))
+    };
     if options.heap_limit_words.is_some() || options.heap_fixed_words.is_some() {
-        return open_image_with(image, options.heap_config());
+        return open(options.heap_config());
     }
     let least = usize::try_from(LEAST_DEFAULT_CEILING_BYTES / 8).unwrap_or(usize::MAX);
     let first = match GRANTED_CEILING.load(Ordering::Acquire) {
@@ -633,7 +770,7 @@ fn open_heap(image: &Path, options: &RuntimeOptions) -> Result<OpenedImage, Insp
         granted => granted,
     };
     let (opened, lowered) = halving(first, least, |ceiling| {
-        open_image_with(image, options.heap_config_under(ceiling))
+        open(options.heap_config_under(ceiling))
     });
     if let Some((bytes, ceiling)) = lowered
         && GRANTED_CEILING.swap(ceiling, Ordering::AcqRel) == 0
@@ -856,9 +993,12 @@ impl Session {
             message: format!("{}: {message}", image.display()),
             usage,
         };
+        // ADR-032 D.4 (slice WS-R1P.4): the count-up before the image loads, its copy threads
+        // lent to the heap the load makes, its knee and V₀ the heap's per-collection count.
+        let setting = options.copy_setting();
         // Into the heap the options configure (`heap_config`; ADR-027 B.2, ADR-032 E.8), a default
         // ceiling the system refuses halved (E.9).
-        let opened = open_heap(image, options).map_err(|error| {
+        let opened = open_heap(image, options, &setting).map_err(|error| {
             let chosen = options.heap_limit_words.is_some() || options.heap_fixed_words.is_some();
             match error {
                 InspectError::Image(mt_heap::ImageError::BelowHeapLimit { .. }) => {

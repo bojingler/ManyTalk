@@ -6,8 +6,9 @@
 //! observed only afterwards gets a fresh one. The corpus side (`InspectorPrimitivesTest`) covers
 //! laziness, stability across a collection and the refusal of a value.
 
+mod common;
+
 use std::path::PathBuf;
-use std::process::Command;
 
 use mt_boot::{ImageView, open_image_bytes};
 use mt_core::Oop;
@@ -34,7 +35,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
-    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let built = common::manytalk_command()
         .args([
             "build",
             corpus.to_str().unwrap(),

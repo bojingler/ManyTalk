@@ -6,11 +6,13 @@
 //! continuation running as a chain of segments, released or recovered, the chain's counts counted.
 //! Seconds: the image is built once per test.
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")

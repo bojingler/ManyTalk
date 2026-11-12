@@ -2,12 +2,14 @@
 //! failing after an edit of a copy, the usage errors, and a reader of standard output that closes
 //! early (slice WS-K7).
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{ExitStatus, Output, Stdio};
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")
@@ -310,7 +312,7 @@ fn usage_and_unimplemented_commands() {
 /// Runs `manytalk args` with its standard output a pipe whose read end is closed after the first
 /// line, as `| head -1` closes it: the first line, the exit status and standard error.
 fn first_line_then_close(args: &[&str]) -> (String, ExitStatus, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let mut child = common::manytalk_command()
         .args(args)
         .env("RUST_BACKTRACE", "1")
         .stdin(Stdio::null())

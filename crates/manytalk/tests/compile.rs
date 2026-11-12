@@ -10,9 +10,11 @@
 //! stress period from the environment, the CLI leg's binary reads it itself; the image is built
 //! without it (a boot under stress would take hours and proves nothing here).
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use mt_boot::{ImageView, compile_method_into_image, open_image_bytes};
 use mt_bytecode::layout::{block, method};
@@ -22,7 +24,7 @@ use mt_heap::{HeapConfig, Roots};
 use mt_interp::PrimitiveRegistry;
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")
@@ -48,7 +50,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
-    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let built = common::manytalk_command()
         .args([
             "build",
             corpus.to_str().unwrap(),

@@ -6,8 +6,10 @@
 //! `corpus/` there or next to the executable. The binary is copied into the layouts so that "next
 //! to the executable" means the copy's directory, never `target/`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn corpus_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
@@ -40,7 +42,7 @@ fn install_binary(dir: &Path) -> PathBuf {
 /// Runs `args` with the binary at `exe` from the working directory `cwd`; `MANYTALK_IMAGE` is
 /// removed from the environment unless `image_env` sets it.
 fn run_in(exe: &Path, cwd: &Path, image_env: Option<&Path>, args: &[&str]) -> Output {
-    let mut command = Command::new(exe);
+    let mut command = common::command_at(exe);
     command
         .args(args)
         .current_dir(cwd)
@@ -83,7 +85,7 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
     let archive = root.join("archive");
     let exe = install_binary(&archive);
     let image = archive.join("kernel.mtimage");
-    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let built = common::manytalk_command()
         .args([
             "build",
             corpus.to_str().unwrap(),

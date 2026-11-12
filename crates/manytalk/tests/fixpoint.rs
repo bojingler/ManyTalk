@@ -12,12 +12,14 @@
 //! cargo test --release -p manytalk --test fixpoint -- --ignored --nocapture
 //! ```
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::time::Instant;
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")
@@ -56,7 +58,7 @@ fn kernel(name: &str, extra: &[&str]) -> Option<(PathBuf, PathBuf)> {
         image.to_str().unwrap(),
     ];
     args.extend_from_slice(extra);
-    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let built = common::manytalk_command()
         .args(&args)
         .env_remove("MANYTALK_GC_STRESS")
         .output()

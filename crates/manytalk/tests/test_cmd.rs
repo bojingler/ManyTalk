@@ -3,11 +3,13 @@
 //! with each test's wall time and the entries' `duration_ms` (ADR-022 J row 8, slice WS-D8.1);
 //! and the cost of a seed staying the same however many seeds ran before it (WS-K2).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")

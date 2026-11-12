@@ -9,6 +9,8 @@
 
 #![cfg(feature = "level0-bound")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -30,7 +32,7 @@ fn image(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
-    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let built = common::manytalk_command()
         .args([
             "build",
             corpus.to_str().unwrap(),
@@ -103,7 +105,7 @@ fn method_row(json: &str, name: &str) -> Option<(u64, u64, u64)> {
 fn census(image: &Path, doit: &str) -> String {
     let file = image.with_extension("bound.json");
     let _ = std::fs::remove_file(&file);
-    let run = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let run = common::manytalk_command()
         .env("MANYTALK_LEVEL0_BOUND", &file)
         .args([
             "run",
@@ -184,7 +186,7 @@ fn a_no_record_candidacy_is_counted_under_the_flag() {
     // a record here: the report's shape is what this checks).
     let image = image("flag");
     let file = image.with_extension("bound.json");
-    let run = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    let run = common::manytalk_command()
         .env("MANYTALK_LEVEL0_BOUND", &file)
         .args([
             "run",

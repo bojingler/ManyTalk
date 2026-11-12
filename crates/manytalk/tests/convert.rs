@@ -4,11 +4,13 @@
 //! unknown plan names) and `inspect <corpus-dir>` (the temporaries and class-variables policies
 //! per package), and `build` naming the fix for classic code.
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")
