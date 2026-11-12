@@ -154,8 +154,9 @@ would write ourselves.
   `windows-sys` —, `mt-heap` and `manytalk` depend on it on every platform and hold no new
   `unsafe` for it, and no normal dependency is added. The Linux module is compiled where it runs:
   the release machine has no Linux target installed (adding one is the owner's to approve), so its
-  text is checked by slice WS-P9.2, and the parsers it leans on are portable and tested on
-  fixtures everywhere.*
+  text was only type-checked and linted there, in a copy with the `cfg`s swapped, and is compiled
+  and run first by slice WS-P9.2; the parsers it leans on are portable and tested on fixtures
+  everywhere.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

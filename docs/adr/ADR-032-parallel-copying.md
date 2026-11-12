@@ -1573,7 +1573,9 @@ carves until they are committed again) and the give-back's use (E.3; the integra
 `mt-heap` and `manytalk` depend on `mt-platform` on every platform. **The Linux module is
 compiled where it runs**: the release machine has no Linux target installed and adding one is the
 owner's to approve (asked by the integrator, unanswered at this note), so `linux.rs`
-(`sched_setaffinity`) and the file reads are checked first by WS-P9.2; the parsers they lean on —
+(`sched_setaffinity`) and the file reads were type-checked and linted here only in a scratch copy
+of the crate with the macOS and Linux `cfg`s swapped (`cargo clippy --all-targets`, clean; never
+linked or run), and are compiled and run first by WS-P9.2; the parsers they lean on —
 CPU lists, `/sys`'s cores and L3 slices under an allowed list, `/proc/meminfo`, the cgroup files,
 and Windows' processor records over two groups — are portable and tested on fixtures here.
 
