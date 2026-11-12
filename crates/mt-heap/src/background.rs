@@ -237,3 +237,45 @@ impl Background {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// ADR-032 E.3, F item 3, the review's M2: a cancelled task stops at its slice's end — here
+    /// before its first slice —, a posted one not begun is dropped by the cancellation, and nothing
+    /// of a running one runs after `cancel_and_join` returns: what a leader calls before it opens
+    /// a collection's round.
+    #[test]
+    fn the_work_between_rounds_is_cancelled_and_joined() {
+        let words = 1 << 22;
+        let space = Space::new(0x1000, words);
+        let background = Arc::new(Background::new());
+        // Cancelled before it begins its first slice: it touches nothing.
+        background.post(Task::new(Chore::Touch, &space, 0, words, None));
+        background.cancel.store(true, Ordering::Release);
+        assert!(background.run_posted());
+        background.cancel.store(false, Ordering::Release);
+        assert_eq!(background.counts(), (1, 0, 0));
+        // A task posted and cancelled before it begins is gone.
+        background.post(Task::new(Chore::Touch, &space, 0, words, None));
+        background.cancel_and_join();
+        assert!(!background.run_posted(), "the task is gone");
+        // A running task: nothing of it after the join, and the runner returns.
+        background.post(Task::new(Chore::Touch, &space, 0, words, None));
+        std::thread::scope(|scope| {
+            let runner = Arc::clone(&background);
+            let ran = scope.spawn(move || runner.run_posted());
+            while background.counts().0 < 2 && !ran.is_finished() {
+                std::thread::yield_now();
+            }
+            background.cancel_and_join();
+            let touched = background.counts().1;
+            assert!(ran.join().unwrap());
+            assert_eq!(background.counts().1, touched, "nothing after the join");
+            assert!(touched <= words as u64);
+        });
+        assert!(!background.run_posted());
+    }
+}

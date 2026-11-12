@@ -2505,28 +2505,6 @@ mod tests {
             .unwrap();
     }
 
-    /// ADR-032 E.3, F item 3, the review's M2: the work between rounds stops at its slice's end
-    /// when cancelled, and nothing of it runs after `cancel_and_join` returns — what a leader calls
-    /// before it opens a collection's round.
-    #[test]
-    fn the_work_between_rounds_is_cancelled_and_joined() {
-        use crate::background::{Background, Chore, Task};
-        let space = space::Space::new(0x1000, 1 << 27);
-        let background = Arc::new(Background::new());
-        background.post(Task::new(Chore::Touch, &space, 0, 1 << 27, None));
-        std::thread::scope(|scope| {
-            let runner = Arc::clone(&background);
-            let ran = scope.spawn(move || runner.run_posted());
-            eventually("the task begun", || background.counts().0 == 1);
-            background.cancel_and_join();
-            let touched = background.counts().1;
-            assert!(ran.join().unwrap());
-            assert_eq!(background.counts().1, touched, "nothing after the join");
-            assert!(touched < 1 << 27, "stopped before its end: {touched}");
-        });
-        assert!(!background.run_posted(), "the task is gone");
-    }
-
     fn heap_alloc(heap: &mut Heap, roots: &mut RootSet, class: ClassIndex) -> Oop {
         heap.alloc(heap.worker(), roots, AllocRequest::pointers(class, 1))
             .unwrap()

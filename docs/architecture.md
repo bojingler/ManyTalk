@@ -309,7 +309,7 @@ described below, a non-moving one with a level one in an execution context and a
 level two, recycling garbage in place, the forced collection the only stop. The owner chose
 parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
-("Rounds" below).*
+("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3.*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
