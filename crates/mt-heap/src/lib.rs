@@ -2377,13 +2377,8 @@ mod tests {
         // A ceiling: the logical threshold at most half of it; below twice the image refused, in
         // the ceiling's unit (both semispaces).
         let ceiling = Heap::load_configured(&image, HeapConfig::with_ceiling(1 << 16)).unwrap();
-        assert_eq!(
-            ceiling.heap.capacity_words(),
-            HeapConfig::default()
-                .initial_words
-                .min(1 << 15)
-                .max(4500 * 2)
-        );
+        // The initial threshold at the bound (2¹⁵ words), above twice the 4 500 live words.
+        assert_eq!(ceiling.heap.capacity_words(), 1 << 15);
         match Heap::load_configured(&image, HeapConfig::with_ceiling(8000)) {
             Err(ImageError::BelowHeapLimit {
                 limit_bytes,

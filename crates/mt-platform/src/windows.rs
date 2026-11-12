@@ -186,7 +186,11 @@ pub fn wait_readable(socket: BorrowedSocket<'_>, timeout: Duration) -> io::Resul
 /// it, since a carve commits its words before it moves the pointer. [`Reservation::carved_words`]
 /// lends the carved part as atomic words and [`Reservation::committed_words`] the committed one: no
 /// word beyond the committed prefix is reachable, and every access is atomic, so a user of the type
-/// needs no `unsafe` of its own (D52). A committed page stays committed until the drop.
+/// needs no `unsafe` of its own (D52). A committed page stays committed until the drop, or until
+/// [`Reservation::decommit_from`] gives it back (ADR-032 E.3; slice WS-R1P.3): an `unsafe` method
+/// that decommits past the bump pointer alone, after lowering the committed prefix, and whose
+/// caller keeps every slice lent over the pages it gives back unused until they are committed
+/// again (the heap's idle semispace between rounds).
 #[derive(Debug)]
 pub struct Reservation {
     base: NonNull<u8>,
@@ -196,7 +200,8 @@ pub struct Reservation {
     commit_limit: usize,
     /// Bytes committed from the base. Every value it ever holds names a prefix a commit has made
     /// readable and writable — the committing thread stores it after its `VirtualAlloc` returned,
-    /// on top of the prefix it loaded —, and nothing is decommitted before the drop.
+    /// on top of the prefix it loaded —; a decommit ([`Reservation::decommit_from`]) lowers it by
+    /// a release store before it decommits the pages above, so it never names a decommitted page.
     committed: AtomicUsize,
     /// Words carved from the base: the bump pointer. Every value it holds lies within the
     /// committed prefix: a carve stores it by a compare-and-swap made after the carve's words were
@@ -332,7 +337,11 @@ impl Reservation {
         // lie inside the committed prefix the counter names — its every value does (see the
         // field), and the acquire load sees the commit that stored it —, and committed pages stay
         // readable and writable until the drop, which the returned borrow of `self` cannot
-        // outlive. The pages hold zeroes or what was stored through these atomics, and every bit
+        // outlive, or until `decommit_from` gives back those above its bytes — after lowering the
+        // prefix, and under its contract that no slice lent over them is used until they are
+        // committed again (ADR-032 E.3: the heap's idle semispace between rounds, whose leader
+        // cancels and joins the give-back before a round opens; `mt_heap`'s `Background`). The
+        // pages hold zeroes or what was stored through these atomics, and every bit
         // pattern is a valid `AtomicU64`; the memory is reached through this value's slices
         // alone, as atomics (an `UnsafeCell`), so no access races and no `&mut` aliases it. The
         // length fits `isize`, since the address space holds the reservation.
@@ -407,13 +416,17 @@ impl Reservation {
         // lie inside the committed prefix: every value the bump pointer holds was stored either by
         // a reset — zero — or by a carve's compare-and-swap after the carve's words had been
         // committed, by its own `commit_to` or by a commit whose release store of the prefix the
-        // carve's acquire load saw (`commit_below`), and nothing is decommitted before the drop;
-        // the acquire load here sees the compare-and-swap that stored the value, and with it that
-        // commit. Committed pages stay readable and writable until the drop, which the returned
-        // borrow of `self` cannot outlive. The pages hold zeroes or what was stored through these
-        // atomics, every bit pattern is a valid `AtomicU64`, and the memory is reached through this
-        // value's slices alone, as atomics (an `UnsafeCell`), so no access races and no `&mut`
-        // aliases it. The length fits `isize`, since the address space holds the reservation.
+        // carve's acquire load saw (`commit_below`), and nothing below the bump pointer is
+        // decommitted before the drop: `decommit_from` refuses carved words above its bytes and
+        // gives back pages past them alone (ADR-032 E.3; slice WS-R1P.3), its caller keeping any
+        // older slice that reaches above them unused until they are committed again; the acquire
+        // load here sees the compare-and-swap that stored the value, and with it that commit.
+        // Committed pages below the pointer stay readable and writable until the drop, which the
+        // returned borrow of `self` cannot outlive. The pages hold zeroes or what was stored
+        // through these atomics, every bit pattern is a valid `AtomicU64`, and the memory is
+        // reached through this value's slices alone, as atomics (an `UnsafeCell`), so no access
+        // races and no `&mut` aliases it. The length fits `isize`, since the address space holds
+        // the reservation.
         unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast::<AtomicU64>(), words) }
     }
 
