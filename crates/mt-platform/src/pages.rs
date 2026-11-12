@@ -23,7 +23,8 @@ fn granules(words: &[AtomicU64]) -> Option<(usize, usize)> {
     let end = start.checked_add(size_of_val(words))?;
     let first = start.checked_next_multiple_of(GRANULE)?;
     let last = end - end % GRANULE;
-    (last > first).then_some((first, last - first))
+    // Lazily: a slice that holds no granule boundary has `last` below `first`.
+    (last > first).then(|| (first, last - first))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -124,6 +125,11 @@ mod tests {
         assert_eq!(addr % GRANULE, 0);
         assert!(addr >= start && addr + len <= start + 3 * GRANULE);
         assert!(len >= 2 * GRANULE);
+        // Eight words just past a granule boundary hold none, wherever the allocator put the
+        // vector (on the owner's Linux machine its start is not granule-aligned, and the length
+        // was once computed before the comparison and underflowed).
+        let past = (addr - start) / 8 + 1;
+        assert_eq!(granules(&words[past..past + 8]), None);
         assert_eq!(granules(&words[..8]), None);
     }
 
