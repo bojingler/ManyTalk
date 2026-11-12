@@ -8,6 +8,10 @@
 //!   (ADR-032 E.8) — macOS's `hw.memsize` through `sysctlbyname`, else `/usr/sbin/sysctl -n` run as
 //!   a process; Linux's `/proc/meminfo` and the process's cgroup limit, read as files;
 //!   `GlobalMemoryStatusEx` and the Job Object's limit (`QueryInformationJobObject`) on Windows.
+//! - [`give_back`] and [`take_back`]: pages of the heap's idle semispace given back to the system
+//!   and taken back before their reuse (ADR-032 E.3) — `madvise` on macOS and Linux, nothing
+//!   elsewhere; on Windows the reservation's `decommit_from` (`VirtualFree` with
+//!   `MEM_DECOMMIT`) gives its pages back instead.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -21,7 +25,9 @@
 //!   leaving the connection indeterminate when it fires (§27.1; B.12).
 //! - `Reservation`: address space reserved with `VirtualAlloc(MEM_RESERVE)`, committed from its
 //!   start as it fills and lent as atomic words, released with `VirtualFree` when dropped: the
-//!   heap's semispaces, which on macOS a lazily mapped zeroed allocation gives (B.6).
+//!   heap's semispaces, which on macOS a lazily mapped zeroed allocation gives (B.6). Since D94
+//!   its pages above a bound can be decommitted (`decommit_from`, `VirtualFree` with
+//!   `MEM_DECOMMIT`; ADR-032 E.3), an `unsafe` method whose contract the caller keeps.
 //! - `HighResolutionTimer`: a waitable timer made with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`
 //!   and an auto-reset event, waited for together — the timer armed for a due time
 //!   (`SetWaitableTimer`), the first of the two answered (`WaitForMultipleObjects`), the event set
@@ -65,8 +71,10 @@
 #[cfg(target_os = "macos")]
 mod macos;
 mod memory;
+mod pages;
 
 pub use memory::{Memory, memory, physical_memory};
+pub use pages::{GRANULE, give_back, take_back};
 
 #[cfg(windows)]
 mod windows;

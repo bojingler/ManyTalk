@@ -79,6 +79,7 @@ const FILE_TYPE_REMOTE: u32 = 0x8000;
 
 const MEM_COMMIT: u32 = 0x0000_1000;
 const MEM_RESERVE: u32 = 0x0000_2000;
+const MEM_DECOMMIT: u32 = 0x0000_4000;
 const MEM_RELEASE: u32 = 0x0000_8000;
 const PAGE_NOACCESS: u32 = 0x01;
 const PAGE_READWRITE: u32 = 0x04;
@@ -215,6 +216,9 @@ unsafe impl Sync for Reservation {}
 
 /// Bytes of a word of the lent slices.
 const WORD: usize = size_of::<AtomicU64>();
+
+/// Bytes of a page as a decommit counts them: Windows' page on x86-64 and ARM64.
+const PAGE: usize = 4096;
 
 impl Reservation {
     /// Reserves `bytes` of address space (Windows rounds the range out to whole pages), committing
@@ -412,6 +416,72 @@ impl Reservation {
         // aliases it. The length fits `isize`, since the address space holds the reservation.
         unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast::<AtomicU64>(), words) }
     }
+
+    /// Gives memory back (ADR-032 E.3; the owner's decision D94, question 13): lowers the
+    /// committed prefix to `bytes`, rounded up to a whole page, by a release store, then decommits
+    /// the pages above it that were committed (`VirtualFree` with `MEM_DECOMMIT`), which leave
+    /// the process's commit charge. Answers the bytes the prefix lost; 0, with nothing done,
+    /// when the prefix ends there already. A later [`commit_to`](Self::commit_to) or
+    /// [`carve`](Self::carve) commits the pages again, zeroed. More bytes than the reservation
+    /// holds, or carved words above the rounded `bytes` (the bump pointer past it), are refused
+    /// ([`io::ErrorKind::InvalidInput`]) with nothing done. A decommit the system refuses is the
+    /// error, the prefix staying lowered: its pages stay committed, which a later commit leaves
+    /// as they are.
+    ///
+    /// # Safety
+    ///
+    /// The decommitted pages are unmapped: a word of them read or written through a slice lent
+    /// before would fault. So the caller guarantees, from the call until the words above `bytes`
+    /// are committed again by a later `commit_to` or `carve`:
+    ///
+    /// - no slice this reservation lent ([`committed_words`](Self::committed_words),
+    ///   [`carved_words`](Self::carved_words)) that reaches above `bytes` is used, and none lent
+    ///   during the call;
+    /// - no other thread commits or carves while the call runs: a commit or a carve that read the
+    ///   prefix before it was lowered would take the pages above it for committed.
+    ///
+    /// (For the heap: the idle semispace after its reset, between rounds, while no view of it
+    /// exists; ADR-032 E.3. Slice WS-R1P.3 states the heap's argument at its call.)
+    pub unsafe fn decommit_from(&self, bytes: usize) -> io::Result<usize> {
+        let Some(from) = bytes
+            .checked_next_multiple_of(PAGE)
+            .filter(|&from| from <= self.bytes)
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "more bytes to keep than the reservation holds",
+            ));
+        };
+        if self.carved.load(Ordering::Acquire) * WORD > from {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "carved words above the bytes to keep",
+            ));
+        }
+        let committed = self.committed.load(Ordering::Acquire);
+        if committed <= from {
+            return Ok(0);
+        }
+        self.committed.store(from, Ordering::Release);
+        // SAFETY: `from` is page-aligned (the base is aligned to the allocation granularity) and
+        // `from < committed <= self.bytes`, so the range lies inside the reservation this value
+        // keeps and ends inside its committed prefix; `MEM_DECOMMIT` unmaps the whole pages that
+        // hold its bytes, all at or above `from`, so no word below `from` is touched. No Rust
+        // value reaches the words above: by this function's contract no slice lent over them is
+        // used until they are committed again, and the prefix lowered above (release) keeps every
+        // later slice below `from`.
+        let done = unsafe {
+            VirtualFree(
+                self.base.as_ptr().add(from).cast::<c_void>(),
+                committed - from,
+                MEM_DECOMMIT,
+            )
+        };
+        if done == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(committed - from)
+    }
 }
 
 impl Drop for Reservation {
@@ -485,8 +555,10 @@ pub(crate) mod placement {
     use std::ptr::{self, NonNull};
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-    use super::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE};
-    use super::{VirtualAlloc, VirtualFree};
+    use super::{
+        MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE,
+    };
+    use super::{PAGE, VirtualAlloc, VirtualFree};
 
     /// The boundary the offset is counted from: 2 MiB, a large page.
     const BOUNDARY: usize = 2 << 20;
@@ -714,6 +786,54 @@ pub(crate) mod placement {
             // back to zero —, which stays readable and writable until the drop the borrow cannot
             // outlive, and reached as atomics alone.
             unsafe { std::slice::from_raw_parts(self.lent.as_ptr().cast::<AtomicU64>(), words) }
+        }
+
+        /// The default's `decommit_from`, counted from the lent start: the prefix lowered to
+        /// `bytes`, rounded up so that it ends on a page, then the committed pages above it
+        /// decommitted.
+        ///
+        /// # Safety
+        ///
+        /// The default's contract: no slice lent over the words above `bytes` is used, and no
+        /// other thread commits or carves, until those words are committed again.
+        pub unsafe fn decommit_from(&self, bytes: usize) -> io::Result<usize> {
+            let lent = self.lent.as_ptr() as usize;
+            let Some(from) = lent
+                .checked_add(bytes)
+                .and_then(|end| end.checked_next_multiple_of(PAGE))
+                .map(|end| end - lent)
+                .filter(|&from| from <= self.bytes)
+            else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "more bytes to keep than the reservation holds",
+                ));
+            };
+            if self.carved.load(Ordering::Acquire) * WORD > from {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "carved words above the bytes to keep",
+                ));
+            }
+            let committed = self.committed.load(Ordering::Acquire);
+            if committed <= from {
+                return Ok(0);
+            }
+            self.committed.store(from, Ordering::Release);
+            // SAFETY: as in the default's `decommit_from`, from the lent start: `lent + from` is
+            // page-aligned and the range ends inside the committed prefix, so the pages unmapped
+            // hold no word below `from`; by the contract no slice over the words above is used.
+            let done = unsafe {
+                VirtualFree(
+                    self.lent.as_ptr().add(from).cast::<c_void>(),
+                    committed - from,
+                    MEM_DECOMMIT,
+                )
+            };
+            if done == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(committed - from)
         }
     }
 
@@ -986,6 +1106,51 @@ mod tests {
         );
         assert_eq!((limited.carved(), limited.committed()), (5000, 5000 * 8));
         assert!(limited.commit_to(5001 * 8).is_err());
+    }
+
+    /// ADR-032 E.3: a decommit lowers the committed prefix to a whole page at or above the bytes
+    /// kept and gives the pages above back; the words below keep their values, a later carve
+    /// commits the pages again zeroed, and carved words above the bytes kept refuse it.
+    #[test]
+    fn a_reservation_decommits_above_the_bytes_kept() {
+        const MIB: usize = 1 << 20;
+        let reservation = Reservation::new(16 * MIB).unwrap();
+        assert_eq!(reservation.carve(4 * MIB / 8, usize::MAX, 0), Some(0));
+        let words = reservation.carved_words();
+        words[10].store(7, Ordering::Relaxed);
+        words[MIB / 8].store(9, Ordering::Relaxed);
+        // SAFETY: the carved words reach above the bytes to keep, so the call refuses and
+        // decommits nothing.
+        let refused = unsafe { reservation.decommit_from(100) };
+        assert!(refused.is_err(), "carved words above");
+        reservation.reset();
+        assert_eq!(
+            words[MIB / 8].load(Ordering::Relaxed),
+            9,
+            "nothing decommitted"
+        );
+        // SAFETY: the bump pointer is reset, `words` is not used above 4 KiB from here on, and
+        // this thread alone commits and carves.
+        let given = unsafe { reservation.decommit_from(100) }.unwrap();
+        assert_eq!(given, 4 * MIB - 4096);
+        assert_eq!(reservation.committed(), 4096, "a whole page kept");
+        assert_eq!(
+            words[10].load(Ordering::Relaxed),
+            7,
+            "the page kept keeps its words"
+        );
+        // SAFETY: the prefix ends at 4 KiB already.
+        assert_eq!(unsafe { reservation.decommit_from(8192) }.unwrap(), 0);
+        assert_eq!(reservation.carve(2 * MIB / 8, usize::MAX, 0), Some(0));
+        let again = reservation.carved_words();
+        assert_eq!(again[10].load(Ordering::Relaxed), 7);
+        assert_eq!(
+            again[MIB / 8].load(Ordering::Relaxed),
+            0,
+            "committed again, zeroed"
+        );
+        // SAFETY: more than the reservation holds is refused before anything is done.
+        assert!(unsafe { reservation.decommit_from(17 * MIB) }.is_err());
     }
 
     /// ADR-027 B.1 (ii): eight threads carve chunks off one reservation at once, each carve
