@@ -148,7 +148,18 @@ WS-W2.3 the Symbols the collections dropped from the symbol table, which nothing
 (D.3), and the idle actors they reclaimed because nothing reached their reference (D.4), counted
 among actorCounts' reclaimed too. Like collections, a count of what the collector did, never of
 what an application may rely on: when a collection clears an entry nothing else reaches is not
-promised (ADR-023 A.4)."
+promised (ADR-023 A.4).
+
+The copy threads (ADR-032 B, D.3 to D.6; slice WS-R1P.4): copyThreads answers the read-only
+{ knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads. lastPlanned.
+observed. lastSlowdownPermille. mismatch } — the most threads a collection copies with (the
+count-up's knee at the session's start, --gc-threads' count, one under the reference executor
+with a Level 0 form), the volume below which one thread copies alone (V0, in words; 0 without a
+count-up), where the copy threads go (#compact, #spread or #none), the count-up's time in
+microseconds and why it ended (nil without one), its steps { threads. words. nanos }, the threads
+that copied the last collection and those it was offered, and the observer's comparison of the
+full collections over 64 MiB live with the count-up. Like collections, counts of what the
+collector did, never a worker or an address."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -506,6 +517,27 @@ RuntimeDiagnostics class >> tagBudget [
 	the baseline computes a workload's horizon from it (D37, question 10) — since the reissue, the
 	longest interval between two full collections that the workload's rate of issue allows."
 	<primitive: #tagBudget>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> copyThreads [
+	"The copy threads as the session's start chose them and the collections used them, a
+	read-only record { knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads.
+	lastPlanned. observed. lastSlowdownPermille. mismatch } (ADR-032 B, D.3 to D.6; §31; slice
+	WS-R1P.4): the most threads a collection copies with, the leader included — the count-up's
+	knee, the count --gc-threads gives, or one under the reference executor with a Level 0 form —;
+	the break-even volume V0 in words, below which one thread copies alone and above which a
+	collection copies with the knee's threads at most and one per V0 of the last live words (0
+	without a count-up: every collection at the knee); the copy threads' placement, #compact,
+	#spread or #none; the count-up's wall time in microseconds and why it ended (#knee, #cores,
+	#budget, #noBreakEven, #oneCore or #refused), both nil without one; its steps, an Array of
+	read-only { threads. words. nanos }, the scratch heap's copy at each count, one thread first;
+	the threads that copied the last collection and those it was offered; and the observer's (D.5):
+	the full collections over 64 MiB live it compared with the count-up, the last one's time per
+	live word over the count-up's in per mille (nil before one) and whether it reports a mismatch
+	(false while its factor is unset). Counts only; nothing changes during a run on any of it."
+	<primitive: #copyThreadStats>
 	self primitiveFailed
 ]
 
