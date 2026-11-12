@@ -291,7 +291,7 @@ fn median(runs: &mut [Reading]) -> Reading {
 /// The sweep and the count-up into `result`; why they ended — an error before the count-up's
 /// first step, which leaves the knee 1, or 2 once V₀ is found.
 fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Result<Ended, Ended> {
-    // First V₀: the doubling sweep, each size's shortest of `V0_RUNS` runs at one and two
+    // First V₀: the doubling sweep, each size's median of `V0_RUNS` runs at one and two
     // threads, interleaved.
     let mut words = SWEEP_FIRST_WORDS;
     let break_even = loop {

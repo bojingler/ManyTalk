@@ -380,21 +380,23 @@ copy the stopped workers and the heap's copy threads run together, built since s
   (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
   opens the round. The rule replaced the threshold's doubling when the survivors filled half of
   it, and its doubling by time under several workers.
-- *The count-up* (ADR-032 D.3 to D.6; slice WS-R1P.4). At every start of `run`, `test`, `serve`
-  and `verify --fixpoint`, before the image loads, the session counts its copy threads up on a
-  scratch heap of its own (`mt_heap::count_up`): a synthetic graph of at most 2 MiB live, copied
-  by the shipped copy at one and at two threads over a doubling sweep from 64 KiB, which finds
-  V₀, the smallest copy two threads do faster than one, then at 1, 2, 4, 8 threads and on to the
-  cores less one, stopping after two steps that gain less than 5 % — the knee —, all within
-  5 ms. Each step creates its copy threads, placed as `--gc-placement` says (`compact` with the
-  count-up: a slice's cores, then the next slice's, by affinity on Linux and Windows, by the QoS
-  class on macOS); those of the knee stay and are lent to the session's heap (`CopyPool`). Each
-  collection then copies with one thread below V₀ of the last live words L and min(knee,
-  ⌊L ÷ V₀⌋) above it: L is an exact count, so the count follows the program and moves no
-  collection point. Nothing is kept between starts; `--gc-threads` replaces the count-up, and
-  the reference executor with a Level 0 form copies at one thread without one. An observer
-  compares every full collection over 64 MiB live with the count-up's rate and reports it
-  (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run.
+- *The count-up* (ADR-032 D.3 to D.6; the owner's decision D95; slice WS-R1P.4). At every start of
+  `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the session counts its
+  copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the shipped copy:
+  first a doubling sweep from 64 KiB to 4 MiB at one and at two threads finds V₀, the smallest copy
+  two threads do faster than one; then a copy beyond the largest cache the machine reports
+  (`Topology::cache_bytes` and a quarter more, at least V₀), so that the knee reflects memory rather
+  than cache, runs at 2, 4, 8 threads and on to the cores less one, stopping at the first step that
+  gains less than 5 % — the knee —, within a budget of 10 ms looked at before each step. Each step
+  creates its copy threads, placed as `--gc-placement` says (`compact` with the count-up: a slice's
+  cores, then the next slice's, by affinity on Linux and Windows, by the QoS class on macOS); those
+  of the knee stay and are lent to the session's heap (`CopyPool`). Each collection then copies with
+  one thread below V₀ of the last live words L and min(knee, ⌊L ÷ V₀⌋) above it: L is an exact
+  count, so the count follows the program and moves no collection point. Nothing is kept between
+  starts; `--gc-threads` replaces the count-up, and the reference executor with a Level 0 form
+  copies at one thread without one. An observer compares every full collection over 64 MiB live with
+  the count-up's rate and reports it (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes
+  nothing during a run.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service

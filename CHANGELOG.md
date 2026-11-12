@@ -160,20 +160,20 @@ from 0.1.0 on.
   Between collections one copy thread touches the idle semispace ahead of the next copy and gives
   its pages back after a shrink. The semispaces lie 4 TiB apart (`SPACE_STRIDE` 2⁴²); the image
   format and the runtime layout are unchanged.
-- The copy threads counted up at every start (ADR-032 D.3 to D.8; the owner's decision D94; slice
-  WS-R1P.4): without `--gc-threads`, `run`, `test`, `serve` and `verify --fixpoint` copy a scratch
-  heap of their own before the image loads, at one and two threads over sizes from 64 KiB to find
-  the smallest copy two threads do faster, then at 1, 2, 4, 8 threads and on to the cores less
-  one, within 5 ms (about 4 ms on the release machine), and keep the threads of the count past
-  which more stop paying; each collection then copies with one thread below that volume and
-  with one thread per that volume of its last live words above it, up to the count. Nothing is
-  kept between starts. `--gc-placement compact|spread|none` (and `MANYTALK_GC_PLACEMENT`) places
-  the copy threads: pinned by L3 slice on Linux and over both processor groups on Windows, at the
-  performance cores' QoS class on macOS. `RuntimeDiagnostics copyThreads` reports the count, the
-  volume, the placement, the count-up's steps and how the collections compare with it (an
-  observation only). `mt-platform` holds macOS's and Linux's foreign functions for the first
-  time — the machine's memory, its cores, the placement and pages given back —, each with its
-  `std`-only fallback.
+- The copy threads counted up at every start (ADR-032 D.3 to D.8; the owner's decisions D94 and D95;
+  slice WS-R1P.4): without `--gc-threads`, `run`, `test`, `serve` and `verify --fixpoint` copy a
+  scratch heap of their own before the image loads, first at one and two threads over sizes from
+  64 KiB to find the smallest copy two threads do faster, then a copy beyond the machine's largest
+  cache at 2, 4, 8 threads and on to the cores less one, within a budget of 10 ms (10.1 to 10.9 ms
+  on the release machine, its last step started within it), and keep the threads of the count past
+  which more stop paying; each collection then copies with one thread below that volume and with one
+  thread per that volume of its last live words above it, up to the count. Nothing is kept between
+  starts. `--gc-placement compact|spread|none` (and `MANYTALK_GC_PLACEMENT`) places the copy
+  threads: pinned by L3 slice on Linux and over both processor groups on Windows, at the performance
+  cores' QoS class on macOS. `RuntimeDiagnostics copyThreads` reports the count, the volume, the
+  placement, the count-up's steps and how the collections compare with it (an observation only).
+  `mt-platform` holds macOS's and Linux's foreign functions for the first time — the machine's
+  memory, its cores, the placement and pages given back —, each with its `std`-only fallback.
 
 ### Fixed
 

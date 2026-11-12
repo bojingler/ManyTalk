@@ -5,9 +5,9 @@
 //! both Unix systems (`crate::pages`).
 //!
 //! Compiled and run on Linux alone: the release machine has no Linux target installed, so this
-//! module's text was only type-checked and linted there, in a copy of the crate with the macOS and
-//! Linux `cfg`s swapped, and is compiled and run first by slice WS-P9.2; the parsers it leans on
-//! are portable and tested everywhere on fixtures.
+//! module was first built, linted and tested on the owner's Linux machine (slice WS-R1P.4,
+//! 2026-11-12: fifteen copy threads pinned in either order, each to its processor); the parsers it
+//! leans on are portable and tested everywhere on fixtures.
 
 use std::ffi::{c_int, c_void};
 
