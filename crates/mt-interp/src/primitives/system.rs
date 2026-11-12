@@ -2804,11 +2804,11 @@ pub fn collection_stats(
 
 /// `RuntimeDiagnostics class >> copyThreads` (ADR-032 B, D.3 to D.6; §31; slice WS-R1P.4): the
 /// copy threads as the session's start chose them and as the collections used them, a read-only
-/// record `{ knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads. lastPlanned.
-/// observed. lastSlowdownPermille. mismatch }` — the most threads a collection copies with (the
-/// count-up's knee, `--gc-threads`' count, 1 under the reference executor with a Level 0 form),
-/// the break-even volume V₀ in words (0 without a count-up: every collection at the knee), the
-/// copy threads' placement (`#compact`, `#spread` or `#none`), the count-up's wall time in
+/// record `{ knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads.
+/// lastPlanned. observed. lastSlowdownPermille. mismatch }` — the most threads a collection copies
+/// with (the count-up's knee, `--gc-threads`' count, 1 under the reference executor with a Level
+/// 0 form), the break-even volume V₀ in words (0 without a count-up: every collection at the
+/// knee), the copy threads' placement (`#compact`, `#spread` or `#none`), the count-up's wall time in
 /// microseconds and why it ended (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`,
 /// `#refused`; both `nil` without a count-up), its steps as an Array of read-only `{ threads.
 /// words. nanos }` (the scratch heap's copy at each thread count, one thread first), the threads

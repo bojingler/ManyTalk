@@ -10,9 +10,10 @@
 //! - **The scratch heap**: two small semispaces apart from the program's, at a base of their own,
 //!   holding a synthetic graph built here — trees of about 320 small pointer objects of 2 to 8
 //!   slots, every fourth holding a page of 1 000 slots that refers to the trees before it (the mix
-//!   a judgement, D.4), the trees' roots the heap's roots —, grown as the steps need, at most [`SCRATCH_WORDS`] (2 MiB) live. Its
-//!   copies are the shipped copy's, the job of `gc_par`, at the thread count asked; their time is
-//!   the collection's pause as `GcStats` reads it, their words the words copied.
+//!   a judgement, D.4), the trees' roots the heap's roots —, grown as the steps need, at most
+//!   [`SCRATCH_WORDS`] (2 MiB) live. Its copies are the shipped copy's, the job of `gc_par`, at
+//!   the thread count asked; their time is the collection's pause as `GcStats` reads it, their
+//!   words the words copied.
 //! - **The break-even V₀** (the doubling sweep): sizes from [`SWEEP_FIRST_WORDS`] (64 KiB)
 //!   doubling up to the scratch size, each copied once untimed (its to-space's pages touched),
 //!   then at one and at two threads; the first size where two beat one by more than

@@ -7,8 +7,8 @@
 //!   `/usr/sbin/sysctl -n` run as a process; no processor numbers (macOS gives a user process no
 //!   affinity), so one slice of anonymous cores.
 //! - Linux: `/sys/devices/system/cpu` read as files (D.8: no foreign function) — the online
-//!   processors, each one's core (`topology/core_cpus_list`, else `thread_siblings_list`) and its L3
-//!   (`cache/index*/level` 3, `shared_cpu_list`) —, restricted to the processors the process may
+//!   processors, each one's core (`topology/core_cpus_list`, else `thread_siblings_list`) and its
+//!   L3 (`cache/index*/level` 3, `shared_cpu_list`) —, restricted to the processors the process may
 //!   use (`Cpus_allowed_list` of `/proc/self/status`), as `tools/machine.py topology` reads them.
 //! - Windows: `GetLogicalProcessorInformationEx(RelationAll)`'s cores and L3 caches over every
 //!   processor group, `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)` where that fails.

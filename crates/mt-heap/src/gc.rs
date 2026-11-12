@@ -1027,8 +1027,8 @@ impl SharedHeap {
         #[cfg(feature = "gc-log")]
         if !matches!(cause, Cause::CountUp(_)) {
             crate::gc_log::record(crate::gc_log::GcRecord {
-                // Slice WS-P8.0d: a requested collection under a `gc_log::Label` takes its cause; an
-                // image's save is a requested one.
+                // Slice WS-P8.0d: a requested collection under a `gc_log::Label` takes its
+                // cause; an image's save is a requested one.
                 cause: crate::gc_log::cause(match cause {
                     Cause::Full => "full",
                     Cause::Requested | Cause::Save | Cause::CountUp(_) => "requested",

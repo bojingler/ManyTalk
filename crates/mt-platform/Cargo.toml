@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "The platforms' foreign calls behind safe wrappers: physical memory; on Windows entropy, a handle's file type, a socket's readability, reserved virtual memory, a high-resolution timer"
+description = "The platforms' foreign calls behind safe wrappers: memory, processors and placement; on Windows also entropy, file types, sockets, reserved memory, a timer"
 
 [lints]
 workspace = true

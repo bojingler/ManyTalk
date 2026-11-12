@@ -195,8 +195,8 @@ pub(crate) fn processor_information() -> Option<Vec<u8>> {
     None
 }
 
-/// The active processors of every processor group (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`);
-/// `None` when the call answers 0.
+/// The active processors of every processor group
+/// (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`); `None` when the call answers 0.
 pub(crate) fn active_processor_count() -> Option<usize> {
     // SAFETY: the call takes a number and reads no memory of this process.
     let count = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };

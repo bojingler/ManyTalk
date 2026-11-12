@@ -158,16 +158,20 @@ pub fn parse_gc_threads(text: &str) -> Result<u32, String> {
 
 /// The environment's override of the copying threads (ADR-032 D.4: the option first), read by the
 /// session alone, never by `mt-heap` (A.6): `MANYTALK_GC_THREADS=N`. A value that is no count is
-/// reported on standard error and ignored.
+/// reported on standard error and ignored. Read once a process (since slice WS-R1P.4, whose
+/// count-up and placement ask too), so the report is made once.
 fn env_gc_threads() -> Option<u32> {
-    let text = std::env::var("MANYTALK_GC_THREADS").ok()?;
-    match parse_gc_threads(&text) {
-        Ok(n) => Some(n),
-        Err(e) => {
-            errln!("manytalk: MANYTALK_GC_THREADS ignored: {e}");
-            None
+    static READ: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_THREADS").ok()?;
+        match parse_gc_threads(&text) {
+            Ok(n) => Some(n),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_THREADS ignored: {e}");
+                None
+            }
         }
-    }
+    })
 }
 
 /// The ceiling where no function answers the machine's memory (ADR-032 E.8, D.8): 4 GiB, a quarter
@@ -211,16 +215,19 @@ pub fn parse_gc_placement(text: &str) -> Result<mt_platform::Placement, String> 
 
 /// The environment's placement of the copy threads (ADR-032 D.4: the option first), read by the
 /// session alone: `MANYTALK_GC_PLACEMENT=NAME`. A value that is no placement is reported on
-/// standard error and ignored.
+/// standard error and ignored. Read once a process, so the report is made once.
 fn env_gc_placement() -> Option<mt_platform::Placement> {
-    let text = std::env::var("MANYTALK_GC_PLACEMENT").ok()?;
-    match parse_gc_placement(&text) {
-        Ok(placement) => Some(placement),
-        Err(e) => {
-            errln!("manytalk: MANYTALK_GC_PLACEMENT ignored: {e}");
-            None
+    static READ: std::sync::OnceLock<Option<mt_platform::Placement>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_PLACEMENT").ok()?;
+        match parse_gc_placement(&text) {
+            Ok(placement) => Some(placement),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_PLACEMENT ignored: {e}");
+                None
+            }
         }
-    }
+    })
 }
 
 /// The copy threads a session's start chose (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the pool
@@ -458,13 +465,14 @@ impl RuntimeOptions {
     }
 
     /// Whether the session's start counts the copy threads up (ADR-032 D.4; slice WS-R1P.4):
-    /// unless `--gc-threads` or `MANYTALK_GC_THREADS` sets the count, the reference executor
-    /// runs a Level 0 form (one thread whatever is counted), or the build's collections copy
-    /// serially (Windows' reservation arm until slice WS-R1P.2; `mt_heap::PARALLEL_COPY`).
+    /// unless `--gc-threads` or a usable `MANYTALK_GC_THREADS` sets the count, the reference
+    /// executor runs a Level 0 form (one thread whatever is counted), the machine leaves one
+    /// thread (D.6's count 1), or the build's collections copy serially (Windows' reservation arm
+    /// until slice WS-R1P.2; `mt_heap::PARALLEL_COPY`).
     pub fn counts_up(&self) -> bool {
         mt_heap::PARALLEL_COPY
             && self.gc_threads.is_none()
-            && std::env::var_os("MANYTALK_GC_THREADS").is_none()
+            && env_gc_threads().is_none()
             && self.copy_threads() != 1
     }
 
