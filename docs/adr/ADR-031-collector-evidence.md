@@ -67,6 +67,14 @@ Each row was checked against both records' current text.
 | 15 | The crossover in cores is measured, not assumed; the user can override; low-core rows by affinity on the owner's other machines | B.4, H.2 | J row E.5, R |
 | 16 | The test forms under the owner's word: the reference executor exercises the old collector throughout; the release gate covers both once | X.2 | W |
 
+**Row 2 amended (slice WS-R1P.1, 2026-11-12; ADR-032 C.3, the owner's decision D94 question 2).**
+D93 chose parallel copying alone and parked both concurrent designs, so no second collector exists
+to refuse. The existing collector's copy is now parallel under both executors: the reference
+executor's collection copies with the heap's copy threads, its collection points kept per seed by
+exact counts (the threshold, the TLAB size and the diagnostics read the words the copy copied), so
+the gates' reference seeds and checkpoint traces repeat at any thread count (ADR-032's notes of
+slice WS-R1P.1). The image's save and load copy at one thread.
+
 **Roots at each worker's own boundary** are now common too: the owner's "yes, that is true" (D85)
 answers ADR-030's question 3 and ADR-030A's question 1 alike. A worker does its part at a boundary
 it reaches anyway, and no context is interrupted from outside. ADR-030A already works this way

@@ -12,7 +12,7 @@
 //!
 //! **Who copies** (B). A collection copies with k threads, `HeapConfig::copy_threads` (the
 //! session's `--gc-threads`, ADR-032 D.6's default until the count-up of slice WS-R1P.4): the
-//! leader and up to k − 1 helpers, who take the seats of the collection's [`Job`] through the
+//! leader and up to k − 1 helpers, who take the seats of the collection's `Job` through the
 //! heap's [`JobSlot`]. The stopped workers take them first — a parked one from its safepoint's
 //! spin (`Heap::park_if_requested`), a held idle one from its managed wait (`Heap::idle`), whose
 //! thread the leader unparks so that it does not sleep out its idle slice (B.1) —, then the copy
@@ -24,25 +24,25 @@
 //! never waits for a seat to be taken (B.3).
 //!
 //! **Forwarding** (A.3). An object is copied once: a thread claims it by a compare-and-swap of its
-//! from-space H0 to [`BUSY`], copies it, then stores the forwarding header (release). A thread
-//! that meets [`BUSY`] waits for the forwarding header and takes the winner's copy; one that meets
+//! from-space H0 to `BUSY`, copies it, then stores the forwarding header (release). A thread
+//! that meets `BUSY` waits for the forwarding header and takes the winner's copy; one that meets
 //! a forwarding header takes it at once. A key deferred ephemerons wait on is released by the
 //! claim's winner alone, the index under a lock (ADR-023 D.1).
 //!
 //! **Space** (A.4). Committed objects go into copy chunks of the thread's own, carved off the
 //! to-space's bump pointer by its compare-and-swap; a thread's chunk is the serial copy chunk over
 //! the thread count, grown with the last live heap ([`lane_chunk_words`]). An object of an
-//! attempt's label goes into that label's one open chunk, shared by the threads ([`LabelSlot`]):
+//! attempt's label goes into that label's one open chunk, shared by the threads (`LabelSlot`):
 //! its words are taken by a compare-and-swap of the chunk's top, a full chunk is replaced under the
 //! label's mutex, so that a label's chunks and address ranges stay as few as the serial copy's
 //! (A.1 item 4). At the end the threads' and the labels' chunks, each list ascending, are merged
-//! into the chunk table ([`merge_chunks`]), so the to-space stays a partition of chunks.
+//! into the chunk table (`merge_chunks`), so the to-space stays a partition of chunks.
 //!
 //! **Work and termination** (A.3). Each thread keeps scan ranges — whole objects copied and not yet
-//! scanned, or a piece of [`PIECE`] slots of a larger pointer object — on a private stack that
+//! scanned, or a piece of `PIECE` slots of a larger pointer object — on a private stack that
 //! takes no lock, and the unscanned part of its open chunk (its frontier, Cheney's scan pointer).
 //! When another thread is idle, a busy thread moves the older half of its stack into a donation
-//! deque of its own, behind its own mutex ([`Donation`]); an idle thread steals from the others'
+//! deque of its own, behind its own mutex (`Donation`); an idle thread steals from the others'
 //! deques. A phase ends when no thread is busy: one word counts the busy threads, and a thief
 //! counts itself busy before it looks inside a deque — refused once the count is zero —, so no
 //! count can be fooled by a hand-in and a pop within one look (ADR-031 C.2's lesson); an owner
@@ -58,7 +58,7 @@
 //! differs, which nothing observable reads.
 //!
 //! **The serial steps** stay serial (A.5) and are timed per collection in the measuring build
-//! `gc-log` ([`crate::gc_log::ParLog`]): the roots (traced on the leader, where the weak policy's
+//! `gc-log` (`gc_log::ParLog`): the roots (traced on the leader, where the weak policy's
 //! reports and the ephemeron roots' naming are thread-local), the weak policy's decisions, the
 //! ephemerons' fixpoint, the symbol table's compaction, the weak pass, the chunks' merge, the
 //! `IdTable`'s rebuild from the pairs the threads collected and the tag census from the tags they
@@ -91,7 +91,7 @@ pub(crate) trait Helpable: Sync {
     fn participate(&self) -> bool;
 }
 
-/// The heap's one place a collection's [`Job`] is offered to its helpers, on a cache line of its
+/// The heap's one place a collection's `Job` is offered to its helpers, on a cache line of its
 /// own: the job's address while the leader's copy runs, null otherwise, the helpers inside it and
 /// the seats left. Its publish, seat-taking and retract are what `mt-conformance`'s
 /// `tests/copy_model.rs` checks (ADR-032 A.3, G.4).

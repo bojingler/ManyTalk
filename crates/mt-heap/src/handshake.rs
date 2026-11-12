@@ -250,7 +250,7 @@ impl WorkerSlot {
         self.wake_helping(|| false);
     }
 
-    /// Leaves `IDLE` as [`wake`](Self::wake) does, calling `help` between its looks while a leader
+    /// Leaves `IDLE` as `wake` does, calling `help` between its looks while a leader
     /// holds the slot (ADR-032 B.1: the held worker takes a seat of the round's copy); `help`
     /// answers whether it did anything.
     pub(crate) fn wake_helping(&self, mut help: impl FnMut() -> bool) {

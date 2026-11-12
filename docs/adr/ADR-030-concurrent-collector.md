@@ -1108,6 +1108,14 @@ executor's traces were never deterministic; under the concurrent collector they 
 §34.2's reference interpreter and §32's replay (reference mode, ADR-011) are unaffected: replay is a
 reference-mode feature.
 
+**Amended (slice WS-R1P.1, 2026-11-12; ADR-032 C, the owner's decisions D93 and D94 question 2).**
+This record is parked (D84, D93) and the collector built instead is ADR-032's: one stop-the-world
+collector whose copy is parallel under both executors. "The reference executor keeps today's
+collector" now reads: the reference executor's collection copies with the heap's copy threads, and
+its collection timing stays allocation-driven and per seed because the threshold, the TLAB size and
+the diagnostics read the copy's exact counts, never the to-space's top; the gates' reference seeds
+and checkpoint traces read what they read at one thread (ADR-032's notes of slice WS-R1P.1).
+
 ### Q. The form, the flag and the statement (item 12)
 
 **Q.1 The flag** as H.1. Two collectors live in one binary (the owner's 10:03; settled). The

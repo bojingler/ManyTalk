@@ -795,8 +795,8 @@ impl SharedHeap {
         self.capacity.load(Ordering::Acquire)
     }
 
-    /// The index in the active semispace allocation collects at: [`capacity_words`]
-    /// (Self::capacity_words) plus the last copy's chunk tails (ADR-032 C.3), the allocator's one
+    /// The index in the active semispace allocation collects at:
+    /// [`capacity_words`](Self::capacity_words) plus the last copy's chunk tails (ADR-032 C.3), the allocator's one
     /// load of the threshold.
     #[inline]
     pub(crate) fn threshold_words(&self) -> usize {
