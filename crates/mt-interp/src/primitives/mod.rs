@@ -989,6 +989,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("tagBudget", E::Diagnostics, system::tag_budget),
     // ADR-023 D.5 (slice WS-W2.1): the session's weak-reference counts.
     entry("weakStats", E::Diagnostics, system::weak_stats),
+    // ADR-032 D.3 to D.5 (slice WS-R1P.4): the copy threads' count-up, placement and observer.
+    entry("copyThreadStats", E::Diagnostics, system::copy_thread_stats),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
