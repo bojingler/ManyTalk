@@ -538,9 +538,10 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
 /// The count-up at the session's start (ADR-032 D.4 to D.6; slice WS-R1P.4), end to end: without
 /// `--gc-threads` and `MANYTALK_GC_THREADS` the session counts its copy threads up before the
 /// image loads, within its budget — `RuntimeDiagnostics copyThreads` reports its knee (at least 1,
-/// at most the cores less one), V₀ between the sweep's 64 KiB and the scratch heap's 2 MiB, its
-/// reason, its steps from one thread up and its time, which the test bounds loosely (50 ms: the
-/// tests run side by side; the 5 ms budget is the count-up's own) —, its placement `compact`;
+/// at most the cores less one), V₀ between the sweep's 64 KiB and 4 MiB, its reason, its steps
+/// from two threads up (D95: V₀ first, then the knee beyond the cache) and its time, which the
+/// test bounds loosely (50 ms: the tests run side by side; the 10 ms budget is the count-up's
+/// own) —, its placement `compact`;
 /// `--gc-placement` moves the placement and `--gc-threads` replaces the count-up by the count,
 /// placed `spread`; under the reference executor with a Level 0 form nothing is counted and every
 /// copy is at one thread, the parallel executor counting up as the flag-off reference does.
@@ -552,7 +553,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     let image = image.to_str().unwrap();
     let doit = "| r | RuntimeDiagnostics collectGarbage. r := RuntimeDiagnostics copyThreads. \
                 { r at: 1. r at: 2. r at: 3. r at: 4. r at: 5. (r at: 6) size. \
-                (r at: 6) isEmpty or: [ ((r at: 6) first at: 1) = 1 ]. r at: 7 }";
+                (r at: 6) isEmpty or: [ ((r at: 6) first at: 1) = 2 ]. r at: 7 }";
     let run = |flags: &[&str], counted: bool| -> Vec<String> {
         let mut command = common::manytalk_command();
         if counted {
@@ -579,7 +580,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
         let v0: usize = r[1].parse().unwrap();
         assert!(knee >= 1 && knee < cores.max(2), "{flags:?} {r:?}");
         assert!(
-            ((64 << 10) / 8..=(2 << 20) / 8).contains(&v0),
+            ((64 << 10) / 8..=(4 << 20) / 8).contains(&v0),
             "{flags:?} {r:?}"
         );
         assert_eq!(r[2], "#compact", "{flags:?}");
@@ -589,7 +590,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
             ["#knee", "#cores", "#budget", "#noBreakEven"].contains(&r[4].as_str()),
             "{r:?}"
         );
-        assert_eq!(r[6], "true", "the first step one thread: {r:?}");
+        assert_eq!(r[6], "true", "the first step two threads: {r:?}");
         println!(
             "count-up {flags:?}: knee {knee}, V0 {v0} words, {micros} µs, {}",
             r[4]

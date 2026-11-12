@@ -532,7 +532,8 @@ RuntimeDiagnostics class >> copyThreads [
 	without a count-up: every collection at the knee); the copy threads' placement, #compact,
 	#spread or #none; the count-up's wall time in microseconds and why it ended (#knee, #cores,
 	#budget, #noBreakEven, #oneCore or #refused), both nil without one; its steps, an Array of
-	read-only { threads. words. nanos }, the scratch heap's copy at each count, one thread first;
+	read-only { threads. words. nanos }, the scratch heap's copy beyond the caches at each count,
+	two threads first (V0 found first, on smaller copies; D95);
 	the threads that copied the last collection and those it was offered; and the observer's (D.5):
 	the full collections over 64 MiB live it compared with the count-up, the last one's time per
 	live word over the count-up's in per mille (nil before one) and whether it reports a mismatch

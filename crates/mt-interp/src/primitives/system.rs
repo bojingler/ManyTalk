@@ -2811,7 +2811,8 @@ pub fn collection_stats(
 /// knee), the copy threads' placement (`#compact`, `#spread` or `#none`), the count-up's wall time in
 /// microseconds and why it ended (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`,
 /// `#refused`; both `nil` without a count-up), its steps as an Array of read-only `{ threads.
-/// words. nanos }` (the scratch heap's copy at each thread count, one thread first), the threads
+/// words. nanos }` (the scratch heap's copy beyond the caches at each thread count, two threads
+/// first: D95), the threads
 /// that copied the last collection and those it was offered, and the observer's (D.5): the full
 /// collections over 64 MiB live it compared, the last one's slowdown against the count-up in per
 /// mille (`nil` before one) and whether it reports a mismatch (`false` while its factor is

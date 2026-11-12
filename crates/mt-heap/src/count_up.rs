@@ -1,35 +1,47 @@
-//! **The count-up prelude** (ADR-032 D.4, D.5, D.6; the owner's decision D94; slice WS-R1P.4): at
-//! every start of a session the copy threads' count is counted up on a scratch heap of the
-//! session's own, within a few milliseconds, and nothing of it is kept between starts.
+//! **The count-up prelude** (ADR-032 D.4, D.5, D.6; the owner's decisions D94 and D95; slice
+//! WS-R1P.4): at every start of a session the copy threads' count is counted up on a scratch heap
+//! of the session's own, within a few milliseconds, and nothing of it is kept between starts.
 //!
 //! The owner, 2026-11-11 23:47: "Tune-in should be a simple count-up of cores, eventually pinned
 //! to chiplets. This should not take more than some ms and prelude is not critical." And 23:51:
 //! "Tune-up should also determine the minimum memory size needed to improve with parallel copy
-//! (overhead break-even). This should avoid the cache problem."
+//! (overhead break-even). This should avoid the cache problem." And 2026-11-12 06:00 (D95): "I did
+//! not really fix a floor of 15 threads. What I said was that determining the minimum size for
+//! applying any paralellism needs to be determined first and the spin-up has to happen with that
+//! size. If this is really 64 KiB on the Mac than we may need to refine: a value beyond the cache
+//! size." And 06:03: "We can raise the budet for the tune-in to 10ms. No problem."
 //!
-//! - **The scratch heap**: two small semispaces apart from the program's, at a base of their own,
+//! - **The scratch heap**: two semispaces apart from the program's, at a base of their own,
 //!   holding a synthetic graph built here — trees of about 320 small pointer objects of 2 to 8
-//!   slots, every fourth holding a page of 1 000 slots that refers to the trees before it (the mix
-//!   a judgement, D.4), the trees' roots the heap's roots —, grown as the steps need, at most
-//!   [`SCRATCH_WORDS`] (2 MiB) live. Its copies are the shipped copy's, the job of `gc_par`, at
-//!   the thread count asked; their time is the collection's pause as `GcStats` reads it, their
-//!   words the words copied.
-//! - **The break-even V₀** (the doubling sweep): sizes from [`SWEEP_FIRST_WORDS`] (64 KiB)
-//!   doubling up to the scratch size, each copied once untimed (its to-space's pages touched),
-//!   then at one and at two threads; the first size where two beat one by more than
-//!   [`BREAK_EVEN_GAIN`] (10 %) is V₀. A sweep that reaches the scratch size without a winner sets
-//!   V₀ to it and the knee to 1.
-//! - **The knee** (the count-up): the scratch size copied once untimed (both semispaces touched),
-//!   then at 1 thread and at each step of the plan ([`CountUpPlan::for_machine`]: 2, 4, 8, then a
-//!   slice's cores or 4 more a step, the performance cores and the cap among them); a step gains
-//!   when its rate (words copied per ms) passes the knee's so far by at least [`KNEE_GAIN`] (5 %),
-//!   and the count-up stops after two steps in a row that do not, at the cap, or at the budget.
-//!   A step creates its copy threads when the count-up reaches it (placed as the pool says, D.3);
-//!   those of the count chosen stay as the session's copy threads (B.4), the others end.
-//! - **The budget** ([`BUDGET`], 5 ms of wall time from the heap's creation, threads included):
-//!   the count-up takes the last step reached. One run a step, no repetition (D.4).
-//! - **The floor and cap** (D.6): the knee is held between them — until the grids of WS-P9.1 and
-//!   WS-P9.2 set them per kind of machine, the floor 1 and the cap the cores available less one.
+//!   slots, each with [`PAGES_PER_TREE`] pages of 1 000 slots among its leaves, a page referring
+//!   to the trees before it every [`PAGE_REF_STRIDE`]th slot (the mix a judgement, D.4; most of
+//!   the words in pages, which build fast), the trees' roots the heap's roots —, grown as the
+//!   steps need. Its copies are the shipped copy's, the job of `gc_par`, at the thread count
+//!   asked; their time is the collection's pause as `GcStats` reads it, their words the words
+//!   copied. Before a sweep size's first timed copy the idle semispace's pages are touched (the
+//!   heap's own `Space::touch`), so that neither timed copy of the size pays first touch.
+//! - **First the break-even V₀** (D95: "determined first"): sizes from [`SWEEP_FIRST_WORDS`]
+//!   (64 KiB) doubling to [`SWEEP_LAST_WORDS`] (4 MiB), each copied [`V0_RUNS`] times at one and at
+//!   two threads, interleaved, the median of each kept; the first size where two beat one by more
+//!   than [`BREAK_EVEN_GAIN`] (10 %) is V₀. A sweep that reaches 4 MiB without a winner sets V₀ to
+//!   4 MiB and the knee to 1.
+//! - **Then the knee, on a copy beyond the cache** (D95: "the spin-up has to happen with that
+//!   size ... a value beyond the cache size"): the count-up's scratch is max(V₀, the largest cache
+//!   the machine reports and a quarter more: [`beyond_cache_words`]), so that the copy's two
+//!   semispaces cannot stay in the caches and the knee reflects memory, not cache. Its steps
+//!   double from two threads ([`CountUpPlan::for_machine`]: 2, 4, 8, … and the cap), two being the
+//!   baseline since V₀ found two beating one on a smaller copy; a step gains when its rate (words
+//!   copied per ms) passes the best so far by at least [`KNEE_GAIN`] (5 %), and the count-up stops
+//!   at the first step that does not, at the cap, or at the budget. A step creates its copy
+//!   threads when the count-up reaches it (placed as the pool says, D.3); those of the count
+//!   chosen stay as the session's copy threads (B.4), the others end.
+//! - **The budget** ([`BUDGET`], 10 ms of wall time from the heap's creation, threads included;
+//!   the owner's 06:03): looked at before each sweep size and each step and while the graph
+//!   grows; the count-up takes the last step that gained — two threads when it ran out after V₀
+//!   and before its first step. One run a step past the sweep, no repetition (D.4).
+//! - **The floor and cap** (D.6): the knee is held between them, the floor 1 and the cap the cores
+//!   available less one, until the grids of WS-P9.1 and WS-P9.2 read otherwise (no fixed floor:
+//!   D95 withdrew D94 question 5's 15).
 //!
 //! **Each collection's count** then follows the volume it expects to copy, the previous copy's
 //! live words L: one thread below V₀, min(knee, ⌊L ÷ V₀⌋) above it (`HeapConfig::copy_threads` the
@@ -40,7 +52,7 @@
 //! observed nanoseconds per live word over the count-up's — recorded in `GcStats` and reported by
 //! `RuntimeDiagnostics copyThreads` and `gc-log`. Nothing changes during the run and nothing
 //! persists. The mismatch flag waits for its factor ([`OBSERVER_FACTOR`], `None`): WS-P9.1 sets
-//! it from its readings, the scratch heap's cached rate understating every larger heap's.
+//! it from its readings.
 
 use std::time::{Duration, Instant};
 
@@ -50,16 +62,34 @@ use crate::gc::Cause;
 use crate::gc_par::CopyPool;
 use crate::{AllocRequest, ClassRecord, GcStats, Heap, HeapConfig, RootSet, SPACE_STRIDE};
 
-/// The count-up's budget of wall time (ADR-032 D.4: "some ms"; 5 ms a judgement).
-pub const BUDGET: Duration = Duration::from_millis(5);
-
-/// The scratch heap's live words at most, and the count-up's copy size: 2 MiB, within D.4's "at
-/// most 4 MiB" — at 4 MiB the release machine's count-up spent its 5 ms by the step of two threads
-/// (building the graph 1.5 ms, the untimed copy 1.2 ms, one thread 1.5 ms; slice WS-R1P.4's notes).
-pub const SCRATCH_WORDS: usize = (2 << 20) / 8;
+/// The count-up's budget of wall time: 10 ms (ADR-032 D.4's "some ms", 5 ms until the owner's
+/// word of 2026-11-12 06:03: "We can raise the budet for the tune-in to 10ms. No problem.").
+pub const BUDGET: Duration = Duration::from_millis(10);
 
 /// The sweep's first size: 64 KiB (D.4).
 pub const SWEEP_FIRST_WORDS: usize = (64 << 10) / 8;
+
+/// The sweep's last size: 4 MiB (D.4: "a sweep that reaches 4 MiB without a winner sets V₀ to
+/// 4 MiB and k to 1").
+pub const SWEEP_LAST_WORDS: usize = (4 << 20) / 8;
+
+/// The runs of each sweep size and thread count, interleaved, the median kept (slice WS-R1P.4,
+/// D95's re-examination: one run a size let a slow first copy decide).
+pub const V0_RUNS: usize = 3;
+
+/// The cache size assumed where the machine reports none: 32 MiB, an L3 slice of the
+/// Threadripper machines and twice the release machine's performance cluster's L2 (a judgement).
+pub const UNKNOWN_CACHE_BYTES: u64 = 32 << 20;
+
+/// The count-up's copy size beyond a cache of `cache_bytes` (D95): the cache and a quarter more,
+/// in words, so that the copy's two semispaces — two and a half times the cache — cannot stay in
+/// it (a judgement); [`UNKNOWN_CACHE_BYTES`] where none is reported.
+pub fn beyond_cache_words(cache_bytes: Option<u64>) -> usize {
+    let cache = cache_bytes
+        .filter(|&b| b > 0)
+        .unwrap_or(UNKNOWN_CACHE_BYTES);
+    usize::try_from((cache + cache / 4) / 8).unwrap_or(usize::MAX)
+}
 
 /// How much faster two threads must copy a size than one for it to be the break-even: more than
 /// 10 % (D.4, a judgement).
@@ -120,13 +150,13 @@ impl Reading {
 /// Why the count-up ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// Two steps in a row gained less than [`KNEE_GAIN`].
+    /// A step gained less than [`KNEE_GAIN`] over the best before it.
     Knee,
     /// It reached the cap, the cores available less one.
     Cores,
     /// It reached its budget; the last step that gained is the knee.
     Budget,
-    /// The sweep found no size where two threads beat one: the knee 1, V₀ the scratch size.
+    /// The sweep found no size up to 4 MiB where two threads beat one: the knee 1, V₀ 4 MiB.
     NoBreakEven,
     /// Nothing to count: one core (the cap below 2).
     OneCore,
@@ -148,12 +178,13 @@ impl Ended {
     }
 }
 
-/// What the count-up is to try on this machine (D.4, D.6).
+/// What the count-up is to try on this machine (D.4, D.6; D95).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CountUpPlan {
-    /// The thread counts after one, ascending, the last the cap.
+    /// The thread counts of the count-up, ascending from two, the last the cap.
     pub steps: Vec<usize>,
-    /// The scratch heap's copy size in words, at most [`SCRATCH_WORDS`].
+    /// The count-up's copy size in words, beyond the machine's caches (D95); the copy is the
+    /// larger of it and V₀.
     pub scratch_words: usize,
     /// The wall time it may take.
     pub budget: Duration,
@@ -164,29 +195,22 @@ pub struct CountUpPlan {
 }
 
 impl CountUpPlan {
-    /// D.4's steps for a machine whose count is capped at `cap`: 2, 4 and 8, then `stride` more a
-    /// step — a slice's cores on the Threadripper machines, 4 on the release machine —, the
-    /// performance cores among them where the machine has some, and the cap last; the floor 1
-    /// and the full budget and scratch size (D.6: the grids set the floor and cap later).
-    pub fn for_machine(cap: usize, stride: usize, performance: Option<usize>) -> CountUpPlan {
-        let stride = stride.max(1);
-        let mut steps: Vec<usize> = [2, 4, 8].into_iter().filter(|&k| k < cap).collect();
-        let mut k = 8 + stride;
+    /// The count-up for a machine whose count is capped at `cap` and whose largest cache holds
+    /// `cache_bytes` (D.4, D95): steps doubling from two — 2, 4, 8, … — and the cap last, a copy
+    /// beyond the cache ([`beyond_cache_words`]), the full budget, the floor 1.
+    pub fn for_machine(cap: usize, cache_bytes: Option<u64>) -> CountUpPlan {
+        let mut steps = Vec::new();
+        let mut k = 2;
         while k < cap {
             steps.push(k);
-            k += stride;
-        }
-        if let Some(p) = performance.filter(|&p| p > 1 && p < cap) {
-            steps.push(p);
+            k *= 2;
         }
         if cap >= 2 {
             steps.push(cap);
         }
-        steps.sort_unstable();
-        steps.dedup();
         CountUpPlan {
             steps,
-            scratch_words: SCRATCH_WORDS,
+            scratch_words: beyond_cache_words(cache_bytes),
             budget: BUDGET,
             floor: 1,
             cap: cap.max(1),
@@ -203,9 +227,9 @@ pub struct CountUp {
     pub knee: usize,
     /// V₀ in words: the smallest copy two threads did faster than one.
     pub break_even_words: usize,
-    /// The sweep: each size's copy at one thread and at two.
+    /// The sweep: each size's median copy at one thread and at two.
     pub sweep: Vec<(Reading, Reading)>,
-    /// The count-up's copies of the scratch size, one thread first.
+    /// The count-up's copies beyond the cache, two threads first.
     pub steps: Vec<Reading>,
     /// Why it ended.
     pub ended: Ended,
@@ -221,7 +245,7 @@ pub struct CountUp {
 
 impl CountUp {
     /// The count-up's time per word at `threads`: the reading of the most threads not above it,
-    /// the one-thread step at least; `None` without a step.
+    /// the first step (two threads) for fewer; `None` without a step.
     pub fn ns_per_word(&self, threads: usize) -> Option<f64> {
         self.steps
             .iter()
@@ -234,15 +258,17 @@ impl CountUp {
 
 /// What the decision reads (a scratch heap, or the tests' synthetic timings).
 pub(crate) trait Probe {
-    /// Grows the scratch graph to at least `words` live words and copies it at `threads`;
-    /// [`Ended::Refused`] when the scratch heap refuses an allocation, [`Ended::Budget`] when the
-    /// budget runs out while the graph grows.
+    /// Grows the scratch graph to at least `words` live words and touches the idle semispace's
+    /// pages for its copy; [`Ended::Refused`] when the scratch heap refuses an allocation,
+    /// [`Ended::Budget`] when the budget runs out while the graph grows.
+    fn prepare(&mut self, words: usize) -> Result<(), Ended>;
+    /// Copies the scratch graph, grown to at least `words` live words, at `threads`.
     fn copy(&mut self, words: usize, threads: usize) -> Result<Reading, Ended>;
     /// The wall time since the count-up began.
     fn elapsed(&self) -> Duration;
 }
 
-/// The count-up's decision over `probe` (D.4): the sweep for V₀, then the count-up for the knee,
+/// The count-up's decision over `probe` (D.4, D95): V₀ first, then the knee beyond the cache,
 /// within the budget, the knee held between the floor and the cap.
 pub(crate) fn decide(plan: &CountUpPlan, probe: &mut impl Probe) -> CountUp {
     let mut result = CountUp::nothing(plan);
@@ -256,46 +282,54 @@ pub(crate) fn decide(plan: &CountUpPlan, probe: &mut impl Probe) -> CountUp {
     result.finished(ended, probe.elapsed())
 }
 
+/// The median run of `runs` (at least one), by its time.
+fn median(runs: &mut [Reading]) -> Reading {
+    runs.sort_by_key(|r| r.nanos);
+    runs[runs.len() / 2]
+}
+
 /// The sweep and the count-up into `result`; why they ended — an error before the count-up's
-/// first step, which leaves the knee 1.
+/// first step, which leaves the knee 1, or 2 once V₀ is found.
 fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Result<Ended, Ended> {
-    let scratch = plan.scratch_words.max(SWEEP_FIRST_WORDS);
-    // The doubling sweep for V₀.
-    let mut words = SWEEP_FIRST_WORDS.min(scratch);
+    // First V₀: the doubling sweep, each size's shortest of `V0_RUNS` runs at one and two
+    // threads, interleaved.
+    let mut words = SWEEP_FIRST_WORDS;
     let break_even = loop {
         if probe.elapsed() >= plan.budget {
             return Err(Ended::Budget);
         }
-        // An untimed copy first touches the to-space's pages at this size, so that neither timed
-        // copy pays first touch (the one-thread copy would, being the first into them).
-        probe.copy(words, 2)?;
-        let one = probe.copy(words, 1)?;
-        let two = probe.copy(words, 2)?;
+        probe.prepare(words)?;
+        let (mut ones, mut twos) = (Vec::new(), Vec::new());
+        for _ in 0..V0_RUNS {
+            ones.push(probe.copy(words, 1)?);
+            twos.push(probe.copy(words, 2)?);
+        }
+        let (one, two) = (median(&mut ones), median(&mut twos));
         result.sweep.push((one, two));
         if two.ns_per_word() < one.ns_per_word() * (1.0 - BREAK_EVEN_GAIN) {
-            break words;
+            // V₀ as copied: the graph grows by whole trees, a little past the size asked.
+            break usize::try_from(one.words).unwrap_or(words).max(words);
         }
-        if words >= scratch {
+        if words >= SWEEP_LAST_WORDS {
             return Err(Ended::NoBreakEven);
         }
-        words = (words * 2).min(scratch);
+        words = (words * 2).min(SWEEP_LAST_WORDS);
     };
     result.break_even_words = break_even;
-    // The count-up for the knee: one untimed copy of the scratch size at two threads touches both
-    // semispaces, then one thread and every step.
+    // Two threads beat one from V₀ on: the knee is at least two from here.
+    result.knee = 2;
+    // Then the knee on a copy beyond the cache, at least V₀, from two threads up.
+    let size = plan.scratch_words.max(break_even);
     if probe.elapsed() >= plan.budget {
         return Err(Ended::Budget);
     }
-    probe.copy(scratch, 2)?;
-    let base = probe.copy(scratch, 1)?;
-    result.steps.push(base);
-    let mut best = base.words_per_ms();
-    let mut misses = 0;
+    probe.prepare(size)?;
+    let mut best = 0.0;
     for &k in &plan.steps {
         if probe.elapsed() >= plan.budget {
             return Ok(Ended::Budget);
         }
-        let reading = match probe.copy(scratch, k) {
+        let reading = match probe.copy(size, k) {
             Ok(reading) => reading,
             Err(ended) => return Ok(ended),
         };
@@ -303,23 +337,19 @@ fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Re
         if reading.words_per_ms() >= best * (1.0 + KNEE_GAIN) {
             result.knee = k;
             best = reading.words_per_ms();
-            misses = 0;
         } else {
-            misses += 1;
-            if misses == 2 {
-                return Ok(Ended::Knee);
-            }
+            return Ok(Ended::Knee);
         }
     }
     Ok(Ended::Cores)
 }
 
 impl CountUp {
-    /// No count yet: the knee 1, V₀ the scratch size, the plan's floor and cap.
+    /// No count yet: the knee 1, V₀ the sweep's last size, the plan's floor and cap.
     fn nothing(plan: &CountUpPlan) -> CountUp {
         CountUp {
             knee: 1,
-            break_even_words: plan.scratch_words.max(SWEEP_FIRST_WORDS),
+            break_even_words: SWEEP_LAST_WORDS,
             sweep: Vec::new(),
             steps: Vec::new(),
             ended: Ended::NoBreakEven,
@@ -400,12 +430,13 @@ impl Scratch {
     }
 
     /// Allocates trees until the graph holds `words` live words (D.4's mix, a judgement): each
-    /// tree [`TREE_LEAVES`] leaves of 2 to 8 slots, then level by level parents of 2 to 8 slots
-    /// over them, up to one root; every fourth tree also holds, among its leaves, a page of 1 000
-    /// slots referring to the trees made before (sharing). The trees' roots are the scratch
-    /// heap's roots, so nothing allocated is garbage and the roots stay few and small; a node is
-    /// linked only once allocated, its children read back from the roots, so a collection
-    /// meanwhile would move nothing out from under it. The budget is looked at once a tree.
+    /// tree [`TREE_LEAVES`] leaves of 2 to 8 slots and, among them, [`PAGES_PER_TREE`] pages of
+    /// 1 000 slots referring to the trees made before every [`PAGE_REF_STRIDE`]th slot (`nil`
+    /// between), then level by level parents of 2 to 8 slots over them, up to one root. The
+    /// trees' roots are the scratch heap's roots, so nothing allocated is garbage and the roots
+    /// stay few and small; a node is linked only once allocated, its children read back from the
+    /// roots, so a collection meanwhile would move nothing out from under it. The budget is
+    /// looked at once a tree.
     fn grow(&mut self, words: usize) -> Result<(), Ended> {
         while self.live < words {
             if self.began.elapsed() >= self.budget {
@@ -413,9 +444,12 @@ impl Scratch {
             }
             let base = self.roots.len();
             self.trees += 1;
-            if self.trees.is_multiple_of(4) && base > 0 {
+            for _ in 0..PAGES_PER_TREE {
                 let page = self.object(PAGE_SLOTS)?;
-                for i in 0..PAGE_SLOTS {
+                for i in (0..PAGE_SLOTS).step_by(PAGE_REF_STRIDE) {
+                    if base == 0 {
+                        break;
+                    }
                     let at = self.next(base as u64) as usize;
                     self.heap.set_slot(page, i, self.roots[at]);
                 }
@@ -445,14 +479,45 @@ impl Scratch {
 }
 
 /// The leaves of one tree of the scratch graph (D.4's mix, a judgement): with 2 to 8 slots a node,
-/// a tree of about 320 objects and 17 KiB, so that 2 MiB holds about 120 trees, roots enough for
-/// every thread to find work.
-const TREE_LEAVES: usize = 256;
+/// a tree of about 80 objects and 4.6 KiB, and its pages 31 KiB more, so that the sweep's 64 KiB
+/// are two trees and 20 MiB about 570, roots enough for every thread to find work.
+const TREE_LEAVES: usize = 64;
 
 /// The slots of a page of the scratch graph (D.4: "a few pages of 1 000 slots").
 const PAGE_SLOTS: usize = 1000;
 
+/// The pages among a tree's leaves (a judgement, slice WS-R1P.4): most of the scratch's words
+/// (about 87 %), so that a graph beyond the cache builds within the budget — 20 MiB in about
+/// 2.2 ms on the release machine against 6 ms with a page every fourth tree — while its copy
+/// reads alike (both scaling to 15 threads: 6.3 against 8.3 ms at one thread, 0.9 against 1.1 at
+/// fifteen).
+pub const PAGES_PER_TREE: usize = 4;
+
+/// A page's slots refer to an earlier tree every this many slots, `nil` between (a judgement).
+pub const PAGE_REF_STRIDE: usize = 64;
+
 impl Probe for Scratch {
+    fn prepare(&mut self, words: usize) -> Result<(), Ended> {
+        self.grow(words)?;
+        // The sweep's sizes: the idle semispace's pages up to the copy's words and its tails (two
+        // serial copy chunks: a thread's chunk is the serial one over the threads), touched
+        // without changing a value, so that neither timed copy of a size pays first touch. The
+        // count-up's copy beyond the cache is not touched ahead: its touch took about 0.85 ms on
+        // the release machine, where its first step, of two threads, pays about 0.45 ms of first
+        // touch instead (12 % of it, which favours the step of four as much).
+        if words > SWEEP_LAST_WORDS {
+            return Ok(());
+        }
+        let shared = self.heap.shared();
+        let idle = &shared.spaces[1 - shared.active.load(std::sync::atomic::Ordering::Acquire)];
+        let tails = 2 * crate::space::copy_chunk_words_for(idle.max_words());
+        if idle.touch(0, self.live.saturating_add(tails)) {
+            Ok(())
+        } else {
+            Err(Ended::Refused)
+        }
+    }
+
     fn copy(&mut self, words: usize, threads: usize) -> Result<Reading, Ended> {
         self.grow(words)?;
         // ADR-032 B.4, D.4: a step's threads are created when the count-up reaches it, placed as
@@ -475,11 +540,12 @@ impl Probe for Scratch {
     }
 }
 
-/// The scratch heap's configuration: two semispaces of twice the scratch size, the threshold at
-/// the reservation (its graph collects only when the count-up asks), a base of its own past the
-/// default heap's two semispaces, and no copy thread but those the count-up creates.
+/// The scratch heap's configuration: two semispaces of twice the count-up's copy size (at least
+/// the sweep's last), the threshold at the reservation (its graph collects only when the
+/// count-up asks), a base of its own past the default heap's two semispaces, and no copy thread
+/// but those the count-up creates.
 fn scratch_config(plan: &CountUpPlan) -> HeapConfig {
-    let words = 2 * plan.scratch_words.max(SWEEP_FIRST_WORDS) + (1 << 16);
+    let words = 2 * plan.scratch_words.max(SWEEP_LAST_WORDS) + (1 << 16);
     let default = HeapConfig::default();
     HeapConfig {
         base: default.base + 2 * SPACE_STRIDE,
@@ -573,8 +639,9 @@ pub(crate) fn observe(
 mod tests {
     use super::*;
 
-    /// Synthetic timings: a fixed cost per copy, a cost per word shared by the threads up to a
-    /// knee of `knee` threads, and a clock that advances by each copy's time and `overhead_ns`.
+    /// Synthetic timings: a fixed cost per copy and thread, a cost per word shared by the threads
+    /// up to a knee of `knee` threads, and a clock that advances by each copy's time and
+    /// `overhead_ns`.
     struct Synthetic {
         fixed_ns: f64,
         ns_per_word: f64,
@@ -600,6 +667,10 @@ mod tests {
     }
 
     impl Probe for Synthetic {
+        fn prepare(&mut self, _: usize) -> Result<(), Ended> {
+            Ok(())
+        }
+
         fn copy(&mut self, words: usize, threads: usize) -> Result<Reading, Ended> {
             if self.refuse_after.is_some_and(|n| self.copies.len() >= n) {
                 return Err(Ended::Refused);
@@ -625,8 +696,9 @@ mod tests {
         }
     }
 
+    /// The release machine's plan: 15 at most, a 16 MiB cache (its performance cluster's L2).
     fn plan(cap: usize) -> CountUpPlan {
-        CountUpPlan::for_machine(cap, 4, Some(12))
+        CountUpPlan::for_machine(cap, Some(16 << 20))
     }
 
     #[test]
@@ -654,52 +726,67 @@ mod tests {
     }
 
     #[test]
-    fn the_release_machines_steps() {
-        assert_eq!(plan(15).steps, vec![2, 4, 8, 12, 15]);
-        // A Threadripper: 64 cores, eight slices of eight, no core types.
-        let threadripper = CountUpPlan::for_machine(63, 8, None);
+    fn the_steps_double_and_the_copy_lies_beyond_the_cache() {
+        let release = plan(15);
+        assert_eq!(release.steps, vec![2, 4, 8, 15]);
         assert_eq!(
-            threadripper.steps,
-            vec![2, 4, 8, 16, 24, 32, 40, 48, 56, 63]
+            release.scratch_words,
+            (20 << 20) / 8,
+            "16 MiB and a quarter"
         );
-        assert_eq!(CountUpPlan::for_machine(3, 4, None).steps, vec![2, 3]);
-        assert_eq!(
-            CountUpPlan::for_machine(1, 4, None).steps,
-            Vec::<usize>::new()
-        );
+        assert_eq!(release.budget, Duration::from_millis(10));
+        // A Threadripper: 64 cores, L3 slices of 32 MiB.
+        let threadripper = CountUpPlan::for_machine(63, Some(32 << 20));
+        assert_eq!(threadripper.steps, vec![2, 4, 8, 16, 32, 63]);
+        assert_eq!(threadripper.scratch_words, (40 << 20) / 8);
+        assert_eq!(CountUpPlan::for_machine(3, None).steps, vec![2, 3]);
+        assert_eq!(CountUpPlan::for_machine(2, None).steps, vec![2]);
+        assert_eq!(CountUpPlan::for_machine(1, None).steps, Vec::<usize>::new());
+        assert_eq!(beyond_cache_words(None), (40 << 20) / 8, "32 MiB assumed");
     }
 
     #[test]
-    fn the_knee_and_the_break_even_on_synthetic_timings() {
+    fn v0_first_then_the_knee_beyond_the_cache() {
         // 2 µs a thread of fixed cost, 2.5 ns a word, linear to 8 threads.
         let mut probe = Synthetic::new(2_000.0, 2.5, 8);
         let result = decide(&plan(15), &mut probe);
         // 64 KiB: 8 192 words, one thread 22.5 µs, two 14.2 µs: two win by more than 10 %.
         assert_eq!(result.break_even_words, SWEEP_FIRST_WORDS);
         assert_eq!(result.sweep.len(), 1);
-        // 1, 2, 4, 8 gain; 12 and 15 do not: the knee 8, ended by two steps without gain.
+        assert_eq!(
+            probe.copies[..6].iter().filter(|c| c.1 == 1).count(),
+            3,
+            "three runs"
+        );
+        // Then the copy beyond the cache: 2, 4 and 8 gain, 15 does not, and the count-up stops.
+        assert!(probe.copies[6..].iter().all(|c| c.0 == (20 << 20) / 8));
         assert_eq!(result.knee, 8);
         assert_eq!(result.ended, Ended::Knee);
         assert_eq!(result.threads, 7);
         let counted: Vec<usize> = result.steps.iter().map(|r| r.threads).collect();
-        assert_eq!(counted, vec![1, 2, 4, 8, 12, 15]);
-        assert!(result.ns_per_word(10).unwrap() < result.ns_per_word(1).unwrap() / 6.0);
+        assert_eq!(counted, vec![2, 4, 8, 15]);
+        assert!(result.elapsed < BUDGET, "{:?}", result.elapsed);
+        assert!(result.ns_per_word(10).unwrap() < result.ns_per_word(2).unwrap() / 3.5);
+        assert_eq!(
+            result.ns_per_word(1),
+            result.ns_per_word(2),
+            "below two, the first step"
+        );
     }
 
     #[test]
     fn a_larger_fixed_cost_moves_the_break_even_up() {
-        // 60 µs a thread: two threads win only once a copy is long enough.
+        // 60 µs a thread: two threads win only once a copy is long enough (past 66 000 words).
         let mut probe = Synthetic::new(60_000.0, 2.5, 16);
         let result = decide(&plan(15), &mut probe);
         let sizes: Vec<u64> = result.sweep.iter().map(|(one, _)| one.words).collect();
-        assert!(sizes.len() > 1, "{sizes:?}");
-        assert!(result.break_even_words > SWEEP_FIRST_WORDS);
-        assert_eq!(result.break_even_words as u64, *sizes.last().unwrap());
+        assert_eq!(sizes, vec![8_192, 16_384, 32_768, 65_536, 131_072]);
+        assert_eq!(result.break_even_words, 131_072);
     }
 
     #[test]
     fn no_break_even_counts_one_thread() {
-        // A fixed cost so large that two threads never win at the scratch size.
+        // A fixed cost so large that two threads never win up to 4 MiB.
         let mut probe = Synthetic::new(10_000_000.0, 2.5, 16);
         let result = decide(
             &CountUpPlan {
@@ -710,21 +797,28 @@ mod tests {
         );
         assert_eq!(result.ended, Ended::NoBreakEven);
         assert_eq!((result.knee, result.threads), (1, 0));
-        assert_eq!(result.break_even_words, SCRATCH_WORDS);
-        assert_eq!(result.sweep.len(), 6, "64 KiB to 2 MiB");
+        assert_eq!(result.break_even_words, SWEEP_LAST_WORDS);
+        assert_eq!(result.sweep.len(), 7, "64 KiB to 4 MiB");
         assert!(result.steps.is_empty());
     }
 
     #[test]
     fn the_budget_takes_the_last_step_reached() {
-        // Every copy costs 0.7 ms more on the clock: the budget ends the count-up after the step
-        // of two threads.
+        // Every copy costs 1.2 ms more on the clock: six sweep copies, then the step of two
+        // threads, and the budget ends the count-up before the step of four.
         let mut probe = Synthetic::new(2_000.0, 2.5, 16);
-        probe.overhead_ns = 700_000;
+        probe.overhead_ns = 1_200_000;
         let result = decide(&plan(15), &mut probe);
         assert_eq!(result.ended, Ended::Budget);
         assert_eq!(result.knee, 2);
+        assert_eq!(result.steps.len(), 1);
         assert!(result.elapsed >= BUDGET);
+        // Spent in the sweep: V₀ found, no step reached, two threads (V₀'s own evidence).
+        let mut slow = Synthetic::new(2_000.0, 2.5, 16);
+        slow.overhead_ns = 2_000_000;
+        let early = decide(&plan(15), &mut slow);
+        assert_eq!((early.ended, early.knee), (Ended::Budget, 2));
+        assert!(early.steps.is_empty());
     }
 
     #[test]
@@ -737,19 +831,16 @@ mod tests {
             },
             &mut probe,
         );
-        assert_eq!(
-            held.knee, 15,
-            "the floor (D.6: the grid's reading on the release machine)"
-        );
+        assert_eq!(held.knee, 15, "a floor, should a grid set one (D.6)");
         let mut probe = Synthetic::new(2_000.0, 2.5, 64);
-        let capped = decide(&CountUpPlan::for_machine(6, 4, None), &mut probe);
+        let capped = decide(&CountUpPlan::for_machine(6, Some(16 << 20)), &mut probe);
         assert_eq!((capped.knee, capped.ended), (6, Ended::Cores));
     }
 
     #[test]
     fn one_core_and_a_refused_heap_count_nothing() {
         let mut probe = Synthetic::new(2_000.0, 2.5, 4);
-        let one = decide(&CountUpPlan::for_machine(1, 4, None), &mut probe);
+        let one = decide(&CountUpPlan::for_machine(1, None), &mut probe);
         assert_eq!((one.knee, one.ended), (1, Ended::OneCore));
         assert!(probe.copies.is_empty());
         let mut probe = Synthetic::new(2_000.0, 2.5, 4);
@@ -784,24 +875,25 @@ mod tests {
     }
 
     /// The real count-up on this machine (untimed: its bounds only): the knee within the floor
-    /// and the cap, V₀ within the sweep's sizes, the copy threads kept those of the knee and placed
-    /// as the pool says, the result in the pool.
+    /// and the cap, V₀ within the sweep's sizes, the steps on a copy beyond the cache, the copy
+    /// threads kept those of the knee and placed as the pool says, the result in the pool.
     #[test]
     fn the_count_up_runs_on_a_scratch_heap() {
         let topology = mt_platform::topology();
         let cap = topology.cores().saturating_sub(1).max(1);
-        let plan = CountUpPlan::for_machine(cap, 4, topology.performance_cores);
+        let plan = CountUpPlan::for_machine(cap, topology.cache_bytes);
         let pool = CopyPool::new(Some(mt_platform::ThreadPlacement::new(
             &topology,
             mt_platform::Placement::Compact,
         )));
         let result = count_up(&pool, &plan);
         assert!((1..=cap).contains(&result.knee), "{result:?}");
-        assert!((SWEEP_FIRST_WORDS..=SCRATCH_WORDS).contains(&result.break_even_words));
+        assert!((SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS).contains(&result.break_even_words));
         assert_eq!(pool.threads(), result.knee - 1);
         assert_eq!(pool.count_up(), Some(&result));
         if let Some(first) = result.steps.first() {
-            assert!(first.words >= SCRATCH_WORDS as u64 / 2, "{first:?}");
+            assert_eq!(first.threads, 2);
+            assert!(first.words >= plan.scratch_words as u64, "{first:?}");
         }
         // The session's heap takes the pool's threads over.
         let heap = pool.lend(|| Heap::new(HeapConfig::default()));

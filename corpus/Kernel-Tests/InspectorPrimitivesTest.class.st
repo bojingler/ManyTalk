@@ -79,9 +79,9 @@ InspectorPrimitivesTest >> testOwnerOfNamesTheDomainNeverATagAnAddressOrAWorker 
 InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserver [
 	"ADR-032 D.3 to D.5 (slice WS-R1P.4): copyThreads' eleven fields — the knee at least one, V0 a
 	count, the placement one of three, the count-up's time and its reason both present or both
-	nil, its steps { threads. words. nanos } from one thread up, the last collection copied by no
-	more threads than it was offered and offered no more than the knee, and no mismatch while the
-	observer has no factor. Under the reference executor with a Level 0 form every copy is at one
+	nil, its steps { threads. words. nanos } from two threads up (D95: V0 first), the last
+	collection copied by no more threads than it was offered and offered no more than the knee,
+	and no mismatch while the observer has no factor. Under the reference executor with a Level 0 form every copy is at one
 	thread and no count-up runs."
 	| record steps |
 	RuntimeDiagnostics collectGarbage.
@@ -95,7 +95,7 @@ InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserv
 	self assert: (record at: 4) isNil equals: (record at: 5) isNil.
 	steps := record at: 6.
 	self assert: steps isArray.
-	steps isEmpty ifFalse: [ self assert: 1 equals: (steps first at: 1) ].
+	steps isEmpty ifFalse: [ self assert: 2 equals: (steps first at: 1) ].
 	steps do: [ :step |
 		self assert: 3 equals: step size.
 		self assert: (step at: 1) >= 1.

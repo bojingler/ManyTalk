@@ -492,7 +492,8 @@ impl RuntimeOptions {
     /// The copy threads of the session's start (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the
     /// machine's processors read, a pool placed as [`gc_placement`](Self::gc_placement) says, and
     /// where [`counts_up`](Self::counts_up) the count-up on a scratch heap of its own, within its
-    /// 5 ms: its knee and V₀ the collections' count, its threads the pool's. Without a count-up,
+    /// 10 ms — V₀ first, then the knee on a copy beyond the machine's largest cache (D95) —: its
+    /// knee and V₀ the collections' count, its threads the pool's. Without a count-up,
     /// [`copy_threads`](Self::copy_threads) and no break-even, the pool's threads created after
     /// the first collection past 32 MiB live (B.4). Where the count-up cannot run (its scratch
     /// heap refused), D.6's fallback: the processors less one within 1 and 16, placed `spread`.
@@ -516,16 +517,10 @@ impl RuntimeOptions {
                 break_even_words: 0,
             };
         };
-        // D.4, D.6: the cores less one, a slice's cores a step past eight threads where the
-        // machine has several slices, else four; the performance cores among the steps.
+        // D.4, D.6, D95: the cores less one, steps doubling from two, the copy beyond the
+        // machine's largest cache.
         let cap = machine.cores().saturating_sub(1).max(1);
-        let stride = if machine.slices.len() > 1 {
-            machine.slice_cores()
-        } else {
-            4
-        };
-        let plan =
-            mt_heap::count_up::CountUpPlan::for_machine(cap, stride, machine.performance_cores);
+        let plan = mt_heap::count_up::CountUpPlan::for_machine(cap, machine.cache_bytes);
         let counted = pool(placement);
         let result = mt_heap::count_up::count_up(&counted, &plan);
         if result.ended == mt_heap::count_up::Ended::Refused {

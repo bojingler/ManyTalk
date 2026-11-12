@@ -86,6 +86,11 @@ pub struct Topology {
     /// The performance cores (macOS's `hw.perflevel0.physicalcpu`), which the count-up counts
     /// first; `None` where the cores are of one kind or the platform does not say.
     pub performance_cores: Option<usize>,
+    /// The size in bytes of one instance of the largest cache level the machine reports — an L3
+    /// slice on Linux and Windows, the larger of `hw.l3cachesize` and the performance cores' L2
+    /// (`hw.perflevel0.l2cachesize`, else `hw.l2cachesize`) on macOS —, beyond which the count-up
+    /// copies (ADR-032 D.4 as D95 asks); `None` where nothing reports one.
+    pub cache_bytes: Option<u64>,
     /// Where the description came from (`sysctlbyname`, `sysctl`, `/sys`,
     /// `GetLogicalProcessorInformationEx`, `GetActiveProcessorCount`, `available_parallelism`).
     pub source: &'static str,
@@ -104,6 +109,7 @@ impl Topology {
                 ],
             }],
             performance_cores: None,
+            cache_bytes: None,
             source,
         }
     }
@@ -213,6 +219,25 @@ pub(crate) fn parse_cpu_list(text: &str) -> Option<Vec<u32>> {
     Some(out)
 }
 
+/// A cache's size in `/sys`'s form (`32768K`, `16M`, `512`), in bytes.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn parse_cache_size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (digits, unit) = match text.char_indices().find(|(_, c)| !c.is_ascii_digit()) {
+        Some((at, _)) => (&text[..at], text[at..].trim()),
+        None => (text, ""),
+    };
+    let amount: u64 = digits.parse().ok()?;
+    let scale = match unit {
+        "" | "B" => 1,
+        "K" | "KB" => 1 << 10,
+        "M" | "MB" => 1 << 20,
+        "G" | "GB" => 1 << 30,
+        _ => return None,
+    };
+    amount.checked_mul(scale)
+}
+
 /// One online processor of `/sys`: its number, its core's processors and its L3's processors
 /// (`None` where no cache of level 3 is named).
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
@@ -274,6 +299,7 @@ pub(crate) fn sys_topology(cpus: &[SysCpu], allowed: Option<&[u32]>) -> Option<T
             .map(|(_, cores)| Slice { cores })
             .collect(),
         performance_cores: None,
+        cache_bytes: None,
         source: "/sys",
     })
 }
@@ -310,6 +336,8 @@ pub(crate) fn windows_topology(buffer: &[u8]) -> Option<Topology> {
     };
     let mut cores: Vec<Vec<Processor>> = Vec::new();
     let mut caches: Vec<Vec<Processor>> = Vec::new();
+    // The largest cache level reported and one instance's size there.
+    let mut largest: Option<(u8, u64)> = None;
     let mut offset = 0;
     while offset + 8 <= buffer.len() {
         let relationship = u32_at(offset)?;
@@ -328,10 +356,14 @@ pub(crate) fn windows_topology(buffer: &[u8]) -> Option<Topology> {
             }
             2 => {
                 let level = *buffer.get(body)?;
+                let size = u64::from(u32_at(body + 4)?);
                 let kind = u32_at(body + 8)?;
                 let count = usize::from(u16_at(body + 30)?).max(1);
                 if level == 3 && kind == 0 {
                     caches.push(processors_of(body + 32, count)?);
+                }
+                if largest.is_none_or(|(l, b)| (level, size) > (l, b)) {
+                    largest = Some((level, size));
                 }
             }
             _ => {}
@@ -358,6 +390,7 @@ pub(crate) fn windows_topology(buffer: &[u8]) -> Option<Topology> {
             .map(|(_, cores)| Slice { cores })
             .collect(),
         performance_cores: None,
+        cache_bytes: largest.map(|(_, bytes)| bytes).filter(|&bytes| bytes > 0),
         source: "GetLogicalProcessorInformationEx",
     })
 }
@@ -385,13 +418,24 @@ mod imp {
         topology.performance_cores = performance
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n > 0 && n < cores);
+        // The largest cache: an L3 where one is reported, else the performance cores' L2.
+        let size = |name: &std::ffi::CStr, text: &str| match source {
+            "sysctlbyname" => sysctl_u64(name),
+            _ => sysctl_process_u64(text),
+        };
+        topology.cache_bytes = size(c"hw.l3cachesize", "hw.l3cachesize")
+            .filter(|&b| b > 0)
+            .or_else(|| size(c"hw.perflevel0.l2cachesize", "hw.perflevel0.l2cachesize"))
+            .filter(|&b| b > 0)
+            .or_else(|| size(c"hw.l2cachesize", "hw.l2cachesize"))
+            .filter(|&b| b > 0);
         Some(topology)
     }
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{SysCpu, Topology, parse_cpu_list, sys_topology};
+    use super::{SysCpu, Topology, parse_cache_size, parse_cpu_list, sys_topology};
     use std::fs;
 
     const ROOT: &str = "/sys/devices/system/cpu";
@@ -445,7 +489,25 @@ mod imp {
                 .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
                 .and_then(parse_cpu_list)
         });
-        sys_topology(&cpus, allowed.as_deref())
+        let mut topology = sys_topology(&cpus, allowed.as_deref())?;
+        topology.cache_bytes = cpus.first().and_then(|first| largest_cache(first.cpu));
+        Some(topology)
+    }
+
+    /// The size of the largest cache level of processor `cpu` (`cache/index*/level`, `size`).
+    fn largest_cache(cpu: u32) -> Option<u64> {
+        let base = format!("{ROOT}/cpu{cpu}/cache");
+        (0..8)
+            .filter_map(|index| {
+                let level: u32 = read(&format!("{base}/index{index}/level"))?
+                    .trim()
+                    .parse()
+                    .ok()?;
+                let size = parse_cache_size(&read(&format!("{base}/index{index}/size"))?)?;
+                Some((level, size))
+            })
+            .max()
+            .map(|(_, size)| size)
     }
 }
 
@@ -478,6 +540,15 @@ mod tests {
 
     fn p(number: u32) -> Processor {
         Processor { group: 0, number }
+    }
+
+    #[test]
+    fn cache_sizes() {
+        assert_eq!(parse_cache_size("32768K\n"), Some(32 << 20));
+        assert_eq!(parse_cache_size("16M"), Some(16 << 20));
+        assert_eq!(parse_cache_size("512"), Some(512));
+        assert_eq!(parse_cache_size("x"), None);
+        assert_eq!(parse_cache_size("3Q"), None);
     }
 
     #[test]
@@ -577,6 +648,7 @@ mod tests {
     fn l3_record(out: &mut Vec<u8>, mask: u64, group: u16) {
         let mut body = vec![0u8; 32];
         body[0] = 3;
+        body[4..8].copy_from_slice(&(32u32 << 20).to_le_bytes());
         body[30..32].copy_from_slice(&1u16.to_le_bytes());
         body.extend_from_slice(&group_affinity(mask, group));
         record(out, 2, &body);
@@ -598,6 +670,7 @@ mod tests {
         }
         let topology = windows_topology(&buffer).unwrap();
         assert_eq!(topology.slices.len(), 8);
+        assert_eq!(topology.cache_bytes, Some(32 << 20), "an L3 slice's");
         assert_eq!(topology.cores(), 64);
         assert_eq!(topology.processors(), 128);
         let w = |group, number| Processor { group, number };
@@ -636,6 +709,10 @@ mod tests {
         #[cfg(target_os = "macos")]
         {
             assert_eq!(topology.source, "sysctlbyname");
+            assert!(
+                topology.cache_bytes.is_some_and(|b| b >= 1 << 20),
+                "{topology:?}"
+            );
             if let Some(performance) = topology.performance_cores {
                 assert!(performance < topology.cores());
             }
