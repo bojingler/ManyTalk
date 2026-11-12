@@ -32,7 +32,7 @@ mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, s
 mt-core                Oop tagging, header layout, IDs, error categories
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-net                 external effects: sockets, files, clock, entropy
-mt-platform            Windows' foreign calls behind safe wrappers (empty off Windows; ADR-024)
+mt-platform            the platforms' foreign calls behind safe wrappers (ADR-024; ADR-032 D.8)
 ```
 
 Dependencies point downward. Three traits break the cycles the runtime would otherwise have:
@@ -66,7 +66,11 @@ deadline on the monotonic clock ends through a timer thread of the scheduler's o
 that timer for the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts
 about 2 ms in place of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the
 idle workers more often (ADR-024 B.8's note). ARM64 is kept compiling by `scripts/check.sh` and
-pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4).
+pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4). Since the owner's decision
+D94 `mt-platform` serves macOS and Linux too (ADR-032 D.8; slice WS-R1P.4): the machine's memory
+for the heap's ceiling, its cores by L3 slice for the copy threads' count-up, the copy threads'
+placement and the pages a heap gives back, each foreign function behind a safe wrapper with its
+`std`-only fallback (ADR-007's note of 2026-11-12).
 
 ## 2. Object header (ADR-001)
 
@@ -335,8 +339,8 @@ copy the stopped workers and the heap's copy threads run together, built since s
   stop*, ADR-015 H7).
 - *The copy, parallel* (ADR-032 A to C; slice WS-R1P.1, the owner's decision D94). Since slice
   WS-R1P.1 the copy is `mt_heap`'s `gc_par`: the leader offers a collection's seats — k − 1 for
-  k copying threads, `--gc-threads`, `MANYTALK_GC_THREADS` or the processors less one, at most
-  16 (15 on the release machine) until slice WS-R1P.4's count-up — through the heap's job slot.
+  k copying threads, chosen per collection since slice WS-R1P.4 (the count-up, below) —
+  through the heap's job slot.
   The stopped workers take them first, a parked one from its safepoint's spin and a held idle one
   from its managed wait, whose thread the leader unparks; then the heap's **copy threads**,
   parked between collections, created after the round of the first collection past 32 MiB live
@@ -376,6 +380,21 @@ copy the stopped workers and the heap's copy threads run together, built since s
   (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
   opens the round. The rule replaced the threshold's doubling when the survivors filled half of
   it, and its doubling by time under several workers.
+- *The count-up* (ADR-032 D.3 to D.6; slice WS-R1P.4). At every start of `run`, `test`, `serve`
+  and `verify --fixpoint`, before the image loads, the session counts its copy threads up on a
+  scratch heap of its own (`mt_heap::count_up`): a synthetic graph of at most 2 MiB live, copied
+  by the shipped copy at one and at two threads over a doubling sweep from 64 KiB, which finds
+  V₀, the smallest copy two threads do faster than one, then at 1, 2, 4, 8 threads and on to the
+  cores less one, stopping after two steps that gain less than 5 % — the knee —, all within
+  5 ms. Each step creates its copy threads, placed as `--gc-placement` says (`compact` with the
+  count-up: a slice's cores, then the next slice's, by affinity on Linux and Windows, by the QoS
+  class on macOS); those of the knee stay and are lent to the session's heap (`CopyPool`). Each
+  collection then copies with one thread below V₀ of the last live words L and min(knee,
+  ⌊L ÷ V₀⌋) above it: L is an exact count, so the count follows the program and moves no
+  collection point. Nothing is kept between starts; `--gc-threads` replaces the count-up, and
+  the reference executor with a Level 0 form copies at one thread without one. An observer
+  compares every full collection over 64 MiB live with the count-up's rate and reports it
+  (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service

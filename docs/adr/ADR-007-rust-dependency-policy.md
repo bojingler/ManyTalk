@@ -3,7 +3,8 @@
 Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008
 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction
 design stays Proposed until M5; open questions as recommended"); its amendment for ADR-024, a third
-crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02 (D53)
+crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02 (D53); that
+crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12)
 Date: 2026-10-17
 
 ## Context
@@ -20,7 +21,8 @@ would write ourselves.
   deliberately, never implicitly.
 - **Runtime crates** (`mt-core`, `mt-heap`, `mt-values`, `mt-ledger`, `mt-authority`,
   `mt-process`, `mt-sched`, `mt-bytecode`, `mt-interp`, `mt-facilities`, `mt-tx`, and since
-  ADR-024 `mt-platform`, a dependency of `mt-heap`, `mt-net` and `manytalk` on Windows alone):
+  ADR-024 `mt-platform`, a dependency of `mt-net` and `mt-sched` on Windows alone and, since
+  ADR-032 D.8 (D94), of `mt-heap` and `manytalk` on every platform):
   **std only** as normal dependencies. Work-stealing deques, atomics, hashing and the like are
   written in the repository with tests.
 - **Tooling crates** (`mt-syntax`, `mt-compiler`, `mt-net`, `mt-boot`, `manytalk`): std by
@@ -124,6 +126,36 @@ would write ourselves.
   `carved_words`, `committed_words`, the `committed` field and the type say so. Off Windows the
   give-back is `madvise` (`mt_platform::give_back`), whose words read their value or zero
   afterwards, under the same argument.*
+  *Note 2026-11-12 (ADR-032 D.8, the owner's decision D94, question 13 "all"; slice WS-R1P.4):*
+  `mt-platform` is no longer empty off Windows. The foreign functions D94 approved join it, each
+  declared by hand, called in one `unsafe` block of a safe wrapper with its `// SAFETY:` comment,
+  and each optional — where a call fails, the wrapper answers D.8's `std`-only fallback:
+  - macOS (`unsafe extern "C"`, from `libSystem`, which every executable links): `sysctlbyname`
+    (`hw.memsize` for `physical_memory`, `hw.physicalcpu` and `hw.perflevel0.physicalcpu` for
+    `topology`; else `/usr/sbin/sysctl -n` run as a process), `pthread_set_qos_class_self_np`
+    (a copy thread's `QOS_CLASS_USER_INTERACTIVE`, `ThreadPlacement`; else the system places it)
+    and `madvise` (`give_back`'s `MADV_FREE_REUSABLE`, `take_back`'s `MADV_FREE_REUSE`; else
+    the pages stay);
+  - Linux (`unsafe extern "C"`, from the C library): `sched_setaffinity` (a copy thread pinned to
+    its processor; else placement `none`) and `madvise` (`MADV_DONTNEED`); the memory, the
+    cgroup's limit, the processors allowed and the cores by L3 slice are read from `/proc` and
+    `/sys` as files, no foreign function;
+  - Windows (`kernel32`, `kind = "raw-dylib"`): `GlobalMemoryStatusEx` and
+    `QueryInformationJobObject` (the physical memory and a Job Object's limit),
+    `GetLogicalProcessorInformationEx` and `GetActiveProcessorCount` (the cores, L3 slices and
+    groups; else a count over `available_parallelism`), `SetThreadGroupAffinity` (a copy thread in
+    either processor group, through its `JoinHandle`'s handle) and `VirtualFree` with
+    `MEM_DECOMMIT` (`Reservation::decommit_from`, and the measuring build `placement`'s, an
+    `unsafe fn` whose contract — no slice lent over the words above the bound is used and no other
+    thread commits or carves until they are committed again — its caller keeps: slice WS-R1P.3
+    states the heap's argument and amends the note of 2026-11-06).
+
+  No slice is lent and no `Send` or `Sync` is added. The crate stays `std` only — no `libc`, no
+  `windows-sys` —, `mt-heap` and `manytalk` depend on it on every platform and hold no new
+  `unsafe` for it, and no normal dependency is added. The Linux module is compiled where it runs:
+  the release machine has no Linux target installed (adding one is the owner's to approve), so its
+  text is checked by slice WS-P9.2, and the parsers it leans on are portable and tested on
+  fixtures everywhere.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 
