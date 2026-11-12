@@ -238,6 +238,19 @@ the switch carves from plain words and commits nothing ahead, allocates, collect
 as without it; the option parses before and after the four commands and `build` refuses it; on the
 owner's machine the commit charge with and without it (data).
 
+*Amended 2026-11-12 (ADR-032 E.8, E.9; slice WS-R1P.3; the owner's decision D94, the review's
+M6 and N3):* since the heap's reservation follows its ceiling — each semispace reserving the
+ceiling, a quarter of physical memory by default, 64 GiB of semispaces on the owner's Windows
+machine —, the switch keeps **today's 2 GiB a semispace** (`max_words` 2²⁸, the session's
+`ZEROED_CEILING_WORDS`): its ceiling is at most 2 GiB, a threshold of at most 1 GiB, the default
+quarter clamped to it, and `--heap-limit` above 2G with it is a usage error, as is `--heap-fixed`
+above 1G (its reservation twice it; the slice's review, m3). Its price stays this
+section's, about 4 GiB of commit at the heap's creation whatever the ceiling. On the reservation's
+arm (B.1 (ii)) the reservation follows the ceiling, address space alone, the 16 MiB commit steps
+ahead of the carves unchanged; the pages a shrink gives back are decommitted
+(`Reservation::decommit_from`, ADR-007's note of this date) and committed again by the next carve
+or the copy's commit ahead; `copy_bound`'s count of a parallel copy's tails is WS-R1P.2's.
+
 **B.3 Thin LTO for the release build** (WS-P5.1's lever branch; ADR-021 E.4 (c) as amended). The
 profile today: `opt-level = 3`, `lto = false`, `codegen-units = 1`, `debug = false`; `profiling`
 inherits all of it (`lto = false`) with line tables, `bench` inherits it, `optimised` inherits it

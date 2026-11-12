@@ -12,10 +12,9 @@ workspace = true
 
 [dependencies]
 mt-core = { path = "../mt-core" }
-
 # ADR-024 B.6 (the owner's decision D52): the semispaces reserved and committed ahead of use through
-# the platform crate's reservation; nothing of it on other platforms.
-[target.'cfg(windows)'.dependencies]
+# the platform crate's reservation on Windows; ADR-032 D.3, D.8 (D94): the copy threads placed on
+# every platform, through the platform crate's safe wrappers.
 mt-platform = { path = "../mt-platform" }
 
 [features]

@@ -130,7 +130,11 @@ around it:
 - **Semispaces.** They are `Box<[AtomicU64]>` reserved at `max_words` (default `1 << 28` words
   each) and never reallocated, so a word never moves. References stay virtual: `base + 8·index`
   into one of two spaces `SPACE_STRIDE` apart. Every slot and header access is a single-word
-  atomic, `Relaxed` except the SeqCst accessors of shared cells.
+  atomic, `Relaxed` except the SeqCst accessors of shared cells. *Amended 2026-11-12 (ADR-032
+  E.9; slice WS-R1P.3; D94 question 12):* `SPACE_STRIDE` is 2⁴² (4 TiB; 2³⁶ before), its shift in
+  `SharedHeap::locate` derived from the constant, so that a ceiling may pass 32 GiB; a session's
+  heap reserves its ceiling per semispace (`HeapConfig::with_ceiling`), the library's default
+  staying `1 << 28` words. No header, image format (1) or runtime layout version (10) changes.
 - **IDENT_HASH.** Each worker's `Heap` handle draws it from its own xorshift64* stream, seeded
   from the image key, the hash salt and the worker index. The stream state of every worker slot
   is saved with the image and resumed when a slot is attached again, so hashes remain

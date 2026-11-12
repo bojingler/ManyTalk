@@ -268,6 +268,13 @@ with one worker):
    *Note 2026-11-06 (ADR-027 B.1 (ii); slice WS-N4.1):* on Windows the access path has changed
    since: the reservation carves the chunks and lends the words below its bump pointer, which
    every operation borrows once — ADR-024 B.6's note of this date. On macOS nothing changed.
+   *Amended 2026-11-12 (ADR-032 E.8, E.9; slice WS-R1P.3):* the flag is wired as the heap's
+   ceiling, `--heap-limit SIZE` — a quarter of physical memory by default —, and a session's
+   heap reserves the ceiling per semispace (`HeapConfig::with_ceiling`: 32 GiB on the release
+   machine), the threshold's bound half of it; the library's default stays 2 GiB, since a
+   `cargo test` binary holds many heaps. The reservation is fallible (`SharedHeap::try_new`:
+   `std::alloc::alloc_zeroed`, which answers null where `vec![0; n]` aborted), a refused
+   `--heap-limit` a usage error and a refused default halved down to 2 GiB.
 2. Every reader and plain writer takes `&self`: `slot`, `set_slot` (Relaxed; process-owned
    storage has one writer by authority), `set_slot_seqcst` and `compare_exchange_slot`
    (SeqCst; shared cells, see E), `set_tag`, `complete_value`, `object_id` (over
@@ -2047,7 +2054,8 @@ and its reason:
   `base + 8·index`, and `capacity` is the GC threshold. The default `max_words` is `1 << 28`
   words per semispace (2 GiB virtual), not `1 << 30`: a parallel `cargo test` run holds dozens of
   heaps at once, and 16 GiB of reservation each is more address space than a test binary should
-  ask for. `HeapConfig.max_words` is the knob; the `--heap-max` flag is not wired yet.
+  ask for. `HeapConfig.max_words` is the knob; the `--heap-max` flag is not wired yet (since
+  ADR-032 E.8, slice WS-R1P.3: `--heap-limit`, the ceiling, sets the session's reservation).
 - *Step 2.* Every reader and plain writer takes `&self` with `Relaxed` single-word accesses;
   shared cells use `slot_seqcst`, `set_slot_seqcst` and `compare_exchange_slot` (SeqCst).
   `set_byte` is an atomic read-modify-write of its word, `set_bytes` stores whole words, and

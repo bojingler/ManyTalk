@@ -30,19 +30,22 @@
 //! before it, is `crate::copier::Copier`: the tests' oracle, and the shipped copy on Windows'
 //! reservation arm until slice WS-R1P.2 (A.2).
 
-use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use mt_core::layout::{special_objects, symbol_table};
 use mt_core::{Branch, Format, Header0, Oop};
 
+use crate::background::{Chore, GIVE_BACK_SHARE, MIN_GIVE_BACK_WORDS, MIN_TOUCH_WORDS, Step, Task};
 use crate::census::{CollectionHooks, TagCensus};
 use crate::ephemeron::EphemeronRootTable;
 use crate::gc_par::MAX_COPY_THREADS;
 use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
+use crate::rule::{Decision, Kind, Reading, Rule, RuleClock};
 use crate::space::{Chunk, Space, View};
-use crate::{SharedHeap, lock};
+use crate::{HeapConfig, SharedHeap, lock};
 
 /// Something outside the heap that holds references: process stacks, ledgers, caches, and later
 /// transaction logs, witnesses and checkpoints (ADR-006 hook 11). The collector calls
@@ -410,6 +413,108 @@ pub(crate) struct Collected {
     pub(crate) par: Option<crate::gc_log::ParLog>,
 }
 
+/// The heap rule's cell (ADR-032 E; slice WS-R1P.3), boxed in the [`SharedHeap`]: the step
+/// counter the reference executor adds to (E.7), the index allocation may reach after a
+/// collection (E.8), and the rule's state with the bookkeeping of the work between rounds.
+pub(crate) struct RuleCell {
+    /// E.7: the interpreter steps since the last collection, added at each quantum's end.
+    steps: AtomicU64,
+    /// [`SharedHeap::allocation_bound`]'s index.
+    pub(crate) bound: AtomicUsize,
+    state: Mutex<RuleState>,
+}
+
+/// The rule's state between collections, under [`RuleCell`]'s lock (the leader's alone).
+pub(crate) struct RuleState {
+    rule: Rule,
+    /// The last collection's end, or the heap's creation or load (E.1's M under the wall clock).
+    last_end: Instant,
+    /// t: the last copy's top (or the load's), from which A is counted.
+    last_top: usize,
+    /// L of the last copy (or the load), for the next copy's expected extent (F item 3).
+    last_live: usize,
+    /// The words each semispace has had touched (`plan_pages`).
+    touched: [usize; 2],
+    /// The threshold's high-water mark, an index (E.3).
+    hwm: usize,
+    /// A semispace whose pages above the threshold are to be given back once it is idle (E.3).
+    due: [bool; 2],
+    /// Each semispace's words given back and not yet taken back (macOS's footprint).
+    given: [Option<(usize, usize)>; 2],
+    /// The work the last collection planned, for its leader to post.
+    pending: Option<Task>,
+}
+
+impl RuleCell {
+    /// The cell of a heap made as `config` says, its logical threshold `capacity` with `live`
+    /// words live.
+    pub(crate) fn new(config: &HeapConfig, capacity: usize, live: usize) -> RuleCell {
+        RuleCell {
+            steps: AtomicU64::new(0),
+            bound: AtomicUsize::new(if config.held() {
+                config.bound_words()
+            } else {
+                config.max_words
+            }),
+            state: Mutex::new(RuleState {
+                rule: Rule::new(config.clock, config.initial_words, capacity, live),
+                last_end: Instant::now(),
+                last_top: 0,
+                last_live: live,
+                touched: [0; 2],
+                hwm: capacity,
+                due: [false; 2],
+                given: [None; 2],
+                pending: None,
+            }),
+        }
+    }
+
+    /// The rule after an image's load (E.5): the logical threshold `capacity` over `live` words,
+    /// the copy's top `top` in the active semispace `active`, the clock started.
+    pub(crate) fn loaded(
+        &self,
+        config: &HeapConfig,
+        capacity: usize,
+        live: usize,
+        top: usize,
+        active: usize,
+    ) {
+        let mut state = lock(&self.state);
+        state.rule = Rule::new(config.clock, config.initial_words, capacity, live);
+        state.last_end = Instant::now();
+        state.last_top = top;
+        state.last_live = live;
+        state.touched[active] = state.touched[active].max(top);
+        state.hwm = capacity.saturating_add(top.saturating_sub(live));
+        self.steps.store(0, Ordering::Relaxed);
+    }
+
+    /// Touches the lock once (`SharedHeap::warm_locks`).
+    pub(crate) fn warm_locks(&self) {
+        drop(lock(&self.state));
+    }
+
+    /// Adds steps to the clock (E.7).
+    #[inline]
+    pub(crate) fn add_steps(&self, steps: u64) {
+        self.steps.fetch_add(steps, Ordering::Relaxed);
+    }
+
+    /// [`SharedHeap::allocation_bound`].
+    #[inline]
+    pub(crate) fn allocation_bound(&self) -> usize {
+        self.bound.load(Ordering::Acquire)
+    }
+
+    /// The budget in force and the clock (the tests).
+    #[cfg(test)]
+    pub(crate) fn budget(&self) -> (usize, RuleClock) {
+        let state = lock(&self.state);
+        (state.rule.budget(), state.rule.clock())
+    }
+}
+
 impl SharedHeap {
     /// Copies everything reachable from the heap's own roots (`nil`, the image root, the class
     /// table), from `roots` and from the roots lent by `lent` out of `from` into `to`, with
@@ -499,45 +604,219 @@ impl SharedHeap {
         }
     }
 
-    /// The GC threshold after a collection that left `used` words in a space whose threshold was
-    /// `capacity`, `busy` when a full space forced it and the mutators ran for less than eight
-    /// pauses since the previous one ([`collect_world`](Self::collect_world)'s rule). Capped by
-    /// [`allocation_bound`](Self::allocation_bound): the reservation, or under a heap limit the
-    /// limit, which is then also `capacity`, so every branch answers it (ADR-031 J.2). Since slice
-    /// WS-R1P.1 both are exact counts (ADR-032 C.3): `capacity` the logical threshold — the live
-    /// words and the budget above them —, `used` the live words the copy copied, never the
-    /// to-space's top with its chunks' tails.
-    pub(crate) fn threshold_after(
-        &self,
-        capacity: usize,
-        used: usize,
-        busy: bool,
-        workers: usize,
-    ) -> usize {
-        let target = if used > capacity / 2 {
-            (capacity * 2).max(used * 2)
-        } else if busy {
-            (capacity * 2).min(self.config.initial_words.saturating_mul(workers))
-        } else {
-            capacity
-        };
-        target.min(self.allocation_bound()).max(capacity)
-    }
-
-    /// Places the next collection (ADR-032 C.3): `capacity` is the logical threshold, the words
-    /// the threshold rule counts — the live words and the budget above them —, which the TLAB
-    /// size and the diagnostics read; the threshold allocation compares with is the copy's top
-    /// plus that budget, `capacity` plus the chunks' `tails`, so the tails neither add nor take
-    /// allocation and a collection falls at the same word whatever the copy's interleaving. The
-    /// reservation bounds it. Under a heap limit (ADR-031 J.2) the threshold stays the limit, an
-    /// absolute index, as before (slice WS-R1P.3 counts the hold from the copy's top, E.8).
+    /// Places the next collection (ADR-032 C.3, E.6 (4)): `capacity` is the logical threshold, the
+    /// words the rule counts — the live words and the budget B above them —, which the TLAB size
+    /// and the diagnostics read; the threshold allocation compares with is the copy's top plus that
+    /// budget, `capacity` plus the chunks' `tails`, so the tails neither add nor take allocation
+    /// and a collection falls at the same word whatever the copy's interleaving. The reservation
+    /// bounds it. With it the index allocation may reach after a collection: under a ceiling or a
+    /// fixed heap the bound plus the tails (the bound less the live words above the copy's top,
+    /// E.8: `--heap-fixed` counted from the copy's top, M3), otherwise the reservation.
     pub(crate) fn place_threshold(&self, capacity: usize, tails: usize) {
-        let threshold = match self.config.limit_words {
-            Some(limit) => limit,
-            None => capacity.saturating_add(tails).min(self.config.max_words),
+        let max = self.config.max_words;
+        let threshold = capacity.saturating_add(tails).min(max);
+        let bound = if self.config.held() {
+            self.config.bound_words().saturating_add(tails).min(max)
+        } else {
+            max
         };
         self.capacity.store(capacity, Ordering::Release);
         self.threshold.store(threshold, Ordering::Release);
+        self.rule.bound.store(bound, Ordering::Release);
+    }
+
+    /// The heap rule after a collection (ADR-032 E; `crate::rule`): its readings — the cause, the
+    /// live words `live`, the words carved since the last copy (the from-space's top `carved_to`
+    /// at the start less the last copy's top), the pause `pause` and the mutators' time since the
+    /// last collection's end on the heap's clock — give the budget B, and the answer is the
+    /// logical threshold L + B; under a fixed heap B is the fixed heap less L (E.8). With
+    /// [`HeapConfig::pages`](crate::HeapConfig::pages) it also leaves the round's work between
+    /// rounds for the leader to post ([`SharedHeap::post_pages`]).
+    #[allow(clippy::too_many_arguments)]
+    fn rule_after(
+        &self,
+        cause: Cause,
+        from_i: usize,
+        carved_to: usize,
+        live: usize,
+        top: usize,
+        started: Instant,
+        pause: Duration,
+    ) -> usize {
+        let mut state = lock(&self.rule.state);
+        let carved = carved_to.saturating_sub(state.last_top);
+        let mutator = match self.config.clock {
+            RuleClock::Off => 0.0,
+            RuleClock::Wall => started
+                .saturating_duration_since(state.last_end)
+                .as_secs_f64(),
+            // E.7: the steps the executor added at its quanta's ends since the last collection.
+            RuleClock::Steps => self.rule.steps.swap(0, Ordering::Relaxed) as f64,
+        };
+        let reading = Reading {
+            kind: match cause {
+                Cause::Full => Kind::Full,
+                Cause::Requested | Cause::Save => Kind::Requested,
+            },
+            live,
+            carved,
+            pause: pause.as_secs_f64(),
+            mutator,
+        };
+        let decision = match self.config.fixed_words {
+            Some(fixed) => Decision {
+                budget: fixed.saturating_sub(live),
+                grew: false,
+                shrank: false,
+            },
+            None => state.rule.after(reading, self.config.bound_words()),
+        };
+        let capacity = live.saturating_add(decision.budget);
+        if self.config.pages {
+            self.plan_pages(
+                &mut state,
+                from_i,
+                carved_to,
+                live,
+                top,
+                capacity,
+                decision.shrank,
+            );
+        }
+        state.last_top = top;
+        state.last_live = live;
+        state.last_end = Instant::now();
+        capacity
+    }
+
+    /// The copy's chunk tails a collection may leave, as the work between rounds estimates them: a
+    /// copy chunk for each copying thread and one more for the labels (ADR-032 A.4).
+    fn copy_tails(&self) -> usize {
+        (self.collection_threads(Cause::Full) + 1)
+            .saturating_mul(crate::space::copy_chunk_words_for(self.config.max_words))
+    }
+
+    /// Plans the collection's work between rounds (ADR-032 E.3, F item 3; `crate::background`),
+    /// the semispace `from_i` — reset, the idle one until the next collection — its object:
+    ///
+    /// - after a shrink (`shrank`) that lowers the threshold's high-water mark by a quarter and
+    ///   64 MiB, its pages above the threshold and the copy's tails are given back, and the other
+    ///   semispace's after the next flip;
+    /// - otherwise, when the next copy is expected to reach 1 MiB or more past what the semispace
+    ///   has had touched — the live words grown as the last two collections read them grow, and
+    ///   the tails, at most the threshold —, it is touched up to there, its given-back pages there
+    ///   taken back first.
+    ///
+    /// The active semispace's given-back pages below the threshold and its tails — which this copy
+    /// may have written, and its mutators will carve — are taken back first.
+    ///
+    /// What a semispace has had touched, and what of it is given back, are marks per semispace,
+    /// kept by what was done, not by what was planned (the review's m2): the highest top a copy or
+    /// the mutators reached and how far a touch got, lowered by how far a give-back got; a
+    /// take-back clears what it reached. The steps' records are read at the next collection, after
+    /// its leader cancelled and joined the task.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_pages(
+        &self,
+        state: &mut RuleState,
+        from_i: usize,
+        carved_to: usize,
+        live: usize,
+        top: usize,
+        capacity: usize,
+        shrank: bool,
+    ) {
+        let (idle, active) = (from_i, 1 - from_i);
+        let max = self.config.max_words;
+        // The review's m2 of slice WS-R1P.3: the marks follow what the last task did — its steps'
+        // records, final since this round's leader cancelled and joined it —, then what this
+        // collection's copy and the mutators reached.
+        for done in self.copiers.background().take_done() {
+            let i = done.index;
+            match done.chore {
+                Chore::Touch => state.touched[i] = state.touched[i].max(done.reached),
+                Chore::GiveBack if done.reached < done.to => {
+                    state.touched[i] = state.touched[i].min(done.reached);
+                    state.given[i] = Some(match state.given[i] {
+                        Some((lo, hi)) => (lo.min(done.reached), hi.max(done.to)),
+                        None => (done.reached, done.to),
+                    });
+                }
+                Chore::TakeBack => {
+                    state.given[i] = match state.given[i] {
+                        Some((lo, hi)) if done.from <= lo && done.reached > lo => {
+                            (done.reached < hi).then_some((done.reached, hi))
+                        }
+                        given => given,
+                    };
+                }
+                _ => {}
+            }
+        }
+        state.touched[active] = state.touched[active].max(top);
+        state.touched[idle] = state.touched[idle].max(carved_to);
+        let tails = self.copy_tails();
+        let index = capacity.saturating_add(top.saturating_sub(live)).min(max);
+        let keep = index.saturating_add(tails).min(max);
+        let lowered = state.hwm.saturating_sub(index);
+        if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(MIN_GIVE_BACK_WORDS) {
+            state.due = [true, true];
+            state.hwm = index;
+        } else {
+            state.hwm = state.hwm.max(index);
+        }
+        let mut task = Task::new();
+        // Given-back pages the active semispace uses again — this copy wrote them, or its mutators
+        // will carve them below the threshold — are taken back first.
+        if let Some((lo, hi)) = state.given[active]
+            && lo < keep
+        {
+            task.push(Step::new(
+                Chore::TakeBack,
+                &self.spaces[active],
+                active,
+                lo,
+                hi.min(keep),
+            ));
+        }
+        let space = &self.spaces[idle];
+        if std::mem::take(&mut state.due[idle]) {
+            let touched = state.touched[idle];
+            if touched > keep {
+                task.push(Step::new(Chore::GiveBack, space, idle, keep, touched));
+            }
+        } else {
+            let grown = live
+                .saturating_add(live.saturating_sub(state.last_live))
+                .saturating_add(tails);
+            let expected = grown.min(keep);
+            let from = state.touched[idle];
+            if expected >= from.saturating_add(MIN_TOUCH_WORDS) {
+                if let Some((lo, hi)) = state.given[idle]
+                    && lo < expected
+                {
+                    task.push(Step::new(
+                        Chore::TakeBack,
+                        space,
+                        idle,
+                        lo,
+                        hi.min(expected),
+                    ));
+                }
+                task.push(Step::new(Chore::Touch, space, idle, from, expected));
+            }
+        }
+        state.pending = (!task.is_empty()).then_some(task);
+    }
+
+    /// Posts the work between rounds the last collection planned (`Heap::lead`, before the round
+    /// closes); `true` when there was some.
+    pub(crate) fn post_pages(&self) -> bool {
+        let Some(task) = lock(&self.rule.state).pending.take() else {
+            return false;
+        };
+        self.copiers.background().post(task);
+        true
     }
 
     /// The copying threads of a collection for `cause` (ADR-032 A.2, D.6): one for an image's
@@ -556,15 +835,17 @@ impl SharedHeap {
     /// threads, the leader included ([`SharedHeap::copy`]; ADR-032 B). The leader has stopped the
     /// world (every other worker is parked or held with its roots lent in `lent`); `roots` are the
     /// leader's own holders. Rebuilds the chunk table and the `IdTable`, flips the active space,
-    /// and grows the GC threshold when the survivors fill more than half of it. With several
-    /// workers attached, a collection that a full space forced (`cause` [`Cause::Full`]) also
-    /// doubles the threshold when the mutators ran for less than eight pauses since the previous
-    /// collection — but never beyond the initial threshold times the number of workers, one
-    /// worker's budget each: under N allocating workers a fixed threshold makes collection N times
-    /// as frequent for the same pause (ADR-011 A.2, the M2 exit measurements). A requested
-    /// collection never grows it by time (`RuntimeDiagnostics collectGarbage` in a loop would
-    /// otherwise read as pressure), and one worker keeps the space-based rule alone, so reference
-    /// mode collects where it always did. ADR-032 E replaces this rule in slice WS-R1P.3.
+    /// and places the next collection by the heap rule.
+    ///
+    /// **The heap rule** (ADR-032 E; slice WS-R1P.3; `crate::rule`): the budget B above the copy's
+    /// top from the collection's own readings — the live words, the words carved since the last
+    /// copy, the pause and the mutators' time, on the heap's clock ([`crate::RuleClock`]: the wall
+    /// clock, or steps and κ under the reference executor, E.7) —, the floor of twice the live
+    /// words, a target of 2.5 % of the time in pauses, shrinking with hysteresis, requested
+    /// collections kept out of the rate, the ceiling's bound last. It replaced (E.6) the space
+    /// branch that doubled the threshold once the top passed half of it, `busy`'s doubling by
+    /// time and its cap of the initial threshold per worker. **Under a fixed heap**
+    /// (`--heap-fixed`, E.8) the rule is inert: B is the fixed heap less the live words.
     ///
     /// **Exact counts** (ADR-032 C.3; slice WS-R1P.1): the rule reads the live words the copy
     /// counted, not the to-space's top, and the next collection is placed as a budget above the
@@ -572,8 +853,10 @@ impl SharedHeap {
     /// with the threads' interleaving, move no collection; `GcStats`' `words_copied` and
     /// `last_live_words` (`RuntimeDiagnostics collections`' `lastLiveWords`) report the live words.
     ///
-    /// **Under a heap limit** (ADR-031 J.2) the rule is inert ([`Self::threshold_after`]): the
-    /// threshold starts at the limit and every branch leaves it there.
+    /// **The work between rounds** (E.3, F item 3; `crate::background`): a heap with
+    /// [`HeapConfig::pages`](crate::HeapConfig::pages) leaves its leader a task for copy thread 0
+    /// — the idle semispace touched ahead of the next copy, or its pages given back after a shrink
+    /// —, posted before the round closes and cancelled before the next one opens (`Heap::lead`).
     ///
     /// **The tag census** (ADR-022 J row 5; slice WS-A12.3): when the heap has hooks
     /// ([`SharedHeap::set_collection_hooks`]) and they ask for a census before the copy
@@ -611,8 +894,7 @@ impl SharedHeap {
         let started = Instant::now();
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
-        // ADR-031 I.1 (measuring build `gc-log`): the words carved when the collection starts.
-        #[cfg(feature = "gc-log")]
+        // ADR-032 E.1 (and ADR-031 I.1's `gc-log`): the words carved when the collection starts.
         let used_words_before = from.top();
         let from_chunks = lock(&self.chunks).take_chunks();
         let old_ids = std::mem::take(&mut *lock(&self.ids));
@@ -663,16 +945,11 @@ impl SharedHeap {
         // ADR-032 C.3: the live words, exactly, and the chunks' tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         let top = to.top();
-        let capacity = self.capacity_words();
         let pause = started.elapsed();
+        #[cfg(feature = "gc-log")]
         let workers = self.worker_count() as usize;
-        let busy = {
-            let mut last_end = lock(&self.last_collection_end);
-            let mutators = last_end.map(|end| started.saturating_duration_since(end));
-            *last_end = Some(Instant::now());
-            cause == Cause::Full && workers > 1 && mutators.is_some_and(|ran| ran < pause * 8)
-        };
-        let target = self.threshold_after(capacity, live, busy, workers);
+        // ADR-032 E: the rule's logical threshold, L + B, and the work between rounds.
+        let target = self.rule_after(cause, from_i, used_words_before, live, top, started, pause);
         self.place_threshold(target, top.saturating_sub(live));
         self.live.store(live, Ordering::Release);
         let mut stats = lock(&self.stats);

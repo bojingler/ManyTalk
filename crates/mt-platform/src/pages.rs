@@ -1,0 +1,153 @@
+//! Memory given back to the system (ADR-032 E.3, D.8; the owner's decision D94, question 13):
+//! `madvise` on macOS and Linux, declared by hand in an `unsafe extern "C"` block from the C
+//! library every Unix executable links already. On Windows the heap's reservation decommits its
+//! own pages (`Reservation::decommit_from`); elsewhere nothing is given back, D.8's `std`-only
+//! fallback: the threshold shrinks, the pages stay.
+//!
+//! Only pages wholly inside the words given are advised, counted in granules of [`GRANULE`]
+//! bytes — the largest page size of the platforms ManyTalk builds for —, so that no page another
+//! value shares is touched and no page-size query is needed.
+
+use std::io;
+use std::sync::atomic::AtomicU64;
+
+/// The alignment, in bytes, of what [`give_back`] and [`take_back`] advise: 64 KiB, a multiple of
+/// every page size of the platforms ManyTalk builds for (4 KiB on x86-64, 16 KiB on Apple Silicon,
+/// up to 64 KiB on 64-bit ARM Linux).
+pub const GRANULE: usize = 64 << 10;
+
+/// The granule-aligned part of `words`: its first byte's address and its length in bytes, `None`
+/// when no whole granule lies inside.
+fn granules(words: &[AtomicU64]) -> Option<(usize, usize)> {
+    let start = words.as_ptr() as usize;
+    let end = start.checked_add(size_of_val(words))?;
+    let first = start.checked_next_multiple_of(GRANULE)?;
+    let last = end - end % GRANULE;
+    (last > first).then_some((first, last - first))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod imp {
+    use std::ffi::{c_int, c_void};
+    use std::io;
+
+    unsafe extern "C" {
+        /// `int madvise(void *addr, size_t len, int advice)`: 0 on success, -1 with `errno` set.
+        fn madvise(addr: *mut c_void, len: usize, advice: c_int) -> c_int;
+    }
+
+    /// The advice that gives pages back: on Linux `MADV_DONTNEED` (the pages are freed at once,
+    /// and read as zero when touched again), on macOS `MADV_FREE_REUSABLE` (the pages leave the
+    /// process's footprint at once; their contents are kept or read as zero).
+    #[cfg(target_os = "linux")]
+    pub(super) const GIVE_BACK: c_int = 4;
+    #[cfg(target_os = "macos")]
+    pub(super) const GIVE_BACK: c_int = 7;
+    /// `MADV_FREE_REUSE` (macOS): the pages given back are used again, counted in the footprint
+    /// as they are touched. Linux needs nothing.
+    #[cfg(target_os = "macos")]
+    pub(super) const TAKE_BACK: Option<c_int> = Some(8);
+    #[cfg(target_os = "linux")]
+    pub(super) const TAKE_BACK: Option<c_int> = None;
+
+    /// Advises the `len` bytes at `addr` with `advice`.
+    ///
+    /// The caller passes a range of whole granules inside one live slice of atomic words.
+    pub(super) fn advise(addr: usize, len: usize, advice: c_int) -> io::Result<()> {
+        // SAFETY: the range lies inside a slice of `AtomicU64` the caller borrows for the call
+        // and starts and ends on page boundaries (whole granules), so no page outside the slice
+        // is advised. `madvise` with these advices changes no mapping: an advised page keeps
+        // its address and stays readable and writable; it reads afterwards as it did or as
+        // zero, and both are valid `AtomicU64` values, reached through the slice's atomics
+        // alone, so no Rust value is invalidated and no non-atomic access races.
+        let result = unsafe { madvise(addr as *mut c_void, len, advice) };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+/// Gives back to the system the pages wholly inside `words` (whole [`GRANULE`]s; ADR-032 E.3):
+/// `madvise(MADV_DONTNEED)` on Linux, `madvise(MADV_FREE_REUSABLE)` on macOS. Answers the bytes
+/// given back: 0 when no whole granule lies inside, and on platforms without the function
+/// (Windows' reservation decommits instead; D.8's fallback, the pages kept).
+///
+/// **What the words read afterwards**: each word of an advised page reads its value or zero —
+/// on Linux zero, on macOS either —, and a store made while the call runs may be lost to zero. So
+/// a caller gives back only words whose values it no longer needs and stores into none of them
+/// meanwhile (the heap's idle semispace between rounds, E.3). The words stay addressable: a page
+/// touched again is backed again, zeroed on Linux. Before it uses them again on macOS, the
+/// caller calls [`take_back`] so that the footprint counts them again.
+pub fn give_back(words: &[AtomicU64]) -> io::Result<usize> {
+    let Some((addr, len)) = granules(words) else {
+        return Ok(0);
+    };
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        imp::advise(addr, len, imp::GIVE_BACK)?;
+        Ok(len)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (addr, len);
+        Ok(0)
+    }
+}
+
+/// Takes back the pages of `words` [`give_back`] gave back, before they are used again:
+/// `madvise(MADV_FREE_REUSE)` on macOS, which counts them in the footprint again as they are
+/// touched; nothing elsewhere. The words' values do not change.
+pub fn take_back(words: &[AtomicU64]) -> io::Result<()> {
+    let Some((addr, len)) = granules(words) else {
+        return Ok(());
+    };
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Some(advice) = imp::TAKE_BACK {
+        imp::advise(addr, len, advice)?;
+    }
+    let _ = (addr, len);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn only_whole_granules_inside() {
+        let words: Vec<AtomicU64> = (0..(3 * GRANULE / 8)).map(|_| AtomicU64::new(0)).collect();
+        let (addr, len) = granules(&words).expect("a granule inside three");
+        let start = words.as_ptr() as usize;
+        assert_eq!(addr % GRANULE, 0);
+        assert!(addr >= start && addr + len <= start + 3 * GRANULE);
+        assert!(len >= 2 * GRANULE);
+        assert_eq!(granules(&words[..8]), None);
+    }
+
+    #[test]
+    fn given_back_words_read_their_value_or_zero() {
+        let words: Vec<AtomicU64> = (0..(1 << 20)).map(|i| AtomicU64::new(i + 1)).collect();
+        let given = give_back(&words).expect("madvise");
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            assert!(given >= (8 << 20) - 2 * GRANULE, "{given}");
+        }
+        for (i, word) in words.iter().enumerate() {
+            let value = word.load(Ordering::Relaxed);
+            assert!(value == 0 || value == i as u64 + 1, "word {i}: {value}");
+        }
+        take_back(&words).expect("madvise");
+        for (i, word) in words.iter().enumerate() {
+            word.store(i as u64 * 3, Ordering::Relaxed);
+        }
+        assert!(
+            words
+                .iter()
+                .enumerate()
+                .all(|(i, w)| w.load(Ordering::Relaxed) == i as u64 * 3)
+        );
+        assert_eq!(give_back(&words[..1]).expect("nothing"), 0);
+    }
+}

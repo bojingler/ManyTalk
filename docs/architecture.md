@@ -309,13 +309,15 @@ described below, a non-moving one with a level one in an execution context and a
 level two, recycling garbage in place, the forced collection the only stop. The owner chose
 parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
-("Rounds" below).*
+("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3.*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
 - *Semispaces.* Two semispaces of atomic words are reserved at their maximum size, so a word
-  never moves and every access is a single-word atomic (§3.2); shared cells and region 0
-  (`var` class variables, class-side cells, region-0 objects) run the versioned protocol over
+  never moves and every access is a single-word atomic (§3.2); their virtual bases lie
+  `SPACE_STRIDE`, 4 TiB, apart since slice WS-R1P.3 (ADR-032 E.9), and a session's heap reserves
+  its ceiling per semispace (below), a refused reservation answered, never an abort; shared
+  cells and region 0 (`var` class variables, class-side cells, region-0 objects) run the versioned protocol over
   their orecs, every access of it SeqCst (§3.3; ADR-019 D.2, since WS-T2.2 for region 0).
 - *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
   identity-hash stream and ID block.
@@ -328,9 +330,7 @@ copy the stopped workers and the heap's copy threads run together, built since s
   authority tables reading the bitmap before the release; ADR-022 J row 5, section 3).
   Every wait of a round spins 256 looks and then yields its thread between looks, never sleeping,
   so a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
-  The threshold doubles when the survivors fill half of it and, with several workers, when
-  collections forced by a full space come less than eight pauses apart (up to 8 MB per worker
-  by default). Authority quiescence is the same round without a copy. A code modification
+  Authority quiescence is the same round without a copy. A code modification
   (§28.3) rewrites its method dictionary or the globals table inside such a round (a *world
   stop*, ADR-015 H7).
 - *The copy, parallel* (ADR-032 A to C; slice WS-R1P.1, the owner's decision D94). Since slice
@@ -356,6 +356,26 @@ copy the stopped workers and the heap's copy threads run together, built since s
   amended on 2026-11-12). The serial copy that came before, `Copier`, stays
   in the tests as the oracle the copy is checked against, and is still the copy on Windows'
   reservation arm until slice WS-R1P.2.
+- *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
+  and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
+  read from its own readings, nothing counted on the allocation path: the full collections'
+  allocation rate (the words carved over the mutators' time, the mean of three intervals) and
+  every collection's pause per live word (the median of three) give the budget that keeps the
+  pauses at 2.5 % of the time, at least the floor of twice the live words and the initial
+  threshold, at most the threshold's bound; a smaller budget waits for four quiet intervals and
+  halves at most. Requested collections never grow it. Under the reference executor time is
+  counts — the steps the executor adds once a quantum, κ = 0.11 steps per copied word for the
+  pause —, so its collection points repeat per seed at any copy-thread count; the parallel
+  executor's rule reads the wall clock. The **ceiling** is the heap's memory over both semispaces,
+  a quarter of physical memory by default (`--heap-limit` sets it, above the quarter or below):
+  each semispace reserves the ceiling, and the threshold's bound is half of it; at the bound a
+  request that still does not fit after a collection is out of memory, counted from the copy's
+  top. `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
+  collection points must not depend on it. Between rounds copy thread 0 touches the idle
+  semispace ahead of the copy that will fill it, and gives its pages back after a shrink
+  (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
+  opens the round. The rule replaced the threshold's doubling when the survivors filled half of
+  it, and its doubling by time under several workers.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service

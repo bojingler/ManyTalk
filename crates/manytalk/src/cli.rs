@@ -110,12 +110,18 @@ Runtime options (before or after the command; ADR-011 A):
                             restricted Level 0 whose continuation runs on past stores as
                             segments, released or recovered at resolution, for the same
                             commands; no other value of --level0 is accepted
-  --heap-limit <size>       hold the heap at <size>, a positive integer with K, M or G (powers
-                            of 1024; 64M, 2G; below 32G): the collection threshold stays there
-                            and allocation may occupy no more; what still does not fit after a
-                            collection is the existing out-of-memory (ADR-031 J.2; `run`,
-                            `test`, `serve`, `verify --fixpoint`; not `build`); a limit below
-                            what the image needs is a usage error
+  --heap-limit <size>       the heap's ceiling, its memory over both semispaces, a positive
+                            integer with K, M or G (powers of 1024; 64M, 2G; below 4096G); by
+                            default a quarter of physical memory: the collection threshold
+                            adapts to keep pauses near 2.5 % of the time, at most half the
+                            ceiling, and what still does not fit after a collection there is the
+                            existing out-of-memory (ADR-032 E; `run`, `test`, `serve`, `verify
+                            --fixpoint`; not `build`); a ceiling below twice the image, or more
+                            than the system grants, is a usage error
+  --heap-fixed <size>       hold the heap at <size> instead (64M, 2G; below 2048G): the
+                            threshold stays there, counted from the last copy's top, and
+                            allocation may occupy no more (ADR-032 E.8; the same commands); not
+                            with --heap-limit
   --gc-threads <n>          copy each collection with <n> threads, the stopped workers first,
                             then copy threads of the heap's own (ADR-032 B, D.4; `run`, `test`,
                             `serve`, `verify --fixpoint`; not `build`); 1 the serial setting;
@@ -197,7 +203,9 @@ Options:
   --package <name>           recompile this package only (requires --fixpoint)
   --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
                              off by default; --level0=broad under broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-031 J.2)
+  --heap-limit <size>        the fixpoint heap's ceiling over both semispaces (64M, 2G; ADR-032
+                             E.8); by default a quarter of physical memory
+  --heap-fixed <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0
 ";
@@ -223,7 +231,9 @@ Options:
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
+  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G; ADR-032 E.8); by
+                             default a quarter of physical memory
+  --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0
 ";
@@ -266,7 +276,9 @@ Options:
                              results file)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
+  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G; ADR-032 E.8); by
+                             default a quarter of physical memory
+  --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0
 ";
@@ -324,7 +336,9 @@ Options:
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
+  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G; ADR-032 E.8); by
+                             default a quarter of physical memory
+  --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0
 "
@@ -436,14 +450,26 @@ pub fn parse_weights(text: &str) -> Result<[u32; 3], String> {
     Ok(weights)
 }
 
-/// Parses `--heap-limit SIZE` (ADR-031 J.2) into words: a positive integer with `K`, `M` or `G`,
-/// powers of 1024. A bare number, another unit, zero and a size whose reservation, twice the
-/// limit, would not fit a semispace's address range (`SPACE_STRIDE`: 32 GiB or more) are refused.
+/// Parses `--heap-limit SIZE` (ADR-032 E.8, E.9), the heap's ceiling, into words: a positive
+/// integer with `K`, `M` or `G`, powers of 1024. A bare number, another unit, zero and a size whose
+/// reservation, the ceiling itself, would not fit a semispace's address range (`SPACE_STRIDE`:
+/// 4096 GiB or more) are refused.
 pub fn parse_heap_limit(text: &str) -> Result<usize, String> {
+    parse_heap_size(text, "a heap limit", 1, "4096G")
+}
+
+/// Parses `--heap-fixed SIZE` (ADR-032 E.8; ADR-031 J.2's hold) into words, as
+/// [`parse_heap_limit`] does, its reservation twice the size (2048 GiB or more refused).
+pub fn parse_heap_fixed(text: &str) -> Result<usize, String> {
+    parse_heap_size(text, "a fixed heap size", 2, "2048G")
+}
+
+/// A heap size in words whose reservation, `reserved` times it, fits below `SPACE_STRIDE`.
+fn parse_heap_size(text: &str, what: &str, reserved: u64, below: &str) -> Result<usize, String> {
     let refused = || {
         format!(
-            "`{text}` is not a heap limit: a positive integer with K, M or G (64M, 2G), \
-             below 32G (ADR-031 J.2)"
+            "`{text}` is not {what}: a positive integer with K, M or G (64M, 2G), \
+             below {below} (ADR-032 E.8)"
         )
     };
     let (digits, unit) = [("K", 1u64 << 10), ("M", 1 << 20), ("G", 1 << 30)]
@@ -457,9 +483,48 @@ pub fn parse_heap_limit(text: &str) -> Result<usize, String> {
         .parse::<u64>()
         .ok()
         .and_then(|n| n.checked_mul(unit))
-        .filter(|&bytes| bytes > 0 && bytes.saturating_mul(2) < mt_heap::SPACE_STRIDE)
+        .filter(|&bytes| bytes > 0 && bytes.saturating_mul(reserved) < mt_heap::SPACE_STRIDE)
         .ok_or_else(refused)?;
     usize::try_from(bytes / 8).map_err(|_| refused())
+}
+
+/// The heap options that exclude each other (ADR-032 E.8), checked whichever comes second: a
+/// ceiling and a fixed heap together, and on Windows with `--zeroed-semispaces`, whose
+/// reservation stays 2 GiB a semispace (the review's N3), a ceiling above 2 GiB or a fixed heap
+/// above 1 GiB (its reservation twice it; WS-R1P.3's review, m3).
+fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
+    if runtime.heap_limit_words.is_some() && runtime.heap_fixed_words.is_some() {
+        return Err(
+            "`--heap-limit` and `--heap-fixed` exclude each other: a ceiling the rule adapts \
+             below, or a heap held fixed (ADR-032 E.8)"
+                .to_string(),
+        );
+    }
+    #[cfg(windows)]
+    if runtime.zeroed_semispaces
+        && runtime
+            .heap_limit_words
+            .is_some_and(|words| words > crate::session::ZEROED_CEILING_WORDS)
+    {
+        return Err(
+            "`--heap-limit` above 2G with `--zeroed-semispaces`, whose reservation stays 2 GiB a \
+             semispace (ADR-032 E.8)"
+                .to_string(),
+        );
+    }
+    #[cfg(windows)]
+    if runtime.zeroed_semispaces
+        && runtime
+            .heap_fixed_words
+            .is_some_and(|words| words > crate::session::ZEROED_CEILING_WORDS / 2)
+    {
+        return Err(
+            "`--heap-fixed` above 1G with `--zeroed-semispaces`, whose reservation stays 2 GiB a \
+             semispace, twice the fixed heap (ADR-032 E.8)"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// Parses one runtime option at `args[*i]` into `runtime`; `Ok(false)` when the flag is not a
@@ -565,11 +630,20 @@ fn parse_runtime_flag(
         // ADR-027 B.2, D62: the session's heap on zeroed semispaces, the Windows build's option
         // alone (D69 question 3 (a)). Handed to the image's load (`Session::open_with`).
         #[cfg(windows)]
-        "--zeroed-semispaces" => runtime.zeroed_semispaces = true,
-        // ADR-031 J.2 (slice WS-K15): the session's heap held at SIZE, handed to the image's load
+        "--zeroed-semispaces" => {
+            runtime.zeroed_semispaces = true;
+            check_heap_options(runtime)?;
+        }
+        // ADR-032 E.8 (slice WS-R1P.3): the session's heap's ceiling, handed to the image's load
         // (`Session::open_with`, `RuntimeOptions::heap_config`).
         "--heap-limit" => {
             runtime.heap_limit_words = Some(parse_heap_limit(&value(args, i, "--heap-limit")?)?);
+            check_heap_options(runtime)?;
+        }
+        // ADR-032 E.8: the session's heap held at SIZE, ADR-031 J.2's hold of slice WS-K15.
+        "--heap-fixed" => {
+            runtime.heap_fixed_words = Some(parse_heap_fixed(&value(args, i, "--heap-fixed")?)?);
+            check_heap_options(runtime)?;
         }
         // ADR-032 D.4, D.6 (slice WS-R1P.1): the collection's copying threads, handed to the
         // image's load (`RuntimeOptions::heap_config`); `MANYTALK_GC_THREADS` when it is absent.
@@ -634,9 +708,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
                 .to_string(),
         ),
-        // ADR-031 J.2: `run`, `test`, `serve` and `verify --fixpoint` take the limit, not `build`.
+        // ADR-032 E.8: `run`, `test`, `serve` and `verify --fixpoint` take the ceiling and the
+        // fixed heap, not `build`.
         "build" if runtime.heap_limit_words.is_some() => {
-            Err("`--heap-limit` is not a build option (ADR-031 J.2)".to_string())
+            Err("`--heap-limit` is not a build option (ADR-032 E.8)".to_string())
+        }
+        "build" if runtime.heap_fixed_words.is_some() => {
+            Err("`--heap-fixed` is not a build option (ADR-032 E.8)".to_string())
         }
         "build" if runtime.gc_threads.is_some() => {
             Err("`--gc-threads` is not a build option (ADR-032 D.4)".to_string())
@@ -1742,17 +1820,70 @@ mod tests {
             for words in [after, before] {
                 let runtime = runtime_of(&words);
                 assert!(runtime.zeroed_semispaces, "{words:?}");
-                assert_eq!(
-                    runtime.heap_config(),
-                    mt_heap::HeapConfig {
-                        zeroed_semispaces: true,
-                        ..mt_heap::HeapConfig::default()
-                    },
+                // ADR-032 E.8 (N3): the reservation stays 2 GiB a semispace, the ceiling at most
+                // that.
+                let config = runtime.heap_config();
+                assert!(config.zeroed_semispaces, "{words:?}");
+                assert_eq!(config.max_words, 1 << 28, "{words:?}");
+                assert!(
+                    config.ceiling_words.is_some_and(|c| c <= 1 << 28),
                     "{words:?}"
                 );
             }
             assert!(!runtime_of(command).zeroed_semispaces, "{command:?}");
         }
+        // ADR-032 E.8 (the review's N3, and WS-R1P.3's m3): with the switch a ceiling above 2 GiB
+        // and a fixed heap above 1 GiB are refused, whichever option comes first; at the cap they
+        // open, the reservation 2 GiB a semispace.
+        for words in [
+            &[
+                "--zeroed-semispaces",
+                "--heap-limit",
+                "3G",
+                "run",
+                "--eval",
+                "3",
+            ][..],
+            &[
+                "--heap-limit",
+                "3G",
+                "run",
+                "--eval",
+                "3",
+                "--zeroed-semispaces",
+            ],
+            &[
+                "--zeroed-semispaces",
+                "--heap-fixed",
+                "1025M",
+                "run",
+                "--eval",
+                "3",
+            ],
+            &[
+                "--heap-fixed",
+                "2G",
+                "run",
+                "--eval",
+                "3",
+                "--zeroed-semispaces",
+            ],
+        ] {
+            let error = parse(&args(words)).unwrap_err();
+            assert!(
+                error.contains("with `--zeroed-semispaces`"),
+                "{words:?}: {error}"
+            );
+        }
+        let limit = runtime_of(&["--zeroed-semispaces", "--heap-limit", "2G", "test"]);
+        assert_eq!(limit.heap_config().max_words, 1 << 28);
+        let fixed = runtime_of(&["--zeroed-semispaces", "--heap-fixed", "1G", "test"]);
+        let config = fixed.heap_config();
+        assert!(config.zeroed_semispaces);
+        assert_eq!(
+            (config.fixed_words, config.max_words),
+            (Some(1 << 27), 1 << 28)
+        );
         assert_eq!(
             parse(&args(&[
                 "build",
@@ -1777,11 +1908,12 @@ mod tests {
         );
     }
 
-    /// ADR-031 J.2 (slice WS-K15): `--heap-limit SIZE`, before the command and after it for every
-    /// command that loads an image to run Smalltalk, carried into the session's heap: the limit,
-    /// the initial threshold at it and the reservation twice it.
+    /// ADR-032 E.8 (slice WS-R1P.3): `--heap-limit SIZE` and `--heap-fixed SIZE`, before the
+    /// command and after it for every command that loads an image to run Smalltalk, carried into
+    /// the session's heap: the ceiling — the reservation per semispace, the threshold's bound half
+    /// of it —, or the fixed heap — the initial threshold at it and the reservation twice it.
     #[test]
-    fn the_heap_limit_is_parsed_for_run_test_serve_and_verify() {
+    fn the_heap_limit_and_the_fixed_heap_are_parsed_for_run_test_serve_and_verify() {
         let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
             Command::Run(r) => r.runtime,
             Command::Test(t) => t.runtime,
@@ -1792,6 +1924,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         let limit = &["--heap-limit", "64M"][..];
+        let fixed = &["--heap-fixed", "64M"][..];
         for command in [
             &["run", "--eval", "3"][..],
             &["test"],
@@ -1802,7 +1935,17 @@ mod tests {
                 let runtime = runtime_of(&words);
                 assert_eq!(runtime.heap_limit_words, Some(8 << 20), "{words:?}");
                 let config = runtime.heap_config();
-                assert_eq!(config.limit_words, Some(8 << 20), "{words:?}");
+                assert_eq!(config.ceiling_words, Some(8 << 20), "{words:?}");
+                assert_eq!(config.fixed_words, None, "{words:?}");
+                assert_eq!(config.bound_words(), 4 << 20, "{words:?}");
+                assert_eq!(config.max_words, 8 << 20, "{words:?}");
+            }
+            for words in [[command, fixed].concat(), [fixed, command].concat()] {
+                let runtime = runtime_of(&words);
+                assert_eq!(runtime.heap_fixed_words, Some(8 << 20), "{words:?}");
+                let config = runtime.heap_config();
+                assert_eq!(config.fixed_words, Some(8 << 20), "{words:?}");
+                assert_eq!(config.ceiling_words, None, "{words:?}");
                 assert_eq!(config.initial_words, 8 << 20, "{words:?}");
                 assert_eq!(config.max_words, 16 << 20, "{words:?}");
             }
@@ -1811,24 +1954,56 @@ mod tests {
             assert!(runtime_of(&parallel).is_parallel(), "{parallel:?}");
             assert_eq!(runtime_of(&parallel).heap_limit_words, Some(8 << 20));
             assert_eq!(runtime_of(command).heap_limit_words, None, "{command:?}");
+            assert_eq!(runtime_of(command).heap_fixed_words, None, "{command:?}");
+            // Both together are a usage error, whichever comes first.
+            for words in [
+                [command, limit, fixed].concat(),
+                [fixed, command, limit].concat(),
+            ] {
+                let error = parse(&args(&words)).unwrap_err();
+                assert!(error.contains("exclude each other"), "{words:?}: {error}");
+            }
         }
     }
 
-    /// ADR-031 J.2: the default stays today's: without the option the session's heap is
-    /// `HeapConfig::default()`, every field but the copying threads, which the session fills
-    /// (ADR-032 D.6; slice WS-R1P.1).
+    /// ADR-032 E (slice WS-R1P.3): without an option the session's heap has the default ceiling,
+    /// a quarter of physical memory (or 4 GiB where nothing answers), the rule's clock by the
+    /// executor — counts under the reference executor (E.7), the wall clock under the parallel one
+    /// (E.2) — and the work between rounds on; everything else is `HeapConfig::default()`'s but the
+    /// copying threads (ADR-032 D.6; slice WS-R1P.1).
     #[test]
-    fn without_the_heap_limit_the_heap_config_is_the_default() {
+    fn without_an_option_the_heap_has_the_default_ceiling_and_the_rule() {
         let config = RuntimeOptions::default().heap_config();
+        let ceiling = crate::session::default_ceiling_words();
         assert_eq!(
             config,
             mt_heap::HeapConfig {
                 copy_threads: config.copy_threads,
                 copy_threads_at_live_words: config.copy_threads_at_live_words,
-                ..mt_heap::HeapConfig::default()
+                clock: mt_heap::RuleClock::Steps,
+                pages: true,
+                ..mt_heap::HeapConfig::with_ceiling(ceiling)
             }
         );
         assert!(config.copy_threads >= 1);
+        let parallel = RuntimeOptions {
+            executor: ExecutorMode::Parallel { workers: 2 },
+            ..RuntimeOptions::default()
+        };
+        assert_eq!(parallel.heap_config().clock, mt_heap::RuleClock::Wall);
+        // E.8: a quarter of physical memory over both semispaces; 4 GiB where nothing answers;
+        // at most what the semispaces' spacing allows.
+        use crate::session::ceiling_words_of;
+        assert_eq!(ceiling_words_of(Some(128 << 30)), (32 << 30) / 8);
+        assert_eq!(ceiling_words_of(None), (4 << 30) / 8);
+        assert_eq!(
+            ceiling_words_of(Some(u64::MAX)),
+            (mt_heap::SPACE_STRIDE / 2 / 8) as usize
+        );
+        assert_eq!(
+            ceiling_words_of(mt_platform::physical_memory()),
+            crate::session::default_ceiling_words()
+        );
     }
 
     /// ADR-032 D.4, D.6 (slice WS-R1P.1): `--gc-threads N`, before the command and after it for
@@ -1924,93 +2099,80 @@ mod tests {
         assert_eq!(default, processors.saturating_sub(1).clamp(1, 16));
     }
 
-    /// ADR-031 J.2: the sizes accepted, powers of 1024 in words.
+    /// ADR-032 E.8, E.9: the sizes accepted, powers of 1024 in words: a ceiling below 4096 GiB
+    /// (its reservation is the ceiling), a fixed heap below 2048 GiB (twice it).
     #[test]
-    fn heap_limit_sizes_are_positive_integers_with_a_binary_unit() {
-        assert_eq!(parse_heap_limit("1K"), Ok(128));
-        assert_eq!(parse_heap_limit("64M"), Ok(8 << 20));
-        assert_eq!(parse_heap_limit("2G"), Ok(1 << 28));
-        assert_eq!(parse_heap_limit("31G"), Ok(31 << 27));
-        // The largest size below 32 GiB: its reservation still fits `SPACE_STRIDE`.
-        let largest = parse_heap_limit("33554431K").unwrap();
-        assert_eq!(largest, ((32u64 << 30) - 1024) as usize / 8);
+    fn heap_sizes_are_positive_integers_with_a_binary_unit() {
+        for parse in [parse_heap_limit, parse_heap_fixed] {
+            assert_eq!(parse("1K"), Ok(128));
+            assert_eq!(parse("64M"), Ok(8 << 20));
+            assert_eq!(parse("2G"), Ok(1 << 28));
+            assert_eq!(parse("31G"), Ok(31 << 27));
+            assert_eq!(parse("64G"), Ok(1 << 33), "past today's 32G");
+        }
+        let largest = parse_heap_limit("4095G").unwrap();
+        assert!((largest as u64) * 8 < mt_heap::SPACE_STRIDE);
+        assert!(parse_heap_limit("4096G").is_err());
+        let largest = parse_heap_fixed("2047G").unwrap();
         assert!((2 * largest as u64) * 8 < mt_heap::SPACE_STRIDE);
+        assert!(parse_heap_fixed("2048G").is_err());
     }
 
-    /// ADR-031 J.2: every usage error, each one exit status 2 by `main`'s rule for a parse error,
+    /// ADR-032 E.8: every usage error, each one exit status 2 by `main`'s rule for a parse error,
     /// before the command and after it.
     #[test]
-    fn heap_limit_usage_errors_before_and_after_the_command() {
-        for size in [
-            "64",  // a bare number
-            "64T", // another unit
-            "64k", // the units are upper case
-            "64m",
-            "64MB",
-            "0K", // zero
-            "0G",
-            "32G", // the reservation would not fit
-            "33554432K",
-            "99999999999999999G", // overflows
-            "G",                  // no digits
-            "+64M",               // digits only
-            "-1M",
-            "1.5G",
-            " 64M",
-            "",
+    fn heap_size_usage_errors_before_and_after_the_command() {
+        for (option, what, too_large) in [
+            ("--heap-limit", "is not a heap limit", "4096G"),
+            ("--heap-fixed", "is not a fixed heap size", "2048G"),
         ] {
-            for words in [
-                vec!["--heap-limit", size, "run", "--eval", "3"],
-                vec!["run", "--eval", "3", "--heap-limit", size],
-                vec!["test", "--heap-limit", size],
-                vec!["--heap-limit", size, "serve"],
-                vec![
-                    "verify",
-                    "corpus",
-                    "k.mtimage",
-                    "--fixpoint",
-                    "--heap-limit",
-                    size,
-                ],
+            for size in [
+                "64",  // a bare number
+                "64T", // another unit
+                "64k", // the units are upper case
+                "64m",
+                "64MB",
+                "0K", // zero
+                "0G",
+                too_large,            // the reservation would not fit
+                "99999999999999999G", // overflows
+                "G",                  // no digits
+                "+64M",               // digits only
+                "-1M",
+                "1.5G",
+                " 64M",
+                "",
             ] {
-                let error = parse(&args(&words)).unwrap_err();
-                assert!(error.contains("is not a heap limit"), "{words:?}: {error}");
+                for words in [
+                    vec![option, size, "run", "--eval", "3"],
+                    vec!["run", "--eval", "3", option, size],
+                    vec!["test", option, size],
+                    vec![option, size, "serve"],
+                    vec!["verify", "corpus", "k.mtimage", "--fixpoint", option, size],
+                ] {
+                    let error = parse(&args(&words)).unwrap_err();
+                    assert!(error.contains(what), "{words:?}: {error}");
+                }
             }
+            // A missing value, before the command and after it.
+            assert_eq!(
+                parse(&args(&["run", "--eval", "3", option])).unwrap_err(),
+                format!("{option} needs a value")
+            );
+            assert_eq!(
+                parse(&args(&[option])).unwrap_err(),
+                format!("{option} needs a value")
+            );
+            // `build` takes no runtime option, before the command as after it.
+            assert_eq!(
+                parse(&args(&[option, "64M", "build", "corpus", "-o", "k"])).unwrap_err(),
+                format!("`{option}` is not a build option (ADR-032 E.8)")
+            );
+            assert_eq!(
+                parse(&args(&["build", "corpus", "-o", "k", option, "64M"])).unwrap_err(),
+                format!("unknown build option `{option}`")
+            );
         }
-        // A missing value, before the command and after it.
-        assert_eq!(
-            parse(&args(&["run", "--eval", "3", "--heap-limit"])).unwrap_err(),
-            "--heap-limit needs a value"
-        );
-        assert_eq!(
-            parse(&args(&["--heap-limit"])).unwrap_err(),
-            "--heap-limit needs a value"
-        );
-        // `build` takes no runtime option, before the command as after it.
-        assert_eq!(
-            parse(&args(&[
-                "--heap-limit",
-                "64M",
-                "build",
-                "corpus",
-                "-o",
-                "k"
-            ]))
-            .unwrap_err(),
-            "`--heap-limit` is not a build option (ADR-031 J.2)"
-        );
-        assert_eq!(
-            parse(&args(&[
-                "build",
-                "corpus",
-                "-o",
-                "k",
-                "--heap-limit",
-                "64M"
-            ]))
-            .unwrap_err(),
-            "unknown build option `--heap-limit`"
-        );
     }
 
     /// ADR-031 J.2: the help names the option, within the help's width.
@@ -2018,11 +2180,14 @@ mod tests {
     fn the_help_names_the_heap_limit() {
         for text in [USAGE, RUN_USAGE, TEST_USAGE, SERVE_USAGE, VERIFY_USAGE] {
             assert!(text.contains("--heap-limit <size>"), "{text}");
+            // ADR-032 E.8 (slice WS-R1P.3): the fixed heap beside it.
+            assert!(text.contains("--heap-fixed <size>"), "{text}");
             // ADR-032 D.4 (slice WS-R1P.1): the copying threads beside it.
             assert!(text.contains("--gc-threads <n>"), "{text}");
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--heap-limit"));
+        assert!(!BUILD_USAGE.contains("--heap-fixed"));
         assert!(!BUILD_USAGE.contains("--gc-threads"));
     }
 

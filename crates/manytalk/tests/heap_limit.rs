@@ -1,8 +1,12 @@
-//! `--heap-limit SIZE` (ADR-031 J.2, slice WS-K15) on the built binary against a freshly built
-//! kernel image: the option reaches every command's heap, a limit below the image is a usage
-//! error naming the image's size, and a limit reached ends as heap exhaustion always does — under
-//! a lease `ResourceExhausted`, in plain code the existing fatal error — and never in a panic,
-//! with a settlement inside the limit still progressing (§27.6.8).
+//! `--heap-limit SIZE`, the heap's ceiling, and `--heap-fixed SIZE`, the hold (ADR-032 E.8, slice
+//! WS-R1P.3; ADR-031 J.2's hold of slice WS-K15, `--heap-limit` until then) on the built binary
+//! against a freshly built kernel image: each option reaches every command's heap, a size below
+//! the image is a usage error naming the image's size in the option's unit, and a bound reached
+//! ends as heap exhaustion always does — under a lease `ResourceExhausted`, in plain code the
+//! existing fatal error — and never in a panic, with a settlement inside the bound still
+//! progressing (§27.6.8). Each case of slice WS-K15's runs under both: `--heap-fixed 32M` (its
+//! old `--heap-limit 32M`) and `--heap-limit 64M`, twice the size, whose bound is the same 32 MiB
+//! (the review's minor finding 8).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -49,9 +53,13 @@ fn kernel() -> Option<&'static str> {
         .as_deref()
 }
 
-/// `run --eval` under a 32 MiB limit, about 2.5 times the image, and `extra` runtime options.
-fn limited(image: &str, expression: &str, extra: &[&str]) -> Output {
-    let mut args = vec!["--heap-limit", "32M"];
+/// The two bounds of 32 MiB a semispace, about 2.5 times the image: the fixed heap, and the
+/// ceiling twice it (ADR-032 E.8).
+const BOUNDS: [[&str; 2]; 2] = [["--heap-fixed", "32M"], ["--heap-limit", "64M"]];
+
+/// `run --eval` under `bound` and `extra` runtime options.
+fn limited(image: &str, bound: [&str; 2], expression: &str, extra: &[&str]) -> Output {
+    let mut args = bound.to_vec();
     args.extend_from_slice(extra);
     args.extend_from_slice(&["run", "--image", image, "--eval", expression]);
     let output = manytalk(&args);
@@ -88,10 +96,12 @@ fn requested_words(output: &Output) -> usize {
     words.parse().expect("a word count")
 }
 
-/// ADR-031 J.2: the option holds the heap: at 32 MiB the loop's 64 MiB of garbage collects, at
-/// 512 MiB it does not, and the option's place on the command line is free.
+/// ADR-032 E.8 (ADR-031 J.2's hold): `--heap-fixed` holds the heap: at 32 MiB the loop's 64 MiB of
+/// garbage collects, at 512 MiB it does not, and the option's place on the command line is free.
+/// Under the ceiling the rule adapts: `--heap-limit 64M` collects the loop too, the same count
+/// wherever the option stands (the reference executor's collection points are counts, E.7).
 #[test]
-fn the_limit_holds_the_heap_before_and_after_the_command() {
+fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
     let Some(image) = kernel() else { return };
     let collections =
         "1 to: 8000 do: [ :i | Array new: 1000 ]. RuntimeDiagnostics collections first";
@@ -101,7 +111,7 @@ fn the_limit_holds_the_heap_before_and_after_the_command() {
         stdout(&output).trim().parse::<u64>().unwrap()
     };
     let before = count(&[
-        "--heap-limit",
+        "--heap-fixed",
         "32M",
         "run",
         "--image",
@@ -115,13 +125,25 @@ fn the_limit_holds_the_heap_before_and_after_the_command() {
         image,
         "--eval",
         collections,
-        "--heap-limit",
+        "--heap-fixed",
         "32M",
     ]);
     assert!(before >= 2, "{before} collections under 32 MiB");
     assert_eq!(before, after, "the same seed, wherever the option stands");
+    let ceiling = |at_end: bool| {
+        let option = ["--heap-limit", "64M"];
+        let run = ["run", "--image", image, "--eval", collections];
+        count(&if at_end {
+            [&run[..], &option[..]].concat()
+        } else {
+            [&option[..], &run[..]].concat()
+        })
+    };
+    let (first, second) = (ceiling(false), ceiling(true));
+    assert!(first >= 1, "{first} collections under a 64 MiB ceiling");
+    assert_eq!(first, second, "the same seed, wherever the option stands");
     let large = count(&[
-        "--heap-limit",
+        "--heap-fixed",
         "512M",
         "run",
         "--image",
@@ -132,10 +154,11 @@ fn the_limit_holds_the_heap_before_and_after_the_command() {
     assert_eq!(large, 0, "no collection under 512 MiB");
 }
 
-/// ADR-031 J.2: a limit below what the image needs is a usage error, exit status 2, reported at
-/// open with the image's size, for each command that takes the option; a positive limit opens.
+/// ADR-032 E.8 (ADR-031 J.2): a ceiling or a fixed heap below what the image needs is a usage
+/// error, exit status 2, reported at open with the image's size in the option's unit — both
+/// semispaces for the ceiling —, for each command that takes the option.
 #[test]
-fn a_limit_below_the_image_is_a_usage_error_naming_its_size() {
+fn a_size_below_the_image_is_a_usage_error_naming_its_size() {
     let Some(image) = kernel() else { return };
     let corpus = corpus();
     let corpus = corpus.to_str().unwrap();
@@ -153,25 +176,76 @@ fn a_limit_below_the_image_is_a_usage_error_naming_its_size() {
         ],
     ];
     for command in commands {
-        let args = [&["--heap-limit", "1M"], command].concat();
-        let output = manytalk(&args);
-        let text = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{command:?}: {text}");
-        assert!(
-            text.contains("the heap limit of 1048576 bytes is below what the image needs:"),
-            "{command:?}: {text}"
-        );
-        assert!(!text.contains("panicked"), "{command:?}: {text}");
+        for (option, what) in [
+            ("--heap-limit", "heap limit"),
+            ("--heap-fixed", "fixed heap"),
+        ] {
+            let args = [&[option, "1M"], command].concat();
+            let output = manytalk(&args);
+            let text = stderr(&output);
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {text}");
+            assert!(
+                text.contains(&format!(
+                    "the {what} of 1048576 bytes is below what the image needs:"
+                )),
+                "{args:?}: {text}"
+            );
+            assert!(!text.contains("panicked"), "{args:?}: {text}");
+        }
     }
 }
 
-/// ADR-031 J.2, brief point 3: `test` reads the option on its own path: it passes under a limit
-/// the image fits, and a limit below the image ends the command (above) before any test runs.
+/// ADR-032 E.8, E.9 (the review's minor finding 9; "to be verified by WS-R1P.3"): `--heap-limit`
+/// may go beyond a quarter of physical memory and past today's 32 GiB — a ceiling of 64 GiB opens
+/// and runs, its reservation address space alone —, and a ceiling the system refuses to reserve is
+/// a usage error naming the refusal, never an abort: 4095 GiB a semispace, twice, is granted or
+/// refused as the system decides, and either way the command ends in order.
 #[test]
-fn the_test_command_runs_under_the_limit() {
+fn a_ceiling_beyond_a_quarter_opens_and_a_refused_one_is_a_usage_error() {
     let Some(image) = kernel() else { return };
-    for executor in EXECUTORS {
-        let mut args = vec!["--heap-limit", "64M"];
+    let output = manytalk(&[
+        "--heap-limit",
+        "64G",
+        "run",
+        "--image",
+        image,
+        "--eval",
+        "3 + 4",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "7");
+    let output = manytalk(&[
+        "--heap-limit",
+        "4095G",
+        "run",
+        "--image",
+        image,
+        "--eval",
+        "3 + 4",
+    ]);
+    let text = stderr(&output);
+    match output.status.code() {
+        Some(0) => assert_eq!(stdout(&output).trim(), "7"),
+        Some(2) => assert!(
+            text.contains("the system refused to reserve") && text.contains("--heap-limit"),
+            "{text}"
+        ),
+        other => panic!("{other:?}: {text}"),
+    }
+    assert!(!text.contains("panicked"), "{text}");
+}
+
+/// ADR-031 J.2, brief point 3, ADR-032 E.8: `test` reads each option on its own path: it passes
+/// under a bound the image fits, and one below the image ends the command (above) before any test
+/// runs.
+#[test]
+fn the_test_command_runs_under_the_ceiling_and_the_fixed_heap() {
+    let Some(image) = kernel() else { return };
+    for (executor, bound) in EXECUTORS
+        .into_iter()
+        .flat_map(|e| [(e, ["--heap-fixed", "64M"]), (e, ["--heap-limit", "128M"])])
+    {
+        let mut args = bound.to_vec();
         args.extend_from_slice(executor);
         args.extend_from_slice(&["test", "--image", image, "--filter", "WeakArrayTest"]);
         let output = manytalk(&args);
@@ -194,13 +268,15 @@ fn in_plain_code_a_limit_reached_is_the_existing_fatal_error() {
                 [ true ] whileTrue: [ list add: (Array new: 1000) ]. 1";
     let attempt = "Transaction atomic: [ (Array new: 8000000) size ]";
     for executor in EXECUTORS {
-        let output = limited(image, LARGE, executor);
-        assert_fatal_out_of_memory(&output, "large");
-        assert_eq!(requested_words(&output), 8_000_002);
-        let output = limited(image, fill, executor);
-        assert_fatal_out_of_memory(&output, "fill");
-        assert_eq!(requested_words(&output), 1002);
-        assert_fatal_out_of_memory(&limited(image, attempt, executor), "attempt");
+        for bound in BOUNDS {
+            let output = limited(image, bound, LARGE, executor);
+            assert_fatal_out_of_memory(&output, "large");
+            assert_eq!(requested_words(&output), 8_000_002);
+            let output = limited(image, bound, fill, executor);
+            assert_fatal_out_of_memory(&output, "fill");
+            assert_eq!(requested_words(&output), 1002);
+            assert_fatal_out_of_memory(&limited(image, bound, attempt, executor), "attempt");
+        }
     }
 }
 
@@ -211,9 +287,11 @@ fn a_bytecode_allocation_at_the_limit_is_the_existing_fatal_error() {
     let Some(image) = kernel() else { return };
     let closures = "| list | list := OrderedCollection new: 1500000. \
                     [ true ] whileTrue: [ list add: [ list size ] ]. 1";
-    let output = limited(image, closures, &[]);
-    assert_fatal_out_of_memory(&output, "closures");
-    assert!(requested_words(&output) < 32, "{}", stderr(&output));
+    for bound in BOUNDS {
+        let output = limited(image, bound, closures, &[]);
+        assert_fatal_out_of_memory(&output, "closures");
+        assert!(requested_words(&output) < 32, "{}", stderr(&output));
+    }
 }
 
 /// ADR-031 J.2 as amended: under a lease the heap's refusal is the existing path to
@@ -232,9 +310,11 @@ fn under_a_lease_a_limit_reached_signals_resource_exhausted() {
                      scope join. \
                      child value ]";
     for executor in EXECUTORS {
-        let output = limited(image, lease, executor);
-        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-        assert_eq!(stdout(&output).trim(), "#ResourceExhausted");
+        for bound in BOUNDS {
+            let output = limited(image, bound, lease, executor);
+            assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+            assert_eq!(stdout(&output).trim(), "#ResourceExhausted");
+        }
     }
 }
 
@@ -256,8 +336,10 @@ fn a_settlement_at_the_limit_still_progresses() {
                       scope join ]. \
                     #noFailure ] on: ScopeFailure do: [ :e | #settled ]";
     for executor in EXECUTORS {
-        let output = limited(image, settle, executor);
-        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-        assert_eq!(stdout(&output).trim(), "#settled");
+        for bound in BOUNDS {
+            let output = limited(image, bound, settle, executor);
+            assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+            assert_eq!(stdout(&output).trim(), "#settled");
+        }
     }
 }

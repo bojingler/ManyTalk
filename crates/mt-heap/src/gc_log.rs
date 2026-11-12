@@ -269,11 +269,16 @@ mod tests {
             .unwrap();
         roots.push(live);
         heap.collect(&mut [&mut roots]);
-        // The log is global to the process; other tests may be collecting beside this one.
+        // The log is global to the process; other tests may be collecting beside this one. Since
+        // slice WS-R1P.3 the threshold after it is the live words and the budget above them, the
+        // initial 64 Ki words a requested collection keeps (ADR-032 E.4).
         let new: Vec<GcRecord> = records()
             .split_off(before)
             .into_iter()
-            .filter(|r| r.cause == "requested" && r.threshold_after_words == 64 * 1024)
+            .filter(|r| {
+                r.cause == "requested"
+                    && r.threshold_after_words as u64 == 64 * 1024 + r.copied_words
+            })
             .collect();
         assert!(
             !new.is_empty(),

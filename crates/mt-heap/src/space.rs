@@ -38,8 +38,16 @@ use crate::ids::MixHasher;
 
 /// Words of the two header words.
 pub const HEADER_WORDS: usize = 2;
-/// Distance between the virtual bases of the two semispaces; a space never grows past it.
-pub const SPACE_STRIDE: u64 = 1 << 36;
+/// Distance between the virtual bases of the two semispaces; a space never grows past it: 2⁴²
+/// bytes, 4 TiB, so that a heap's ceiling (`HeapConfig::ceiling_words`; ADR-032 E.8) may reach
+/// about 4 TiB, past any machine in sight (E.9, the owner's decision D94 question 12; 2³⁶ before
+/// it, which kept a heap below 32 GiB). It numbers oops and reserves nothing: a reference stays
+/// `base + 8 · index` (ADR-006 hook 10), and an image stores its saved base and is relocated at
+/// load, so the image format and the runtime layout are unchanged.
+pub const SPACE_STRIDE: u64 = 1 << 42;
+/// The shift that tells the two semispaces' references apart: `SPACE_STRIDE`'s, derived from the
+/// constant so that the two never disagree (ADR-032 E.9; `SharedHeap::locate`).
+pub(crate) const SPACE_SHIFT: u32 = SPACE_STRIDE.trailing_zeros();
 /// Words in an ordinary allocation chunk (TLAB) and in a copy chunk of the collector.
 pub const CHUNK_WORDS: usize = 1 << 16;
 /// Words in the first chunk opened for a transaction attempt; doubled on every refill up to
@@ -292,23 +300,37 @@ pub(crate) fn chunk_of(chunks: &[Chunk], index: usize) -> Option<usize> {
     (i > 0 && chunks[i - 1].contains(index)).then(|| i - 1)
 }
 
-/// A zeroed reservation of `n` words as atomics. `vec![0u64; n]` goes through the allocator's
-/// zeroed path, so the operating system backs the pages lazily; the words are then reinterpreted
-/// as atomics, which share the integer's layout.
-pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
-    let words: Box<[u64]> = vec![0u64; n].into_boxed_slice();
-    let len = words.len();
-    let raw: *mut u64 = Box::into_raw(words).cast::<u64>();
-    // SAFETY: `AtomicU64` has the same size and alignment as `u64` (the standard library
-    // documents the identical in-memory representation), `raw` came from a `Box<[u64]>` of
-    // `len` elements allocated by the global allocator, and the box is reconstructed exactly
-    // once with the same length, so ownership and deallocation stay with one `Box`.
-    unsafe {
-        Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-            raw.cast::<AtomicU64>(),
-            len,
-        ))
+/// A zeroed reservation of `n` words as atomics, or `None` when the system refuses it (ADR-032
+/// E.9, the review's minor finding 9): the allocator's zeroed path (`std::alloc::alloc_zeroed`),
+/// so the operating system backs the pages lazily, which answers null on a refusal where
+/// `vec![0; n]` aborts the process — a heap's ceiling may ask for more address space than a
+/// system grants (Linux's overcommit heuristic refuses a mapping larger than memory and swap).
+pub(crate) fn try_zeroed_words(n: usize) -> Option<Box<[AtomicU64]>> {
+    if n == 0 {
+        return Some(Box::new([]));
     }
+    let layout = std::alloc::Layout::array::<AtomicU64>(n).ok()?;
+    // SAFETY: the layout's size is not zero (`n > 0`, a word of 8 bytes).
+    let raw = unsafe { std::alloc::alloc_zeroed(layout) }.cast::<AtomicU64>();
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: `raw` is a fresh allocation of the global allocator for `Layout::array` of `n`
+    // atomics, zeroed — every bit pattern, zero among them, is a valid `AtomicU64` —, and the box
+    // takes it once with that length, so that its drop frees it with the same layout.
+    Some(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(raw, n)) })
+}
+
+/// [`try_zeroed_words`], a refusal being the process's out-of-memory report (`handle_alloc_error`),
+/// as `vec![0; n]`'s was: the reservations that cannot be refused for a reason the user chose
+/// (the loader's from-space is the image's own size; the tests').
+pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
+    try_zeroed_words(n).unwrap_or_else(|| {
+        std::alloc::handle_alloc_error(
+            std::alloc::Layout::array::<AtomicU64>(n)
+                .unwrap_or_else(|_| std::alloc::Layout::new::<AtomicU64>()),
+        )
+    })
 }
 
 pub(crate) use words::Words;
@@ -323,15 +345,15 @@ mod words {
     /// are touched.
     pub(crate) type Words = Box<[AtomicU64]>;
 
-    /// `n` words reserved.
-    pub(super) fn reserve(n: usize) -> Words {
-        super::zeroed_words(n)
+    /// `n` words reserved; `None` when the system refuses them (ADR-032 E.9).
+    pub(super) fn reserve(n: usize) -> Option<Words> {
+        super::try_zeroed_words(n)
     }
 
     /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, D62) in the
     /// measuring build `zeroed-semispaces` on Windows: the zeroed allocation [`reserve`] makes.
     #[cfg(windows)]
-    pub(super) fn zeroed(n: usize) -> Words {
+    pub(super) fn zeroed(n: usize) -> Option<Words> {
         reserve(n)
     }
 
@@ -358,7 +380,7 @@ mod words {
 /// system's commit limit at once; every build but the measuring one `zeroed-semispaces`.
 #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 mod words {
-    use std::alloc::{Layout, handle_alloc_error};
+    use std::alloc::Layout;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     use mt_platform::Reservation;
@@ -396,32 +418,33 @@ mod words {
         Layout::array::<u64>(n).unwrap_or_else(|_| Layout::new::<u64>())
     }
 
-    /// `n` words reserved, none committed. No address space left for them is the process's
-    /// out-of-memory report, as a zeroed allocation's failure is.
-    pub(super) fn reserve(n: usize) -> Words {
+    /// `n` words reserved, none committed; `None` when no address space is left for them
+    /// (ADR-032 E.9: the caller reports it, a usage error under `--heap-limit`).
+    pub(super) fn reserve(n: usize) -> Option<Words> {
         reserve_with_commit_limit(n, n)
     }
 
     /// `n` words reserved whose commits past `commit_limit` words are refused, as the system
-    /// refuses one at its commit limit (`Reservation::with_commit_limit`).
-    pub(super) fn reserve_with_commit_limit(n: usize, commit_limit: usize) -> Words {
+    /// refuses one at its commit limit (`Reservation::with_commit_limit`); `None` as above.
+    pub(super) fn reserve_with_commit_limit(n: usize, commit_limit: usize) -> Option<Words> {
         if n == 0 {
-            return Words::Plain(Box::new([]));
+            return Some(Words::Plain(Box::new([])));
         }
         match n
             .checked_mul(8)
             .map(|bytes| Reservation::with_commit_limit(bytes, commit_limit.saturating_mul(8)))
         {
-            Some(Ok(reservation)) => Words::Reserved(reservation),
-            _ => handle_alloc_error(layout(n)),
+            Some(Ok(reservation)) => Some(Words::Reserved(reservation)),
+            _ => None,
         }
     }
 
     /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, the owner's
     /// decision D62): a zeroed allocation, which the process heap commits when it makes it, in the
-    /// arm the loader's from-space takes — no commit ahead of a carve, the whole charge at once.
-    pub(super) fn zeroed(n: usize) -> Words {
-        Words::Plain(super::zeroed_words(n))
+    /// arm the loader's from-space takes — no commit ahead of a carve, the whole charge at once;
+    /// `None` when the system refuses it.
+    pub(super) fn zeroed(n: usize) -> Option<Words> {
+        super::try_zeroed_words(n).map(Words::Plain)
     }
 
     /// Words allocated already (the loader's from-space).
@@ -497,6 +520,24 @@ mod words {
         match words {
             Words::Reserved(reservation) => reservation.reset(),
             Words::Plain(_) => bump.store(0, Ordering::Release),
+        }
+    }
+
+    /// Decommits every committed page from word `from` on and answers the words decommitted
+    /// (ADR-032 E.3; `Space::give_back`); plain words — the loader's, the switch's — give nothing
+    /// back.
+    ///
+    /// # Safety
+    ///
+    /// `Reservation::decommit_from`'s contract: no slice lent over the words above `from` is
+    /// used, and no other thread commits or carves, until they are committed again.
+    pub(super) unsafe fn decommit(words: &Words, from: usize) -> usize {
+        match words {
+            // SAFETY: the caller keeps `decommit_from`'s contract.
+            Words::Reserved(reservation) => {
+                unsafe { reservation.decommit_from(from * 8) }.map_or(0, |bytes| bytes / 8)
+            }
+            Words::Plain(_) => 0,
         }
     }
 
@@ -624,33 +665,55 @@ pub struct Space {
 }
 
 impl Space {
+    /// A semispace of `max_words` words at `base`; a reservation the system refuses is the
+    /// process's out-of-memory report (the tests' spaces; the heap's go through
+    /// [`Space::try_new`]).
+    #[cfg(test)]
     pub(crate) fn new(base: u64, max_words: usize) -> Space {
+        Space::try_new(base, max_words).unwrap_or_else(|| {
+            std::alloc::handle_alloc_error(
+                std::alloc::Layout::array::<u64>(max_words)
+                    .unwrap_or_else(|_| std::alloc::Layout::new::<u64>()),
+            )
+        })
+    }
+
+    /// A semispace of `max_words` words at `base`, or `None` when the system refuses the
+    /// reservation (ADR-032 E.9, the review's minor finding 9: `SharedHeap::try_new` reports it,
+    /// never an abort).
+    pub(crate) fn try_new(base: u64, max_words: usize) -> Option<Space> {
         assert!(
             base != 0 && base & 7 == 0,
             "a space base is a non-zero multiple of 8"
         );
-        Space {
-            words: words::reserve(max_words),
+        Some(Space {
+            words: words::reserve(max_words)?,
             base,
             bump: AtomicUsize::new(0),
-        }
+        })
     }
 
     /// A space whose words are a zeroed allocation: the switch `HeapConfig::zeroed_semispaces`
     /// (ADR-027 B.2, the owner's decision D62; Windows only). The process heap commits the
     /// allocation when it makes it, the arm the loader's from-space takes, whose carves commit
-    /// nothing ahead.
+    /// nothing ahead. `None` when the system refuses it.
     #[cfg(windows)]
-    pub(crate) fn zeroed(base: u64, max_words: usize) -> Space {
+    pub(crate) fn try_zeroed(base: u64, max_words: usize) -> Option<Space> {
         assert!(
             base != 0 && base & 7 == 0,
             "a space base is a non-zero multiple of 8"
         );
-        Space {
-            words: words::zeroed(max_words),
+        Some(Space {
+            words: words::zeroed(max_words)?,
             base,
             bump: AtomicUsize::new(0),
-        }
+        })
+    }
+
+    /// [`Space::try_zeroed`] for the tests.
+    #[cfg(all(test, windows))]
+    pub(crate) fn zeroed(base: u64, max_words: usize) -> Space {
+        Space::try_zeroed(base, max_words).expect("the test's zeroed space")
     }
 
     /// A space over words that already hold objects (the loader's from-space).
@@ -702,6 +765,69 @@ impl Space {
         if let Err(asked) = words::commit(&self.words, end) {
             std::alloc::handle_alloc_error(words::layout(asked));
         }
+    }
+
+    /// Touches the pages of the words `from..to` (at most the reservation) for writing without
+    /// changing a value (ADR-032 F item 3; `crate::background`): a compare-and-swap of one word a
+    /// 4 KiB with its own value, which an x86-64 build cannot lower to a load as it lowers an
+    /// idempotent add. On Windows' reservation arm the words are committed first; `false` when the
+    /// system refuses that commit, nothing touched.
+    pub(crate) fn touch(&self, from: usize, to: usize) -> bool {
+        const PAGE_WORDS: usize = 4096 / 8;
+        let to = to.min(self.max_words());
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        if words::commit(&self.words, to).is_err() {
+            return false;
+        }
+        let words: &[AtomicU64] = &self.words;
+        for word in words[from.min(to)..to].iter().step_by(PAGE_WORDS) {
+            let value = word.load(Ordering::Relaxed);
+            let _ = word.compare_exchange(value, value, Ordering::Relaxed, Ordering::Relaxed);
+        }
+        true
+    }
+
+    /// Gives the pages wholly inside the words `from..to` back to the system (ADR-032 E.3;
+    /// `crate::background`) and answers the words given back: `mt_platform::give_back` off
+    /// Windows' reservation arm (`madvise`; nothing where no function answers, D.8's fallback),
+    /// on the arm the reservation's decommit of every page from `from` on
+    /// (`Reservation::decommit_from`), which lowers the committed prefix first.
+    ///
+    /// # Safety
+    ///
+    /// The words `from..` are the idle semispace's, above its bump pointer: until a carve or a
+    /// commit takes them again, no view of them is used, no other thread stores into them, carves
+    /// or commits this space (a store racing the call may be lost to zero off the arm; on the arm
+    /// a slice over decommitted pages would fault), and the space is not freed.
+    pub(crate) unsafe fn give_back(&self, from: usize, to: usize) -> usize {
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        {
+            let words: &[AtomicU64] = &self.words;
+            let to = to.min(words.len());
+            mt_platform::give_back(&words[from.min(to)..to]).map_or(0, |bytes| bytes / 8)
+        }
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        {
+            let _ = to;
+            // SAFETY: the caller's contract is `decommit_from`'s: no slice over the words above
+            // `from` is used and nothing commits or carves this space until they are committed
+            // again.
+            unsafe { words::decommit(&self.words, from) }
+        }
+    }
+
+    /// Takes back the given-back words `from..to` before they are used again
+    /// (`mt_platform::take_back`: macOS counts them in the footprint again; ADR-032 E.3). Values
+    /// do not change.
+    pub(crate) fn take_back(&self, from: usize, to: usize) {
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        {
+            let words: &[AtomicU64] = &self.words;
+            let to = to.min(words.len());
+            let _ = mt_platform::take_back(&words[from.min(to)..to]);
+        }
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let _ = (from, to);
     }
 
     /// Words handed out to chunks so far.
@@ -1050,6 +1176,13 @@ mod tests {
         s.reset();
         assert_eq!(s.top(), 0);
         assert_eq!(zeroed_words(5).len(), 5);
+        // ADR-032 E.9 (the review's minor finding 9): a reservation the system refuses answers
+        // `None` where `vec![0; n]` aborted — 2⁵⁸ bytes, past every address space —, and a
+        // layout past `isize` too.
+        assert!(try_zeroed_words(1 << 55).is_none());
+        assert!(try_zeroed_words(usize::MAX / 4).is_none());
+        assert!(Space::try_new(0x1000, 1 << 55).is_none());
+        assert_eq!(try_zeroed_words(0).map(|w| w.len()), Some(0));
     }
 
     /// ADR-027 B.1 (ii), ADR-026 B.1 (d) (Windows only): the carve exists twice — the space's own
@@ -1220,7 +1353,7 @@ mod tests {
     #[test]
     fn a_refused_commit_carves_nothing() {
         let s = Space {
-            words: words::reserve_with_commit_limit(1 << 20, 5000),
+            words: words::reserve_with_commit_limit(1 << 20, 5000).unwrap(),
             base: 0x1000,
             bump: AtomicUsize::new(0),
         };

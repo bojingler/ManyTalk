@@ -148,6 +148,18 @@ from 0.1.0 on.
   `gc-census` counts the method lookups that fill the cache apart from execution's loads. A panic
   inside a copy with helpers aborts the process with a message naming it, where it would have
   hung the collection.
+- The heap rule and its ceiling (ADR-032 E, F item 3; the owner's decisions D92 and D94; slice
+  WS-R1P.3): each collection places the next as a budget above the copy's top that keeps pauses
+  near 2.5 % of the time, at least twice the live words, shrinking after four quiet intervals by
+  at most half; requested collections never grow it; under the reference executor it reads
+  interpreter steps instead of time, so a seed's collection points repeat. `--heap-limit SIZE` is
+  now the heap's ceiling over both semispaces, by default a quarter of physical memory, any size
+  below 4096G; the old hold is `--heap-fixed SIZE`, counted from the copy's top; both together are
+  a usage error, and under Windows' `--zeroed-semispaces` the ceiling is at most 2 GiB. A ceiling
+  the system refuses to reserve is a usage error (a refused default is halved), never an abort.
+  Between collections one copy thread touches the idle semispace ahead of the next copy and gives
+  its pages back after a shrink. The semispaces lie 4 TiB apart (`SPACE_STRIDE` 2⁴²); the image
+  format and the runtime layout are unchanged.
 
 ### Fixed
 

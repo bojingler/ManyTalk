@@ -53,13 +53,23 @@ pub enum ImageError {
     Corrupt(&'static str),
     /// Saving while an attempt is open or undecided (assumption A7: saves happen at quiescence).
     AttemptOpen(AttemptId),
-    /// The heap limit leaves the image no room (ADR-031 J.2): the words it occupies once
-    /// loaded (or, when it does not even fit the reservation, as saved).
+    /// The ceiling or the fixed heap leaves the image no room (ADR-031 J.2, ADR-032 E.8): what
+    /// the image needs in the option's unit — the heap's memory over both semispaces for a ceiling
+    /// (`--heap-limit`), a semispace's words for a fixed heap (`--heap-fixed`) — once loaded (or,
+    /// when it does not even fit the reservation, as saved).
     BelowHeapLimit {
-        /// The heap limit in words.
-        limit_words: usize,
-        /// The words the image needs.
-        image_words: usize,
+        /// The ceiling or the fixed heap, in bytes.
+        limit_bytes: u64,
+        /// The bytes the image needs in the same unit.
+        image_bytes: u64,
+        /// Whether the bound was a fixed heap (`--heap-fixed`) rather than a ceiling.
+        fixed: bool,
+    },
+    /// The system refused the heap's reservation (ADR-032 E.9, the review's minor finding 9):
+    /// `manytalk` reports it as a usage error under `--heap-limit` and halves its default ceiling.
+    ReservationRefused {
+        /// The bytes both semispaces asked for.
+        bytes: u64,
     },
 }
 
@@ -72,13 +82,17 @@ impl std::fmt::Display for ImageError {
             ImageError::Corrupt(what) => write!(f, "corrupt image: {what}"),
             ImageError::AttemptOpen(a) => write!(f, "cannot save: attempt {} is open", a.0),
             ImageError::BelowHeapLimit {
-                limit_words,
-                image_words,
+                limit_bytes,
+                image_bytes,
+                fixed,
             } => write!(
                 f,
-                "the heap limit of {} bytes is below what the image needs: {} bytes",
-                limit_words * 8,
-                image_words * 8
+                "the {} of {limit_bytes} bytes is below what the image needs: {image_bytes} bytes",
+                if *fixed { "fixed heap" } else { "heap limit" }
+            ),
+            ImageError::ReservationRefused { bytes } => write!(
+                f,
+                "the system refused to reserve {bytes} bytes for the heap's two semispaces"
             ),
         }
     }
@@ -324,13 +338,16 @@ impl Heap {
     }
 
     /// [`Heap::load`] into a heap made as `config` says — its base, reservation, initial
-    /// threshold and heap limit ([`HeapConfig::limit_words`]; ADR-031 J.2) and, on Windows, its
-    /// semispaces' kind (`HeapConfig::zeroed_semispaces`; ADR-027 B.2, the owner's decision
-    /// D62) —, the hash salt, the ID key and the worker slots being the image's. Every session
-    /// opens through it ([`HeapConfig::default`] without an option).
+    /// threshold, ceiling or fixed heap ([`HeapConfig::ceiling_words`],
+    /// [`HeapConfig::fixed_words`]; ADR-032 E.8), rule clock and, on Windows, its semispaces' kind
+    /// (`HeapConfig::zeroed_semispaces`; ADR-027 B.2, the owner's decision D62) —, the hash salt,
+    /// the ID key and the worker slots being the image's. Every session opens through it.
     ///
-    /// The threshold is `max(capacity, top × 2)` capped by the reservation, or under a heap limit
-    /// the limit, and an image the limit leaves no room is [`ImageError::BelowHeapLimit`].
+    /// The logical threshold is today's (ADR-032 E.5), `max(capacity, 2 × the image's live
+    /// words)` at most the threshold's bound (half the ceiling, or the reservation), placed above
+    /// the copy's top; under a fixed heap the fixed heap. An image the bound leaves no room is
+    /// [`ImageError::BelowHeapLimit`]; a reservation the system refuses is
+    /// [`ImageError::ReservationRefused`].
     pub fn load_configured(bytes: &[u8], config: HeapConfig) -> Result<LoadedImage, ImageError> {
         let base = config.base;
         assert!(
@@ -518,15 +535,15 @@ impl Heap {
             ..config
         };
         if used >= config.max_words {
-            return Err(match config.limit_words {
-                Some(limit_words) => ImageError::BelowHeapLimit {
-                    limit_words,
-                    image_words: used,
-                },
+            return Err(match below(&config, used) {
+                Some(error) => error,
                 None => ImageError::Corrupt("heap larger than the reservation"),
             });
         }
-        let shared = SharedHeap::new(config);
+        let shared =
+            SharedHeap::try_new(config).map_err(|refused| ImageError::ReservationRefused {
+                bytes: refused.bytes,
+            })?;
         shared.set_nil(nil);
         shared.set_image_root(image_root);
         for (_, record) in classes.iter() {
@@ -573,22 +590,25 @@ impl Heap {
         let top = shared.active_space().top();
         // ADR-032 C.3: the image's live words, exactly, and the copy's chunk tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
-        // ADR-031 J.2: the limit is the threshold from the start, and must leave the image room.
-        let capacity = match shared.config.limit_words {
-            Some(limit_words) if top >= limit_words => {
-                return Err(ImageError::BelowHeapLimit {
-                    limit_words,
-                    image_words: top,
-                });
-            }
-            Some(limit_words) => limit_words,
-            None => shared
-                .capacity_words()
-                .max(live * 2)
-                .min(shared.config.max_words),
+        // ADR-032 E.5, E.8: today's threshold after the load, at most the bound; a fixed heap is
+        // the logical threshold from the start. The bound must leave the image room.
+        let bound = shared.config.bound_words();
+        if shared.config.held() && top >= bound {
+            return Err(below(&shared.config, top).expect("a held heap"));
+        }
+        let capacity = match shared.config.fixed_words {
+            Some(fixed) => fixed,
+            None => shared.capacity_words().max(live * 2).min(bound),
         };
         shared.place_threshold(capacity, top.saturating_sub(live));
         shared.live.store(live, Ordering::Release);
+        shared.rule.loaded(
+            &shared.config,
+            capacity,
+            live,
+            top,
+            shared.active.load(Ordering::Acquire),
+        );
         let mut heap = shared.attach(WorkerId(0));
         heap.state = WorkerState::restore(streams[0]);
         Ok(LoadedImage {
@@ -596,6 +616,26 @@ impl Heap {
             roots: persisted.oops,
             meta,
         })
+    }
+}
+
+/// The usage error of a ceiling or a fixed heap that leaves an image of `words` words no room
+/// (ADR-031 J.2, ADR-032 E.8), in the option's unit: a ceiling counts both semispaces, so the image
+/// needs twice its words there; `None` for a heap with neither.
+fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
+    let bytes = |words: usize| (words as u64).saturating_mul(8);
+    match (config.fixed_words, config.ceiling_words) {
+        (Some(fixed), _) => Some(ImageError::BelowHeapLimit {
+            limit_bytes: bytes(fixed),
+            image_bytes: bytes(words),
+            fixed: true,
+        }),
+        (None, Some(ceiling)) => Some(ImageError::BelowHeapLimit {
+            limit_bytes: bytes(ceiling),
+            image_bytes: bytes(words).saturating_mul(2),
+            fixed: false,
+        }),
+        (None, None) => None,
     }
 }
 

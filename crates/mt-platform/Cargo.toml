@@ -5,13 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Windows' foreign calls behind safe wrappers: entropy, a handle's file type, a socket's readability, reserved virtual memory, a high-resolution timer"
+description = "The platforms' foreign calls behind safe wrappers: physical memory; on Windows entropy, a handle's file type, a socket's readability, reserved virtual memory, a high-resolution timer"
 
 [lints]
 workspace = true
 
-# ADR-007 (as amended by the owner's decision D52): std only, the foreign functions declared by
-# hand with `extern "system"`; no `windows-sys`, no normal dependency.
+# ADR-007 (as amended by the owner's decisions D52 and D94): std only, the foreign functions
+# declared by hand with `extern "system"` (Windows) or `extern "C"` (macOS, Linux); no
+# `windows-sys`, no `libc`, no normal dependency.
 [dependencies]
 
 [features]

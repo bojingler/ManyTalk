@@ -350,12 +350,25 @@ fn the_parallel_copy_copies_what_the_oracle_copies_at_every_thread_count() {
 /// objects of varied size, weak objects and an attempt label part of the time; answers, per
 /// collection, the allocation it fell at and what it did.
 fn workload(threads: u32) -> Vec<(usize, Collection)> {
+    workload_under(
+        HeapConfig {
+            initial_words: 1 << 15,
+            max_words: 1 << 26,
+            ..HeapConfig::default()
+        },
+        threads,
+        0,
+    )
+}
+
+/// [`workload`] on a heap made as `base` says, copied by `threads` threads, `steps` interpreter
+/// steps added to the rule's clock before each allocation (ADR-032 E.7: what the reference
+/// executor adds at its quanta's ends).
+fn workload_under(base: HeapConfig, threads: u32, steps: u64) -> Vec<(usize, Collection)> {
     let mut heap = Heap::new(HeapConfig {
-        initial_words: 1 << 15,
-        max_words: 1 << 26,
         copy_threads: threads,
         copy_threads_at_live_words: 0,
-        ..HeapConfig::default()
+        ..base
     });
     let c = classes(&heap);
     let w = heap.worker();
@@ -375,6 +388,7 @@ fn workload(threads: u32) -> Vec<(usize, Collection)> {
             heap.end_attempt(w, AttemptId(100 + (k - 4000) as u64))
                 .unwrap();
         }
+        heap.add_steps(steps);
         let request = match rng.next(10) {
             0 => AllocRequest::new(c.weak, Format::Weak, 2).with_tag(Tag(0)),
             1 => AllocRequest::bytes(c.bytes, rng.next(2000) as usize),
@@ -405,6 +419,42 @@ fn collections_fall_at_the_same_allocations_at_every_thread_count() {
     assert!(oracle.len() >= 8, "the workload collects: {}", oracle.len());
     for threads in COUNTS {
         assert_eq!(workload(threads), oracle, "{threads} threads");
+    }
+}
+
+/// ADR-032 C.3, E.7, E.8 (slice WS-R1P.3; G.4's determinism under the rule and under
+/// `--heap-fixed`): under the heap rule on counts — steps for time, κ for the pause — and under a
+/// fixed heap counted from the copy's top, collections fall at the same allocations at every
+/// thread count and under the oracle, and do the same at each; the rule's budget there passes the
+/// floor (an allocation-heavy loop on a small live heap, E.6), so B* itself is compared.
+#[test]
+fn collections_fall_at_the_same_allocations_under_the_rule_and_the_fixed_heap() {
+    let rule = HeapConfig {
+        clock: crate::RuleClock::Steps,
+        initial_words: 1 << 13,
+        ..HeapConfig::with_ceiling(1 << 22)
+    };
+    let fixed = HeapConfig::fixed(1 << 17);
+    for (what, base, steps) in [("the rule", rule, 30), ("the fixed heap", fixed, 0)] {
+        let oracle = workload_under(base, ORACLE, steps);
+        assert!(oracle.len() >= 8, "{what} collects: {}", oracle.len());
+        if what == "the rule" {
+            // E.2: B* passes the floor (twice the live words) on this allocation-heavy loop.
+            let (_, last) = oracle.last().unwrap();
+            assert!(
+                last.capacity as u64 > 3 * last.live,
+                "{what}: {} against {} live",
+                last.capacity,
+                last.live
+            );
+        }
+        for threads in COUNTS {
+            assert_eq!(
+                workload_under(base, threads, steps),
+                oracle,
+                "{what}, {threads} threads"
+            );
+        }
     }
 }
 

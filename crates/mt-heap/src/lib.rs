@@ -107,6 +107,7 @@
 #![allow(unsafe_code)]
 
 mod alloc;
+mod background;
 pub mod census;
 mod classes;
 // ADR-032 A.2 (slice WS-R1P.1): the serial copy, the tests' oracle, compiled for the tests, the
@@ -132,6 +133,7 @@ pub mod guard;
 mod handshake;
 mod ids;
 mod image;
+pub mod rule;
 mod space;
 pub mod weak;
 
@@ -153,6 +155,7 @@ pub use gc_par::MAX_COPY_THREADS;
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
+pub use rule::RuleClock;
 pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
     NESTED_CHUNK_WORDS, SPACE_STRIDE,
@@ -169,7 +172,7 @@ use mt_core::{
 use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
-use crate::space::{ChunkTable, Shape, Space, View};
+use crate::space::{ChunkTable, SPACE_SHIFT, Shape, Space, View};
 
 /// Whether this build compiles the serial copy as the collector's oracle (ADR-032 A.2): the
 /// measuring feature `copier-oracle` (never shipped), where `HeapConfig::copy_threads` 0 selects it
@@ -233,18 +236,34 @@ pub struct HeapConfig {
     /// elsewhere a semispace is a zeroed allocation mapped lazily already.
     #[cfg(windows)]
     pub zeroed_semispaces: bool,
-    /// The heap limit in words (`manytalk --heap-limit SIZE`; ADR-031 J.2, slice WS-K15), `None`
-    /// by default: what allocation may occupy of a semispace, and with it the GC threshold, from
-    /// the start and for good. It is neither the reservation ([`HeapConfig::limited`] reserves
-    /// twice it, as a copy's chunk tails may exceed the live data) nor a target live size. Read
-    /// where the allocator's slow path and the threshold rule read
-    /// [`max_words`](Self::max_words) (`SharedHeap::allocation_bound`); under it every branch of
-    /// the rule leaves the threshold at the limit, whatever the worker count, and a request that
-    /// still does not fit after a collection is [`AllocError::OutOfMemory`]. The copy spends
-    /// its chunk tails from a budget (`Copier::tail_budget`), so that no limit can make it
-    /// overrun the to-space. Set one through [`HeapConfig::limited`], which keeps
-    /// [`initial_words`](Self::initial_words) and the reservation consistent with it.
-    pub limit_words: Option<usize>,
+    /// The ceiling in words (ADR-032 E.8, the owner's decisions D92 and D94; `manytalk
+    /// --heap-limit SIZE`, by default a quarter of physical memory): the heap's memory over both
+    /// semispaces, so that the threshold's bound — what the live words and the budget above them
+    /// may reach — is half of it, the rule adapting below it ([`RuleClock`]; E.2). `None` (the
+    /// library's default): the reservation bounds the threshold. At the bound a request that does
+    /// not fit after a collection is [`AllocError::OutOfMemory`], counted from the copy's top: the
+    /// bound less the live words may be carved above it (ADR-032 C.3). Set it through
+    /// [`HeapConfig::with_ceiling`], which reserves the ceiling per semispace (twice the bound,
+    /// room for the copy's tails, E.9); the copy spends its tails from a budget, so that no
+    /// interleaving overruns the to-space.
+    pub ceiling_words: Option<usize>,
+    /// The fixed heap in words (`manytalk --heap-fixed SIZE`; ADR-032 E.8 — ADR-031 J.2's hold of
+    /// slice WS-K15, `--heap-limit` until slice WS-R1P.3): the rule inert, the threshold held as a
+    /// budget of SIZE less the live words above the copy's top, and out of memory once the live
+    /// words and the words carved since reach SIZE (C.3), so that its collections fall at the same
+    /// words at any copy-thread count. Set it through [`HeapConfig::fixed`], which keeps
+    /// [`initial_words`](Self::initial_words) at it and reserves twice it. Never with a ceiling.
+    pub fixed_words: Option<usize>,
+    /// How the heap rule reads time (ADR-032 E.2, E.7; [`RuleClock`]): `Off` by default — the floor
+    /// and the bound alone, so that a heap no executor runs (a test's, the image builder's)
+    /// collects where its allocations put it —; `manytalk`'s session sets the wall clock under the
+    /// parallel executor and counts (steps and κ) under the reference executor.
+    pub clock: RuleClock,
+    /// Whether the heap works on its idle semispace between rounds (ADR-032 E.3, F item 3;
+    /// `crate::background`): its pages touched ahead of the next copy and given back after the heap
+    /// shrank, by one copy thread outside every pause. `false` by default (the library's heaps);
+    /// `manytalk`'s session sets it.
+    pub pages: bool,
     /// The threads a collection copies with, the leader included (ADR-032 B, D.6; slice WS-R1P.1):
     /// the stopped workers take its seats first, then the heap's copy threads. 1 by default —
     /// the copy's one-thread setting, no helper —; `manytalk`'s session fills it from
@@ -264,17 +283,49 @@ pub struct HeapConfig {
 }
 
 impl HeapConfig {
-    /// The default heap held at `limit_words` words (ADR-031 J.2): the limit set, the initial
-    /// threshold at it and the reservation twice it. `2 * limit_words * 8` must stay below
-    /// [`SPACE_STRIDE`], which [`SharedHeap::new`] asserts and `manytalk`'s parser refuses as a
-    /// usage error first.
-    pub fn limited(limit_words: usize) -> HeapConfig {
+    /// The default heap under a ceiling of `ceiling_words` words over both semispaces (ADR-032
+    /// E.8, E.9): the threshold's bound half of it, each semispace reserving the ceiling — twice
+    /// the bound, room for the copy's tails —, the initial threshold the default's at most the
+    /// bound. `ceiling_words * 8` must stay below [`SPACE_STRIDE`], which [`SharedHeap::new`]
+    /// asserts and `manytalk`'s parser refuses as a usage error first.
+    pub fn with_ceiling(ceiling_words: usize) -> HeapConfig {
+        let default = HeapConfig::default();
         HeapConfig {
-            initial_words: limit_words,
-            max_words: limit_words.saturating_mul(2),
-            limit_words: Some(limit_words),
+            initial_words: default.initial_words.min(ceiling_words / 2),
+            max_words: ceiling_words,
+            ceiling_words: Some(ceiling_words),
+            ..default
+        }
+    }
+
+    /// The default heap held at `fixed_words` words (ADR-032 E.8's `--heap-fixed`, ADR-031 J.2's
+    /// hold): the hold set, the initial threshold at it and the reservation twice it.
+    /// `2 * fixed_words * 8` must stay below [`SPACE_STRIDE`], which [`SharedHeap::new`] asserts
+    /// and `manytalk`'s parser refuses as a usage error first.
+    pub fn fixed(fixed_words: usize) -> HeapConfig {
+        HeapConfig {
+            initial_words: fixed_words,
+            max_words: fixed_words.saturating_mul(2),
+            fixed_words: Some(fixed_words),
             ..HeapConfig::default()
         }
+    }
+
+    /// The threshold's bound in words (ADR-032 E.8): the fixed heap, half the ceiling, or the
+    /// reservation.
+    pub fn bound_words(&self) -> usize {
+        match (self.fixed_words, self.ceiling_words) {
+            (Some(fixed), _) => fixed,
+            (None, Some(ceiling)) => ceiling / 2,
+            (None, None) => self.max_words,
+        }
+        .min(self.max_words)
+    }
+
+    /// Whether a fixed heap or a ceiling bounds allocation below the reservation (the copy's tails
+    /// then come from a budget; ADR-031 J.2's form).
+    pub(crate) fn held(&self) -> bool {
+        self.fixed_words.is_some() || self.ceiling_words.is_some()
     }
 }
 
@@ -293,7 +344,10 @@ impl Default for HeapConfig {
             gc_stress: false,
             #[cfg(windows)]
             zeroed_semispaces: false,
-            limit_words: None,
+            ceiling_words: None,
+            fixed_words: None,
+            clock: RuleClock::Off,
+            pages: false,
             copy_threads: 1,
             copy_threads_at_live_words: COPY_THREADS_AT_LIVE_WORDS,
         }
@@ -324,6 +378,26 @@ impl std::fmt::Display for CompletionError {
 }
 
 impl std::error::Error for CompletionError {}
+
+/// The system refused a heap's reservation (ADR-032 E.9, the review's minor finding 9;
+/// [`SharedHeap::try_new`]): `bytes`, both semispaces together, were asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReservationRefused {
+    /// The bytes of address space the two semispaces asked for.
+    pub bytes: u64,
+}
+
+impl std::fmt::Display for ReservationRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the system refused to reserve {} bytes for the heap's two semispaces",
+            self.bytes
+        )
+    }
+}
+
+impl std::error::Error for ReservationRefused {}
 
 /// Where failed allocations are injected: the `remaining`-th next allocation of `class` fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,9 +440,10 @@ pub struct SharedHeap {
     handshake: Handshake,
     collections: AtomicU64,
     stats: Mutex<GcStats>,
-    /// When the last collection ended (the leader's clock), for the threshold's time-based
-    /// growth under several workers (`collect_world`).
-    last_collection_end: Mutex<Option<std::time::Instant>>,
+    /// The heap rule's state and the step counter (ADR-032 E; slice WS-R1P.3), boxed: inline it
+    /// would move the fields the allocation path loads with acquire (`active`, `threshold`) past
+    /// the reach of a load's offset, as `copiers` would (`gc::RuleCell`).
+    rule: Box<gc::RuleCell>,
     /// The symbol-table lock: see [`SharedHeap::symbols_lock`].
     symbols: Mutex<()>,
     /// Collect at every n-th allocation of each worker (0 = never; `gc_stress` is n = 1).
@@ -387,6 +462,14 @@ pub struct SharedHeap {
     /// (ADR-032 A.1: nothing added on the mutator's path; slice WS-R1P.1's notes).
     copiers: Box<gc_par::CopyThreads>,
     config: HeapConfig,
+}
+
+impl Drop for SharedHeap {
+    fn drop(&mut self) {
+        // ADR-032 E.3, F item 3: the work between rounds reads the spaces through a pointer; it
+        // stops before they are freed (the fields drop after this).
+        self.copiers.background().cancel_and_join();
+    }
 }
 
 /// A pointer object's oop slots and identity hash in one lookup ([`SharedHeap::pointer_body`]).
@@ -415,39 +498,68 @@ impl SharedHeap {
     /// # Panics
     ///
     /// Panics when `config.base` is zero or misaligned, when `max_words · 8` reaches
-    /// [`SPACE_STRIDE`], when `limit_words` exceeds `max_words`, or when `workers` is zero.
+    /// [`SPACE_STRIDE`], when the fixed heap or half the ceiling exceeds `max_words`, when both are
+    /// set, or when `workers` is zero; a reservation the system refuses is the process's
+    /// out-of-memory report (`std::alloc::handle_alloc_error`), as before. [`SharedHeap::try_new`]
+    /// answers the refusal instead.
     pub fn new(config: HeapConfig) -> Arc<SharedHeap> {
+        SharedHeap::try_new(config).unwrap_or_else(|_| {
+            std::alloc::handle_alloc_error(
+                std::alloc::Layout::array::<u64>(config.max_words)
+                    .unwrap_or_else(|_| std::alloc::Layout::new::<u64>()),
+            )
+        })
+    }
+
+    /// [`SharedHeap::new`], a reservation the system refuses answered as [`ReservationRefused`]
+    /// (ADR-032 E.9, the review's minor finding 9: a heap's ceiling may ask for more address space
+    /// than a system grants; `manytalk` makes it a usage error under `--heap-limit` and halves its
+    /// default ceiling).
+    ///
+    /// # Panics
+    ///
+    /// As [`SharedHeap::new`], but for the refusal.
+    pub fn try_new(config: HeapConfig) -> Result<Arc<SharedHeap>, ReservationRefused> {
         assert!(
             (config.max_words as u64).saturating_mul(8) < SPACE_STRIDE,
             "a semispace must fit below SPACE_STRIDE"
         );
         assert!(
             config
-                .limit_words
-                .is_none_or(|limit| limit <= config.max_words),
-            "a heap limit must fit the reservation"
+                .fixed_words
+                .is_none_or(|fixed| fixed <= config.max_words)
+                && config
+                    .ceiling_words
+                    .is_none_or(|ceiling| ceiling / 2 <= config.max_words),
+            "a fixed heap and half a ceiling must fit the reservation"
+        );
+        assert!(
+            config.fixed_words.is_none() || config.ceiling_words.is_none(),
+            "a fixed heap or a ceiling, not both"
         );
         assert!(config.workers > 0, "at least one worker");
+        let refused = ReservationRefused {
+            bytes: (config.max_words as u64).saturating_mul(16),
+        };
         // ADR-027 B.2, D62: on Windows the switch's zeroed semispaces, or the reservation.
         #[cfg(windows)]
         let space = |base| {
             if config.zeroed_semispaces {
-                Space::zeroed(base, config.max_words)
+                Space::try_zeroed(base, config.max_words)
             } else {
-                Space::new(base, config.max_words)
+                Space::try_new(base, config.max_words)
             }
         };
+        #[cfg(not(windows))]
+        let space = |base| Space::try_new(base, config.max_words);
+        let first = space(config.base).ok_or(refused)?;
+        let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
+        let initial = config.initial_words.min(config.bound_words());
         let heap = SharedHeap {
-            #[cfg(not(windows))]
-            spaces: [
-                Space::new(config.base, config.max_words),
-                Space::new(config.base + SPACE_STRIDE, config.max_words),
-            ],
-            #[cfg(windows)]
-            spaces: [space(config.base), space(config.base + SPACE_STRIDE)],
+            spaces: [first, second],
             active: AtomicUsize::new(0),
-            threshold: AtomicUsize::new(config.initial_words.min(config.max_words)),
-            capacity: AtomicUsize::new(config.initial_words.min(config.max_words)),
+            threshold: AtomicUsize::new(initial),
+            capacity: AtomicUsize::new(initial),
             live: AtomicUsize::new(0),
             chunks: Mutex::new(ChunkTable::default()),
             open_attempts: Mutex::new(HashMap::new()),
@@ -466,7 +578,7 @@ impl SharedHeap {
             handshake: Handshake::new(),
             collections: AtomicU64::new(0),
             stats: Mutex::new(GcStats::default()),
-            last_collection_end: Mutex::new(None),
+            rule: Box::new(gc::RuleCell::new(&config, initial, 0)),
             symbols: Mutex::new(()),
             stress_every: std::sync::atomic::AtomicU32::new(u32::from(config.gc_stress)),
             fault_armed: AtomicBool::new(false),
@@ -481,7 +593,7 @@ impl SharedHeap {
         if config.copy_threads_at_live_words == 0 {
             heap.ensure_copy_threads(0);
         }
-        Arc::new(heap)
+        Ok(Arc::new(heap))
     }
 
     /// Touches every lock once so that its lazy initialisation never happens inside a
@@ -493,7 +605,7 @@ impl SharedHeap {
         drop(lock(&self.spare_ids));
         drop(lock(&self.idgen));
         drop(lock(&self.stats));
-        drop(lock(&self.last_collection_end));
+        self.rule.warm_locks();
         drop(lock(&self.symbols));
         drop(lock(&self.fault));
         drop(lock(&self.census));
@@ -509,6 +621,13 @@ impl SharedHeap {
     /// B.4): the seats of [`collection_threads`](Self::collection_threads) the stopped workers
     /// leave, at most the threads that exist.
     fn copy_threads_wanted(&self, cause: Cause, others: usize) -> usize {
+        // Windows' reservation arm copies serially until slice WS-R1P.2: its copy threads, when
+        // the work between rounds created one (`crate::background`), take no seat.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let _ = (cause, others);
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        return 0;
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         self.collection_threads(cause)
             .saturating_sub(1)
             .saturating_sub(others)
@@ -538,11 +657,30 @@ impl SharedHeap {
         self.copiers.slot().help()
     }
 
-    /// What allocation may occupy of a semispace: the heap limit (ADR-031 J.2) or, without one,
-    /// the reservation. The slow path after a collection and the threshold rule read it.
+    /// The index in the active semispace allocation may reach after a collection (ADR-032 C.3,
+    /// E.8): the copy's top plus the threshold's bound less the live words under a ceiling or a
+    /// fixed heap — out of memory then falls when the live words and the words carved since reach
+    /// the bound, whatever the copy's tails —, the reservation otherwise. The slow path after a
+    /// collection reads it.
     #[inline]
     pub(crate) fn allocation_bound(&self) -> usize {
-        self.config.limit_words.unwrap_or(self.config.max_words)
+        self.rule.allocation_bound()
+    }
+
+    /// Adds `steps` interpreter steps to the heap rule's clock (ADR-032 E.7): the reference
+    /// executor's quantum end, once a quantum, never per step. Nothing unless the heap's
+    /// [`HeapConfig::clock`] is [`RuleClock::Steps`].
+    #[inline]
+    pub fn add_steps(&self, steps: u64) {
+        if self.config.clock == RuleClock::Steps {
+            self.rule.add_steps(steps);
+        }
+    }
+
+    /// The work between rounds so far (ADR-032 E.3, F item 3; `crate::background`): tasks
+    /// begun, words touched ahead and words given back.
+    pub fn pages_counts(&self) -> (u64, u64, u64) {
+        self.copiers.background().counts()
     }
 
     /// Registers the runtime's part in every later collection (ADR-022 J row 5; [`census`]): from
@@ -843,7 +981,7 @@ impl SharedHeap {
             "{oop:?} is not a reference into the heap at {base:#x}"
         );
         let off = addr - base;
-        let which = ((off >> 36) & 1) as usize;
+        let which = ((off >> SPACE_SHIFT) & 1) as usize;
         debug_assert_eq!(
             which,
             self.active.load(Ordering::Relaxed),
@@ -1628,6 +1766,12 @@ impl Heap {
             return false;
         }
         self.lead_backoff.reset();
+        // ADR-032 E.3, F item 3 (the review's finding M2): the work between rounds on the idle
+        // semispace — the next copy's to-space — stops at its slice's end before a collection's
+        // round opens; the workers run meanwhile.
+        if kind == RoundKind::Collect {
+            self.shared.copiers.background().cancel_and_join();
+        }
         let slots = self.shared.slots();
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
         // ADR-032 B.4: a collection wakes the copy threads its seats need beyond the stopped
@@ -1654,6 +1798,9 @@ impl Heap {
         drop(round);
         f(self, roots);
         self.refresh();
+        // ADR-032 E.3, F item 3: the collection's work between rounds is posted before the round
+        // closes, so that the next leader's cancellation, which follows the close, sees it.
+        let posted = kind == RoundKind::Collect && self.shared.post_pages();
         let stopped = others.len();
         self.shared.handshake.close(epoch, &others);
         // ADR-032 B.4: once a collection's live words pass the mark, the copy threads are created,
@@ -1663,6 +1810,10 @@ impl Heap {
                 >= self.shared.config.copy_threads_at_live_words
         {
             self.shared.ensure_copy_threads(stopped);
+        }
+        // Copy thread 0 runs it after the release, created now when none exists (B.4).
+        if posted {
+            self.shared.copiers.start_background();
         }
         true
     }
@@ -1892,14 +2043,16 @@ mod tests {
         assert!(!heap.in_progress());
     }
 
+    /// ADR-032 E.4, E.6: requested collections back to back never grow the threshold, and full
+    /// ones of a heap where nothing survives keep the initial threshold under the wall clock at two
+    /// workers — `busy`'s doubling by time and its cap per worker are gone (E.6 (2), (3)).
     #[test]
-    fn the_threshold_grows_by_time_only_under_pressure_and_at_most_one_budget_per_worker() {
-        // Two workers attached: the time-based rule of `collect_world` applies. Worker 1 idles
-        // (held around every round) while worker 0 collects.
+    fn requested_collections_never_grow_the_threshold_and_busy_is_gone() {
         let heap = Heap::new(HeapConfig {
             initial_words: 1 << 12,
             max_words: 1 << 16,
             workers: 2,
+            clock: RuleClock::Wall,
             ..HeapConfig::default()
         });
         let class = heap.classes_mut().define(record()).unwrap();
@@ -1918,71 +2071,67 @@ mod tests {
         };
         let mut heap = heap;
         let mut mine = RootSet::new();
-        // Requested collections back to back say nothing about the allocation rate.
         for _ in 0..8 {
             heap.collect(&mut [&mut mine]);
         }
         assert_eq!(heap.capacity_words(), 1 << 12);
-        // Collections forced by a full space, back to back (nothing survives): the threshold
-        // may double by time, but never beyond the initial threshold per worker.
-        let budget = (1 << 12) * heap.shared().worker_count() as usize;
+        // Full collections back to back, nothing surviving: L is 0, so B* is 0 and the floor is
+        // the initial threshold, however short the mutators' time against the pause.
         let before = heap.stats().collections;
         while heap.stats().collections < before + 8 {
             heap_alloc(&mut heap, &mut mine, class);
         }
-        assert!(heap.capacity_words() <= budget);
+        assert_eq!(heap.capacity_words(), 1 << 12);
         done.store(true, Ordering::Release);
         worker.join().unwrap();
     }
 
-    /// ADR-031 J.2: under a heap limit every branch of the threshold rule leaves the threshold at
-    /// the limit, whatever the worker count and `busy`; without one the rule is today's.
+    /// ADR-032 E.2 (the floor) and E.6 (1): the floor reads the live words, not the top, and is
+    /// not today's doubling. With 3 000 of a 4 096-word threshold's words surviving, the budget
+    /// stays the initial 4 096 (the floor, 3 000, is smaller and a smaller budget waits, E.3): a
+    /// threshold of 7 096 words where today's rule doubled to 8 192; with 6 000 surviving the
+    /// floor wins, a threshold of twice the live words, 12 000, where today's rule gave 14 192 —
+    /// at one and at fifteen copying threads alike.
     #[test]
-    fn the_threshold_rule_is_inert_under_a_heap_limit() {
-        let limit = 1 << 12;
-        let limited = Heap::new(HeapConfig::limited(limit));
-        for workers in [1, 15] {
-            for busy in [false, true] {
-                for used in [0, limit / 4, limit / 2, limit / 2 + 1, limit, 2 * limit] {
-                    assert_eq!(
-                        limited.shared().threshold_after(limit, used, busy, workers),
-                        limit,
-                        "used {used}, busy {busy}, {workers} workers"
-                    );
-                }
+    fn the_floor_is_twice_the_live_words() {
+        for threads in [1, 15] {
+            let mut heap = Heap::new(HeapConfig {
+                initial_words: 1 << 12,
+                max_words: 1 << 16,
+                copy_threads: threads,
+                copy_threads_at_live_words: 0,
+                ..HeapConfig::default()
+            });
+            let class = heap.classes_mut().define(record()).unwrap();
+            let mut roots = RootSet::new();
+            for _ in 0..1000 {
+                let o = heap_alloc(&mut heap, &mut roots, class);
+                roots.push(o);
             }
+            heap.collect(&mut [&mut roots]);
+            assert_eq!(heap.stats().last_live_words, 3000);
+            assert_eq!(heap.capacity_words(), 7096, "{threads} threads");
+            for _ in 0..1000 {
+                let o = heap_alloc(&mut heap, &mut roots, class);
+                roots.push(o);
+            }
+            heap.collect(&mut [&mut roots]);
+            assert_eq!(heap.stats().last_live_words, 6000);
+            assert_eq!(heap.capacity_words(), 12_000, "{threads} threads");
         }
-        let default = Heap::new(HeapConfig {
-            initial_words: 1 << 12,
-            max_words: 1 << 16,
-            ..HeapConfig::default()
-        });
-        let rule = |capacity, used, busy, workers| {
-            default
-                .shared()
-                .threshold_after(capacity, used, busy, workers)
-        };
-        assert_eq!(
-            rule(1 << 12, 3000, false, 1),
-            1 << 13,
-            "survivors above half"
-        );
-        assert_eq!(rule(1 << 12, 5000, false, 1), 10_000, "twice the survivors");
-        assert_eq!(rule(1 << 12, 100, true, 15), 1 << 13, "busy doubles it");
-        assert_eq!(rule(1 << 12, 100, true, 1), 1 << 12, "one worker's budget");
-        assert_eq!(rule(1 << 12, 100, false, 15), 1 << 12, "not busy");
-        assert_eq!(rule(1 << 15, 1 << 15, false, 1), 1 << 16, "capped at max");
     }
 
-    /// ADR-031 J.2: the threshold starts at the limit and stays there across collections forced
-    /// by a full space, survivors above half of it, at 1 and 15 workers.
+    /// ADR-032 E.8 (`--heap-fixed`, ADR-031 J.2's hold): the logical threshold starts at the fixed
+    /// heap and stays there across collections forced by a full space, survivors above half of
+    /// it, at 1 and 15 workers and whatever the clock: the rule is inert.
     #[test]
-    fn a_heap_limit_holds_the_threshold_across_collections_at_1_and_15_workers() {
-        for workers in [1, 15] {
+    fn a_fixed_heap_holds_the_threshold_across_collections_at_1_and_15_workers() {
+        for (workers, clock) in [(1, RuleClock::Steps), (15, RuleClock::Wall)] {
             let limit = 1 << 14;
             let mut heap = Heap::new(HeapConfig {
                 workers,
-                ..HeapConfig::limited(limit)
+                clock,
+                ..HeapConfig::fixed(limit)
             });
             assert_eq!(heap.capacity_words(), limit, "from the start");
             let class = heap.classes_mut().define(record()).unwrap();
@@ -2003,18 +2152,19 @@ mod tests {
                     .unwrap();
                 assert_eq!(heap.capacity_words(), limit, "{workers} workers");
             }
-            assert_eq!(heap.config().limit_words, Some(limit));
+            assert_eq!(heap.config().fixed_words, Some(limit));
             assert_eq!(heap.config().max_words, 2 * limit);
         }
     }
 
-    /// ADR-031 J.2: allocation occupies at most the limit: a request that does not fit after the
-    /// collection it leads is `OutOfMemory`, the limit bounding it where the reservation would not
-    /// have, and a heap that has dropped its survivors allocates again.
+    /// ADR-032 E.8, C.3: under a fixed heap allocation occupies at most the fixed heap, counted
+    /// from the copy's top — the live words and the words carved since —: a request that does not
+    /// fit after the collection it leads is `OutOfMemory`, and a heap that has dropped its
+    /// survivors allocates again.
     #[test]
-    fn a_heap_limit_bounds_allocation_and_answers_out_of_memory() {
+    fn a_fixed_heap_bounds_allocation_and_answers_out_of_memory() {
         let limit = 1 << 14;
-        let mut heap = Heap::new(HeapConfig::limited(limit));
+        let mut heap = Heap::new(HeapConfig::fixed(limit));
         let w = heap.worker();
         let class = heap.classes_mut().define(record()).unwrap();
         let mut roots = RootSet::new();
@@ -2033,11 +2183,12 @@ mod tests {
         );
         assert!(heap.stats().collections >= 1, "a collection was led first");
         assert!(roots.len() * 102 <= limit, "{} survivors", roots.len());
+        assert!(roots.len() * 102 + 102 > limit, "{} survivors", roots.len());
         for (i, &o) in roots.iter().enumerate() {
             assert_eq!(heap.len(o), 100, "survivor {i}");
         }
         roots.clear();
-        // Larger than the limit, smaller than the reservation.
+        // Larger than the fixed heap, smaller than the reservation.
         let error = heap
             .alloc(w, &mut roots, AllocRequest::pointers(class, limit + 100))
             .unwrap_err();
@@ -2047,18 +2198,64 @@ mod tests {
         assert_eq!(heap.capacity_words(), limit);
     }
 
-    /// ADR-031 J.2 (slice WS-K15's tail budget): live data near the limit in the shapes that waste
-    /// the most in a copy. 200 attempt labels hold one small object each, in chunks of the 15
-    /// workers' 273 words but a 2 048-word copy chunk each: the naive copy carves 409 600 words, a
-    /// reservation of 131 072 at twice the limit. Objects of half a copy chunk and one word,
-    /// dedicated with no tail in the from-space, each waste half a chunk. The copy completes
-    /// within the reservation, keeps every object and repeats.
+    /// ADR-032 E.8, E.9: a ceiling's arithmetic — the reservation per semispace the ceiling, the
+    /// threshold's bound half of it, the initial threshold at most the bound — and its bound at
+    /// work: the rule grows the threshold with the live words (the floor) up to the bound, and a
+    /// request that does not fit below it after a collection is `OutOfMemory`, counted from the
+    /// copy's top.
     #[test]
-    fn a_copy_near_the_heap_limit_with_adversarial_chunk_tails_completes() {
+    fn a_ceiling_bounds_the_threshold_at_half_of_it() {
+        let ceiling = 1 << 16;
+        let config = HeapConfig::with_ceiling(ceiling);
+        assert_eq!(config.max_words, ceiling, "the reservation is the ceiling");
+        assert_eq!(config.bound_words(), ceiling / 2);
+        assert_eq!(
+            config.initial_words,
+            HeapConfig::default().initial_words.min(1 << 15)
+        );
+        assert_eq!(
+            HeapConfig::default().bound_words(),
+            1 << 28,
+            "no ceiling: the reservation"
+        );
+        assert_eq!(HeapConfig::fixed(1 << 14).bound_words(), 1 << 14);
+        let mut heap = Heap::new(config);
+        assert_eq!(
+            heap.capacity_words(),
+            1 << 15,
+            "the initial threshold, at the bound"
+        );
+        let w = heap.worker();
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let error = loop {
+            match heap.alloc(w, &mut roots, AllocRequest::pointers(class, 100)) {
+                Ok(o) => roots.push(o),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
+        let live = roots.len() * 102;
+        assert!(
+            live <= ceiling / 2 && live + 102 > ceiling / 2,
+            "{live} live words"
+        );
+        assert!(heap.capacity_words() <= ceiling / 2);
+        assert!(heap.used_words() <= heap.config().max_words);
+    }
+
+    /// ADR-031 J.2 (slice WS-K15's tail budget), under a fixed heap (ADR-032 E.8): live data near
+    /// the bound in the shapes that waste the most in a copy. 200 attempt labels hold one small
+    /// object each, in chunks of the 15 workers' 273 words but a 2 048-word copy chunk each: the
+    /// naive copy carves 409 600 words, a reservation of 131 072 at twice the fixed heap. Objects
+    /// of half a copy chunk and one word, dedicated with no tail in the from-space, each waste half
+    /// a chunk. The copy completes within the reservation, keeps every object and repeats.
+    #[test]
+    fn a_copy_near_the_fixed_heap_with_adversarial_chunk_tails_completes() {
         let limit = 1 << 16;
         let mut heap = Heap::new(HeapConfig {
             workers: 15,
-            ..HeapConfig::limited(limit)
+            ..HeapConfig::fixed(limit)
         });
         let w = heap.worker();
         let class = heap.classes_mut().define(record()).unwrap();
@@ -2107,11 +2304,14 @@ mod tests {
         }
     }
 
-    /// ADR-031 J.2, brief point 2: `Heap::load_configured` carries the limit: the opened heap's
-    /// threshold is the limit from the start, a default load's is today's `max(capacity, top ×
-    /// 2)`, and an image the limit leaves no room is refused, naming both sizes.
+    /// ADR-032 E.5, E.8 (ADR-031 J.2, brief point 2 of slice WS-K15): `Heap::load_configured`
+    /// carries the ceiling and the fixed heap: a default load's logical threshold is today's
+    /// `max(capacity, 2 × the image's live words)`, a ceiling's the same at most half of it, a
+    /// fixed heap's the fixed heap from the start; an image either leaves no room is refused,
+    /// naming both sizes in the option's unit, and a refused reservation is answered, not an
+    /// abort.
     #[test]
-    fn a_loaded_heap_is_held_at_its_limit_and_refused_below_its_image() {
+    fn a_loaded_heap_takes_its_ceiling_or_fixed_heap_and_is_refused_below_its_image() {
         let mut heap = Heap::new(HeapConfig {
             initial_words: 1 << 12,
             max_words: 1 << 16,
@@ -2125,47 +2325,184 @@ mod tests {
         }
         let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
         let default = Heap::load_with(&image, HeapConfig::default().base, 1 << 20).unwrap();
-        let top = default.heap.used_words();
+        let live = default.heap.stats().last_live_words as usize;
+        let live = if live == 0 { 4500 } else { live };
         assert_eq!(
             default.heap.capacity_words(),
-            HeapConfig::default().initial_words.max(top * 2)
+            HeapConfig::default().initial_words.max(live * 2)
         );
-        assert_eq!(default.heap.config().limit_words, None);
+        assert_eq!(default.heap.config().fixed_words, None);
         let limit = 1 << 14;
         let loaded = Heap::load_configured(
             &image,
             HeapConfig {
                 base: HeapConfig::default().base + (1 << 40),
-                ..HeapConfig::limited(limit)
+                ..HeapConfig::fixed(limit)
             },
         )
         .unwrap();
         assert_eq!(loaded.heap.capacity_words(), limit, "held from the start");
-        assert_eq!(loaded.heap.config().limit_words, Some(limit));
+        assert_eq!(loaded.heap.config().fixed_words, Some(limit));
         assert_eq!(loaded.heap.config().max_words, 2 * limit);
         // 1 500 objects of three words: 4 000 passes the reservation and fails on the words it
         // occupies once loaded, 1 000 fails before anything is copied.
         for small in [4000, 1000] {
-            match Heap::load_configured(&image, HeapConfig::limited(small)) {
+            match Heap::load_configured(&image, HeapConfig::fixed(small)) {
                 Err(ImageError::BelowHeapLimit {
-                    limit_words,
-                    image_words,
+                    limit_bytes,
+                    image_bytes,
+                    fixed,
                 }) => {
-                    assert_eq!(limit_words, small);
-                    assert!(image_words >= 4500, "{image_words}");
+                    assert!(fixed);
+                    assert_eq!(limit_bytes, small as u64 * 8);
+                    assert!(image_bytes >= 4500 * 8, "{image_bytes}");
                 }
-                Err(other) => panic!("limit {small}: {other}"),
-                Ok(_) => panic!("limit {small} opened"),
+                Err(other) => panic!("fixed {small}: {other}"),
+                Ok(_) => panic!("fixed {small} opened"),
             }
         }
-        let error = Heap::load_configured(&image, HeapConfig::limited(1000))
+        let error = Heap::load_configured(&image, HeapConfig::fixed(1000))
             .err()
             .unwrap();
         assert!(error.to_string().contains("below what the image needs"));
+        assert!(
+            error
+                .to_string()
+                .starts_with("the fixed heap of 8000 bytes")
+        );
         // Just above what the image occupies it opens.
         let above = loaded.heap.used_words() + 8;
-        let loaded = Heap::load_configured(&image, HeapConfig::limited(above)).unwrap();
+        let loaded = Heap::load_configured(&image, HeapConfig::fixed(above)).unwrap();
         assert_eq!(loaded.heap.capacity_words(), above);
+        // A ceiling: the logical threshold at most half of it; below twice the image refused, in
+        // the ceiling's unit (both semispaces).
+        let ceiling = Heap::load_configured(&image, HeapConfig::with_ceiling(1 << 16)).unwrap();
+        // The initial threshold at the bound (2¹⁵ words), above twice the 4 500 live words.
+        assert_eq!(ceiling.heap.capacity_words(), 1 << 15);
+        match Heap::load_configured(&image, HeapConfig::with_ceiling(8000)) {
+            Err(ImageError::BelowHeapLimit {
+                limit_bytes,
+                image_bytes,
+                fixed,
+            }) => {
+                assert!(!fixed);
+                assert_eq!(limit_bytes, 64_000);
+                assert!(image_bytes >= 2 * 4500 * 8, "{image_bytes}");
+            }
+            Err(other) => panic!("ceiling: {other}"),
+            Ok(_) => panic!("a ceiling below twice the image opened"),
+        }
+        // ADR-032 E.9 (minor finding 9): a reservation past what the system grants is answered,
+        // never an abort — 2 TiB per semispace, past this process's address space on the test
+        // machines? Not asserted: a system may grant it lazily. What is asserted is the type.
+        let refused = ImageError::ReservationRefused { bytes: 1 << 42 };
+        assert!(refused.to_string().contains("refused to reserve"));
+    }
+
+    /// ADR-032 A.1 (slice WS-R1P.1's finding, kept by WS-R1P.3): the fields the allocation path
+    /// loads with acquire stay within an acquire load's immediate offset (`LDAPUR`, at most 255
+    /// bytes on AArch64), so that no field added to `SharedHeap` makes `reserve` and `alloc_with`
+    /// take an `add` before each load. The rule's state is boxed for it.
+    #[test]
+    fn the_allocation_paths_fields_stay_within_a_loads_offset() {
+        assert!(std::mem::offset_of!(SharedHeap, active) <= 248);
+        assert!(std::mem::offset_of!(SharedHeap, threshold) <= 248);
+    }
+
+    /// Waits, a millisecond at a time, until `done` answers true; at most ten seconds.
+    fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !done() {
+            assert!(start.elapsed().as_secs() < 10, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// ADR-032 F item 3 (slice WS-R1P.3): as a live set grows, copy thread 0 touches the idle
+    /// semispace ahead of the copy that will fill it, between rounds — created for it although the
+    /// heap copies at one thread —, and never moves an object or changes a word.
+    #[test]
+    fn the_idle_semispace_is_touched_ahead_as_the_heap_grows() {
+        let mut heap = Heap::new(HeapConfig {
+            pages: true,
+            ..HeapConfig::with_ceiling(1 << 26)
+        });
+        assert_eq!(heap.shared().copy_threads_created(), 0);
+        let class = heap.classes_mut().define(record()).unwrap();
+        let w = heap.worker();
+        let mut roots = RootSet::new();
+        for step in 0..6_i64 {
+            // 4 MiB more live data a step, collected each time.
+            for i in 0..8 {
+                let o = heap
+                    .alloc(w, &mut roots, AllocRequest::pointers(class, 65_536))
+                    .unwrap();
+                heap.set_slot(o, 0, Oop::small_integer(step * 8 + i).unwrap());
+                roots.push(o);
+            }
+            heap.collect(&mut [&mut roots]);
+        }
+        eventually("a touch ahead", || heap.shared().pages_counts().1 > 0);
+        assert!(
+            heap.shared().copy_threads_created() >= 1,
+            "copy thread 0 runs it"
+        );
+        for (k, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.slot(o, 0), Oop::small_integer(k as i64).unwrap());
+            assert_eq!(heap.slot(o, 1), heap.nil());
+        }
+    }
+
+    /// ADR-032 E.3 (slice WS-R1P.3): after four quiet intervals the rule halves the budget, and a
+    /// shrink that lowers the threshold's high-water mark by a quarter and 64 MiB has the idle
+    /// semispace's pages above the new threshold given back between rounds (on macOS and Linux by
+    /// `madvise`, on Windows' reservation arm by a decommit; nothing elsewhere), and the other
+    /// semispace's after the next flip; the heap keeps every object and allocates again.
+    #[test]
+    fn a_quiet_heap_shrinks_and_gives_its_pages_back() {
+        let mut heap = Heap::new(HeapConfig {
+            pages: true,
+            clock: RuleClock::Steps,
+            ..HeapConfig::with_ceiling(1 << 26)
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let w = heap.worker();
+        let mut roots = RootSet::new();
+        let keep = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(class, 16))
+            .unwrap();
+        heap.set_slot(keep, 0, Oop::small_integer(42).unwrap());
+        roots.push(keep);
+        // Full collections of a space filled with garbage, `steps` added per 8 MiB carved.
+        let cycle = |heap: &mut Heap, roots: &mut RootSet, steps: u64| {
+            let before = heap.stats().collections;
+            while heap.stats().collections == before {
+                heap.add_steps(steps);
+                heap.alloc(w, roots, AllocRequest::pointers(class, 1 << 20))
+                    .unwrap();
+            }
+        };
+        // A burst: 1 M words a step, B* far past the bound — the threshold at the bound.
+        cycle(&mut heap, &mut roots, 1);
+        cycle(&mut heap, &mut roots, 1);
+        let high = heap.shared().rule.budget().0;
+        assert!(high > 30 << 20, "the budget at the bound: {high}");
+        // Then quiet: a step count that makes the pauses' share nil.
+        let mut budgets = Vec::new();
+        for _ in 0..7 {
+            cycle(&mut heap, &mut roots, 1 << 40);
+            budgets.push(heap.shared().rule.budget().0);
+        }
+        assert_eq!(&budgets[..3], &[high; 3], "three quiet intervals keep it");
+        assert_eq!(budgets[3], high / 2, "the fourth halves it");
+        assert!(budgets[4] <= high / 4);
+        let gives_back = cfg!(any(target_os = "macos", target_os = "linux", windows));
+        if gives_back {
+            eventually("pages given back", || heap.shared().pages_counts().2 > 0);
+        }
+        assert_eq!(heap.slot(roots[0], 0), Oop::small_integer(42).unwrap());
+        heap.alloc(w, &mut roots, AllocRequest::pointers(class, 1 << 20))
+            .unwrap();
     }
 
     fn heap_alloc(heap: &mut Heap, roots: &mut RootSet, class: ClassIndex) -> Oop {

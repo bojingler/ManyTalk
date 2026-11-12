@@ -32463,6 +32463,10 @@ cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only futures
 cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only contexts,publication
 cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only horizon
 cargo bench -p mt-conformance --bench gc_costs -- --runs 5
+# Since slice WS-R1P.3 (ADR-032 E.8) `--heap-limit SIZE` is the heap's ceiling and the hold the
+# collector study's sections above read is `--heap-fixed SIZE`: read their `--heap-limit X` as
+# `--heap-fixed X` (counted from the copy's top since then); `gc_costs`' grids B pass
+# `--heap-fixed`, and "today's threshold rule" of grids A is the heap rule (ADR-032 E) since then.
 # a row over eight environment sizes: the command run once per size, the environment grown by one
 # variable of 0 to 3 584 bytes in steps of 512 (the bench's and every `manytalk run`'s stack moves):
 for pad in 0 512 1024 1536 2048 2560 3072 3584; do

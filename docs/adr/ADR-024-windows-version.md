@@ -385,6 +385,17 @@ No call to `committed_words` is left on the path: the fill compiles to eight pla
 iteration, the copy to load/store pairs unrolled by four. The commit ahead of the carves is as this
 item built it, the commit charge unchanged. On macOS the heap's code is what it was, shown by
 `platform_study.py same-code` (ADR-027 C.7).
+*Amended 2026-11-12 (ADR-032 E.3, E.8, E.9; slice WS-R1P.3; the parallel copy's commit bound is
+WS-R1P.2's):* a session's reservation follows its ceiling — each semispace reserves the ceiling, a
+quarter of the machine's memory by default (the owner's Windows machine: about 64 GiB a
+semispace, address space alone), its commit charge what the ceiling counts there —, the 16 MiB
+steps ahead of the carves unchanged; a reservation the system refuses is answered
+(`SharedHeap::try_new`), never the process's out-of-memory report. After a shrink the idle
+semispace's committed pages above the new threshold are decommitted between rounds
+(`Reservation::decommit_from`, `VirtualFree` with `MEM_DECOMMIT`; ADR-007's note of this date),
+so "a committed page stays committed until the drop" holds below the bump pointer alone; a carve
+or the copy's commit ahead commits them again, zeroed. Under `--zeroed-semispaces` the
+reservation stays 2 GiB a semispace (ADR-027 B.2 as amended).
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more

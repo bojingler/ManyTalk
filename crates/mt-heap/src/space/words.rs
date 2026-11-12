@@ -62,23 +62,24 @@ impl Drop for Words {
     }
 }
 
-/// `n` words reserved: lent from the offset past a 2 MiB boundary while one is set.
-pub(super) fn reserve(n: usize) -> Words {
+/// `n` words reserved: lent from the offset past a 2 MiB boundary while one is set; `None` when
+/// the system refuses them (ADR-032 E.9).
+pub(super) fn reserve(n: usize) -> Option<Words> {
     let Some(offset) = super::placement::offset() else {
-        return plain(super::zeroed_words(n));
+        return super::try_zeroed_words(n).map(plain);
     };
     let extra = (BOUNDARY + offset) / 8;
-    let whole = super::zeroed_words(n + extra);
+    let whole = super::try_zeroed_words(n.checked_add(extra)?)?;
     let start = whole.as_ptr() as usize;
     let lent = start.next_multiple_of(BOUNDARY) + offset;
-    Words::lend(whole, (lent - start) / 8, n)
+    Some(Words::lend(whole, (lent - start) / 8, n))
 }
 
 /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, D62) where this file
 /// serves Windows (the measuring builds `placement` and `zeroed-semispaces` together): what
 /// [`reserve`] makes, the offset included.
 #[cfg(windows)]
-pub(super) fn zeroed(n: usize) -> Words {
+pub(super) fn zeroed(n: usize) -> Option<Words> {
     reserve(n)
 }
 

@@ -2429,8 +2429,8 @@ release".
   [ADR-032](adr/ADR-032-parallel-copying.md), Proposed, its questions decided as recommended,
   D94). Its design first,
   with pauses on realistic live heaps, candidate barriers priced as compiled code would pay them,
-  and a go/no-go, since §29 does not require it; then the build, the reference executor keeping
-  today's stop-the-world collector.
+  and a go/no-go, since §29 does not require it; then the build (ADR-032), the reference
+  executor's collection points kept per seed.
 - **The JIT compiler** (not started; D82; work stream J; the same plan): after the collector,
   whose barrier, allocation path and frame scanning it compiles. Its design first, with a
   measurement of what a compiler could remove and a spike on the release machine; then `Plain`
