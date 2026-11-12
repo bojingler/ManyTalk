@@ -1300,3 +1300,49 @@ top (the limit's collection points still follow the tails), the ceiling and `--h
 meaning, `SPACE_STRIDE`, the fallible reservation, the to-space touched ahead. WS-R1P.4: the
 count-up and the break-even V₀, the count per collection, placement and QoS, the observer, the
 foreign functions; until then every collection offers the same k − 1 seats however small.
+
+**G.4's independent review and its fixes (2026-11-12, 02:39).** The review of b07c16b3 found no
+blocking finding, one major and seven minor ones; each was checked against the code and fixed or
+recorded here.
+
+- *M1, a panic inside a parallel phase hung instead of failing*: the panicking thread never lowered
+  the job slot's `users`, the other threads' waits (the idle wait, a claimed header's, the
+  leader's wait for `left`) never looked at the job's end, so the retract waited for ever and the
+  copy threads' round never ended (the review's probe: at 4 and 15 threads the collection never
+  returned). **The policy now**: a panic inside a copy with helpers aborts the process, on the
+  leader and on every helper, with a message naming the panic (`gc_par::or_abort`): the from-space
+  is partly forwarded, so nothing can resume or undo the collection. A copy at one thread unwinds
+  as the serial copy's did, and the copy threads' round ends on any unwinding of the leader
+  (`WokenRound`). The probe is a test (`copy_tests`): a child process per count, at 4 and 15
+  threads, ends by `SIGABRT` with the message, and at one thread the panic unwinds.
+- *m1, one phase modelled*: `copy_model.rs` adds a model of consecutive phases with stale helpers
+  — `left` reset per phase, the hand-in before the count, the exit when the job is finished, the
+  registration by a compare-and-swap of the word read —, 2 294 states, its properties (no
+  registration in an ended phase, the leader goes on after every helper of the phase handed in, no
+  stuck state) holding, and a seeded defect for each: `left` never reset and a hand-in after the
+  count (both break the hand-in property), no exit (stuck), a registration by an add on a stale
+  reading (a revived phase). Twelve seeded defects in all, each found.
+- *m2, a leader copying alone used the many-thread layout* (69 chunks against 5 on the kernel
+  image below the mark): a round's copy takes at most the leader, its stopped workers and the copy
+  threads it woke (`Heap::lead`), so a leader with no helper copies at one thread's chunk.
+- *m3, the to-space could run out without a heap limit*: every copy now pays its chunks' tails
+  from the budget the heap limit's copy had (the reservation less the from-space's carved words),
+  so no interleaving of threads and labels carves past the reservation; anything else that fails
+  there aborts with M1's message. **An older limit, recorded**: the serial `Copier` without a heap
+  limit has no budget and ran out in the review with about 300 kept labels (a full copy chunk per
+  label) in a small reservation; it is the tests' oracle and the reservation arm's copy until
+  WS-R1P.2, which ports the budget with the job.
+- *m4, the claim's first load of a header was relaxed*: now acquire. Relaxed was sound — no thread
+  reads a copy through an address it loaded during a phase; each object is scanned by the thread
+  that copied it or got its range through a deque's mutex — but acquire keeps it so if that
+  changes. Its cost on the copy loop is not read here (no timing in this slice; WS-P9.1).
+- *m5*: the label word's bounds are asserted for every copy (the chunk below `2^20` words, the
+  reservation below `2^44`).
+- *m6*: `GcStats::last_copy_threads` and `gc-log`'s `threads=` count the threads that copied an
+  object, not the seats taken.
+- *m7, woken copy threads spin through the whole stop* (their look at the slot, 256 spins then a
+  yield, until the round ends, also while the leader traces roots and runs the serial steps):
+  unchanged; **a reading for WS-P9.1** (`idle` and `oversubscribed` rows, G.2).
+
+After the fixes: the oracle tests and `tests/properties.rs` at every count, 20 release runs of the
+oracle tests, the model check and `scripts/check.sh` pass (the hand-back's commit).

@@ -145,7 +145,9 @@ from 0.1.0 on.
   chunk tails, so a collection falls at the same word of a program at any thread count. Allocation,
   stores and the safepoint poll are unchanged. The serial copy stays in the tests as the oracle,
   and is still the copy on Windows' reservation arm (slice WS-R1P.2); the measuring build
-  `gc-census` counts the method lookups that fill the cache apart from execution's loads.
+  `gc-census` counts the method lookups that fill the cache apart from execution's loads. A panic
+  inside a copy with helpers aborts the process with a message naming it, where it would have
+  hung the collection.
 
 ### Fixed
 
