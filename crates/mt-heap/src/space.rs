@@ -1174,6 +1174,13 @@ mod tests {
         s.reset();
         assert_eq!(s.top(), 0);
         assert_eq!(zeroed_words(5).len(), 5);
+        // ADR-032 E.9 (the review's minor finding 9): a reservation the system refuses answers
+        // `None` where `vec![0; n]` aborted — 2⁵⁸ bytes, past every address space —, and a
+        // layout past `isize` too.
+        assert!(try_zeroed_words(1 << 55).is_none());
+        assert!(try_zeroed_words(usize::MAX / 4).is_none());
+        assert!(Space::try_new(0x1000, 1 << 55).is_none());
+        assert_eq!(try_zeroed_words(0).map(|w| w.len()), Some(0));
     }
 
     /// ADR-027 B.1 (ii), ADR-026 B.1 (d) (Windows only): the carve exists twice — the space's own

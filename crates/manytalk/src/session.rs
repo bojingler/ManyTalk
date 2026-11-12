@@ -628,13 +628,37 @@ fn open_heap(image: &Path, options: &RuntimeOptions) -> Result<OpenedImage, Insp
         return open_image_with(image, options.heap_config());
     }
     let least = usize::try_from(LEAST_DEFAULT_CEILING_BYTES / 8).unwrap_or(usize::MAX);
-    let mut ceiling = match GRANTED_CEILING.load(Ordering::Acquire) {
+    let first = match GRANTED_CEILING.load(Ordering::Acquire) {
         0 => default_ceiling_words(),
         granted => granted,
     };
+    let (opened, lowered) = halving(first, least, |ceiling| {
+        open_image_with(image, options.heap_config_under(ceiling))
+    });
+    if let Some((bytes, ceiling)) = lowered
+        && GRANTED_CEILING.swap(ceiling, Ordering::AcqRel) == 0
+    {
+        errln!(
+            "manytalk: the system refused to reserve {bytes} bytes for the heap; its ceiling is \
+             lowered to {} bytes (ADR-032 E.9)",
+            ceiling as u64 * 8
+        );
+    }
+    opened
+}
+
+/// Opens with `open` under the ceiling `first` (words), halved while the system refuses the
+/// reservation, down to `least` (ADR-032 E.9); answers what the last open answered and, when it
+/// opened under a lowered ceiling, the bytes first refused and the ceiling granted.
+fn halving<T>(
+    first: usize,
+    least: usize,
+    mut open: impl FnMut(usize) -> Result<T, InspectError>,
+) -> (Result<T, InspectError>, Option<(u64, usize)>) {
+    let mut ceiling = first;
     let mut refused = None;
     loop {
-        match open_image_with(image, options.heap_config_under(ceiling)) {
+        match open(ceiling) {
             Err(InspectError::Image(mt_heap::ImageError::ReservationRefused { bytes }))
                 if ceiling > least =>
             {
@@ -642,17 +666,8 @@ fn open_heap(image: &Path, options: &RuntimeOptions) -> Result<OpenedImage, Insp
                 ceiling = (ceiling / 2).max(least);
             }
             opened => {
-                if let Some(bytes) = refused
-                    && opened.is_ok()
-                    && GRANTED_CEILING.swap(ceiling, Ordering::AcqRel) == 0
-                {
-                    errln!(
-                        "manytalk: the system refused to reserve {bytes} bytes for the heap; its \
-                         ceiling is lowered to {} bytes (ADR-032 E.9)",
-                        ceiling as u64 * 8
-                    );
-                }
-                return opened;
+                let lowered = refused.filter(|_| opened.is_ok()).map(|bytes| (bytes, ceiling));
+                return (opened, lowered);
             }
         }
     }
@@ -1245,6 +1260,49 @@ use mt_interp::Executor;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-032 E.9 (the review's minor finding 9; "to be verified by WS-R1P.3"): a default ceiling
+    /// the system refuses is halved until it is granted, down to 2 GiB, the lowering answered once
+    /// with the bytes first refused and the ceiling granted; a refusal at 2 GiB, or any other
+    /// error, is answered as it is.
+    #[test]
+    fn a_refused_default_ceiling_is_halved_down_to_two_gib() {
+        let least = (LEAST_DEFAULT_CEILING_BYTES / 8) as usize;
+        let refuse_above = |grant: usize| {
+            move |ceiling: usize| {
+                if ceiling > grant {
+                    Err(InspectError::Image(mt_heap::ImageError::ReservationRefused {
+                        bytes: ceiling as u64 * 16,
+                    }))
+                } else {
+                    Ok(ceiling)
+                }
+            }
+        };
+        let first = (32usize << 30) / 8;
+        let mut asked = Vec::new();
+        let (opened, lowered) = halving(first, least, |c| {
+            asked.push(c);
+            refuse_above(first / 5)(c)
+        });
+        assert_eq!(asked, [first, first / 2, first / 4, first / 8]);
+        assert_eq!(opened.unwrap(), first / 8);
+        assert_eq!(lowered, Some((first as u64 * 16, first / 8)));
+        // Granted at once: nothing said.
+        let (opened, lowered) = halving(first, least, refuse_above(first));
+        assert_eq!((opened.unwrap(), lowered), (first, None));
+        // Refused down to 2 GiB: the refusal at 2 GiB is the answer.
+        let (opened, lowered) = halving(first, least, refuse_above(least / 2));
+        assert!(matches!(
+            opened,
+            Err(InspectError::Image(mt_heap::ImageError::ReservationRefused { bytes }))
+                if bytes == least as u64 * 16
+        ));
+        assert_eq!(lowered, None);
+        // Never below 2 GiB, a first ceiling under it tried as it is.
+        let (opened, _) = halving(least / 4, least, refuse_above(least / 8));
+        assert!(opened.is_err());
+    }
 
     #[test]
     fn runtime_options_default_to_seed_one_and_one_seed() {

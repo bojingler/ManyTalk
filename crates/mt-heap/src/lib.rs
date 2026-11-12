@@ -2383,6 +2383,131 @@ mod tests {
         assert!(refused.to_string().contains("refused to reserve"));
     }
 
+    /// ADR-032 A.1 (slice WS-R1P.1's finding, kept by WS-R1P.3): the fields the allocation path
+    /// loads with acquire stay within an acquire load's immediate offset (`LDAPUR`, at most 255
+    /// bytes on AArch64), so that no field added to `SharedHeap` makes `reserve` and `alloc_with`
+    /// take an `add` before each load. The rule's state is boxed for it.
+    #[test]
+    fn the_allocation_paths_fields_stay_within_a_loads_offset() {
+        assert!(std::mem::offset_of!(SharedHeap, active) <= 248);
+        assert!(std::mem::offset_of!(SharedHeap, threshold) <= 248);
+    }
+
+    /// Waits, a millisecond at a time, until `done` answers true; at most ten seconds.
+    fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !done() {
+            assert!(start.elapsed().as_secs() < 10, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// ADR-032 F item 3 (slice WS-R1P.3): as a live set grows, copy thread 0 touches the idle
+    /// semispace ahead of the copy that will fill it, between rounds — created for it although the
+    /// heap copies at one thread —, and never moves an object or changes a word.
+    #[test]
+    fn the_idle_semispace_is_touched_ahead_as_the_heap_grows() {
+        let mut heap = Heap::new(HeapConfig {
+            pages: true,
+            ..HeapConfig::with_ceiling(1 << 26)
+        });
+        assert_eq!(heap.shared().copy_threads_created(), 0);
+        let class = heap.classes_mut().define(record()).unwrap();
+        let w = heap.worker();
+        let mut roots = RootSet::new();
+        for step in 0..6_i64 {
+            // 4 MiB more live data a step, collected each time.
+            for i in 0..8 {
+                let o = heap
+                    .alloc(w, &mut roots, AllocRequest::pointers(class, 65_536))
+                    .unwrap();
+                heap.set_slot(o, 0, Oop::small_integer(step * 8 + i).unwrap());
+                roots.push(o);
+            }
+            heap.collect(&mut [&mut roots]);
+        }
+        eventually("a touch ahead", || heap.shared().pages_counts().1 > 0);
+        assert!(heap.shared().copy_threads_created() >= 1, "copy thread 0 runs it");
+        for (k, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.slot(o, 0), Oop::small_integer(k as i64).unwrap());
+            assert_eq!(heap.slot(o, 1), heap.nil());
+        }
+    }
+
+    /// ADR-032 E.3 (slice WS-R1P.3): after four quiet intervals the rule halves the budget, and a
+    /// shrink that lowers the threshold's high-water mark by a quarter and 64 MiB has the idle
+    /// semispace's pages above the new threshold given back between rounds (on macOS and Linux by
+    /// `madvise`, on Windows' reservation arm by a decommit; nothing elsewhere), and the other
+    /// semispace's after the next flip; the heap keeps every object and allocates again.
+    #[test]
+    fn a_quiet_heap_shrinks_and_gives_its_pages_back() {
+        let mut heap = Heap::new(HeapConfig {
+            pages: true,
+            clock: RuleClock::Steps,
+            ..HeapConfig::with_ceiling(1 << 26)
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let w = heap.worker();
+        let mut roots = RootSet::new();
+        let keep = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(class, 16))
+            .unwrap();
+        heap.set_slot(keep, 0, Oop::small_integer(42).unwrap());
+        roots.push(keep);
+        // Full collections of a space filled with garbage, `steps` added per 8 MiB carved.
+        let cycle = |heap: &mut Heap, roots: &mut RootSet, steps: u64| {
+            let before = heap.stats().collections;
+            while heap.stats().collections == before {
+                heap.add_steps(steps);
+                heap.alloc(w, roots, AllocRequest::pointers(class, 1 << 20))
+                    .unwrap();
+            }
+        };
+        // A burst: 1 M words a step, B* far past the bound — the threshold at the bound.
+        cycle(&mut heap, &mut roots, 1);
+        cycle(&mut heap, &mut roots, 1);
+        let high = heap.shared().rule.budget().0;
+        assert!(high > 30 << 20, "the budget at the bound: {high}");
+        // Then quiet: a step count that makes the pauses' share nil.
+        let mut budgets = Vec::new();
+        for _ in 0..7 {
+            cycle(&mut heap, &mut roots, 1 << 40);
+            budgets.push(heap.shared().rule.budget().0);
+        }
+        assert_eq!(&budgets[..3], &[high; 3], "three quiet intervals keep it");
+        assert_eq!(budgets[3], high / 2, "the fourth halves it");
+        assert!(budgets[4] <= high / 4);
+        let gives_back = cfg!(any(target_os = "macos", target_os = "linux", windows));
+        if gives_back {
+            eventually("pages given back", || heap.shared().pages_counts().2 > 0);
+        }
+        assert_eq!(heap.slot(roots[0], 0), Oop::small_integer(42).unwrap());
+        heap.alloc(w, &mut roots, AllocRequest::pointers(class, 1 << 20))
+            .unwrap();
+    }
+
+    /// ADR-032 E.3, F item 3, the review's M2: the work between rounds stops at its slice's end
+    /// when cancelled, and nothing of it runs after `cancel_and_join` returns — what a leader calls
+    /// before it opens a collection's round.
+    #[test]
+    fn the_work_between_rounds_is_cancelled_and_joined() {
+        use crate::background::{Background, Chore, Task};
+        let space = space::Space::new(0x1000, 1 << 27);
+        let background = Arc::new(Background::new());
+        background.post(Task::new(Chore::Touch, &space, 0, 1 << 27, None));
+        std::thread::scope(|scope| {
+            let runner = Arc::clone(&background);
+            let ran = scope.spawn(move || runner.run_posted());
+            eventually("the task begun", || background.counts().0 == 1);
+            background.cancel_and_join();
+            let touched = background.counts().1;
+            assert!(ran.join().unwrap());
+            assert_eq!(background.counts().1, touched, "nothing after the join");
+            assert!(touched < 1 << 27, "stopped before its end: {touched}");
+        });
+        assert!(!background.run_posted(), "the task is gone");
+    }
+
     fn heap_alloc(heap: &mut Heap, roots: &mut RootSet, class: ClassIndex) -> Oop {
         heap.alloc(heap.worker(), roots, AllocRequest::pointers(class, 1))
             .unwrap()
