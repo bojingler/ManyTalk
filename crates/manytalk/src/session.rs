@@ -170,6 +170,35 @@ fn env_gc_threads() -> Option<u32> {
     }
 }
 
+/// The ceiling where no function answers the machine's memory (ADR-032 E.8, D.8): 4 GiB, a quarter
+/// of 16 GiB (a judgement).
+pub const FALLBACK_CEILING_BYTES: u64 = 4 << 30;
+
+/// The least default ceiling a refused reservation is halved to (ADR-032 E.9): today's 2 GiB a
+/// semispace.
+pub const LEAST_DEFAULT_CEILING_BYTES: u64 = 2 << 30;
+
+/// The ceiling and the reservation per semispace under Windows' `--zeroed-semispaces` (ADR-032
+/// E.8, the review's N3): today's 2 GiB, in words; a `--heap-limit` above it is refused there.
+#[cfg(windows)]
+pub const ZEROED_CEILING_WORDS: usize = (2 << 30) / 8;
+
+/// The default ceiling in words (ADR-032 E.8, the owner's decision D92): a quarter of physical
+/// memory — `mt_platform::physical_memory`, a cgroup's or a Job Object's limit where lower —,
+/// counted over both semispaces, so that the threshold's bound is an eighth of it; a fixed 4 GiB
+/// ([`FALLBACK_CEILING_BYTES`]) where nothing answers; at most what the semispaces' spacing allows
+/// (`SPACE_STRIDE`, E.9).
+pub fn default_ceiling_words() -> usize {
+    ceiling_words_of(mt_platform::physical_memory())
+}
+
+/// [`default_ceiling_words`] for a machine of `physical` bytes (`None`: nothing answered).
+pub fn ceiling_words_of(physical: Option<u64>) -> usize {
+    let bytes = physical.map_or(FALLBACK_CEILING_BYTES, |bytes| bytes / 4);
+    let most = mt_heap::SPACE_STRIDE / 2;
+    usize::try_from(bytes.clamp(1 << 20, most) / 8).unwrap_or(usize::MAX)
+}
+
 /// What the runtime flags configure (`docs/development.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeOptions {
@@ -227,11 +256,21 @@ pub struct RuntimeOptions {
     /// is built on the reservation, as `build` builds it.
     #[cfg(windows)]
     pub zeroed_semispaces: bool,
-    /// `--heap-limit SIZE` in words (ADR-031 J.2, slice WS-K15; `None` by default): the session's
-    /// heap held at SIZE, its GC threshold there from the start and its allocation bounded by it
-    /// ([`RuntimeOptions::heap_config`], `HeapConfig::limit_words`). `run`, `test`, `serve` and
-    /// `verify --fixpoint` load their image so; `build` takes no runtime option.
+    /// `--heap-limit SIZE` in words (ADR-032 E.8, the owner's decisions D92 and D94; `None` by
+    /// default): the heap's ceiling, its memory over both semispaces — the threshold's bound half
+    /// of it, the rule adapting below it —, any size the address space allows, above or below the
+    /// default of a quarter of physical memory ([`default_ceiling_words`];
+    /// [`RuntimeOptions::heap_config`], `HeapConfig::ceiling_words`). Until slice WS-R1P.3 it was
+    /// ADR-031 J.2's hold, now [`heap_fixed_words`](Self::heap_fixed_words). `run`, `test`,
+    /// `serve` and `verify --fixpoint` load their image so; `build` takes no runtime option.
     pub heap_limit_words: Option<usize>,
+    /// `--heap-fixed SIZE` in words (ADR-032 E.8, ADR-031 J.2's hold; `None` by default): the rule
+    /// inert, the session's heap held at SIZE, its logical threshold there from the start counted
+    /// from the copy's top, and out of memory once the live words and the words carved since reach
+    /// it (`HeapConfig::fixed_words`), so that its collections fall at the same words at any
+    /// copy-thread count: the study's held cells and runs whose collection points must not depend
+    /// on the rule. Never with `--heap-limit`.
+    pub heap_fixed_words: Option<usize>,
     /// `--gc-threads N` (ADR-032 D.4, D.6; slice WS-R1P.1; `None` by default): the threads a
     /// collection copies with, the leader included — the stopped workers first, then the heap's
     /// copy threads, under either executor. Without it `MANYTALK_GC_THREADS`, then
@@ -266,6 +305,7 @@ impl Default for RuntimeOptions {
             #[cfg(windows)]
             zeroed_semispaces: false,
             heap_limit_words: None,
+            heap_fixed_words: None,
             gc_threads: None,
             clock: Clock::Virtual,
         }
@@ -281,14 +321,34 @@ impl RuntimeOptions {
         }
     }
 
-    /// The heap a session's image is loaded into: the default heap, held at
-    /// [`heap_limit_words`](Self::heap_limit_words) (ADR-031 J.2) and on Windows its semispaces as
-    /// `zeroed_semispaces` asks (ADR-027 B.2, D62). Without an option, exactly
-    /// `HeapConfig::default()`.
+    /// The heap a session's image is loaded into (ADR-032 E): under its ceiling —
+    /// [`heap_limit_words`](Self::heap_limit_words), by default a quarter of physical memory
+    /// ([`default_ceiling_words`]) —, or held at [`heap_fixed_words`](Self::heap_fixed_words); the
+    /// rule's clock counts under the reference executor (E.7) and the wall clock under the parallel
+    /// one (E.2); the work between rounds on (E.3, F item 3); and on Windows its semispaces as
+    /// `zeroed_semispaces` asks (ADR-027 B.2, D62), whose reservation stays 2 GiB a semispace and
+    /// whose ceiling at most that (E.8, the review's N3).
     pub fn heap_config(&self) -> mt_heap::HeapConfig {
-        let config = match self.heap_limit_words {
-            Some(limit) => mt_heap::HeapConfig::limited(limit),
-            None => mt_heap::HeapConfig::default(),
+        self.heap_config_under(self.heap_limit_words.unwrap_or_else(default_ceiling_words))
+    }
+
+    /// [`heap_config`](Self::heap_config) under the ceiling `ceiling` (in words), unless the heap
+    /// is fixed: [`Session::open_with`] halves a default ceiling the system refuses (E.9).
+    fn heap_config_under(&self, ceiling: usize) -> mt_heap::HeapConfig {
+        let config = match self.heap_fixed_words {
+            Some(fixed) => mt_heap::HeapConfig::fixed(fixed),
+            None => mt_heap::HeapConfig::with_ceiling(ceiling),
+        };
+        // ADR-032 E.2, E.7: counts for time under the reference executor, so that its collection
+        // points depend on the program and the seed alone; the wall clock under the parallel one.
+        let config = mt_heap::HeapConfig {
+            clock: if self.is_parallel() {
+                mt_heap::RuleClock::Wall
+            } else {
+                mt_heap::RuleClock::Steps
+            },
+            pages: true,
+            ..config
         };
         // ADR-032 B.4, D.6 (slice WS-R1P.1): the collection's copying threads; the test knob
         // `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first
@@ -304,10 +364,23 @@ impl RuntimeOptions {
             },
             ..config
         };
+        // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is
+        // made, so its reservation stays today's 2 GiB a semispace and the ceiling at most that.
         #[cfg(windows)]
-        let config = mt_heap::HeapConfig {
-            zeroed_semispaces: self.zeroed_semispaces,
-            ..config
+        let config = if self.zeroed_semispaces && config.fixed_words.is_none() {
+            let ceiling = ceiling.min(ZEROED_CEILING_WORDS);
+            mt_heap::HeapConfig {
+                zeroed_semispaces: true,
+                max_words: ZEROED_CEILING_WORDS,
+                ceiling_words: Some(ceiling),
+                initial_words: config.initial_words.min(ceiling / 2),
+                ..config
+            }
+        } else {
+            mt_heap::HeapConfig {
+                zeroed_semispaces: self.zeroed_semispaces,
+                ..config
+            }
         };
         config
     }
@@ -541,12 +614,57 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     Ok(path)
 }
 
+/// The default ceiling in words this process's system granted after refusing a larger one, 0 until
+/// one was refused (ADR-032 E.9): later opens start there, and the lowering is said once.
+static GRANTED_CEILING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Opens `image` into the heap `options` configure (ADR-032 E.8, E.9): a ceiling or fixed heap the
+/// options chose is opened as it is, its refusal the caller's usage error; the default ceiling, a
+/// quarter of physical memory, is halved while the system refuses its reservation, down to
+/// [`LEAST_DEFAULT_CEILING_BYTES`], the ceiling lowered with it and said once on standard error.
+fn open_heap(image: &Path, options: &RuntimeOptions) -> Result<OpenedImage, InspectError> {
+    use std::sync::atomic::Ordering;
+    if options.heap_limit_words.is_some() || options.heap_fixed_words.is_some() {
+        return open_image_with(image, options.heap_config());
+    }
+    let least = usize::try_from(LEAST_DEFAULT_CEILING_BYTES / 8).unwrap_or(usize::MAX);
+    let mut ceiling = match GRANTED_CEILING.load(Ordering::Acquire) {
+        0 => default_ceiling_words(),
+        granted => granted,
+    };
+    let mut refused = None;
+    loop {
+        match open_image_with(image, options.heap_config_under(ceiling)) {
+            Err(InspectError::Image(mt_heap::ImageError::ReservationRefused { bytes }))
+                if ceiling > least =>
+            {
+                refused.get_or_insert(bytes);
+                ceiling = (ceiling / 2).max(least);
+            }
+            opened => {
+                if let Some(bytes) = refused
+                    && opened.is_ok()
+                    && GRANTED_CEILING.swap(ceiling, Ordering::AcqRel) == 0
+                {
+                    errln!(
+                        "manytalk: the system refused to reserve {bytes} bytes for the heap; its \
+                         ceiling is lowered to {} bytes (ADR-032 E.9)",
+                        ceiling as u64 * 8
+                    );
+                }
+                return opened;
+            }
+        }
+    }
+}
+
 /// Why [`Session::open_with`] could not open its image.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenError {
     /// What to tell the user, the image named.
     message: String,
-    /// A usage error (ADR-031 J.2: `--heap-limit` below what the image needs), exit status 2.
+    /// A usage error (ADR-031 J.2, ADR-032 E.8, E.9: `--heap-limit` or `--heap-fixed` below what
+    /// the image needs, or more than the system grants), exit status 2.
     usage: bool,
 }
 
@@ -721,13 +839,26 @@ impl Session {
             message: format!("{}: {message}", image.display()),
             usage,
         };
-        // Into the heap the options configure (`heap_config`; ADR-027 B.2, ADR-031 J.2).
-        let opened = open_image_with(image, options.heap_config()).map_err(|error| {
-            let usage = matches!(
-                error,
-                InspectError::Image(mt_heap::ImageError::BelowHeapLimit { .. })
-            );
-            failed(error.to_string(), usage)
+        // Into the heap the options configure (`heap_config`; ADR-027 B.2, ADR-032 E.8), a default
+        // ceiling the system refuses halved (E.9).
+        let opened = open_heap(image, options).map_err(|error| {
+            let chosen = options.heap_limit_words.is_some() || options.heap_fixed_words.is_some();
+            match error {
+                InspectError::Image(mt_heap::ImageError::BelowHeapLimit { .. }) => {
+                    failed(error.to_string(), true)
+                }
+                // E.9 (the review's minor finding 9): a refused `--heap-limit` or `--heap-fixed`
+                // is a usage error naming the refusal, never an abort.
+                InspectError::Image(mt_heap::ImageError::ReservationRefused { .. }) if chosen => {
+                    failed(
+                        format!(
+                            "{error}: the heap's size is more than this system grants                              (`--heap-limit`, `--heap-fixed`; ADR-032 E.9)"
+                        ),
+                        true,
+                    )
+                }
+                _ => failed(error.to_string(), false),
+            }
         })?;
         let OpenedImage {
             heap,

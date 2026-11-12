@@ -72,7 +72,11 @@ impl Fx {
             // ADR-027 B.2 (D62): Windows' switch, off — the reservation, as before.
             #[cfg(windows)]
             zeroed_semispaces: false,
-            limit_words: None,
+            // ADR-032 E (slice WS-R1P.3): no ceiling, no fixed heap, the floor and the bound alone.
+            ceiling_words: None,
+            fixed_words: None,
+            clock: mt_heap::RuleClock::Off,
+            pages: false,
             // ADR-032 (slice WS-R1P.1): the copy's one-thread setting, the library's default.
             copy_threads: 1,
             copy_threads_at_live_words: mt_heap::COPY_THREADS_AT_LIVE_WORDS,

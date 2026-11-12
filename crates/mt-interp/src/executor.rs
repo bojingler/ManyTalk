@@ -753,6 +753,10 @@ impl<'vm> Executor<'vm> {
                 break step;
             };
             ran += 1;
+            // ADR-032 E.7 (slice WS-R1P.3): the quantum's steps to the heap rule's clock, one
+            // addition per quantum — counted where the heap's clock is steps, the reference
+            // executor's (`HeapConfig::clock`); nothing otherwise.
+            self.heap.add_steps(process.steps.saturating_sub(start));
             if step == Step::Yield
                 && ran < quanta
                 && self.heap.attention() == 0

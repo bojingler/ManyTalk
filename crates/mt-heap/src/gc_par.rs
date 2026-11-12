@@ -219,6 +219,8 @@ struct Shared {
     /// The last round whose copy ended (its job retracted): a woken thread parks again.
     ended: AtomicU64,
     shutdown: AtomicBool,
+    /// The work between rounds, which copy thread 0 runs (ADR-032 E.3, F item 3; slice WS-R1P.3).
+    background: crate::background::Background,
 }
 
 /// The heap's copy threads (ADR-032 B.2, B.4): created lazily, never inside a pause and never per
@@ -244,6 +246,7 @@ impl CopyThreads {
                 wake: AtomicU64::new(0),
                 ended: AtomicU64::new(0),
                 shutdown: AtomicBool::new(false),
+                background: crate::background::Background::new(),
             }),
             threads: Mutex::new(Vec::new()),
             created: AtomicUsize::new(0),
@@ -262,6 +265,21 @@ impl CopyThreads {
     /// The copy threads that exist.
     pub(crate) fn created(&self) -> usize {
         self.created.load(Ordering::Acquire)
+    }
+
+    /// The work between rounds (ADR-032 E.3, F item 3; `crate::background`).
+    pub(crate) fn background(&self) -> &crate::background::Background {
+        &self.shared.background
+    }
+
+    /// Has copy thread 0 run the posted work between rounds: created now when none exists — after
+    /// the round, never inside one (B.4) —, then unparked. A thread the system refuses leaves the
+    /// work posted, for the next leader to cancel.
+    pub(crate) fn start_background(&self) {
+        self.ensure(1);
+        if let Some(thread) = lock(&self.threads).first() {
+            thread.thread().unpark();
+        }
     }
 
     /// Wakes the first `n` copy threads (at most those that exist) for a collection's round and
@@ -362,6 +380,10 @@ fn copy_thread(shared: &Shared, index: usize) {
             let (round, woken) = (wake >> 16, (wake & 0xFFFF) as usize);
             if round != seen && index < woken {
                 break round;
+            }
+            // ADR-032 E.3, F item 3: copy thread 0 runs the work between rounds.
+            if index == 0 && shared.background.run_posted() {
+                continue;
             }
             std::thread::park();
         };

@@ -543,11 +543,12 @@ impl SharedHeap {
         weak_policy: WeakPolicySource<'_>,
     ) -> Collected {
         to.reset();
-        // ADR-031 J.2: under a heap limit, the tails this copy may leave (`Copier::chunk_for`).
+        // ADR-031 J.2, ADR-032 E.8: under a fixed heap or a ceiling, the tails this copy may leave
+        // (`Copier::chunk_for`).
         let tail_budget = self
             .config
-            .limit_words
-            .map(|_| self.config.max_words.saturating_sub(from.top()));
+            .held()
+            .then(|| self.config.max_words.saturating_sub(from.top()));
         // ADR-024 B.6: on Windows the to-space is committed up to the bound `Copier::open`'s
         // expectation states before anything moves, a refusal being the process's out-of-memory
         // report; a copy past the bound still commits on demand.
