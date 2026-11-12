@@ -119,7 +119,8 @@ Runtime options (before or after the command; ADR-011 A):
   --gc-threads <n>          copy each collection with <n> threads, the stopped workers first,
                             then copy threads of the heap's own (ADR-032 B, D.4; `run`, `test`,
                             `serve`, `verify --fixpoint`; not `build`); 1 the serial setting;
-                            default MANYTALK_GC_THREADS, else the processors less one, at most 16
+                            default MANYTALK_GC_THREADS, else the processors less one, at most 16;
+                            one thread under --reference with --level0 (a seed repeats)
 "
 );
 
@@ -197,7 +198,8 @@ Options:
   --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
                              off by default; --level0=broad under broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-031 J.2)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 ";
 
 /// Help of `manytalk run`.
@@ -222,7 +224,8 @@ Options:
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 ";
 
 /// Help of `manytalk test`.
@@ -264,7 +267,8 @@ Options:
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -321,7 +325,8 @@ Options:
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 "
         )
     };
@@ -1857,6 +1862,21 @@ mod tests {
             assert_eq!(runtime_of(&parallel).gc_threads, Some(8));
             assert_eq!(runtime_of(command).gc_threads, None, "{command:?}");
         }
+        // ADR-032 question 2's scope as amended (2026-11-12): one thread under the reference
+        // executor with a Level 0 form, whatever the option says; the parallel executor and the
+        // flag-off reference executor take the count.
+        let copies = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime.heap_config().copy_threads,
+            other => panic!("{other:?}"),
+        };
+        let run = ["run", "--eval", "3", "--gc-threads", "8"];
+        assert_eq!(copies(&run), 8);
+        assert_eq!(copies(&[&run[..], &["--level0"]].concat()), 1);
+        assert_eq!(copies(&[&run[..], &["--level0=broad"]].concat()), 1);
+        assert_eq!(
+            copies(&[&run[..], &["--level0", "--workers", "4"]].concat()),
+            8
+        );
         let one = parse(&args(&["run", "--eval", "3", "--gc-threads", "1"])).unwrap();
         let Command::Run(run) = one else {
             panic!("{one:?}")

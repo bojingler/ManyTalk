@@ -125,6 +125,11 @@ impl JobSlot {
 
     #[cold]
     fn enter(&self) -> bool {
+        // A thread inside a settlement zone (§27.6.8) does not join: taking part allocates its
+        // lane's vectors, which the debug allocator refuses there.
+        if mt_core::no_alloc::is_active() {
+            return false;
+        }
         self.users.fetch_add(1, Ordering::SeqCst);
         let job = self.job.load(Ordering::SeqCst);
         let mut helped = false;

@@ -236,6 +236,9 @@ pub struct RuntimeOptions {
     /// collection copies with, the leader included — the stopped workers first, then the heap's
     /// copy threads, under either executor. Without it `MANYTALK_GC_THREADS`, then
     /// [`default_gc_threads`] ([`RuntimeOptions::gc_threads`]); `HeapConfig::copy_threads`.
+    /// **Not under the reference executor with a Level 0 form**: there every copy runs at one
+    /// thread whatever the count says ([`RuntimeOptions::copy_threads`]; ADR-032 question 2's
+    /// scope as amended on 2026-11-12).
     pub gc_threads: Option<u32>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
@@ -293,7 +296,7 @@ impl RuntimeOptions {
         // heaps (G.4).
         let eager = std::env::var_os("MANYTALK_GC_EAGER").is_some_and(|v| v == "1");
         let config = mt_heap::HeapConfig {
-            copy_threads: self.gc_threads(),
+            copy_threads: self.copy_threads(),
             copy_threads_at_live_words: if eager {
                 0
             } else {
@@ -307,6 +310,24 @@ impl RuntimeOptions {
             ..config
         };
         config
+    }
+
+    /// The threads the session's collections copy with (`HeapConfig::copy_threads`): one under
+    /// the reference executor with a Level 0 form, [`gc_threads`](Self::gc_threads) otherwise.
+    /// ADR-032 question 2's scope, amended on 2026-11-12 (slice WS-R1P.1's notes): Level 0's
+    /// summary byte and candidacy live at the method cache's entry, direct-mapped by the
+    /// selector's address, so a heap's layout reaches restricted and broader Level 0's
+    /// decisions, and with them the deterministic form's schedule; a copy at one thread lays the
+    /// heap out the same way at every run, so a seed repeats. The flag-off reference executor
+    /// copies with threads, its collection points repeating by exact counts. A cache index
+    /// independent of addresses would lift the restriction (an interpreter change, the owner's
+    /// to decide later).
+    pub fn copy_threads(&self) -> u32 {
+        if !self.is_parallel() && self.level0.is_on() {
+            1
+        } else {
+            self.gc_threads()
+        }
     }
 
     /// The threads a collection copies with (ADR-032 D.4: the option first): `--gc-threads`, else
