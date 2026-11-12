@@ -57,6 +57,15 @@
 //! collection falls at the same word of a program's run at any thread count; only the layout
 //! differs, which nothing observable reads.
 //!
+//! **A panic aborts** (the review's finding M1; [`or_abort`]): a panic inside a copy with helpers
+//! — a heap invariant's `expect`, an index's assertion, a to-space that cannot hold the copy —
+//! aborts the process with a message naming it, on the leader and on every helper, since the
+//! from-space is partly forwarded and the copy's other threads wait for the panicking one: an
+//! unwinding would hang the collection instead of failing it. The copy threads' round ends on any
+//! unwinding of the leader's round (`WokenRound`). A copy at one thread unwinds as before. Every
+//! copy pays its chunks' tails from a budget, the reservation less the from-space's carved words,
+//! so that no interleaving of threads and labels can carve past the to-space (finding m3).
+//!
 //! **The serial steps** stay serial (A.5) and are timed per collection in the measuring build
 //! `gc-log` (`gc_log::ParLog`): the roots (traced on the leader, where the weak policy's
 //! reports and the ephemeron roots' naming are thread-local), the weak policy's decisions, the
@@ -83,6 +92,33 @@ pub const MAX_COPY_THREADS: u32 = 4096;
 
 /// The stack of a copy thread (B.4, a judgement: the copy is iterative).
 const COPY_THREAD_STACK: usize = 256 << 10;
+
+/// Runs `f`, the part of a parallel copy that `who` runs, and **aborts the process when it
+/// panics** (ADR-032 A.3; slice WS-R1P.1 after its review's finding M1). A panic inside a copy with
+/// helpers — a heap invariant's `expect`, an index's assertion — cannot be unwound: the
+/// from-space is partly forwarded, so nothing can resume or undo the collection, and every other
+/// thread of the job waits for a phase's end, a seat's return or the job's retraction that the
+/// unwinding thread would never give, so the collection would hang instead of failing. The
+/// message names the panic (the panic hook has printed its location already). A copy at one
+/// thread has no helper, and its panic unwinds as the serial copy's always did.
+pub(crate) fn or_abort<R>(who: &str, f: impl FnOnce() -> R) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a panic without a message");
+            eprintln!(
+                "mt-heap: a parallel copy's {who} panicked: {message}; the from-space is partly \
+                 forwarded and the copy's other threads wait for it, so the process aborts \
+                 (ADR-032 A.3)"
+            );
+            std::process::abort();
+        }
+    }
+}
 
 /// What a collection's job offers the threads that join it.
 pub(crate) trait Helpable: Sync {
@@ -139,7 +175,7 @@ impl JobSlot {
             // zero, and this thread raised `users` before it loaded the pointer (both sequentially
             // consistent), so either it read null or the leader waits for it to leave.
             let job: &dyn Helpable = unsafe { *job };
-            helped = job.participate();
+            helped = or_abort("helper", || job.participate());
         }
         self.users.fetch_sub(1, Ordering::SeqCst);
         helped
@@ -225,12 +261,17 @@ impl CopyThreads {
     }
 
     /// Wakes the first `n` copy threads (at most those that exist) for a collection's round and
-    /// answers the round, 0 when none was woken. The leader calls it when it opens the round
-    /// (B.4), and [`end`](Self::end) once the round's copy has ended.
-    pub(crate) fn wake(&self, n: usize) -> u64 {
+    /// answers the round, which ends — its woken threads parking again — when the answer is
+    /// dropped, after the copy, or by a panic's unwinding (the review's finding M1: no woken thread
+    /// spins on). The leader calls it when it opens the round (B.4).
+    pub(crate) fn wake(&self, n: usize) -> WokenRound<'_> {
         let n = n.min(self.created());
         if n == 0 {
-            return 0;
+            return WokenRound {
+                threads: self,
+                round: 0,
+                woken: 0,
+            };
         }
         let round = self.rounds.fetch_add(1, Ordering::Relaxed) + 1;
         self.shared
@@ -239,16 +280,34 @@ impl CopyThreads {
         for thread in lock(&self.threads).iter().take(n) {
             thread.thread().unpark();
         }
-        round
-    }
-
-    /// Round `round`'s copy has ended: its woken threads park again.
-    pub(crate) fn end(&self, round: u64) {
-        if round != 0 {
-            self.shared.ended.store(round, Ordering::Release);
+        WokenRound {
+            threads: self,
+            round,
+            woken: n,
         }
     }
+}
 
+/// A collection's round of the copy threads ([`CopyThreads::wake`]): ended when dropped.
+pub(crate) struct WokenRound<'a> {
+    threads: &'a CopyThreads,
+    round: u64,
+    /// The copy threads woken.
+    pub(crate) woken: usize,
+}
+
+impl Drop for WokenRound<'_> {
+    fn drop(&mut self) {
+        if self.round != 0 {
+            self.threads
+                .shared
+                .ended
+                .store(self.round, Ordering::Release);
+        }
+    }
+}
+
+impl CopyThreads {
     /// Creates copy threads until `n` exist (B.4: after a round, never inside one). A thread the
     /// system refuses is not created: the copy never waits for a seat.
     pub(crate) fn ensure(&self, n: usize) {
@@ -578,8 +637,9 @@ mod imp {
         /// object's slots in place, in copy order — and lays the heap out as it did (the image's
         /// save and load; the reference executor below the copy threads' mark).
         piece: usize,
-        /// Under a heap limit (ADR-031 J.2), the chunk tails the copy may still leave
-        /// (`Copier::chunk_for`), shared by the threads (A.4).
+        /// The chunk tails the copy may still leave (`Copier::chunk_for`), shared by the threads
+        /// (A.4): under a heap limit as the serial copy's (ADR-031 J.2), and since the review's
+        /// finding m3 in every copy, so that the to-space's reservation bounds every interleaving.
         tail_budget: Option<AtomicUsize>,
         old_ids: &'a IdTable,
         nil: AtomicU64,
@@ -599,8 +659,6 @@ mod imp {
         weak_in: Mutex<Vec<usize>>,
         finished: AtomicBool,
         lanes: Mutex<Vec<Lane>>,
-        /// The helpers that took part.
-        joined: AtomicUsize,
     }
 
     /// The shape of the object at from-space word `i` whose H0 — claimed, so no longer in memory —
@@ -792,7 +850,12 @@ mod imp {
             }
             let i = self.from.index(w);
             let cell = &self.from.words[i];
-            let mut raw = cell.load(Ordering::Relaxed);
+            // Acquire (the review's finding m4): a forwarding header read here is the winner's
+            // release store, so the copy it names is written before this thread can use the
+            // address. Today no thread reads a copy through an address it loaded during a phase
+            // (each object is scanned by the thread that copied it or got its range through a
+            // deque's mutex), so a relaxed load would do; acquire keeps that true if it changes.
+            let mut raw = cell.load(Ordering::Acquire);
             let mut backoff = Backoff::new();
             loop {
                 if raw == BUSY {
@@ -1126,7 +1189,6 @@ mod imp {
             if me >= self.deques.len() {
                 return false;
             }
-            self.joined.fetch_add(1, Ordering::Relaxed);
             let mut lane = Lane::new(me);
             let mut seen = 0;
             loop {
@@ -1451,10 +1513,14 @@ mod imp {
             let threads = threads.clamp(1, super::MAX_COPY_THREADS as usize);
             to.reset();
             let serial_chunk = crate::space::copy_chunk_words_for(self.config.max_words);
-            let tail_budget = self
-                .config
-                .limit_words
-                .map(|_| AtomicUsize::new(self.config.max_words.saturating_sub(from.top())));
+            // The chunks' tails are paid from a budget in every copy (ADR-031 J.2's form, K15's,
+            // since the review's finding m3 with or without a heap limit): the reservation less
+            // the from-space's carved words, so that the objects — at most those words — and the
+            // tails never pass the to-space's reservation, however many threads and labels open
+            // chunks (`chunk_for` answers a chunk of the object's size once it is spent).
+            let tail_budget = Some(AtomicUsize::new(
+                self.config.max_words.saturating_sub(from.top()),
+            ));
             for c in from_chunks.iter().filter(|c| c.discarded) {
                 let mut i = c.start;
                 while i < c.top {
@@ -1499,6 +1565,13 @@ mod imp {
                     })
                     .collect()
             };
+            // The review's finding m5: a label's open word holds `used` in `USED_BITS` and the
+            // chunk's `start + 1` above it.
+            assert!(
+                serial_chunk < 1 << USED_BITS
+                    && (to.max_words() as u64) < (1 << (64 - USED_BITS)) - 1,
+                "a label's open word holds its chunk's start and use"
+            );
             let labels: Vec<LabelSlot> = label_ids
                 .iter()
                 .map(|&attempt| LabelSlot {
@@ -1530,7 +1603,6 @@ mod imp {
                 weak_in: Mutex::new(Vec::new()),
                 finished: AtomicBool::new(false),
                 lanes: Mutex::new(Vec::new()),
-                joined: AtomicUsize::new(0),
             };
             let mut leader = Leader {
                 job: &job,
@@ -1625,7 +1697,7 @@ mod imp {
                 for slot in lent {
                     slot.unpark_if_held();
                 }
-                body(&mut leader);
+                super::or_abort("leader", || body(&mut leader));
             } else {
                 let _finish = Finish {
                     job: &job,
@@ -1643,7 +1715,6 @@ mod imp {
             let weak_cleared = process_weak(from, to, job.nil(), &leader.weak_pass);
             lap!(leader.laps, weakpass_ns);
             let mut lanes = std::mem::take(&mut *lock(&job.lanes));
-            let joined = job.joined.load(Ordering::Relaxed);
             let Leader {
                 lane,
                 roots_taken,
@@ -1684,6 +1755,9 @@ mod imp {
                 }
                 lists.push(std::mem::take(&mut chunks.list));
             }
+            // The review's finding m6: the threads that copied something, the leader among them
+            // when it did; a seat taken too late copies nothing.
+            let copied_threads = lanes.iter().filter(|l| l.objects > 0).count().max(1);
             let chunks = merge_chunks(lists);
             lap!(laps, join_ns);
             for lane in &lanes {
@@ -1708,7 +1782,7 @@ mod imp {
                 ids: new_ids,
                 objects,
                 live_words,
-                threads: joined + 1,
+                threads: copied_threads,
                 #[cfg(feature = "gc-census")]
                 census_moves,
                 weak_cleared,
@@ -1723,7 +1797,7 @@ mod imp {
                 #[cfg(feature = "gc-log")]
                 par: Some({
                     let mut log = laps.log;
-                    log.threads = (joined + 1) as u32;
+                    log.threads = copied_threads as u32;
                     log.lane_words_min = if lanes.len() < threads { 0 } else { lane_min };
                     log.lane_words_max = lane_max;
                     log.last = Some(laps.last);

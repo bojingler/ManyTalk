@@ -520,3 +520,101 @@ fn the_copy_threads_are_created_lazily_past_the_mark() {
         .unwrap();
     assert_eq!(heap.stats().last_copy_threads, 1, "the save's copy");
 }
+
+/// The child's switch of [`a_panic_inside_a_parallel_copy_aborts_the_process`]: the thread count
+/// its probe copies with (test code's own variable; the library reads none).
+const PANIC_PROBE: &str = "MT_HEAP_COPY_PANIC_PROBE";
+
+/// The review's probe (its finding M1): a heap of 20 000 objects one of whose slots, deep in the
+/// graph, refers above the space's allocated part — a corrupt heap, which `Space::index` asserts
+/// against inside a scan phase — collected at `threads` threads.
+fn panic_probe(threads: u32) -> Result<(), Box<dyn std::any::Any + Send>> {
+    let mut heap = Heap::new(HeapConfig {
+        initial_words: 1 << 22,
+        max_words: 1 << 24,
+        copy_threads: threads,
+        copy_threads_at_live_words: 0,
+        ..HeapConfig::default()
+    });
+    let c = classes(&heap);
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    for _ in 0..20_000 {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 4))
+            .unwrap();
+        roots.push(o);
+    }
+    let n = roots.len();
+    for k in 0..n {
+        for i in 0..4 {
+            heap.set_slot(roots[k], i, roots[(k * 7 + i * 13 + 1) % n]);
+        }
+    }
+    // Stored past `set_slot`, whose debug check refuses such a word.
+    let bogus = Oop::from_address(HeapConfig::default().base + 8 * (1u64 << 23));
+    let (space, i) = heap.shared().locate(roots[n / 2]);
+    space.store(i + crate::HEADER_WORDS + 3, bogus.raw());
+    let root = roots[0];
+    roots.clear();
+    roots.push(root);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        heap.collect(&mut [&mut roots]);
+    }));
+    // The heap is corrupt and half copied: never touched again.
+    std::mem::forget(heap);
+    outcome
+}
+
+/// ADR-032 A.3's policy (the review's finding M1): a panic inside a copy with helpers aborts the
+/// process with a message naming the panic, at 4 and 15 threads — a child process each, which
+/// must end by the abort's signal well within a minute instead of hanging —, and a panic of the
+/// copy at one thread unwinds out of the collection as the serial copy's always did.
+#[test]
+fn a_panic_inside_a_parallel_copy_aborts_the_process() {
+    if let Ok(threads) = std::env::var(PANIC_PROBE) {
+        let _ = panic_probe(threads.parse().unwrap());
+        return;
+    }
+    assert!(panic_probe(1).is_err(), "at one thread the panic unwinds");
+    for threads in [4, 15] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "copy_tests::a_panic_inside_a_parallel_copy_aborts_the_process",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PANIC_PROBE, threads.to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("{threads} threads: the collection hung instead of aborting");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let mut stderr = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+        assert!(!status.success(), "{threads} threads: {status:?}\n{stderr}");
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(6),
+            "{threads} threads: aborted (SIGABRT)\n{stderr}"
+        );
+        assert!(
+            stderr.contains("a parallel copy's")
+                && stderr.contains("lies above the allocated part")
+                && stderr.contains("the process aborts"),
+            "{threads} threads: the message names the panic\n{stderr}"
+        );
+    }
+}

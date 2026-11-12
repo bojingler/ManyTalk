@@ -1632,20 +1632,26 @@ impl Heap {
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
         // ADR-032 B.4: a collection wakes the copy threads its seats need beyond the stopped
         // workers before it waits for them, so that the wake overlaps the stop.
-        let woken = if kind == RoundKind::Collect {
+        let round = if kind == RoundKind::Collect {
             self.shared
                 .copiers
                 .wake(self.shared.copy_threads_wanted(cause, others.len()))
         } else {
-            0
+            self.shared.copiers.wake(0)
         };
         self.shared.handshake.wait_parked(&others);
         self.publish_tlab();
         if kind == RoundKind::Collect {
-            let threads = self.shared.collection_threads(cause);
+            // At most the leader, the stopped workers and the woken copy threads (the review's
+            // finding m2): a leader that copies alone lays the heap out at one thread's chunk.
+            let threads = self
+                .shared
+                .collection_threads(cause)
+                .min(1 + others.len() + round.woken);
             self.shared.collect_world(roots, &others, cause, threads);
-            self.shared.copiers.end(woken);
         }
+        // The copy threads woken for the round park again (also on a panic's unwinding).
+        drop(round);
         f(self, roots);
         self.refresh();
         let stopped = others.len();

@@ -182,7 +182,8 @@ pub struct GcStats {
     /// D.5; slice WS-W2.3: `RuntimeDiagnostics weakReferences`' `symbolsDropped`).
     pub symbols_dropped: u64,
     /// The threads that copied in the last collection, the leader included (ADR-032 B, D.5; slice
-    /// WS-R1P.1): the stopped workers and copy threads that took a seat, 1 for a serial copy.
+    /// WS-R1P.1): the stopped workers and copy threads that took a seat and copied an object (a
+    /// seat taken too late copies nothing), 1 for a serial copy.
     pub last_copy_threads: u32,
 }
 
