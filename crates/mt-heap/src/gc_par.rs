@@ -1182,8 +1182,9 @@ mod imp {
             };
             // ADR-032 F item 4: the words just taken — this thread's own carve, or a label's chunk
             // another thread carved and installed (the open word's acquire) — under its view.
+            // Each use reads the lane's view (off the arm `self.to`, as it always did, so that the
+            // compiled code there stays the one it was).
             self.cover(lane, dst + n);
-            let to = self.view(lane);
             // ADR-023 D.1: a key deferred ephemerons wait on — only the claim's winner releases
             // them, and the index is shared.
             let h1 = if h0.gc_mark() {
@@ -1191,23 +1192,23 @@ mod imp {
             } else {
                 self.from.load(i + 1)
             };
-            to.store(dst + 1, h1);
+            self.view(lane).store(dst + 1, h1);
             lane.note((h1 >> 32) as u32, self.census_span);
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
             for k in 2..n {
-                to.store(dst + k, self.from.load(i + k));
+                self.view(lane).store(dst + k, self.from.load(i + k));
             }
             // ADR-027 B.1 (ii): on the reservation's arm the object's words one subslice of each
             // view, checked once, so that the copy indexes nothing (as `Copier::fwd`).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            for (t, f) in to.words[dst + 2..dst + n]
+            for (t, f) in self.view(lane).words[dst + 2..dst + n]
                 .iter()
                 .zip(&self.from.words[i + 2..i + n])
             {
                 t.store(f.load(Ordering::Relaxed), Ordering::Relaxed);
             }
-            to.store(dst, h0.without_gc_bits().raw());
-            let nref = to.address(dst);
+            self.view(lane).store(dst, h0.without_gc_bits().raw());
+            let nref = self.view(lane).address(dst);
             cell.store(Header0::forwarding(nref.raw()).raw(), Ordering::Release);
             if label != u32::MAX {
                 lane.work.push(Work::Objects(dst, dst + n));
@@ -1651,9 +1652,9 @@ mod imp {
         }
 
         fn clear_ephemeron(&mut self, at: usize, shape: &Shape) {
-            let (nil, to) = (self.job.nil(), self.to());
+            let nil = self.job.nil();
             for s in at + shape.body_offset..at + shape.total_words() {
-                to.store(s, nil.raw());
+                self.to().store(s, nil.raw());
             }
             self.ephemerons_cleared += 1;
         }
