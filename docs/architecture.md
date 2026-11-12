@@ -350,7 +350,10 @@ copy the stopped workers and the heap's copy threads run together, built since s
   `lastLiveWords` read the words the copy counted, not the to-space's top with its chunk
   tails, so a collection falls at the same word of a program at any thread count (C.3). An
   image's save and its load copy at one thread, the same code with no helper, so a heap and its
-  restored image lay their objects out alike. The serial copy that came before, `Copier`, stays
+  restored image lay their objects out alike; so does every collection under the reference
+  executor with a Level 0 form, whose candidacy reads the method cache, direct-mapped by the
+  selector's address, so that only one layout makes a seed repeat (ADR-032 question 2's scope as
+  amended on 2026-11-12). The serial copy that came before, `Copier`, stays
   in the tests as the oracle the copy is checked against, and is still the copy on Windows'
   reservation arm until slice WS-R1P.2.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
