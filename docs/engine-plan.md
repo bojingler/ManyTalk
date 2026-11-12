@@ -65,9 +65,10 @@ Each item is an existing rule. Neither changes what the language means.
 
 **Both**
 
-- **The reference executor stays the interpreter with today's stop-the-world collector.** It is the
-  deterministic oracle, and work under either stream is checked against it (`--reference`,
-  `tools/level0_diff.py`). Replay lives in reference mode (ADR-011).
+- **The reference executor stays the interpreter with the stop-the-world copy, its collection points
+  deterministic per seed (ADR-032 C; slice WS-R1P.1).** It is the deterministic oracle, and work
+  under either stream is checked against it (`--reference`, `tools/level0_diff.py`). Replay lives
+  in reference mode (ADR-011).
 - **The modes and transactions.** `Plain`, `Level0`, `Speculative`, `Level0Chain` and code running in
   a transaction's attempt each treat the same bytecodes differently, and each would meet a barrier
   or compiled code differently.

@@ -11,6 +11,10 @@
 //! must be exactly the hand count per iteration, read from the doit's disassembly and its callee
 //! frames (ADR-031's notes of slice WS-P8.1a, where the count is derived instruction by
 //! instruction). Neither count is high enough to collect, so the method cache is never emptied.
+//! Since slice WS-R1P.1 the census counts the method lookups that fill the cache apart, with their
+//! loads (ADR-032 A.1 item 1: a copy's layout decides which sends share an entry of the
+//! direct-mapped cache, indexed by the selector's address): every rung is asserted exactly on the
+//! counts of execution, its lookups per iteration reported, and rungs 1 and 2 have none.
 
 #![cfg(feature = "gc-census")]
 
@@ -224,14 +228,35 @@ fn per_iteration_between(
     d
 }
 
-fn expect(d: &HashMap<String, i64>, tag: &str, wanted: &[(&str, i64)]) {
+/// Whether a counter is a method lookup's (slice WS-R1P.1): the lookups that fill the method cache
+/// and their loads, which the census counts apart from execution's (`mt_heap::gc_census`, "Method
+/// lookups").
+fn is_lookup(key: &str) -> bool {
+    key == "lookups" || key == "lookuploads" || key.starts_with("load path=lookup ")
+}
+
+/// The census per iteration against the hand count, exactly, on execution's counters — the steps,
+/// the loads and stores, the byte accesses and the allocations —; the method lookups per iteration
+/// are reported and not asserted (slice WS-R1P.1; ADR-032 A.1 item 1): the method cache is
+/// direct-mapped and indexed by the selector's address, so a copy's layout decides whether two of a
+/// loop's sends share an entry and miss at every send, which the hand counts, assuming every send
+/// hits, do not count. Answers the lookups' counters.
+fn expect(d: &HashMap<String, i64>, tag: &str, wanted: &[(&str, i64)]) -> HashMap<String, i64> {
+    let (lookups, execution): (HashMap<String, i64>, HashMap<String, i64>) = d
+        .iter()
+        .map(|(k, v)| (k.clone(), *v))
+        .partition(|(k, _)| is_lookup(k));
+    if !lookups.is_empty() {
+        eprintln!("{tag}: method lookups per iteration (reported, not asserted): {lookups:?}");
+    }
     let mut wanted: HashMap<String, i64> =
         wanted.iter().map(|(k, v)| (k.to_string(), *v)).collect();
     wanted.retain(|_, v| *v != 0);
     assert_eq!(
-        d, &wanted,
+        execution, wanted,
         "{tag}: the census per iteration (left) against the hand count (right)"
     );
+    lookups
 }
 
 /// Rung 1 and rung 2 against their hand counts, per iteration: the steps (39 and 49, G.2's count
@@ -245,7 +270,7 @@ fn expect(d: &HashMap<String, i64>, tag: &str, wanted: &[(&str, i64)]) {
 fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
     let image = image();
     let r1 = per_iteration(&image, rung1, "rung1");
-    expect(
+    let lookups1 = expect(
         &r1,
         "rung 1",
         &[
@@ -287,7 +312,7 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
         ],
     );
     let r2 = per_iteration(&image, rung2, "rung2");
-    expect(
+    let lookups2 = expect(
         &r2,
         "rung 2",
         &[
@@ -329,6 +354,15 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
                 1,
             ),
         ],
+    );
+    // Rungs 1 and 2 keep their exact totals: no method lookup per iteration (slice WS-R1P.1).
+    assert!(
+        lookups1.is_empty(),
+        "rung 1: lookups per iteration {lookups1:?}"
+    );
+    assert!(
+        lookups2.is_empty(),
+        "rung 2: lookups per iteration {lookups2:?}"
     );
 }
 

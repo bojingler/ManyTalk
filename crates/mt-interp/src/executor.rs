@@ -334,8 +334,12 @@ impl<'vm> Executor<'vm> {
 
     /// The loop of a pool worker: steps whatever the scheduler hands it (its own deque, the
     /// injection queue, a steal), waits for work with its roots lent to the handshake, and
-    /// returns once the worker's stop bit is set (`ATTN_STOP`).
+    /// returns once the worker's stop bit is set (`ATTN_STOP`). It first registers its thread as
+    /// the one that waits in the heap handle's managed waits (ADR-032 A.1, B.1; slice WS-R1P.1):
+    /// the handle was attached on the session's thread and moved here, and a collection's leader
+    /// unparks the registered thread while it holds the worker, so that it joins the copy.
     pub fn run_worker(&mut self) {
+        self.heap.register_idle_thread();
         loop {
             if self.heap.worker_slot().stop_requested() {
                 return;

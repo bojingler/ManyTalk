@@ -135,6 +135,19 @@ from 0.1.0 on.
   millisecond clock, which `--clock-twins` checks. The one fix attempt, two calls of the `Level0`
   mode made inline, improved the idle median by 1.43 points but left ADR-026 A.1's flag-off guard
   rows above their spread, so by G.3's rule it is not kept and is reverted.
+- One collector, its copy parallel (ADR-032 A, B, C; the owner's decision D94; slice WS-R1P.1):
+  every collection's copy is run by the stopped workers and the heap's own copy threads in the same
+  stop — k threads, `--gc-threads N` or `MANYTALK_GC_THREADS`, by default the processors less one
+  within 1 and 16 (15 on the release machine); the copy threads are parked between collections and
+  created after the first collection past 32 MiB live —, under either executor; an image's save
+  and its load copy at one thread. The threshold, the TLAB size and `RuntimeDiagnostics
+  collections`' `lastLiveWords` read the words the copy copied, not the to-space's top with its
+  chunk tails, so a collection falls at the same word of a program at any thread count. Allocation,
+  stores and the safepoint poll are unchanged. The serial copy stays in the tests as the oracle,
+  and is still the copy on Windows' reservation arm (slice WS-R1P.2); the measuring build
+  `gc-census` counts the method lookups that fill the cache apart from execution's loads. A panic
+  inside a copy with helpers aborts the process with a message naming it, where it would have
+  hung the collection.
 
 ### Fixed
 

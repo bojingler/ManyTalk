@@ -18,6 +18,18 @@
 //!    attention bits, restores `HELD` slots to `IDLE`, stores `released = epoch`, waits until
 //!    nobody is `PARKED` any more and drops leadership.
 //!
+//! # The copy's seats (ADR-032 B; slice WS-R1P.1)
+//!
+//! A collection's copy offers seats to helpers through the heap's job slot (`crate::gc_par`): in
+//! step 2 the leader of a collection first wakes the heap's parked copy threads its seats need
+//! beyond the stopped workers, so that their wake overlaps the stop; in step 3 every stopped worker
+//! looks at the job slot between its looks at `released` — a `PARKED` one in its safepoint's spin
+//! (`Heap::park_if_requested`), a `HELD` one in its managed wait's spin
+//! ([`WorkerSlot::wake_helping`], its thread unparked by the leader so that it does not sleep out
+//! its idle slice) — and takes a seat when one is left, copying with the leader until the copy
+//! ends; the copy never waits for a seat to be taken. A look without a job costs two relaxed loads of the slot's line, inside a stop
+//! only: nothing on a mutator's path (A.1).
+//!
 //! # Lending roots
 //!
 //! A parked or idle worker *lends* its roots: a raw pointer to a `dyn Roots` that stays valid
@@ -119,6 +131,10 @@ pub struct WorkerSlot {
     lent: Mutex<Lent>,
     hash_state: AtomicU64,
     attached: AtomicBool,
+    /// The thread that waits in the slot's managed waits (ADR-032 A.1, B.1): registered when a
+    /// handle attaches and again when it moves to another thread ([`WorkerSlot::register_thread`]),
+    /// never per idle entry; a collection's leader unparks it while it holds the slot.
+    idle_thread: Mutex<Option<std::thread::Thread>>,
 }
 
 impl std::fmt::Debug for WorkerSlot {
@@ -140,10 +156,12 @@ impl WorkerSlot {
             lent: Mutex::new(Lent(None)),
             hash_state: AtomicU64::new(0),
             attached: AtomicBool::new(false),
+            idle_thread: Mutex::new(None),
         };
         // A std mutex initialises lazily on first use; the first lock must not be inside a
         // settlement (which allocates nothing) or a world stop.
         drop(lock(&slot.lent));
+        drop(lock(&slot.idle_thread));
         slot
     }
 
@@ -225,17 +243,49 @@ impl WorkerSlot {
     }
 
     /// Leaves `IDLE`: spins while a leader holds the slot (`HELD`), then `RUNNING` and the
-    /// roots are taken back.
+    /// roots are taken back. The heap's managed wait calls
+    /// [`wake_helping`](Self::wake_helping); this form is the tests'.
+    #[cfg(test)]
     pub(crate) fn wake(&self) {
+        self.wake_helping(|| false);
+    }
+
+    /// Leaves `IDLE` as `wake` does, calling `help` between its looks while a leader
+    /// holds the slot (ADR-032 B.1: the held worker takes a seat of the round's copy); `help`
+    /// answers whether it did anything.
+    pub(crate) fn wake_helping(&self, mut help: impl FnMut() -> bool) {
         let mut backoff = Backoff::new();
         while self
             .state
             .compare_exchange(IDLE, RUNNING, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            backoff.snooze();
+            if help() {
+                backoff.reset();
+            } else {
+                backoff.snooze();
+            }
         }
         self.unlend();
+    }
+
+    /// Registers the calling thread as the one that waits in the slot's managed waits (ADR-032
+    /// A.1: once per attach and per move of its handle, never per idle entry).
+    pub(crate) fn register_thread(&self) {
+        *lock(&self.idle_thread) = Some(std::thread::current());
+    }
+
+    /// Unparks the slot's registered thread when the leader holds the slot (ADR-032 B.1): its
+    /// park returns early, as a timeout would, and its wait comes back to
+    /// [`wake_helping`](Self::wake_helping), which joins the copy. Not on Windows' reservation
+    /// arm, whose copy stays serial until slice WS-R1P.2.
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), allow(dead_code))]
+    pub(crate) fn unpark_if_held(&self) {
+        if self.state.load(Ordering::Acquire) == HELD
+            && let Some(thread) = lock(&self.idle_thread).as_ref()
+        {
+            thread.unpark();
+        }
     }
 
     fn lend(&self, roots: &mut dyn Roots) {

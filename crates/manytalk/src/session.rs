@@ -130,6 +130,46 @@ pub fn default_workers() -> u32 {
     u32::try_from(cores.saturating_sub(1).max(1)).unwrap_or(1)
 }
 
+/// The copying threads of a collection without `--gc-threads` and `MANYTALK_GC_THREADS` (ADR-032
+/// D.6, the owner's decision D94; slice WS-R1P.1): the processors the process may use less one, at
+/// most 16 and at least 1 — 15 on the release machine — until slice WS-R1P.4's count-up chooses
+/// the count at every start.
+pub fn default_gc_threads() -> u32 {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    u32::try_from(processors.saturating_sub(1).clamp(1, 16)).unwrap_or(1)
+}
+
+/// `--gc-threads N`'s and `MANYTALK_GC_THREADS`' value (ADR-032 D.4, D.6): a thread count from 1 to
+/// [`mt_heap::MAX_COPY_THREADS`]; 0, the serial copy as the collector's oracle, only in a build
+/// that compiles it (the measuring feature `copier-oracle`, [`mt_heap::COPIER_ORACLE`]).
+pub fn parse_gc_threads(text: &str) -> Result<u32, String> {
+    let least = u32::from(!mt_heap::COPIER_ORACLE);
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (least..=mt_heap::MAX_COPY_THREADS).contains(n))
+        .ok_or_else(|| {
+            format!(
+                "`{text}` is not a count of copying threads between {least} and {} (ADR-032 D.4)",
+                mt_heap::MAX_COPY_THREADS
+            )
+        })
+}
+
+/// The environment's override of the copying threads (ADR-032 D.4: the option first), read by the
+/// session alone, never by `mt-heap` (A.6): `MANYTALK_GC_THREADS=N`. A value that is no count is
+/// reported on standard error and ignored.
+fn env_gc_threads() -> Option<u32> {
+    let text = std::env::var("MANYTALK_GC_THREADS").ok()?;
+    match parse_gc_threads(&text) {
+        Ok(n) => Some(n),
+        Err(e) => {
+            errln!("manytalk: MANYTALK_GC_THREADS ignored: {e}");
+            None
+        }
+    }
+}
+
 /// What the runtime flags configure (`docs/development.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeOptions {
@@ -192,6 +232,14 @@ pub struct RuntimeOptions {
     /// ([`RuntimeOptions::heap_config`], `HeapConfig::limit_words`). `run`, `test`, `serve` and
     /// `verify --fixpoint` load their image so; `build` takes no runtime option.
     pub heap_limit_words: Option<usize>,
+    /// `--gc-threads N` (ADR-032 D.4, D.6; slice WS-R1P.1; `None` by default): the threads a
+    /// collection copies with, the leader included — the stopped workers first, then the heap's
+    /// copy threads, under either executor. Without it `MANYTALK_GC_THREADS`, then
+    /// [`default_gc_threads`] ([`RuntimeOptions::gc_threads`]); `HeapConfig::copy_threads`.
+    /// **Not under the reference executor with a Level 0 form**: there every copy runs at one
+    /// thread whatever the count says ([`RuntimeOptions::copy_threads`]; ADR-032 question 2's
+    /// scope as amended on 2026-11-12).
+    pub gc_threads: Option<u32>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -218,6 +266,7 @@ impl Default for RuntimeOptions {
             #[cfg(windows)]
             zeroed_semispaces: false,
             heap_limit_words: None,
+            gc_threads: None,
             clock: Clock::Virtual,
         }
     }
@@ -241,12 +290,52 @@ impl RuntimeOptions {
             Some(limit) => mt_heap::HeapConfig::limited(limit),
             None => mt_heap::HeapConfig::default(),
         };
+        // ADR-032 B.4, D.6 (slice WS-R1P.1): the collection's copying threads; the test knob
+        // `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first
+        // collection past 32 MiB live, for the checks that read the copy at N threads on small
+        // heaps (G.4).
+        let eager = std::env::var_os("MANYTALK_GC_EAGER").is_some_and(|v| v == "1");
+        let config = mt_heap::HeapConfig {
+            copy_threads: self.copy_threads(),
+            copy_threads_at_live_words: if eager {
+                0
+            } else {
+                config.copy_threads_at_live_words
+            },
+            ..config
+        };
         #[cfg(windows)]
         let config = mt_heap::HeapConfig {
             zeroed_semispaces: self.zeroed_semispaces,
             ..config
         };
         config
+    }
+
+    /// The threads the session's collections copy with (`HeapConfig::copy_threads`): one under
+    /// the reference executor with a Level 0 form, [`gc_threads`](Self::gc_threads) otherwise.
+    /// ADR-032 question 2's scope, amended on 2026-11-12 (slice WS-R1P.1's notes): Level 0's
+    /// summary byte and candidacy live at the method cache's entry, direct-mapped by the
+    /// selector's address, so a heap's layout reaches restricted and broader Level 0's
+    /// decisions, and with them the deterministic form's schedule; a copy at one thread lays the
+    /// heap out the same way at every run, so a seed repeats. The flag-off reference executor
+    /// copies with threads, its collection points repeating by exact counts. A cache index
+    /// independent of addresses would lift the restriction (an interpreter change, the owner's
+    /// to decide later).
+    pub fn copy_threads(&self) -> u32 {
+        if !self.is_parallel() && self.level0.is_on() {
+            1
+        } else {
+            self.gc_threads()
+        }
+    }
+
+    /// The threads a collection copies with (ADR-032 D.4: the option first): `--gc-threads`, else
+    /// `MANYTALK_GC_THREADS`, else [`default_gc_threads`].
+    pub fn gc_threads(&self) -> u32 {
+        self.gc_threads
+            .or_else(env_gc_threads)
+            .unwrap_or_else(default_gc_threads)
     }
 
     /// Whether the parallel executor runs.
@@ -550,6 +639,9 @@ impl Session {
                 Arc::clone(&net),
             )
         };
+        // ADR-032 A.1 (the review's finding M1): this thread waits in the session's managed waits,
+        // whichever thread loaded the image; a collection's leader unparks it while it holds it.
+        heap.register_idle_thread();
         let mut interp = Interpreter::new(&heap);
         interp.set_registry(primitive_registry());
         mt_facilities::install(&mut interp);

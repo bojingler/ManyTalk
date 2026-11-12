@@ -1,0 +1,652 @@
+//! The collector's copy against its oracle (ADR-032 A.2, C.3, G.4; slice WS-R1P.1): the same heap
+//! built twice from one seed, collected once by the serial `Copier` (`HeapConfig::copy_threads` 0,
+//! compiled for the tests) and once by the parallel copy at 1, 4, 8 and 15 threads, its copy
+//! threads created with the heap; every collection copies the same objects and words, keeps the
+//! graph up to isomorphism, every ID, clears the same weak referents, ephemerons and references
+//! into a discarded chunk, and places the next collection at the same word. A workload that
+//! collects when its space fills falls at the same allocations at every count (C.3), and the
+//! stopped workers take the seats the copy offers (B.1).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+
+use crate::{AllocRequest, ClassRecord, GcStats, Heap, HeapConfig, RootSet};
+
+/// The thread counts G.4 names for the release machine.
+const COUNTS: [u32; 4] = [1, 4, 8, 15];
+
+/// The oracle's setting: the serial copy for every copy of the heap.
+const ORACLE: u32 = 0;
+
+fn config(threads: u32) -> HeapConfig {
+    HeapConfig {
+        initial_words: 64 << 20,
+        max_words: 256 << 20,
+        copy_threads: threads,
+        copy_threads_at_live_words: 0,
+        ..HeapConfig::default()
+    }
+}
+
+/// A small deterministic generator.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+struct Classes {
+    pointers: ClassIndex,
+    bytes: ClassIndex,
+    words: ClassIndex,
+    weak: ClassIndex,
+    ephemeron: ClassIndex,
+}
+
+fn classes(heap: &Heap) -> Classes {
+    let define = |format, branch| {
+        heap.classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format,
+                branch,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap()
+    };
+    Classes {
+        pointers: define(Format::Pointers, Branch::Identity),
+        bytes: define(Format::Bytes, Branch::Identity),
+        words: define(Format::Words, Branch::Identity),
+        weak: define(Format::Weak, Branch::Identity),
+        ephemeron: define(Format::Ephemeron, Branch::Identity),
+    }
+}
+
+/// The attempt whose chunks keep their label through the collections (closed, neither committed
+/// nor discarded), and the one discarded before the first collection.
+const KEPT: AttemptId = AttemptId(7);
+const DISCARDED: AttemptId = AttemptId(9);
+
+/// A wide heap: sharing (many references to a few objects, so that claims contend), cycles, wide
+/// objects (past a scan piece, past a thread's chunk at 15 threads, past the serial copy chunk),
+/// byte, word and overflow-length objects, weak objects of the runtime's tag (allocation-weak),
+/// of a private region's (application-weak) and of region 0's (strong), ephemerons whose keys are
+/// reached, reached only through ephemerons' value parts, or not at all, values among the weak
+/// referents, IDs, objects of an attempt label kept through the collections and of one discarded
+/// (references into it cleared), and garbage. Answers the heap, its roots and the IDs asked for,
+/// by the object's position in the first root.
+fn build(threads: u32, objects: usize) -> (Heap, RootSet, Vec<(usize, mt_core::ObjectId)>) {
+    let mut heap = Heap::new(config(threads));
+    let (roots, ids) = build_into(&mut heap, objects);
+    (heap, roots, ids)
+}
+
+/// [`build`] on a fresh `heap` of any configuration.
+fn build_into(heap: &mut Heap, objects: usize) -> (RootSet, Vec<(usize, mt_core::ObjectId)>) {
+    let c = classes(heap);
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut all: Vec<Oop> = Vec::with_capacity(objects);
+    let alloc = |heap: &mut Heap, roots: &mut RootSet, request: AllocRequest| {
+        let o = heap.alloc(w, roots, request).unwrap();
+        roots.push(o);
+        o
+    };
+    for k in 0..objects {
+        // A stretch of the objects belongs to the kept label, another to the discarded one.
+        if k == objects / 3 {
+            heap.begin_attempt(w, KEPT);
+        }
+        if k == objects / 2 {
+            heap.end_attempt(w, KEPT).unwrap();
+            heap.begin_attempt(w, DISCARDED);
+        }
+        if k == objects / 2 + objects / 20 {
+            heap.end_attempt(w, DISCARDED).unwrap();
+        }
+        let request = match rng.next(20) {
+            0..=10 => AllocRequest::pointers(c.pointers, 1 + rng.next(24) as usize),
+            11 => AllocRequest::bytes(c.bytes, rng.next(300) as usize),
+            12 => AllocRequest::words(c.words, rng.next(40) as usize),
+            13 => AllocRequest::new(c.weak, Format::Weak, 1 + rng.next(6) as usize)
+                .with_tag(Tag([0, 5, 2][rng.next(3) as usize])),
+            14 => AllocRequest::new(c.ephemeron, Format::Ephemeron, 1 + rng.next(3) as usize)
+                .with_tag(Tag(5)),
+            15 => AllocRequest::pointers(c.pointers, 2).in_branch(Branch::Value),
+            _ => AllocRequest::pointers(
+                c.pointers,
+                match k {
+                    _ if k % 4999 == 0 => 70_000,
+                    _ if k % 997 == 0 => 9000,
+                    _ if k % 101 == 0 => 600,
+                    _ => 3,
+                },
+            ),
+        };
+        all.push(alloc(heap, &mut roots, request));
+    }
+    // No allocation from here on: the oops stay where they are.
+    for &o in &all {
+        match heap.format(o) {
+            Format::Bytes => {
+                for i in 0..heap.len(o) {
+                    heap.set_byte(o, i, rng.next(256) as u8);
+                }
+            }
+            Format::Words => {
+                for i in 0..heap.len(o) {
+                    heap.set_word(o, i, rng.next(u64::MAX));
+                }
+            }
+            Format::Pointers | Format::Weak | Format::Ephemeron => {
+                for i in 0..heap.len(o) {
+                    let v = match rng.next(8) {
+                        0 => Oop::small_integer(rng.next(1000) as i64).unwrap(),
+                        1 => heap.nil(),
+                        2 => all[rng.next(64) as usize],
+                        _ => all[rng.next(all.len() as u64) as usize],
+                    };
+                    heap.set_slot(o, i, v);
+                }
+            }
+            _ => {}
+        }
+    }
+    heap.discard_attempt(DISCARDED).unwrap();
+    // The root: an array of every tenth object; the rest reachable or garbage.
+    let root = heap
+        .alloc(
+            w,
+            &mut roots,
+            AllocRequest::pointers(c.pointers, objects / 10),
+        )
+        .unwrap();
+    for i in 0..objects / 10 {
+        heap.set_slot(root, i, all[i * 10]);
+    }
+    roots.clear();
+    roots.push(root);
+    let mut ids = Vec::new();
+    let discarded = objects / 2..objects / 2 + objects / 20;
+    for i in (0..objects / 10).step_by(37) {
+        let o = heap.slot(root, i);
+        if o.is_reference() && heap.branch(o) == Branch::Identity && !discarded.contains(&(i * 10))
+        {
+            ids.push((i, heap.object_id(w, o).unwrap()));
+        }
+    }
+    (roots, ids)
+}
+
+/// The reachable graph up to isomorphism: the objects numbered by their first visit in a
+/// depth-first walk from the roots, each as its format, class, branch, length, H1 (hash and tag),
+/// contents and its slots' targets by number.
+fn fingerprint(heap: &Heap, roots: &RootSet) -> Vec<u64> {
+    let mut number: HashMap<u64, u64> = HashMap::new();
+    let mut order = Vec::new();
+    let mut stack: Vec<Oop> = roots.iter().rev().copied().collect();
+    let holds_oops = |f| matches!(f, Format::Pointers | Format::Weak | Format::Ephemeron);
+    while let Some(o) = stack.pop() {
+        if !o.is_reference() || number.contains_key(&o.raw()) {
+            continue;
+        }
+        number.insert(o.raw(), order.len() as u64);
+        order.push(o);
+        if holds_oops(heap.format(o)) {
+            stack.extend((0..heap.len(o)).rev().map(|i| heap.slot(o, i)));
+        }
+    }
+    let mut out = Vec::new();
+    for &o in &order {
+        let format = heap.format(o);
+        out.extend([
+            format as u64,
+            u64::from(heap.class_index(o).get()),
+            heap.branch(o) as u64,
+            heap.len(o) as u64,
+            heap.header1(o).raw(),
+            u64::from(heap.has_id(o)),
+        ]);
+        match format {
+            f if holds_oops(f) => {
+                for i in 0..heap.len(o) {
+                    let v = heap.slot(o, i);
+                    out.push(if v.is_reference() {
+                        u64::MAX - number[&v.raw()]
+                    } else {
+                        v.raw()
+                    });
+                }
+            }
+            Format::Bytes => out.extend(heap.bytes(o).iter().map(|&b| u64::from(b))),
+            Format::Words => out.extend((0..heap.len(o)).map(|i| heap.word(o, i))),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What one collection did, as the statistics count it, and where it placed the next one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Collection {
+    objects: u64,
+    words: u64,
+    weak_cleared: u64,
+    weak_strong: u64,
+    weak_values: u64,
+    ephemerons_cleared: u64,
+    discarded_cleared: u64,
+    live: u64,
+    capacity: usize,
+}
+
+fn delta(before: &GcStats, after: &GcStats, capacity: usize) -> Collection {
+    Collection {
+        objects: after.objects_copied - before.objects_copied,
+        words: after.words_copied - before.words_copied,
+        weak_cleared: after.weak_refs_cleared - before.weak_refs_cleared,
+        weak_strong: after.weak_held_strongly - before.weak_held_strongly,
+        weak_values: after.weak_values_kept - before.weak_values_kept,
+        ephemerons_cleared: after.ephemerons_cleared - before.ephemerons_cleared,
+        discarded_cleared: after.discarded_refs_cleared - before.discarded_refs_cleared,
+        live: after.last_live_words,
+        capacity,
+    }
+}
+
+/// The chunk table is a partition of the active space's carved words, sorted by start.
+fn assert_partition(heap: &Heap, what: &str) {
+    let chunks = heap.chunks();
+    assert_eq!(chunks.first().map(|c| c.start), Some(0), "{what}");
+    assert!(
+        chunks.windows(2).all(|w| w[0].end == w[1].start),
+        "{what}: a sorted partition"
+    );
+    assert_eq!(
+        chunks.last().map(|c| c.end),
+        Some(heap.used_words()),
+        "{what}: up to the top"
+    );
+    assert!(chunks.iter().all(|c| c.start <= c.top && c.top <= c.end));
+}
+
+/// Two collections of one heap, the second copying a heap the first laid out: what each did, the
+/// graph after each, and the kept label's ranges after each.
+fn collect_twice(threads: u32) -> (Vec<Collection>, Vec<Vec<u64>>, Vec<usize>) {
+    let (mut heap, mut roots, ids) = build(threads, 40_000);
+    let (mut done, mut graphs, mut ranges) = (Vec::new(), Vec::new(), Vec::new());
+    for round in 1..=2 {
+        let before = heap.stats();
+        heap.collect(&mut [&mut roots]);
+        let after = heap.stats();
+        done.push(delta(&before, &after, heap.capacity_words()));
+        graphs.push(fingerprint(&heap, &roots));
+        let what = format!("{threads} threads, round {round}");
+        assert_partition(&heap, &what);
+        let root = roots[0];
+        let w = heap.worker();
+        for &(i, id) in &ids {
+            assert_eq!(heap.object_id(w, heap.slot(root, i)).unwrap(), id, "{what}");
+        }
+        assert_eq!(heap.id_count(), ids.len(), "{what}");
+        let mut out = Vec::new();
+        heap.attempt_chunk_ranges(KEPT, &mut out);
+        ranges.push(out.len());
+        if threads != ORACLE {
+            assert!(after.last_copy_threads <= threads, "{what}");
+        }
+    }
+    (done, graphs, ranges)
+}
+
+/// ADR-032 A.2, G.4: the parallel copy at 1, 4, 8 and 15 threads against the serial copy, the
+/// oracle, on the same heap: the same objects and words copied, the same weak referents, values,
+/// ephemerons and references into a discarded chunk cleared or kept, the graph equal up to
+/// isomorphism with every ID, the next collection placed at the same logical threshold, and the
+/// kept label's chunks as few as the oracle's (A.4: a label's chunk shared by the threads).
+#[test]
+fn the_parallel_copy_copies_what_the_oracle_copies_at_every_thread_count() {
+    let (oracle, graphs, ranges) = collect_twice(ORACLE);
+    assert!(
+        oracle[0].discarded_cleared > 0,
+        "the discarded label matters"
+    );
+    assert!(oracle[0].weak_cleared > 0, "weak referents are cleared");
+    assert!(oracle[0].weak_strong > 0, "region 0's weak objects hold");
+    assert!(oracle[0].ephemerons_cleared > 0, "ephemerons are cleared");
+    assert_eq!(graphs[0], graphs[1], "the oracle's copy is stable");
+    assert!(ranges[0] > 0, "the kept label has chunks");
+    for threads in COUNTS {
+        let (done, par_graphs, par_ranges) = collect_twice(threads);
+        assert_eq!(done, oracle, "{threads} threads: what the collections did");
+        assert!(
+            par_graphs == graphs,
+            "{threads} threads: the graph differs from the oracle's"
+        );
+        for (round, (&par, &serial)) in par_ranges.iter().zip(&ranges).enumerate() {
+            assert!(
+                par <= serial + 1,
+                "{threads} threads, round {}: the kept label has {par} ranges, the oracle {serial}",
+                round + 1
+            );
+        }
+    }
+}
+
+/// A workload that collects when its space fills (C.3): a rolling live set in one root array,
+/// objects of varied size, weak objects and an attempt label part of the time; answers, per
+/// collection, the allocation it fell at and what it did.
+fn workload(threads: u32) -> Vec<(usize, Collection)> {
+    let mut heap = Heap::new(HeapConfig {
+        initial_words: 1 << 15,
+        max_words: 1 << 26,
+        copy_threads: threads,
+        copy_threads_at_live_words: 0,
+        ..HeapConfig::default()
+    });
+    let c = classes(&heap);
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    let live = heap
+        .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 512))
+        .unwrap();
+    roots.push(live);
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut out = Vec::new();
+    let mut before = heap.stats();
+    for k in 0..120_000usize {
+        if k % 20_000 == 5000 {
+            heap.begin_attempt(w, AttemptId(100 + k as u64));
+        }
+        if k % 20_000 == 9000 {
+            heap.end_attempt(w, AttemptId(100 + (k - 4000) as u64))
+                .unwrap();
+        }
+        let request = match rng.next(10) {
+            0 => AllocRequest::new(c.weak, Format::Weak, 2).with_tag(Tag(0)),
+            1 => AllocRequest::bytes(c.bytes, rng.next(2000) as usize),
+            _ => AllocRequest::pointers(c.pointers, 1 + rng.next(12) as usize),
+        };
+        let o = heap.alloc(w, &mut roots, request).unwrap();
+        let after = heap.stats();
+        if after.collections != before.collections {
+            out.push((k, delta(&before, &after, heap.capacity_words())));
+            before = after;
+        }
+        if matches!(heap.format(o), Format::Weak | Format::Pointers) {
+            heap.set_slot(o, 0, heap.slot(roots[0], rng.next(512) as usize));
+        }
+        if rng.next(4) == 0 {
+            heap.set_slot(roots[0], rng.next(512) as usize, o);
+        }
+    }
+    out
+}
+
+/// ADR-032 C.3: collections fall at the same allocation at every thread count — the threshold, the
+/// TLAB size and the diagnostics read the copy's exact counts, not the to-space's top with the
+/// chunks' tails — and do the same at each, as under the oracle.
+#[test]
+fn collections_fall_at_the_same_allocations_at_every_thread_count() {
+    let oracle = workload(ORACLE);
+    assert!(oracle.len() >= 8, "the workload collects: {}", oracle.len());
+    for threads in COUNTS {
+        assert_eq!(workload(threads), oracle, "{threads} threads");
+    }
+}
+
+/// A stopped worker's loop: reaches a safepoint whenever one is asked, until `done`.
+fn parks(mut heap: Heap, done: Arc<AtomicBool>) -> Heap {
+    let mut roots = RootSet::new();
+    while !done.load(Ordering::Acquire) {
+        if heap.attention() != 0 {
+            heap.safepoint(&mut [&mut roots]);
+        }
+        std::hint::spin_loop();
+    }
+    heap
+}
+
+/// An idle worker's loop: a managed wait of up to 50 ms at a time, its thread registered after
+/// the handle moved to it (A.1), a safepoint between two waits.
+fn idles(mut heap: Heap, done: Arc<AtomicBool>) -> Heap {
+    heap.register_idle_thread();
+    let mut roots = RootSet::new();
+    while !done.load(Ordering::Acquire) {
+        heap.safepoint(&mut [&mut roots]);
+        heap.idle(&mut [&mut roots], || {
+            std::thread::park_timeout(std::time::Duration::from_millis(50));
+        });
+    }
+    heap
+}
+
+/// ADR-032 B.1: the stopped workers take the copy's seats — a parked one from its safepoint's
+/// spin, a held idle one from its managed wait, whose thread the leader unparks — with no copy
+/// thread created; the graph is the same after every collection.
+#[test]
+fn the_stopped_workers_take_the_copys_seats() {
+    // The graph after a first collection, which clears what nothing reaches; later ones keep it.
+    let reference = {
+        let (mut heap, mut roots, _) = build(1, 20_000);
+        heap.collect(&mut [&mut roots]);
+        fingerprint(&heap, &roots)
+    };
+    let mut heap = Heap::new(HeapConfig {
+        workers: 3,
+        copy_threads_at_live_words: usize::MAX,
+        ..config(3)
+    });
+    let (mut roots, _) = build_into(&mut heap, 20_000);
+    let shared = Arc::clone(heap.shared());
+    let done = Arc::new(AtomicBool::new(false));
+    let parked = {
+        let (worker, done) = (shared.attach(WorkerId(1)), Arc::clone(&done));
+        std::thread::spawn(move || parks(worker, done))
+    };
+    let idle = {
+        let (worker, done) = (shared.attach(WorkerId(2)), Arc::clone(&done));
+        std::thread::spawn(move || idles(worker, done))
+    };
+    let mut most = 0;
+    for _ in 0..12 {
+        heap.collect(&mut [&mut roots]);
+        most = most.max(heap.stats().last_copy_threads);
+        assert!(fingerprint(&heap, &roots) == reference, "the graph differs");
+    }
+    done.store(true, Ordering::Release);
+    drop(parked.join().unwrap());
+    drop(idle.join().unwrap());
+    assert_eq!(heap.copy_threads_created(), 0, "no copy thread");
+    assert!(most >= 2, "a stopped worker joined the copy: {most}");
+}
+
+/// ADR-032 B.4: the copy threads are created after the round of the first collection whose live
+/// words pass the mark, never before it, as many as the seats beyond the stopped workers; with
+/// the mark at 0 they are created with the heap; they are joined when the heap is dropped.
+#[test]
+fn the_copy_threads_are_created_lazily_past_the_mark() {
+    let mut heap = Heap::new(HeapConfig {
+        copy_threads_at_live_words: 1 << 16,
+        ..config(4)
+    });
+    assert_eq!(heap.copy_threads_created(), 0, "none with the heap");
+    let c = classes(&heap);
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    let small = heap
+        .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 1000))
+        .unwrap();
+    roots.push(small);
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(heap.copy_threads_created(), 0, "below the mark");
+    assert_eq!(heap.stats().last_copy_threads, 1, "the leader alone");
+    for _ in 0..80 {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 1000))
+            .unwrap();
+        roots.push(o);
+    }
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(
+        heap.copy_threads_created(),
+        3,
+        "past the mark, after the round"
+    );
+    let eager = Heap::new(config(15));
+    assert_eq!(
+        eager.copy_threads_created(),
+        14,
+        "with the heap at the mark 0"
+    );
+    drop(eager);
+    // A save copies at one thread whatever the setting (A.2).
+    heap.collect(&mut [&mut roots]);
+    let _ = heap
+        .save(&mut [&mut roots], &crate::ImageMeta::default())
+        .unwrap();
+    assert_eq!(heap.stats().last_copy_threads, 1, "the save's copy");
+}
+
+/// The child's switch of [`a_panic_inside_a_parallel_copy_aborts_the_process`]: the thread count
+/// its probe copies with (test code's own variable; the library reads none).
+const PANIC_PROBE: &str = "MT_HEAP_COPY_PANIC_PROBE";
+
+/// The review's probe (its finding M1): a heap of 20 000 objects one of whose slots, deep in the
+/// graph, refers above the space's allocated part — a corrupt heap, which `Space::index` asserts
+/// against inside a scan phase — collected at `threads` threads.
+fn panic_probe(threads: u32) -> Result<(), Box<dyn std::any::Any + Send>> {
+    let mut heap = Heap::new(HeapConfig {
+        initial_words: 1 << 22,
+        max_words: 1 << 24,
+        copy_threads: threads,
+        copy_threads_at_live_words: 0,
+        ..HeapConfig::default()
+    });
+    let c = classes(&heap);
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    for _ in 0..20_000 {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 4))
+            .unwrap();
+        roots.push(o);
+    }
+    let n = roots.len();
+    for k in 0..n {
+        for i in 0..4 {
+            heap.set_slot(roots[k], i, roots[(k * 7 + i * 13 + 1) % n]);
+        }
+    }
+    // Stored past `set_slot`, whose debug check refuses such a word.
+    let bogus = Oop::from_address(HeapConfig::default().base + 8 * (1u64 << 23));
+    let (space, i) = heap.shared().locate(roots[n / 2]);
+    space.store(i + crate::HEADER_WORDS + 3, bogus.raw());
+    let root = roots[0];
+    roots.clear();
+    roots.push(root);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        heap.collect(&mut [&mut roots]);
+    }));
+    // The heap is corrupt and half copied: never touched again.
+    std::mem::forget(heap);
+    outcome
+}
+
+/// ADR-032 A.3's policy (the review's finding M1): a panic inside a copy with helpers aborts the
+/// process with a message naming the panic, at 4 and 15 threads — a child process each, which
+/// must end by the abort's signal well within a minute instead of hanging —, and a panic of the
+/// copy at one thread unwinds out of the collection as the serial copy's always did.
+#[test]
+fn a_panic_inside_a_parallel_copy_aborts_the_process() {
+    if let Ok(threads) = std::env::var(PANIC_PROBE) {
+        let _ = panic_probe(threads.parse().unwrap());
+        return;
+    }
+    assert!(panic_probe(1).is_err(), "at one thread the panic unwinds");
+    for threads in [4, 15] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "copy_tests::a_panic_inside_a_parallel_copy_aborts_the_process",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PANIC_PROBE, threads.to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("{threads} threads: the collection hung instead of aborting");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let mut stderr = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+        assert!(!status.success(), "{threads} threads: {status:?}\n{stderr}");
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(6),
+            "{threads} threads: aborted (SIGABRT)\n{stderr}"
+        );
+        assert!(
+            stderr.contains("a parallel copy's")
+                && stderr.contains("lies above the allocated part")
+                && stderr.contains("the process aborts"),
+            "{threads} threads: the message names the panic\n{stderr}"
+        );
+    }
+    // The re-check's m8: with the child's standard error closed — its pipe's reading end dropped
+    // before the child writes —, the abort's message fails to write and the process still aborts.
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "copy_tests::a_panic_inside_a_parallel_copy_aborts_the_process",
+            "--exact",
+            "--test-threads=1",
+        ])
+        .env(PANIC_PROBE, "4")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("with standard error closed the collection hung instead of aborting");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(!status.success(), "with standard error closed: {status:?}");
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(6),
+        "with standard error closed: aborted (SIGABRT)"
+    );
+}

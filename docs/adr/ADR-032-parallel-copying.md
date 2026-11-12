@@ -1084,3 +1084,269 @@ the same). Every loop collection, 40 of 4a and 38 of rung 1 per executor:
 
 130 words fewer, b, in every one, under both executors. **Departure**: the brief's reading, rung
 4a at one cell, in place of F item 1's rung 11 (its copied words not read here).
+
+## Implementation notes of slice WS-R1P.1 (ADR-032 A, B, C, G.4; D94; 2026-11-12)
+
+Built on branch `ws-r1p.1` from main 79938907, from the prototype of slice WS-P8.5 (51f5bec0).
+Untimed throughout: no hold, no timed table (WS-P9.1 reads).
+
+**What was built, by section.**
+
+- *One collector* (A.2). `mt_heap::gc_par` is the shipped copy off Windows' reservation arm,
+  `cfg(any(not(windows), feature = "zeroed-semispaces"))`. The arm,
+  `cfg(all(windows, not(feature = "zeroed-semispaces")))`, keeps `Copier` (`mt_heap::copier`, moved
+  out of `gc.rs` unchanged but for its word count) until WS-R1P.2, and compiles no copy thread.
+  `Copier` is compiled for `cfg(test)`, for the never-shipped feature `copier-oracle` (`mt-heap`'s
+  and `manytalk`'s) and for the arm; `HeapConfig::copy_threads` 0 selects it for every copy of a
+  heap where it is compiled (`--gc-threads 0` in the oracle build). The serial steps both copies
+  share — the ephemeron key's state, the symbol table's compaction, the weak pass — are one text
+  in `gc.rs`. The save copies at one thread (`Cause::Save`, logged `requested`), and so does the
+  load's relocation. With no helper a pointer object's slots are scanned whole, in copy order;
+  pieces of 256 slots exist only to spread work over threads.
+- *A.2's "to be verified"*: properties' `restore_at_a_different_base_is_identical_up_to_relocation`
+  passes with the job at one thread doing both the save and the relocation, and so does every other
+  heap-building test of `tests/properties.rs` with the heap's collections at 1, 4, 8 and 15 threads
+  (`at_every_count`). The one-thread order is not Cheney's (A.1 item 1, as D94 question 1 accepted):
+  the kernel image the build saves holds the same 159 084 objects as main's in 26 copy chunks
+  against 25.
+- *Work and termination* (A.3; minor finding 12). A private stack per thread, no lock; a donation
+  deque per thread behind its own mutex, filled with the older half of the stack while another
+  thread is idle and the deque is empty, a single range split in two; a busy thread takes its own
+  deque back, then steals one range, then goes idle. **A departure in mechanism**, said here: the
+  end is not decided by a count of idle threads and a check of every deque against a monotone
+  counter of work handed out, but by one word, `generation << 32 | registered << 16 | busy`: a
+  thief raises `busy` by a compare-and-swap refused at zero *before* it pops, an owner goes idle
+  only with its own deque empty (only busy owners donate), and the phase ends when `busy` reaches
+  zero, which nothing raises again; the leader then waits until every helper that registered has
+  left. No look can be fooled by a hand-in and a pop (ADR-031 C.2's lesson), so no counter is
+  needed. `mt-conformance/tests/copy_model.rs` checks it (below).
+- *Labels' shared chunks* (A.4, N2). A label's open chunk is one word, `(start + 1) << 20 | used`;
+  a thread takes an object's words by a compare-and-swap of `used` that never passes the chunk
+  (the serial copy chunk, 65 536 words at the default reservation). A refill takes the label's
+  mutex, carves a chunk off the to-space, and installs it by a compare-and-swap of the word, which
+  fixes the old chunk's top (only claims race it); an object larger than the chunk, or whose tail
+  the budget under a heap limit cannot pay, gets a chunk of its own, as in the serial copy. A
+  labelled object's range is pushed as scan work once it is written. The oracle test reads the
+  kept label's ranges at most one more than the oracle's at every thread count.
+- *The join and the chunk size* (A.4). A thread's committed chunk is
+  `min(serial, max(serial ÷ k, L ÷ 16 384))`, at least 64 words, L the last copy's live words (the
+  image's after the load); the threads' and the labels' ascending lists are merged k ways.
+- *Exact counts* (C.3; minor finding 16). The heap keeps a logical threshold (`capacity_words`:
+  the live words and the budget the rule placed above them), which the rule, the TLAB size
+  (`chunk_words_for`) and the diagnostics read, and the index allocation compares with, the copy's
+  top plus that budget, at most the reservation (`SharedHeap::place_threshold`). The rule is
+  today's (`threshold_after`, until WS-R1P.3), reading the live words the copy counted; the load
+  sets the logical threshold to `max(initial, 2L)`. `GcStats`' `words_copied` and
+  `last_live_words` (`RuntimeDiagnostics collections`' `lastLiveWords`) are the copied words;
+  `Copier` counts them too. **Under a heap limit** the threshold stays the absolute limit, today's
+  hold: its collection points still move with the tails until WS-R1P.3 counts `--heap-fixed` from
+  the copy's top (E.8).
+- *Threads* (B, A.1, A.6, N6, M1). `HeapConfig::copy_threads` (1 by default) and
+  `copy_threads_at_live_words` (32 MiB by default; 0 creates the threads with the heap). A
+  collection offers k − 1 seats; the leader wakes, between opening the round and waiting for the
+  workers, `min(created, k − 1 − stopped workers)` copy threads, so the stopped workers come first
+  (B.3's order on macOS); the copy threads (`mt-copy-i`, 256 KiB stacks, `std::thread::park`) are
+  created after the round of the first collection whose live words reach the mark, as many as
+  `k − 1 − stopped workers`, and joined when the heap is dropped; a held idle worker's registered
+  thread is unparked after the publish. The idle thread is registered at `attach`, at
+  `Executor::run_worker`'s start and on the session's thread (`Session::over_with`); nothing is
+  stored per idle entry. `--gc-threads N` (1 to 4 096) and `MANYTALK_GC_THREADS`, the option
+  first, are read by `manytalk`'s session alone; `mt-heap` reads no environment variable. The test
+  knob `MANYTALK_GC_EAGER=1` (the session's) sets the mark to 0.
+- *The default thread count, until WS-R1P.4* (D.6): `min(available_parallelism − 1, 16)`, at least
+  1: **15 on the release machine** (leader and 14 helpers). Below the 32 MiB mark the reference
+  executor copies on its one worker, so the image's small heap and the suite run as before under
+  `--reference`; the parallel executor's stopped workers copy from the first collection.
+- *`gc-log`* records per collection the weak slots, ephemerons and Symbols cleared and, for the
+  parallel copy, its threads, its steps and the busiest and idlest thread's words (`ParLog`);
+  `threshold_after_words` is the logical threshold.
+
+**The interpreter pays nothing: the proof, untimed** (A.1; the brief).
+
+- `gc-census`: rungs 1 and 2 match their hand counts exactly, with no method lookup per
+  iteration; rungs 4 and 10 match on execution's counts.
+- The default build's `__TEXT,__text`, by normalised disassembly (addresses and immediates dropped,
+  call targets by name; `objdump -d -C`), against main 79938907's: `mt_interp::exec::step::<M>` for
+  every mode (`Plain`, `InAttempt`, `Level0`, `Level0Chain`, `Speculative`), `send_at::<M>` and the
+  allocator's `reserve` and `open_chunk` are instruction for instruction main's; `alloc_with` holds
+  248 instructions against 250, the same loads and stores in another register allocation and block
+  order (the threshold's one acquire load as before). `park_if_requested` and the managed wait's
+  wake hold the job slot's look, two relaxed loads per look, inside a stop only.
+- **A finding on the way**: inline, `CopyThreads` moved `SharedHeap`'s `active` and `threshold` to
+  offsets 256 and 264, past an acquire load's immediate (`LDAPUR`, at most 255), and `reserve` and
+  `alloc_with` took an `add` before each of those loads; boxed, the offsets are 200 and 208 and the
+  code is main's. A field added to `SharedHeap` can do this again.
+
+**The census and the method cache** (the integrator's ruling of 2026-11-12, option 1, exact).
+`gc_census`' J.3 test failed on rung 3 alone on the first build: 128 loads an iteration against 41.
+The placement build's cache counters read 2 misses and 2 evictions an iteration (2 062 at 1 000
+iterations, 6 062 at 3 000), and the same test passed under the `copier-oracle` build with
+`MANYTALK_GC_THREADS=0` (the serial copy's layout for the load and every copy). A copy's layout
+moves the selectors, and the method cache, direct-mapped and indexed by `selector.raw() >> 3`,
+turns that into lookups at every send of a pair that share an entry: two of rung 3's loop sends do
+in the job's one-thread layout. Under several copy threads the layout, and with it the lookups per
+iteration, may change from one collection to the next. The census now counts a lookup that fills
+the cache apart (`lookups`) with its loads (path `lookup`, `lookuploads`, never in `loads`), and
+J.3's test asserts every rung exactly on execution's counts and reports the lookups (rung 3: 2
+lookups and 87 loads an iteration; rungs 1 and 2 assert none). **For WS-P9.1** (G.3's layout
+effects): the cache's conflicts are a layout effect of the mutator's time. **Open, for later**: an
+index independent of addresses (ADR-026 B.5's simulations compared address- and hash-indexed
+caches). The cache is not changed here.
+
+**C.3's "to be verified": structures keyed by address.** Read in the runtime crates: the `IdTable`
+(lookups; the save writes its pairs sorted by address, at one thread), the interpreter's `resized`
+table (lookups, rekeyed after every collection), the boundary walk's visited set (membership), the
+witness log's filters (direct-mapped by the object's address: a miss after a move makes a
+duplicate, which the hit's comparison absorbs), and the method cache (direct-mapped by the
+selector's address: hits and misses, the lookups above; restricted Level 0's summary byte and its
+predictor record live at the cache's entry index). No iteration order of an address-keyed
+structure reaches the program or the scheduler, but one lookup structure's *state* does: the method
+cache's, through Level 0 (the amendment below).
+
+**Question 2's scope, amended (the integrator's ruling, 2026-11-12).** D94 question 2 holds for the
+flag-off reference executor: its collection points and traces repeat at any thread count (below).
+Under the reference executor with a Level 0 form they did not. Conformance-LevelZero under
+`--reference --level0`, `MANYTALK_GC_STRESS=1000`, seeds 1 to 300, one process per seed: main
+79938907 run twice repeats all 300; the build at 1 against 15 copy threads (eager) agreed on 249
+and differed on 51, in the words carved between two collections from about the 53rd of 63 (the
+copied words equal) and, on seed 47, in a passing test's checkpoint trace
+(`LevelZeroHashTest>>testACodeChangeDropsTheResultAtAcceptance`); under `--level0=broad` 254 agreed
+and 46 differed, in the words carved alone. One seed at 15 threads, eight runs under load: seven
+equal to one thread, one not. The cause is the layout, not a race: the oracle build at its two
+deterministic one-thread layouts — `Copier`'s and the job's, the same rule — differed on seeds 12,
+13, 16, 33 and 47. Restricted and broader Level 0 keep a method's summary byte and candidacy at
+its method cache entry, direct-mapped by `selector.raw() >> 3`, so the sends a layout makes share
+an entry decide when a method is reclassified and whether it is a candidate; the attempts change
+the allocation and the schedule, never an outcome. **So under the reference executor with either
+Level 0 form the session copies at one thread whatever `--gc-threads` says**
+(`RuntimeOptions::copy_threads`; the option's help says so): the job's one-thread layout is the
+same at every run, and a seed repeats (the test below). Flag-off, the reference executor copies
+with threads, as decided. **Open, to lift the restriction**: a method cache index independent of
+addresses, an interpreter change for the owner to decide later, its cost on the send path to be
+read (ADR-026 B.5's simulations compared address- and hash-indexed caches).
+
+**The checks G.4 names for this slice.**
+
+- *The model check* (`mt-conformance/tests/copy_model.rs`, `stateright`, run by `cargo test`): the
+  job slot — publish, seat-taking, retract; three helpers, two seats, two rounds: 3 041 states —
+  holds (no helper inside a freed job, at most the seats, no stuck state), and the phases' end —
+  four threads, a budget of four items: 28 599 states — holds (no work left once the busy count is
+  zero and it stays zero, the leader goes on after every helper left, no work lost). Eight seeded
+  defects are each found: a load of the job before raising `users` and a retract that does not
+  wait (U), seats unchecked (S), a pop before the busy count is raised, idle with its own deque, a
+  raise at zero and a join at zero (E), a leader that does not wait for the helpers (D).
+- *The oracle* (`mt_heap`'s `copy_tests`, the unit tests): one heap of 40 000 objects (sharing,
+  cycles, objects of 600, 9 000 and 70 000 slots, bytes, words, weak objects of three treatments,
+  ephemerons, values, IDs, a kept and a discarded attempt label) collected twice by `Copier` and
+  by the job at 1, 4, 8 and 15 threads: the same objects and words copied, weak referents, values,
+  ephemerons and discarded references cleared, the graph equal up to isomorphism with every ID,
+  the same logical threshold; a workload whose space fills (120 000 allocations, 8 or more
+  collections) collects at the same allocations at every count and under the oracle; the stopped
+  workers take the seats, a held idle one unparked; the copy threads appear only past the mark. 40
+  release runs of these tests passed.
+- *The aligned comparison* (image level; the oracle build `copier-oracle` + `gc-log`,
+  `MANYTALK_GC_THREADS=0` against the parallel copy at 1, 4, 8 and 15 threads, the copy threads
+  with the heap, the reference executor; each collection's cause, words carved since the last
+  — the first one's left out, as it holds the load's top —, words copied, weak slots, ephemerons
+  and Symbols cleared): under `MANYTALK_GC_STRESS=10000` S (the suite, seed 1) equal over the 501
+  collections the oracle repeats of 1 150 (818 606 577 words), F (the fixpoint) over all 2 900
+  (5 814 566 444 words); without the stress, where the threshold places them, S equal over the
+  143 the oracle repeats of 147 and F over all 55. The suite passed (1 727) and the fixpoint found
+  0 differences in every run.
+- *The determinism test* (C.3; minor finding 17): the stage gates' interleaving selection under
+  the reference executor, seeds 1 to 300, each in its own process with `gc-log` and the results'
+  checkpoint traces: main 79938907 run twice repeats all 300; the build at 1 and at 15 threads
+  (eager) gives the same collections and the same results and traces on all 300 — no collection
+  falls in those runs at the default threshold (18 900 traces), and 13 972 collections under
+  `MANYTALK_GC_STRESS=1000`. The amended scope's test: Conformance-LevelZero under `--reference`
+  with each Level 0 form, `MANYTALK_GC_STRESS=1000`, seeds 1 to 300, the build run twice asking
+  for 15 copy threads: the same on all 300 under each form (18 902 and 30 099 collections, 2 400
+  and 4 800 traces), every collection at one thread.
+- *The image suite under both executors* (release build, the copy threads with the heap): 1 727
+  passed, 0 failed, 130 skipped under the reference executor at 4, 8 and 15 threads and under the
+  parallel executor at 15 workers, with and without the eager threads; under
+  `MANYTALK_GC_STRESS=2000` at 15 workers (5 175 collections, 5 168 of them copied by 15 threads)
+  and under the reference executor at 15 threads (5 263 collections, 5 255 by 15). G.4's
+  prerequisite, H's "(main's race)", `ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles`
+  under `--parallel`, is done by slice WS-K16 (main 4301d012), onto which this branch is rebased
+  for its final `scripts/check.sh`.
+- *The weak, ephemeron and symbol-table behaviour*: the oracle test's counts, `tests/properties.rs`'
+  weak, ephemeron and symbol-table tests at every count, and the aligned comparison's per-collection
+  counts.
+
+**The smoke** (untimed, one run each, under the measuring lock; no timing read). Rung 10 through
+main's bench (`gc_costs --only ladder --grid a10`, the reference executor and 15 workers, the
+copy's default 15 threads): every cell ran, and all 62 loop collections of its churn and its
+unchanged control copied WS-P8.0e's hand count — forked, 19 359 525, 72 491 914 and 143 335 098
+words for the churn over 128 MiB, 512 MiB and 1 GiB and its controls 23 or 24 words fewer; in the
+doit's frame the churn its control plus 24 —, the reference executor's loop collections copied by
+15 threads (the copy threads past the 32 MiB mark). The same churn, this slice's own text of the
+sample, under the reference executor and at 1, 4, 8 and 15 workers: every loop collection copies
+the same words at every count (19 359 408, 72 491 796 and 143 334 980), at 15 threads each. S (the
+suite, seed 1) at 1, 4, 8 and 15 workers: 1 727 passed, 143 to 151 collections, each copied by as
+many threads as workers (the image's heap lies below the mark, so no copy thread is made); F (the
+fixpoint) at the same counts: 0 differences, 55 to 57 collections, 56 of 57 at 15 threads at 15
+workers.
+
+**Findings** besides the above. The census unit test
+`initialising_ageing_and_the_collectors_exclusion` fails when `mt-heap`'s whole library suite runs
+with `gc-census` (another test's collection rebuilds the census's global record of births); alone,
+as `scripts/check.sh` runs it, it passes. Older than this slice; not fixed.
+
+**Left for the slices after.** WS-R1P.2: the job on the reservation arm (one thread first, then the
+copy threads), `copy_bound`'s count of tails, `Copier` out of the shipped build. WS-R1P.3: the
+heap rule, the reference executor's step counter and κ, `--heap-fixed` counted from the copy's
+top (the limit's collection points still follow the tails), the ceiling and `--heap-limit`'s
+meaning, `SPACE_STRIDE`, the fallible reservation, the to-space touched ahead. WS-R1P.4: the
+count-up and the break-even V₀, the count per collection, placement and QoS, the observer, the
+foreign functions; until then every collection offers the same k − 1 seats however small.
+
+**G.4's independent review and its fixes (2026-11-12, 02:39).** The review of b07c16b3 found no
+blocking finding, one major and seven minor ones; each was checked against the code and fixed or
+recorded here.
+
+- *M1, a panic inside a parallel phase hung instead of failing*: the panicking thread never lowered
+  the job slot's `users`, the other threads' waits (the idle wait, a claimed header's, the
+  leader's wait for `left`) never looked at the job's end, so the retract waited for ever and the
+  copy threads' round never ended (the review's probe: at 4 and 15 threads the collection never
+  returned). **The policy now**: a panic inside a copy with helpers aborts the process, on the
+  leader and on every helper, with a message naming the panic (`gc_par::or_abort`): the from-space
+  is partly forwarded, so nothing can resume or undo the collection. A copy at one thread unwinds
+  as the serial copy's did, and the copy threads' round ends on any unwinding of the leader
+  (`WokenRound`). The probe is a test (`copy_tests`): a child process per count, at 4 and 15
+  threads, ends by `SIGABRT` with the message, and at one thread the panic unwinds.
+- *m1, one phase modelled*: `copy_model.rs` adds a model of consecutive phases with stale helpers
+  — `left` reset per phase, the hand-in before the count, the exit when the job is finished, the
+  registration by a compare-and-swap of the word read —, 2 294 states, its properties (no
+  registration in an ended phase, the leader goes on after every helper of the phase handed in, no
+  stuck state) holding, and a seeded defect for each: `left` never reset and a hand-in after the
+  count (both break the hand-in property), no exit (stuck), a registration by an add on a stale
+  reading (a revived phase). Twelve seeded defects in all, each found.
+- *m2, a leader copying alone used the many-thread layout* (69 chunks against 5 on the review's
+  synthetic heap below the mark): a round's copy takes at most the leader, its stopped workers and
+  the copy threads it woke (`Heap::lead`), so a leader with no helper copies at one thread's
+  chunk. The kernel image's chunk count was not re-checked after the fix.
+- *m3, the to-space could run out without a heap limit*: every copy now pays its chunks' tails
+  from the budget the heap limit's copy had (the reservation less the from-space's carved words),
+  so no interleaving of threads and labels carves past the reservation; anything else that fails
+  there aborts with M1's message. **An older limit, recorded**: the serial `Copier` without a heap
+  limit has no budget and ran out in the review with about 300 kept labels (a full copy chunk per
+  label) in a small reservation; it is the tests' oracle and the reservation arm's copy until
+  WS-R1P.2, which ports the budget with the job.
+- *m4, the claim's first load of a header was relaxed*: now acquire. Relaxed was sound — no thread
+  reads a copy through an address it loaded during a phase; each object is scanned by the thread
+  that copied it or got its range through a deque's mutex — but acquire keeps it so if that
+  changes. Its cost on the copy loop is not read here (no timing in this slice; WS-P9.1).
+- *m5*: the label word's bounds are asserted for every copy (the chunk below `2^20` words, the
+  reservation below `2^44`).
+- *m6*: `GcStats::last_copy_threads` and `gc-log`'s `threads=` count the threads that copied an
+  object, not the seats taken.
+- *m7, woken copy threads spin through the whole stop* (their look at the slot, 256 spins then a
+  yield, until the round ends, also while the leader traces roots and runs the serial steps):
+  unchanged; **a reading for WS-P9.1** (`idle` and `oversubscribed` rows, G.2).
+
+After the fixes: the oracle tests and `tests/properties.rs` at every count, 20 release runs of the
+oracle tests, the model check and `scripts/check.sh` pass (the hand-back's commit). The re-check
+added m8: the abort's message is written by a write that cannot panic (`eprintln!` panics on a
+closed standard error, which would unwind out of the abort and bring the hang back); the abort
+test also runs a child whose standard error is closed.

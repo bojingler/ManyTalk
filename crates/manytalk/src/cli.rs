@@ -116,6 +116,11 @@ Runtime options (before or after the command; ADR-011 A):
                             collection is the existing out-of-memory (ADR-031 J.2; `run`,
                             `test`, `serve`, `verify --fixpoint`; not `build`); a limit below
                             what the image needs is a usage error
+  --gc-threads <n>          copy each collection with <n> threads, the stopped workers first,
+                            then copy threads of the heap's own (ADR-032 B, D.4; `run`, `test`,
+                            `serve`, `verify --fixpoint`; not `build`); 1 the serial setting;
+                            default MANYTALK_GC_THREADS, else the processors less one, at most 16;
+                            one thread under --reference with --level0 (a seed repeats)
 "
 );
 
@@ -193,6 +198,8 @@ Options:
   --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
                              off by default; --level0=broad under broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-031 J.2)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 ";
 
 /// Help of `manytalk run`.
@@ -217,6 +224,8 @@ Options:
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 ";
 
 /// Help of `manytalk test`.
@@ -258,6 +267,8 @@ Options:
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -314,6 +325,8 @@ Options:
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
   --heap-limit <size>        hold the heap at <size> (64M, 2G; ADR-031 J.2)
+  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
+                             under the reference executor with --level0
 "
         )
     };
@@ -558,6 +571,15 @@ fn parse_runtime_flag(
         "--heap-limit" => {
             runtime.heap_limit_words = Some(parse_heap_limit(&value(args, i, "--heap-limit")?)?);
         }
+        // ADR-032 D.4, D.6 (slice WS-R1P.1): the collection's copying threads, handed to the
+        // image's load (`RuntimeOptions::heap_config`); `MANYTALK_GC_THREADS` when it is absent.
+        "--gc-threads" => {
+            runtime.gc_threads = Some(crate::session::parse_gc_threads(&value(
+                args,
+                i,
+                "--gc-threads",
+            )?)?);
+        }
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
                 "`{flag}` is not a form of Level 0: `--level0` (`--level0=restricted`) or \
@@ -615,6 +637,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         // ADR-031 J.2: `run`, `test`, `serve` and `verify --fixpoint` take the limit, not `build`.
         "build" if runtime.heap_limit_words.is_some() => {
             Err("`--heap-limit` is not a build option (ADR-031 J.2)".to_string())
+        }
+        "build" if runtime.gc_threads.is_some() => {
+            Err("`--gc-threads` is not a build option (ADR-032 D.4)".to_string())
         }
         "build" => parse_build(&rest),
         "run" => parse_run(&rest, runtime),
@@ -1790,13 +1815,113 @@ mod tests {
     }
 
     /// ADR-031 J.2: the default stays today's: without the option the session's heap is
-    /// `HeapConfig::default()`, every field.
+    /// `HeapConfig::default()`, every field but the copying threads, which the session fills
+    /// (ADR-032 D.6; slice WS-R1P.1).
     #[test]
     fn without_the_heap_limit_the_heap_config_is_the_default() {
+        let config = RuntimeOptions::default().heap_config();
         assert_eq!(
-            RuntimeOptions::default().heap_config(),
-            mt_heap::HeapConfig::default()
+            config,
+            mt_heap::HeapConfig {
+                copy_threads: config.copy_threads,
+                copy_threads_at_live_words: config.copy_threads_at_live_words,
+                ..mt_heap::HeapConfig::default()
+            }
         );
+        assert!(config.copy_threads >= 1);
+    }
+
+    /// ADR-032 D.4, D.6 (slice WS-R1P.1): `--gc-threads N`, before the command and after it for
+    /// every command that loads an image to run Smalltalk, carried into the session's heap as
+    /// `HeapConfig::copy_threads`; without it the environment's value or D.6's default.
+    #[test]
+    fn the_gc_threads_are_parsed_for_run_test_serve_and_verify() {
+        let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime,
+            Command::Test(t) => t.runtime,
+            Command::Serve(s) => s.runtime,
+            Command::Verify {
+                fixpoint: Some(f), ..
+            } => f.runtime,
+            other => panic!("{other:?}"),
+        };
+        let threads = &["--gc-threads", "8"][..];
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["test"],
+            &["serve"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            for words in [[command, threads].concat(), [threads, command].concat()] {
+                let runtime = runtime_of(&words);
+                assert_eq!(runtime.gc_threads, Some(8), "{words:?}");
+                assert_eq!(runtime.heap_config().copy_threads, 8, "{words:?}");
+            }
+            let parallel = [command, threads, &["--workers", "2"]].concat();
+            assert!(runtime_of(&parallel).is_parallel(), "{parallel:?}");
+            assert_eq!(runtime_of(&parallel).gc_threads, Some(8));
+            assert_eq!(runtime_of(command).gc_threads, None, "{command:?}");
+        }
+        // ADR-032 question 2's scope as amended (2026-11-12): one thread under the reference
+        // executor with a Level 0 form, whatever the option says; the parallel executor and the
+        // flag-off reference executor take the count.
+        let copies = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime.heap_config().copy_threads,
+            other => panic!("{other:?}"),
+        };
+        let run = ["run", "--eval", "3", "--gc-threads", "8"];
+        assert_eq!(copies(&run), 8);
+        assert_eq!(copies(&[&run[..], &["--level0"]].concat()), 1);
+        assert_eq!(copies(&[&run[..], &["--level0=broad"]].concat()), 1);
+        assert_eq!(
+            copies(&[&run[..], &["--level0", "--workers", "4"]].concat()),
+            8
+        );
+        let one = parse(&args(&["run", "--eval", "3", "--gc-threads", "1"])).unwrap();
+        let Command::Run(run) = one else {
+            panic!("{one:?}")
+        };
+        assert_eq!(
+            run.runtime.heap_config().copy_threads,
+            1,
+            "the serial setting"
+        );
+    }
+
+    /// ADR-032 D.4: a count of 0 (but in the oracle's build), past the limit or no number is a
+    /// usage error, and `build` takes no `--gc-threads`; D.6's default is the processors less one,
+    /// within 1 and 16.
+    #[test]
+    fn gc_thread_counts_and_their_usage_errors() {
+        assert_eq!(crate::session::parse_gc_threads("15"), Ok(15));
+        assert_eq!(crate::session::parse_gc_threads(" 4096"), Ok(4096));
+        for bad in ["4097", "-1", "x", "", "2.5"] {
+            assert!(crate::session::parse_gc_threads(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            crate::session::parse_gc_threads("0").is_ok(),
+            mt_heap::COPIER_ORACLE
+        );
+        assert!(parse(&args(&["run", "--eval", "3", "--gc-threads", "0x"])).is_err());
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--gc-threads"])).unwrap_err(),
+            "--gc-threads needs a value"
+        );
+        assert_eq!(
+            parse(&args(&[
+                "--gc-threads",
+                "4",
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage"
+            ]))
+            .unwrap_err(),
+            "`--gc-threads` is not a build option (ADR-032 D.4)"
+        );
+        let default = crate::session::default_gc_threads();
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get()) as u32;
+        assert_eq!(default, processors.saturating_sub(1).clamp(1, 16));
     }
 
     /// ADR-031 J.2: the sizes accepted, powers of 1024 in words.
@@ -1893,9 +2018,12 @@ mod tests {
     fn the_help_names_the_heap_limit() {
         for text in [USAGE, RUN_USAGE, TEST_USAGE, SERVE_USAGE, VERIFY_USAGE] {
             assert!(text.contains("--heap-limit <size>"), "{text}");
+            // ADR-032 D.4 (slice WS-R1P.1): the copying threads beside it.
+            assert!(text.contains("--gc-threads <n>"), "{text}");
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--heap-limit"));
+        assert!(!BUILD_USAGE.contains("--gc-threads"));
     }
 
     /// ADR-027 B.2, D69 question 3 (a): off Windows `--zeroed-semispaces` is an unknown option —
