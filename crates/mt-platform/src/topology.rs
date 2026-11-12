@@ -400,26 +400,43 @@ mod imp {
         fs::read_to_string(path).ok()
     }
 
+    /// The processors sharing the L3 of the processor at `base`: its cache of level 3, the
+    /// index x86's kernels give it (3) looked at first.
+    fn l3_of(base: &str) -> Option<Vec<u32>> {
+        for index in [3, 2, 4, 1, 0, 5, 6, 7] {
+            let Some(level) = read(&format!("{base}/cache/index{index}/level")) else {
+                continue;
+            };
+            if level.trim() == "3" {
+                return read(&format!("{base}/cache/index{index}/shared_cpu_list"))
+                    .and_then(|text| parse_cpu_list(&text));
+            }
+        }
+        None
+    }
+
     pub(super) fn topology() -> Option<Topology> {
         let online = parse_cpu_list(&read(&format!("{ROOT}/online"))?)?;
-        let mut cpus = Vec::new();
+        // Two files a core and a slice's cache files, not every processor's: a sibling of a core
+        // read already takes its lists, and a processor an L3 list holds already takes that
+        // list, so a start reads about a hundred files on a 64-core machine, not eight hundred.
+        let mut cpus: Vec<SysCpu> = Vec::new();
         for cpu in online {
+            if let Some(known) = cpus.iter().find(|known| known.core.contains(&cpu)) {
+                let (core, l3) = (known.core.clone(), known.l3.clone());
+                cpus.push(SysCpu { cpu, core, l3 });
+                continue;
+            }
             let base = format!("{ROOT}/cpu{cpu}");
             let core = read(&format!("{base}/topology/core_cpus_list"))
                 .or_else(|| read(&format!("{base}/topology/thread_siblings_list")))
                 .and_then(|text| parse_cpu_list(&text))
                 .unwrap_or_else(|| vec![cpu]);
-            let mut l3 = None;
-            for index in 0..8 {
-                let Some(level) = read(&format!("{base}/cache/index{index}/level")) else {
-                    continue;
-                };
-                if level.trim() == "3" {
-                    l3 = read(&format!("{base}/cache/index{index}/shared_cpu_list"))
-                        .and_then(|text| parse_cpu_list(&text));
-                    break;
-                }
-            }
+            let shared = cpus
+                .iter()
+                .find_map(|known| known.l3.as_ref().filter(|list| list.contains(&cpu)))
+                .cloned();
+            let l3 = shared.or_else(|| l3_of(&base));
             cpus.push(SysCpu { cpu, core, l3 });
         }
         let allowed = read("/proc/self/status").and_then(|status| {
