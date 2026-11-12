@@ -1,0 +1,627 @@
+//! The machine's processors as the copy threads' count-up and placement see them (ADR-032 D.3,
+//! D.4, D.8; the owner's decision D94): the cores, grouped by the last-level cache (L3) slice they
+//! share, each core's logical processors (SMT siblings after its first), and on macOS the
+//! performance cores.
+//!
+//! - macOS: `hw.physicalcpu` and `hw.perflevel0.physicalcpu` through `sysctlbyname` (D.8), else
+//!   `/usr/sbin/sysctl -n` run as a process; no processor numbers (macOS gives a user process no
+//!   affinity), so one slice of anonymous cores.
+//! - Linux: `/sys/devices/system/cpu` read as files (D.8: no foreign function) — the online
+//!   processors, each one's core (`topology/core_cpus_list`, else `thread_siblings_list`) and its L3
+//!   (`cache/index*/level` 3, `shared_cpu_list`) —, restricted to the processors the process may
+//!   use (`Cpus_allowed_list` of `/proc/self/status`), as `tools/machine.py topology` reads them.
+//! - Windows: `GetLogicalProcessorInformationEx(RelationAll)`'s cores and L3 caches over every
+//!   processor group, `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)` where that fails.
+//!
+//! Where nothing answers, [`topology`] answers `available_parallelism`'s count as one slice of
+//! anonymous cores, which no thread can be placed on: D.8's `std`-only fallback (a count-up over
+//! the processors, unpinned).
+
+/// One logical processor: its processor group (Windows; 0 elsewhere) and its number in the group
+/// (Linux's CPU number, Windows' bit of the group's affinity mask).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Processor {
+    /// The processor group (Windows); 0 elsewhere.
+    pub group: u16,
+    /// The processor's number in its group.
+    pub number: u32,
+}
+
+/// A core: its logical processors, the first its primary thread, the others its SMT siblings.
+/// Anonymous (no processor known) where the platform gives none (macOS, the fallback).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Core {
+    /// The core's logical processors, ascending; empty for an anonymous core.
+    pub processors: Vec<Processor>,
+}
+
+/// The cores that share one last-level cache: an L3 slice (a chiplet's on the Threadripper
+/// machines), or all cores where the platform names none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slice {
+    /// The slice's cores, by their first processor.
+    pub cores: Vec<Core>,
+}
+
+/// Where the copy threads go (ADR-032 D.3, D.4; `--gc-placement`): the order in which the count-up
+/// adds cores and in which the copy threads are placed on them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// One thread a core, round-robin over the L3 slices, SMT siblings last.
+    Spread,
+    /// Fill one slice's cores, then the next slice's, SMT siblings last: the count-up's order on
+    /// the Threadripper machines (D.4), "eventually pinned to chiplets".
+    Compact,
+    /// No placement: the system places the copy threads; no QoS class on macOS.
+    None,
+}
+
+impl Placement {
+    /// The placement a name gives (`spread`, `compact`, `none`), as `--gc-placement` and
+    /// `MANYTALK_GC_PLACEMENT` take it.
+    pub fn parse(name: &str) -> Option<Placement> {
+        match name.trim() {
+            "spread" => Some(Placement::Spread),
+            "compact" => Some(Placement::Compact),
+            "none" => Some(Placement::None),
+            _ => None,
+        }
+    }
+
+    /// The placement's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Placement::Spread => "spread",
+            Placement::Compact => "compact",
+            Placement::None => "none",
+        }
+    }
+}
+
+/// The machine's processors as [`topology`] read them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Topology {
+    /// The L3 slices and their cores (one slice where the platform names none).
+    pub slices: Vec<Slice>,
+    /// The performance cores (macOS's `hw.perflevel0.physicalcpu`), which the count-up counts
+    /// first; `None` where the cores are of one kind or the platform does not say.
+    pub performance_cores: Option<usize>,
+    /// Where the description came from (`sysctlbyname`, `sysctl`, `/sys`,
+    /// `GetLogicalProcessorInformationEx`, `GetActiveProcessorCount`, `available_parallelism`).
+    pub source: &'static str,
+}
+
+impl Topology {
+    /// `cores` anonymous cores in one slice: the fallback, and macOS's form.
+    pub fn anonymous(cores: usize, source: &'static str) -> Topology {
+        Topology {
+            slices: vec![Slice {
+                cores: vec![
+                    Core {
+                        processors: Vec::new()
+                    };
+                    cores.max(1)
+                ],
+            }],
+            performance_cores: None,
+            source,
+        }
+    }
+
+    /// The cores, every slice's.
+    pub fn cores(&self) -> usize {
+        self.slices.iter().map(|slice| slice.cores.len()).sum()
+    }
+
+    /// The logical processors (at least one a core).
+    pub fn processors(&self) -> usize {
+        self.slices
+            .iter()
+            .flat_map(|slice| &slice.cores)
+            .map(|core| core.processors.len().max(1))
+            .sum()
+    }
+
+    /// The most cores one slice holds: the count-up's step past eight threads (D.4).
+    pub fn slice_cores(&self) -> usize {
+        self.slices
+            .iter()
+            .map(|slice| slice.cores.len())
+            .max()
+            .unwrap_or(1)
+    }
+
+    /// Whether threads can be pinned to the processors: every core's processors are known.
+    pub fn pinnable(&self) -> bool {
+        self.slices
+            .iter()
+            .flat_map(|slice| &slice.cores)
+            .all(|core| !core.processors.is_empty())
+    }
+
+    /// The processors in `placement`'s order (D.3): every core's primary thread first — for
+    /// [`Placement::Compact`] slice by slice, for [`Placement::Spread`] round-robin over the slices
+    /// —, then the SMT siblings in the same order. Empty for [`Placement::None`] and where the
+    /// processors are not known.
+    pub fn order(&self, placement: Placement) -> Vec<Processor> {
+        if placement == Placement::None || !self.pinnable() {
+            return Vec::new();
+        }
+        let cores: Vec<&Core> = match placement {
+            Placement::Compact => self.slices.iter().flat_map(|slice| &slice.cores).collect(),
+            Placement::Spread | Placement::None => {
+                let mut out = Vec::new();
+                let deepest = self.slice_cores();
+                for rank in 0..deepest {
+                    for slice in &self.slices {
+                        if let Some(core) = slice.cores.get(rank) {
+                            out.push(core);
+                        }
+                    }
+                }
+                out
+            }
+        };
+        let siblings = cores
+            .iter()
+            .map(|core| core.processors.len())
+            .max()
+            .unwrap_or(0);
+        let mut order = Vec::new();
+        for level in 0..siblings {
+            for core in &cores {
+                if let Some(&processor) = core.processors.get(level) {
+                    order.push(processor);
+                }
+            }
+        }
+        order
+    }
+}
+
+/// The machine's processors (ADR-032 D.4, D.8), read afresh at every call: see the module's
+/// documentation for each platform's source and the fallback.
+pub fn topology() -> Topology {
+    imp::topology().unwrap_or_else(fallback)
+}
+
+/// `available_parallelism`'s processors as anonymous cores (D.8's `std`-only fallback).
+fn fallback() -> Topology {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    Topology::anonymous(processors, "available_parallelism")
+}
+
+/// The processors of a list in `/sys`'s syntax (`0-7,64-71`), ascending, duplicates dropped;
+/// `None` for a malformed list.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn parse_cpu_list(text: &str) -> Option<Vec<u32>> {
+    let mut out = Vec::new();
+    for part in text.trim().split(',').filter(|part| !part.is_empty()) {
+        match part.split_once('-') {
+            Some((a, b)) => {
+                let (a, b): (u32, u32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+                if b < a || b - a > 1 << 16 {
+                    return None;
+                }
+                out.extend(a..=b);
+            }
+            None => out.push(part.trim().parse().ok()?),
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
+}
+
+/// One online processor of `/sys`: its number, its core's processors and its L3's processors
+/// (`None` where no cache of level 3 is named).
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SysCpu {
+    pub(crate) cpu: u32,
+    pub(crate) core: Vec<u32>,
+    pub(crate) l3: Option<Vec<u32>>,
+}
+
+/// The topology of the processors `/sys` describes, restricted to `allowed` (`None`: all): cores
+/// by their processors, slices by their L3's processors (one slice where no L3 is named), each
+/// ascending by its first processor.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn sys_topology(cpus: &[SysCpu], allowed: Option<&[u32]>) -> Option<Topology> {
+    let allowed_cpu = |cpu: u32| allowed.is_none_or(|list| list.contains(&cpu));
+    let mut cores: Vec<(Option<Vec<u32>>, Vec<u32>)> = Vec::new();
+    for cpu in cpus.iter().filter(|cpu| allowed_cpu(cpu.cpu)) {
+        let mut core: Vec<u32> = cpu
+            .core
+            .iter()
+            .copied()
+            .filter(|&c| allowed_cpu(c) && cpus.iter().any(|x| x.cpu == c))
+            .collect();
+        if !core.contains(&cpu.cpu) {
+            core.push(cpu.cpu);
+        }
+        core.sort_unstable();
+        if !cores.iter().any(|(_, known)| known == &core) {
+            let l3 = cpu.l3.as_ref().map(|list| {
+                list.iter()
+                    .copied()
+                    .filter(|&c| allowed_cpu(c))
+                    .collect::<Vec<u32>>()
+            });
+            cores.push((l3, core));
+        }
+    }
+    if cores.is_empty() {
+        return None;
+    }
+    let mut slices: Vec<(Option<Vec<u32>>, Vec<Core>)> = Vec::new();
+    cores.sort_by_key(|(_, core)| core[0]);
+    for (l3, core) in cores {
+        let core = Core {
+            processors: core
+                .into_iter()
+                .map(|number| Processor { group: 0, number })
+                .collect(),
+        };
+        match slices.iter_mut().find(|(key, _)| key == &l3) {
+            Some((_, members)) => members.push(core),
+            None => slices.push((l3, vec![core])),
+        }
+    }
+    Some(Topology {
+        slices: slices
+            .into_iter()
+            .map(|(_, cores)| Slice { cores })
+            .collect(),
+        performance_cores: None,
+        source: "/sys",
+    })
+}
+
+/// The cores and L3 caches of a `GetLogicalProcessorInformationEx(RelationAll)` buffer, the
+/// records' layout as `tools/machine.py` parses it: a record's `Relationship` and `Size`, then for
+/// a core (`RelationProcessorCore`, 0) `Flags` at 0, `GroupCount` at 22 and its `GROUP_AFFINITY`s
+/// (a mask of 8 bytes and a group of 2, 16 bytes each) from 24; for a cache (`RelationCache`, 2)
+/// `Level` at 0, `Type` at 8, `GroupCount` at 30 (0 read as 1) and its masks from 32. Cores are
+/// grouped by the unified caches of level 3 that hold them; one slice where none is named.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn windows_topology(buffer: &[u8]) -> Option<Topology> {
+    let u16_at = |at: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(buffer.get(at..at + 2)?.try_into().ok()?))
+    };
+    let u32_at = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(buffer.get(at..at + 4)?.try_into().ok()?))
+    };
+    let u64_at = |at: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(buffer.get(at..at + 8)?.try_into().ok()?))
+    };
+    let processors_of = |at: usize, count: usize| -> Option<Vec<Processor>> {
+        let mut out = Vec::new();
+        for k in 0..count {
+            let mask = u64_at(at + 16 * k)?;
+            let group = u16_at(at + 16 * k + 8)?;
+            out.extend(
+                (0..64)
+                    .filter(|bit| mask >> bit & 1 == 1)
+                    .map(|number| Processor { group, number }),
+            );
+        }
+        Some(out)
+    };
+    let mut cores: Vec<Vec<Processor>> = Vec::new();
+    let mut caches: Vec<Vec<Processor>> = Vec::new();
+    let mut offset = 0;
+    while offset + 8 <= buffer.len() {
+        let relationship = u32_at(offset)?;
+        let size = u32_at(offset + 4)? as usize;
+        if size < 8 || offset + size > buffer.len() {
+            return None;
+        }
+        let body = offset + 8;
+        match relationship {
+            0 => {
+                let count = usize::from(u16_at(body + 22)?);
+                let processors = processors_of(body + 24, count)?;
+                if !processors.is_empty() {
+                    cores.push(processors);
+                }
+            }
+            2 => {
+                let level = *buffer.get(body)?;
+                let kind = u32_at(body + 8)?;
+                let count = usize::from(u16_at(body + 30)?).max(1);
+                if level == 3 && kind == 0 {
+                    caches.push(processors_of(body + 32, count)?);
+                }
+            }
+            _ => {}
+        }
+        offset += size;
+    }
+    if cores.is_empty() {
+        return None;
+    }
+    cores.iter_mut().for_each(|core| core.sort_unstable());
+    cores.sort_by_key(|core| core[0]);
+    let mut slices: Vec<(Option<usize>, Vec<Core>)> = Vec::new();
+    for core in cores {
+        let cache = caches.iter().position(|cache| cache.contains(&core[0]));
+        let core = Core { processors: core };
+        match slices.iter_mut().find(|(key, _)| *key == cache) {
+            Some((_, members)) => members.push(core),
+            None => slices.push((cache, vec![core])),
+        }
+    }
+    Some(Topology {
+        slices: slices
+            .into_iter()
+            .map(|(_, cores)| Slice { cores })
+            .collect(),
+        performance_cores: None,
+        source: "GetLogicalProcessorInformationEx",
+    })
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::Topology;
+    use crate::macos::{sysctl_process_u64, sysctl_u64};
+
+    pub(super) fn topology() -> Option<Topology> {
+        let (cores, performance, source) = match sysctl_u64(c"hw.physicalcpu") {
+            Some(cores) => (
+                cores,
+                sysctl_u64(c"hw.perflevel0.physicalcpu"),
+                "sysctlbyname",
+            ),
+            None => (
+                sysctl_process_u64("hw.physicalcpu")?,
+                sysctl_process_u64("hw.perflevel0.physicalcpu"),
+                "sysctl",
+            ),
+        };
+        let cores = usize::try_from(cores).ok().filter(|&n| n > 0)?;
+        let mut topology = Topology::anonymous(cores, source);
+        topology.performance_cores = performance
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n > 0 && n < cores);
+        Some(topology)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{SysCpu, Topology, parse_cpu_list, sys_topology};
+    use std::fs;
+
+    const ROOT: &str = "/sys/devices/system/cpu";
+
+    fn read(path: &str) -> Option<String> {
+        fs::read_to_string(path).ok()
+    }
+
+    pub(super) fn topology() -> Option<Topology> {
+        let online = parse_cpu_list(&read(&format!("{ROOT}/online"))?)?;
+        let mut cpus = Vec::new();
+        for cpu in online {
+            let base = format!("{ROOT}/cpu{cpu}");
+            let core = read(&format!("{base}/topology/core_cpus_list"))
+                .or_else(|| read(&format!("{base}/topology/thread_siblings_list")))
+                .and_then(|text| parse_cpu_list(&text))
+                .unwrap_or_else(|| vec![cpu]);
+            let mut l3 = None;
+            for index in 0..8 {
+                let Some(level) = read(&format!("{base}/cache/index{index}/level")) else {
+                    continue;
+                };
+                if level.trim() == "3" {
+                    l3 = read(&format!("{base}/cache/index{index}/shared_cpu_list"))
+                        .and_then(|text| parse_cpu_list(&text));
+                    break;
+                }
+            }
+            cpus.push(SysCpu { cpu, core, l3 });
+        }
+        let allowed = read("/proc/self/status").and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+                .and_then(parse_cpu_list)
+        });
+        sys_topology(&cpus, allowed.as_deref())
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::Topology;
+
+    pub(super) fn topology() -> Option<Topology> {
+        crate::windows::processor_information()
+            .and_then(|buffer| super::windows_topology(&buffer))
+            .or_else(|| {
+                let processors = crate::windows::active_processor_count()?;
+                Some(Topology::anonymous(processors, "GetActiveProcessorCount"))
+            })
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+mod imp {
+    use super::Topology;
+
+    pub(super) fn topology() -> Option<Topology> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(number: u32) -> Processor {
+        Processor { group: 0, number }
+    }
+
+    #[test]
+    fn cpu_lists() {
+        assert_eq!(
+            parse_cpu_list("0-3,8,10-11\n"),
+            Some(vec![0, 1, 2, 3, 8, 10, 11])
+        );
+        assert_eq!(parse_cpu_list("5"), Some(vec![5]));
+        assert_eq!(parse_cpu_list(""), Some(vec![]));
+        assert_eq!(parse_cpu_list("3-1"), None);
+        assert_eq!(parse_cpu_list("a"), None);
+    }
+
+    /// A Threadripper-like machine in `/sys`'s form: `slices` L3 slices of `per` cores, two SMT
+    /// threads a core, the siblings numbered `cores` above (cpu c and c + cores share a core).
+    fn threadripper(slices: u32, per: u32) -> Vec<SysCpu> {
+        let cores = slices * per;
+        (0..2 * cores)
+            .map(|cpu| {
+                let core = cpu % cores;
+                let slice = core / per;
+                let l3: Vec<u32> = (slice * per..(slice + 1) * per)
+                    .flat_map(|c| [c, c + cores])
+                    .collect();
+                SysCpu {
+                    cpu,
+                    core: vec![core, core + cores],
+                    l3: Some(l3),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sys_slices_and_siblings() {
+        let topology = sys_topology(&threadripper(8, 8), None).unwrap();
+        assert_eq!(topology.slices.len(), 8);
+        assert_eq!(topology.cores(), 64);
+        assert_eq!(topology.processors(), 128);
+        assert_eq!(topology.slice_cores(), 8);
+        assert_eq!(topology.slices[1].cores[0].processors, vec![p(8), p(72)]);
+        // Compact: slice 0's eight cores, then slice 1's; siblings after all 64 cores.
+        let compact = topology.order(Placement::Compact);
+        assert_eq!(compact.len(), 128);
+        assert_eq!(&compact[..9], &[0, 1, 2, 3, 4, 5, 6, 7, 8].map(p));
+        assert_eq!(compact[64], p(64));
+        // Spread: one core of each slice in turn.
+        let spread = topology.order(Placement::Spread);
+        assert_eq!(&spread[..9], &[0, 8, 16, 24, 32, 40, 48, 56, 1].map(p));
+        assert_eq!(spread[64], p(64));
+        assert!(topology.order(Placement::None).is_empty());
+    }
+
+    #[test]
+    fn sys_allowed_processors_restrict() {
+        let allowed: Vec<u32> = (0..4).chain(64..68).collect();
+        let topology = sys_topology(&threadripper(8, 8), Some(&allowed)).unwrap();
+        assert_eq!(topology.slices.len(), 1);
+        assert_eq!(topology.cores(), 4);
+        assert_eq!(topology.slices[0].cores[3].processors, vec![p(3), p(67)]);
+        // No L3 named: one slice; no SMT: one processor a core.
+        let flat: Vec<SysCpu> = (0..4)
+            .map(|cpu| SysCpu {
+                cpu,
+                core: vec![cpu],
+                l3: None,
+            })
+            .collect();
+        let topology = sys_topology(&flat, None).unwrap();
+        assert_eq!((topology.slices.len(), topology.cores()), (1, 4));
+        assert_eq!(sys_topology(&flat, Some(&[9])), None);
+    }
+
+    /// A `GetLogicalProcessorInformationEx` record: relationship, size, body.
+    fn record(out: &mut Vec<u8>, relationship: u32, body: &[u8]) {
+        out.extend_from_slice(&relationship.to_le_bytes());
+        out.extend_from_slice(&(8 + body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body);
+    }
+
+    fn group_affinity(mask: u64, group: u16) -> [u8; 16] {
+        let mut out = [0u8; 16];
+        out[..8].copy_from_slice(&mask.to_le_bytes());
+        out[8..10].copy_from_slice(&group.to_le_bytes());
+        out
+    }
+
+    fn core_record(out: &mut Vec<u8>, mask: u64, group: u16) {
+        let mut body = vec![0u8; 24];
+        body[0] = u8::from(mask.count_ones() > 1);
+        body[22..24].copy_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&group_affinity(mask, group));
+        record(out, 0, &body);
+    }
+
+    fn l3_record(out: &mut Vec<u8>, mask: u64, group: u16) {
+        let mut body = vec![0u8; 32];
+        body[0] = 3;
+        body[30..32].copy_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&group_affinity(mask, group));
+        record(out, 2, &body);
+    }
+
+    #[test]
+    fn windows_records_over_two_groups() {
+        // Two groups of 64 processors: 32 cores a group, two threads a core (bits 2c, 2c + 1),
+        // four L3 slices of eight cores in each group; a group record (relationship 4) skipped.
+        let mut buffer = Vec::new();
+        record(&mut buffer, 4, &[0u8; 40]);
+        for group in 0..2u16 {
+            for core in 0..32u64 {
+                core_record(&mut buffer, 0b11 << (2 * core), group);
+            }
+            for slice in 0..4u64 {
+                l3_record(&mut buffer, 0xFFFF << (16 * slice), group);
+            }
+        }
+        let topology = windows_topology(&buffer).unwrap();
+        assert_eq!(topology.slices.len(), 8);
+        assert_eq!(topology.cores(), 64);
+        assert_eq!(topology.processors(), 128);
+        let w = |group, number| Processor { group, number };
+        assert_eq!(
+            topology.slices[4].cores[0].processors,
+            vec![w(1, 0), w(1, 1)]
+        );
+        let compact = topology.order(Placement::Compact);
+        assert_eq!(&compact[..3], &[w(0, 0), w(0, 2), w(0, 4)]);
+        assert_eq!(compact[32], w(1, 0));
+        assert_eq!(compact[64], w(0, 1), "siblings last");
+        let spread = topology.order(Placement::Spread);
+        assert_eq!(
+            &spread[..5],
+            &[w(0, 0), w(0, 16), w(0, 32), w(0, 48), w(1, 0)]
+        );
+        // A truncated record is refused.
+        assert_eq!(windows_topology(&buffer[..buffer.len() - 1]), None);
+    }
+
+    #[test]
+    fn anonymous_cores_cannot_be_placed() {
+        let topology = Topology::anonymous(16, "test");
+        assert_eq!((topology.cores(), topology.processors()), (16, 16));
+        assert!(!topology.pinnable());
+        assert!(topology.order(Placement::Compact).is_empty());
+        assert_eq!(Placement::parse("spread"), Some(Placement::Spread));
+        assert_eq!(Placement::parse("wide"), None);
+        assert_eq!(Placement::Compact.name(), "compact");
+    }
+
+    #[test]
+    fn this_machine_has_cores() {
+        let topology = topology();
+        assert!(topology.cores() >= 1);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(topology.source, "sysctlbyname");
+            if let Some(performance) = topology.performance_cores {
+                assert!(performance < topology.cores());
+            }
+        }
+    }
+}

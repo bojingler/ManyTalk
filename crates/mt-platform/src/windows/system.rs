@@ -1,8 +1,14 @@
 //! The machine as Windows describes it, for the copy threads and the heap's ceiling (ADR-032 D.8;
-//! the owner's decision D94, question 13): `GlobalMemoryStatusEx` and `QueryInformationJobObject`
-//! for the default ceiling (E.8), each call in one `unsafe` block behind a safe wrapper.
+//! the owner's decision D94, question 13), each call in one `unsafe` block behind a safe wrapper:
+//! `GlobalMemoryStatusEx` and `QueryInformationJobObject` for the default ceiling (E.8);
+//! `GetLogicalProcessorInformationEx` and `GetActiveProcessorCount` for the cores and L3 slices of
+//! every processor group, which the count-up adds slice by slice (D.4); `SetThreadGroupAffinity`
+//! for a copy thread's placement in either group (D.3).
 
 use std::ffi::c_void;
+use std::os::windows::io::AsRawHandle;
+
+use crate::topology::Processor;
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
@@ -18,7 +24,36 @@ unsafe extern "system" {
         length: u32,
         return_length: *mut u32,
     ) -> i32;
+    /// `BOOL GetLogicalProcessorInformationEx(LOGICAL_PROCESSOR_RELATIONSHIP RelationshipType,
+    /// PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX Buffer, PDWORD ReturnedLength)`.
+    fn GetLogicalProcessorInformationEx(
+        relationship: u32,
+        buffer: *mut c_void,
+        returned_length: *mut u32,
+    ) -> i32;
+    /// `DWORD GetActiveProcessorCount(WORD GroupNumber)`.
+    fn GetActiveProcessorCount(group_number: u16) -> u32;
+    /// `BOOL SetThreadGroupAffinity(HANDLE hThread, const GROUP_AFFINITY *GroupAffinity,
+    /// PGROUP_AFFINITY PreviousGroupAffinity)`.
+    fn SetThreadGroupAffinity(
+        thread: *mut c_void,
+        group_affinity: *const GroupAffinity,
+        previous: *mut GroupAffinity,
+    ) -> i32;
 }
+
+/// `GROUP_AFFINITY`: `KAFFINITY Mask; WORD Group; WORD Reserved[3];`.
+#[repr(C)]
+struct GroupAffinity {
+    mask: usize,
+    group: u16,
+    reserved: [u16; 3],
+}
+
+/// `RelationAll`: every relationship's records.
+const RELATION_ALL: u32 = 0xFFFF;
+/// `ALL_PROCESSOR_GROUPS`.
+const ALL_PROCESSOR_GROUPS: u16 = 0xFFFF;
 
 /// `MEMORYSTATUSEX`: `DWORD dwLength; DWORD dwMemoryLoad;` and seven `DWORDLONG`s.
 #[repr(C)]
@@ -123,6 +158,71 @@ pub(crate) fn job_memory_limit() -> Option<u64> {
         .min()
 }
 
+/// The records of `GetLogicalProcessorInformationEx(RelationAll)` over every processor group, in
+/// a buffer aligned for them (`crate::topology` parses it); `None` when the call fails.
+pub(crate) fn processor_information() -> Option<Vec<u8>> {
+    let mut length = 0u32;
+    // SAFETY: a null buffer with a length of 0 asks for the length alone: the call writes
+    // `length`, a live local, and fails with ERROR_INSUFFICIENT_BUFFER, as expected here.
+    unsafe { GetLogicalProcessorInformationEx(RELATION_ALL, std::ptr::null_mut(), &mut length) };
+    for _ in 0..4 {
+        if length == 0 {
+            return None;
+        }
+        // Words, so that the records' 8-byte fields are aligned.
+        let mut words = vec![0u64; (length as usize).div_ceil(8)];
+        let mut written = (words.len() * 8) as u32;
+        // SAFETY: `words` is a live buffer of `written` bytes this frame owns, aligned for the
+        // records; the call writes at most that many bytes and the length into `written`, and
+        // keeps no pointer to either.
+        let succeeded = unsafe {
+            GetLogicalProcessorInformationEx(
+                RELATION_ALL,
+                words.as_mut_ptr().cast::<c_void>(),
+                &mut written,
+            )
+        };
+        if succeeded != 0 {
+            let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            return Some(bytes[..(written as usize).min(bytes.len())].to_vec());
+        }
+        // The processors changed between the calls (a hot add): ask again with the new length.
+        if written <= length {
+            return None;
+        }
+        length = written;
+    }
+    None
+}
+
+/// The active processors of every processor group (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`);
+/// `None` when the call answers 0.
+pub(crate) fn active_processor_count() -> Option<usize> {
+    // SAFETY: the call takes a number and reads no memory of this process.
+    let count = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
+    usize::try_from(count).ok().filter(|&n| n > 0)
+}
+
+/// Pins `thread` to `processor`, in its processor group (`SetThreadGroupAffinity`; ADR-032 D.3):
+/// whether Windows took it. A thread may be placed in either group, so that the copy threads reach
+/// the group the default workers leave nearly idle.
+pub(crate) fn pin_thread<T>(thread: &std::thread::JoinHandle<T>, processor: Processor) -> bool {
+    if processor.number >= usize::BITS {
+        return false;
+    }
+    let affinity = GroupAffinity {
+        mask: 1usize << processor.number,
+        group: processor.group,
+        reserved: [0; 3],
+    };
+    // SAFETY: the handle is the thread's own, which `thread` keeps open while it is borrowed for
+    // the call; `affinity` is a valid `GROUP_AFFINITY` on this frame with its reserved words zero,
+    // as the function requires, and the previous affinity is not asked for (null).
+    let succeeded =
+        unsafe { SetThreadGroupAffinity(thread.as_raw_handle(), &affinity, std::ptr::null_mut()) };
+    succeeded != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +230,8 @@ mod tests {
     #[test]
     fn the_structures_have_windows_sizes() {
         assert_eq!(size_of::<MemoryStatusEx>(), 64);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(size_of::<GroupAffinity>(), 16);
         #[cfg(target_pointer_width = "64")]
         {
             assert_eq!(size_of::<JobBasicLimits>(), 64);
@@ -140,5 +242,21 @@ mod tests {
     #[test]
     fn the_physical_memory_answers() {
         assert!(total_physical_memory().expect("GlobalMemoryStatusEx") >= 1 << 30);
+    }
+
+    #[test]
+    fn the_processors_answer_and_a_thread_is_pinned() {
+        let count = active_processor_count().expect("GetActiveProcessorCount");
+        let topology = crate::topology::windows_topology(
+            &processor_information().expect("GetLogicalProcessorInformationEx"),
+        )
+        .expect("cores");
+        assert_eq!(topology.processors(), count);
+        let first = topology.order(crate::topology::Placement::Compact)[0];
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || wait.recv().ok());
+        assert!(pin_thread(&thread, first));
+        go.send(()).unwrap();
+        thread.join().unwrap();
     }
 }
