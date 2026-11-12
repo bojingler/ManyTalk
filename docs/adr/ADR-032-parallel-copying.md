@@ -420,6 +420,10 @@ more than some ms and prelude is not critical.").
   ADR-025 S4, 132 µs for 15 on the release machine and 656 to 1 450 µs for 63 on the three
   machines, so a count-up to 64 on the Threadripper machines spends about a millisecond on threads
   alone. One run a step, no repetition. The break-even sweep below shares the budget.
+  *Amendment 2026-11-12 (D95; slice WS-R1P.4):* the owner, 06:03: "We can raise the budet for the
+  tune-in to 10ms. No problem." The budget is 10 ms; and by the owner's 06:00 (D95) V₀ is found
+  first and the knee counted on a copy of max(V₀, a size beyond the largest cache) — the slice's
+  notes.
 - *The break-even volume* (the owner's 23:51). Before the count-up, a doubling sweep over the
   scratch heap's size, 64 KiB, 128 KiB and on to the count-up's 4 MiB, copies each size at one and
   at two threads and stops at the first size where two beat one by more than 10 % (a judgement):
@@ -1550,9 +1554,9 @@ arm runs the job; `copy_bound`'s count of a parallel copy's tails. `lib.rs`'s
 
 ## Implementation notes of slice WS-R1P.4 (ADR-032 D; D94; 2026-11-12)
 
-Built on branch `ws-r1p.4` from main 5ba8cbda, 2026-11-12 03:36 to 04:20 CET. Untimed throughout:
-no hold, no timed table; the readings below are single untimed runs on the release machine,
-WS-P9.1's to read properly.
+Built on branch `ws-r1p.4` from main 5ba8cbda, 2026-11-12 03:36 to 04:20 CET, rebased onto main
+4779c28a (WS-R1P.3) and reworked for D95 from 06:00. Untimed throughout: no hold, no timed table;
+the readings below are single untimed runs on the release machine, WS-P9.1's to read properly.
 
 **The foreign functions** (D.8; question 13 "all"), each in `mt-platform` behind a safe wrapper,
 each optional — where a call fails, the wrapper answers D.8's `std`-only fallback (ADR-007's note
@@ -1579,69 +1583,90 @@ linked or run), and are compiled and run first by WS-P9.2; the parsers they lean
 CPU lists, `/sys`'s cores and L3 slices under an allowed list, `/proc/meminfo`, the cgroup files,
 and Windows' processor records over two groups — are portable and tested on fixtures here.
 
-**The count-up** (D.4; `mt_heap::count_up`, `RuntimeOptions::copy_setting`). At every start of
-`run`, `test`, `serve` and `verify --fixpoint`, before the image loads: the topology read, a
-`CopyPool` placed as the placement says, then the count-up on a scratch heap of its own (a base two
-strides above the default heap's, 4.5 MiB semispaces):
+**The count-up as the owner's D95 orders it** (D.4; `mt_heap::count_up`,
+`RuntimeOptions::copy_setting`). The owner, 2026-11-12 06:00: "I did not really fix a floor of 15
+threads. What I said was that determining the minimum size for applying any paralellism needs to
+be determined first and the spin-up has to happen with that size. If this is really 64 KiB on the
+Mac than we may need to refine: a value beyond the cache size." And 06:03: "We can raise the budet
+for the tune-in to 10ms. No problem." (A floor of 15, which the integrator had asked for on a
+misreading of D94's question 5, was built and dropped before the merge; nothing of it remains.)
+At every start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads: the
+topology read, a `CopyPool` placed as the placement says, then on a scratch heap of its own (a
+base two strides above the default heap's):
 
-- *The scratch graph* (the mix a judgement): trees of about 320 pointer objects of 2 to 8 slots,
-  built level by level, every fourth holding a page of 1 000 slots that refers to the trees before
-  it; the trees' roots are the heap's roots (about 120 at 2 MiB). A first graph built by popping
-  the most recent unlinked objects made a chain, and the copy did not scale past two threads; a
-  first mix with the pages as roots spent about 10 % of the copy in the leader's roots step.
-- *V₀*: sizes from 64 KiB doubling to the scratch size; at each, one untimed copy at two threads
-  (its to-space's pages touched), then one thread, then two; the first size where two copy in less
-  than 90 % of one's time is V₀. **A departure in method**: the untimed copy per size, since the
-  one-thread copy was otherwise the first into fresh pages and paid first touch (its 64 KiB copy
-  read 5.9 ns a word against 4 warm).
-- *The knee*: one untimed copy of the scratch size at two threads, then 1 thread and each step;
-  **a step gains when its rate passes the knee's so far by 5 %** (D.4 says "gained less than 5 %",
-  without its base; read against the best so far, so a dip and a recovery do not count as gains),
-  and two steps in a row without gain end it. Steps: 2, 4, 8, then a slice's cores more on a
-  machine of several L3 slices, else 4, the performance cores among them, the cap last — 1, 2, 4,
-  8, 12, 15 on the release machine; 1, 2, 4, 8, 16, 24 … 56, 63 on a 64-core Threadripper.
-- *The budget*: 5 ms of wall time from the scratch heap's creation, threads included; looked at
-  before each sweep size, before the count-up and before each step, and once a tree while the
-  graph grows; the last step that gained is kept.
-- **A departure in size**: the scratch heap holds at most 2 MiB live, within question 4's "at most
-  4 MiB": at 4 MiB the release machine spent its 5 ms by the step of two threads (the graph's
-  growth 1.5 ms, the untimed copy 1.2 ms, the one-thread step 1.5 ms).
+- *First V₀*: sizes from 64 KiB doubling to 4 MiB; at each, the idle semispace's pages touched
+  (`Space::touch`), then three runs at one thread and three at two, interleaved, the medians
+  compared; the first size where two copy in less than 90 % of one's time is V₀, as the words the
+  copy copied (the graph grows by whole trees, a little past the size asked). No winner by 4 MiB
+  sets V₀ to 4 MiB and the knee to 1.
+- *Then the knee, on a copy beyond the cache*: the copy is max(V₀, the largest cache the machine
+  reports and a quarter more — `Topology::cache_bytes`: on macOS the larger of `hw.l3cachesize`
+  and the performance cores' L2, `hw.perflevel0.l2cachesize`, 16 MiB on the release machine, so
+  20 MiB copied; on Linux `/sys`'s largest cache level of the first processor; on Windows the
+  processor records' largest cache; 32 MiB assumed where none is reported), so that its two
+  semispaces, two and a half times the cache, cannot stay in it. Its steps double from two
+  threads — 2, 4, 8, 15 on the release machine, 2, 4, 8, 16, 32, 63 on a 64-core Threadripper —,
+  two the baseline since V₀ found two beating one on a smaller copy (one thread is not read
+  here: at 20 MiB it alone took 6 to 8 ms); **a step gains when its rate passes the best so far
+  by 5 %, and the first that does not ends the count-up** (D.4's "two steps in a row" read for
+  steps that double). The steps' copy is not touched ahead (its touch took about 0.85 ms), so the
+  step of two pays about 0.45 ms of first touch, some 12 % of it, which favours the step of four
+  as much.
+- *The budget*: 10 ms of wall time from the scratch heap's creation, threads included (D.4's 5
+  amended by the owner's 06:03); looked at before each sweep size, before the knee's copy and each
+  step, and once a tree while the graph grows; the last step that gained is kept, and two when it
+  ran out after V₀ and before a step. A step that starts within the budget runs to its end.
+- *The scratch graph* (the mix a judgement): trees of about 80 pointer objects of 2 to 8 slots,
+  built level by level, four pages of 1 000 slots among each tree's leaves, a page referring to an
+  earlier tree every 64th slot, `nil` between: about 87 % of the words in pages, so that 20 MiB
+  builds in about 2.2 ms (6 ms with the small objects alone; the copy reads alike, 6.3 against
+  8.3 ms at one thread and scaling to 15 threads either way); the trees' roots are the heap's
+  roots. A first graph built by popping the most recent unlinked objects made a chain, and the
+  copy did not scale past two threads; a mix with the pages as roots spent about 10 % of the copy
+  in the leader's roots step.
 - *Threads*: a step creates its copy threads when the count-up reaches it (`CopyThreads::ensure`,
   placed at each thread's start, on Windows through its handle just after its creation); the knee's
   `knee − 1` stay, the others end (`retire_from`), and the pool is lent to the heap the image's
   load makes (`CopyPool::lend`, thread-local for the load's call, so `mt-boot`'s open path is
   unchanged); `SharedHeap`'s `copiers` is an `Arc` for it (the same size and place, so the
   allocation path's offsets are unchanged).
-- *The floor and cap* (D.6): 1 and the cores less one, held in `CountUpPlan`; the grids set them.
+- *The floor and cap* (D.6): 1 and the cores less one, held in `CountUpPlan`, no fixed floor (D95);
+  the grids read them.
 - *When it does not run*: under `--gc-threads` or a usable `MANYTALK_GC_THREADS` (the count given,
   the copy threads created after the first collection past 32 MiB live, B.4); under the reference
   executor with a Level 0 form (one thread, as WS-R1P.1 built); on a machine where D.6's count is 1;
   on Windows' reservation arm until WS-R1P.2 (`mt_heap::PARALLEL_COPY`). A refused scratch heap
   takes D.6's fallback, placed `spread`.
 
-*The release machine, untimed* (20 starts in a row of the release build of f6dcd458, the machine
-at 7 to 13 % CPU): **the count-up took 3.49 to 4.08 ms** against the 5 ms budget, ended `#knee`
-every time, **V₀ 64 KiB** (8 192 words) every time, **the knee 4** (15 starts) **or 8** (5
-starts); the scratch copy of 262 621 words read 0.84 to 0.88 ms at one thread, 0.43 to 0.46 at
-two, 0.25 to 0.31 at four, 0.22 to 0.38 at eight, 0.27 to 0.41 at twelve. Past four threads the
-copy's phases end late: woken copy threads join a 0.25 ms copy late or not at all (gc-log's
-`lane_words_min` 0 at 8 and 12 threads) and the helpers' exit waits (the step `symbols_ns`, which
-holds the retract's wait for the helpers, 10 to 110 µs at 8 to 12 threads) — the cached scratch
-heap's knee lies below the 15 that WS-P8.5 read to pass on the counted samples, as D.4 and D.6
-expected; D.6's floor for the release machine is WS-P9.1's to set. **The start as a whole**
-(`run --eval nil`, 15 starts interleaved): 18.14 ms median with the count-up against 12.87 ms
-under `--gc-threads 15` and 12.78 ms at one thread, so about 5.3 ms: the count-up's 3.7 ms and
-about 1.5 ms more in the image's load after it, which runs about 1.4 ms slower whether or not the
-pool is lent — a bounded look (D75): leaking the scratch heap instead of dropping it removes about
-1.9 ms of it, so the release of its memory is paid by the load; not changed here, a lever for
-WS-P9.1 (a smaller reservation, or the scratch semispaces kept for the session). A debug binary's
-count-up reaches the budget before its second step and keeps one thread (5.1 ms).
+*V₀ re-examined* (D95's "if this is really 64 KiB"; one untimed experiment of the mix above, five
+runs a size, the medians): two threads against one read 0.92 at 71 KiB, 0.76 at 143 KiB and
+286 KiB, 0.68 at 537 KiB and 0.57 at 1 MiB with the caches warm, and 0.90, 0.76, 0.75, 0.71 and
+0.69 after streaming 128 MiB through the caches before each run. So **64 KiB does not quite hold**:
+at 71 KiB two threads gain 8 to 10 %, at the criterion's edge; from about 128 KiB on they gain a
+quarter, whether or not the copy's data is in the caches — a small copy is bound by the copy's
+fixed costs (the job published, a thread woken, the phases' ends), not by memory. An earlier mix of
+small objects alone read 1.00 at 78 KiB and 0.91 cold at 131 KiB, 0.62 at 268 KiB. The prelude
+reads V₀ as 72 or 143 KiB (below).
+
+*The release machine, untimed* (20 starts in a row of the release build of 852f0d95, the machine
+at 7 % CPU): **the count-up took 10.09 to 10.93 ms** (its last step starting within the 10 ms and
+ending past them), **V₀ 143 KiB** (18 367 words; 16 starts) **or 72 KiB** (9 198 words; 4 starts),
+**the knee 8** (16 starts, ended `#knee`) **or 15** (4 starts, `#cores`); the 20 MiB copy (2 623 356
+words) read 3.55 to 3.73 ms at two threads, 1.70 to 1.91 at four, 1.10 to 1.59 at eight and 1.18 to
+1.52 at fifteen: beyond the cache the copy scales to eight and about holds to fifteen, where the
+2 MiB cached copy of the first build stopped at four. **The start as a whole** (`run --eval nil`,
+20 starts interleaved): 26.81 ms median with the count-up against 13.28 ms under `--gc-threads 15`,
+so about 13.5 ms: the count-up's 10.6 ms and about 3 ms more after it — the release of the scratch
+heap's memory paid by the image's load, as the first build's bounded look found (leaking the
+scratch heap removed most of it then); not changed here, a lever for WS-P9.1. A debug binary's
+count-up reaches the budget before its first step and keeps two threads.
 
 **Each collection's count** (D.4): `HeapConfig::copy_break_even_words` holds V₀ and
 `copy_threads` the knee; `SharedHeap::collection_threads` gives one thread below V₀ of the last
 copy's live words L and min(knee, ⌊L ÷ V₀⌋) above it (`count_up::per_collection_threads`);
 `GcStats::last_planned_threads` and `gc-log`'s `planned=` record it. **C.3 checked under the
-count-up** (the gc-log build of 54aead4e from an archive, SHA-256 036b7409…, its image 14875201…):
+count-up** (on the first build, before D95; the gc-log build of 54aead4e from an archive, SHA-256
+036b7409…, its image 14875201…):
 the stage gates' interleaving selection under the reference executor, seeds 1 to 300, under
 `MANYTALK_GC_STRESS=1000`, each seed run at one copy thread and twice with the count-up at its
 start: the same collections (cause, words carved, live words, weak, ephemeron and Symbol counts)
