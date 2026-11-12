@@ -1350,3 +1350,176 @@ oracle tests, the model check and `scripts/check.sh` pass (the hand-back's commi
 added m8: the abort's message is written by a write that cannot panic (`eprintln!` panics on a
 closed standard error, which would unwind out of the abort and bring the hang back); the abort
 test also runs a child whose standard error is closed.
+
+## Implementation notes of slice WS-R1P.3 (ADR-032 E, F item 3; D94; 2026-11-12)
+
+Built on branch `ws-r1p.3` from main 5ba8cbda, with WS-R1P.4's `mt_platform::physical_memory` and
+give-back wrappers (`give_back`, `take_back`, `Reservation::decommit_from`) taken from its branch
+(the integrator's split of 2026-11-12: WS-R1P.4 the foreign functions, this slice their calls and
+the heap's safety argument). Untimed throughout: no hold, no timed table (WS-P9.1 reads).
+
+**What was built, by section.**
+
+- *The rule* (E.1 to E.5; `mt_heap::rule`). `Rule::after` takes each collection's readings — the
+  cause, L the copied words, A the from-space's top at the start less the last copy's top, P, M —
+  and answers B: r̂ the mean of the last three full intervals (a requested collection inside one
+  adds its A and M to it, E.4), ĉ the median of the last three collections (of those so far before
+  three exist, E.5), s* = 2.5 %, B* = r̂ × ĉL × 39, B = max(B*, max(L, initial − L)), a smaller B
+  taken only after four full intervals in a row read below 1 % in pauses with no growth among
+  them and then at most halved (E.3), a requested collection's B the last one raised to the floor,
+  and last min(B, bound − L). The next collection is placed at the copy's top plus B
+  (`SharedHeap::place_threshold`, E.6 (4)); `gc-log`'s `threshold_after_words` is L + B. Today's
+  space branch, `busy` and the cap of the initial threshold per worker are gone (E.6 (1) to (3)).
+  The image's load keeps today's threshold, max(capacity, 2L) at most the bound (E.5), and starts
+  the rule's clock there. The rule's state is boxed in `SharedHeap` (`gc::RuleCell`), so that the
+  allocation path's fields keep their offsets: a test asserts `active` and `threshold` lie within
+  an acquire load's immediate (WS-R1P.1's finding).
+- *The clock* (E.7, C.5). `HeapConfig::clock`: `Steps` under the reference executor, where the
+  executor's `run_quanta` adds each quantum's steps once (`SharedHeap::add_steps`, a load of the
+  clock and, under it, one relaxed add; nothing per step) and P is κL, κ = 0.11; `Wall` under the
+  parallel executor; **`Off`, the library's default**: the floor and the bound alone, and no
+  shrinking, since no share is read. *A departure in scope*, said here: `HeapConfig::default()`
+  is every `cargo test` heap's and the image builder's; under a wall clock their collection points
+  would follow the machine's timing, and no executor adds steps there, so they keep a clock-free
+  rule, the session choosing the clock (as it chooses the copy threads, D.4).
+- *The ceiling and the options* (E.8). `HeapConfig::ceiling_words` (the heap's memory over both
+  semispaces; the threshold's bound half of it; `HeapConfig::with_ceiling` reserves the ceiling
+  per semispace) and `HeapConfig::fixed_words` (`HeapConfig::fixed`, today's hold) replace
+  `limit_words`. The session's default ceiling is a quarter of `mt_platform::physical_memory()`
+  (32 GiB on the release machine: a 16 GiB threshold bound, 32 GiB reserved per semispace), 4 GiB
+  where nothing answers, at most half the stride. `--heap-limit SIZE` is the ceiling, below
+  4096G; `--heap-fixed SIZE` the hold, below 2048G, counted from the copy's top: its logical
+  threshold SIZE, B = SIZE − L, and allocation after a collection bounded at the copy's top plus
+  SIZE − L, so out of memory falls when L and the words carved since reach SIZE (M3); under a
+  ceiling the same with the bound. Both options together are a usage error, whichever comes
+  second; so is either one below the image, named in its unit (`ImageError::BelowHeapLimit`:
+  twice the image for a ceiling). Under Windows' `--zeroed-semispaces` the reservation stays 2 GiB
+  a semispace and the ceiling at most that; `--heap-limit` above 2G with it is refused (N3). The
+  serial `Copier`'s tail budget applies under either option, as it did under the limit.
+- *The address space* (E.9). `SPACE_STRIDE` is 2⁴², its shift `SPACE_SHIFT` derived
+  (`trailing_zeros`) in `locate`; the image format (1) and the runtime layout (10) are unchanged.
+  The reservation is fallible: `space::try_zeroed_words` allocates through
+  `std::alloc::alloc_zeroed` and answers `None` on a null; Windows' `Reservation` refusal and the
+  measuring builds' allocations answer it too; `SharedHeap::try_new` reports
+  `ReservationRefused`, `Heap::load_configured` `ImageError::ReservationRefused`, and the session
+  makes a refused `--heap-limit` or `--heap-fixed` a usage error naming the refusal and halves a
+  refused default down to 2 GiB, saying the lowered ceiling once a process.
+- *The work between rounds* (E.3, F item 3, M2; `mt_heap`'s `background`). A collection's leader
+  plans it inside its round (`plan_pages`) and posts it before the round closes; copy thread 0
+  runs it after the release; a leader cancels and joins it once it holds the lead, before it opens
+  a collection's round (`Heap::lead`), and the heap's drop before its spaces are freed. *Touched
+  ahead*: when the next copy's expected extent — L, grown as the last two collections read L
+  grow, and the tails (a copy chunk a copying thread and one more), at most the threshold and its
+  tails — passes what the idle semispace has had touched by 1 MiB or more, the thread touches the
+  rest in slices of 256 KiB, after taking back what a give-back left there (`take_back`). *Given
+  back*: a shrink that lowers the threshold's high-water mark (an index) by a quarter and 64 MiB
+  marks both semispaces; the idle one's pages above the new threshold and the tails are given back
+  at once, in slices of 2 MiB from the top down, the other's after the next flip (E.3). What each
+  semispace has had touched is a mark per semispace — the highest top a copy or the mutators
+  reached, the touches, lowered by a give-back.
+- *Who runs it when no copy thread exists* (WS-R1P.4's question through the integrator): copy
+  thread 0, created on demand after the round through `CopyThreads::ensure(1)`, so also at
+  `--gc-threads 1` or a knee of 1; such a thread takes no seat, since a round wakes the copy
+  threads its k − 1 seats need. On Windows' reservation arm, whose copy is serial until WS-R1P.2,
+  the copy threads take no seat at all (`copy_threads_wanted` answers 0 there), so the thread the
+  work creates never spins in a round.
+
+**Departures in mechanism.**
+
+- *The touch is a compare-and-swap of a word with its own value*, not F item 3's "atomic add of
+  zero": LLVM lowers an idempotent read-modify-write (`fetch_add(0)`, `fetch_or(0)`) to a fenced
+  load on x86-64, which faults the page in for reading only; the zero page a read fault maps would
+  still fault on the copy's first store. The compare-and-swap writes, changes no value and loses no
+  concurrent store. The property F item 3 asks for holds.
+- *The give-back's trigger is per semispace*: E.3's "pages of the idle semispace above the new
+  bound and its tails ... and the active one's after the next flip", with a mark of what each has
+  had touched, so that nothing above what a semispace ever touched is advised.
+- *The pre-touch's trigger* is the expected extent past the touched mark rather than "a collection
+  that raised the threshold's high-water mark": the same collections in practice (the idle
+  semispace's mark is what its last copy and its mutators reached), and the first collections
+  after a load, which E.5 says pre-touch makes rare, are covered too.
+
+**Its safety argument** (E.3; ADR-007's note of this date). `Space::give_back` is `unsafe`: the
+words are the idle semispace's, above its bump pointer, and until a carve or a commit takes them
+again no view of them is used, nothing stores into them, carves or commits the space, and it is
+not freed. The heap keeps that: mutators carve and store into the active semispace alone; only a
+collection's copy carves the idle one, inside a round, which the leader opens only after it has
+cancelled and joined the work; no view of the idle semispace outlives an operation; the heap's
+drop joins the work before its fields drop. On Windows the call is `Reservation::decommit_from`,
+which refuses carved words above its bytes and lowers the committed prefix first; the comments of
+`carved_words`, `committed_words`, the `committed` field and the type say so. Off Windows it is
+`madvise`, whose words read their value or zero afterwards; nothing reads them before a copy
+writes them. `take_back` changes no value and runs on the same thread before a touch.
+
+**The checks.**
+
+- *Unit tests* (`mt_heap::rule`): growth taken at once at B*; the floor, twice the live words and
+  the initial threshold; the bound; shrinking after four quiet intervals, at most halving, never
+  below the floor, an interval at 1 % or more counting again; requested collections kept out of
+  the rate and not cutting an interval; the first collections' median so far; counts with κ (rung
+  10's 2.08 words a step give 8.94 L). `lib.rs`: `busy` gone, the floor against today's doubling,
+  `--heap-fixed` held at 1 and 15 workers and bounding allocation, a ceiling's arithmetic and
+  bound, the tail budget near the fixed heap, the load under each option and its usage errors,
+  the allocation path's offsets, the touch ahead, a quiet heap's shrink and give-back
+  (`madvise` read on the release machine), the work cancelled and joined; `space.rs`: a refused
+  reservation answers `None`. The session: the halving of a refused default (an injected refusal).
+  `heap_limit.rs`: every case of slice WS-K15 under `--heap-fixed 32M` and under `--heap-limit
+  64M` (the same 32 MiB bound), a ceiling of 64 GiB opening and a refusal never an abort.
+- *C.3's determinism test, extended* (`copy_tests`): under the rule on counts, its budget past the
+  floor, and under a fixed heap, collections fall at the same allocations at 1, 4, 8 and 15
+  threads and under the oracle. At the image level, the stage gates' interleaving selection under
+  the reference executor, seeds 1 to 300, each in its own process with `gc-log` (WS-R1P.1's
+  procedure): main 5ba8cbda run twice repeats all 300; the build at 1 and at 15 copy threads
+  (eager) gives the same collections and the same results and traces on all 300 under the rule at
+  the default ceiling (no collection falls; 18 900 traces), under `--heap-limit 32M` (600
+  collections) and under `--heap-fixed 16M` (600), and under `MANYTALK_GC_STRESS=1000` in each of
+  the three (13 972 collections each). Allocation-heavy doits whose budget passes the
+  floor under counts — rung 1's buffer loop (B 14.31 L, 12 collections) and rung 10's churn over
+  128 MiB (8.20 L) — repeat the same collections at 1 and 15 threads, twice each.
+- *E.6's predictions*, one untimed `gc-log` run each on the release machine (the default heap:
+  the rule, the default ceiling, 15 copy threads; rung 10 with a requested collection after its
+  loop):
+
+| Sample | E.6's prediction | Read |
+|---|---|---|
+| Rung 10, 128 MiB, 15 workers | B ≈ 1.27 L, about 12 loop collections | B 1.00 to 1.60 L, 10 loop collections |
+| Rung 10, 512 MiB, 15 workers | B ≈ 1.14 L, about 4 | B 1.00 to 1.18 L, 4 |
+| Rung 10, 1 GiB, 15 workers | B = L (the floor), about 2 | B = L, 2 |
+| Rung 10, 128 MiB, reference | B ≈ 8.9 L, one loop collection | **3**: B 5.91, 6.93, 8.20 L |
+| Rung 10, 512 MiB, reference | no loop collection | **1**: the setup left B = 1.42 L; 5.81 L after it |
+| Rung 10, 1 GiB, reference | none; the threshold about 10 L (10.7 GiB) | none; the threshold **5.41 L (5.9 GiB)** |
+| Rung 11, reference (S, T1 to T5, F, F1) | the floor at every program | the floor (B 1.00 to 1.17 L) but **T3, B 1.20 to 1.23 L**; F at most 45.9 MiB, twice its 22.9 |
+| Rung 11, 15 workers | the floor; F about twice its survivors | the floor (1.00 to 1.11 L) but **F, B up to 3.26 L** (69.2 MiB) |
+
+  *Where they differ.* (1) The reference executor's rung 10: E.2's r̂ is the mean of the last three
+  full intervals, and the setup's intervals — building the retained heap, fewer words a step than
+  the loop's 2.08 — stay in it for the loop's first collections; the setup's requested collection
+  keeps the budget its last full collection set (E.4). E.6 took the loop's rate alone. So the
+  128 MiB heap collects three times in its loop, the 512 MiB heap once, and the 1 GiB heap's
+  threshold is about half the predicted one; its pause number, as question 14 decided, is read
+  from the collection it requests after its loop (copied by 15 threads in this run), never passed
+  by the run's length. (2) Rung 11's T3 at the reference executor and F at 15 workers pass the
+  floor: the rule's A is the words carved — the TLAB tails and allocation outside the steps
+  included —, so T3 read about 0.28 words a step where the census counted 0.21 (E.6's r̂κ39 0.90
+  becomes about 1.2); at 15 workers r̂ counts fifteen workers' carved words over the wall time and
+  ĉ on a 13 to 22 MiB heap carries the per-collection fixed costs (A.5). Both stay below the
+  share s*, which WS-P9.1 reads. (3) Against today's rule the floor collects more often, as E.6
+  said: F 124 collections at the reference executor (main 55) and 89 at 15 workers (main 41), S's
+  full collections 46 and 48.
+
+**E.9's "to be verified".** On the release machine no ceiling the parser admits is refused:
+`--heap-limit 4095G` (two semispaces of 4 095 GiB of address space) opens and runs, so the
+refusal is checked by a reservation past every address space (`try_zeroed_words` of 2⁵⁸ bytes
+answers `None`, no abort) and the halving by the session's test with an injected refusal (32 GiB
+refused down to 4 GiB: three halvings, said once; a refusal at 2 GiB answered as the error).
+Linux's overcommit heuristic, where E.9 expects a refusal of a ceiling past memory and swap, is
+not read in this round (no remote machine); WS-P9.2's runs there meet it.
+
+**For WS-R1P.2 on Windows.** Compiled and clippy-clean for both Windows targets, not run: the
+reservation's refusal answered (`Reservation::with_commit_limit`'s error, no longer
+`handle_alloc_error`); the touch's commit before it (`Space::touch`: `commit_to`); the give-back
+through `decommit_from` from the top down and its recommit by the next carve or the copy's commit
+ahead; the default ceiling from `GlobalMemoryStatusEx`; `--zeroed-semispaces` at 2 GiB and the
+refusal of a larger `--heap-limit` with it; `copy_threads_wanted`'s 0 on the arm, to lift when the
+arm runs the job; `copy_bound`'s count of a parallel copy's tails. `lib.rs`'s
+`a_quiet_heap_shrinks_and_gives_its_pages_back` and `heap_limit.rs` are the tests to run there.
