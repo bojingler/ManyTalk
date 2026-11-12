@@ -22,7 +22,6 @@ mod common;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// A kernel image built by this binary, in a per-test directory: the process's id and a count of
 /// the calls, since the tests run on threads of one process (slice WS-P8.0e: with a directory per

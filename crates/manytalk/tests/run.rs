@@ -577,7 +577,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
         let r = run(flags, true);
         let knee: usize = r[0].parse().unwrap();
         let v0: usize = r[1].parse().unwrap();
-        assert!(knee >= 1 && knee <= cores.max(2) - 1, "{flags:?} {r:?}");
+        assert!(knee >= 1 && knee < cores.max(2), "{flags:?} {r:?}");
         assert!(
             ((64 << 10) / 8..=(2 << 20) / 8).contains(&v0),
             "{flags:?} {r:?}"
