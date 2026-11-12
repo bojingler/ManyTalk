@@ -13,8 +13,10 @@ use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+mod system;
 mod timer;
 
+pub(crate) use system::{job_memory_limit, total_physical_memory};
 pub use timer::{HighResolutionTimer, Woken};
 
 #[link(name = "bcryptprimitives", kind = "raw-dylib")]

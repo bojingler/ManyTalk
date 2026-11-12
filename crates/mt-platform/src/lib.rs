@@ -1,7 +1,15 @@
-//! Windows' foreign calls behind safe wrappers (ADR-024 B; the owner's decision D52).
+//! The platforms' foreign calls behind safe wrappers: Windows' since the owner's decision D52
+//! (ADR-024 B), macOS's and Linux's since D94 (ADR-032 D.8, question 13).
 //!
-//! ManyTalk's crates are `std` only (ADR-007), and `std` leaves five things of Windows out of
-//! reach, which this crate wraps:
+//! ManyTalk's crates are `std` only (ADR-007), and `std` leaves some of each platform out of
+//! reach, which this crate wraps. On every platform:
+//!
+//! - [`physical_memory`] (and [`memory`]): the memory the heap's default ceiling counts from
+//!   (ADR-032 E.8) — macOS's `hw.memsize` through `sysctlbyname`, else `/usr/sbin/sysctl -n` run as
+//!   a process; Linux's `/proc/meminfo` and the process's cgroup limit, read as files;
+//!   `GlobalMemoryStatusEx` and the Job Object's limit (`QueryInformationJobObject`) on Windows.
+//!
+//! On Windows (ADR-024 B; D52):
 //!
 //! - `fill_random`: operating-system entropy from `ProcessPrng` (§30.4: external entropy is an
 //!   external-effect interface; ADR-024 B.1). The Unix arm of `mt_net::entropy` reads
@@ -33,23 +41,32 @@
 //! No shipped build compiles it: D52's condition for a shipped call, slice WS-N2.1's probe, asked
 //! for none (ADR-024 B.8).
 //!
-//! # The rule (ADR-007, as amended by D52)
+//! # The rule (ADR-007, as amended by D52 and D94)
 //!
 //! The workspace denies `unsafe`; `mt-core`, `mt-heap` and this crate opt in at crate level. Here
-//! every foreign function is declared by hand in an `unsafe extern "system"` block and linked with
-//! `kind = "raw-dylib"`, so no import library is needed on either Windows architecture; each call
+//! every foreign function is declared by hand in an `unsafe extern` block — `"system"` with
+//! `kind = "raw-dylib"` on Windows, so no import library is needed on either Windows architecture;
+//! `"C"` from the C library every Unix executable links already on macOS and Linux —; each call
 //! stands in one `unsafe` block with its `// SAFETY:` comment, inside a safe wrapper whose contract
 //! its documentation states, and so does the slice a reservation lends over its committed words.
-//! `mt-net`, `mt-heap`, `mt-sched` and `manytalk` depend on this crate for Windows alone
-//! (`[target.'cfg(windows)'.dependencies]`) and call the wrappers without `unsafe` of their own.
-//! The crate stays `std` only: no `windows-sys`, no normal dependency.
+//! Every function D94 added is optional: where a call fails, its wrapper answers what D.8's table
+//! names as the `std`-only fallback (a process run, a file read, `None`, or nothing done).
+//! `mt-net`, `mt-sched` depend on this crate for Windows alone
+//! (`[target.'cfg(windows)'.dependencies]`), `mt-heap` and `manytalk` on every platform; all call
+//! the wrappers without `unsafe` of their own. The crate stays `std` only: no `windows-sys`, no
+//! `libc`, no normal dependency.
 //!
-//! Off Windows the crate is empty but for this documentation: nothing of it compiles for macOS,
-//! whose code paths stay as they are (ADR-024 B.0). `scripts/check.sh` compiles and lints it for
-//! `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` on every run (A.5).
-// ADR-007 as amended by D52: the third crate that opts in to `unsafe`, for Windows' foreign calls
-// alone; every block carries its `// SAFETY:` comment.
+//! `scripts/check.sh` compiles and lints it for macOS, `x86_64-pc-windows-msvc` and
+//! `aarch64-pc-windows-msvc` on every run (ADR-024 A.5); the Linux arm is compiled where it runs.
+// ADR-007 as amended by D52 and D94: the third crate that opts in to `unsafe`, for the platforms'
+// foreign calls alone; every block carries its `// SAFETY:` comment.
 #![allow(unsafe_code)]
+
+#[cfg(target_os = "macos")]
+mod macos;
+mod memory;
+
+pub use memory::{Memory, memory, physical_memory};
 
 #[cfg(windows)]
 mod windows;
