@@ -76,6 +76,45 @@ InspectorPrimitivesTest >> testOwnerOfNamesTheDomainNeverATagAnAddressOrAWorker 
 ]
 
 { #category : #tests }
+InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserver [
+	"ADR-032 D.3 to D.5 (slice WS-R1P.4): copyThreads' eleven fields — the knee at least one, V0 a
+	count, the placement one of three, the count-up's time and its reason both present or both
+	nil, its steps { threads. words. nanos } from one thread up, the last collection copied by no
+	more threads than it was offered and offered no more than the knee, and no mismatch while the
+	observer has no factor. Under the reference executor with a Level 0 form every copy is at one
+	thread and no count-up runs."
+	| record steps |
+	RuntimeDiagnostics collectGarbage.
+	record := RuntimeDiagnostics copyThreads.
+	self assert: 11 equals: record size.
+	self assert: (record at: 1) isInteger.
+	self assert: (record at: 1) >= 1.
+	self assert: (record at: 2) isInteger.
+	self assert: (record at: 2) >= 0.
+	self assert: (#(#compact #spread #none) includes: (record at: 3)).
+	self assert: (record at: 4) isNil equals: (record at: 5) isNil.
+	steps := record at: 6.
+	self assert: steps isArray.
+	steps isEmpty ifFalse: [ self assert: 1 equals: (steps first at: 1) ].
+	steps do: [ :step |
+		self assert: 3 equals: step size.
+		self assert: (step at: 1) >= 1.
+		self assert: (step at: 2) > 0.
+		self assert: (step at: 3) >= 0 ].
+	self assert: (record at: 7) >= 1.
+	self assert: (record at: 7) <= (record at: 8).
+	self assert: (record at: 8) <= (record at: 1).
+	self assert: (record at: 9) >= 0.
+	self assert: ((record at: 10) isNil or: [ (record at: 10) isInteger ]).
+	self assert: false equals: (record at: 11).
+	((RuntimeDiagnostics workers at: 1) = #reference
+		and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ]) ifTrue: [
+			self assert: 1 equals: (record at: 1).
+			self assert: (record at: 4) isNil.
+			self assert: 1 equals: (record at: 7) ]
+]
+
+{ #category : #tests }
 InspectorPrimitivesTest >> testCollectionsCountsEveryCollectionWithItsPausesLiveWordsAndRoots [
 	"E.1: { count. totalMillis. maxMillis. lastLiveWords. lastRootsVisited } — a collection led
 	here adds one to the count, the pauses are Floats of milliseconds with the longest no more
