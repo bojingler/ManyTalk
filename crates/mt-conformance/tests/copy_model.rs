@@ -1,6 +1,6 @@
 //! The model check of the collector's copy (ADR-032 A.3, G.4; slice WS-R1P.1): "the job slot's
 //! publish, seat-taking and retract (`users` and `seats`, sequentially consistent) and the phases'
-//! end are model-checked with seeded defects". Two models, each over every interleaving of its
+//! end are model-checked with seeded defects". Three models, each over every interleaving of its
 //! steps by stateright's breadth-first search, checked against the record and the protocol of
 //! `mt_heap`'s `gc_par` module, not against the code, which `mt-heap`'s `copy_tests` test.
 //!
@@ -35,10 +35,27 @@
 //! - **(W)** no work is lost and no state is stuck: every terminal state has the leader done and
 //!   every item created processed.
 //!
+//! # Consecutive phases (`Job::scan`, `Job::participate`; the review's finding m1)
+//!
+//! The leader opens one phase after another — it resets `left`, publishes the phase's word
+//! (generation, one registered, one busy), works, goes idle, waits for the busy count's zero and
+//! then until every helper that registered has left — and at the end finishes the job and
+//! retracts it, waiting until no helper is inside. A helper enters the job, reads the phase word,
+//! registers by a compare-and-swap of the word it read when its generation is new and its busy
+//! count positive (a phase that ended before it came is skipped), works and goes idle, sees the
+//! end, hands in its weak objects, counts itself left and looks again; it leaves the job when it
+//! is finished. The work inside a phase is abstracted (the model above checks it); two helpers,
+//! two phases.
+//!
+//! - **(E2)** no thread registers in a phase whose busy count reached zero;
+//! - **(D2)** the leader goes on from a phase only once every helper registered in it handed in;
+//! - **(J2)** no state is stuck: every terminal state has the leader done and every helper out.
+//!
 //! # Seeded defects
 //!
 //! Each [`Defect`] switches one step to a plausible wrong form, and `every_seeded_defect_is_found`
-//! finds the counterexample to the property it breaks.
+//! finds the counterexample to the property it breaks: twelve, four of them the consecutive
+//! phases' (`left` never reset, a hand-in after the count, no exit on finishing, a stale join).
 
 use std::fmt;
 
@@ -64,6 +81,15 @@ enum Defect {
     JoinUnconditional,
     /// The leader goes on without waiting for the helpers to leave.
     LeaderSkipsWait,
+    /// The leader opens the next phase without resetting `left`.
+    LeftNeverReset,
+    /// A helper counts itself left before it hands in its weak objects.
+    HandInAfterLeft,
+    /// A helper does not leave the job when it is finished.
+    NoExitOnFinished,
+    /// A helper registers by an add on a stale reading of the phase word, not by a
+    /// compare-and-swap of the word it read.
+    StaleJoin,
 }
 
 const PROPERTY_U: &str = "(U) no helper takes part in a freed job";
@@ -72,6 +98,9 @@ const PROPERTY_J: &str = "(J) no job-slot state is stuck";
 const PROPERTY_E: &str = "(E) a phase ends with no work left";
 const PROPERTY_D: &str = "(D) the leader goes on after every helper left";
 const PROPERTY_W: &str = "(W) no work is lost and no phase state is stuck";
+const PROPERTY_E2: &str = "(E2) no thread registers in a phase that ended";
+const PROPERTY_D2: &str = "(D2) the leader goes on after every helper of the phase handed in";
+const PROPERTY_J2: &str = "(J2) no state of consecutive phases is stuck";
 
 // ---------------------------------------------------------------------------------------------
 // The job slot.
@@ -626,6 +655,297 @@ impl Model for PhaseModel {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Consecutive phases (the review's finding m1).
+
+/// The helpers of the consecutive phases' model.
+const ROUND_HELPERS: usize = 2;
+/// The phases the leader opens one after the other (a scan, then another, as the weak policy's
+/// settlement and the ephemeron roots ask).
+const PHASES: u8 = 2;
+
+/// Where the leader of consecutive phases stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RoundLeader {
+    /// Resets `left` for the next phase.
+    Reset,
+    /// Publishes the next phase's word: its generation, one registered, one busy.
+    Publish,
+    /// Busy in the phase (its own work is abstracted: it goes idle when it likes).
+    Busy,
+    /// Idle, waiting for the busy count to reach zero.
+    WaitEnd,
+    /// The phase ended with `registered` threads: waiting until every helper among them left.
+    WaitLeft(u8),
+    /// Every phase done: the job finishes (`finished`).
+    Finish,
+    /// The retract: waiting until no helper is inside the job (`users`).
+    Retract,
+    Done,
+}
+
+/// Where a helper of consecutive phases stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RoundHelper {
+    /// Not inside the job yet.
+    Out,
+    /// Inside the job, waiting for a phase after `seen`.
+    Look { seen: u8 },
+    /// Its look read the phase word: generation, busy and registered.
+    Read { seen: u8, word: (u8, u8, u8) },
+    /// Registered in phase `g` and busy.
+    Busy(u8),
+    /// Idle in phase `g`, waiting for its end.
+    Idle(u8),
+    /// It saw phase `g` end: it hands in its weak objects, then counts itself left.
+    Ended(u8),
+    /// `HandInAfterLeft`: it counted itself left and hands in next.
+    LeftFirst(u8),
+    /// It handed in and counts itself left next.
+    HandedIn(u8),
+    /// Left the job (`users` lowered).
+    Gone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct RoundsState {
+    generation: u8,
+    busy: u8,
+    registered: u8,
+    left: u8,
+    finished: bool,
+    users: u8,
+    /// The leader's phase.
+    phase: u8,
+    leader: RoundLeader,
+    helpers: [RoundHelper; ROUND_HELPERS],
+    /// Per helper, the phase it registered in last and the phase it handed in last.
+    registered_in: [u8; ROUND_HELPERS],
+    handed_in: [u8; ROUND_HELPERS],
+    /// The phases whose busy count reached zero.
+    ended: u8,
+    broke: u8,
+}
+
+const BROKE_E2: u8 = 1;
+const BROKE_D2: u8 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RoundsAction {
+    Leader,
+    Helper(usize),
+}
+
+struct RoundsModel {
+    defect: Option<Defect>,
+}
+
+impl RoundsModel {
+    fn has(&self, d: Defect) -> bool {
+        self.defect == Some(d)
+    }
+
+    /// Lowers the busy count; at zero the current phase has ended. Saturating: a seeded defect's
+    /// search goes on past the state that breaks a property.
+    fn busy_down(s: &mut RoundsState) {
+        s.busy = s.busy.saturating_sub(1);
+        if s.busy == 0 {
+            s.ended = s.ended.max(s.generation);
+        }
+    }
+
+    /// Raises the busy count: a revival when the current phase has ended.
+    fn busy_up(s: &mut RoundsState) {
+        if s.ended >= s.generation && s.generation != 0 {
+            s.broke |= BROKE_E2;
+        }
+        s.busy += 1;
+    }
+
+    fn leader_enabled(&self, s: &RoundsState) -> bool {
+        match s.leader {
+            RoundLeader::WaitEnd => s.busy == 0,
+            RoundLeader::WaitLeft(r) => s.left + 1 >= r,
+            RoundLeader::Retract => s.users == 0,
+            RoundLeader::Done => false,
+            _ => true,
+        }
+    }
+
+    fn helper_enabled(&self, s: &RoundsState, h: usize) -> bool {
+        match s.helpers[h] {
+            RoundHelper::Look { seen } => {
+                (s.finished && !self.has(Defect::NoExitOnFinished))
+                    || (s.generation != seen && !s.finished)
+            }
+            RoundHelper::Idle(_) => s.busy == 0,
+            RoundHelper::Out => !s.finished,
+            RoundHelper::Gone => false,
+            _ => true,
+        }
+    }
+}
+
+impl Model for RoundsModel {
+    type State = RoundsState;
+    type Action = RoundsAction;
+
+    fn init_states(&self) -> Vec<RoundsState> {
+        vec![RoundsState {
+            generation: 0,
+            busy: 0,
+            registered: 0,
+            left: 0,
+            finished: false,
+            users: 0,
+            phase: 1,
+            leader: RoundLeader::Reset,
+            helpers: [RoundHelper::Out; ROUND_HELPERS],
+            registered_in: [0; ROUND_HELPERS],
+            handed_in: [0; ROUND_HELPERS],
+            ended: 0,
+            broke: 0,
+        }]
+    }
+
+    fn actions(&self, s: &RoundsState, out: &mut Vec<RoundsAction>) {
+        if self.leader_enabled(s) {
+            out.push(RoundsAction::Leader);
+        }
+        for h in 0..ROUND_HELPERS {
+            if self.helper_enabled(s, h) {
+                out.push(RoundsAction::Helper(h));
+            }
+        }
+    }
+
+    fn next_state(&self, last: &RoundsState, action: RoundsAction) -> Option<RoundsState> {
+        let mut s = last.clone();
+        match action {
+            RoundsAction::Leader => match s.leader {
+                RoundLeader::Reset => {
+                    if !self.has(Defect::LeftNeverReset) {
+                        s.left = 0;
+                    }
+                    s.leader = RoundLeader::Publish;
+                }
+                RoundLeader::Publish => {
+                    s.generation = s.phase;
+                    s.busy = 1;
+                    s.registered = 1;
+                    s.leader = RoundLeader::Busy;
+                }
+                RoundLeader::Busy => {
+                    Self::busy_down(&mut s);
+                    s.leader = RoundLeader::WaitEnd;
+                }
+                RoundLeader::WaitEnd => s.leader = RoundLeader::WaitLeft(s.registered),
+                RoundLeader::WaitLeft(_) => {
+                    // Every helper registered in this phase has handed in its weak objects.
+                    for h in 0..ROUND_HELPERS {
+                        if s.registered_in[h] == s.phase && s.handed_in[h] != s.phase {
+                            s.broke |= BROKE_D2;
+                        }
+                    }
+                    if s.phase < PHASES {
+                        s.phase += 1;
+                        s.leader = RoundLeader::Reset;
+                    } else {
+                        s.leader = RoundLeader::Finish;
+                    }
+                }
+                RoundLeader::Finish => {
+                    s.finished = true;
+                    s.leader = RoundLeader::Retract;
+                }
+                RoundLeader::Retract => s.leader = RoundLeader::Done,
+                RoundLeader::Done => return None,
+            },
+            RoundsAction::Helper(h) => {
+                s.helpers[h] = match s.helpers[h] {
+                    RoundHelper::Out => {
+                        s.users += 1;
+                        RoundHelper::Look { seen: 0 }
+                    }
+                    RoundHelper::Look { seen } => {
+                        if s.finished && !self.has(Defect::NoExitOnFinished) {
+                            s.users = s.users.saturating_sub(1);
+                            RoundHelper::Gone
+                        } else {
+                            RoundHelper::Read {
+                                seen,
+                                word: (s.generation, s.busy, s.registered),
+                            }
+                        }
+                    }
+                    RoundHelper::Read { seen, word } => {
+                        let (g, b, _) = word;
+                        if g == seen {
+                            RoundHelper::Look { seen }
+                        } else if b == 0 {
+                            // A phase that ended before this thread came.
+                            RoundHelper::Look { seen: g }
+                        } else if self.has(Defect::StaleJoin) {
+                            // Registered by an add on the stale reading, not a compare-and-swap.
+                            Self::busy_up(&mut s);
+                            s.registered += 1;
+                            s.registered_in[h] = s.generation;
+                            RoundHelper::Busy(s.generation)
+                        } else if (s.generation, s.busy, s.registered) == word {
+                            Self::busy_up(&mut s);
+                            s.registered += 1;
+                            s.registered_in[h] = g;
+                            RoundHelper::Busy(g)
+                        } else {
+                            RoundHelper::Look { seen }
+                        }
+                    }
+                    RoundHelper::Busy(g) => {
+                        Self::busy_down(&mut s);
+                        RoundHelper::Idle(g)
+                    }
+                    RoundHelper::Idle(g) => RoundHelper::Ended(g),
+                    RoundHelper::Ended(g) => {
+                        if self.has(Defect::HandInAfterLeft) {
+                            s.left += 1;
+                            RoundHelper::LeftFirst(g)
+                        } else {
+                            s.handed_in[h] = g;
+                            RoundHelper::HandedIn(g)
+                        }
+                    }
+                    RoundHelper::LeftFirst(g) => {
+                        s.handed_in[h] = g;
+                        RoundHelper::Look { seen: g }
+                    }
+                    RoundHelper::HandedIn(g) => {
+                        s.left += 1;
+                        RoundHelper::Look { seen: g }
+                    }
+                    RoundHelper::Gone => return None,
+                };
+            }
+        }
+        Some(s)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        vec![
+            Property::always(PROPERTY_E2, |_, s: &RoundsState| s.broke & BROKE_E2 == 0),
+            Property::always(PROPERTY_D2, |_, s: &RoundsState| s.broke & BROKE_D2 == 0),
+            Property::always(PROPERTY_J2, |m: &RoundsModel, s: &RoundsState| {
+                let mut out = Vec::new();
+                m.actions(s, &mut out);
+                !out.is_empty()
+                    || (s.leader == RoundLeader::Done
+                        && s.helpers
+                            .iter()
+                            .all(|h| matches!(h, RoundHelper::Gone | RoundHelper::Out)))
+            }),
+        ]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The checks.
 
 /// What a search found: the properties broken, with their counterexamples' lengths.
@@ -673,6 +993,30 @@ fn phase(defect: Option<Defect>) -> Found {
     }
 }
 
+fn rounds(defect: Option<Defect>) -> Found {
+    let checker = RoundsModel { defect }.checker().spawn_bfs().join();
+    let broken = checker
+        .discoveries()
+        .into_iter()
+        .map(|(name, path)| (name, path.into_actions().len()))
+        .collect();
+    Found {
+        states: checker.unique_state_count(),
+        broken,
+    }
+}
+
+#[test]
+fn consecutive_phases_hold() {
+    let found = rounds(None);
+    eprintln!("copy_model, consecutive phases: {found}");
+    assert!(found.broken.is_empty(), "{found}");
+    assert!(
+        found.states > 100,
+        "the search explored the phases: {found}"
+    );
+}
+
 #[test]
 fn the_job_slot_holds() {
     let found = slot(None);
@@ -699,6 +1043,11 @@ const SEEDED: &[(Defect, &str)] = &[
     (Defect::BusyUpUnconditional, PROPERTY_E),
     (Defect::JoinUnconditional, PROPERTY_E),
     (Defect::LeaderSkipsWait, PROPERTY_D),
+    // Consecutive phases (the review's finding m1): stale helpers, `left` and the exit.
+    (Defect::LeftNeverReset, PROPERTY_D2),
+    (Defect::HandInAfterLeft, PROPERTY_D2),
+    (Defect::NoExitOnFinished, PROPERTY_J2),
+    (Defect::StaleJoin, PROPERTY_E2),
 ];
 
 #[test]
@@ -709,6 +1058,10 @@ fn every_seeded_defect_is_found() {
             Defect::LoadBeforeUsers | Defect::RetractWithoutWait | Defect::SeatsUnchecked => {
                 slot(Some(defect))
             }
+            Defect::LeftNeverReset
+            | Defect::HandInAfterLeft
+            | Defect::NoExitOnFinished
+            | Defect::StaleJoin => rounds(Some(defect)),
             _ => phase(Some(defect)),
         };
         eprintln!("seeded {defect:?}: {found}");
