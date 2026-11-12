@@ -406,6 +406,17 @@ semispace's committed pages above the new threshold are decommitted between roun
 so "a committed page stays committed until the drop" holds below the bump pointer alone; a carve
 or the copy's commit ahead commits them again, zeroed. Under `--zeroed-semispaces` the
 reservation stays 2 GiB a semispace (ADR-027 B.2 as amended).
+*Amended 2026-11-12 (ADR-032 A.4, E.9, F item 4; slice WS-R1P.2):* the collector's copy is the
+parallel copy on Windows too, and its commit ahead counts what threads leave: before anything is
+copied the to-space is committed up to `copy_bound`, the from-space's carved words, a committed
+chunk's tail for each copying thread (a thread's chunk, the serial chunk over the threads grown
+with the live heap, at most the serial chunk, ADR-032 A.4) and the serial chunk once for each
+attempt label, whose chunk the threads share; with k threads at most k × 512 KiB above the
+from-space's words for committed state (derived). A refusal is still the process's out-of-memory
+report, and a carve past the bound commits on demand, several copying threads carving at once
+(`Reservation::carve`). Each copying thread reads the to-space through a view of its own
+(ADR-027 B.1 (ii) as amended). The serial copier's bound, one chunk a label and one for
+committed state, stays the tests' oracle's.
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more

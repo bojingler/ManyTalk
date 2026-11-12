@@ -2024,3 +2024,73 @@ count-up took 32.77 ms median (28.91 to 37.11); the knee was 16 in 16 starts and
 whole start was 55.07 ms against 22.19 ms with `MANYTALK_GC_THREADS=16`. The maximum resident set
 was 96.6 against 40.2 MiB (five rounds): the count-up's own two semispaces of its 40 MiB copy
 beyond the L3 slice, before the image loads, as the bound of M1 allows.
+
+## Implementation notes of slice WS-R1P.2 (ADR-032 A.2, F item 4; D94; 2026-11-12)
+
+Built on branch `ws-r1p.2` from main 04484c9e, compiled, linted and documented for both Windows
+targets on the release machine and run there off the arm; the arm's runs on the owner's Windows
+machine follow below. Untimed throughout: no hold, no timed table (WS-P9.2 reads).
+
+**What was built, by section.**
+
+- *The job on the reservation arm* (F item 4). `mt_heap::gc_par`'s copy is compiled on every
+  platform, one text. On the arm, `cfg(all(windows, not(feature = "zeroed-semispaces")))`, each
+  copying thread keeps its own view of the to-space in its lane (`Lane::to`), and `Job::cover`
+  views the to-space again when an index the thread is about to use lies past its view: the words
+  it took for an object — its own carve, or words of an attempt label's chunk another thread
+  carved and installed (the label's open word, acquire and release, A.4) — and a range it took
+  from another thread's donation deque (the deque's mutex). A deferred ephemeron another thread
+  copied, released to it through the ephemeron index's mutex, is viewed again unconditionally
+  (`Job::view_again`; its size is read from its header), and so is the leader after each scan
+  phase, whose helpers carved (their `left` count, acquire), and after the job for the serial
+  steps (the job's retraction waits for every helper). Each such index reached the thread through
+  a synchronisation that follows its carve, so the bump pointer the new view reads (acquire)
+  covers it; an index past it is a broken argument that the borrow's bounds check stops. The
+  from-space is viewed once per collection, and an object's body is copied as one subslice of each
+  view (as `Copier::fwd` did on the arm).
+- *One thread first, then in parallel* (question 1's order): the first commit kept the arm at one
+  thread; the next lifted it and `copy_threads_wanted`'s 0 there, so the arm's copy threads —
+  among them the one the work between rounds creates — take seats as on every platform.
+- *The commit ahead* (E.9, A.4). `gc_par::copy_bound(from_top, threads, lane chunk, labels, label
+  chunk)`: the from-space's carved words, a committed chunk's tail for each copying thread and the
+  serial chunk once for each label not discarded, committed by `Space::commit_for_copy` before
+  anything is copied; with k threads at most k × 512 KiB above the from-space's words for committed
+  state (derived). A carve past it commits on demand, several threads carving at once
+  (`Reservation::carve`: its compare-and-swap follows its commit). The job's tail budget of
+  WS-R1P.1's m3, the reservation less the from-space's carved words, comes with the job, so on the
+  arm too no interleaving of threads and labels carves past the to-space.
+- *`Copier` out of the shipped build* (A.2): compiled for `cfg(test)` and the never-shipped
+  `copier-oracle` alone; its code for the arm's views stays, so the oracle runs in Windows' tests
+  (`copy_tests`, now compiled on every platform). **Its older limit is no longer shipped**: without
+  a heap limit it pays its chunks' tails from no budget, so about 300 kept labels, a full copy
+  chunk each, could run its to-space out (WS-R1P.1's m3); only the tests and the oracle build meet
+  it now.
+- *Off the arm* a view is `&Space`, `cover` and `view_again` are nothing and a lane's view a
+  marker of no size, so the code is the one it was (below).
+- *The test knob* `MT_COPY_COUNTS` (G.4): `copy_tests` and `tests/properties.rs`'s
+  `at_every_count` copy at the counts it lists, comma-separated, else at 1, 4, 8 and 15; the test
+  code's own variable, the library reads none (A.6).
+
+**A departure in mechanism**, said here: F item 4 says each copying thread "views the to-space
+again after each of its carves and after taking each work item". The build views again when an
+index it is about to use lies past its view, which every carve and taken item it uses does when it
+is needed, and unconditionally where the index's extent is not known before the read (a released
+ephemeron) or many threads carved (the leader after a phase). The argument is F item 4's; a
+thread's own work and its own deque's ranges, which its view covers already, cost no load.
+
+**The checks on the release machine** (untimed; the arm itself is not run here).
+
+- `cargo test -p mt-heap`: the unit tests (64) and `tests/properties.rs` (35) at 1, 4, 8 and 15
+  threads; with `MT_COPY_COUNTS=63,127` the oracle tests of `copy_tests` and the 35 property tests
+  at 63 and 127 threads; a malformed knob fails naming it.
+- `cargo clippy -p mt-heap --all-targets -- -D warnings` for macOS and both Windows targets, the
+  arm's copy and its copy tests compiled there.
+- *Off the arm the code is main's*: the release `manytalk` of main 04484c9e and of this branch,
+  each built from a `git archive` in a target directory of its own, compared by normalised
+  disassembly (`objdump -d -C`; addresses and immediates dropped, call targets by name): all 256
+  `mt_heap` functions and 5 274 of the binary's 5 276 are instruction for instruction main's, the
+  other two (`Interpreter::ensure_actor_symbols` and `ensure_outcome_symbols`) differing only in a
+  constant's offset within its page. A first build had `Job::fwd` at 879 instructions against
+  876, and the leader's roots and weak settlement in another register allocation, where `fwd` had
+  hoisted the view into a local across the deferred index's lock and `clear_ephemeron` across its
+  loop; reading the view at each use, `self.to` off the arm as before, restored them.

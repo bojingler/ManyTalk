@@ -177,6 +177,15 @@ from 0.1.0 on.
   steps and how the collections compare with it (an observation only). `mt-platform` holds macOS's
   and Linux's foreign functions for the first time — the machine's memory, its cores, the placement
   and pages given back —, each with its `std`-only fallback.
+- Windows' collections copy in parallel too (ADR-032 A.2, F item 4; the owner's decision D94;
+  slice WS-R1P.2): the Windows build, which reads each semispace through a view of the words it has
+  carved, runs the same copy as macOS — the stopped workers and the heap's copy threads in one
+  stop —, each copying thread with a view of its own, taken again whenever words another thread
+  carved reach it, and commits its to-space ahead by a chunk's tail for each thread and each
+  attempt label. The serial copy is shipped on no platform any more; it stays in the tests as the
+  oracle, and with it its older limit, a to-space that could run out with about 300 attempt labels
+  open at a collection and no heap limit. `mt-heap`'s copy tests take the test knob
+  `MT_COPY_COUNTS` for other thread counts than 1, 4, 8 and 15.
 
 ### Fixed
 
