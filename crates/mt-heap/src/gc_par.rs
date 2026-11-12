@@ -79,7 +79,7 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::handshake::Backoff;
 
@@ -210,7 +210,7 @@ impl JobSlot {
 }
 
 /// What the heap and its copy threads share: the job slot, the leader's last wake and the end of
-/// its copy, and the threads' shutdown.
+/// its copy, and the threads' shutdown and retirement.
 struct Shared {
     slot: JobSlot,
     /// `round << 16 | woken`: the leader's last wake — the copy threads numbered below `woken`
@@ -221,6 +221,9 @@ struct Shared {
     shutdown: AtomicBool,
     /// The work between rounds, which copy thread 0 runs (ADR-032 E.3, F item 3; slice WS-R1P.3).
     background: crate::background::Background,
+    /// The first copy thread to end ([`CopyThreads::retire_from`]; ADR-032 D.4: the count-up keeps
+    /// the threads of the count it chooses): `usize::MAX` but while threads are retired.
+    retired: AtomicUsize,
 }
 
 /// The heap's copy threads (ADR-032 B.2, B.4): created lazily, never inside a pause and never per
@@ -229,6 +232,11 @@ struct Shared {
 /// ([`CopyThreads::wake`]), before it waits for the workers to park; joined when the heap is
 /// dropped. A thread takes a seat of the job through the slot as a stopped worker does, and parks
 /// again once the round's copy ended.
+///
+/// The copy threads are the process's as much as a heap's (ADR-032 D.4; slice WS-R1P.4): the
+/// count-up creates and places them on its scratch heap, and the session's heap takes them over
+/// ([`CopyPool`]), so a heap holds them shared (`Arc`). One heap at a time collects with them:
+/// the scratch heap is dropped before the session's heap exists.
 pub(crate) struct CopyThreads {
     shared: Arc<Shared>,
     threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
@@ -236,10 +244,21 @@ pub(crate) struct CopyThreads {
     created: AtomicUsize,
     /// The leader's rounds (only a round's leader counts it).
     rounds: AtomicU64,
+    /// Where each copy thread goes (ADR-032 D.3): placed at its start, and on Windows through its
+    /// handle once created; `None` leaves every thread where the system puts it.
+    placement: Option<Arc<mt_platform::ThreadPlacement>>,
+    /// The count-up's result when one ran with these threads (ADR-032 D.4, D.5): what the
+    /// observer compares each collection with and the diagnostics report.
+    count_up: OnceLock<crate::count_up::CountUp>,
 }
 
 impl CopyThreads {
     pub(crate) fn new() -> CopyThreads {
+        CopyThreads::placed(None)
+    }
+
+    /// Copy threads placed as `placement` says (ADR-032 D.3).
+    pub(crate) fn placed(placement: Option<mt_platform::ThreadPlacement>) -> CopyThreads {
         let threads = CopyThreads {
             shared: Arc::new(Shared {
                 slot: JobSlot::new(),
@@ -247,13 +266,31 @@ impl CopyThreads {
                 ended: AtomicU64::new(0),
                 shutdown: AtomicBool::new(false),
                 background: crate::background::Background::new(),
+                retired: AtomicUsize::new(usize::MAX),
             }),
             threads: Mutex::new(Vec::new()),
             created: AtomicUsize::new(0),
             rounds: AtomicU64::new(0),
+            placement: placement.map(Arc::new),
+            count_up: OnceLock::new(),
         };
         drop(lock(&threads.threads));
         threads
+    }
+
+    /// The threads' placement, if any.
+    pub(crate) fn placement(&self) -> Option<&mt_platform::ThreadPlacement> {
+        self.placement.as_deref()
+    }
+
+    /// The count-up's result, once one ran with these threads.
+    pub(crate) fn count_up(&self) -> Option<&crate::count_up::CountUp> {
+        self.count_up.get()
+    }
+
+    /// Records the count-up's result (the first one kept).
+    pub(crate) fn set_count_up(&self, result: crate::count_up::CountUp) {
+        let _ = self.count_up.set(result);
     }
 
     /// The heap's job slot.
@@ -341,16 +378,122 @@ impl CopyThreads {
         while threads.len() < n {
             let index = threads.len();
             let shared = Arc::clone(&self.shared);
+            let placement = self.placement.clone();
             match std::thread::Builder::new()
                 .name(format!("mt-copy-{index}"))
                 .stack_size(COPY_THREAD_STACK)
-                .spawn(move || copy_thread(&shared, index))
-            {
-                Ok(handle) => threads.push(handle),
+                .spawn(move || {
+                    // ADR-032 D.3: macOS's QoS class, Linux's affinity, before the first wait.
+                    if let Some(placement) = placement {
+                        placement.on_thread(index);
+                    }
+                    copy_thread(&shared, index)
+                }) {
+                Ok(handle) => {
+                    // Windows' group affinity, through the thread's handle.
+                    if let Some(placement) = &self.placement {
+                        placement.on_spawn(index, &handle);
+                    }
+                    threads.push(handle)
+                }
                 Err(_) => break,
             }
         }
         self.created.store(threads.len(), Ordering::Release);
+    }
+
+    /// Ends the copy threads numbered `n` and above and joins them (ADR-032 D.4: the count-up
+    /// keeps the threads of the count it chooses). Between rounds only, as [`ensure`](Self::ensure)
+    /// runs: a retired thread is parked, and ends when unparked.
+    pub(crate) fn retire_from(&self, n: usize) {
+        let mut threads = lock(&self.threads);
+        if threads.len() <= n {
+            return;
+        }
+        self.shared.retired.store(n, Ordering::Release);
+        let gone: Vec<_> = threads.drain(n..).collect();
+        for thread in &gone {
+            thread.thread().unpark();
+        }
+        for thread in gone {
+            let _ = thread.join();
+        }
+        self.shared.retired.store(usize::MAX, Ordering::Release);
+        self.created.store(threads.len(), Ordering::Release);
+    }
+}
+
+thread_local! {
+    /// The copy threads a [`CopyPool`] lends to the heaps this thread makes while
+    /// [`CopyPool::lend`] runs.
+    static LENT: std::cell::RefCell<Option<Arc<CopyThreads>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The copy threads a new heap takes: those a [`CopyPool`] lends on this thread, else fresh ones.
+pub(crate) fn lent_or_new() -> Arc<CopyThreads> {
+    LENT.with(|lent| lent.borrow().clone())
+        .unwrap_or_else(|| Arc::new(CopyThreads::new()))
+}
+
+/// The process's copy threads as the count-up leaves them (ADR-032 B.4, D.3, D.4; slice
+/// WS-R1P.4): created and placed step by step on the count-up's scratch heap, those of the count
+/// it chose kept, then lent to the session's heap ([`CopyPool::lend`]), whose collections take
+/// their seats beside the stopped workers. Parked between collections; joined when the last heap
+/// that holds them is dropped, with the pool.
+pub struct CopyPool {
+    threads: Arc<CopyThreads>,
+}
+
+impl std::fmt::Debug for CopyPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CopyPool")
+            .field("threads", &self.threads.created())
+            .finish()
+    }
+}
+
+impl CopyPool {
+    /// A pool with no thread yet, whose threads go where `placement` says (none: where the system
+    /// puts them).
+    pub fn new(placement: Option<mt_platform::ThreadPlacement>) -> CopyPool {
+        CopyPool {
+            threads: Arc::new(CopyThreads::placed(placement)),
+        }
+    }
+
+    /// The copy threads that exist.
+    pub fn threads(&self) -> usize {
+        self.threads.created()
+    }
+
+    /// The threads' placement, if any: its placement and the threads placed and refused.
+    pub fn placement(&self) -> Option<&mt_platform::ThreadPlacement> {
+        self.threads.placement()
+    }
+
+    /// The count-up's result, once [`crate::count_up::count_up`] ran with this pool.
+    pub fn count_up(&self) -> Option<&crate::count_up::CountUp> {
+        self.threads.count_up()
+    }
+
+    /// Runs `f`, every heap this thread makes meanwhile taking this pool's threads instead of
+    /// fresh ones — the session's heap, made by its image's load (`Heap::load_configured`) —, so
+    /// that the threads the count-up created and placed copy its collections.
+    pub fn lend<R>(&self, f: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Arc<CopyThreads>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                LENT.with(|lent| *lent.borrow_mut() = self.0.take());
+            }
+        }
+        let _restore = Restore(LENT.with(|lent| lent.replace(Some(Arc::clone(&self.threads)))));
+        f()
+    }
+
+    /// The pool's shared threads, for a heap made with them.
+    pub(crate) fn shared(&self) -> &Arc<CopyThreads> {
+        &self.threads
     }
 }
 
@@ -373,7 +516,9 @@ fn copy_thread(shared: &Shared, index: usize) {
     let mut seen = 0;
     loop {
         let round = loop {
-            if shared.shutdown.load(Ordering::Acquire) {
+            if shared.shutdown.load(Ordering::Acquire)
+                || index >= shared.retired.load(Ordering::Acquire)
+            {
                 return;
             }
             let wake = shared.wake.load(Ordering::Acquire);

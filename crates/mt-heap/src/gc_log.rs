@@ -56,6 +56,15 @@ pub struct GcRecord {
     /// The parallel copy's threads and steps (ADR-032 A.5, D.5; slice WS-R1P.1, the prototype of
     /// slice WS-P8.5 before it): `None` for the serial copy.
     pub par: Option<ParLog>,
+    /// The threads the collection was offered, the leader included (ADR-032 D.4; slice
+    /// WS-R1P.4): the rule's count per collection, at most the threads available in the round.
+    pub planned_threads: u32,
+    /// The observer's slowdown for this collection, per mille of the count-up's time per live word
+    /// (ADR-032 D.5): `None` for a collection it does not observe (not full, under 64 MiB live,
+    /// or no count-up ran).
+    pub slowdown_permille: Option<u32>,
+    /// Whether the observer reports a mismatch after it (never while its factor is unset).
+    pub mismatch: bool,
 }
 
 /// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
@@ -156,9 +165,10 @@ pub fn records() -> Vec<GcRecord> {
 
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
 /// to_top_words=<t> threshold_after_words=<a> workers=<n> weak_cleared=<x> ephemerons_cleared=<y>
-/// symbols_dropped=<z>`, and after them, for the parallel copy, its threads and steps (`threads=`,
-/// then each [`ParLog`] field as `<name>=`), the fields' order fixed so that a reader splits on
-/// spaces.
+/// symbols_dropped=<z> planned=<k>`, for a collection the count-up's observer compared
+/// `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice WS-R1P.4), and after them, for the
+/// parallel copy, its threads and steps (`threads=`, then each [`ParLog`] field as `<name>=`), the
+/// fields' order fixed so that a reader splits on spaces.
 pub fn line(n: usize, r: &GcRecord) -> String {
     let mut line = format!(
         "gc-log: n={n} cause={} pause_ns={} used_words={} copied_words={} to_top_words={} \
@@ -175,6 +185,13 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         r.ephemerons_cleared,
         r.symbols_dropped
     );
+    line.push_str(&format!(" planned={}", r.planned_threads));
+    if let Some(slowdown) = r.slowdown_permille {
+        line.push_str(&format!(
+            " slowdown_permille={slowdown} mismatch={}",
+            u8::from(r.mismatch)
+        ));
+    }
     if let Some(p) = &r.par {
         line.push_str(&format!(
             " threads={} prep_ns={} roots_ns={} scan_ns={} weak_ns={} eph_ns={} symbols_ns={} \

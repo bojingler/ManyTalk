@@ -110,6 +110,7 @@ mod alloc;
 mod background;
 pub mod census;
 mod classes;
+pub mod count_up;
 // ADR-032 A.2 (slice WS-R1P.1): the serial copy, the tests' oracle, compiled for the tests, the
 // measuring feature `copier-oracle` and Windows' reservation arm, whose shipped copy it stays until
 // slice WS-R1P.2.
@@ -151,7 +152,7 @@ pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 #[cfg(feature = "level0-bound")]
 pub use gc::LEVEL0_BOUND_IN_GC;
 pub use gc::{GcStats, RootSet, Roots};
-pub use gc_par::MAX_COPY_THREADS;
+pub use gc_par::{CopyPool, MAX_COPY_THREADS};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
@@ -178,6 +179,11 @@ use crate::space::{ChunkTable, SPACE_SHIFT, Shape, Space, View};
 /// measuring feature `copier-oracle` (never shipped), where `HeapConfig::copy_threads` 0 selects it
 /// for every copy of a heap. `manytalk` accepts `--gc-threads 0` only then.
 pub const COPIER_ORACLE: bool = cfg!(feature = "copier-oracle");
+
+/// Whether this build's collections copy in parallel (ADR-032 A.2): everywhere but Windows'
+/// reservation arm, whose copy stays the serial `Copier` until slice WS-R1P.2. Where it is
+/// `false` a count-up would measure nothing, and `manytalk` runs none (slice WS-R1P.4).
+pub const PARALLEL_COPY: bool = cfg!(any(not(windows), feature = "zeroed-semispaces"));
 
 /// The live words past which a heap creates its copy threads, by default (ADR-032 B.4: 32 MiB,
 /// about 11 ms of serial copy at 0.33 ms per MB; a judgement):
@@ -280,6 +286,13 @@ pub struct HeapConfig {
     /// heap (the tests that read the copy at N threads on small heaps, `manytalk`'s test knob
     /// `MANYTALK_GC_EAGER`).
     pub copy_threads_at_live_words: usize,
+    /// The break-even volume V₀ in words (ADR-032 D.4; slice WS-R1P.4): the smallest copy two
+    /// threads did faster than one in the session's count-up. With it each collection copies with
+    /// one thread while the last copy's live words L lie below it and with min(`copy_threads`,
+    /// ⌊L ÷ V₀⌋) threads above it, so that every thread has at least a break-even's worth of
+    /// copying; L is an exact count (C.3), so the count follows the program, not the layout. 0 (the
+    /// default, and `--gc-threads`) copies every collection with `copy_threads`.
+    pub copy_break_even_words: usize,
 }
 
 impl HeapConfig {
@@ -350,6 +363,7 @@ impl Default for HeapConfig {
             pages: false,
             copy_threads: 1,
             copy_threads_at_live_words: COPY_THREADS_AT_LIVE_WORDS,
+            copy_break_even_words: 0,
         }
     }
 }
@@ -460,7 +474,11 @@ pub struct SharedHeap {
     /// `gc_par`), boxed: inline they would move the fields the allocation path loads with acquire
     /// (`active`, `threshold`) past the reach of a load's offset, an instruction more per load
     /// (ADR-032 A.1: nothing added on the mutator's path; slice WS-R1P.1's notes).
-    copiers: Box<gc_par::CopyThreads>,
+    ///
+    /// Shared since slice WS-R1P.4 (`Arc`, the same pointer's size and place): the count-up's
+    /// scratch heap creates and places them, and the session's heap takes them over
+    /// ([`CopyPool`]; ADR-032 D.4).
+    copiers: Arc<gc_par::CopyThreads>,
     config: HeapConfig,
 }
 
@@ -493,7 +511,9 @@ impl std::fmt::Debug for SharedHeap {
 }
 
 impl SharedHeap {
-    /// An empty shared heap with `config.workers` unattached slots.
+    /// An empty shared heap with `config.workers` unattached slots. Its copy threads are those a
+    /// [`CopyPool`] lends on this thread ([`CopyPool::lend`]; ADR-032 D.4), else its own, created
+    /// as [`HeapConfig::copy_threads_at_live_words`] says.
     ///
     /// # Panics
     ///
@@ -520,6 +540,15 @@ impl SharedHeap {
     ///
     /// As [`SharedHeap::new`], but for the refusal.
     pub fn try_new(config: HeapConfig) -> Result<Arc<SharedHeap>, ReservationRefused> {
+        SharedHeap::try_with_copiers(config, gc_par::lent_or_new())
+    }
+
+    /// [`SharedHeap::try_new`] whose copy threads are `copiers` (ADR-032 D.4: the count-up's
+    /// scratch heap, the session's heap under [`CopyPool::lend`]).
+    pub(crate) fn try_with_copiers(
+        config: HeapConfig,
+        copiers: Arc<gc_par::CopyThreads>,
+    ) -> Result<Arc<SharedHeap>, ReservationRefused> {
         assert!(
             (config.max_words as u64).saturating_mul(8) < SPACE_STRIDE,
             "a semispace must fit below SPACE_STRIDE"
@@ -585,7 +614,7 @@ impl SharedHeap {
             fault: Mutex::new(None),
             hooks: OnceLock::new(),
             census: Mutex::new(TagCensus::new()),
-            copiers: Box::new(gc_par::CopyThreads::new()),
+            copiers,
             config,
         };
         heap.warm_locks();
@@ -647,6 +676,19 @@ impl SharedHeap {
     /// The copy threads that exist (ADR-032 B.4; tests and diagnostics).
     pub fn copy_threads_created(&self) -> usize {
         self.copiers.created()
+    }
+
+    /// The count-up's result for this heap's copy threads (ADR-032 D.4; slice WS-R1P.4), when the
+    /// session ran one: what `RuntimeDiagnostics copyThreads` reports and the observer compares
+    /// with (D.5).
+    pub fn count_up(&self) -> Option<&count_up::CountUp> {
+        self.copiers.count_up()
+    }
+
+    /// Where this heap's copy threads are placed (ADR-032 D.3; slice WS-R1P.4), when a placement
+    /// was asked: the placement and the threads placed and refused.
+    pub fn copy_placement(&self) -> Option<&mt_platform::ThreadPlacement> {
+        self.copiers.placement()
     }
 
     /// A stopped worker's look for a collection's copy to join (ADR-032 B.1): `true` once it took
@@ -1833,6 +1875,17 @@ impl Heap {
             RoundKind::Quiesce,
             Cause::Requested,
             |heap, roots| f.take().expect("led once")(heap, roots),
+        ) {}
+    }
+
+    /// A collection of this heap copied by `threads` threads, the leader included (ADR-032 D.4):
+    /// the count-up's copies of its scratch heap, never a program's.
+    pub(crate) fn collect_at(&mut self, roots: &mut dyn Roots, threads: usize) {
+        while !self.lead(
+            &mut [&mut *roots],
+            RoundKind::Collect,
+            Cause::CountUp(threads),
+            |_, _| (),
         ) {}
     }
 

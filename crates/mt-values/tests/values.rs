@@ -80,6 +80,8 @@ impl Fx {
             // ADR-032 (slice WS-R1P.1): the copy's one-thread setting, the library's default.
             copy_threads: 1,
             copy_threads_at_live_words: mt_heap::COPY_THREADS_AT_LIVE_WORDS,
+            // ADR-032 D.4 (slice WS-R1P.4): no break-even, every collection at `copy_threads`.
+            copy_break_even_words: 0,
         });
         let define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
         let object = define(Format::Pointers, Branch::Identity, 1);
