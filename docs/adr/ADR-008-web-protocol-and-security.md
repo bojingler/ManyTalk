@@ -1257,3 +1257,56 @@ the stream had to make:
   starts for that leg), `--inspect`'s pages and `--attempts`' Level 0 steps (its server under
   `serve --level0`: an attempt held at its completion listed from a second tab), beside every
   earlier leg.
+
+## Implementation notes (the busy actor's test under `--parallel`, WS-K16, 2026-11-12)
+
+Slice WS-K16 (on main 79938907; ADR-032 G.4's prerequisite) examines the intermittent failure of
+`ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles` that WS-P8.5 recorded (ADR-031's notes
+of the slice, `RESULTS.md`): "Expected 43628 but was 43630", the turn's pid the actor's record
+answered against the `lifecycle.actors` row's.
+
+- **Reproduced** on main's release build with `manytalk test --filter
+  'ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles' --parallel --workers 15 --seeds
+  1..3000`: four sweeps, one failing seed each (1722, 293, 154 and 585), always off by two —
+  4 runs in 12 000, about one in 3 000. Under the reference executor all 3 000 seeds pass.
+- **The cause: the test's assumption, not a race of the runtime or the tools.** After `Actor
+  spawn:` the test sent `waitOn:` and took the first active turn the actor's record showed for
+  that message's turn. A scratch copy of the test recording the actor's record at each step
+  showed, at the failing seeds (360, 2761 and 134 of three further sweeps), the same sequence:
+  after the evaluation answered, the init turn active (pid P, nothing queued, no turn ended);
+  after the send, `waitOn:` queued behind it; the test's read naming P; then P + 2 active (P + 1
+  the future's process), nothing queued, one turn ended — and the row, read later, naming P + 2.
+  Read together, the record and the row never disagreed. Nothing promises the order the test
+  assumed: `actorSpawn` starts the init turn and answers the control (ADR-017 E.1), "messages
+  accepted before the init turn ends queue behind it", and turns start in acceptance order
+  (Foundation §15.3); a send returns once accepted (§15.1). So when the evaluation answers, the
+  init turn may still run, and under the parallel executor it now and then still did when the
+  test read; the reference executor ran it to its end at the evaluation's yield points at every
+  seed tried.
+- **The fix, in the test** (`corpus/Web-Tools`; no runtime or tool code changed). The schedule
+  script also holds the actor's first arrival at the runtime's checkpoint `#actorTurnEnded` — its
+  init turn's end (ADR-018 I's occurrence binding) — until the test has sent `waitOn:` and arrived
+  at `#toolBusyActorQueued`; meanwhile the record must show the init turn active with the message
+  queued and no turn ended, and `lifecycle.actors` names that turn. The test then waits for a
+  record with an active turn and nothing queued — the message's turn, which runs until the close
+  — and takes the pid from that record; it asserts one turn ended, a pid other than the init
+  turn's, and the row's pid equal to it. No assertion was loosened and no sleep added. The window
+  is now in every run: with the old wait in its place the test fails at every seed of 1..100
+  under both executors (the record it takes counts no ended turn).
+- **The same pattern elsewhere**: none in `Web-Tools` or `Web-Server`. The tests that compare a
+  turn's or a process's pid with a diagnostic read it after a condition the pid's own turn sets:
+  `testListsADurableSessionsActorsAndTheTurnsTheyRun` and
+  `testADurableSessionAnswersWhileItsEvaluationRuns` (the pid the evaluator's turn writes into the
+  control cell while it runs, held at a checkpoint), `testListsWaitChainsAsDiagnostics` (the
+  fixture's cell its `waitOn:` turn sets),
+  `testListsTheActorsItsEvaluationsAnswerAndClosesAnIdleOne` (the init turn's end awaited),
+  `testWaitChainsShowAWaitingAccessAndItsCycle`, `testListsAnAttemptWaitingForAccessAtItsRetryPoint`
+  and `HttpServerTest>>testCancelsAConnectionThroughTheTable` (named processes parked on a known
+  wait). Outside these packages `ActorReclamationTest >> spawnBusyNamed:until:` waits for any
+  active turn, which the init turn satisfies, but reads no pid: the actor is kept busy either
+  way.
+- **Verification** (the slice's commit, the same release build): the command above, three sweeps
+  of 3 000 seeds, no failure (9 000 runs; about 35 s a sweep, where main's took 25 s: the held
+  init turn); the test under the reference executor over 3 000 seeds, and under `--level0` and
+  `--level0=broad` over 300 seeds of each executor; `Web-Tools` and `Web-Server` (194 tests) under
+  both executors.

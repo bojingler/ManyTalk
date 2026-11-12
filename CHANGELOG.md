@@ -145,6 +145,11 @@ from 0.1.0 on.
   materialised into a `Context`: materialising sets them to `nil`, where the collector still
   traced them for the frame's life, so that a loop creating a block in a doit kept its first
   iteration's buffer through every collection (ADR-032 F item 1; slice WS-R1P.5).
+- `ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles` failed about once in 3 000 runs
+  under `--parallel`: it took the first active turn after its `waitOn:` for that message's, while
+  `Actor spawn:` answers once the init turn has started and a message queues behind it (ADR-017
+  E.1, §15.3). The test now holds the init turn at its end until the message is queued and waits
+  for a turn with nothing queued; the runtime and the tools were right (slice WS-K16).
 
 ## [0.3.0] - 2026-11-10
 
