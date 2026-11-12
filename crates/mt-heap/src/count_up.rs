@@ -202,8 +202,8 @@ pub struct CountUp {
     pub knee: usize,
     /// V₀ in words: the smallest copy two threads did faster than one.
     pub break_even_words: usize,
-    /// The sweep: each size's copy at one thread and, where the cap allows, at two.
-    pub sweep: Vec<(Reading, Option<Reading>)>,
+    /// The sweep: each size's copy at one thread and at two.
+    pub sweep: Vec<(Reading, Reading)>,
     /// The count-up's copies of the scratch size, one thread first.
     pub steps: Vec<Reading>,
     /// Why it ended.
@@ -233,9 +233,10 @@ impl CountUp {
 
 /// What the decision reads (a scratch heap, or the tests' synthetic timings).
 pub(crate) trait Probe {
-    /// Grows the scratch graph to at least `words` live words and copies it at `threads`; `None`
-    /// when the scratch heap refuses an allocation.
-    fn copy(&mut self, words: usize, threads: usize) -> Option<Reading>;
+    /// Grows the scratch graph to at least `words` live words and copies it at `threads`;
+    /// [`Ended::Refused`] when the scratch heap refuses an allocation, [`Ended::Budget`] when the
+    /// budget runs out while the graph grows.
+    fn copy(&mut self, words: usize, threads: usize) -> Result<Reading, Ended>;
     /// The wall time since the count-up began.
     fn elapsed(&self) -> Duration;
 }
@@ -243,56 +244,59 @@ pub(crate) trait Probe {
 /// The count-up's decision over `probe` (D.4): the sweep for V₀, then the count-up for the knee,
 /// within the budget, the knee held between the floor and the cap.
 pub(crate) fn decide(plan: &CountUpPlan, probe: &mut impl Probe) -> CountUp {
-    let scratch = plan.scratch_words.max(SWEEP_FIRST_WORDS);
     let mut result = CountUp::nothing(plan);
-    if plan.cap < 2 {
-        return result.finished(Ended::OneCore, probe.elapsed());
-    }
+    let ended = if plan.cap < 2 {
+        Ended::OneCore
+    } else {
+        match count(plan, probe, &mut result) {
+            Ok(ended) | Err(ended) => ended,
+        }
+    };
+    result.finished(ended, probe.elapsed())
+}
+
+/// The sweep and the count-up into `result`; why they ended — an error before the count-up's
+/// first step, which leaves the knee 1.
+fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Result<Ended, Ended> {
+    let scratch = plan.scratch_words.max(SWEEP_FIRST_WORDS);
     // The doubling sweep for V₀.
     let mut words = SWEEP_FIRST_WORDS.min(scratch);
     let break_even = loop {
         if probe.elapsed() >= plan.budget {
-            return result.finished(Ended::Budget, probe.elapsed());
+            return Err(Ended::Budget);
         }
         // An untimed copy first touches the to-space's pages at this size, so that neither timed
         // copy pays first touch (the one-thread copy would, being the first into them).
-        let copies = probe
-            .copy(words, 2)
-            .and_then(|_| Some((probe.copy(words, 1)?, probe.copy(words, 2)?)));
-        let Some((one, two)) = copies else {
-            return result.finished(Ended::Refused, probe.elapsed());
-        };
-        result.sweep.push((one, Some(two)));
+        probe.copy(words, 2)?;
+        let one = probe.copy(words, 1)?;
+        let two = probe.copy(words, 2)?;
+        result.sweep.push((one, two));
         if two.ns_per_word() < one.ns_per_word() * (1.0 - BREAK_EVEN_GAIN) {
             break words;
         }
         if words >= scratch {
-            return result.finished(Ended::NoBreakEven, probe.elapsed());
+            return Err(Ended::NoBreakEven);
         }
         words = (words * 2).min(scratch);
     };
     result.break_even_words = break_even;
     // The count-up for the knee: one untimed copy of the scratch size at two threads touches both
     // semispaces, then one thread and every step.
-    let base = match probe.copy(scratch, 2) {
-        Some(_) => probe.copy(scratch, 1),
-        None => None,
-    };
-    let Some(base) = base else {
-        return result.finished(Ended::Refused, probe.elapsed());
-    };
+    if probe.elapsed() >= plan.budget {
+        return Err(Ended::Budget);
+    }
+    probe.copy(scratch, 2)?;
+    let base = probe.copy(scratch, 1)?;
     result.steps.push(base);
     let mut best = base.words_per_ms();
     let mut misses = 0;
-    let mut ended = Ended::Cores;
     for &k in &plan.steps {
         if probe.elapsed() >= plan.budget {
-            ended = Ended::Budget;
-            break;
+            return Ok(Ended::Budget);
         }
-        let Some(reading) = probe.copy(scratch, k) else {
-            ended = Ended::Refused;
-            break;
+        let reading = match probe.copy(scratch, k) {
+            Ok(reading) => reading,
+            Err(ended) => return Ok(ended),
         };
         result.steps.push(reading);
         if reading.words_per_ms() >= best * (1.0 + KNEE_GAIN) {
@@ -302,12 +306,11 @@ pub(crate) fn decide(plan: &CountUpPlan, probe: &mut impl Probe) -> CountUp {
         } else {
             misses += 1;
             if misses == 2 {
-                ended = Ended::Knee;
-                break;
+                return Ok(Ended::Knee);
             }
         }
     }
-    result.finished(ended, probe.elapsed())
+    Ok(Ended::Cores)
 }
 
 impl CountUp {
@@ -365,6 +368,8 @@ struct Scratch {
     trees: u64,
     rng: u64,
     began: Instant,
+    /// The count-up's budget, looked at while the graph grows.
+    budget: Duration,
 }
 
 impl Scratch {
@@ -377,7 +382,7 @@ impl Scratch {
 
     /// Allocates one object of `slots` slots, its first slots the `children`; the object is
     /// pushed onto the roots.
-    fn object(&mut self, slots: usize) -> Option<Oop> {
+    fn object(&mut self, slots: usize) -> Result<Oop, Ended> {
         let worker = self.heap.worker();
         let object = self
             .heap
@@ -386,11 +391,11 @@ impl Scratch {
                 &mut self.roots,
                 AllocRequest::pointers(self.class, slots),
             )
-            .ok()?;
+            .map_err(|_| Ended::Refused)?;
         self.live += crate::space::HEADER_WORDS + slots;
         self.objects += 1;
         self.roots.push(object);
-        Some(object)
+        Ok(object)
     }
 
     /// Allocates trees until the graph holds `words` live words (D.4's mix, a judgement): each
@@ -399,9 +404,12 @@ impl Scratch {
     /// slots referring to the trees made before (sharing). The trees' roots are the scratch
     /// heap's roots, so nothing allocated is garbage and the roots stay few and small; a node is
     /// linked only once allocated, its children read back from the roots, so a collection
-    /// meanwhile would move nothing out from under it.
-    fn grow(&mut self, words: usize) -> Option<()> {
+    /// meanwhile would move nothing out from under it. The budget is looked at once a tree.
+    fn grow(&mut self, words: usize) -> Result<(), Ended> {
         while self.live < words {
+            if self.began.elapsed() >= self.budget {
+                return Err(Ended::Budget);
+            }
             let base = self.roots.len();
             self.trees += 1;
             if self.trees.is_multiple_of(4) && base > 0 {
@@ -431,7 +439,7 @@ impl Scratch {
                 self.roots.drain(base..base + level);
             }
         }
-        Some(())
+        Ok(())
     }
 }
 
@@ -444,7 +452,7 @@ const TREE_LEAVES: usize = 256;
 const PAGE_SLOTS: usize = 1000;
 
 impl Probe for Scratch {
-    fn copy(&mut self, words: usize, threads: usize) -> Option<Reading> {
+    fn copy(&mut self, words: usize, threads: usize) -> Result<Reading, Ended> {
         self.grow(words)?;
         // ADR-032 B.4, D.4: a step's threads are created when the count-up reaches it, placed as
         // the pool says, after a round and never inside one.
@@ -453,7 +461,7 @@ impl Probe for Scratch {
         self.heap.collect_at(&mut roots, threads);
         self.roots = roots;
         let stats: GcStats = self.heap.stats();
-        Some(Reading {
+        Ok(Reading {
             threads,
             joined: stats.last_copy_threads as usize,
             words: stats.last_live_words,
@@ -504,6 +512,7 @@ pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
                     trees: 0,
                     rng: 0x9E37_79B9_7F4A_7C15,
                     began,
+                    budget: plan.budget,
                 },
             ),
             None => CountUp::nothing(plan).finished(Ended::Refused, began.elapsed()),
@@ -590,9 +599,9 @@ mod tests {
     }
 
     impl Probe for Synthetic {
-        fn copy(&mut self, words: usize, threads: usize) -> Option<Reading> {
+        fn copy(&mut self, words: usize, threads: usize) -> Result<Reading, Ended> {
             if self.refuse_after.is_some_and(|n| self.copies.len() >= n) {
-                return None;
+                return Err(Ended::Refused);
             }
             self.copies.push((words, threads));
             let parallel = threads.min(self.knee) as f64;
@@ -602,7 +611,7 @@ mod tests {
                 + words as f64 * self.ns_per_word / parallel * (1.0 + past))
                 as u64;
             self.clock_ns += nanos + self.overhead_ns;
-            Some(Reading {
+            Ok(Reading {
                 threads,
                 joined: threads,
                 words: words as u64,
