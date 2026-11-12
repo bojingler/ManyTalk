@@ -1812,7 +1812,10 @@ mod tests {
                 let config = runtime.heap_config();
                 assert!(config.zeroed_semispaces, "{words:?}");
                 assert_eq!(config.max_words, 1 << 28, "{words:?}");
-                assert!(config.ceiling_words.is_some_and(|c| c <= 1 << 28), "{words:?}");
+                assert!(
+                    config.ceiling_words.is_some_and(|c| c <= 1 << 28),
+                    "{words:?}"
+                );
             }
             assert!(!runtime_of(command).zeroed_semispaces, "{command:?}");
         }
@@ -2066,7 +2069,7 @@ mod tests {
                 "64MB",
                 "0K", // zero
                 "0G",
-                too_large, // the reservation would not fit
+                too_large,            // the reservation would not fit
                 "99999999999999999G", // overflows
                 "G",                  // no digits
                 "+64M",               // digits only

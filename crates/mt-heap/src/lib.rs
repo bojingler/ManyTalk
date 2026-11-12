@@ -154,8 +154,8 @@ pub use gc::{GcStats, RootSet, Roots};
 pub use gc_par::MAX_COPY_THREADS;
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
-pub use rule::RuleClock;
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
+pub use rule::RuleClock;
 pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
     NESTED_CHUNK_WORDS, SPACE_STRIDE,
@@ -2209,11 +2209,22 @@ mod tests {
         let config = HeapConfig::with_ceiling(ceiling);
         assert_eq!(config.max_words, ceiling, "the reservation is the ceiling");
         assert_eq!(config.bound_words(), ceiling / 2);
-        assert_eq!(config.initial_words, HeapConfig::default().initial_words.min(1 << 15));
-        assert_eq!(HeapConfig::default().bound_words(), 1 << 28, "no ceiling: the reservation");
+        assert_eq!(
+            config.initial_words,
+            HeapConfig::default().initial_words.min(1 << 15)
+        );
+        assert_eq!(
+            HeapConfig::default().bound_words(),
+            1 << 28,
+            "no ceiling: the reservation"
+        );
         assert_eq!(HeapConfig::fixed(1 << 14).bound_words(), 1 << 14);
         let mut heap = Heap::new(config);
-        assert_eq!(heap.capacity_words(), 1 << 15, "the initial threshold, at the bound");
+        assert_eq!(
+            heap.capacity_words(),
+            1 << 15,
+            "the initial threshold, at the bound"
+        );
         let w = heap.worker();
         let class = heap.classes_mut().define(record()).unwrap();
         let mut roots = RootSet::new();
@@ -2225,7 +2236,10 @@ mod tests {
         };
         assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
         let live = roots.len() * 102;
-        assert!(live <= ceiling / 2 && live + 102 > ceiling / 2, "{live} live words");
+        assert!(
+            live <= ceiling / 2 && live + 102 > ceiling / 2,
+            "{live} live words"
+        );
         assert!(heap.capacity_words() <= ceiling / 2);
         assert!(heap.used_words() <= heap.config().max_words);
     }
@@ -2351,7 +2365,11 @@ mod tests {
             .err()
             .unwrap();
         assert!(error.to_string().contains("below what the image needs"));
-        assert!(error.to_string().starts_with("the fixed heap of 8000 bytes"));
+        assert!(
+            error
+                .to_string()
+                .starts_with("the fixed heap of 8000 bytes")
+        );
         // Just above what the image occupies it opens.
         let above = loaded.heap.used_words() + 8;
         let loaded = Heap::load_configured(&image, HeapConfig::fixed(above)).unwrap();
@@ -2361,7 +2379,10 @@ mod tests {
         let ceiling = Heap::load_configured(&image, HeapConfig::with_ceiling(1 << 16)).unwrap();
         assert_eq!(
             ceiling.heap.capacity_words(),
-            HeapConfig::default().initial_words.min(1 << 15).max(4500 * 2)
+            HeapConfig::default()
+                .initial_words
+                .min(1 << 15)
+                .max(4500 * 2)
         );
         match Heap::load_configured(&image, HeapConfig::with_ceiling(8000)) {
             Err(ImageError::BelowHeapLimit {
@@ -2427,7 +2448,10 @@ mod tests {
             heap.collect(&mut [&mut roots]);
         }
         eventually("a touch ahead", || heap.shared().pages_counts().1 > 0);
-        assert!(heap.shared().copy_threads_created() >= 1, "copy thread 0 runs it");
+        assert!(
+            heap.shared().copy_threads_created() >= 1,
+            "copy thread 0 runs it"
+        );
         for (k, &o) in roots.iter().enumerate() {
             assert_eq!(heap.slot(o, 0), Oop::small_integer(k as i64).unwrap());
             assert_eq!(heap.slot(o, 1), heap.nil());

@@ -666,7 +666,9 @@ fn halving<T>(
                 ceiling = (ceiling / 2).max(least);
             }
             opened => {
-                let lowered = refused.filter(|_| opened.is_ok()).map(|bytes| (bytes, ceiling));
+                let lowered = refused
+                    .filter(|_| opened.is_ok())
+                    .map(|bytes| (bytes, ceiling));
                 return (opened, lowered);
             }
         }
@@ -867,7 +869,8 @@ impl Session {
                 InspectError::Image(mt_heap::ImageError::ReservationRefused { .. }) if chosen => {
                     failed(
                         format!(
-                            "{error}: the heap's size is more than this system grants                              (`--heap-limit`, `--heap-fixed`; ADR-032 E.9)"
+                            "{error}: the heap's size is more than this system grants \
+                             (`--heap-limit`, `--heap-fixed`; ADR-032 E.9)"
                         ),
                         true,
                     )
@@ -1271,9 +1274,11 @@ mod tests {
         let refuse_above = |grant: usize| {
             move |ceiling: usize| {
                 if ceiling > grant {
-                    Err(InspectError::Image(mt_heap::ImageError::ReservationRefused {
-                        bytes: ceiling as u64 * 16,
-                    }))
+                    Err(InspectError::Image(
+                        mt_heap::ImageError::ReservationRefused {
+                            bytes: ceiling as u64 * 16,
+                        },
+                    ))
                 } else {
                     Ok(ceiling)
                 }

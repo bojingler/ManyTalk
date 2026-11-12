@@ -610,8 +610,8 @@ impl SharedHeap {
     /// budget, `capacity` plus the chunks' `tails`, so the tails neither add nor take allocation
     /// and a collection falls at the same word whatever the copy's interleaving. The reservation
     /// bounds it. With it the index allocation may reach after a collection: under a ceiling or a
-    /// fixed heap the bound plus the tails (the bound less the live words above the copy's top, E.8:
-    /// `--heap-fixed` counted from the copy's top, M3), otherwise the reservation.
+    /// fixed heap the bound plus the tails (the bound less the live words above the copy's top,
+    /// E.8: `--heap-fixed` counted from the copy's top, M3), otherwise the reservation.
     pub(crate) fn place_threshold(&self, capacity: usize, tails: usize) {
         let max = self.config.max_words;
         let threshold = capacity.saturating_add(tails).min(max);
@@ -725,9 +725,7 @@ impl SharedHeap {
         state.touched[active] = state.touched[active].max(top);
         state.touched[idle] = state.touched[idle].max(carved_to);
         let tails = self.copy_tails();
-        let index = capacity
-            .saturating_add(top.saturating_sub(live))
-            .min(max);
+        let index = capacity.saturating_add(top.saturating_sub(live)).min(max);
         let keep = index.saturating_add(tails).min(max);
         let lowered = state.hwm.saturating_sub(index);
         if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(MIN_GIVE_BACK_WORDS) {
@@ -802,8 +800,8 @@ impl SharedHeap {
     /// words, a target of 2.5 % of the time in pauses, shrinking with hysteresis, requested
     /// collections kept out of the rate, the ceiling's bound last. It replaced (E.6) the space
     /// branch that doubled the threshold once the top passed half of it, `busy`'s doubling by
-    /// time and its cap of the initial threshold per worker. **Under a fixed heap** (`--heap-fixed`,
-    /// E.8) the rule is inert: B is the fixed heap less the live words.
+    /// time and its cap of the initial threshold per worker. **Under a fixed heap**
+    /// (`--heap-fixed`, E.8) the rule is inert: B is the fixed heap less the live words.
     ///
     /// **Exact counts** (ADR-032 C.3; slice WS-R1P.1): the rule reads the live words the copy
     /// counted, not the to-space's top, and the next collection is placed as a budget above the
@@ -907,15 +905,7 @@ impl SharedHeap {
         #[cfg(feature = "gc-log")]
         let workers = self.worker_count() as usize;
         // ADR-032 E: the rule's logical threshold, L + B, and the work between rounds.
-        let target = self.rule_after(
-            cause,
-            from_i,
-            used_words_before,
-            live,
-            top,
-            started,
-            pause,
-        );
+        let target = self.rule_after(cause, from_i, used_words_before, live, top, started, pause);
         self.place_threshold(target, top.saturating_sub(live));
         self.live.store(live, Ordering::Release);
         let mut stats = lock(&self.stats);

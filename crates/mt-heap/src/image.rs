@@ -540,8 +540,10 @@ impl Heap {
                 None => ImageError::Corrupt("heap larger than the reservation"),
             });
         }
-        let shared = SharedHeap::try_new(config)
-            .map_err(|refused| ImageError::ReservationRefused { bytes: refused.bytes })?;
+        let shared =
+            SharedHeap::try_new(config).map_err(|refused| ImageError::ReservationRefused {
+                bytes: refused.bytes,
+            })?;
         shared.set_nil(nil);
         shared.set_image_root(image_root);
         for (_, record) in classes.iter() {

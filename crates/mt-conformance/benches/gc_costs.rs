@@ -53,8 +53,8 @@
 //! - `ladder` (`manytalk run`; ADR-031 G, I.1, K row 1; slice WS-P8.0): rung 1 of the collector
 //!   study's ladder, the owner's simple buffer loop in its runnable form (`var` cells and
 //!   `ByteBuffer`, G.1), over G.3's grids (`--grid a`, `b` or `ab`): grid A varies the buffer size
-//!   and the iteration count under today's threshold rule, grid B holds the heap with
-//!   `--heap-limit`, each cell under the reference executor and the parallel executor at 1, 2, 4,
+//!   and the iteration count under the heap rule, grid B holds the heap with
+//!   `--heap-fixed`, each cell under the reference executor and the parallel executor at 1, 2, 4,
 //!   8 and 15 workers. Elapsed times, collections and pauses come from the shipped binary (the
 //!   doit's own clock and `RuntimeDiagnostics collections`), the distribution of pauses, the
 //!   threshold and the words each collection found and kept from separate runs of the measuring
@@ -69,7 +69,7 @@
 //!   retained live heap, an escape), [`LadderForm`]. Since slice WS-P8.1a (ADR-031 H row 2, I.2,
 //!   J.1, E step 3) rung 2, one reference store per iteration into an aged holder
 //!   (`LadderForm::Holder`), beside rung 1's same cell in the same round: `--grid a2` (today's
-//!   threshold rule; the reference executor, 1 and 15 workers) and `--grid b2` (`--heap-limit 64M`
+//!   threshold rule; the reference executor, 1 and 15 workers) and `--grid b2` (`--heap-fixed 64M`
 //!   and `512M`; the reference executor and 15 workers), its own disassembly check; and the
 //!   census (`--manytalk-census PATH`, the measuring build `gc-census`; `--census-only on` skips
 //!   the timed and `gc-log` runs): each cell and executor run at its iterations and at none (the
@@ -80,8 +80,8 @@
 //!   letters (`ab`) or a list (`a2,b2,c`). Since slice WS-P8.0b (ADR-031 H row 3, I.1, J.3) rung 3,
 //!   rung 2's store going into a sliding window of W buffers aged as rung 2's holder
 //!   (`LadderForm::Survivors`), at windows holding 1, 8 and 32 MiB of buffers, each cell beside
-//!   rung 2's same cell in the same round: `--grid a3` (today's threshold rule) and `--grid b3`
-//!   (`--heap-limit 64M` and `512M`), both at the reference executor and 15 workers (`--buffers`
+//!   rung 2's same cell in the same round: `--grid a3` (the heap rule) and `--grid b3`
+//!   (`--heap-fixed 64M` and `512M`), both at the reference executor and 15 workers (`--buffers`
 //!   and `--limits` narrow them), its own disassembly check, and its tables: rung 3 against rung
 //!   2, the pause against what survived collection by collection (the words exactly copied
 //!   against the brief's hand count), and how often a buffer is copied. Since slice WS-P8.0c
@@ -89,8 +89,8 @@
 //!   iteration that captures the doit's binding, in two forms — 4a the block in the doit's own
 //!   frame (`LadderForm::BlockInDoit`), 4b a frame entered each iteration that creates it
 //!   (`LadderForm::BlockInCallee`) —, each block named in a temporary (their runnable form: the
-//!   compiler inlines `[ … ] value`); `--grid a4` (today's threshold rule) and `--grid b4`
-//!   (`--heap-limit 64M` and `512M`), rung 1, 4a and 4b of a cell side by side in every round, at
+//!   compiler inlines `[ … ] value`); `--grid a4` (the heap rule) and `--grid b4`
+//!   (`--heap-fixed 64M` and `512M`), rung 1, 4a and 4b of a cell side by side in every round, at
 //!   the reference executor and 15 workers; its disassembly check; its tables (4a and 4b against
 //!   rung 1, with the derived differences of the mutator's own time; the copy against rung 1's),
 //!   and with the census (whose kinds since this slice carry the class axis) the stores a barrier
@@ -103,8 +103,8 @@
 //!   `--coverage` run of S under the reference executor), F the in-image compiler's bootstrap
 //!   fixpoint (`verify CORPUS IMG --fixpoint`, `--corpus DIR`) and F1 the same over the package
 //!   `Kernel-Objects` —, beside the base `run --eval nil` (start-up and image load) in every round:
-//!   `--grid a11` every program at the reference executor and 15 workers under today's threshold
-//!   rule, `--grid b11` S and F at the reference executor held at `--heap-limit 64M` and `512M`
+//!   `--grid a11` every program at the reference executor and 15 workers under the heap rule,
+//!   `--grid b11` S and F at the reference executor held at `--heap-fixed 64M` and `512M`
 //!   (`--programs` and `--limits` narrow them). Each run is the command's wall time, bracketed
 //!   (`raw11:` lines, the tests' or the fixpoint's counts and every failing test's name in
 //!   `fail11:` lines); `--runs`, and `--runs-long` for the cells `--long` names by a prefix of
@@ -121,8 +121,8 @@
 //!   3) rung 10, churn over a large retained heap: grid C's `retained` heap of 128 MiB, 512 MiB
 //!   and 1 GiB (933, 3 729 and 7 457 pages of 1 000 16-slot Arrays), one of whose Arrays the loop
 //!   replaces each iteration (`LadderForm::Rung10`), beside rung 1 and the same heap left
-//!   unchanged in every round: `--grid a10` (today's threshold rule; the reference executor and
-//!   15 workers) and `--grid b10` (`--heap-limit` at about 1.8 and 3.6 times each live set; the
+//!   unchanged in every round: `--grid a10` (the heap rule; the reference executor and
+//!   15 workers) and `--grid b10` (`--heap-fixed` at about 1.8 and 3.6 times each live set; the
 //!   reference executor), `--mibs` and `--limits` narrowing them. Every sample runs forked, the
 //!   whole sample in a `Task` whose steps `run`'s budget does not count (the doit's own steps
 //!   exceed it at 512 MiB and 1 GiB), its clock and collections read around the loop inside it;
@@ -1036,7 +1036,9 @@ impl LadderCell {
     fn flags(&self, workers: Option<u32>) -> Vec<String> {
         let mut extra = Vec::new();
         if let Some(limit) = self.limit_mib {
-            extra.extend(["--heap-limit".to_string(), format!("{limit}M")]);
+            // ADR-032 E.8 (slice WS-R1P.3): the study's hold is `--heap-fixed` since `--heap-limit`
+            // became the ceiling; its records read `--heap-limit X` as `--heap-fixed X`.
+            extra.extend(["--heap-fixed".to_string(), format!("{limit}M")]);
         }
         let mut flags = flags(workers, &[]);
         flags.extend(extra);
@@ -1096,12 +1098,12 @@ struct LadderGrids {
     t: Vec<LadderCell>,
     /// Grid C: the star around one base cell.
     c: Vec<LadderCell>,
-    /// Grid A2 (slice WS-P8.1a): rung 2 beside rung 1, cell by cell, under today's threshold rule.
+    /// Grid A2 (slice WS-P8.1a): rung 2 beside rung 1, cell by cell, under the heap rule.
     a2: Vec<LadderCell>,
     /// Grid B2: the same pairs held at two heap limits.
     b2: Vec<LadderCell>,
     /// Grid A3 (slice WS-P8.0b): rung 3 at its three windows beside rung 2's same cell, under
-    /// today's threshold rule.
+    /// the heap rule.
     a3: Vec<LadderCell>,
     /// Grid B3: the same cells held at two heap limits.
     b3: Vec<LadderCell>,
@@ -1111,7 +1113,7 @@ struct LadderGrids {
     /// Grid B4: the same cells held at two heap limits.
     b4: Vec<LadderCell>,
     /// Grid A10 (slice WS-P8.0e): rung 1, then per retained heap the unchanged form and rung 10,
-    /// forked, under today's threshold rule, and the overlap pair at 128 MiB in the doit's frame.
+    /// forked, under the heap rule, and the overlap pair at 128 MiB in the doit's frame.
     a10: Vec<LadderCell>,
     /// Grid B10: per heap limit rung 1, then the unchanged form and rung 10 at that limit's heap.
     b10: Vec<LadderCell>,
@@ -1963,7 +1965,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
         if grid == "A" || grid == "A2" || grid == "A3" || grid == "A4" || grid == "A10" {
             "heap"
         } else {
-            "heap limit, MiB"
+            "fixed heap, MiB"
         }
     );
     println!("|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---|");
@@ -1991,7 +1993,7 @@ fn ladder_table(grid: &str, results: &[LadderResult]) {
             r.cell.iterations,
             r.cell
                 .limit_mib
-                .map_or("today's rule".to_string(), |l| l.to_string()),
+                .map_or("the heap rule".to_string(), |l| l.to_string()),
             f1(r.cell.allocated() as f64 / (1024.0 * 1024.0)),
             executor(r.executor),
             f1(elapsed),
@@ -2067,7 +2069,7 @@ fn rung3_tables(grid: &str, results: &[LadderResult]) {
     const MIB: f64 = 1024.0 * 1024.0;
     let heap = |c: &LadderCell| {
         c.limit_mib
-            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+            .map_or("the heap rule".to_string(), |l| format!("{l} MiB"))
     };
     let control = |r: &LadderResult| {
         results.iter().find(|x| {
@@ -2274,7 +2276,7 @@ fn rung4_tables(grid: &str, results: &[LadderResult]) {
     }
     let heap = |c: &LadderCell| {
         c.limit_mib
-            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+            .map_or("the heap rule".to_string(), |l| format!("{l} MiB"))
     };
     let timed = |r: &LadderResult| {
         let elapsed = median_of(&r.runs, |x| x.elapsed_ms);
@@ -2449,7 +2451,7 @@ fn rung10_tables(grid: &str, results: &[LadderResult]) {
     };
     let heap = |c: &LadderCell| {
         c.limit_mib
-            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+            .map_or("the heap rule".to_string(), |l| format!("{l} MiB"))
     };
     let timed = |r: &LadderResult| {
         let elapsed = median_of(&r.runs, |x| x.elapsed_ms);
@@ -3308,7 +3310,7 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
             r.cell.iterations,
             r.cell
                 .limit_mib
-                .map_or("today's rule".to_string(), |l| format!("{l} MiB")),
+                .map_or("the heap rule".to_string(), |l| format!("{l} MiB")),
             executor(r.executor),
             f3(r.per_iteration("steps")),
             f3(r.per_iteration("stores")),
@@ -3335,7 +3337,7 @@ fn census_tables(grid: &str, rows: &[CensusRow]) {
     let heap = |r: &CensusRow| {
         r.cell
             .limit_mib
-            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+            .map_or("the heap rule".to_string(), |l| format!("{l} MiB"))
     };
     for r in rows {
         let n = r.span as f64;
@@ -3511,7 +3513,7 @@ fn derived_tables(
                 r.cell.bytes,
                 r.cell
                     .limit_mib
-                    .map_or("today's rule".to_string(), |l| format!("{l} MiB")),
+                    .map_or("the heap rule".to_string(), |l| format!("{l} MiB")),
                 executor(r.executor)
             );
             continue;
@@ -3550,7 +3552,7 @@ fn derived_tables(
             r.cell.bytes,
             r.cell
                 .limit_mib
-                .map_or("today's rule".to_string(), |l| format!("{l} MiB")),
+                .map_or("the heap rule".to_string(), |l| format!("{l} MiB")),
             executor(r.executor),
             f1(mutator_ms),
             f1(pause_ms / secs),
@@ -3613,7 +3615,7 @@ fn census_context_table(grid: &str, rows: &[CensusRow]) {
             r.cell.bytes,
             r.cell
                 .limit_mib
-                .map_or("today's rule".to_string(), |l| format!("{l} MiB")),
+                .map_or("the heap rule".to_string(), |l| format!("{l} MiB")),
             executor(r.executor),
             f3(r.per_iteration("stores")),
             f3(count(&|k| seen(k) && ctx(k) && holder_age(k) == "old")),
@@ -3718,7 +3720,7 @@ fn rung10_census_table(
     let heap = |r: &CensusRow| {
         r.cell
             .limit_mib
-            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+            .map_or("the heap rule".to_string(), |l| format!("{l} MiB"))
     };
     println!(
         "\n**Grid {grid}: the census's named lines per iteration** (the loop's own: the run less the \
@@ -4140,7 +4142,8 @@ struct Cell11 {
     program: Program,
     /// `None`: the reference executor; `Some(n)`: the parallel executor at n workers.
     workers: Option<u32>,
-    /// `--heap-limit` in MiB; `None`: today's threshold rule.
+    /// `--heap-fixed` in MiB (`--heap-limit` until slice WS-R1P.3); `None`: the heap rule
+    /// (ADR-032 E; until then the threshold rule it replaced).
     limit_mib: Option<u64>,
 }
 
@@ -4156,14 +4159,15 @@ impl Cell11 {
             ]);
         }
         if let Some(l) = self.limit_mib {
-            f.extend(["--heap-limit".to_string(), format!("{l}M")]);
+            // ADR-032 E.8: the hold, `--heap-limit` until slice WS-R1P.3.
+            f.extend(["--heap-fixed".to_string(), format!("{l}M")]);
         }
         f
     }
 
     fn heap(&self) -> String {
         self.limit_mib
-            .map_or("today's rule".to_string(), |l| format!("{l} MiB"))
+            .map_or("the heap rule".to_string(), |l| format!("{l} MiB"))
     }
 
     /// The cell's key in the `raw11:` lines: `S/reference/today's rule`.

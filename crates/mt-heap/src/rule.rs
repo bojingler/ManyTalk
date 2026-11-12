@@ -334,10 +334,17 @@ mod tests {
         let small = 1000;
         let mut rule = Rule::new(RuleClock::Wall, initial, initial, small);
         let d = rule.after(full(small, 1_000_000, 1e-6, 1.0), usize::MAX);
-        assert_eq!(d.budget, initial - small, "the floor: the initial threshold");
+        assert_eq!(
+            d.budget,
+            initial - small,
+            "the floor: the initial threshold"
+        );
         // Under no clock the floor alone.
         let mut off = Rule::new(RuleClock::Off, initial, initial, 0);
-        assert_eq!(off.after(full(live, 1 << 30, 1.0, 1e-9), usize::MAX).budget, live);
+        assert_eq!(
+            off.after(full(live, 1 << 30, 1.0, 1e-9), usize::MAX).budget,
+            live
+        );
     }
 
     /// E.2, E.8: the bound wins where the floor or B* passes it: B = min(B, bound − L), and at
@@ -401,14 +408,21 @@ mod tests {
         let d = rule.after(full(live, 1000, 0.02, 0.1), usize::MAX);
         assert!(!d.shrank && !d.grew);
         for _ in 0..3 {
-            assert_eq!(quiet(&mut rule).budget, big, "counted again from the busy one");
+            assert_eq!(
+                quiet(&mut rule).budget,
+                big,
+                "counted again from the busy one"
+            );
         }
         assert!(quiet(&mut rule).shrank);
         // Without a clock nothing shrinks.
         let mut off = Rule::new(RuleClock::Off, initial, initial, 0);
         let budget = off.after(full(live, 0, 0.0, 0.0), usize::MAX).budget;
         for _ in 0..10 {
-            assert_eq!(off.after(full(live / 4, 0, 0.0, 0.0), usize::MAX).budget, budget);
+            assert_eq!(
+                off.after(full(live / 4, 0, 0.0, 0.0), usize::MAX).budget,
+                budget
+            );
         }
     }
 
@@ -420,7 +434,9 @@ mod tests {
         let initial = 1 << 20;
         let live = 4 * MIB;
         let mut rule = Rule::new(RuleClock::Wall, initial, initial, 0);
-        let first = rule.after(full(live, 1_000_000, 1e-3, 1.0), usize::MAX).budget;
+        let first = rule
+            .after(full(live, 1_000_000, 1e-3, 1.0), usize::MAX)
+            .budget;
         for _ in 0..128 {
             // S's 128 requested collections, each after a microsecond of mutator time.
             let d = rule.after(requested(live, 1e-3, 1e-6), usize::MAX);
@@ -498,6 +514,9 @@ mod tests {
         assert!((8.8..9.0).contains(&ratio), "{ratio}");
         // No steps (allocation outside the executor) reads no rate: the floor.
         let mut c = Rule::new(RuleClock::Steps, initial, initial, 0);
-        assert_eq!(c.after(full(live, carved, 0.0, 0.0), usize::MAX).budget, live);
+        assert_eq!(
+            c.after(full(live, carved, 0.0, 0.0), usize::MAX).budget,
+            live
+        );
     }
 }

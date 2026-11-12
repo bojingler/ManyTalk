@@ -534,8 +534,9 @@ mod words {
     pub(super) unsafe fn decommit(words: &Words, from: usize) -> usize {
         match words {
             // SAFETY: the caller keeps `decommit_from`'s contract.
-            Words::Reserved(reservation) => unsafe { reservation.decommit_from(from * 8) }
-                .map_or(0, |bytes| bytes / 8),
+            Words::Reserved(reservation) => {
+                unsafe { reservation.decommit_from(from * 8) }.map_or(0, |bytes| bytes / 8)
+            }
             Words::Plain(_) => 0,
         }
     }
@@ -665,7 +666,8 @@ pub struct Space {
 
 impl Space {
     /// A semispace of `max_words` words at `base`; a reservation the system refuses is the
-    /// process's out-of-memory report (the tests' spaces; the heap's go through [`Space::try_new`]).
+    /// process's out-of-memory report (the tests' spaces; the heap's go through
+    /// [`Space::try_new`]).
     #[cfg(test)]
     pub(crate) fn new(base: u64, max_words: usize) -> Space {
         Space::try_new(base, max_words).unwrap_or_else(|| {

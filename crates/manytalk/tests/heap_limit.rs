@@ -176,7 +176,10 @@ fn a_size_below_the_image_is_a_usage_error_naming_its_size() {
         ],
     ];
     for command in commands {
-        for (option, what) in [("--heap-limit", "heap limit"), ("--heap-fixed", "fixed heap")] {
+        for (option, what) in [
+            ("--heap-limit", "heap limit"),
+            ("--heap-fixed", "fixed heap"),
+        ] {
             let args = [&[option, "1M"], command].concat();
             let output = manytalk(&args);
             let text = stderr(&output);
@@ -200,10 +203,26 @@ fn a_size_below_the_image_is_a_usage_error_naming_its_size() {
 #[test]
 fn a_ceiling_beyond_a_quarter_opens_and_a_refused_one_is_a_usage_error() {
     let Some(image) = kernel() else { return };
-    let output = manytalk(&["--heap-limit", "64G", "run", "--image", image, "--eval", "3 + 4"]);
+    let output = manytalk(&[
+        "--heap-limit",
+        "64G",
+        "run",
+        "--image",
+        image,
+        "--eval",
+        "3 + 4",
+    ]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "7");
-    let output = manytalk(&["--heap-limit", "4095G", "run", "--image", image, "--eval", "3 + 4"]);
+    let output = manytalk(&[
+        "--heap-limit",
+        "4095G",
+        "run",
+        "--image",
+        image,
+        "--eval",
+        "3 + 4",
+    ]);
     let text = stderr(&output);
     match output.status.code() {
         Some(0) => assert_eq!(stdout(&output).trim(), "7"),
