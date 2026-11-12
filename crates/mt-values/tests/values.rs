@@ -73,6 +73,9 @@ impl Fx {
             #[cfg(windows)]
             zeroed_semispaces: false,
             limit_words: None,
+            // ADR-032 (slice WS-R1P.1): the copy's one-thread setting, the library's default.
+            copy_threads: 1,
+            copy_threads_at_live_words: mt_heap::COPY_THREADS_AT_LIVE_WORDS,
         });
         let define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
         let object = define(Format::Pointers, Branch::Identity, 1);
