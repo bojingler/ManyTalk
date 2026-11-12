@@ -589,10 +589,6 @@ impl SharedHeap {
                 weak_policy,
             );
         }
-        // ADR-032 F item 4 (slice WS-R1P.2): Windows' reservation arm runs the job at one thread
-        // first.
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        let threads = threads.min(1);
         let live = usize::try_from(lock(&self.stats).last_live_words).unwrap_or(usize::MAX);
         self.copy_parallel(
             from,

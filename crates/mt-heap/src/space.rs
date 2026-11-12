@@ -23,10 +23,11 @@
 //! the words below that pointer once — a [`View`] — and indexes the borrow, so that its one load is
 //! the bump pointer's and an index is checked once, against the borrow's length. The loader's
 //! from-space and the switch's semispaces are plain words carved by the space's own pointer, viewed
-//! alike. Whoever carves borrows again after the carve: the allocator's fill, the copier after
-//! each copy chunk. Off the arm a `View` is `&Space`, every body the code the platform compiled
-//! before (C.7's proof); an index past the borrow — a stale or forged oop, a misread header —
-//! panics before anything is read on every arm.
+//! alike. Whoever carves borrows again after the carve: the allocator's fill, and the copy — each
+//! copying thread its own view, also when an index another thread carved reaches it (ADR-032 F
+//! item 4; `gc_par`'s **Views**). Off the arm a `View` is `&Space`, every body the code the
+//! platform compiled before (C.7's proof); an index past the borrow — a stale or forged oop, a
+//! misread header — panics before anything is read on every arm.
 
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
@@ -1310,9 +1311,9 @@ mod tests {
     /// ADR-027 B.1 (ii), ADR-026 B.1 (c), (d): a view of a semispace's words covers what was
     /// carved when it was made — the reservation lends the words below its bump pointer, all
     /// committed. A fresh chunk lies within a view made after its carve; a view made before a carve
-    /// does not cover the chunk — why the allocator views after its carve and the copier views its
-    /// to-space again after each (`Copier::open`). The words stored through an earlier view are a
-    /// later one's.
+    /// does not cover the chunk — why the allocator views after its carve and the copy views its
+    /// to-space again after each (`Job::cover` per copying thread, ADR-032 F item 4; the oracle's
+    /// `Copier::open`). The words stored through an earlier view are a later one's.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     #[test]
     fn a_borrow_covers_what_was_committed_when_it_was_made() {
