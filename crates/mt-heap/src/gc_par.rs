@@ -5,10 +5,10 @@
 //! to-space; no barrier, no layout of its own, nothing on a mutator's path (A.1). Its one-thread
 //! setting, the same code with no helpers, copies when the machine or the heap gives it no help,
 //! saves the image and relocates it at load (A.2, C.4). `crate::copier::Copier`, the serial copy
-//! this replaced, stays compiled for the tests alone, the oracle this copy is checked against
-//! (A.2; `HeapConfig::copy_threads` 0), and remains the shipped copy on Windows' reservation arm —
-//! `cfg(all(windows, not(feature = "zeroed-semispaces")))` — until slice WS-R1P.2 ports this one
-//! there.
+//! this replaced, is compiled for the tests alone, the oracle this copy is checked against (A.2;
+//! `HeapConfig::copy_threads` 0): since slice WS-R1P.2 this copy is the shipped one on every
+//! platform, Windows' reservation arm — `cfg(all(windows, not(feature = "zeroed-semispaces")))` —
+//! included (F item 4; see **Views** below).
 //!
 //! **Who copies** (B). A collection copies with k threads, `HeapConfig::copy_threads` (the
 //! session's `--gc-threads`, ADR-032 D.6's default until the count-up of slice WS-R1P.4): the
@@ -72,10 +72,27 @@
 //! ephemerons' fixpoint, the symbol table's compaction, the weak pass, the chunks' merge, the
 //! `IdTable`'s rebuild from the pairs the threads collected and the tag census from the tags they
 //! noted.
-
-// The reservation arm compiles the job slot and the copy threads, which nothing there uses until
-// slice WS-R1P.2.
-#![cfg_attr(all(windows, not(feature = "zeroed-semispaces")), allow(dead_code))]
+//!
+//! **Views** (ADR-032 F item 4, ADR-027 B.1 (ii) as amended; slice WS-R1P.2). On Windows'
+//! reservation arm an operation reads a semispace through a `View`, the words below its bump
+//! pointer borrowed once — every one of them committed —, and whoever carves views again to cover
+//! its carve. The copy keeps that per thread: the from-space is viewed once per collection, since
+//! nothing is carved off it while the world is stopped; each copying thread keeps its own view of
+//! the to-space in its lane and views it again whenever an index it is about to use lies past it —
+//! after each of its own carves, after taking words from a label's chunk another thread carved,
+//! after taking a range from another thread's deque, for a deferred ephemeron another thread's
+//! copy released —, and the leader after each scan phase, whose helpers carved. Each of those
+//! indices reached the thread through a synchronisation that follows the carve — the carve's own
+//! compare-and-swap of the bump pointer, the label's open word (acquire and release), a deque's
+//! mutex, the ephemeron index's mutex, the phase's end and the helpers' `left` count —, so the
+//! bump pointer the new view reads (acquire) covers it. Off the arm a view is the space itself and
+//! viewing again is nothing: the copy's code there is the one it was.
+//!
+//! **The to-space committed ahead** (ADR-024 B.6, ADR-032 E.9): on the arm the copy commits its
+//! to-space before anything moves up to `copy_bound` — the from-space's carved words, a committed
+//! copy chunk for each copying thread and a chunk for each attempt label, whose chunk the threads
+//! share (A.4) —, a refusal being the process's out-of-memory report; a carve past it commits on
+//! demand.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
@@ -577,7 +594,6 @@ pub(crate) fn lane_chunk_words(serial: usize, threads: usize, live: usize) -> us
         .max(64)
 }
 
-#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
 mod imp {
     use std::collections::BinaryHeap;
     use std::sync::Mutex;
@@ -595,7 +611,7 @@ mod imp {
     };
     use crate::handshake::{Backoff, WorkerSlot};
     use crate::ids::IdTable;
-    use crate::space::{Chunk, HEADER_WORDS, Shape, Space, body_words, chunk_of};
+    use crate::space::{Chunk, HEADER_WORDS, Shape, Space, View, body_words, chunk_of};
     use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
     /// A from-space H0 a copying thread has claimed and not yet forwarded: the GC mark and
@@ -624,6 +640,17 @@ mod imp {
         Slots(usize, usize),
     }
 
+    impl Work {
+        /// One past the range's last word: what a view must cover to process it (on the
+        /// reservation arm, [`Job::cover`]).
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        fn end(self) -> usize {
+            match self {
+                Work::Objects(_, end) | Work::Slots(_, end) => end,
+            }
+        }
+    }
+
     /// A thread's open committed chunk: its index in the thread's chunks and the first word not
     /// yet taken as work (Cheney's scan pointer).
     #[derive(Clone, Copy, Debug)]
@@ -634,10 +661,17 @@ mod imp {
 
     /// One copying thread's own state: its committed chunks and open chunk, its scan ranges — a
     /// private stack, no lock —, and what it collects for the serial steps: the weak objects it
-    /// copied, the `IdTable` pairs, the tags, the words it copied.
-    pub(crate) struct Lane {
+    /// copied, the `IdTable` pairs, the tags, the words it copied. On Windows' reservation arm also
+    /// its view of the to-space (see **Views** in the module documentation).
+    pub(crate) struct Lane<'a> {
         /// Its donation deque's index in the job.
         me: usize,
+        /// Its view of the to-space, viewed again whenever an index it is about to use lies past
+        /// it ([`Job::cover`]; ADR-032 F item 4).
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        to: View<'a>,
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        to: std::marker::PhantomData<&'a Space>,
         open: Option<Open>,
         chunks: Vec<Chunk>,
         work: Vec<Work>,
@@ -659,10 +693,18 @@ mod imp {
         Work(Work),
     }
 
-    impl Lane {
-        fn new(me: usize) -> Lane {
+    impl<'a> Lane<'a> {
+        /// The lane of the thread at deque `me`, copying into `to` (on the reservation arm its
+        /// view taken now; off it nothing is kept).
+        fn new(me: usize, to: &'a Space) -> Lane<'a> {
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let _ = to;
             Lane {
                 me,
+                #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+                to: to.view(),
+                #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+                to: std::marker::PhantomData,
                 open: None,
                 chunks: Vec::new(),
                 work: Vec::new(),
@@ -807,7 +849,9 @@ mod imp {
 
     /// One collection's copy, shared by its copying threads.
     pub(crate) struct Job<'a> {
-        from: &'a Space,
+        /// The from-space, viewed once for the collection (off the reservation arm the space).
+        from: View<'a>,
+        /// The to-space, which the threads carve and view (see **Views**).
         to: &'a Space,
         from_chunks: &'a [Chunk],
         /// Per chunk of `from_chunks`, its label's index in `labels`; empty when no chunk is
@@ -844,12 +888,31 @@ mod imp {
         /// The weak objects the helpers copied in a phase.
         weak_in: Mutex<Vec<usize>>,
         finished: AtomicBool,
-        lanes: Mutex<Vec<Lane>>,
+        lanes: Mutex<Vec<Lane<'a>>>,
+    }
+
+    /// The to-space words a copy expects to carve, which the reservation arm commits before
+    /// anything moves (ADR-024 B.6; ADR-032 E.9, F item 4): the from-space's carved words
+    /// `from_top`, which hold the live data, the tail of a committed copy chunk of
+    /// `lane_chunk_words` for each of the `threads` copying threads, and the tail of a chunk of
+    /// `label_chunk_words` for each of the `labels` attempt labels, whose chunk the threads share
+    /// (A.4). An expectation, not a bound: a carve past it commits on demand.
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), allow(dead_code))]
+    pub(crate) fn copy_bound(
+        from_top: usize,
+        threads: usize,
+        lane_chunk_words: usize,
+        labels: usize,
+        label_chunk_words: usize,
+    ) -> usize {
+        from_top
+            .saturating_add(threads.saturating_mul(lane_chunk_words))
+            .saturating_add(labels.saturating_mul(label_chunk_words))
     }
 
     /// The shape of the object at from-space word `i` whose H0 — claimed, so no longer in memory —
     /// is `header`.
-    fn shape_of(space: &Space, i: usize, header: Header0) -> Shape {
+    fn shape_of(space: View<'_>, i: usize, header: Header0) -> Shape {
         let format = header
             .live_format()
             .expect("heap invariant: every object has a valid header");
@@ -867,9 +930,50 @@ mod imp {
         }
     }
 
-    impl Job<'_> {
+    impl<'a> Job<'a> {
         fn nil(&self) -> Oop {
             Oop::from_raw(self.nil.load(Ordering::Relaxed))
+        }
+
+        /// The to-space as the thread of `lane` reads it: its view on the reservation arm, the
+        /// space itself off it (see **Views**).
+        #[inline(always)]
+        fn view(&self, lane: &Lane<'a>) -> View<'a> {
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            return lane.to;
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            {
+                let _ = lane;
+                self.to
+            }
+        }
+
+        /// Makes the view of `lane` cover the to-space's words below `end`, viewing it again when
+        /// they lie past it (on the reservation arm; nothing off it). The caller reached `end`
+        /// through a synchronisation that follows the carve of those words (see **Views**), so the
+        /// new view covers them; an index past it is a broken argument, and the view's own check
+        /// fails on it.
+        #[inline(always)]
+        fn cover(&self, lane: &mut Lane<'a>, end: usize) {
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            if end > lane.to.top() {
+                lane.to = self.to.view();
+            }
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let _ = (lane, end);
+        }
+
+        /// Views the to-space again for `lane` (on the reservation arm; nothing off it): the leader
+        /// after a scan phase, whose helpers carved; a thread given a deferred ephemeron another
+        /// thread's copy released.
+        #[inline]
+        fn view_again(&self, lane: &mut Lane<'a>) {
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            {
+                lane.to = self.to.view();
+            }
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let _ = lane;
         }
 
         /// `Copier::chunk_for` for a chunk of `chunk` words: the words of the chunk opened for an
