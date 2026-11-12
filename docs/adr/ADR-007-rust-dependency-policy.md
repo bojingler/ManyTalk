@@ -108,6 +108,22 @@ would write ourselves.
   B.1 (c)), and the measuring build `placement`'s reservation gains the same from its lent start.
   `mt-heap` reaches the carved words through a view on Windows alone, in safe code; its list above
   and the CLI's are unchanged, and no normal dependency is added.*
+  *Amended 2026-11-12 (ADR-032 E.3; slice WS-R1P.3, the decommit WS-R1P.4 wrapped):* "committed
+  pages stay until the drop" no longer holds for the pages above the bump pointer.
+  `Reservation::decommit_from`, an `unsafe` method, gives them back (`VirtualFree` with
+  `MEM_DECOMMIT`): it refuses carved words above its bytes and lowers the committed prefix by a
+  release store before it decommits, so `carved_words` still lends committed words alone and
+  `committed_words` names no decommitted page; its contract — no slice lent over the words above
+  is used, and no other thread commits or carves, until they are committed again — is the
+  caller's. `mt-heap` calls it in one `unsafe` block (`space.rs`'s `words::decommit`, through
+  `Space::give_back`) for the idle semispace after its reset, between rounds: the mutators carve
+  and store into the active semispace alone, only a collection's copy carves the idle one, no
+  view of it lives between rounds, and a collection's leader cancels and joins the give-back
+  (copy thread 0's work between rounds, `mt_heap`'s `background`) before it opens its round
+  (the review's M2); the heap's drop joins it before the reservation is released. The comments of
+  `carved_words`, `committed_words`, the `committed` field and the type say so. Off Windows the
+  give-back is `madvise` (`mt_platform::give_back`), whose words read their value or zero
+  afterwards, under the same argument.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

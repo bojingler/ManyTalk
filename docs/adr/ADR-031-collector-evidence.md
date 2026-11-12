@@ -139,7 +139,7 @@ will), but a decision waits for its reading on every counted sample and for the 
 | Outcome | What it is | Status as a design |
 |---|---|---|
 | **Stop** | Today's collector stays; the numbers are recorded | Nothing to design |
-| **The threshold rule alone** | Today's collector with a larger or fixed heap: a changed rule or `--heap-limit` (J.2) | A small slice if reached |
+| **The threshold rule alone** | Today's collector with a larger or fixed heap: a changed rule or `--heap-limit` (J.2; `--heap-fixed` since ADR-032 E.8) | A small slice if reached |
 | **Parallel copying alone** | ADR-030 off-ramp 1: a parallel `scan_all`, no barrier | Sketched (WS-R1P) |
 | **ADR-030A** | One level, first build without the compactor | Reviewed |
 | **ADR-030A, level one later** | The above, with level one added as a later stage | Composition neither designed nor reviewed |
@@ -423,6 +423,19 @@ reaches `HeapConfig`.
   completing; a limit below the image.
 - **Documents.** The CLI's usage text; `docs/getting-started.md` beside the runtime options;
   `docs/development.md`'s `manytalk run` row; rustdoc of `HeapConfig`; `CHANGELOG.md`.
+
+*Amended 2026-11-12 (ADR-032 E.8, E.9; slice WS-R1P.3; the owner's decisions D92 and D94):*
+`--heap-limit SIZE` is now the heap's **ceiling**, its memory over both semispaces, the heap rule
+(ADR-032 E.2) adapting the threshold below half of it, a quarter of physical memory by default,
+any size below 4 096 GiB (`SPACE_STRIDE` is 2⁴² since then); the hold this section describes is
+**`--heap-fixed SIZE`** (`HeapConfig::fixed_words`, `HeapConfig::limit_words` gone), with one
+change: the threshold is held as a budget of SIZE less the live words above the copy's top, and
+out of memory falls when the live words and the words carved since reach SIZE, so its
+collections fall at the same words at any copy-thread count (ADR-032 C.3, the review's M3). A
+SIZE below 2 048 GiB (its reservation twice it); both options together are a usage error; the
+study's records read `--heap-limit X` as `--heap-fixed X`, and `gc_costs`' grids B pass
+`--heap-fixed`. "The default stays today's" no longer holds: the default is ADR-032's rule under
+its ceiling.
 
 **J.3 The census's first test is rung 1 itself.** Its answer is known by hand (G.2): one class, one
 site, one object per iteration, free at the first boundary, never left its home activation. If the

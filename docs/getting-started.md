@@ -158,20 +158,26 @@ On Windows a heap's two semispaces are address space that `manytalk` commits as 
 Windows build's runtime option `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62) makes
 them zeroed allocations instead, which Windows commits when the heap is made: about 4 GiB of commit
 per process from its start, so that on a machine with little memory a few such processes at once
-can reach the commit limit. `run`, `test`, `serve` and `verify --fixpoint` take it, before the
+can reach the commit limit; with it the heap's ceiling (below) is at most 2 GiB, and a larger
+`--heap-limit` is refused. `run`, `test`, `serve` and `verify --fixpoint` take it, before the
 command or after it, `build` does not; it is off by default, and the macOS build does not know it.
 
-The runtime option `--heap-limit SIZE` (ADR-031 J.2) holds a run's heap at a chosen size, `64M` or
-`2G` (a positive integer with `K`, `M` or `G`, powers of 1 024, below 32 GiB), to see how a program
-behaves with that much memory or to test the collector. The heap collects when it reaches the limit
-and no later, and may hold no more. `run`, `test`, `serve` and `verify --fixpoint` take it, before
-the command or after it, `build` does not; it is off by default. A limit below what the image needs
-stops the command with the image's size. What still does not fit after a collection ends as heap
-exhaustion always does: `ResourceExhausted` under an allocation lease, and otherwise a fatal error,
-exit status 1:
+The heap sizes itself (ADR-032 E): it collects when the space the last collection left fills,
+and grows that space for a program that allocates fast, so that collections take about 2.5 % of
+the time, keeping at least twice the data that survives and giving memory back once the program
+has been quiet for a while. Its ceiling is a quarter of the machine's memory, counted over the
+heap's two semispaces. The runtime option `--heap-limit SIZE` sets the ceiling, `64M` or `2G` (a
+positive integer with `K`, `M` or `G`, powers of 1 024, below 4096G), above the quarter or below
+it; `--heap-fixed SIZE` instead holds the heap at SIZE, collecting when it reaches SIZE and no
+later, to see how a program behaves with that much memory or to test the collector. `run`,
+`test`, `serve` and `verify --fixpoint` take either, before the command or after it, never both;
+`build` takes neither. A size below what the image needs stops the command with the image's size.
+What still does not fit after a collection at the bound ends as heap exhaustion always does:
+`ResourceExhausted` under an allocation lease, and otherwise a fatal error, exit status 1:
 
 ```sh
-target/release/manytalk run --heap-limit 64M --eval '3 + 4'
+target/release/manytalk run --heap-limit 128M --eval '3 + 4'
+target/release/manytalk run --heap-fixed 64M --eval '3 + 4'
 ```
 
 ## 4. Change the corpus
