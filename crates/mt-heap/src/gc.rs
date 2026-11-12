@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use mt_core::layout::{special_objects, symbol_table};
 use mt_core::{Branch, Format, Header0, Oop};
 
-use crate::background::{Chore, GIVE_BACK_SHARE, MIN_GIVE_BACK_WORDS, MIN_TOUCH_WORDS, Task};
+use crate::background::{Chore, GIVE_BACK_SHARE, MIN_GIVE_BACK_WORDS, MIN_TOUCH_WORDS, Step, Task};
 use crate::census::{CollectionHooks, TagCensus};
 use crate::ephemeron::EphemeronRootTable;
 use crate::gc_par::MAX_COPY_THREADS;
@@ -707,8 +707,14 @@ impl SharedHeap {
     ///   the tails, at most the threshold —, it is touched up to there, its given-back pages there
     ///   taken back first.
     ///
-    /// What a semispace has had touched is a mark per semispace: the highest top a copy or the
-    /// mutators reached in it, and what a touch covered, lowered by a give-back.
+    /// The active semispace's given-back pages below the threshold and its tails — which this copy
+    /// may have written, and its mutators will carve — are taken back first.
+    ///
+    /// What a semispace has had touched, and what of it is given back, are marks per semispace,
+    /// kept by what was done, not by what was planned (the review's m2): the highest top a copy or
+    /// the mutators reached and how far a touch got, lowered by how far a give-back got; a
+    /// take-back clears what it reached. The steps' records are read at the next collection, after
+    /// its leader cancelled and joined the task.
     #[allow(clippy::too_many_arguments)]
     fn plan_pages(
         &self,
@@ -722,6 +728,31 @@ impl SharedHeap {
     ) {
         let (idle, active) = (from_i, 1 - from_i);
         let max = self.config.max_words;
+        // The review's m2 of slice WS-R1P.3: the marks follow what the last task did — its steps'
+        // records, final since this round's leader cancelled and joined it —, then what this
+        // collection's copy and the mutators reached.
+        for done in self.copiers.background().take_done() {
+            let i = done.index;
+            match done.chore {
+                Chore::Touch => state.touched[i] = state.touched[i].max(done.reached),
+                Chore::GiveBack if done.reached < done.to => {
+                    state.touched[i] = state.touched[i].min(done.reached);
+                    state.given[i] = Some(match state.given[i] {
+                        Some((lo, hi)) => (lo.min(done.reached), hi.max(done.to)),
+                        None => (done.reached, done.to),
+                    });
+                }
+                Chore::TakeBack => {
+                    state.given[i] = match state.given[i] {
+                        Some((lo, hi)) if done.from <= lo && done.reached > lo => {
+                            (done.reached < hi).then_some((done.reached, hi))
+                        }
+                        given => given,
+                    };
+                }
+                _ => {}
+            }
+        }
         state.touched[active] = state.touched[active].max(top);
         state.touched[idle] = state.touched[idle].max(carved_to);
         let tails = self.copy_tails();
@@ -734,35 +765,48 @@ impl SharedHeap {
         } else {
             state.hwm = state.hwm.max(index);
         }
+        let mut task = Task::new();
+        // Given-back pages the active semispace uses again — this copy wrote them, or its mutators
+        // will carve them below the threshold — are taken back first.
+        if let Some((lo, hi)) = state.given[active]
+            && lo < keep
+        {
+            task.push(Step::new(
+                Chore::TakeBack,
+                &self.spaces[active],
+                active,
+                lo,
+                hi.min(keep),
+            ));
+        }
         let space = &self.spaces[idle];
-        state.pending = if std::mem::take(&mut state.due[idle]) {
+        if std::mem::take(&mut state.due[idle]) {
             let touched = state.touched[idle];
-            (touched > keep).then(|| {
-                state.given[idle] = Some(match state.given[idle] {
-                    Some((lo, hi)) => (lo.min(keep), hi.max(touched)),
-                    None => (keep, touched),
-                });
-                state.touched[idle] = keep;
-                Task::new(Chore::GiveBack, space, keep, touched, None)
-            })
+            if touched > keep {
+                task.push(Step::new(Chore::GiveBack, space, idle, keep, touched));
+            }
         } else {
             let grown = live
                 .saturating_add(live.saturating_sub(state.last_live))
                 .saturating_add(tails);
             let expected = grown.min(keep);
             let from = state.touched[idle];
-            (expected >= from.saturating_add(MIN_TOUCH_WORDS)).then(|| {
-                let take_back = match state.given[idle] {
-                    Some((lo, hi)) if lo < expected => {
-                        state.given[idle] = (hi > expected).then_some((expected, hi));
-                        Some((lo, hi.min(expected)))
-                    }
-                    _ => None,
-                };
-                state.touched[idle] = expected;
-                Task::new(Chore::Touch, space, from, expected, take_back)
-            })
-        };
+            if expected >= from.saturating_add(MIN_TOUCH_WORDS) {
+                if let Some((lo, hi)) = state.given[idle]
+                    && lo < expected
+                {
+                    task.push(Step::new(
+                        Chore::TakeBack,
+                        space,
+                        idle,
+                        lo,
+                        hi.min(expected),
+                    ));
+                }
+                task.push(Step::new(Chore::Touch, space, idle, from, expected));
+            }
+        }
+        state.pending = (!task.is_empty()).then_some(task);
     }
 
     /// Posts the work between rounds the last collection planned (`Heap::lead`, before the round

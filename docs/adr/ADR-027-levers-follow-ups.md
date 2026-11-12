@@ -243,7 +243,8 @@ M6 and N3):* since the heap's reservation follows its ceiling — each semispace
 ceiling, a quarter of physical memory by default, 64 GiB of semispaces on the owner's Windows
 machine —, the switch keeps **today's 2 GiB a semispace** (`max_words` 2²⁸, the session's
 `ZEROED_CEILING_WORDS`): its ceiling is at most 2 GiB, a threshold of at most 1 GiB, the default
-quarter clamped to it, and `--heap-limit` above 2G with it is a usage error. Its price stays this
+quarter clamped to it, and `--heap-limit` above 2G with it is a usage error, as is `--heap-fixed`
+above 1G (its reservation twice it; the slice's review, m3). Its price stays this
 section's, about 4 GiB of commit at the heap's creation whatever the ceiling. On the reservation's
 arm (B.1 (ii)) the reservation follows the ceiling, address space alone, the 16 MiB commit steps
 ahead of the carves unchanged; the pages a shrink gives back are decommitted

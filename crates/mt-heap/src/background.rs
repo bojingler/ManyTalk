@@ -32,6 +32,7 @@
 //!   a count-up whose knee is 1): such a thread takes no seat of a copy, since a round wakes only
 //!   the copy threads its seats need.
 
+use std::io::Write;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -61,56 +62,75 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What a task does to its words.
+/// What a step does to its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Chore {
-    /// Touches the words ahead of the next copy (F item 3).
+    /// Touches the words ahead of the next copy (F item 3), from the bottom up.
     Touch,
-    /// Gives their pages back to the system (E.3).
+    /// Gives their pages back to the system (E.3), from the top down.
     GiveBack,
+    /// Takes back pages given back before they are used again (`mt_platform::take_back`: macOS
+    /// counts them in the footprint again; nothing elsewhere), from the bottom up.
+    TakeBack,
+    /// Panics: the abort policy's test (`run_posted`).
+    #[cfg(test)]
+    Panic,
 }
 
-/// One piece of work between rounds: `chore` over the words `from..to` of one semispace, and the
-/// words of it given back earlier to take back first (`mt_platform::take_back`: macOS counts them
-/// in the footprint again).
-pub(crate) struct Task {
+/// One step of a task: `chore` over the words `from..to` of the semispace `index` of a heap.
+pub(crate) struct Step {
     pub(crate) chore: Chore,
     space: NonNull<Space>,
+    pub(crate) index: usize,
     pub(crate) from: usize,
     pub(crate) to: usize,
-    pub(crate) take_back: Option<(usize, usize)>,
 }
 
-// SAFETY: a task names a semispace of a `SharedHeap`, which lives behind an `Arc` and never moves;
+// SAFETY: a step names a semispace of a `SharedHeap`, which lives behind an `Arc` and never moves;
 // it is read on the copy thread through `&Space` alone (atomics and the platform's calls), and the
 // heap's drop cancels and joins the task before the semispace is freed (`SharedHeap`'s `Drop`).
-unsafe impl Send for Task {}
+unsafe impl Send for Step {}
 
-impl Task {
-    /// `chore` over `space`'s words `from..to`. The heap that owns `space` cancels and joins every
-    /// task before it frees its spaces (`SharedHeap`'s `Drop`), and before each collection's round
-    /// (`Heap::lead`): what lets [`Background::run_posted`] read through the pointer.
-    pub(crate) fn new(
-        chore: Chore,
-        space: &Space,
-        from: usize,
-        to: usize,
-        take_back: Option<(usize, usize)>,
-    ) -> Task {
-        Task {
+impl Step {
+    /// `chore` over the words `from..to` of `space`, the heap's semispace `index`. The heap that
+    /// owns `space` cancels and joins every task before it frees its spaces (`SharedHeap`'s
+    /// `Drop`), and before each collection's round (`Heap::lead`): what lets
+    /// [`Background::run_posted`] read through the pointer.
+    pub(crate) fn new(chore: Chore, space: &Space, index: usize, from: usize, to: usize) -> Step {
+        Step {
             chore,
             space: NonNull::from(space),
+            index,
             from,
             to,
-            take_back,
         }
     }
 }
 
-/// The task slot: at most one task posted or running.
+/// One piece of work between rounds: its steps, run in order until one is cancelled.
+pub(crate) type Task = Vec<Step>;
+
+/// What a step did, recorded as it ends, done or cancelled at a slice's end (the review's m2 of
+/// slice WS-R1P.3): the next collection's leader reads it ([`Background::take_done`]) and keeps
+/// its marks of what each semispace has had touched and given back by what was done, not by what
+/// was planned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Done {
+    pub(crate) chore: Chore,
+    pub(crate) index: usize,
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    /// How far it got: a touch or a take-back the words `from..reached`, a give-back the words
+    /// `reached..to`.
+    pub(crate) reached: usize,
+}
+
+/// The task slot: at most one task posted or running, and what the steps run since the last
+/// [`Background::take_done`] did.
 struct State {
     task: Option<Task>,
     running: bool,
+    done: Vec<Done>,
 }
 
 /// The heap's work between rounds (module documentation): a task posted by a collection's
@@ -124,12 +144,37 @@ pub(crate) struct Background {
     given_back: AtomicU64,
 }
 
+/// Runs `f`, a task between rounds, and **aborts the process when it panics** (ADR-032 A.3's
+/// policy, the review's m1 of slice WS-R1P.3): a task left running would keep the next
+/// collection's leader, whose `cancel_and_join` waits for it, and the heap's drop waiting for ever.
+/// The message names the panic, written by a write that cannot panic (as `gc_par::or_abort`'s,
+/// whose message speaks of a copy's forwarded from-space and so does not fit here).
+fn or_abort<R>(f: impl FnOnce() -> R) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a panic without a message");
+            let _ = writeln!(
+                std::io::stderr(),
+                "mt-heap: the heap's work between rounds panicked: {message}; the next \
+                 collection's leader would wait for it, so the process aborts (ADR-032 E.3)"
+            );
+            std::process::abort();
+        }
+    }
+}
+
 impl Background {
     pub(crate) fn new() -> Background {
         let background = Background {
             state: Mutex::new(State {
                 task: None,
                 running: false,
+                done: Vec::new(),
             }),
             cancel: AtomicBool::new(false),
             begun: AtomicU64::new(0),
@@ -147,8 +192,9 @@ impl Background {
         lock(&self.state).task = Some(task);
     }
 
-    /// Runs the posted task, if any, to its end or until it is cancelled; `true` when there was
-    /// one. Called by copy thread 0 between rounds.
+    /// Runs the posted task, if any, step by step to its end or until it is cancelled, each step's
+    /// outcome recorded as it ends; `true` when there was one. Called by copy thread 0 between
+    /// rounds. A panic aborts the process ([`or_abort`]).
     pub(crate) fn run_posted(&self) -> bool {
         let task = {
             let mut state = lock(&self.state);
@@ -159,13 +205,31 @@ impl Background {
             task
         };
         self.begun.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: the space outlives this run — its heap cancels and joins the task (it waits
-        // while `running`) before it frees its spaces —, and is read through `&Space` alone.
-        let space = unsafe { task.space.as_ref() };
-        match task.chore {
-            Chore::Touch => self.touch(space, &task),
-            Chore::GiveBack => self.give_back(space, &task),
-        }
+        or_abort(|| {
+            for step in &task {
+                if self.cancelled() {
+                    break;
+                }
+                // SAFETY: the space outlives this run — its heap cancels and joins the task (it
+                // waits while `running`) before it frees its spaces —, and is read through
+                // `&Space` alone.
+                let space = unsafe { step.space.as_ref() };
+                let reached = match step.chore {
+                    Chore::Touch => self.touch(space, step),
+                    Chore::GiveBack => self.give_back(space, step),
+                    Chore::TakeBack => Self::take_back(space, step, || self.cancelled()),
+                    #[cfg(test)]
+                    Chore::Panic => panic!("the abort policy's test"),
+                };
+                lock(&self.state).done.push(Done {
+                    chore: step.chore,
+                    index: step.index,
+                    from: step.from,
+                    to: step.to,
+                    reached,
+                });
+            }
+        });
         lock(&self.state).running = false;
         true
     }
@@ -174,28 +238,37 @@ impl Background {
         self.cancel.load(Ordering::Acquire)
     }
 
-    /// Touches `task`'s words a slice at a time, its earlier given-back part taken back first.
-    fn touch(&self, space: &Space, task: &Task) {
-        if let Some((from, to)) = task.take_back {
-            space.take_back(from, to);
-        }
-        let mut at = task.from;
-        while at < task.to && !self.cancelled() {
-            let end = (at + TOUCH_SLICE_WORDS).min(task.to);
+    /// Touches `step`'s words a slice at a time from the bottom up; answers how far.
+    fn touch(&self, space: &Space, step: &Step) -> usize {
+        let mut at = step.from;
+        while at < step.to && !self.cancelled() {
+            let end = (at + TOUCH_SLICE_WORDS).min(step.to);
             if !space.touch(at, end) {
-                return;
+                break;
             }
             self.touched.fetch_add((end - at) as u64, Ordering::Relaxed);
             at = end;
         }
+        at
     }
 
-    /// Gives `task`'s words back a slice at a time, from the top down (on Windows' reservation
-    /// arm each slice lowers the committed prefix to its start).
-    fn give_back(&self, space: &Space, task: &Task) {
-        let mut at = task.to;
-        while at > task.from && !self.cancelled() {
-            let start = at.saturating_sub(GIVE_BACK_SLICE_WORDS).max(task.from);
+    /// Takes `step`'s words back a slice at a time from the bottom up; answers how far.
+    fn take_back(space: &Space, step: &Step, cancelled: impl Fn() -> bool) -> usize {
+        let mut at = step.from;
+        while at < step.to && !cancelled() {
+            let end = (at + GIVE_BACK_SLICE_WORDS).min(step.to);
+            space.take_back(at, end);
+            at = end;
+        }
+        at
+    }
+
+    /// Gives `step`'s words back a slice at a time, from the top down (on Windows' reservation
+    /// arm each slice lowers the committed prefix to its start); answers how far down.
+    fn give_back(&self, space: &Space, step: &Step) -> usize {
+        let mut at = step.to;
+        while at > step.from && !self.cancelled() {
+            let start = at.saturating_sub(GIVE_BACK_SLICE_WORDS).max(step.from);
             // SAFETY: the words `start..` of the idle semispace, above the threshold its next
             // copy reaches and its tails: no view of them is used, and nothing stores into,
             // carves or commits them, until a copy carves them again — the mutators carve and
@@ -207,6 +280,7 @@ impl Background {
             self.given_back.fetch_add(words as u64, Ordering::Relaxed);
             at = start;
         }
+        at
     }
 
     /// Cancels the task posted or running and waits until it stopped at its slice's end; the
@@ -228,6 +302,12 @@ impl Background {
         self.cancel.store(false, Ordering::Release);
     }
 
+    /// What the steps run since the last call did, in their order (the leader's, after
+    /// [`cancel_and_join`](Self::cancel_and_join)).
+    pub(crate) fn take_done(&self) -> Vec<Done> {
+        std::mem::take(&mut lock(&self.state).done)
+    }
+
     /// Tasks begun, words touched and words given back so far.
     pub(crate) fn counts(&self) -> (u64, u64, u64) {
         (
@@ -243,27 +323,34 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    fn touch_all(space: &Space, words: usize) -> Task {
+        vec![Step::new(Chore::Touch, space, 0, 0, words)]
+    }
+
     /// ADR-032 E.3, F item 3, the review's M2: a cancelled task stops at its slice's end — here
-    /// before its first slice —, a posted one not begun is dropped by the cancellation, and nothing
-    /// of a running one runs after `cancel_and_join` returns: what a leader calls before it opens
-    /// a collection's round.
+    /// before its first step, which then records nothing —, a posted one not begun is dropped by
+    /// the cancellation, and nothing of a running one runs after `cancel_and_join` returns: what a
+    /// leader calls before it opens a collection's round. A step records how far it got, which is
+    /// what it did (the review's m2 of slice WS-R1P.3).
     #[test]
     fn the_work_between_rounds_is_cancelled_and_joined() {
         let words = 1 << 22;
         let space = Space::new(0x1000, words);
         let background = Arc::new(Background::new());
-        // Cancelled before it begins its first slice: it touches nothing.
-        background.post(Task::new(Chore::Touch, &space, 0, words, None));
+        // Cancelled before it begins its first step: it touches nothing and records nothing.
+        background.post(touch_all(&space, words));
         background.cancel.store(true, Ordering::Release);
         assert!(background.run_posted());
         background.cancel.store(false, Ordering::Release);
         assert_eq!(background.counts(), (1, 0, 0));
+        assert!(background.take_done().is_empty());
         // A task posted and cancelled before it begins is gone.
-        background.post(Task::new(Chore::Touch, &space, 0, words, None));
+        background.post(touch_all(&space, words));
         background.cancel_and_join();
         assert!(!background.run_posted(), "the task is gone");
-        // A running task: nothing of it after the join, and the runner returns.
-        background.post(Task::new(Chore::Touch, &space, 0, words, None));
+        // A running task: nothing of it after the join, the runner returns, and its record says
+        // how far it got.
+        background.post(touch_all(&space, words));
         std::thread::scope(|scope| {
             let runner = Arc::clone(&background);
             let ran = scope.spawn(move || runner.run_posted());
@@ -274,8 +361,62 @@ mod tests {
             let touched = background.counts().1;
             assert!(ran.join().unwrap());
             assert_eq!(background.counts().1, touched, "nothing after the join");
-            assert!(touched <= words as u64);
+            let done = background.take_done();
+            assert_eq!(done.first().map_or(0, |d| d.reached as u64), touched);
         });
         assert!(!background.run_posted());
+        // Run to its end: a touch, then a take-back, each recorded whole, in order.
+        background.post(vec![
+            Step::new(Chore::Touch, &space, 1, 100, 1 << 20),
+            Step::new(Chore::TakeBack, &space, 1, 0, 1 << 20),
+        ]);
+        assert!(background.run_posted());
+        let done = background.take_done();
+        assert_eq!(done.len(), 2);
+        assert_eq!(
+            (done[0].chore, done[0].index, done[0].reached),
+            (Chore::Touch, 1, 1 << 20)
+        );
+        assert_eq!((done[1].chore, done[1].reached), (Chore::TakeBack, 1 << 20));
+    }
+
+    const PANIC_PROBE: &str = "MT_HEAP_BACKGROUND_PANIC_PROBE";
+
+    /// The review's m1 of slice WS-R1P.3 (ADR-032 A.3's policy): a panic in the work between rounds
+    /// aborts the process with a message naming it, instead of leaving the task running for the
+    /// next collection's leader to wait on for ever — in a child process, which must end by the
+    /// abort's signal.
+    #[test]
+    fn a_panic_in_the_work_between_rounds_aborts_the_process() {
+        if std::env::var_os(PANIC_PROBE).is_some() {
+            let space = Space::new(0x1000, 1 << 12);
+            let background = Background::new();
+            background.post(vec![Step::new(Chore::Panic, &space, 0, 0, 1)]);
+            background.run_posted();
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "background::tests::a_panic_in_the_work_between_rounds_aborts_the_process",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PANIC_PROBE, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&output.status),
+            Some(6),
+            "aborted (SIGABRT)\n{stderr}"
+        );
+        assert!(
+            stderr.contains("the heap's work between rounds panicked: the abort policy's test")
+                && stderr.contains("the process aborts"),
+            "{stderr}"
+        );
     }
 }

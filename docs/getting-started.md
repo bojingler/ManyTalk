@@ -159,8 +159,9 @@ Windows build's runtime option `--zeroed-semispaces` (ADR-027 B.2, the owner's d
 them zeroed allocations instead, which Windows commits when the heap is made: about 4 GiB of commit
 per process from its start, so that on a machine with little memory a few such processes at once
 can reach the commit limit; with it the heap's ceiling (below) is at most 2 GiB, and a larger
-`--heap-limit` is refused. `run`, `test`, `serve` and `verify --fixpoint` take it, before the
-command or after it, `build` does not; it is off by default, and the macOS build does not know it.
+`--heap-limit` is refused, as is a `--heap-fixed` above 1 GiB. `run`, `test`, `serve` and `verify
+--fixpoint` take it, before the command or after it, `build` does not; it is off by default, and
+the macOS build does not know it.
 
 The heap sizes itself (ADR-032 E): it collects when the space the last collection left fills,
 and grows that space for a program that allocates fast, so that collections take about 2.5 % of

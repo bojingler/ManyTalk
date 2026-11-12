@@ -489,8 +489,9 @@ fn parse_heap_size(text: &str, what: &str, reserved: u64, below: &str) -> Result
 }
 
 /// The heap options that exclude each other (ADR-032 E.8), checked whichever comes second: a
-/// ceiling and a fixed heap together, and on Windows a ceiling above 2 GiB with
-/// `--zeroed-semispaces`, whose reservation stays 2 GiB a semispace (the review's N3).
+/// ceiling and a fixed heap together, and on Windows with `--zeroed-semispaces`, whose
+/// reservation stays 2 GiB a semispace (the review's N3), a ceiling above 2 GiB or a fixed heap
+/// above 1 GiB (its reservation twice it; WS-R1P.3's review, m3).
 fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
     if runtime.heap_limit_words.is_some() && runtime.heap_fixed_words.is_some() {
         return Err(
@@ -508,6 +509,18 @@ fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
         return Err(
             "`--heap-limit` above 2G with `--zeroed-semispaces`, whose reservation stays 2 GiB a \
              semispace (ADR-032 E.8)"
+                .to_string(),
+        );
+    }
+    #[cfg(windows)]
+    if runtime.zeroed_semispaces
+        && runtime
+            .heap_fixed_words
+            .is_some_and(|words| words > crate::session::ZEROED_CEILING_WORDS / 2)
+    {
+        return Err(
+            "`--heap-fixed` above 1G with `--zeroed-semispaces`, whose reservation stays 2 GiB a \
+             semispace, twice the fixed heap (ADR-032 E.8)"
                 .to_string(),
         );
     }
@@ -1819,6 +1832,58 @@ mod tests {
             }
             assert!(!runtime_of(command).zeroed_semispaces, "{command:?}");
         }
+        // ADR-032 E.8 (the review's N3, and WS-R1P.3's m3): with the switch a ceiling above 2 GiB
+        // and a fixed heap above 1 GiB are refused, whichever option comes first; at the cap they
+        // open, the reservation 2 GiB a semispace.
+        for words in [
+            &[
+                "--zeroed-semispaces",
+                "--heap-limit",
+                "3G",
+                "run",
+                "--eval",
+                "3",
+            ][..],
+            &[
+                "--heap-limit",
+                "3G",
+                "run",
+                "--eval",
+                "3",
+                "--zeroed-semispaces",
+            ],
+            &[
+                "--zeroed-semispaces",
+                "--heap-fixed",
+                "1025M",
+                "run",
+                "--eval",
+                "3",
+            ],
+            &[
+                "--heap-fixed",
+                "2G",
+                "run",
+                "--eval",
+                "3",
+                "--zeroed-semispaces",
+            ],
+        ] {
+            let error = parse(&args(words)).unwrap_err();
+            assert!(
+                error.contains("with `--zeroed-semispaces`"),
+                "{words:?}: {error}"
+            );
+        }
+        let limit = runtime_of(&["--zeroed-semispaces", "--heap-limit", "2G", "test"]);
+        assert_eq!(limit.heap_config().max_words, 1 << 28);
+        let fixed = runtime_of(&["--zeroed-semispaces", "--heap-fixed", "1G", "test"]);
+        let config = fixed.heap_config();
+        assert!(config.zeroed_semispaces);
+        assert_eq!(
+            (config.fixed_words, config.max_words),
+            (Some(1 << 27), 1 << 28)
+        );
         assert_eq!(
             parse(&args(&[
                 "build",

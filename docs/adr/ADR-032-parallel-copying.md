@@ -1523,3 +1523,23 @@ ahead; the default ceiling from `GlobalMemoryStatusEx`; `--zeroed-semispaces` at
 refusal of a larger `--heap-limit` with it; `copy_threads_wanted`'s 0 on the arm, to lift when the
 arm runs the job; `copy_bound`'s count of a parallel copy's tails. `lib.rs`'s
 `a_quiet_heap_shrinks_and_gives_its_pages_back` and `heap_limit.rs` are the tests to run there.
+
+**The review's three minor findings (an independent review of dffe8263, 2026-11-12), fixed.**
+
+- *m1, a panic in the work between rounds* left the task running, so the next collection's leader
+  and the heap's drop would have waited for ever: the task now runs under A.3's abort policy, its
+  own message naming the work between rounds (`background`'s `or_abort`: `gc_par::or_abort`'s
+  speaks of a copy's forwarded from-space); a child-process test reads the abort and the message.
+- *m2, the marks kept by the plan*: what each semispace had touched and given back was set when
+  the work was planned, so a cancelled touch left marks above what was done and the copy could
+  write given-back pages before a take-back. A task is now a list of steps — take back, touch,
+  give back —, each recording how far it got when it ends, done or cancelled; the next
+  collection's leader, after its cancellation and join, keeps the marks by those records, then by
+  what its copy and the mutators reached. The active semispace's given-back pages below the
+  threshold and its tails — which a copy past the expected extent wrote, and its mutators will
+  carve — are taken back first by the next task. A copy can still write a given-back page before
+  its take-back (a growth past the touch ahead); `madvise`'s pages keep what is stored after the
+  call, and the take-back follows between rounds.
+- *m3, `--zeroed-semispaces` with `--heap-fixed`* committed four times the fixed heap at once: a
+  fixed heap above 1 GiB is refused with the switch, as a ceiling above 2 GiB is, either option
+  first (a Windows-only CLI test).
