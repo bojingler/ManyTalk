@@ -1,11 +1,13 @@
 //! The collector's copy against its oracle (ADR-032 A.2, C.3, G.4; slice WS-R1P.1): the same heap
 //! built twice from one seed, collected once by the serial `Copier` (`HeapConfig::copy_threads` 0,
-//! compiled for the tests) and once by the parallel copy at 1, 4, 8 and 15 threads, its copy
-//! threads created with the heap; every collection copies the same objects and words, keeps the
-//! graph up to isomorphism, every ID, clears the same weak referents, ephemerons and references
-//! into a discarded chunk, and places the next collection at the same word. A workload that
-//! collects when its space fills falls at the same allocations at every count (C.3), and the
-//! stopped workers take the seats the copy offers (B.1).
+//! compiled for the tests) and once by the parallel copy at 1, 4, 8 and 15 threads — or the counts
+//! the test knob `MT_COPY_COUNTS` lists (slice WS-R1P.2) —, its copy threads created with the
+//! heap; every collection copies the same objects and words, keeps the graph up to isomorphism,
+//! every ID, clears the same weak referents, ephemerons and references into a discarded chunk, and
+//! places the next collection at the same word. A workload that collects when its space fills
+//! falls at the same allocations at every count (C.3), and the stopped workers take the seats the
+//! copy offers (B.1). Since slice WS-R1P.2 on every platform, Windows' reservation arm included,
+//! where each copying thread keeps its own view of the to-space (F item 4).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,8 +17,26 @@ use mt_core::{AttemptId, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 
 use crate::{AllocRequest, ClassRecord, GcStats, Heap, HeapConfig, RootSet};
 
-/// The thread counts G.4 names for the release machine.
-const COUNTS: [u32; 4] = [1, 4, 8, 15];
+/// The test knob that sets the thread counts (test code's own variable; the library reads none,
+/// ADR-032 A.6): a comma-separated list, such as G.4's `1,4,8,15,63,127` on the owner's machines.
+const COUNTS_KNOB: &str = "MT_COPY_COUNTS";
+
+/// The thread counts the tests copy at: G.4's for the release machine, 1, 4, 8 and 15, or the
+/// counts [`COUNTS_KNOB`] lists (slice WS-R1P.2: 63 and 127 on the owner's machines, G.4).
+fn counts() -> Vec<u32> {
+    let Ok(list) = std::env::var(COUNTS_KNOB) else {
+        return vec![1, 4, 8, 15];
+    };
+    let counts: Vec<u32> = list
+        .split(',')
+        .map(|n| match n.trim().parse() {
+            Ok(n) if (1..=crate::MAX_COPY_THREADS).contains(&n) => n,
+            _ => panic!("{COUNTS_KNOB}: {n:?} is not a thread count from 1 to 4096"),
+        })
+        .collect();
+    assert!(!counts.is_empty(), "{COUNTS_KNOB} lists no count");
+    counts
+}
 
 /// The oracle's setting: the serial copy for every copy of the heap.
 const ORACLE: u32 = 0;
@@ -329,7 +349,7 @@ fn the_parallel_copy_copies_what_the_oracle_copies_at_every_thread_count() {
     assert!(oracle[0].ephemerons_cleared > 0, "ephemerons are cleared");
     assert_eq!(graphs[0], graphs[1], "the oracle's copy is stable");
     assert!(ranges[0] > 0, "the kept label has chunks");
-    for threads in COUNTS {
+    for threads in counts() {
         let (done, par_graphs, par_ranges) = collect_twice(threads);
         assert_eq!(done, oracle, "{threads} threads: what the collections did");
         assert!(
@@ -417,7 +437,7 @@ fn workload_under(base: HeapConfig, threads: u32, steps: u64) -> Vec<(usize, Col
 fn collections_fall_at_the_same_allocations_at_every_thread_count() {
     let oracle = workload(ORACLE);
     assert!(oracle.len() >= 8, "the workload collects: {}", oracle.len());
-    for threads in COUNTS {
+    for threads in counts() {
         assert_eq!(workload(threads), oracle, "{threads} threads");
     }
 }
@@ -448,7 +468,7 @@ fn collections_fall_at_the_same_allocations_under_the_rule_and_the_fixed_heap() 
                 last.live
             );
         }
-        for threads in COUNTS {
+        for threads in counts() {
             assert_eq!(
                 workload_under(base, threads, steps),
                 oracle,
