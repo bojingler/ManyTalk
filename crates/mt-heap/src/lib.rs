@@ -111,19 +111,16 @@ mod background;
 pub mod census;
 mod classes;
 pub mod count_up;
-// ADR-032 A.2 (slice WS-R1P.1): the serial copy, the tests' oracle, compiled for the tests, the
-// measuring feature `copier-oracle` and Windows' reservation arm, whose shipped copy it stays until
-// slice WS-R1P.2.
-#[cfg(any(
-    test,
-    feature = "copier-oracle",
-    all(windows, not(feature = "zeroed-semispaces"))
-))]
+// ADR-032 A.2 (slices WS-R1P.1, WS-R1P.2): the serial copy, the tests' oracle, compiled for the
+// tests and the never-shipped feature `copier-oracle` alone: since slice WS-R1P.2 no shipped
+// build copies with it, Windows' reservation arm included (F item 4).
+#[cfg(any(test, feature = "copier-oracle"))]
 mod copier;
 pub mod ephemeron;
 mod gc;
-// ADR-032 G.4 (slice WS-R1P.1): the parallel copy against the oracle, `Copier`.
-#[cfg(all(test, any(not(windows), feature = "zeroed-semispaces")))]
+// ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
+// platform.
+#[cfg(test)]
 mod copy_tests;
 #[cfg(feature = "gc-census")]
 pub mod gc_census;

@@ -1,12 +1,19 @@
-//! **The serial copy, the collector's oracle** (ADR-032 A.2; slice WS-R1P.1): Cheney's copy over
-//! the chunk partition, the collector of every build before slice WS-R1P.1, kept for two uses. It
-//! is compiled for the tests (`cfg(test)`) and for the measuring feature `copier-oracle`, where
-//! `HeapConfig::copy_threads` 0 selects it for every copy of a heap — collections, the image's save
-//! and its load — as the oracle the collector's copy (`crate::gc_par`) is checked against: the
-//! words copied, the survivors' graph up to isomorphism, every ID, the weak referents and the
-//! ephemerons cleared (G.4). And it stays the shipped copy on Windows' reservation arm,
-//! `cfg(all(windows, not(feature = "zeroed-semispaces")))`, whose views are one thread's (ADR-027
-//! B.1 (ii)), until slice WS-R1P.2 ports the parallel copy there (ADR-032 F item 4).
+//! **The serial copy, the collector's oracle** (ADR-032 A.2; slices WS-R1P.1, WS-R1P.2): Cheney's
+//! copy over the chunk partition, the collector of every build before slice WS-R1P.1. It is
+//! compiled for the tests (`cfg(test)`) and for the never-shipped measuring feature
+//! `copier-oracle` alone, where `HeapConfig::copy_threads` 0 selects it for every copy of a heap —
+//! collections, the image's save and its load — as the oracle the collector's copy
+//! (`crate::gc_par`) is checked against: the words copied, the survivors' graph up to isomorphism,
+//! every ID, the weak referents and the ephemerons cleared (G.4). Windows' reservation arm,
+//! `cfg(all(windows, not(feature = "zeroed-semispaces")))`, shipped it until slice WS-R1P.2 ported
+//! the parallel copy there (ADR-032 F item 4); its code for the arm's views (ADR-027 B.1 (ii))
+//! stays, for the oracle in Windows' tests.
+//!
+//! **An older limit, no longer shipped** (WS-R1P.1's review, m3): without a heap limit this copy
+//! pays its chunks' tails from no budget, so many attempt labels open at a collection — about 300
+//! kept labels in a small reservation, a full copy chunk each — can run its to-space out of words,
+//! where the parallel copy pays every tail from the reservation's budget. Since slice WS-R1P.2 only
+//! the tests and the oracle build meet it.
 //!
 //! It runs on the leader alone and counts the words it copies, exactly as the parallel copy does
 //! (C.3), so the threshold, the TLAB size and the diagnostics read the same counts whichever copy
@@ -528,8 +535,7 @@ impl Copier<'_> {
 
 impl SharedHeap {
     /// [`SharedHeap::copy`]'s contract by the serial copy: the oracle in the tests and the
-    /// measuring feature `copier-oracle` (`HeapConfig::copy_threads` 0), the shipped copy on the
-    /// reservation's arm (ADR-032 A.2).
+    /// measuring feature `copier-oracle` (`HeapConfig::copy_threads` 0; ADR-032 A.2).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn copy_serial(
         &self,
