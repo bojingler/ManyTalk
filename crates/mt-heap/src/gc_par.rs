@@ -77,6 +77,7 @@
 // slice WS-R1P.2.
 #![cfg_attr(all(windows, not(feature = "zeroed-semispaces")), allow(dead_code))]
 
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -110,7 +111,10 @@ pub(crate) fn or_abort<R>(who: &str, f: impl FnOnce() -> R) -> R {
                 .copied()
                 .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("a panic without a message");
-            eprintln!(
+            // A write that cannot panic (the re-check's m8): `eprintln!` panics on a closed
+            // standard error, which would unwind out of here and bring the hang back.
+            let _ = writeln!(
+                std::io::stderr(),
                 "mt-heap: a parallel copy's {who} panicked: {message}; the from-space is partly \
                  forwarded and the copy's other threads wait for it, so the process aborts \
                  (ADR-032 A.3)"

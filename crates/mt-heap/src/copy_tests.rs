@@ -617,4 +617,36 @@ fn a_panic_inside_a_parallel_copy_aborts_the_process() {
             "{threads} threads: the message names the panic\n{stderr}"
         );
     }
+    // The re-check's m8: with the child's standard error closed — its pipe's reading end dropped
+    // before the child writes —, the abort's message fails to write and the process still aborts.
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "copy_tests::a_panic_inside_a_parallel_copy_aborts_the_process",
+            "--exact",
+            "--test-threads=1",
+        ])
+        .env(PANIC_PROBE, "4")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("with standard error closed the collection hung instead of aborting");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(!status.success(), "with standard error closed: {status:?}");
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(6),
+        "with standard error closed: aborted (SIGABRT)"
+    );
 }

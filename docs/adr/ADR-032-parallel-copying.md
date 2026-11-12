@@ -1322,9 +1322,10 @@ recorded here.
   stuck state) holding, and a seeded defect for each: `left` never reset and a hand-in after the
   count (both break the hand-in property), no exit (stuck), a registration by an add on a stale
   reading (a revived phase). Twelve seeded defects in all, each found.
-- *m2, a leader copying alone used the many-thread layout* (69 chunks against 5 on the kernel
-  image below the mark): a round's copy takes at most the leader, its stopped workers and the copy
-  threads it woke (`Heap::lead`), so a leader with no helper copies at one thread's chunk.
+- *m2, a leader copying alone used the many-thread layout* (69 chunks against 5 on the review's
+  synthetic heap below the mark): a round's copy takes at most the leader, its stopped workers and
+  the copy threads it woke (`Heap::lead`), so a leader with no helper copies at one thread's
+  chunk. The kernel image's chunk count was not re-checked after the fix.
 - *m3, the to-space could run out without a heap limit*: every copy now pays its chunks' tails
   from the budget the heap limit's copy had (the reservation less the from-space's carved words),
   so no interleaving of threads and labels carves past the reservation; anything else that fails
@@ -1345,4 +1346,7 @@ recorded here.
   unchanged; **a reading for WS-P9.1** (`idle` and `oversubscribed` rows, G.2).
 
 After the fixes: the oracle tests and `tests/properties.rs` at every count, 20 release runs of the
-oracle tests, the model check and `scripts/check.sh` pass (the hand-back's commit).
+oracle tests, the model check and `scripts/check.sh` pass (the hand-back's commit). The re-check
+added m8: the abort's message is written by a write that cannot panic (`eprintln!` panics on a
+closed standard error, which would unwind out of the abort and bring the hang back); the abort
+test also runs a child whose standard error is closed.
