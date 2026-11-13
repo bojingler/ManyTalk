@@ -129,15 +129,24 @@ functional items.
 
 ## 5. The order
 
-**The concurrent collector comes before the JIT, and its design round is the next round**, ahead of
-the JIT, Level 0 inside transactions, the platform round's LTO rows and M10. The owner asked the
-integrator to decide this (D82). Rounds start on the owner's word, so this is the order and not a
-start.
+**The collector comes before the JIT, and the zoning round comes before J0.** The concurrent
+collector's design round came first, as this section ordered (D82): its evidence chose parallel
+copying alone and parked the concurrent collector (D93), built as
+[ADR-032](adr/ADR-032-parallel-copying.md), whose release is 0.4.0. Zoning, a young zone with
+tenuring and an old zone the image seeds, is then measured before the JIT's design round, in
+[ADR-033](adr/ADR-033-zoning.md)'s evidence round (the owner, D99: "we should at least measure
+zoning to have a decision base and I think we need to do this before JIT as any decision on the GC
+will affect JIT."). The store barrier's contract is fixed before J1 and J0 takes it as an input; in
+shipped code its site stays a no-op until the owner decides on zoning (D101). The round reports
+each zone's and barrier's effect on §34.4's baseline, the comparison against the reference
+executor, and sets no target (D100). Rounds start on the owner's word, so this is the order and not
+a start.
 
-- **One engine to convert instead of three.** A concurrent collector fixes the barrier on reference
-  accesses, the allocation path, the use of the header's bits and how frames are scanned. A compiler
-  bakes all four into generated code on two architectures. Built first, the collector changes the
-  interpreter and the runtime alone, and the JIT compiles the final contract.
+- **One engine to convert instead of three.** Zoning fixes whether reference stores carry a
+  barrier, how the allocation path and the frames meet a minor collection, and where the header's
+  bits stay free. A compiler bakes all of that into generated code on two architectures. Decided
+  first, it changes the interpreter and the runtime alone, and the JIT compiles the final contract;
+  should zoning be left out, the JIT still compiles the store site, a no-op, through one helper.
 - **One re-baselining.** A barrier moves every mutator number and a JIT moves them again. In this
   order the tuning steps read once, after both. The other way the JIT's gains and every tuning
   reading would be taken twice.
@@ -151,29 +160,35 @@ start.
 What speaks against it, and how the plan contains it:
 
 - **An interpreter hides a barrier's cost.** ADR-002 read 2.2 to 2.4 % in dispatch-bound code and
-  +28 % in a tight loop. So R0 prices each candidate barrier as compiled code would pay it, on a
-  spike, and states the contract a JIT will inherit.
+  +28 % in a tight loop. So ADR-033 prices each candidate barrier as compiled code would pay it, on
+  the spike, on arm64 and x86-64, and states the contract a JIT will inherit.
 - **The JIT comes later**, and with it the numbers parked in section 4. That is accepted: they would
   have to be read again after the collector anyway.
-- **§29 does not ask for it.** A stop-the-world collector stays conformant, so R0 carries a go/no-go.
+- **§29 does not ask for it.** A stop-the-world collector stays conformant, so zoning's round ends
+  in a recommendation per sample and the owner's decision.
+
+The concurrent collector (R1 to R4 below) stays parked by D93, to be reopened if heaps grow well
+beyond the counted ones or the numbers tighten; under zones only full collections would need it
+(ADR-033 E.5).
 
 The rest follows from section 4. Level 0 inside transactions and the levers' re-measurement come
-after the JIT's first release. M10's features reach into frames and code, so R0 and J0 take them as
-obligations; with the invariant of section 3 a process that needs a bytecode-exact frame runs
-interpreted, so M10 follows the JIT's first release and its parcels supply the larger corpus the
-levers want. Windows' processor groups can go any time, given the Windows machine.
+after the JIT's first release. M10's features reach into frames and code, so the collector's rounds
+and J0 take them as obligations; with the invariant of section 3 a process that needs a
+bytecode-exact frame runs interpreted, so M10 follows the JIT's first release and its parcels
+supply the larger corpus the levers want. Windows' processor groups can go any time, given the
+Windows machine.
 
 ## 6. The steps
 
 | Step | What | Size |
 |---|---|---|
-| R0 | The design, [ADR-030](adr/ADR-030-concurrent-collector.md), and its evidence round E: what dies where, realistic heaps, the barrier and fault-cost spikes, a level-one prototype, the crossover in cores, and a stop rule | M to L |
-| R1 | Level one, on the owner's go | L |
-| R2 | Level two | L |
-| R3 | Transactions and Level 0 under it | L |
-| R4 | The default's decision, §34.4's baseline re-read, both platforms, the release | M |
-| J0 | The JIT's design round, a new ADR: measure where the time goes, a spike on the release machine, the invariants of section 3, the owner's questions and a go/no-go | M |
-| J1 | `Plain` on arm64 behind a flag, off by default, mixed with the interpreter; the differential oracle and the flag-off rows | L |
+| R0 | Done: the design, [ADR-030](adr/ADR-030-concurrent-collector.md) (parked, D84) and [ADR-030A](adr/ADR-030A-concurrent-marking.md) (parked, D93), and [ADR-031](adr/ADR-031-collector-evidence.md)'s evidence round, whose outcome was parallel copying alone (D93) | M to L |
+| R1P | [ADR-032](adr/ADR-032-parallel-copying.md)'s build: one collector copying in parallel in the same stop, the reference executor's collection points kept per seed, the heap rule under a ceiling, the count-up; its release, 0.4.0 | L |
+| RZ | [ADR-033](adr/ADR-033-zoning.md)'s zoning round, after 0.4.0: the store site shipped as a no-op with a test that no store bypasses it (WS-Z0), counts in measuring builds (WS-Z1), the barrier spike's rows on arm64 and x86-64 (WS-Z2), an image zone and then tenuring prototyped on a branch and read against §34.4's baseline (WS-Z3a, WS-Z3b, WS-Z3r), the outcome per sample (WS-Z4); then the owner's decision | M to L |
+| RZB | Zoning's build, only if the owner decides for it, planned then by an amendment of ADR-033; its release | about L |
+| R1 to R4 | The concurrent collector (level one, level two, transactions and Level 0 under it, the default's decision): parked by D93 | L each, if reopened |
+| J0 | The JIT's design round, a new ADR: measure where the time goes, a spike on the release machine, the invariants of section 3, ADR-033 B's store-site contract as an input, the owner's questions and a go/no-go | M |
+| J1 | `Plain` on arm64 behind a flag, off by default, mixed with the interpreter, every reference store emitted through the store site's one helper; the differential oracle and the flag-off rows | L |
 | J2 | Windows x86-64 | M to L |
 | J3 | Compiled code inside transactions, with their instrumentation | L |
 | J4 | The Level 0 modes, or the decision to leave attempts interpreted | M to L |
@@ -182,7 +197,8 @@ levers want. Windows' processor groups can go any time, given the Windows machin
 Sizes are first estimates, and each design round replaces them. After J5 come section 4's tuning
 steps.
 
-**The collector's questions for the owner** are ADR-030's open questions.
+**The collector's questions for the owner** are ADR-033's open questions now; ADR-030's and
+ADR-030A's are parked with their records.
 
 **J0's first question** is how much a compiler can remove. WS-P7.4's samples put the average plain
 step at about 23 ns on the release machine, against 0.6 ns for a bytecode of the barrier spike's
