@@ -1981,3 +1981,46 @@ alone) 82.6 against 42.1 MiB. A scratch copy that leaks the scratch heap instead
 read 86 and 43 MiB, so the scratch's own pages stay within their bound (about 44 MiB at 64M).
 The rest is the session's heap reusing the scratch's freed blocks, which `calloc` zeroes in full:
 the observation outside the slice above.
+
+*The footprint fixed* (2026-11-13 from 06:40; the integrator's ruling: the regression is this
+slice's, to be fixed without a new foreign function). Two freed blocks of the scratch heap were
+reused by the session's zeroed allocations, which macOS's `calloc` clears in full on reuse. The
+first was the semispaces. The second, found here, was the scratch heap's class table, a 40 MiB
+block of a million records that the image loader's own table took over. Built:
+
+- `count_up_held` answers the scratch heap's two semispace blocks apart from the heap object
+  (`SharedHeap::take_spaces`, once its handle is gone). Their pages are given back with the
+  existing `give_back` (`Space::give_back`: `MADV_FREE_REUSABLE` on macOS, `MADV_DONTNEED` on
+  Linux), and the blocks are held as a `HeldScratch`, which frees them when dropped. `count_up`
+  frees them at once; the pool's handover (`CopyPool::lend`) is unchanged.
+- **The order where the count-up and the session meet** (`RuntimeOptions::copy_setting`,
+  `Session::open_with`; the rustdoc of `count_up_held`): first the topology is read and the pool
+  placed. Then the count-up runs and ends with its scratch heap dropped, its blocks' pages given
+  back and the copy threads past the knee retired. Then the image's load makes the session's heap
+  under `lend`, its semispaces and the loader's from-space fresh allocations. Only then are the
+  held blocks freed (`CopySetting::scratch`).
+- The scratch heap's class table holds 8 records (`SharedHeap::try_with_copiers` takes the table),
+  so no 40 MiB block is freed at all.
+
+**The peak memory footprint on the release machine** (`/usr/bin/time -l`, `run --eval nil`,
+five rounds interleaved, medians, 06:42; the release build 4c73c249…):
+
+| | With the count-up | `MANYTALK_GC_THREADS=15` | Before this change, with the count-up |
+|---|---:|---:|---:|
+| No limit | 45.7 MiB | 42.2 MiB | 83.0 MiB |
+| `--heap-limit 64M` | 45.7 MiB | 42.1 MiB | 145.5 MiB (83.0 with the blocks held alone) |
+| `--heap-limit 32M` (`#memory`) | 42.3 MiB | 42.1 MiB | 82.6 MiB |
+
+The 3.5 MiB left is the count-up's own peak, its 20 MiB copy's two semispaces before the image
+loads. The count-up's time (20 starts, 06:42) was 10.95 ms median (10.62 to 11.60), against
+10.57 ms at 06:08: the give-back's 0.4 ms. The knee was 8 in 19 starts and 15 in 1, V₀ 143 KiB in
+19 starts. The whole start was 24.01 ms against 12.67 ms with the fixed count; it was 26.24 ms at
+06:08, so the load clears 2.2 ms less.
+
+*On the owner's Linux machine* the order changed the same way: `MADV_DONTNEED` at the count-up's
+end, the blocks unmapped after the load. glibc maps a block this large afresh and never clears it
+on reuse, so nothing was reused there. With the release build fd25349b… (20 starts, 06:43) the
+count-up took 32.77 ms median (28.91 to 37.11); the knee was 16 in 16 starts and 8 in 4. The
+whole start was 55.07 ms against 22.19 ms with `MANYTALK_GC_THREADS=16`. The maximum resident set
+was 96.6 against 40.2 MiB (five rounds): the count-up's own two semispaces of its 40 MiB copy
+beyond the L3 slice, before the image loads, as the bound of M1 allows.
