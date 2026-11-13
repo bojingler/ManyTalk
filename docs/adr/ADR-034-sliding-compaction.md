@@ -1,9 +1,10 @@
 # ADR-034: Sliding compaction: a parallel mark into a bitmap of live words, new addresses from prefix sums over regions and blocks, an in-place slide of the regions in dependency order with every reference rewritten in the same pass, one layout at any thread count; compaction where the copy cannot run, so that a ceiling no longer needs twice the live words
 
 Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
-at the end; defaults apply until the owner decides). Written by the owner's
-decision D102 on ADR-033's question 7, which builds sliding compaction whatever zoning's outcome,
-its interface with the zones being ADR-033 E.3. Documents only; no code changed. Date: 2026-11-13.
+at the end; its questions decided by the owner the same day, D104: all as recommended). Written
+by the owner's decision D102 on ADR-033's question 7, which builds sliding compaction whatever
+zoning's outcome, its interface with the zones being ADR-033 E.3. Documents only; no code changed.
+Date: 2026-11-13.
 Spec: §2.1, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -011, -019, -020, -023, -024, -027, -030,
 -030A, -031, -032, -033; roadmap decisions D86, D92, D93, D94, D99, D102, D103; [the engine
 plan](../engine-plan.md).
@@ -814,7 +815,15 @@ round's first release (WS-Z0).
   `MANYTALK_GC_COMPACT`), `docs/getting-started.md` (`--heap-limit`'s reach), `README.md` and
   `CHANGELOG.md` with each slice (WS-RC2; the integrator's files by their own rule).
 
-## Open questions (the owner's; defaults apply until decided)
+## Open questions (the owner's; decided on 2026-11-13 by D104, all as recommended)
+
+The owner, 2026-11-13: "I am fine with all recommendations. However, a question regarding the
+compactor: how is he supposed to split work to execute in parallel?" The integrator answered from
+A.2 to A.4 (a parallel mark on ADR-032's job; the summary by stripes of regions; the slide by
+regions in the order of their waits, a region waiting only for the few below it that its
+destination meets; both zones worked by every thread, the young copy inside the trace); E.2's
+`compact` row reads how far that pays, and question 1's alternative (a), the slide on one thread
+with the mark still parallel, stays open to the readings.
 
 1. **The algorithm** (A): a parallel mark on ADR-032's job into a bitmap of live words; new
    addresses from prefix sums over regions of 2 048 words and blocks of 64, no forwarding word; an
