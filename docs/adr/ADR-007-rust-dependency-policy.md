@@ -164,7 +164,8 @@ would write ourselves.
   small (D.8's fallback); elsewhere it advises nothing. `current_processor` reads the calling
   thread's processor from `/proc/thread-self/stat` as a file on Linux, for the copy threads' order
   around the leader (ADR-032 D.3's amendment), and answers `None` elsewhere: Windows' answer,
-  `GetCurrentProcessorNumberEx`, is not among the functions approved.
+  `GetCurrentProcessorNumberEx`, is not among the functions approved. `topology` no longer reads
+  macOS's `hw.perflevel0.physicalcpu` (the review's m3: nothing counted the performance cores).
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

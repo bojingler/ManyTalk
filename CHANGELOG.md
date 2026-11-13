@@ -166,9 +166,10 @@ from 0.1.0 on.
   64 KiB to find the smallest copy two threads do faster, then a copy beyond the machine's largest
   cache at 2, 4, 8 threads and on to the cores less one, within a budget of 100 ms (about 10 ms on
   the release machine and 32 ms on a 64-core Threadripper under Linux, where the scratch heap alone
-  takes huge pages), and keep the threads of the count past which more stop paying; each collection
-  then copies with one thread below that volume and with one thread per that volume of its last live
-  words above it, up to the count. Nothing is kept between starts.
+  takes huge pages; the scratch heap under the session's own ceiling, else D.6's fixed count), and
+  keep the threads of the count past which more stop paying; each collection then copies with one
+  thread below that volume and with one thread per that volume of its last live words above it, up
+  to the count. Nothing is kept between starts.
   `--gc-placement compact|spread|none` (and `MANYTALK_GC_PLACEMENT`) places the copy threads: pinned
   by L3 slice on Linux (no copy thread on the core of the thread that leads the count-up) and over
   both processor groups on Windows, at the performance cores' QoS class on macOS.
