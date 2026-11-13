@@ -32430,6 +32430,23 @@ each pause stays serial. It does not say:
   other machine ran it.
 - **Anything of a concurrent collector**: no barrier, no marker, no level one.
 
+## The collector's build on the release machine (ADR-032 G.1 to G.3, WS-P9.1)
+
+The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
+pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed. ADR-032 G.1 to G.3
+read the build (main 3cb70fee: one collector, the parallel copy; the heap rule under a ceiling;
+the count-up prelude at every start; the to-space touched ahead) on the release machine, beside
+its base, main 79938907 (D94, the last main before any build slice merged), in the same rounds.
+This section (slice WS-P9.1; ADR-032 H) reads; the tolerances, any floor or cap of the count-up
+and every verdict are the owner's (D95; ADR-031 L.2).
+
+**Counted (D92): rung 11's eight programs and rung 10's three heaps; the controls are not counted.**
+Recorded here before any reading of this section, and committed before its first hold. The counted
+samples are rung 11's S, T1 to T5, F and F1 and rung 10's churn over 128 MiB, 512 MiB and 1 GiB,
+each read on the build's binary under every condition of G.1's first bullet. Read in the same rounds
+and not counted: the base's binary (the control), rung 10's unchanged retained heaps and rung 11's
+base `run --eval nil`.
+
 ## Commands
 
 ```

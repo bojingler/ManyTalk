@@ -130,7 +130,34 @@
 //!   block's bytecode; its tables read rung 10 against both controls, the pause against what
 //!   survives over the loop's collections alone, and the copy against the controls'; the census
 //!   adds the named lines per sample and, with `--timed`, the stores a barrier sees per second and
-//!   what a whole-heap marker would face, as counts.
+//!   what a whole-heap marker would face, as counts. Since slice WS-P9.1 (ADR-032 G.1, question 5)
+//!   grids G10 and G11 read the collector's build on the counted samples, rung 10's churn
+//!   (`--grid g10`, `--samples churn,unchanged`, `--mibs`) and rung 11's eight programs (`--grid
+//!   g11`, `--programs`, `--classes`), under G.1's conditions (`--conds`: the build's default, the
+//!   count-up's choice; the parallel executor at 15 workers with the count-up and at 1, 4, 8 and
+//!   15 copy threads; the reference executor at 15 and at one; WS-P8.5's held heaps under
+//!   `--heap-fixed`) beside its base's binary in every round (`--control`, `--control-log`,
+//!   `--control-image`, `--control-corpus`), each binary over its own image and corpus; a counting
+//!   build's rung 10 adds `RuntimeDiagnostics copyThreads`' record after its readings. Every run
+//!   and collection is printed (`rawg10:`, `ctg10:`, `logg10:`, `rawg11:`, `logrung11:`,
+//!   `logg11:`); the slice's tools make the tables.
+//! - `prelude` (slice WS-P9.1; ADR-032 G.2, D.4, D96, D97, question 5): over `--starts N` starts,
+//!   the session's count-up as `RuntimeDiagnostics copyThreads` reports it (its time, knee, V₀,
+//!   why it ended, its steps and a collection's threads), `run --eval nil` with the count-up and
+//!   with `--gc-threads 15`, the base's (`--control`), and the bench's own count-up in a child of
+//!   the bench (`--prelude-child`: `mt_heap::count_up` placed as the session places it, the sweep's
+//!   medians beside; not the session's start).
+//! - `rule` (ADR-032 G.2, E.2 to E.5): the threshold and the share interval by interval over a
+//!   live set grown to 512 MiB, held and dropped, under `gc-log` at both executors, the resident
+//!   set sampled; and rung 1's large-buffer cells, where the floor does not bind, beside the base.
+//! - `shapes` (ADR-032 G.2, A.4, A.5): a long chain and its control, weak objects and ephemerons,
+//!   IDs and their control, a thousand open attempts and the same objects committed, one attempt's
+//!   large graph inside it and committed, each at the count-up's choice and 1, 4, 8 and 15 copy
+//!   threads (`--shapes` narrows them).
+//! - `idle` (ADR-032 G.2, B.4): idle `serve`s side by side on `--port 0` for `--idle-s` seconds,
+//!   the build counting up, at `--gc-threads 1`, and the base: processor time and threads.
+//! - `oversubscribed` (ADR-032 G.2, B.3, B.4): the `heap` doit's five collections over 256 MB at
+//!   15, 8 and the count-up's copy threads, with and without as many busy threads of the bench.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -147,8 +174,8 @@ use std::time::Instant;
 
 use mt_core::Oop;
 use support::image::{
-    Cli, Doit, SoakRun, executor, flags, rounds, selection_statements, soak_filters, soak_pass,
-    worker_counts,
+    Cli, Doit, SoakRun, executor, flags, integers, rounds, selection_statements, soak_filters,
+    soak_pass, worker_counts,
 };
 use support::{Args, Bracket, Bracketer, Section, f1, f2, f3, median, print_brackets};
 use tm_support::{ExecSession, Executors};
@@ -3827,6 +3854,26 @@ fn rung10_census_table(
 fn ladder(cli: &Cli, args: &Args) {
     // Rung 11's first part (slice WS-P8.0d): its own grids and programs, no doit.
     let grid = args.option("grid").unwrap_or("");
+    // Slice WS-P9.1 (ADR-032 G.1, question 5): grids G10 and G11, the build's conditions and its
+    // base's in every round.
+    if grid.split(',').any(|g| g == "g10" || g == "g11") {
+        let section = Section::start(
+            "the collector's build on the counted samples (ADR-032 G.1, question 5): rung 10's three heaps and rung 11's eight programs under the build's conditions, its base's binary the control",
+        );
+        let scratch = PathBuf::from(args.option("scratch").map_or_else(
+            || {
+                std::env::temp_dir()
+                    .join(format!("mt-ladder-{}", std::process::id()))
+                    .display()
+                    .to_string()
+            },
+            str::to_string,
+        ));
+        g1_grids(cli, args, &scratch);
+        let _ = std::fs::remove_dir_all(&scratch);
+        section.end();
+        return;
+    }
     if args.option("choose11").is_some_and(|v| v != "off")
         || grid.split(',').any(|g| g == "a11" || g == "b11")
     {
@@ -3988,13 +4035,30 @@ fn ladder(cli: &Cli, args: &Args) {
 
 fn main() {
     let args = Args::parse();
+    // G.2's `prelude` row runs the bench's own count-up in a child process of the bench.
+    if args.option("prelude-child").is_some() {
+        prelude_child();
+        return;
+    }
     support::header(
         "ADR-021 E.1: garbage collection against live heap, roots, workers and allocation (mt-conformance bench `gc_costs`)",
         &args,
     );
-    let image = ["heap", "rate", "serial", "burst", "soak", "ladder"]
-        .iter()
-        .any(|s| args.wants(s));
+    let image = [
+        "heap",
+        "rate",
+        "serial",
+        "burst",
+        "soak",
+        "ladder",
+        "prelude",
+        "rule",
+        "shapes",
+        "idle",
+        "oversubscribed",
+    ]
+    .iter()
+    .any(|s| args.wants(s));
     let cli = if image {
         Cli::locate(&args, "gc-costs-kernel.mtimage")
     } else {
@@ -4040,6 +4104,22 @@ fn main() {
         }
         if args.wants("ladder") {
             ladder(cli, &args);
+        }
+        // ADR-032 G.2's new rows (slice WS-P9.1).
+        if args.wants("prelude") {
+            prelude(cli, &args);
+        }
+        if args.wants("rule") {
+            rule(cli, &args);
+        }
+        if args.wants("shapes") {
+            shapes(cli, &args);
+        }
+        if args.wants("idle") {
+            idle(cli, &args);
+        }
+        if args.wants("oversubscribed") {
+            oversubscribed(cli, &args);
         }
     }
 }
@@ -5340,4 +5420,1795 @@ fn rung11(cli: &Cli, args: &Args, scratch: &Path) {
             rung11_census_tables(name, &rows, timed.as_ref());
         }
     }
+}
+
+// ------------------------------------------------------------------------------------------
+// The collector's build on the release machine (ADR-032 G.1, question 5; slice WS-P9.1): grids
+// G10 and G11 on the counted samples
+// ------------------------------------------------------------------------------------------
+
+/// A binary of grids G10 and G11 (ADR-032 G.1; slice WS-P9.1): the build — `--manytalk`,
+/// `--manytalk-log`, `--image`, `--corpus` — or its base, the control — `--control`,
+/// `--control-log`, `--control-image`, `--control-corpus` —, each over an image and a corpus of
+/// its own (the build's corpus has `RuntimeDiagnostics copyThreads`, whose primitive the base's
+/// binary lacks).
+struct G1Build {
+    name: &'static str,
+    manytalk: PathBuf,
+    log: Option<PathBuf>,
+    image: PathBuf,
+    corpus: PathBuf,
+}
+
+/// The builds of grids G10 and G11: the build and, with `--control`, its base.
+fn g1_builds(cli: &Cli, args: &Args) -> Vec<G1Build> {
+    let corpus = PathBuf::from(args.option("corpus").unwrap_or("corpus"));
+    let mut builds = vec![G1Build {
+        name: "build",
+        manytalk: cli.manytalk.clone(),
+        log: args.option("manytalk-log").map(PathBuf::from),
+        image: cli.image.clone(),
+        corpus: corpus.clone(),
+    }];
+    if let Some(control) = args.option("control") {
+        builds.push(G1Build {
+            name: "base",
+            manytalk: PathBuf::from(control),
+            log: args.option("control-log").map(PathBuf::from),
+            image: args
+                .option("control-image")
+                .map_or_else(|| cli.image.clone(), PathBuf::from),
+            corpus: args.option("control-corpus").map_or(corpus, PathBuf::from),
+        });
+    }
+    builds
+}
+
+/// The parallel executor's workers in grids G10 and G11: its default on the release machine.
+const G1_WORKERS: u32 = 15;
+
+/// A condition of grids G10 and G11 (ADR-032 G.1's first bullet, fixed before any reading): a
+/// build and its `run` options.
+#[derive(Clone, Debug)]
+struct G1Cond {
+    /// The condition's name in the lines (`default`, `par-8`, `base-ref`, …).
+    key: &'static str,
+    /// Index into the builds: 0 the build, 1 its base.
+    build: usize,
+    /// The parallel executor at [`G1_WORKERS`] workers; the reference executor otherwise.
+    parallel: bool,
+    /// `--gc-threads N`; `None` the build's default, the count-up (the base has no such option).
+    gc_threads: Option<u32>,
+    /// `MANYTALK_GC_EAGER=1` (the session's knob): the copy threads made with the heap, so that
+    /// the reference executor copies with them below the 32 MiB mark too (D.6's 15: the leader
+    /// and 14 copy threads; B.4 makes them after the first collection past the mark otherwise).
+    eager: bool,
+    /// Held at WS-P8.5's heap (rung 10, about 1.8 times the live set): `--heap-fixed` on the
+    /// build, `--heap-limit` (its hold) on the base.
+    held: bool,
+}
+
+impl G1Cond {
+    /// The options after the command's own.
+    fn flags(&self, limit_mib: Option<u64>) -> Vec<String> {
+        let mut f = Vec::new();
+        if self.parallel {
+            f.extend([
+                "--parallel".to_string(),
+                "--workers".to_string(),
+                G1_WORKERS.to_string(),
+            ]);
+        }
+        if let Some(n) = self.gc_threads {
+            f.extend(["--gc-threads".to_string(), n.to_string()]);
+        }
+        if let (true, Some(l)) = (self.held, limit_mib) {
+            let hold = if self.build == 0 {
+                "--heap-fixed"
+            } else {
+                "--heap-limit"
+            };
+            f.extend([hold.to_string(), format!("{l}M")]);
+        }
+        f
+    }
+
+    /// The environment the condition adds.
+    fn env(&self) -> Vec<(&'static str, &'static str)> {
+        if self.eager {
+            vec![("MANYTALK_GC_EAGER", "1")]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether the session counts up at its start (the build without `--gc-threads`).
+    fn counts_up(&self) -> bool {
+        self.build == 0 && self.gc_threads.is_none()
+    }
+}
+
+/// G.1's conditions (ADR-032 G.1, the brief of slice WS-P9.1): the build's default (the reference
+/// executor, the count-up's choice and the rule); the parallel executor at its default 15 workers
+/// with the count-up and at 1, 4, 8 and 15 copy threads; the reference executor at 15 copy
+/// threads (made with the heap) and at one (`--gc-threads 1`, the serial setting); WS-P8.5's held
+/// heaps under `--heap-fixed` at the count-up's choice, 8 and 15 copy threads; the base's binary
+/// at both executors and held, the control. `--conds a,b,…` narrows them.
+fn g1_conditions(args: &Args) -> Vec<G1Cond> {
+    let c = |key: &'static str, build: usize, parallel: bool, gc_threads, eager, held| G1Cond {
+        key,
+        build,
+        parallel,
+        gc_threads,
+        eager,
+        held,
+    };
+    let all = vec![
+        c("default", 0, false, None, false, false),
+        c("ref-15", 0, false, Some(15), true, false),
+        c("ref-1", 0, false, Some(1), false, false),
+        c("par", 0, true, None, false, false),
+        c("par-1", 0, true, Some(1), false, false),
+        c("par-4", 0, true, Some(4), false, false),
+        c("par-8", 0, true, Some(8), false, false),
+        c("par-15", 0, true, Some(15), false, false),
+        c("held", 0, true, None, false, true),
+        c("held-8", 0, true, Some(8), false, true),
+        c("held-15", 0, true, Some(15), false, true),
+        c("base-ref", 1, false, None, false, false),
+        c("base-par", 1, true, None, false, false),
+        c("base-held", 1, true, None, false, true),
+    ];
+    match args.option("conds") {
+        Some(list) => {
+            let keys: Vec<&str> = list.split(',').collect();
+            all.into_iter().filter(|c| keys.contains(&c.key)).collect()
+        }
+        None => all,
+    }
+}
+
+/// The record a counting-up build's doit adds to its answer (ADR-032 D.4, D.5; question 5):
+/// `RuntimeDiagnostics copyThreads`' knee, V₀ in words, the count-up's µs (−1 without one), why
+/// it ended (its index in `#(#knee #cores #budget #noBreakEven #oneCore #refused #memory)`, 0
+/// without one), the last collection's threads and offered threads, the observed collections,
+/// the last slowdown in per mille (−1 before one) and the mismatch (1 or 0).
+const G1_COPY_THREADS: &str = "([ :ct | { ct at: 1. ct at: 2. (ct at: 4) ifNil: [ -1 ]. \
+     #(#knee #cores #budget #noBreakEven #oneCore #refused #memory) indexOf: (ct at: 5). \
+     ct at: 7. ct at: 8. ct at: 9. (ct at: 10) ifNil: [ -1 ]. (ct at: 11) ifTrue: [ 1 ] ifFalse: [ 0 ] } ] \
+     value: RuntimeDiagnostics copyThreads)";
+
+/// The names of [`G1_COPY_THREADS`]' fields in the lines.
+const G1_COPY_THREADS_FIELDS: [&str; 9] = [
+    "knee",
+    "v0_words",
+    "countup_us",
+    "ended",
+    "last_threads",
+    "last_planned",
+    "observed",
+    "slowdown_permille",
+    "mismatch",
+];
+
+/// Rung 10's sample as WS-P8.0e wrote it ([`ladder_doit`], forked), and for a build that counts
+/// up the copy threads' record after its readings ([`G1_COPY_THREADS`]), read after the loop.
+fn g10_doit(cell: LadderCell, copy_threads: bool) -> String {
+    let doit = ladder_doit(cell, false);
+    if !copy_threads {
+        return doit;
+    }
+    let end = "c1 at: 5 }";
+    let at = doit.rfind(end).expect("rung 10's answer");
+    format!(
+        "{}c1 at: 5. {G1_COPY_THREADS} }}{}",
+        &doit[..at],
+        &doit[at + end.len()..]
+    )
+}
+
+/// Runs `doit` on `manytalk` with `flags` and `env` (and `MANYTALK_GC_LOG` naming `log`), and
+/// answers the integers it printed; a failed run fails the bench.
+fn g1_doit_run(
+    manytalk: &Path,
+    image: &Path,
+    flags: &[String],
+    env: &[(&str, &str)],
+    doit: &str,
+    log: Option<&Path>,
+) -> Vec<f64> {
+    let (mut run, warmed) = Doit::new(manytalk, doit);
+    run.command()
+        .arg("run")
+        .arg("--image")
+        .arg(image)
+        .args(flags)
+        .arg("--eval")
+        .arg(&warmed)
+        .env("MT_PAD", "x".repeat(support::inherited_pad()));
+    for (k, v) in env {
+        run.command().env(k, v);
+    }
+    if let Some(file) = log {
+        run.command().env("MANYTALK_GC_LOG", file);
+    }
+    let out = run.output().expect("manytalk runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let values = integers(text.lines().last().unwrap_or(""));
+    assert!(
+        out.status.success() && !values.is_empty(),
+        "{flags:?} {env:?} {doit}\nanswered: {text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    values
+}
+
+/// `name value` pairs of a doit's answer for the lines.
+fn g1_values(names: &[&str], values: &[f64]) -> String {
+    names
+        .iter()
+        .zip(values)
+        .map(|(n, v)| format!("{n} {v}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Grids G10 and G11 (ADR-032 G.1 and question 5; the brief of slice WS-P9.1, fixed before any
+/// reading). The section prints every run and every collection; the slice's tools make the
+/// tables from these lines (`rawg10:`, `logg10:`, `ctg10:`, `rawg11:`, `logrung11:`, `logg11:`).
+fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
+    let grid = args.option("grid").unwrap_or("");
+    let wants = |g: &str| grid.split(',').any(|n| n == g);
+    let builds = g1_builds(cli, args);
+    let conds: Vec<G1Cond> = g1_conditions(args)
+        .into_iter()
+        .filter(|c| c.build < builds.len())
+        .collect();
+    let log_runs: usize = args
+        .option("log-runs")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let mut br = Bracketer::from_args(args);
+    std::fs::create_dir_all(scratch).expect("the scratch directory");
+    println!(
+        "\nBuilds: {}. Conditions: {}. {} timed runs (`--runs-long` for the cells `--long` names), {log_runs} `gc-log` runs a cell and condition; the conditions' order reversed every other round.",
+        builds
+            .iter()
+            .map(|b| format!(
+                "{} {} (gc-log {}; image {}; corpus {})",
+                b.name,
+                b.manytalk.display(),
+                b.log
+                    .as_ref()
+                    .map_or("-".to_string(), |l| l.display().to_string()),
+                b.image.display(),
+                b.corpus.display()
+            ))
+            .collect::<Vec<_>>()
+            .join("; "),
+        conds
+            .iter()
+            .map(|c| format!(
+                "{} = {} {:?}{}",
+                c.key,
+                builds[c.build].name,
+                c.flags(Some(0)),
+                if c.eager { " MANYTALK_GC_EAGER=1" } else { "" }
+            ))
+            .collect::<Vec<_>>()
+            .join("; "),
+        args.runs
+    );
+    let mut brackets: LadderBrackets = Vec::new();
+    if wants("g10") {
+        g10(
+            &builds,
+            &conds,
+            args,
+            log_runs,
+            scratch,
+            &mut br,
+            &mut brackets,
+        );
+    }
+    if wants("g11") {
+        let conds: Vec<G1Cond> = conds.iter().filter(|c| !c.held).cloned().collect();
+        g11(
+            &builds,
+            &conds,
+            args,
+            log_runs,
+            scratch,
+            &mut br,
+            &mut brackets,
+        );
+    }
+    print_brackets(&brackets, &br);
+}
+
+/// Grid G10: rung 10's churn (and, with `--samples churn,unchanged`, its unchanged control) over
+/// 128 MiB, 512 MiB and 1 GiB, forked, under every condition; one warm-up run of each, the timed
+/// rounds (each cell's round over its conditions bracketed as one), then the `gc-log` runs.
+#[allow(clippy::too_many_arguments)]
+fn g10(
+    builds: &[G1Build],
+    conds: &[G1Cond],
+    args: &Args,
+    log_runs: usize,
+    scratch: &Path,
+    br: &mut Bracketer,
+    brackets: &mut LadderBrackets,
+) {
+    let mibs: Vec<u64> = args
+        .option("mibs")
+        .map(|l| l.split(',').filter_map(|w| w.parse().ok()).collect())
+        .unwrap_or_else(|| LADDER_RUNG10_HEAPS.iter().map(|(m, _)| *m).collect());
+    let samples: Vec<Rung10> = args
+        .option("samples")
+        .unwrap_or("churn")
+        .split(',')
+        .filter_map(|s| match s {
+            "churn" => Some(Rung10::Churn),
+            "unchanged" => Some(Rung10::Unchanged),
+            _ => None,
+        })
+        .collect();
+    let mut cells = Vec::new();
+    for &mib in &mibs {
+        for &sample in &samples {
+            cells.push(LadderCell {
+                bytes: LADDER_RUNG10_BYTES,
+                iterations: args.scaled(LADDER_RUNG10_ITERATIONS),
+                limit_mib: None,
+                form: LadderForm::Rung10 {
+                    sample,
+                    mib,
+                    forked: true,
+                },
+            });
+        }
+    }
+    let held_at = |cell: &LadderCell| -> Option<u64> {
+        let LadderForm::Rung10 { mib, .. } = cell.form else {
+            return None;
+        };
+        LADDER_RUNG10_LIMITS
+            .iter()
+            .find(|(m, _)| *m == mib)
+            .map(|(_, l)| l[0])
+    };
+    println!(
+        "\nGrid G10: {} cells: {}; held at {}.",
+        cells.len(),
+        cells
+            .iter()
+            .map(LadderCell::label)
+            .collect::<Vec<_>>()
+            .join("; "),
+        cells
+            .iter()
+            .map(|c| format!("{} MiB", held_at(c).unwrap_or(0)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let run = |cell: LadderCell, cond: &G1Cond, log: Option<&Path>| -> Vec<f64> {
+        let b = &builds[cond.build];
+        let binary = match log {
+            Some(_) => b.log.as_ref().expect("a gc-log binary"),
+            None => &b.manytalk,
+        };
+        g1_doit_run(
+            binary,
+            &b.image,
+            &cond.flags(held_at(&cell)),
+            &cond.env(),
+            &g10_doit(cell, cond.counts_up()),
+            log,
+        )
+    };
+    for &cell in &cells {
+        for cond in conds {
+            let _ = run(cell, cond, None);
+        }
+    }
+    br.forget();
+    let first = brackets.len();
+    for cell in &cells {
+        brackets.push((format!("{} | G10", cell.label()), Vec::new()));
+    }
+    for round in 0..args.runs {
+        for (c, &cell) in cells.iter().enumerate() {
+            let mut order: Vec<usize> = (0..conds.len()).collect();
+            if round % 2 == 1 {
+                order.reverse();
+            }
+            let (values, bracket) = br.run(|| {
+                order
+                    .iter()
+                    .map(|&i| {
+                        let started = Instant::now();
+                        let v = run(cell, &conds[i], None);
+                        (i, v, started.elapsed().as_secs_f64() * 1e3)
+                    })
+                    .collect::<Vec<_>>()
+            });
+            brackets[first + c].1.push(bracket);
+            for (i, v, wall) in values {
+                let run = LadderRun::from_values(&v);
+                let cond = &conds[i];
+                println!(
+                    "rawg10: {} | {} | {} | round {round} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} roots {} {} wall_ms {wall:.0} | bracket {}",
+                    cell.label(),
+                    cond.key,
+                    builds[cond.build].name,
+                    run.elapsed_ms,
+                    run.collections,
+                    run.pause_us,
+                    run.max_pause_us,
+                    run.live_words,
+                    run.roots,
+                    g1_values(&G1_COPY_THREADS_FIELDS, v.get(6..).unwrap_or(&[])),
+                    bracket.shown()
+                );
+            }
+        }
+    }
+    let file = scratch.join("g10.gclog");
+    for &cell in &cells {
+        for cond in conds {
+            if builds[cond.build].log.is_none() {
+                continue;
+            }
+            for r in 0..log_runs {
+                let _ = std::fs::remove_file(&file);
+                let v = run(cell, cond, Some(&file));
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let _ = std::fs::remove_file(&file);
+                println!(
+                    "ctg10: {} | {} | {} | run {r} | {}",
+                    cell.label(),
+                    cond.key,
+                    builds[cond.build].name,
+                    g1_values(&G1_COPY_THREADS_FIELDS, v.get(6..).unwrap_or(&[]))
+                );
+                for line in par_log_lines(&text) {
+                    println!(
+                        "logg10: {} | {} | {} | run {r} | {line}",
+                        cell.label(),
+                        cond.key,
+                        builds[cond.build].name
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The `gc-log` lines of `text` without their prefix, every field as the build wrote it.
+fn par_log_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix("gc-log: "))
+        .filter(|l| l.starts_with("n="))
+        .collect()
+}
+
+/// Runs rung 11's `program` on `binary` (the build's shipped or `gc-log` binary, over its image
+/// and corpus) under `cond`, with `MANYTALK_GC_LOG` naming `log`: its wall time in ms and its
+/// outcome.
+fn g11_run(
+    b: &G1Build,
+    binary: &Path,
+    program: &Program,
+    cond: &G1Cond,
+    log: Option<&Path>,
+) -> (f64, Outcome11) {
+    let mut c = std::process::Command::new(binary);
+    c.args(program.argv(&b.image, &b.corpus))
+        .args(cond.flags(None));
+    for (k, v) in cond.env() {
+        c.env(k, v);
+    }
+    if let Some(file) = log {
+        c.env("MANYTALK_GC_LOG", file);
+    }
+    let started = Instant::now();
+    let out = c.output().expect("manytalk runs");
+    let elapsed = started.elapsed().as_secs_f64() * 1e3;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    (elapsed, outcome11(out.status.code().unwrap_or(-1), &text))
+}
+
+/// Grid G11: rung 11's eight programs (S, T1 to T5 by `--classes`, F, F1; `--programs` narrows
+/// them) under every condition but the held ones: in every round each condition's base `run
+/// --eval nil` (bracketed together), then each program under each condition, each run bracketed;
+/// then the `gc-log` runs. `--long F/default,…` names the cells of `--runs-long` rounds.
+#[allow(clippy::too_many_arguments)]
+fn g11(
+    builds: &[G1Build],
+    conds: &[G1Cond],
+    args: &Args,
+    log_runs: usize,
+    scratch: &Path,
+    br: &mut Bracketer,
+    brackets: &mut LadderBrackets,
+) {
+    let classes: Vec<String> = args
+        .option("classes")
+        .map(|l| l.split(',').map(str::to_string).collect())
+        .unwrap_or_default();
+    let only: Option<Vec<String>> = args
+        .option("programs")
+        .map(|l| l.split(',').map(str::to_string).collect());
+    let mut programs = vec![Program::Suite];
+    programs.extend(
+        classes
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Program::Class(i + 1, c.clone())),
+    );
+    programs.extend([Program::Fixpoint, Program::FixpointPackage]);
+    programs.retain(|p| only.as_ref().is_none_or(|o| o.contains(&p.label())));
+    let long: Vec<String> = args
+        .option("long")
+        .map(|l| l.split(',').map(str::to_string).collect())
+        .unwrap_or_default();
+    let runs_long: usize = args
+        .option("runs-long")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let key = |p: &Program, c: &G1Cond| format!("{}/{}", p.label(), c.key);
+    let runs_of = |p: &Program, c: &G1Cond| {
+        if long.iter().any(|l| key(p, c).starts_with(l.as_str())) {
+            runs_long
+        } else {
+            args.runs
+        }
+    };
+    println!(
+        "\nGrid G11: programs {}; conditions {}.",
+        programs
+            .iter()
+            .map(Program::shown)
+            .collect::<Vec<_>>()
+            .join("; "),
+        conds.iter().map(|c| c.key).collect::<Vec<_>>().join(", ")
+    );
+    for cond in conds {
+        let b = &builds[cond.build];
+        let _ = g11_run(b, &b.manytalk, &Program::Base, cond, None);
+    }
+    br.forget();
+    let first = brackets.len();
+    brackets.push(("G11 bases".to_string(), Vec::new()));
+    let mut cells: Vec<(Program, usize)> = Vec::new();
+    for p in &programs {
+        for (i, cond) in conds.iter().enumerate() {
+            cells.push((p.clone(), i));
+            brackets.push((key(p, cond), Vec::new()));
+        }
+    }
+    let rounds = cells
+        .iter()
+        .map(|(p, i)| runs_of(p, &conds[*i]))
+        .max()
+        .unwrap_or(0);
+    for round in 0..rounds {
+        let mut order: Vec<usize> = (0..conds.len()).collect();
+        if round % 2 == 1 {
+            order.reverse();
+        }
+        let (values, bracket) = br.run(|| {
+            order
+                .iter()
+                .map(|&i| {
+                    let b = &builds[conds[i].build];
+                    (i, g11_run(b, &b.manytalk, &Program::Base, &conds[i], None))
+                })
+                .collect::<Vec<_>>()
+        });
+        brackets[first].1.push(bracket);
+        for (i, (ms, o)) in values {
+            println!(
+                "rawg11: base | {} | {} | round {round} | elapsed_ms {ms:.3} status {} | bracket {}",
+                conds[i].key,
+                builds[conds[i].build].name,
+                o.status,
+                bracket.shown()
+            );
+        }
+        for p in &programs {
+            for &i in &order {
+                let cond = &conds[i];
+                if round >= runs_of(p, cond) {
+                    continue;
+                }
+                let b = &builds[cond.build];
+                let ((ms, o), bracket) = br.run(|| g11_run(b, &b.manytalk, p, cond, None));
+                let at = cells
+                    .iter()
+                    .position(|(q, j)| q == p && *j == i)
+                    .expect("the cell");
+                brackets[first + 1 + at].1.push(bracket);
+                println!(
+                    "rawg11: {} | {} | {} | round {round} | elapsed_ms {ms:.3} status {} counts {} {} {} {} own_s {} | bracket {}",
+                    p.label(),
+                    cond.key,
+                    b.name,
+                    o.status,
+                    o.counts[0],
+                    o.counts[1],
+                    o.counts[2],
+                    o.counts[3],
+                    o.own_s,
+                    bracket.shown()
+                );
+                for name in &o.failing {
+                    println!(
+                        "failg11: {} | {} | {} | round {round} | {name}",
+                        p.label(),
+                        cond.key,
+                        b.name
+                    );
+                }
+            }
+        }
+    }
+    let file = scratch.join("g11.gclog");
+    for p in &programs {
+        for cond in conds {
+            let b = &builds[cond.build];
+            let Some(log) = &b.log else { continue };
+            for r in 0..log_runs {
+                let _ = std::fs::remove_file(&file);
+                let (ms, o) = g11_run(b, log, p, cond, Some(&file));
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let lines = par_log_lines(&text);
+                println!(
+                    "logrung11: {} | {} | {} | run {r} | elapsed_ms {ms:.3} status {} collections {} counts {} {} {} {}",
+                    p.label(),
+                    cond.key,
+                    b.name,
+                    o.status,
+                    lines.len(),
+                    o.counts[0],
+                    o.counts[1],
+                    o.counts[2],
+                    o.counts[3]
+                );
+                for line in lines {
+                    println!(
+                        "logg11: {} | {} | {} | run {r} | {line}",
+                        p.label(),
+                        cond.key,
+                        b.name
+                    );
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
+// ------------------------------------------------------------------------------------------
+// G.2's new rows (ADR-032 G.2; slice WS-P9.1): prelude, rule, shapes, idle and oversubscribed
+// ------------------------------------------------------------------------------------------
+
+/// Runs `binary` with `argv` and `env`: its wall time in ms, its standard output and error, and
+/// whether it exited 0.
+fn g2_command(binary: &Path, argv: &[String], env: &[(&str, &str)]) -> (f64, String, bool) {
+    let mut c = std::process::Command::new(binary);
+    c.args(argv);
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let started = Instant::now();
+    let out = c.output().expect("the command runs");
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    (ms, text, out.status.success())
+}
+
+/// The prelude's doit (G.2's `prelude` row): one requested collection of the image's heap after
+/// the count-up, then `RuntimeDiagnostics copyThreads`' knee, V₀ in words, the count-up's µs, why
+/// it ended (index into [`PRELUDE_ENDED`] less one), the collection's threads and offered threads,
+/// the steps' count and each step's threads, words and ns.
+const PRELUDE_DOIT: &str = "| ct | RuntimeDiagnostics collectGarbage. ct := RuntimeDiagnostics copyThreads. \
+     { ct at: 1. ct at: 2. (ct at: 4) ifNil: [ -1 ]. \
+       #(#knee #cores #budget #noBreakEven #oneCore #refused #memory) indexOf: (ct at: 5). \
+       ct at: 7. ct at: 8. (ct at: 6) size. ct at: 6 }";
+
+/// Why a count-up ended, by [`PRELUDE_DOIT`]'s index (0: no count-up).
+const PRELUDE_ENDED: [&str; 8] = [
+    "none",
+    "knee",
+    "cores",
+    "budget",
+    "noBreakEven",
+    "oneCore",
+    "refused",
+    "memory",
+];
+
+/// `--prelude-child 1` (G.2's `prelude` row; the integrator's ruling of 2026-11-13): **the bench's
+/// own count-up, run as the session runs it**, not the session's start — `mt_heap::count_up` once
+/// in this fresh process, on a pool placed as `RuntimeOptions::copy_setting` places it (the
+/// topology, `compact`: the QoS class on macOS), the cap the cores and the processors less one,
+/// D.6's count the fallback and the session's default ceiling, a quarter of the memory —; prints
+/// its time, knee, V₀, why it ended, the sweep's medians at one and two threads per size and the
+/// steps, which `RuntimeDiagnostics copyThreads` does not report whole.
+fn prelude_child() {
+    use mt_heap::count_up::{self, CountUpPlan};
+    let topology = mt_platform::topology();
+    let placement = mt_platform::ThreadPlacement::new(&topology, mt_platform::Placement::Compact);
+    let pool = mt_heap::CopyPool::new(Some(placement));
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cap = topology.cores().min(processors).saturating_sub(1).max(1);
+    let ceiling = mt_platform::physical_memory()
+        .map_or(4u64 << 30, |b| b / 4)
+        .clamp(1 << 20, mt_heap::SPACE_STRIDE / 2);
+    let plan = CountUpPlan {
+        fallback: processors.saturating_sub(1).clamp(1, 16),
+        ceiling_bytes: ceiling,
+        ..CountUpPlan::for_machine(cap, topology.cache_bytes)
+    };
+    let r = count_up::count_up(&pool, &plan);
+    let sweep: Vec<String> = r
+        .sweep
+        .iter()
+        .map(|(one, two)| format!("{}:{}:{}", one.words, one.nanos, two.nanos))
+        .collect();
+    let steps: Vec<String> = r
+        .steps
+        .iter()
+        .map(|s| format!("{}:{}:{}", s.threads, s.words, s.nanos))
+        .collect();
+    // Derived: the sweep's copies, each size's median at one and at two threads times its runs.
+    let sweep_ns: u64 = r
+        .sweep
+        .iter()
+        .map(|(a, b)| (a.nanos + b.nanos) * count_up::V0_RUNS as u64)
+        .sum();
+    let steps_ns: u64 = r.steps.iter().map(|s| s.nanos).sum();
+    println!(
+        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} | sweep {} | steps {}",
+        r.elapsed.as_micros(),
+        r.knee,
+        r.break_even_words,
+        r.ended.name(),
+        sweep.join(","),
+        steps.join(",")
+    );
+}
+
+/// The median and the range of `v`, `-` when empty.
+fn g2_spread(v: &[f64], digits: usize) -> String {
+    if v.is_empty() {
+        return "-".to_string();
+    }
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let q = |p: f64| quantile(&s, p);
+    format!(
+        "{:.d$} ({:.d$} to {:.d$}; 5 % and 95 % {:.d$}, {:.d$})",
+        median(&mut s.clone()),
+        s[0],
+        s[s.len() - 1],
+        q(0.05),
+        q(0.95),
+        d = digits
+    )
+}
+
+/// How often each value occurs, most first: `8 in 36, 15 in 4`.
+fn g2_counts<T: Ord + std::fmt::Display + Clone>(v: &[T]) -> String {
+    let mut m: std::collections::BTreeMap<T, usize> = std::collections::BTreeMap::new();
+    for x in v {
+        *m.entry(x.clone()).or_default() += 1;
+    }
+    let mut pairs: Vec<(T, usize)> = m.into_iter().collect();
+    pairs.sort_by_key(|p| std::cmp::Reverse(p.1));
+    pairs
+        .iter()
+        .map(|(x, n)| format!("{x} in {n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// G.2's `prelude` row (ADR-032 D.4, D96, D97; question 5): over `--starts N` starts (default 40),
+/// interleaved start by start in a rotating order, **the session's count-up** as
+/// `RuntimeDiagnostics copyThreads` reports it after one requested collection (its time, knee, V₀, why it ended, its
+/// steps, and the collection's threads), `run --eval nil` with the count-up and with
+/// `--gc-threads 15`, the base's `run --eval nil` (`--control`, `--control-image`), and **the
+/// bench's own count-up** in a child process of the bench ([`prelude_child`]: the sweep's medians,
+/// which the session does not report). Bracketed ten starts at a time.
+fn prelude(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "the count-up prelude (ADR-032 G.2 `prelude`, D.4, D96, D97, question 5): the session's count-up and the bench's own over many starts, and start-up with and without it",
+    );
+    let starts: usize = args
+        .option("starts")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if args.quick { 4 } else { 40 });
+    let me = std::env::current_exe().expect("the bench's own path");
+    let image = cli.image.display().to_string();
+    let control = args.option("control").map(PathBuf::from);
+    let control_image = args
+        .option("control-image")
+        .map_or_else(|| image.clone(), str::to_string);
+    let eval = |extra: &[&str], doit: &str, image: &str| -> Vec<String> {
+        let mut v = vec!["run".to_string(), "--image".to_string(), image.to_string()];
+        v.extend(extra.iter().map(|s| s.to_string()));
+        v.extend(["--eval".to_string(), doit.to_string()]);
+        v
+    };
+    let mut variants: Vec<(&str, PathBuf, Vec<String>)> = vec![
+        (
+            "copyThreads",
+            cli.manytalk.clone(),
+            eval(&[], PRELUDE_DOIT, &image),
+        ),
+        ("nil", cli.manytalk.clone(), eval(&[], "nil", &image)),
+        (
+            "nil-gc15",
+            cli.manytalk.clone(),
+            eval(&["--gc-threads", "15"], "nil", &image),
+        ),
+    ];
+    if let Some(c) = &control {
+        variants.push(("base-nil", c.clone(), eval(&[], "nil", &control_image)));
+    }
+    if args.option("child").is_none_or(|v| v != "off") {
+        variants.push((
+            "child",
+            me.clone(),
+            vec!["--prelude-child".to_string(), "1".to_string()],
+        ));
+    }
+    println!(
+        "\n{starts} starts, each running {} in a rotating order; the session's runs over {} and its image.",
+        variants
+            .iter()
+            .map(|(n, _, _)| *n)
+            .collect::<Vec<_>>()
+            .join(", "),
+        cli.manytalk.display()
+    );
+    let mut br = Bracketer::from_args(args);
+    let mut lines: Vec<(usize, &str, f64, String)> = Vec::new();
+    let mut brackets: Vec<Bracket> = Vec::new();
+    let chunk = 10;
+    for block in 0..starts.div_ceil(chunk) {
+        let (got, bracket) = br.run(|| {
+            let mut got = Vec::new();
+            for s in block * chunk..((block + 1) * chunk).min(starts) {
+                for k in 0..variants.len() {
+                    let (name, binary, argv) = &variants[(s + k) % variants.len()];
+                    let (ms, text, ok) = g2_command(binary, argv, &[]);
+                    assert!(ok, "{name}: {text}");
+                    got.push((s, *name, ms, text));
+                }
+            }
+            got
+        });
+        for (s, name, ms, text) in &got {
+            let shown = match *name {
+                "copyThreads" => {
+                    format!("values {:?}", integers(text.lines().last().unwrap_or("")))
+                }
+                "child" => text
+                    .lines()
+                    .find(|l| l.starts_with("prelude-child: "))
+                    .unwrap_or("")
+                    .to_string(),
+                _ => String::new(),
+            };
+            println!(
+                "rawprelude: start {s} | {name} | wall_ms {ms:.3} | {shown} | bracket {}",
+                bracket.shown()
+            );
+        }
+        brackets.push(bracket);
+        lines.extend(got);
+    }
+    // The session's count-up.
+    let ct: Vec<Vec<f64>> = lines
+        .iter()
+        .filter(|l| l.1 == "copyThreads")
+        .map(|l| integers(l.3.lines().last().unwrap_or("")))
+        .collect();
+    let knees: Vec<u64> = ct.iter().map(|v| v[0] as u64).collect();
+    let v0: Vec<u64> = ct.iter().map(|v| v[1] as u64).collect();
+    let cu_ms: Vec<f64> = ct.iter().map(|v| v[2] / 1e3).collect();
+    let ended: Vec<String> = ct
+        .iter()
+        .map(|v| PRELUDE_ENDED[(v[3] as usize).min(7)].to_string())
+        .collect();
+    let threads: Vec<String> = ct.iter().map(|v| format!("{}/{}", v[4], v[5])).collect();
+    let mut step_ms: std::collections::BTreeMap<u64, Vec<f64>> = std::collections::BTreeMap::new();
+    for v in &ct {
+        let n = v[6] as usize;
+        for s in 0..n {
+            if let Some(t) = v.get(7 + 3 * s..10 + 3 * s) {
+                step_ms.entry(t[0] as u64).or_default().push(t[2] / 1e6);
+            }
+        }
+    }
+    let wall =
+        |name: &str| -> Vec<f64> { lines.iter().filter(|l| l.1 == name).map(|l| l.2).collect() };
+    println!(
+        "\n**The session's count-up** (`RuntimeDiagnostics copyThreads` after one requested collection of the image's heap; {} starts):\n",
+        ct.len()
+    );
+    println!("| what | reading |");
+    println!("|---|---|");
+    println!(
+        "| the count-up's time, ms: median (range; 5 % and 95 %) | {} |",
+        g2_spread(&cu_ms, 2)
+    );
+    println!("| why it ended | {} |", g2_counts(&ended));
+    println!("| the knee | {} |", g2_counts(&knees));
+    println!("| V₀, words | {} |", g2_counts(&v0));
+    for (t, ms) in &step_ms {
+        println!(
+            "| the step of {t}, ms (copies read) | {} ({}) |",
+            g2_spread(ms, 2),
+            ms.len()
+        );
+    }
+    println!(
+        "| the requested collection's threads / offered | {} |",
+        g2_counts(&threads)
+    );
+    // The bench's own count-up.
+    let child: Vec<&str> = lines
+        .iter()
+        .filter(|l| l.1 == "child")
+        .filter_map(|l| l.3.lines().find(|x| x.starts_with("prelude-child: ")))
+        .collect();
+    if !child.is_empty() {
+        let field = |l: &str, key: &str| -> f64 {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            w.iter()
+                .position(|x| *x == key)
+                .and_then(|i| w.get(i + 1))
+                .and_then(|x| x.parse().ok())
+                .unwrap_or(f64::NAN)
+        };
+        let ms = |key: &str, scale: f64| -> Vec<f64> {
+            child.iter().map(|l| field(l, key) / scale).collect()
+        };
+        let knees: Vec<u64> = child.iter().map(|l| field(l, "knee") as u64).collect();
+        let v0: Vec<u64> = child.iter().map(|l| field(l, "v0_words") as u64).collect();
+        let ended: Vec<String> = child
+            .iter()
+            .map(|l| {
+                l.split_whitespace()
+                    .skip_while(|w| *w != "ended")
+                    .nth(1)
+                    .unwrap_or("?")
+                    .to_string()
+            })
+            .collect();
+        let mut sizes: std::collections::BTreeMap<u64, Vec<(f64, f64)>> =
+            std::collections::BTreeMap::new();
+        for l in &child {
+            if let Some(s) = l
+                .split(" | sweep ")
+                .nth(1)
+                .and_then(|r| r.split(" | ").next())
+            {
+                for item in s.split(',').filter(|x| !x.is_empty()) {
+                    let p: Vec<f64> = item.split(':').filter_map(|x| x.parse().ok()).collect();
+                    if p.len() == 3 {
+                        sizes.entry(p[0] as u64).or_default().push((p[1], p[2]));
+                    }
+                }
+            }
+        }
+        println!(
+            "\n**The bench's own count-up, run as the session runs it** (not the session's start: `mt_heap::count_up` in a fresh child process of the bench, placed `compact`; {} starts):\n",
+            child.len()
+        );
+        println!("| what | reading |");
+        println!("|---|---|");
+        println!(
+            "| its time, ms | {} |",
+            g2_spread(&ms("elapsed_us", 1e3), 2)
+        );
+        println!(
+            "| the sweep's copies, ms (derived: each size's medians × {} runs) | {} |",
+            mt_heap::count_up::V0_RUNS,
+            g2_spread(&ms("sweep_ns", 1e6), 2)
+        );
+        println!(
+            "| the steps' copies, ms | {} |",
+            g2_spread(&ms("steps_ns", 1e6), 2)
+        );
+        println!("| why it ended | {} |", g2_counts(&ended));
+        println!("| the knee | {} |", g2_counts(&knees));
+        println!("| V₀, words | {} |", g2_counts(&v0));
+        for (words, pairs) in &sizes {
+            let one: Vec<f64> = pairs.iter().map(|p| p.0 / 1e3).collect();
+            let two: Vec<f64> = pairs.iter().map(|p| p.1 / 1e3).collect();
+            let ratio: Vec<f64> = pairs.iter().map(|p| p.1 / p.0).collect();
+            println!(
+                "| the sweep at {words} words ({} KiB): one thread µs / two threads µs / two over one (sizes read) | {} / {} / {} ({}) |",
+                words * 8 / 1024,
+                g2_spread(&one, 1),
+                g2_spread(&two, 1),
+                g2_spread(&ratio, 3),
+                pairs.len()
+            );
+        }
+    }
+    println!(
+        "\n**Start-up** (`run --eval nil`, wall time from the process's start to its exit, ms):\n"
+    );
+    println!("| run | ms |");
+    println!("|---|---|");
+    for name in ["nil", "nil-gc15", "base-nil"] {
+        let w = wall(name);
+        if !w.is_empty() {
+            println!("| {name} | {} |", g2_spread(&w, 2));
+        }
+    }
+    let (mut a, mut b) = (wall("nil"), wall("nil-gc15"));
+    println!(
+        "| the count-up's cost to a start (median of `nil` less median of `nil-gc15`) | {:.2} |",
+        median(&mut a) - median(&mut b)
+    );
+    println!(
+        "\nThe section's brackets (ten starts each): {}.",
+        support::brackets_summary(&brackets)
+    );
+    section.end();
+}
+
+/// The `rule` row's sample (ADR-032 G.2 `rule`, E.2 to E.5): rung 1's loop of 1 024-byte buffers
+/// over `n` iterations, a live set grown by a page of 1 000 16-slot Arrays every `every`
+/// iterations up to iteration `grow` (to about 512 MiB), held to iteration `drop`, then dropped;
+/// every 256 iterations the collections are read, and each new one noted with its iteration, the
+/// count, the pauses so far (µs) and the ms since the loop began. Forked, as rung 10 is, so that
+/// `run`'s budget does not count its steps. Answers the pages left, the notes' count and the notes.
+fn rule_doit(n: u64, grow: u64, every: u64, drop: u64) -> String {
+    format!(
+        "(Task execute: [ | var pages log var last t0 var c | \
+         pages := OrderedCollection new. log := OrderedCollection new. \
+         last := (RuntimeDiagnostics collections) at: 1. t0 := SystemClock monotonicMillis. \
+         1 to: {n} do: [ :i | | b | \
+             b := ByteBuffer new: 1024. b at: 1 put: (i bitAnd: 255). \
+             (i <= {grow} and: [ i \\\\ {every} = 0 ]) ifTrue: [ | page | page := Array new: 1000. \
+                 1 to: 1000 do: [ :j | page at: j put: (Array basicNew: {LEAF_SLOTS}) ]. pages add: page ]. \
+             i = {drop} ifTrue: [ pages := OrderedCollection new ]. \
+             i \\\\ 256 = 0 ifTrue: [ c := RuntimeDiagnostics collections. \
+                 (c at: 1) = last ifFalse: [ last := c at: 1. \
+                     log add: {{ i. last. ((c at: 2) * 1000) rounded. SystemClock monotonicMillis - t0 }} ] ] ]. \
+         {{ pages size. log size. log asArray }} printString ]) value"
+    )
+}
+
+/// Runs `argv` on `binary` with `env`, sampling its resident set (`ps -o rss=`, KiB) every
+/// `every_ms` until it exits: its output, whether it exited 0, and the samples (ms since its
+/// start, KiB).
+fn g2_sampled(
+    binary: &Path,
+    argv: &[String],
+    env: &[(&str, &str)],
+    every_ms: u64,
+) -> (String, bool, Vec<(f64, f64)>) {
+    let mut c = std::process::Command::new(binary);
+    c.args(argv)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let started = Instant::now();
+    let child = c.spawn().expect("the command starts");
+    let pid = child.id().to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let mut samples = Vec::new();
+    let out = loop {
+        if let Ok(out) = rx.recv_timeout(std::time::Duration::from_millis(every_ms)) {
+            break out.expect("the command's output");
+        }
+        if let Ok(ps) = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid])
+            .output()
+            && let Ok(kib) = String::from_utf8_lossy(&ps.stdout).trim().parse::<f64>()
+        {
+            samples.push((started.elapsed().as_secs_f64() * 1e3, kib));
+        }
+    };
+    let _ = handle.join();
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    (text, out.status.success(), samples)
+}
+
+/// G.2's `rule` row (ADR-032 E.2 to E.5, G.2): (1) the threshold and the share interval by
+/// interval over [`rule_doit`]'s sample, under the measuring build `gc-log` (`--manytalk-log`; the
+/// base's `--control-log` beside, today's rule) at the reference executor (the rule on counts,
+/// E.7) and at 15 workers (on wall time), `--rule-runs` runs each (default 3), the resident set
+/// sampled every 100 ms; (2) rung 1's large-buffer cells, 65 536 B × 200 000 and 1 MiB × 20 000
+/// (grid A's, where the floor does not bind), at both executors, three timed runs and one `gc-log`
+/// run per build. Prints `rawrule:`, `logrule:`, `rssrule:`, `rawrule1:` and `logrule1:` lines.
+fn rule(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "the heap rule (ADR-032 G.2 `rule`, E.2 to E.5): the threshold and the share interval by interval over a live set grown, held and dropped, and rung 1's large-buffer cells",
+    );
+    let runs: usize = args
+        .option("rule-runs")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if args.quick { 1 } else { 3 });
+    let scale = |x: u64| args.scaled(x);
+    let doit = rule_doit(scale(8_000_000), scale(2_000_000), 536, scale(4_000_000));
+    let scratch = std::env::temp_dir().join(format!("mt-rule-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("the scratch directory");
+    let file = scratch.join("rule.gclog");
+    let mut builds: Vec<(&str, PathBuf, PathBuf, Option<PathBuf>)> = vec![(
+        "build",
+        args.option("manytalk-log")
+            .map_or_else(|| cli.manytalk.clone(), PathBuf::from),
+        cli.image.clone(),
+        args.option("manytalk-log").map(PathBuf::from),
+    )];
+    if let Some(c) = args.option("control-log") {
+        builds.push((
+            "base",
+            PathBuf::from(c),
+            args.option("control-image")
+                .map_or_else(|| cli.image.clone(), PathBuf::from),
+            Some(PathBuf::from(c)),
+        ));
+    }
+    let executors: [(&str, Vec<String>); 2] = [
+        ("reference", Vec::new()),
+        (
+            "15 workers",
+            vec![
+                "--parallel".to_string(),
+                "--workers".to_string(),
+                G1_WORKERS.to_string(),
+            ],
+        ),
+    ];
+    println!(
+        "\n(1) The sample grown, held and dropped: {runs} runs per build and executor, every collection from `gc-log`, the notes from the sample itself."
+    );
+    let mut br = Bracketer::from_args(args);
+    let mut brackets: LadderBrackets = Vec::new();
+    for (name, binary, image, log) in &builds {
+        for (exe, flags) in &executors {
+            let mut row = Vec::new();
+            for r in 0..runs {
+                let mut argv = vec![
+                    "run".to_string(),
+                    "--image".to_string(),
+                    image.display().to_string(),
+                ];
+                argv.extend(flags.iter().cloned());
+                argv.extend(["--eval".to_string(), doit.clone()]);
+                let _ = std::fs::remove_file(&file);
+                let env: Vec<(&str, &str)> = match log {
+                    Some(_) => vec![("MANYTALK_GC_LOG", file.to_str().expect("a path"))],
+                    None => Vec::new(),
+                };
+                let ((text, ok, samples), bracket) =
+                    br.run(|| g2_sampled(binary, &argv, &env, 100));
+                row.push(bracket);
+                assert!(ok, "the rule's sample: {text}");
+                let values = integers(text.lines().last().unwrap_or(""));
+                println!(
+                    "rawrule: {name} | {exe} | run {r} | values {values:?} | bracket {}",
+                    bracket.shown()
+                );
+                let log_text = std::fs::read_to_string(&file).unwrap_or_default();
+                for line in par_log_lines(&log_text) {
+                    println!("logrule: {name} | {exe} | run {r} | {line}");
+                }
+                let shown: Vec<String> = samples
+                    .iter()
+                    .map(|(t, k)| format!("{t:.0}:{k:.0}"))
+                    .collect();
+                println!("rssrule: {name} | {exe} | run {r} | {}", shown.join(","));
+            }
+            brackets.push((format!("rule's sample | {name} | {exe}"), row));
+        }
+    }
+    println!(
+        "\n(2) Rung 1's large-buffer cells (grid A's), the build's default against the base's today's rule."
+    );
+    let cells = [(65_536u64, 200_000u64), (1_048_576, 20_000)];
+    let shipped: Vec<(&str, PathBuf, PathBuf, Option<PathBuf>)> = {
+        let mut v = vec![(
+            "build",
+            cli.manytalk.clone(),
+            cli.image.clone(),
+            args.option("manytalk-log").map(PathBuf::from),
+        )];
+        if let Some(c) = args.option("control") {
+            v.push((
+                "base",
+                PathBuf::from(c),
+                args.option("control-image")
+                    .map_or_else(|| cli.image.clone(), PathBuf::from),
+                args.option("control-log").map(PathBuf::from),
+            ));
+        }
+        v
+    };
+    for (bytes, iterations) in cells {
+        let cell = LadderCell {
+            bytes,
+            iterations: args.scaled(iterations),
+            limit_mib: None,
+            form: LadderForm::Doit,
+        };
+        let text = ladder_doit(cell, false);
+        for (exe, flags) in &executors {
+            let mut row = Vec::new();
+            for r in 0..3 {
+                for (name, binary, image, _) in &shipped {
+                    let (v, bracket) =
+                        br.run(|| g1_doit_run(binary, image, flags, &[], &text, None));
+                    row.push(bracket);
+                    let run = LadderRun::from_values(&v);
+                    println!(
+                        "rawrule1: {} | {exe} | {name} | round {r} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} | bracket {}",
+                        cell.label(),
+                        run.elapsed_ms,
+                        run.collections,
+                        run.pause_us,
+                        run.max_pause_us,
+                        run.live_words,
+                        bracket.shown()
+                    );
+                }
+            }
+            brackets.push((format!("{} | {exe}", cell.label()), row));
+            for (name, _, image, log) in &shipped {
+                let Some(log) = log else { continue };
+                let _ = std::fs::remove_file(&file);
+                let _ = g1_doit_run(log, image, flags, &[], &text, Some(&file));
+                let log_text = std::fs::read_to_string(&file).unwrap_or_default();
+                for line in par_log_lines(&log_text) {
+                    println!(
+                        "logrule1: {} | {exe} | {name} | run 0 | {line}",
+                        cell.label()
+                    );
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    print_brackets(&brackets, &br);
+    section.end();
+}
+
+/// A shape of G.2's `shapes` row (ADR-032 A.5, A.4, G.2): its name, its temporaries, what builds
+/// it, what the timed collections are wrapped in, and what checks it after.
+struct Shape {
+    name: &'static str,
+    temps: String,
+    build: String,
+    check: String,
+    /// The build answers by itself: its timed collections run inside its own attempt (`TIMES`
+    /// in its text is their number).
+    own: bool,
+}
+
+/// The `shapes` row's heaps (the brief of slice WS-P9.1, fixed before any reading; the sizes a
+/// judgement): a chain of 4 000 000 two-slot Arrays (128 MiB, the copy's worst shape) and the same
+/// Arrays held by pages (its control); 200 000 `WeakArray`s of four slots, two referents alive,
+/// and 200 000 `Ephemeron`s, half their keys alive; 2 000 000 small objects each given an ID
+/// (`identityHash`) and the same objects without (its control); a thousand attempts open at the
+/// collections, each holding a hundred 16-slot Arrays at a gate, and the same Arrays after the
+/// attempts committed, held in their processes' frames at a second gate (its control); one
+/// attempt's graph of 128 MiB collected inside the attempt, and the same graph committed.
+fn shapes_list(scaled: impl Fn(u64) -> u64) -> Vec<Shape> {
+    let chain = scaled(4_000_000);
+    let pages = scaled(4_000);
+    let weak = scaled(200_000);
+    let ids = scaled(2_000);
+    let attempts = scaled(1_000).max(2);
+    let big = scaled(933);
+    let collect = "RuntimeDiagnostics collectGarbage.";
+    // A thousand attempts, each holding a hundred 16-slot Arrays at a gate inside its attempt,
+    // then, once the gate opens and it commits, the same Arrays in its frame at a second gate
+    // outside it (a process-owned object is not admissible in a `SharedStorage`).
+    let futures = format!(
+        "gate := SharedStorage size: 1 initial: false. gate2 := SharedStorage size: 1 initial: false. \
+         ready := SharedStorage size: {attempts} initial: false. done := SharedStorage size: {attempts} initial: false. \
+         fs := (1 to: {attempts}) collect: [ :i | [ | objs | ready at: i put: true. \
+             objs := Transaction atomic: [ | o | o := Array new: 100. \
+                 1 to: 100 do: [ :j | o at: j put: (Array new: {LEAF_SLOTS}) ]. \
+                 [ gate at: 1 ] whileFalse: [ Processor yield ]. o ]. \
+             done at: i put: true. [ gate2 at: 1 ] whileFalse: [ Processor yield ]. objs size ] future ]."
+    );
+    vec![
+        Shape {
+            name: "chain",
+            temps: "var head".to_string(),
+            build: format!(
+                "head := nil. 1 to: {chain} do: [ :i | | n | n := Array new: 2. n at: 1 put: head. head := n ]."
+            ),
+            check: "head size = 2 ifFalse: [ Error signal: 'chain' ].".to_string(),
+            own: false,
+        },
+        Shape {
+            name: "chain's control: pages",
+            temps: "pages".to_string(),
+            build: format!(
+                "pages := Array new: {pages}. 1 to: {pages} do: [ :p | | page | page := Array new: 1000. \
+                 1 to: 1000 do: [ :j | page at: j put: (Array new: 2) ]. pages at: p put: page ]."
+            ),
+            check: "pages size > 0 ifFalse: [ Error signal: 'pages' ].".to_string(),
+            own: false,
+        },
+        Shape {
+            name: "weak and ephemerons",
+            temps: "strong weaks ephs".to_string(),
+            build: format!(
+                "strong := Array new: {weak}. weaks := Array new: {weak}. ephs := Array new: {weak}. \
+                 1 to: {weak} do: [ :i | | w | strong at: i put: (Array new: 2). \
+                     w := WeakArray new: 4. w at: 1 put: (strong at: i). w at: 2 put: strong. \
+                     w at: 3 put: (Array new: 2). w at: 4 put: (Array new: 2). weaks at: i put: w. \
+                     ephs at: i put: (Ephemeron key: (i odd ifTrue: [ strong at: i ] ifFalse: [ Array new: 2 ]) \
+                         value: (Array new: 2)) ]."
+            ),
+            check: "(weaks at: 1) size = 4 ifFalse: [ Error signal: 'weak' ].".to_string(),
+            own: false,
+        },
+        Shape {
+            name: "IDs",
+            temps: "pages".to_string(),
+            build: format!(
+                "pages := Array new: {ids}. 1 to: {ids} do: [ :p | | page | page := Array new: 1000. \
+                 1 to: 1000 do: [ :j | page at: j put: (Array new: 2). (page at: j) identityHash ]. \
+                 pages at: p put: page ]."
+            ),
+            check: "pages size > 0 ifFalse: [ Error signal: 'ids' ].".to_string(),
+            own: false,
+        },
+        Shape {
+            name: "IDs' control: no ID",
+            temps: "pages".to_string(),
+            build: format!(
+                "pages := Array new: {ids}. 1 to: {ids} do: [ :p | | page | page := Array new: 1000. \
+                 1 to: 1000 do: [ :j | page at: j put: (Array new: 2) ]. pages at: p put: page ]."
+            ),
+            check: "pages size > 0 ifFalse: [ Error signal: 'ids' ].".to_string(),
+            own: false,
+        },
+        Shape {
+            name: "attempts open",
+            temps: "gate gate2 ready done fs".to_string(),
+            build: format!(
+                "{futures} \
+                 [ (1 to: {attempts}) allSatisfy: [ :i | ready at: i ] ] whileFalse: [ Processor yield ]. \
+                 1 to: 1000 do: [ :k | Processor yield ]."
+            ),
+            check: "gate at: 1 put: true. gate2 at: 1 put: true. fs do: [ :f | f value ]."
+                .to_string(),
+            own: false,
+        },
+        Shape {
+            name: "attempts' control: committed",
+            temps: "gate gate2 ready done fs".to_string(),
+            build: format!(
+                "{futures} \
+                 [ (1 to: {attempts}) allSatisfy: [ :i | ready at: i ] ] whileFalse: [ Processor yield ]. \
+                 gate at: 1 put: true. \
+                 [ (1 to: {attempts}) allSatisfy: [ :i | done at: i ] ] whileFalse: [ Processor yield ]. \
+                 1 to: 1000 do: [ :k | Processor yield ]."
+            ),
+            check: "gate2 at: 1 put: true. fs do: [ :f | f value ].".to_string(),
+            own: false,
+        },
+        Shape {
+            name: "one attempt's graph, inside",
+            temps: String::new(),
+            build: format!(
+                "Transaction atomic: [ | pages times | pages := Array new: {big}. \
+                     1 to: {big} do: [ :p | | page | page := Array new: 1000. \
+                         1 to: 1000 do: [ :j | page at: j put: (Array basicNew: {LEAF_SLOTS}) ]. pages at: p put: page ]. \
+                     times := OrderedCollection new. {collect} \
+                     1 to: TIMES do: [ :k | | c0 c1 | c0 := RuntimeDiagnostics collections. {collect} \
+                         c1 := RuntimeDiagnostics collections. \
+                         times add: (((c1 at: 2) - (c0 at: 2)) * 1000) rounded ]. \
+                     pages size > 0 ifFalse: [ Error signal: 'graph' ]. \
+                     {{ (RuntimeDiagnostics collections) at: 4. times asArray }} printString ]"
+            ),
+            check: String::new(),
+            own: true,
+        },
+        Shape {
+            name: "one attempt's graph, committed",
+            temps: "pages".to_string(),
+            build: format!(
+                "pages := Transaction atomic: [ | p | p := Array new: {big}. \
+                     1 to: {big} do: [ :q | | page | page := Array new: 1000. \
+                         1 to: 1000 do: [ :j | page at: j put: (Array basicNew: {LEAF_SLOTS}) ]. p at: q put: page ]. \
+                     p ]."
+            ),
+            check: "pages size > 0 ifFalse: [ Error signal: 'graph' ].".to_string(),
+            own: false,
+        },
+    ]
+}
+
+/// The doit of a shape: built, one settling collection, then `times` requested collections, each
+/// timed by `RuntimeDiagnostics collections` (µs); forked, so that `run`'s budget does not count
+/// the build's steps. Answers the last live words and each pause. A shape whose build answers by
+/// itself (`^`, the collections inside its attempt) is that answer.
+fn shape_doit(s: &Shape, times: u64) -> String {
+    if s.own {
+        return format!(
+            "(Task execute: [ {} ]) value",
+            s.build.replace("TIMES", &times.to_string())
+        );
+    }
+    format!(
+        "(Task execute: [ | {} var c0 var c1 times | {} RuntimeDiagnostics collectGarbage. \
+         times := OrderedCollection new. \
+         1 to: {times} do: [ :k | c0 := RuntimeDiagnostics collections. RuntimeDiagnostics collectGarbage. \
+             c1 := RuntimeDiagnostics collections. times add: (((c1 at: 2) - (c0 at: 2)) * 1000) rounded ]. \
+         {} {{ c1 at: 4. times asArray }} printString ]) value",
+        s.temps, s.build, s.check
+    )
+}
+
+/// G.2's `shapes` row (ADR-032 A.5, A.4, G.2): each shape of [`shapes_list`] (`--shapes` narrows
+/// them by a prefix of their names) under the reference executor with the count-up's choice and
+/// at `--gc-threads` 1, 4, 8 and 15, the copy threads made with the heap (`MANYTALK_GC_EAGER=1`,
+/// so that a heap below the 32 MiB mark copies with them too): three timed runs of five
+/// collections each, and one `gc-log` run for the serial steps. Prints `rawshape:` and
+/// `logshape:` lines and a table of the pauses.
+fn shapes(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "the copy's shapes (ADR-032 G.2 `shapes`, A.4, A.5): a long chain, weak objects and ephemerons, IDs, a thousand open attempts and one attempt's large graph, against their controls, at 1 to 15 copy threads",
+    );
+    let times = 5;
+    let only: Option<Vec<String>> = args
+        .option("shapes")
+        .map(|l| l.split(',').map(str::to_string).collect());
+    let list: Vec<Shape> = shapes_list(|x| args.scaled(x))
+        .into_iter()
+        .filter(|s| {
+            only.as_ref()
+                .is_none_or(|o| o.iter().any(|p| s.name.starts_with(p.as_str())))
+        })
+        .collect();
+    let counts: Vec<Option<u32>> = vec![None, Some(1), Some(4), Some(8), Some(15)];
+    let log = args.option("manytalk-log").map(PathBuf::from);
+    let scratch = std::env::temp_dir().join(format!("mt-shapes-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("the scratch directory");
+    let file = scratch.join("shape.gclog");
+    let mut br = Bracketer::from_args(args);
+    let mut brackets: LadderBrackets = Vec::new();
+    let mut table: Vec<(String, String, Vec<f64>)> = Vec::new();
+    for s in &list {
+        let doit = shape_doit(s, times);
+        for &k in &counts {
+            let mut flags = Vec::new();
+            let mut env: Vec<(&str, &str)> = Vec::new();
+            let shown = match k {
+                Some(n) => {
+                    flags.extend(["--gc-threads".to_string(), n.to_string()]);
+                    env.push(("MANYTALK_GC_EAGER", "1"));
+                    format!("{n} threads")
+                }
+                None => "the count-up's choice".to_string(),
+            };
+            let _ = g1_doit_run(&cli.manytalk, &cli.image, &flags, &env, &doit, None);
+            br.forget();
+            let mut row = Vec::new();
+            let mut pauses = Vec::new();
+            for r in 0..3 {
+                let (v, bracket) =
+                    br.run(|| g1_doit_run(&cli.manytalk, &cli.image, &flags, &env, &doit, None));
+                row.push(bracket);
+                println!(
+                    "rawshape: {} | {shown} | run {r} | live_words {} pauses_us {:?} | bracket {}",
+                    s.name,
+                    v[0],
+                    &v[1..],
+                    bracket.shown()
+                );
+                pauses.extend(v[1..].iter().map(|us| us / 1e3));
+            }
+            brackets.push((format!("{} | {shown}", s.name), row));
+            table.push((s.name.to_string(), shown.clone(), pauses));
+            if let Some(log) = &log {
+                let _ = std::fs::remove_file(&file);
+                let _ = g1_doit_run(log, &cli.image, &flags, &env, &doit, Some(&file));
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                for line in par_log_lines(&text) {
+                    println!("logshape: {} | {shown} | run 0 | {line}", s.name);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!(
+        "\n**The shapes' pauses** (the timed runs' requested collections, ms: median (range)):\n"
+    );
+    println!("| shape | copy threads | pause, ms |");
+    println!("|---|---|---|");
+    for (name, shown, pauses) in &table {
+        println!("| {name} | {shown} | {} |", g2_spread(pauses, 2));
+    }
+    print_brackets(&brackets, &br);
+    section.end();
+}
+
+/// The processor time `ps` reports for `pid`, s (`[[dd-]hh:]mm:ss.cc`); NaN where none.
+fn g2_cpu_seconds(pid: u32) -> f64 {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return f64::NAN;
+    };
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (days, rest) = match text.split_once('-') {
+        Some((d, r)) => (d.parse::<f64>().unwrap_or(0.0), r.to_string()),
+        None => (0.0, text),
+    };
+    let parts: Vec<f64> = rest.split(':').filter_map(|p| p.parse().ok()).collect();
+    let secs = parts.iter().fold(0.0, |acc, p| acc * 60.0 + p);
+    if parts.is_empty() {
+        f64::NAN
+    } else {
+        days * 86_400.0 + secs
+    }
+}
+
+/// The threads of `pid` (`ps -M`'s lines less its header); NaN where none.
+fn g2_threads(pid: u32) -> f64 {
+    std::process::Command::new("ps")
+        .args(["-M", "-p", &pid.to_string()])
+        .output()
+        .map_or(f64::NAN, |o| {
+            String::from_utf8_lossy(&o.stdout).lines().count() as f64 - 1.0
+        })
+}
+
+/// G.2's `idle` row (ADR-032 B.4, G.2; WS-R1P.1's review m7): idle `serve`s on `--port 0`, side by
+/// side — the build with its count-up (its copy threads parked), the build at `--gc-threads 1` and
+/// the base (`--control`, `--control-image`) —, each started, its ready line awaited (never
+/// printed: it carries the session's token), then its processor time and threads read, `--idle-s`
+/// seconds left idle (default 60), read again, and stopped by a `stop` line on its standard input
+/// (its exact pid killed if it does not end within 10 s); `--idle-runs` rounds (default 2).
+fn idle(cli: &Cli, args: &Args) {
+    use std::io::{BufRead, Write};
+    let section = Section::start(
+        "an idle server (ADR-032 G.2 `idle`, B.4): its processor time over a minute with the copy threads parked",
+    );
+    let seconds: u64 = args
+        .option("idle-s")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if args.quick { 5 } else { 60 });
+    let rounds: usize = args
+        .option("idle-runs")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    let mut servers: Vec<(&str, PathBuf, Vec<String>)> = vec![
+        (
+            "build, the count-up",
+            cli.manytalk.clone(),
+            vec![
+                "serve".into(),
+                "--image".into(),
+                cli.image.display().to_string(),
+                "--port".into(),
+                "0".into(),
+            ],
+        ),
+        (
+            "build, --gc-threads 1",
+            cli.manytalk.clone(),
+            vec![
+                "serve".into(),
+                "--image".into(),
+                cli.image.display().to_string(),
+                "--port".into(),
+                "0".into(),
+                "--gc-threads".into(),
+                "1".into(),
+            ],
+        ),
+    ];
+    if let Some(c) = args.option("control") {
+        let image = args
+            .option("control-image")
+            .map_or_else(|| cli.image.display().to_string(), str::to_string);
+        servers.push((
+            "base",
+            PathBuf::from(c),
+            vec![
+                "serve".into(),
+                "--image".into(),
+                image,
+                "--port".into(),
+                "0".into(),
+            ],
+        ));
+    }
+    let mut rows: Vec<(String, Vec<f64>, Vec<f64>)> = servers
+        .iter()
+        .map(|(n, _, _)| (n.to_string(), Vec::new(), Vec::new()))
+        .collect();
+    for round in 0..rounds {
+        let mut running = Vec::new();
+        for (name, binary, argv) in &servers {
+            let mut child = std::process::Command::new(binary)
+                .args(argv)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("serve starts");
+            let stdout = child.stdout.take().expect("its output");
+            let mut reader = std::io::BufReader::new(stdout);
+            let mut line = String::new();
+            let mut ready = false;
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                if line.starts_with("serving ") {
+                    ready = true;
+                    break;
+                }
+                line.clear();
+            }
+            assert!(ready, "{name}: serve printed no ready line");
+            running.push((name, child, reader));
+        }
+        let before: Vec<(f64, f64)> = running
+            .iter()
+            .map(|(_, c, _)| (g2_cpu_seconds(c.id()), g2_threads(c.id())))
+            .collect();
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
+        let after: Vec<(f64, f64)> = running
+            .iter()
+            .map(|(_, c, _)| (g2_cpu_seconds(c.id()), g2_threads(c.id())))
+            .collect();
+        for (k, (name, mut child, _reader)) in running.into_iter().enumerate() {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all(b"stop\n");
+            }
+            let started = Instant::now();
+            let mut stopped = false;
+            while started.elapsed().as_secs() < 10 {
+                if child.try_wait().ok().flatten().is_some() {
+                    stopped = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if !stopped {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let cpu = after[k].0 - before[k].0;
+            rows[k].1.push(cpu * 1e3);
+            rows[k].2.push(after[k].1);
+            println!(
+                "rawidle: {name} | round {round} | cpu_s before {} after {} | threads before {} after {} | idle_s {seconds} | stopped {}",
+                before[k].0,
+                after[k].0,
+                before[k].1,
+                after[k].1,
+                if stopped {
+                    "by its stop line"
+                } else {
+                    "killed by pid"
+                }
+            );
+        }
+    }
+    println!("\n**Idle servers** ({rounds} rounds of {seconds} s, side by side):\n");
+    println!("| server | processor time over the idle period, ms: median (range) | threads |");
+    println!("|---|---|---|");
+    for (name, cpu, threads) in &rows {
+        println!(
+            "| {name} | {} | {} |",
+            g2_spread(cpu, 0),
+            g2_spread(threads, 0)
+        );
+    }
+    section.end();
+}
+
+/// G.2's `oversubscribed` row (ADR-032 B.3, B.4, G.2): the `heap` section's doit over 256 MB of
+/// small objects, five requested collections, under the reference executor at `--gc-threads` 15
+/// and 8 (the copy threads made with the heap) and at the count-up's choice, each with no busy
+/// thread and with as many busy threads of this bench as the count (15 at the count-up's choice),
+/// spinning at the system's default priority for the run's length: three timed runs and one
+/// `gc-log` run (each collection's threads and the busiest and idlest thread's words).
+fn oversubscribed(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "copy threads oversubscribed (ADR-032 G.2 `oversubscribed`, B.3, B.4): k copy threads while k busy threads run",
+    );
+    let pages = args.scaled(1_780);
+    let doit = heap_doit(pages, 5, true);
+    let log = args.option("manytalk-log").map(PathBuf::from);
+    let scratch = std::env::temp_dir().join(format!("mt-over-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("the scratch directory");
+    let file = scratch.join("over.gclog");
+    let mut br = Bracketer::from_args(args);
+    let mut brackets: LadderBrackets = Vec::new();
+    let mut table = Vec::new();
+    for k in [Some(15u32), Some(8), None] {
+        let (flags, env, shown): (Vec<String>, Vec<(&str, &str)>, String) = match k {
+            Some(n) => (
+                vec!["--gc-threads".to_string(), n.to_string()],
+                vec![("MANYTALK_GC_EAGER", "1")],
+                format!("{n} threads"),
+            ),
+            None => (Vec::new(), Vec::new(), "the count-up's choice".to_string()),
+        };
+        for busy in [0usize, k.unwrap_or(15) as usize] {
+            let run_with_busy = |binary: &Path, log_file: Option<&Path>| -> Vec<f64> {
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let spinners: Vec<_> = (0..busy)
+                    .map(|_| {
+                        let stop = stop.clone();
+                        std::thread::spawn(move || {
+                            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                                std::hint::spin_loop();
+                            }
+                        })
+                    })
+                    .collect();
+                let v = g1_doit_run(binary, &cli.image, &flags, &env, &doit, log_file);
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                for s in spinners {
+                    let _ = s.join();
+                }
+                v
+            };
+            let _ = run_with_busy(&cli.manytalk, None);
+            br.forget();
+            let mut row = Vec::new();
+            let mut means = Vec::new();
+            for r in 0..3 {
+                let (v, bracket) = br.run(|| run_with_busy(&cli.manytalk, None));
+                row.push(bracket);
+                // `heap_doit`'s answer: wall, objects, collections, pause µs, live words, roots.
+                let mean = v[3] / v[2].max(1.0) / 1e3;
+                means.push(mean);
+                println!(
+                    "rawover: {shown} | busy {busy} | run {r} | values {v:?} mean_pause_ms {mean:.3} | bracket {}",
+                    bracket.shown()
+                );
+            }
+            brackets.push((format!("{shown} | busy {busy}"), row));
+            table.push((shown.clone(), busy, means));
+            if let Some(log) = &log {
+                let _ = std::fs::remove_file(&file);
+                let _ = run_with_busy(log, Some(&file));
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                for line in par_log_lines(&text) {
+                    println!("logover: {shown} | busy {busy} | run 0 | {line}");
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!(
+        "\n**Oversubscribed** (the mean pause of five requested collections over 256 MB, ms: median (range) of three runs):\n"
+    );
+    println!("| copy threads | busy threads | mean pause, ms |");
+    println!("|---|---:|---|");
+    for (shown, busy, means) in &table {
+        println!("| {shown} | {busy} | {} |", g2_spread(means, 2));
+    }
+    print_brackets(&brackets, &br);
+    section.end();
 }
