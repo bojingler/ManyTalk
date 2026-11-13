@@ -15,9 +15,12 @@
 //! does not preempt the running leader. The count-up's leader forced onto copy thread 0's
 //! processor found no break-even in 30 starts of 30 (the knee 1 for the whole session), onto its
 //! sibling in 20 of 30. The order is made once, when the pool is: the leader of a later collection
-//! is whichever worker leads it, and may run on a copy thread's core (ADR-032's notes). Windows'
-//! order stays the plain one (its thread's processor would take `GetCurrentProcessorNumberEx`,
-//! not among D.8's functions), and macOS names no processors.
+//! is whichever worker leads it, and may run on a copy thread's core (ADR-032's notes). On Windows
+//! the same held (slice WS-R1P.2, the owner's Windows machine: a leader held on copy thread 0's
+//! processor found no break-even in 28 starts of 30, on its sibling in 16), and since the owner's
+//! decision D98 (2026-11-13: "Ok for GetCurrentProcessorNumberEx on Windows.") its order is made
+//! around the leader's processor too, read with `GetCurrentProcessorNumberEx` (slice WS-R1P.6).
+//! macOS names no processors.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -38,8 +41,8 @@ impl ThreadPlacement {
     /// `placement` over `topology`: copy thread *i* on the *i*-th processor of
     /// `topology.order_around(placement, current_processor())` — the order around the calling
     /// thread's processor, which leads the count-up's copies — where the processors are known
-    /// (Linux, Windows: the plain order there, no processor answered), at the QoS class on macOS
-    /// unless the placement is [`Placement::None`]; threads past the order stay unplaced.
+    /// (Linux, Windows), at the QoS class on macOS unless the placement is [`Placement::None`];
+    /// threads past the order stay unplaced.
     pub fn new(topology: &Topology, placement: Placement) -> ThreadPlacement {
         let leader = crate::topology::current_processor();
         ThreadPlacement {
@@ -68,7 +71,7 @@ impl ThreadPlacement {
     }
 
     /// The processor the pool's maker ran on when the order was made, which the order leaves out
-    /// with its core (`None` where none is known: macOS, Windows).
+    /// with its core (`None` where none is known: macOS).
     pub fn leader(&self) -> Option<Processor> {
         self.leader
     }
@@ -138,16 +141,56 @@ mod tests {
         let threads: Vec<_> = (0..4)
             .map(|index| {
                 let own = std::sync::Arc::clone(&placement);
-                let thread = std::thread::spawn(move || own.on_thread(index));
+                let (go, wait) = std::sync::mpsc::channel::<()>();
+                let thread = std::thread::spawn(move || {
+                    own.on_thread(index);
+                    wait.recv().ok();
+                    // Windows places the thread through its handle after its start: a wait after
+                    // that, so that the thread runs again where its affinity allows.
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    crate::topology::current_processor()
+                });
                 placement.on_spawn(index, &thread);
+                go.send(()).unwrap();
                 thread
             })
             .collect();
-        threads.into_iter().for_each(|t| t.join().unwrap());
+        let read: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
         let (placed, refused) = placement.outcomes();
         if cfg!(target_os = "macos") {
             assert_eq!((placed, refused), (4, 0), "the QoS class on every thread");
         }
+        // On Windows each placed thread reads its processor back (D98; slice WS-R1P.6), the
+        // maker's processor is known, and the order holds the topology's processors but those of
+        // the maker's core.
+        #[cfg(windows)]
+        {
+            let leader = placement.leader().expect("the maker's processor");
+            for (index, processor) in read.iter().enumerate() {
+                if placement.processor(index).is_some() {
+                    assert_eq!(
+                        *processor,
+                        placement.processor(index),
+                        "copy thread {index}"
+                    );
+                }
+            }
+            let core = topology
+                .slices
+                .iter()
+                .flat_map(|slice| &slice.cores)
+                .find(|core| core.processors.contains(&leader))
+                .expect("the maker's core");
+            let order: Vec<_> = (0..).map_while(|i| placement.processor(i)).collect();
+            assert_eq!((placed, refused), (order.len().min(4), 0));
+            assert_eq!(order.len(), topology.processors() - core.processors.len());
+            assert!(
+                order.iter().all(|p| !core.processors.contains(p)),
+                "{order:?}"
+            );
+        }
+        #[cfg(not(windows))]
+        let _ = read;
         // The order leaves the maker's core out: none of the first four is its processor.
         if let Some(leader) = placement.leader() {
             assert!((0..4).all(|i| placement.processor(i) != Some(leader)));
