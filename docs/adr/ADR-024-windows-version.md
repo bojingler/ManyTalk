@@ -253,6 +253,11 @@ behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12
 arms stay under `cfg(windows)`. What macOS and Linux now compile of `mt-platform` is ADR-032's
 build, and the outputs it changes on macOS (the count-up at each start, the copy threads' QoS
 class) are that record's, not a Windows arm's.
+*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
+processor records read two groups of 64 processors, 64 cores in eight L3 slices of eight (32 MiB
+each), and 63 copy threads placed through their handles all took their processors, 31 of them in
+the second group, where they ran; `GlobalMemoryStatusEx` and a Job Object's process limit answer
+the heap's default ceiling. The processor groups' handling is unchanged.
 
 **B.1 The entropy source** (item 2; §30.4). `mt_net::entropy::fill` gains a `#[cfg(windows)]` arm
 that calls `ProcessPrng` in `bcryptprimitives.dll` — on Windows 10 and later "the primary
@@ -406,6 +411,25 @@ semispace's committed pages above the new threshold are decommitted between roun
 so "a committed page stays committed until the drop" holds below the bump pointer alone; a carve
 or the copy's commit ahead commits them again, zeroed. Under `--zeroed-semispaces` the
 reservation stays 2 GiB a semispace (ADR-027 B.2 as amended).
+*Amended 2026-11-12 (ADR-032 A.4, E.9, F item 4; slice WS-R1P.2):* the collector's copy is the
+parallel copy on Windows too, and its commit ahead counts what threads leave: before anything is
+copied the to-space is committed up to `copy_bound`, the from-space's carved words, a committed
+chunk's tail for each copying thread (a thread's chunk, the serial chunk over the threads grown
+with the live heap, at most the serial chunk, ADR-032 A.4) and the serial chunk once for each
+attempt label, whose chunk the threads share; with k threads at most k × 512 KiB above the
+from-space's words for committed state (derived). A refusal is still the process's out-of-memory
+report, and a carve past the bound commits on demand, several copying threads carving at once
+(`Reservation::carve`). Each copying thread reads the to-space through a view of its own
+(ADR-027 B.1 (ii) as amended). The serial copier's bound, one chunk a label and one for
+committed state, stays the tests' oracle's.
+*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
+items of both amendments above ran there — the reservation the system refuses answered as
+`ReservationRefused` (the process's own address space taken first), the touch's commit, the
+decommit after a shrink and its recommit, the default ceiling from `GlobalMemoryStatusEx` and a
+Job Object's limit, `--zeroed-semispaces`' 2 GiB and its refusals —, and so did the parallel copy
+at 1 to 127 threads. `SharedHeap` keeps its declared order on the arm (`repr(C)`), since a
+reservation's `Space` moved the allocation path's acquire loads past an AArch64 load's offset
+(ADR-032 A.1).
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more

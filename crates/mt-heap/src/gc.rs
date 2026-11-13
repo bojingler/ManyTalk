@@ -27,8 +27,8 @@
 //! statistics, the symbol table's finding and treatment, the ephemeron key's state, the weak pass —
 //! and the collection around the copy ([`SharedHeap::collect_world`]), which since then reads the
 //! live words the copy counted, never the to-space's top (C.3). Cheney's serial copy, the collector
-//! before it, is `crate::copier::Copier`: the tests' oracle, and the shipped copy on Windows'
-//! reservation arm until slice WS-R1P.2 (A.2).
+//! before it, is `crate::copier::Copier`: the tests' oracle alone since slice WS-R1P.2 ported the
+//! parallel copy to Windows' reservation arm (A.2, F item 4).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -558,10 +558,10 @@ impl SharedHeap {
     /// a collection's and the load's alike (D.3, D.6) —: its array is copied first with its slots
     /// untraced, and compacted after the fixpoint and before the weak pass ([`settle_symbols`]).
     ///
-    /// **Which copy** (ADR-032 A.2): the parallel copy, its one-thread setting when `threads` is 1;
-    /// on Windows' reservation arm the serial `Copier` until slice WS-R1P.2; and where the oracle
-    /// is compiled (the tests, the measuring feature `copier-oracle`), the serial `Copier` for a
-    /// heap whose `HeapConfig::copy_threads` is 0.
+    /// **Which copy** (ADR-032 A.2, F item 4): the parallel copy on every platform, Windows'
+    /// reservation arm included since slice WS-R1P.2, its one-thread setting when `threads` is 1;
+    /// and where the oracle is compiled (the tests, the measuring feature `copier-oracle`), the
+    /// serial `Copier` for a heap whose `HeapConfig::copy_threads` is 0.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn copy(
         &self,
@@ -576,53 +576,34 @@ impl SharedHeap {
         threads: usize,
         #[cfg(feature = "gc-log")] started: Instant,
     ) -> Collected {
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        {
-            let _ = threads;
+        #[cfg(any(test, feature = "copier-oracle"))]
+        if self.config.copy_threads == 0 {
+            return self.copy_serial(
+                from,
+                to,
+                from_chunks,
+                old_ids,
+                roots,
+                lent,
+                census,
+                weak_policy,
+            );
+        }
+        let live = usize::try_from(lock(&self.stats).last_live_words).unwrap_or(usize::MAX);
+        self.copy_parallel(
+            from,
+            to,
+            from_chunks,
+            old_ids,
+            roots,
+            lent,
+            census,
+            weak_policy,
+            threads,
+            live,
             #[cfg(feature = "gc-log")]
-            let _ = started;
-            self.copy_serial(
-                from,
-                to,
-                from_chunks,
-                old_ids,
-                roots,
-                lent,
-                census,
-                weak_policy,
-            )
-        }
-        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-        {
-            #[cfg(any(test, feature = "copier-oracle"))]
-            if self.config.copy_threads == 0 {
-                return self.copy_serial(
-                    from,
-                    to,
-                    from_chunks,
-                    old_ids,
-                    roots,
-                    lent,
-                    census,
-                    weak_policy,
-                );
-            }
-            let live = usize::try_from(lock(&self.stats).last_live_words).unwrap_or(usize::MAX);
-            self.copy_parallel(
-                from,
-                to,
-                from_chunks,
-                old_ids,
-                roots,
-                lent,
-                census,
-                weak_policy,
-                threads,
-                live,
-                #[cfg(feature = "gc-log")]
-                started,
-            )
-        }
+            started,
+        )
     }
 
     /// Places the next collection (ADR-032 C.3, E.6 (4)): `capacity` is the logical threshold, the

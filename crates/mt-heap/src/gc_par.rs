@@ -5,10 +5,10 @@
 //! to-space; no barrier, no layout of its own, nothing on a mutator's path (A.1). Its one-thread
 //! setting, the same code with no helpers, copies when the machine or the heap gives it no help,
 //! saves the image and relocates it at load (A.2, C.4). `crate::copier::Copier`, the serial copy
-//! this replaced, stays compiled for the tests alone, the oracle this copy is checked against
-//! (A.2; `HeapConfig::copy_threads` 0), and remains the shipped copy on Windows' reservation arm —
-//! `cfg(all(windows, not(feature = "zeroed-semispaces")))` — until slice WS-R1P.2 ports this one
-//! there.
+//! this replaced, is compiled for the tests alone, the oracle this copy is checked against (A.2;
+//! `HeapConfig::copy_threads` 0): since slice WS-R1P.2 this copy is the shipped one on every
+//! platform, Windows' reservation arm — `cfg(all(windows, not(feature = "zeroed-semispaces")))` —
+//! included (F item 4; see **Views** below).
 //!
 //! **Who copies** (B). A collection copies with k threads, `HeapConfig::copy_threads` (the
 //! session's `--gc-threads`, ADR-032 D.6's default until the count-up of slice WS-R1P.4): the
@@ -72,10 +72,27 @@
 //! ephemerons' fixpoint, the symbol table's compaction, the weak pass, the chunks' merge, the
 //! `IdTable`'s rebuild from the pairs the threads collected and the tag census from the tags they
 //! noted.
-
-// The reservation arm compiles the job slot and the copy threads, which nothing there uses until
-// slice WS-R1P.2.
-#![cfg_attr(all(windows, not(feature = "zeroed-semispaces")), allow(dead_code))]
+//!
+//! **Views** (ADR-032 F item 4, ADR-027 B.1 (ii) as amended; slice WS-R1P.2). On Windows'
+//! reservation arm an operation reads a semispace through a `View`, the words below its bump
+//! pointer borrowed once — every one of them committed —, and whoever carves views again to cover
+//! its carve. The copy keeps that per thread: the from-space is viewed once per collection, since
+//! nothing is carved off it while the world is stopped; each copying thread keeps its own view of
+//! the to-space in its lane and views it again whenever an index it is about to use lies past it —
+//! after each of its own carves, after taking words from a label's chunk another thread carved,
+//! after taking a range from another thread's deque, for a deferred ephemeron another thread's
+//! copy released —, and the leader after each scan phase, whose helpers carved. Each of those
+//! indices reached the thread through a synchronisation that follows the carve — the carve's own
+//! compare-and-swap of the bump pointer, the label's open word (acquire and release), a deque's
+//! mutex, the ephemeron index's mutex, the phase's end and the helpers' `left` count —, so the
+//! bump pointer the new view reads (acquire) covers it. Off the arm a view is the space itself and
+//! viewing again is nothing: the copy's code there is the one it was.
+//!
+//! **The to-space committed ahead** (ADR-024 B.6, ADR-032 E.9): on the arm the copy commits its
+//! to-space before anything moves up to `copy_bound` — the from-space's carved words, a committed
+//! copy chunk for each copying thread and a chunk for each attempt label, whose chunk the threads
+//! share (A.4) —, a refusal being the process's out-of-memory report; a carve past it commits on
+//! demand.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
@@ -577,7 +594,6 @@ pub(crate) fn lane_chunk_words(serial: usize, threads: usize, live: usize) -> us
         .max(64)
 }
 
-#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
 mod imp {
     use std::collections::BinaryHeap;
     use std::sync::Mutex;
@@ -595,7 +611,7 @@ mod imp {
     };
     use crate::handshake::{Backoff, WorkerSlot};
     use crate::ids::IdTable;
-    use crate::space::{Chunk, HEADER_WORDS, Shape, Space, body_words, chunk_of};
+    use crate::space::{Chunk, HEADER_WORDS, Shape, Space, View, body_words, chunk_of};
     use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
     /// A from-space H0 a copying thread has claimed and not yet forwarded: the GC mark and
@@ -624,6 +640,17 @@ mod imp {
         Slots(usize, usize),
     }
 
+    impl Work {
+        /// One past the range's last word: what a view must cover to process it (on the
+        /// reservation arm, [`Job::cover`]; unused off it).
+        #[inline(always)]
+        fn end(self) -> usize {
+            match self {
+                Work::Objects(_, end) | Work::Slots(_, end) => end,
+            }
+        }
+    }
+
     /// A thread's open committed chunk: its index in the thread's chunks and the first word not
     /// yet taken as work (Cheney's scan pointer).
     #[derive(Clone, Copy, Debug)]
@@ -634,10 +661,17 @@ mod imp {
 
     /// One copying thread's own state: its committed chunks and open chunk, its scan ranges — a
     /// private stack, no lock —, and what it collects for the serial steps: the weak objects it
-    /// copied, the `IdTable` pairs, the tags, the words it copied.
-    pub(crate) struct Lane {
+    /// copied, the `IdTable` pairs, the tags, the words it copied. On Windows' reservation arm also
+    /// its view of the to-space (see **Views** in the module documentation).
+    pub(crate) struct Lane<'a> {
         /// Its donation deque's index in the job.
         me: usize,
+        /// Its view of the to-space, viewed again whenever an index it is about to use lies past
+        /// it ([`Job::cover`]; ADR-032 F item 4).
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        to: View<'a>,
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        to: std::marker::PhantomData<&'a Space>,
         open: Option<Open>,
         chunks: Vec<Chunk>,
         work: Vec<Work>,
@@ -659,10 +693,18 @@ mod imp {
         Work(Work),
     }
 
-    impl Lane {
-        fn new(me: usize) -> Lane {
+    impl<'a> Lane<'a> {
+        /// The lane of the thread at deque `me`, copying into `to` (on the reservation arm its
+        /// view taken now; off it nothing is kept).
+        fn new(me: usize, to: &'a Space) -> Lane<'a> {
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let _ = to;
             Lane {
                 me,
+                #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+                to: to.view(),
+                #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+                to: std::marker::PhantomData,
                 open: None,
                 chunks: Vec::new(),
                 work: Vec::new(),
@@ -807,7 +849,9 @@ mod imp {
 
     /// One collection's copy, shared by its copying threads.
     pub(crate) struct Job<'a> {
-        from: &'a Space,
+        /// The from-space, viewed once for the collection (off the reservation arm the space).
+        from: View<'a>,
+        /// The to-space, which the threads carve and view (see **Views**).
         to: &'a Space,
         from_chunks: &'a [Chunk],
         /// Per chunk of `from_chunks`, its label's index in `labels`; empty when no chunk is
@@ -844,12 +888,32 @@ mod imp {
         /// The weak objects the helpers copied in a phase.
         weak_in: Mutex<Vec<usize>>,
         finished: AtomicBool,
-        lanes: Mutex<Vec<Lane>>,
+        lanes: Mutex<Vec<Lane<'a>>>,
+    }
+
+    /// The to-space words a copy expects to carve, which the reservation arm commits before
+    /// anything moves (ADR-024 B.6; ADR-032 E.9, F item 4): the from-space's carved words
+    /// `from_top`, which hold the live data, the tail of a committed copy chunk of
+    /// `lane_chunk_words` for each of the `threads` copying threads, and the tail of a chunk of
+    /// `label_chunk_words` for each of the `labels` attempt labels, whose chunk the threads share
+    /// (A.4). An expectation, not a bound: a chunk's tail left by an object that did not fit, more
+    /// than one a thread, is committed on demand by the carve that passes the bound.
+    #[cfg(any(test, all(windows, not(feature = "zeroed-semispaces"))))]
+    pub(crate) fn copy_bound(
+        from_top: usize,
+        threads: usize,
+        lane_chunk_words: usize,
+        labels: usize,
+        label_chunk_words: usize,
+    ) -> usize {
+        from_top
+            .saturating_add(threads.saturating_mul(lane_chunk_words))
+            .saturating_add(labels.saturating_mul(label_chunk_words))
     }
 
     /// The shape of the object at from-space word `i` whose H0 — claimed, so no longer in memory —
     /// is `header`.
-    fn shape_of(space: &Space, i: usize, header: Header0) -> Shape {
+    fn shape_of(space: View<'_>, i: usize, header: Header0) -> Shape {
         let format = header
             .live_format()
             .expect("heap invariant: every object has a valid header");
@@ -867,9 +931,50 @@ mod imp {
         }
     }
 
-    impl Job<'_> {
+    impl<'a> Job<'a> {
         fn nil(&self) -> Oop {
             Oop::from_raw(self.nil.load(Ordering::Relaxed))
+        }
+
+        /// The to-space as the thread of `lane` reads it: its view on the reservation arm, the
+        /// space itself off it (see **Views**).
+        #[inline(always)]
+        fn view(&self, lane: &Lane<'a>) -> View<'a> {
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            return lane.to;
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            {
+                let _ = lane;
+                self.to
+            }
+        }
+
+        /// Makes the view of `lane` cover the to-space's words below `end`, viewing it again when
+        /// they lie past it (on the reservation arm; nothing off it). The caller reached `end`
+        /// through a synchronisation that follows the carve of those words (see **Views**), so the
+        /// new view covers them; an index past it is a broken argument, and the view's own check
+        /// fails on it.
+        #[inline(always)]
+        fn cover(&self, lane: &mut Lane<'a>, end: usize) {
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            if end > lane.to.top() {
+                lane.to = self.to.view();
+            }
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let _ = (lane, end);
+        }
+
+        /// Views the to-space again for `lane` (on the reservation arm; nothing off it): the leader
+        /// after a scan phase, whose helpers carved; a thread given a deferred ephemeron another
+        /// thread's copy released.
+        #[inline]
+        fn view_again(&self, lane: &mut Lane<'a>) {
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            {
+                lane.to = self.to.view();
+            }
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let _ = lane;
         }
 
         /// `Copier::chunk_for` for a chunk of `chunk` words: the words of the chunk opened for an
@@ -1030,7 +1135,7 @@ mod imp {
 
         /// `Copier::fwd` by any thread: the to-space reference of `w`, copying the object when
         /// this thread wins its claim (see the module documentation).
-        pub(crate) fn fwd(&self, lane: &mut Lane, w: Oop) -> Oop {
+        pub(crate) fn fwd(&self, lane: &mut Lane<'a>, w: Oop) -> Oop {
             if !w.is_reference() {
                 return w;
             }
@@ -1075,6 +1180,11 @@ mod imp {
             } else {
                 self.label_target(label as usize, n)
             };
+            // ADR-032 F item 4: the words just taken — this thread's own carve, or a label's chunk
+            // another thread carved and installed (the open word's acquire) — under its view.
+            // Each use reads the lane's view (off the arm `self.to`, as it always did, so that the
+            // compiled code there stays the one it was).
+            self.cover(lane, dst + n);
             // ADR-023 D.1: a key deferred ephemerons wait on — only the claim's winner releases
             // them, and the index is shared.
             let h1 = if h0.gc_mark() {
@@ -1082,13 +1192,23 @@ mod imp {
             } else {
                 self.from.load(i + 1)
             };
-            self.to.store(dst + 1, h1);
+            self.view(lane).store(dst + 1, h1);
             lane.note((h1 >> 32) as u32, self.census_span);
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
             for k in 2..n {
-                self.to.store(dst + k, self.from.load(i + k));
+                self.view(lane).store(dst + k, self.from.load(i + k));
             }
-            self.to.store(dst, h0.without_gc_bits().raw());
-            let nref = self.to.address(dst);
+            // ADR-027 B.1 (ii): on the reservation's arm the object's words one subslice of each
+            // view, checked once, so that the copy indexes nothing (as `Copier::fwd`).
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            for (t, f) in self.view(lane).words[dst + 2..dst + n]
+                .iter()
+                .zip(&self.from.words[i + 2..i + n])
+            {
+                t.store(f.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+            self.view(lane).store(dst, h0.without_gc_bits().raw());
+            let nref = self.view(lane).address(dst);
             cell.store(Header0::forwarding(nref.raw()).raw(), Ordering::Release);
             if label != u32::MAX {
                 lane.work.push(Work::Objects(dst, dst + n));
@@ -1107,20 +1227,21 @@ mod imp {
             nref
         }
 
-        /// Forwards the oop slots `start..end` in place.
-        fn forward(&self, lane: &mut Lane, start: usize, end: usize) {
+        /// Forwards the oop slots `start..end` in place (each slot through the lane's view as it
+        /// stands, since a copy in between may view the to-space again).
+        fn forward(&self, lane: &mut Lane<'a>, start: usize, end: usize) {
             for s in start..end {
-                let f = self.fwd(lane, Oop::from_raw(self.to.load(s)));
-                self.to.store(s, f.raw());
+                let f = self.fwd(lane, Oop::from_raw(self.view(lane).load(s)));
+                self.view(lane).store(s, f.raw());
             }
         }
 
-        fn process(&self, lane: &mut Lane, work: Work) {
+        fn process(&self, lane: &mut Lane<'a>, work: Work) {
             match work {
                 Work::Objects(mut at, end) => {
                     while at < end {
                         let shape = self
-                            .to
+                            .view(lane)
                             .shape_at(at)
                             .expect("copied objects have valid headers");
                         let total = shape.total_words();
@@ -1147,11 +1268,15 @@ mod imp {
         }
 
         /// A deferred ephemeron or ephemeron root whose key this thread copied (ADR-023 D.1, D.4).
-        fn release(&self, lane: &mut Lane, waiter: Waiter) {
+        /// The ephemeron may be another thread's copy, deferred by the leader between phases and
+        /// handed here through the index's mutex: on the reservation arm the lane views the
+        /// to-space again first (see **Views**).
+        fn release(&self, lane: &mut Lane<'a>, waiter: Waiter) {
             match waiter {
                 Waiter::Heap(at) => {
+                    self.view_again(lane);
                     let shape = self
-                        .to
+                        .view(lane)
                         .shape_at(at)
                         .expect("copied objects have valid headers");
                     lane.work.push(Work::Slots(
@@ -1164,7 +1289,7 @@ mod imp {
         }
 
         /// `Copier::reach_root`, the table shared.
-        fn reach_root(&self, lane: &mut Lane, k: usize) {
+        fn reach_root(&self, lane: &mut Lane<'a>, k: usize) {
             let (key, values, range) = {
                 let t = lock(&self.roots);
                 let range = t.value_range(k);
@@ -1184,8 +1309,9 @@ mod imp {
             }
         }
 
-        /// Half of `w`, for an idle thread, at an object boundary or a slot.
-        fn split(&self, w: Work) -> Option<(Work, Work)> {
+        /// Half of `w`, for an idle thread, at an object boundary or a slot; `to` the to-space as
+        /// the thread that holds `w` views it.
+        fn split(to: View<'_>, w: Work) -> Option<(Work, Work)> {
             match w {
                 Work::Slots(b, e) if e - b >= SPLIT_MIN => {
                     let mid = b + (e - b) / 2;
@@ -1195,8 +1321,7 @@ mod imp {
                     let half = b + (e - b) / 2;
                     let mut at = b;
                     while at < half {
-                        at += self
-                            .to
+                        at += to
                             .shape_at(at)
                             .expect("copied objects have valid headers")
                             .total_words();
@@ -1209,7 +1334,7 @@ mod imp {
 
         /// While another thread is idle and this thread's deque is empty: the older half of its
         /// ranges, or half of its one range, into its deque.
-        fn donate(&self, lane: &mut Lane) {
+        fn donate(&self, lane: &mut Lane<'a>) {
             let deque = &self.deques[lane.me];
             if deque.len.load(Ordering::Relaxed) > 0 {
                 return;
@@ -1219,7 +1344,7 @@ mod imp {
                 let n = lane.work.len() / 2;
                 deque.give(lane.work.drain(..n));
             } else if let Some(w) = lane.work.pop() {
-                match self.split(w) {
+                match Self::split(self.view(lane), w) {
                     Some((keep, give)) => {
                         lane.work.push(keep);
                         deque.give([give]);
@@ -1229,12 +1354,14 @@ mod imp {
             }
         }
 
-        /// One range from another thread's deque, while this thread is counted busy.
-        fn steal(&self, lane: &mut Lane) -> bool {
+        /// One range from another thread's deque, while this thread is counted busy; its view
+        /// covers it (the deque's mutex follows the range's carve; see **Views**).
+        fn steal(&self, lane: &mut Lane<'a>) -> bool {
             let n = self.deques.len();
             for k in 1..n {
                 let d = &self.deques[(lane.me + k) % n];
                 if let Some(w) = d.pop() {
+                    self.cover(lane, w.end());
                     lane.work.push(w);
                     return true;
                 }
@@ -1259,8 +1386,8 @@ mod imp {
 
         /// An idle thread: a range from another thread's deque (`true`), or the phase's end
         /// (`false`). It counts itself busy before it pops, so the phase cannot end while it holds
-        /// a range, and idle again when the pop found nothing.
-        fn idle_wait(&self, lane: &mut Lane) -> bool {
+        /// a range, and idle again when the pop found nothing; its view covers the range taken.
+        fn idle_wait(&self, lane: &mut Lane<'a>) -> bool {
             self.idle.fetch_add(1, Ordering::Relaxed);
             let found = 'wait: {
                 if self.busy_down() {
@@ -1281,6 +1408,7 @@ mod imp {
                             break 'wait false;
                         }
                         if let Some(w) = d.pop() {
+                            self.cover(lane, w.end());
                             lane.work.push(w);
                             break 'wait true;
                         }
@@ -1296,8 +1424,9 @@ mod imp {
         }
 
         /// One thread's part of a scan phase: its own work, its own donations back, a steal, and
-        /// the idle wait, until no thread is busy.
-        fn run_phase(&self, lane: &mut Lane) {
+        /// the idle wait, until no thread is busy. Its own deque holds only ranges it gave, which
+        /// its view covers already.
+        fn run_phase(&self, lane: &mut Lane<'a>) {
             loop {
                 while let Some(item) = lane.next() {
                     match item {
@@ -1320,7 +1449,7 @@ mod imp {
         /// The leader's scan (`Copier::scan_all`): a phase every thread of the job may join, once
         /// the leader has work; it returns when no thread is busy and every helper that joined
         /// has left, the weak objects they copied added to `weak`.
-        fn scan(&self, lane: &mut Lane, weak: &mut Vec<usize>) {
+        fn scan(&self, lane: &mut Lane<'a>, weak: &mut Vec<usize>) {
             weak.append(&mut lane.weak);
             if !lane.has_work() {
                 return;
@@ -1366,7 +1495,7 @@ mod imp {
         }
     }
 
-    impl Helpable for Job<'_> {
+    impl<'a> Helpable for Job<'a> {
         fn participate(&self) -> bool {
             if self.finished.load(Ordering::Acquire) {
                 return false;
@@ -1375,7 +1504,7 @@ mod imp {
             if me >= self.deques.len() {
                 return false;
             }
-            let mut lane = Lane::new(me);
+            let mut lane = Lane::new(me, self.to);
             let mut seen = 0;
             loop {
                 let mut backoff = Backoff::new();
@@ -1463,10 +1592,11 @@ mod imp {
     }
 
     /// The leader's side of a collection: its own lane and the serial steps, those of
-    /// `crate::copier::Copier` with every copy through [`Job::fwd`].
+    /// `crate::copier::Copier` with every copy through [`Job::fwd`]. On the reservation arm its
+    /// lane's view is taken again after every scan phase, whose helpers carved (see **Views**).
     struct Leader<'j, 'a> {
         job: &'j Job<'a>,
-        lane: Lane,
+        lane: Lane<'a>,
         weak: Vec<usize>,
         settled: usize,
         weak_pass: Vec<usize>,
@@ -1481,23 +1611,32 @@ mod imp {
         laps: Laps,
     }
 
-    impl Leader<'_, '_> {
+    impl<'a> Leader<'_, 'a> {
         fn fwd(&mut self, w: Oop) -> Oop {
             self.job.fwd(&mut self.lane, w)
         }
 
+        /// The to-space as the leader views it (see **Views**).
+        #[inline(always)]
+        fn to(&self) -> View<'a> {
+            self.job.view(&self.lane)
+        }
+
+        /// A scan phase, after which the leader views the to-space again: the helpers that left
+        /// it carved, and their `left` count and the weak objects they handed in follow their
+        /// carves (on the reservation arm; nothing off it).
         fn scan(&mut self) {
             #[cfg(feature = "gc-log")]
             self.laps.scan_begin();
             self.job.scan(&mut self.lane, &mut self.weak);
+            self.job.view_again(&mut self.lane);
             #[cfg(feature = "gc-log")]
             self.laps.scan_end();
         }
 
         fn forward_slots(&mut self, at: usize) {
             let shape = self
-                .job
-                .to
+                .to()
                 .shape_at(at)
                 .expect("copied objects have valid headers");
             self.job.forward(
@@ -1515,7 +1654,7 @@ mod imp {
         fn clear_ephemeron(&mut self, at: usize, shape: &Shape) {
             let nil = self.job.nil();
             for s in at + shape.body_offset..at + shape.total_words() {
-                self.job.to.store(s, nil.raw());
+                self.to().store(s, nil.raw());
             }
             self.ephemerons_cleared += 1;
         }
@@ -1524,7 +1663,7 @@ mod imp {
             if shape.len == 0 {
                 return;
             }
-            let key = Oop::from_raw(self.job.to.load(at + shape.body_offset));
+            let key = Oop::from_raw(self.to().load(at + shape.body_offset));
             match key_state(self.job.from, key) {
                 KeyState::Reached => self.forward_slots(at),
                 KeyState::Discarded => self.clear_ephemeron(at, shape),
@@ -1556,8 +1695,7 @@ mod imp {
             for waiter in left {
                 if let Waiter::Heap(at) = waiter {
                     let shape = self
-                        .job
-                        .to
+                        .to()
                         .shape_at(at)
                         .expect("copied objects have valid headers");
                     self.clear_ephemeron(at, &shape);
@@ -1573,7 +1711,7 @@ mod imp {
                 while self.settled < self.weak.len() {
                     let at = self.weak[self.settled];
                     self.settled += 1;
-                    let tag = (self.job.to.load(at + 1) >> 32) as u32;
+                    let tag = (self.to().load(at + 1) >> 32) as u32;
                     let treatment = match last {
                         Some((seen, treatment)) if seen == tag => treatment,
                         _ => {
@@ -1583,8 +1721,7 @@ mod imp {
                         }
                     };
                     let shape = self
-                        .job
-                        .to
+                        .to()
                         .shape_at(at)
                         .expect("copied objects have valid headers");
                     if shape.format == Format::Ephemeron {
@@ -1604,7 +1741,7 @@ mod imp {
                         }
                         WeakTreatment::Application => {
                             for s in slots {
-                                let w = Oop::from_raw(self.job.to.load(s));
+                                let w = Oop::from_raw(self.to().load(s));
                                 if !w.is_reference() {
                                     continue;
                                 }
@@ -1632,11 +1769,10 @@ mod imp {
         /// never taken as work.
         fn copy_unscanned(&mut self, w: Oop) -> usize {
             let copied = self.fwd(w);
-            let at = self.job.to.index(copied);
+            let at = self.to().index(copied);
             let end = at
                 + self
-                    .job
-                    .to
+                    .to()
                     .shape_at(at)
                     .expect("copied objects have valid headers")
                     .total_words();
@@ -1707,6 +1843,11 @@ mod imp {
             let tail_budget = Some(AtomicUsize::new(
                 self.config.max_words.saturating_sub(from.top()),
             ));
+            // ADR-027 B.1 (ii), ADR-032 F item 4: on the reservation's arm the from-space viewed
+            // once for the collection — nothing is carved off it while the world is stopped —, the
+            // to-space by each copying thread (see **Views**).
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            let from = from.view();
             for c in from_chunks.iter().filter(|c| c.discarded) {
                 let mut i = c.start;
                 while i < c.top {
@@ -1766,13 +1907,26 @@ mod imp {
                     chunks: Mutex::new(LabelChunks::default()),
                 })
                 .collect();
+            let lane_chunk_words = super::lane_chunk_words(serial_chunk, threads, live);
+            // ADR-024 B.6, ADR-032 E.9, F item 4: on the reservation's arm the to-space committed
+            // before anything is copied, up to the from-space's carved words and a chunk's tail
+            // for each copying thread and each label, a refusal being the process's out-of-memory
+            // report; a carve past it commits on demand (`copy_bound`).
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            to.commit_for_copy(copy_bound(
+                from.top(),
+                threads,
+                lane_chunk_words,
+                labels.len(),
+                serial_chunk,
+            ));
             let job = Job {
                 from,
                 to,
                 from_chunks,
                 chunk_labels,
                 labels,
-                lane_chunk_words: super::lane_chunk_words(serial_chunk, threads, live),
+                lane_chunk_words,
                 label_chunk_words: serial_chunk,
                 piece: if threads > 1 { PIECE } else { usize::MAX },
                 tail_budget,
@@ -1792,7 +1946,7 @@ mod imp {
             };
             let mut leader = Leader {
                 job: &job,
-                lane: Lane::new(0),
+                lane: Lane::new(0, to),
                 weak: Vec::new(),
                 settled: 0,
                 weak_pass: Vec::new(),
@@ -1892,7 +2046,10 @@ mod imp {
                 body(&mut leader);
             }
             // ADR-023 D.3: the strong edges are closed and the fixpoint done — nothing copies a
-            // Symbol from here on —, the helpers gone.
+            // Symbol from here on —, the helpers gone (on the reservation's arm the to-space viewed
+            // once more: the job's retraction waited for every helper, after their carves).
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            let to = to.view();
             let symbols_dropped = match (symbols, symbol_array) {
                 (Some(table), Some(at)) => settle_symbols(from, to, job.nil(), table, at),
                 _ => 0,
@@ -2024,6 +2181,29 @@ mod imp {
             assert_eq!(
                 merged.iter().map(|c| c.start).collect::<Vec<_>>(),
                 [0, 4, 10, 12, 20, 30]
+            );
+        }
+
+        /// ADR-032 A.4, E.9, F item 4: the reservation arm's commit ahead counts a committed
+        /// chunk's tail once for each copying thread and a label's once, whatever the threads —
+        /// the label's chunk is theirs to share —, beside the from-space's carved words; one
+        /// thread with no label is the serial copy's bound for committed state.
+        #[test]
+        fn the_commit_ahead_counts_a_tail_per_thread_and_per_label() {
+            let serial = 65_536;
+            assert_eq!(copy_bound(1000, 1, serial, 0, serial), 1000 + serial);
+            let lane = super::super::lane_chunk_words(serial, 15, 0);
+            assert_eq!(copy_bound(1000, 15, lane, 0, serial), 1000 + 15 * lane);
+            assert_eq!(
+                copy_bound(1000, 15, lane, 3, serial),
+                1000 + 15 * lane + 3 * serial,
+                "a label's tail once, not once a thread"
+            );
+            let wide = super::super::lane_chunk_words(serial, 127, 0);
+            assert_eq!(copy_bound(0, 127, wide, 1, serial), 127 * wide + serial);
+            assert_eq!(
+                copy_bound(usize::MAX - 1, 4096, serial, 9, serial),
+                usize::MAX
             );
         }
 

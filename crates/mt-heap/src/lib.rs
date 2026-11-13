@@ -111,19 +111,16 @@ mod background;
 pub mod census;
 mod classes;
 pub mod count_up;
-// ADR-032 A.2 (slice WS-R1P.1): the serial copy, the tests' oracle, compiled for the tests, the
-// measuring feature `copier-oracle` and Windows' reservation arm, whose shipped copy it stays until
-// slice WS-R1P.2.
-#[cfg(any(
-    test,
-    feature = "copier-oracle",
-    all(windows, not(feature = "zeroed-semispaces"))
-))]
+// ADR-032 A.2 (slices WS-R1P.1, WS-R1P.2): the serial copy, the tests' oracle, compiled for the
+// tests and the never-shipped feature `copier-oracle` alone: since slice WS-R1P.2 no shipped
+// build copies with it, Windows' reservation arm included (F item 4).
+#[cfg(any(test, feature = "copier-oracle"))]
 mod copier;
 pub mod ephemeron;
 mod gc;
-// ADR-032 G.4 (slice WS-R1P.1): the parallel copy against the oracle, `Copier`.
-#[cfg(all(test, any(not(windows), feature = "zeroed-semispaces")))]
+// ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
+// platform.
+#[cfg(test)]
 mod copy_tests;
 #[cfg(feature = "gc-census")]
 pub mod gc_census;
@@ -179,11 +176,6 @@ use crate::space::{ChunkTable, SPACE_SHIFT, Shape, Space, View};
 /// measuring feature `copier-oracle` (never shipped), where `HeapConfig::copy_threads` 0 selects it
 /// for every copy of a heap. `manytalk` accepts `--gc-threads 0` only then.
 pub const COPIER_ORACLE: bool = cfg!(feature = "copier-oracle");
-
-/// Whether this build's collections copy in parallel (ADR-032 A.2): everywhere but Windows'
-/// reservation arm, whose copy stays the serial `Copier` until slice WS-R1P.2. Where it is
-/// `false` a count-up would measure nothing, and `manytalk` runs none (slice WS-R1P.4).
-pub const PARALLEL_COPY: bool = cfg!(any(not(windows), feature = "zeroed-semispaces"));
 
 /// The live words past which a heap creates its copy threads, by default (ADR-032 B.4: 32 MiB,
 /// about 11 ms of serial copy at 0.33 ms per MB; a judgement):
@@ -423,6 +415,16 @@ pub(crate) struct FaultPoint {
 /// The object memory every worker shares (ADR-011 A.2): two semispaces of atomic words, the
 /// chunk table, the class table, the identity domain, statistics and the handshake. Reached
 /// through a [`Heap`] handle, which dereferences to it.
+///
+/// **Its layout** (ADR-032 A.1; slice WS-R1P.1's finding, kept by WS-R1P.3 and WS-R1P.2): the
+/// fields the allocation path loads with acquire, `active` and `threshold`, stay within an
+/// acquire load's immediate offset (`LDAPUR`, at most 255 bytes on AArch64). Off Windows'
+/// reservation arm the compiler's layout keeps them there (`copiers` and the rule boxed). On the
+/// arm a `Space` holds its reservation's fields, 56 bytes against 32, and the compiler's layout
+/// put `active` at 272 on the owner's Windows machine (2026-11-13), past the reach on Windows'
+/// ARM64 build; there the fields keep their declared order (`repr(C)`): `spaces` first, then
+/// `active` and `threshold`.
+#[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), repr(C))]
 pub struct SharedHeap {
     spaces: [Space; 2],
     active: AtomicUsize,
@@ -669,27 +671,18 @@ impl SharedHeap {
     /// B.4): the seats of [`collection_threads`](Self::collection_threads) the stopped workers
     /// leave, at most the threads that exist.
     fn copy_threads_wanted(&self, cause: Cause, others: usize) -> usize {
-        // Windows' reservation arm copies serially until slice WS-R1P.2: its copy threads, when
-        // the work between rounds created one (`crate::background`), take no seat.
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        let _ = (cause, others);
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        return 0;
-        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        // On every platform since slice WS-R1P.2 (ADR-032 F item 4): Windows' reservation arm
+        // copies with the job too.
         self.collection_threads(cause)
             .saturating_sub(1)
             .saturating_sub(others)
     }
 
     /// Creates the copy threads a collection with `others` stopped workers takes beside them
-    /// (ADR-032 B.4): after a round, never inside one; none on Windows' reservation arm, whose
-    /// copy stays serial until slice WS-R1P.2.
+    /// (ADR-032 B.4): after a round, never inside one.
     fn ensure_copy_threads(&self, others: usize) {
-        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         self.copiers
             .ensure(self.copy_threads_wanted(Cause::Requested, others));
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        let _ = others;
     }
 
     /// The copy threads that exist (ADR-032 B.4; tests and diagnostics).
@@ -2724,8 +2717,9 @@ mod tests {
     }
 
     /// ADR-027 B.1 (ii), ADR-024 B.6 (every platform): a copy that carves past its to-space's
-    /// bound (`copy_bound`) — on Windows committing on demand — needs the copier's view of its
-    /// to-space taken again after each carve (`Copier::open`), so that the chunks carved past the
+    /// bound (`copy_bound`) — on Windows committing on demand — needs the copy's view of its
+    /// to-space taken again after each carve (the parallel copy's `Job::cover`, since slice
+    /// WS-R1P.2 on every platform; the oracle's `Copier::open`), so that the chunks carved past the
     /// first view are reachable. Pairs of a 24-word and a 40-word object fill the mutator's
     /// 64-word chunks without a tail; copied with every large object first, each leaves a tail in
     /// its copy chunk, so the copy carves more words than the from-space holds and the bound

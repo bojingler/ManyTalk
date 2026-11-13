@@ -2119,20 +2119,13 @@ mod tests {
         if std::env::var_os("MANYTALK_GC_PLACEMENT").is_none()
             && std::env::var_os("MANYTALK_GC_THREADS").is_none()
         {
+            // On every platform since slice WS-R1P.2, Windows' reservation arm included.
             let counted = runtime_of(&["run", "--eval", "3"]);
-            assert_eq!(counted.counts_up(), mt_heap::PARALLEL_COPY);
-            if counted.counts_up() {
-                assert_eq!(counted.gc_placement(), Placement::Compact);
-            }
+            assert!(counted.counts_up());
+            assert_eq!(counted.gc_placement(), Placement::Compact);
             let fixed = runtime_of(&["run", "--eval", "3", "--gc-threads", "4"]);
             assert!(!fixed.counts_up());
-            // `none` where the copy is serial (Windows' reservation arm, the review's n2).
-            let unplaced = if mt_heap::PARALLEL_COPY {
-                Placement::Spread
-            } else {
-                Placement::None
-            };
-            assert_eq!(fixed.gc_placement(), unplaced);
+            assert_eq!(fixed.gc_placement(), Placement::Spread);
             // One thread under the reference executor with a Level 0 form: nothing to count.
             assert!(!runtime_of(&["run", "--eval", "3", "--level0"]).counts_up());
         }

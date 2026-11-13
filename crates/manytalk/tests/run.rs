@@ -536,13 +536,14 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
 }
 
 /// The count-up at the session's start (ADR-032 D.4 to D.6; slice WS-R1P.4), end to end: without
-/// `--gc-threads` and `MANYTALK_GC_THREADS` the session counts its copy threads up before the
-/// image loads, within its budget — `RuntimeDiagnostics copyThreads` reports its knee (at least 1,
-/// at most the cores less one), V₀ between the sweep's 64 KiB and 4 MiB, its reason, its steps
-/// from two threads up (D95: V₀ first, then the knee beyond the cache) and its time, which the
-/// test bounds loosely (400 ms: the tests run side by side; the 100 ms budget is the count-up's
-/// own) —, its placement `compact`;
-/// a ceiling too small for the copy beyond the cache counts no knee (D.6's count, `#memory`);
+/// `--gc-threads` and `MANYTALK_GC_THREADS` the session counts its copy threads up before the image
+/// loads, within its budget — `RuntimeDiagnostics copyThreads` reports its knee (at least 1, at
+/// most the cores less one), V₀ from the sweep's 64 KiB to a tree past 4 MiB, its reason, its steps
+/// from two threads up (D95: V₀ first, then the knee beyond the cache) and its time, which the test
+/// bounds loosely (400 ms: the tests run side by side; the 100 ms budget is the count-up's own) —,
+/// its placement `compact`; a debug binary whose budget ends before the knee's first step (the
+/// tests side by side, a busy machine) keeps D.6's count, placed `spread`, with no step; a ceiling
+/// too small for the copy beyond the cache counts no knee (D.6's count, `#memory`);
 /// `--gc-placement` moves the placement and `--gc-threads` replaces the count-up by the count,
 /// placed `spread`; under the reference executor with a Level 0 form nothing is counted and every
 /// copy is at one thread, the parallel executor counting up as the flag-off reference does.
@@ -580,13 +581,24 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
         let knee: usize = r[0].parse().unwrap();
         let v0: usize = r[1].parse().unwrap();
         assert!(knee >= 1 && knee < cores.max(2), "{flags:?} {r:?}");
-        assert!(
-            ((64 << 10) / 8..=(4 << 20) / 8).contains(&v0),
-            "{flags:?} {r:?}"
-        );
-        assert_eq!(r[2], "#compact", "{flags:?}");
         let micros: u64 = r[3].parse().unwrap();
         assert!(micros < 400_000, "the count-up took {micros} µs");
+        // V₀ is the words the sweep's copy copied, its graph grown by whole trees a little past the
+        // size asked (`count_up`'s scratch): up to a tree past the last size, each well under the
+        // first size (527 208 words at the last size on the owner's Windows machine, 2026-11-13).
+        let sweep = mt_heap::count_up::SWEEP_FIRST_WORDS
+            ..=mt_heap::count_up::SWEEP_LAST_WORDS + mt_heap::count_up::SWEEP_FIRST_WORDS;
+        if r[4] == "#budget" && r[5] == "0" {
+            // A debug binary beside the other tests, on a machine busy with other work, may spend
+            // its 100 ms before the knee's first step, even inside the sweep (V₀ then 0): D.6's
+            // count, placed `spread`, no step read (`CountUp::falls_back`, the review's m1).
+            assert_eq!(r[2], "#spread", "{flags:?} {r:?}");
+            assert!(v0 == 0 || sweep.contains(&v0), "{flags:?} {r:?}");
+            println!("count-up {flags:?}: its budget spent before a step, D.6's count {knee}");
+            continue;
+        }
+        assert!(sweep.contains(&v0), "{flags:?} {r:?}");
+        assert_eq!(r[2], "#compact", "{flags:?}");
         assert!(
             ["#knee", "#cores", "#budget", "#noBreakEven"].contains(&r[4].as_str()),
             "{r:?}"

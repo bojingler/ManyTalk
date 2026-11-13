@@ -40,11 +40,34 @@ fn copies() -> u32 {
     COPIES.with(std::cell::Cell::get)
 }
 
+/// The test knob that sets [`at_every_count`]'s thread counts (the test's own variable; the
+/// library reads none, ADR-032 A.6): a comma-separated list, such as G.4's `1,4,8,15,63,127` on the
+/// owner's machines (slice WS-R1P.2).
+const COUNTS_KNOB: &str = "MT_COPY_COUNTS";
+
+/// The thread counts of [`at_every_count`]: the release machine's, 1, 4, 8 and 15, or those
+/// [`COUNTS_KNOB`] lists.
+fn counts() -> Vec<u32> {
+    let Ok(list) = std::env::var(COUNTS_KNOB) else {
+        return vec![1, 4, 8, 15];
+    };
+    let counts: Vec<u32> = list
+        .split(',')
+        .map(|n| match n.trim().parse() {
+            Ok(n) if (1..=mt_heap::MAX_COPY_THREADS).contains(&n) => n,
+            _ => panic!("{COUNTS_KNOB}: {n:?} is not a thread count from 1 to 4096"),
+        })
+        .collect();
+    assert!(!counts.is_empty(), "{COUNTS_KNOB} lists no count");
+    counts
+}
+
 /// ADR-032 G.4 (slice WS-R1P.1): runs `body` once for each of the release machine's thread counts,
-/// 1, 4, 8 and 15, every heap it builds copying with that many threads, its copy threads created
-/// with it (`mt-heap` reads no environment variable, A.6: the test sets the count).
+/// 1, 4, 8 and 15 — or those `MT_COPY_COUNTS` lists ([`counts`]; slice WS-R1P.2) —, every heap it
+/// builds copying with that many threads, its copy threads created with it (`mt-heap` reads no
+/// environment variable, A.6: the test sets the count).
 fn at_every_count(body: impl Fn()) {
-    for n in [1, 4, 8, 15] {
+    for n in counts() {
         COPIES.with(|c| c.set(n));
         body();
     }

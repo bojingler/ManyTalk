@@ -471,31 +471,25 @@ impl RuntimeOptions {
 
     /// Whether the session's start counts the copy threads up (ADR-032 D.4; slice WS-R1P.4):
     /// unless `--gc-threads` or a usable `MANYTALK_GC_THREADS` sets the count, the reference
-    /// executor runs a Level 0 form (one thread whatever is counted), the machine leaves one
-    /// thread (D.6's count 1), or the build's collections copy serially (Windows' reservation arm
-    /// until slice WS-R1P.2; `mt_heap::PARALLEL_COPY`).
+    /// executor runs a Level 0 form (one thread whatever is counted) or the machine leaves one
+    /// thread (D.6's count 1). On every platform since slice WS-R1P.2, Windows' reservation arm
+    /// included, whose collections copy in parallel too (F item 4).
     pub fn counts_up(&self) -> bool {
-        mt_heap::PARALLEL_COPY
-            && self.gc_threads.is_none()
-            && env_gc_threads().is_none()
-            && self.copy_threads() != 1
+        self.gc_threads.is_none() && env_gc_threads().is_none() && self.copy_threads() != 1
     }
 
     /// Where the copy threads go (ADR-032 D.3, D.4): `--gc-placement`, else
     /// `MANYTALK_GC_PLACEMENT`, else `compact` where the count-up runs — its order, a slice's
-    /// cores and then the next's — and `spread` where it does not (D.6); `none` where the build's
-    /// collections copy serially (Windows' reservation arm until slice WS-R1P.2,
-    /// `mt_heap::PARALLEL_COPY`), whose one copy thread does the work between rounds alone (the
-    /// integrator's ruling of 2026-11-13 on the review's n2).
+    /// cores and then the next's — and `spread` where it does not (D.6). On every platform since
+    /// slice WS-R1P.2: the `none` default of Windows' reservation arm while its copy was serial
+    /// (the integrator's ruling of 2026-11-13 on the review's n2) ended with it.
     pub fn gc_placement(&self) -> mt_platform::Placement {
         self.gc_placement
             .or_else(env_gc_placement)
             .unwrap_or(if self.counts_up() {
                 mt_platform::Placement::Compact
-            } else if mt_heap::PARALLEL_COPY {
-                mt_platform::Placement::Spread
             } else {
-                mt_platform::Placement::None
+                mt_platform::Placement::Spread
             })
     }
 

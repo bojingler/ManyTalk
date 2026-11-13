@@ -59,7 +59,10 @@ left); the heap's semispaces are reserved and committed ahead of use, since Wind
 would charge a heap's whole reservation at once (ADR-011 A.2's note): the reservation carves,
 committing up to a carve's end and beyond before it moves its own bump pointer, and every heap
 operation borrows the words carved below that pointer once, through a view that is `&Space` off
-Windows, so that no word access calls into `mt-platform` (ADR-024 B.6's note, ADR-027 B.1); the
+Windows, so that no word access calls into `mt-platform` (ADR-024 B.6's note, ADR-027 B.1) — the
+collector's copy keeps a view per copying thread, taken again whenever an index another thread
+carved reaches it, and commits its to-space ahead by a chunk's tail a thread and a label (ADR-032
+F item 4; slice WS-R1P.2) —; the
 Windows build's run-time option `--zeroed-semispaces`, off by default, gives a process zeroed
 semispaces instead, about 4 GiB of commit from the heap's creation (ADR-027 B.2); a sleep's
 deadline on the monotonic clock ends through a timer thread of the scheduler's own, which waits on
@@ -358,8 +361,9 @@ copy the stopped workers and the heap's copy threads run together, built since s
   executor with a Level 0 form, whose candidacy reads the method cache, direct-mapped by the
   selector's address, so that only one layout makes a seed repeat (ADR-032 question 2's scope as
   amended on 2026-11-12). The serial copy that came before, `Copier`, stays
-  in the tests as the oracle the copy is checked against, and is still the copy on Windows'
-  reservation arm until slice WS-R1P.2.
+  in the tests as the oracle the copy is checked against and is no longer shipped: since slice
+  WS-R1P.2 Windows' reservation arm runs the same parallel copy, each copying thread reading the
+  to-space through a view of its own (ADR-032 F item 4).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
   and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
   read from its own readings, nothing counted on the allocation path: the full collections'
@@ -401,7 +405,8 @@ copy the stopped workers and the heap's copy threads run together, built since s
   no collection point. Nothing is kept between starts; `--gc-threads` replaces the count-up, and the
   reference executor with a Level 0 form copies at one thread without one. An observer compares
   every full collection over 64 MiB live with the count-up's rate and reports it
-  (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run.
+  (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run. Windows'
+  reservation arm counts up and places alike since slice WS-R1P.2.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service

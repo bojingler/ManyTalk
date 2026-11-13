@@ -212,6 +212,33 @@ each carve removed, the copy's test panics —; on the owner's machine `mt-heap`
 one codegen unit and the timer touch no heap file but change what the numbers will be, so P4.3's
 readings are history and P5.3 measures anew.
 
+*Amended 2026-11-12 (ADR-032 A.2, A.4, E.9, F item 4; slice WS-R1P.2; the owner's decision D94):*
+the reservation arm's collector is the parallel copy (`mt_heap::gc_par`), the stopped workers and
+the heap's copy threads in one stop, as on every other platform; the serial copier is the tests'
+oracle alone. "The copier after each copy chunk" above becomes a view per copying thread: each
+keeps its own view of the to-space and takes it again whenever an index it is about to use lies
+past it — after its own carves, after taking words of an attempt label's chunk another thread
+carved and installed (the label's open word, acquire and release), after taking a range from
+another thread's donation deque (its mutex), for a deferred ephemeron another thread copied (the
+ephemeron index's mutex) —, and the leader after each scan phase (the helpers' hand-in count, and
+at the end the job's retraction). Each such index reached the thread through a synchronisation that
+follows its carve, so the bump pointer the new view reads (acquire) covers it; an index past it is
+still a broken argument, which the borrow's bounds check stops before anything is read. The
+from-space is viewed once per collection, as before, and the body of an object is copied as one
+subslice of each view. The commit ahead, `copy_bound`, counts the from-space's carved words, a
+committed chunk's tail for each copying thread and the serial chunk once for each attempt label,
+whose chunk the threads share; a carve past it commits on demand, as before
+(`Reservation::carve`, which several threads may call at once). Off the arm a view is the space
+and every new call is nothing. *Tests*: `mt-heap`'s copy against the oracle (`copy_tests`,
+`tests/properties.rs`'s `at_every_count`) compiles and runs on the arm too, at 1, 4, 8 and 15
+threads and at the counts the test knob `MT_COPY_COUNTS` lists (63 and 127 on the owner's
+machine), and the copy past `copy_bound` at the heap's default count on every platform.
+*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* those
+tests passed there at 1, 4, 8, 15, 63 and 127 threads, and with `Job::cover` made a no-op the
+copy past `copy_bound` panicked at the view's bound (the negative control). `SharedHeap` keeps
+its declared order on the arm (`repr(C)`): the reservation's `Space`, 56 bytes against 32, had
+moved `active` and `threshold` past an AArch64 acquire load's offset (ADR-032 A.1).
+
 **B.2 D62's switch** (WS-N4.1; ADR-024 B.6 as amended). As WS-N3.1 built it —
 `HeapConfig::zeroed_semispaces`, `Space::zeroed` in the plain arm, `Heap::load_configured`,
 `mt_boot::open_image_with` and `open_image_bytes_with`, `RuntimeOptions::zeroed_semispaces`, the

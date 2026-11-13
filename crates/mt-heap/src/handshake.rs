@@ -277,9 +277,7 @@ impl WorkerSlot {
 
     /// Unparks the slot's registered thread when the leader holds the slot (ADR-032 B.1): its
     /// park returns early, as a timeout would, and its wait comes back to
-    /// [`wake_helping`](Self::wake_helping), which joins the copy. Not on Windows' reservation
-    /// arm, whose copy stays serial until slice WS-R1P.2.
-    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), allow(dead_code))]
+    /// [`wake_helping`](Self::wake_helping), which joins the copy.
     pub(crate) fn unpark_if_held(&self) {
         if self.state.load(Ordering::Acquire) == HELD
             && let Some(thread) = lock(&self.idle_thread).as_ref()
