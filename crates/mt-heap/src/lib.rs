@@ -177,11 +177,6 @@ use crate::space::{ChunkTable, SPACE_SHIFT, Shape, Space, View};
 /// for every copy of a heap. `manytalk` accepts `--gc-threads 0` only then.
 pub const COPIER_ORACLE: bool = cfg!(feature = "copier-oracle");
 
-/// Whether this build's collections copy in parallel (ADR-032 A.2): everywhere but Windows'
-/// reservation arm, whose copy stays the serial `Copier` until slice WS-R1P.2. Where it is
-/// `false` a count-up would measure nothing, and `manytalk` runs none (slice WS-R1P.4).
-pub const PARALLEL_COPY: bool = cfg!(any(not(windows), feature = "zeroed-semispaces"));
-
 /// The live words past which a heap creates its copy threads, by default (ADR-032 B.4: 32 MiB,
 /// about 11 ms of serial copy at 0.33 ms per MB; a judgement):
 /// [`HeapConfig::copy_threads_at_live_words`].

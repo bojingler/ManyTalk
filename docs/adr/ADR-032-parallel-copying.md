@@ -129,7 +129,8 @@ checks the job at every thread count against `Copier`'s collection of the same h
 copied, the survivors' graph up to isomorphism, every ID, the weak referents and ephemerons
 cleared), not against the job's own one-thread setting. The cost is two texts of the copy in the
 repository, one of them never shipped. Windows' reservation arm runs `Copier` in the shipped build
-until WS-R1P.2 ports the job to the arm, at one thread first (question 1).
+until WS-R1P.2 ports the job to the arm, at one thread first (question 1). *(Done 2026-11-13: since
+WS-R1P.2 no shipped build copies with `Copier`; its notes at the end.)*
 
 **A.3 Work, forwarding and termination** (the prototype's, kept unless named).
 
@@ -410,7 +411,8 @@ and macOS names no processors.
 *Amendment 2026-11-13 (the integrator's rulings on the review's n2 and n3):* where the build's
 collections copy serially (Windows' reservation arm until WS-R1P.2, `PARALLEL_COPY` false) the
 default placement is `none`: its one copy thread does the work between rounds alone. And no
-processor appears twice in an order, whatever `/sys`'s lists say.
+processor appears twice in an order, whatever `/sys`'s lists say. *(Ended 2026-11-13 with the serial
+arm: since WS-R1P.2 the arm counts up and places as every platform does; `PARALLEL_COPY` is gone.)*
 
 **D.4 The tune-in prelude: a count-up of cores at every start** (the owner, 2026-11-11 23:47:
 "Tune-in should be a simple count-up of cores, eventually pinned to chiplets. This should not take
@@ -1687,10 +1689,10 @@ base two strides above the default heap's):
 - *When it does not run*: under `--gc-threads` or a usable `MANYTALK_GC_THREADS` (the count given,
   the copy threads created after the first collection past 32 MiB live, B.4); under the reference
   executor with a Level 0 form (one thread, as WS-R1P.1 built); on a machine where D.6's count is 1;
-  on Windows' reservation arm until WS-R1P.2 (`mt_heap::PARALLEL_COPY`). A refused scratch heap
-  takes D.6's fallback, placed `spread`, and since 2026-11-13 so do one core, a copy beyond the
-  cache over its bounds and a budget spent before the knee's first step (the review's findings,
-  below).
+  on Windows' reservation arm until WS-R1P.2 (`mt_heap::PARALLEL_COPY`, removed by WS-R1P.2,
+  whose arm counts up). A refused scratch heap takes D.6's fallback, placed `spread`, and since
+  2026-11-13 so do one core, a copy beyond the cache over its bounds and a budget spent before
+  the knee's first step (the review's findings, below).
 
 *V₀ re-examined* (D95's "if this is really 64 KiB"; one untimed experiment of the mix above, five
 runs a size, the medians): two threads against one read 0.92 at 71 KiB, 0.76 at 143 KiB and
