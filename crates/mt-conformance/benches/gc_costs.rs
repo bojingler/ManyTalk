@@ -5591,10 +5591,20 @@ const G1_COPY_THREADS_FIELDS: [&str; 9] = [
     "mismatch",
 ];
 
-/// Rung 10's sample as WS-P8.0e wrote it ([`ladder_doit`], forked), and for a build that counts
-/// up the copy threads' record after its readings ([`G1_COPY_THREADS`]), read after the loop.
+/// Rung 10's sample as WS-P8.0e wrote it ([`ladder_doit`], forked), with G.1's addition, fixed
+/// before any reading (ADR-032 G.1, question 14): one collection requested after the loop's
+/// readings, the retained heap still live, so that a cell without a loop collection reads its
+/// pause number from a steady-state collection of the same heap; and for a build that counts up
+/// the copy threads' record after its readings ([`G1_COPY_THREADS`]).
 fn g10_doit(cell: LadderCell, copy_threads: bool) -> String {
+    let after = "c1 := RuntimeDiagnostics collections.";
     let doit = ladder_doit(cell, false);
+    let at = doit.rfind(after).expect("rung 10's readings") + after.len();
+    let doit = format!(
+        "{} RuntimeDiagnostics collectGarbage.{}",
+        &doit[..at],
+        &doit[at..]
+    );
     if !copy_threads {
         return doit;
     }
