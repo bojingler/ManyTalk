@@ -19,9 +19,10 @@
 //! the processors, unpinned).
 //!
 //! [`current_processor`] answers the processor the calling thread runs on — Linux's
-//! `/proc/thread-self/stat`, read as a file —, around which [`Topology::order_around`] orders the
-//! copy threads so that none is pinned onto the core of the thread that leads their copies
-//! (slice WS-R1P.4's fix of 2026-11-13).
+//! `/proc/thread-self/stat`, read as a file; Windows' `GetCurrentProcessorNumberEx` since the
+//! owner's decision D98 —, around which [`Topology::order_around`] orders the copy threads so that
+//! none is pinned onto the core of the thread that leads their copies (slice WS-R1P.4's fix of
+//! 2026-11-13 on Linux, slice WS-R1P.6's on Windows the same day).
 
 /// One logical processor: its processor group (Windows; 0 elsewhere) and its number in the group
 /// (Linux's CPU number, Windows' bit of the group's affinity mask).
@@ -194,13 +195,14 @@ impl Topology {
 
 impl Topology {
     /// The processors in `placement`'s order around the processor `leader` of the thread that
-    /// leads the copies (ADR-032 D.3, D.4; slice WS-R1P.4's fix of 2026-11-13): the leader's core,
-    /// both its SMT threads, left out — the leader copies there itself, unpinned, and a copy
-    /// thread pinned to that core would wait there while the leader runs, Linux keeping the
-    /// leader on it —, and the slices taken from the leader's own for [`Placement::Compact`]
-    /// (D.4's 1, 2, 4 and 8 threads on one slice's cores, the leader one of them) and up to it for
-    /// [`Placement::Spread`] (the leader's slice last: one of its cores holds the leader). The
-    /// plain [`order`](Self::order) where `leader` is `None` or none of the processors.
+    /// leads the copies (ADR-032 D.3, D.4; slice WS-R1P.4's fix of 2026-11-13, on Windows slice
+    /// WS-R1P.6's by D98): the leader's core, both its SMT threads, left out — the leader copies
+    /// there itself, unpinned, and a copy thread pinned to that core would wait there while the
+    /// leader runs, Linux keeping the leader on it (on Windows, a leader held there) —, and the
+    /// slices taken from the leader's own for [`Placement::Compact`] (D.4's 1, 2, 4 and 8 threads
+    /// on one slice's cores, the leader one of them) and up to it for [`Placement::Spread`] (the
+    /// leader's slice last: one of its cores holds the leader). The plain [`order`](Self::order)
+    /// where `leader` is `None` or none of the processors.
     pub fn order_around(&self, placement: Placement, leader: Option<Processor>) -> Vec<Processor> {
         let Some(leader) = leader else {
             return self.order(placement);
@@ -227,18 +229,25 @@ impl Topology {
     }
 }
 
-/// The processor the calling thread runs on (ADR-032 D.3, D.8; slice WS-R1P.4): on Linux the 39th
-/// field of `/proc/thread-self/stat` (the processor it last ran on, its own while it reads),
-/// read as a file — D.8's Linux row, no foreign function. `None` where the file cannot be read and
-/// elsewhere: macOS names no processors to a user process, and Windows' answer
-/// (`GetCurrentProcessorNumberEx`) is not among D.8's functions.
+/// The processor the calling thread runs on (ADR-032 D.3, D.8; slices WS-R1P.4 and WS-R1P.6): on
+/// Linux the 39th field of `/proc/thread-self/stat` (the processor it last ran on, its own while it
+/// reads), read as a file — D.8's Linux row, no foreign function —; on Windows
+/// `GetCurrentProcessorNumberEx`'s group and number relative to the group, the bit of the group's
+/// affinity mask that the topology's records and the placement use (the owner's decision D98,
+/// 2026-11-13: "Ok for GetCurrentProcessorNumberEx on Windows."). `None` where the file cannot be
+/// read, and on macOS, which names no processors to a user process. An unpinned thread may run
+/// elsewhere as soon as it has read.
 pub fn current_processor() -> Option<Processor> {
     #[cfg(target_os = "linux")]
     {
         let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
         stat_processor(&stat).map(|number| Processor { group: 0, number })
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        Some(crate::windows::current_processor_number())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     None
 }
 
@@ -705,10 +714,33 @@ mod tests {
         assert_eq!(stat_processor(&line), Some(39));
         assert_eq!(stat_processor("4711 (short) R 1 2"), None);
         assert_eq!(stat_processor("no parenthesis"), None);
-        #[cfg(target_os = "linux")]
-        assert!(current_processor().is_some());
-        #[cfg(not(target_os = "linux"))]
-        assert_eq!(current_processor(), None);
+    }
+
+    /// The calling thread's processor is one of the topology's (D.3's amendment, D98): answered on
+    /// Linux and Windows, where the topology names its processors; none on macOS.
+    #[test]
+    fn the_calling_threads_processor_is_one_of_the_topologys() {
+        let topology = topology();
+        let processor = current_processor();
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let processor = processor.expect("the calling thread's processor");
+            #[cfg(windows)]
+            assert!(topology.pinnable(), "{topology:?}");
+            if topology.pinnable() {
+                let known = topology
+                    .slices
+                    .iter()
+                    .flat_map(|slice| &slice.cores)
+                    .any(|core| core.processors.contains(&processor));
+                assert!(known, "{processor:?} in {topology:?}");
+            }
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            assert_eq!(processor, None);
+            assert!(!topology.pinnable());
+        }
     }
 
     #[test]

@@ -1247,7 +1247,12 @@ mod tests {
 
     /// The real count-up on this machine (untimed: its bounds only): the knee within the floor
     /// and the cap, V₀ within the sweep's sizes, the steps on a copy beyond the cache, the copy
-    /// threads kept those of the knee and placed as the pool says, the result in the pool.
+    /// threads kept those of the knee and placed as the pool says, the result in the pool. Under
+    /// load the budget may end before the knee's first step (`scripts/check.sh` met it once,
+    /// slice WS-R1P.6, 2026-11-13): then D.6's fallback is asserted instead — the plan's
+    /// fallback count, no step and no copy thread kept —, as the count-up's run test of
+    /// `manytalk` accepts it (the integrator's ruling of 2026-11-13, ADR-032's notes of
+    /// WS-R1P.2); the decision's logic stays covered on synthetic timings above.
     #[test]
     fn the_count_up_runs_on_a_scratch_heap() {
         let topology = mt_platform::topology();
@@ -1258,9 +1263,25 @@ mod tests {
             mt_platform::Placement::Compact,
         )));
         let result = count_up(&pool, &plan);
-        assert!((1..=cap).contains(&result.knee), "{result:?}");
-        assert!((SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS).contains(&result.break_even_words));
-        assert_eq!(pool.threads(), result.knee - 1);
+        let kept = if result.falls_back() {
+            assert_eq!(result.ended, Ended::Budget, "{result:?}");
+            assert!(result.steps.is_empty(), "{result:?}");
+            assert_eq!(result.knee, plan.fallback.max(1), "{result:?}");
+            assert!(
+                result.break_even_words == 0
+                    || (SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS).contains(&result.break_even_words),
+                "{result:?}"
+            );
+            0
+        } else {
+            assert!((1..=cap).contains(&result.knee), "{result:?}");
+            assert!(
+                (SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS).contains(&result.break_even_words),
+                "{result:?}"
+            );
+            result.knee - 1
+        };
+        assert_eq!(pool.threads(), kept, "{result:?}");
         assert_eq!(pool.count_up(), Some(&result));
         if let Some(first) = result.steps.first() {
             assert_eq!(first.threads, 2);
@@ -1268,7 +1289,7 @@ mod tests {
         }
         // The session's heap takes the pool's threads over.
         let heap = pool.lend(|| Heap::new(HeapConfig::default()));
-        assert_eq!(heap.copy_threads_created(), result.knee - 1);
+        assert_eq!(heap.copy_threads_created(), kept);
         drop(heap);
     }
 

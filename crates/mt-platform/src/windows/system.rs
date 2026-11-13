@@ -3,7 +3,10 @@
 //! `GlobalMemoryStatusEx` and `QueryInformationJobObject` for the default ceiling (E.8);
 //! `GetLogicalProcessorInformationEx` and `GetActiveProcessorCount` for the cores and L3 slices of
 //! every processor group, which the count-up adds slice by slice (D.4); `SetThreadGroupAffinity`
-//! for a copy thread's placement in either group (D.3).
+//! for a copy thread's placement in either group (D.3); since the owner's decision D98
+//! (2026-11-13: "Ok for GetCurrentProcessorNumberEx on Windows.") `GetCurrentProcessorNumberEx`
+//! for the processor of the thread that leads the copies, around which the copy threads' order is
+//! made (D.3's amendment; slice WS-R1P.6).
 
 use std::ffi::c_void;
 use std::os::windows::io::AsRawHandle;
@@ -40,6 +43,8 @@ unsafe extern "system" {
         group_affinity: *const GroupAffinity,
         previous: *mut GroupAffinity,
     ) -> i32;
+    /// `void GetCurrentProcessorNumberEx(PPROCESSOR_NUMBER ProcNumber)` (D98).
+    fn GetCurrentProcessorNumberEx(proc_number: *mut ProcessorNumber);
 }
 
 /// `GROUP_AFFINITY`: `KAFFINITY Mask; WORD Group; WORD Reserved[3];`.
@@ -48,6 +53,16 @@ struct GroupAffinity {
     mask: usize,
     group: u16,
     reserved: [u16; 3],
+}
+
+/// `PROCESSOR_NUMBER`: `WORD Group; BYTE Number; BYTE Reserved;` — a logical processor by its
+/// group and its number relative to the group (D98).
+#[repr(C)]
+#[derive(Default)]
+struct ProcessorNumber {
+    group: u16,
+    number: u8,
+    reserved: u8,
 }
 
 /// `RelationAll`: every relationship's records.
@@ -223,6 +238,24 @@ pub(crate) fn pin_thread<T>(thread: &std::thread::JoinHandle<T>, processor: Proc
     succeeded != 0
 }
 
+/// The processor the calling thread runs on (`GetCurrentProcessorNumberEx`; ADR-032 D.3's
+/// amendment, D.8; the owner's decision D98): its group and its number relative to the group,
+/// which is the bit of the group's `GROUP_AFFINITY` mask — the bit
+/// `GetLogicalProcessorInformationEx`'s records name a core's processors by and the bit
+/// [`pin_thread`] sets, so the answer is one of the topology's processors (this module's tests
+/// read every processor back through a thread pinned to it). The call cannot fail; an unpinned
+/// thread may move as soon as it has read.
+pub(crate) fn current_processor_number() -> Processor {
+    let mut number = ProcessorNumber::default();
+    // SAFETY: `number` is a `PROCESSOR_NUMBER` on this frame; the call writes that structure alone
+    // and keeps no pointer to it.
+    unsafe { GetCurrentProcessorNumberEx(&mut number) };
+    Processor {
+        group: number.group,
+        number: u32::from(number.number),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +263,7 @@ mod tests {
     #[test]
     fn the_structures_have_windows_sizes() {
         assert_eq!(size_of::<MemoryStatusEx>(), 64);
+        assert_eq!(size_of::<ProcessorNumber>(), 4);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(size_of::<GroupAffinity>(), 16);
         #[cfg(target_pointer_width = "64")]
@@ -258,5 +292,44 @@ mod tests {
         assert!(pin_thread(&thread, first));
         go.send(()).unwrap();
         thread.join().unwrap();
+    }
+
+    /// D98: `GetCurrentProcessorNumberEx`'s number is the topology's. A thread pinned to each of
+    /// the topology's processors (`pin_thread`, the processor's bit of its group's mask), woken
+    /// after the pin and made to wait once more so that the system schedules it under the new
+    /// affinity, reads that processor back — in every group the machine has.
+    #[test]
+    fn a_pinned_thread_reads_its_processor_back_in_every_group() {
+        let topology = crate::topology::windows_topology(
+            &processor_information().expect("GetLogicalProcessorInformationEx"),
+        )
+        .expect("cores");
+        let processors = topology.order(crate::topology::Placement::Compact);
+        assert_eq!(processors.len(), topology.processors());
+        let threads: Vec<_> = processors
+            .iter()
+            .map(|&processor| {
+                let (go, wait) = std::sync::mpsc::channel::<()>();
+                let thread = std::thread::spawn(move || {
+                    wait.recv().ok();
+                    // A wait after the pin: the thread runs again where its affinity allows.
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    current_processor_number()
+                });
+                assert!(pin_thread(&thread, processor), "{processor:?}");
+                (processor, go, thread)
+            })
+            .collect();
+        threads.iter().for_each(|(_, go, _)| go.send(()).unwrap());
+        let mut groups = std::collections::BTreeSet::new();
+        for (processor, _, thread) in threads {
+            assert_eq!(thread.join().unwrap(), processor);
+            groups.insert(processor.group);
+        }
+        println!(
+            "{} processors read back in {} group(s)",
+            processors.len(),
+            groups.len()
+        );
     }
 }
