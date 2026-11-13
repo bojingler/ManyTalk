@@ -1,6 +1,7 @@
-//! **The count-up prelude** (ADR-032 D.4, D.5, D.6; the owner's decisions D94 and D95; slice
-//! WS-R1P.4): at every start of a session the copy threads' count is counted up on a scratch heap
-//! of the session's own, within a few milliseconds, and nothing of it is kept between starts.
+//! **The count-up prelude** (ADR-032 D.4, D.5, D.6; the owner's decisions D94 to D97; slice
+//! WS-R1P.4): at every start of a session, in its start-up path, the copy threads' count is
+//! counted up on a scratch heap of the session's own, within its budget, and nothing of it is kept
+//! between starts.
 //!
 //! The owner, 2026-11-11 23:47: "Tune-in should be a simple count-up of cores, eventually pinned
 //! to chiplets. This should not take more than some ms and prelude is not critical." And 23:51:
@@ -9,7 +10,10 @@
 //! not really fix a floor of 15 threads. What I said was that determining the minimum size for
 //! applying any paralellism needs to be determined first and the spin-up has to happen with that
 //! size. If this is really 64 KiB on the Mac than we may need to refine: a value beyond the cache
-//! size." And 06:03: "We can raise the budet for the tune-in to 10ms. No problem."
+//! size." And 06:03: "We can raise the budet for the tune-in to 10ms. No problem." And 2026-11-13
+//! (D96): "We should keep the tune-in in the start-up path." And (D97): "A tune-in of 100 ms would
+//! still be acceptable (anyway program intialization may still take much longer on the
+//! application side)."
 //!
 //! - **The scratch heap**: two semispaces apart from the program's, at a base of their own,
 //!   holding a synthetic graph built here — trees of about 320 small pointer objects of 2 to 8
@@ -19,7 +23,10 @@
 //!   steps need. Its copies are the shipped copy's, the job of `gc_par`, at the thread count
 //!   asked; their time is the collection's pause as `GcStats` reads it, their words the words
 //!   copied. Before a sweep size's first timed copy the idle semispace's pages are touched (the
-//!   heap's own `Space::touch`), so that neither timed copy of the size pays first touch.
+//!   heap's own `Space::touch`), so that neither timed copy of the size pays first touch. On Linux
+//!   both semispaces are advised for huge pages when the scratch heap is made, before anything
+//!   touches them (`Space::advise_huge_pages`; D97), so that the graph and the copies beyond the
+//!   cache take a fault a 2 MiB page rather than a 4 KiB one, and its release is cheaper too.
 //! - **First the break-even V₀** (D95: "determined first"): sizes from [`SWEEP_FIRST_WORDS`]
 //!   (64 KiB) doubling to [`SWEEP_LAST_WORDS`] (4 MiB), each copied [`V0_RUNS`] times at one and at
 //!   two threads, interleaved, the median of each kept; the first size where two beat one by more
@@ -35,9 +42,8 @@
 //!   at the first step that does not, at the cap, or at the budget. A step creates its copy
 //!   threads when the count-up reaches it (placed as the pool says, D.3); those of the count
 //!   chosen stay as the session's copy threads (B.4), the others end.
-//! - **The budget** ([`BUDGET`], 10 ms of wall time from the heap's creation, threads included;
-//!   the owner's 06:03): looked at before each sweep size and each step and while the graph
-//!   grows; the count-up takes the last step that gained — two threads when it ran out after V₀
+//! - **The budget** ([`BUDGET`], 100 ms of wall time from the heap's creation, threads included;
+//!   D97): looked at before each sweep size and each step and while the graph grows; the count-up takes the last step that gained — two threads when it ran out after V₀
 //!   and before its first step. One run a step past the sweep, no repetition (D.4).
 //! - **The floor and cap** (D.6): the knee is held between them, the floor 1 and the cap the cores
 //!   available less one, until the grids of WS-P9.1 and WS-P9.2 read otherwise (no fixed floor:
@@ -62,9 +68,11 @@ use crate::gc::Cause;
 use crate::gc_par::CopyPool;
 use crate::{AllocRequest, ClassRecord, GcStats, Heap, HeapConfig, RootSet, SPACE_STRIDE};
 
-/// The count-up's budget of wall time: 10 ms (ADR-032 D.4's "some ms", 5 ms until the owner's
-/// word of 2026-11-12 06:03: "We can raise the budet for the tune-in to 10ms. No problem.").
-pub const BUDGET: Duration = Duration::from_millis(10);
+/// The count-up's budget of wall time: 100 ms (the owner's decision D97, 2026-11-13: "A tune-in of
+/// 100 ms would still be acceptable (anyway program intialization may still take much longer on
+/// the application side)."), so that the count-up ends by its knee on the Threadripper machines
+/// too. ADR-032 D.4's "some ms" was 5 ms, then 10 ms by the owner's word of 2026-11-12 06:03 (D95).
+pub const BUDGET: Duration = Duration::from_millis(100);
 
 /// The sweep's first size: 64 KiB (D.4).
 pub const SWEEP_FIRST_WORDS: usize = (64 << 10) / 8;
@@ -566,7 +574,14 @@ fn scratch_config(plan: &CountUpPlan) -> HeapConfig {
 pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
     let began = Instant::now();
     let shared = crate::SharedHeap::try_with_copiers(scratch_config(plan), pool.shared().clone());
-    let result = match shared.map(|shared| shared.attach(WorkerId(0))) {
+    let result = match shared.map(|shared| {
+        // D97: huge pages over the scratch heap's two semispaces before anything touches them
+        // (Linux alone; a refusal leaves them small). Never the session's heap.
+        for space in &shared.spaces {
+            space.advise_huge_pages();
+        }
+        shared.attach(WorkerId(0))
+    }) {
         Ok(heap) => match scratch_class(&heap) {
             Some(class) => decide(
                 plan,
@@ -734,7 +749,7 @@ mod tests {
             (20 << 20) / 8,
             "16 MiB and a quarter"
         );
-        assert_eq!(release.budget, Duration::from_millis(10));
+        assert_eq!(release.budget, Duration::from_millis(100));
         // A Threadripper: 64 cores, L3 slices of 32 MiB.
         let threadripper = CountUpPlan::for_machine(63, Some(32 << 20));
         assert_eq!(threadripper.steps, vec![2, 4, 8, 16, 32, 63]);
@@ -804,10 +819,11 @@ mod tests {
 
     #[test]
     fn the_budget_takes_the_last_step_reached() {
-        // Every copy costs 1.2 ms more on the clock: six sweep copies, then the step of two
-        // threads, and the budget ends the count-up before the step of four.
+        // Every copy costs 14 % of the budget more on the clock: six sweep copies (84 %), then
+        // the step of two threads, and the budget ends the count-up before the step of four.
+        let budget = u64::try_from(BUDGET.as_nanos()).unwrap();
         let mut probe = Synthetic::new(2_000.0, 2.5, 16);
-        probe.overhead_ns = 1_200_000;
+        probe.overhead_ns = budget * 14 / 100;
         let result = decide(&plan(15), &mut probe);
         assert_eq!(result.ended, Ended::Budget);
         assert_eq!(result.knee, 2);
@@ -815,7 +831,7 @@ mod tests {
         assert!(result.elapsed >= BUDGET);
         // Spent in the sweep: V₀ found, no step reached, two threads (V₀'s own evidence).
         let mut slow = Synthetic::new(2_000.0, 2.5, 16);
-        slow.overhead_ns = 2_000_000;
+        slow.overhead_ns = budget / 5;
         let early = decide(&plan(15), &mut slow);
         assert_eq!((early.ended, early.knee), (Ended::Budget, 2));
         assert!(early.steps.is_empty());

@@ -491,13 +491,13 @@ impl RuntimeOptions {
 
     /// The copy threads of the session's start (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the
     /// machine's processors read, a pool placed as [`gc_placement`](Self::gc_placement) says, and
-    /// where [`counts_up`](Self::counts_up) the count-up on a scratch heap of its own, within its
-    /// 10 ms — V₀ first, then the knee on a copy beyond the machine's largest cache (D95) —: its
-    /// knee and V₀ the collections' count, its threads the pool's. Without a count-up,
-    /// [`copy_threads`](Self::copy_threads) and no break-even, the pool's threads created after
-    /// the first collection past 32 MiB live (B.4). Where the count-up cannot run (its scratch
-    /// heap refused), D.6's fallback: the processors less one within 1 and 16, placed `spread`.
-    /// Nothing is kept between starts.
+    /// where [`counts_up`](Self::counts_up) the count-up on a scratch heap of its own, in the
+    /// start's path (D96) and within its 100 ms (D97) — V₀ first, then the knee on a copy beyond
+    /// the machine's largest cache (D95) —: its knee and V₀ the collections' count, its threads
+    /// the pool's. Without a count-up, [`copy_threads`](Self::copy_threads) and no break-even,
+    /// the pool's threads created after the first collection past 32 MiB live (B.4). Where the
+    /// count-up cannot run (its scratch heap refused), D.6's fallback: the processors less one
+    /// within 1 and 16, placed `spread`. Nothing is kept between starts.
     pub fn copy_setting(&self) -> CopySetting {
         let placement = self.gc_placement();
         let counts_up = self.counts_up();

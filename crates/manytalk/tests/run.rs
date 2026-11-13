@@ -540,7 +540,7 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
 /// image loads, within its budget — `RuntimeDiagnostics copyThreads` reports its knee (at least 1,
 /// at most the cores less one), V₀ between the sweep's 64 KiB and 4 MiB, its reason, its steps
 /// from two threads up (D95: V₀ first, then the knee beyond the cache) and its time, which the
-/// test bounds loosely (50 ms: the tests run side by side; the 10 ms budget is the count-up's
+/// test bounds loosely (400 ms: the tests run side by side; the 100 ms budget is the count-up's
 /// own) —, its placement `compact`;
 /// `--gc-placement` moves the placement and `--gc-threads` replaces the count-up by the count,
 /// placed `spread`; under the reference executor with a Level 0 form nothing is counted and every
@@ -585,7 +585,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
         );
         assert_eq!(r[2], "#compact", "{flags:?}");
         let micros: u64 = r[3].parse().unwrap();
-        assert!(micros < 50_000, "the count-up took {micros} µs");
+        assert!(micros < 400_000, "the count-up took {micros} µs");
         assert!(
             ["#knee", "#cores", "#budget", "#noBreakEven"].contains(&r[4].as_str()),
             "{r:?}"

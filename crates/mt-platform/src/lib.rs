@@ -19,6 +19,9 @@
 //!   and taken back before their reuse (ADR-032 E.3) — `madvise` on macOS and Linux, nothing
 //!   elsewhere; on Windows the reservation's `decommit_from` (`VirtualFree` with
 //!   `MEM_DECOMMIT`) gives its pages back instead.
+//! - [`advise_huge_pages`]: huge pages over the count-up's scratch heap alone (ADR-032 D.4, D.8;
+//!   the owner's decision D97) — the same `madvise` with `MADV_HUGEPAGE`, on Linux alone; nothing
+//!   elsewhere, and a refusal leaves the pages small.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -86,7 +89,7 @@ mod placement;
 mod topology;
 
 pub use memory::{Memory, memory, physical_memory};
-pub use pages::{GRANULE, give_back, take_back};
+pub use pages::{GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
 pub use topology::{Core, Placement, Processor, Slice, Topology, topology};
 

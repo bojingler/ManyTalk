@@ -125,9 +125,9 @@ Runtime options (before or after the command; ADR-011 A):
   --gc-threads <n>          copy each collection with <n> threads, the stopped workers first,
                             then copy threads of the heap's own (ADR-032 B, D.4; `run`, `test`,
                             `serve`, `verify --fixpoint`; not `build`); 1 the serial setting;
-                            default MANYTALK_GC_THREADS, else a count-up at every start (a few
-                            ms) chooses the most threads and the volume one thread copies alone;
-                            one thread under --reference with --level0 (a seed repeats)
+                            default MANYTALK_GC_THREADS, else a count-up at every start (at most
+                            100 ms) chooses the most threads and the volume one thread copies
+                            alone; one thread under --reference with --level0 (a seed repeats)
   --gc-placement <name>     where the copy threads go (ADR-032 D.3): compact (fill an L3 slice,
                             then the next), spread (one core of each slice in turn) or none; on
                             macOS compact and spread set their QoS class; default
