@@ -693,12 +693,20 @@ mod tests {
         assert_eq!(&compact[..9], &[40, 41, 42, 43, 44, 46, 47, 48, 49].map(p));
         assert_eq!(compact[7 + 8 + 8], p(0));
         assert!(!compact.contains(&p(109)));
-        assert_eq!(compact[63], p(104), "siblings after every core, from slice 5's");
+        assert_eq!(
+            compact[63],
+            p(104),
+            "siblings after every core, from slice 5's"
+        );
         let spread = topology.order_around(Placement::Spread, Some(p(45)));
         assert_eq!(&spread[..9], &[48, 56, 0, 8, 16, 24, 32, 40, 49].map(p));
         // One slice of one core, the leader's: nothing left to place.
         let single = sys_topology(&threadripper(1, 1), None).unwrap();
-        assert!(single.order_around(Placement::Compact, Some(p(0))).is_empty());
+        assert!(
+            single
+                .order_around(Placement::Compact, Some(p(0)))
+                .is_empty()
+        );
     }
 
     #[test]
