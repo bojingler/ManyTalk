@@ -415,6 +415,16 @@ pub(crate) struct FaultPoint {
 /// The object memory every worker shares (ADR-011 A.2): two semispaces of atomic words, the
 /// chunk table, the class table, the identity domain, statistics and the handshake. Reached
 /// through a [`Heap`] handle, which dereferences to it.
+///
+/// **Its layout** (ADR-032 A.1; slice WS-R1P.1's finding, kept by WS-R1P.3 and WS-R1P.2): the
+/// fields the allocation path loads with acquire, `active` and `threshold`, stay within an
+/// acquire load's immediate offset (`LDAPUR`, at most 255 bytes on AArch64). Off Windows'
+/// reservation arm the compiler's layout keeps them there (`copiers` and the rule boxed). On the
+/// arm a `Space` holds its reservation's fields, 56 bytes against 32, and the compiler's layout
+/// put `active` at 272 on the owner's Windows machine (2026-11-13), past the reach on Windows'
+/// ARM64 build; there the fields keep their declared order (`repr(C)`): `spaces` first, then
+/// `active` and `threshold`.
+#[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), repr(C))]
 pub struct SharedHeap {
     spaces: [Space; 2],
     active: AtomicUsize,
