@@ -482,6 +482,21 @@ pub struct SharedHeap {
     config: HeapConfig,
 }
 
+impl SharedHeap {
+    /// Takes the two semispaces out of a heap that no handle holds any more, leaving empty ones in
+    /// their place (the count-up's scratch heap, whose blocks outlive it: ADR-032 D.4,
+    /// `count_up::HeldScratch`). The work between rounds is stopped first, as the drop stops it.
+    pub(crate) fn take_spaces(&mut self) -> [Space; 2] {
+        self.copiers.background().cancel_and_join();
+        let empty = |base| Space::over(base, Vec::new());
+        let bases = [self.spaces[0].base, self.spaces[1].base];
+        [
+            std::mem::replace(&mut self.spaces[0], empty(bases[0])),
+            std::mem::replace(&mut self.spaces[1], empty(bases[1])),
+        ]
+    }
+}
+
 impl Drop for SharedHeap {
     fn drop(&mut self) {
         // ADR-032 E.3, F item 3: the work between rounds reads the spaces through a pointer; it
@@ -540,14 +555,18 @@ impl SharedHeap {
     ///
     /// As [`SharedHeap::new`], but for the refusal.
     pub fn try_new(config: HeapConfig) -> Result<Arc<SharedHeap>, ReservationRefused> {
-        SharedHeap::try_with_copiers(config, gc_par::lent_or_new())
+        SharedHeap::try_with_copiers(config, gc_par::lent_or_new(), ClassTable::default())
     }
 
-    /// [`SharedHeap::try_new`] whose copy threads are `copiers` (ADR-032 D.4: the count-up's
-    /// scratch heap, the session's heap under [`CopyPool::lend`]).
+    /// [`SharedHeap::try_new`] whose copy threads are `copiers` and class table `classes`
+    /// (ADR-032 D.4: the count-up's scratch heap, with a class table of a few records — the
+    /// default's 40 MiB block, freed after the count-up, was reused and cleared in full by the
+    /// session's on macOS, the integrator's ruling of 2026-11-13 —; the session's heap under
+    /// [`CopyPool::lend`]).
     pub(crate) fn try_with_copiers(
         config: HeapConfig,
         copiers: Arc<gc_par::CopyThreads>,
+        classes: ClassTable,
     ) -> Result<Arc<SharedHeap>, ReservationRefused> {
         assert!(
             (config.max_words as u64).saturating_mul(8) < SPACE_STRIDE,
@@ -594,7 +613,7 @@ impl SharedHeap {
             open_attempts: Mutex::new(HashMap::new()),
             nil: AtomicU64::new(0),
             image_root: AtomicU64::new(0),
-            classes: ClassTable::default(),
+            classes,
             ids: Mutex::new(IdTable::default()),
             spare_ids: Mutex::new(IdTable::default()),
             idgen: Mutex::new(IdGenerator::new(config.id_key)),

@@ -242,6 +242,11 @@ pub struct CopySetting {
     pub threads: u32,
     /// `HeapConfig::copy_break_even_words`.
     pub break_even_words: usize,
+    /// The count-up's scratch blocks, their pages given back, held until the session's heap
+    /// has its semispaces and the image is loaded, then freed (`count_up::HeldScratch`; the
+    /// integrator's ruling of 2026-11-13: the allocator would otherwise reuse them for the
+    /// session's zeroed allocations and clear them in full).
+    pub scratch: Option<mt_heap::count_up::HeldScratch>,
 }
 
 /// What the runtime flags configure (`docs/development.md`).
@@ -537,6 +542,7 @@ impl RuntimeOptions {
                 pool: pool(placement),
                 threads: self.copy_threads(),
                 break_even_words: 0,
+                scratch: None,
             };
         };
         // D.4, D.6, D95: the cores less one, and no more than the processors the process may use
@@ -551,7 +557,7 @@ impl RuntimeOptions {
             ..mt_heap::count_up::CountUpPlan::for_machine(cap, machine.cache_bytes)
         };
         let counted = pool(placement);
-        let result = mt_heap::count_up::count_up(&counted, &plan);
+        let (result, scratch) = mt_heap::count_up::count_up_held(&counted, &plan);
         if result.falls_back() {
             // D.6's count, placed `spread`, the count-up's result kept on the pool so that the
             // diagnostics report why (the review's m1 and n1).
@@ -561,12 +567,14 @@ impl RuntimeOptions {
                 pool: fallback,
                 threads: u32::try_from(result.knee).unwrap_or(1),
                 break_even_words: result.break_even_words,
+                scratch,
             };
         }
         CopySetting {
             pool: counted,
             threads: u32::try_from(result.knee).unwrap_or(1),
             break_even_words: result.break_even_words,
+            scratch,
         }
     }
 
@@ -1030,7 +1038,8 @@ impl Session {
             usage,
         };
         // ADR-032 D.4 (slice WS-R1P.4): the count-up before the image loads, its copy threads
-        // lent to the heap the load makes, its knee and V₀ the heap's per-collection count.
+        // lent to the heap the load makes, its knee and V₀ the heap's per-collection count, its
+        // scratch blocks held, pages given back, until the load is done (below).
         let setting = options.copy_setting();
         // Into the heap the options configure (`heap_config`; ADR-027 B.2, ADR-032 E.8), a default
         // ceiling the system refuses halved (E.9).
@@ -1053,7 +1062,12 @@ impl Session {
                 }
                 _ => failed(error.to_string(), false),
             }
-        })?;
+        });
+        // The heap has its semispaces and the image is loaded (or the load failed): the count-up's
+        // scratch blocks are freed only now, so that no zeroed allocation of the load reused and
+        // cleared them (the integrator's ruling of 2026-11-13).
+        drop(setting.scratch);
+        let opened = opened?;
         let OpenedImage {
             heap,
             values,

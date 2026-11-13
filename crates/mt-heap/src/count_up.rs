@@ -74,6 +74,7 @@
 //! persists. The mismatch flag waits for its factor ([`OBSERVER_FACTOR`], `None`): WS-P9.1 sets
 //! it from its readings.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mt_core::{Branch, ClassIndex, Format, Oop, WorkerId};
@@ -476,6 +477,11 @@ impl CountUp {
     }
 }
 
+/// The records of the scratch heap's class table: its one pointer class and room to spare (the
+/// default table's million records are a 40 MiB block, which the session's heap reused and
+/// cleared in full on macOS once the scratch heap had freed it).
+const SCRATCH_CLASSES: usize = 8;
+
 /// A pointer class of the scratch heap's own.
 fn scratch_class(heap: &Heap) -> Option<ClassIndex> {
     heap.classes_mut()
@@ -663,12 +669,52 @@ fn scratch_config(plan: &CountUpPlan) -> HeapConfig {
     }
 }
 
+/// The scratch heap's two semispace blocks after the count-up (the integrator's ruling of
+/// 2026-11-13 on the release machine's footprint): their pages given back to the system
+/// (`Space::give_back`, `mt_platform::give_back`), the blocks themselves still allocated, so
+/// that the allocator cannot hand them to the session's semispaces or the image loader's
+/// from-space, whose zeroed allocation would then clear them in full (macOS's `calloc` clears a
+/// freed block it reuses; a fresh one is zero without a touch). Freed when dropped: the session
+/// holds them until its heap has its semispaces and the image is loaded.
+pub struct HeldScratch {
+    spaces: Vec<crate::space::Space>,
+}
+
+impl std::fmt::Debug for HeldScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldScratch")
+            .field("spaces", &self.spaces.len())
+            .finish()
+    }
+}
+
+impl HeldScratch {
+    /// The words the held blocks reserve (their pages given back).
+    pub fn reserved_words(&self) -> usize {
+        self.spaces.iter().map(crate::space::Space::max_words).sum()
+    }
+}
+
+/// [`count_up_held`], the scratch heap's blocks freed before this returns (the tests' and the
+/// library's use; the session holds them).
+pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
+    count_up_held(pool, plan).0
+}
+
 /// Runs the count-up on a scratch heap whose copy threads are `pool`'s (ADR-032 D.4): creates
 /// them step by step, placed as the pool says, keeps those of the knee and ends the others, and
-/// records the result in the pool, where the session's heap reads it (D.5). The scratch heap is
-/// dropped before this returns, so the session's heap can take the pool over
-/// ([`CopyPool::lend`]).
-pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
+/// records the result in the pool, where the session's heap reads it (D.5). The scratch heap — the
+/// heap object, its handle and its tables — is dropped before this returns, so the session's heap
+/// can take the pool over ([`CopyPool::lend`]); its two semispace blocks are answered apart, their
+/// pages given back, for the caller to free once its own heap and image are in place
+/// ([`HeldScratch`]; `None` where no scratch heap was made or another handle kept it).
+///
+/// **The order where the count-up and the session meet** (`manytalk`'s `RuntimeOptions::copy_setting`
+/// and `Session::open_with`): the topology read and the pool placed; this count-up, which ends
+/// with the scratch heap dropped, its blocks' pages given back and the copy threads past the knee
+/// retired; the session's heap made by the image's load under [`CopyPool::lend`], its semispaces
+/// and the loader's from-space fresh allocations; only then the held blocks freed.
+pub fn count_up_held(pool: &CopyPool, plan: &CountUpPlan) -> (CountUp, Option<HeldScratch>) {
     let began = Instant::now();
     // Nothing to count, or no scratch that fits: no scratch heap is made (D.6; the integrator's
     // ruling of 2026-11-13).
@@ -683,35 +729,65 @@ pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
         let result = CountUp::nothing(plan).finished(ended, began.elapsed(), plan.fallback);
         pool.shared().retire_from(0);
         pool.shared().set_count_up(result.clone());
-        return result;
+        return (result, None);
     }
-    let shared = crate::SharedHeap::try_with_copiers(scratch_config(plan), pool.shared().clone());
-    let result = match shared.map(|shared| {
-        // D97: huge pages over the scratch heap's two semispaces before anything touches them
-        // (Linux alone; a refusal leaves them small). Never the session's heap.
-        for space in &shared.spaces {
-            space.advise_huge_pages();
+    let (result, held) = match crate::SharedHeap::try_with_copiers(
+        scratch_config(plan),
+        pool.shared().clone(),
+        // One class is defined; a table of the default's capacity would be a 40 MiB block.
+        crate::ClassTable::with_capacity(SCRATCH_CLASSES),
+    ) {
+        Ok(mut shared) => {
+            // D97: huge pages over the scratch heap's two semispaces before anything
+            // touches them (Linux alone; a refusal leaves them small). Never the session's
+            // heap.
+            for space in &shared.spaces {
+                space.advise_huge_pages();
+            }
+            let heap = shared.attach(WorkerId(0));
+            let result = match scratch_class(&heap) {
+                Some(class) => decide(
+                    plan,
+                    &mut Scratch {
+                        heap,
+                        roots: RootSet::new(),
+                        class,
+                        live: 0,
+                        objects: 0,
+                        trees: 0,
+                        rng: 0x9E37_79B9_7F4A_7C15,
+                        began,
+                        budget: plan.budget,
+                    },
+                ),
+                None => {
+                    drop(heap);
+                    CountUp::nothing(plan).finished(Ended::Refused, began.elapsed(), plan.fallback)
+                }
+            };
+            // The handle is gone with the scratch; the blocks leave the heap object, which
+            // drops here, its pages given back.
+            let held = Arc::get_mut(&mut shared).map(|heap| {
+                let spaces = heap.take_spaces();
+                for space in &spaces {
+                    // SAFETY: the scratch heap is gone — its handle dropped, its object
+                    // holding no space any more — and its copy threads are parked with no
+                    // job published, so no view of these words is used, no thread stores
+                    // into them, carves or commits them, and they stay allocated during the
+                    // call (`Space::give_back`'s contract).
+                    unsafe { space.give_back(0, space.max_words()) };
+                }
+                HeldScratch {
+                    spaces: spaces.into(),
+                }
+            });
+            drop(shared);
+            (result, held)
         }
-        shared.attach(WorkerId(0))
-    }) {
-        Ok(heap) => match scratch_class(&heap) {
-            Some(class) => decide(
-                plan,
-                &mut Scratch {
-                    heap,
-                    roots: RootSet::new(),
-                    class,
-                    live: 0,
-                    objects: 0,
-                    trees: 0,
-                    rng: 0x9E37_79B9_7F4A_7C15,
-                    began,
-                    budget: plan.budget,
-                },
-            ),
-            None => CountUp::nothing(plan).finished(Ended::Refused, began.elapsed(), plan.fallback),
-        },
-        Err(_) => CountUp::nothing(plan).finished(Ended::Refused, began.elapsed(), plan.fallback),
+        Err(_) => (
+            CountUp::nothing(plan).finished(Ended::Refused, began.elapsed(), plan.fallback),
+            None,
+        ),
     };
     pool.shared().retire_from(result.threads);
     let result = CountUp {
@@ -719,7 +795,7 @@ pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
         ..result
     };
     pool.shared().set_count_up(result.clone());
-    result
+    (result, held)
 }
 
 /// What the observer found about one collection (D.5).
