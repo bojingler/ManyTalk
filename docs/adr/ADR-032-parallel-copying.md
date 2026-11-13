@@ -939,7 +939,8 @@ new options), as ADR-030 X.1 proposed for a collector release (question 11).
   yet"): as ADR-001's (WS-R1P.3). The handshake's rustdoc (`mt_heap::handshake`, a round's step
   3: "the collector traces every lent root set") gains the copy's seats (WS-R1P.1).
 - **ADR-024** B.0 ("nothing of it compiles for macOS"): `mt-platform`'s macOS and Linux modules
-  (WS-R1P.4); Windows' `GetCurrentProcessorNumberEx`, by D98 (WS-R1P.6). B.6: the commit bound, the larger reservation, the decommit (WS-R1P.2, WS-R1P.3).
+  (WS-R1P.4); Windows' `GetCurrentProcessorNumberEx`, by D98 (WS-R1P.6). B.6: the commit bound,
+  the larger reservation, the decommit (WS-R1P.2, WS-R1P.3).
 - **ADR-027** B.1 (ii): the views of a parallel copy on the reservation arm (WS-R1P.2); B.2's
   switch kept at 2 GiB (WS-R1P.3).
 - **ADR-031**: J.2's `--heap-limit` becomes the ceiling and its hold `--heap-fixed` (WS-R1P.3); B
@@ -2244,3 +2245,65 @@ runs below; untimed throughout, every timing data, never a measurement). Item by
 the order is made around the leader there, which takes `GetCurrentProcessorNumberEx` (D.8's list)
 — with its natural rate (0 in 300 starts here); the residual of a later collection's leader; the
 footprint's 50 MiB before the load. The stage gates at 1 000 seeds stay the release's (WS-H).
+
+## Implementation notes of slice WS-R1P.6 (ADR-032 D.3, D.8; D98; 2026-11-13)
+
+Built on branch `ws-r1p.6` from main 3cb70fee on 2026-11-13 from 10:05, run on the owner's
+Windows machine from 10:17 to 10:20 (the clone WS-R1P.2 left, the branch brought over as a git
+bundle by ssh, Rust 1.99.1 by the work directory's override). Untimed throughout: every timing
+below is data, never a measurement.
+
+**What was built.** The owner, 2026-11-13 (D98): "Ok for GetCurrentProcessorNumberEx on
+Windows." `mt-platform`'s `windows` module declares `GetCurrentProcessorNumberEx` (`kernel32`,
+`raw-dylib`) beside `SetThreadGroupAffinity`; its `PROCESSOR_NUMBER` (`WORD Group; BYTE Number;
+BYTE Reserved;`) is asserted at 4 bytes, and the call, which cannot fail, stands in one `unsafe`
+block of a safe wrapper. `current_processor` answers `Some(Processor { group, number })` on
+Windows, so `ThreadPlacement::new` makes the order around the leader there as on Linux
+(`Topology::order_around`, unchanged): the leader's core, both its threads, left out, `compact`
+from the leader's slice. The leader stays unpinned, and no other function is added (D.3's and
+D.8's amendments, ADR-007's note and ADR-024 B.0's amendment of this date).
+
+**What `number` means, confirmed.** `PROCESSOR_NUMBER`'s number is documented as the processor's
+number relative to its group, and a `GROUP_AFFINITY` mask names a group's processors by those
+numbers' bits; the topology's processors are those bits of `GetLogicalProcessorInformationEx`'s
+records, and `pin_thread` sets the same bit. On the owner's Windows machine the new test
+`a_pinned_thread_reads_its_processor_back_in_every_group` pinned one thread to each of the
+topology's processors (`pin_thread`), made it wait once after the pin, and read the processor
+back with the new wrapper: all 128, in both groups, read back their own group and number. The
+placement's own test reads each placed thread's processor back too, and finds the maker's core
+outside the order.
+
+**On the owner's Windows machine.**
+
+- *The tests*: `cargo test -p mt-platform` 34 passed (with the two new tests above);
+  `cargo test -p mt-heap --lib count_up` 14 passed; the count-up's run test of
+  `crates/manytalk/tests/run.rs`, `the_session_counts_its_copy_threads_up_at_its_start`, passed.
+  The release binary built from the branch's first commit (SHA-256 1cb76ec9…); the kernel image
+  3cf31d9a…, WS-R1P.2's byte for byte.
+- *100 normal starts* (WS-R1P.2's `run --eval` of `RuntimeDiagnostics copyThreads`, the start's
+  main thread unpinned): the count-up **25.4 ms median (24.1 to 30.0; 95 % within 28.8)**;
+  **every start ended by its knee, none `#noBreakEven`**; the knee 8 in 63 and 16 in 37; V₀
+  9 198 words in 93 and 18 367 in 7; the steps' medians 6.0, 3.4, 2.1, 2.1 and 2.4 ms at 2, 4,
+  8, 16 and 32 threads, as WS-R1P.2 read them before the fix.
+- *The leader held* (the start's main thread pinned to one processor before it runs, 30 starts
+  each): on copy thread 0's former processor (group 0, processor 0) **0 of 30 `#noBreakEven`**
+  (28 of 30 before the fix), the knee 8 in 20 and 16 in 10; on its SMT sibling (0, 1) **0 of 30**
+  (16 of 30 before), the knee 8 in 20 and 16 in 10; on a processor of the second group (1, 0),
+  which the plain order gave copy thread 32, **0 of 30**, the knee 8 in 23 and 16 in 7, V₀ 18 367
+  words in 21, 36 683 in 5 and 9 198 in 4. The count-up's medians 25.4, 25.2 and 26.3 ms.
+- *The first copy threads' processors* (a probe of the slice's own, outside the repository: one
+  start held on (0, 0), its threads listed from outside about 600 ms after its start while its
+  doit loops, each thread's name and group affinity read through a handle of query rights alone):
+  the main thread on (0, 0) alone; the seven copy threads the knee of 8 kept, `mt-copy-0` to
+  `mt-copy-6`, each pinned to one processor, (0, 2), (0, 4), … (0, 14): slice 0's seven other
+  cores, **none on the leader's core** (0, 0) and (0, 1). Held on (0, 1), the fifteen of a knee of
+  16 sat on (0, 2) to (0, 30); held on (1, 0), the seven on (1, 2) to (1, 14), the order begun in
+  the leader's own slice of the second group. Since a thread pinned so runs on its processor (the
+  test above), none of them copies on the leader's core.
+
+**Findings.** None blocking. With the leader held in the second group, V₀ read 18 367 words in
+most starts, against 9 198 with it in group 0: data for WS-P9.2's readings, not looked into.
+
+**Left for WS-P9.2**: the residual of a later collection's leader on a copy thread's core (D.3's
+amendment), now on Windows too; the count-up's time, knee and V₀ read in holds. The clone on the
+owner's Windows machine is left at this branch's last commit, its build directories removed.
