@@ -157,6 +157,14 @@ would write ourselves.
   text was type-checked and linted there in a copy with the `cfg`s swapped, then built, linted
   (`cargo clippy --workspace --all-targets`) and tested on the owner's Linux machine by the same
   slice on 2026-11-12; the parsers it leans on are portable and tested on fixtures everywhere.*
+  *Note 2026-11-13 (ADR-032 D.3, D.4, D.8; the owner's decision D97; slice WS-R1P.4):* Linux's
+  `madvise` takes a second advice, `MADV_HUGEPAGE`, over the count-up's scratch heap alone
+  (`advise_huge_pages`, called before anything touches its two semispaces; never the session's
+  heap): the same function D94 approved, so no function is added, and a refusal leaves the pages
+  small (D.8's fallback); elsewhere it advises nothing. `current_processor` reads the calling
+  thread's processor from `/proc/thread-self/stat` as a file on Linux, for the copy threads' order
+  around the leader (ADR-032 D.3's amendment), and answers `None` elsewhere: Windows' answer,
+  `GetCurrentProcessorNumberEx`, is not among the functions approved.
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

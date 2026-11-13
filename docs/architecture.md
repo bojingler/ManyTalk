@@ -387,12 +387,15 @@ copy the stopped workers and the heap's copy threads run together, built since s
   two threads do faster than one; then a copy beyond the largest cache the machine reports
   (`Topology::cache_bytes` and a quarter more, at least V₀), so that the knee reflects memory rather
   than cache, runs at 2, 4, 8 threads and on to the cores less one, stopping at the first step that
-  gains less than 5 % — the knee —, within a budget of 10 ms looked at before each step. Each step
-  creates its copy threads, placed as `--gc-placement` says (`compact` with the count-up: a slice's
-  cores, then the next slice's, by affinity on Linux and Windows, by the QoS class on macOS); those
-  of the knee stay and are lent to the session's heap (`CopyPool`). Each collection then copies with
-  one thread below V₀ of the last live words L and min(knee, ⌊L ÷ V₀⌋) above it: L is an exact
-  count, so the count follows the program and moves no collection point. Nothing is kept between
+  gains less than 5 % — the knee —, within a budget of 100 ms looked at before each step (D97;
+  the start waits for it, D96). On Linux the scratch heap alone is advised for huge pages
+  (`madvise(MADV_HUGEPAGE)`), which cuts its first touches. Each step creates its copy threads,
+  placed as `--gc-placement` says (`compact` with the count-up: a slice's cores, then the next
+  slice's, by affinity on Linux and Windows, by the QoS class on macOS; on Linux around the start
+  thread's processor, whose core no copy thread takes); those of the knee stay and are lent to the
+  session's heap (`CopyPool`). Each collection then copies with one thread below V₀ of the last
+  live words L and min(knee, ⌊L ÷ V₀⌋) above it: L is an exact count, so the count follows the
+  program and moves no collection point. Nothing is kept between
   starts; `--gc-threads` replaces the count-up, and the reference executor with a Level 0 form
   copies at one thread without one. An observer compares every full collection over 64 MiB live with
   the count-up's rate and reports it (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes
