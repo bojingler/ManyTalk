@@ -253,6 +253,11 @@ behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12
 arms stay under `cfg(windows)`. What macOS and Linux now compile of `mt-platform` is ADR-032's
 build, and the outputs it changes on macOS (the count-up at each start, the copy threads' QoS
 class) are that record's, not a Windows arm's.
+*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
+processor records read two groups of 64 processors, 64 cores in eight L3 slices of eight (32 MiB
+each), and 63 copy threads placed through their handles all took their processors, 31 of them in
+the second group, where they ran; `GlobalMemoryStatusEx` and a Job Object's process limit answer
+the heap's default ceiling. The processor groups' handling is unchanged.
 
 **B.1 The entropy source** (item 2; §30.4). `mt_net::entropy::fill` gains a `#[cfg(windows)]` arm
 that calls `ProcessPrng` in `bcryptprimitives.dll` — on Windows 10 and later "the primary
@@ -417,6 +422,14 @@ report, and a carve past the bound commits on demand, several copying threads ca
 (`Reservation::carve`). Each copying thread reads the to-space through a view of its own
 (ADR-027 B.1 (ii) as amended). The serial copier's bound, one chunk a label and one for
 committed state, stays the tests' oracle's.
+*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
+items of both amendments above ran there — the reservation the system refuses answered as
+`ReservationRefused` (the process's own address space taken first), the touch's commit, the
+decommit after a shrink and its recommit, the default ceiling from `GlobalMemoryStatusEx` and a
+Job Object's limit, `--zeroed-semispaces`' 2 GiB and its refusals —, and so did the parallel copy
+at 1 to 127 threads. `SharedHeap` keeps its declared order on the arm (`repr(C)`), since a
+reservation's `Space` moved the allocation path's acquire loads past an AArch64 load's offset
+(ADR-032 A.1).
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more

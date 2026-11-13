@@ -405,7 +405,8 @@ copy the stopped workers and the heap's copy threads run together, built since s
   no collection point. Nothing is kept between starts; `--gc-threads` replaces the count-up, and the
   reference executor with a Level 0 form copies at one thread without one. An observer compares
   every full collection over 64 MiB live with the count-up's rate and reports it
-  (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run.
+  (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run. Windows'
+  reservation arm counts up and places alike since slice WS-R1P.2.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service

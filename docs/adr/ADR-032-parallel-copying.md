@@ -2027,11 +2027,12 @@ whole start was 55.07 ms against 22.19 ms with `MANYTALK_GC_THREADS=16`. The max
 was 96.6 against 40.2 MiB (five rounds): the count-up's own two semispaces of its 40 MiB copy
 beyond the L3 slice, before the image loads, as the bound of M1 allows.
 
-## Implementation notes of slice WS-R1P.2 (ADR-032 A.2, F item 4; D94; 2026-11-12)
+## Implementation notes of slice WS-R1P.2 (ADR-032 A.2, F item 4; D94; 2026-11-12 and 13)
 
 Built on branch `ws-r1p.2` from main 04484c9e, compiled, linted and documented for both Windows
-targets on the release machine and run there off the arm; the arm's runs on the owner's Windows
-machine follow below. Untimed throughout: no hold, no timed table (WS-P9.2 reads).
+targets on the release machine and run there off the arm (2026-11-12), rebased onto main 9530d917
+(WS-R1P.4) and run on the owner's Windows machine (2026-11-13, below). Untimed throughout: no
+hold, no timed table (WS-P9.2 reads).
 
 **What was built, by section.**
 
@@ -2096,3 +2097,138 @@ thread's own work and its own deque's ranges, which its view covers already, cos
   876, and the leader's roots and weak settlement in another register allocation, where `fwd` had
   hoisted the view into a local across the deferred index's lock and `clear_ephemeron` across its
   loop; reading the view at each use, `self.to` off the arm as before, restored them.
+
+**The rebase onto WS-R1P.4** (2026-11-13 from 07:09, onto main 9530d917). The conflicts were the
+copier's `cfg` in `lib.rs` (WS-R1P.4's kept the arm), the CHANGELOG and this record's end, all
+mechanical; `gc_par.rs` merged by itself. Then WS-R1P.4's serial-arm rules were lifted, as its
+notes asked: `mt_heap::PARALLEL_COPY` is removed with its two uses, so `RuntimeOptions::counts_up`
+counts up on the arm too (D.4, D96, D97) and `gc_placement`'s default is `compact` with the
+count-up and `spread` without it on every platform; the `none` default of the review's n2 (the
+integrator's ruling of 2026-11-13) ended with the serial copy. D.3's amendment and WS-R1P.4's
+"when it does not run" are marked, and `docs/development.md`'s `none` says so. On the arm the
+count-up's scratch heap is two reservations: its touch commits ahead (`Space::touch`), its
+give-back is the decommit (`Space::give_back`, `Reservation::decommit_from`), and no huge pages
+are advised (Windows' large pages need the right to lock pages, a setting); nothing of `count_up`
+changed for it.
+
+**Three fixes on the way**, each a commit of its own:
+
+- *The count-up's run test under load* (WS-R1P.4's `tests/run.rs`,
+  `the_session_counts_its_copy_threads_up_at_its_start`; b8f8ae19). `scripts/check.sh` failed once
+  on the release machine: the test expected the debug binary's count-up to reach the knee's first
+  step within its 100 ms. Alone it does (about 110 ms, `#budget` after the step of eight, three
+  runs); beside the file's 16 other tests, with a Spotlight index taking over 100 % CPU, the budget
+  ended inside the sweep in 3 of 4 runs — V₀ 0, `#budget`, no step, D.6's count 15 placed
+  `spread`, the fallback D.6 and the review's m1 order. The test accepts that case now (`#budget`
+  with no step: `spread`, V₀ 0 or within the sweep) and asserts the rest as before. **Under load it
+  therefore checks the count-up's wiring and D.6's fallback rather than the knee's path**; the
+  decision's logic stays covered by `count_up`'s unit tests on synthetic timings (the integrator's
+  ruling, 2026-11-13).
+- *The same test's V₀ range* (419c23a2): V₀ is the words the sweep's copy copied, and the scratch
+  graph grows by whole trees a little past the size asked, so a break-even at the sweep's last
+  size reads a little more than 4 MiB: 527 208 words against 524 288 on the owner's Windows
+  machine, where a debug binary beside the other tests found it there. The range is
+  `SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS + SWEEP_FIRST_WORDS`, a tree being well under the first
+  size.
+- *`SharedHeap`'s layout on the arm* (A.1; WS-R1P.1's finding; bbb04907). WS-R1P.1's
+  `the_allocation_paths_fields_stay_within_a_loads_offset` failed on the owner's Windows machine:
+  a `Space` holds its reservation's fields there, 56 bytes against 32, and the compiler's layout
+  put `config`, `classes`, the rule and `copiers` first and `active` at 272, `threshold` at 280,
+  past an acquire load's immediate offset (`LDAPUR`, at most 255) on Windows' ARM64 build — read
+  with a diagnostic copy of the test there, never committed. On the arm alone `SharedHeap` is
+  `repr(C)` now (`cfg_attr` of the arm's own `cfg`): `spaces` first, `active` at 112, `threshold`
+  at 120, the struct 944 bytes against 936. Off the arm nothing changes.
+
+**On the owner's Windows machine** (2026-11-13, 08:52 to 09:30; the owner, through the integrator:
+"The Windows machine is now yours."; a clone of the branch from a bundle sent over ssh, Rust
+1.99.1 by an override of the work directory; the two fixes above applied to the clone before the
+runs below; untimed throughout, every timing data, never a measurement). Item by item:
+
+- *The builds*: the release `manytalk` (SHA-256 48e21843…), the oracle build `copier-oracle` +
+  `gc-log` (c79edda2…) and the `gc-log` build (5692909d…), each in a target directory of its own;
+  the kernel image 3cf31d9a…, the release machine's and the owner's Linux machine's image byte for
+  byte, its fixpoint 0 differences (7 093 methods, 7 979 blocks).
+- *`cargo test -p mt-heap` at 1, 4, 8, 15, 63 and 127 copy threads* (`MT_COPY_COUNTS`): the unit
+  tests (84), `tests/ephemeron_costs.rs` (1) and `tests/properties.rs` (35) passed — the copy
+  against the oracle (`copy_tests`) and `at_every_count` at all six counts —, after the layout's
+  fix above.
+- *`cargo test -p mt-platform`*: 32 passed — the reservation's commit, its carve by eight threads
+  at once, the decommit above the bytes kept, the processor records and a pinned thread, the
+  physical memory.
+- *`heap_limit.rs` and `a_quiet_heap_shrinks_and_gives_its_pages_back`*: 8 passed and passed
+  (the ceiling of 64 GiB opens; 4 095 GiB a semispace twice is granted there). `cargo test -p
+  manytalk`: 139 passed, 1 ignored, among them the Windows-only CLI test of `--zeroed-semispaces`'
+  caps and the count-up's run test (after its fix above).
+- *The aligned comparison* (G.4; the oracle build, `MANYTALK_GC_THREADS=0` twice against the
+  parallel copy at 1, 4, 8, 15, 63 and 127 threads, the copy threads with the heap, the reference
+  executor, `MANYTALK_GC_STRESS=10000`): S (the suite, seed 1) equal over the 957 collections the
+  oracle repeats of 1 153 (1 573 412 992 words), F (the fixpoint) over all 2 902
+  (5 825 042 784 words), at every count; the suite passed (1 728) and the fixpoint found 0
+  differences in every run; the collections were copied by the threads asked, or one or two fewer
+  where a seat was not taken in time (S at 63: 904 of 1 153 at 63; F at 127: 125 to 127).
+- *The image suite under both executors* (the release build, the copy threads with the heap):
+  1 728 passed, 0 failed, 130 skipped under the reference executor at 15, 63 and 127 threads and
+  under the parallel executor at 15 workers and at its default, 63 workers and the count-up's
+  count. *GC stress at 15 threads* (`MANYTALK_GC_STRESS=2000`, the `gc-log` build): 1 728 passed
+  under either executor, 5 193 collections at 15 workers (5 190 of them copied by 15 threads, the
+  others by 14 or 12) and 5 263 under the reference executor (all by 15).
+- *The refused reservation* (E.9): `--heap-limit 4095G` is granted there (8 TiB of a process's
+  128 TiB), so a scratch probe outside the repository took its own address space first — 127.99 TiB
+  in reservations of 4 TiB down to 1 GiB until the system refused one (`os error 8`) — and then
+  asked `SharedHeap::try_new` for a heap of an 8 GiB ceiling: `ReservationRefused` ("the system
+  refused to reserve 17179869184 bytes for the heap's two semispaces"), no abort; released, the
+  same heap opened.
+- *The touch's commit, the give-back and its recommit* (E.3):
+  `a_quiet_heap_shrinks_and_gives_its_pages_back` (the touch between rounds commits before it
+  touches; a shrink decommits the idle semispace above the threshold, the next carve commits
+  again) and `mt-platform`'s `a_reservation_decommits_above_the_bytes_kept`; the count-up's
+  scratch heap does both at every start.
+- *The default ceiling* (E.8): `GlobalMemoryStatusEx` answers 274 175 221 760 bytes (255.3 GiB),
+  no Job Object limit, so a quarter, 63.8 GiB a semispace's reservation. A start inside a Job
+  Object of the runner's own with a process memory limit of 256 MiB read the limit
+  (`mt_platform::memory`'s `limit` 268 435 456), a ceiling of 64 MiB, and the count-up's copy
+  beyond the cache did not fit it: `#memory`, D.6's 16 placed `spread`; at 1 GiB it counted up
+  (`#knee`, 8).
+- *`--zeroed-semispaces`* (ADR-027 B.2, E.8): it runs by default and under `--heap-limit 2G` and
+  `--heap-fixed 1G`; `--heap-limit 3G` and `--heap-fixed 2G` with it are usage errors, exit status
+  2, either option first.
+- *The processor records* (D.8): `GetLogicalProcessorInformationEx` reads two groups of 64
+  processors, 64 cores, two threads each (2c and 2c + 1 in a group), and eight L3 slices of eight
+  cores, four a group, each slice's cache 32 MiB. `compact` fills group 0's 32 cores, then group
+  1's, siblings last; `spread` takes one core of each slice in turn.
+- *Copy threads pinned in the second group* (D.3): 63 copy threads placed `compact` through their
+  handles (`ThreadPlacement::on_spawn`, `SetThreadGroupAffinity`) all took their processors (63
+  placed, none refused), 31 in group 1, created and pinned in 0.78 ms. Spinning, read from outside
+  with the raw processor counters (WMI's, named by NUMA node and index: one node of 128), each of
+  the 63 processors the order names ran at 100 %, those of group 1 among them.
+- *The negative control* (ADR-027 B.1 "Tests"): with `Job::cover` made a no-op on the arm (a local
+  change, reverted), `a_copy_past_its_to_space_bound_borrows_again_after_each_carve` panicked at
+  the view's bound.
+- *The count-up there* (D.4, D96, D97; 300 starts of the release build, `run --eval` of
+  `RuntimeDiagnostics copyThreads`, the machine idle): **25.4 ms median (24.2 to 30.9; 95 % within
+  29.0)** against its 100 ms, with 4 KiB pages and no huge pages; **every start ended by its knee**,
+  the knee 8 in 242 and 16 in 58; **V₀ 71 KiB (9 198 words) in 225, 143 KiB in 74, 286 KiB in 1**;
+  the 40 MiB copy beyond the 32 MiB slice at 2, 4, 8, 16 and 32 threads, the steps' medians 6.0,
+  3.4, 2.1, 2.1 and 2.5 ms. The step of 63 was never reached (the count-up stops after 16 or 32),
+  so no count-up created 63 threads; created and pinned alone they take 0.78 ms (above).
+- *Whether a woken pinned helper preempts the unpinned leader* (WS-R1P.4's defect): in the 300
+  unforced starts none ended without a break-even. Forced — the start's main thread, the
+  count-up's leader, pinned to one processor before it runs (`SetThreadGroupAffinity` on that one
+  thread of a suspended child, the process's affinity unchanged; 30 starts each) — it reproduces:
+  on copy thread 0's processor (group 0, processor 0) 28 of 30 found no break-even (V₀ 4 MiB, the
+  knee 1), on its SMT sibling 16 of 30, on a processor no copy thread takes (group 1, processor 63)
+  none (`#knee` in 30). **Not fixed**: the order around the leader would read its processor with
+  `GetCurrentProcessorNumberEx`, which D.8 does not list and which takes the owner's word.
+- *The footprint* (`run --eval nil`, five rounds interleaved, the medians of the peak working set
+  and the peak commit after exit): with the count-up 92.2 MiB and 168.8 MiB, against 41.9 MiB and
+  118.9 MiB with `MANYTALK_GC_THREADS=15`; under `--heap-limit 64M` (`#memory`, the sweep alone)
+  42.1 and 127.4 MiB against 41.9 and 118.9 MiB. The 50 MiB are the count-up's own two
+  semispaces of its 40 MiB copy before the image loads, as on the owner's Linux machine (96.6
+  against 40.2 MiB) and as the bound of M1 allows; the start took 45.3 ms against 18.0 ms.
+
+**For WS-P9.2 on the owner's Windows machine**: the count-up's time, knee and V₀ read in holds
+(question 5's grid; the knee 8 or 16 here, against 16 or 32 on the owner's Linux machine);
+`compact` against `spread` as the default; the preemption as a decision for the owner — whether
+the order is made around the leader there, which takes `GetCurrentProcessorNumberEx` (D.8's list)
+— with its natural rate (0 in 300 starts here); the residual of a later collection's leader; the
+footprint's 50 MiB before the load. The stage gates at 1 000 seeds stay the release's (WS-H).

@@ -233,6 +233,11 @@ and every new call is nothing. *Tests*: `mt-heap`'s copy against the oracle (`co
 `tests/properties.rs`'s `at_every_count`) compiles and runs on the arm too, at 1, 4, 8 and 15
 threads and at the counts the test knob `MT_COPY_COUNTS` lists (63 and 127 on the owner's
 machine), and the copy past `copy_bound` at the heap's default count on every platform.
+*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* those
+tests passed there at 1, 4, 8, 15, 63 and 127 threads, and with `Job::cover` made a no-op the
+copy past `copy_bound` panicked at the view's bound (the negative control). `SharedHeap` keeps
+its declared order on the arm (`repr(C)`): the reservation's `Space`, 56 bytes against 32, had
+moved `active` and `threshold` past an AArch64 acquire load's offset (ADR-032 A.1).
 
 **B.2 D62's switch** (WS-N4.1; ADR-024 B.6 as amended). As WS-N3.1 built it —
 `HeapConfig::zeroed_semispaces`, `Space::zeroed` in the plain arm, `Heap::load_configured`,
