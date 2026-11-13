@@ -608,7 +608,11 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     if !plan.knee_fits() {
         let bounded = run(&["--heap-limit", "32M"], true);
         assert_eq!(
-            (bounded[2].as_str(), bounded[4].as_str(), bounded[5].as_str()),
+            (
+                bounded[2].as_str(),
+                bounded[4].as_str(),
+                bounded[5].as_str()
+            ),
             ("#spread", "#memory", "0"),
             "{bounded:?}"
         );

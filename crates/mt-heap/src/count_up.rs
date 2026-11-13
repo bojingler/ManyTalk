@@ -58,10 +58,10 @@
 //!   available less one, until the grids of WS-P9.1 and WS-P9.2 read otherwise (no fixed floor:
 //!   D95 withdrew D94 question 5's 15).
 //! - **D.6's count** ([`CountUpPlan::fallback`], the processors less one within 1 and 16, placed
-//!   `spread` by the session) is the knee where the count-up cannot count ([`CountUp::falls_back`]):
-//!   one core ([`Ended::OneCore`]), its scratch heap refused ([`Ended::Refused`]), the copy beyond
-//!   the cache over the bounds ([`Ended::Memory`]), or the budget spent before the knee's first
-//!   step ([`Ended::Budget`] without a step).
+//!   `spread` by the session) is the knee where the count-up cannot count
+//!   ([`CountUp::falls_back`]): one core ([`Ended::OneCore`]), its scratch heap refused
+//!   ([`Ended::Refused`]), the copy beyond the cache over the bounds ([`Ended::Memory`]), or the
+//!   budget spent before the knee's first step ([`Ended::Budget`] without a step).
 //!
 //! **Each collection's count** then follows the volume it expects to copy, the previous copy's
 //! live words L: one thread below V₀, min(knee, ⌊L ÷ V₀⌋) above it (`HeapConfig::copy_threads` the
@@ -286,8 +286,9 @@ impl CountUpPlan {
 /// `SPACE_STRIDE`.
 pub const MAX_KNEE_COPY_BYTES: u64 = 256 << 20;
 
-/// The scratch heap's touched footprint for a copy of `copy_words`, in bytes: both semispaces, each
-/// the copy and its tails (two serial copy chunks), as the session's ceiling counts a heap's memory.
+/// The scratch heap's touched footprint for a copy of `copy_words`, in bytes: both semispaces,
+/// each the copy and its tails (two serial copy chunks), as the session's ceiling counts a heap's
+/// memory.
 pub fn footprint_bytes(copy_words: usize) -> u64 {
     let tails = 2 * crate::space::CHUNK_WORDS as u64;
     (copy_words as u64)
@@ -300,7 +301,8 @@ pub fn footprint_bytes(copy_words: usize) -> u64 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CountUp {
     /// The threads each collection copies with at most, the leader included: the last step that
-    /// gained, held between the floor and the cap; D.6's count where [`falls_back`](Self::falls_back).
+    /// gained, held between the floor and the cap; D.6's count where
+    /// [`falls_back`](Self::falls_back).
     pub knee: usize,
     /// V₀ in words: the smallest copy two threads did faster than one; the sweep's last size when
     /// none did ([`Ended::NoBreakEven`]); 0 where the sweep found none before it ended otherwise.
