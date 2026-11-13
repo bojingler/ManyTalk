@@ -1,10 +1,11 @@
 # ADR-034: Sliding compaction: a parallel mark into a bitmap of live words, new addresses from prefix sums over regions and blocks, an in-place slide of the regions in dependency order with every reference rewritten in the same pass, one layout at any thread count; compaction where the copy cannot run, so that a ceiling no longer needs twice the live words
 
-Status: Proposed (2026-11-13; defaults apply until the owner decides). Written by the owner's
+Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
+at the end; defaults apply until the owner decides). Written by the owner's
 decision D102 on ADR-033's question 7, which builds sliding compaction whatever zoning's outcome,
 its interface with the zones being ADR-033 E.3. Documents only; no code changed. Date: 2026-11-13.
 Spec: §2.1, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -011, -019, -020, -023, -024, -027, -030,
--030A, -031, -032, -033; roadmap decisions D86, D92, D93, D94, D99, D102; [the engine
+-030A, -031, -032, -033; roadmap decisions D86, D92, D93, D94, D99, D102, D103; [the engine
 plan](../engine-plan.md).
 
 ## Context
@@ -27,6 +28,9 @@ plan](../engine-plan.md).
   synchronisation overhead against a stop-the-world."
 - D99 (2026-11-13): "we should at least measure zoning to have a decision base and I think we need
   to do this before JIT as any decision on the GC will affect JIT."
+- D103 (2026-11-13), the owner: "Understood and agreed." — read by the integrator as making ADR-033
+  D.5's memory clause a reported metric, no criterion, on D102's principle. This record has no
+  memory criterion either: memory is reported (E.1, E.5).
 
 **What the record says** (each figure with its source).
 
@@ -49,7 +53,10 @@ plan](../engine-plan.md).
   the GC bits, branch, completion, ID, format, class and size; the identity hash and the ownership
   tag). The copy overlays a forwarding address on the from-space's H0 because that copy is
   abandoned; a slide must read its objects' headers until it moves them, so its forwarding lives
-  in side tables.
+  in side tables. H0's GC mark (bit 0, `Header0::GC_MARK`, `mt-core`'s `header.rs`) has one user
+  today, the ephemeron index, which marks a deferred key's from-space H0 and threads the key's
+  waiters through its H1 (`ephemeron.rs`; the image's load refuses a saved mark): A.2 says what
+  that means in place.
 - *ADR-032 C.3 (c)* named this layout as an alternative to the copy: "a deterministic parallel
   layout, for instance survivors placed in from-space order after a parallel mark and a prefix
   sum", and did not recommend it in the copy's place ("a second pass over the live heap and a
@@ -112,36 +119,53 @@ observer (ADR-032 D.5) compares copies alone with the count-up.
 **A.2 Marking: in parallel, on ADR-032's job, into a bitmap of live words.**
 
 - *The bitmap.* One bit per word of the active semispace's carved range (`0..top`), 1/64 of it.
-  A thread claims an object by an atomic or of the bit of its first word (H0); the thread that set
-  it scans the object: reads its header, sets the bits of its other words (an atomic or on each
-  bitmap word it shares with a neighbour, a store on words wholly inside it), and visits its slots.
-  Every object has at least two words (H0 and H1), so H0's bit set and H1's clear means claimed and
-  not yet scanned.
+  A thread claims an object by an atomic or of the bit of its first word (H0). The thread that set
+  it settles the object's header (the next item), then scans it at once or pushes it; whoever scans
+  it sets the bits of its other words (an atomic or on each bitmap word it shares with a neighbour,
+  a store on words wholly inside it) and visits its slots. Every object has at least two words (H0
+  and H1), so H0's bit set and H1's clear means claimed and not yet scanned.
+- *The header settled at the claim* (the review's B1). The copy's ephemeron index marks a deferred
+  key's H0 with the GC mark and threads the key's waiters through its H1, the true H1 saved aside
+  (`EphemeronIndex::defer`); the copy writes the saved H1 into the to-space and drops the
+  from-space with its marks (`Job::fwd`). In place, a surviving key would keep a wrong identity
+  hash and ownership tag, which the census and the weak policy read, and the next collection would
+  meet a stale mark. So the thread that claims an object whose H0 carries the GC mark releases its
+  waiters (`EphemeronIndex::release`, under the index's mutex as in the copy), writes the saved H1
+  back in place and clears the mark, before anything scans the object or reads its tag. The
+  released waiters go to a list of the thread's own, never to the bounded stack below, so none is
+  lost. Deferral runs in the leader's serial steps between phases, as in the copy, while no thread
+  claims.
 - *A reference's visit.* Its target's bit set: nothing more. Clear: the visitor reads the target's
   H0; a forwarding header with address 0 marks a discarded chunk's object (written before the
   phase starts, as the copy writes it, `copy_parallel`), and the slot is cleared to `nil` (§28.4);
-  otherwise it claims. So a reference costs a bitmap load where the copy's costs a header load and,
-  at the first visit, a compare-and-swap.
+  otherwise it claims. A deferred key's GC mark is not a forwarding header, so it reads as a key to
+  claim. So a reference costs a bitmap load where the copy's costs a header load and, at the first
+  visit, a compare-and-swap.
 - *Work.* The copy's: private stacks, donation deques, pieces of 256 slots of a large pointer
   object, a phase's end by the busy word (ADR-032 A.3, `gc_par`). The copy's work is implicit in
   its to-space (Cheney's frontier); marking keeps it on a stack, so each thread's stack is bounded
-  (64 Ki items, 1 MiB; a judgement): a push past the bound leaves the object claimed and unpushed,
-  and a phase that overflowed is followed by a rescan over the bitmap's regions that scans every
-  claimed, unscanned object (found by walking each run of set bits by its headers), repeated until
-  none overflows. The rescans are counted (E.2's
-  `shapes`, a long chain).
-- *A region's first object.* The scanner of an object that crosses the start of a region (2 048
-  words, A.3) writes the object's end into that region's record, so the summary knows where each
-  region's first object starts without reading a header.
+  (64 Ki items, 1 MiB; a judgement). A push past the bound leaves a whole object claimed and
+  unpushed. A piece of a large object is never left so, since the object's scanner set all its
+  bits, H1's among them, when its scan began, and no rescan would find it (the review's M2): when
+  the stack is full the thread scans the piece at once, which pushes nothing of its own. A phase
+  that overflowed is followed by a rescan over the bitmap's regions that scans every claimed,
+  unscanned object (found by walking each run of set bits by its headers), repeated until none
+  overflows. The rescans are counted (E.2's `shapes`, a long chain).
+- *A region's first object.* The scanner of an object writes the object's end into the record of
+  every region whose start lies inside it, every such region of a large object included (the
+  review's m1), so the summary knows where each region's first object starts without reading a
+  header.
 - *Weak references, ephemerons, the symbol table, the census* (ADR-023 B.2, D.1, D.3, D.4; ADR-022
   J row 5): as the copy, "copied" read as "marked". The weak policy is decided once the roots are
   traced, and strong weak objects are traced. The fixpoint's index is the copy's
   (`EphemeronIndex`, by word index; nothing moves while marking), a key's state read from its bit
-  (`key_state`: reached when set or a value, discarded, pending). The symbol table's array is
-  marked with its slots untraced and settled after the fixpoint (`settle_symbols`: a Symbol
-  survives when its bit is set; the survivors move down the array in byte order, `SIZE` lowered,
-  old addresses kept for the slide to rewrite). The weak pass clears unmarked referents to `nil`
-  in place. The census takes each scanned object's H1 tag.
+  (`key_state`: reached when set or a value, discarded, pending), its marks undone at the claim as
+  above; what is still deferred when the fixpoint ends is taken by the keys whose bit is clear,
+  never by the H0 mark (`drain`). The symbol table's array is marked with its slots untraced and
+  settled after the fixpoint (`settle_symbols`: a Symbol survives when its bit is set; the
+  survivors move down the array in byte order, `SIZE` lowered, old addresses kept for the slide to
+  rewrite). The weak pass clears unmarked referents to `nil` in place. The census takes each
+  scanned object's H1 tag, settled at its claim.
 - *So when marking ends*, every reference slot of every marked object refers to a marked object
   (the heap verifier checks it before the slide in test builds, E.4).
 
@@ -206,6 +230,8 @@ pass.**
   about 83 regions, 1.3 MiB slid in sequence; at f = 0.99 about 750 (12 MiB), the slide at most
   about 87 times one thread's; at f = 0.999 about 5 200 (81 MiB), at most about 13. Garbage near
   the top, the young garbage of most programs, leaves a long dense prefix and short chains.
+  Rung 10's is not of that kind: each replaced `Array` lies anywhere in the retained heap, so its
+  dense prefix is near zero and nearly every live word slides (the review's m3).
   HotSpot's answer (recollection) is a dense prefix that leaves some garbage in place; here that is
   B.6's choice by readings, and E.2's `compact` row reads chains on clustered and on scattered
   garbage.
@@ -225,7 +251,8 @@ the times a judgement until E.2 reads them):
 *A judgement, for E.2 to read*: about one to two times the copy's pause at the same thread count
 where the garbage lies near the top, more where it is scattered at high live fractions (the
 chains above). For the 1 GiB churn at 15 threads that is about 38 to 77 ms against the copy's
-38.4 ms: past D92's 50 ms in the upper half. Whether the slide, a stream of moves, meets the memory
+38.4 ms, and since its garbage is scattered the upper half, past D92's 50 ms, is what to expect
+there. Whether the slide, a stream of moves, meets the memory
 bandwidth sooner than the copy on the x86-64 machines (ADR-032 D.2: past one L3 slice's link from
 about 10 to 15 copying threads) is E.3's reading.
 
@@ -235,29 +262,40 @@ about 10 to 15 copying threads) is E.3's reading.
   twice is a bug", `SharedHeap::copy`'s documentation). A compaction visits every root twice in its
   stop: in the mark phase with a visitor that marks and leaves the oop as it is, and in the slide
   phase with one that rewrites it to new(oop). Every implementor of `Roots` must give the same
-  locations in both visits: the heap's own (`nil`, the image root, the class table), the lent roots
-  (`WorkerSlot::trace_lent`), and the runtime's, among them `Interpreter`, `Process`,
-  `AuthorityTables`, the logs and frozen sets of `tm.rs`, `Values`, the builder's and the live
-  compiler's roots and the primitives' pairs (`crates/*/src`, about twenty implementors). WS-RC0
-  checks each and states the contract in the trait's rustdoc.
+  locations in the same order in both visits: the heap's own (`nil`, the image root, the class
+  table), the lent roots (`WorkerSlot::trace_lent`), and the runtime's, among them `Interpreter`,
+  `Process`, `AuthorityTables`, the logs and frozen sets of `tm.rs`, `Values`, the builder's and the
+  live compiler's roots and the primitives' pairs (`crates/*/src`, about twenty implementors).
+  WS-RC0 checks each and states the contract in the trait's rustdoc.
 - *The thread-local contexts* are open in both visits: `weak::begin_reports` and
   `ephemeron::begin_naming`, so that a holder of ephemeron roots names its pairs and visits none of
   their locations in either visit (ADR-023 D.4; `EphemeronRoots::open`); the second visit's
   reports and namings are dropped and the first's used; the named pairs are settled after the slide
   with their oops rewritten (`EphemeronRootTable::settle`). `Interpreter::trace` empties the method
   and operation caches in each visit, which changes nothing.
-- *The hazard.* A location visited twice in the second visit would be rewritten twice, to
-  new(new(x)). The copy's from-space check catches its own double visit; new() does not always
-  (below the dense prefix new(x) = x, and above it new(x) may land on another object's first word).
-  So new() asserts its argument's bit for every root, in release builds too (roots are thousands,
-  not millions); a test feature records each location's address during the second visit and fails
-  on a repeat; and the heap verifier runs after every compaction in the tests (E.4).
+- *The hazard, and the check* (the review's M3; the integrator's ruling). A location visited twice
+  in the second visit would be rewritten twice, to new(new(x)); one skipped there would keep its
+  old address; a holder whose locations depend on what the first visit did would give two sets.
+  The copy's from-space check catches only its own double visit, new()'s assertion sees only the
+  roots visited, and the heap verifier only heap slots. So **each visit records the oops it is
+  handed, in order, and the two records must be equal**: a location skipped, repeated or added in
+  either visit makes them differ, a repeat in the second visit handing new(x) the second time. A
+  location is known by its place in that order, not by its address, since some holders hand a
+  temporary: `World`'s trace rebuilds its `resized` table, visiting each key through a local
+  (`mt-interp`'s `lib.rs`). Every build keeps each visit's count and an order-sensitive digest and
+  aborts on a difference (A.9); the test builds keep the records and name the first difference.
+  So that the second visit meets what the first met, **a holder changes nothing in the mark
+  visit**: one that rebuilds a structure keyed by oops, as `World` does, rebuilds it in the
+  rewrite visit alone, `Roots` being told its visit (WS-RC0). new() also asserts its argument's bit
+  for every root, in release builds too (roots are thousands, not millions), and the heap verifier
+  runs after every compaction in the tests (E.4).
 - *The second visit runs on the leader before the slides start*: a holder's trace is not audited
   for heap reads, which a slide in progress would make wrong. Overlapping it with the slides is a
   later lever.
 - *What J0 takes from it.* Compiled code's embedded references and inline caches are roots (ADR-033
-  B.9; ADR-030 S item 6). Under a compaction they are visited twice in one stop, the first visit
-  changing nothing: an input of the JIT's design round (F.2).
+  B.9; ADR-030 S item 6). Under a compaction they are visited twice in one stop, in the same order,
+  the first visit changing nothing, the two records compared: that contract is an input of the
+  JIT's design round (F.2).
 
 **A.6 The serial steps under compaction** (ADR-032 A.5; ADR-033 A.6).
 
@@ -297,18 +335,25 @@ about 10 to 15 copying threads) is E.3's reading.
 - *Collection points.* The live words L a compaction counts (the marked words) are the words a
   copy of the same heap copies (one reachability, one weak policy, one fixpoint), the next
   collection is placed as a budget above the top (ADR-032 C.3 (a)), and E.7's κ is the same for
-  both methods. So wherever the bound is the same for both, under `--heap-fixed` and under the rule
-  while the ceiling's bound does not bind, where collections fall does not depend on the method,
-  under the reference executor's counts as under the copy (E.4 tests it).
+  both methods. So where the rule reads counts, under E.7's counts at the reference executor and
+  under `--heap-fixed`, and the bound is the same for both, where collections fall does not depend
+  on the method (E.4 tests it). Under the wall clock ĉ is read per method (C.2), so there it does
+  (the review's nit).
 - *Level 0 under the reference executor* copies at one thread, since the layout reaches Level 0's
   decisions through the method cache's index (ADR-032's notes of WS-R1P.1). A compaction's layout
   is its one-thread layout at any count, so there a compaction may use the collection's threads
-  (question 7).
+  (question 7). With two zones, the young zone's copy inside a compacting full collection is
+  ADR-032's, whose layout follows the threads, so there it stays at one thread and only the old
+  zone's mark and slide use them (D.1; the review's m8).
 - *The image's save keeps the one-thread copy and never compacts.* A copy lays the image out in the
   graph's order from the roots, whatever the addresses before, so a save after a load reproduces
   the image (`restore_at_a_different_base_is_identical_up_to_relocation`); a slide keeps the
-  addresses' order, which the load's relocating copy does not reproduce. A save whose copy does not
-  fit is out of memory, as today; saves are `manytalk build`'s, at the default ceiling.
+  addresses' order, which the load's relocating copy does not reproduce. A save copies whatever the
+  setting and B.2's test does not apply to it: where a heap compacts near its ceiling, its
+  from-space and its copy may together hold up to about twice the bound for the save's moment (the
+  to-space's reservation, the ceiling, holds the copy). Saves exist only in `manytalk build`
+  (`build.rs`), at the default ceiling, where nothing compacts; a save at run time, M10's persisted
+  images, decides it then (the review's nit).
 
 **A.9 Failure, and Windows' views.**
 
@@ -317,7 +362,12 @@ about 10 to 15 copying threads) is E.3's reading.
 - *Windows' reservation arm* (ADR-027 B.1 (ii), ADR-032 F item 4): nothing is carved during a
   compaction, so one view of the active semispace serves the whole stop; the side tables are a
   `Reservation` of their own, committed ahead of the mark up to the carved range's share. A refused
-  commit leaves the compaction impossible: out of memory (B.2).
+  commit leaves the compaction impossible: out of memory (B.2), or under `always` the copy where
+  B.2's test passes (C.4).
+- *A copy on the arm can still fail halfway* (the review's m4): one that carves past its commit
+  ahead commits on demand (`Space::acquire`), and a refusal there fails `Job::carve`'s `expect`
+  mid-copy, an abort with helpers (`or_abort`), as it does today. B.2's test catches the commit
+  made ahead, not that one.
 
 ### B. When it runs (item 2)
 
@@ -327,36 +377,58 @@ the option first, runtime options of `run`, `test`, `serve` and `verify --fixpoi
 less the side tables (C.1). The count-up's scratch heap copies whatever the setting: its copies are
 what it measures (ADR-032 D.4).
 
-| Setting | Which full collections compact | The threshold's bound |
+| Setting | Which full collections compact | The threshold's bound under a ceiling C |
 |---|---|---|
 | `never` | none (today's heap) | C/2 |
-| `auto` (the default) | those where the copy cannot run (B.2) | C/2, and C′ from the first compaction while the threshold lies above C/2 |
-| `always` | every one, requested ones included; the image's save copies (A.8) | C′ |
-| `budget` (measuring builds only, for E) | those of `auto`, and those where C/2 holds the copy's budget below E's own (B.3) | C′ |
+| `auto` (the default) | those whose copy fails B.2's test | the copying bound (B.2) while the heap copies; C′ from a switch (B.2) until a full collection copies with E's threshold within the copying bound |
+| `always` | every one, requested ones included; but where its side tables are refused, the copy where B.2's test passes (C.4); the image's save copies (A.8) | C′ |
+| `budget` (measuring builds only, for E) | those whose copy fails B.2's test | C′ from the start (B.3) |
 
-**B.2 `auto`: compaction where the copy cannot run.**
+**B.2 `auto`: compaction where the copy cannot run** (the review's M1; the integrator's ruling).
 
-- *Where*: exactly where today's heap reports out of memory under its ceiling: a request that does
-  not fit after a collection (`reserve_after_collecting`); and on Windows' reservation arm, where
-  the copy's commit ahead is refused, before anything moves.
-- *What*: in that collection's pause the idle semispace's pages are given back (C.5), so that the
-  heap's memory stays within C at every moment; the bound becomes C′; E's rule places the threshold
-  under it; the request is served. The full collections after it compact while the threshold lies
-  above C/2, and copy again once E's rule places it within C/2 (its shrink after four quiet
-  intervals, D94). Out of memory where a request does not fit after a compaction under C′.
-- *What it changes*: nothing for a run that runs today. Compaction replaces today's out of memory
-  and nothing else; the switch is that exact point and the return E's own rule, so no threshold is
-  fixed here.
-- *Under `--heap-fixed`* `auto` never compacts (the hold's out of memory at SIZE is its meaning).
-  *Without a ceiling* (the library's default heap) the reservation bounds both methods alike, so
-  `auto` never compacts.
+- *The test, at each full collection's start.* Before anything moves, the leader decides: the copy
+  runs where twice the from-space's carved words, the copy's tails (a chunk for each copying thread
+  and one for each label, ADR-032 A.4) and the side tables' touched pages fit under C — the worst
+  case, every carved word surviving while the from-space's pages are held — and, on Windows'
+  reservation arm, where its commit ahead is granted. Otherwise the collection compacts. A
+  physical test from counts, not a threshold fixed before a reading.
+- *The copying bound.* So that a heap whose threshold stays within today's bound keeps copying,
+  `auto`'s bound while it copies is C/2 less what the test needs for the tails (half the copy's
+  tails and the workers' TLAB tails: a few MiB, at most 15 lanes of 512 KiB on the release machine,
+  derived), so that a threshold within it passes the test; `never` keeps C/2. A request served
+  past the threshold after a collection can still make the next collection compact.
+- *The switch, inside a pause.* The request that sent a worker into a collection is carried into
+  its round: `reserve_after_collecting` hands its words to `Heap::lead`, and a requested collection
+  carries none (today the out of memory is found after the round, alloc.rs). After the collection,
+  of either method, the leader asks whether the live words and that request fit under the copying
+  bound. Where they do not but fit under C′, it switches the heap in the same pause: the idle
+  semispace's pages are given back (C.5), so that the heap's memory stays within C; the bound
+  becomes C′; E's rule places the threshold under it; and the round ends with room for the
+  request. Where they do not fit under C′ either, the request is out of memory.
+- *The return.* Under C′ the carved words can pass C/2 though E's rule placed the threshold within
+  it, since a request served after a collection may carve up to the bound
+  (`SharedHeap::allocation_bound`). So the method stays B.2's test at every full collection, and the
+  heap takes the copying bound again once a full collection copied, its test passed, with E's
+  threshold within that bound (E's shrink after four quiet intervals brings it there, D94). The copy
+  never runs where its worst case would pass the ceiling.
+- *What it changes*: nothing for a run whose threshold stays within the copying bound, which is
+  today's bound less a few MiB. Compaction replaces today's out of memory, and a heap held at
+  today's bound compacts where its copy's worst case would pass the ceiling; the switch and the
+  return are that test and E's own rule, so no threshold is fixed here.
+- *Under `--heap-fixed`* `auto` copies, the test aside: the hold's out of memory at SIZE is its
+  meaning. *Without a ceiling* (the library's default heap) the reservation bounds both methods
+  alike, so `auto` never compacts. *At the load* (the review's m6): a `--heap-limit` between about
+  1.02 times the image and twice it, which `load_configured` refuses today (the carved words at or
+  past C/2), loads under `auto` already switched, the bound C′, and its first full collection
+  compacts by the test.
 
 **B.3 `budget`, read and decided on metrics.** With live words between C/4 and C/2, today's heap
 copies with a budget that the ceiling holds below E's floor and B* (`rule.rs`: min(B, bound − L)),
-collecting more often as L grows until out of memory. `budget` compacts there, with E's budget
-under C′: fewer and longer pauses. Which is better is a share and a pause per sample on E.1's tight
-grid, so by D102's principle the owner decides on those readings whether `auto` takes `budget`'s
-meaning. `budget` exists in the measuring builds alone until then.
+collecting more often as L grows until out of memory. `budget`, whose bound is C′ from the start
+and whose method is B.2's test, compacts there, with E's budget under C′: fewer and longer pauses.
+Which is better is a share and a pause per sample on E.1's tight grid, so by D102's principle the
+owner decides on those readings whether `auto` takes `budget`'s meaning. `budget` exists in the
+measuring builds alone until then.
 
 **B.4 On request: a compacting collection, and its diagnostics.**
 
@@ -368,7 +440,13 @@ meaning. `budget` exists in the measuring builds alone until then.
   `collectGarbage`'s row in `corpus/PRIMITIVES.md` (category *diagnostics*). In its pause the idle
   semispace's pages are given back before the side tables are touched, so that the heap stays
   within its ceiling, and after it the active one's above the threshold; no touch ahead is planned
-  until the next collection: an application about to go idle returns memory.
+  until the next collection: an application about to go idle returns memory. *Its price* (the
+  review's m5): the next collection, where it copies, writes the live set into pages none has
+  touched, about 52 ms per GiB at the release machine's 50.5 µs per MiB and 182 to 212 ms per GiB
+  at the x86-64 machines' 178.2 to 207.3 (ADR-025 S4, a rate per MiB; derived), so past 50 ms from
+  about 1 GiB live on the release machine and from about a quarter of that on x86-64. E.2's
+  `switch` row reads it; whether D92 counts it is question 6, by default reported and not counted,
+  as ADR-032 G.1 treats a setup's first touch.
 - *Inside an open attempt* it is a diagnostic primitive, not rolled back (`TxClass::Diagnostic`),
   as `collectGarbage` is; the attempt's labelled objects slide within their chunks (A.7). *Under
   the reference executor* it is an exact collection point, the step that sends it. *With two
@@ -387,8 +465,9 @@ copies.
 
 **B.6 Where D102's principle applies in this record.** It fixes no threshold before a reading:
 
-1. *The switch* is today's out-of-memory point and the return E's own shrink (B.2); the earlier
-   switch, `budget`, is decided on E.1's tight grid (B.3).
+1. *The method* is B.2's physical test at each full collection's start, the switch today's
+   out-of-memory point carried into its round, the return E's own rule (B.2); the earlier switch,
+   `budget`, is decided on E.1's tight grid (B.3).
 2. *The dense prefix* is exact (A.4); a prefix that leaves dead words to move less is decided on
    its reading, per sample: the words it would not move against the words it would leave dead.
 3. *Under zones*, `always` for the old zone (one semispace's memory against longer full pauses) is
@@ -417,9 +496,9 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 **C.3 `--heap-limit` and `--heap-fixed` no longer need twice the live words.**
 
 - *`--heap-limit C`* runs a live set up to about 0.98 C under `auto`, where today it reports out of
-  memory past C/2. Its usage error moves with it: under `auto` and `always` a ceiling is refused
-  below the image and its side tables (about 1.02 times the image), where today it is refused below
-  twice the image (`ImageError::BelowHeapLimit`); under `never` as today.
+  memory past C/2. Its usage error moves with it: under `auto`, `always` and `budget` a ceiling is
+  refused below the image and its side tables (about 1.02 times the image), where today it is
+  refused below twice the image (`ImageError::BelowHeapLimit`); under `never` as today.
 - *`--heap-fixed SIZE`* copies under `auto` and `never`, so the study's held cells compare with
   ADR-032's; under `always` each full collection compacts, holding SIZE and its side tables, about
   1.02 SIZE, instead of about twice SIZE, at the same collection points (B = SIZE − L either way).
@@ -430,14 +509,20 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 - *macOS and Linux*: the side tables are one zeroed allocation of the reservation's share (2.2 % of
   `max_words`: about 0.7 GiB of address space beside the release machine's 32 GiB semispaces),
   made at the first compaction and backed as touched. A refusal (ADR-032 E.9: Linux's overcommit
-  heuristic) leaves compaction impossible, which is out of memory as today. No foreign function.
+  heuristic) leaves that compaction impossible: under `auto` and `budget` the collection is out of
+  memory, as today's would be there; under `always` it copies where B.2's test passes, and only
+  where not is it out of memory (the review's m10; the integrator's ruling). No foreign function.
 - *Windows' reservation arm*: a `Reservation` of their own (ADR-024 B.6), committed ahead of the
   mark up to the carved range's share and decommitted by `Reservation::decommit_from` (D94's
   `VirtualFree`), with ADR-032 E.3's argument: above its bump pointer, no view of it lent.
 - *`--zeroed-semispaces`* (ADR-027 B.2): its commit stays 4 GiB at the heap's creation; under
   `auto` the threshold may reach C′ of its 2 GiB ceiling (about 1.96 GiB instead of 1 GiB), the
   side tables committed beside it (about 45 MiB, derived). `--heap-limit` above 2G and
-  `--heap-fixed` above 1G stay usage errors with it.
+  `--heap-fixed` above 1G stay usage errors with it. Its idle semispace is a zeroed allocation
+  committed whole (`manytalk`'s session), which cannot be given back, so B.2's "within C at every
+  moment" does not hold under the switch; it never did in the switch's unit, both semispaces
+  committed from the heap's creation (the review's m9). Its side tables are a zeroed allocation
+  too, committed whole at the first compaction.
 - *Two zones*: ADR-033 A.8's reservations; the side tables cover the old zone's semispaces.
 
 **C.5 Pages given back, and touched** (ADR-032 E.3 and F item 3's work between rounds).
@@ -468,7 +553,12 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 - *The young zone copies within itself, and nothing tenures.* ADR-033 A.4 tenures every unlabelled
   young survivor at a full collection in stage T; at a compacting one it does not (its amendment,
   below): the old zone's new top is known only after the summary. The survivors lie below the young
-  copy's top, so the next minor collection tenures them at their next survival (A.4's rule).
+  copy's top, so the next minor collection tenures them at their next survival (A.4's rule). Where
+  the compacted old zone has less room than those survivors, that minor collection fails ADR-033
+  A.8's headroom again and runs as a full collection, and so on: each collection is a full
+  compaction until a request fails. The old zone is then at its bound, the out-of-memory regime a
+  single zone meets as well; tenuring after the slide would not help, the room being the same
+  (the review's m7).
 - *The slide* covers the old zone's regions. The roots' second visit rewrites references into the
   old zone only (those into the young zone were rewritten by the first). The young survivors'
   references into the old zone are rewritten by a pass over the young to-space's chunks, in
@@ -521,7 +611,7 @@ each binary from a `git archive` with its SHA-256).
 | `counted` | E.1 (a) to (c) per sample, both executors, the count-up's threads and `--gc-threads 1` |
 | `tight` | E.1 (d) per sample |
 | `compact` | in `gc_costs`: the pause per live MiB at 1, 4, 8 and 15 threads over heaps of 10 MB to 1 GiB, at live fractions 0.5, 0.9, 0.99 and 0.999 with the garbage at the top and scattered: each phase, the dense prefix, the longest chain; regions of 512, 2 048 and 8 192 words |
-| `switch` | `auto`'s switch and return over a sample that grows past C/2 and then drops: the give-back's time in the pause, the first touch on the return |
+| `switch` | `auto`'s switch and return over a sample that grows past C/2 and then drops: the give-back's time in the pause, the first touch on the return; and the first copy after a requested compaction, its first touch (B.4) |
 | `shapes` | ADR-032 G.2's `shapes` under `always`: a long chain (the stack's bound and its rescans), many weak objects, ephemerons and IDs, a thousand attempts open at a collection, one attempt's large graph |
 | `guard` | ADR-032 G.3's guard rows at two layouts, the build against its base: at the default (nothing compacts, so layout alone moves them) and under `always` (the slide's order against the copy's, a layout effect reported) |
 | `idle` | an idle `serve` for 60 s: nothing added |
@@ -529,16 +619,19 @@ each binary from a `git archive` with its SHA-256).
 **E.3 x86-64** (slice WS-P10.2; the owner's Linux and Windows machines, told a day ahead): the
 `compact` and `tight` rows at the machines' default workers and the count-up's choice, `spread`
 and `compact` placements: whether the slide meets the bandwidth the copy meets there (ADR-032 D.2);
-on Windows' arm the side tables' commit ahead and the switch's decommit.
+on Windows' arm the side tables' commit ahead and the switch's decommit. With them, untimed, E.4's
+oracles at 63 and 127 threads. About four hours a machine in holds and one more untimed (an
+estimate; F.1).
 
 **E.4 Correctness** (ADR-032 G.4 extended).
 
 - *The oracle*: `Copier` (compiled for the tests) collecting the same heap: the same survivors up to
-  isomorphism, the same L, IDs, weak referents, ephemerons and Symbols cleared, discarded references
-  cleared, and the labels' contents.
+  isomorphism, every survivor's H1 word for word (A.2's settled header), the same L, IDs, weak
+  referents, ephemerons and Symbols cleared, discarded references cleared, and the labels'
+  contents.
 - *The layout oracle*: a serial slide written for the tests (`slide_oracle`) gives every survivor's
   expected address; the compaction's heap equals it word for word at 1, 4, 8 and 15 threads, and at
-  63 and 127 on the owner's machines (`MT_COPY_COUNTS`).
+  63 and 127 on the owner's machines (`MT_COPY_COUNTS`; within WS-P10.2's visit, E.3).
 - *The aligned comparison* (image level): `--gc-compact always` under `MANYTALK_GC_STRESS=10000`
   against the oracle build, per collection the cause, the words carved, the live words and the
   weak, ephemeron and Symbol counts, on S and F (ADR-032's notes of WS-R1P.1).
@@ -546,23 +639,32 @@ on Windows' arm the side tables' commit ahead and the switch's decommit.
   tight grid, at 1 and 15 threads: the same collections and checkpoint traces; under `--heap-fixed`
   and the reference executor the same collection points with the copy and with `always`; Level 0's
   forms with compactions at 15 threads (A.8).
-- *The heap verifier* (feature `heap-verify`, shared with ADR-033 D.4, built by WS-RC0), after every
+- *The heap verifier* (feature `heap-verify`, shared with ADR-033 D.4, built once by whichever of
+  WS-RC0 and WS-Z3a runs first), after every
   collection in the tests and under stress: every header valid, every reference slot at an object's
   first word below the top of the active semispace (and the young zone's), the chunk table covering
   the carved words; before the slide, every reference of a marked object marked.
-- *The double-visit detector* of A.5.
+- *The roots' records* of A.5, compared at every compaction in every build.
 - *A bounded model check* of the slides' waits (`stateright`, `compact_model.rs` beside
-  `copy_model.rs`): no slide writes a word before it is read, every region slides, no state is
-  stuck.
+  `copy_model.rs`), its ground truth the words each slide reads and writes, generated from object
+  layouts (objects crossing regions, a large object over several), never the waits' own formula
+  (the review's m2): no slide writes a word before it is read, every region slides, no state is
+  stuck. And a test under an adversarial order, one thread taking the ready region highest first,
+  where a missing wait overwrites deterministically.
 - *Seeded defects*, each found by a named check:
 
   | Defect | Found by |
   |---|---|
   | A region's count one short (a slide before its waits) | the layout oracle, the verifier, the model check |
   | A reference slot not rewritten | the verifier, the oracle |
-  | A root rewritten twice | the double-visit detector, new()'s assertion |
+  | A root rewritten twice | the roots' records, new()'s assertion |
+  | A root skipped in the second visit | the roots' records |
+  | A holder that rebuilds its oop-keyed table in the mark visit | the roots' records |
+  | A deferred key's H1 not restored at its claim | the oracle (H1 word for word), the census |
+  | A deferred key's GC mark not cleared | the oracle at the next collection, the image's load test |
+  | A large object's piece dropped by a full stack (a tiny stack, arrays over 256 slots) | the oracle, the verifier |
   | The dense prefix one region too high | the layout oracle |
-  | A region's first object missed (its record wrong) | the verifier, the layout oracle |
+  | A region's first object missed (its record wrong; an object over three or more regions) | the verifier, the layout oracle |
   | A discarded chunk's object marked | the oracle (discarded references, labels) |
   | A dead weak referent kept, an ephemeron not released | the oracle |
   | The bitmap not cleared between compactions | the oracle at the next compaction |
@@ -592,23 +694,24 @@ ceiling, and, under zones, `always` for the old zone (B.6).
 
 | Slice | What | Size | After | Machines |
 |---|---|---|---|---|
-| WS-RC0 | The roots' two visits: `Roots` told its visit, each implementor checked, the contexts of A.5, the double-visit detector; the heap verifier (shared with WS-Z3a); the layout oracle | S | 0.4.0 | Release machine |
+| WS-RC0 | The roots' two visits: `Roots` told its visit, each of about twenty-two implementors checked and the oop-keyed rebuilds moved to the rewrite visit, the contexts of A.5, the roots' records; the heap verifier, unless WS-Z3a built it first (ADR-033 D.4); the layout oracle, a serial compaction of its own | M | 0.4.0 | Release machine |
 | WS-RC1 | The compaction, at one thread first and then in parallel: marking on ADR-032's job (bits, pieces, the bounded stacks and their rescan, the regions' first objects), the summary, the slides and their waits, the serial steps (A.6), the side tables; `--gc-compact never` and `always`, `MANYTALK_GC_COMPACT`; the model check, the oracle tests, GC stress under `always`, the determinism test; the review before it merges | L | WS-RC0 | Release machine |
 | WS-RC2 | When it runs and the memory: `auto` and `budget` (measuring builds), the bound C′, ĉ per method, the switch's give-back and the return, the side tables' pages between rounds, `--heap-fixed` under `always`, `collectGarbageCompacting` and `compactions`, `gc-log`; `heap_limit.rs`; the documents | M | WS-RC1 | Release machine |
 | WS-RC3 | Windows' reservation arm (one view, the side tables' reservation and commit, a refused copy commit compacting, the decommit) and `--zeroed-semispaces`; run there | S to M | WS-RC2 | The owner's Windows machine, about two hours, told a day ahead |
-| WS-P10.1 | E.2's readings | M | WS-RC2 | Release machine, in holds |
-| WS-P10.2 | E.3's readings | M | WS-P10.1, WS-RC3 | The owner's Linux and Windows machines, told a day ahead |
+| WS-P10.1 | E.2's readings | M | WS-RC2 | Release machine, in holds: about five of at most 60 minutes (an estimate) |
+| WS-P10.2 | E.3's readings, and E.4's oracles at 63 and 127 threads | M | WS-P10.1, WS-RC3 | The owner's Linux and Windows machines: about four hours each in holds and one more untimed (an estimate), told a day ahead |
 | WS-RCH | The release: documents, the gates on both machines (E.4) | S, and the gates | WS-P10.2 | Both |
 
-About L in all (S, L, M, S to M, M, M and S).
+Between L and XL in all (M, L, M, S to M, M, M and S): ADR-032's build, which started from a
+prototype, was about L, and this one starts from none (the review's m11).
 
 **F.2 The order.** After release 0.4.0, beside ADR-033's zoning round and independent of its
 outcome. **Before J0**, for D99's reason: the compaction adds no barrier and moves objects only in
 a stop, but a collection may now visit every root twice in one stop, compiled code's embedded
 references and inline caches among them (A.5), which J0 takes as an input; built before the JIT,
-it is compiled against, not retrofitted. WS-RC0's heap verifier serves WS-Z3a too; WS-Z3a's
-branch, which never merges, takes the compaction from main if WS-RC1 has merged, else its old
-zone copies.
+it is compiled against, not retrofitted. The heap verifier is built once, by whichever of WS-RC0
+and WS-Z3a runs first, and serves both (ADR-033 D.4, amended by this record); WS-Z3a's branch,
+which never merges, takes the compaction from main if WS-RC1 has merged, else its old zone copies.
 
 **F.3 The release** that carries it is a minor version (a collector's new behaviour, an option, a
 diagnostics selector), as ADR-032 H's 0.4.0 was, planned by the integrator beside the zoning
@@ -619,17 +722,21 @@ round's first release (WS-Z0).
 - A ceiling no longer needs twice the live words: under `auto` a live set up to about 98 % of
   `--heap-limit`, less its budget, runs, and `--heap-fixed` under `always` holds about 1.02 times
   its size instead of twice. The side tables cost 2.2 % of the carved words while the heap compacts.
-- Nothing changes for a run that runs today: at the default the heap copies as ADR-032 built it,
-  and compaction replaces only out of memory. An earlier switch (`budget`) waits for its readings.
+- Nothing changes for a run whose threshold stays within the copying bound, today's bound less a
+  few MiB: at the default the heap copies as ADR-032 built it. Compaction replaces out of memory,
+  and runs where a copy's worst case would pass the ceiling, never otherwise. An earlier switch
+  (`budget`) waits for its readings.
 - Where it runs its pauses are longer than the copy's would be: about one to two times at the same
-  threads (a judgement), the 1 GiB churn at 15 threads about 38 to 77 ms, past D92's 50 ms in the
-  upper half; with scattered garbage at high live fractions the waits bound its parallelism (A.4).
-  Tight memory is paid in pause, as the owner's limit chooses.
+  threads (a judgement), the 1 GiB churn at 15 threads about 38 to 77 ms, the upper half, past
+  D92's 50 ms, expected there since its garbage is scattered; with scattered garbage at high live
+  fractions the waits bound its parallelism (A.4). Tight memory is paid in pause, as the owner's
+  limit chooses. A requested compaction makes the next copy pay first touch (B.4).
 - The layout after a compaction is the same at any thread count, so collection points stay per
   seed and a compaction may use threads where Level 0's reference runs copy at one; the image's
   save keeps the copy's layout.
-- Roots are visited twice in a compacting stop: a contract every holder keeps, and an input of J0
-  for compiled code's references.
+- Roots are visited twice in a compacting stop, the same oops in the same order, the mark visit
+  changing nothing, the two records compared in every build: a contract every holder keeps, and an
+  input of J0 for compiled code's references.
 - No barrier, no header bit, no level; the image format, the bytecode and the runtime layout are
   unchanged; the concurrent collector stays parked (D93) and with it ADR-030A I's compactor.
 - With zones the old zone compacts by the same settings, nothing tenures in a compacting full
@@ -640,8 +747,9 @@ round's first release (WS-Z0).
 - **ADR-033 E.3** (this record's branch, 2026-11-13): the settings and the rule (B), the two
   visits (A.5), nothing tenured in a compacting full collection (D.1, A.4's sentence for full
   collections read for copying ones), the slide's and the dense prefix's passes as the recording
-  writers for old holders (D.1). **ADR-033 E.4**: parallel marking answered (A.2), a note by the
-  integrator at this record's merge.
+  writers for old holders (D.1). **ADR-033 D.4** (this record's branch, 2026-11-13): the heap
+  verifier built once, by whichever of WS-Z3a and WS-RC0 runs first (F.2). **ADR-033 E.4**:
+  parallel marking answered (A.2), a note by the integrator at this record's merge.
 - **[The engine plan](../engine-plan.md)** (this record's branch, 2026-11-13): section 6's RC row
   (the slices, the order before J0, its size) and section 5's sentence on what J0 takes from it
   (A.5). J0's row gains "ADR-034 A.5's two visits" as an input, by the integrator at this record's
@@ -649,8 +757,10 @@ round's first release (WS-Z0).
 - **ADR-001**: its table's "the forwarding pointer overlays H0 during compaction" reads "during a
   copy; a sliding compaction forwards from side tables (ADR-034 A.3)", and its notes gain the side
   tables beside the semispaces (WS-RC1, WS-RC2).
-- **ADR-011** A.2 and `mt_heap::Roots`' rustdoc: two visits in a compacting stop (WS-RC0).
-- **ADR-023** D.3 and D.4: the symbol table settled in place, the naming open in both visits
+- **ADR-011** A.2 and `mt_heap::Roots`' rustdoc: two visits in a compacting stop, the same oops in
+  the same order, the mark visit changing nothing (WS-RC0).
+- **ADR-023** D.1, D.3 and D.4: the index's marks undone at the claim and its leftovers taken by
+  the bitmap in a compaction, the symbol table settled in place, the naming open in both visits
   (WS-RC1).
 - **ADR-032**: A.5 (the compaction's steps, A.6), C.3 (c) (built beside the copy, for memory),
   G.4 (E.4's checks) by WS-RC1; E.2 and E.8 (the bound C′, ĉ per method), E.3 and F item 3 (the
@@ -669,38 +779,45 @@ round's first release (WS-Z0).
 1. **The algorithm** (A): a parallel mark on ADR-032's job into a bitmap of live words; new
    addresses from prefix sums over regions of 2 048 words and blocks of 64, no forwarding word; an
    in-place slide of the regions in the order their waits allow, each object's references rewritten
-   in the same pass; the roots visited twice; the layout the same at any thread count; a panic
-   aborts. *Recommended: yes.* Otherwise (a) one thread only, the parallel slide later on a reading
-   (the 1 GiB churn's 1.15 GB live would then take about 0.4 to 0.8 s a compaction at the
-   one-thread copy's 0.309 to 0.345 ms per MB, derived); or (b) the Compressor's fresh pages in
-   the idle semispace's range, which flips, pays first touch and changes E.3's interface.
-2. **When it runs** (B.1, B.2): `--gc-compact auto` by default, compaction only where the copy
-   cannot run (today's out-of-memory point, or Windows refusing the copy's commit), with `always`
-   and `never`; `budget`, the earlier switch, read on the tight grid and decided on the readings.
-   *Recommended: yes.*
+   in the same pass, a deferred key's header settled at its claim; the roots visited twice, the
+   same oops in the same order, compared in every build; the layout the same at any thread count;
+   a panic aborts. *Recommended: yes.* Otherwise (a) one thread only, the parallel slide later on a
+   reading (the 1 GiB churn's 1.15 GB live would then take about 0.4 to 0.8 s a compaction at the
+   one-thread copy's 0.309 to 0.345 ms per MB, derived); or (b) the Compressor's fresh pages in the
+   idle semispace's range, which flips, pays first touch and changes E.3's interface.
+2. **When it runs** (B.1, B.2): `--gc-compact auto` by default. Each full collection copies where
+   its worst case, twice the carved words with the tails and side tables, fits under the ceiling
+   (and Windows grants its commit ahead), else compacts; the bound rises to C′ inside the round
+   whose request does not fit (today's out of memory) and returns once a copy runs within the
+   copying bound, today's bound less a few MiB. With `always` and `never`; `budget`, the earlier
+   switch, read on the tight grid and decided on the readings. *Recommended: yes.*
 3. **Memory** (C): the ceiling's unit unchanged with the side tables counted in it; the bound C′,
    about 0.978 of the ceiling, while the heap compacts; the idle semispace given back at the switch,
-   the copy resumed by E's shrink; `--heap-fixed` copying unless `always`; under
-   `--zeroed-semispaces` the same 4 GiB commit with a bound near 2 GiB. *Recommended: yes.*
+   the copy resumed by E's shrink; `--heap-fixed` copying unless `always`; under `always` the copy
+   where the side tables are refused and the copy fits; under `--zeroed-semispaces` the same 4 GiB
+   commit with a bound near 2 GiB. *Recommended: yes.*
 4. **A requested compaction and its diagnostics** (B.4): `RuntimeDiagnostics
    collectGarbageCompacting`, which compacts and gives pages back (a copy under `never`), and
    `RuntimeDiagnostics compactions`. *Recommended: yes*, the selector's name the owner's
    (VisualWorks' `ObjectMemory compactingGC` is the familiar one).
 5. **The dense prefix** (A.4, B.6): exact, no dead word left behind; a prefix that leaves some is
    decided on its reading. *Recommended: exact.*
-6. **D92 under a tight ceiling** (E.1): the counted samples bind at the default, where nothing
-   compacts; under `always` and the tight grid D92's numbers are reported beside the copy's, not
-   counted. *Recommended: yes.* Otherwise they bind there too, and a ceiling's compaction past
-   50 ms fails the build.
+6. **D92 under a tight ceiling, and after a requested compaction** (E.1, B.4): the counted samples
+   bind at the default, where nothing compacts; under `always` and the tight grid D92's numbers are
+   reported beside the copy's, not counted; and the first touch of the copy after a requested
+   compaction (about 52 ms per GiB live on the release machine) is reported, not counted, as
+   ADR-032 G.1 treats a setup's. *Recommended: yes.* Otherwise they bind there too, and a ceiling's
+   compaction or that first touch past 50 ms fails the build.
 7. **Determinism** (A.8): compactions use the collection's threads also under the reference
-   executor with a Level 0 form; the image's save keeps the one-thread copy and never compacts.
-   *Recommended: yes.*
+   executor with a Level 0 form, a zoned heap's young copy inside them staying at one thread; the
+   image's save keeps the one-thread copy and never compacts. *Recommended: yes.*
 8. **Two zones** (D): the old zone by the same settings; a compacting full collection copies the
    young zone within itself and tenures nothing; `always` for the old zone decided on readings.
    *Recommended: yes.*
 9. **The order and the slices** (F): after 0.4.0, beside the zoning round, before J0; WS-RC0 to
-   WS-RC3, WS-P10.1 and WS-P10.2, the owner's Windows machine for WS-RC3 and both x86-64 machines
-   for WS-P10.2, each told a day ahead; a minor release. *Recommended: yes.*
+   WS-RC3, WS-P10.1 and WS-P10.2, between L and XL in all; the owner's Windows machine for about
+   two hours (WS-RC3) and both x86-64 machines for about five hours each (WS-P10.2), each told a
+   day ahead; a minor release. *Recommended: yes.*
 
 ## What the record does not settle
 
@@ -713,3 +830,36 @@ round's first release (WS-Z0).
   Windows' decommit) is unread (E.2's `switch`).
 - *The published techniques' details* are recollection (Context).
 - *Linux's overcommit* for the side tables' reservation is unread, as ADR-032 E.9's is.
+- *The copying bound's tails* in practice (B.2): how often a request served past the threshold
+  makes a heap compact that today copies.
+
+## Review findings and their resolution (2026-11-13)
+
+An independent review of 9af4c6bb found 1 blocking, 3 major and 12 minor findings and 4 nits. Each
+was checked against the code before it was acted on; none is rejected, one is corrected in a detail
+(m4), and one alternative it offered is declined with its reason (m7). The integrator ruled on B1,
+M1, M2, M3, m5, m10, m11 and the F.2 nit (2026-11-13), and the resolutions follow those rulings.
+The branch was merged with main at a2fa781b (D103) first.
+
+| Finding | Checked | What was done, and where |
+|---|---|---|
+| B1, the ephemeron index corrupts surviving keys' headers in place | Confirmed: `EphemeronIndex::defer` marks a key's H0 and writes `key << 32 \| head` into its H1, the true H1 saved aside; the copy writes it into the to-space (`Job::fwd`) and drops the from-space; `drain` reads the H0 mark (`ephemeron.rs`, `gc_par.rs`) | A.2: the claimer of a marked H0 releases the waiters under the index's mutex, writes the H1 back and clears the mark before anything scans the object or reads its tag; released waiters on a list of the thread's own, never the bounded stack; `drain` by the bitmap; E.4: the oracle compares H1 word for word, two seeded defects; Context: the GC mark's one user; ADR-023 D.1 in the amendments (the integrator's ruling 1) |
+| M1, `auto`'s switch has no pause, and its return can pass the ceiling | Confirmed: `reserve_after_collecting` returns from `lead` before `reserve` fails; a request after a collection may carve up to `allocation_bound` (`alloc.rs`) | B.1's table rewritten; B.2: the physical test at each full collection's start (twice the carved words, the tails and the side tables under C; Windows' commit ahead), `auto`'s copying bound, the request carried into the round and the switch in its pause, the return by the test; B.3, B.6, question 2, the Consequences (the integrator's ruling 2) |
+| M2, a bounded stack can lose a large object's pieces | Confirmed from A.2's own text: a piece's object reads as scanned | A.2: a piece that finds the stack full is scanned at once, never left unpushed; E.4: a seeded defect with a tiny stack and arrays over 256 slots (ruling 3) |
+| M3, a root skipped in the second visit goes undetected | Confirmed; and the record of addresses the fix names would fail on a sound holder: `World`'s trace hands each `resized` key through a local (`mt-interp`'s `lib.rs`) | A.5: each visit records the oops it is handed, in order, and the two records must be equal, a location known by its place in the order; a count and an order-sensitive digest in every build, the lists in the tests; the mark visit changes nothing, oop-keyed rebuilds in the rewrite visit alone; this replaces the double-visit detector and is the contract J0 inherits (A.5, F.2, the Consequences); E.4: seeded defects, a skipped root and a rebuild in the mark visit (ruling 3) |
+| m1, the region records of an object over several region starts | Confirmed: "that region's record" | A.2: every region whose start lies inside the object; E.4: a seeded defect over three or more regions |
+| m2, the model check's ground truth | Accepted | E.4: per-word reads and writes from object layouts, never the waits' formula; an adversarial order, the ready region highest first |
+| m3, rung 10's pause understated | Confirmed: its replaced `Array`s lie anywhere in the retained heap | A.4 and the Consequences: its dense prefix near zero, the upper half past 50 ms expected there |
+| m4, a copy on Windows can fail halfway | Confirmed, one detail corrected: past the commit ahead the refusal is `Job::carve`'s `expect` (an abort with helpers), not `handle_alloc_error`, which is the commit ahead's (`gc_par.rs`, `space.rs`) | A.9: stated, as today; B.2's test catches the commit ahead only |
+| m5, first touch after a requested compaction | Confirmed (ADR-025 S4's rates) | B.4: about 52 ms per GiB on the release machine, 182 to 212 on x86-64; E.2's `switch` row reads it; question 6: reported, not counted, as ADR-032 G.1 treats a setup's (ruling 4) |
+| m6, the load under `auto` | Confirmed: `load_configured` refuses a held heap whose copy's top reaches the bound (`image.rs`) | B.2: such a limit loads already switched, its first full collection compacting by the test; C.3's usage error |
+| m7, zones: failed headroom repeats | Confirmed. Its alternative, tenuring after the slide, is declined: the room it would tenure into is the same room the headroom test found too small | D.1: stated, the out-of-memory regime a single zone meets as well |
+| m8, zones and determinism | Confirmed: the young copy's layout follows the threads | A.8 and question 7: the young copy stays at one thread there, the old zone's mark and slide use the threads |
+| m9, `--zeroed-semispaces` | Confirmed: the switch's semispaces are zeroed allocations committed whole (`manytalk`'s session) | C.4: the idle semispace cannot be given back, "within C at every moment" never held in that unit; the side tables a zeroed allocation committed whole |
+| m10, side tables refused under `always` | Confirmed | C.4, B.1 and question 3: under `always` the copy where B.2's test passes, out of memory only where not (ruling 5) |
+| m11, sizes and the owner's machines | Accepted | F.1: WS-RC0 M, between L and XL in all; WS-P10.1 about five holds; WS-P10.2 about four hours a machine in holds and one untimed for the oracles at 63 and 127 threads; question 9 (ruling 6) |
+| m12, D103 | Accepted | Context: D103 cited; memory reported, no criterion (E.1, E.5) |
+| Nit, A.8's "does not depend on the method" | Confirmed: under the wall clock ĉ is read per method | A.8: under E.7's counts and `--heap-fixed` only |
+| Nit, a save that does not fit | Confirmed: saves exist only in `build.rs` | A.8: a save copies whatever the setting, B.2's test does not apply, its moment's memory stated; M10 decides a run-time save |
+| Nit, the GC mark's use | Confirmed (`header.rs`; read by the ephemeron index, the copy and the image's load alone) | Context |
+| Nit, who builds the heap verifier | Confirmed: ADR-033 D.4 had WS-Z3a build it | F.2, F.1, E.4 and ADR-033 D.4 amended: built once by whichever of WS-RC0 and WS-Z3a runs first (ruling 7) |

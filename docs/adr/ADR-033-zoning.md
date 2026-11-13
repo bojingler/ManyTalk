@@ -705,7 +705,9 @@ the readings WS-Z3r, size M; release machine; Windows compiles with zoning off).
   which at each minor collection's start walks the old zone and fails on any slot into the young
   zone with no record (B.4's postcondition); a **heap verifier** after each minor collection, every
   reference in both zones' active semispaces pointing at an object's header and none into a
-  from-space; **ADR-032 G.4's oracle extended to minor collections** (`Copier` run on a copy of the
+  from-space (*amended 2026-11-13 by ADR-034 F.2*: built once, by whichever of WS-Z3a and ADR-034's
+  WS-RC0 runs first, and shared); **ADR-032 G.4's oracle extended to minor collections** (`Copier`
+  run on a copy of the
   same heap at the same point: every young object its whole trace reaches is one the minor
   collection kept) and kept for full collections; **seeded defects**, one for each writer of B.4's
   list (the weak pass's record dropped, the fixpoint's, a tenured scan's, the symbol table's, a
