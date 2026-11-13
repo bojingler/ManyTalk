@@ -14,7 +14,9 @@
 //!   `GetLogicalProcessorInformationEx` and `GetActiveProcessorCount` on Windows.
 //! - [`ThreadPlacement`]: a copy thread placed on the processor its placement's order gives it
 //!   (D.3) — `pthread_set_qos_class_self_np`'s `QOS_CLASS_USER_INTERACTIVE` on macOS,
-//!   `sched_setaffinity` on Linux, `SetThreadGroupAffinity` over both processor groups on Windows.
+//!   `sched_setaffinity` on Linux, `SetThreadGroupAffinity` over both processor groups on Windows
+//!   —, the order around the processor of the thread that makes the pool, which leads the
+//!   count-up's copies ([`current_processor`]: Linux's `/proc/thread-self/stat`, read as a file).
 //! - [`give_back`] and [`take_back`]: pages of the heap's idle semispace given back to the system
 //!   and taken back before their reuse (ADR-032 E.3) — `madvise` on macOS and Linux, nothing
 //!   elsewhere; on Windows the reservation's `decommit_from` (`VirtualFree` with
@@ -91,7 +93,7 @@ mod topology;
 pub use memory::{Memory, memory, physical_memory};
 pub use pages::{GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
-pub use topology::{Core, Placement, Processor, Slice, Topology, topology};
+pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};
 
 #[cfg(windows)]
 mod windows;

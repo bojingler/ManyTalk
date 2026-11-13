@@ -16,6 +16,11 @@
 //! Where nothing answers, [`topology`] answers `available_parallelism`'s count as one slice of
 //! anonymous cores, which no thread can be placed on: D.8's `std`-only fallback (a count-up over
 //! the processors, unpinned).
+//!
+//! [`current_processor`] answers the processor the calling thread runs on — Linux's
+//! `/proc/thread-self/stat`, read as a file —, around which [`Topology::order_around`] orders the
+//! copy threads so that none is pinned onto the core of the thread that leads their copies
+//! (slice WS-R1P.4's fix of 2026-11-13).
 
 /// One logical processor: its processor group (Windows; 0 elsewhere) and its number in the group
 /// (Linux's CPU number, Windows' bit of the group's affinity mask).
@@ -183,6 +188,65 @@ impl Topology {
         }
         order
     }
+}
+
+impl Topology {
+    /// The processors in `placement`'s order around the processor `leader` of the thread that
+    /// leads the copies (ADR-032 D.3, D.4; slice WS-R1P.4's fix of 2026-11-13): the leader's core,
+    /// both its SMT threads, left out — the leader copies there itself, unpinned, and a copy
+    /// thread pinned to that core would wait there while the leader runs, Linux keeping the
+    /// leader on it —, and the slices taken from the leader's own for [`Placement::Compact`]
+    /// (D.4's 1, 2, 4 and 8 threads on one slice's cores, the leader one of them) and up to it for
+    /// [`Placement::Spread`] (the leader's slice last: one of its cores holds the leader). The
+    /// plain [`order`](Self::order) where `leader` is `None` or none of the processors.
+    pub fn order_around(&self, placement: Placement, leader: Option<Processor>) -> Vec<Processor> {
+        let Some(leader) = leader else {
+            return self.order(placement);
+        };
+        let holds = |slice: &Slice| {
+            slice
+                .cores
+                .iter()
+                .any(|core| core.processors.contains(&leader))
+        };
+        let Some(at) = self.slices.iter().position(holds) else {
+            return self.order(placement);
+        };
+        let mut around = self.clone();
+        around.slices[at]
+            .cores
+            .retain(|core| !core.processors.contains(&leader));
+        match placement {
+            Placement::Compact => around.slices.rotate_left(at),
+            Placement::Spread | Placement::None => around.slices.rotate_left(at + 1),
+        }
+        around.slices.retain(|slice| !slice.cores.is_empty());
+        around.order(placement)
+    }
+}
+
+/// The processor the calling thread runs on (ADR-032 D.3, D.8; slice WS-R1P.4): on Linux the 39th
+/// field of `/proc/thread-self/stat` (the processor it last ran on, its own while it reads),
+/// read as a file — D.8's Linux row, no foreign function. `None` where the file cannot be read and
+/// elsewhere: macOS names no processors to a user process, and Windows' answer
+/// (`GetCurrentProcessorNumberEx`) is not among D.8's functions.
+pub fn current_processor() -> Option<Processor> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
+        stat_processor(&stat).map(|number| Processor { group: 0, number })
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// The processor field of a `/proc/<pid>/task/<tid>/stat` line: the 39th, counted past the
+/// command's closing parenthesis (the command may hold spaces and parentheses of its own).
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn stat_processor(stat: &str) -> Option<u32> {
+    let (_, after) = stat.rsplit_once(')')?;
+    // Fields 3 (the state) onwards follow the command; the processor is field 39.
+    after.split_whitespace().nth(39 - 3)?.parse().ok()
 }
 
 /// The machine's processors (ADR-032 D.4, D.8), read afresh at every call: see the module's
@@ -601,6 +665,53 @@ mod tests {
         assert_eq!(&spread[..9], &[0, 8, 16, 24, 32, 40, 48, 56, 1].map(p));
         assert_eq!(spread[64], p(64));
         assert!(topology.order(Placement::None).is_empty());
+    }
+
+    #[test]
+    fn the_order_leaves_the_leaders_core_out() {
+        let topology = sys_topology(&threadripper(8, 8), None).unwrap();
+        // Unknown or absent: the plain order.
+        assert_eq!(
+            topology.order_around(Placement::Compact, None),
+            topology.order(Placement::Compact)
+        );
+        assert_eq!(
+            topology.order_around(Placement::Compact, Some(p(999))),
+            topology.order(Placement::Compact)
+        );
+        // The leader on processor 0, or on its sibling 64: copy thread 0 goes to 1, and neither
+        // 0 nor 64 is in the order.
+        for leader in [0, 64] {
+            let compact = topology.order_around(Placement::Compact, Some(p(leader)));
+            assert_eq!(compact.len(), 126);
+            assert_eq!(&compact[..8], &[1, 2, 3, 4, 5, 6, 7, 8].map(p));
+            assert!(!compact.contains(&p(0)) && !compact.contains(&p(64)));
+        }
+        // On processor 45 (slice 5's sixth core, the sibling 109): compact fills slice 5's seven
+        // other cores, then slices 6, 7, 0 and on; spread takes slices 6, 7, 0, …, 5 last.
+        let compact = topology.order_around(Placement::Compact, Some(p(45)));
+        assert_eq!(&compact[..9], &[40, 41, 42, 43, 44, 46, 47, 48, 49].map(p));
+        assert_eq!(compact[7 + 8 + 8], p(0));
+        assert!(!compact.contains(&p(109)));
+        assert_eq!(compact[63], p(104), "siblings after every core, from slice 5's");
+        let spread = topology.order_around(Placement::Spread, Some(p(45)));
+        assert_eq!(&spread[..9], &[48, 56, 0, 8, 16, 24, 32, 40, 49].map(p));
+        // One slice of one core, the leader's: nothing left to place.
+        let single = sys_topology(&threadripper(1, 1), None).unwrap();
+        assert!(single.order_around(Placement::Compact, Some(p(0))).is_empty());
+    }
+
+    #[test]
+    fn a_threads_processor_from_its_stat_line() {
+        let fields: Vec<String> = (3..=52).map(|n| n.to_string()).collect();
+        let line = format!("4711 (mt (copy) 0) {}\n", fields.join(" "));
+        assert_eq!(stat_processor(&line), Some(39));
+        assert_eq!(stat_processor("4711 (short) R 1 2"), None);
+        assert_eq!(stat_processor("no parenthesis"), None);
+        #[cfg(target_os = "linux")]
+        assert!(current_processor().is_some());
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(current_processor(), None);
     }
 
     #[test]

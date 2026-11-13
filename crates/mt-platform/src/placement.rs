@@ -1,11 +1,23 @@
 //! The copy threads' placement (ADR-032 D.3; the owner's decision D94): copy thread *i* on the
-//! *i*-th processor of the placement's order ([`Topology::order`]) — pinned with
-//! `sched_setaffinity` on Linux and `SetThreadGroupAffinity` on Windows (either processor group) —
-//! and on macOS, which gives a user process no affinity, at the QoS class
-//! `QOS_CLASS_USER_INTERACTIVE`, which the system schedules on the performance cores first. Only
-//! copy threads are placed, never the workers (D.3). Where a call fails the thread stays where the
-//! system put it (D.8's fallback, placement `none`); [`ThreadPlacement`] counts both outcomes for
-//! the diagnostics.
+//! *i*-th processor of the placement's order around the processor of the thread that makes the
+//! pool ([`Topology::order_around`], [`crate::current_processor`]: the session's start thread,
+//! which leads the count-up's copies) — pinned with `sched_setaffinity` on Linux and
+//! `SetThreadGroupAffinity` on Windows (either processor group) — and on macOS, which gives a user
+//! process no affinity, at the QoS class `QOS_CLASS_USER_INTERACTIVE`, which the system schedules
+//! on the performance cores first. Only copy threads are placed, never the workers (D.3). Where a
+//! call fails the thread stays where the system put it (D.8's fallback, placement `none`);
+//! [`ThreadPlacement`] counts both outcomes for the diagnostics.
+//!
+//! **Why around the leader** (slice WS-R1P.4, 2026-11-13, read on the owner's Linux machine): a
+//! copy thread pinned to the processor, or the SMT sibling, of the unpinned thread that leads
+//! the copy shares one core with it, and Linux leaves the leader there — the copy thread is
+//! parked between copies, so the leader's processor shows no imbalance, and a woken copy thread
+//! does not preempt the running leader. The count-up's leader forced onto copy thread 0's
+//! processor found no break-even in 30 starts of 30 (the knee 1 for the whole session), onto its
+//! sibling in 20 of 30. The order is made once, when the pool is: the leader of a later collection
+//! is whichever worker leads it, and may run on a copy thread's core (ADR-032's notes). Windows'
+//! order stays the plain one (its thread's processor would take `GetCurrentProcessorNumberEx`,
+//! not among D.8's functions), and macOS names no processors.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -17,18 +29,23 @@ use crate::topology::{Placement, Processor, Topology};
 pub struct ThreadPlacement {
     placement: Placement,
     order: Vec<Processor>,
+    leader: Option<Processor>,
     placed: AtomicUsize,
     refused: AtomicUsize,
 }
 
 impl ThreadPlacement {
-    /// `placement` over `topology`: copy thread *i* on `topology.order(placement)[i]` where the
-    /// processors are known (Linux, Windows), at the QoS class on macOS unless the placement is
-    /// [`Placement::None`]; threads past the order stay unplaced.
+    /// `placement` over `topology`: copy thread *i* on the *i*-th processor of
+    /// `topology.order_around(placement, current_processor())` — the order around the calling
+    /// thread's processor, which leads the count-up's copies — where the processors are known
+    /// (Linux, Windows: the plain order there, no processor answered), at the QoS class on macOS
+    /// unless the placement is [`Placement::None`]; threads past the order stay unplaced.
     pub fn new(topology: &Topology, placement: Placement) -> ThreadPlacement {
+        let leader = crate::topology::current_processor();
         ThreadPlacement {
             placement,
-            order: topology.order(placement),
+            order: topology.order_around(placement, leader),
+            leader,
             placed: AtomicUsize::new(0),
             refused: AtomicUsize::new(0),
         }
@@ -39,6 +56,7 @@ impl ThreadPlacement {
         ThreadPlacement {
             placement: Placement::None,
             order: Vec::new(),
+            leader: None,
             placed: AtomicUsize::new(0),
             refused: AtomicUsize::new(0),
         }
@@ -47,6 +65,12 @@ impl ThreadPlacement {
     /// The placement asked for.
     pub fn placement(&self) -> Placement {
         self.placement
+    }
+
+    /// The processor the pool's maker ran on when the order was made, which the order leaves out
+    /// with its core (`None` where none is known: macOS, Windows).
+    pub fn leader(&self) -> Option<Processor> {
+        self.leader
     }
 
     /// The processor copy thread `index` goes to, if any.
@@ -123,6 +147,10 @@ mod tests {
         let (placed, refused) = placement.outcomes();
         if cfg!(target_os = "macos") {
             assert_eq!((placed, refused), (4, 0), "the QoS class on every thread");
+        }
+        // The order leaves the maker's core out: none of the first four is its processor.
+        if let Some(leader) = placement.leader() {
+            assert!((0..4).all(|i| placement.processor(i) != Some(leader)));
         }
         let none = ThreadPlacement::none();
         none.on_thread(0);
