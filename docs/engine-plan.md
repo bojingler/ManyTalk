@@ -174,7 +174,10 @@ What speaks against it, and how the plan contains it:
 Beside the zoning round and independent of its outcome comes sliding compaction (RC below), built
 in any case (the owner, D102: "we should build sliding compaction in any case as we do not know the
 memory constraints of real applications and effective --heap-limit settings."); it moves objects
-only in a stop, adds no barrier, and so changes nothing J0 takes as input.
+only in a stop and adds no barrier. What J0 takes from it is that a compacting collection visits
+every root twice in its stop, first to mark and then to rewrite, compiled code's references among
+them, so it comes before J0 ([ADR-034](adr/ADR-034-sliding-compaction.md) A.5, F.2; that
+record's amendment, 2026-11-13).
 
 The concurrent collector (R1 to R4 below) stays parked by D93, to be reopened if heaps grow well
 beyond the counted ones or the numbers tighten; under zones only full collections would need it
@@ -195,7 +198,7 @@ Windows machine.
 | R1P | [ADR-032](adr/ADR-032-parallel-copying.md)'s build: one collector copying in parallel in the same stop, the reference executor's collection points kept per seed, the heap rule under a ceiling, the count-up; its release, 0.4.0 | L |
 | RZ | [ADR-033](adr/ADR-033-zoning.md)'s zoning round, after 0.4.0: the store site shipped as a no-op with a test that no store bypasses it, in the first release after 0.4.0 (WS-Z0), counts in measuring builds (WS-Z1), the barrier spike's rows on arm64 and x86-64 (WS-Z2), an image zone and then tenuring prototyped on a branch and read against §34.4's baseline (WS-Z3a, WS-Z3b, WS-Z3r) if the owner decides so on the break-evens in MiB copied that the counts and the spike give (D102), the outcome per sample (WS-Z4); then the owner's decision | L |
 | RZB | Zoning's build, only if the owner decides for it, planned then by an amendment of ADR-033; its release | about L |
-| RC | Sliding compaction, built whatever zoning's outcome (the owner, D102): its own design record, ADR-034 (to be written), then its build, beside the zoning round; the interface with the zones is ADR-033 E.3; objects move only in a stop, so J0's inputs do not change | sized by ADR-034 |
+| RC | Sliding compaction, built whatever zoning's outcome (the owner, D102): its design, [ADR-034](adr/ADR-034-sliding-compaction.md) (Proposed), then its build after 0.4.0, beside the zoning round and before J0: the roots' two visits and the heap verifier (WS-RC0), the compaction (WS-RC1), when it runs and its memory (WS-RC2), Windows' reservation arm on the owner's Windows machine (WS-RC3), the readings on the release machine and on both x86-64 machines (WS-P10.1, WS-P10.2), its release (WS-RCH); the interface with the zones is ADR-033 E.3; objects move only in a stop, and J0 takes the roots' two visits as an input | about L |
 | R1 to R4 | The concurrent collector (level one, level two, transactions and Level 0 under it, the default's decision): parked by D93 | L each, if reopened |
 | J0 | The JIT's design round, a new ADR: measure where the time goes, a spike on the release machine, the invariants of section 3, ADR-033 B's store-site contract as an input, the owner's questions and a go/no-go | M |
 | J1 | `Plain` on arm64 behind a flag, off by default, mixed with the interpreter, every reference store emitted through the store site's one helper; the differential oracle and the flag-off rows | L |

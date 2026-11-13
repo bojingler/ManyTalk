@@ -99,7 +99,8 @@ the image format (1), the bytecode (2) and the runtime layout (10) are unchanged
 **A.1 One stop, four phases.** A compacting collection is a full collection in the same round of
 the handshake (`Heap::lead`): the same world stop, the same seats, stopped workers and copy
 threads (ADR-032 B), the same job slot and phase termination (A.3: private stacks, donation
-deques, the busy word), and ADR-032 D.4's thread count per collection, min(knee, ⌊L ÷ V₀⌋).
+deques, the busy word), and ADR-032 D.4's thread count per collection, min(knee, ⌊L ÷ V₀⌋). The
+observer (ADR-032 D.5) compares copies alone with the count-up.
 
 | Phase | Work | Threads | What it writes into the heap |
 |---|---|---|---|
@@ -126,7 +127,8 @@ deques, the busy word), and ADR-032 D.4's thread count per collection, min(knee,
   its to-space (Cheney's frontier); marking keeps it on a stack, so each thread's stack is bounded
   (64 Ki items, 1 MiB; a judgement): a push past the bound leaves the object claimed and unpushed,
   and a phase that overflowed is followed by a rescan over the bitmap's regions that scans every
-  claimed, unscanned object, repeated until none overflows. The rescans are counted (E.2's
+  claimed, unscanned object (found by walking each run of set bits by its headers), repeated until
+  none overflows. The rescans are counted (E.2's
   `shapes`, a long chain).
 - *A region's first object.* The scanner of an object that crosses the start of a region (2 048
   words, A.3) writes the object's end into that region's record, so the summary knows where each
@@ -322,7 +324,8 @@ about 10 to 15 copying threads) is E.3's reading.
 **B.1 Four settings** (`HeapConfig::compaction`; `--gc-compact WHEN` and `MANYTALK_GC_COMPACT`,
 the option first, runtime options of `run`, `test`, `serve` and `verify --fixpoint` read by
 `manytalk`'s session alone, as `--gc-threads` is, ADR-032 A.6). C is the ceiling, C′ the ceiling
-less the side tables (C.1).
+less the side tables (C.1). The count-up's scratch heap copies whatever the setting: its copies are
+what it measures (ADR-032 D.4).
 
 | Setting | Which full collections compact | The threshold's bound |
 |---|---|---|
@@ -377,8 +380,9 @@ meaning. `budget` exists in the measuring builds alone until then.
   collection's method, the words moved, the dense prefix, the longest chain of waits and the
   phases' times.
 
-**B.5 With two zones** (D): the old zone by the same settings, on its own readings; the young zone
-always copies.
+**B.5 With two zones** (D): the old zone by the same settings, on its own readings, its ceiling
+what the young zone's two semispaces leave of the ceiling (ADR-033 A.8); the young zone always
+copies.
 
 **B.6 Where D102's principle applies in this record.** It fixes no threshold before a reading:
 
@@ -403,14 +407,18 @@ machine the default 32 GiB ceiling bounds the threshold at about 31.3 GiB compac
 16 GiB copying (derived).
 
 **C.2 E's rule.** Its form is unchanged: B = max(B*, floor), then min(B, bound − L), the bound C/2
-or C′ (B.1). ĉ is read per method: the median of the last three collections of the method the next
-one will use (before three, of those so far; E.5). Under E.7's counts κ is the same for both (A.8).
+or C′ (B.1). ĉ is read per method, the median of the last three collections of that method (before
+three, of those so far; E.5), and the rule takes the one of the method the heap is in (B.2): where
+the compaction's places the threshold within C/2, the next collection copies, its smaller ĉ only
+lowering the budget further. Under E.7's counts κ is the same for both (A.8).
 The floor stays twice the live words, the ceiling's bound winning where they conflict, as E.2 says.
 
 **C.3 `--heap-limit` and `--heap-fixed` no longer need twice the live words.**
 
 - *`--heap-limit C`* runs a live set up to about 0.98 C under `auto`, where today it reports out of
-  memory past C/2. Its usage errors are unchanged (a limit below the image).
+  memory past C/2. Its usage error moves with it: under `auto` and `always` a ceiling is refused
+  below the image and its side tables (about 1.02 times the image), where today it is refused below
+  twice the image (`ImageError::BelowHeapLimit`); under `never` as today.
 - *`--heap-fixed SIZE`* copies under `auto` and `never`, so the study's held cells compare with
   ADR-032's; under `always` each full collection compacts, holding SIZE and its side tables, about
   1.02 SIZE, instead of about twice SIZE, at the same collection points (B = SIZE − L either way).
@@ -436,10 +444,14 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 - *At `auto`'s switch* the idle semispace's touched pages are given back inside that pause, before
   the bound rises; its time is read (E.2's `switch` row). No touch ahead of the idle semispace is
   planned while the heap compacts.
-- *While it compacts* the active semispace's pages above the threshold follow E.3's rule, and the
-  side tables stay touched; their first touch is paid in the first compaction (for a 1 GiB heap
-  22.5 MiB, about 1.1 ms at the release machine's 50.5 µs per MiB, 4.0 ms at the Linux machine's
-  178.2; derived); after it the work between rounds touches them ahead as the carved range grows.
+- *While it compacts* E.3's give-back after a shrink applies to the active semispace itself, above
+  the new threshold and its tails, inside the pause that shrank it: mutators carve that semispace
+  between rounds, so E.3's background give-back, whose argument needs a semispace no view lends,
+  does not apply to it (on Windows' arm `decommit_from` lowers the committed prefix that carves
+  read). The side tables stay touched; their first touch is paid in the first compaction (for a
+  1 GiB heap 22.5 MiB, about 1.1 ms at the release machine's 50.5 µs per MiB, 4.0 ms at the Linux
+  machine's 178.2; derived); after it the work between rounds touches them ahead as the carved
+  range grows.
 - *On the return to the copy* the side tables' pages are given back and the idle semispace touched
   ahead (F item 3). After a requested compaction both are given back (B.4).
 - *The bitmap is cleared by stores*, never by a give-back: macOS's give-back leaves a word "its
@@ -453,9 +465,9 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   (ADR-032's job, forwarding in the young from-space); one into the old zone is marked (A.2). The
   zone test, one shift (ADR-033 A.2), chooses.
 - *The young zone copies within itself, and nothing tenures.* ADR-033 A.4 tenures every unlabelled
-  young survivor at a full collection; at a compacting one it does not (its amendment, below): the
-  old zone's new top is known only after the summary. The survivors lie below the young copy's
-  top, so the next minor collection tenures them at their next survival (A.4's rule).
+  young survivor at a full collection in stage T; at a compacting one it does not (its amendment,
+  below): the old zone's new top is known only after the summary. The survivors lie below the young
+  copy's top, so the next minor collection tenures them at their next survival (A.4's rule).
 - *The slide* covers the old zone's regions. The roots' second visit rewrites references into the
   old zone only (those into the young zone were rewritten by the first). The young survivors'
   references into the old zone are rewritten by a pass over the young to-space's chunks, in
@@ -604,8 +616,8 @@ round's first release (WS-Z0).
 ## Consequences
 
 - A ceiling no longer needs twice the live words: under `auto` a live set up to about 98 % of
-  `--heap-limit` runs, and `--heap-fixed` under `always` holds about 1.02 times its size instead
-  of twice. The side tables cost 2.2 % of the carved words while the heap compacts.
+  `--heap-limit`, less its budget, runs, and `--heap-fixed` under `always` holds about 1.02 times
+  its size instead of twice. The side tables cost 2.2 % of the carved words while the heap compacts.
 - Nothing changes for a run that runs today: at the default the heap copies as ADR-032 built it,
   and compaction replaces only out of memory. An earlier switch (`budget`) waits for its readings.
 - Where it runs its pauses are longer than the copy's would be: about one to two times at the same
