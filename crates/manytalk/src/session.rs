@@ -158,16 +158,20 @@ pub fn parse_gc_threads(text: &str) -> Result<u32, String> {
 
 /// The environment's override of the copying threads (ADR-032 D.4: the option first), read by the
 /// session alone, never by `mt-heap` (A.6): `MANYTALK_GC_THREADS=N`. A value that is no count is
-/// reported on standard error and ignored.
+/// reported on standard error and ignored. Read once a process (since slice WS-R1P.4, whose
+/// count-up and placement ask too), so the report is made once.
 fn env_gc_threads() -> Option<u32> {
-    let text = std::env::var("MANYTALK_GC_THREADS").ok()?;
-    match parse_gc_threads(&text) {
-        Ok(n) => Some(n),
-        Err(e) => {
-            errln!("manytalk: MANYTALK_GC_THREADS ignored: {e}");
-            None
+    static READ: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_THREADS").ok()?;
+        match parse_gc_threads(&text) {
+            Ok(n) => Some(n),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_THREADS ignored: {e}");
+                None
+            }
         }
-    }
+    })
 }
 
 /// The ceiling where no function answers the machine's memory (ADR-032 E.8, D.8): 4 GiB, a quarter
@@ -197,6 +201,52 @@ pub fn ceiling_words_of(physical: Option<u64>) -> usize {
     let bytes = physical.map_or(FALLBACK_CEILING_BYTES, |bytes| bytes / 4);
     let most = mt_heap::SPACE_STRIDE / 2;
     usize::try_from(bytes.clamp(1 << 20, most) / 8).unwrap_or(usize::MAX)
+}
+
+/// `--gc-placement NAME`'s and `MANYTALK_GC_PLACEMENT`'s value (ADR-032 D.3, D.4; slice
+/// WS-R1P.4): `spread`, `compact` or `none`.
+pub fn parse_gc_placement(text: &str) -> Result<mt_platform::Placement, String> {
+    mt_platform::Placement::parse(text).ok_or_else(|| {
+        format!(
+            "`{text}` is not a placement of the copy threads: spread, compact or none (ADR-032 D.3)"
+        )
+    })
+}
+
+/// The environment's placement of the copy threads (ADR-032 D.4: the option first), read by the
+/// session alone: `MANYTALK_GC_PLACEMENT=NAME`. A value that is no placement is reported on
+/// standard error and ignored. Read once a process, so the report is made once.
+fn env_gc_placement() -> Option<mt_platform::Placement> {
+    static READ: std::sync::OnceLock<Option<mt_platform::Placement>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_PLACEMENT").ok()?;
+        match parse_gc_placement(&text) {
+            Ok(placement) => Some(placement),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_PLACEMENT ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// The copy threads a session's start chose (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the pool
+/// whose threads the session's heap takes over — holding the count-up's result when one ran —,
+/// its collections' thread count — the count-up's knee, `--gc-threads`' count or D.6's fallback
+/// — and the break-even volume V₀ (0 without a count-up).
+#[derive(Debug)]
+pub struct CopySetting {
+    /// The copy threads, placed, the count-up's kept.
+    pub pool: mt_heap::CopyPool,
+    /// `HeapConfig::copy_threads`.
+    pub threads: u32,
+    /// `HeapConfig::copy_break_even_words`.
+    pub break_even_words: usize,
+    /// The count-up's scratch blocks, their pages given back, held until the session's heap
+    /// has its semispaces and the image is loaded, then freed (`count_up::HeldScratch`; the
+    /// integrator's ruling of 2026-11-13: the allocator would otherwise reuse them for the
+    /// session's zeroed allocations and clear them in full).
+    pub scratch: Option<mt_heap::count_up::HeldScratch>,
 }
 
 /// What the runtime flags configure (`docs/development.md`).
@@ -279,6 +329,13 @@ pub struct RuntimeOptions {
     /// thread whatever the count says ([`RuntimeOptions::copy_threads`]; ADR-032 question 2's
     /// scope as amended on 2026-11-12).
     pub gc_threads: Option<u32>,
+    /// `--gc-placement NAME` (ADR-032 D.3, D.4; slice WS-R1P.4; `None` by default): where the copy
+    /// threads go — `compact` (fill an L3 slice's cores, then the next slice's), `spread` (one
+    /// core of each slice in turn) or `none`; SMT siblings last; on macOS `spread` and `compact`
+    /// both set the copy threads' QoS class and `none` sets none. Without it
+    /// `MANYTALK_GC_PLACEMENT`, then `compact` where the count-up runs (D.4, its order) and
+    /// `spread` where it does not (D.6) ([`RuntimeOptions::gc_placement`]).
+    pub gc_placement: Option<mt_platform::Placement>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -307,6 +364,7 @@ impl Default for RuntimeOptions {
             heap_limit_words: None,
             heap_fixed_words: None,
             gc_threads: None,
+            gc_placement: None,
             clock: Clock::Virtual,
         }
     }
@@ -409,6 +467,115 @@ impl RuntimeOptions {
         self.gc_threads
             .or_else(env_gc_threads)
             .unwrap_or_else(default_gc_threads)
+    }
+
+    /// Whether the session's start counts the copy threads up (ADR-032 D.4; slice WS-R1P.4):
+    /// unless `--gc-threads` or a usable `MANYTALK_GC_THREADS` sets the count, the reference
+    /// executor runs a Level 0 form (one thread whatever is counted), the machine leaves one
+    /// thread (D.6's count 1), or the build's collections copy serially (Windows' reservation arm
+    /// until slice WS-R1P.2; `mt_heap::PARALLEL_COPY`).
+    pub fn counts_up(&self) -> bool {
+        mt_heap::PARALLEL_COPY
+            && self.gc_threads.is_none()
+            && env_gc_threads().is_none()
+            && self.copy_threads() != 1
+    }
+
+    /// Where the copy threads go (ADR-032 D.3, D.4): `--gc-placement`, else
+    /// `MANYTALK_GC_PLACEMENT`, else `compact` where the count-up runs — its order, a slice's
+    /// cores and then the next's — and `spread` where it does not (D.6); `none` where the build's
+    /// collections copy serially (Windows' reservation arm until slice WS-R1P.2,
+    /// `mt_heap::PARALLEL_COPY`), whose one copy thread does the work between rounds alone (the
+    /// integrator's ruling of 2026-11-13 on the review's n2).
+    pub fn gc_placement(&self) -> mt_platform::Placement {
+        self.gc_placement
+            .or_else(env_gc_placement)
+            .unwrap_or(if self.counts_up() {
+                mt_platform::Placement::Compact
+            } else if mt_heap::PARALLEL_COPY {
+                mt_platform::Placement::Spread
+            } else {
+                mt_platform::Placement::None
+            })
+    }
+
+    /// The session's own heap ceiling in bytes, its memory over both semispaces (ADR-032 E.8):
+    /// `--heap-limit`, twice `--heap-fixed` (its two semispaces each held at the size), else the
+    /// default ([`default_ceiling_words`]: a quarter of the memory, a cgroup's or a Job Object's
+    /// limit where lower). The count-up's scratch heap stays under it (the integrator's ruling of
+    /// 2026-11-13).
+    pub fn heap_ceiling_bytes(&self) -> u64 {
+        let words = match (self.heap_fixed_words, self.heap_limit_words) {
+            (Some(fixed), _) => fixed.saturating_mul(2),
+            (None, Some(limit)) => limit,
+            (None, None) => default_ceiling_words(),
+        };
+        (words as u64).saturating_mul(8)
+    }
+
+    /// The copy threads of the session's start (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the
+    /// machine's processors read, a pool placed as [`gc_placement`](Self::gc_placement) says, and
+    /// where [`counts_up`](Self::counts_up) the count-up on a scratch heap of its own, in the
+    /// start's path (D96) and within its 100 ms (D97) — V₀ first, then the knee on a copy beyond
+    /// the machine's largest cache (D95) —: its knee and V₀ the collections' count, its threads
+    /// the pool's. Without a count-up, [`copy_threads`](Self::copy_threads) and no break-even,
+    /// the pool's threads created after the first collection past 32 MiB live (B.4). Where the
+    /// count-up cannot count (`CountUp::falls_back`: one core, its scratch heap refused, the copy
+    /// beyond the cache over the session's ceiling or 256 MiB, or its budget spent before the
+    /// knee's first step), D.6's count: the processors less one within 1 and 16, placed `spread`,
+    /// with the V₀ its sweep found and its result kept for the diagnostics. Nothing is kept
+    /// between starts.
+    pub fn copy_setting(&self) -> CopySetting {
+        let placement = self.gc_placement();
+        let counts_up = self.counts_up();
+        let topology =
+            (counts_up || placement != mt_platform::Placement::None).then(mt_platform::topology);
+        let pool = |placement| {
+            mt_heap::CopyPool::new(
+                topology
+                    .as_ref()
+                    .map(|t| mt_platform::ThreadPlacement::new(t, placement)),
+            )
+        };
+        let (Some(machine), true) = (&topology, counts_up) else {
+            return CopySetting {
+                pool: pool(placement),
+                threads: self.copy_threads(),
+                break_even_words: 0,
+                scratch: None,
+            };
+        };
+        // D.4, D.6, D95: the cores less one, and no more than the processors the process may use
+        // less one (the review's m2: `available_parallelism` honours a cgroup's CPU quota), steps
+        // doubling from two, the copy beyond the machine's largest cache, its scratch under the
+        // session's own ceiling (the integrator's ruling of 2026-11-13 on the review's M1).
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cap = machine.cores().min(processors).saturating_sub(1).max(1);
+        let plan = mt_heap::count_up::CountUpPlan {
+            fallback: default_gc_threads() as usize,
+            ceiling_bytes: self.heap_ceiling_bytes(),
+            ..mt_heap::count_up::CountUpPlan::for_machine(cap, machine.cache_bytes)
+        };
+        let counted = pool(placement);
+        let (result, scratch) = mt_heap::count_up::count_up_held(&counted, &plan);
+        if result.falls_back() {
+            // D.6's count, placed `spread`, the count-up's result kept on the pool so that the
+            // diagnostics report why (the review's m1 and n1).
+            let fallback = pool(mt_platform::Placement::Spread);
+            fallback.record_count_up(result.clone());
+            return CopySetting {
+                pool: fallback,
+                threads: u32::try_from(result.knee).unwrap_or(1),
+                break_even_words: result.break_even_words,
+                scratch,
+            };
+        }
+        CopySetting {
+            pool: counted,
+            threads: u32::try_from(result.knee).unwrap_or(1),
+            break_even_words: result.break_even_words,
+            scratch,
+        }
     }
 
     /// Whether the parallel executor runs.
@@ -622,10 +789,24 @@ static GRANTED_CEILING: std::sync::atomic::AtomicUsize = std::sync::atomic::Atom
 /// options chose is opened as it is, its refusal the caller's usage error; the default ceiling, a
 /// quarter of physical memory, is halved while the system refuses its reservation, down to
 /// [`LEAST_DEFAULT_CEILING_BYTES`], the ceiling lowered with it and said once on standard error.
-fn open_heap(image: &Path, options: &RuntimeOptions) -> Result<OpenedImage, InspectError> {
+fn open_heap(
+    image: &Path,
+    options: &RuntimeOptions,
+    setting: &CopySetting,
+) -> Result<OpenedImage, InspectError> {
     use std::sync::atomic::Ordering;
+    // ADR-032 D.4 (slice WS-R1P.4): the start's copy threads — the count-up's knee and V₀ — and
+    // its pool lent to the heap the load makes.
+    let open = |config: mt_heap::HeapConfig| {
+        let config = mt_heap::HeapConfig {
+            copy_threads: setting.threads,
+            copy_break_even_words: setting.break_even_words,
+            ..config
+        };
+        setting.pool.lend(|| open_image_with(image, config))
+    };
     if options.heap_limit_words.is_some() || options.heap_fixed_words.is_some() {
-        return open_image_with(image, options.heap_config());
+        return open(options.heap_config());
     }
     let least = usize::try_from(LEAST_DEFAULT_CEILING_BYTES / 8).unwrap_or(usize::MAX);
     let first = match GRANTED_CEILING.load(Ordering::Acquire) {
@@ -633,7 +814,7 @@ fn open_heap(image: &Path, options: &RuntimeOptions) -> Result<OpenedImage, Insp
         granted => granted,
     };
     let (opened, lowered) = halving(first, least, |ceiling| {
-        open_image_with(image, options.heap_config_under(ceiling))
+        open(options.heap_config_under(ceiling))
     });
     if let Some((bytes, ceiling)) = lowered
         && GRANTED_CEILING.swap(ceiling, Ordering::AcqRel) == 0
@@ -856,9 +1037,13 @@ impl Session {
             message: format!("{}: {message}", image.display()),
             usage,
         };
+        // ADR-032 D.4 (slice WS-R1P.4): the count-up before the image loads, its copy threads
+        // lent to the heap the load makes, its knee and V₀ the heap's per-collection count, its
+        // scratch blocks held, pages given back, until the load is done (below).
+        let setting = options.copy_setting();
         // Into the heap the options configure (`heap_config`; ADR-027 B.2, ADR-032 E.8), a default
         // ceiling the system refuses halved (E.9).
-        let opened = open_heap(image, options).map_err(|error| {
+        let opened = open_heap(image, options, &setting).map_err(|error| {
             let chosen = options.heap_limit_words.is_some() || options.heap_fixed_words.is_some();
             match error {
                 InspectError::Image(mt_heap::ImageError::BelowHeapLimit { .. }) => {
@@ -877,7 +1062,12 @@ impl Session {
                 }
                 _ => failed(error.to_string(), false),
             }
-        })?;
+        });
+        // The heap has its semispaces and the image is loaded (or the load failed): the count-up's
+        // scratch blocks are freed only now, so that no zeroed allocation of the load reused and
+        // cleared them (the integrator's ruling of 2026-11-13).
+        drop(setting.scratch);
+        let opened = opened?;
         let OpenedImage {
             heap,
             values,

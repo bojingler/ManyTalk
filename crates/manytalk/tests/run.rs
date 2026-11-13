@@ -1,12 +1,14 @@
 //! `manytalk run --eval` on the built binary against a freshly built kernel image: first
 //! light.
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::time::{Duration, Instant};
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")
@@ -529,6 +531,110 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
         let output = manytalk(&[&["run", "--image", image, "--eval", doit][..], flags].concat());
         assert!(output.status.success(), "{flags:?}: {}", stderr(&output));
         assert_eq!(stdout(&output), "#(true true)\n", "{flags:?}");
+    }
+    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
+}
+
+/// The count-up at the session's start (ADR-032 D.4 to D.6; slice WS-R1P.4), end to end: without
+/// `--gc-threads` and `MANYTALK_GC_THREADS` the session counts its copy threads up before the
+/// image loads, within its budget — `RuntimeDiagnostics copyThreads` reports its knee (at least 1,
+/// at most the cores less one), V₀ between the sweep's 64 KiB and 4 MiB, its reason, its steps
+/// from two threads up (D95: V₀ first, then the knee beyond the cache) and its time, which the
+/// test bounds loosely (400 ms: the tests run side by side; the 100 ms budget is the count-up's
+/// own) —, its placement `compact`;
+/// a ceiling too small for the copy beyond the cache counts no knee (D.6's count, `#memory`);
+/// `--gc-placement` moves the placement and `--gc-threads` replaces the count-up by the count,
+/// placed `spread`; under the reference executor with a Level 0 form nothing is counted and every
+/// copy is at one thread, the parallel executor counting up as the flag-off reference does.
+#[test]
+fn the_session_counts_its_copy_threads_up_at_its_start() {
+    let Some(image) = kernel("count-up") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    let doit = "| r | RuntimeDiagnostics collectGarbage. r := RuntimeDiagnostics copyThreads. \
+                { r at: 1. r at: 2. r at: 3. r at: 4. r at: 5. (r at: 6) size. \
+                (r at: 6) isEmpty or: [ ((r at: 6) first at: 1) = 2 ]. r at: 7 }";
+    let run = |flags: &[&str], counted: bool| -> Vec<String> {
+        let mut command = common::manytalk_command();
+        if counted {
+            command.env_remove("MANYTALK_GC_THREADS");
+        }
+        command.env_remove("MANYTALK_GC_PLACEMENT");
+        let output = command
+            .args(["run", "--image", image, "--eval", doit])
+            .args(flags)
+            .output()
+            .expect("the manytalk binary runs");
+        assert!(output.status.success(), "{flags:?}: {}", stderr(&output));
+        let printed = stdout(&output);
+        let inner = printed
+            .trim()
+            .trim_start_matches("#(")
+            .trim_end_matches(')');
+        inner.split_whitespace().map(str::to_string).collect()
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    for flags in [&[][..], &["--workers", "4"][..]] {
+        let r = run(flags, true);
+        let knee: usize = r[0].parse().unwrap();
+        let v0: usize = r[1].parse().unwrap();
+        assert!(knee >= 1 && knee < cores.max(2), "{flags:?} {r:?}");
+        assert!(
+            ((64 << 10) / 8..=(4 << 20) / 8).contains(&v0),
+            "{flags:?} {r:?}"
+        );
+        assert_eq!(r[2], "#compact", "{flags:?}");
+        let micros: u64 = r[3].parse().unwrap();
+        assert!(micros < 400_000, "the count-up took {micros} µs");
+        assert!(
+            ["#knee", "#cores", "#budget", "#noBreakEven"].contains(&r[4].as_str()),
+            "{r:?}"
+        );
+        assert_eq!(r[6], "true", "the first step two threads: {r:?}");
+        println!(
+            "count-up {flags:?}: knee {knee}, V0 {v0} words, {micros} µs, {}",
+            r[4]
+        );
+    }
+    // The integrator's ruling of 2026-11-13 (the review's M1): a ceiling of 32 MiB holds the
+    // sweep's scratch but, on a machine whose copy beyond the cache needs more, not the knee's:
+    // no knee is counted, D.6's count placed `spread`, the reason kept, no step read.
+    let topology = mt_platform::topology();
+    let plan = mt_heap::count_up::CountUpPlan {
+        ceiling_bytes: 32 << 20,
+        ..mt_heap::count_up::CountUpPlan::for_machine(15, topology.cache_bytes)
+    };
+    if !plan.knee_fits() {
+        let bounded = run(&["--heap-limit", "32M"], true);
+        assert_eq!(
+            (
+                bounded[2].as_str(),
+                bounded[4].as_str(),
+                bounded[5].as_str()
+            ),
+            ("#spread", "#memory", "0"),
+            "{bounded:?}"
+        );
+        println!("count-up under --heap-limit 32M: {bounded:?}");
+    }
+    let spread = run(&["--gc-placement", "spread"], true);
+    assert_eq!(spread[2], "#spread");
+    assert_ne!(spread[3], "nil", "still counted: {spread:?}");
+    let fixed = run(&["--gc-threads", "3"], true);
+    assert_eq!(
+        &fixed[..6],
+        &["3", "0", "#spread", "nil", "nil", "0"],
+        "no count-up under --gc-threads"
+    );
+    for form in ["--level0", "--level0=broad"] {
+        let one = run(&[form], true);
+        assert_eq!(
+            &one[..6],
+            &["1", "0", "#spread", "nil", "nil", "0"],
+            "{form}"
+        );
+        assert_eq!(one[7], "1", "{form}: the collection copied at one thread");
     }
     let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }

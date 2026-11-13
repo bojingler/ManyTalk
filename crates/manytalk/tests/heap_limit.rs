@@ -8,12 +8,14 @@
 //! old `--heap-limit 32M`) and `--heap-limit 64M`, twice the size, whose bound is the same 32 MiB
 //! (the review's minor finding 8).
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::OnceLock;
 
 fn manytalk(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
         .args(args)
         .output()
         .expect("the manytalk binary runs")

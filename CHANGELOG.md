@@ -160,6 +160,23 @@ from 0.1.0 on.
   Between collections one copy thread touches the idle semispace ahead of the next copy and gives
   its pages back after a shrink. The semispaces lie 4 TiB apart (`SPACE_STRIDE` 2⁴²); the image
   format and the runtime layout are unchanged.
+- The copy threads counted up at every start (ADR-032 D.3 to D.8; the owner's decisions D94 to D97;
+  slice WS-R1P.4): without `--gc-threads`, `run`, `test`, `serve` and `verify --fixpoint` copy a
+  scratch heap of their own before the image loads, first at one and two threads over sizes from
+  64 KiB to find the smallest copy two threads do faster, then a copy beyond the machine's largest
+  cache at 2, 4, 8 threads and on to the cores less one, within a budget of 100 ms (about 10 ms on
+  the release machine and 32 ms on a 64-core Threadripper under Linux, where the scratch heap alone
+  takes huge pages; the scratch heap under the session's own ceiling, else D.6's fixed count), and
+  keep the threads of the count past which more stop paying; each collection then copies with one
+  thread below that volume and with one thread per that volume of its last live words above it, up
+  to the count. Nothing is kept between starts.
+  `--gc-placement compact|spread|none` (and `MANYTALK_GC_PLACEMENT`) places the copy threads: pinned
+  by L3 slice on Linux (no copy thread on the core of the thread that leads the count-up) and over
+  both processor groups on Windows, at the performance cores' QoS class on macOS.
+  `RuntimeDiagnostics copyThreads` reports the count, the volume, the placement, the count-up's
+  steps and how the collections compare with it (an observation only). `mt-platform` holds macOS's
+  and Linux's foreign functions for the first time — the machine's memory, its cores, the placement
+  and pages given back —, each with its `std`-only fallback.
 
 ### Fixed
 

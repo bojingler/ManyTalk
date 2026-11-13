@@ -4,7 +4,9 @@
 //! `globalBinding`, `globalRemove`) and the inspectors' and baseline's rows (`objectId`,
 //! `ownerOf`, `collectionStats`, `tagBudget`; D.3, E.1, E.4 h); since slice WS-W2.1 the weak
 //! references' counts (`weakStats`, ADR-023 D.5) and `#type : #weak` in the run-time definition
-//! (A.6), since slice WS-W2.2 `#type : #ephemeron` too (D.1) and the ephemerons cleared.
+//! (A.6), since slice WS-W2.2 `#type : #ephemeron` too (D.1) and the ephemerons cleared; since
+//! slice WS-R1P.4 the copy threads' count-up, placement and observer (`copyThreadStats`, ADR-032
+//! D.3 to D.5).
 
 use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
@@ -2796,6 +2798,92 @@ pub fn collection_stats(
         small(i64::try_from(stats.last_live_words).unwrap_or(i64::MAX)),
         small(i64::try_from(stats.last_roots).unwrap_or(i64::MAX)),
     ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> copyThreads` (ADR-032 B, D.3 to D.6; §31; slice WS-R1P.4): the
+/// copy threads as the session's start chose them and as the collections used them, a read-only
+/// record `{ knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads.
+/// lastPlanned. observed. lastSlowdownPermille. mismatch }` — the most threads a collection copies
+/// with (the count-up's knee, `--gc-threads`' count, 1 under the reference executor with a Level
+/// 0 form), the break-even volume V₀ in words (0 without a count-up: every collection at the
+/// knee), the copy threads' placement (`#compact`, `#spread` or `#none`), the count-up's wall time in
+/// microseconds and why it ended (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`,
+/// `#refused`; both `nil` without a count-up), its steps as an Array of read-only `{ threads.
+/// words. nanos }` (the scratch heap's copy beyond the caches at each thread count, two threads
+/// first: D95), the threads
+/// that copied the last collection and those it was offered, and the observer's (D.5): the full
+/// collections over 64 MiB live it compared, the last one's slowdown against the count-up in per
+/// mille (`nil` before one) and whether it reports a mismatch (`false` while its factor is
+/// unset). Counts only, never an address or a worker. Diagnostics.
+pub fn copy_thread_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let stats = heap.stats();
+    let count_up = heap.count_up().cloned();
+    let placement = heap
+        .copy_placement()
+        .map_or(b"none".as_slice(), |p| p.placement().name().as_bytes());
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let knee = match &count_up {
+        Some(result) => result.knee as u64,
+        None => u64::from(heap.config().copy_threads.max(1)),
+    };
+    let break_even = heap.config().copy_break_even_words as u64;
+    let steps: Vec<[u64; 3]> = count_up
+        .as_ref()
+        .map(|result| {
+            result
+                .steps
+                .iter()
+                .map(|r| [r.threads as u64, r.words, r.nanos])
+                .collect()
+        })
+        .unwrap_or_default();
+    let mark = interp.scratch.len();
+    let array = interp.new_array(heap, process, steps.len())?;
+    interp.scratch.push(array);
+    for (i, step) in steps.iter().enumerate() {
+        let record = super::ownership::read_only_record(
+            interp,
+            heap,
+            process,
+            &[count(step[0]), count(step[1]), count(step[2])],
+        )?;
+        rt_set_slot(heap, interp.scratch[mark], i, record)?;
+    }
+    heap.set_tag(interp.scratch[mark], Tag::VALUE);
+    let placement = interp.intern(heap, process, placement)?;
+    interp.scratch.push(placement);
+    let ended = match &count_up {
+        Some(result) => interp.intern(heap, process, result.ended.name().as_bytes())?,
+        None => interp.nil,
+    };
+    let nil = interp.nil;
+    let values = [
+        count(knee),
+        count(break_even),
+        interp.scratch[mark + 1],
+        count_up.as_ref().map_or(nil, |result| {
+            count(u64::try_from(result.elapsed.as_micros()).unwrap_or(u64::MAX))
+        }),
+        ended,
+        interp.scratch[mark],
+        count(u64::from(stats.last_copy_threads)),
+        count(u64::from(stats.last_planned_threads)),
+        count(stats.observed),
+        if stats.observed > 0 {
+            count(u64::from(stats.last_slowdown_permille))
+        } else {
+            nil
+        },
+        interp.boolean(stats.copy_mismatch),
+    ];
+    interp.scratch.truncate(mark);
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
 }

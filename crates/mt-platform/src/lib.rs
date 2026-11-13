@@ -8,10 +8,22 @@
 //!   (ADR-032 E.8) — macOS's `hw.memsize` through `sysctlbyname`, else `/usr/sbin/sysctl -n` run as
 //!   a process; Linux's `/proc/meminfo` and the process's cgroup limit, read as files;
 //!   `GlobalMemoryStatusEx` and the Job Object's limit (`QueryInformationJobObject`) on Windows.
+//! - [`topology`]: the cores, grouped by L3 slice with their SMT siblings, and the largest cache,
+//!   which the copy threads' count-up counts by and copies beyond (ADR-032 D.4) — `sysctlbyname`'s
+//!   `hw.physicalcpu` and cache sizes on macOS, `/sys` read as files on Linux,
+//!   `GetLogicalProcessorInformationEx` and `GetActiveProcessorCount` on Windows.
+//! - [`ThreadPlacement`]: a copy thread placed on the processor its placement's order gives it
+//!   (D.3) — `pthread_set_qos_class_self_np`'s `QOS_CLASS_USER_INTERACTIVE` on macOS,
+//!   `sched_setaffinity` on Linux, `SetThreadGroupAffinity` over both processor groups on Windows
+//!   —, the order around the processor of the thread that makes the pool, which leads the
+//!   count-up's copies ([`current_processor`]: Linux's `/proc/thread-self/stat`, read as a file).
 //! - [`give_back`] and [`take_back`]: pages of the heap's idle semispace given back to the system
 //!   and taken back before their reuse (ADR-032 E.3) — `madvise` on macOS and Linux, nothing
 //!   elsewhere; on Windows the reservation's `decommit_from` (`VirtualFree` with
 //!   `MEM_DECOMMIT`) gives its pages back instead.
+//! - [`advise_huge_pages`]: huge pages over the count-up's scratch heap alone (ADR-032 D.4, D.8;
+//!   the owner's decision D97) — the same `madvise` with `MADV_HUGEPAGE`, on Linux alone; nothing
+//!   elsewhere, and a refusal leaves the pages small.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -63,18 +75,25 @@
 //! `libc`, no normal dependency.
 //!
 //! `scripts/check.sh` compiles and lints it for macOS, `x86_64-pc-windows-msvc` and
-//! `aarch64-pc-windows-msvc` on every run (ADR-024 A.5); the Linux arm is compiled where it runs.
+//! `aarch64-pc-windows-msvc` on every run (ADR-024 A.5); the Linux arm — `sched_setaffinity` and
+//! the file reads — is compiled where it runs, its parsers tested everywhere on fixtures.
 // ADR-007 as amended by D52 and D94: the third crate that opts in to `unsafe`, for the platforms'
 // foreign calls alone; every block carries its `// SAFETY:` comment.
 #![allow(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod memory;
 mod pages;
+mod placement;
+mod topology;
 
 pub use memory::{Memory, memory, physical_memory};
-pub use pages::{GRANULE, give_back, take_back};
+pub use pages::{GRANULE, advise_huge_pages, give_back, take_back};
+pub use placement::ThreadPlacement;
+pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};
 
 #[cfg(windows)]
 mod windows;

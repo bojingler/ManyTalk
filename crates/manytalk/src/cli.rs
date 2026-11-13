@@ -125,8 +125,13 @@ Runtime options (before or after the command; ADR-011 A):
   --gc-threads <n>          copy each collection with <n> threads, the stopped workers first,
                             then copy threads of the heap's own (ADR-032 B, D.4; `run`, `test`,
                             `serve`, `verify --fixpoint`; not `build`); 1 the serial setting;
-                            default MANYTALK_GC_THREADS, else the processors less one, at most 16;
-                            one thread under --reference with --level0 (a seed repeats)
+                            default MANYTALK_GC_THREADS, else a count-up at every start (at most
+                            100 ms) chooses the most threads and the volume one thread copies
+                            alone; one thread under --reference with --level0 (a seed repeats)
+  --gc-placement <name>     where the copy threads go (ADR-032 D.3): compact (fill an L3 slice,
+                            then the next), spread (one core of each slice in turn) or none; on
+                            macOS compact and spread set their QoS class; default
+                            MANYTALK_GC_PLACEMENT, else compact with the count-up, else spread
 "
 );
 
@@ -207,7 +212,8 @@ Options:
                              E.8); by default a quarter of physical memory
   --heap-fixed <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0
+                             under the reference executor with --level0; default a count-up
+  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
 /// Help of `manytalk run`.
@@ -235,7 +241,8 @@ Options:
                              default a quarter of physical memory
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0
+                             under the reference executor with --level0; default a count-up
+  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
 /// Help of `manytalk test`.
@@ -280,7 +287,8 @@ Options:
                              default a quarter of physical memory
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0
+                             under the reference executor with --level0; default a count-up
+  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -340,7 +348,8 @@ Options:
                              default a quarter of physical memory
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0
+                             under the reference executor with --level0; default a count-up
+  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 "
         )
     };
@@ -654,6 +663,15 @@ fn parse_runtime_flag(
                 "--gc-threads",
             )?)?);
         }
+        // ADR-032 D.3, D.4 (slice WS-R1P.4): where the copy threads go, handed to the session's
+        // start (`RuntimeOptions::copy_setting`); `MANYTALK_GC_PLACEMENT` when it is absent.
+        "--gc-placement" => {
+            runtime.gc_placement = Some(crate::session::parse_gc_placement(&value(
+                args,
+                i,
+                "--gc-placement",
+            )?)?);
+        }
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
                 "`{flag}` is not a form of Level 0: `--level0` (`--level0=restricted`) or \
@@ -718,6 +736,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         "build" if runtime.gc_threads.is_some() => {
             Err("`--gc-threads` is not a build option (ADR-032 D.4)".to_string())
+        }
+        "build" if runtime.gc_placement.is_some() => {
+            Err("`--gc-placement` is not a build option (ADR-032 D.3)".to_string())
         }
         "build" => parse_build(&rest),
         "run" => parse_run(&rest, runtime),
@@ -2063,6 +2084,77 @@ mod tests {
         );
     }
 
+    /// ADR-032 D.3, D.4 (slice WS-R1P.4): `--gc-placement NAME` for the same commands, before the
+    /// command and after it; another name, a missing value and `build` are usage errors; the
+    /// default is `compact` where the count-up runs and `spread` under `--gc-threads`.
+    #[test]
+    fn the_gc_placement_is_parsed_for_run_test_serve_and_verify() {
+        use mt_platform::Placement;
+        let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime,
+            Command::Test(t) => t.runtime,
+            Command::Serve(s) => s.runtime,
+            Command::Verify {
+                fixpoint: Some(f), ..
+            } => f.runtime,
+            other => panic!("{other:?}"),
+        };
+        let spread = &["--gc-placement", "spread"][..];
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["test"],
+            &["serve"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            for words in [[command, spread].concat(), [spread, command].concat()] {
+                let runtime = runtime_of(&words);
+                assert_eq!(runtime.gc_placement, Some(Placement::Spread), "{words:?}");
+                assert_eq!(runtime.gc_placement(), Placement::Spread, "{words:?}");
+            }
+        }
+        for name in ["compact", "none"] {
+            let runtime = runtime_of(&["run", "--eval", "3", "--gc-placement", name]);
+            assert_eq!(runtime.gc_placement.map(Placement::name), Some(name));
+        }
+        if std::env::var_os("MANYTALK_GC_PLACEMENT").is_none()
+            && std::env::var_os("MANYTALK_GC_THREADS").is_none()
+        {
+            let counted = runtime_of(&["run", "--eval", "3"]);
+            assert_eq!(counted.counts_up(), mt_heap::PARALLEL_COPY);
+            if counted.counts_up() {
+                assert_eq!(counted.gc_placement(), Placement::Compact);
+            }
+            let fixed = runtime_of(&["run", "--eval", "3", "--gc-threads", "4"]);
+            assert!(!fixed.counts_up());
+            // `none` where the copy is serial (Windows' reservation arm, the review's n2).
+            let unplaced = if mt_heap::PARALLEL_COPY {
+                Placement::Spread
+            } else {
+                Placement::None
+            };
+            assert_eq!(fixed.gc_placement(), unplaced);
+            // One thread under the reference executor with a Level 0 form: nothing to count.
+            assert!(!runtime_of(&["run", "--eval", "3", "--level0"]).counts_up());
+        }
+        assert!(parse(&args(&["run", "--eval", "3", "--gc-placement", "wide"])).is_err());
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--gc-placement"])).unwrap_err(),
+            "--gc-placement needs a value"
+        );
+        assert_eq!(
+            parse(&args(&[
+                "--gc-placement",
+                "none",
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage"
+            ]))
+            .unwrap_err(),
+            "`--gc-placement` is not a build option (ADR-032 D.3)"
+        );
+    }
+
     /// ADR-032 D.4: a count of 0 (but in the oracle's build), past the limit or no number is a
     /// usage error, and `build` takes no `--gc-threads`; D.6's default is the processors less one,
     /// within 1 and 16.
@@ -2182,13 +2274,16 @@ mod tests {
             assert!(text.contains("--heap-limit <size>"), "{text}");
             // ADR-032 E.8 (slice WS-R1P.3): the fixed heap beside it.
             assert!(text.contains("--heap-fixed <size>"), "{text}");
-            // ADR-032 D.4 (slice WS-R1P.1): the copying threads beside it.
+            // ADR-032 D.4 (slice WS-R1P.1): the copying threads beside it, and their placement
+            // (slice WS-R1P.4).
             assert!(text.contains("--gc-threads <n>"), "{text}");
+            assert!(text.contains("--gc-placement <name>"), "{text}");
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--heap-limit"));
         assert!(!BUILD_USAGE.contains("--heap-fixed"));
         assert!(!BUILD_USAGE.contains("--gc-threads"));
+        assert!(!BUILD_USAGE.contains("--gc-placement"));
     }
 
     /// ADR-027 B.2, D69 question 3 (a): off Windows `--zeroed-semispaces` is an unknown option —

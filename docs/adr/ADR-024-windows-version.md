@@ -243,6 +243,16 @@ locations carry them). The platform's foreign calls live in two places (question
 Windows-only module of `mt-net`, `mt_net::windows`, for the entropy, standard input's kind, a
 socket's readability (B.12) and — only if B.8's measurement asks for it — the timer's resolution;
 and `mt-heap`, which may hold `unsafe` already, for the reservation's virtual memory (B.6).
+*Amendment 2026-11-12 (ADR-032 D.8, the owner's decision D94, question 13; slice WS-R1P.4):*
+the platform crate `mt-platform` (D52) is no longer Windows' alone and empty elsewhere: it gains
+a `macos` and a `linux` module and portable ones beside `windows` — the machine's memory for the
+heap's default ceiling (ADR-032 E.8), its cores by L3 slice for the copy threads' count-up (D.4),
+a copy thread's placement (D.3) and the pages a heap gives back (E.3) —, each foreign function
+behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12); `mt-heap` and
+`manytalk` depend on it on every platform. B.0's rule stands for what this record ports: Windows'
+arms stay under `cfg(windows)`. What macOS and Linux now compile of `mt-platform` is ADR-032's
+build, and the outputs it changes on macOS (the count-up at each start, the copy threads' QoS
+class) are that record's, not a Windows arm's.
 
 **B.1 The entropy source** (item 2; §30.4). `mt_net::entropy::fill` gains a `#[cfg(windows)]` arm
 that calls `ProcessPrng` in `bcryptprimitives.dll` — on Windows 10 and later "the primary

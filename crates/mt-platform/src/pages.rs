@@ -4,6 +4,10 @@
 //! own pages (`Reservation::decommit_from`); elsewhere nothing is given back, D.8's `std`-only
 //! fallback: the threshold shrinks, the pages stay.
 //!
+//! The same `madvise` asks, on Linux alone, for huge pages over the count-up's scratch heap
+//! ([`advise_huge_pages`]; ADR-032 D.4, D.8; the owner's decision D97), before anything touches
+//! it.
+//!
 //! Only pages wholly inside the words given are advised, counted in granules of [`GRANULE`]
 //! bytes — the largest page size of the platforms ManyTalk builds for —, so that no page another
 //! value shares is touched and no page-size query is needed.
@@ -23,7 +27,8 @@ fn granules(words: &[AtomicU64]) -> Option<(usize, usize)> {
     let end = start.checked_add(size_of_val(words))?;
     let first = start.checked_next_multiple_of(GRANULE)?;
     let last = end - end % GRANULE;
-    (last > first).then_some((first, last - first))
+    // Lazily: a slice that holds no granule boundary has `last` below `first`.
+    (last > first).then(|| (first, last - first))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -49,6 +54,10 @@ mod imp {
     pub(super) const TAKE_BACK: Option<c_int> = Some(8);
     #[cfg(target_os = "linux")]
     pub(super) const TAKE_BACK: Option<c_int> = None;
+    /// `MADV_HUGEPAGE` (Linux): the range's pages backed by transparent huge pages where the
+    /// system's setting allows them (`always` or `madvise`).
+    #[cfg(target_os = "linux")]
+    pub(super) const HUGE_PAGES: c_int = 14;
 
     /// Advises the `len` bytes at `addr` with `advice`.
     ///
@@ -58,8 +67,9 @@ mod imp {
         // and starts and ends on page boundaries (whole granules), so no page outside the slice
         // is advised. `madvise` with these advices changes no mapping: an advised page keeps
         // its address and stays readable and writable; it reads afterwards as it did or as
-        // zero, and both are valid `AtomicU64` values, reached through the slice's atomics
-        // alone, so no Rust value is invalidated and no non-atomic access races.
+        // zero (`MADV_HUGEPAGE`: as it did, only the size of the pages backing it changing),
+        // and both are valid `AtomicU64` values, reached through the slice's atomics alone, so
+        // no Rust value is invalidated and no non-atomic access races.
         let result = unsafe { madvise(addr as *mut c_void, len, advice) };
         if result == 0 {
             Ok(())
@@ -111,6 +121,33 @@ pub fn take_back(words: &[AtomicU64]) -> io::Result<()> {
     Ok(())
 }
 
+/// Asks the system to back the pages wholly inside `words` with huge pages (whole [`GRANULE`]s;
+/// ADR-032 D.4, D.8; the owner's decision D97): `madvise(MADV_HUGEPAGE)` on Linux, whose
+/// transparent huge pages then back each 2 MiB-aligned part at its first touch — one fault and
+/// one clearing where 512 pages of 4 KiB take a fault each — while the system's setting allows
+/// them (`always` or `madvise`); nothing elsewhere: macOS has 16 KiB pages and no such advice, and
+/// Windows' large pages need the right to lock pages in memory, a setting that is not the
+/// program's. Answers the bytes advised, 0 where nothing is. For the count-up's scratch heap alone,
+/// before anything touches it; never the session's heap.
+///
+/// The words' values do not change. A refusal (`EINVAL` from a kernel without transparent huge
+/// pages) is the caller's to ignore: the pages stay small (D.8's fallback).
+pub fn advise_huge_pages(words: &[AtomicU64]) -> io::Result<usize> {
+    let Some((addr, len)) = granules(words) else {
+        return Ok(0);
+    };
+    #[cfg(target_os = "linux")]
+    {
+        imp::advise(addr, len, imp::HUGE_PAGES)?;
+        Ok(len)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (addr, len);
+        Ok(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +161,11 @@ mod tests {
         assert_eq!(addr % GRANULE, 0);
         assert!(addr >= start && addr + len <= start + 3 * GRANULE);
         assert!(len >= 2 * GRANULE);
+        // Eight words just past a granule boundary hold none, wherever the allocator put the
+        // vector (on the owner's Linux machine its start is not granule-aligned, and the length
+        // was once computed before the comparison and underflowed).
+        let past = (addr - start) / 8 + 1;
+        assert_eq!(granules(&words[past..past + 8]), None);
         assert_eq!(granules(&words[..8]), None);
     }
 
@@ -149,5 +191,30 @@ mod tests {
                 .all(|(i, w)| w.load(Ordering::Relaxed) == i as u64 * 3)
         );
         assert_eq!(give_back(&words[..1]).expect("nothing"), 0);
+    }
+
+    #[test]
+    fn huge_pages_change_no_value() {
+        let words: Vec<AtomicU64> = (0..(1 << 20)).map(|_| AtomicU64::new(0)).collect();
+        // Linux may refuse the advice (a kernel without transparent huge pages); elsewhere
+        // nothing is advised.
+        let advised = advise_huge_pages(&words);
+        if cfg!(target_os = "linux") {
+            if let Ok(bytes) = advised {
+                assert!(bytes >= (8 << 20) - 2 * GRANULE, "{bytes}");
+            }
+        } else {
+            assert_eq!(advised.expect("nothing advised"), 0);
+        }
+        for (i, word) in words.iter().enumerate() {
+            word.store(i as u64 + 7, Ordering::Relaxed);
+        }
+        assert!(
+            words
+                .iter()
+                .enumerate()
+                .all(|(i, w)| w.load(Ordering::Relaxed) == i as u64 + 7)
+        );
+        assert_eq!(advise_huge_pages(&words[..1]).expect("nothing"), 0);
     }
 }

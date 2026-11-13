@@ -35,6 +35,8 @@
 //! taking the session over, an unknown id starting a new session, and the id never printed.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -45,7 +47,7 @@ use std::time::{Duration, Instant};
 const PATIENCE: Duration = Duration::from_secs(60);
 
 fn manytalk() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+    common::manytalk_command()
 }
 
 fn repo_root() -> PathBuf {

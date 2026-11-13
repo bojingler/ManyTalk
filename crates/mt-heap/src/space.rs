@@ -816,6 +816,21 @@ impl Space {
         }
     }
 
+    /// Asks for huge pages over the space's words (`mt_platform::advise_huge_pages`, Linux's
+    /// `madvise(MADV_HUGEPAGE)`; ADR-032 D.4, D.8; the owner's decision D97) and answers the
+    /// bytes advised: for the count-up's scratch heap alone, before anything touches its words,
+    /// never the session's heap. A refusal is ignored, the pages staying small (D.8's fallback);
+    /// nothing is advised on other systems nor on Windows' reservation arm.
+    pub(crate) fn advise_huge_pages(&self) -> usize {
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        {
+            let words: &[AtomicU64] = &self.words;
+            mt_platform::advise_huge_pages(words).unwrap_or(0)
+        }
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        0
+    }
+
     /// Takes back the given-back words `from..to` before they are used again
     /// (`mt_platform::take_back`: macOS counts them in the footprint again; ADR-032 E.3). Values
     /// do not change.

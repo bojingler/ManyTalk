@@ -16,7 +16,10 @@ use std::time::Duration;
 mod system;
 mod timer;
 
-pub(crate) use system::{job_memory_limit, total_physical_memory};
+pub(crate) use system::{
+    active_processor_count, job_memory_limit, pin_thread, processor_information,
+    total_physical_memory,
+};
 pub use timer::{HighResolutionTimer, Woken};
 
 #[link(name = "bcryptprimitives", kind = "raw-dylib")]

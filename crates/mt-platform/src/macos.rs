@@ -3,9 +3,13 @@
 //! `libSystem`, which every macOS executable links already.
 //!
 //! - [`sysctl_u64`]: a numeric `sysctl` value by name — `hw.memsize` for the heap's default
-//!   ceiling (E.8), `hw.perflevelN.physicalcpu` for the performance cores the count-up takes
-//!   first (D.4). Its `std`-only fallback, [`sysctl_process_u64`], runs `/usr/sbin/sysctl -n` as a
+//!   ceiling (E.8), `hw.physicalcpu` and the caches' sizes for the count-up (D.4). Its `std`-only
+//!   fallback, [`sysctl_process_u64`], runs `/usr/sbin/sysctl -n` as a
 //!   process (D.8's row: a few ms, not measured).
+//! - [`set_user_interactive`]: the calling thread's QoS class `QOS_CLASS_USER_INTERACTIVE`
+//!   (`pthread_set_qos_class_self_np`), which macOS schedules on the performance cores first: a
+//!   copy thread's placement (D.3), macOS giving a user process no affinity. Without it the system
+//!   places the thread, efficiency cores possible.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::process::Command;
@@ -20,6 +24,20 @@ unsafe extern "C" {
         newp: *mut c_void,
         newlen: usize,
     ) -> c_int;
+    /// `int pthread_set_qos_class_self_np(qos_class_t __qos_class, int __relative_priority)`:
+    /// 0 on success, an error number otherwise.
+    fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: c_int) -> c_int;
+}
+
+/// `QOS_CLASS_USER_INTERACTIVE` (`sys/qos.h`).
+const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+
+/// Sets the calling thread's QoS class to `QOS_CLASS_USER_INTERACTIVE`, at its class's own
+/// priority (ADR-032 D.3): whether macOS took it.
+pub(crate) fn set_user_interactive() -> bool {
+    // SAFETY: the call takes two numbers, reads no memory of this process and changes the calling
+    // thread's scheduling class alone; a class it refuses is answered with an error number.
+    unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 }
 }
 
 /// The numeric `sysctl` value `name` (`sysctlbyname`): an integer of 4 or 8 bytes, unsigned;
@@ -79,5 +97,10 @@ mod tests {
         assert_eq!(sysctl_process_u64("hw.physicalcpu"), Some(cpus));
         assert_eq!(sysctl_u64(c"hw.no.such.name"), None);
         assert_eq!(sysctl_process_u64("hw.no.such.name"), None);
+    }
+
+    #[test]
+    fn a_thread_takes_the_user_interactive_class() {
+        assert!(std::thread::spawn(set_user_interactive).join().unwrap());
     }
 }

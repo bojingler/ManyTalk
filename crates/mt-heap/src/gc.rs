@@ -120,6 +120,10 @@ pub(crate) enum Cause {
     /// An image's save (`Heap::save`): requested, and copied at one thread, so that the saved
     /// heap and its restored image lay their objects out alike (ADR-032 A.2, C.4).
     Save,
+    /// A copy of the count-up's scratch heap at this many threads (ADR-032 D.4; slice WS-R1P.4):
+    /// requested, and never recorded by the measuring build `gc-log`, the scratch heap being no
+    /// program's.
+    CountUp(usize),
 }
 
 /// Whether a collection is running (ADR-029 A.3, `level0-bound` only): the timed run's sampler
@@ -188,6 +192,23 @@ pub struct GcStats {
     /// WS-R1P.1): the stopped workers and copy threads that took a seat and copied an object (a
     /// seat taken too late copies nothing), 1 for a serial copy.
     pub last_copy_threads: u32,
+    /// The threads the last collection was offered, the leader included (ADR-032 D.4; slice
+    /// WS-R1P.4): the knee, one below the break-even volume, min(knee, ⌊L ÷ V₀⌋) above it, and at
+    /// most the leader, the stopped workers and the copy threads woken.
+    pub last_planned_threads: u32,
+    /// The full collections over 64 MiB live the observer compared with the count-up (ADR-032
+    /// D.5; slice WS-R1P.4; `count_up::observe`).
+    pub observed: u64,
+    /// The last observed collection's nanoseconds per live word over the count-up's at the threads
+    /// that copied it, per mille: 1 000 as the scratch heap's copy went, more where the heap's
+    /// copy was slower (D.5).
+    pub last_slowdown_permille: u32,
+    /// The last eight observed collections, bit 0 the latest, set where the slowdown passed the
+    /// observer's factor (`count_up::OBSERVER_FACTOR`; none while it is unset).
+    pub observed_window: u8,
+    /// Whether at least 4 of the last 8 observed collections passed the factor: the mismatch D.5
+    /// reports; never while the factor is unset. Observation only: nothing changes on it.
+    pub copy_mismatch: bool,
 }
 
 /// The image's symbol table as a copy finds it before anything moves (ADR-023 D.3): special
@@ -656,7 +677,7 @@ impl SharedHeap {
         let reading = Reading {
             kind: match cause {
                 Cause::Full => Kind::Full,
-                Cause::Requested | Cause::Save => Kind::Requested,
+                Cause::Requested | Cause::Save | Cause::CountUp(_) => Kind::Requested,
             },
             live,
             carved,
@@ -819,14 +840,24 @@ impl SharedHeap {
         true
     }
 
-    /// The copying threads of a collection for `cause` (ADR-032 A.2, D.6): one for an image's
-    /// save, whose layout the loader's relocation reproduces; otherwise the heap's
-    /// `HeapConfig::copy_threads`, at least one and at most [`MAX_COPY_THREADS`].
+    /// The copying threads of a collection for `cause` (ADR-032 A.2, D.4, D.6): one for an image's
+    /// save, whose layout the loader's relocation reproduces; the count-up's own for its scratch
+    /// copies; otherwise the heap's `HeapConfig::copy_threads` k, at least one and at most
+    /// [`MAX_COPY_THREADS`], and with a break-even volume V₀
+    /// (`HeapConfig::copy_break_even_words`; slice WS-R1P.4) one thread while the last copy's
+    /// live words L lie below V₀ and min(k, ⌊L ÷ V₀⌋) above it — L the image's at the first
+    /// collection, an exact count (C.3), so the count follows the program and not the layout.
     pub(crate) fn collection_threads(&self, cause: Cause) -> usize {
         match cause {
             Cause::Save => 1,
+            Cause::CountUp(threads) => threads.clamp(1, MAX_COPY_THREADS as usize),
             Cause::Full | Cause::Requested => {
-                self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize
+                let k = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
+                crate::count_up::per_collection_threads(
+                    k,
+                    self.config.copy_break_even_words,
+                    self.live.load(Ordering::Acquire),
+                )
             }
         }
     }
@@ -969,7 +1000,19 @@ impl SharedHeap {
         stats.last_live_words = collected.live_words;
         stats.last_roots = collected.roots;
         stats.last_copy_threads = u32::try_from(collected.threads).unwrap_or(u32::MAX);
+        stats.last_planned_threads = u32::try_from(threads).unwrap_or(u32::MAX);
         stats.censuses += u64::from(censused);
+        // ADR-032 D.5 (slice WS-R1P.4): the observer, observation only.
+        let observed = crate::count_up::observe(
+            &mut stats,
+            self.copiers.count_up(),
+            cause,
+            live,
+            pause,
+            collected.threads,
+        );
+        #[cfg(not(feature = "gc-log"))]
+        let _ = observed;
         drop(stats);
         // The installation's step, from the copy's last lap to the pause's end (`gc-log`).
         #[cfg(feature = "gc-log")]
@@ -982,24 +1025,29 @@ impl SharedHeap {
             p
         });
         #[cfg(feature = "gc-log")]
-        crate::gc_log::record(crate::gc_log::GcRecord {
-            // Slice WS-P8.0d: a requested collection under a `gc_log::Label` takes its cause; an
-            // image's save is a requested one.
-            cause: crate::gc_log::cause(match cause {
-                Cause::Full => "full",
-                Cause::Requested | Cause::Save => "requested",
-            }),
-            pause,
-            used_words_before,
-            copied_words: collected.live_words,
-            to_top_words: top,
-            threshold_after_words: target,
-            workers: workers as u32,
-            weak_cleared: collected.weak_cleared,
-            ephemerons_cleared: collected.ephemerons_cleared,
-            symbols_dropped: collected.symbols_dropped,
-            par,
-        });
+        if !matches!(cause, Cause::CountUp(_)) {
+            crate::gc_log::record(crate::gc_log::GcRecord {
+                // Slice WS-P8.0d: a requested collection under a `gc_log::Label` takes its
+                // cause; an image's save is a requested one.
+                cause: crate::gc_log::cause(match cause {
+                    Cause::Full => "full",
+                    Cause::Requested | Cause::Save | Cause::CountUp(_) => "requested",
+                }),
+                pause,
+                used_words_before,
+                copied_words: collected.live_words,
+                to_top_words: top,
+                threshold_after_words: target,
+                workers: workers as u32,
+                weak_cleared: collected.weak_cleared,
+                ephemerons_cleared: collected.ephemerons_cleared,
+                symbols_dropped: collected.symbols_dropped,
+                par,
+                planned_threads: u32::try_from(threads).unwrap_or(u32::MAX),
+                slowdown_permille: observed.map(|o| o.slowdown_permille),
+                mismatch: observed.is_some_and(|o| o.mismatch),
+            });
+        }
         self.collections.fetch_add(1, Ordering::Release);
         // ADR-031 I.2 (measuring build `gc-census`): the census's records follow the copy.
         #[cfg(feature = "gc-census")]

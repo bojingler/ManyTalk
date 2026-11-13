@@ -395,6 +395,23 @@ placement is scheduler work, ADR-028 M row 3b).
 - *SMT.* Siblings are taken only when k exceeds the cores placed, since a sibling adds at most 3 to
   12 % on a streaming read (D.1).
 
+*Amendment 2026-11-13 (slice WS-R1P.4; the integrator's word):* the order is made around the
+processor of the thread that makes the copy threads' pool, the session's start thread, which leads
+the count-up's copies (`Topology::order_around`, `mt_platform::current_processor`: on Linux
+`/proc/thread-self/stat` read as a file). The leader's core, both its SMT threads, is left out;
+`compact` starts at the leader's slice and `spread` ends at it. A copy thread pinned to the
+leader's processor or to its sibling shared one core with the unpinned leader, and Linux left the
+leader there: in 2 of 120 starts the count-up found no break-even (the slice's notes). The leader
+stays unpinned. **A residual**: the order is made once, so the leader of a later collection, which
+is whichever worker leads it, may still run on a copy thread's core. One untimed look put it at
+about 2 % of a 264 MiB collection at 16 threads; it is WS-P9.2's to read. Windows keeps the plain
+order (its thread's processor would take `GetCurrentProcessorNumberEx`, which D.8 does not list),
+and macOS names no processors.
+*Amendment 2026-11-13 (the integrator's rulings on the review's n2 and n3):* where the build's
+collections copy serially (Windows' reservation arm until WS-R1P.2, `PARALLEL_COPY` false) the
+default placement is `none`: its one copy thread does the work between rounds alone. And no
+processor appears twice in an order, whatever `/sys`'s lists say.
+
 **D.4 The tune-in prelude: a count-up of cores at every start** (the owner, 2026-11-11 23:47:
 "Tune-in should be a simple count-up of cores, eventually pinned to chiplets. This should not take
 more than some ms and prelude is not critical.").
@@ -411,6 +428,21 @@ more than some ms and prelude is not critical.").
   per ms) gained less than 5 % each (a judgement), or at the cores available, and takes the last
   step that gained. A step creates its threads only when the count-up reaches it, and the threads
   of the count chosen stay as the copy threads (B.4).
+  *Amendment 2026-11-13 (as built by slice WS-R1P.4; the review's m3):* the steps double from two
+  threads, 2, 4, 8, … and the cap last (2, 4, 8, 15 on the release machine; 2, 4, 8, 16, 32, 63 on
+  a 64-core Threadripper), on a copy beyond the cache (D95), and the first step whose rate passes
+  the best so far by less than 5 % ends the count-up: D.4's "two steps in a row" read for steps
+  that double. The cap is min(the cores, the processors `available_parallelism` answers) less one
+  (the review's m2: that count honours a cgroup's processor quota).
+  *Amendment 2026-11-13 (the integrator's ruling on the review's M1, not the owner's decision):*
+  the scratch heap's touched footprint, both semispaces at about twice the copy and its tails, may
+  not exceed the session's own heap ceiling as the session computes it (`--heap-limit`, twice
+  `--heap-fixed`, else a quarter of the memory or a cgroup's or Job Object's limit), and the
+  knee's copy is at most 256 MiB, a judgement that also keeps a malformed cache report from a
+  semispace past `SPACE_STRIDE`. A copy beyond the cache that does not fit under either bound is
+  not made: the V₀ sweep runs alone if its own scratch fits, else nothing runs, and the knee is
+  D.6's count (`#memory`). When the budget runs out before the knee's first step, the knee is
+  D.6's count too, no longer two.
 - *Its budget: a few milliseconds.* The count-up stops at 5 ms of wall time (a judgement within the
   owner's "some ms") and takes the last step reached. What fits: the one-thread copy runs at about
   0.31 to 0.40 ms per MB live on all three machines (ADR-025 S3), so a scratch heap of 4 MiB of
@@ -420,6 +452,14 @@ more than some ms and prelude is not critical.").
   ADR-025 S4, 132 µs for 15 on the release machine and 656 to 1 450 µs for 63 on the three
   machines, so a count-up to 64 on the Threadripper machines spends about a millisecond on threads
   alone. One run a step, no repetition. The break-even sweep below shares the budget.
+  *Amendment 2026-11-12 (D95; slice WS-R1P.4):* the owner, 06:03: "We can raise the budet for the
+  tune-in to 10ms. No problem." The budget is 10 ms; and by the owner's 06:00 (D95) V₀ is found
+  first and the knee counted on a copy of max(V₀, a size beyond the largest cache) — the slice's
+  notes. *Amendment 2026-11-13 (D96, D97; slice WS-R1P.4):* the owner: "We should keep the tune-in
+  in the start-up path." and "A tune-in of 100 ms would still be acceptable (anyway program
+  intialization may still take much longer on the application side)." So the count-up stays in
+  the start-up path, its budget is 100 ms, and on Linux its scratch heap's two semispaces are
+  advised for huge pages (D.8's `madvise`; the slice's notes).
 - *The break-even volume* (the owner's 23:51). Before the count-up, a doubling sweep over the
   scratch heap's size, 64 KiB, 128 KiB and on to the count-up's 4 MiB, copies each size at one and
   at two threads and stops at the first size where two beat one by more than 10 % (a judgement):
@@ -493,6 +533,10 @@ caches, so the factor is set from WS-P9.1's readings of the counted samples, not
 fewer threads would itself be a setting untried in the conditions that caused the mismatch.
 Question 6 states the alternative the integrator's reading of the 22:47 word allows, a fall back
 to the stopped workers alone, and that it can lengthen a pause, the risk the owner named.
+*Amendment 2026-11-12 (the integrator's ruling; slice WS-R1P.4):* built as ratios only — every
+observed collection's slowdown in `GcStats`, `RuntimeDiagnostics copyThreads` and `gc-log` — and
+no flag yet: the factor's place is `count_up::OBSERVER_FACTOR`, `None` until WS-P9.1 sets it from
+its readings; the flag is then reported, and nothing changes during a run either way.
 
 **D.6 The bounds the grid sets.** The count-up counts between a floor and a cap per kind of machine,
 which the grids of WS-P9.1 and WS-P9.2 set (question 5). Until they read: the floor 1, the cap the
@@ -504,7 +548,11 @@ read 15 workers, not 15 threads beside one worker). On the x86 machines no readi
 WS-P9.2's grid sets their floor and cap (D.2 says more threads can be slower there): until it
 reads, the record claims nothing for x86-64. When the count-up cannot run (one core available, or
 its scratch heap refused), k = min(the processors the process may use − 1, 16), placed `spread`
-where placement exists.
+where placement exists. *Amendment 2026-11-13 (the integrator's rulings on the review's M1 and
+m1):* the same count where the copy beyond the cache does not fit its bounds (D.4's amendment) or
+the budget runs out before the knee's first step, and for one core as written here (the build had
+kept the knee 1 there); the count-up's result stays on that pool, so that
+`RuntimeDiagnostics copyThreads` reports why.
 
 **D.7 Recommendation.** The count-up at every start, within a few milliseconds and between the
 grid's bounds; observation alone online; placed copy threads on Linux and Windows, QoS on macOS.
@@ -522,13 +570,20 @@ build runs, and the column says what is lost. Question 13 puts the list to the o
 | macOS | `sysctlbyname` (`hw.memsize`, `hw.perflevelN.physicalcpu`) | the default ceiling (E.8); the performance cores, which the count-up takes first (D.4) | `mt-platform`, `macos` | the same values from `/usr/sbin/sysctl -n` run as a process at each start (`std::process`; its cost a few ms, not measured); refused that too, a fixed 4 GiB ceiling and a count-up over `available_parallelism` with no core types |
 | macOS | `madvise` | memory given back (E.3) | `mt-platform`, `macos` | the threshold shrinks, the pages stay |
 | Linux | `sched_setaffinity` | placement (D.3) | `mt-platform`, a new `linux` module | placement `none` |
-| Linux | `madvise` | memory given back (E.3) | `mt-platform`, `linux` | as on macOS |
+| Linux | `madvise` | memory given back (E.3); since D97 also huge pages over the count-up's scratch heap alone (`MADV_HUGEPAGE`) | `mt-platform`, `linux` | as on macOS; the scratch heap's pages stay small |
 | Linux | none: `/sys`, `/proc/meminfo`, `/proc/self/status`, `/sys/fs/cgroup/memory.max` read as files | the cores and L3 slices the count-up adds by, memory, the processors allowed, a cgroup's limit | `manytalk` | nothing lost |
 | Windows | `SetThreadGroupAffinity` | placement, both groups (ADR-024's row "a foreign function D52 did not list") | `mt-platform`, `windows` | placement `none`, one group |
 | Windows | `GetLogicalProcessorInformationEx` | cores, L3 slices, groups: the count-up slice by slice | `mt-platform`, `windows` | a count-up by twos over `available_parallelism` (64), unpinned |
 | Windows | `GetActiveProcessorCount` | both groups' processors | `mt-platform`, `windows` | one group's 64 |
 | Windows | `GlobalMemoryStatusEx`, `QueryInformationJobObject` | the default ceiling; a Job Object's limit | `mt-platform`, `windows` | a fixed default ceiling; a job's limit unseen |
 | Windows | `VirtualFree` with `MEM_DECOMMIT` (the function is linked already, for the release) | memory given back (E.3) | `mt-platform`'s `Reservation` | as on macOS |
+
+*Amendment 2026-11-13 (D97; slice WS-R1P.4):* Linux's `madvise` advises `MADV_HUGEPAGE` over the
+count-up's scratch heap alone, before anything touches it. It is the function this table approved,
+with another advice, so nothing is added; ADR-007's note of 2026-11-13 says so. The copy threads'
+order around the leader (D.3's amendment) reads `/proc/thread-self/stat` as a file, Linux's row of
+files. And macOS's `hw.perflevel0.physicalcpu` is no longer read (the review's m3): nothing
+counted the performance cores, and the QoS class places the copy threads on them first (D.3).
 
 The fallible reservation of E.9 needs no foreign function (`std::alloc::alloc_zeroed`, in
 `mt-heap`, which opts in to `unsafe` already). ADR-007 and ADR-024 B.0 are amended with the
@@ -850,9 +905,10 @@ new options), as ADR-030 X.1 proposed for a collector release (question 11).
   code, and memory is given back after a sustained quiet period where the system's function is
   approved; the default ceiling is a quarter of physical memory, `--heap-limit` its override,
   `--heap-fixed` the study's hold.
-- A count-up of a few milliseconds at every start (at most 5 ms; against `run --eval '0'`'s 10.73
-  ms on the release machine, ADR-025 S4, a cost the owner accepted as "some ms"), and the copy
-  threads it chooses parked in every process; no file is kept.
+- A count-up at every start, in its start-up path (D96), within a budget of 5 ms, 10 ms since D95
+  and 100 ms since D97: about 10 ms on the release machine and 32 ms on the owner's Linux machine
+  as read by slice WS-R1P.4, against `run --eval '0'`'s 10.73 ms on the release machine (ADR-025
+  S4). The copy threads it chooses stay parked in every process; no file is kept.
 - Foreign functions on macOS and Linux for the first time, each the owner's to approve (D.8).
 - The concurrent collector stays parked (D93) with ADR-030, ADR-030A and ADR-031's readings; the
   JIT's design round (J0) comes after this build's release.
@@ -1543,3 +1599,428 @@ arm runs the job; `copy_bound`'s count of a parallel copy's tails. `lib.rs`'s
 - *m3, `--zeroed-semispaces` with `--heap-fixed`* committed four times the fixed heap at once: a
   fixed heap above 1 GiB is refused with the switch, as a ceiling above 2 GiB is, either option
   first (a Windows-only CLI test).
+
+## Implementation notes of slice WS-R1P.4 (ADR-032 D; D94; 2026-11-12)
+
+Built on branch `ws-r1p.4` from main 5ba8cbda, 2026-11-12 03:36 to 04:20 CET, rebased onto main
+4779c28a (WS-R1P.3), reworked for D95 from 06:00, paused at 06:16 and resumed at 23:14 (rebased onto
+main 04484c9e, D95's 10 ms), finished on 2026-11-13 from 04:41 for D96 and D97 (rebased onto main
+e283d45b; the last part below, "D96, D97 and the defect"). Untimed throughout: no hold, no timed
+table; the readings below are untimed runs on the release machine and, the machine not held quiet,
+on the owner's Linux machine, WS-P9.1's and WS-P9.2's to read properly.
+
+**The foreign functions** (D.8; question 13 "all"), each in `mt-platform` behind a safe wrapper,
+each optional — where a call fails, the wrapper answers D.8's `std`-only fallback (ADR-007's note
+of 2026-11-12, ADR-024 B.0's amendment):
+
+| Wrapper | macOS | Linux | Windows | Fallback |
+|---|---|---|---|---|
+| `physical_memory`, `memory` | `sysctlbyname("hw.memsize")` | `/proc/meminfo`, the cgroup's `memory.max` (v2, the group and its parents) or `memory.limit_in_bytes` (v1), as files | `GlobalMemoryStatusEx`, the Job Object's process or job limit (`QueryInformationJobObject`) | macOS `/usr/sbin/sysctl -n` as a process; else `None`, the caller's fixed 4 GiB |
+| `topology` | `hw.physicalcpu` (`hw.perflevel0.physicalcpu` until the review's m3) | `/sys/devices/system/cpu` and `Cpus_allowed_list`, as files | `GetLogicalProcessorInformationEx(RelationAll)`, else `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)` | `available_parallelism`'s processors, unpinnable |
+| `ThreadPlacement` | `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE)` on the thread | `sched_setaffinity` of the thread | `SetThreadGroupAffinity` through the `JoinHandle`'s handle, either group | the thread where the system puts it (counted as refused) |
+| `give_back`, `take_back` | `madvise` `MADV_FREE_REUSABLE`, `MADV_FREE_REUSE` | `madvise` `MADV_DONTNEED` | — | 0 bytes given back, the pages kept |
+| `Reservation::decommit_from` | — | — | `VirtualFree` with `MEM_DECOMMIT` | the error; the pages stay committed |
+
+`physical_memory()` came first (3cb81d8b) and the give-back's wrappers second (5fd8069c), both
+taken by WS-R1P.3, which owns the heap's argument for the decommit (`unsafe fn`, its contract in
+its rustdoc: no slice lent over the words above the bound is used and no other thread commits or
+carves until they are committed again) and the give-back's use (E.3; the integrator's split).
+`mt-heap` and `manytalk` depend on `mt-platform` on every platform. **The Linux module is compiled
+where it runs**: the release machine has no Linux target installed, so `linux.rs`
+(`sched_setaffinity`) and the file reads were type-checked and linted here in a scratch copy of the
+crate with the macOS and Linux `cfg`s swapped, then built, linted and tested on the owner's Linux
+machine (below); the parsers they lean on — CPU lists, `/sys`'s cores and L3 slices under an allowed
+list, `/proc/meminfo`, the cgroup files, and Windows' processor records over two groups — are
+portable and tested on fixtures here.
+
+**The count-up as the owner's D95 orders it** (D.4; `mt_heap::count_up`,
+`RuntimeOptions::copy_setting`). The owner, 2026-11-12 06:00: "I did not really fix a floor of 15
+threads. What I said was that determining the minimum size for applying any paralellism needs to
+be determined first and the spin-up has to happen with that size. If this is really 64 KiB on the
+Mac than we may need to refine: a value beyond the cache size." And 06:03: "We can raise the budet
+for the tune-in to 10ms. No problem." (A floor of 15, which the integrator had asked for on a
+misreading of D94's question 5, was built and dropped before the merge; nothing of it remains.)
+At every start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads: the
+topology read, a `CopyPool` placed as the placement says, then on a scratch heap of its own (a
+base two strides above the default heap's):
+
+- *First V₀*: sizes from 64 KiB doubling to 4 MiB; at each, the idle semispace's pages touched
+  (`Space::touch`), then three runs at one thread and three at two, interleaved, the medians
+  compared; the first size where two copy in less than 90 % of one's time is V₀, as the words the
+  copy copied (the graph grows by whole trees, a little past the size asked). No winner by 4 MiB
+  sets V₀ to 4 MiB and the knee to 1.
+- *Then the knee, on a copy beyond the cache*: the copy is max(V₀, the largest cache the machine
+  reports and a quarter more — `Topology::cache_bytes`: on macOS the larger of `hw.l3cachesize`
+  and the performance cores' L2, `hw.perflevel0.l2cachesize`, 16 MiB on the release machine, so
+  20 MiB copied; on Linux `/sys`'s largest cache level of the first processor; on Windows the
+  processor records' largest cache; 32 MiB assumed where none is reported), so that its two
+  semispaces, two and a half times the cache, cannot stay in it. Its steps double from two
+  threads — 2, 4, 8, 15 on the release machine, 2, 4, 8, 16, 32, 63 on a 64-core Threadripper —,
+  two the baseline since V₀ found two beating one on a smaller copy (one thread is not read
+  here: at 20 MiB it alone took 6 to 8 ms); **a step gains when its rate passes the best so far
+  by 5 %, and the first that does not ends the count-up** (D.4's "two steps in a row" read for
+  steps that double). The steps' copy is not touched ahead (its touch took about 0.85 ms), so the
+  step of two pays about 0.45 ms of first touch, some 12 % of it, which favours the step of four
+  as much.
+- *The budget*: 100 ms of wall time since D97 (10 ms until then, the readings of this paragraph
+  and the next two taken under it) from the scratch heap's creation, threads included (D.4's 5
+  amended by the owner's 06:03); looked at before each sweep size, before the knee's copy and each
+  step, and once a tree while the graph grows; the last step that gained is kept, and two when it
+  ran out after V₀ and before a step (D.6's count since the integrator's ruling of 2026-11-13,
+  below). A step that starts within the budget runs to its end.
+- *The scratch graph* (the mix a judgement): trees of about 80 pointer objects of 2 to 8 slots,
+  built level by level, four pages of 1 000 slots among each tree's leaves, a page referring to an
+  earlier tree every 64th slot, `nil` between: about 87 % of the words in pages, so that 20 MiB
+  builds in about 2.2 ms (6 ms with the small objects alone; the copy reads alike, 6.3 against
+  8.3 ms at one thread and scaling to 15 threads either way); the trees' roots are the heap's
+  roots. A first graph built by popping the most recent unlinked objects made a chain, and the
+  copy did not scale past two threads; a mix with the pages as roots spent about 10 % of the copy
+  in the leader's roots step.
+- *Threads*: a step creates its copy threads when the count-up reaches it (`CopyThreads::ensure`,
+  placed at each thread's start, on Windows through its handle just after its creation); the knee's
+  `knee − 1` stay, the others end (`retire_from`), and the pool is lent to the heap the image's
+  load makes (`CopyPool::lend`, thread-local for the load's call, so `mt-boot`'s open path is
+  unchanged); `SharedHeap`'s `copiers` is an `Arc` for it (the same size and place, so the
+  allocation path's offsets are unchanged).
+- *The floor and cap* (D.6): 1 and the cores less one, held in `CountUpPlan`, no fixed floor (D95);
+  the grids read them.
+- *When it does not run*: under `--gc-threads` or a usable `MANYTALK_GC_THREADS` (the count given,
+  the copy threads created after the first collection past 32 MiB live, B.4); under the reference
+  executor with a Level 0 form (one thread, as WS-R1P.1 built); on a machine where D.6's count is 1;
+  on Windows' reservation arm until WS-R1P.2 (`mt_heap::PARALLEL_COPY`). A refused scratch heap
+  takes D.6's fallback, placed `spread`, and since 2026-11-13 so do one core, a copy beyond the
+  cache over its bounds and a budget spent before the knee's first step (the review's findings,
+  below).
+
+*V₀ re-examined* (D95's "if this is really 64 KiB"; one untimed experiment of the mix above, five
+runs a size, the medians): two threads against one read 0.92 at 71 KiB, 0.76 at 143 KiB and
+286 KiB, 0.68 at 537 KiB and 0.57 at 1 MiB with the caches warm, and 0.90, 0.76, 0.75, 0.71 and
+0.69 after streaming 128 MiB through the caches before each run. So **64 KiB does not quite hold**:
+at 71 KiB two threads gain 8 to 10 %, at the criterion's edge; from about 128 KiB on they gain a
+quarter, whether or not the copy's data is in the caches — a small copy is bound by the copy's
+fixed costs (the job published, a thread woken, the phases' ends), not by memory. An earlier mix of
+small objects alone read 1.00 at 78 KiB and 0.91 cold at 131 KiB, 0.62 at 268 KiB. The prelude
+reads V₀ as 72 or 143 KiB (below).
+
+*The release machine, untimed* (20 starts in a row of the release build of 852f0d95, the machine
+at 7 % CPU): **the count-up took 10.09 to 10.93 ms** (its last step starting within the 10 ms and
+ending past them), **V₀ 143 KiB** (18 367 words; 16 starts) **or 72 KiB** (9 198 words; 4 starts),
+**the knee 8** (16 starts, ended `#knee`) **or 15** (4 starts, `#cores`); the 20 MiB copy (2 623 356
+words) read 3.55 to 3.73 ms at two threads, 1.70 to 1.91 at four, 1.10 to 1.59 at eight and 1.18 to
+1.52 at fifteen: beyond the cache the copy scales to eight and about holds to fifteen, where the
+2 MiB cached copy of the first build stopped at four. **The start as a whole** (`run --eval nil`,
+20 starts interleaved): 26.81 ms median with the count-up against 13.28 ms under `--gc-threads 15`,
+so about 13.5 ms: the count-up's 10.6 ms and about 3 ms more after it — the release of the scratch
+heap's memory paid by the image's load, as the first build's bounded look found (leaking the
+scratch heap removed most of it then); not changed here, a lever for WS-P9.1. A debug binary's
+count-up reaches the budget before its first step and keeps two threads.
+
+*The budget against the steps on the release machine* (from 23:25; a scratch copy of the build at
+50a4553b printing each phase, 20 starts, the machine at about 25 % CPU from other work; untimed):
+the sweep ended at 0.2 to 0.5 ms, the 20 MiB graph was built by 2.4 to 2.8 ms, the step of two took
+3.62 to 3.78 ms (ending at 6.1 to 6.6), four 1.70 to 1.75, eight 1.09 to 1.48 and fifteen 1.07 to
+1.40, the step of fifteen starting at 9.0 to 9.7 ms; the count-up ended at **10.24 to 11.19 ms
+(median 10.59), past its 10 ms in all 20 starts**, the scratch heap's release 0.01 to 0.10 ms of it.
+The overrun is the last step's, which a look at the budget before each step cannot see. Three stop
+rules tried in the same copy, 20 starts each, interleaved: a step started only when the last step's
+pause still fits — never over (6.35 to 9.25 ms), but the step of four, predicted at the step of
+two's 3.7 ms, was refused in 9 of 20 starts, which kept two threads; that pause scaled by the
+threads (a step that scales) — over in 17 of 20; a step gaining less than 25 % ending the count-up
+(the integrator's example) — over in 20 of 20, since the step of eight gains 15 to 60 % over four
+and the step of fifteen is still read. With the budget lifted the knee was **8 at 16, 20, 64 and
+128 MiB alike** (five starts each; at 128 MiB the steps 24.6 to 25.0, 10.7 to 11.1, 5.8 to 6.1 and
+5.9 to 7.3 ms): fifteen threads never beat eight by 5 % on this mix, so the copy's size does not
+move the knee here. At 16 MiB, the cache's own size (its two semispaces twice the L2), the four
+steps fit: 8.68 to 9.21 ms. So on the release machine **the count-up comes inside its budget by not
+reading the cap's step or by a copy of the cache's size, not by a stop rule on the gain**; which, or
+a bound of the budget and one step (at most 1.2 ms here), is the integrator's to say. Unchanged
+here.
+
+*The knee and the mix*: WS-P8.5's prototype copied the counted 1 GiB churn in 54.5 ms with eight
+workers and within 50 ms with fifteen (D93), while this mix's knee is 8 at every size read: its
+words lie 87 % in pages of 1 000 slots, a copy bound by bandwidth sooner than heaps of small
+objects. Should WS-P9.1's grid find fifteen better on rung 10's heaps (question 5's check, within
+10 % of the grid's best), the mix is the lever, at the cost of its build time (about 6 ms for 20 MiB
+with few pages, above).
+
+*The owner's Linux machine* (2026-11-12 23:19 to 23:28; builds, lint and tests on a clone of the
+branch at d299637a and 50a4553b; the count-up's own readings untimed, the machine not held quiet):
+`cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test -p mt-heap` passed (73,
+35 and 1); `cargo test -p mt-platform` failed twice in `give_back`'s granules — `last - first`
+computed before the comparison underflowed for a slice holding no 64 KiB boundary, which that
+machine's allocator gives and the release machine's had not —, fixed (50a4553b, with a leg that
+fails without the fix on the release machine too), then 15 passed. `topology()` read `/sys`: 64
+cores and 128 processors, eight slices of eight cores, each core's siblings N and N + 64,
+`cache_bytes` 32 MiB (so a 40 MiB copy), the process allowed 0-127; `physical_memory()` 876.6 GiB,
+no cgroup limit; fifteen threads pinned by `sched_setaffinity` in each order, every one where the
+order said (compact 0 to 14; spread 0, 8, …, 56, then 1, 9, …). **The count-up there ends by its
+budget before its first step, in every start**: knee 2, V₀ 143 KiB (72 once), 11.0 to 11.8 ms in 14
+of 15 starts (13.5 once), because the 40 MiB graph reaches only 33 to 36 MiB by 10 ms — 4 KiB pages,
+some ten thousand first touches — and the scratch heap's release takes 1.0 to 1.8 ms more. With the
+budget lifted (the instrumented copy, three starts): the graph built by 10.6 to 12.4 ms, the steps
+of 2 13.0 to 13.3 ms, 4 5.0 to 5.5, 8 3.1 to 3.2, 16 2.1 to 2.4 and 32 2.8 to 3.0 (no gain), so
+**the knee 16 at 38 to 41 ms**, and the release 4.7 to 7.3 ms after it. On the Threadripper machines
+D95's copy beyond the cache and the 10 ms budget do not fit together: as built, such a machine
+copies every collection with two threads at most. *(Decided 2026-11-13: D97's 100 ms and huge pages
+over the scratch heap, "D96, D97 and the defect" below.)* **Open, for the owner or the integrator
+before WS-P9.2** (nothing of it built): a budget of their own for such machines; D.6's fixed count
+(16 there) when the budget ends before the first step, in place of two; the scratch semispaces with
+transparent huge pages (`madvise` `MADV_HUGEPAGE`; that machine's setting is `madvise`), cutting the
+first touches; the scratch heap released off the start's path; or, where the slices are many, a
+count-up on a copy that fits one, the grid setting its bounds. Windows' arm, once WS-R1P.2 counts up
+there, meets the same 4 KiB pages.
+
+**Each collection's count** (D.4): `HeapConfig::copy_break_even_words` holds V₀ and
+`copy_threads` the knee; `SharedHeap::collection_threads` gives one thread below V₀ of the last
+copy's live words L and min(knee, ⌊L ÷ V₀⌋) above it (`count_up::per_collection_threads`);
+`GcStats::last_planned_threads` and `gc-log`'s `planned=` record it. **C.3 checked under the
+count-up** (on the first build, before D95; the gc-log build of 54aead4e from an archive, SHA-256
+036b7409…, its image 14875201…):
+the stage gates' interleaving selection under the reference executor, seeds 1 to 300, under
+`MANYTALK_GC_STRESS=1000`, each seed run at one copy thread and twice with the count-up at its
+start: the same collections (cause, words carved, live words, weak, ephemeron and Symbol counts)
+and the same results and checkpoint traces on all 300 — 13 976 collections and 18 900 traces —,
+first with eight processes at once (the count-ups short: 92 % of the collections offered one
+thread), then two at once, where the collections copied with 4 (46 %), 8 (38 %), 12 (5 %) and 2
+threads under knees and counts that differed from start to start. **Re-run after D95** (2026-11-12
+23:21 to 23:24; the gc-log build of d299637a from an archive, SHA-256 61b86c53…, its image
+3cf31d9a…): the same 300 seeds the same way, all 300 alike with eight processes at once and with
+two — 13 976 collections and 18 900 traces each time —, the collections copying with 4 (60 %), 2
+(25 %), 3, 1, 7, 6, 8 and 5 threads at eight at once and with 8 (78 %), 4 (11 %), 15, 14, 13, 7, 1
+and 12 at two.
+
+**Placement** (D.3; the integrator's ruling of 2026-11-12, and since 2026-11-13 the order around the
+leader, D.3's amendment and below): one order for the count-up and the copy threads, the placement's
+— copy thread *i* on the *i*-th processor of `Topology::order(placement)`: `compact` fills an L3
+slice's cores, then the next slice's, SMT siblings after every core; `spread` takes one core of each
+slice in turn, siblings last; the leader and the workers are never placed. **The default is
+`compact` where the count-up runs** (D.4's order on the Threadripper machines: 1, 2, 4, 8 on one
+slice, then a slice a step — the owner's "eventually pinned to chiplets", 23:47) **and `spread`
+where it does not** (D.6); `--gc-placement` and `MANYTALK_GC_PLACEMENT` override both. WS-P9.2's
+grid decides the Threadripper default. On macOS `compact` and `spread` both set the copy threads'
+`QOS_CLASS_USER_INTERACTIVE` and `none` sets nothing; every thread took the class here. Windows'
+placement is compiled and linted here for both targets, its runs WS-R1P.2's and WS-P9.2's.
+
+**The observer** (D.5, as amended above): every full collection over 64 MiB live with a count-up
+to compare with records its slowdown — nanoseconds per live word over the count-up's at the
+threads that copied it, the reading of the most threads not above them —, the last one's in
+`GcStats::last_slowdown_permille`, a window of the last eight; `RuntimeDiagnostics copyThreads`
+and `gc-log` (`slowdown_permille=`, `mismatch=`) report it. No flag until WS-P9.1 sets
+`OBSERVER_FACTOR`; nothing changes during a run and nothing persists.
+
+**The report** (the integrator's ruling of 2026-11-12, a departure in name): D.4 and D.5 say
+`RuntimeDiagnostics collections` reports the count-up; that record stays as it is (positional,
+asserted key for key by `ToolSessionTest` and read by `gc_costs` and the web tools), and
+`RuntimeDiagnostics copyThreads` (primitive `copyThreadStats`, §31; the specification names no
+selector of `RuntimeDiagnostics`, so no revision note) answers `{ knee. breakEvenWords. placement.
+countUpMicros. ended. steps. lastThreads. lastPlanned. observed. lastSlowdownPermille. mismatch }`;
+`InspectorPrimitivesTest` checks its shape under both executors and one thread under the reference
+executor with a Level 0 form.
+
+**The harnesses**: `crates/manytalk/tests` start the binary through `common::manytalk_command`,
+which sets `MANYTALK_GC_THREADS` to D.6's fixed count unless the environment sets it (D.4), so
+their runs pay no count-up and copy as before this slice; `run.rs`'s
+`the_session_counts_its_copy_threads_up_at_its_start` removes it. The benches are WS-P9.1's. The
+measuring builds see the scratch heap: `gc-log` records none of its copies (`Cause::CountUp`), the
+census counts its allocations unless the count is given.
+
+**For WS-R1P.2 and WS-P9.2 on the owner's machines.** Windows: the processor records on the real
+machine (two groups, eight slices; `topology().source` `GetLogicalProcessorInformationEx`, 64
+cores, 128 processors), `SetThreadGroupAffinity` in the second group, the memory and a Job
+Object's limit, `decommit_from`'s test, and — once WS-R1P.2 ports the job and the arm counts up —
+the count-up's time with up to 63 threads created (ADR-025 S4: 1.45 ms for 63 there) against its
+100 ms, its 40 MiB copy with 4 KiB pages (no huge pages there: Windows' large pages need the right
+to lock pages in memory, a setting), and **whether a woken pinned copy thread preempts the
+leader on its processor there** (the defect below: Windows keeps the plain order, so a leader on
+copy thread 0's processor or its sibling is possible; `GetCurrentProcessorNumberEx` would take the
+owner's word). Linux: the time of reading `/sys` (two files a core and a slice's cache files), a
+cgroup's memory limit where one is set, and `madvise`'s give-back under a heap; both: the knee and
+V₀ over repeated starts against the grid (question 5), `compact` against `spread` as the default,
+the residual of a later collection's leader on a copy thread's core (D.3's amendment), and whether
+a pinned copy thread meets a spinning worker on its core (B.3, B.4).
+
+**D96, D97 and the defect** (2026-11-13, 04:41 to the merge; untimed throughout, the owner's Linux
+machine idle but not held quiet). The owner, 2026-11-13 (D96): "We should keep the tune-in in the
+start-up path." On its scratch heap: "This should be one single allocation call and a size larger
+than the core cache." And (D97): "A tune-in of 100 ms would still be acceptable (anyway program
+intialization may still take much longer on the application side)." On the scratch heap's memory:
+"There should be a way to allocate a fixed buffer of real memory. Maybe we should go that route
+(for the scrap heap only)."
+
+- *The start-up path* (D96): as built, a start waits until the count-up has ended; nothing runs in
+  the background. The scratch heap is the heap's own two semispaces, each one zeroed allocation of
+  twice the count-up's copy and a little more (40.5 MiB each on the release machine, 80.5 MiB each
+  on the owner's Linux machine), backed as the graph and the copies touch them.
+- *The budget* (D97): `count_up::BUDGET` is 100 ms; its tests count their synthetic overheads from
+  it. Within it the count-up ends by its knee on both machines read (below), no longer by its
+  budget. A debug binary's count-up on the release machine reaches the budget after the step of
+  eight (107.7 to 109.3 ms, five starts) and keeps eight threads.
+- *Huge pages for the scratch heap alone* (the integrator's reading of the owner's "fixed buffer of
+  real memory"): `mt_platform::advise_huge_pages`, `madvise(MADV_HUGEPAGE)` over whole granules
+  on Linux (D.8's amendment), through `Space::advise_huge_pages`, over both semispaces when the
+  scratch heap is made and before anything touches them. A refusal is ignored; macOS (16 KiB pages,
+  no such advice) and Windows (large pages need the right to lock pages in memory, a setting that
+  is not ours) advise nothing; the session's heap is never advised. Memory filled ahead
+  (`MADV_POPULATE_WRITE`) saved nothing in the integrator's reading of 04:05, since the system
+  clears every page either way, so it is not built; locked memory and reserved huge pages would
+  need settings changed. **Its effect, read in the build** (an instrumented copy that can skip the
+  advice, 30 starts each, interleaved, 05:02): the count-up in 30.3 ms (27.2 to 36.7) with it
+  against 43.8 ms (38.2 to 56.6) without, the whole start 58.2 against 71.3 ms; the integrator's
+  reading had 31.9 against 44.9 ms, the scratch heap's release 0.5 against 5.4 ms of it.
+- *The steps from two are kept*: counting from four is not adopted, since the budget now allows
+  the copy at two threads beyond the cache, the knee's baseline.
+
+*The defect.* In 2 of 120 starts as built (the integrator's reading of 04:05), the sweep found no
+break-even up to 4 MiB, and the session kept the knee 1. **Its cause**, read with an instrumented
+copy that prints the leader's processor, each copy thread's and the time from its wake to its
+start (04:53 to 04:56): compact pinned copy thread 0 to processor 0, and the count-up's leader,
+unpinned, sometimes ran on processor 0 or on its SMT sibling 64. On processor 0 the two share it:
+the woken copy thread does not preempt the running leader and leaves its park only after the copy
+(joined 1). On 64 the two share one core, and two threads copy no faster than one. Linux leaves
+the leader where it is, since the copy thread is parked between copies and the leader's processor
+shows no imbalance. Forced there before the count-up, the leader found no break-even in 30 of 30
+starts on processor 0 and in 20 of 30 on 64 (the other ten V₀ 4 MiB), and none in 60 on
+processors 1 and 40; unforced, it started on processor 0 in 1 of 60 starts, V₀ then 4 MiB. Copy
+threads pinned to their L3 slice's processors instead of one did not cure it (the leader forced
+onto 0: the knee 4 in 17 of 30, V₀ mostly 2 MiB, once no break-even). **The fix**
+(`Topology::order_around`, D.3's amendment): the order is made around the processor of the thread
+that makes the pool, read from `/proc/thread-self/stat` (`current_processor`), its core left out,
+`compact` from its slice and `spread` up to it. The leader stays unpinned, and D.4's rule for a
+sweep without a winner is unchanged. **The result**: 300 unforced starts of the release build of
+5dac21f2 (SHA-256 0606bbe1…, its image 3cf31d9a…; 05:01) all ended by their knee, none without a
+break-even; forced as above (30 starts each, the instrumented copy), none without a break-even on
+processor 0 or on 64, the knee 16 in 26 and 8 in 4 of each. V₀ over the 300: 71 KiB in 75, 143 KiB
+in 126 and 286 KiB in 99, none larger. The forced starts read V₀ at 537 KiB to 1 MiB in 52 of 60:
+forcing the leader moves it onto an idle processor, which before the fix read the same on
+processors 1 and 40 (537 KiB to 1 MiB in 54 of 60). The same order changed the knee's spread: 16 in
+224, 32 in 62 and 8 in 14 of the 300, where the build before the fix read 16 in all 60 that found
+a break-even. The step of 32 now spans the leader's slice and three more and took 1.74 to 2.11 ms
+in the 62, 2.6 to 3.2 ms in most others; WS-P9.2's grid decides that machine's bounds.
+
+*The residual* (the integrator's item): the order is made once, when the pool is, and the leader
+of a later collection is whichever worker leads it. One untimed look (05:02; the reference
+executor, `MANYTALK_GC_THREADS=16`, the copy threads created with the heap, `compact`, 264 MiB live,
+the mean of ten requested collections, ten runs each): the one worker pinned after the pool was
+made onto copy thread 0's processor, 32.42 ms (30.78 to 34.48), against 31.70 ms (31.05 to 34.01)
+pinned onto its own. About 2 % at that size; WS-P9.2's to read, nothing built for it. Windows keeps
+the plain order: whether a woken pinned copy thread preempts the leader there is WS-R1P.2's to
+check on the owner's Windows machine.
+
+*The readings* (untimed, the code as built after all of the above):
+
+| | The owner's Linux machine | The release machine |
+|---|---|---|
+| Starts read | 300 (05:01) | 40 (05:03; the machine at about 8 % CPU) |
+| The count-up's time, median (range) | 31.62 ms (25.00 to 43.19; 5 % and 95 % 29.29, 36.74) | 10.31 ms (9.99 to 18.90; 10.07, 12.62) |
+| Why it ended | the knee in 300 | the knee in 37, the cores in 3 |
+| The knee | 16 in 224, 32 in 62, 8 in 14 | 8 in 36, 15 in 3, 4 in 1 |
+| V₀ | 71 KiB in 75, 143 KiB in 126, 286 KiB in 99 | 143 KiB in 39, 71 KiB in 1 |
+| The steps, median ms | 2: 9.47; 4: 4.82; 8: 2.72; 16: 2.19; 32: 2.77; 63: 4.48 | 2: 3.47; 4: 1.71; 8: 1.15; 15: 1.29 |
+| `run --eval nil`, the count-up against a fixed count, median | 54.65 against 22.12 ms (`MANYTALK_GC_THREADS=16`, 40 rounds) | 25.98 against 12.61 ms (`MANYTALK_GC_THREADS=15`, 20 rounds) |
+
+So the count-up adds about 32.5 ms to a start on the owner's Linux machine and 13.4 ms on the
+release machine. The release machine's binary is the release build of the same tree (SHA-256
+b0c6d4fb…); none of its 40 starts ended without a break-even. Its copy threads have no processor
+numbers there, so its order is unchanged: the QoS class alone. The Linux machine's work directory
+was removed at the end.
+
+**The review's findings** (2026-11-13 from 06:00; an independent review of ab563704: no blocking
+finding, one major, three minor, five nits; the rulings are the integrator's, not the owner's):
+
+- *M1, the scratch's memory unbounded.* `CountUpPlan::ceiling_bytes` carries the session's own
+  ceiling (`RuntimeOptions::heap_ceiling_bytes`: `--heap-limit`, twice `--heap-fixed`, else the
+  default's quarter of the memory or a cgroup's or Job Object's limit). `count_up::footprint_bytes`,
+  both semispaces at the copy and two serial chunks each, may not exceed it, and the knee's copy is
+  at most `MAX_KNEE_COPY_BYTES`, 256 MiB; `beyond_cache_words` saturates. A copy beyond the cache
+  over either bound is not made (`Ended::Memory`, `#memory`): the sweep runs alone on a scratch
+  sized for it, or, if that does not fit either, nothing runs and no scratch heap is made. The
+  knee is then D.6's count, and so it is when the budget runs out before the knee's first step
+  (it was two). Tested on synthetic timings (the ceiling, 256 MiB and a malformed report, a sweep
+  over the ceiling, the budget before the first step and inside the sweep), on a real scratch
+  heap with a malformed cache report, and by `run.rs` under `--heap-limit 32M` where the copy
+  beyond the cache needs more (`#memory`, `#spread`, no step).
+- *m1, one core.* `CountUp::falls_back` names the four cases (one core, a refusal, `#memory`, the
+  budget before the first step); its knee is `CountUpPlan::fallback`, the session's
+  `default_gc_threads`, no copy thread is kept, and the session places the count `spread` on a
+  pool of its own with the V₀ its sweep found. Two cores with SMT copy at three again.
+- *m2, the cap.* min(the topology's cores, `available_parallelism`) less one.
+- *m3, D.4's body.* Amended above for the doubling steps and the stop rule as built.
+  `Topology::performance_cores` and its `sysctl` are removed (nothing counted them);
+  `slice_cores`' rustdoc names its one user, `spread`'s round-robin.
+- *n1:* `CopyPool::record_count_up` keeps the result on the fallback pool, so its reason is
+  reported. *n2:* `none` is the default placement where the build copies serially. *n3:*
+  `Topology::order` places no processor twice (a test with `/sys` lists that disagree). *n4:* the
+  knee's copy is touched ahead too, inside the budget. *n5:* `CopyPool::lend`'s rustdoc states its
+  one-heap-at-a-time contract.
+- *Outside the slice*, recorded by the integrator: on macOS `calloc` zeroes a freed block it
+  reuses in full, so a second default heap made after one is dropped costs 4.1 GiB.
+
+*The readings again* (untimed, the tree at ab3d3106; the release machine's release build
+dee7bcfe…, the owner's Linux machine's 17072de1…, the image 3cf31d9a… on both):
+
+| | The owner's Linux machine (60 starts, 06:08) | The release machine (20 starts, 06:08) |
+|---|---|---|
+| The count-up's time, median (range) | 36.13 ms (27.35 to 40.05) | 10.57 ms (10.27 to 11.16) |
+| Why it ended | the knee in 60 | the knee in 17, the cores in 3 |
+| The knee | 32 in 35, 16 in 19, 8 in 6 | 8 in 17, 15 in 3 |
+| V₀ | 71 KiB in 18, 143 KiB in 37, 286 KiB in 5 | 143 KiB in 14, 71 KiB in 5, 286 KiB in 1 |
+| The step of two, median | 8.03 ms (9.47 at 05:01) | 3.00 ms (3.47 at 05:03) |
+| `run --eval nil` against a fixed count, median | 58.93 against 22.47 ms (20 rounds) | 26.24 against 12.65 ms (20 rounds) |
+
+The touch ahead (n4) takes the first touch out of the step of two (1.4 to 1.5 ms on the Linux
+machine, 0.47 ms on the release machine) and puts its own into the budget. **It does not explain
+the knee's spread**: read against a scratch copy without that touch, interleaved (60 starts each,
+06:09), the knee was 32 in 33, 16 in 19 and 8 in 8 with it and 32 in 42, 16 in 17 and 8 in 1
+without, the count-up 36.9 against 35.7 ms. The spread moves between sessions on that machine
+(32 in 62 of 300 at 05:01), WS-P9.2's to read.
+
+*The footprint on the release machine* (`/usr/bin/time -l`, peak memory footprint, five runs
+each, all alike within 1.5 MiB): `run --heap-limit 64M --eval nil` 145.5 MiB with the count-up
+against 42.1 MiB with `MANYTALK_GC_THREADS=15`; under `--heap-limit 32M` (`#memory`, the sweep
+alone) 82.6 against 42.1 MiB. A scratch copy that leaks the scratch heap instead of freeing it
+read 86 and 43 MiB, so the scratch's own pages stay within their bound (about 44 MiB at 64M).
+The rest is the session's heap reusing the scratch's freed blocks, which `calloc` zeroes in full:
+the observation outside the slice above.
+
+*The footprint fixed* (2026-11-13 from 06:40; the integrator's ruling: the regression is this
+slice's, to be fixed without a new foreign function). Two freed blocks of the scratch heap were
+reused by the session's zeroed allocations, which macOS's `calloc` clears in full on reuse. The
+first was the semispaces. The second, found here, was the scratch heap's class table, a 40 MiB
+block of a million records that the image loader's own table took over. Built:
+
+- `count_up_held` answers the scratch heap's two semispace blocks apart from the heap object
+  (`SharedHeap::take_spaces`, once its handle is gone). Their pages are given back with the
+  existing `give_back` (`Space::give_back`: `MADV_FREE_REUSABLE` on macOS, `MADV_DONTNEED` on
+  Linux), and the blocks are held as a `HeldScratch`, which frees them when dropped. `count_up`
+  frees them at once; the pool's handover (`CopyPool::lend`) is unchanged.
+- **The order where the count-up and the session meet** (`RuntimeOptions::copy_setting`,
+  `Session::open_with`; the rustdoc of `count_up_held`): first the topology is read and the pool
+  placed. Then the count-up runs and ends with its scratch heap dropped, its blocks' pages given
+  back and the copy threads past the knee retired. Then the image's load makes the session's heap
+  under `lend`, its semispaces and the loader's from-space fresh allocations. Only then are the
+  held blocks freed (`CopySetting::scratch`).
+- The scratch heap's class table holds 8 records (`SharedHeap::try_with_copiers` takes the table),
+  so no 40 MiB block is freed at all.
+
+**The peak memory footprint on the release machine** (`/usr/bin/time -l`, `run --eval nil`,
+five rounds interleaved, medians, 06:42; the release build 4c73c249…):
+
+| | With the count-up | `MANYTALK_GC_THREADS=15` | Before this change, with the count-up |
+|---|---:|---:|---:|
+| No limit | 45.7 MiB | 42.2 MiB | 83.0 MiB |
+| `--heap-limit 64M` | 45.7 MiB | 42.1 MiB | 145.5 MiB (83.0 with the blocks held alone) |
+| `--heap-limit 32M` (`#memory`) | 42.3 MiB | 42.1 MiB | 82.6 MiB |
+
+The 3.5 MiB left is the count-up's own peak, its 20 MiB copy's two semispaces before the image
+loads. The count-up's time (20 starts, 06:42) was 10.95 ms median (10.62 to 11.60), against
+10.57 ms at 06:08: the give-back's 0.4 ms. The knee was 8 in 19 starts and 15 in 1, V₀ 143 KiB in
+19 starts. The whole start was 24.01 ms against 12.67 ms with the fixed count; it was 26.24 ms at
+06:08, so the load clears 2.2 ms less.
+
+*On the owner's Linux machine* the order changed the same way: `MADV_DONTNEED` at the count-up's
+end, the blocks unmapped after the load. glibc maps a block this large afresh and never clears it
+on reuse, so nothing was reused there. With the release build fd25349b… (20 starts, 06:43) the
+count-up took 32.77 ms median (28.91 to 37.11); the knee was 16 in 16 starts and 8 in 4. The
+whole start was 55.07 ms against 22.19 ms with `MANYTALK_GC_THREADS=16`. The maximum resident set
+was 96.6 against 40.2 MiB (five rounds): the count-up's own two semispaces of its 40 MiB copy
+beyond the L3 slice, before the image loads, as the bound of M1 allows.
