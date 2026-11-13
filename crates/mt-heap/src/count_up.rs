@@ -22,11 +22,18 @@
 //!   the words in pages, which build fast), the trees' roots the heap's roots —, grown as the
 //!   steps need. Its copies are the shipped copy's, the job of `gc_par`, at the thread count
 //!   asked; their time is the collection's pause as `GcStats` reads it, their words the words
-//!   copied. Before a sweep size's first timed copy the idle semispace's pages are touched (the
-//!   heap's own `Space::touch`), so that neither timed copy of the size pays first touch. On Linux
+//!   copied. Before a sweep size's first timed copy, and before the knee's first step, the idle
+//!   semispace's pages are touched (the heap's own `Space::touch`, within the budget), so that no
+//!   timed copy pays first touch (the review's n4, 2026-11-13). On Linux
 //!   both semispaces are advised for huge pages when the scratch heap is made, before anything
 //!   touches them (`Space::advise_huge_pages`; D97), so that the graph and the copies beyond the
 //!   cache take a fault a 2 MiB page rather than a 4 KiB one, and its release is cheaper too.
+//! - **Its memory is bounded** (the integrator's ruling of 2026-11-13 on the review's M1): the
+//!   scratch's touched footprint over both semispaces ([`footprint_bytes`]) stays under the
+//!   session's own heap ceiling ([`CountUpPlan::ceiling_bytes`]), and the knee's copy is at most
+//!   [`MAX_KNEE_COPY_BYTES`] (256 MiB). A copy beyond the cache that does not fit under either
+//!   bound is not made: the sweep runs alone if its own scratch fits, and the knee is D.6's count
+//!   ([`Ended::Memory`]); a sweep that does not fit runs nothing.
 //! - **First the break-even V₀** (D95: "determined first"): sizes from [`SWEEP_FIRST_WORDS`]
 //!   (64 KiB) doubling to [`SWEEP_LAST_WORDS`] (4 MiB), each copied [`V0_RUNS`] times at one and at
 //!   two threads, interleaved, the median of each kept; the first size where two beat one by more
@@ -43,11 +50,18 @@
 //!   threads when the count-up reaches it (placed as the pool says, D.3); those of the count
 //!   chosen stay as the session's copy threads (B.4), the others end.
 //! - **The budget** ([`BUDGET`], 100 ms of wall time from the heap's creation, threads included;
-//!   D97): looked at before each sweep size and each step and while the graph grows; the count-up takes the last step that gained — two threads when it ran out after V₀
-//!   and before its first step. One run a step past the sweep, no repetition (D.4).
+//!   D97): looked at before each sweep size and each step and while the graph grows; the count-up
+//!   takes the last step that gained, and D.6's count when the budget ran out before the knee's
+//!   first step (the integrator's ruling of 2026-11-13). One run a step past the sweep, no
+//!   repetition (D.4).
 //! - **The floor and cap** (D.6): the knee is held between them, the floor 1 and the cap the cores
 //!   available less one, until the grids of WS-P9.1 and WS-P9.2 read otherwise (no fixed floor:
 //!   D95 withdrew D94 question 5's 15).
+//! - **D.6's count** ([`CountUpPlan::fallback`], the processors less one within 1 and 16, placed
+//!   `spread` by the session) is the knee where the count-up cannot count ([`CountUp::falls_back`]):
+//!   one core ([`Ended::OneCore`]), its scratch heap refused ([`Ended::Refused`]), the copy beyond
+//!   the cache over the bounds ([`Ended::Memory`]), or the budget spent before the knee's first
+//!   step ([`Ended::Budget`] without a step).
 //!
 //! **Each collection's count** then follows the volume it expects to copy, the previous copy's
 //! live words L: one thread below V₀, min(knee, ⌊L ÷ V₀⌋) above it (`HeapConfig::copy_threads` the
@@ -96,7 +110,8 @@ pub fn beyond_cache_words(cache_bytes: Option<u64>) -> usize {
     let cache = cache_bytes
         .filter(|&b| b > 0)
         .unwrap_or(UNKNOWN_CACHE_BYTES);
-    usize::try_from((cache + cache / 4) / 8).unwrap_or(usize::MAX)
+    // Saturating: a malformed report stays a number, which the plan's bounds then refuse.
+    usize::try_from(cache.saturating_add(cache / 4) / 8).unwrap_or(usize::MAX)
 }
 
 /// How much faster two threads must copy a size than one for it to be the break-even: more than
@@ -162,14 +177,19 @@ pub enum Ended {
     Knee,
     /// It reached the cap, the cores available less one.
     Cores,
-    /// It reached its budget; the last step that gained is the knee.
+    /// It reached its budget; the last step that gained is the knee, D.6's count when no step was
+    /// read.
     Budget,
     /// The sweep found no size up to 4 MiB where two threads beat one: the knee 1, V₀ 4 MiB.
     NoBreakEven,
-    /// Nothing to count: one core (the cap below 2).
+    /// Nothing to count: one core (the cap below 2); D.6's count.
     OneCore,
-    /// The scratch heap refused an allocation (D.6's fallback applies).
+    /// The scratch heap refused an allocation; D.6's count.
     Refused,
+    /// The copy beyond the cache does not fit under the session's ceiling or
+    /// [`MAX_KNEE_COPY_BYTES`] (or the sweep's own scratch does not fit): no knee counted, D.6's
+    /// count (the integrator's ruling of 2026-11-13).
+    Memory,
 }
 
 impl Ended {
@@ -182,6 +202,7 @@ impl Ended {
             Ended::NoBreakEven => "noBreakEven",
             Ended::OneCore => "oneCore",
             Ended::Refused => "refused",
+            Ended::Memory => "memory",
         }
     }
 }
@@ -200,12 +221,20 @@ pub struct CountUpPlan {
     pub floor: usize,
     /// The most threads it counts to (D.6: the cores available less one).
     pub cap: usize,
+    /// D.6's count where the count-up cannot count ([`CountUp::falls_back`]): the processors the
+    /// process may use less one, within 1 and 16, as `manytalk`'s `default_gc_threads` says.
+    pub fallback: usize,
+    /// The session's own heap ceiling in bytes, over both semispaces (`--heap-limit`, twice
+    /// `--heap-fixed`, else a quarter of the memory or a cgroup's or Job Object's limit), which the
+    /// scratch's footprint may not exceed (the integrator's ruling of 2026-11-13).
+    pub ceiling_bytes: u64,
 }
 
 impl CountUpPlan {
     /// The count-up for a machine whose count is capped at `cap` and whose largest cache holds
     /// `cache_bytes` (D.4, D95): steps doubling from two — 2, 4, 8, … — and the cap last, a copy
-    /// beyond the cache ([`beyond_cache_words`]), the full budget, the floor 1.
+    /// beyond the cache ([`beyond_cache_words`]), the full budget, the floor 1, D.6's count from
+    /// `available_parallelism` and no ceiling (the session sets its own).
     pub fn for_machine(cap: usize, cache_bytes: Option<u64>) -> CountUpPlan {
         let mut steps = Vec::new();
         let mut k = 2;
@@ -222,8 +251,48 @@ impl CountUpPlan {
             budget: BUDGET,
             floor: 1,
             cap: cap.max(1),
+            fallback: std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .saturating_sub(1)
+                .clamp(1, 16),
+            ceiling_bytes: u64::MAX,
         }
     }
+
+    /// Whether the knee's copy beyond the cache fits (the integrator's ruling of 2026-11-13): at
+    /// most [`MAX_KNEE_COPY_BYTES`], its scratch's footprint at most the ceiling.
+    pub fn knee_fits(&self) -> bool {
+        (self.scratch_words as u64).saturating_mul(8) <= MAX_KNEE_COPY_BYTES
+            && footprint_bytes(self.scratch_words.max(SWEEP_LAST_WORDS)) <= self.ceiling_bytes
+    }
+
+    /// Whether the sweep's own scratch, up to [`SWEEP_LAST_WORDS`], fits under the ceiling.
+    pub fn sweep_fits(&self) -> bool {
+        footprint_bytes(SWEEP_LAST_WORDS) <= self.ceiling_bytes
+    }
+
+    /// The copy the scratch heap is made for: the knee's where it fits, else the sweep's last.
+    fn copy_words(&self) -> usize {
+        if self.knee_fits() {
+            self.scratch_words.max(SWEEP_LAST_WORDS)
+        } else {
+            SWEEP_LAST_WORDS
+        }
+    }
+}
+
+/// The most the knee's copy beyond the cache may copy: 256 MiB (the integrator's ruling of
+/// 2026-11-13, a judgement), which also keeps a malformed cache report from a semispace past
+/// `SPACE_STRIDE`.
+pub const MAX_KNEE_COPY_BYTES: u64 = 256 << 20;
+
+/// The scratch heap's touched footprint for a copy of `copy_words`, in bytes: both semispaces, each
+/// the copy and its tails (two serial copy chunks), as the session's ceiling counts a heap's memory.
+pub fn footprint_bytes(copy_words: usize) -> u64 {
+    let tails = 2 * crate::space::CHUNK_WORDS as u64;
+    (copy_words as u64)
+        .saturating_add(tails)
+        .saturating_mul(2 * 8)
 }
 
 /// The count-up's result (D.4): the knee and V₀ it chose, every reading, why it ended, its time
@@ -231,9 +300,10 @@ impl CountUpPlan {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CountUp {
     /// The threads each collection copies with at most, the leader included: the last step that
-    /// gained, held between the floor and the cap.
+    /// gained, held between the floor and the cap; D.6's count where [`falls_back`](Self::falls_back).
     pub knee: usize,
-    /// V₀ in words: the smallest copy two threads did faster than one.
+    /// V₀ in words: the smallest copy two threads did faster than one; the sweep's last size when
+    /// none did ([`Ended::NoBreakEven`]); 0 where the sweep found none before it ended otherwise.
     pub break_even_words: usize,
     /// The sweep: each size's median copy at one thread and at two.
     pub sweep: Vec<(Reading, Reading)>,
@@ -252,6 +322,18 @@ pub struct CountUp {
 }
 
 impl CountUp {
+    /// Whether the knee is D.6's count rather than counted (the integrator's ruling of 2026-11-13;
+    /// D.6): one core, a refused scratch heap, a copy beyond the cache over the bounds, or the
+    /// budget spent before the knee's first step. The count-up then keeps no copy thread, and the
+    /// session places D.6's count `spread` on a pool of its own.
+    pub fn falls_back(&self) -> bool {
+        match self.ended {
+            Ended::OneCore | Ended::Refused | Ended::Memory => true,
+            Ended::Budget => self.steps.is_empty(),
+            Ended::Knee | Ended::Cores | Ended::NoBreakEven => false,
+        }
+    }
+
     /// The count-up's time per word at `threads`: the reading of the most threads not above it,
     /// the first step (two threads) for fewer; `None` without a step.
     pub fn ns_per_word(&self, threads: usize) -> Option<f64> {
@@ -282,12 +364,14 @@ pub(crate) fn decide(plan: &CountUpPlan, probe: &mut impl Probe) -> CountUp {
     let mut result = CountUp::nothing(plan);
     let ended = if plan.cap < 2 {
         Ended::OneCore
+    } else if !plan.sweep_fits() {
+        Ended::Memory
     } else {
         match count(plan, probe, &mut result) {
             Ok(ended) | Err(ended) => ended,
         }
     };
-    result.finished(ended, probe.elapsed())
+    result.finished(ended, probe.elapsed(), plan.fallback)
 }
 
 /// The median run of `runs` (at least one), by its time.
@@ -297,7 +381,7 @@ fn median(runs: &mut [Reading]) -> Reading {
 }
 
 /// The sweep and the count-up into `result`; why they ended — an error before the count-up's
-/// first step, which leaves the knee 1, or 2 once V₀ is found.
+/// first step, whose knee is D.6's count but for [`Ended::NoBreakEven`]'s 1.
 fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Result<Ended, Ended> {
     // First V₀: the doubling sweep, each size's median of `V0_RUNS` runs at one and two
     // threads, interleaved.
@@ -319,6 +403,7 @@ fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Re
             break usize::try_from(one.words).unwrap_or(words).max(words);
         }
         if words >= SWEEP_LAST_WORDS {
+            result.break_even_words = SWEEP_LAST_WORDS;
             return Err(Ended::NoBreakEven);
         }
         words = (words * 2).min(SWEEP_LAST_WORDS);
@@ -326,7 +411,11 @@ fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Re
     result.break_even_words = break_even;
     // Two threads beat one from V₀ on: the knee is at least two from here.
     result.knee = 2;
-    // Then the knee on a copy beyond the cache, at least V₀, from two threads up.
+    // Then the knee on a copy beyond the cache, at least V₀, from two threads up — where it fits
+    // (the integrator's ruling of 2026-11-13).
+    if !plan.knee_fits() {
+        return Err(Ended::Memory);
+    }
     let size = plan.scratch_words.max(break_even);
     if probe.elapsed() >= plan.budget {
         return Err(Ended::Budget);
@@ -353,11 +442,11 @@ fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Re
 }
 
 impl CountUp {
-    /// No count yet: the knee 1, V₀ the sweep's last size, the plan's floor and cap.
+    /// No count yet: the knee 1, no V₀, the plan's floor and cap.
     fn nothing(plan: &CountUpPlan) -> CountUp {
         CountUp {
             knee: 1,
-            break_even_words: SWEEP_LAST_WORDS,
+            break_even_words: 0,
             sweep: Vec::new(),
             steps: Vec::new(),
             ended: Ended::NoBreakEven,
@@ -369,11 +458,17 @@ impl CountUp {
     }
 
     /// Ended so after `elapsed`: the knee held between the floor and the cap (D.6), the knee's
-    /// copy threads kept.
-    fn finished(mut self, ended: Ended, elapsed: Duration) -> CountUp {
+    /// copy threads kept; where it [`falls_back`](Self::falls_back), the knee D.6's count
+    /// `fallback` and no copy thread kept (the session places that count `spread`).
+    fn finished(mut self, ended: Ended, elapsed: Duration, fallback: usize) -> CountUp {
         self.ended = ended;
-        self.knee = self.knee.clamp(self.floor, self.cap.max(self.floor));
-        self.threads = self.knee - 1;
+        if self.falls_back() {
+            self.knee = fallback.max(1);
+            self.threads = 0;
+        } else {
+            self.knee = self.knee.clamp(self.floor, self.cap.max(self.floor));
+            self.threads = self.knee - 1;
+        }
         self.elapsed = elapsed;
         self
     }
@@ -507,14 +602,14 @@ pub const PAGE_REF_STRIDE: usize = 64;
 impl Probe for Scratch {
     fn prepare(&mut self, words: usize) -> Result<(), Ended> {
         self.grow(words)?;
-        // The sweep's sizes: the idle semispace's pages up to the copy's words and its tails (two
-        // serial copy chunks: a thread's chunk is the serial one over the threads), touched
-        // without changing a value, so that neither timed copy of a size pays first touch. The
-        // count-up's copy beyond the cache is not touched ahead: its touch took about 0.85 ms on
-        // the release machine, where its first step, of two threads, pays about 0.45 ms of first
-        // touch instead (12 % of it, which favours the step of four as much).
-        if words > SWEEP_LAST_WORDS {
-            return Ok(());
+        // The idle semispace's pages up to the copy's words and its tails (two serial copy chunks:
+        // a thread's chunk is the serial one over the threads), touched without changing a value,
+        // so that no timed copy pays first touch: each sweep size's and, since the review's n4
+        // (2026-11-13), the knee's copy beyond the cache too, whose step of two paid its first
+        // touch before (about 12 % of it on the release machine, which favoured the step of four
+        // as much). The touch counts in the budget.
+        if self.began.elapsed() >= self.budget {
+            return Err(Ended::Budget);
         }
         let shared = self.heap.shared();
         let idle = &shared.spaces[1 - shared.active.load(std::sync::atomic::Ordering::Acquire)];
@@ -548,12 +643,12 @@ impl Probe for Scratch {
     }
 }
 
-/// The scratch heap's configuration: two semispaces of twice the count-up's copy size (at least
-/// the sweep's last), the threshold at the reservation (its graph collects only when the
-/// count-up asks), a base of its own past the default heap's two semispaces, and no copy thread
-/// but those the count-up creates.
+/// The scratch heap's configuration: two semispaces of twice the count-up's copy size (the knee's
+/// where it fits, else the sweep's last), the threshold at the reservation (its graph collects
+/// only when the count-up asks), a base of its own past the default heap's two semispaces, and no
+/// copy thread but those the count-up creates.
 fn scratch_config(plan: &CountUpPlan) -> HeapConfig {
-    let words = 2 * plan.scratch_words.max(SWEEP_LAST_WORDS) + (1 << 16);
+    let words = 2 * plan.copy_words() + (1 << 16);
     let default = HeapConfig::default();
     HeapConfig {
         base: default.base + 2 * SPACE_STRIDE,
@@ -573,6 +668,21 @@ fn scratch_config(plan: &CountUpPlan) -> HeapConfig {
 /// ([`CopyPool::lend`]).
 pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
     let began = Instant::now();
+    // Nothing to count, or no scratch that fits: no scratch heap is made (D.6; the integrator's
+    // ruling of 2026-11-13).
+    let early = if plan.cap < 2 {
+        Some(Ended::OneCore)
+    } else if !plan.sweep_fits() {
+        Some(Ended::Memory)
+    } else {
+        None
+    };
+    if let Some(ended) = early {
+        let result = CountUp::nothing(plan).finished(ended, began.elapsed(), plan.fallback);
+        pool.shared().retire_from(0);
+        pool.shared().set_count_up(result.clone());
+        return result;
+    }
     let shared = crate::SharedHeap::try_with_copiers(scratch_config(plan), pool.shared().clone());
     let result = match shared.map(|shared| {
         // D97: huge pages over the scratch heap's two semispaces before anything touches them
@@ -597,9 +707,9 @@ pub fn count_up(pool: &CopyPool, plan: &CountUpPlan) -> CountUp {
                     budget: plan.budget,
                 },
             ),
-            None => CountUp::nothing(plan).finished(Ended::Refused, began.elapsed()),
+            None => CountUp::nothing(plan).finished(Ended::Refused, began.elapsed(), plan.fallback),
         },
-        Err(_) => CountUp::nothing(plan).finished(Ended::Refused, began.elapsed()),
+        Err(_) => CountUp::nothing(plan).finished(Ended::Refused, began.elapsed(), plan.fallback),
     };
     pool.shared().retire_from(result.threads);
     let result = CountUp {
@@ -828,13 +938,106 @@ mod tests {
         assert_eq!(result.ended, Ended::Budget);
         assert_eq!(result.knee, 2);
         assert_eq!(result.steps.len(), 1);
+        assert!(!result.falls_back());
         assert!(result.elapsed >= BUDGET);
-        // Spent in the sweep: V₀ found, no step reached, two threads (V₀'s own evidence).
+        // Spent before the knee's first step, V₀ found: D.6's count, V₀ kept, no copy thread
+        // (the integrator's ruling of 2026-11-13; it was two threads).
         let mut slow = Synthetic::new(2_000.0, 2.5, 16);
         slow.overhead_ns = budget / 5;
-        let early = decide(&plan(15), &mut slow);
-        assert_eq!((early.ended, early.knee), (Ended::Budget, 2));
-        assert!(early.steps.is_empty());
+        let early = decide(
+            &CountUpPlan {
+                fallback: 5,
+                ..plan(15)
+            },
+            &mut slow,
+        );
+        assert_eq!(
+            (early.ended, early.knee, early.threads),
+            (Ended::Budget, 5, 0)
+        );
+        assert!(early.steps.is_empty() && early.falls_back());
+        assert_eq!(early.break_even_words, SWEEP_FIRST_WORDS);
+        // Spent inside the sweep, before V₀ (60 µs a thread: two lose at 64 KiB): D.6's count and
+        // no break-even.
+        let mut slower = Synthetic::new(60_000.0, 2.5, 16);
+        slower.overhead_ns = budget / 5;
+        let sweep = decide(
+            &CountUpPlan {
+                fallback: 5,
+                ..plan(15)
+            },
+            &mut slower,
+        );
+        assert_eq!(
+            (sweep.ended, sweep.knee, sweep.break_even_words),
+            (Ended::Budget, 5, 0)
+        );
+    }
+
+    #[test]
+    fn a_copy_beyond_the_cache_over_the_ceiling_counts_no_knee() {
+        // The session's ceiling holds the sweep's scratch but not the knee's 20 MiB copy: the
+        // sweep runs and finds V₀, no step is read, the knee is D.6's count.
+        let bounded = CountUpPlan {
+            fallback: 5,
+            ceiling_bytes: footprint_bytes(SWEEP_LAST_WORDS),
+            ..plan(15)
+        };
+        assert!(bounded.sweep_fits() && !bounded.knee_fits());
+        let mut probe = Synthetic::new(2_000.0, 2.5, 8);
+        let result = decide(&bounded, &mut probe);
+        assert_eq!(
+            (result.ended, result.knee, result.threads),
+            (Ended::Memory, 5, 0)
+        );
+        assert_eq!(result.break_even_words, SWEEP_FIRST_WORDS);
+        assert!(result.steps.is_empty() && result.falls_back());
+        assert!(probe.copies.iter().all(|c| c.0 <= SWEEP_LAST_WORDS));
+        // A ceiling of the knee's footprint holds it.
+        let held = CountUpPlan {
+            ceiling_bytes: footprint_bytes((20 << 20) / 8),
+            ..bounded
+        };
+        assert!(held.knee_fits());
+    }
+
+    #[test]
+    fn a_copy_past_256_mib_counts_no_knee() {
+        // An L3 of 512 MiB (a copy of 640 MiB), or a malformed report: past MAX_KNEE_COPY_BYTES.
+        for cache in [512 << 20, u64::MAX] {
+            let large = CountUpPlan {
+                fallback: 7,
+                ..CountUpPlan::for_machine(63, Some(cache))
+            };
+            assert!(large.sweep_fits() && !large.knee_fits(), "{cache}");
+            assert_eq!(
+                large.copy_words(),
+                SWEEP_LAST_WORDS,
+                "the scratch sized for the sweep"
+            );
+            let mut probe = Synthetic::new(2_000.0, 2.5, 8);
+            let result = decide(&large, &mut probe);
+            assert_eq!((result.ended, result.knee), (Ended::Memory, 7));
+        }
+        // 204 MiB of cache, a copy of 255 MiB: inside the cap.
+        assert!(CountUpPlan::for_machine(63, Some(204 << 20)).knee_fits());
+    }
+
+    #[test]
+    fn a_sweep_over_the_ceiling_runs_nothing() {
+        let tight = CountUpPlan {
+            fallback: 3,
+            ceiling_bytes: footprint_bytes(SWEEP_LAST_WORDS) - 1,
+            ..plan(15)
+        };
+        assert!(!tight.sweep_fits());
+        let mut probe = Synthetic::new(2_000.0, 2.5, 8);
+        let result = decide(&tight, &mut probe);
+        assert_eq!(
+            (result.ended, result.knee, result.break_even_words),
+            (Ended::Memory, 3, 0)
+        );
+        assert!(probe.copies.is_empty() && result.sweep.is_empty());
     }
 
     #[test]
@@ -855,14 +1058,29 @@ mod tests {
 
     #[test]
     fn one_core_and_a_refused_heap_count_nothing() {
+        // D.6's count for both (the review's m1): two cores with SMT have a cap of one and
+        // three processors to spare.
         let mut probe = Synthetic::new(2_000.0, 2.5, 4);
-        let one = decide(&CountUpPlan::for_machine(1, None), &mut probe);
-        assert_eq!((one.knee, one.ended), (1, Ended::OneCore));
-        assert!(probe.copies.is_empty());
+        let one = decide(
+            &CountUpPlan {
+                fallback: 3,
+                ..CountUpPlan::for_machine(1, None)
+            },
+            &mut probe,
+        );
+        assert_eq!((one.knee, one.ended, one.threads), (3, Ended::OneCore, 0));
+        assert!(probe.copies.is_empty() && one.falls_back());
         let mut probe = Synthetic::new(2_000.0, 2.5, 4);
         probe.refuse_after = Some(3);
-        let refused = decide(&plan(15), &mut probe);
-        assert_eq!((refused.knee, refused.ended), (1, Ended::Refused));
+        let refused = decide(
+            &CountUpPlan {
+                fallback: 3,
+                ..plan(15)
+            },
+            &mut probe,
+        );
+        assert_eq!((refused.knee, refused.ended), (3, Ended::Refused));
+        assert!(refused.falls_back());
     }
 
     #[test]
@@ -915,5 +1133,37 @@ mod tests {
         let heap = pool.lend(|| Heap::new(HeapConfig::default()));
         assert_eq!(heap.copy_threads_created(), result.knee - 1);
         drop(heap);
+    }
+
+    /// A malformed cache report on a real scratch heap: the scratch is made for the sweep alone,
+    /// no semispace nears `SPACE_STRIDE`, and the knee is D.6's count with no copy thread kept.
+    #[test]
+    fn a_malformed_cache_runs_the_sweep_alone() {
+        let plan = CountUpPlan {
+            fallback: 4,
+            ..CountUpPlan::for_machine(15, Some(u64::MAX))
+        };
+        let pool = CopyPool::new(None);
+        let result = count_up(&pool, &plan);
+        assert!(
+            matches!(result.ended, Ended::Memory | Ended::Budget),
+            "{result:?}"
+        );
+        assert_eq!((result.knee, result.threads, pool.threads()), (4, 0, 0));
+        assert!(result.steps.is_empty());
+        assert_eq!(pool.count_up(), Some(&result));
+        // One core: nothing runs, no scratch heap made.
+        let pool = CopyPool::new(None);
+        let one = count_up(
+            &pool,
+            &CountUpPlan {
+                fallback: 2,
+                ..CountUpPlan::for_machine(1, None)
+            },
+        );
+        assert_eq!(
+            (one.ended, one.knee, one.sweep.len()),
+            (Ended::OneCore, 2, 0)
+        );
     }
 }

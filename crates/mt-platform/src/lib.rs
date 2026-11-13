@@ -8,9 +8,9 @@
 //!   (ADR-032 E.8) — macOS's `hw.memsize` through `sysctlbyname`, else `/usr/sbin/sysctl -n` run as
 //!   a process; Linux's `/proc/meminfo` and the process's cgroup limit, read as files;
 //!   `GlobalMemoryStatusEx` and the Job Object's limit (`QueryInformationJobObject`) on Windows.
-//! - [`topology`]: the cores, grouped by L3 slice with their SMT siblings, and macOS's
-//!   performance cores, which the copy threads' count-up adds (ADR-032 D.4) — `sysctlbyname`'s
-//!   `hw.physicalcpu` and `hw.perflevel0.physicalcpu` on macOS, `/sys` read as files on Linux,
+//! - [`topology`]: the cores, grouped by L3 slice with their SMT siblings, and the largest cache,
+//!   which the copy threads' count-up counts by and copies beyond (ADR-032 D.4) — `sysctlbyname`'s
+//!   `hw.physicalcpu` and cache sizes on macOS, `/sys` read as files on Linux,
 //!   `GetLogicalProcessorInformationEx` and `GetActiveProcessorCount` on Windows.
 //! - [`ThreadPlacement`]: a copy thread placed on the processor its placement's order gives it
 //!   (D.3) — `pthread_set_qos_class_self_np`'s `QOS_CLASS_USER_INTERACTIVE` on macOS,

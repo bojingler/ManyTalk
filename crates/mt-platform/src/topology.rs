@@ -1,11 +1,12 @@
 //! The machine's processors as the copy threads' count-up and placement see them (ADR-032 D.3,
 //! D.4, D.8; the owner's decision D94): the cores, grouped by the last-level cache (L3) slice they
-//! share, each core's logical processors (SMT siblings after its first), and on macOS the
-//! performance cores.
+//! share, each core's logical processors (SMT siblings after its first), and the largest cache.
 //!
-//! - macOS: `hw.physicalcpu` and `hw.perflevel0.physicalcpu` through `sysctlbyname` (D.8), else
+//! - macOS: `hw.physicalcpu` and the caches' sizes through `sysctlbyname` (D.8), else
 //!   `/usr/sbin/sysctl -n` run as a process; no processor numbers (macOS gives a user process no
-//!   affinity), so one slice of anonymous cores.
+//!   affinity), so one slice of anonymous cores. The performance cores
+//!   (`hw.perflevel0.physicalcpu`) are not read since the review's m3 (2026-11-13): nothing counted
+//!   them, the QoS class places the copy threads on them first (D.3).
 //! - Linux: `/sys/devices/system/cpu` read as files (D.8: no foreign function) — the online
 //!   processors, each one's core (`topology/core_cpus_list`, else `thread_siblings_list`) and its
 //!   L3 (`cache/index*/level` 3, `shared_cpu_list`) —, restricted to the processors the process may
@@ -88,9 +89,6 @@ impl Placement {
 pub struct Topology {
     /// The L3 slices and their cores (one slice where the platform names none).
     pub slices: Vec<Slice>,
-    /// The performance cores (macOS's `hw.perflevel0.physicalcpu`), which the count-up counts
-    /// first; `None` where the cores are of one kind or the platform does not say.
-    pub performance_cores: Option<usize>,
     /// The size in bytes of one instance of the largest cache level the machine reports — an L3
     /// slice on Linux and Windows, the larger of `hw.l3cachesize` and the performance cores' L2
     /// (`hw.perflevel0.l2cachesize`, else `hw.l2cachesize`) on macOS —, beyond which the count-up
@@ -113,7 +111,6 @@ impl Topology {
                     cores.max(1)
                 ],
             }],
-            performance_cores: None,
             cache_bytes: None,
             source,
         }
@@ -133,7 +130,8 @@ impl Topology {
             .sum()
     }
 
-    /// The most cores one slice holds: the count-up's step past eight threads (D.4).
+    /// The most cores one slice holds: the depth of [`Placement::Spread`]'s round-robin over the
+    /// slices.
     pub fn slice_cores(&self) -> usize {
         self.slices
             .iter()
@@ -178,10 +176,14 @@ impl Topology {
             .map(|core| core.processors.len())
             .max()
             .unwrap_or(0);
-        let mut order = Vec::new();
+        let mut order: Vec<Processor> = Vec::new();
         for level in 0..siblings {
             for core in &cores {
-                if let Some(&processor) = core.processors.get(level) {
+                // No processor twice (the review's n3: `/sys` lists that disagree can put one
+                // processor in two cores); its first place kept.
+                if let Some(&processor) = core.processors.get(level)
+                    && !order.contains(&processor)
+                {
                     order.push(processor);
                 }
             }
@@ -362,7 +364,6 @@ pub(crate) fn sys_topology(cpus: &[SysCpu], allowed: Option<&[u32]>) -> Option<T
             .into_iter()
             .map(|(_, cores)| Slice { cores })
             .collect(),
-        performance_cores: None,
         cache_bytes: None,
         source: "/sys",
     })
@@ -453,7 +454,6 @@ pub(crate) fn windows_topology(buffer: &[u8]) -> Option<Topology> {
             .into_iter()
             .map(|(_, cores)| Slice { cores })
             .collect(),
-        performance_cores: None,
         cache_bytes: largest.map(|(_, bytes)| bytes).filter(|&bytes| bytes > 0),
         source: "GetLogicalProcessorInformationEx",
     })
@@ -465,23 +465,12 @@ mod imp {
     use crate::macos::{sysctl_process_u64, sysctl_u64};
 
     pub(super) fn topology() -> Option<Topology> {
-        let (cores, performance, source) = match sysctl_u64(c"hw.physicalcpu") {
-            Some(cores) => (
-                cores,
-                sysctl_u64(c"hw.perflevel0.physicalcpu"),
-                "sysctlbyname",
-            ),
-            None => (
-                sysctl_process_u64("hw.physicalcpu")?,
-                sysctl_process_u64("hw.perflevel0.physicalcpu"),
-                "sysctl",
-            ),
+        let (cores, source) = match sysctl_u64(c"hw.physicalcpu") {
+            Some(cores) => (cores, "sysctlbyname"),
+            None => (sysctl_process_u64("hw.physicalcpu")?, "sysctl"),
         };
         let cores = usize::try_from(cores).ok().filter(|&n| n > 0)?;
         let mut topology = Topology::anonymous(cores, source);
-        topology.performance_cores = performance
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|&n| n > 0 && n < cores);
         // The largest cache: an L3 where one is reported, else the performance cores' L2.
         let size = |name: &std::ffi::CStr, text: &str| match source {
             "sysctlbyname" => sysctl_u64(name),
@@ -723,6 +712,37 @@ mod tests {
     }
 
     #[test]
+    fn no_processor_twice_in_an_order() {
+        // Lists that disagree: cpu 0 names only itself, cpu 2 names 0 and 2 as one core.
+        let cpus = vec![
+            SysCpu {
+                cpu: 0,
+                core: vec![0],
+                l3: None,
+            },
+            SysCpu {
+                cpu: 1,
+                core: vec![1],
+                l3: None,
+            },
+            SysCpu {
+                cpu: 2,
+                core: vec![0, 2],
+                l3: None,
+            },
+        ];
+        let topology = sys_topology(&cpus, None).unwrap();
+        for placement in [Placement::Compact, Placement::Spread] {
+            let order = topology.order(placement);
+            let mut sorted = order.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), order.len(), "{placement:?}: {order:?}");
+            assert_eq!(sorted, vec![p(0), p(1), p(2)]);
+        }
+    }
+
+    #[test]
     fn sys_allowed_processors_restrict() {
         let allowed: Vec<u32> = (0..4).chain(64..68).collect();
         let topology = sys_topology(&threadripper(8, 8), Some(&allowed)).unwrap();
@@ -832,9 +852,6 @@ mod tests {
                 topology.cache_bytes.is_some_and(|b| b >= 1 << 20),
                 "{topology:?}"
             );
-            if let Some(performance) = topology.performance_cores {
-                assert!(performance < topology.cores());
-            }
         }
     }
 }

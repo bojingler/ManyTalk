@@ -472,14 +472,29 @@ impl CopyPool {
         self.threads.placement()
     }
 
-    /// The count-up's result, once [`crate::count_up::count_up`] ran with this pool.
+    /// The count-up's result, once [`crate::count_up::count_up`] ran with this pool or
+    /// [`record_count_up`](Self::record_count_up) kept one.
     pub fn count_up(&self) -> Option<&crate::count_up::CountUp> {
         self.threads.count_up()
+    }
+
+    /// Keeps `result`, a count-up run with another pool, as this pool's (the first kept wins): the
+    /// session's pool of D.6's count, placed `spread` where the count-up
+    /// [`falls_back`](crate::count_up::CountUp::falls_back), reports why (the review's n1,
+    /// 2026-11-13).
+    pub fn record_count_up(&self, result: crate::count_up::CountUp) {
+        self.threads.set_count_up(result);
     }
 
     /// Runs `f`, every heap this thread makes meanwhile taking this pool's threads instead of
     /// fresh ones — the session's heap, made by its image's load (`Heap::load_configured`) —, so
     /// that the threads the count-up created and placed copy its collections.
+    ///
+    /// **One heap at a time** (the review's n5, 2026-11-13): the pool's threads take the seats of
+    /// one collection's round at a time, so `f` makes one heap that collects with them — the
+    /// session's, after the count-up's scratch heap is dropped. Nothing enforces it: two heaps
+    /// made meanwhile stay memory-safe (the review's reading), but they would share the threads
+    /// and the job slot, so their pauses would be coupled; `manytalk` makes one.
     pub fn lend<R>(&self, f: impl FnOnce() -> R) -> R {
         struct Restore(Option<Arc<CopyThreads>>);
         impl Drop for Restore {

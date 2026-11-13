@@ -542,6 +542,7 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
 /// from two threads up (D95: V₀ first, then the knee beyond the cache) and its time, which the
 /// test bounds loosely (400 ms: the tests run side by side; the 100 ms budget is the count-up's
 /// own) —, its placement `compact`;
+/// a ceiling too small for the copy beyond the cache counts no knee (D.6's count, `#memory`);
 /// `--gc-placement` moves the placement and `--gc-threads` replaces the count-up by the count,
 /// placed `spread`; under the reference executor with a Level 0 form nothing is counted and every
 /// copy is at one thread, the parallel executor counting up as the flag-off reference does.
@@ -595,6 +596,23 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
             "count-up {flags:?}: knee {knee}, V0 {v0} words, {micros} µs, {}",
             r[4]
         );
+    }
+    // The integrator's ruling of 2026-11-13 (the review's M1): a ceiling of 32 MiB holds the
+    // sweep's scratch but, on a machine whose copy beyond the cache needs more, not the knee's:
+    // no knee is counted, D.6's count placed `spread`, the reason kept, no step read.
+    let topology = mt_platform::topology();
+    let plan = mt_heap::count_up::CountUpPlan {
+        ceiling_bytes: 32 << 20,
+        ..mt_heap::count_up::CountUpPlan::for_machine(15, topology.cache_bytes)
+    };
+    if !plan.knee_fits() {
+        let bounded = run(&["--heap-limit", "32M"], true);
+        assert_eq!(
+            (bounded[2].as_str(), bounded[4].as_str(), bounded[5].as_str()),
+            ("#spread", "#memory", "0"),
+            "{bounded:?}"
+        );
+        println!("count-up under --heap-limit 32M: {bounded:?}");
     }
     let spread = run(&["--gc-placement", "spread"], true);
     assert_eq!(spread[2], "#spread");

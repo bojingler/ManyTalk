@@ -478,15 +478,34 @@ impl RuntimeOptions {
 
     /// Where the copy threads go (ADR-032 D.3, D.4): `--gc-placement`, else
     /// `MANYTALK_GC_PLACEMENT`, else `compact` where the count-up runs — its order, a slice's
-    /// cores and then the next's — and `spread` where it does not (D.6).
+    /// cores and then the next's — and `spread` where it does not (D.6); `none` where the build's
+    /// collections copy serially (Windows' reservation arm until slice WS-R1P.2,
+    /// `mt_heap::PARALLEL_COPY`), whose one copy thread does the work between rounds alone (the
+    /// integrator's ruling of 2026-11-13 on the review's n2).
     pub fn gc_placement(&self) -> mt_platform::Placement {
         self.gc_placement
             .or_else(env_gc_placement)
             .unwrap_or(if self.counts_up() {
                 mt_platform::Placement::Compact
-            } else {
+            } else if mt_heap::PARALLEL_COPY {
                 mt_platform::Placement::Spread
+            } else {
+                mt_platform::Placement::None
             })
+    }
+
+    /// The session's own heap ceiling in bytes, its memory over both semispaces (ADR-032 E.8):
+    /// `--heap-limit`, twice `--heap-fixed` (its two semispaces each held at the size), else the
+    /// default ([`default_ceiling_words`]: a quarter of the memory, a cgroup's or a Job Object's
+    /// limit where lower). The count-up's scratch heap stays under it (the integrator's ruling of
+    /// 2026-11-13).
+    pub fn heap_ceiling_bytes(&self) -> u64 {
+        let words = match (self.heap_fixed_words, self.heap_limit_words) {
+            (Some(fixed), _) => fixed.saturating_mul(2),
+            (None, Some(limit)) => limit,
+            (None, None) => default_ceiling_words(),
+        };
+        (words as u64).saturating_mul(8)
     }
 
     /// The copy threads of the session's start (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the
@@ -496,8 +515,11 @@ impl RuntimeOptions {
     /// the machine's largest cache (D95) —: its knee and V₀ the collections' count, its threads
     /// the pool's. Without a count-up, [`copy_threads`](Self::copy_threads) and no break-even,
     /// the pool's threads created after the first collection past 32 MiB live (B.4). Where the
-    /// count-up cannot run (its scratch heap refused), D.6's fallback: the processors less one
-    /// within 1 and 16, placed `spread`. Nothing is kept between starts.
+    /// count-up cannot count (`CountUp::falls_back`: one core, its scratch heap refused, the copy
+    /// beyond the cache over the session's ceiling or 256 MiB, or its budget spent before the
+    /// knee's first step), D.6's count: the processors less one within 1 and 16, placed `spread`,
+    /// with the V₀ its sweep found and its result kept for the diagnostics. Nothing is kept
+    /// between starts.
     pub fn copy_setting(&self) -> CopySetting {
         let placement = self.gc_placement();
         let counts_up = self.counts_up();
@@ -517,17 +539,28 @@ impl RuntimeOptions {
                 break_even_words: 0,
             };
         };
-        // D.4, D.6, D95: the cores less one, steps doubling from two, the copy beyond the
-        // machine's largest cache.
-        let cap = machine.cores().saturating_sub(1).max(1);
-        let plan = mt_heap::count_up::CountUpPlan::for_machine(cap, machine.cache_bytes);
+        // D.4, D.6, D95: the cores less one, and no more than the processors the process may use
+        // less one (the review's m2: `available_parallelism` honours a cgroup's CPU quota), steps
+        // doubling from two, the copy beyond the machine's largest cache, its scratch under the
+        // session's own ceiling (the integrator's ruling of 2026-11-13 on the review's M1).
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cap = machine.cores().min(processors).saturating_sub(1).max(1);
+        let plan = mt_heap::count_up::CountUpPlan {
+            fallback: default_gc_threads() as usize,
+            ceiling_bytes: self.heap_ceiling_bytes(),
+            ..mt_heap::count_up::CountUpPlan::for_machine(cap, machine.cache_bytes)
+        };
         let counted = pool(placement);
         let result = mt_heap::count_up::count_up(&counted, &plan);
-        if result.ended == mt_heap::count_up::Ended::Refused {
+        if result.falls_back() {
+            // D.6's count, placed `spread`, the count-up's result kept on the pool so that the
+            // diagnostics report why (the review's m1 and n1).
+            let fallback = pool(mt_platform::Placement::Spread);
+            fallback.record_count_up(result.clone());
             return CopySetting {
-                pool: pool(mt_platform::Placement::Spread),
-                threads: default_gc_threads(),
-                break_even_words: 0,
+                pool: fallback,
+                threads: u32::try_from(result.knee).unwrap_or(1),
+                break_even_words: result.break_even_words,
             };
         }
         CopySetting {

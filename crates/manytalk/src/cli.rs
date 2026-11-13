@@ -2126,7 +2126,13 @@ mod tests {
             }
             let fixed = runtime_of(&["run", "--eval", "3", "--gc-threads", "4"]);
             assert!(!fixed.counts_up());
-            assert_eq!(fixed.gc_placement(), Placement::Spread);
+            // `none` where the copy is serial (Windows' reservation arm, the review's n2).
+            let unplaced = if mt_heap::PARALLEL_COPY {
+                Placement::Spread
+            } else {
+                Placement::None
+            };
+            assert_eq!(fixed.gc_placement(), unplaced);
             // One thread under the reference executor with a Level 0 form: nothing to count.
             assert!(!runtime_of(&["run", "--eval", "3", "--level0"]).counts_up());
         }

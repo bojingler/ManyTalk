@@ -3,8 +3,8 @@
 //! `libSystem`, which every macOS executable links already.
 //!
 //! - [`sysctl_u64`]: a numeric `sysctl` value by name — `hw.memsize` for the heap's default
-//!   ceiling (E.8), `hw.perflevelN.physicalcpu` for the performance cores the count-up takes
-//!   first (D.4). Its `std`-only fallback, [`sysctl_process_u64`], runs `/usr/sbin/sysctl -n` as a
+//!   ceiling (E.8), `hw.physicalcpu` and the caches' sizes for the count-up (D.4). Its `std`-only
+//!   fallback, [`sysctl_process_u64`], runs `/usr/sbin/sysctl -n` as a
 //!   process (D.8's row: a few ms, not measured).
 //! - [`set_user_interactive`]: the calling thread's QoS class `QOS_CLASS_USER_INTERACTIVE`
 //!   (`pthread_set_qos_class_self_np`), which macOS schedules on the performance cores first: a
