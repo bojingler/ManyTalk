@@ -365,9 +365,10 @@ meaning. `budget` exists in the measuring builds alone until then.
   compactingGC` is the familiar name, the owner's to choose): a full collection that compacts
   whatever the setting, but under `never`, where it copies, so that code that calls it runs on
   every build. It answers the number of collections so far, never fails, and is a primitive of
-  `collectGarbage`'s row in `corpus/PRIMITIVES.md` (category *diagnostics*). After it the idle
-  semispace's pages and the active one's above the threshold are given back and no touch ahead is
-  planned until the next collection: an application about to go idle returns memory.
+  `collectGarbage`'s row in `corpus/PRIMITIVES.md` (category *diagnostics*). In its pause the idle
+  semispace's pages are given back before the side tables are touched, so that the heap stays
+  within its ceiling, and after it the active one's above the threshold; no touch ahead is planned
+  until the next collection: an application about to go idle returns memory.
 - *Inside an open attempt* it is a diagnostic primitive, not rolled back (`TxClass::Diagnostic`),
   as `collectGarbage` is; the attempt's labelled objects slide within their chunks (A.7). *Under
   the reference executor* it is an exact collection point, the step that sends it. *With two
