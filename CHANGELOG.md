@@ -202,6 +202,13 @@ from 0.1.0 on.
   `Actor spawn:` answers once the init turn has started and a message queues behind it (ADR-017
   E.1, §15.3). The test now holds the init turn at its end until the message is queued and waits
   for a turn with nothing queued; the runtime and the tools were right (slice WS-K16).
+- On Windows the copy threads are placed around the thread that leads the count-up's copies, as on
+  Linux (ADR-032 D.3, D.8; the owner's decision D98, 2026-11-13: "Ok for
+  GetCurrentProcessorNumberEx on Windows."; slice WS-R1P.6): `mt-platform` reads that thread's
+  processor with `GetCurrentProcessorNumberEx`, and no copy thread is pinned to its core. Before,
+  a leader on copy thread 0's processor, or on its SMT sibling, shared its core with that copy
+  thread: held there, it found no break-even in 28 and 16 starts of 30 on the owner's Windows
+  machine.
 
 ## [0.3.0] - 2026-11-10
 

@@ -166,6 +166,17 @@ would write ourselves.
   around the leader (ADR-032 D.3's amendment), and answers `None` elsewhere: Windows' answer,
   `GetCurrentProcessorNumberEx`, is not among the functions approved. `topology` no longer reads
   macOS's `hw.perflevel0.physicalcpu` (the review's m3: nothing counted the performance cores).
+  *Note 2026-11-13 (ADR-032 D.3, D.8; the owner's decision D98; slice WS-R1P.6):* the owner: "Ok
+  for GetCurrentProcessorNumberEx on Windows." One foreign function joins `mt-platform`'s shipped
+  ones on Windows: `GetCurrentProcessorNumberEx` (`kernel32`, declared by hand and linked with
+  `kind = "raw-dylib"` as the others are), called in one block of the safe wrapper behind
+  `current_processor` with its `// SAFETY:` comment. It fills a `PROCESSOR_NUMBER` on the caller's
+  frame (4 bytes, its size asserted in a test) and cannot fail; its group and number are the
+  processor's in the topology's records. So `current_processor` answers on Windows too, and the
+  copy threads' order is made around the leader's processor there as on Linux; the previous
+  note's "Windows' answer … is not among the functions approved" no longer holds. Without the
+  function the order would be the plain one (ADR-032 D.8's row). No other function, no slice, no
+  `Send` or `Sync` and no dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

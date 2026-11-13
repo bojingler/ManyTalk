@@ -407,7 +407,11 @@ stays unpinned. **A residual**: the order is made once, so the leader of a later
 is whichever worker leads it, may still run on a copy thread's core. One untimed look put it at
 about 2 % of a 264 MiB collection at 16 threads; it is WS-P9.2's to read. Windows keeps the plain
 order (its thread's processor would take `GetCurrentProcessorNumberEx`, which D.8 does not list),
-and macOS names no processors.
+and macOS names no processors. *(Ended for Windows 2026-11-13 by D98, the owner: "Ok for
+GetCurrentProcessorNumberEx on Windows." Since slice WS-R1P.6 `current_processor` reads the
+leader's group and number there with `GetCurrentProcessorNumberEx` (D.8's table), and the order is
+made around it as on Linux, the leader's core left out, the leader still unpinned; the residual of
+a later collection's leader stands there too. macOS still names no processors.)*
 *Amendment 2026-11-13 (the integrator's rulings on the review's n2 and n3):* where the build's
 collections copy serially (Windows' reservation arm until WS-R1P.2, `PARALLEL_COPY` false) the
 default placement is `none`: its one copy thread does the work between rounds alone. And no
@@ -579,6 +583,7 @@ build runs, and the column says what is lost. Question 13 puts the list to the o
 | Windows | `GetActiveProcessorCount` | both groups' processors | `mt-platform`, `windows` | one group's 64 |
 | Windows | `GlobalMemoryStatusEx`, `QueryInformationJobObject` | the default ceiling; a Job Object's limit | `mt-platform`, `windows` | a fixed default ceiling; a job's limit unseen |
 | Windows | `VirtualFree` with `MEM_DECOMMIT` (the function is linked already, for the release) | memory given back (E.3) | `mt-platform`'s `Reservation` | as on macOS |
+| Windows | `GetCurrentProcessorNumberEx` (D98, 2026-11-13) | the processor of the thread that leads the count-up's copies, around which the copy threads' order is made (D.3's amendment) | `mt-platform`, `windows` | the plain order: copy thread 0 may be pinned to the leader's core |
 
 *Amendment 2026-11-13 (D97; slice WS-R1P.4):* Linux's `madvise` advises `MADV_HUGEPAGE` over the
 count-up's scratch heap alone, before anything touches it. It is the function this table approved,
@@ -586,6 +591,13 @@ with another advice, so nothing is added; ADR-007's note of 2026-11-13 says so. 
 order around the leader (D.3's amendment) reads `/proc/thread-self/stat` as a file, Linux's row of
 files. And macOS's `hw.perflevel0.physicalcpu` is no longer read (the review's m3): nothing
 counted the performance cores, and the QoS class places the copy threads on them first (D.3).
+*Amendment 2026-11-13 (D98; slice WS-R1P.6):* the owner: "Ok for GetCurrentProcessorNumberEx on
+Windows." The function joins Windows' rows above (`kernel32`, declared by hand and linked with
+`kind = "raw-dylib"` as the others are), wrapped by `current_processor`: it fills a
+`PROCESSOR_NUMBER` (4 bytes, its size asserted in a test), whose number relative to the group is
+the bit of the group's affinity mask that `GetLogicalProcessorInformationEx`'s records and
+`SetThreadGroupAffinity` use. It cannot fail; without it the order is the plain one. Nothing else
+is added, and the leader stays unpinned.
 
 The fallible reservation of E.9 needs no foreign function (`std::alloc::alloc_zeroed`, in
 `mt-heap`, which opts in to `unsafe` already). ADR-007 and ADR-024 B.0 are amended with the
@@ -922,12 +934,12 @@ new options), as ADR-030 X.1 proposed for a collector release (question 11).
   (WS-R1P.3).
 - **ADR-007**: the foreign functions the owner approves (D.8) in its list and `mt-platform`'s
   scope beyond Windows (WS-R1P.4); its note of 2026-11-06 on the reservation's lent slice, for the
-  decommit (WS-R1P.3).
+  decommit (WS-R1P.3); `GetCurrentProcessorNumberEx`, by D98 (WS-R1P.6).
 - **ADR-011** A.2 step 1 (the reservation and `max_words`; "the `--heap-max` flag is not wired
   yet"): as ADR-001's (WS-R1P.3). The handshake's rustdoc (`mt_heap::handshake`, a round's step
   3: "the collector traces every lent root set") gains the copy's seats (WS-R1P.1).
 - **ADR-024** B.0 ("nothing of it compiles for macOS"): `mt-platform`'s macOS and Linux modules
-  (WS-R1P.4). B.6: the commit bound, the larger reservation, the decommit (WS-R1P.2, WS-R1P.3).
+  (WS-R1P.4); Windows' `GetCurrentProcessorNumberEx`, by D98 (WS-R1P.6). B.6: the commit bound, the larger reservation, the decommit (WS-R1P.2, WS-R1P.3).
 - **ADR-027** B.1 (ii): the views of a parallel copy on the reservation arm (WS-R1P.2); B.2's
   switch kept at 2 GiB (WS-R1P.3).
 - **ADR-031**: J.2's `--heap-limit` becomes the ceiling and its hold `--heap-fixed` (WS-R1P.3); B
