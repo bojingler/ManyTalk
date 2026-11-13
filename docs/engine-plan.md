@@ -9,7 +9,9 @@ Proposed, the two compared and synthesised in [ADR-031](adr/ADR-031-collector-ev
 shared evidence round comes first: two levels that change nothing the world can
 see, a forced collection as the only stop, and the existing collector kept, the concurrent one
 engaged by a rule. It stands to them as [the compatibility plan](compatibility-plan.md) stands
-to the compatibility parcel: the running list.
+to the compatibility parcel: the running list. Since then the evidence chose parallel copying alone
+and parked the concurrent collector (D93; [ADR-032](adr/ADR-032-parallel-copying.md)), and zoning
+is measured before the JIT (D99; [ADR-033](adr/ADR-033-zoning.md)); section 5 gives the order.
 
 ## 1. Where it stands
 
@@ -19,8 +21,9 @@ Two of the battle plan's working assumptions set today's engine:
 - A5: "Stop-the-world moving collector (sufficient per §29)."
 
 The first outcome shipped as ManyTalk 0.1 on 2026-10-28, so A4 has been met and no longer rules a
-JIT out, and A5 still describes the collector: one thread copies while the others park, and the
-mutators pay no collector barrier. The records have referred to a JIT in passing, usually as a
+JIT out, and A5 still describes the collector: it stops the world and moves objects, and the
+mutators pay no collector barrier (since ADR-032 the stopped workers and copy threads copy in
+parallel within the stop). The records have referred to a JIT in passing, usually as a
 reason to stop tuning the interpreter, and to a better collector only as a later measurement, but no
 milestone or work stream carried either. They are now work streams R (reclamation) and J (JIT).
 
@@ -90,8 +93,9 @@ Each item is an existing rule. Neither changes what the language means.
 - Identity survives movement: H1 is never derived from an address (ADR-001), and IDs live in a side
   table.
 - M10's features that move or persist objects. Public `become:` (§28.5) and persisted non-quiescent
-  images (the battle plan's A7) depend on how objects move and how roots are found, so R0 takes
-  them as obligations even though they are built later.
+  images (the battle plan's A7) depend on how objects move and how roots are found, so the
+  collector's rounds (R0, and ADR-033's zoning round) take them as obligations even though they are
+  built later.
 
 **The JIT**
 
@@ -184,7 +188,7 @@ Windows machine.
 |---|---|---|
 | R0 | Done: the design, [ADR-030](adr/ADR-030-concurrent-collector.md) (parked, D84) and [ADR-030A](adr/ADR-030A-concurrent-marking.md) (parked, D93), and [ADR-031](adr/ADR-031-collector-evidence.md)'s evidence round, whose outcome was parallel copying alone (D93) | M to L |
 | R1P | [ADR-032](adr/ADR-032-parallel-copying.md)'s build: one collector copying in parallel in the same stop, the reference executor's collection points kept per seed, the heap rule under a ceiling, the count-up; its release, 0.4.0 | L |
-| RZ | [ADR-033](adr/ADR-033-zoning.md)'s zoning round, after 0.4.0: the store site shipped as a no-op with a test that no store bypasses it (WS-Z0), counts in measuring builds (WS-Z1), the barrier spike's rows on arm64 and x86-64 (WS-Z2), an image zone and then tenuring prototyped on a branch and read against §34.4's baseline (WS-Z3a, WS-Z3b, WS-Z3r), the outcome per sample (WS-Z4); then the owner's decision | M to L |
+| RZ | [ADR-033](adr/ADR-033-zoning.md)'s zoning round, after 0.4.0: the store site shipped as a no-op with a test that no store bypasses it, in the first release after 0.4.0 (WS-Z0), counts in measuring builds (WS-Z1), the barrier spike's rows on arm64 and x86-64 (WS-Z2), an image zone and then tenuring prototyped on a branch and read against §34.4's baseline (WS-Z3a, WS-Z3b, WS-Z3r), the outcome per sample (WS-Z4); then the owner's decision | L |
 | RZB | Zoning's build, only if the owner decides for it, planned then by an amendment of ADR-033; its release | about L |
 | R1 to R4 | The concurrent collector (level one, level two, transactions and Level 0 under it, the default's decision): parked by D93 | L each, if reopened |
 | J0 | The JIT's design round, a new ADR: measure where the time goes, a spike on the release machine, the invariants of section 3, ADR-033 B's store-site contract as an input, the owner's questions and a go/no-go | M |
