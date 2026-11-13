@@ -6542,7 +6542,8 @@ fn g2_sampled(
 }
 
 /// G.2's `rule` row (ADR-032 E.2 to E.5, G.2): (1) the threshold and the share interval by
-/// interval over [`rule_doit`]'s sample, under the measuring build `gc-log` (`--manytalk-log`; the
+/// interval over [`rule_doit`]'s sample (30 000 000 iterations at the reference executor and
+/// 12 000 000 at 15 workers, `--rule-ref-iterations` and `--rule-par-iterations`), under the measuring build `gc-log` (`--manytalk-log`; the
 /// base's `--control-log` beside, today's rule) at the reference executor (the rule on counts,
 /// E.7) and at 15 workers (on wall time), `--rule-runs` runs each (default 3), the resident set
 /// sampled every 100 ms; (2) rung 1's large-buffer cells, 65 536 B × 200 000 and 1 MiB × 20 000
@@ -6557,7 +6558,30 @@ fn rule(cli: &Cli, args: &Args) {
         .and_then(|v| v.parse().ok())
         .unwrap_or(if args.quick { 1 } else { 3 });
     let scale = |x: u64| args.scaled(x);
-    let doit = rule_doit(scale(8_000_000), scale(2_000_000), 536, scale(4_000_000));
+    // The dropped phase long enough for four quiet intervals and the shrinks after them (E.3):
+    // the reference executor's rule on counts leaves a larger budget after the hold than the
+    // parallel executor's on wall time, so its loop runs longer (the smoke's reading; a judgement).
+    let iterations = |key: &str, default: u64| -> u64 {
+        scale(
+            args.option(key)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default),
+        )
+    };
+    let doits = [
+        rule_doit(
+            iterations("rule-ref-iterations", 30_000_000),
+            scale(2_000_000),
+            536,
+            scale(4_000_000),
+        ),
+        rule_doit(
+            iterations("rule-par-iterations", 12_000_000),
+            scale(2_000_000),
+            536,
+            scale(4_000_000),
+        ),
+    ];
     let scratch = std::env::temp_dir().join(format!("mt-rule-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("the scratch directory");
     let file = scratch.join("rule.gclog");
@@ -6594,7 +6618,7 @@ fn rule(cli: &Cli, args: &Args) {
     let mut br = Bracketer::from_args(args);
     let mut brackets: LadderBrackets = Vec::new();
     for (name, binary, image, log) in &builds {
-        for (exe, flags) in &executors {
+        for ((exe, flags), doit) in executors.iter().zip(&doits) {
             let mut row = Vec::new();
             for r in 0..runs {
                 let mut argv = vec![
