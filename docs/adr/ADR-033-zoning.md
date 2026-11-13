@@ -1,0 +1,898 @@
+# ADR-033: Zoning before the JIT: an old zone the image seeds and a young zone with tenuring, read in an evidence round of ADR-031's form; the store barrier's contract fixed now and shipped as a no-op
+
+Status: Proposed (2026-11-13; defaults apply until the owner decides; reviewed and revised the same
+day, the findings and their resolution at the end). Written by the owner's decisions D99, D100 and
+D101, taken on a review of two papers (VisualWorks' memory management and arXiv 2512.23768).
+Documents only; no code changed. Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29,
+§29.1, §34.4. ADR-001, -005, -011, -015, -019, -020, -022, -023, -030, -030A, -031, -032; roadmap
+decisions D82, D86, D92 to D101; [the engine plan](../engine-plan.md).
+
+## Context
+
+**The owner's words, verbatim (2026-11-13; `docs/roadmap.md` D99 to D101).**
+
+- The request: "Please have an agent analyse the two papers … and to assess what still makes sense
+  to consider for our implementation. I much like the idea of zoning as additional optimization
+  concept. But I would also like to hear his assessment on how to best introduce paralellism to
+  the collector and what that still mean for compaction as well as zoning will help to focus on the
+  hot part of the heap."
+- D99: "we should at least measure zoning to have a decision base and I think we need to do this
+  before JIT as any decision on the GC will affect JIT. I leave the planning details to you."
+- D100: "Not really, but we should know the impact it will have in the overall comparison against
+  the refrence interpreter." No target for the share of time in pauses after the JIT, no tolerance
+  for a barrier's cost; each zone's and each barrier's effect on §34.4's baseline, the comparison
+  against the reference executor, is reported (the integrator's reading of "the reference
+  interpreter").
+- D101: "Ok for D101!", on the integrator's recommendation of the same day: the store barrier's
+  contract is fixed before the JIT's first tier J1; this record states it in full (B), J0 takes it
+  as an input, and shipped code keeps it a no-op until the owner decides on zoning, with a test that
+  no store bypasses the site.
+
+**Earlier words that still bind.** D92 (2026-11-11): "I agree to the 50ms and the 5%." (per counted
+sample, the longest pause at most 50 ms and at most 5 % of elapsed in pauses). D93 (2026-11-11):
+"Yes, a shorter stop is acceptable in place of no stop at all." and "The claim was more that an
+application … would rarely need to pause for GC." 2026-11-10 (ADR-031's context): "I would expect
+that most garbage is coming from intermediate objects and the code sample will have more impact
+than anything else." D86 (2026-11-10): "In the end it is about weighting in synchronisation
+overhead against a stop-the-world." D82 (2026-11-10): "one other goal still is to have a concurrent
+GC", parked by D93 with its evidence.
+
+**What the papers offer** (a review written for the owner on 2026-11-13 and kept outside the
+repository, read here against both papers and the record; the integrator corrected one of its
+readings, the Linux knee, which drifts between 8, 16 and 32 over sessions). The VGC preprint's zones
+are classes of access frequency, need a counter on every read and write, and decide liveness without
+a trace; nothing of it is taken (D99: "never by access frequency"). VisualWorks 7.7's note describes
+a production Smalltalk's memory: new space (Eden and two survivor spaces) collected by a generation
+scavenger that "flushes objects that expire while residing in New Space (which typically applies to
+more than 95 percent of objects)", a remembered table of old and perm objects that refer into new
+space, perm space holding "most of the objects in the system" and touched only by the global
+collector, and a compacting collector "never invoked directly by the object engine, since the
+duration of its operation could be disruptive". Its scavenger tenures "if the number of survivors
+starts to slow down the speed of the scavenger's operation", a rule by time that ManyTalk's
+determinism forbids (ADR-032 C.1; C.4 below).
+
+**What the record says** (each figure with its source).
+
+- *The pause on real code is the image's copy* (ADR-031, notes of WS-P8.0d): every collection of
+  rung 11's programs copies the kernel image (12.4 MiB); the median pause per collection was 3.7 to
+  5.5 ms with today's collector then, the time in pauses 0.3 to 2.1 %. The counted reading
+  (WS-P8.2): the longest pause at most 12.10 ms, the share at most 2.06 %. In parallel (WS-P8.5) the
+  image's pause fell to 0.9 to 1.7 ms at 4 to 15 workers, 15 to 36 % of it serial.
+- *Allocation on real code* (WS-P8.0d's census): 2.7 to 8.5 million words a second, `Context` 43
+  to 60 % of the words and `BlockClosure` 17 to 23 %; 0.8 to 2.3 million stores a barrier would see
+  per second of the mutator's own time, 8.8 to 36.1 % of them into a `Context`, almost all young.
+  Survival itself has never been read.
+- *Stores into holders that survived a collection* (the same census's table "The stores a barrier
+  sees, into a `Context` apart", reference executor, today's rule): 0.5 % (T1) and 0.6 % (T3) to
+  38.6 % (T4) of the stores; S 13.4 %, F 5.2 %. An upper bound of the records a young zone would
+  take at today's collection spacing, since the value's age is not in that table (derived).
+- *Rung 10* (WS-P8.0e, WS-R1P.3): 148 words an iteration, 18 of them the `Array` that replaces one
+  in the retained heap; one store an iteration of a young value into an old holder; at 15 workers
+  under ADR-032's rule 10, 4 and 2 loop collections at 128 MiB, 512 MiB and 1 GiB, each a whole
+  copy (about 6.7, 22.5 and 38.4 ms at 15 threads, ADR-032 E.6).
+- *The barrier spike* (`spikes/gc-barrier/RESULTS.md` §1, arm64, tight loop, L0): a test on one
+  loaded word or address +0.130 to +0.167 ns a store (value bit, header bit, kind table), the
+  flag test +0.037 ns; a record into a per-worker buffer 2.0 ns at p50; the hand-in of a full buffer
+  83 ns at p50. The generational filter and card marking were not read (ADR-030A F.6 (c)). The
+  interpreter shapes do not resolve the cheap forms (its §9).
+- *The heap's code* (main 7bac5608): every mutator store of a reference into an existing object
+  passes one of three accessors, `SharedHeap::set_slot`, `set_slot_seqcst` and a successful
+  `compare_exchange_slot` (B.1 below checks each path); the oops are virtual, `base + 8 × index`,
+  the two semispaces `SPACE_STRIDE` (2⁴²) apart, and `SharedHeap::locate` finds the space by one
+  shift.
+
+**What this record is.** A design and an evidence round, in the form of ADR-031 (a ladder of
+readings, statuses and thresholds fixed before any number, outcomes as statements per sample), for
+D99's zones; the store barrier's contract of D101 in full; and the order before J0. Nothing here
+adds a zone to the shipped runtime: only the store site, as a no-op (B.8), ships before the owner's
+decision.
+
+## Decision
+
+### A. The zones (item 1)
+
+**A.1 Two address zones, three kinds of object.** The heap gets a **young zone**, where every
+object is allocated, and an **old zone**, which the image's objects fill at load and tenured
+objects join. The zone by provenance, the image, is the old zone as the load leaves it; the zone by
+age is the young zone, with tenuring into the old one. Built in two stages, each read on its own
+(D):
+
+- **Stage I, the image zone.** The old zone holds the image alone; no collection the program meets
+  tenures anything (an image's save does, A.7); a minor collection copies everything allocated since
+  the load that is still reached, and leaves the image where it is. It brings every generational
+  mechanism but tenuring: the store site engaged, the remembered set, minor against full
+  collections, serial steps restricted to the young zone.
+- **Stage T, tenuring.** A young survivor's second survival copies it into the old zone (A.4).
+
+*A departure from the review and from VisualWorks, said here.* VisualWorks keeps perm space apart
+from old space, and needs a second remembered table (OldRT, perm into old) because its compacting
+collector excludes perm. Here one zone holds the image and the tenured objects, and every full
+collection copies both: an old-zone-only collection would need that second table and a second
+filter at every store, to save at most the image's copy (about 1 ms at 15 threads on the kernel
+image, WS-P8.5) in a collection that copies the whole tenured heap anyway. A separate image zone
+stays possible later, should applications' images grow to where their full copy matters (question
+10).
+
+**A.2 Where they lie, and the zone test.** On the stride the oops are numbered by already (ADR-032
+E.9; no memory is reserved by a number): the young zone's two semispaces at `base` and `base +
+SPACE_STRIDE`, the old zone's at `base + 2·SPACE_STRIDE` and `base + 3·SPACE_STRIDE`, `base` today's
+2⁴⁴. `locate` computes `off = oop − base` and `(off >> SPACE_SHIFT) & 1` today; it becomes `& 3`,
+the zone bit 1 and the semispace bit 0, the same instructions with another mask and a bound of four
+strides in its assertion. **The zone test** is one shift of an offset the accessor holds already: a
+holder is young when `off >> (SPACE_SHIFT + 1)` is 0, a value when `(value − base) >> (SPACE_SHIFT +
+1)` is 0 and the value is a reference. The young zone sits at the base so that both tests subtract
+the base `locate` already uses. The count-up's scratch heap, a heap of its own at `base +
+2·SPACE_STRIDE` today (`count_up.rs`), moves to `base + 4·SPACE_STRIDE` and keeps one zone, its copy
+a whole heap's as today; ADR-025's placement feature, which chooses where a semispace's words really
+lie (its numbering untouched), applies to each zone's pair. Each zone has its own semispace pair,
+chunk table, active index and threshold; a reference never denotes a machine address (ADR-006 hook
+10, unchanged).
+
+**A.3 What each collection collects, and what triggers it.**
+
+| | Minor collection | Full collection |
+|---|---|---|
+| Copies | The young zone's reached objects: into the young to-space, or, at their second survival, appended to the old zone's active semispace above its top (stage T; a minor collection does not flip the old zone) | Both zones: the old zone's reached objects within the old zone; the young zone's within the young zone in stage I, and in stage T into the old zone, all but those an open attempt labels |
+| Roots | Every root holder as today (ADR-011's `Roots`, the lent roots of stopped workers), and the remembered set's records (B.4) | Every root holder; the records are dropped |
+| Reclaims | The young zone's garbage, discarded young chunks | Everything unreached, the image's garbage too: replaced methods, unreached Symbols, tenured garbage |
+| Weak and ephemerons | Young referents; old weak objects and ephemerons reached by a record (C.2) | All, as today |
+| Triggers | The young zone's budget carved (A.8) | The old zone's threshold passed at a minor's end (A.8); a requested collection (C.3); an image save; the tag budget near its end (C.5); a remembered set that overflowed (B.4); a request that a minor collection leaves unfit, before `OutOfMemory`; a minor collection whose possible tenure has no room (A.8's headroom) |
+
+A minor collection that leaves the old zone past its threshold makes the next collection a full
+one; a request makes it at once. Either kind is one copy in one stop of today's handshake
+(`Heap::lead`); a full collection is never a minor one followed by another copy.
+
+**A.4 Tenuring by survivals, never by time.** An object's age is where it lies: in the young
+from-space, below the last minor collection's copy top it survived once, above it never. So a minor
+collection copies objects from above that top into the young to-space and appends objects from below
+it to the old zone's active semispace: tenure at the second survival, no header bit, no counter, the
+same at any thread count, since every survivor lies below the top whatever the layout and the chunk
+tails (ADR-032 C.3's accounting, unchanged). Stage T reads tenure at the first survival beside it
+(the young to-space then holds only new allocation), as a row, not a default. A full collection in
+stage T tenures every young survivor that no open attempt labels, so that a long-lived set built
+before a requested collection is not copied again by the next minor one, and the records left after
+it are only those of old slots referring to labelled young objects. More ages need no header bit
+either: copy chunks carry state already (`Chunk { attempt, discarded }`), so an age per copy chunk
+would give a third; not proposed, since Z1's rung 3 reading says whether it would matter (the
+review's m10). **An object of an open attempt is never tenured** (question 6, C.1): a labelled
+object below the top is copied into the young to-space again, in its label's chunk (ADR-032 A.4),
+until its attempt commits (its chunks relabelled committed, `commit_attempt`) or is discarded.
+
+**A.5 ADR-032's parallel copy serves both, unchanged in kind.** A minor collection is the same job
+(ADR-032 A.3: claims by compare-and-swap of H0, private stacks, donation deques, the busy word's
+termination) with another root set, the records as work items, and another destination rule: `fwd`
+of an oop outside the collected zone answers it unchanged, and an object's destination is the young
+to-space or, tenured, the old zone's active semispace (A.4). Tenured objects go into per-thread
+chunks carved above the old zone's top, committed only (A.4), so no label's chunk is shared there.
+**Threads**: ADR-032 D's count per collection, `min(knee, ⌊L ÷ V₀⌋)`, at least one, where L is the
+last collection of the same kind's copied words: the last minor collection's for a minor one, the
+last full collection's for a full one. With V₀ 72 or 143 KiB on the release machine (ADR-032's notes
+of WS-R1P.4), a minor collection copying less than that takes one thread. The reference executor
+with a Level 0 form copies at one thread, as today (ADR-032's notes of WS-R1P.1).
+
+**A.6 The serial steps, restricted in a minor collection** (ADR-032 A.5's list; checked in
+`gc.rs`, `ids.rs`, `send.rs`):
+
+| Step | Minor collection | Full collection |
+|---|---|---|
+| Roots (leader) | All root holders, the class table (`ClassTable::trace`) and the interpreters' among them; then the records, as work items | As today |
+| `join` | The young zone's chunks, and the old zone's new chunks appended | Both zones' |
+| Symbol table (ADR-023 D.3) | Neither weak nor compacted: the table's array, old or young after a growth, is traced as any object, its young Symbols held and tenured with their second survival | Weak, compacted, as today |
+| Weak policy and weak pass | Young weak objects as today; an old weak object's recorded slots go to the weak pass, never traced strongly (C.2) | As today |
+| Ephemeron fixpoint | Young keys as today; an old key counts as reached; a recorded old ephemeron enters the fixpoint, never traced strongly | As today |
+| `IdTable` | One table per zone; the young zone's rebuilt, a tenured object's entry moved to the old zone's table | Both rebuilt |
+| Tag census (ADR-022 J row 5) | Not taken: a minor collection cannot prove a tag absent from the old zone | Taken when the hooks ask, as today |
+| Method cache (`send.rs`, 1 024 entries a worker) and operation cache (`invocations.rs`, ADR-018 G.4) | Emptied only of the entries holding an oop in the young zone, the method cache's Level 0 bytes reset with them | Emptied whole, as today |
+| Discarded chunks (§28.4) | Young chunks dropped; a recorded old slot into one cleared to `nil` | As today |
+
+Both caches are emptied today inside `Interpreter::trace`, a root holder's trace, which is told
+nothing of the collection's kind (`Roots::trace`; `mt-interp`'s `lib.rs`): the kind becomes part of
+what a root holder is told, so that a minor collection can flush in part (the review's m3). The
+diagnostics follow: `RuntimeDiagnostics collections` counts both kinds and its longest pause spans
+both; its `lastLiveWords` is the last full collection's live words with the words tenured and the
+young survivors since; `gc-log` records each collection's kind, its records and the words it
+tenured.
+
+**A.7 The image's save and load.** The save's collection (`Cause::Save`, one thread, ADR-032 A.2,
+C.4) becomes a full collection that tenures every survivor (no attempt is open at a save,
+assumption A7, so every object is tenurable), so the old zone holds the whole heap and the young
+zone is empty; the image is the old zone's chunks, its saved base the old semispace's, the
+`IdTable`'s pairs the old table's. **Image format 1, bytecode 2 and runtime layout 10 are
+unchanged**: an image stores its saved base and is relocated at load, whatever the base was
+(`Heap::load_configured`). The load relocates into the old zone's active semispace at one thread,
+as today, and leaves the young zone empty and the remembered set empty (B.5). A load that maps the
+saved words without relocating, when the saved base is the load's, is a possible saving, not
+proposed here.
+
+**A.8 The heap rule, the ceiling, the reservations and the pages, per zone** (ADR-032 E, F item 3).
+
+- *The young zone in stage I* holds every live object the load did not bring, so it keeps E's rule
+  as today, on its own readings (L the young zone's live words, A the words carved): a fixed budget
+  would copy a large live set every few megabytes.
+- *The young zone in stage T* holds only what survived at most one minor collection, and the objects
+  of open attempts, which never tenure (A.4). Its budget, the words carved between minor
+  collections, is **B_Y = max(N_Y, U)**, U the words of labelled objects the last collection of
+  either kind copied (the review's M2; a full collection copies them within the young zone too): an
+  exact count, the same at both executors, so collection points stay exact (C.4); an open attempt's
+  graph is then copied at most once per its own size of allocation, as E's floor allows today, not
+  once per N_Y. N_Y is read over a grid (D.4); an adaptive young budget is a later choice by those
+  readings.
+- *The old zone*: E.2 and E.3 as written, on the old zone's readings: L the old zone's live words
+  after the last full collection; A the words tenured since, **counted exactly by the copy, never
+  read from the old zone's top**, which moves with the tenure chunks' tails and the threads'
+  interleaving (the review's m8; C.4); P and ĉ from full collections; the floor `max(L, initial −
+  L)`; the target s* = 2.5 %; under the reference executor E.7's counts. A minor collection that
+  ends with the old zone past L + B makes the next collection a full one (A.3).
+- *Headroom* (the review's m7): a minor collection's tenure is at most the young words below the
+  last copy's top less those in chunks an open attempt labels when it starts (they never tenure,
+  A.4), an exact count from the chunk table. Not U: an attempt that committed since the last
+  collection had its chunks relabelled (`commit_attempt`), and its words tenure now (the re-check's
+  N2). A minor collection that would find no room for them and a tail chunk a copying thread under
+  the old zone's bound (or, on Windows' reservation arm, no commit for them, `copy_bound` counted
+  per zone) runs as a full collection instead.
+- *The ceiling* (E.8) counts the heap's memory over all four semispaces; the old zone's bound is
+  what the young zone's two semispaces leave of it. **Reservations** (E.9): the numbering costs no
+  memory, a reservation does. In stage I the young zone reserves as today's heap does and the old
+  zone the image's words with their tails; in stage T both zones reserve as today's heap does, the
+  ceiling a semispace, since an open attempt's young graph, which never tenures, may grow as large
+  as today's heap allows (the re-check's N3). The numbering costs nothing; the reservations are
+  address space, touched as used, and a default that the system refuses is halved as E.9 halves it
+  today. Under Windows' `--zeroed-semispaces`, which commits every semispace whole at creation
+  (ADR-027 B.2), the heap keeps one zone, so its commit stays B.2's 4 GiB rather than doubling.
+  `--heap-fixed SIZE` counts the live words of both zones, the image's included, so that held cells
+  still compare with the base's: in stage I the young zone's budget is SIZE less them; in stage T
+  the old zone's threshold is SIZE less B_Y; both counted from the copy's top as E.8 counts.
+- *Pages touched ahead and given back, per zone* (the review's M1; ADR-032 F item 3 and E.3, which
+  the owner carried for one zone by D94, question 10). After a collection, copy thread 0 touches
+  each zone's idle semispace up to that zone's next expected extent: the young zone's after every
+  collection, the old zone's after a full collection and after a minor one that tenured past its
+  touched mark. On rung 10 in stage T this means touching the idle old semispace up to about the
+  retained heap, 1.1 GiB at 1 GiB, in the background after the setup's collection (about 57 ms of
+  one thread at the release machine's 50.5 µs per MiB, ADR-025 S4, derived). Its memory is what
+  today's heap holds already: both semispaces of the live set touched (E.8), here per zone. Pages
+  are given back per zone by E.3's rule. Without the old zone's pre-touch, a full collection after
+  a large tenure copies into untouched pages, the first-touch reading of D.6.
+
+**A.9 What zoning here does not do.** No zone by access frequency (D99). No large space (header and
+body apart would change ADR-001's layout; a dead large object costs a copying collector nothing): a
+large survivor is copied at its first and second survival like any other, Z1 counts the young
+survivors' words in objects over 64 Ki words, and allocating such objects old is a later choice by
+that count. No fixed space (M10's native integration; H0's PINNED bit exists). No object table. No
+collection in the idle loop by default (question 8).
+
+### B. The store barrier's contract (item 2; D101)
+
+**B.1 The store site, and every path that must pass it.** The site is one function in `mt-heap`,
+called by the three physical stores of an oop slot, the place ADR-030A F.1 named and where the
+census already counts (WS-P8.1a): `SharedHeap::set_slot`, `set_slot_seqcst`, and
+`compare_exchange_slot` when it takes. Checked on main 7bac5608:
+
+| Path | Reaches the site through | Note |
+|---|---|---|
+| The interpreter's stores: `write_slot` (`mt-authority`'s `barrier.rs`), `write_slot_trusted` (also `barrier.rs`) and `rt_set_slot` (`mt-interp`'s `runtime.rs`), `write_temp` into a materialised `Context` | `set_slot` | A frame without a `Context` writes its own value stack, no heap slot |
+| Primitives and the runtime's bookkeeping (`objects.rs`, `system.rs`, `structured.rs`, the actors', the ledger's) | `rt_set_slot` → `set_slot`, or `set_slot` directly | |
+| The copying primitives (`shallow_copy`: slot by slot through `fill_slot`) | `set_slot` | No bulk oop copy exists in the runtime today |
+| Shared locations: the versioned protocol (`shared.rs`'s `write_location`), shared cells, a commit's write-back (`tm.rs`) | `set_slot_seqcst` | `PointerBody::slots` writes orecs only: SmallIntegers, some of them into oop slots (a binding's or a cell's `OREC`) outside the accessors, which B.8's test exempts as no reference |
+| The exchanges: a shared slot's (`barrier.rs`), the orec's and the shared cells' state words (`shared.rs`), the access queues' state (`access_queues.rs`) | `compare_exchange_slot` | A failed exchange stores nothing |
+| Rollback (`transactions.rs`'s `replay_undo`, inside a `NoAllocZone`, §27.6.8) | `set_slot`, `set_slot_seqcst` | Restores old values into old holders: they must be recorded again |
+| The boot's builder (`mt-boot`), the values' descriptors (`mt-values`) | `set_slot` | |
+| `become:` (§28.5, M10) | Not built; B.5's range form, or a full collection's own pass | An obligation |
+| The image's load | B.5's range form, trivially (no young object exists at load) | The relocation is the collector's copy |
+
+*Not stores the site sees*, each for a reason it states: an allocation's fills (`alloc_with` writes
+`nil` or zero into a fresh, young object: no old value, no old holder); headers (`set_tag`,
+`complete_value`, the ID bit: no reference); byte and word accesses; the collector's own stores
+inside a stop (the copy, the weak pass, the symbol table's compaction, an ephemeron's clearing, a
+discarded reference's clearing), after which the collection leaves the records it owes (B.4).
+
+**B.2 Its inputs.** The holder (a reference the accessor has already located, its offset from
+`base` in hand), the slot (its index), the old value (the word overwritten) and the new value. The
+old value is loaded by the site only while a half needs it (B.6), never by the no-op (B.8). The
+worker's buffer is no input: every store path reaches the site through a `SharedHeap` method
+(`Heap` dereferences to `SharedHeap`, `lib.rs`; `replay_undo` takes `&Heap` and calls the shared
+accessor, `tm.rs`'s `write_back` and `write_in_place` take `&SharedHeap`), so the out-of-line path
+reaches the buffer through a thread-local (B.4).
+
+**B.3 The fast inline check.** For the young zone, after the store: **record when the new value is
+a reference into the young zone and the holder is not in the young zone**; with A.2's numbering,
+two shifts of offsets from `base` and two branches (by `SPACE_SHIFT + 1`, 43 today:
+`(value − base) >> 43 ≠ 0` → done; `off >> 43 = 0` → done; else the out-of-line path), in either
+order. An immediate whose bits fall in the young zone's range reaches the out-of-line path, which
+tests `is_reference` first and returns. Everything else, an immediate, `nil`, an old value, a young
+holder (an initialising store's among them), returns inline. Which instruction sequence prices
+lowest is Z2's reading (D.3); the predicate is the contract.
+
+**B.4 The out-of-line path: where its buffer lives, what it may and may not do, and what each
+collection owes.**
+
+- *Where the buffer lives* (the review's M5 and M6). In the worker's `WorkerSlot`, which the leader
+  reaches in a stop as it reaches the stopped workers' lent roots. A thread-local names the heap and
+  the slot. It is set only in `Heap::register_idle_thread`, which every handle calls on the thread
+  that uses it (`Executor::run_worker`'s start, `executor.rs`; the session's thread, `session.rs`),
+  **never in `attach`**: the session's thread attaches workers 1 to n − 1 and moves each handle to
+  its worker's thread (`session.rs`), `attach` registers the attaching thread only until the handle
+  moves (`lib.rs`), and `load_configured` attaches worker 0 on the loader's thread (`image.rs`). The
+  `WorkerSlot` records the thread that registered last, and the out-of-line path compares it with
+  its own: a mismatch, like a thread-local naming another heap or none, means no buffer, and the
+  record sets the heap's overflow flag. So no two threads ever append to one buffer, and a store
+  made before its handle's registration is never lost, only paid for by a full collection. The
+  thread-local is cleared at detach. A test attaches two handles on one thread, moves one to another
+  thread, and checks that each thread appends only to its own slot's buffer and that a record whose
+  thread is not its slot's registered one sets the overflow flag (the re-check's N1). *The choice*,
+  against ADR-030A F.1's `Heap::set_slot` shadowing the shared accessor: the paths that hold only
+  `&SharedHeap` would need the thread-local anyway; shadowing changes the method resolution at every
+  call site, which WS-Z0 could not show text-identical; the lookup is paid per record, on the
+  out-of-line path, never by the inline check; and compiled code keeps the context in a register
+  (B.7). Z2 prices the record with the lookup on arm64 and x86-64 (D.3).
+- *May*: append one record to the slot's buffer, a fixed array of 1 024 words (ADR-030A F.5's size)
+  allocated at attach, unless it equals the buffer's last record (a one-entry filter: a loop that
+  stores young values into one old slot appends once while no other record comes between, not once a
+  store); hand a full buffer to the heap's lock-free stack of full buffers (ADR-030A F.5's form) and
+  take an empty one from the slot's fixed pool of four (a judgement; Z1 counts what overflows it);
+  when the pool is empty, set the heap's overflow flag, which makes the next collection a full one
+  (A.3). A record names the holder; for a holder of more than 256 slots, the copy's piece size, it
+  names the slot as well, so that a minor collection reads one slot rather than a large array. Other
+  duplicates are allowed; the collection removes them.
+- *May not*: allocate, on the Smalltalk heap or in Rust (a debug build's allocator panics inside a
+  `NoAllocZone`, `mt-core`'s `no_alloc.rs`, and rollback runs inside one); reach a safepoint or
+  poll; collect; wait for or take a lock a collection's leader can hold; call Smalltalk; unwind (a
+  panic inside it aborts, ADR-032 A.3's policy); change the stored word.
+- *Detach and drain*: a worker that detaches (`WorkerSlot::detach`; a dropped handle detaches)
+  first hands its partial buffer to the stack. Inside the stop, before the copy, the leader drains
+  the stack and every slot's buffer, attached, parked or idle. A record is complete before its
+  worker's next safepoint, since the site runs at the store.
+- **The postcondition of every collection** (the review's B1): when the stop ends, **every slot of
+  an old-zone object that refers into the young zone has a record**. The writers that owe one, each
+  recording into its copying thread's own list, the lists merged at the join:
+  1. the scan of a tenured object, and in a full collection of every copied old object, whose slot
+     now refers to a young survivor;
+  2. a record's own slot, rewritten through `fwd`, that still refers into the young zone;
+  3. the weak pass (`process_weak`, `gc.rs`), which writes a forwarded referent into an old or
+     tenured weak object after the scan;
+  4. the ephemeron fixpoint (`ephemeron.rs`), which settles an old or tenured ephemeron's key and
+     value;
+  5. the symbol table's compaction (`settle_symbols`, `gc.rs`), which in a full collection of stage
+     I rewrites the old `SYMBOLS` array with Symbols that are still young;
+  6. the clearing of a discarded slot, which writes `nil` and owes none.
+
+  A minor collection keeps no record of a slot that no longer refers into the young zone; a full
+  collection drops every record and keeps only those its writers make. D.4's verifiers check the
+  postcondition at every minor collection, with a seeded defect for each writer.
+
+**B.5 The range form, for bulk stores.** `before_range(holder, first, count)` before the first
+store of a run of slots of one holder, and `after_range(holder, first, count)` after the last, mean
+what the per-slot site would have meant for each slot: the pre-write half logs each old reference
+while a marker's flag is set; the post-write half records the holder once if any slot of the range
+now refers into the young zone and the holder is not young. **The integrator's reading of D101**
+(2026-11-13; a ruling, not an owner question): D101's row says that the copying primitives,
+`become:`, a rollback and the image's load take a range form; a range form is offered for bulk
+stores, and a primitive or a rollback that stores slot by slot through the site meets the
+contract, since the site checks each slot. Its users: a bulk copying primitive
+(`replaceFrom:to:with:startingAt:` should one be added) and compiled array copies; `become:` (M10),
+or a full collection's pass that leaves the postcondition of B.4; a rollback, per holder or per
+slot (today's `replay_undo`, slot by slot, `shallowCopy` too); the image's load, one range over the
+loaded words, which records nothing because no young object exists at load, the reason its cost is
+zero, asserted by a test (the remembered set empty after a load).
+
+**B.6 One site, two checks.** The site holds both halves: the **post-write** young check above
+(holder and new value), and a **pre-write** half for a concurrent marker (ADR-030A C.3: snapshot at
+the beginning), which reads the old value and logs it while the worker's marking flag is set, **for
+every holder, young or old** (ADR-030A F.6 (a): one byte load and one branch, +0.037 ns a store on
+the spike). This contract grants no exemption from the pre-write half. One, for instance of a young
+holder, is a marker's own design and must state its condition there (for instance, the young zone
+scanned whole at the final handshake; allocating black covers objects allocated after a worker's
+capture, not the young zone, ADR-030A E.3). The marker's half has no body until a concurrent marker
+is built (parked, D93); the site keeps its place and its inputs, so that a marker adds a body, not
+a site.
+
+**B.7 The out-of-line call's interface for compiled code.** Arguments the holder, the slot index
+and the new value (the old value too while the pre-write half is on); the worker's context (its
+slot's buffer and marking flag) in a register or a frame slot set at the compiled code's entry,
+where the interpreter reaches it through the thread-local (B.4); every register preserved but a
+documented scratch set; no stack map, since the call never reaches a safepoint (B.4).
+
+**B.8 The no-op form shipped now, and the test that no store bypasses the site** (slice WS-Z0).
+
+- *The no-op*: the site is an `#[inline(always)]` function whose arguments are already in
+  registers (the holder, its offset, the index, the new value) and whose whole body is behind
+  features that ship in no build: `gc-census`'s store hook moves into it unchanged, and the bypass
+  test's recorder joins it. The old value is loaded inside those bodies only: passed as an argument,
+  a relaxed atomic load would stay in the shipped code though unused. Default builds compile the
+  site to nothing. WS-P8.1a showed that hooks behind `#[cfg]` at these three accessors leave the
+  default build's `__TEXT,__text` byte for byte main's (SHA-256 of `otool -t`'s dump 9107d897…);
+  WS-Z0 shows the same for its own build against its base, or reads G.3's guard rows at two layouts
+  if it cannot. That check covers macOS; Windows' reservation arm, whose `View` bodies differ, is
+  compiled by `scripts/check.sh`'s Windows lint, its site's body empty under every shipped feature
+  by its source, and the first Windows gate after it reads its rows.
+- *The test* (a never-shipped feature, `barrier-verify`): the site records every store's holder and
+  slot into a log of 2²⁰ records a worker, allocated when the worker attaches (a `NoAllocZone`
+  forbids growing it). At each collection the leader, before copying, compares every oop slot of
+  every object that existed at the last collection's end (below the last copy's top) with the
+  snapshot that collection left, and **fails on any slot whose word changed without a record**,
+  unless the old and the new word are both no reference (ADR-030A F.2 row 5). That exemption covers
+  the orecs the versioned protocol writes through `PointerBody::slots` into a binding's or a cell's
+  oop slot (`OrecAt::Inline`'s store and exchange, `shared.rs`; `release_range_unchanged`,
+  `tm.rs`), which are SmallIntegers, and cannot hide a bypassing reference store. An interval whose
+  log overflowed fails the test and names itself, so that a log too small is found, not hidden. It
+  holds both halves' premises at once: a young check needs every store into an old holder seen, a
+  snapshot marker every overwrite of an object older than its snapshot. Seeded defects it must
+  catch: a store of a reference written straight into the word, and a reference stored through
+  `PointerBody::slots`.
+- *Its cost in `scripts/check.sh`* (the review's m13; derived, to be read by WS-Z0): a feature
+  build of `manytalk`; the image suite twice, under the reference executor and at 15 workers, with
+  `MANYTALK_GC_STRESS=10000`, about 1 000 collections over the suite's 10.1 million objects
+  (WS-P8.0d's census), each adding a walk and a comparison of 13 to 23 MiB of live words, a few
+  milliseconds; about one to two minutes a run. If `scripts/check.sh`'s time cannot bear it, the
+  integrator moves it to the release gate.
+- *A hardening for the build, not for WS-Z0*: `PointerBody::slots`, the one public view of object
+  words, becomes loads and the orec's operations only (ADR-030A F.1), so that a reference store
+  outside the three accessors no longer compiles. Not in WS-Z0, whose shipped text must not move.
+
+**B.9 What J0 takes from it.** The predicate (B.3) and both halves, the pre-write one for every
+holder (B.6); the young zone's bounds as constants of the heap the compiled code serves (`base`,
+the young extent, one shift; a process whose code serves two heaps would need them per heap, which
+none does: the tests' and the count-up's heaps run interpreted); the out-of-line call's interface
+(B.7) and what it may not do (B.4); the range form for compiled bulk stores (B.5); every reference
+store emitted through one code-generation helper (ADR-030A T's `emit_ref_store`), which compiles to
+nothing while the shipped site is a no-op, so that a decision on zoning changes one helper. The
+elisions allowed: a store into a holder the same compiled region allocated **with no GC point
+between** (an allocation is one, `alloc.rs`; ADR-030 S item 2), which holds only while every
+allocation is young (A.4's first-survival row and A.9's later choice of allocating large objects old
+would end it); a store of an immediate known as such; no other without §4.10's verified
+construction. References embedded in compiled code and its inline caches are roots of every minor
+collection (ADR-030 S item 6, parked with ADR-030, taken here). The bypass test runs with compiled
+code too.
+
+**B.10 What the contract costs.** *As shipped now*: nothing, by construction and by the record
+(B.8: the shipped text is the base's). *When a zone engages it* (derived from the spike's tight-loop
+rows and the census's rates, labelled so; the interpreter's real cost is G.3's guard rows, Z3): the
+inline check runs at every store through the accessors, the initialising stores among them, which
+the interpreter cannot elide: 2.5 to 6.5 million stores a second of the mutator's own time on rung
+11 at the reference executor (WS-P8.0d's census: S 35.6 million stores a barrier sees and 42.8
+million initialising, T3 1.9 and 8.6, T4 3.6 and 2.9). At about the spike's single-test forms,
++0.13 to +0.17 ns a store and two tests at most, that is 0.3 to 2.2 ms a second, 0.03 % (T1) to
+0.22 % (T3). A record at 2.0 ns for each store into a holder older than the last collection, an
+upper bound **at today's collection spacing only**: 0.013 ms a second on T3 to 1.8 ms on T4, so T4
+reads about 0.32 % in all, the most read here. Rung 10's one old-to-young store an iteration, 6.25
+to 6.56 × 10⁵ a second, adds about 1.4 ms a second (0.14 %). Under a compiled mutator three times
+as fast (the engine plan's illustration, not a reading) each share triples, to about 1 % at the
+most. Stage T's young zone, smaller than today's collection spacing, makes more holders old and
+more stores records: Z1 counts them at its spacing.
+
+### C. The obligations, checked against the code (item 3)
+
+**C.1 Transactions** (ADR-019, ADR-020; `alloc.rs`, `transactions.rs`).
+
+- *Never tenure an open attempt's objects* (the default, question 6). Checked: `discard_attempt`
+  marks a label's chunks so that "the next collection drops their objects and clears any reference
+  to them to `nil`"; with every labelled chunk young, the next minor collection does, as the next
+  collection does today. `Attempt::owns` tests an oop against its label's ranges, read again when
+  `attempt_stamp` changes (a collection among the causes): the ranges stay the young zone's, as few
+  as ADR-032 A.4 keeps them. A tenured labelled object would leave its label's discard to the next
+  full collection and put the label's ranges in two zones. Cost: a long attempt's survivors are
+  copied at minor collections while it is open, at most once per their own size of allocation by
+  A.8's young floor (B_Y ≥ U); Z3 reads ADR-032 G.2's `shapes` row (a thousand attempts held at a
+  checkpoint, one attempt's large graph) under zones with that floor.
+- *Commit*: `commit_attempt` relabels the label's chunks as committed (or into the parent's label,
+  a closed child's merge, ADR-020 B.2); their objects tenure at their next survival as any other.
+- *Rollback* stores through `set_slot` and `set_slot_seqcst` (`replay_undo`) and so passes the site
+  (B.1): an old holder restored to a young value is recorded again. The undo log, the read set and
+  the redo buffer are Rust roots, traced at every collection, minor too.
+- *Allocation outside the attempt* (`AllocRequest::outside_attempt`, ADR-019 C.6): committed state,
+  tenurable.
+
+**C.2 Weak references and ephemerons** (ADR-023 A.4, B.2, D.1, D.3, D.4). A.4 item 2 already
+allows the delay: "When, and whether, a given collection clears it is not promised."
+
+- *A minor collection*: young weak objects and ephemerons as today; an old weak object whose slot
+  was recorded (a young referent stored into it) has that slot treated weakly by the weak pass, as
+  the policy of its tag decides (ADR-023 B.2's tags, unchanged), and recorded again where its
+  referent survives young (B.4's writer 3); an old ephemeron reached by a record enters the
+  fixpoint, deferred by a young key not yet copied and scanned at once by an old key, its settled
+  slots recorded where they still refer into the young zone (writer 4). An old object counts as
+  reached, so a young referent reached only from dead old objects survives until a full collection
+  (floating garbage, labelled so in Z1's counts).
+- *A full collection*: as today.
+- *The runtime's ephemeron roots* (the idle actors, D.4): an old `ActorReference` is reached in a
+  minor collection, so an idle unreached actor whose reference was tenured is reclaimed at a full
+  collection, which the actor table's own collection when full is (C.3).
+- *The symbol table* is weak at full collections only (A.6); its diagnostics count Symbols dropped
+  there.
+
+**C.3 Requested collections stay full** (question 9). `RuntimeDiagnostics collectGarbage`, the
+test runner's collection, the actor table's (ADR-023 D.4), GC stress and the save are full
+collections, so ADR-023's tests, the runner and `collectGarbage`'s meaning stay as they are. The
+price: the suite's 128 requested collections of its 147 (WS-P8.0d) copy the image as today; S's
+own pause share moves little under zones, and D's statements say so. GC stress gains a minor form
+(`MANYTALK_GC_STRESS_MINOR`) so that the tests exercise both kinds.
+
+**C.4 Determinism** (ADR-032 C.1). Minor collections fall at exact counts of the words carved (the
+young from-space's top less the last copy's): B_Y in stage T, E's budget in stage I, under E.7's
+counts at the reference executor; a full collection falls where the minor collection before it left
+the old zone past its threshold in counted words; both at any thread count. Tenuring follows
+survivals (A.4), never time or space pressure; which weak referents and ephemerons are cleared
+follows the sequence of collections and reachability, both fixed by the program and the seed.
+ADR-032 C.3's determinism test (its notes of WS-R1P.1 and WS-R1P.3) extends to the kind of each
+collection, the words tenured and the records taken.
+
+**C.5 The `IdTable`, the symbol table, the method cache, the tag census.** One `IdTable` per zone
+(A.6): a minor collection rewrites the young table's moved keys and drops its dead ones, the old
+table untouched but for the tenured entries it receives; IDs are still issued once (ADR-001). The
+symbol table: A.6 and C.2. The method cache and the operation cache: A.6, the collection's kind told
+to the root holders; the method cache's direct-mapped index reads the selector's address
+(`MethodCache::index`), so image selectors, which no minor collection moves, keep their entries, and
+the layout conflicts WS-R1P.1 found move only with young selectors (a reading, not a claim: Z3's
+`lookups`). The tag census at full collections only: `TagBudget`'s own documentation already says a
+workload exhausts the budget "only by spending it between two full collections", so the build
+requests a full collection when the available tags fall below a margin (a judgement, 2²⁰ tags)
+before `TagSpaceExhausted`.
+
+**C.6 Level 0 and deferred references.** Deferred references never reach a heap slot (the accessors'
+`debug_assert!`s refuse one in debug builds; in release builds it holds by stage 7's rule that
+deferred references live on the issuing frame's stack, ADR-022, and ADR-029's heap slots were not
+built), so the site's filter treats the deferred tag as no reference. A helper's deposit with no
+heap store (`Level0Slot.result` and `shell`, ADR-031 C.4) is a Rust root, traced at every
+collection. The reference executor with a Level 0 form copies at one thread (A.5).
+
+**C.7 M10.** Public `become:` (§28.5) runs under a world stop, as a full collection's pass or
+through the range form (B.5). Persisted non-quiescent images save after a full collection (A.7).
+Debugger edit and restart touch frames, not zones.
+
+### D. The evidence round (item 4; ADR-031's form)
+
+**D.1 Fixed now, before any number** (ADR-031 L.1, L.2).
+
+- *The counted samples*: D92's, rung 11's eight programs and rung 10's three heaps, their status
+  recorded. *Read and reported beside them*, blocking nothing unless the owner says so (question
+  4): rung 3's sliding window (1 024 B, windows of 1, 8 and 32 MiB, WS-P8.0b), the medium-lifetime
+  sample, and a `serve` soak (`manytalk serve` on a throw-away port, its tool-session requests,
+  browse, evaluate and compile as the web tools' tests make them, replayed by a driver for ten
+  minutes with sessions kept open; the driver is WS-Z1's, size S).
+- *The definitions*: WS-P8.2's and ADR-032 G.1's for the share. **The pause number of a counted
+  sample** (fixed here, the review's M1): the longest of the loop's collections of either kind;
+  where the loop had no full collection, also the full collection the sample requests after its
+  loop, at the same setting; the larger of the two is the number. So a sample cannot pass the pause
+  number by pushing its full collection past its loop, as D94's question 14 already refuses for a
+  pass by the run's length. Each table shows minor and full collections apart: their counts, the
+  loop's longest minor pause, the longest full pause, the requested one after the loop.
+- *The thresholds that move the round on* (the integrator's, the owner's to change, question 15):
+  - **Stage I** is read if on at least one counted sample the image's words are at least half the
+    words copied at the median collection under the build's default (Z1). Stage I's whole gain is
+    the image's share of each copy; below half, the image zone saves less than the rest of the copy
+    costs, and its barrier comes on top.
+  - **Stage T** is read if on at least one counted sample the words surviving their second
+    collection at N_Y = 16 MiB are at most 20 % of the words carved, at the median interval (Z1).
+    Above a fifth, every minor collection copies, twice, a large part of what it collects, and the
+    words tenured approach what today's whole collections copy; VisualWorks' note claims more than
+    95 % die young, so 20 % is four times its survivors and generous.
+  - WS-Z3a's machinery (the zones, the site engaged, minor and full collections) is built when
+    either threshold is met, since stage T needs it; stage I's readings are taken only when its own
+    threshold is. Neither met: the round ends after Z1 and Z2, nothing but the no-op site ships,
+    and the outcome recommends leaving zoning out.
+- *The method*: ADR-031 J.4's (the measuring lock, the quiet-window protocol, medians of five, two
+  layouts where builds are compared, each binary from a `git archive` with its SHA-256).
+
+**D.2 Z1: counts in measuring builds** (slice WS-Z1, size M, untimed, release machine). In
+`gc-log` and `gc-census`, never shipped:
+
+- *A nursery's spacing without a nursery*: a measuring knob that places collections every N_Y words
+  carved, whatever the live words, so that today's whole-heap collections fall where a young
+  zone's minor collections would; N_Y ∈ {4, 16, 64} MiB (a judgement: a quarter of, equal to and
+  four times the release machine's largest cache, 16 MiB as `Topology::cache_bytes` reads it).
+- *A survival count* (the review's m1): the census's birth record (`Birth`, `gc_census.rs`) holds
+  the allocating process, the step and one bit, `young`, which `collection_ends` clears; WS-Z1 adds
+  the collections an object has survived, kept by the copy as it moves the record. The store lines
+  are then split by the holder's survivals, 0, 1, and 2 or more, the image's objects counted as 2
+  or more: stage I's "old" is the image's, stage T's the image's and every object that survived
+  twice.
+- *Per collection*: the words copied from above the last copy's top over the words carved since
+  (young survival at the first survival); the words that survive a second time over the same
+  (stage T's rule); the image's share of the words copied (the census's `before` allocator, objects
+  without a birth record); the words a minor collection would tenure; the young survivors' words in
+  objects over 64 Ki words (A.9).
+- *Per interval*: stores of a young value into an old holder by both meanings of "old", their
+  distinct holders and slots after the one-entry filter of B.4 (the remembered set's size and its
+  duplicates), the buffers they would fill and the pools of four they would overflow, and per
+  second of the mutator's own time; such stores by a thread with no worker's buffer (B.4); old weak
+  objects and ephemerons with young referents at each collection; and the young words a minor
+  collection would keep only because it counts every old object reached (a second trace with every
+  old object as a root, against the whole collection's): its floating garbage.
+- *On*: the counted samples, rung 3 and the `serve` soak, at the reference executor and 15 workers,
+  N_Y's three sizes. The census's J.3 test gains each new line, counted by hand first.
+
+**D.3 Z2: the barrier's spike rows** (slice WS-Z2, size S). In `spikes/gc-barrier`, its form (tight
+loops, `black_box`, layouts L0 and L1, medians of five): the **generational filter** (B.3's two
+tests in their three states: the value not young, the holder young, and an old holder with a young
+value, recorded with the hand-in amortised); a **conditional card mark** (the same filter, then a
+card byte store, cards of 512 bytes); the **per-worker record** of B.4 reached **through the
+thread-local** as B.4 chooses (holder alone, holder and slot; with and without the one-entry filter
+on repeated stores into one old slot); the **combined site** (the filter and the marking flag
+clear, B.6); an unconditional card mark for scale, as the fence and the CAS were. A shape with k
+threads storing into neighbouring holders (k = 1, 4, 15 on the release machine; 1, 8, 32, 63 on
+x86-64) reads what card bytes cost when cores share their lines and what per-worker records do
+not. **On arm64** (the release machine, one hold) **and x86-64** (the owner's Windows or Linux
+machine, told a day ahead, about an hour, binaries built there from the archive).
+
+**D.4 Z3: a prototype on a branch that never merges** (slices WS-Z3a, size M to L; WS-Z3b, size M;
+the readings WS-Z3r, size M; release machine; Windows compiles with zoning off).
+
+- *WS-Z3a, the zones and stage I*: A.2's numbering, the site engaged (B.3, B.4), minor and full
+  collections (A.3), A.6's restricted steps, A.7's save and load, A.8's budgets, reservations,
+  headroom, pre-touch and give-back per zone, C's obligations.
+- *WS-Z3b, stage T*: A.4's tenuring at the second survival, the first survival as a row, A.8's
+  young floor from the untenurable words.
+- *Its correctness, on both stages, and the zoning build's gates should it be built* (the review's
+  B1): the image suite under both executors; GC stress in both forms, and a case that detaches a
+  worker in the middle of an interval (B.4); `barrier-verify` (B.8); a **remembered-set verifier**,
+  which at each minor collection's start walks the old zone and fails on any slot into the young
+  zone with no record (B.4's postcondition); a **heap verifier** after each minor collection, every
+  reference in both zones' active semispaces pointing at an object's header and none into a
+  from-space; **ADR-032 G.4's oracle extended to minor collections** (`Copier` run on a copy of the
+  same heap at the same point: every young object its whole trace reaches is one the minor
+  collection kept) and kept for full collections; **seeded defects**, one for each writer of B.4's
+  list (the weak pass's record dropped, the fixpoint's, a tenured scan's, the symbol table's, a
+  record's root), a mutator's record dropped, and a detach that loses its buffer, each of which a
+  verifier must catch; the determinism test of C.4; the stage gates at 300 seeds.
+- *WS-Z3r, the readings*, each against the base (main at 0.4.0) in the same rounds, at the build's
+  default (the count-up, the rule) and both executors, stage T's N_Y over {4, 16, 64} MiB:
+  - per counted sample: the pause number of D.1 and the share (D92), minor and full apart;
+  - **§34.4's baseline** at two layouts (D100): `tools/baseline_check.py`'s section re-measured on
+    the prototype, its categories, the two ratified numbers and D38's check, each row beside its
+    base's;
+  - **ADR-032 G.3's guard rows** at two layouts (`platform_costs --only interp`, `tx_costs --only
+    plain`, the reference suite, `family_costs --only scaling` at 1 and 15 workers, the attempt
+    rows), and G.2's `shapes` with A.8's young floor in place;
+  - **memory**: each zone's touched pages at their peak and the total, against the base's;
+  - the method cache's lookups per collection (the census's `lookups`), the minor collection's
+    serial steps (`gc-log`'s `ParLog`), the setup's and the requested full collections with and
+    without the old zone's pre-touch, and on the `serve` soak a row that collects when every worker
+    is idle (question 8).
+
+**D.5 The outcome's form, and the recommendation rule** (the review's M7). A statement per sample:
+what stage I and stage T each change in the pause number, the loop's longest pause, the share,
+§34.4's rows and memory, the adverse samples beside the counted ones. Then a recommendation, and the
+owner decides (D100: no pass mark). The criteria, per stage, against its base:
+
+- (i) *gain*: on at least one counted sample the share or the loop's longest pause improves by more
+  than that sample's run-to-run spread;
+- (ii) *harm*: on some counted sample a D92 number worsens beyond its spread;
+- (iii) *baseline*: every §34.4 row at both layouts lies within its layout range (ADR-026 A.1's
+  reshuffle) or better;
+- (iv) *correctness*: every check of D.4 passes, and no check of the release gate (D39's, which
+  bind already) fails where its base passes;
+- (v) *memory*: no counted sample's peak of touched pages lies more than a quarter above its base's
+  (a judgement, the owner's to change, question 15), and none passes the ceiling.
+
+| (iv) | (i) | (ii) | (iii) | (v) | The integrator's recommendation |
+|---|---|---|---|---|---|
+| fails | any | any | any | any | Leave it out |
+| holds | fails | any | any | any | Leave it out |
+| holds | holds | a worse number now fails D92 where the base passed | any | any | Leave it out |
+| holds | holds | worse, but within D92 | any | any | None: the trade stated per sample |
+| holds | holds | none | fails | any | None: the trade stated per row, the barrier's share tripled as the engine plan's illustration of a compiled mutator (D100's "impact") |
+| holds | holds | none | holds | fails | None: the memory stated per sample |
+| holds | holds | none | holds | holds | Build |
+
+The adverse samples, rung 3 and the `serve` soak, are reported beside and block nothing unless the
+owner says so (question 4). Said plainly: (i) is expected to hold on rung 11 (D.6), so the rule
+turns on (ii), (iii), (iv) and (v).
+
+**D.6 What the record lets one expect** (derived, labelled so; Z1 and Z3 decide).
+
+- *Rung 11*: each threshold collection loses the image's 12.4 MiB copy, most of a pause of about
+  1 ms at 15 threads; S's 128 requested collections stay full (C.3). What remains of a minor pause
+  is mostly the serial steps, the roots first (15 to 36 % of today's parallel pause is serial,
+  WS-P8.5), so E.2's trigger is likely to fire. Every program already passes D92 (WS-P8.2), so the
+  statement will be about the share and the processor time.
+- *Rung 10*: 36 million words of old garbage over the loop (2 000 000 replaced `Array`s of 18 words)
+  against the old zone's floor B ≥ L of 19.4, 72.5 and 143.3 million words: at least one full
+  collection in the loop at 128 MiB, none at 512 MiB and 1 GiB, the rest minor collections of the
+  young survivors (about 12 % of the words carved, 18 of 148) and one record an iteration. The
+  loop's own longest pause falls; the pause number of D.1 at 512 MiB and 1 GiB is the full
+  collection the sample requests after its loop. In stage T the setup's requested collection
+  tenures the retained heap into one old semispace while the other has held only the image, so the
+  request after the loop copies the whole heap into pages no copy has touched: **with the old
+  zone's pre-touch (A.8) the number stays the whole copy's, 38.4 ms at 1 GiB and 15 threads; without
+  it, it rises to the first-touch reading, 45.8 to 74.0 ms on the prototype (WS-P8.5; ADR-032 F item
+  3), past 50 ms.** Zoning lowers the share and the processor time, not the counted pause. In stage
+  I the retained heap stays young and every minor collection copies it, as today's collections do.
+- *Rung 3 and caches*: objects that live longer than two minor intervals are tenured and die old;
+  the full collections remain and the barrier comes on top. This is zoning's adverse case.
+
+### E. Parallelism and compaction (item 5)
+
+**E.1 Parallel scavenging with ADR-032's job** (A.5): taken. Z3 reads minor pauses at the default
+count and at `--gc-threads 1`, the threads each minor collection took, and the serial share per
+step.
+
+**E.2 Roots traced per worker** (ADR-032 A.5: "later, on a reading"): not built in Z3. The trigger,
+fixed now: if the roots step is more than a third of the median minor pause on a counted sample at
+15 workers (`gc-log`), the zoning build carries per-worker roots, each stopped worker tracing its
+own lent roots with the weak policy's reports and the ephemeron roots' naming kept per thread and
+merged. On rung 11 the trigger is likely to fire (D.6: what remains of a minor pause there is mostly
+serial).
+
+**E.3 The old zone: the copy, kept.** It needs twice the old zone's live words while it copies; on
+the counted samples the largest old zone is about 1.1 GiB (rung 10 at 1 GiB) against a release
+machine ceiling of 32 GiB (ADR-032 E.8). Sliding compaction (a mark bitmap, offsets by prefix sums;
+no second space, the layout the same at any thread count) is designed only when a counted sample's
+old zone reaches a quarter of the ceiling (question 7). Z3 reads the old zone's live words and
+memory per sample.
+
+**E.4 Parallel marking as the common base**: not in this round. It is the base of sliding
+compaction (E.3) and of a concurrent marker (E.5), and is designed when either's trigger fires.
+
+**E.5 Concurrency, and a concurrent compactor last, only on a reading.** Parked by D93 with ADR-030,
+ADR-030A and ADR-031's readings, reopened "if heaps grow well beyond the counted ones or the numbers
+tighten". Under zones only full collections would need it, and the site's pre-write half (B.6) is
+its barrier's place. The reading that makes D93's condition a number, the largest live heap whose
+full copy stays under 50 ms at the count-up's knee on each machine, comes from ADR-032 G.1's `heap`
+rows at the knee; the integrator adds it to WS-P9.2's brief (the amendment to ADR-032 H below). A
+concurrent compactor's load barrier (ADR-030A I: +0.069 to +0.147 ns on every physical access, +4.9
+ns translated) comes after a marker and only on its own reading.
+
+**E.6 What zoning does to compaction.** The young zone compacts by copying at every minor
+collection; the old zone compacts at full collections, which are rarer as tenured garbage is; so
+the cost of compaction moves to where the old zone's growth puts it, and the case for a concurrent
+compactor recedes further.
+
+### F. The order, the slices and the machines (item 6)
+
+The round starts after release 0.4.0 (WS-P9.1, WS-P9.2, WS-H of ADR-032 H) and ends before J0
+(D99). WS-Z0 ships, in the first release after 0.4.0; everything else is measuring builds, a spike
+and a branch. About L in all (S, M, S, M to L, M, M and S).
+
+| Slice | What | Size | After | Machines |
+|---|---|---|---|---|
+| WS-Z0 | The store site, a no-op (B.8): the census's hook moved into it, `barrier-verify` and its test in `scripts/check.sh`, the shipped text compared with its base | S | 0.4.0 | Release machine |
+| WS-Z1 | Counts (D.2): the nursery knob, the survival count, the image's share, old-to-young stores and their holders, buffers and overflows, old weak objects and ephemerons, floating garbage, the `serve` driver; J.3's hand counts. It needs no site: the census's hooks count today | M | 0.4.0 | Release machine, untimed |
+| WS-Z2 | The spike rows (D.3) | S | 0.4.0 | Release machine (one hold); the owner's Windows or Linux machine (x86-64), about an hour, told a day ahead |
+| WS-Z3a | The zones and stage I on a branch (D.4), with D.4's verifiers | M to L | WS-Z0; either of WS-Z1's thresholds met | Release machine |
+| WS-Z3b | Stage T on the same branch | M | WS-Z3a; WS-Z1's stage-T threshold met | Release machine |
+| WS-Z3r | Z3's readings (D.4), in holds: stage I's where its threshold was met, stage T's where its was | M | WS-Z3a; WS-Z3b for stage T | Release machine |
+| WS-Z4 | The outcome (D.5): statements per sample, the recommendation, this record's notes | S | WS-Z1 to WS-Z3r | none |
+
+**The owner decides** after WS-Z4 (a decision row). Should zoning be built, its build is a set of
+slices this record's amendment plans then (the zones on Windows' reservation arm and under
+`--zeroed-semispaces`, the `PointerBody` hardening, per-worker roots if E.2 fires, the verifiers of
+D.4 as gates, the documents and the gates; about L); J0 follows its release. Should it not, the
+no-op site stays (D101) and J0 follows WS-Z4. The engine plan's sections 5 and 6 are amended to
+this order in this record's branch.
+
+## Consequences
+
+- Before the owner's decision, the shipped runtime changes by one thing, in the first release after
+  0.4.0: the store site, compiled to nothing, and a test in `scripts/check.sh` that no store
+  bypasses it. J0 has the contract it compiles.
+- The owner gets per-sample statements of what an image zone and a young zone change, with their
+  cost on §34.4's baseline and in memory, before any compiler bakes a barrier in; the counted pause
+  number is expected to stay the full copy's with the old zone's pre-touch, and to rise past 50 ms
+  on rung 10 without it (D.6); the share and the processor time to fall.
+- Requested collections stay full; image garbage, tenured garbage and old weak referents wait for
+  a full collection (C.2, C.3), within ADR-023 A.4.
+- Open attempts never tenure: their survivors are copied at minor collections while open, at a
+  young budget no smaller than their words (A.8).
+- No header bit, no image format or layout version change; `SPACE_STRIDE` unchanged, two more
+  strides of numbering used.
+- The concurrent collector stays parked; parallel marking and sliding compaction wait for
+  triggers fixed here (E.3, E.4).
+- The JIT's design round waits for this round, about L before J0, and for a build of about L if the
+  outcome is "build".
+
+## Amendments to earlier records (applied by the slices named)
+
+- **[The engine plan](../engine-plan.md)**: sections 5 and 6, the order 0.4.0, then this round,
+  then J0, R1P and the zoning round as steps, J0's input; its header, section 1's A5 sentence and
+  section 3's obligations brought in line (this record's branch, 2026-11-13).
+- **ADR-032**: A.1's row "Stores and loads … no collector barrier" becomes "the store site, a no-op
+  (ADR-033 B.8)" (WS-Z0); G.2's and G.3's rows are read again by WS-Z3r (a note there, WS-Z3r); H:
+  WS-P9.2 also reads, at the count-up's knee on each machine, the largest live heap whose full copy
+  stays under 50 ms (E.5), which the integrator adds to WS-P9.2's brief. Should zoning be built:
+  A.5's thread count per kind of collection, C.1 with minor and full collections and tenuring, E per
+  zone (A.8), E.3's give-back and F item 3's pre-touch per zone, F item 2's flush per zone (the
+  build).
+- **ADR-031**: K row 4 gains WS-Z2's rows and K row 2's census WS-Z1's lines (notes, WS-Z1 and
+  WS-Z2); an outcome note after the owner's decision (the integrator).
+- **ADR-030A**: F.1's physical layer is where this record's site sits, the three `SharedHeap`
+  accessors; F.1's shadowing `Heap::set_slot` is not taken, the buffer reached through a
+  thread-local instead (B.4); T's reference store is B.9's (a note, WS-Z0); status unchanged
+  (parked, D93).
+- **ADR-030**: S item 2 (the store test) superseded for stores by B, its item 6 (references in
+  compiled code are roots) taken by B.9 (a note, WS-Z0; parked).
+- Should zoning be built, by its slices: **ADR-001**'s notes of the semispaces (the zones'
+  numbering and reservations, A.2, A.8; no header change); **ADR-011** A.2 (the shared heap's
+  spaces, the record buffers in the worker's slot); **ADR-018** G.4 (the operation cache flushed per
+  zone, A.6); **ADR-019** C (labelled objects never tenured, C.1); **ADR-023** D.1 and D.3 (minor
+  collections, C.2); **ADR-005**'s note that an image is the old zone's chunks (format 1 unchanged);
+  **ADR-022** J row 5 (the census at full collections, C.5); **ADR-027** B.2 (`--zeroed-semispaces`
+  keeps one zone, A.8); `docs/architecture.md`, `docs/development.md` (`MANYTALK_GC_STRESS_MINOR`),
+  `README.md` and `CHANGELOG.md` with each slice.
+
+## Open questions (the owner's; defaults apply until decided)
+
+Questions 1 to 3 are decided: zoning measured before the JIT (D99), the store barrier's contract
+before J1 (D101), no target and no tolerance but the impact on §34.4's baseline reported (D100).
+
+4. **Do rung 3's sliding window and a `serve` soak count?** (D.1). *Recommended*: both are read and
+   reported beside the counted samples in WS-Z4's statements, as zoning's adverse and its
+   long-running cases, and block no recommendation (D.5) unless the owner says so here; D92's
+   counted set is unchanged.
+5. **May image garbage wait for a full collection, and what triggers one?** (A.3, C.2).
+   *Recommended: yes*; the triggers of A.3: the old zone's threshold at a minor collection's end, a
+   requested collection, an image save, the tag budget near its end, a remembered set's overflow,
+   and a request a minor collection leaves unfit before `OutOfMemory`.
+6. **Are an open attempt's objects never tenured?** (A.4, C.1). *Recommended: yes*: discard,
+   `Attempt::owns` and the label's chunks stay in the young zone, at the price of copying a long
+   attempt's survivors at minor collections spaced by B_Y (A.8), which G.2's `shapes` row reads.
+7. **The old zone: the copy or sliding compaction?** (E.3). *Recommended: the copy*, built and
+   deterministic by accounting; sliding compaction designed only when a counted sample's old zone
+   reaches a quarter of the ceiling.
+8. **Collect when every worker is idle?** (A.9, D.4). *Recommended*: not by default; WS-Z3r reads it
+   on the `serve` soak under the parallel executor (it reads time, so never under the reference
+   executor), and WS-Z4 states it.
+9. **Requested collections stay full?** (C.3). *Recommended: yes*, so that ADR-023's tests and
+   `collectGarbage` keep their meaning; S's share moves little under zones.
+10. **One old zone for the image and the tenured objects?** (A.1). *Recommended: yes*: one filter,
+    one remembered set; a separate image zone (VisualWorks' perm) only when an application's image
+    is large enough that its full copy matters, in a later record.
+11. **Tenure at the second survival by address?** (A.4). *Recommended: yes*, the first survival
+    read as a row; no age bits in the header.
+12. **WS-Z0 in the first release after 0.4.0, its test in `scripts/check.sh`?** (B.8). *Recommended:
+    yes*: it ships nothing that executes and fixes the site J0 compiles; should the test's minutes
+    not fit `scripts/check.sh`, it moves to the release gate.
+13. **Z3 read on the release machine alone, x86-64 only for Z2's rows?** (D.3, D.4). *Recommended:
+    yes* (D39 binds the release machine); a build, if decided, carries Windows and its gates.
+14. **The record**: two words for a holder of more than 256 slots, one otherwise, a one-entry filter
+    against repeats, a pool of four buffers a worker, other duplicates removed by the collection, no
+    header bit, the buffer reached through a thread-local (B.4). *Recommended: yes*; Z1 counts the
+    duplicates and the overflows, Z2 prices the records with the thread-local's lookup.
+15. **The round's thresholds** (D.1: half the copied words for stage I, 20 % surviving twice at 16
+    MiB for stage T) **and the recommendation rule** (D.5: its table of every combination, the
+    memory clause of a quarter above the base's peak). *Recommended: as written*, each a judgement
+    the owner may change before Z1's numbers exist.
+
+## Review findings and their resolution (2026-11-13)
+
+An independent review of 878c1bf0 found 1 blocking, 7 major, 13 minor findings and 8 nits. Each was
+checked against the code before it was acted on; none is rejected. The integrator ruled on B1, M1,
+M2, M3, M5, M7, m6 and m12 (2026-11-13), and the resolutions follow those rulings. The papers'
+quotations, which the review could not check, were read against both papers by this record's author.
+A re-check of dba6f257 (2026-11-13) found 1 major, 3 minor findings and 3 nits, resolved in the last
+five rows, "re-check (2026-11-13)".
+
+| Finding | Checked | What was done, and where |
+|---|---|---|
+| B1, the collector's own records | Confirmed: `process_weak` writes forwarded referents after the scan, the fixpoint settles ephemerons, `settle_symbols` rewrites the old `SYMBOLS` array (`gc.rs`, `ephemeron.rs`) | B.4's postcondition: every old slot into the young zone has a record when the stop ends, with its six writers, each recording into its copying thread's list; D.4: a remembered-set verifier at each minor collection's start, a heap verifier after it, ADR-032 G.4's oracle extended to minor collections, a seeded defect per writer, all also the build's gates (the integrator's ruling 1) |
+| M1, rung 10's counted pause | Confirmed: G.1's rule read literally takes the loop's minor pauses; ADR-032 F item 3's first touch, 45.8 to 74.0 ms | D.1 fixes the pause number before any reading: the longest loop collection of either kind and, without a full one in the loop, also the full collection requested after it, the larger; A.8 carries F item 3's pre-touch and E.3's give-back per zone, with their memory; D.6 and the Consequences tell the owner that without the old zone's pre-touch rung 10's number rises to the first-touch reading, past 50 ms |
+| M2, the fixed young budget and open attempts | Confirmed: labelled objects never tenure | A.8: B_Y = max(N_Y, U), U the labelled words the last collection copied, an exact count; C.1, D.4 (`shapes` read with it), the Consequences |
+| M3, B.6's exemption | Confirmed: ADR-030A E.3 colours by capture, not by zone | B.6: the pre-write half for every holder while the flag is set; any exemption is a marker's own design with its condition; B.9 |
+| M4, `barrier-verify` fails on main | Confirmed: `OrecAt::Inline`'s store and exchange write a binding's or cell's oop slot (`shared.rs`), `release_range_unchanged` (`tm.rs`); a debug build's allocator panics in a `NoAllocZone` (`no_alloc.rs`) | B.8: only a change of two non-references is exempt; a log of 2²⁰ records a worker allocated at attach, an overflowed interval fails the test; a seeded reference store through `PointerBody::slots`; B.1's row says so |
+| M5, the site never has the worker's handle | Confirmed: the three accessors are `SharedHeap`'s, `Heap` dereferences to it (`lib.rs`), `write_back` and `write_in_place` take `&SharedHeap` (`tm.rs`) | B.2, B.4: the thread-local chosen and argued against F.1's shadowing; B.7 for compiled code; D.3: Z2 prices the record with the lookup on arm64 and x86-64; the ADR-030A amendment corrected (the integrator's ruling 5) |
+| M6, draining and detach | Confirmed: the leader reaches `WorkerSlot`s; `WorkerSlot::detach` (`handshake.rs`) | B.4: the buffer lives in the `WorkerSlot`; a detach hands its partial buffer to the stack; the leader drains parked and idle workers' slots directly in the stop, so they need no hand-in; the thread-local names its heap, another's counts as none; D.4: a GC-stress case that detaches mid-interval |
+| M7, the recommendation rule | Confirmed | D.5: every combination classified in a table before Z1, a memory clause (v), the adverse samples reported beside and blocking nothing unless the owner says so (question 4), (i) said to be expected on rung 11 (the integrator's ruling 8) |
+| m1, no survival count | Confirmed: `Birth` holds `pid`, `op`, `young` (`gc_census.rs`) | D.2: WS-Z1 adds the count; the store lines split by survivals, which "old" each stage uses |
+| m2, initialising stores | Confirmed from `RESULTS.md` (WS-P8.0d) | B.10 recomputed with them: 0.03 % (T1) to 0.22 % (T3) inline, T4 about 0.32 % in all, about 1 % under the ×3 illustration; the upper bound said to hold at today's spacing only |
+| m3, the caches and the class table | Confirmed: `Interpreter::trace` empties both caches, `Roots::trace` has no kind | A.6: the operation cache beside the method cache, the class table among the roots, the kind told to root holders; C.5; ADR-018 G.4 in the amendments |
+| m4, "into the old to-space" | Confirmed | A.3, A.4, A.5: appended above the old zone's active top; no flip in a minor collection |
+| m5, what J0 takes | Confirmed: an allocation is a GC point (`alloc.rs`) | B.9: "no GC point", the elision tied to young allocation, code's references and inline caches as roots, constants per heap |
+| m6, the range form's reading | Ruled by the integrator (6) | B.5: the integrator's reading of D101, not an owner question |
+| m7, reservations | Confirmed: `--zeroed-semispaces` commits each semispace whole (ADR-027 B.2) | A.8: reservations per zone and stage, one zone under `--zeroed-semispaces`, `--heap-fixed` counting both zones, the headroom rule; A.3's trigger row; ADR-027 B.2 in the amendments |
+| m8, the old zone's A | Confirmed | A.8: the words tenured, counted by the copy, never the top |
+| m9, duplicates and the pool | Confirmed | B.4: a one-entry filter, a pool of four, a lock-free stack; D.2 counts overflows; D.3 a row on repeated stores |
+| m10, more ages | Confirmed: `Chunk { attempt, discarded }` | A.4: an age per copy chunk named, not proposed |
+| m11, the thresholds | Accepted | D.1: one line of reasoning each |
+| m12, slices and order | Confirmed | F: WS-Z0 in the first release after 0.4.0, WS-Z1 and WS-Z2 after 0.4.0 alone, the x86-64 machine as the owner's Windows or Linux machine, about L in all, WS-Z3a built when either threshold is met; E.5's request in the ADR-032 H amendment; the engine plan's RZ row L (the integrator's ruling 7) |
+| m13, the test's cost | Accepted | B.8: N = 10 000, about 1 000 collections, one to two minutes a run (derived), the release gate as fallback; question 12 |
+| n1 | Confirmed (`barrier.rs`) | B.1's row |
+| n2 | Confirmed (`debug_assert!`) | C.6 |
+| n3 | Confirmed (0.56 %) | Context: 0.5 % (T1) and 0.6 % (T3) |
+| n4 | Confirmed | A.1: no collection the program meets tenures in stage I; the save does |
+| n5 | Confirmed | A.2: the placement feature places a pair's words, its numbering untouched |
+| n6 | Confirmed | The engine plan's header, section 1's A5 sentence and section 3's obligations |
+| n7 | Accepted | B.8: the site takes no argument that needs a load; the Windows arm's identity argued from its source and read by its gate |
+| n8 | Accepted | D.6 and E.2: E.2's trigger likely to fire on rung 11 |
+| N1, re-check (2026-11-13): the thread-local set in `attach` | Confirmed: `attach` registers the attaching thread "until the handle moves" (`lib.rs`), the session's thread attaches workers 1 to n − 1 and moves them (`session.rs`), `load_configured` attaches worker 0 (`image.rs`), `register_idle_thread` runs on the using thread (`executor.rs`, `session.rs`) | B.4: the thread-local set only in `register_idle_thread`, never in `attach`; the `WorkerSlot` records the registered thread and the out-of-line path compares it, a mismatch setting the overflow flag; a test that attaches two handles on one thread and moves one |
+| N2, re-check (2026-11-13): headroom counted the untenurable words | Confirmed | A.8: the possible tenure less the words in chunks an open attempt labels at the minor collection's start, from the chunk table; not U itself, since a commit since then relabels chunks (`commit_attempt`) and their words tenure |
+| N3, re-check (2026-11-13): stage T's young reservation | Confirmed | A.8: both zones reserve as today's heap does in stage T, the ceiling a semispace; address space only, a refused default halved as E.9 does |
+| N4, re-check (2026-11-13): `--heap-fixed` in stage T | Confirmed | A.8: SIZE less B_Y |
+| Nits, re-check (2026-11-13) | Confirmed | C.4: B_Y; question 6: minor collections spaced by B_Y; A.8: U from the last collection of either kind |
