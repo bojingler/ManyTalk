@@ -1,11 +1,13 @@
 # ADR-033: Zoning before the JIT: an old zone the image seeds and a young zone with tenuring, read in an evidence round of ADR-031's form; the store barrier's contract fixed now and shipped as a no-op
 
-Status: Proposed (2026-11-13; defaults apply until the owner decides; reviewed and revised the same
-day, the findings and their resolution at the end). Written by the owner's decisions D99, D100 and
-D101, taken on a review of two papers (VisualWorks' memory management and arXiv 2512.23768).
-Documents only; no code changed. Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29,
-§29.1, §34.4. ADR-001, -005, -011, -015, -019, -020, -022, -023, -030, -030A, -031, -032; roadmap
-decisions D82, D86, D92 to D101; [the engine plan](../engine-plan.md).
+Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
+at the end; its questions decided by the owner the same day, D102, but question 8, which stays open
+with its default, and D.5's memory clause, pending; amended to match, "Owner decisions (D102,
+2026-11-13)" at the end). Written by the owner's decisions D99, D100 and D101, taken on a review of
+two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
+Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
+-015, -019, -020, -022, -023, -030, -030A, -031, -032; roadmap decisions D82, D86, D92 to D101; [the
+engine plan](../engine-plan.md).
 
 ## Context
 
@@ -82,10 +84,10 @@ determinism forbids (ADR-032 C.1; C.4 below).
   shift.
 
 **What this record is.** A design and an evidence round, in the form of ADR-031 (a ladder of
-readings, statuses and thresholds fixed before any number, outcomes as statements per sample), for
-D99's zones; the store barrier's contract of D101 in full; and the order before J0. Nothing here
-adds a zone to the shipped runtime: only the store site, as a no-op (B.8), ships before the owner's
-decision.
+readings, statuses and definitions fixed before any number, outcomes as statements per sample; since
+D102 decided on break-evens in MiB copied, with no threshold), for D99's zones; the store barrier's
+contract of D101 in full; and the order before J0. Nothing here adds a zone to the shipped runtime:
+only the store site, as a no-op (B.8), ships before the owner's decision.
 
 ## Decision
 
@@ -258,7 +260,7 @@ body apart would change ADR-001's layout; a dead large object costs a copying co
 large survivor is copied at its first and second survival like any other, Z1 counts the young
 survivors' words in objects over 64 Ki words, and allocating such objects old is a later choice by
 that count. No fixed space (M10's native integration; H0's PINNED bit exists). No object table. No
-collection in the idle loop by default (question 8).
+collection in the idle loop by default (question 8, open).
 
 ### B. The store barrier's contract (item 2; D101)
 
@@ -499,12 +501,62 @@ allows the delay: "When, and whether, a given collection clears it is not promis
 - *The symbol table* is weak at full collections only (A.6); its diagnostics count Symbols dropped
   there.
 
-**C.3 Requested collections stay full** (question 9). `RuntimeDiagnostics collectGarbage`, the
-test runner's collection, the actor table's (ADR-023 D.4), GC stress and the save are full
-collections, so ADR-023's tests, the runner and `collectGarbage`'s meaning stay as they are. The
-price: the suite's 128 requested collections of its 147 (WS-P8.0d) copy the image as today; S's
-own pause share moves little under zones, and D's statements say so. GC stress gains a minor form
-(`MANYTALK_GC_STRESS_MINOR`) so that the tests exercise both kinds.
+**C.3 Requested collections: full by default, and the stages an application may request**
+(amended 2026-11-13 by D102, question 9; the owner: "the default should stay a full collection.
+However, we may also want to expose other collection stages if they can be called safely. This may
+help application designers to mitigate pauses in critical workflows.").
+
+- *The default stays a full collection.* `RuntimeDiagnostics collectGarbage`, the test runner's
+  collection, the actor table's (ADR-023 D.4), GC stress and the save are full collections, so
+  ADR-023's tests, the runner and `collectGarbage`'s meaning stay as they are. The price: the
+  suite's 128 requested collections of its 147 (WS-P8.0d) copy the image as today, and S's own
+  pause share moves little under zones. GC stress gains a minor form (`MANYTALK_GC_STRESS_MINOR`)
+  so that the tests exercise both kinds.
+- *What "safely" means here*: a request breaks no invariant of A to C, keeps ADR-023 A.4's contract
+  for weak references and ephemerons, never tenures an open attempt's object, and is an exact
+  collection point under the reference executor. Two stages qualify:
+  - **A young collection**: a minor collection (A.3) at the request. Its pause is the young zone's
+    survivors and the records; afterwards the young zone holds only what it copied, so the next
+    minor collection falls a whole young budget (B_Y, A.8) later. An application calls it before a
+    latency-critical phase, so that no minor collection falls early in it.
+  - **A full collection**: today's `collectGarbage`. Called before a critical phase it also puts
+    the next full collection a whole old budget away.
+- *Not a stage*: a collection of the old zone alone. It would have to trace the whole young zone as
+  its roots (no record names a young object's references into the old zone), so it saves nothing on
+  a full collection in stage T, and in stage I the young zone is most of the heap.
+- *A candidate, read before it is offered*: **a young collection that tenures every survivor no
+  open attempt labels**, as a full collection does in stage T (A.4). It leaves nothing in the young
+  zone that a later minor collection would copy again, at the price of MiB tenured early. Z3
+  exposes it on its branch only; the owner decides on Z3r's reading whether it ships. Sliding
+  compaction's own request, if any, is ADR-034's (E.3).
+- *The selectors* (D6: standard Smalltalk, no new syntax): class-side methods of
+  `RuntimeDiagnostics`, the class that answers `collectGarbage` today
+  (`corpus/System/RuntimeDiagnostics.class.st`): **`collectYoungGarbage`** beside `collectGarbage`,
+  and on Z3's branch the candidate, `collectYoungGarbageTenuring`. Each answers the number of
+  collections so far, as `collectGarbage` does, and is a primitive of `collectGarbage`'s row in
+  `corpus/PRIMITIVES.md`: it never fails, its effect category is *diagnostics*. With one zone
+  (zoning not built, or under `--zeroed-semispaces`, A.8) the whole heap is young and
+  `collectYoungGarbage` runs a full collection, so code that calls it runs on every build.
+- *Who may call them*: whoever may call `collectGarbage` today. The *diagnostics* category names no
+  capability the caller must hold; any process may send them.
+- *What each settles*:
+
+  | Stage | Weak references and ephemerons | Symbol table | Also |
+  |---|---|---|---|
+  | Young collection | Young referents and young keys; an old weak object's or ephemeron's young referents through its records (C.2); old referents wait for a full collection | Neither weak nor compacted: young Symbols held (A.6) | No tag census; an idle actor whose reference is old waits; the method and operation caches flushed in part (A.6) |
+  | Full collection | All, as today | Weak and compacted, as today | The tag census when the hooks ask; the caches emptied whole |
+
+- *Inside an open attempt*: a diagnostic primitive runs inside an attempt and is not rolled back
+  (`TxClass::Diagnostic`, `mt-interp`'s `primitives/mod.rs`), as `collectGarbage` does today. Each
+  stage keeps the attempt's labelled objects young and its logs as roots (C.1); the candidate
+  tenures no labelled object either. Under a Level 0 form a diagnostic primitive is a guard, as
+  today.
+- *Under the reference executor*: the request is an exact collection point, the step that sends it;
+  its kind is the selector's, so the sequence of collections and their kinds stays per seed (C.4),
+  and the young budget restarts from the request.
+- *What Z3 exposes, so that the stages are read*: the branch adds `collectYoungGarbage` and the
+  candidate; `gc-log` records each request's stage; Z3r reads, per counted sample, each stage's
+  pause when requested before the sample's loop and how far it moves the loop's first collection.
 
 **C.4 Determinism** (ADR-032 C.1). Minor collections fall at exact counts of the words carved (the
 young from-space's top less the last copy's): B_Y in stage T, E's budget in stage I, under E.7's
@@ -540,14 +592,14 @@ Debugger edit and restart touch frames, not zones.
 
 ### D. The evidence round (item 4; ADR-031's form)
 
-**D.1 Fixed now, before any number** (ADR-031 L.1, L.2).
+**D.1 Fixed now, before any number** (ADR-031 L.1, L.2; amended 2026-11-13 by D102, question 15).
 
 - *The counted samples*: D92's, rung 11's eight programs and rung 10's three heaps, their status
   recorded. *Read and reported beside them*, blocking nothing unless the owner says so (question
-  4): rung 3's sliding window (1 024 B, windows of 1, 8 and 32 MiB, WS-P8.0b), the medium-lifetime
-  sample, and a `serve` soak (`manytalk serve` on a throw-away port, its tool-session requests,
-  browse, evaluate and compile as the web tools' tests make them, replayed by a driver for ten
-  minutes with sessions kept open; the driver is WS-Z1's, size S).
+  4, decided): rung 3's sliding window (1 024 B, windows of 1, 8 and 32 MiB, WS-P8.0b), the
+  medium-lifetime sample, and a `serve` soak (`manytalk serve` on a throw-away port, its
+  tool-session requests, browse, evaluate and compile as the web tools' tests make them, replayed by
+  a driver for ten minutes with sessions kept open; the driver is WS-Z1's, size S).
 - *The definitions*: WS-P8.2's and ADR-032 G.1's for the share. **The pause number of a counted
   sample** (fixed here, the review's M1): the longest of the loop's collections of either kind;
   where the loop had no full collection, also the full collection the sample requests after its
@@ -555,50 +607,76 @@ Debugger edit and restart touch frames, not zones.
   number by pushing its full collection past its loop, as D94's question 14 already refuses for a
   pass by the run's length. Each table shows minor and full collections apart: their counts, the
   loop's longest minor pause, the longest full pause, the requested one after the loop.
-- *The thresholds that move the round on* (the integrator's, the owner's to change, question 15):
-  - **Stage I** is read if on at least one counted sample the image's words are at least half the
-    words copied at the median collection under the build's default (Z1). Stage I's whole gain is
-    the image's share of each copy; below half, the image zone saves less than the rest of the copy
-    costs, and its barrier comes on top.
-  - **Stage T** is read if on at least one counted sample the words surviving their second
-    collection at N_Y = 16 MiB are at most 20 % of the words carved, at the median interval (Z1).
-    Above a fifth, every minor collection copies, twice, a large part of what it collects, and the
-    words tenured approach what today's whole collections copy; VisualWorks' note claims more than
-    95 % die young, so 20 % is four times its survivors and generous.
-  - WS-Z3a's machinery (the zones, the site engaged, minor and full collections) is built when
-    either threshold is met, since stage T needs it; stage I's readings are taken only when its own
-    threshold is. Neither met: the round ends after Z1 and Z2, nothing but the no-op site ships,
-    and the outcome recommends leaving zoning out.
+- **Zoning is stated and decided in MiB copied, not in objects** (D102): every count below is taken
+  in words and stated in MiB.
+- **No threshold is fixed before the readings** (D102). The decision is taken on two break-evens
+  per counted sample, each stated beside its measured value:
+  - **Stage I's break-even**, s_I\*: the image's share of the MiB each collection copies at which
+    the MiB stage I saves equals the MiB it adds. *Saved*: the image's MiB at every collection that
+    would be a minor one, that is every collection today's build makes but the requested ones,
+    which stay full (C.3). *Added*: the full collections stage I makes beyond today's requested ones
+    (those a remembered set's overflow forces, A.3), at their MiB; the barrier's time (the stores
+    through the accessors, the records and the hand-ins, each at Z2's cost) converted into MiB at
+    the measured copy rate R; and the slots the records make a minor collection read, counted as
+    MiB copied (an upper bound). So s_I\* is the MiB added over the MiB copied at the collections
+    that would be minor; the measured value s_I is the image's MiB over the same.
+  - **Stage T's break-even**, q\*: the share of first-survival MiB that **would survive a second
+    time** (the owner's words; question 11's tenure at the second survival) at which zoning copies
+    as many MiB as today's single space does on the same sample. *Zoning's copies*, at B_Y's spacing
+    (A.8): the minor collections' first survivors F; the MiB tenured, q · F; the old zone's full
+    collections, at E's floor L_O ÷ B_O MiB of full copy for each MiB tenured, with L_O the old
+    zone's live MiB and B_O its budget by E's rule, replayed over the sample's measured sequence of
+    tenured and surviving MiB; the open attempts' MiB copied again, U; the requested collections as
+    today; the barrier's time and the records converted as for stage I. *Today's copies*, C: the MiB
+    the build's single space copies on the same sample outside its requested collections. So q\*
+    solves F + q · F · (1 + L_O ÷ B_O) + U + (the barrier and the records in MiB) = C; the measured
+    value q is the MiB that survive a second time over F.
+  - *Measured, never modelled* (ADR-029's lesson): every quantity is a count from Z1 (MiB copied,
+    the image's MiB, F, the second survivals, U, the old zone's live MiB at each collection, the
+    stores through the accessors, records, buffers and overflows), a time from Z2 (ns a store, a
+    record, a hand-in), the copy rate R from WS-P9.1's counted reading of the build (the sample's
+    MiB copied over its seconds in pauses, at the same executor and threads), or exact arithmetic on
+    them; E's rule replayed over a measured sequence is such arithmetic. No constant is fitted.
+  - *No gate*: after Z1 and Z2 the integrator brings each counted sample's two break-evens with
+    their measured values, the adverse samples' beside them, to the owner, who decides on these
+    metrics whether Z3's prototypes are built: stage I, stage T, both or neither (a decision row).
+    Neither: the round ends, and nothing but the no-op site ships.
 - *The method*: ADR-031 J.4's (the measuring lock, the quiet-window protocol, medians of five, two
   layouts where builds are compared, each binary from a `git archive` with its SHA-256).
 
-**D.2 Z1: counts in measuring builds** (slice WS-Z1, size M, untimed, release machine). In
-`gc-log` and `gc-census`, never shipped:
+**D.2 Z1: counts in measuring builds** (slice WS-Z1, size M, untimed, release machine; amended
+2026-11-13 by D102). In `gc-log` and `gc-census`, never shipped; every count in words, stated in
+MiB:
 
 - *A nursery's spacing without a nursery*: a measuring knob that places collections every N_Y words
   carved, whatever the live words, so that today's whole-heap collections fall where a young
   zone's minor collections would; N_Y ∈ {4, 16, 64} MiB (a judgement: a quarter of, equal to and
-  four times the release machine's largest cache, 16 MiB as `Topology::cache_bytes` reads it).
+  four times the release machine's largest cache, 16 MiB as `Topology::cache_bytes` reads it). Each
+  break-even of D.1 is stated per N_Y.
 - *A survival count* (the review's m1): the census's birth record (`Birth`, `gc_census.rs`) holds
   the allocating process, the step and one bit, `young`, which `collection_ends` clears; WS-Z1 adds
   the collections an object has survived, kept by the copy as it moves the record. The store lines
   are then split by the holder's survivals, 0, 1, and 2 or more, the image's objects counted as 2
   or more: stage I's "old" is the image's, stage T's the image's and every object that survived
   twice.
-- *Per collection*: the words copied from above the last copy's top over the words carved since
-  (young survival at the first survival); the words that survive a second time over the same
-  (stage T's rule); the image's share of the words copied (the census's `before` allocator, objects
-  without a birth record); the words a minor collection would tenure; the young survivors' words in
-  objects over 64 Ki words (A.9).
-- *Per interval*: stores of a young value into an old holder by both meanings of "old", their
-  distinct holders and slots after the one-entry filter of B.4 (the remembered set's size and its
-  duplicates), the buffers they would fill and the pools of four they would overflow, and per
-  second of the mutator's own time; such stores by a thread with no worker's buffer (B.4); old weak
-  objects and ephemerons with young referents at each collection; and the young words a minor
-  collection would keep only because it counts every old object reached (a second trace with every
-  old object as a root, against the whole collection's): its floating garbage.
+- *Per collection*: the MiB copied, under the build's default (C, and its requested collections
+  apart) and under the knob; the image's MiB among them (the census's `before` allocator, objects
+  without a birth record); the MiB copied from above the last copy's top (F, the first survivals)
+  and the MiB that survive a second time (q's numerator); the old zone's live MiB, the image's and
+  the twice-survived objects' (L_O's sequence); the MiB of objects an open attempt labels (U); the
+  young survivors' MiB in objects over 64 Ki words (A.9).
+- *Per interval*: the stores through the accessors, the initialising ones among them; stores of a
+  young value into an old holder by both meanings of "old", their distinct holders and slots after
+  the one-entry filter of B.4 (the remembered set's size and its duplicates), the slots they would
+  make a minor collection read, the buffers they would fill and hand in and the pools of four they
+  would overflow, and per second of the mutator's own time; such stores by a thread with no
+  worker's buffer (B.4); old weak objects and ephemerons with young referents at each collection;
+  and the young MiB a minor collection would keep only because it counts every old object reached
+  (a second trace with every old object as a root, against the whole collection's): its floating
+  garbage.
 - *On*: the counted samples, rung 3 and the `serve` soak, at the reference executor and 15 workers,
-  N_Y's three sizes. The census's J.3 test gains each new line, counted by hand first.
+  N_Y's three sizes. The census's J.3 test gains each new line, counted by hand first. WS-Z1's notes
+  state D.1's break-evens and measured values with Z2's costs, once both exist.
 
 **D.3 Z2: the barrier's spike rows** (slice WS-Z2, size S). In `spikes/gc-barrier`, its form (tight
 loops, `black_box`, layouts L0 and L1, medians of five): the **generational filter** (B.3's two
@@ -617,8 +695,8 @@ machine, told a day ahead, about an hour, binaries built there from the archive)
 the readings WS-Z3r, size M; release machine; Windows compiles with zoning off).
 
 - *WS-Z3a, the zones and stage I*: A.2's numbering, the site engaged (B.3, B.4), minor and full
-  collections (A.3), A.6's restricted steps, A.7's save and load, A.8's budgets, reservations,
-  headroom, pre-touch and give-back per zone, C's obligations.
+  collections (A.3), C.3's requested stages, A.6's restricted steps, A.7's save and load, A.8's
+  budgets, reservations, headroom, pre-touch and give-back per zone, C's obligations.
 - *WS-Z3b, stage T*: A.4's tenuring at the second survival, the first survival as a row, A.8's
   young floor from the untenurable words.
 - *Its correctness, on both stages, and the zoning build's gates should it be built* (the review's
@@ -648,27 +726,31 @@ the readings WS-Z3r, size M; release machine; Windows compiles with zoning off).
     without the old zone's pre-touch, and on the `serve` soak a row that collects when every worker
     is idle (question 8).
 
-**D.5 The outcome's form, and the recommendation rule** (the review's M7). A statement per sample:
-what stage I and stage T each change in the pause number, the loop's longest pause, the share,
-§34.4's rows and memory, the adverse samples beside the counted ones. Then a recommendation, and the
-owner decides (D100: no pass mark). The criteria, per stage, against its base:
+**D.5 The outcome's form, and the recommendation rule** (the review's M7; amended 2026-11-13 by
+D102). It applies to the stages the owner decided to build after Z1 and Z2 (D.1), on Z3r's readings,
+every quantity stated in MiB copied. A statement per sample: what stage I and stage T each change in
+the MiB copied, the pause number, the loop's longest pause, the share, §34.4's rows and memory, the
+adverse samples beside the counted ones. Then a recommendation, and the owner decides (D100: no pass
+mark). The criteria, per stage, against its base:
 
-- (i) *gain*: on at least one counted sample the share or the loop's longest pause improves by more
-  than that sample's run-to-run spread;
-- (ii) *harm*: on some counted sample a D92 number worsens beyond its spread;
+- (i) *gain*: on at least one counted sample the MiB copied over its run falls below its base's, and
+  its share or its loop's longest pause improves by more than that sample's run-to-run spread;
+- (ii) *harm*: on some counted sample the MiB copied over its run rises above its base's, or a D92
+  number worsens beyond its spread;
 - (iii) *baseline*: every §34.4 row at both layouts lies within its layout range (ADR-026 A.1's
   reshuffle) or better;
 - (iv) *correctness*: every check of D.4 passes, and no check of the release gate (D39's, which
   bind already) fails where its base passes;
-- (v) *memory*: no counted sample's peak of touched pages lies more than a quarter above its base's
-  (a judgement, the owner's to change, question 15), and none passes the ceiling.
+- (v) *memory*: no counted sample's peak of touched pages, in MiB, lies more than a quarter above
+  its base's, and none passes the ceiling. **Pending the owner (D102 follow-up)**: whether this
+  clause stays a criterion or becomes a reported metric.
 
 | (iv) | (i) | (ii) | (iii) | (v) | The integrator's recommendation |
 |---|---|---|---|---|---|
 | fails | any | any | any | any | Leave it out |
 | holds | fails | any | any | any | Leave it out |
-| holds | holds | a worse number now fails D92 where the base passed | any | any | Leave it out |
-| holds | holds | worse, but within D92 | any | any | None: the trade stated per sample |
+| holds | holds | a D92 number now fails where the base passed | any | any | Leave it out |
+| holds | holds | more MiB copied, or a worse number within D92 | any | any | None: the trade stated per sample |
 | holds | holds | none | fails | any | None: the trade stated per row, the barrier's share tripled as the engine plan's illustration of a compiled mutator (D100's "impact") |
 | holds | holds | none | holds | fails | None: the memory stated per sample |
 | holds | holds | none | holds | holds | Build |
@@ -677,7 +759,8 @@ The adverse samples, rung 3 and the `serve` soak, are reported beside and block 
 owner says so (question 4). Said plainly: (i) is expected to hold on rung 11 (D.6), so the rule
 turns on (ii), (iii), (iv) and (v).
 
-**D.6 What the record lets one expect** (derived, labelled so; Z1 and Z3 decide).
+**D.6 What the record lets one expect** (derived, labelled so; Z1's break-evens, the owner and Z3
+decide).
 
 - *Rung 11*: each threshold collection loses the image's 12.4 MiB copy, most of a pause of about
   1 ms at 15 threads; S's 128 requested collections stay full (C.3). What remains of a minor pause
@@ -712,15 +795,37 @@ own lent roots with the weak policy's reports and the ephemeron roots' naming ke
 merged. On rung 11 the trigger is likely to fire (D.6: what remains of a minor pause there is mostly
 serial).
 
-**E.3 The old zone: the copy, kept.** It needs twice the old zone's live words while it copies; on
-the counted samples the largest old zone is about 1.1 GiB (rung 10 at 1 GiB) against a release
-machine ceiling of 32 GiB (ADR-032 E.8). Sliding compaction (a mark bitmap, offsets by prefix sums;
-no second space, the layout the same at any thread count) is designed only when a counted sample's
-old zone reaches a quarter of the ceiling (question 7). Z3 reads the old zone's live words and
-memory per sample.
+**E.3 The old zone: the copy, and sliding compaction built in any case** (amended 2026-11-13 by
+D102, question 7; the owner: "Re 7: we should build sliding compaction in any case as we do not
+know the memory constraints of real applications and effective --heap-limit settings."). Sliding
+compaction (a mark bitmap, offsets by prefix sums; no second space, the layout the same at any
+thread count) is designed in a record of its own, ADR-034, which the integrator briefs, and built
+whatever zoning's outcome. This record states only its interface with the zones:
+
+- *Which zone it compacts*: the old zone; with one zone (zoning not built, or under
+  `--zeroed-semispaces`, A.8), the whole heap. The young zone always copies.
+- *When it runs instead of the copy*: inside a full collection's stop, never in a minor one. Which
+  full collections compact rather than copy (for instance where the copy's second space would not
+  fit under the ceiling or `--heap-limit`, or where A.8's headroom fails) is ADR-034's rule, fixed
+  there before its readings.
+- *What a minor collection expects of an old zone compacted in place*: the old zone's objects move
+  only within a full collection's stop; at its end the live old objects lie from the active old
+  semispace's base to its top, the active index unchanged (no flip), so tenuring appends above the
+  top as before (A.4, A.5); B.4's postcondition holds when the stop ends, the compaction's own
+  writers recording the moved holders' slots into the young zone at their new addresses, every
+  young object's reference into the old zone rewritten in the same stop; the old zone's `IdTable`
+  rekeyed and its chunk table rebuilt, committed chunks only; E's rule reading the compacted live
+  words as L; the idle old semispace no longer touched ahead while the old zone compacts (A.8),
+  its pages given back by E.3's rule of ADR-032.
+- *What does not change*: objects move only in a stop, so B's contract, J0's inputs and the
+  reference executor's exact collection points (C.4) are as they are; whether the compaction runs
+  with threads, and how its layout stays deterministic, is ADR-034's.
+
+Z3 reads the old zone's live MiB and memory per sample; ADR-034's evidence is its own.
 
 **E.4 Parallel marking as the common base**: not in this round. It is the base of sliding
-compaction (E.3) and of a concurrent marker (E.5), and is designed when either's trigger fires.
+compaction, where ADR-034 decides whether it marks in parallel, and of a concurrent marker (E.5),
+designed when E.5's reading reopens it.
 
 **E.5 Concurrency, and a concurrent compactor last, only on a reading.** Parked by D93 with ADR-030,
 ADR-030A and ADR-031's readings, reopened "if heaps grow well beyond the counted ones or the numbers
@@ -740,42 +845,50 @@ compactor recedes further.
 
 The round starts after release 0.4.0 (WS-P9.1, WS-P9.2, WS-H of ADR-032 H) and ends before J0
 (D99). WS-Z0 ships, in the first release after 0.4.0; everything else is measuring builds, a spike
-and a branch. About L in all (S, M, S, M to L, M, M and S).
+and a branch. About L in all (S, M, S, M to L, M, M and S). Beside it and independent of its
+outcome, ADR-034 designs and builds sliding compaction (E.3; D102).
 
 | Slice | What | Size | After | Machines |
 |---|---|---|---|---|
 | WS-Z0 | The store site, a no-op (B.8): the census's hook moved into it, `barrier-verify` and its test in `scripts/check.sh`, the shipped text compared with its base | S | 0.4.0 | Release machine |
-| WS-Z1 | Counts (D.2): the nursery knob, the survival count, the image's share, old-to-young stores and their holders, buffers and overflows, old weak objects and ephemerons, floating garbage, the `serve` driver; J.3's hand counts. It needs no site: the census's hooks count today | M | 0.4.0 | Release machine, untimed |
+| WS-Z1 | Counts (D.2): the nursery knob, the survival count, MiB copied, the image's MiB, first and second survivals, the old zone's live MiB, U, old-to-young stores and their holders, buffers and overflows, old weak objects and ephemerons, floating garbage, the `serve` driver; J.3's hand counts; D.1's break-evens with Z2's costs. It needs no site: the census's hooks count today | M | 0.4.0; WS-Z2 for the break-evens' barrier terms | Release machine, untimed |
 | WS-Z2 | The spike rows (D.3) | S | 0.4.0 | Release machine (one hold); the owner's Windows or Linux machine (x86-64), about an hour, told a day ahead |
-| WS-Z3a | The zones and stage I on a branch (D.4), with D.4's verifiers | M to L | WS-Z0; either of WS-Z1's thresholds met | Release machine |
-| WS-Z3b | Stage T on the same branch | M | WS-Z3a; WS-Z1's stage-T threshold met | Release machine |
-| WS-Z3r | Z3's readings (D.4), in holds: stage I's where its threshold was met, stage T's where its was | M | WS-Z3a; WS-Z3b for stage T | Release machine |
+| WS-Z3a | The zones and stage I on a branch (D.4), with D.4's verifiers and C.3's requested stages | M to L | WS-Z0; the owner's decision on D.1's break-evens to build either stage | Release machine |
+| WS-Z3b | Stage T on the same branch | M | WS-Z3a; the owner's decision to build stage T | Release machine |
+| WS-Z3r | Z3's readings (D.4), in holds, of the stages the owner decided to build | M | WS-Z3a; WS-Z3b for stage T | Release machine |
 | WS-Z4 | The outcome (D.5): statements per sample, the recommendation, this record's notes | S | WS-Z1 to WS-Z3r | none |
 
-**The owner decides** after WS-Z4 (a decision row). Should zoning be built, its build is a set of
-slices this record's amendment plans then (the zones on Windows' reservation arm and under
-`--zeroed-semispaces`, the `PointerBody` hardening, per-worker roots if E.2 fires, the verifiers of
-D.4 as gates, the documents and the gates; about L); J0 follows its release. Should it not, the
-no-op site stays (D101) and J0 follows WS-Z4. The engine plan's sections 5 and 6 are amended to
+**The owner decides** twice: after WS-Z1 and WS-Z2, on D.1's break-evens, whether Z3's prototypes
+are built; after WS-Z4, whether zoning is built (decision rows). Should zoning be built, its build
+is a set of slices this record's amendment plans then (the zones on Windows' reservation arm and
+under `--zeroed-semispaces`, the `PointerBody` hardening, per-worker roots if E.2 fires, the
+verifiers of D.4 as gates, C.3's `collectYoungGarbage`, the documents and the gates; about L); J0
+follows its release. Should it not, the no-op site stays (D101) and J0 follows WS-Z4, or follows
+the first decision if no prototype is built. The engine plan's sections 5 and 6 are amended to
 this order in this record's branch.
 
 ## Consequences
 
-- Before the owner's decision, the shipped runtime changes by one thing, in the first release after
-  0.4.0: the store site, compiled to nothing, and a test in `scripts/check.sh` that no store
+- Before the owner's decisions, the shipped runtime changes by one thing, in the first release
+  after 0.4.0: the store site, compiled to nothing, and a test in `scripts/check.sh` that no store
   bypasses it. J0 has the contract it compiles.
-- The owner gets per-sample statements of what an image zone and a young zone change, with their
-  cost on §34.4's baseline and in memory, before any compiler bakes a barrier in; the counted pause
-  number is expected to stay the full copy's with the old zone's pre-touch, and to rise past 50 ms
-  on rung 10 without it (D.6); the share and the processor time to fall.
-- Requested collections stay full; image garbage, tenured garbage and old weak referents wait for
-  a full collection (C.2, C.3), within ADR-023 A.4.
+- Zoning is decided in MiB copied, on two break-evens per counted sample beside their measured
+  values, with no threshold fixed before the readings; the owner decides after Z1 and Z2 whether
+  Z3's prototypes are built (D102).
+- Where Z3 is built, the owner gets per-sample statements of what an image zone and a young zone
+  change, with their cost on §34.4's baseline and in memory, before any compiler bakes a barrier
+  in; the counted pause number is expected to stay the full copy's with the old zone's pre-touch,
+  and to rise past 50 ms on rung 10 without it (D.6); the MiB copied, the share and the processor
+  time to fall.
+- Requested collections stay full by default; should zoning be built, applications may request a
+  young collection, `RuntimeDiagnostics collectYoungGarbage` (C.3). Image garbage, tenured garbage
+  and old weak referents wait for a full collection (C.2), within ADR-023 A.4.
 - Open attempts never tenure: their survivors are copied at minor collections while open, at a
   young budget no smaller than their words (A.8).
 - No header bit, no image format or layout version change; `SPACE_STRIDE` unchanged, two more
   strides of numbering used.
-- The concurrent collector stays parked; parallel marking and sliding compaction wait for
-  triggers fixed here (E.3, E.4).
+- Sliding compaction is built whatever zoning's outcome, in ADR-034, with E.3's interface; the
+  concurrent collector stays parked, parallel marking with it unless ADR-034 takes it (E.4).
 - The JIT's design round waits for this round, about L before J0, and for a build of about L if the
   outcome is "build".
 
@@ -783,14 +896,16 @@ this order in this record's branch.
 
 - **[The engine plan](../engine-plan.md)**: sections 5 and 6, the order 0.4.0, then this round,
   then J0, R1P and the zoning round as steps, J0's input; its header, section 1's A5 sentence and
-  section 3's obligations brought in line (this record's branch, 2026-11-13).
+  section 3's obligations brought in line (this record's branch, 2026-11-13); ADR-034's sliding
+  compaction beside the zoning round (this record's amendment, 2026-11-13, D102).
+- **ADR-034** (to be written, briefed by the integrator): E.3's interface with the zones.
 - **ADR-032**: A.1's row "Stores and loads … no collector barrier" becomes "the store site, a no-op
   (ADR-033 B.8)" (WS-Z0); G.2's and G.3's rows are read again by WS-Z3r (a note there, WS-Z3r); H:
   WS-P9.2 also reads, at the count-up's knee on each machine, the largest live heap whose full copy
-  stays under 50 ms (E.5), which the integrator adds to WS-P9.2's brief. Should zoning be built:
-  A.5's thread count per kind of collection, C.1 with minor and full collections and tenuring, E per
-  zone (A.8), E.3's give-back and F item 3's pre-touch per zone, F item 2's flush per zone (the
-  build).
+  stays under 50 ms (E.5), which the integrator adds to WS-P9.2's brief, and its counted reading
+  gives D.1 the copy rate R. Should zoning be built: A.5's thread count per kind of collection, C.1
+  with minor and full collections and tenuring, E per zone (A.8), E.3's give-back and F item 3's
+  pre-touch per zone, F item 2's flush per zone (the build).
 - **ADR-031**: K row 4 gains WS-Z2's rows and K row 2's census WS-Z1's lines (notes, WS-Z1 and
   WS-Z2); an outcome note after the owner's decision (the integrator).
 - **ADR-030A**: F.1's physical layer is where this record's site sits, the three `SharedHeap`
@@ -805,51 +920,70 @@ this order in this record's branch.
   zone, A.6); **ADR-019** C (labelled objects never tenured, C.1); **ADR-023** D.1 and D.3 (minor
   collections, C.2); **ADR-005**'s note that an image is the old zone's chunks (format 1 unchanged);
   **ADR-022** J row 5 (the census at full collections, C.5); **ADR-027** B.2 (`--zeroed-semispaces`
-  keeps one zone, A.8); `docs/architecture.md`, `docs/development.md` (`MANYTALK_GC_STRESS_MINOR`),
-  `README.md` and `CHANGELOG.md` with each slice.
+  keeps one zone, A.8); `corpus/PRIMITIVES.md` and `RuntimeDiagnostics`' class comment
+  (`collectYoungGarbage`, C.3); `docs/architecture.md`, `docs/development.md`
+  (`MANYTALK_GC_STRESS_MINOR`), `README.md` and `CHANGELOG.md` with each slice.
 
-## Open questions (the owner's; defaults apply until decided)
+## Open questions (the owner's; decided on 2026-11-13 by D102 but question 8)
 
 Questions 1 to 3 are decided: zoning measured before the JIT (D99), the store barrier's contract
 before J1 (D101), no target and no tolerance but the impact on §34.4's baseline reported (D100).
+The owner's words of D102 are quoted in full under "Owner decisions (D102, 2026-11-13)".
 
-4. **Do rung 3's sliding window and a `serve` soak count?** (D.1). *Recommended*: both are read and
-   reported beside the counted samples in WS-Z4's statements, as zoning's adverse and its
-   long-running cases, and block no recommendation (D.5) unless the owner says so here; D92's
-   counted set is unchanged.
-5. **May image garbage wait for a full collection, and what triggers one?** (A.3, C.2).
-   *Recommended: yes*; the triggers of A.3: the old zone's threshold at a minor collection's end, a
-   requested collection, an image save, the tag budget near its end, a remembered set's overflow,
-   and a request a minor collection leaves unfit before `OutOfMemory`.
-6. **Are an open attempt's objects never tenured?** (A.4, C.1). *Recommended: yes*: discard,
-   `Attempt::owns` and the label's chunks stay in the young zone, at the price of copying a long
-   attempt's survivors at minor collections spaced by B_Y (A.8), which G.2's `shapes` row reads.
-7. **The old zone: the copy or sliding compaction?** (E.3). *Recommended: the copy*, built and
-   deterministic by accounting; sliding compaction designed only when a counted sample's old zone
-   reaches a quarter of the ceiling.
-8. **Collect when every worker is idle?** (A.9, D.4). *Recommended*: not by default; WS-Z3r reads it
-   on the `serve` soak under the parallel executor (it reads time, so never under the reference
-   executor), and WS-Z4 states it.
-9. **Requested collections stay full?** (C.3). *Recommended: yes*, so that ADR-023's tests and
-   `collectGarbage` keep their meaning; S's share moves little under zones.
-10. **One old zone for the image and the tenured objects?** (A.1). *Recommended: yes*: one filter,
-    one remembered set; a separate image zone (VisualWorks' perm) only when an application's image
-    is large enough that its full copy matters, in a later record.
-11. **Tenure at the second survival by address?** (A.4). *Recommended: yes*, the first survival
-    read as a row; no age bits in the header.
-12. **WS-Z0 in the first release after 0.4.0, its test in `scripts/check.sh`?** (B.8). *Recommended:
-    yes*: it ships nothing that executes and fixes the site J0 compiles; should the test's minutes
-    not fit `scripts/check.sh`, it moves to the release gate.
-13. **Z3 read on the release machine alone, x86-64 only for Z2's rows?** (D.3, D.4). *Recommended:
-    yes* (D39 binds the release machine); a build, if decided, carries Windows and its gates.
+4. **Do rung 3's sliding window and a `serve` soak count?** (D.1). *Decided as recommended (D102)*:
+   both are read and reported beside the counted samples in WS-Z4's statements, as zoning's adverse
+   and its long-running cases, and block no recommendation (D.5) unless the owner says so here;
+   D92's counted set is unchanged.
+5. **May image garbage wait for a full collection, and what triggers one?** (A.3, C.2). *Decided as
+   recommended (D102)*: yes; the triggers of A.3: the old zone's threshold at a minor collection's
+   end, a requested collection, an image save, the tag budget near its end, a remembered set's
+   overflow, and a request a minor collection leaves unfit before `OutOfMemory`.
+6. **Are an open attempt's objects never tenured?** (A.4, C.1). *Decided as recommended (D102)*:
+   yes: discard, `Attempt::owns` and the label's chunks stay in the young zone, at the price of
+   copying a long attempt's survivors at minor collections spaced by B_Y (A.8), which G.2's
+   `shapes` row reads.
+7. **The old zone: the copy or sliding compaction?** (E.3). *Decided otherwise (D102)*: "we should
+   build sliding compaction in any case as we do not know the memory constraints of real
+   applications and effective --heap-limit settings." Sliding compaction is built whatever
+   zoning's outcome, in ADR-034; this record states its interface with the zones (E.3). *Was
+   recommended*: the copy, sliding compaction only when a counted sample's old zone reached a
+   quarter of the ceiling.
+8. **Collect when every worker is idle?** (A.9, D.4). **Open (D102)**: the owner: "not sure why you
+   recommend "not by default". Please explain."; the integrator explains. *The default stands until
+   then*: not by default; WS-Z3r reads it on the `serve` soak under the parallel executor (it reads
+   time, so never under the reference executor), and WS-Z4 states it.
+9. **Requested collections stay full?** (C.3). *Decided (D102)*: "the default should stay a full
+   collection. However, we may also want to expose other collection stages if they can be called
+   safely." The default stays full; C.3 designs the stages that can be requested safely, a young
+   collection now (`RuntimeDiagnostics collectYoungGarbage`), a tenuring one as a candidate read on
+   Z3's branch.
+10. **One old zone for the image and the tenured objects?** (A.1). *Decided as recommended (D102)*:
+    yes: one filter, one remembered set; a separate image zone (VisualWorks' perm) only when an
+    application's image is large enough that its full copy matters, in a later record.
+11. **Tenure at the second survival by address?** (A.4). *Decided as recommended (D102)*: yes, the
+    first survival read as a row; no age bits in the header.
+12. **WS-Z0 in the first release after 0.4.0, its test in `scripts/check.sh`?** (B.8). *Decided as
+    recommended (D102)*: yes; should the test's minutes not fit `scripts/check.sh`, it moves to the
+    release gate.
+13. **Z3 read on the release machine alone, x86-64 only for Z2's rows?** (D.3, D.4). *Decided as
+    recommended (D102)*: yes (D39 binds the release machine); a build, if decided, carries Windows
+    and its gates.
 14. **The record**: two words for a holder of more than 256 slots, one otherwise, a one-entry filter
     against repeats, a pool of four buffers a worker, other duplicates removed by the collection, no
-    header bit, the buffer reached through a thread-local (B.4). *Recommended: yes*; Z1 counts the
-    duplicates and the overflows, Z2 prices the records with the thread-local's lookup.
-15. **The round's thresholds** (D.1: half the copied words for stage I, 20 % surviving twice at 16
-    MiB for stage T) **and the recommendation rule** (D.5: its table of every combination, the
-    memory clause of a quarter above the base's peak). *Recommended: as written*, each a judgement
-    the owner may change before Z1's numbers exist.
+    header bit, the buffer reached through a thread-local (B.4). *Decided as recommended (D102)*;
+    Z1 counts the duplicates and the overflows, Z2 prices the records with the thread-local's
+    lookup.
+15. **The round's thresholds and the recommendation rule** (D.1, D.5). *Decided otherwise (D102)*:
+    "the threshold for the young zone seem to contradict 11: these objects will already be gone.
+    Let's assume: "would survive a second time" then my verdict would still be that this and zoning
+    in general is to measure in MiBs copied not in number of objects and that there should not be a
+    threshold a priori. This needs to be decided on metrics (i.e. what percentage would be a
+    break-even between both concepts." D.1's thresholds are gone; D.1 defines the two break-evens in
+    MiB copied, stage T's on the MiB that would survive a second time, and the owner decides on
+    them after Z1 and Z2 whether Z3 is built. D.5's table stands, in MiB copied; its memory clause
+    is **pending the owner (D102 follow-up)**: whether it stays a criterion or becomes a reported
+    metric. *Was recommended*: half the copied words for stage I and 20 % surviving twice at 16 MiB
+    for stage T, as gates.
 
 ## Review findings and their resolution (2026-11-13)
 
@@ -896,3 +1030,35 @@ five rows, "re-check (2026-11-13)".
 | N3, re-check (2026-11-13): stage T's young reservation | Confirmed | A.8: both zones reserve as today's heap does in stage T, the ceiling a semispace; address space only, a refused default halved as E.9 does |
 | N4, re-check (2026-11-13): `--heap-fixed` in stage T | Confirmed | A.8: SIZE less B_Y |
 | Nits, re-check (2026-11-13) | Confirmed | C.4: B_Y; question 6: minor collections spaced by B_Y; A.8: U from the last collection of either kind |
+
+## Owner decisions (D102, 2026-11-13)
+
+The owner, 2026-11-13, on questions 4 to 15 (`docs/roadmap.md` D102), verbatim: "Re 7: we should
+build sliding compaction in any case as we do not know the memory constraints of real applications
+and effective --heap-limit settings. Re 9: the default should stay a full collection. However, we
+may also want to expose other collection stages if they can be called safely. This may help
+application designers to mitigate pauses in critical workflows. Re 8: not sure why you recommend
+"not by default". Please explain. Re 15: the threshold for the young zone seem to contradict 11:
+these objects will already be gone. Let's assume: "would survive a second time" then my verdict
+would still be that this and zoning in general is to measure in MiBs copied not in number of
+objects and that there should not be a threshold a priori. This needs to be decided on metrics
+(i.e. what percentage would be a break-even between both concepts. Rest approved as written."
+
+What this record was amended to, 2026-11-13:
+
+- **Questions 4, 5, 6 and 10 to 14**: decided as recommended; their text unchanged.
+- **Question 7**: sliding compaction is built whatever zoning's outcome, in ADR-034; E.3 states its
+  interface with the zones, E.4 and the Consequences follow, and the engine plan's sections 5 and 6
+  gain its step beside the zoning round.
+- **Question 9**: requested collections stay full by default; C.3 designs the stages that can be
+  requested safely (a young collection, `RuntimeDiagnostics collectYoungGarbage`; a tenuring young
+  collection as a candidate read on Z3's branch; no old-zone-only stage), their selectors, who may
+  call them, what each settles, a request inside an open attempt and under the reference executor,
+  and what Z3 exposes.
+- **Question 15**: no threshold before the readings. D.1 defines stage I's and stage T's
+  break-evens in MiB copied, stage T's on the MiB that would survive a second time, each beside its
+  measured value, every term measured or exact arithmetic; D.2 counts what they need; after Z1 and
+  Z2 the owner decides on them whether Z3's prototypes are built (F, the Consequences). D.5's table
+  stands, in MiB copied; its memory clause is pending the owner (D102 follow-up).
+- **Question 8**: open; the default stands until the owner decides on the integrator's
+  explanation.
