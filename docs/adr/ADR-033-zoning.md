@@ -705,7 +705,9 @@ the readings WS-Z3r, size M; release machine; Windows compiles with zoning off).
   which at each minor collection's start walks the old zone and fails on any slot into the young
   zone with no record (B.4's postcondition); a **heap verifier** after each minor collection, every
   reference in both zones' active semispaces pointing at an object's header and none into a
-  from-space; **ADR-032 G.4's oracle extended to minor collections** (`Copier` run on a copy of the
+  from-space (*amended 2026-11-13 by ADR-034 F.2*: built once, by whichever of WS-Z3a and ADR-034's
+  WS-RC0 runs first, and shared); **ADR-032 G.4's oracle extended to minor collections** (`Copier`
+  run on a copy of the
   same heap at the same point: every young object its whole trace reaches is one the minor
   collection kept) and kept for full collections; **seeded defects**, one for each writer of B.4's
   list (the weak pass's record dropped, the fixpoint's, a tenured scan's, the symbol table's, a
@@ -821,6 +823,19 @@ whatever zoning's outcome. This record states only its interface with the zones:
   with threads, and how its layout stays deterministic, is ADR-034's.
 
 Z3 reads the old zone's live MiB and memory per sample; ADR-034's evidence is its own.
+
+*Amendment 2026-11-13 ([ADR-034](ADR-034-sliding-compaction.md), Proposed, its questions open;
+applied by its branch):* which full collections compact is ADR-034 B's setting, by default
+(`--gc-compact auto`) only where the copy cannot run — where today's heap reports out of memory
+under its ceiling, or Windows refuses the copy's commit — and then while the old zone's threshold
+lies above half of what the young zone leaves of the ceiling (A.8); `always` for the old zone is
+decided on readings (ADR-034 B.6). A compacting full collection traces once, copying references into
+the young zone and marking those into the old one; the young zone copies within itself and **nothing
+tenures** in it, so A.4's tenure of every unlabelled young survivor at a full collection holds for
+copying ones, and the survivors tenure at the next minor collection; the slide's rewriting pass and
+the dense prefix's are B.4's writers for old holders, recording each at its new address, and the
+other writers record none for old holders there; the roots are visited twice in its stop, to mark
+and then to rewrite, an input of J0 beside B.9's (ADR-034 A.5, D.1).
 
 **E.4 Parallel marking as the common base**: not in this round. It is the base of sliding
 compaction, where ADR-034 decides whether it marks in parallel, and of a concurrent marker (E.5),
