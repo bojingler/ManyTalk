@@ -17,8 +17,8 @@ mod system;
 mod timer;
 
 pub(crate) use system::{
-    active_processor_count, job_memory_limit, pin_thread, processor_information,
-    total_physical_memory,
+    active_processor_count, current_processor_number, job_memory_limit, pin_thread,
+    processor_information, total_physical_memory,
 };
 pub use timer::{HighResolutionTimer, Woken};
 

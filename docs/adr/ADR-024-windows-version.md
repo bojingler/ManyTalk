@@ -258,6 +258,12 @@ processor records read two groups of 64 processors, 64 cores in eight L3 slices 
 each), and 63 copy threads placed through their handles all took their processors, 31 of them in
 the second group, where they ran; `GlobalMemoryStatusEx` and a Job Object's process limit answer
 the heap's default ceiling. The processor groups' handling is unchanged.
+*Amendment 2026-11-13 (ADR-032 D.3, D.8; the owner's decision D98; slice WS-R1P.6):* the owner:
+"Ok for GetCurrentProcessorNumberEx on Windows." `mt-platform`'s `windows` module gains
+`GetCurrentProcessorNumberEx` (`kernel32`, `raw-dylib`), the processor the calling thread runs on
+by its group and its number in the group, so that the copy threads' order is made around the
+processor of the thread that leads their copies, as on Linux (ADR-007's note of the same day). It
+stays under `cfg(windows)`, as B.0 asks; macOS's and Linux's builds are unchanged by it.
 
 **B.1 The entropy source** (item 2; §30.4). `mt_net::entropy::fill` gains a `#[cfg(windows)]` arm
 that calls `ProcessPrng` in `bcryptprimitives.dll` — on Windows 10 and later "the primary

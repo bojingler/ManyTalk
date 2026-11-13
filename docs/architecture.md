@@ -398,7 +398,7 @@ copy the stopped workers and the heap's copy threads run together, built since s
   the count-up cannot count (one core, a refused scratch heap, the budget spent before the knee's
   first step), the knee is D.6's count, placed `spread`. Each step creates its copy threads, placed
   as `--gc-placement` says (`compact` with the count-up: a slice's cores, then the next slice's, by
-  affinity on Linux and Windows, by the QoS class on macOS; on Linux around the start thread's
+  affinity on Linux and Windows, by the QoS class on macOS; on both around the start thread's
   processor, whose core no copy thread takes); those of the knee stay and are lent to the session's
   heap (`CopyPool`). Each collection then copies with one thread below V₀ of the last live words L
   and min(knee, ⌊L ÷ V₀⌋) above it: L is an exact count, so the count follows the program and moves
