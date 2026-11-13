@@ -2303,6 +2303,13 @@ outside the order.
 
 **Findings.** None blocking. With the leader held in the second group, V₀ read 18 367 words in
 most starts, against 9 198 with it in group 0: data for WS-P9.2's readings, not looked into.
+`scripts/check.sh` failed once on the release machine, other jobs compiling beside it, in
+`mt-heap`'s `the_count_up_runs_on_a_scratch_heap`: the debug build's budget ran out before the
+knee's first step (that step alone about 39 ms of the 100 ms there), so the count-up fell back to
+D.6's count with no copy thread kept, which the test did not allow. It now asserts that fallback
+where the result falls back, as the count-up's run test does since WS-R1P.2 (the integrator's
+ruling of 2026-11-13), and the rest as before; a commit of its own, in WS-R1P.4's file. Not this
+slice's change: macOS's code is the same with and without it.
 
 **Left for WS-P9.2**: the residual of a later collection's leader on a copy thread's core (D.3's
 amendment), now on Windows too; the count-up's time, knee and V₀ read in holds. The clone on the
