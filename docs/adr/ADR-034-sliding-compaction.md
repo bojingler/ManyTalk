@@ -126,21 +126,22 @@ observer (ADR-032 D.5) compares copies alone with the count-up.
   and H1), so H0's bit set and H1's clear means claimed and not yet scanned.
 - *The header settled at the claim* (the review's B1). The copy's ephemeron index marks a deferred
   key's H0 with the GC mark and threads the key's waiters through its H1, the true H1 saved aside
-  (`EphemeronIndex::defer`); the copy writes the saved H1 into the to-space and drops the
-  from-space with its marks (`Job::fwd`). In place, a surviving key would keep a wrong identity
-  hash and ownership tag, which the census and the weak policy read, and the next collection would
-  meet a stale mark. So the thread that claims an object whose H0 carries the GC mark releases its
-  waiters (`EphemeronIndex::release`, under the index's mutex as in the copy), writes the saved H1
-  back in place and clears the mark, before anything scans the object or reads its tag. The
-  released waiters go to a list of the thread's own, never to the bounded stack below, so none is
-  lost. Deferral runs in the leader's serial steps between phases, as in the copy, while no thread
-  claims.
+  (`EphemeronIndex::defer`); the copy writes the saved H1 into the to-space and drops the from-space
+  with its marks (`Job::fwd`). In place, a surviving key would keep a wrong identity hash and
+  ownership tag, which the census and the weak policy read, and the next collection would meet a
+  stale mark. So the thread that claims an object whose H0 carries the GC mark releases its waiters
+  (`EphemeronIndex::release`, under the index's mutex as in the copy), writes the saved H1 back in
+  place and clears the mark, before anything scans the object or reads its tag. The released waiters
+  go to a list of the thread's own, never to the bounded stack below, so none is lost, and the
+  thread stays busy until that list is empty, as the copy's lane keeps its `released` (`gc_par`; the
+  re-check's N6). Deferral runs in the leader's serial steps between phases, as in the copy, while
+  no thread claims.
 - *A reference's visit.* Its target's bit set: nothing more. Clear: the visitor reads the target's
-  H0; a forwarding header with address 0 marks a discarded chunk's object (written before the
-  phase starts, as the copy writes it, `copy_parallel`), and the slot is cleared to `nil` (§28.4);
-  otherwise it claims. A deferred key's GC mark is not a forwarding header, so it reads as a key to
-  claim. So a reference costs a bitmap load where the copy's costs a header load and, at the first
-  visit, a compare-and-swap.
+  H0; a forwarding header with address 0 marks a discarded chunk's object (written before the phase
+  starts, as the copy writes it, `copy_parallel`), and the slot is cleared to `nil` (§28.4) — a heap
+  slot; a root is left for the rewrite visit to clear (A.5) —; otherwise it claims. A deferred key's
+  GC mark is not a forwarding header, so it reads as a key to claim. So a reference costs a bitmap
+  load where the copy's costs a header load and, at the first visit, a compare-and-swap.
 - *Work.* The copy's: private stacks, donation deques, pieces of 256 slots of a large pointer
   object, a phase's end by the busy word (ADR-032 A.3, `gc_par`). The copy's work is implicit in
   its to-space (Cheney's frontier); marking keeps it on a stack, so each thread's stack is bounded
@@ -273,29 +274,45 @@ about 10 to 15 copying threads) is E.3's reading.
   reports and namings are dropped and the first's used; the named pairs are settled after the slide
   with their oops rewritten (`EphemeronRootTable::settle`). `Interpreter::trace` empties the method
   and operation caches in each visit, which changes nothing.
-- *The hazard, and the check* (the review's M3; the integrator's ruling). A location visited twice
-  in the second visit would be rewritten twice, to new(new(x)); one skipped there would keep its
-  old address; a holder whose locations depend on what the first visit did would give two sets.
-  The copy's from-space check catches only its own double visit, new()'s assertion sees only the
-  roots visited, and the heap verifier only heap slots. So **each visit records the oops it is
-  handed, in order, and the two records must be equal**: a location skipped, repeated or added in
-  either visit makes them differ, a repeat in the second visit handing new(x) the second time. A
-  location is known by its place in that order, not by its address, since some holders hand a
-  temporary: `World`'s trace rebuilds its `resized` table, visiting each key through a local
-  (`mt-interp`'s `lib.rs`). Every build keeps each visit's count and an order-sensitive digest and
-  aborts on a difference (A.9); the test builds keep the records and name the first difference.
-  So that the second visit meets what the first met, **a holder changes nothing in the mark
-  visit**: one that rebuilds a structure keyed by oops, as `World` does, rebuilds it in the
-  rewrite visit alone, `Roots` being told its visit (WS-RC0). new() also asserts its argument's bit
-  for every root, in release builds too (roots are thousands, not millions), and the heap verifier
-  runs after every compaction in the tests (E.4).
+- *The hazard, and the check* (the review's M3 and the re-check's N1 and N2; the integrator's
+  rulings). A location visited twice in the second visit would be rewritten twice, to new(new(x));
+  one skipped there would keep its old address; a holder whose locations depend on what the first
+  visit did would give two sets. The copy's from-space check catches only its own double visit,
+  new()'s assertion sees only the roots visited, and the heap verifier only heap slots.
+- *One mapping, in the rewrite visit.* **The mark visit's visitor writes nothing back**: it marks,
+  and with two zones copies a young root's target (D.1), but leaves every word as it was handed, a
+  root into a discarded chunk included. **The rewrite visit's visitor maps each oop once**: a
+  target whose H0 is a forwarding header with address 0, a discarded chunk's object, becomes `nil`
+  (counted in `discarded_refs_cleared`, as the copy's `fwd` counts it); a young from-space oop
+  becomes its forwarding header's address; an oop in the compacted range becomes new(oop), its bit
+  asserted, in release builds too (roots are thousands, not millions); anything else stays. Every
+  header it reads is still in place, since it runs before the slides start (below) and the young
+  from-space is reset only at the stop's end. *Argued against the other choice*, holders writing
+  back in the mark visit what its visitor leaves: then a holder that rebuilds a table keyed by
+  oops would rebuild it in both visits, and a hash table rebuilt from other keys need not iterate
+  in the same order the second time — `World`'s `resized`, rebuilt by value through a local
+  (`mt-interp`'s `lib.rs`) — so a sound holder's records would differ; one mapping keeps every
+  holder a plain visitor in the mark visit and the zones' and discarded chunks' cases in `mt-heap`
+  once. A holder that rebuilds a structure keyed by oops, as `World` does, rebuilds it in the
+  rewrite visit alone, `Roots` being told its visit (WS-RC0).
+- *The records.* **Each visit records the oops it is handed, in order, and the two records must be
+  equal**; with the mapping above the first visit's handed and left values are the same. A location
+  skipped, repeated or added in either visit makes them differ, a repeat in the second visit handing
+  its mapped value the second time. A location is known by its place in that order, not by its
+  address, since some holders hand a temporary (`World`'s, above). Every build keeps each visit's
+  count and an order-sensitive digest and aborts on a difference (A.9); the test builds keep the
+  records and name the first difference. **In the test builds a third visit**, read-only, after the
+  rewrite, hands oops that must equal the rewrite's mapping of the first record, element by
+  element: a holder that dropped what the rewrite wrote, as a `World` that skipped its rebuild
+  would, is found (the re-check's N2). The heap verifier runs after every compaction in the tests
+  (E.4).
 - *The second visit runs on the leader before the slides start*: a holder's trace is not audited
   for heap reads, which a slide in progress would make wrong. Overlapping it with the slides is a
   later lever.
 - *What J0 takes from it.* Compiled code's embedded references and inline caches are roots (ADR-033
   B.9; ADR-030 S item 6). Under a compaction they are visited twice in one stop, in the same order,
-  the first visit changing nothing, the two records compared: that contract is an input of the
-  JIT's design round (F.2).
+  the first visit's visitor writing nothing back and the second mapping each oop once, the two
+  records compared: that contract is an input of the JIT's design round (F.2).
 
 **A.6 The serial steps under compaction** (ADR-032 A.5; ADR-033 A.6).
 
@@ -386,16 +403,21 @@ what it measures (ADR-032 D.4).
 
 **B.2 `auto`: compaction where the copy cannot run** (the review's M1; the integrator's ruling).
 
-- *The test, at each full collection's start.* Before anything moves, the leader decides: the copy
-  runs where twice the from-space's carved words, the copy's tails (a chunk for each copying thread
-  and one for each label, ADR-032 A.4) and the side tables' touched pages fit under C — the worst
-  case, every carved word surviving while the from-space's pages are held — and, on Windows'
-  reservation arm, where its commit ahead is granted. Otherwise the collection compacts. A
-  physical test from counts, not a threshold fixed before a reading.
+- *The test, at each full collection's start.* Before anything moves, the leader decides, in the
+  ceiling's unit, touched pages (ADR-032 E.8; `RuleState`'s marks of what each semispace has had
+  touched): the copy runs where the active semispace's touched pages, the larger of the idle
+  semispace's touched pages and its carved words with the copy's tails (a chunk for each copying
+  thread and one for each label, ADR-032 A.4), and the side tables' touched pages fit under C — the
+  worst case, every carved word surviving while the from-space's pages are held (the re-check's N3)
+  — and, on Windows' reservation arm, where its commit ahead is granted. Otherwise the collection
+  compacts. A physical test from counts, not a threshold fixed before a reading.
 - *The copying bound.* So that a heap whose threshold stays within today's bound keeps copying,
-  `auto`'s bound while it copies is C/2 less what the test needs for the tails (half the copy's
-  tails and the workers' TLAB tails: a few MiB, at most 15 lanes of 512 KiB on the release machine,
-  derived), so that a threshold within it passes the test; `never` keeps C/2. A request served
+  `auto`'s bound while it copies is C/2 less the last copy's tails, the workers' TLAB tails and
+  half the next copy's tails (the threshold is placed above the last copy's top, ADR-032 C.3,
+  `place_threshold`; a few MiB, at most 15 lanes of 512 KiB on the release machine, derived; the
+  re-check's N4). Touched pages never pass what a copy or the mutators carved and what a touch
+  ahead reached toward the next copy's extent (ADR-032 E.3's marks), so a heap whose carved range
+  stays within that bound passes the test; `never` keeps C/2. A request served
   past the threshold after a collection can still make the next collection compact.
 - *The switch, inside a pause.* The request that sent a worker into a collection is carried into
   its round: `reserve_after_collecting` hands its words to `Heap::lead`, and a requested collection
@@ -404,13 +426,20 @@ what it measures (ADR-032 D.4).
   bound. Where they do not but fit under C′, it switches the heap in the same pause: the idle
   semispace's pages are given back (C.5), so that the heap's memory stays within C; the bound
   becomes C′; E's rule places the threshold under it; and the round ends with room for the
-  request. Where they do not fit under C′ either, the request is out of memory.
+  request. Where they do not fit under C′ either, the request is out of memory. A requester that
+  did not lead the round finds no room after it and leads the next round itself, carrying its
+  request: its switch costs a second full collection's pause (the re-check's N7).
 - *The return.* Under C′ the carved words can pass C/2 though E's rule placed the threshold within
   it, since a request served after a collection may carve up to the bound
   (`SharedHeap::allocation_bound`). So the method stays B.2's test at every full collection, and the
   heap takes the copying bound again once a full collection copied, its test passed, with E's
-  threshold within that bound (E's shrink after four quiet intervals brings it there, D94). The copy
-  never runs where its worst case would pass the ceiling.
+  threshold within that bound (E's shrink after four quiet intervals brings it there, D94). Since
+  the test counts touched pages, the return also waits for E.3's give-back after a shrink, inside
+  the pause while the heap compacts (C.5), to bring the active semispace's pages within it. The
+  copy never runs where its worst case would pass the ceiling. *The return's price* (the re-check's
+  N8): that first copy writes the live set into the idle semispace given back at the switch, paying
+  first touch over it, B.4's rates (about 52 ms per GiB on the release machine); question 6 treats
+  it as the requested compaction's.
 - *What it changes*: nothing for a run whose threshold stays within the copying bound, which is
   today's bound less a few MiB. Compaction replaces today's out of memory, and a heap held at
   today's bound compacts where its copy's worst case would pass the ceiling; the switch and the
@@ -538,8 +567,9 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   1 GiB heap 22.5 MiB, about 1.1 ms at the release machine's 50.5 µs per MiB, 4.0 ms at the Linux
   machine's 178.2; derived); after it the work between rounds touches them ahead as the carved
   range grows.
-- *On the return to the copy* the side tables' pages are given back and the idle semispace touched
-  ahead (F item 3). After a requested compaction both are given back (B.4).
+- *On the return to the copy* the first copy pays first touch over the live set (B.2), then the side
+  tables' pages are given back and the idle semispace touched ahead (F item 3). After a requested
+  compaction both are given back (B.4).
 - *The bitmap is cleared by stores*, never by a give-back: macOS's give-back leaves a word "its
   value or zero" (ADR-032's notes of WS-R1P.3).
 
@@ -549,7 +579,10 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 
 - *One trace.* A reference into the young zone is copied as ADR-033's full collection copies it
   (ADR-032's job, forwarding in the young from-space); one into the old zone is marked (A.2). The
-  zone test, one shift (ADR-033 A.2), chooses.
+  zone test, one shift (ADR-033 A.2), chooses. The ephemeron index then records each key's zone
+  with its word index, since `EphemeronIndex::defer` keys by one space's word index today: a young
+  key's waiters are released by the copy's claim, an old key's by its marking claim (A.2; the
+  re-check's N5).
 - *The young zone copies within itself, and nothing tenures.* ADR-033 A.4 tenures every unlabelled
   young survivor at a full collection in stage T; at a compacting one it does not (its amendment,
   below): the old zone's new top is known only after the summary. The survivors lie below the young
@@ -559,8 +592,9 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   compaction until a request fails. The old zone is then at its bound, the out-of-memory regime a
   single zone meets as well; tenuring after the slide would not help, the room being the same
   (the review's m7).
-- *The slide* covers the old zone's regions. The roots' second visit rewrites references into the
-  old zone only (those into the young zone were rewritten by the first). The young survivors'
+- *The slide* covers the old zone's regions. The roots' first visit copies a young root's target
+  and marks an old one, writing nothing back; the second maps a young from-space oop through its
+  forwarding header and an old one by new() (A.5). The young survivors'
   references into the old zone are rewritten by a pass over the young to-space's chunks, in
   parallel by chunk.
 - *Records* (ADR-033 B.4's postcondition). The slide's rewriting pass and the dense prefix's, which
@@ -644,7 +678,8 @@ estimate; F.1).
   collection in the tests and under stress: every header valid, every reference slot at an object's
   first word below the top of the active semispace (and the young zone's), the chunk table covering
   the carved words; before the slide, every reference of a marked object marked.
-- *The roots' records* of A.5, compared at every compaction in every build.
+- *The roots' records* of A.5, compared at every compaction in every build, and the third visit in
+  the test builds.
 - *A bounded model check* of the slides' waits (`stateright`, `compact_model.rs` beside
   `copy_model.rs`), its ground truth the words each slide reads and writes, generated from object
   layouts (objects crossing regions, a large object over several), never the waits' own formula
@@ -660,6 +695,9 @@ estimate; F.1).
   | A root rewritten twice | the roots' records, new()'s assertion |
   | A root skipped in the second visit | the roots' records |
   | A holder that rebuilds its oop-keyed table in the mark visit | the roots' records |
+  | `World`'s rebuild skipped in the rewrite visit | the third visit (test builds) |
+  | A root into a discarded chunk left as it was, or cleared in the mark visit | the roots' records, the oracle (discarded references) |
+  | A zoned heap's young root left at its from-space address | the roots' records, the third visit, the heap verifier |
   | A deferred key's H1 not restored at its claim | the oracle (H1 word for word), the census |
   | A deferred key's GC mark not cleared | the oracle at the next collection, the image's load test |
   | A large object's piece dropped by a full stack (a tiny stack, arrays over 256 slots) | the oracle, the verifier |
@@ -734,8 +772,9 @@ round's first release (WS-Z0).
 - The layout after a compaction is the same at any thread count, so collection points stay per
   seed and a compaction may use threads where Level 0's reference runs copy at one; the image's
   save keeps the copy's layout.
-- Roots are visited twice in a compacting stop, the same oops in the same order, the mark visit
-  changing nothing, the two records compared in every build: a contract every holder keeps, and an
+- Roots are visited twice in a compacting stop, the same oops in the same order, the mark visit's
+  visitor writing nothing back and the rewrite visit's mapping each oop once, the two records
+  compared in every build: a contract every holder keeps, and an
   input of J0 for compiled code's references.
 - No barrier, no header bit, no level; the image format, the bytecode and the runtime layout are
   unchanged; the concurrent collector stays parked (D93) and with it ADR-030A I's compactor.
@@ -758,7 +797,8 @@ round's first release (WS-Z0).
   copy; a sliding compaction forwards from side tables (ADR-034 A.3)", and its notes gain the side
   tables beside the semispaces (WS-RC1, WS-RC2).
 - **ADR-011** A.2 and `mt_heap::Roots`' rustdoc: two visits in a compacting stop, the same oops in
-  the same order, the mark visit changing nothing (WS-RC0).
+  the same order, the mark visit's visitor writing nothing back, oop-keyed rebuilds in the rewrite
+  visit alone (WS-RC0).
 - **ADR-023** D.1, D.3 and D.4: the index's marks undone at the claim and its leftovers taken by
   the bitmap in a compaction, the symbol table settled in place, the naming open in both visits
   (WS-RC1).
@@ -786,8 +826,9 @@ round's first release (WS-Z0).
    one-thread copy's 0.309 to 0.345 ms per MB, derived); or (b) the Compressor's fresh pages in the
    idle semispace's range, which flips, pays first touch and changes E.3's interface.
 2. **When it runs** (B.1, B.2): `--gc-compact auto` by default. Each full collection copies where
-   its worst case, twice the carved words with the tails and side tables, fits under the ceiling
-   (and Windows grants its commit ahead), else compacts; the bound rises to C′ inside the round
+   its worst case fits under the ceiling in touched pages (the active semispace's, the larger of
+   the idle one's and the carved words with the tails, the side tables'; Windows granting its
+   commit ahead), else compacts; the bound rises to C′ inside the round
    whose request does not fit (today's out of memory) and returns once a copy runs within the
    copying bound, today's bound less a few MiB. With `always` and `never`; `budget`, the earlier
    switch, read on the tight grid and decided on the readings. *Recommended: yes.*
@@ -802,12 +843,13 @@ round's first release (WS-Z0).
    (VisualWorks' `ObjectMemory compactingGC` is the familiar one).
 5. **The dense prefix** (A.4, B.6): exact, no dead word left behind; a prefix that leaves some is
    decided on its reading. *Recommended: exact.*
-6. **D92 under a tight ceiling, and after a requested compaction** (E.1, B.4): the counted samples
-   bind at the default, where nothing compacts; under `always` and the tight grid D92's numbers are
-   reported beside the copy's, not counted; and the first touch of the copy after a requested
-   compaction (about 52 ms per GiB live on the release machine) is reported, not counted, as
-   ADR-032 G.1 treats a setup's. *Recommended: yes.* Otherwise they bind there too, and a ceiling's
-   compaction or that first touch past 50 ms fails the build.
+6. **D92 under a tight ceiling, after a requested compaction and on the return to the copy** (E.1,
+   B.2, B.4): the counted samples bind at the default, where nothing compacts; under `always` and
+   the tight grid D92's numbers are reported beside the copy's, not counted; and the first touch of
+   the copy after a requested compaction and of the first copy after `auto`'s return (about 52 ms
+   per GiB live on the release machine) is reported, not counted, as ADR-032 G.1 treats a setup's.
+   *Recommended: yes.* Otherwise they bind there too, and a ceiling's compaction or that first touch
+   past 50 ms fails the build.
 7. **Determinism** (A.8): compactions use the collection's threads also under the reference
    executor with a Level 0 form, a zoned heap's young copy inside them staying at one thread; the
    image's save keeps the one-thread copy and never compacts. *Recommended: yes.*
@@ -839,7 +881,9 @@ An independent review of 9af4c6bb found 1 blocking, 3 major and 12 minor finding
 was checked against the code before it was acted on; none is rejected, one is corrected in a detail
 (m4), and one alternative it offered is declined with its reason (m7). The integrator ruled on B1,
 M1, M2, M3, m5, m10, m11 and the F.2 nit (2026-11-13), and the resolutions follow those rulings.
-The branch was merged with main at a2fa781b (D103) first.
+The branch was merged with main at a2fa781b (D103) first. A re-check of 03974978 (2026-11-13) found
+all twenty resolved and m7's decline sound, and 1 major and 4 minor findings and 3 nits more,
+each checked against the code and resolved in the last eight rows, "re-check (2026-11-13)".
 
 | Finding | Checked | What was done, and where |
 |---|---|---|
@@ -863,3 +907,11 @@ The branch was merged with main at a2fa781b (D103) first.
 | Nit, a save that does not fit | Confirmed: saves exist only in `build.rs` | A.8: a save copies whatever the setting, B.2's test does not apply, its moment's memory stated; M10 decides a run-time save |
 | Nit, the GC mark's use | Confirmed (`header.rs`; read by the ephemeron index, the copy and the image's load alone) | Context |
 | Nit, who builds the heap verifier | Confirmed: ADR-033 D.4 had WS-Z3a build it | F.2, F.1, E.4 and ADR-033 D.4 amended: built once by whichever of WS-RC0 and WS-Z3a runs first (ruling 7) |
+| N1, re-check (2026-11-13): the first visit's visitor can change a root | Confirmed: with zones it forwards young roots (D.1); a discarded root is cleared by the copy's `fwd` (`GcStats::discarded_refs_cleared`); `World`'s `resized` is rebuilt by value (`mt-interp`'s `lib.rs`) | A.5: the mark visit's visitor writes nothing back; the rewrite visit's maps each oop once (a discarded target to `nil`, a young from-space oop through its forwarding header, a compacted one by new()), the other choice argued against; A.2's root clearing, D.1's roots; E.4: seeded defects, a discarded root and a zoned young root |
+| N2, re-check (2026-11-13): a holder dropping what the rewrite wrote | Accepted | A.5: a third, read-only visit in the test builds, equal to the rewrite's mapping of the first record element by element; E.4: `World`'s rebuild skipped as a seeded defect |
+| N3, re-check (2026-11-13): the test in carved words, the ceiling in touched pages | Confirmed: ADR-032 E.8 counts touched pages, kept in `RuleState`'s marks (`gc.rs`) | B.2's test in touched pages: the active semispace's, the larger of the idle one's and the carved words with the tails, the side tables'; the return waits for E.3's give-back while compacting; question 2 |
+| N4, re-check (2026-11-13): the copying bound's tails | Confirmed: the threshold sits above the last copy's top (`place_threshold`) | B.2: C/2 less the last copy's tails, the TLAB tails and half the next copy's tails |
+| N5, re-check (2026-11-13): the index under two zones | Confirmed: `EphemeronIndex::defer` keys by one space's word index (`ephemeron.rs`) | D.1: each key's zone recorded with its word index, a young key released by the copy's claim, an old one by its marking claim |
+| N6, re-check (2026-11-13): released waiters and the phase's end | Confirmed: the copy's lane counts `released` as work (`gc_par.rs`) | A.2: the claiming thread stays busy until its list is empty |
+| N7, re-check (2026-11-13): a requester that did not lead | Confirmed: `reserve_after_collecting` retries and leads a round of its own (`alloc.rs`) | B.2: its switch costs a second full collection's pause |
+| N8, re-check (2026-11-13): the return's first touch | Confirmed: no touch ahead is planned while compacting (C.5) | B.2's return and C.5 state it; question 6: reported, not counted, beside the requested compaction's |
