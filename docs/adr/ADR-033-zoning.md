@@ -1,9 +1,9 @@
 # ADR-033: Zoning before the JIT: an old zone the image seeds and a young zone with tenuring, read in an evidence round of ADR-031's form; the store barrier's contract fixed now and shipped as a no-op
 
 Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
-at the end; its questions decided by the owner the same day, D102, but question 8, which stays open
-with its default, and D.5's memory clause, pending; amended to match, "Owner decisions (D102,
-2026-11-13)" at the end). Written by the owner's decisions D99, D100 and D101, taken on a review of
+at the end; its questions decided by the owner the same day, D102 and D103; amended to match,
+"Owner decisions (D102, 2026-11-13)" at the end, D103 with them). Written by the owner's
+decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
 -015, -019, -020, -022, -023, -030, -030A, -031, -032; roadmap decisions D82, D86, D92 to D101; [the
@@ -260,7 +260,7 @@ body apart would change ADR-001's layout; a dead large object costs a copying co
 large survivor is copied at its first and second survival like any other, Z1 counts the young
 survivors' words in objects over 64 Ki words, and allocating such objects old is a later choice by
 that count. No fixed space (M10's native integration; H0's PINNED bit exists). No object table. No
-collection in the idle loop by default (question 8, open).
+collection in the idle loop by default (question 8, D103).
 
 ### B. The store barrier's contract (item 2; D101)
 
@@ -741,23 +741,22 @@ mark). The criteria, per stage, against its base:
   reshuffle) or better;
 - (iv) *correctness*: every check of D.4 passes, and no check of the release gate (D39's, which
   bind already) fails where its base passes;
-- (v) *memory*: no counted sample's peak of touched pages, in MiB, lies more than a quarter above
-  its base's, and none passes the ceiling. **Pending the owner (D102 follow-up)**: whether this
-  clause stays a criterion or becomes a reported metric.
+- (v) *memory*, reported and no criterion (D103, on D102's principle that no threshold is fixed
+  a priori): each counted sample's peak of touched pages in MiB, beside its base's and the
+  ceiling, stated with every recommendation for the owner to weigh.
 
-| (iv) | (i) | (ii) | (iii) | (v) | The integrator's recommendation |
-|---|---|---|---|---|---|
-| fails | any | any | any | any | Leave it out |
-| holds | fails | any | any | any | Leave it out |
-| holds | holds | a D92 number now fails where the base passed | any | any | Leave it out |
-| holds | holds | more MiB copied, or a worse number within D92 | any | any | None: the trade stated per sample |
-| holds | holds | none | fails | any | None: the trade stated per row, the barrier's share tripled as the engine plan's illustration of a compiled mutator (D100's "impact") |
-| holds | holds | none | holds | fails | None: the memory stated per sample |
-| holds | holds | none | holds | holds | Build |
+| (iv) | (i) | (ii) | (iii) | The integrator's recommendation, (v) stated with each |
+|---|---|---|---|---|
+| fails | any | any | any | Leave it out |
+| holds | fails | any | any | Leave it out |
+| holds | holds | a D92 number now fails where the base passed | any | Leave it out |
+| holds | holds | more MiB copied, or a worse number within D92 | any | None: the trade stated per sample |
+| holds | holds | none | fails | None: the trade stated per row, the barrier's share tripled as the engine plan's illustration of a compiled mutator (D100's "impact") |
+| holds | holds | none | holds | Build |
 
 The adverse samples, rung 3 and the `serve` soak, are reported beside and block nothing unless the
 owner says so (question 4). Said plainly: (i) is expected to hold on rung 11 (D.6), so the rule
-turns on (ii), (iii), (iv) and (v).
+turns on (ii), (iii) and (iv), with (v) stated beside.
 
 **D.6 What the record lets one expect** (derived, labelled so; Z1's break-evens, the owner and Z3
 decide).
@@ -937,7 +936,7 @@ this order in this record's branch.
   (`collectYoungGarbage`, C.3); `docs/architecture.md`, `docs/development.md`
   (`MANYTALK_GC_STRESS_MINOR`), `README.md` and `CHANGELOG.md` with each slice.
 
-## Open questions (the owner's; decided on 2026-11-13 by D102 but question 8)
+## Open questions (the owner's; decided on 2026-11-13 by D102 and D103)
 
 Questions 1 to 3 are decided: zoning measured before the JIT (D99), the store barrier's contract
 before J1 (D101), no target and no tolerance but the impact on §34.4's baseline reported (D100).
@@ -961,10 +960,10 @@ The owner's words of D102 are quoted in full under "Owner decisions (D102, 2026-
    zoning's outcome, in ADR-034; this record states its interface with the zones (E.3). *Was
    recommended*: the copy, sliding compaction only when a counted sample's old zone reached a
    quarter of the ceiling.
-8. **Collect when every worker is idle?** (A.9, D.4). **Open (D102)**: the owner: "not sure why you
-   recommend "not by default". Please explain."; the integrator explains. *The default stands until
-   then*: not by default; WS-Z3r reads it on the `serve` soak under the parallel executor (it reads
-   time, so never under the reference executor), and WS-Z4 states it.
+8. **Collect when every worker is idle?** (A.9, D.4). *Decided (D103)*: not by default (the owner,
+   after the integrator's explanation: "Understood and agreed. Please continue with question 8
+   with "not by default"."); WS-Z3r reads it on the `serve` soak under the parallel executor (it
+   reads time, so never under the reference executor), and WS-Z4 states it.
 9. **Requested collections stay full?** (C.3). *Decided (D102)*: "the default should stay a full
    collection. However, we may also want to expose other collection stages if they can be called
    safely." The default stays full; C.3 designs the stages that can be requested safely, a young
@@ -994,9 +993,8 @@ The owner's words of D102 are quoted in full under "Owner decisions (D102, 2026-
     break-even between both concepts." D.1's thresholds are gone; D.1 defines the two break-evens in
     MiB copied, stage T's on the MiB that would survive a second time, and the owner decides on
     them after Z1 and Z2 whether Z3 is built. D.5's table stands, in MiB copied; its memory clause
-    is **pending the owner (D102 follow-up)**: whether it stays a criterion or becomes a reported
-    metric. *Was recommended*: half the copied words for stage I and 20 % surviving twice at 16 MiB
-    for stage T, as gates.
+    became a reported metric (D103). *Was recommended*: half the copied words for stage I and 20 %
+    surviving twice at 16 MiB for stage T, as gates.
 
 ## Review findings and their resolution (2026-11-13)
 
@@ -1072,6 +1070,12 @@ What this record was amended to, 2026-11-13:
   break-evens in MiB copied, stage T's on the MiB that would survive a second time, each beside its
   measured value, every term measured or exact arithmetic; D.2 counts what they need; after Z1 and
   Z2 the owner decides on them whether Z3's prototypes are built (F, the Consequences). D.5's table
-  stands, in MiB copied; its memory clause is pending the owner (D102 follow-up).
-- **Question 8**: open; the default stands until the owner decides on the integrator's
-  explanation.
+  stands, in MiB copied; its memory clause a reported metric since D103.
+- **Question 8** (D103, 2026-11-13): not by default. The owner, after the integrator's explanation
+  (a collection when every worker is idle depends on timing, so never under the reference
+  executor; it copies the whole live set whatever garbage there is; a request arriving during it
+  waits; and it is unmeasured): "Understood and agreed. Please continue with question 8
+  with "not by default"."
+- **D.5's memory clause** (D103): a reported metric, no criterion: the integrator's reading of the
+  owner's "Understood and agreed", answering the integrator's question whether D102's principle
+  applies to the clause too.
