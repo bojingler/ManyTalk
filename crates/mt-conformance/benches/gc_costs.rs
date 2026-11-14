@@ -140,7 +140,15 @@
 //!   `--control-image`, `--control-corpus`), each binary over its own image and corpus; a counting
 //!   build's rung 10 adds `RuntimeDiagnostics copyThreads`' record after its readings. Every run
 //!   and collection is printed (`rawg10:`, `ctg10:`, `logg10:`, `rawg11:`, `logrung11:`,
-//!   `logg11:`); the slice's tools make the tables.
+//!   `logg11:`); the slice's tools make the tables. Since slice WS-P9.2 (ADR-032 G.1's second
+//!   bullet, B.3, B.4, D.6; ADR-033 E.5) the grids run on any machine: the parallel executor's
+//!   workers are `--g1-workers N` (by default `manytalk`'s own, the processors less one: 15, 127
+//!   and 63 on the release, Linux and Windows machines), the copy threads' grid `--gc-grid a,b,…`
+//!   (by default the release machine's 1, 4, 8 and 15; `cap` the count-up's cap, the cores less
+//!   one), and the default conditions follow both; `--conds` names any condition by its key —
+//!   `default`, `ref-<n>`, `par`, `par-<n>`, `held`, `held-<n>`, `parw<w>` and `parw<w>-<n>` at w
+//!   workers, `base-ref`, `base-par`, `base-held`, a count `<n>` or `cap` —; and `--mibs` takes any
+//!   retained size, E.5's ladder of the largest live heap copied under 50 ms.
 //! - `prelude` (slice WS-P9.1; ADR-032 G.2, D.4, D96, D97, question 5): over `--starts N` starts,
 //!   the session's count-up as `RuntimeDiagnostics copyThreads` reports it (its time, knee, V₀,
 //!   why it ended, its steps and a collection's threads), `run --eval nil` with the count-up and
@@ -158,12 +166,14 @@
 //!   set sampled; and rung 1's large-buffer cells, where the floor does not bind, beside the base.
 //! - `shapes` (ADR-032 G.2, A.4, A.5): a long chain and its control, weak objects and ephemerons,
 //!   IDs and their control, a thousand open attempts and the same objects committed, one attempt's
-//!   large graph inside it and committed, each at the count-up's choice and 1, 4, 8 and 15 copy
-//!   threads (`--shapes` narrows them).
+//!   large graph inside it and committed, each at the count-up's choice and the grid's copy
+//!   threads, 1, 4, 8 and 15 by default (`--shapes` narrows them; `--gc-grid`).
 //! - `idle` (ADR-032 G.2, B.4): idle `serve`s side by side on `--port 0` for `--idle-s` seconds,
-//!   the build counting up, at `--gc-threads 1`, and the base: processor time and threads.
+//!   the build counting up, at `--gc-threads 1`, and the base: processor time and threads (macOS
+//!   and Linux; NaN on Windows).
 //! - `oversubscribed` (ADR-032 G.2, B.3, B.4): the `heap` doit's five collections over 256 MB at
-//!   15, 8 and the count-up's copy threads, with and without as many busy threads of the bench.
+//!   the grid's largest count (15 by default), 8 and the count-up's copy threads, with and without
+//!   as many busy threads of the bench.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -5470,8 +5480,70 @@ fn g1_builds(cli: &Cli, args: &Args) -> Vec<G1Build> {
     builds
 }
 
-/// The parallel executor's workers in grids G10 and G11: its default on the release machine.
-const G1_WORKERS: u32 = 15;
+/// The parallel executor's workers in grids G10 and G11 and the `rule` row (ADR-032 G.1; slice
+/// WS-P9.2): `--g1-workers N`, else `manytalk`'s own default, the processors the process may use
+/// less one (`session::default_workers`) — 15 on the release machine, the workers WS-P9.1 read
+/// there; 127 on the owner's Linux machine and 63 on the owner's Windows machine, where
+/// `available_parallelism` answers one processor group's 64.
+fn g1_workers(args: &Args) -> u32 {
+    match args.option("g1-workers") {
+        Some(v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|&n| n >= 1)
+            .unwrap_or_else(|| panic!("--g1-workers takes a worker count of 1 or more, not {v:?}")),
+        None => {
+            let processors = std::thread::available_parallelism().map_or(2, |n| n.get());
+            u32::try_from(processors.saturating_sub(1).max(1)).unwrap_or(1)
+        }
+    }
+}
+
+/// The count-up's cap on this machine (ADR-032 D.4's amendment, D.6; slice WS-P9.2): the cores,
+/// at most the processors the process may use, less one, as `RuntimeOptions::copy_setting`
+/// computes it — 15 on the release machine, 63 on the owner's Linux and Windows machines. The
+/// grid's and a condition's `cap` ([`g1_count`]).
+fn g1_cap() -> u32 {
+    let topology = mt_platform::topology();
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    u32::try_from(topology.cores().min(processors).saturating_sub(1).max(1)).unwrap_or(1)
+}
+
+/// A copy-thread count of `--gc-grid` or of a condition's key: a number from 1 to
+/// [`mt_heap::MAX_COPY_THREADS`], or `cap`, the count-up's cap ([`g1_cap`]).
+fn g1_count(token: &str, cap: u32) -> u32 {
+    if token == "cap" {
+        return cap;
+    }
+    token
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=mt_heap::MAX_COPY_THREADS).contains(n))
+        .unwrap_or_else(|| {
+            panic!(
+                "a copy-thread count is 1 to {} or `cap`, not {token:?}",
+                mt_heap::MAX_COPY_THREADS
+            )
+        })
+}
+
+/// The copy-thread grid at the default workers (ADR-032 G.1, D.6, question 5; slice WS-P9.2):
+/// `--gc-grid a,b,…`, each a count or `cap` ([`g1_count`]), ascending and each once; by default
+/// the release machine's 1, 4, 8 and 15, WS-P9.1's grid. On the owner's x86-64 machines the brief
+/// of slice WS-P9.2 reads 1, 4, 8, 16, 32 and the cap. It makes the default conditions of grids
+/// G10 and G11 ([`g1_conditions`]) and the counts of the `shapes` and `oversubscribed` rows.
+fn g1_grid(args: &Args) -> Vec<u32> {
+    let cap = g1_cap();
+    let mut grid: Vec<u32> = args
+        .option("gc-grid")
+        .unwrap_or("1,4,8,15")
+        .split(',')
+        .map(|t| g1_count(t.trim(), cap))
+        .collect();
+    grid.sort_unstable();
+    grid.dedup();
+    grid
+}
 
 /// A condition of grids G10 and G11 (ADR-032 G.1's first bullet, fixed before any reading): a
 /// build and its `run` options.
@@ -5481,8 +5553,12 @@ struct G1Cond {
     key: &'static str,
     /// Index into the builds: 0 the build, 1 its base.
     build: usize,
-    /// The parallel executor at [`G1_WORKERS`] workers; the reference executor otherwise.
+    /// The parallel executor at [`workers`](Self::workers) workers; the reference executor
+    /// otherwise.
     parallel: bool,
+    /// The parallel executor's workers (`--workers N`): [`g1_workers`], or a `parw<w>`
+    /// condition's own (slice WS-P9.2, B.3's and B.4's reading).
+    workers: u32,
     /// `--gc-threads N`; `None` the build's default, the count-up (the base has no such option).
     gc_threads: Option<u32>,
     /// `MANYTALK_GC_EAGER=1` (the session's knob): the copy threads made with the heap, so that
@@ -5506,7 +5582,7 @@ impl G1Cond {
             f.extend([
                 "--parallel".to_string(),
                 "--workers".to_string(),
-                G1_WORKERS.to_string(),
+                self.workers.to_string(),
             ]);
         }
         if let Some(n) = self.gc_threads {
@@ -5541,45 +5617,93 @@ impl G1Cond {
     }
 }
 
-/// G.1's conditions (ADR-032 G.1, the brief of slice WS-P9.1): the build's default (the reference
-/// executor, the count-up's choice and the rule); the parallel executor at its default 15 workers
-/// with the count-up and at 1, 4, 8 and 15 copy threads; the reference executor at 15 copy
-/// threads (made with the heap) and at one (`--gc-threads 1`, the serial setting); WS-P8.5's held
-/// heaps under `--heap-fixed` at the count-up's choice, 8 and 15 copy threads; the base's binary
-/// at both executors and held, the control. `--conds a,b,…` narrows them.
-fn g1_conditions(args: &Args) -> Vec<G1Cond> {
-    let c = |key: &'static str, build: usize, parallel: bool, gc_threads, eager, held| G1Cond {
-        key,
+/// One condition by its key (slice WS-P9.2; the keys WS-P9.1 fixed, made parametric): `default`
+/// (the reference executor, the count-up); `ref-<n>` (the reference executor at `--gc-threads n`,
+/// the copy threads made with the heap where n > 1, as WS-P9.1's `ref-15`); `par` and `par-<n>`
+/// (the parallel executor at `workers`, the count-up or n copy threads); `parw<w>` and
+/// `parw<w>-<n>` (the same at w workers: B.3's and B.4's reading, where w = n seats every stopped
+/// worker and leaves none waiting beside the copy); `held` and `held-<n>` (`par` and `par-<n>`
+/// held at WS-P8.5's heap); `base-ref`, `base-par` and `base-held` (the base's binary). A count
+/// may be `cap` ([`g1_count`]), the key naming the number. `None` for a key it does not know.
+fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
+    let c = |key: String,
+             build: usize,
+             parallel: bool,
+             workers: u32,
+             gc_threads: Option<u32>,
+             held: bool| G1Cond {
+        key: leak(key),
         build,
         parallel,
+        workers,
         gc_threads,
-        eager,
+        // As WS-P9.1's `ref-15`: the reference executor's copy threads made with the heap; `ref-1`
+        // copies alone and makes none.
+        eager: !parallel && gc_threads.is_some_and(|n| n > 1),
         held,
         knobs: None,
     };
-    let all = vec![
-        c("default", 0, false, None, false, false),
-        c("ref-15", 0, false, Some(15), true, false),
-        c("ref-1", 0, false, Some(1), false, false),
-        c("par", 0, true, None, false, false),
-        c("par-1", 0, true, Some(1), false, false),
-        c("par-4", 0, true, Some(4), false, false),
-        c("par-8", 0, true, Some(8), false, false),
-        c("par-15", 0, true, Some(15), false, false),
-        c("held", 0, true, None, false, true),
-        c("held-8", 0, true, Some(8), false, true),
-        c("held-15", 0, true, Some(15), false, true),
-        c("base-ref", 1, false, None, false, false),
-        c("base-par", 1, true, None, false, false),
-        c("base-held", 1, true, None, false, true),
-    ];
-    let conds: Vec<G1Cond> = match args.option("conds") {
-        Some(list) => {
-            let keys: Vec<&str> = list.split(',').collect();
-            all.into_iter().filter(|c| keys.contains(&c.key)).collect()
-        }
-        None => all,
+    // `<head>` or `<head>-<n>`: the head and the copy threads, `None` the count-up.
+    let (head, threads) = match key.split_once('-') {
+        Some((h, n)) if !h.starts_with("base") => (h, Some(g1_count(n, cap))),
+        _ => (key, None),
     };
+    let named = |head: &str| match threads {
+        Some(n) => format!("{head}-{n}"),
+        None => head.to_string(),
+    };
+    Some(match head {
+        "default" if threads.is_none() => c(named(head), 0, false, workers, None, false),
+        "ref" if threads.is_some() => c(named(head), 0, false, workers, threads, false),
+        "par" => c(named(head), 0, true, workers, threads, false),
+        "held" => c(named(head), 0, true, workers, threads, true),
+        "base-ref" => c(named(head), 1, false, workers, None, false),
+        "base-par" => c(named(head), 1, true, workers, None, false),
+        "base-held" => c(named(head), 1, true, workers, None, true),
+        _ => {
+            let w = g1_count(head.strip_prefix("parw")?, cap);
+            c(named(&format!("parw{w}")), 0, true, w, threads, false)
+        }
+    })
+}
+
+/// G.1's conditions (ADR-032 G.1, the briefs of slices WS-P9.1 and WS-P9.2): the build's default
+/// (the reference executor, the count-up's choice and the rule); the parallel executor at its
+/// default workers ([`g1_workers`]) with the count-up and at each count of the grid
+/// ([`g1_grid`]); the reference executor at the grid's largest count (made with the heap) and at
+/// one (`--gc-threads 1`, the serial setting); WS-P8.5's held heaps under `--heap-fixed` at the
+/// count-up's choice and the grid's two largest counts; the base's binary at both executors and
+/// held, the control. With the release machine's defaults (15 workers; 1, 4, 8, 15) these are
+/// WS-P9.1's fourteen conditions in WS-P9.1's order. `--conds a,b,…` names conditions instead,
+/// in its order, any key [`g1_condition`] reads (`par-16`, `ref-cap`, `parw32-32`, …).
+fn g1_conditions(args: &Args) -> Vec<G1Cond> {
+    let (workers, cap, grid) = (g1_workers(args), g1_cap(), g1_grid(args));
+    let keys: Vec<String> = match args.option("conds") {
+        Some(list) => list.split(',').map(|k| k.trim().to_string()).collect(),
+        None => {
+            let largest = grid.last().copied().unwrap_or(1);
+            let mut keys = vec![
+                "default".to_string(),
+                format!("ref-{largest}"),
+                "ref-1".to_string(),
+                "par".to_string(),
+            ];
+            keys.extend(grid.iter().map(|n| format!("par-{n}")));
+            keys.push("held".to_string());
+            let held = grid.len().saturating_sub(2);
+            keys.extend(grid[held..].iter().map(|n| format!("held-{n}")));
+            keys.extend(["base-ref", "base-par", "base-held"].map(str::to_string));
+            keys
+        }
+    };
+    let mut conds: Vec<G1Cond> = Vec::new();
+    for key in &keys {
+        let cond = g1_condition(key, workers, cap)
+            .unwrap_or_else(|| panic!("--conds: no condition {key:?} (see `g1_condition`)"));
+        if !conds.iter().any(|c| c.key == cond.key) {
+            conds.push(cond);
+        }
+    }
     match knob_settings(args) {
         Some(settings) => conds
             .into_iter()
@@ -6002,6 +6126,10 @@ fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
 /// Grid G10: rung 10's churn (and, with `--samples churn,unchanged`, its unchanged control) over
 /// 128 MiB, 512 MiB and 1 GiB, forked, under every condition; one warm-up run of each, the timed
 /// rounds (each cell's round over its conditions bracketed as one), then the `gc-log` runs.
+/// `--mibs a,b,…` takes any retained sizes (since slice WS-P9.2 ADR-033 E.5's ladder, for example
+/// 128, 256, 512, 1 024, 2 048 and 4 096 MiB: the largest live heap whose full copy stays under 50
+/// ms); a held condition reads only the sizes WS-P8.5 held, and a pair without a held heap is left
+/// out, the grid's line naming it.
 #[allow(clippy::too_many_arguments)]
 fn g10(
     builds: &[G1Build],
@@ -6050,8 +6178,19 @@ fn g10(
             .find(|(m, _)| *m == mib)
             .map(|(_, l)| l[0])
     };
+    // A held condition reads only the heaps WS-P8.5 held: another size (E.5's ladder) has none.
+    let applies = |cell: &LadderCell, cond: &G1Cond| !cond.held || held_at(cell).is_some();
+    let left_out: Vec<String> = cells
+        .iter()
+        .flat_map(|cell| {
+            conds
+                .iter()
+                .filter(|c| !applies(cell, c))
+                .map(|c| format!("{} at {}", c.key, cell.label()))
+        })
+        .collect();
     println!(
-        "\nGrid G10: {} cells: {}; held at {}.",
+        "\nGrid G10: {} cells: {}; held at {}.{}",
         cells.len(),
         cells
             .iter()
@@ -6062,7 +6201,12 @@ fn g10(
             .iter()
             .map(|c| format!("{} MiB", held_at(c).unwrap_or(0)))
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", "),
+        if left_out.is_empty() {
+            String::new()
+        } else {
+            format!(" Left out, no held heap: {}.", left_out.join("; "))
+        }
     );
     let run = |cell: LadderCell, cond: &G1Cond, log: Option<&Path>| -> Vec<f64> {
         let b = &builds[cond.build];
@@ -6080,7 +6224,7 @@ fn g10(
         )
     };
     for &cell in &cells {
-        for cond in conds {
+        for cond in conds.iter().filter(|c| applies(&cell, c)) {
             let _ = run(cell, cond, None);
         }
     }
@@ -6091,7 +6235,9 @@ fn g10(
     }
     for round in 0..args.runs {
         for (c, &cell) in cells.iter().enumerate() {
-            let mut order: Vec<usize> = (0..conds.len()).collect();
+            let mut order: Vec<usize> = (0..conds.len())
+                .filter(|&i| applies(&cell, &conds[i]))
+                .collect();
             if round % 2 == 1 {
                 order.reverse();
             }
@@ -6128,7 +6274,7 @@ fn g10(
     }
     let file = scratch.join("g10.gclog");
     for &cell in &cells {
-        for cond in conds {
+        for cond in conds.iter().filter(|c| applies(&cell, c)) {
             if builds[cond.build].log.is_none() {
                 continue;
             }
@@ -7464,9 +7610,9 @@ fn g2_sampled(
 
 /// G.2's `rule` row (ADR-032 E.2 to E.5, G.2): (1) the threshold and the share interval by
 /// interval over [`rule_doit`]'s sample (30 000 000 iterations at the reference executor and
-/// 12 000 000 at 15 workers, `--rule-ref-iterations` and `--rule-par-iterations`), under the measuring build `gc-log` (`--manytalk-log`; the
+/// 12 000 000 at the default workers, `--rule-ref-iterations` and `--rule-par-iterations`), under the measuring build `gc-log` (`--manytalk-log`; the
 /// base's `--control-log` beside, today's rule) at the reference executor (the rule on counts,
-/// E.7) and at 15 workers (on wall time), `--rule-runs` runs each (default 3), the resident set
+/// E.7) and at the default workers ([`g1_workers`], 15 on the release machine; on wall time), `--rule-runs` runs each (default 3), the resident set
 /// sampled every 100 ms; (2) rung 1's large-buffer cells, 65 536 B × 200 000 and 1 MiB × 20 000
 /// (grid A's, where the floor does not bind), at both executors, three timed runs and one `gc-log`
 /// run per build. Prints `rawrule:`, `logrule:`, `rssrule:`, `rawrule1:` and `logrule1:` lines.
@@ -7522,14 +7668,16 @@ fn rule(cli: &Cli, args: &Args) {
             Some(PathBuf::from(c)),
         ));
     }
+    // The parallel executor at the default workers ([`g1_workers`]: 15 on the release machine).
+    let workers = g1_workers(args);
     let executors: [(&str, Vec<String>); 2] = [
         ("reference", Vec::new()),
         (
-            "15 workers",
+            leak(format!("{workers} workers")),
             vec![
                 "--parallel".to_string(),
                 "--workers".to_string(),
-                G1_WORKERS.to_string(),
+                workers.to_string(),
             ],
         ),
     ];
@@ -7821,14 +7969,20 @@ fn shape_doit(s: &Shape, times: u64) -> String {
 
 /// G.2's `shapes` row (ADR-032 A.5, A.4, G.2): each shape of [`shapes_list`] (`--shapes` narrows
 /// them by a prefix of their names) under the reference executor with the count-up's choice and
-/// at `--gc-threads` 1, 4, 8 and 15, the copy threads made with the heap (`MANYTALK_GC_EAGER=1`,
-/// so that a heap below the 32 MiB mark copies with them too): three timed runs of five
-/// collections each, and one `gc-log` run for the serial steps. Prints `rawshape:` and
-/// `logshape:` lines and a table of the pauses.
+/// at each `--gc-threads` of the grid ([`g1_grid`]: 1, 4, 8 and 15 by default; slice WS-P9.2 reads
+/// one attempt's graph at the x86-64 machines' grid), the copy threads made with the heap
+/// (`MANYTALK_GC_EAGER=1`, so that a heap below the 32 MiB mark copies with them too): three timed
+/// runs of five collections each, and one `gc-log` run for the serial steps. Prints `rawshape:`
+/// and `logshape:` lines and a table of the pauses.
 fn shapes(cli: &Cli, args: &Args) {
-    let section = Section::start(
-        "the copy's shapes (ADR-032 G.2 `shapes`, A.4, A.5): a long chain, weak objects and ephemerons, IDs, a thousand open attempts and one attempt's large graph, against their controls, at 1 to 15 copy threads",
-    );
+    let grid = g1_grid(args);
+    let section = Section::start(&format!(
+        "the copy's shapes (ADR-032 G.2 `shapes`, A.4, A.5): a long chain, weak objects and ephemerons, IDs, a thousand open attempts and one attempt's large graph, against their controls, at {} copy threads",
+        grid.iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
     let times = 5;
     let only: Option<Vec<String>> = args
         .option("shapes")
@@ -7840,7 +7994,9 @@ fn shapes(cli: &Cli, args: &Args) {
                 .is_none_or(|o| o.iter().any(|p| s.name.starts_with(p.as_str())))
         })
         .collect();
-    let counts: Vec<Option<u32>> = vec![None, Some(1), Some(4), Some(8), Some(15)];
+    let counts: Vec<Option<u32>> = std::iter::once(None)
+        .chain(grid.iter().copied().map(Some))
+        .collect();
     let log = args.option("manytalk-log").map(PathBuf::from);
     let scratch = std::env::temp_dir().join(format!("mt-shapes-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("the scratch directory");
@@ -7903,8 +8059,29 @@ fn shapes(cli: &Cli, args: &Args) {
     section.end();
 }
 
-/// The processor time `ps` reports for `pid`, s (`[[dd-]hh:]mm:ss.cc`); NaN where none.
+/// The processor time `ps` reports for `pid`, s (`[[dd-]hh:]mm:ss.cc`); NaN where none. On Linux
+/// (slice WS-P9.2) `/proc/<pid>/stat`'s user and system time, in the clock ticks of 100 a second
+/// that `/proc` counts in, since `ps` shows whole seconds there; on Windows NaN.
 fn g2_cpu_seconds(pid: u32) -> f64 {
+    if cfg!(target_os = "linux") {
+        let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return f64::NAN;
+        };
+        // After the command's name in parentheses: the state is field 3, utime 14, stime 15.
+        let fields: Vec<&str> = text
+            .rsplit_once(')')
+            .map_or("", |(_, rest)| rest)
+            .split_whitespace()
+            .collect();
+        let tick = |i: usize| fields.get(i).and_then(|f| f.parse::<f64>().ok());
+        return match (tick(11), tick(12)) {
+            (Some(user), Some(system)) => (user + system) / 100.0,
+            _ => f64::NAN,
+        };
+    }
+    if !cfg!(target_os = "macos") {
+        return f64::NAN;
+    }
     let Ok(out) = std::process::Command::new("ps")
         .args(["-o", "time=", "-p", &pid.to_string()])
         .output()
@@ -7925,8 +8102,16 @@ fn g2_cpu_seconds(pid: u32) -> f64 {
     }
 }
 
-/// The threads of `pid` (`ps -M`'s lines less its header); NaN where none.
+/// The threads of `pid` (`ps -M`'s lines less its header); NaN where none. On Linux (slice
+/// WS-P9.2) the entries of `/proc/<pid>/task`; on Windows NaN.
 fn g2_threads(pid: u32) -> f64 {
+    if cfg!(target_os = "linux") {
+        return std::fs::read_dir(format!("/proc/{pid}/task"))
+            .map_or(f64::NAN, |d| d.count() as f64);
+    }
+    if !cfg!(target_os = "macos") {
+        return f64::NAN;
+    }
     std::process::Command::new("ps")
         .args(["-M", "-p", &pid.to_string()])
         .output()
@@ -8081,12 +8266,16 @@ fn idle(cli: &Cli, args: &Args) {
 }
 
 /// G.2's `oversubscribed` row (ADR-032 B.3, B.4, G.2): the `heap` section's doit over 256 MB of
-/// small objects, five requested collections, under the reference executor at `--gc-threads` 15
-/// and 8 (the copy threads made with the heap) and at the count-up's choice, each with no busy
-/// thread and with as many busy threads of this bench as the count (15 at the count-up's choice),
-/// spinning at the system's default priority for the run's length: three timed runs and one
-/// `gc-log` run (each collection's threads and the busiest and idlest thread's words).
+/// small objects, five requested collections, under the reference executor at `--gc-threads` the
+/// grid's largest count ([`g1_grid`]: 15 by default) and 8 (the copy threads made with the heap)
+/// and at the count-up's choice, each with no busy thread and with as many busy threads of this
+/// bench as the count (the grid's largest at the count-up's choice), spinning at the system's
+/// default priority for the run's length: three timed runs and one `gc-log` run (each
+/// collection's threads and the busiest and idlest thread's words).
 fn oversubscribed(cli: &Cli, args: &Args) {
+    let largest = g1_grid(args).last().copied().unwrap_or(15);
+    let mut counts = vec![Some(largest), Some(8), None];
+    counts.dedup();
     let section = Section::start(
         "copy threads oversubscribed (ADR-032 G.2 `oversubscribed`, B.3, B.4): k copy threads while k busy threads run",
     );
@@ -8099,7 +8288,7 @@ fn oversubscribed(cli: &Cli, args: &Args) {
     let mut br = Bracketer::from_args(args);
     let mut brackets: LadderBrackets = Vec::new();
     let mut table = Vec::new();
-    for k in [Some(15u32), Some(8), None] {
+    for k in counts {
         let (flags, env, shown): (Vec<String>, Vec<(&str, &str)>, String) = match k {
             Some(n) => (
                 vec!["--gc-threads".to_string(), n.to_string()],
@@ -8108,7 +8297,7 @@ fn oversubscribed(cli: &Cli, args: &Args) {
             ),
             None => (Vec::new(), Vec::new(), "the count-up's choice".to_string()),
         };
-        for busy in [0usize, k.unwrap_or(15) as usize] {
+        for busy in [0usize, k.unwrap_or(largest) as usize] {
             let run_with_busy = |binary: &Path, log_file: Option<&Path>| -> Vec<f64> {
                 let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let spinners: Vec<_> = (0..busy)
