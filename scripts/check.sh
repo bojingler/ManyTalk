@@ -62,9 +62,9 @@ step "cargo clippy --features placement (ADR-025 H.4, H.5's measuring build, nev
 cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
     --features mt-heap/placement,mt-interp/placement,manytalk/placement --quiet -- -D warnings
 
-step "cargo clippy --features count-up-salt (ADR-032 D.4's measuring build, D105, never shipped)"
+step "cargo clippy --features count-up-knobs (ADR-032 D.4's measuring build, D105, never shipped)"
 cargo clippy -p mt-heap -p manytalk -p mt-conformance --all-targets \
-    --features mt-heap/count-up-salt,manytalk/count-up-salt,mt-conformance/count-up-salt \
+    --features mt-heap/count-up-knobs,manytalk/count-up-knobs,mt-conformance/count-up-knobs \
     --quiet -- -D warnings
 
 step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"

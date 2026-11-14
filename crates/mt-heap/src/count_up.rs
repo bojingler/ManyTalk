@@ -26,11 +26,10 @@
 //!   pages' free slots, so that the graph holds many small objects scattered in address order as
 //!   a real heap does (D105: "My suggestion is to scatter in a significant number of very small
 //!   objects as "salt" and have a look if that works for Linux and Windows as well."); a
-//!   measuring build sets the share at run time (the feature `count-up-salt`,
-//!   `MANYTALK_COUNT_UP_SALT`; never shipped). Its copies are the shipped copy's, the job of
-//!   `gc_par`, at the thread count
-//!   asked; their time is the collection's pause as `GcStats` reads it, their words the words
-//!   copied. Before a sweep size's first timed copy, and before the knee's first step, the idle
+//!   measuring build sets the share at run time (the feature `count-up-knobs`, named
+//!   `count-up-salt` until slice WS-R1P.8; `MANYTALK_COUNT_UP_SALT`; never shipped). Its copies
+//!   are the shipped copy's, the job of `gc_par`, at the thread count asked; their time is the
+//!   collection's pause as `GcStats` reads it, their words the words copied. Before a sweep size's first timed copy, and before the knee's first step, the idle
 //!   semispace's pages are touched (the heap's own `Space::touch`, within the budget), so that no
 //!   timed copy pays first touch (the review's n4, 2026-11-13). On Linux
 //!   both semispaces are advised for huge pages when the scratch heap is made, before anything
@@ -50,7 +49,10 @@
 //! - **Then the knee, on a copy beyond the cache** (D95: "the spin-up has to happen with that
 //!   size ... a value beyond the cache size"): the count-up's scratch is max(V₀, the largest cache
 //!   the machine reports and a quarter more: [`beyond_cache_words`]), so that the copy's two
-//!   semispaces cannot stay in the caches and the knee reflects memory, not cache. Its steps
+//!   semispaces cannot stay in the caches and the knee reflects memory, not cache (a measuring
+//!   build sets a whole multiple of that copy at run time, `MANYTALK_COUNT_UP_KNEE_TIMES`, cut at
+//!   [`MAX_KNEE_COPY_BYTES`] and the ceiling: [`CountUpPlan::knee_words`]; slice WS-R1P.8's
+//!   reading of whether the copy is too short for 15 threads; never shipped). Its steps
 //!   double from two threads ([`CountUpPlan::for_machine`]: 2, 4, 8, … and the cap), two being the
 //!   baseline since V₀ found two beating one on a smaller copy; a step gains when its rate (words
 //!   copied per ms) passes the best so far by at least [`KNEE_GAIN`] (5 %), and the count-up stops
@@ -105,8 +107,8 @@ pub const BUDGET: Duration = Duration::from_millis(100);
 /// decide (D105: "and have a look if that works for Linux and Windows as well"; D102's principle:
 /// no share fixed a priori): the release machine's readings of slice WS-R1P.7 and the Linux and
 /// Windows machines' of slice WS-P9.2 read the salted shares beside it with the measuring knob
-/// (the feature `count-up-salt`; `benches/RESULTS.md`, "The count-up's salt on the release
-/// machine"). At most [`MAX_SALT_PERMILLE`].
+/// (the feature `count-up-knobs`, `count-up-salt` until slice WS-R1P.8; `benches/RESULTS.md`,
+/// "The count-up's salt on the release machine"). At most [`MAX_SALT_PERMILLE`].
 ///
 /// **The release machine's readings** (slice WS-R1P.7, 2026-11-14): at 100, 250 and 500 per mille
 /// the session's count-up chose a knee of 15 in 1, 6 and 32 of 100 starts, against 11 at 0; no
@@ -132,15 +134,15 @@ pub const SALT_MAX_SLOTS: usize = 3;
 pub const MAX_SALT_PERMILLE: u32 = 700;
 
 /// The measuring knob's variable (ADR-032 D.4's amendment of slice WS-R1P.7; the measuring
-/// feature `count-up-salt`, never shipped): `MANYTALK_COUNT_UP_SALT=<per mille>`, 0 to
+/// feature `count-up-knobs`, `count-up-salt` until slice WS-R1P.8, never shipped): `MANYTALK_COUNT_UP_SALT=<per mille>`, 0 to
 /// [`MAX_SALT_PERMILLE`], sets [`CountUpPlan::salt_permille`] for every plan
 /// [`CountUpPlan::for_machine`] makes — the session's and the bench's own count-up —, so that the
 /// salted shares are read on a machine without rebuilding. A malformed value stops the start.
-#[cfg(any(test, feature = "count-up-salt"))]
+#[cfg(any(test, feature = "count-up-knobs"))]
 pub const SALT_KNOB: &str = "MANYTALK_COUNT_UP_SALT";
 
 /// The knob's value read: a per mille from 0 to [`MAX_SALT_PERMILLE`].
-#[cfg(any(test, feature = "count-up-salt"))]
+#[cfg(any(test, feature = "count-up-knobs"))]
 fn parse_salt(text: &str) -> Result<u32, String> {
     match text.trim().parse::<u32>() {
         Ok(permille) if permille <= MAX_SALT_PERMILLE => Ok(permille),
@@ -152,13 +154,54 @@ fn parse_salt(text: &str) -> Result<u32, String> {
 }
 
 /// The salt's share a plan starts with: [`SALT_PERMILLE`]; in the measuring build
-/// `count-up-salt` the knob's (`MANYTALK_COUNT_UP_SALT`) where it is set.
+/// `count-up-knobs` the knob's (`MANYTALK_COUNT_UP_SALT`) where it is set.
 fn salt_permille() -> u32 {
-    #[cfg(feature = "count-up-salt")]
+    #[cfg(feature = "count-up-knobs")]
     if let Some(text) = std::env::var_os(SALT_KNOB) {
         return parse_salt(&text.to_string_lossy()).unwrap_or_else(|error| panic!("{error}"));
     }
     SALT_PERMILLE
+}
+
+/// The largest whole multiple of the knee copy's size as built that a plan may ask (slice
+/// WS-R1P.8; [`CountUpPlan::knee_times`]): 16, past the [`MAX_KNEE_COPY_BYTES`] cut on every
+/// machine whose copy as built is 16 MiB or more (the release machine's 20 MiB, the Threadripper
+/// machines' 40 MiB). A measuring bound, no shipped size: a shipped plan's multiple is 1.
+pub const MAX_KNEE_TIMES: u32 = 16;
+
+/// **The measuring knob of the knee copy's length** (slice WS-R1P.8, after the owner's decision
+/// D105; ADR-032 D.4 and its note of 2026-11-14; the measuring feature `count-up-knobs`, never
+/// shipped): `MANYTALK_COUNT_UP_KNEE_TIMES=<n>`, a whole multiple from 1 to [`MAX_KNEE_TIMES`],
+/// sets [`CountUpPlan::knee_times`] for every plan [`CountUpPlan::for_machine`] makes — the
+/// session's and the bench's own count-up —, so that the knee is counted on `n` times the copy as
+/// built ([`beyond_cache_words`], unchanged) on a machine without rebuilding: the reading of
+/// whether a fixed cost per copy hides 15 threads' gain on the copy as built. The copy asked is
+/// cut at [`MAX_KNEE_COPY_BYTES`] and at the session's ceiling, never lifted past either
+/// ([`CountUpPlan::knee_words`]); the budget ([`BUDGET`]) and the knee's rule ([`KNEE_GAIN`]) are
+/// unchanged. A malformed value stops the start.
+#[cfg(any(test, feature = "count-up-knobs"))]
+pub const KNEE_TIMES_KNOB: &str = "MANYTALK_COUNT_UP_KNEE_TIMES";
+
+/// The knee knob's value read: a whole multiple from 1 to [`MAX_KNEE_TIMES`].
+#[cfg(any(test, feature = "count-up-knobs"))]
+fn parse_knee_times(text: &str) -> Result<u32, String> {
+    match text.trim().parse::<u32>() {
+        Ok(times) if (1..=MAX_KNEE_TIMES).contains(&times) => Ok(times),
+        _ => Err(format!(
+            "{KNEE_TIMES_KNOB} is a whole multiple of the count-up's knee copy from 1 to \
+             {MAX_KNEE_TIMES}, not {text:?}"
+        )),
+    }
+}
+
+/// The knee copy's multiple a plan starts with: 1, the copy as built; in the measuring build
+/// `count-up-knobs` the knob's (`MANYTALK_COUNT_UP_KNEE_TIMES`) where it is set.
+fn knee_times() -> u32 {
+    #[cfg(feature = "count-up-knobs")]
+    if let Some(text) = std::env::var_os(KNEE_TIMES_KNOB) {
+        return parse_knee_times(&text.to_string_lossy()).unwrap_or_else(|error| panic!("{error}"));
+    }
+    1
 }
 
 /// The sweep's first size: 64 KiB (D.4).
@@ -300,8 +343,9 @@ impl Ended {
 pub struct CountUpPlan {
     /// The thread counts of the count-up, ascending from two, the last the cap.
     pub steps: Vec<usize>,
-    /// The count-up's copy size in words, beyond the machine's caches (D95); the copy is the
-    /// larger of it and V₀.
+    /// The count-up's copy size in words as built, beyond the machine's caches (D95); the knee's
+    /// copy is the larger of [`knee_words`](Self::knee_words) — this size in a shipped plan — and
+    /// V₀.
     pub scratch_words: usize,
     /// The wall time it may take.
     pub budget: Duration,
@@ -320,6 +364,11 @@ pub struct CountUpPlan {
     /// [`SALT_PERMILLE`], or the measuring knob's (`MANYTALK_COUNT_UP_SALT`); held at
     /// [`MAX_SALT_PERMILLE`].
     pub salt_permille: u32,
+    /// The knee copy's whole multiple of [`scratch_words`](Self::scratch_words) (slice WS-R1P.8):
+    /// **1, the copy as built**, in every shipped build; the measuring knob's
+    /// (`MANYTALK_COUNT_UP_KNEE_TIMES`) in the measuring build `count-up-knobs`. Held between 1
+    /// and [`MAX_KNEE_TIMES`]; [`knee_words`](Self::knee_words) applies it.
+    pub knee_times: u32,
 }
 
 impl CountUpPlan {
@@ -327,8 +376,9 @@ impl CountUpPlan {
     /// `cache_bytes` (D.4, D95): steps doubling from two — 2, 4, 8, … — and the cap last, a copy
     /// beyond the cache ([`beyond_cache_words`]), the full budget, the floor 1, D.6's count from
     /// `available_parallelism`, no ceiling (the session sets its own) and the salt's share
-    /// ([`SALT_PERMILLE`]; in the measuring build `count-up-salt` the knob's,
-    /// `MANYTALK_COUNT_UP_SALT`).
+    /// ([`SALT_PERMILLE`]; in the measuring build `count-up-knobs` the knob's,
+    /// `MANYTALK_COUNT_UP_SALT`) and the knee copy's multiple, 1 (in that build the knob's,
+    /// `MANYTALK_COUNT_UP_KNEE_TIMES`).
     pub fn for_machine(cap: usize, cache_bytes: Option<u64>) -> CountUpPlan {
         let mut steps = Vec::new();
         let mut k = 2;
@@ -351,14 +401,41 @@ impl CountUpPlan {
                 .clamp(1, 16),
             ceiling_bytes: u64::MAX,
             salt_permille: salt_permille(),
+            knee_times: knee_times(),
         }
     }
 
+    /// **The knee's copy in words** (D95; slice WS-R1P.8): [`scratch_words`](Self::scratch_words),
+    /// the copy as built, at [`knee_times`](Self::knee_times) 1 — every shipped plan's —;
+    /// at a larger multiple, `scratch_words × knee_times` cut to the largest copy of at most
+    /// [`MAX_KNEE_COPY_BYTES`] whose footprint fits the ceiling, and never below the copy as built.
+    /// So the measuring knob lifts neither bound: a multiple past one is cut to it and the
+    /// count-up counts on the cut copy, whose words its steps record; a copy as built that does
+    /// not fit stays as built and unfit ([`Ended::Memory`]), at any multiple.
+    pub fn knee_words(&self) -> usize {
+        let times = self.knee_times.clamp(1, MAX_KNEE_TIMES) as usize;
+        if times == 1 {
+            return self.scratch_words;
+        }
+        let cap = usize::try_from(MAX_KNEE_COPY_BYTES / 8).unwrap_or(usize::MAX);
+        // The largest copy whose footprint, `footprint_bytes`, fits the ceiling.
+        let ceiling = usize::try_from(self.ceiling_bytes / 16)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(2 * crate::space::CHUNK_WORDS);
+        self.scratch_words
+            .saturating_mul(times)
+            .min(cap)
+            .min(ceiling)
+            .max(self.scratch_words)
+    }
+
     /// Whether the knee's copy beyond the cache fits (the integrator's ruling of 2026-11-13): at
-    /// most [`MAX_KNEE_COPY_BYTES`], its scratch's footprint at most the ceiling.
+    /// most [`MAX_KNEE_COPY_BYTES`], its scratch's footprint at most the ceiling. The copy is
+    /// [`knee_words`](Self::knee_words), the copy as built in a shipped plan.
     pub fn knee_fits(&self) -> bool {
-        (self.scratch_words as u64).saturating_mul(8) <= MAX_KNEE_COPY_BYTES
-            && footprint_bytes(self.scratch_words.max(SWEEP_LAST_WORDS)) <= self.ceiling_bytes
+        let knee = self.knee_words();
+        (knee as u64).saturating_mul(8) <= MAX_KNEE_COPY_BYTES
+            && footprint_bytes(knee.max(SWEEP_LAST_WORDS)) <= self.ceiling_bytes
     }
 
     /// Whether the sweep's own scratch, up to [`SWEEP_LAST_WORDS`], fits under the ceiling.
@@ -369,7 +446,7 @@ impl CountUpPlan {
     /// The copy the scratch heap is made for: the knee's where it fits, else the sweep's last.
     fn copy_words(&self) -> usize {
         if self.knee_fits() {
-            self.scratch_words.max(SWEEP_LAST_WORDS)
+            self.knee_words().max(SWEEP_LAST_WORDS)
         } else {
             SWEEP_LAST_WORDS
         }
@@ -538,7 +615,7 @@ fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Re
     if !plan.knee_fits() {
         return Err(Ended::Memory);
     }
-    let size = plan.scratch_words.max(break_even);
+    let size = plan.knee_words().max(break_even);
     if probe.elapsed() >= plan.budget {
         return Err(Ended::Budget);
     }
@@ -1148,9 +1225,13 @@ mod tests {
         }
     }
 
-    /// The release machine's plan: 15 at most, a 16 MiB cache (its performance cluster's L2).
+    /// The release machine's plan: 15 at most, a 16 MiB cache (its performance cluster's L2);
+    /// the knee copy as built whatever a measuring build's knob says (slice WS-R1P.8).
     fn plan(cap: usize) -> CountUpPlan {
-        CountUpPlan::for_machine(cap, Some(16 << 20))
+        CountUpPlan {
+            knee_times: 1,
+            ..CountUpPlan::for_machine(cap, Some(16 << 20))
+        }
     }
 
     #[test]
@@ -1527,7 +1608,7 @@ mod tests {
         }
         if let Some(first) = result.steps.first() {
             assert_eq!(first.threads, 2);
-            assert!(first.words >= plan.scratch_words as u64, "{first:?}");
+            assert!(first.words >= plan.knee_words() as u64, "{first:?}");
         }
         // The session's heap takes the pool's threads over.
         let heap = pool.lend(|| Heap::new(HeapConfig::default()));
@@ -1573,6 +1654,109 @@ mod tests {
                 SALT_PERMILLE
             );
         }
+    }
+
+    /// The knee knob's values (slice WS-R1P.8): a whole multiple from 1 to `MAX_KNEE_TIMES`,
+    /// anything else refused; without the measuring feature's variable a plan's multiple is 1.
+    #[test]
+    fn the_knee_knob_reads_a_whole_multiple() {
+        assert_eq!(parse_knee_times("1"), Ok(1));
+        assert_eq!(parse_knee_times(" 4\n"), Ok(4));
+        assert_eq!(parse_knee_times("16"), Ok(MAX_KNEE_TIMES));
+        for bad in ["0", "17", "-1", "2.5", "", "twice"] {
+            let error = parse_knee_times(bad).unwrap_err();
+            assert!(error.contains(KNEE_TIMES_KNOB), "{error}");
+        }
+        if std::env::var_os(KNEE_TIMES_KNOB).is_none() {
+            let as_built = CountUpPlan::for_machine(15, Some(16 << 20));
+            assert_eq!(as_built.knee_times, 1);
+            assert_eq!(as_built.knee_words(), as_built.scratch_words);
+        }
+    }
+
+    /// The knee's copy at a multiple (slice WS-R1P.8): `scratch_words` times it, cut at
+    /// `MAX_KNEE_COPY_BYTES` and at the ceiling, never below the copy as built; at 1 the copy as
+    /// built whatever the bounds, so a shipped plan is unchanged; a copy as built over the bounds
+    /// stays over them at any multiple. The count-up's steps copy the cut size, and the rule, the
+    /// steps and the budget are the plan's as built.
+    #[test]
+    fn the_knee_copy_is_its_multiple_cut_at_the_cap_and_the_ceiling() {
+        let built = (20 << 20) / 8;
+        let at = |times: u32| CountUpPlan {
+            knee_times: times,
+            ..plan(15)
+        };
+        assert_eq!(at(1).knee_words(), built);
+        assert_eq!(at(2).knee_words(), 2 * built);
+        assert_eq!(at(8).knee_words(), 8 * built, "160 MiB: under the cap");
+        let cap = (MAX_KNEE_COPY_BYTES / 8) as usize;
+        assert_eq!(at(16).knee_words(), cap, "320 MiB asked: cut at 256 MiB");
+        assert!(at(16).knee_fits());
+        assert_eq!(at(99).knee_words(), cap, "held at MAX_KNEE_TIMES");
+        // The ceiling cuts too: one holding a copy of 60 MiB cuts 4 times (80 MiB) to it.
+        let ceiling = |times: u32, bytes: u64| CountUpPlan {
+            ceiling_bytes: bytes,
+            ..at(times)
+        };
+        let sixty = (60 << 20) / 8;
+        assert_eq!(ceiling(4, footprint_bytes(sixty)).knee_words(), sixty);
+        assert!(ceiling(4, footprint_bytes(sixty)).knee_fits());
+        assert_eq!(ceiling(2, footprint_bytes(sixty)).knee_words(), 2 * built);
+        // A ceiling below the copy as built: the copy as built at any multiple, unfit (#memory).
+        let tight = footprint_bytes(SWEEP_LAST_WORDS);
+        for times in [1, 2, 8] {
+            assert_eq!(ceiling(times, tight).knee_words(), built, "{times}");
+            assert!(!ceiling(times, tight).knee_fits(), "{times}");
+        }
+        // A copy as built past the cap (an L3 of 512 MiB) stays past it at any multiple.
+        let large = CountUpPlan {
+            knee_times: 4,
+            ..CountUpPlan::for_machine(63, Some(512 << 20))
+        };
+        assert_eq!(large.knee_words(), large.scratch_words);
+        assert!(!large.knee_fits());
+        // The count-up copies the cut size at the plan's steps; the budget is the plan's.
+        for times in [1u32, 2, 4, 8] {
+            let mut probe = Synthetic::new(2_000.0, 2.5, 8);
+            let result = decide(&at(times), &mut probe);
+            assert_eq!(result.ended, Ended::Knee, "{times}");
+            let counted: Vec<usize> = result.steps.iter().map(|r| r.threads).collect();
+            assert_eq!(counted, vec![2, 4, 8, 15], "{times}");
+            assert!(
+                result
+                    .steps
+                    .iter()
+                    .all(|r| r.words == (times as usize * built) as u64),
+                "{times}: {result:?}"
+            );
+            assert_eq!(at(times).budget, BUDGET);
+            assert_eq!(
+                at(times).scratch_words,
+                built,
+                "beyond_cache_words unchanged"
+            );
+        }
+    }
+
+    /// A fixed cost per copy and thread hides a step's gain on a short copy and shows it on a
+    /// longer one (slice WS-R1P.8's hypothesis, on synthetic timings alone): with 60 µs a thread
+    /// on top of a copy shared by up to 16 threads, the copy as built stops at eight and a copy of
+    /// eight times its size reaches the cap. The release machine's reading is in
+    /// `benches/RESULTS.md`.
+    #[test]
+    fn a_longer_knee_copy_outgrows_a_fixed_cost_per_thread() {
+        let knee_at = |times: u32| {
+            let mut probe = Synthetic::new(60_000.0, 2.5, 16);
+            decide(
+                &CountUpPlan {
+                    knee_times: times,
+                    ..plan(15)
+                },
+                &mut probe,
+            )
+        };
+        assert_eq!((knee_at(1).knee, knee_at(1).ended), (8, Ended::Knee));
+        assert_eq!((knee_at(8).knee, knee_at(8).ended), (15, Ended::Cores));
     }
 
     /// The salt (D105; slice WS-R1P.7) at shares up to `MAX_SALT_PERMILLE`, on a real scratch
