@@ -50,3 +50,9 @@ zeroed-semispaces = []
 # in `mt-platform` on Windows), and the semispaces' real addresses for `manytalk`'s report. The
 # default build compiles none of it; `manytalk --features placement` reads `MT_PLACEMENT`.
 placement = ["mt-platform/placement"]
+# A measuring build (ADR-032 D.4's amendment, slice WS-R1P.7, the owner's decision D105; never
+# shipped): `MANYTALK_COUNT_UP_SALT=<per mille>` sets the count-up's salt, the share of its
+# scratch graph's words in very small objects (`count_up::SALT_KNOB`), for every plan
+# `CountUpPlan::for_machine` makes, so that the salted shares are read on a machine without
+# rebuilding. The default build compiles none of it and keeps `count_up::SALT_PERMILLE`.
+count-up-salt = []

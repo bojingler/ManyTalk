@@ -5486,6 +5486,10 @@ struct G1Cond {
     /// Held at WS-P8.5's heap (rung 10, about 1.8 times the live set): `--heap-fixed` on the
     /// build, `--heap-limit` (its hold) on the base.
     held: bool,
+    /// The count-up's salt in per mille, `MANYTALK_COUNT_UP_SALT` (ADR-032 D.4's amendment, slice
+    /// WS-R1P.7, D105: the measuring build `count-up-salt`'s knob), on a condition that counts
+    /// up; `None` the build's own share. `--salts` sets it.
+    salt: Option<&'static str>,
 }
 
 impl G1Cond {
@@ -5515,11 +5519,14 @@ impl G1Cond {
 
     /// The environment the condition adds.
     fn env(&self) -> Vec<(&'static str, &'static str)> {
+        let mut env = Vec::new();
         if self.eager {
-            vec![("MANYTALK_GC_EAGER", "1")]
-        } else {
-            Vec::new()
+            env.push(("MANYTALK_GC_EAGER", "1"));
         }
+        if let Some(salt) = self.salt {
+            env.push((SALT_KNOB, salt));
+        }
+        env
     }
 
     /// Whether the session counts up at its start (the build without `--gc-threads`).
@@ -5542,6 +5549,7 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
         gc_threads,
         eager,
         held,
+        salt: None,
     };
     let all = vec![
         c("default", 0, false, None, false, false),
@@ -5559,13 +5567,76 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
         c("base-par", 1, true, None, false, false),
         c("base-held", 1, true, None, false, true),
     ];
-    match args.option("conds") {
+    let conds: Vec<G1Cond> = match args.option("conds") {
         Some(list) => {
             let keys: Vec<&str> = list.split(',').collect();
             all.into_iter().filter(|c| keys.contains(&c.key)).collect()
         }
         None => all,
+    };
+    match salts(args) {
+        Some(salts) => conds
+            .into_iter()
+            .flat_map(|c| {
+                if c.counts_up() {
+                    salts
+                        .iter()
+                        .map(|&s| G1Cond {
+                            key: leak(format!("{}@{s}", c.key)),
+                            salt: Some(s),
+                            ..c.clone()
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![c]
+                }
+            })
+            .collect(),
+        None => conds,
     }
+}
+
+/// The measuring knob's variable (ADR-032 D.4's amendment, slice WS-R1P.7, the owner's decision
+/// D105): the count-up's salt in per mille of its scratch graph's words, read by the measuring
+/// builds `count-up-salt` of `manytalk` and of this bench (`mt_heap::count_up::SALT_KNOB`).
+const SALT_KNOB: &str = "MANYTALK_COUNT_UP_SALT";
+
+/// `--salts a,b,…` (slice WS-R1P.7): the salt shares in per mille each counting condition of grids
+/// G10 and G11 and the `prelude` row is read at — the condition `default` becomes `default@a`,
+/// `default@b`, … with `MANYTALK_COUNT_UP_SALT` set —; `None` without the option. Each share is
+/// checked to be a per mille of at most 700, the knob's bound.
+fn salts(args: &Args) -> Option<Vec<&'static str>> {
+    let list = args.option("salts")?;
+    Some(
+        list.split(',')
+            .map(|s| {
+                assert!(
+                    s.parse::<u32>().is_ok_and(|p| p <= 700),
+                    "--salts takes per mille from 0 to 700, not {s:?}"
+                );
+                leak(s.to_string())
+            })
+            .collect(),
+    )
+}
+
+/// A string kept for the bench's life (the conditions' generated names and values).
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// With `--salts`, that `binary` is a measuring build `count-up-salt` — that it names
+/// [`SALT_KNOB`], which no other build does —, so that no share is read on a build that ignores
+/// it (slice WS-R1P.7); the bench's own count-up must be built so too.
+fn assert_salt_knob(binary: &Path) {
+    let bytes = std::fs::read(binary).expect("the binary reads");
+    assert!(
+        bytes
+            .windows(SALT_KNOB.len())
+            .any(|w| w == SALT_KNOB.as_bytes()),
+        "--salts needs a `count-up-salt` build: {} does not read {SALT_KNOB}",
+        binary.display()
+    );
 }
 
 /// The record a counting-up build's doit adds to its answer (ADR-032 D.4, D.5; question 5):
@@ -5678,6 +5749,12 @@ fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
         .option("log-runs")
         .and_then(|v| v.parse().ok())
         .unwrap_or(3);
+    if salts(args).is_some() {
+        assert_salt_knob(&builds[0].manytalk);
+        if let Some(log) = &builds[0].log {
+            assert_salt_knob(log);
+        }
+    }
     let mut br = Bracketer::from_args(args);
     std::fs::create_dir_all(scratch).expect("the scratch directory");
     println!(
@@ -5703,7 +5780,10 @@ fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
                 c.key,
                 builds[c.build].name,
                 c.flags(Some(0)),
-                if c.eager { " MANYTALK_GC_EAGER=1" } else { "" }
+                c.env()
+                    .iter()
+                    .map(|(k, v)| format!(" {k}={v}"))
+                    .collect::<String>()
             ))
             .collect::<Vec<_>>()
             .join("; "),
@@ -6181,12 +6261,21 @@ fn prelude_child() {
         .map(|(a, b)| (a.nanos + b.nanos) * count_up::V0_RUNS as u64)
         .sum();
     let steps_ns: u64 = r.steps.iter().map(|s| s.nanos).sum();
+    // Slice WS-R1P.7 (D105): the plan's salt share and the graph as built — its words, objects,
+    // the salt's, and its building time.
+    let g = r.graph;
     println!(
-        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} | sweep {} | steps {}",
+        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} salt_permille {} graph_words {} salt_words {} objects {} salt_objects {} built_us {} | sweep {} | steps {}",
         r.elapsed.as_micros(),
         r.knee,
         r.break_even_words,
         r.ended.name(),
+        plan.salt_permille,
+        g.words,
+        g.salt_words,
+        g.objects,
+        g.salt_objects,
+        g.built.as_micros(),
         sweep.join(","),
         steps.join(",")
     );
@@ -6232,7 +6321,9 @@ fn g2_counts<T: Ord + std::fmt::Display + Clone>(v: &[T]) -> String {
 /// steps, and the collection's threads), `run --eval nil` with the count-up and with
 /// `--gc-threads 15`, the base's `run --eval nil` (`--control`, `--control-image`), and **the
 /// bench's own count-up** in a child process of the bench ([`prelude_child`]: the sweep's medians,
-/// which the session does not report). Bracketed ten starts at a time.
+/// which the session does not report). Bracketed ten starts at a time. With `--salts a,b,…`
+/// (slice WS-R1P.7, D105) the count-up's three variants at each salt share, the measuring knob
+/// `MANYTALK_COUNT_UP_SALT` set, the graph's building time and the salt as built beside.
 fn prelude(cli: &Cli, args: &Args) {
     let section = Section::start(
         "the count-up prelude (ADR-032 G.2 `prelude`, D.4, D96, D97, question 5): the session's count-up and the bench's own over many starts, and start-up with and without it",
@@ -6253,34 +6344,87 @@ fn prelude(cli: &Cli, args: &Args) {
         v.extend(["--eval".to_string(), doit.to_string()]);
         v
     };
-    let mut variants: Vec<(&str, PathBuf, Vec<String>)> = vec![
-        (
-            "copyThreads",
+    // Slice WS-R1P.7 (D105): with `--salts`, the session's count-up, its start-up and the bench's
+    // own count-up at each salt share, `MANYTALK_COUNT_UP_SALT` set, interleaved start by start;
+    // both builds must read the knob.
+    let child_on = args.option("child").is_none_or(|v| v != "off");
+    let salts: Vec<Option<&'static str>> = match salts(args) {
+        Some(list) => {
+            assert_salt_knob(&cli.manytalk);
+            assert!(
+                !child_on || cfg!(feature = "count-up-salt"),
+                "--salts needs the bench built with `count-up-salt` for its own count-up"
+            );
+            list.into_iter().map(Some).collect()
+        }
+        None => vec![None],
+    };
+    let tagged = |name: &str, salt: Option<&str>| -> &'static str {
+        match salt {
+            Some(s) => leak(format!("{name}@{s}")),
+            None => leak(name.to_string()),
+        }
+    };
+    type Variant = (
+        &'static str,
+        PathBuf,
+        Vec<String>,
+        Vec<(&'static str, &'static str)>,
+    );
+    let mut variants: Vec<Variant> = Vec::new();
+    for &salt in &salts {
+        let env: Vec<(&'static str, &'static str)> =
+            salt.map(|s| vec![(SALT_KNOB, s)]).unwrap_or_default();
+        variants.push((
+            tagged("copyThreads", salt),
             cli.manytalk.clone(),
             eval(&[], PRELUDE_DOIT, &image),
-        ),
-        ("nil", cli.manytalk.clone(), eval(&[], "nil", &image)),
-        (
-            "nil-gc15",
-            cli.manytalk.clone(),
-            eval(&["--gc-threads", "15"], "nil", &image),
-        ),
-    ];
-    if let Some(c) = &control {
-        variants.push(("base-nil", c.clone(), eval(&[], "nil", &control_image)));
-    }
-    if args.option("child").is_none_or(|v| v != "off") {
+            env.clone(),
+        ));
         variants.push((
-            "child",
-            me.clone(),
-            vec!["--prelude-child".to_string(), "1".to_string()],
+            tagged("nil", salt),
+            cli.manytalk.clone(),
+            eval(&[], "nil", &image),
+            env.clone(),
+        ));
+        if child_on {
+            variants.push((
+                tagged("child", salt),
+                me.clone(),
+                vec!["--prelude-child".to_string(), "1".to_string()],
+                env,
+            ));
+        }
+    }
+    variants.push((
+        "nil-gc15",
+        cli.manytalk.clone(),
+        eval(&["--gc-threads", "15"], "nil", &image),
+        Vec::new(),
+    ));
+    if let Some(c) = &control {
+        variants.push((
+            "base-nil",
+            c.clone(),
+            eval(&[], "nil", &control_image),
+            Vec::new(),
         ));
     }
     println!(
         "\n{starts} starts, each running {} in a rotating order; the session's runs over {} and its image.",
         variants
             .iter()
-            .map(|(n, _, _)| *n)
+            .map(|(n, _, _, env)| if env.is_empty() {
+                n.to_string()
+            } else {
+                format!(
+                    "{n} ({})",
+                    env.iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            })
             .collect::<Vec<_>>()
             .join(", "),
         cli.manytalk.display()
@@ -6294,8 +6438,8 @@ fn prelude(cli: &Cli, args: &Args) {
             let mut got = Vec::new();
             for s in block * chunk..((block + 1) * chunk).min(starts) {
                 for k in 0..variants.len() {
-                    let (name, binary, argv) = &variants[(s + k) % variants.len()];
-                    let (ms, text, ok) = g2_command(binary, argv, &[]);
+                    let (name, binary, argv, env) = &variants[(s + k) % variants.len()];
+                    let (ms, text, ok) = g2_command(binary, argv, env);
                     assert!(ok, "{name}: {text}");
                     got.push((s, *name, ms, text));
                 }
@@ -6303,16 +6447,15 @@ fn prelude(cli: &Cli, args: &Args) {
             got
         });
         for (s, name, ms, text) in &got {
-            let shown = match *name {
-                "copyThreads" => {
-                    format!("values {:?}", integers(text.lines().last().unwrap_or("")))
-                }
-                "child" => text
-                    .lines()
+            let shown = if name.starts_with("copyThreads") {
+                format!("values {:?}", integers(text.lines().last().unwrap_or("")))
+            } else if name.starts_with("child") {
+                text.lines()
                     .find(|l| l.starts_with("prelude-child: "))
                     .unwrap_or("")
-                    .to_string(),
-                _ => String::new(),
+                    .to_string()
+            } else {
+                String::new()
             };
             println!(
                 "rawprelude: start {s} | {name} | wall_ms {ms:.3} | {shown} | bracket {}",
@@ -6322,62 +6465,70 @@ fn prelude(cli: &Cli, args: &Args) {
         brackets.push(bracket);
         lines.extend(got);
     }
-    // The session's count-up.
-    let ct: Vec<Vec<f64>> = lines
-        .iter()
-        .filter(|l| l.1 == "copyThreads")
-        .map(|l| integers(l.3.lines().last().unwrap_or("")))
-        .collect();
-    let knees: Vec<u64> = ct.iter().map(|v| v[0] as u64).collect();
-    let v0: Vec<u64> = ct.iter().map(|v| v[1] as u64).collect();
-    let cu_ms: Vec<f64> = ct.iter().map(|v| v[2] / 1e3).collect();
-    let ended: Vec<String> = ct
-        .iter()
-        .map(|v| PRELUDE_ENDED[(v[3] as usize).min(7)].to_string())
-        .collect();
-    let threads: Vec<String> = ct.iter().map(|v| format!("{}/{}", v[4], v[5])).collect();
-    let mut step_ms: std::collections::BTreeMap<u64, Vec<f64>> = std::collections::BTreeMap::new();
-    for v in &ct {
-        let n = v[6] as usize;
-        for s in 0..n {
-            if let Some(t) = v.get(7 + 3 * s..10 + 3 * s) {
-                step_ms.entry(t[0] as u64).or_default().push(t[2] / 1e6);
-            }
-        }
-    }
     let wall =
         |name: &str| -> Vec<f64> { lines.iter().filter(|l| l.1 == name).map(|l| l.2).collect() };
-    println!(
-        "\n**The session's count-up** (`RuntimeDiagnostics copyThreads` after one requested collection of the image's heap; {} starts):\n",
-        ct.len()
-    );
-    println!("| what | reading |");
-    println!("|---|---|");
-    println!(
-        "| the count-up's time, ms: median (range; 5 % and 95 %) | {} |",
-        g2_spread(&cu_ms, 2)
-    );
-    println!("| why it ended | {} |", g2_counts(&ended));
-    println!("| the knee | {} |", g2_counts(&knees));
-    println!("| V₀, words | {} |", g2_counts(&v0));
-    for (t, ms) in &step_ms {
+    for &salt in &salts {
+        let suffix = salt.map_or(String::new(), |s| format!("@{s}"));
+        let share = salt.map_or(String::new(), |s| format!(", the salt at {s} per mille"));
+        // The session's count-up.
+        let ct_name = format!("copyThreads{suffix}");
+        let ct: Vec<Vec<f64>> = lines
+            .iter()
+            .filter(|l| l.1 == ct_name)
+            .map(|l| integers(l.3.lines().last().unwrap_or("")))
+            .collect();
+        let knees: Vec<u64> = ct.iter().map(|v| v[0] as u64).collect();
+        let v0: Vec<u64> = ct.iter().map(|v| v[1] as u64).collect();
+        let cu_ms: Vec<f64> = ct.iter().map(|v| v[2] / 1e3).collect();
+        let ended: Vec<String> = ct
+            .iter()
+            .map(|v| PRELUDE_ENDED[(v[3] as usize).min(7)].to_string())
+            .collect();
+        let threads: Vec<String> = ct.iter().map(|v| format!("{}/{}", v[4], v[5])).collect();
+        let mut step_ms: std::collections::BTreeMap<u64, Vec<f64>> =
+            std::collections::BTreeMap::new();
+        for v in &ct {
+            let n = v[6] as usize;
+            for s in 0..n {
+                if let Some(t) = v.get(7 + 3 * s..10 + 3 * s) {
+                    step_ms.entry(t[0] as u64).or_default().push(t[2] / 1e6);
+                }
+            }
+        }
         println!(
-            "| the step of {t}, ms (copies read) | {} ({}) |",
-            g2_spread(ms, 2),
-            ms.len()
+            "\n**The session's count-up{share}** (`RuntimeDiagnostics copyThreads` after one requested collection of the image's heap; {} starts):\n",
+            ct.len()
         );
-    }
-    println!(
-        "| the requested collection's threads / offered | {} |",
-        g2_counts(&threads)
-    );
-    // The bench's own count-up.
-    let child: Vec<&str> = lines
-        .iter()
-        .filter(|l| l.1 == "child")
-        .filter_map(|l| l.3.lines().find(|x| x.starts_with("prelude-child: ")))
-        .collect();
-    if !child.is_empty() {
+        println!("| what | reading |");
+        println!("|---|---|");
+        println!(
+            "| the count-up's time, ms: median (range; 5 % and 95 %) | {} |",
+            g2_spread(&cu_ms, 2)
+        );
+        println!("| why it ended | {} |", g2_counts(&ended));
+        println!("| the knee | {} |", g2_counts(&knees));
+        println!("| V₀, words | {} |", g2_counts(&v0));
+        for (t, ms) in &step_ms {
+            println!(
+                "| the step of {t}, ms (copies read) | {} ({}) |",
+                g2_spread(ms, 2),
+                ms.len()
+            );
+        }
+        println!(
+            "| the requested collection's threads / offered | {} |",
+            g2_counts(&threads)
+        );
+        // The bench's own count-up.
+        let child_name = format!("child{suffix}");
+        let child: Vec<&str> = lines
+            .iter()
+            .filter(|l| l.1 == child_name)
+            .filter_map(|l| l.3.lines().find(|x| x.starts_with("prelude-child: ")))
+            .collect();
+        if child.is_empty() {
+            continue;
+        }
         let field = |l: &str, key: &str| -> f64 {
             let w: Vec<&str> = l.split_whitespace().collect();
             w.iter()
@@ -6389,8 +6540,23 @@ fn prelude(cli: &Cli, args: &Args) {
         let ms = |key: &str, scale: f64| -> Vec<f64> {
             child.iter().map(|l| field(l, key) / scale).collect()
         };
+        if let Some(s) = salt {
+            // The knob reached the bench's own count-up: its plan's share is the one asked.
+            let asked: f64 = s.parse().expect("a per mille");
+            for l in &child {
+                assert_eq!(field(l, "salt_permille"), asked, "{l}");
+            }
+        }
         let knees: Vec<u64> = child.iter().map(|l| field(l, "knee") as u64).collect();
         let v0: Vec<u64> = child.iter().map(|l| field(l, "v0_words") as u64).collect();
+        let built: Vec<f64> = child
+            .iter()
+            .map(|l| field(l, "salt_words") * 1000.0 / field(l, "graph_words"))
+            .collect();
+        let per_word: Vec<f64> = child
+            .iter()
+            .map(|l| field(l, "objects") / field(l, "graph_words"))
+            .collect();
         let ended: Vec<String> = child
             .iter()
             .map(|l| {
@@ -6418,7 +6584,7 @@ fn prelude(cli: &Cli, args: &Args) {
             }
         }
         println!(
-            "\n**The bench's own count-up, run as the session runs it** (not the session's start: `mt_heap::count_up` in a fresh child process of the bench, placed `compact`; {} starts):\n",
+            "\n**The bench's own count-up, run as the session runs it{share}** (not the session's start: `mt_heap::count_up` in a fresh child process of the bench, placed `compact`; {} starts):\n",
             child.len()
         );
         println!("| what | reading |");
@@ -6426,6 +6592,18 @@ fn prelude(cli: &Cli, args: &Args) {
         println!(
             "| its time, ms | {} |",
             g2_spread(&ms("elapsed_us", 1e3), 2)
+        );
+        println!(
+            "| the graph's building, ms (its trees, pages and salt allocated and linked) | {} |",
+            g2_spread(&ms("built_us", 1e3), 2)
+        );
+        println!(
+            "| the salt as built, per mille of the graph's words | {} |",
+            g2_spread(&built, 1)
+        );
+        println!(
+            "| the graph's objects per word | {} |",
+            g2_spread(&per_word, 4)
         );
         println!(
             "| the sweep's copies, ms (derived: each size's medians × {} runs) | {} |",
@@ -6458,17 +6636,27 @@ fn prelude(cli: &Cli, args: &Args) {
     );
     println!("| run | ms |");
     println!("|---|---|");
-    for name in ["nil", "nil-gc15", "base-nil"] {
+    let nils: Vec<String> = salts
+        .iter()
+        .map(|salt| salt.map_or("nil".to_string(), |s| format!("nil@{s}")))
+        .collect();
+    for name in nils
+        .iter()
+        .map(String::as_str)
+        .chain(["nil-gc15", "base-nil"])
+    {
         let w = wall(name);
         if !w.is_empty() {
             println!("| {name} | {} |", g2_spread(&w, 2));
         }
     }
-    let (mut a, mut b) = (wall("nil"), wall("nil-gc15"));
-    println!(
-        "| the count-up's cost to a start (median of `nil` less median of `nil-gc15`) | {:.2} |",
-        median(&mut a) - median(&mut b)
-    );
+    for name in &nils {
+        let (mut a, mut b) = (wall(name), wall("nil-gc15"));
+        println!(
+            "| the count-up's cost to a start (median of `{name}` less median of `nil-gc15`) | {:.2} |",
+            median(&mut a) - median(&mut b)
+        );
+    }
     println!(
         "\nThe section's brackets (ten starts each): {}.",
         support::brackets_summary(&brackets)
