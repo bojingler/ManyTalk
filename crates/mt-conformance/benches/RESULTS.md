@@ -33627,45 +33627,85 @@ It does not say:
 - **A verdict**: the share shipped is the integrator's to set from these readings until WS-P9.2,
   the owner's after it; no floor, cap or change to the knee's rule is proposed (D105).
 
-## The knee copy's length on the release machine (ADR-032 D.4, after D105, WS-R1P.8)
+## The knee copy's length, references and nil on the release machine (ADR-032 D.4, WS-R1P.8)
 
 Slice WS-R1P.7 found that no salt share moves the knee (the section above): on rung 10's heaps 15
 copy threads copy 1.24 to 1.46 times faster than eight, but on the count-up's knee copy of about
-20 MiB, 1.1 to 1.5 ms at eight threads, 15 are no faster than eight at any share. **The hypothesis
-read here** (the integrator's brief, labelled so): the knee copy is too short, and a cost fixed per
-copy — the threads woken and joined, the work-stealing's start and end — hides 15 threads' gain
-there. Two remedies follow from it, both read from the same steps: **(a) a longer knee copy**, the
-knee counted on 2, 4 or 8 times the copy as built; **(b) the knee from the marginal rate**, each
-step timed at two copies and its rate taken from the difference, the words the larger copy adds
-over the time it adds, so that a fixed cost cancels, at one more copy a step. Nothing shipped
-changes; the owner decides afterwards (D97's budget is 100 ms a start, and the memory a start
+20 MiB, 1.1 to 1.5 ms at eight threads, 15 are no faster than eight at any share. Nothing shipped
+changes here; the owner decides afterwards (D97's budget is 100 ms a start, and the memory a start
 touches matters). The knee's rule (`KNEE_GAIN`), the budget, the salt (0, the graph as built) and
-`beyond_cache_words` are those of main 4c1fbd13.
+`beyond_cache_words` are those of main 4c1fbd13. **Three hypotheses, stated before any reading**
+(labelled so; each read on the same steps, and each given a verdict after the readings):
 
-**The knob as built** (b699116d): the measuring build `count-up-knobs` (never shipped; the feature
-named `count-up-salt` until this slice, its salt knob unchanged) reads
-`MANYTALK_COUNT_UP_KNEE_TIMES=<n>`, a whole multiple from 1 to 16, for every plan
-`CountUpPlan::for_machine` makes, the session's and the bench's own: the knee is counted on
-`CountUpPlan::knee_words`, the copy as built (`beyond_cache_words`, the largest cache reported and
-a quarter more: 20 MiB here) times n, cut at `MAX_KNEE_COPY_BYTES` (256 MiB) and the session's
+- **(i) Length** (the integrator's brief): the knee copy is too short, and a cost fixed per copy —
+  the threads woken and joined, the work-stealing's start and end — hides 15 threads' gain there.
+  Two remedies follow from it: **(a) a longer knee copy**, the knee counted on 2, 4 or 8 times the
+  copy as built; **(b) the knee from the marginal rate**, each step timed at two copies and its
+  rate taken from the difference, the words the larger copy adds over the time it adds, so that a
+  fixed cost cancels, at one more copy a step.
+- **(ii) Reference density** (the integrator, 2026-11-14, after the smoke's hint that 15
+  threads stay no faster than eight at 8×): rung 10's heaps hold more references per word to trace
+  and forward than the scratch, whose pages refer to earlier trees only every 64th slot
+  (`PAGE_REF_STRIDE`); each reference costs a forwarding check or a compare-and-swap, often a cache
+  miss, which more threads overlap, where a copy of mostly empty slots is bound by bandwidth.
+- **(iii) Slots holding a shared object** (the integrator, 2026-11-14, after the context
+  below): a real heap's empty slots refer to `nil`, and the copy forwards each of them through
+  `fwd` — an acquire load of `nil`'s header, a forwarding found, the slot stored — where the
+  scratch's empty slots are null words, which `fwd` passes without a load (`gc_par`'s `fwd`: no
+  fast path for `nil`, which the collection forwards first as the heap's root).
+
+**The context, not a target** (the slots per word of what is copied, headers and every format in
+the words): the image by a walk of its file (12.44 MiB; the most referenced value taken as `nil`);
+rung 10's live heaps by construction, the image and the retained pages (pages of 1 000 slots, each
+an `Array basicNew: 16`, whose slots are `nil`, the pages held by one Array); the scratch as the
+bench's own count-up built it, its slots linked counted (`Graph::refs`; ab285a65):
+
+| what is copied | objects a word | non-nil references a word | reference slots a word, `nil` included |
+|---|---:|---:|---:|
+| the image | 0.098 | 0.225 | 0.252 |
+| rung 10 at 128 MiB (148 MiB live with the image) | 0.057 | 0.067 | 0.84 |
+| rung 10 at 512 MiB (553 MiB live) | 0.054 | 0.057 | 0.88 |
+| rung 10 at 1 GiB (1 094 MiB live) | 0.053 | 0.055 | 0.89 |
+| the scratch as built (stride 64; its empty slots null words) | 0.019 | 0.033 | 0.033 |
+| the scratch at stride 8 | 0.019 | 0.128 | 0.128 |
+| the scratch at stride 1 | 0.019 | 0.889 | 0.889 |
+| the scratch with its own `nil` (stride 64) | 0.019 | 0.033 | 0.962 |
+
+So rung 10 is not dense in non-nil references (about 1.7 to 2 times the scratch as built): it is
+dense in references to `nil`, 16 of every 18 words of its retained pages. Stride 1 gives the
+scratch rung 10's reference slots a word, each to a tree's root scattered over the copy; the
+scratch's own `nil` gives it every slot a reference to one object, as rung 10's leaves hold.
+
+**The knobs as built** (b699116d, 3fcb5f1c, ab285a65): one measuring build, `count-up-knobs`
+(never shipped; named `count-up-salt` until this slice, its salt knob unchanged), whose knobs are
+read for every plan `CountUpPlan::for_machine` makes, the session's and the bench's own:
+`MANYTALK_COUNT_UP_KNEE_TIMES=<n>`, a whole multiple from 1 to 16 — the knee counted on
+`CountUpPlan::knee_words`, the copy as built (`beyond_cache_words`, the largest cache reported and a
+quarter more: 20 MiB here) times n, cut at `MAX_KNEE_COPY_BYTES` (256 MiB) and the session's
 ceiling, never lifted past either and never below the copy as built (a copy as built over the
-bounds stays `#memory`). The shipped build reads no variable and its binary holds neither knob's
-name. `gc_costs --knees a,b,…` reads each counting condition of grids G10 and G11 and the
-`prelude` row at each multiple (`default@2x`, …) and refuses a binary that does not read the knob.
-**(b) is computed by the bench, not built into the count-up** (the slice's choice, no second
-knob): the session's steps `{ threads, words, nanos }` at two multiples, as `RuntimeDiagnostics
-copyThreads` reports them, paired start by start (the same start's rotation, adjacent in time, two
-processes), each step's marginal rate and the knee `KNEE_GAIN`'s rule takes from those rates read
-as the count-up reads its steps; beside it the same rule over the steps' medians, and (b)'s time
-derived: the count-up at the larger copy, its steps past those (b) reads taken out, the smaller
-copy's steps (b) reads added. A step that one copy's count-up did not read leaves (b)'s knee "at
-least" the last that gained.
+bounds stays `#memory`); `MANYTALK_COUNT_UP_REF_STRIDE=<k>`, a divisor of 64 — the pages linked to
+an earlier tree every k-th slot, the stride-64 slots drawn as built and the added ones from a
+generator of their own, so that every stride builds the same objects; `MANYTALK_COUNT_UP_NIL=1` —
+one empty object made the scratch heap's own `nil` before its graph (`SharedHeap::set_nil`), so
+that the allocator fills every pointer slot with it as it fills a real heap's and the copy forwards
+it as a real heap's `nil`, the objects, draws and links as built. The shipped build reads no
+variable and its binary holds none of the knobs' names. `gc_costs --knobs a,b,…` lists the
+variants (`default@1x`, `default@4x+s8`, `default@1x+nil`, …) and refuses a binary that does not
+read their knobs. **(b) is computed by the bench, not built into the count-up** (the slice's
+choice, no second size knob): the session's steps `{ threads, words, nanos }` at two multiples of
+one stride and `nil`, as `RuntimeDiagnostics copyThreads` reports them, paired start by start (the
+same start's rotation, adjacent in time, two processes), each step's marginal rate and the knee
+`KNEE_GAIN`'s rule takes from those rates read as the count-up reads its steps; beside it the same
+rule over the steps' medians, and (b)'s time derived: the count-up at the larger copy, its steps
+past those (b) reads taken out, the smaller copy's steps (b) reads added. A step that one copy's
+count-up did not read leaves (b)'s knee "at least" the last that gained.
 
-**The variants, fixed before any reading** (sent to the integrator, 2026-11-14 06:26, before the
-first hold): the copy as built, **1×**, and **2×**, **4×** and **8×** it. None is cut on this
-machine (the cap 256 MiB; the ceiling a quarter of 128 GiB). Their expected effect, from WS-R1P.7's
-reading at 1× and a tools-only smoke of four starts on a busy machine (14 to 46 % CPU; not a
-result):
+**The variants, fixed before any reading** (the sizes sent to the integrator 2026-11-14 06:26; the
+strides and `nil` the integrator's, before 06:40): the copy as built **1×** and **2×**, **4×**
+and **8×** it at stride 64; **strides 8 and 1** at 1× and 4×; **the scratch's own `nil`** at 1× and
+4×: ten variants. None is cut on this machine (the cap 256 MiB; the ceiling a quarter of 128 GiB).
+The sizes' expected effect, from WS-R1P.7's reading at 1× and a tools-only smoke of four starts on a
+busy machine (14 to 46 % CPU; not a result):
 
 | multiple | the knee's copy | the scratch's footprint (derived: both semispaces, the copy and its tails) | the count-up, expected | against the 100 ms budget |
 |---|---:|---:|---|---|
@@ -33674,18 +33714,20 @@ result):
 | 4× | 80 MiB | 162 MiB | about 45 ms | no effect |
 | 8× | 160 MiB | 322 MiB | about 85 to 90 ms | close: the step of 15 begins near 82 ms, so a start about a fifth slower ends `#budget` at the step before it |
 
-(b)'s derived time for the six pairs of these copies lies between about 32 ms (1× and 2×) and
-about 122 ms (4× and 8×, past the budget).
+(b)'s derived time for the six pairs of the sizes at stride 64 lies between about 32 ms (1× and 2×)
+and about 122 ms (4× and 8×, past the budget); stride 1 and `nil` lengthen building and copying.
 
-**What is read** (the holds below): the `prelude` row, 100 starts at each multiple interleaved
-start by start — the session's count-up (its knee, V₀, its time, why it ended, every step), `run
---eval nil`, a start's peak memory (`/usr/bin/time -l`: the peak memory footprint and the maximum
-resident set) beside `--gc-threads 15`'s, and the bench's own count-up with the graph's building
-time —, with (b) for each pair of multiples; rung 10's three heaps under the build's default
-(`default@n×`, the reference executor with the count-up) at each multiple beside `par-15` and
+**What is read** (the holds below): the `prelude` row, 100 starts at each variant interleaved start
+by start — the session's count-up (its knee, V₀, its time, why it ended, every step), `run --eval
+nil`, a start's peak memory (`/usr/bin/time -l`: the peak memory footprint and the maximum resident
+set) beside `--gc-threads 15`'s, and the bench's own count-up with the graph's building time and
+its references —, with (b) for each pair of multiples; rung 10's three heaps under the build's
+default (`default@…`, the reference executor with the count-up) at each variant beside `par-15` and
 `ref-15` in the same rounds, with question 5's check (the choice within 10 % of the grid's best);
-rung 11's eight programs under `default@1x` and `default@8x`, so that no copy makes small copies
-worse. The salt at share 0 only. One binary for every condition: the measuring build of b699116d.
+rung 11's eight programs under `default@1x`, `default@8x` and the stride or `nil` variant whose
+choice comes closest to 15 on rung 10 (1×, stride 1 if rung 10 does not settle it), so that no
+variant makes small copies worse. The salt at share 0 only. One binary for every condition: the
+measuring build of ab285a65.
 
 ## Commands
 
