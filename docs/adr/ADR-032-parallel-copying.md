@@ -2513,3 +2513,65 @@ then `default@0`, `@500`, `ref-15`, so that neither passes 45 minutes (the plan 
 round's rules allow. (3) `docs/development.md` gained the measuring build's row and check.sh its
 clippy step. (4) `CountUp` gained `graph` and `CountUpPlan` `salt_permille`: public fields of
 `mt-heap`'s count-up, which the session and the bench fill through `CountUpPlan::for_machine`.
+
+## Implementation notes of slice WS-R1P.8 (ADR-032 D.4, after D105; 2026-11-14)
+
+The integrator's brief after WS-R1P.7's finding 2 (on the knee's copy of about 20 MiB, 15 threads
+were no faster than eight at any salt share): read whether the knee copy is too short, a cost
+fixed per copy hiding 15 threads' gain — **(i) length**, with its remedies (a) a longer knee copy
+and (b) the knee from the marginal rate —, and, added by the integrator before the first hold,
+**(ii) reference density** (the scratch's pages refer to earlier trees every 64th slot) and **(iii)
+slots holding a shared object** (a real heap's empty slots refer to `nil`, which the copy forwards
+slot by slot; the scratch's are null words). This slice reads; nothing shipped changes, and D.4's
+rule is not amended (the owner's after the readings).
+
+**What was built** (b699116d, 3fcb5f1c, ab285a65): one measuring feature, `count-up-salt` renamed
+`count-up-knobs` (never shipped; check.sh lints it), with three knobs beside the salt's, each read
+in `CountUpPlan::for_machine`: `MANYTALK_COUNT_UP_KNEE_TIMES=<n>` (1 to 16;
+`CountUpPlan::knee_times` and `knee_words`, the copy as built times n, cut at `MAX_KNEE_COPY_BYTES`
+and the session's ceiling, never lifted past either, never below the copy as built);
+`MANYTALK_COUNT_UP_REF_STRIDE=<k>` (a divisor of 64; `CountUpPlan::ref_stride`, the same objects
+built and references added from a generator of their own); `MANYTALK_COUNT_UP_NIL=1`
+(`CountUpPlan::nil_stand_in`: one empty object installed as the scratch heap's `nil` before its
+graph, which the allocator then fills every pointer slot with and the copy forwards as a real heap's
+`nil` — `gc_par`'s `fwd` has no fast path for `nil`, which the collection forwards first as the
+heap's root). `Graph::refs`, `slots` and `nil`. `beyond_cache_words`, `BUDGET`, `KNEE_GAIN` and
+every other constant are unchanged; the shipped binary holds none of the knobs' names. `gc_costs
+--knobs` lists variants; the `prelude` row adds the knee's copy, a start's peak memory
+(`/usr/bin/time`) and remedy (b), computed by the bench from two copies' steps paired start by start
+(no second size knob: the slice's choice).
+
+**The readings** (`benches/RESULTS.md`, "The knee copy's length, references and nil on the release
+machine"; hold H1, 2026-11-14 06:42:43 to 07:20:34, ten variants fixed before any reading: the copy
+as built 1×, 2×, 4× and 8× at stride 64, strides 8 and 1 at 1× and 4×, the scratch's own `nil` at
+1× and 4×). The verdicts on this machine:
+
+- **(i) Length: not borne out.** (a) 2×, 4× and 8× made 15 the choice in 18, 26 and 17 of 100
+  prelude starts (13 as built) and 3, 6 and 3 of rung 10's 24 (8 as built); the step of 15's rate
+  over eight's is 0.94 to 1.01 at every length. Cost: the count-up 11.62, 22.90, 44.55 and 86.27
+  ms at 1× to 8× (no `#budget`), a start's peak memory footprint 45.7, 89.2, 176.1 and 350.0 MiB.
+- **(b), the knee from the marginal rate: no remedy.** With the fixed cost cancelled, the marginal
+  rate of 15 over eight's is 0.96 to 1.05 and the rule over the steps' medians takes 8 at all nine
+  pairs; it takes 15 in 23 to 49 of 100 pairs from the noise of a difference alone, at 30.25 to
+  115.55 ms a start.
+- **(ii) Reference density: not borne out.** Rung 10 is not dense in non-nil references (0.055 to
+  0.067 a word against the scratch's 0.033); strides 8 and 1 (0.128 and 0.889 a word) leave the
+  step of 15 no faster than eight (0.89 to 0.99): 15 in 7 to 20 of 100, 1 to 4 of rung 10's 24.
+- **(iii) Slots holding a shared object: not borne out.** Rung 10's density is in references to
+  `nil` (0.84 to 0.89 reference slots a word); the scratch's own `nil` (0.962) lengthens the steps
+  and leaves 15 no faster than eight (0.92, 1.00): 15 in 8 and 25 of 100, 1 and 4 of rung 10's 24.
+- No variant brings rung 10's choice within 10 % of the grid's best (1.24 to 1.51 times `ref-15`
+  by the most), and the 1 GiB churn fails 50 ms at every variant (66.30 to 66.88 ms).
+
+**An observation, unexplained** (D75): rung 10's heaps copy 20.5 to 27.6 MiB per ms at `par-15`
+against 15.5 to 18.7 at `par-8` (WS-P9.1), while every scratch variant tops out at about 16 to 22
+MiB per ms from eight threads on. Not read: the objects' size and shape; the from-space's layout and
+locality (a churned heap's survivors scattered by earlier parallel copies, against a scratch traced
+in about its allocation order); the session's heap against a fresh scratch.
+
+**Departures.** (1) The integrator added hypotheses (ii) and (iii), their knobs and six variants
+before the first hold. (2) **Holds H2 and H3 (rung 11 at `1x`, `8x` and `1x+s1`) were skipped** on
+the integrator's word after H1: they protect rung 11 from a variant that would ship, and no variant
+is a candidate; H2's driver was stopped in its pre-wait, no lock taken. (3) The feature was renamed
+(WS-R1P.7's notes and section keep its name at 0d82c022). Every knob stays in the measuring feature,
+for WS-P9.2's `prelude` row on the x86-64 machines; the shipped constants are unchanged.

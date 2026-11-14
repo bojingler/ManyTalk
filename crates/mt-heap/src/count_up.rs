@@ -56,7 +56,9 @@
 //!   build sets the pages' reference stride, `MANYTALK_COUNT_UP_REF_STRIDE`, the integrator's
 //!   second hypothesis of 2026-11-14, that the copy's references per word decide; and a
 //!   measuring build gives the scratch heap a `nil` of its own, `MANYTALK_COUNT_UP_NIL`, so that
-//!   its empty slots refer to it as a real heap's do, the third). Its steps
+//!   its empty slots refer to it as a real heap's do, the third; on the release machine none of
+//!   the three made the step of 15 faster than eight's, nor did the marginal rate between two
+//!   lengths: `benches/RESULTS.md`, slice WS-R1P.8's section). Its steps
 //!   double from two threads ([`CountUpPlan::for_machine`]: 2, 4, 8, … and the cap), two being the
 //!   baseline since V₀ found two beating one on a smaller copy; a step gains when its rate (words
 //!   copied per ms) passes the best so far by at least [`KNEE_GAIN`] (5 %), and the count-up stops

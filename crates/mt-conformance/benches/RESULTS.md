@@ -33729,6 +33729,242 @@ choice comes closest to 15 on rung 10 (1×, stride 1 if rung 10 does not settle 
 variant makes small copies worse. The salt at share 0 only. One binary for every condition: the
 measuring build of ab285a65.
 
+**Method.** The release machine (D39), under the measuring lock and the quiet-window protocol,
+WS-R1P.7's driver and WS-P8.2's repeat rule: each hold started after 60 s of readings below 5 %
+total CPU and a floor of ten readings; every timed run of rung 11, each cell's round of rung 10 over
+its conditions and each ten starts of the `prelude` row bracketed by CPU readings and repeated once
+when read at 5 % or more; the `gc-log` runs after the timed runs in the same hold, unbracketed; a
+hold keeping more than a third of its runs marked would be repeated (none did; the driver's own
+readings after the two commands, 5.4 and 7.24 %, are those of the last bracket's end). The plan, as
+the integrator approved it (no hold past 45 minutes, about 1.5 hours in all): H1 the `prelude` row
+and rung 10 at the ten variants; H2 and H3 rung 11 at `1x`, `8x` and the stride or `nil` variant
+whose choice came closest to 15 on rung 10 (`1x+s1`, the integrator's fallback, since H1 did not
+settle it). **H2 and H3 were skipped** after H1, on the integrator's word: their purpose was to
+protect rung 11 from a variant that would ship, and no variant is a candidate.
+
+| hold | what | ran (lock held) | its quiet start waited | brackets or rounds: repeated / kept marked | readings |
+|---|---|---|---:|---|---|
+| H1 | the `prelude` row, 100 starts at each of the ten variants; G10: rung 10's three heaps, `default` at each variant, `par-15`, `ref-15` | 06:42:43 to 07:20:34 (37.8 min) | 64 s | 10 brackets: 2 / 1; 15 rounds: 6 / 4 | 1.3 to 5.7 %; 1.8 to 23.1 % |
+| H2, H3 | G11: rung 11's eight programs at `1x`, `8x` and `1x+s1` | **skipped** (the integrator, after H1): no variant is a candidate to ship, so the holds that protect rung 11 from one would decide nothing; H2's driver stopped in its pre-wait at 07:28:14, no lock taken | - | - | - |
+
+**The binaries**, each from a `git archive` of ab285a65 in a target directory of its own (SHA-256):
+the measuring build (`--features count-up-knobs`) `manytalk` 6c57a90a…, its `gc-log` twin
+(`--features gc-log,count-up-knobs`) 61fa4617…, the bench `gc_costs` (`--features count-up-knobs`)
+08f777eb…; the shipped build 1919aa97… (`__TEXT,__text` b7172b74…), whose bytes hold none of the
+four knobs' names (the measuring build's hold each once); the image 459b2d5e…, WS-R1P.7's. Every
+condition runs the measuring build over that image and the archive's corpus.
+
+**The commands** (the holds' records; `<…>` the archive's binaries; each takes `--manytalk
+<measuring build> --manytalk-log <its gc-log twin> --image <image> --corpus <corpus> --scratch
+<dir>`; `<ten>` is `1x,2x,4x,8x,1x+s8,1x+s1,4x+s8,4x+s1,1x+nil,4x+nil`):
+
+```
+<gc_costs> --only prelude --starts 100 --knobs <ten>
+<gc_costs> --only ladder --grid g10 --conds default,par-15,ref-15 --knobs <ten> \
+    --runs 5 --log-runs 3                                                     # H1
+```
+### The `prelude` row: the knee, the count-up's time and memory at each variant
+
+From hold H1, 100 starts at each variant interleaved start by start (the bench's ten brackets: two
+repeated, one kept marked; readings 1.3 to 5.7 %). The session's count-up as `RuntimeDiagnostics
+copyThreads` reports it, its steps' medians and their rates (the steps' words over their time; MiB
+per ms); a start beside `--gc-threads 15`'s (`run --eval nil` 12.79 ms, peak memory footprint 42.2
+MiB); the graph's building from the bench's own count-up in a fresh child:
+
+| variant | the knee: 15 / 8 / other (100 starts) | why it ended | V₀, words (starts) | the count-up, ms: median (5 %, 95 %) | `run --eval nil` over `--gc-threads 15`, ms | peak memory footprint, MiB (over `--gc-threads 15`'s) | the graph's building, ms | steps of 2 / 4 / 8 / 15, ms (medians) | rate at 8 / at 15, MiB per ms; 15 over 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1x | 13 / 86 / 1 | knee in 87, cores in 13 | 18367 in 95, 9198 in 5 | 11.62 (11.29, 12.08) | 11.91 | 45.7 (+3.5) | 2.31 | 3.20 / 1.72 / 1.14 / 1.21 | 17.5 / 16.5; 0.944 |
+| 2x | 18 / 82 / 0 | knee in 82, cores in 18 | 18367 in 92, 9198 in 6, 265996 in 1, 36683 in 1 | 22.90 (22.53, 23.49) | 23.42 | 89.2 (+47.0) | 4.61 | 6.58 / 4.07 / 2.09 / 2.12 | 19.1 / 18.9; 0.989 |
+| 4x | 26 / 74 / 0 | knee in 74, cores in 26 | 18367 in 94, 9198 in 5, 36683 in 1 | 44.55 (43.28, 45.73) | 45.30 | 176.1 (+133.9) | 9.25 | 14.40 / 7.25 / 3.83 / 3.77 | 20.9 / 21.2; 1.014 |
+| 8x | 17 / 83 / 0 | knee in 83, cores in 17 | 18367 in 96, 9198 in 4 | 86.27 (84.78, 88.19) | 87.91 | 350.0 (+307.8) | 18.27 | 27.79 / 13.55 / 7.38 / 7.57 | 21.7 / 21.2; 0.975 |
+| 1x+s8 | 8 / 92 / 0 | knee in 92, cores in 8 | 18367 in 93, 9198 in 6, 36683 in 1 | 12.29 (11.97, 12.79) | 12.60 | 45.7 (+3.5) | 2.87 | 3.24 / 1.72 / 1.13 / 1.27 | 17.7 / 15.8; 0.891 |
+| 1x+s1 | 7 / 93 / 0 | knee in 93, cores in 7 | 18367 in 66, 9198 in 34 | 17.48 (17.16, 17.95) | 17.73 | 45.7 (+3.5) | 7.25 | 3.68 / 1.93 / 1.23 / 1.31 | 16.3 / 15.2; 0.935 |
+| 4x+s8 | 16 / 84 / 0 | knee in 84, cores in 16 | 18367 in 88, 9198 in 11, 133039 in 1 | 47.90 (46.99, 49.11) | 48.58 | 176.1 (+133.9) | 11.48 | 14.90 / 7.58 / 3.90 / 4.00 | 20.5 / 20.0; 0.974 |
+| 4x+s1 | 20 / 80 / 0 | knee in 80, cores in 20 | 9198 in 60, 18367 in 40 | 68.32 (67.08, 69.58) | 69.13 | 176.1 (+133.9) | 28.98 | 16.67 / 8.25 / 4.21 / 4.26 | 19.0 / 18.8; 0.988 |
+| 1x+nil | 8 / 92 / 0 | knee in 92, cores in 8 | 9200 in 60, 18369 in 40 | 12.65 (12.35, 13.13) | 12.90 | 45.7 (+3.5) | 2.32 | 3.74 / 1.98 / 1.25 / 1.35 | 16.0 / 14.8; 0.922 |
+| 4x+nil | 25 / 75 / 0 | knee in 75, cores in 25 | 9200 in 69, 18369 in 30, 133041 in 1 | 48.62 (47.55, 49.76) | 49.28 | 176.1 (+133.9) | 9.21 | 16.24 / 8.33 / 4.32 / 4.31 | 18.5 / 18.6; 1.002 |
+
+**No variant made 15 the usual choice, and none ran out of the budget**: every count-up ended at
+its knee or at the cap (no `#budget`, no `#memory`), the longest at 8× in 86.27 ms (5 % and 95 %:
+84.78 and 88.19 ms), a start then 87.91 ms longer than at `--gc-threads 15`. A knee of 15 came in
+13 of 100 starts as built, 18, 26 and 17 at 2×, 4× and 8×, 8 and 7 at 1× with strides 8 and 1, 16
+and 20 at 4× with them, 8 and 25 with the scratch's own `nil` at 1× and 4×. **The step of 15 is no
+faster than the step of eight at any variant**: its rate over eight's 0.89 to 1.01 (medians), at
+every length (0.944 as built, 1.014 at 4×, 0.975 at 8×), at every stride and with `nil`. The rate
+at eight rises with the length from 17.5 to 21.7 MiB per ms, and the rate at 15 with it, to 21.2:
+both meet near 21 MiB per ms from 4× on. Stride 1 and `nil` lengthen every step (the step of two by
+15 % and 17 % at 1×, 16 % and 13 % at 4×; stride 8 by 1 to 3 %) and leave the tail from eight to 15
+flat.
+
+**What the variants cost a start** (D97: 100 ms; memory touched at the start): the count-up takes
+twice, four and eight times as long at 2×, 4× and 8× (22.90, 44.55, 86.27 ms against 11.62), stride
+1 lengthens building most (7.25 ms at 1×, 28.98 at 4×: a page's 1 000 references linked one by one)
+and `nil` costs little to build (the allocator's fill). The peak memory footprint follows the copy:
+45.7 MiB at 1× (3.5 MiB over `--gc-threads 15`'s), 89.2, 176.1 and 350.0 MiB at 2×, 4× and 8× (47.0,
+133.9 and 307.8 MiB over it), the scratch's two semispaces before the image loads; the stride and
+`nil` change none of it. The maximum resident set reads 89.3 to 392.8 MiB (it keeps the pages given
+back until the system takes them).
+### Remedy (b): the knee from the marginal rate
+
+Derived from the same 100 starts (the session's steps at two multiples of one stride and `nil`,
+paired start by start; the rule `KNEE_GAIN`'s on each step's marginal rate, the words the larger
+copy adds over the time it adds; rates in MiB per ms; a pair `open` where one copy's count-up did
+not read the step of 15):
+
+| pair | (b)'s knee: 15 / 8 / open (pairs) | (a)'s knee of 15 at the smaller / the larger | the step of 15's rate over eight's: (a) smaller / larger; (b), medians | (b) over the steps' medians: 8 and 15, MiB per ms; its knee | (b)'s count-up, ms (derived) against (a)'s at the larger |
+|---|---|---|---|---|---|
+| 1× and 2× | 40 / 59 / 1 | 13 / 18 | 0.955 / 0.986; 0.997 | 21.11 and 22.02; 8 | 30.25 against 22.90 |
+| 1× and 4× | 47 / 52 / 1 | 13 / 26 | 0.955 / 1.011; 1.043 | 22.39 and 23.43; 8 | 51.84 against 44.56 |
+| 1× and 8× | 23 / 76 / 1 | 13 / 17 | 0.955 / 0.980; 0.976 | 22.47 and 21.99; 8 | 93.55 against 86.29 |
+| 2× and 4× | 49 / 51 / 0 | 18 / 26 | 0.986 / 1.011; 1.048 | 23.10 and 24.21; 8 | 59.42 against 44.56 |
+| 2× and 8× | 24 / 76 / 0 | 18 / 17 | 0.986 / 0.980; 0.986 | 22.71 and 21.98; 8 | 101.24 against 86.29 |
+| 4× and 8× | 27 / 73 / 0 | 26 / 17 | 1.011 / 0.980; 0.957 | 22.53 and 21.02; 8 | 115.55 against 86.29 |
+| 1× and 4× at stride 8 | 35 / 65 / 0 | 8 / 16 | 0.892 / 0.985; 1.019 | 21.70 and 21.94; 8 | 55.27 against 47.90 |
+| 1× and 4× at stride 1 | 37 / 63 / 0 | 7 / 20 | 0.952 / 0.990; 1.004 | 20.08 and 20.29; 8 | 76.56 against 68.32 |
+| 1× and 4× with `nil` | 46 / 54 / 0 | 8 / 25 | 0.945 / 1.005; 1.034 | 19.54 and 20.31; 8 | 56.99 against 48.62 |
+
+**The fixed cost cancelled, the step of 15 still gains nothing**: the marginal rate of 15 over
+eight's lies at 0.96 to 1.05 (medians) at every pair, and over the steps' medians the rule takes 8
+at every pair (the marginal rate at eight 19.5 to 23.1 MiB per ms, at 15 20.3 to 24.2). (b) takes
+15 in 23 to 49 of 100 pairs, more often than (a) does at either copy, because a difference of two
+copies is noisier than one copy, not because 15 gains: the pairs with 8×, whose differences are the
+longest, take 15 least (23 to 27 of 100). Its time a start: 30.25 to 115.55 ms, past the budget at
+2× and 8× (101.24 ms) and 4× and 8× (115.55).
+### Rung 10's three heaps at each variant, and question 5
+
+From hold H1 (15 timed rounds, each cell's round over its twelve conditions bracketed as one: 6
+repeated, 4 kept marked; readings 1.8 to 23.1 %), on WS-P9.1's definitions: the pause number the
+most over the three `gc-log` runs of the loop's collections (or of the collection requested after
+the loop where the loop has none) and the median of the runs' maxima; the share the five timed
+runs' median pauses over their median elapsed; the knees of the eight starts each cell read (five
+timed, three `gc-log`). Question 5's check D94 accepted: the choice's longest pause per sample
+within 10 % of the grid's best — `ref-15` under the same executor and `par-15` (15 workers, the
+grid's best at every heap in WS-P9.1), both read in the same rounds:
+
+| heap | variant | the pause number, ms: most / median of the runs' maxima | over `ref-15` (most; median) | over `par-15` (most; median) | time in pauses | knees of the 8 starts |
+|---|---|---|---|---|---:|---|
+| 128 MiB | 1x | 13.62 / 13.45 | **no** (1.36); **no** (1.35) | **no** (1.89); **no** (1.92) | 0.75 % | 8 ×3, 15 ×5 |
+| 128 MiB | 2x | 15.12 / 13.54 | **no** (1.51); **no** (1.36) | **no** (2.10); **no** (1.93) | 0.97 % | 8 ×7, 15 ×1 |
+| 128 MiB | 4x | 13.60 / 13.59 | **no** (1.36); **no** (1.36) | **no** (1.89); **no** (1.94) | 0.96 % | 8 ×6, 15 ×2 |
+| 128 MiB | 8x | 13.90 / 13.66 | **no** (1.39); **no** (1.37) | **no** (1.93); **no** (1.95) | 0.97 % | 8 ×7, 15 ×1 |
+| 128 MiB | 1x+s8 | 13.77 / 13.67 | **no** (1.38); **no** (1.37) | **no** (1.91); **no** (1.95) | 1.03 % | 8 ×8 |
+| 128 MiB | 1x+s1 | 13.71 / 13.54 | **no** (1.37); **no** (1.36) | **no** (1.90); **no** (1.93) | 1.04 % | 8 ×6, 15 ×2 |
+| 128 MiB | 4x+s8 | 13.95 / 13.70 | **no** (1.39); **no** (1.37) | **no** (1.94); **no** (1.95) | 1.04 % | 8 ×8 |
+| 128 MiB | 4x+s1 | 13.47 / 10.15 | **no** (1.35); yes (1.02) | **no** (1.87); **no** (1.45) | 1.03 % | 8 ×5, 15 ×3 |
+| 128 MiB | 1x+nil | 13.56 / 13.54 | **no** (1.36); **no** (1.36) | **no** (1.88); **no** (1.93) | 1.03 % | 8 ×8 |
+| 128 MiB | 4x+nil | 13.54 / 13.54 | **no** (1.35); **no** (1.36) | **no** (1.88); **no** (1.93) | 1.03 % | 8 ×6, 15 ×2 |
+| 128 MiB | `ref-15`; `par-15` (the grid's best) | 10.01 / 9.97; 7.20 / 7.02 | | | 0.76 %; 2.55 % | - |
+| 512 MiB | 1x | 31.63 / 31.60 | **no** (1.24); **no** (1.32) | **no** (1.40); **no** (1.43) | 0.89 % | 8 ×6, 15 ×2 |
+| 512 MiB | 2x | 31.99 / 31.90 | **no** (1.26); **no** (1.33) | **no** (1.42); **no** (1.44) | 0.89 % | 8 ×6, 15 ×2 |
+| 512 MiB | 4x | 32.03 / 31.86 | **no** (1.26); **no** (1.33) | **no** (1.42); **no** (1.44) | 0.85 % | 8 ×7, 15 ×1 |
+| 512 MiB | 8x | 31.83 / 31.66 | **no** (1.25); **no** (1.32) | **no** (1.41); **no** (1.43) | 0.87 % | 8 ×7, 15 ×1 |
+| 512 MiB | 1x+s8 | 31.78 / 31.71 | **no** (1.25); **no** (1.32) | **no** (1.41); **no** (1.43) | 0.95 % | 8 ×6, 15 ×2 |
+| 512 MiB | 1x+s1 | 31.75 / 31.73 | **no** (1.25); **no** (1.32) | **no** (1.41); **no** (1.43) | 0.93 % | 8 ×8 |
+| 512 MiB | 4x+s8 | 31.65 / 31.63 | **no** (1.24); **no** (1.32) | **no** (1.41); **no** (1.43) | 0.91 % | 8 ×7, 15 ×1 |
+| 512 MiB | 4x+s1 | 31.77 / 31.69 | **no** (1.25); **no** (1.32) | **no** (1.41); **no** (1.43) | 0.92 % | 8 ×8 |
+| 512 MiB | 1x+nil | 32.07 / 31.75 | **no** (1.26); **no** (1.32) | **no** (1.42); **no** (1.44) | 0.94 % | 8 ×8 |
+| 512 MiB | 4x+nil | 31.86 / 31.76 | **no** (1.25); **no** (1.32) | **no** (1.41); **no** (1.44) | 0.93 % | 8 ×6, 15 ×2 |
+| 512 MiB | `ref-15`; `par-15` (the grid's best) | 25.45 / 24.02; 22.52 / 22.12 | | | 0.70 %; 2.62 % | - |
+| 1024 MiB | 1x | 66.54 / 66.41 | **no** (1.50); **no** (1.50) | **no** (1.68); **no** (1.69) | 0.00 % | 4 ×1, 8 ×6, 15 ×1 |
+| 1024 MiB | 2x | 66.44 / 66.33 | **no** (1.49); **no** (1.50) | **no** (1.68); **no** (1.69) | 0.00 % | 8 ×8 |
+| 1024 MiB | 4x | 66.32 / 65.92 | **no** (1.49); **no** (1.49) | **no** (1.67); **no** (1.68) | 0.00 % | 8 ×5, 15 ×3 |
+| 1024 MiB | 8x | 66.66 / 66.47 | **no** (1.50); **no** (1.50) | **no** (1.68); **no** (1.69) | 0.00 % | 8 ×7, 15 ×1 |
+| 1024 MiB | 1x+s8 | 66.48 / 66.11 | **no** (1.50); **no** (1.50) | **no** (1.68); **no** (1.68) | 0.00 % | 8 ×8 |
+| 1024 MiB | 1x+s1 | 66.39 / 66.37 | **no** (1.49); **no** (1.50) | **no** (1.68); **no** (1.69) | 0.00 % | 8 ×7, 15 ×1 |
+| 1024 MiB | 4x+s8 | 66.30 / 66.13 | **no** (1.49); **no** (1.50) | **no** (1.67); **no** (1.68) | 0.00 % | 8 ×8 |
+| 1024 MiB | 4x+s1 | 66.60 / 66.31 | **no** (1.50); **no** (1.50) | **no** (1.68); **no** (1.69) | 0.00 % | 8 ×7, 15 ×1 |
+| 1024 MiB | 1x+nil | 66.88 / 66.45 | **no** (1.50); **no** (1.50) | **no** (1.69); **no** (1.69) | 0.00 % | 8 ×7, 15 ×1 |
+| 1024 MiB | 4x+nil | 66.66 / 66.27 | **no** (1.50); **no** (1.50) | **no** (1.68); **no** (1.68) | 0.00 % | 8 ×8 |
+| 1024 MiB | `ref-15`; `par-15` (the grid's best) | 44.45 / 44.21; 39.61 / 39.34 | | | 0.00 %; 2.36 % | - |
+
+**No variant brings the choice within 10 % of the grid's best on any heap** by D94's check (1.24
+to 1.51 times `ref-15` by the most, 1.40 to 2.10 times `par-15`), and **the 1 GiB churn fails 50
+ms at every variant** (66.30 to 66.88 ms, where `ref-15` reads 44.45 and `par-15` 39.61 ms); every
+other counted sample passes both numbers. Over rung 10's 24 starts a variant, a knee of 15 came in
+8 as built, 3, 6 and 3 at 2×, 4× and 8×, 2 and 3 at 1× with strides 8 and 1, 1 and 4 at 4× with
+them, 1 and 4 with `nil` at 1× and 4×. Of the `gc-log` starts (three a cell), the four that chose
+15 (128 MiB: 1× once, 1× at stride 1 once, 4× at stride 1 twice) read 9.98 to 10.15 ms, `ref-15`'s
+10.01; the 86 that chose 8 read 13.40 to 15.12, 31.34 to 32.07 and 65.69 to 66.88 ms: as in WS-P9.1
+and WS-R1P.7, the variant changes how often the count-up chooses 15, not what a choice reads.
+**H1 does not settle which stride or `nil` variant comes closest to 15** (none chose it in more of
+rung 10's starts than the copy as built did), and no variant is a candidate to ship, so rung 11 was
+not read (H2 and H3 skipped, above).
+### The observer at each variant (D.5)
+
+On rung 10's counted samples (the `gc-log` runs), per mille of the count-up's prediction: 609 to
+1 613 as built, 1 036 to 1 977, 1 128 to 1 922 and 1 205 to 2 057 at 2×, 4× and 8×, 622 to 1 942 at
+the strides and 753 to 1 674 with `nil` (twelve collections each). Every variant stays below the
+factor of 2 500; a longer copy predicts a faster copy a word (its rate at eight rises from 17.5 to
+21.7 MiB per ms), so the same collections read slower against it, 8×'s highest at 2 057.
+
+### The three hypotheses: the verdicts
+
+On this machine and these samples:
+
+- **(i) Length: not borne out.** (a) A copy 2, 4 and 8 times as long made 15 the choice in 18, 26
+  and 17 of 100 prelude starts (13 as built) and in 3, 6 and 3 of rung 10's 24 starts (8 as built);
+  no length brought the choice within 10 % of the grid's best on rung 10, and the 1 GiB churn fails
+  50 ms at every length. The step of 15's rate over eight's is 0.94 to 1.01 at every length. (b)
+  With the fixed cost cancelled, the marginal rate of 15 over eight's is 0.96 to 1.05, and the rule
+  over the steps' medians takes 8 at every pair; a fixed cost a copy does not hide a gain at 15.
+  What length costs: up to 86.27 ms of count-up and 350.0 MiB of peak memory at 8× (no `#budget`
+  here).
+- **(b), the knee from the marginal rate: no remedy here.** It takes 15 in 23 to 49 of 100 pairs
+  from the noise of a difference of two copies, 8 over the medians at every pair, and costs 30.25
+  to 115.55 ms a start, past the budget at two of its six pairs of lengths.
+- **(ii) Reference density: not borne out, and its premise only half so.** Rung 10 is not dense in
+  non-nil references (0.055 to 0.067 a word against the scratch's 0.033 as built); strides 8 and 1
+  (0.128 and 0.889 a word, the latter rung 10's reference slots a word) leave the step of 15 no
+  faster than eight (0.89 to 0.99) and made 15 the choice in 7 to 20 of 100 prelude starts and 1 to
+  4 of rung 10's 24.
+- **(iii) Slots holding a shared object: not borne out.** The scratch's own `nil` (0.962 reference
+  slots a word, beside rung 10's 0.84 to 0.89; each forwarded through `fwd` as a real heap's `nil`)
+  lengthens the steps (the step of two by 13 to 17 %) and leaves 15 no faster than eight (0.92 at
+  1×, 1.00 at 4×): 15 in 8 and 25 of 100 prelude starts, 1 and 4 of rung 10's 24.
+- **An observation, unexplained** (not root-caused, D75): rung 10's heaps copy 20.5 to 27.6 MiB
+  per ms at `par-15` (here; their live words over the pause number) against 15.5 to 18.7 at
+  `par-8` (WS-P9.1), while every scratch variant tops out at about 16 to 22 MiB per ms from eight
+  threads on. Not read: the objects' size and shape (rung 10's Arrays of 16 slots under pages of
+  1 000, against the scratch's trees, pages and back references); the from-space's layout and
+  locality (a churned heap's survivors scattered by earlier parallel copies, against a scratch
+  traced in about its allocation order); the session's heap against a fresh scratch.
+- **Rung 11 was not read** (H2 and H3 skipped): no variant is a candidate to ship.
+
+**Nothing is proposed**: no length, stride or `nil` meets question 5 here, and the knee's copy,
+mix and rule stay as built. The owner decides; WS-P9.2 reads the same variants on the x86-64
+machines.
+
+**What WS-P9.2 must read on x86-64** (the owner's Linux and Windows machines): the measuring build
+of this slice's commit from a `git archive` — `manytalk` with `--features count-up-knobs` and its
+twin with `--features gc-log,count-up-knobs`, `gc_costs` with `--features count-up-knobs` (the
+feature was `count-up-salt` at WS-R1P.7's 0d82c022) —, the same ten variants with `--knobs`, the
+`prelude` row (the knee, why it ended — `#budget` likely: the copy as built is 40 MiB beyond a 32
+MiB L3 slice and the count-up took about 33 to 45 ms there, so 2× nears the budget and 4× and 8×
+pass it; 8× is cut to 256 MiB, 6.4 times — and every step from eight up, where those copies may
+meet the memory's bandwidth, D.2), remedy (b)'s pairs, rung 10 beside that machine's own `par-15`
+and `ref-15` (or its cap), and rung 11 only for a variant that becomes a candidate there. The
+peak memory row needs `/usr/bin/time` (GNU time's `-v` on Linux; `--mem off` where it is missing;
+Windows has none, and the row is left out there).
+
+### What this does and does not say
+
+It says, for the measuring build of ab285a65 on the release machine and these samples only: how
+often the count-up chooses each knee with its copy 1, 2, 4 and 8 times as long, with its pages
+linked every 8th and every slot, and with a `nil` of its own; what each costs a start in time and
+memory; what the marginal rate (remedy (b)) would choose and cost; what the choice reads on rung 10
+against the grid's best.
+
+It does not say:
+
+- **Anything of the x86-64 machines**: WS-P9.2's.
+- **Anything of rung 11 at these variants**: H2 and H3 were skipped.
+- **Why rung 10's copy gains from eight threads to 15 and the scratch's does not**: an observation,
+  unexplained (D75).
+- **Anything of other mixes**: the salt with references, objects of rung 10's size, or a graph of
+  rung 10's shape were not built.
+- **A verdict on D.4's rule**: no length, stride, `nil`, floor, cap or change to the knee's rule is
+  proposed; the owner decides.
+
 ## Commands
 
 ```
