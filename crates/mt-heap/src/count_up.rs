@@ -152,7 +152,7 @@ fn parse_salt(text: &str) -> Result<u32, String> {
 }
 
 /// The salt's share a plan starts with: [`SALT_PERMILLE`]; in the measuring build
-/// `count-up-salt` the knob's ([`SALT_KNOB`]) where it is set.
+/// `count-up-salt` the knob's (`MANYTALK_COUNT_UP_SALT`) where it is set.
 fn salt_permille() -> u32 {
     #[cfg(feature = "count-up-salt")]
     if let Some(text) = std::env::var_os(SALT_KNOB) {
@@ -317,7 +317,7 @@ pub struct CountUpPlan {
     /// scratch's footprint may not exceed (the integrator's ruling of 2026-11-13).
     pub ceiling_bytes: u64,
     /// The salt's share of the scratch graph's words, per mille (D105; slice WS-R1P.7):
-    /// [`SALT_PERMILLE`], or the measuring knob's ([`SALT_KNOB`]); held at
+    /// [`SALT_PERMILLE`], or the measuring knob's (`MANYTALK_COUNT_UP_SALT`); held at
     /// [`MAX_SALT_PERMILLE`].
     pub salt_permille: u32,
 }
@@ -327,7 +327,8 @@ impl CountUpPlan {
     /// `cache_bytes` (D.4, D95): steps doubling from two — 2, 4, 8, … — and the cap last, a copy
     /// beyond the cache ([`beyond_cache_words`]), the full budget, the floor 1, D.6's count from
     /// `available_parallelism`, no ceiling (the session sets its own) and the salt's share
-    /// ([`SALT_PERMILLE`]; in the measuring build `count-up-salt` the knob's, [`SALT_KNOB`]).
+    /// ([`SALT_PERMILLE`]; in the measuring build `count-up-salt` the knob's,
+    /// `MANYTALK_COUNT_UP_SALT`).
     pub fn for_machine(cap: usize, cache_bytes: Option<u64>) -> CountUpPlan {
         let mut steps = Vec::new();
         let mut k = 2;
