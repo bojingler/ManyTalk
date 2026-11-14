@@ -154,7 +154,9 @@ from 0.1.0 on.
   machine's 1, 4, 8 and 15; `cap` the count-up's cap) make the default conditions and the counts of
   `shapes` and `oversubscribed`; `--conds` names any condition by its key (`par-16`, `ref-cap`,
   `parw32-32` at 32 workers) and fails on one it does not know; grid G10 reads any retained size,
-  E.5's ladder of the largest live heap copied under 50 ms; the `idle` row reads `/proc` on Linux.
+  E.5's ladder of the largest live heap copied under 50 ms; the `idle` row adds a server at the
+  grid's largest count, its copy threads made with the heap and parked (B.4), and reads its
+  processes through `/proc` on Linux and `Get-Process` on Windows.
 
 ### Changed
 
