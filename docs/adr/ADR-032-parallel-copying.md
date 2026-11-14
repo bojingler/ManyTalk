@@ -2688,3 +2688,74 @@ sample, which the steps clock places at the same words) rather than by size: at 
 collections are 148 MiB and differ 1.5 times in speed at equal threads by their position. (4) The
 copy's rate per word is a pause's live words over its pause, the observer's measure; nothing of
 `gc_par` changed.
+
+## Implementation notes of slice WS-P9.2, Part B on Windows (ADR-032 G.1, H; 2026-11-14 and 15)
+
+The owner, 2026-11-14 18:22: "The Windows machine is now available ahead of time and yours." Part B
+read the build, main 5203bcd9, beside its base, main 79938907, on the owner's Windows machine (64
+cores, 128 logical processors in two groups, the default 63 workers, the count-up's steps 2 to 63)
+in fourteen holds from 2026-11-14 18:34 to 23:59, under D55's 1 % and with ProBalance off, by Part
+A's plan as the integrator approved it. Every number is in `benches/RESULTS.md`, "The collector's
+build on the owner's Windows machine", with the method, the holds, the binaries' hashes and the
+commands. Nothing was built and nothing in the repository's code changed; no floor, cap, default or
+tolerance is proposed (D95, D108).
+
+**The readings, against D92's numbers and question 5:**
+
+- **G.1 at the build's default**: every counted sample passes but rung 10's 1 GiB churn, which fails
+  the pause number at **96.43 ms** (61.66 to 96.43 over its starts at knees of 8, 4 and 8); at 63
+  workers with the count-up it fails at 80.21 ms. **At 63 copy threads every counted sample passes
+  both numbers** (`par-63` 9.32 to 18.38 ms on rung 10, `ref-63` 12.74 to 18.83), and so do 16 and
+  32 threads; 8 threads fail the 1 GiB churn (65.56 ms).
+- **Question 5 fails on every rung 10 heap**: the grid's best is 32 threads at 128 MiB and 63 at 512
+  MiB and 1 GiB, the count-up's choice 1.66, 2.70 and 4.36 times it; no single start lies within 10
+  %, a knee of 16 coming closest. The count-up chose 8 in 34 of H1's 48 counting starts and 16 in
+  12. On rung 11 the choice lies within 10 % on S, T2, T5 and F1 and outside on T1, T3, T4 and F.
+- **ADR-033 E.5**: at the count-up's knee the largest live heap copied under 50 ms is 553 MiB, R
+  about 19 to 21 MiB/ms; at 63 threads 2 175 MiB, R growing with the heap to 86 MiB/ms at 4 337 MiB.
+- **D105's salt and WS-R1P.8's knobs**: salts 250 and 500 and the knee copy at two and four times
+  make 16 the usual knee, none 32 or 63; the count-up takes 25 ms as built (D97's 100 ms), 47 at
+  salt 500, 104 to 110 at four times and ends by the budget at eight times. **H13** (the plan's
+  rule: a knee of 16 lies within 10 % of the grid's best at 128 MiB): every start that chose 16
+  passes the 1 GiB churn (35.1 to 37.7 ms) and every one that chose 8 fails it (59.5 to 62.0), so
+  salt 500 and the four times' copy with its own `nil` pass on all three `gc-log` starts.
+- **WS-R1P.9's probe (not shipped, D109)**: at 1 GiB its last probe goes back in every start under
+  both executors, and the churn fails as without it (61.48 and 60.61 ms). The growth deflates it:
+  the growth's 939 MiB copy is slower at 16 threads than at 8 in the count-up's own sessions (0.59),
+  while the counted collection is 1.81 times faster at 16. At 512 MiB it keeps 16 under the
+  reference executor (real) and goes back at 63 workers; at 128 MiB the release machine's false
+  losses under the reference executor recur, and at 63 workers a keep of 32 from 16 is flattered
+  (0.98 on the counted collection). **The probe's twins differ by condition here**: under
+  `--gc-threads` the growth copies 2.5 times slower than in the count-up's own sessions at the same
+  count, the steady state alike, so the verdicts follow the count-up's own sessions.
+- **The observer's factor**: the flag stayed down in every start, but 29 of 321 observed collections
+  read past 2 500 per mille (at most 4 051), every one at 16 threads; at 8 at most 2 365. The factor
+  stands as the integrator set it; whether a longer session at a knee of 16 would raise the flag is
+  not read.
+- **B.3/B.4's proxy** (`parw<k>-k`, no worker left waiting): with 63 − k workers waiting a
+  collection pauses 0 to 13 % longer than with none at 16 and 32 threads, a reading and no change.
+- **D.3's residual**: the leader pinned onto copy thread 0's core reads 4 to 5 % longer at 16 copy
+  threads and nothing at 63, inside the starts' spread. **V₀ by group**: 18 367 words in 84 of 100
+  starts with the leader in group 1, 9 198 in 82 to 89 in group 0, the knee unmoved.
+- **The single-attempt graph** pauses twice as long at 4 and 8 threads as at one inside its attempt
+  (113.70 and 109.37 against 55.91 ms) and back to one thread's at 63; committed it scales to 32.
+  **Idle servers** with 62 parked copy threads read 94 to 172 ms a minute, as the others. **The
+  footprint before the load**: the count-up adds about 50 MiB of working set and commit and 27 ms to
+  `run --eval nil`.
+
+**Departures.** (1) The plan's H12 was split, with the integrator's approval: `h12-seats` (B.3/B.4)
+and `h12b-probe`, which reads the fixed counts 8, 16, 32 and 63 under both executors in the probe's
+own rounds, on the measuring build, so that each keep's truth stands beside it. (2) WS-R1P.9 merged
+before Part B, so C is main 5203bcd9 and the probe ran (the integrator's brief). (3) H13 added the
+variant as built (`0`) as the same rounds' control. (4) ProBalance's `OocOn` before H1 was read by
+hand: the driver read Process Lasso's file, which is UTF-16, as absent; fixed for H2 onward. (5) The
+probe's reference twins are taken from the count-up's own sessions first, `ref-<n>` beside, for the
+confound above; under the parallel executor the growth's probes find no fixed count's collection of
+their size within 25 %, read as no match. (6) Part A's tools were copied and fixed in the slice's
+scratch: a quote in a `${…:?…}` message that bash 3.2 read as a string, the bench's path (cargo
+prints it with backslashes on Windows) and the UTF-16 file above.
+
+**Not looked into (D75)**: why the knee stays at 8 or 16 where 63 threads copy fastest, why the
+growth's copies are slow and lose from threads (and slower under `--gc-threads`), why one attempt's
+graph pauses longest at 4 and 8 threads, why D.3's sample copies slower at 63 than at 16, and why V₀
+doubles with the leader in group 1.
