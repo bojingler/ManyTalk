@@ -169,8 +169,9 @@
 //!   large graph inside it and committed, each at the count-up's choice and the grid's copy
 //!   threads, 1, 4, 8 and 15 by default (`--shapes` narrows them; `--gc-grid`).
 //! - `idle` (ADR-032 G.2, B.4): idle `serve`s side by side on `--port 0` for `--idle-s` seconds,
-//!   the build counting up, at `--gc-threads 1`, and the base: processor time and threads (macOS
-//!   and Linux; NaN on Windows).
+//!   the build counting up, at `--gc-threads 1` and (since slice WS-P9.2) at the grid's largest
+//!   count with its copy threads made with the heap, and the base: processor time and threads
+//!   (`ps` on macOS, `/proc` on Linux, PowerShell's `Get-Process` on Windows).
 //! - `oversubscribed` (ADR-032 G.2, B.3, B.4): the `heap` doit's five collections over 256 MB at
 //!   the grid's largest count (15 by default), 8 and the count-up's copy threads, with and without
 //!   as many busy threads of the bench.
@@ -8059,9 +8060,27 @@ fn shapes(cli: &Cli, args: &Args) {
     section.end();
 }
 
+/// Windows' processor time (s) and threads of `pid`, PowerShell's `Get-Process` (its
+/// `TotalProcessorTime` written in the invariant culture, the display language's decimal comma
+/// aside; slice WS-P9.2): `None` where it does not answer.
+fn g2_windows_process(pid: u32) -> Option<(f64, f64)> {
+    let script = format!(
+        "$p = Get-Process -Id {pid}; \
+         $p.TotalProcessorTime.TotalSeconds.ToString([cultureinfo]::InvariantCulture) + ' ' + $p.Threads.Count"
+    );
+    let out = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut words = text.split_whitespace();
+    Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+}
+
 /// The processor time `ps` reports for `pid`, s (`[[dd-]hh:]mm:ss.cc`); NaN where none. On Linux
 /// (slice WS-P9.2) `/proc/<pid>/stat`'s user and system time, in the clock ticks of 100 a second
-/// that `/proc` counts in, since `ps` shows whole seconds there; on Windows NaN.
+/// that `/proc` counts in, since `ps` shows whole seconds there; on Windows `Get-Process`'s
+/// ([`g2_windows_process`]).
 fn g2_cpu_seconds(pid: u32) -> f64 {
     if cfg!(target_os = "linux") {
         let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
@@ -8078,6 +8097,9 @@ fn g2_cpu_seconds(pid: u32) -> f64 {
             (Some(user), Some(system)) => (user + system) / 100.0,
             _ => f64::NAN,
         };
+    }
+    if cfg!(windows) {
+        return g2_windows_process(pid).map_or(f64::NAN, |(seconds, _)| seconds);
     }
     if !cfg!(target_os = "macos") {
         return f64::NAN;
@@ -8103,11 +8125,14 @@ fn g2_cpu_seconds(pid: u32) -> f64 {
 }
 
 /// The threads of `pid` (`ps -M`'s lines less its header); NaN where none. On Linux (slice
-/// WS-P9.2) the entries of `/proc/<pid>/task`; on Windows NaN.
+/// WS-P9.2) the entries of `/proc/<pid>/task`; on Windows `Get-Process`'s ([`g2_windows_process`]).
 fn g2_threads(pid: u32) -> f64 {
     if cfg!(target_os = "linux") {
         return std::fs::read_dir(format!("/proc/{pid}/task"))
             .map_or(f64::NAN, |d| d.count() as f64);
+    }
+    if cfg!(windows) {
+        return g2_windows_process(pid).map_or(f64::NAN, |(_, threads)| threads);
     }
     if !cfg!(target_os = "macos") {
         return f64::NAN;
@@ -8121,8 +8146,11 @@ fn g2_threads(pid: u32) -> f64 {
 }
 
 /// G.2's `idle` row (ADR-032 B.4, G.2; WS-R1P.1's review m7): idle `serve`s on `--port 0`, side by
-/// side — the build with its count-up (its copy threads parked), the build at `--gc-threads 1` and
-/// the base (`--control`, `--control-image`) —, each started, its ready line awaited (never
+/// side — the build with its count-up (its copy threads parked), the build at `--gc-threads 1`,
+/// since slice WS-P9.2 the build at the grid's largest count ([`g1_grid`]: 15 by default, 63 on the
+/// x86-64 machines' grid) with its copy threads made with the heap (`MANYTALK_GC_EAGER=1`), all of
+/// them parked (B.4's claim at the largest pool, the integrator's ruling of 2026-11-14), and the
+/// base (`--control`, `--control-image`) —, each started, its ready line awaited (never
 /// printed: it carries the session's token), then its processor time and threads read, `--idle-s`
 /// seconds left idle (default 60), read again, and stopped by a `stop` line on its standard input
 /// (its exact pid killed if it does not end within 10 s); `--idle-runs` rounds (default 2).
@@ -8139,7 +8167,14 @@ fn idle(cli: &Cli, args: &Args) {
         .option("idle-runs")
         .and_then(|v| v.parse().ok())
         .unwrap_or(2);
-    let mut servers: Vec<(&str, PathBuf, Vec<String>)> = vec![
+    let largest = g1_grid(args).last().copied().unwrap_or(15);
+    type Server = (
+        &'static str,
+        PathBuf,
+        Vec<String>,
+        Vec<(&'static str, &'static str)>,
+    );
+    let mut servers: Vec<Server> = vec![
         (
             "build, the count-up",
             cli.manytalk.clone(),
@@ -8150,6 +8185,7 @@ fn idle(cli: &Cli, args: &Args) {
                 "--port".into(),
                 "0".into(),
             ],
+            Vec::new(),
         ),
         (
             "build, --gc-threads 1",
@@ -8163,6 +8199,23 @@ fn idle(cli: &Cli, args: &Args) {
                 "--gc-threads".into(),
                 "1".into(),
             ],
+            Vec::new(),
+        ),
+        (
+            leak(format!(
+                "build, --gc-threads {largest}, the copy threads made with the heap"
+            )),
+            cli.manytalk.clone(),
+            vec![
+                "serve".into(),
+                "--image".into(),
+                cli.image.display().to_string(),
+                "--port".into(),
+                "0".into(),
+                "--gc-threads".into(),
+                largest.to_string(),
+            ],
+            vec![("MANYTALK_GC_EAGER", "1")],
         ),
     ];
     if let Some(c) = args.option("control") {
@@ -8179,17 +8232,19 @@ fn idle(cli: &Cli, args: &Args) {
                 "--port".into(),
                 "0".into(),
             ],
+            Vec::new(),
         ));
     }
     let mut rows: Vec<(String, Vec<f64>, Vec<f64>)> = servers
         .iter()
-        .map(|(n, _, _)| (n.to_string(), Vec::new(), Vec::new()))
+        .map(|(n, _, _, _)| (n.to_string(), Vec::new(), Vec::new()))
         .collect();
     for round in 0..rounds {
         let mut running = Vec::new();
-        for (name, binary, argv) in &servers {
+        for (name, binary, argv, env) in &servers {
             let mut child = std::process::Command::new(binary)
                 .args(argv)
+                .envs(env.iter().copied())
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
