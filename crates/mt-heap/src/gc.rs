@@ -204,10 +204,10 @@ pub struct GcStats {
     /// copy was slower (D.5).
     pub last_slowdown_permille: u32,
     /// The last eight observed collections, bit 0 the latest, set where the slowdown passed the
-    /// observer's factor (`count_up::OBSERVER_FACTOR`; none while it is unset).
+    /// observer's factor (`count_up::OBSERVER_FACTOR`, 2.5 times: the release machine's reading).
     pub observed_window: u8,
     /// Whether at least 4 of the last 8 observed collections passed the factor: the mismatch D.5
-    /// reports; never while the factor is unset. Observation only: nothing changes on it.
+    /// reports. Observation only: nothing changes on it.
     pub copy_mismatch: bool,
 }
 

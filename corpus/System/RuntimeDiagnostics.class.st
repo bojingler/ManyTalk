@@ -536,8 +536,9 @@ RuntimeDiagnostics class >> copyThreads [
 	two threads first (V0 found first, on smaller copies; D95);
 	the threads that copied the last collection and those it was offered; and the observer's (D.5):
 	the full collections over 64 MiB live it compared with the count-up, the last one's time per
-	live word over the count-up's in per mille (nil before one) and whether it reports a mismatch
-	(false while its factor is unset). Counts only; nothing changes during a run on any of it."
+	live word over the count-up's in per mille (nil before one) and whether it reports a mismatch,
+	at least 4 of the last 8 past its factor of 2.5 times (the release machine's reading, WS-P9.1).
+	Counts only; nothing changes during a run on any of it."
 	<primitive: #copyThreadStats>
 	self primitiveFailed
 ]

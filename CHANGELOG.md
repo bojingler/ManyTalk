@@ -116,6 +116,18 @@ from 0.1.0 on.
   the compiler's fixpoint — at 1, 4, 8 and 15 workers beside main's serial copy in the same rounds,
   each against 50 ms and 5 %, with each collection's serial steps and the copied words checked
   against the serial collector's. Numbers only: no verdict and no limit.
+- The collector's build read on the release machine (slice WS-P9.1, ADR-032 G.1 to G.3, D.5,
+  question 5; `benches/RESULTS.md`): `gc_costs`' grids G10 and G11 read D92's counted samples under
+  the build's default, at 15 workers with the count-up and at 1, 4, 8 and 15 copy threads, under the
+  reference executor at 15 and 1 and held, beside the base's binary; G.2's new rows `prelude`,
+  `rule`, `shapes`, `idle` and `oversubscribed`; G.3's guard rows at L0 and L1. Every counted sample
+  passes 50 ms and 5 % at 15 copy threads; at the build's default the 1 GiB churn fails the pause
+  number (74.52 ms), where the count-up chose a knee of 8, outside 10 % of the grid's best (15
+  threads) on every heap of rung 10. One attempt's large graph collected inside its attempt pauses
+  longer the more threads copy it (65 ms at one, 381 at 15), A.4's shared label chunk suspected. The
+  observer's factor is set to 2.5 times, the release machine's reading
+  (`count_up::OBSERVER_FACTOR`), and its blind spot stated: a count chosen too low reads as on time.
+  No floor, cap or tolerance is proposed; those are the owner's.
 
 ### Changed
 

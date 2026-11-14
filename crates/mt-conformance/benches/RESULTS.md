@@ -32430,6 +32430,827 @@ each pause stays serial. It does not say:
   other machine ran it.
 - **Anything of a concurrent collector**: no barrier, no marker, no level one.
 
+## The collector's build on the release machine (ADR-032 G.1 to G.3, WS-P9.1)
+
+The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
+pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed. ADR-032 G.1 to G.3
+read the build (main 3cb70fee: one collector, the parallel copy; the heap rule under a ceiling;
+the count-up prelude at every start; the to-space touched ahead) on the release machine, beside
+its base, main 79938907 (D94, the last main before any build slice merged), in the same rounds.
+This section (slice WS-P9.1; ADR-032 H) reads; the tolerances, any floor or cap of the count-up
+and every verdict are the owner's (D95; ADR-031 L.2).
+
+**Counted (D92): rung 11's eight programs and rung 10's three heaps; the controls are not counted.**
+Recorded here before any reading of this section, and committed before its first hold. The counted
+samples are rung 11's S, T1 to T5, F and F1 and rung 10's churn over 128 MiB, 512 MiB and 1 GiB,
+each read on the build's binary under every condition of G.1's first bullet. Read in the same rounds
+and not counted: the base's binary (the control), rung 10's unchanged retained heaps and rung 11's
+base `run --eval nil`.
+
+**What is read, fixed before any reading** (the brief of slice WS-P9.1; ADR-032 G.1 to G.3, H).
+G.1's conditions, each a condition of the bench's grids G10 and G11 (`gc_costs --only ladder --grid
+g10|g11 --conds …`), each binary over the image it builds and its own corpus:
+
+| condition | binary | options |
+|---|---|---|
+| `default`, the build's default | the build | none: the reference executor, the count-up's choice, the heap rule |
+| `ref-15` | the build | `--gc-threads 15`, the copy threads made with the heap (`MANYTALK_GC_EAGER=1`, the session's knob) |
+| `ref-1` | the build | `--gc-threads 1`, the serial setting |
+| `par` | the build | `--parallel --workers 15`, the count-up's choice |
+| `par-1`, `par-4`, `par-8`, `par-15` | the build | `--parallel --workers 15 --gc-threads 1`, `4`, `8`, `15` |
+| `held`, `held-8`, `held-15` (rung 10) | the build | `par`, `par-8`, `par-15` with `--heap-fixed` at WS-P8.5's held heaps: 256 MiB, 1 GiB, 2 GiB |
+| `base-ref`, `base-par`, `base-held` | the base | the reference executor; `--parallel --workers 15`; and that held at the same sizes by `--heap-limit`, its hold |
+
+`ref-15` carries the knob because, as built, `--gc-threads 15` under the reference executor makes
+its copy threads only after the first collection past 32 MiB live (B.4), so rung 11's heaps, 13 to
+23 MiB, would copy at one thread: D.6's "15 is the leader and 14 copy threads" is read with the
+threads there from the start. **G.1's addition**, fixed before any reading (question 14): rung 10's
+sample requests one collection after its loop's readings, the retained heap still live, so that a
+cell without a loop collection reads its pause number from a steady-state collection of the same
+heap; the loop's elapsed, collections and pauses are read as before. A counting build's rung 10 also
+reads `RuntimeDiagnostics copyThreads` after its loop: the knee and V₀ of each start.
+
+**The definitions** are WS-P8.2's, with that addition. Per counted sample and condition: *rung 10* —
+the pause number is the most, over the three `gc-log` runs, of the loop's collections (the full
+collections between the setup's requested collection and the one after the loop), and the median of
+the runs' maxima beside it; a cell without a loop collection reads it from the collection requested
+after the loop; the setup's requested collection, the first copy of the whole retained heap, is
+shown beside, marked "setup, first touch, not counted"; the time in pauses is the five timed runs'
+median pauses over their median elapsed around the loop. *Rung 11* — every collection of the three
+`gc-log` runs whatever its cause; the share is the median of the runs' sums over the timed runs'
+median elapsed less the median base `run --eval nil` of the same condition. Five timed runs a cell
+(three for F under the reference executor), three `gc-log` runs. Pass or fail against 50 ms and 5 %,
+each number apart, on the build's own reading; the base's beside.
+
+**Method.** The release machine (D39), under the measuring lock and the quiet-window protocol, each
+hold started after 60 s of readings below 5 % total CPU and a floor of ten readings; every timed run
+of rung 11, and each cell's round of rung 10 over its conditions, bracketed by CPU readings and
+repeated once when read at 5 % or more; the `gc-log` runs follow the timed runs in the same hold,
+unbracketed. The integrator's plan, approved as sent and split once on 2026-11-13 at 16:44 so that
+no hold passes its bound at that day's repeat rate (the same commands and arguments; `--conds` and
+`--programs` divide them): the holds below. The Mac was in the owner's use: the quiet starts waited
+up to 2 h 33 min, on Spotlight's `mds_stores` (up to about 330 % of a core), `mediaanalysisd` (about
+250 %), `corespotlightd` and WindowServer (14 to 23 %), none of them touched, and the brackets
+marked more runs than in earlier rounds. **The repeat rule of WS-P8.2 and WS-P8.5** (the
+integrator's word of 2026-11-13): a hold keeping more than a third of its timed runs or rounds
+marked is repeated once after the others, and the one with fewer kept marked is kept, both reported.
+H1 kept 6 of its 15 rounds marked and its repeat H1r none: H1r is kept. H3 kept 29 of its 50 runs of
+S marked and its repeat, split by conditions into H3ra and H3rb (holds of 45 minutes or less, every
+cell's runs as H3's; the integrator's word), 15 of 50: the repeat is kept. Dropping the kept-marked
+runs moves no median of H1 or H3 by more than 1.13 % and changes no pass or fail. The holds ran from
+2026-11-13 12:44 to 2026-11-14 01:05: the table's times are 2026-11-13's up to H1r, which ended at
+00:12 on 2026-11-14, and that day's after it.
+
+| hold | what | ran (lock held) | its quiet start waited | timed runs or rounds: repeated / kept marked (the bench's own count) | readings |
+|---|---|---|---:|---|---|
+| H1 | G10: the churn, the ten conditions (not kept: the repeat H1r kept) | 12:44:23 to 13:14:51 (30.5 min) | 58 min | 15: 7 / 6 | 3.6 to 21.6 % |
+| H3 | G11: S (not kept: its repeat H3ra and H3rb kept) | 15:47:42 to 16:42:57 (55.3 min) | 153 min | 55: 33 / 31 | 2.6 to 26.2 % |
+| H4 | G11: F at the reference conditions; F1 | 16:54:52 to 17:33:50 (39.0 min) | 12 min | 55: 14 / 13; 15: 6 / 5 | 2.5 to 22.2 % |
+| H5a | G11: F at the parallel conditions; T1 to T5 at the reference conditions | 18:11:27 to 18:44:56 (33.5 min) | 38 min | 35: 4 / 4; 105: 13 / 12 | 1.4 to 17.2 % |
+| H5b | G11: T1 to T5 at the parallel conditions | 18:51:16 to 19:14:49 (23.6 min) | 6 min | 155: 19 / 17 | 1.4 to 22.1 % |
+| H2 | G10: the held conditions; the unchanged control | 19:17:34 to 19:36:56 (19.4 min) | 3 min | 15: 4 / 3; 15: 2 / 1 | 1.5 to 13.8 % |
+| H6 | G.2: prelude, rule, shapes, idle, oversubscribed | 19:40:21 to 20:06:13 (25.9 min) | 3 min | 10: 0 / 0; 36: 2 / 2; 135: 17 / 11; 18: 0 / 0 | 1.0 to 18.3 % |
+| H7 | G.2: heap, roots, rate, serial, burst, soak | 20:13:03 to 20:20:17 (7.2 min) | 7 min | the sections' own brackets | 1.4 to 4.4 % (the sections' readings before and after) |
+| G3a | G.3: interp (reference); scaling, 1 worker, 1 µs | 20:23:06 to 20:55:00 (31.9 min) | 3 min | 306: 41 / 35 | 1.0 to 18.0 % |
+| G3b | G.3: interp (1 worker); tx_costs plain, rollback | 20:56:03 to 21:27:10 (31.1 min) | 1 min | 144: 13 / 10 | 1.1 to 26.2 % |
+| G3c | G.3: scaling, 1 worker, 10 µs | 21:28:12 to 21:48:07 (19.9 min) | 1 min | 162: 20 / 18 | 1.1 to 17.1 % |
+| G3d | G.3: scaling, 1 worker, 100 µs | 21:54:06 to 22:14:04 (20.0 min) | 6 min | 162: 15 / 13 | 1.0 to 17.6 % |
+| G3e | G.3: scaling, 15 workers, 10 µs; the reference suite | 22:16:39 to 22:44:20 (27.7 min) | 3 min | 162: 26 / 23 | 1.0 to 23.2 % |
+| G3f | G.3: scaling, 15 workers, 100 µs | 22:46:59 to 23:04:01 (17.0 min) | 3 min | 162: 13 / 11 | 1.1 to 27.3 % |
+| G3g | G.3: scaling, 15 workers, 1 µs | 23:07:34 to 23:23:06 (15.5 min) | 4 min | 162: 13 / 12 | 1.1 to 25.2 % |
+| H1r | G10: H1 repeated (kept) | 23:47:34 to 00:12:05 (24.5 min) | 24 min | 15: 1 / 0 | 1.2 to 4.6 % |
+| H3ra | G11: S repeated, `default`, `ref-15`, `ref-1`, `par`, `base-ref` (kept) | 00:13:10 to 00:36:31 (23.4 min) | 1 min | 30: 6 / 4 | 1.7 to 18.0 % |
+| H3rb | G11: S repeated, `par-1`, `par-4`, `par-8`, `par-15`, `base-par` (kept) | 00:39:06 to 01:05:23 (26.3 min) | 3 min | 30: 12 / 12 | 2.4 to 25.4 % |
+
+**The binaries**, each from a `git archive` of its commit in a target directory of its own
+(SHA-256):
+
+| what | commit | `manytalk` | `gc-log` | image | `__TEXT,__text` |
+|---|---|---|---|---|---|
+| the build | 3cb70fee | 4aa8e469… | 980b8d72… | 3cf31d9a… | 58f5ab3c… |
+| the base | 79938907 | 0d7a10d9… | 8562f409… | 799cccac… | 9107d897… |
+
+The base's `manytalk`, `gc-log` and image are WS-P8.2's (main af4a54a6) byte for byte: the runtime
+did not change between them. Each binary runs over the image it builds (the build's corpus has
+`RuntimeDiagnostics copyThreads`, whose primitive the base lacks; 7 093 methods against 7 091) and F
+and F1 over its own corpus. The bench `gc_costs` is this slice's (c4ebec15, 06305127…); its
+archive's `manytalk` is the build's 4aa8e469… byte for byte. G.3's builds (`tools/platform_study.py
+run lever-heap`: the base as `base`, the build as `heap`, WS-R1P.5's 5ce7f0f8 as `--extra r1p5`), L0
+as Cargo builds each commit and L1 with `-C metadata=placement-1`, which moves `step::<Plain>`
+within its page at all three commits (`platform_study.py seed`: 14 516 → 9 180 for the build, 16 256
+→ 2 928 for the base and 5ce7f0f8): base 0d7a10d9… and 0a12320d…, the build 4aa8e469… and 2522be3b…,
+5ce7f0f8 605f6cfe… and 2f86a4df….
+
+**The commands**, each argument its own (the holds' records; `<…>` the archives' binaries, images
+and corpora; every G10 and G11 command takes `--manytalk <build> --manytalk-log <build gc-log>
+--image <build image> --corpus <build corpus> --control <base> --control-log <base gc-log>
+--control-image <base image> --control-corpus <base corpus> --scratch <dir>`):
+
+```
+<gc_costs> --only ladder --grid g10 --conds default,ref-15,ref-1,par,par-1,par-4,par-8,par-15,\
+base-ref,base-par --runs 5 --log-runs 3                                       # H1, H1r
+<gc_costs> --only ladder --grid g10 --conds held,held-8,held-15,base-held --runs 5 --log-runs 3
+<gc_costs> --only ladder --grid g10 --samples unchanged --conds default,par,base-ref,base-par \
+    --runs 5 --log-runs 3                                                     # H2
+<gc_costs> --only ladder --grid g11 --programs S --classes <T1 to T5> --runs 5 --log-runs 3  # H3
+<gc_costs> --only ladder --grid g11 --programs F --conds default,ref-15,ref-1,base-ref --runs 3 \
+    --log-runs 3
+<gc_costs> --only ladder --grid g11 --programs F1 --runs 5 --log-runs 3       # H4
+<gc_costs> --only ladder --grid g11 --programs F --conds par,par-1,par-4,par-8,par-15,base-par \
+    --runs 5 --log-runs 3
+<gc_costs> --only ladder --grid g11 --programs T1,T2,T3,T4,T5 --classes <T1 to T5> \
+    --conds default,ref-15,ref-1,base-ref --runs 5 --log-runs 3               # H5a
+<gc_costs> --only ladder --grid g11 --programs T1,T2,T3,T4,T5 --classes <T1 to T5> \
+    --conds par,par-1,par-4,par-8,par-15,base-par --runs 5 --log-runs 3       # H5b
+<gc_costs> --only prelude,rule,shapes,idle,oversubscribed --starts 100 --runs 5   # H6
+<gc_costs> --only heap,roots,rate,serial,burst --runs 5; <gc_costs> --only soak --runs 1  # H7
+tools/platform_study.py run lever-heap --builds <dir> --seed 1 --build base=79938907 \
+    --build heap=3cb70fee --extra r1p5=5ce7f0f8 --no-build --only <guard rows>   # G3a to G3g
+```
+
+T1 to T5 are WS-P8.0d's classes, not chosen again: `CorpusParseTest`, `ToolSessionTest`,
+`RecompilerTest`, `ClassDefinitionTest`, `CodeGeneratorTest`.
+
+### G.1: rung 10's three heaps, counted
+
+Per heap and condition, from the kept hold H1r (the ten conditions) and H2 (held): the pause number
+(the most over the three `gc-log` runs of the loop's collections, or of the collection requested
+after the loop where the loop has none) and the median of the runs' maxima; the time in pauses and
+elapsed of the five timed runs around the loop, the share and the runs' range; the threshold first
+and last over the loop (`gc-log`); the setup's requested collection beside, not counted; the threads
+that copied each loop collection (`gc-log`'s `threads=`). The base copies serially.
+
+| heap | condition | loop collections | threshold first → last, MiB | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, first touch, not counted: ms, median (most) | threads (loop collections) |
+|---|---|---:|---|---|---|---|---|---|---|---|
+| 128 MiB | the build's default: reference, the count-up | 3 | 1021 → 1359 | 14.83 / 14.77 (the loop) | pass | 26.4 / 3150 | 0.84 % (0.82–1.18) | pass | 9.21 (10.18) | 8 ×6, 15 ×3 |
+| 128 MiB | reference, 15 threads (made with the heap) | 3 | 1021 → 1359 | 11.07 / 10.82 (the loop) | pass | 26.6 / 3215 | 0.83 % (0.80–0.84) | pass | 9.98 (10.24) | 15 ×9 |
+| 128 MiB | reference, `--gc-threads 1` | 3 | 1021 → 1359 | 98.63 / 96.64 (the loop) | **fail** | 240.1 / 3353 | 7.16 % (7.04–7.23) | **fail** | 54.35 (54.73) | 1 ×9 |
+| 128 MiB | 15 workers, the count-up | 9 | 308 → 405 | 9.32 / 9.02 (the loop) | pass | 86.2 / 3160 | 2.73 % (2.38–2.77) | pass | 7.01 (7.05) | 8 ×18, 15 ×13 |
+| 128 MiB | 15 workers, 1 thread | 2 | 1195 → 1390 | 105.38 / 104.50 (the loop) | **fail** | 162.5 / 3355 | 4.84 % (4.76–5.12) | pass | 56.44 (57.08) | 1 ×6 |
+| 128 MiB | 15 workers, 4 threads | 6 | 427 → 683 | 19.28 / 18.96 (the loop) | pass | 104.1 / 3221 | 3.23 % (2.74–3.26) | pass | 13.50 (13.83) | 4 ×17 |
+| 128 MiB | 15 workers, 8 threads | 10 | 310 → 407 | 9.56 / 9.34 (the loop) | pass | 86.8 / 3159 | 2.75 % (2.50–2.78) | pass | 7.30 (8.25) | 8 ×30 |
+| 128 MiB | 15 workers, 15 threads | 12 | 295 → 349 | 7.69 / 7.08 (the loop) | pass | 78.4 / 3127 | 2.51 % (2.45–2.61) | pass | 5.45 (5.60) | 15 ×36 |
+| 128 MiB | 15 workers, the count-up, held at 256 MiB | 20 | 256 → 256 | 8.42 / 6.77 (the loop) | pass | 158.4 / 3238 | 4.89 % (3.45–4.99) | pass | 10.96 (11.06) | 8 ×20, 15 ×40 |
+| 128 MiB | 15 workers, 8 threads, held at 256 MiB | 20 | 256 → 256 | 8.62 / 8.55 (the loop) | pass | 159.7 / 3214 | 4.97 % (4.76–5.72) | pass | 10.13 (10.14) | 7 ×1, 8 ×59 |
+| 128 MiB | 15 workers, 15 threads, held at 256 MiB | 20 | 256 → 256 | 6.18 / 6.15 (the loop) | pass | 114.4 / 3251 | 3.52 % (3.46–3.70) | pass | 11.05 (11.13) | 15 ×60 |
+| 128 MiB | the base, reference | 8 | 400 → 400 | 61.59 / 60.87 (the loop) | not counted | 469.7 / 3552 | 13.22 % (12.96–13.58) | not counted | 50.85 (50.91) | one (the serial copy) |
+| 128 MiB | the base, 15 workers | 8 | 400 → 400 | 63.67 / 62.99 (the loop) | not counted | 484.0 / 3563 | 13.58 % (13.45–13.59) | not counted | 52.22 (52.41) | one (the serial copy) |
+| 128 MiB | the base, 15 workers, held at 256 MiB | 20 | 256 → 256 | 55.05 / 55.03 (the loop) | not counted | 1075.5 / 4108 | 26.18 % (25.84–26.50) | not counted | 55.21 (56.15) | one (the serial copy) |
+| 512 MiB | the build's default: reference, the count-up | 1 | 3766 → 3766 | 32.87 / 32.35 (the loop) | pass | 32.5 / 3135 | 1.04 % (0.82–1.05) | pass | 31.31 (31.46) | 8 ×3 |
+| 512 MiB | reference, 15 threads (made with the heap) | 1 | 3766 → 3766 | 24.81 / 24.11 (the loop) | pass | 23.8 / 3167 | 0.75 % (0.72–0.76) | pass | 29.32 (29.51) | 15 ×3 |
+| 512 MiB | reference, `--gc-threads 1` | 1 | 3766 → 3766 | 226.57 / 226.19 (the loop) | **fail** | 225.0 / 3373 | 6.67 % (6.62–6.88) | **fail** | 199.31 (201.80) | 1 ×3 |
+| 512 MiB | 15 workers, the count-up | 3 | 1149 → 1378 | 31.67 / 30.68 (the loop) | pass | 89.6 / 3220 | 2.78 % (2.04–2.80) | pass | 26.67 (29.25) | 8 ×9 |
+| 512 MiB | 15 workers, 1 thread | 1 | 4545 → 4545 | 263.25 / 253.86 (the loop) | **fail** | 253.4 / 3400 | 7.45 % (7.34–7.61) | **fail** | 207.15 (208.59) | 1 ×3 |
+| 512 MiB | 15 workers, 4 threads | 2 | 1576 → 1851 | 62.48 / 62.01 (the loop) | **fail** | 121.0 / 3235 | 3.74 % (3.06–3.75) | pass | 52.17 (52.87) | 4 ×6 |
+| 512 MiB | 15 workers, 8 threads | 3 | 1177 → 1412 | 30.57 / 30.31 (the loop) | pass | 90.2 / 3187 | 2.83 % (2.56–2.86) | pass | 26.86 (28.95) | 8 ×9 |
+| 512 MiB | 15 workers, 15 threads | 3 | 1106 → 1173 | 23.09 / 22.41 (the loop) | pass | 66.8 / 3130 | 2.14 % (2.09–2.75) | pass | 19.40 (24.75) | 15 ×9 |
+| 512 MiB | 15 workers, the count-up, held at 1024 MiB | 4 | 1024 → 1024 | 30.79 / 30.62 (the loop) | pass | 91.5 / 3161 | 2.89 % (2.57–3.73) | pass | 37.84 (37.94) | 8 ×12 |
+| 512 MiB | 15 workers, 8 threads, held at 1024 MiB | 4 | 1024 → 1024 | 32.63 / 30.70 (the loop) | pass | 118.0 / 3191 | 3.70 % (2.99–3.78) | pass | 37.61 (37.62) | 8 ×12 |
+| 512 MiB | 15 workers, 15 threads, held at 1024 MiB | 4 | 1024 → 1024 | 22.14 / 22.13 (the loop) | pass | 84.5 / 3143 | 2.69 % (2.66–2.84) | pass | 39.27 (39.65) | 15 ×12 |
+| 512 MiB | the base, reference | 2 | 1600 → 1600 | 232.67 / 232.02 (the loop) | not counted | 467.7 / 3628 | 12.89 % (12.66–13.02) | not counted | 190.40 (197.45) | one (the serial copy) |
+| 512 MiB | the base, 15 workers | 2 | 1600 → 1600 | 249.47 / 248.72 (the loop) | not counted | 487.4 / 3637 | 13.40 % (13.17–14.29) | not counted | 200.80 (201.21) | one (the serial copy) |
+| 512 MiB | the base, 15 workers, held at 1024 MiB | 4 | 1024 → 1024 | 215.72 / 215.15 (the loop) | not counted | 836.0 / 3949 | 21.17 % (20.86–21.25) | not counted | 218.16 (218.18) | one (the serial copy) |
+| 1024 MiB | the build's default: reference, the count-up | 0 | - → - | 74.52 / 66.46 (requested after the loop) | **fail** | 0.0 / 3145 | 0.00 % (0.00–0.00) | pass | 52.21 (53.16) | 1 (serial copy) |
+| 1024 MiB | reference, 15 threads (made with the heap) | 0 | - → - | 44.31 / 44.25 (requested after the loop) | pass | 0.0 / 3182 | 0.00 % (0.00–0.00) | pass | 35.49 (35.56) | 1 (serial copy) |
+| 1024 MiB | reference, `--gc-threads 1` | 0 | - → - | 474.94 / 472.47 (requested after the loop) | **fail** | 0.0 / 3173 | 0.00 % (0.00–0.00) | pass | 381.36 (381.89) | 1 (serial copy) |
+| 1024 MiB | 15 workers, the count-up | 1 | 2315 → 2315 | 58.49 / 58.08 (the loop) | **fail** | 59.0 / 3232 | 1.83 % (1.80–3.56) | pass | 51.17 (51.59) | 8 ×3 |
+| 1024 MiB | 15 workers, 1 thread | 1 | 9008 → 9008 | 445.78 / 444.28 (the loop) | **fail** | 450.4 / 3650 | 12.34 % (12.06–12.53) | **fail** | 429.05 (445.71) | 1 ×3 |
+| 1024 MiB | 15 workers, 4 threads | 1 | 3186 → 3186 | 111.92 / 111.28 (the loop) | **fail** | 110.5 / 3242 | 3.41 % (3.32–3.44) | pass | 102.09 (107.44) | 4 ×3 |
+| 1024 MiB | 15 workers, 8 threads | 1 | 2328 → 2328 | 58.44 / 58.29 (the loop) | **fail** | 59.3 / 3181 | 1.86 % (1.81–3.67) | pass | 51.89 (52.20) | 8 ×3 |
+| 1024 MiB | 15 workers, 15 threads | 2 | 2187 → 2187 | 39.99 / 38.84 (the loop) | pass | 77.7 / 3237 | 2.40 % (2.34–2.81) | pass | 34.52 (40.35) | 15 ×6 |
+| 1024 MiB | 15 workers, the count-up, held at 2048 MiB | 2 | 2048 → 2048 | 60.43 / 60.37 (the loop) | **fail** | 115.8 / 3240 | 3.57 % (2.43–3.60) | pass | 76.16 (77.93) | 8 ×4, 15 ×2 |
+| 1024 MiB | 15 workers, 8 threads, held at 2048 MiB | 2 | 2048 → 2048 | 60.36 / 60.30 (the loop) | **fail** | 116.2 / 3229 | 3.60 % (3.54–3.80) | pass | 74.80 (75.20) | 8 ×6 |
+| 1024 MiB | 15 workers, 15 threads, held at 2048 MiB | 2 | 2048 → 2048 | 41.34 / 40.18 (the loop) | pass | 77.5 / 3239 | 2.39 % (2.02–2.55) | pass | 77.28 (77.72) | 15 ×6 |
+| 1024 MiB | the base, reference | 2 | 2048 → 2048 | 411.34 / 409.26 (the loop) | not counted | 810.3 / 3960 | 20.46 % (20.19–20.52) | not counted | 378.23 (380.42) | one (the serial copy) |
+| 1024 MiB | the base, 15 workers | 2 | 2048 → 2048 | 430.92 / 426.38 (the loop) | not counted | 853.0 / 4020 | 21.22 % (20.86–21.60) | not counted | 392.56 (392.98) | one (the serial copy) |
+| 1024 MiB | the base, 15 workers, held at 2048 MiB | 2 | 2048 → 2048 | 432.76 / 431.10 (the loop) | not counted | 848.7 / 4016 | 21.13 % (20.79–21.22) | not counted | 439.69 (443.20) | one (the serial copy) |
+
+The unchanged control, read and **not counted** (H2):
+
+| heap | condition | loop collections | the pause number, ms: most / median of maxima (from) | share | setup, ms: median (most) |
+|---|---|---:|---|---|---|
+| 128 MiB | the build's default: reference, the count-up | 2 | 7.40 / 7.24 (the loop) | 0.82 % | 9.45 (9.99) |
+| 128 MiB | 15 workers, the count-up | 7 | 7.53 / 7.45 (the loop) | 3.01 % | 7.39 (7.45) |
+| 128 MiB | the base, reference | 7 | 49.38 / 49.28 (the loop) | 17.40 % | 51.16 (51.24) |
+| 128 MiB | the base, 15 workers | 7 | 51.18 / 50.35 (the loop) | 17.93 % | 53.47 (53.52) |
+| 512 MiB | the build's default: reference, the count-up | 1 | 26.24 / 26.21 (the loop) | 1.58 % | 31.83 (31.88) |
+| 512 MiB | 15 workers, the count-up | 2 | 26.61 / 26.01 (the loop) | 3.05 % | 26.28 (27.20) |
+| 512 MiB | the base, reference | 1 | 185.65 / 184.45 (the loop) | 10.09 % | 196.52 (196.76) |
+| 512 MiB | the base, 15 workers | 1 | 191.51 / 191.30 (the loop) | 9.97 % | 202.32 (202.97) |
+| 1024 MiB | the build's default: reference, the count-up | 0 | 51.50 / 49.68 (requested after the loop) | 0.00 % | 52.22 (52.50) |
+| 1024 MiB | 15 workers, the count-up | 1 | 51.26 / 50.19 (the loop) | 2.88 % | 51.20 (58.50) |
+| 1024 MiB | the base, reference | 2 | 361.92 / 361.44 (the loop) | 30.15 % | 381.56 (381.94) |
+| 1024 MiB | the base, 15 workers | 2 | 378.89 / 375.75 (the loop) | 30.52 % | 390.98 (392.15) |
+
+### G.1: rung 11's eight programs, counted
+
+Per program and condition, from holds H3ra and H3rb (S: H3's repeat, kept), H4 (F at the reference
+conditions, F1), H5a (F at the parallel conditions, T1 to T5 at the reference conditions) and H5b
+(T1 to T5 at the parallel conditions): the longest pause from every collection of the three `gc-log`
+runs, the most and the median of the runs' maxima; the time in pauses, the median of the runs' sums;
+elapsed less the same condition's base `run --eval nil`; the share; the threads that copied each
+collection. Every timed and `gc-log` run ended with status 0, its tests whole (the build's S 1 728
+passed, 0 failed, 130 skipped; the base's 1 727) or its fixpoint without a difference (the build's
+corpus 7 093 methods and 7 979 blocks, the base's 7 091 and 7 978).
+
+| program | condition | collections (gc-log, median) | longest pause, ms: most / median of the runs' maxima | 50 ms | time in pauses, ms | elapsed − base, ms | share | 5 % | threads |
+|---|---|---:|---|---|---:|---:|---:|---|---|
+| S | the build's default: reference, the count-up | 180 | 2.37 / 2.34 | pass | 164.0 | 27513 | 0.60 % | pass | 6 ×1, 8 ×180, 10 ×2, 11 ×5, 12 ×15, 13 ×17, 14 ×24, 15 ×296 |
+| S | reference, 15 threads (made with the heap) | 180 | 2.41 / 2.34 | pass | 166.3 | 27517 | 0.60 % | pass | 10 ×2, 11 ×13, 12 ×14, 13 ×26, 14 ×41, 15 ×444 |
+| S | reference, `--gc-threads 1` | 180 | 5.39 / 5.39 | pass | 695.7 | 28202 | 2.47 % | pass | 1 ×540 |
+| S | 15 workers, the count-up | 178 | 2.78 / 2.50 | pass | 177.4 | 27686 | 0.64 % | pass | 6 ×1, 7 ×6, 8 ×349, 11 ×1, 12 ×3, 13 ×8, 14 ×7, 15 ×160 |
+| S | 15 workers, 1 thread | 178 | 6.51 / 6.27 | pass | 726.1 | 28401 | 2.56 % | pass | 1 ×534 |
+| S | 15 workers, 4 threads | 178 | 3.11 / 3.02 | pass | 270.9 | 27819 | 0.97 % | pass | 4 ×534 |
+| S | 15 workers, 8 threads | 178 | 3.12 / 2.61 | pass | 180.2 | 27947 | 0.64 % | pass | 6 ×1, 8 ×534 |
+| S | 15 workers, 15 threads | 178 | 2.61 / 2.35 | pass | 170.2 | 27803 | 0.61 % | pass | 8 ×1, 10 ×2, 11 ×8, 12 ×8, 13 ×13, 14 ×26, 15 ×476 |
+| S | the base, reference | 147 | 5.25 / 5.22 | not counted | 572.4 | 27613 | 2.07 % | not counted | one (the serial copy) |
+| S | the base, 15 workers | 145 | 6.82 / 5.79 | not counted | 584.3 | 27975 | 2.09 % | not counted | one (the serial copy) |
+| T1 | the build's default: reference, the count-up | 16 | 1.45 / 1.38 | pass | 15.4 | 9725 | 0.16 % | pass | 8 ×48 |
+| T1 | reference, 15 threads (made with the heap) | 16 | 1.41 / 1.33 | pass | 15.6 | 9674 | 0.16 % | pass | 8 ×1, 9 ×1, 11 ×2, 12 ×6, 13 ×14, 14 ×14, 15 ×10 |
+| T1 | reference, `--gc-threads 1` | 16 | 4.36 / 4.35 | pass | 61.4 | 9762 | 0.63 % | pass | 1 ×48 |
+| T1 | 15 workers, the count-up | 16 | 2.02 / 1.39 | pass | 15.0 | 9624 | 0.16 % | pass | 4 ×16, 7 ×1, 8 ×15, 12 ×1, 13 ×1, 14 ×2, 15 ×12 |
+| T1 | 15 workers, 1 thread | 16 | 4.49 / 4.46 | pass | 62.5 | 9670 | 0.65 % | pass | 1 ×48 |
+| T1 | 15 workers, 4 threads | 16 | 2.20 / 1.86 | pass | 23.5 | 9623 | 0.24 % | pass | 4 ×48 |
+| T1 | 15 workers, 8 threads | 16 | 1.48 / 1.48 | pass | 15.5 | 9632 | 0.16 % | pass | 6 ×5, 7 ×6, 8 ×37 |
+| T1 | 15 workers, 15 threads | 16 | 1.31 / 1.29 | pass | 15.1 | 9620 | 0.16 % | pass | 11 ×2, 12 ×5, 13 ×7, 14 ×5, 15 ×29 |
+| T1 | the base, reference | 15 | 4.24 / 4.23 | not counted | 56.6 | 9619 | 0.59 % | not counted | one (the serial copy) |
+| T1 | the base, 15 workers | 16 | 4.60 / 4.49 | not counted | 62.7 | 9666 | 0.65 % | not counted | one (the serial copy) |
+| T2 | the build's default: reference, the count-up | 11 | 1.42 / 1.24 | pass | 11.3 | 4642 | 0.24 % | pass | 4 ×11, 8 ×11, 12 ×2, 13 ×1, 14 ×2, 15 ×6 |
+| T2 | reference, 15 threads (made with the heap) | 11 | 10.95 / 1.37 | pass | 11.7 | 4652 | 0.25 % | pass | 6 ×1, 9 ×1, 10 ×3, 11 ×4, 12 ×5, 13 ×6, 14 ×7, 15 ×6 |
+| T2 | reference, `--gc-threads 1` | 11 | 4.26 / 4.26 | pass | 44.2 | 4644 | 0.95 % | pass | 1 ×33 |
+| T2 | 15 workers, the count-up | 10 | 1.30 / 1.27 | pass | 10.5 | 4698 | 0.22 % | pass | 6 ×2, 7 ×1, 8 ×17, 12 ×1, 13 ×1, 14 ×1, 15 ×7 |
+| T2 | 15 workers, 1 thread | 10 | 4.47 / 4.42 | pass | 41.4 | 4752 | 0.87 % | pass | 1 ×30 |
+| T2 | 15 workers, 4 threads | 10 | 1.84 / 1.77 | pass | 14.6 | 4720 | 0.31 % | pass | 4 ×30 |
+| T2 | 15 workers, 8 threads | 10 | 1.21 / 1.18 | pass | 9.8 | 4684 | 0.21 % | pass | 6 ×1, 7 ×3, 8 ×26 |
+| T2 | 15 workers, 15 threads | 10 | 1.37 / 1.35 | pass | 10.7 | 4783 | 0.22 % | pass | 10 ×1, 11 ×3, 12 ×3, 13 ×1, 14 ×7, 15 ×15 |
+| T2 | the base, reference | 5 | 4.16 / 4.11 | not counted | 19.9 | 4658 | 0.43 % | not counted | one (the serial copy) |
+| T2 | the base, 15 workers | 5 | 4.31 / 4.29 | not counted | 21.0 | 4683 | 0.45 % | not counted | one (the serial copy) |
+| T3 | the build's default: reference, the count-up | 7 | 1.39 / 1.34 | pass | 7.0 | 1654 | 0.43 % | pass | 10 ×1, 11 ×3, 12 ×1, 13 ×4, 14 ×6, 15 ×6 |
+| T3 | reference, 15 threads (made with the heap) | 7 | 1.39 / 1.22 | pass | 7.0 | 1654 | 0.43 % | pass | 11 ×2, 12 ×5, 13 ×3, 14 ×7, 15 ×4 |
+| T3 | reference, `--gc-threads 1` | 7 | 4.35 / 4.33 | pass | 27.3 | 1716 | 1.59 % | pass | 1 ×21 |
+| T3 | 15 workers, the count-up | 8 | 10.07 / 1.21 | pass | 8.2 | 1386 | 0.59 % | pass | 3 ×1, 4 ×7, 6 ×1, 8 ×15 |
+| T3 | 15 workers, 1 thread | 6 | 5.04 / 4.41 | pass | 24.4 | 1422 | 1.71 % | pass | 1 ×18 |
+| T3 | 15 workers, 4 threads | 8 | 15.82 / 1.92 | pass | 13.7 | 1402 | 0.97 % | pass | 3 ×1, 4 ×19 |
+| T3 | 15 workers, 8 threads | 8 | 1.39 / 1.34 | pass | 8.2 | 1392 | 0.59 % | pass | 6 ×1, 7 ×2, 8 ×21 |
+| T3 | 15 workers, 15 threads | 8 | 1.40 / 1.32 | pass | 7.9 | 1393 | 0.57 % | pass | 11 ×2, 13 ×1, 14 ×2, 15 ×19 |
+| T3 | the base, reference | 4 | 4.27 / 4.22 | not counted | 15.8 | 1657 | 0.95 % | not counted | one (the serial copy) |
+| T3 | the base, 15 workers | 4 | 6.36 / 6.27 | not counted | 18.5 | 1384 | 1.33 % | not counted | one (the serial copy) |
+| T4 | the build's default: reference, the count-up | 3 | 1.42 / 1.40 | pass | 3.3 | 1594 | 0.21 % | pass | 4 ×3, 8 ×3, 11 ×1, 13 ×1, 15 ×1 |
+| T4 | reference, 15 threads (made with the heap) | 3 | 1.26 / 1.21 | pass | 3.1 | 1584 | 0.19 % | pass | 11 ×3, 12 ×1, 13 ×3, 14 ×2 |
+| T4 | reference, `--gc-threads 1` | 3 | 4.60 / 4.44 | pass | 12.2 | 1591 | 0.76 % | pass | 1 ×9 |
+| T4 | 15 workers, the count-up | 3 | 1.85 / 1.28 | pass | 3.4 | 1563 | 0.22 % | pass | 7 ×1, 8 ×5, 13 ×2, 14 ×1 |
+| T4 | 15 workers, 1 thread | 3 | 4.57 / 4.55 | pass | 12.4 | 1573 | 0.79 % | pass | 1 ×9 |
+| T4 | 15 workers, 4 threads | 3 | 10.05 / 2.13 | pass | 5.6 | 1568 | 0.36 % | pass | 2 ×1, 4 ×8 |
+| T4 | 15 workers, 8 threads | 3 | 1.58 / 1.19 | pass | 3.3 | 1563 | 0.21 % | pass | 7 ×3, 8 ×6 |
+| T4 | 15 workers, 15 threads | 3 | 1.46 / 1.38 | pass | 3.2 | 1562 | 0.21 % | pass | 11 ×1, 12 ×2, 13 ×1, 14 ×1, 15 ×4 |
+| T4 | the base, reference | 1 | 4.30 / 4.28 | not counted | 4.3 | 1573 | 0.27 % | not counted | one (the serial copy) |
+| T4 | the base, 15 workers | 2 | 4.49 / 4.47 | not counted | 8.3 | 1557 | 0.53 % | not counted | one (the serial copy) |
+| T5 | the build's default: reference, the count-up | 2 | 1.28 / 1.15 | pass | 2.1 | 1217 | 0.18 % | pass | 8 ×6 |
+| T5 | reference, 15 threads (made with the heap) | 2 | 1.29 / 1.26 | pass | 2.2 | 1220 | 0.18 % | pass | 12 ×1, 13 ×4, 15 ×1 |
+| T5 | reference, `--gc-threads 1` | 2 | 4.37 / 4.37 | pass | 8.2 | 1223 | 0.67 % | pass | 1 ×6 |
+| T5 | 15 workers, the count-up | 2 | 1.58 / 1.31 | pass | 2.2 | 1192 | 0.19 % | pass | 4 ×2, 8 ×2, 15 ×2 |
+| T5 | 15 workers, 1 thread | 2 | 4.49 / 4.46 | pass | 8.4 | 1203 | 0.70 % | pass | 1 ×6 |
+| T5 | 15 workers, 4 threads | 2 | 2.19 / 1.54 | pass | 3.1 | 1197 | 0.26 % | pass | 4 ×6 |
+| T5 | 15 workers, 8 threads | 2 | 1.18 / 1.16 | pass | 2.2 | 1195 | 0.18 % | pass | 6 ×1, 8 ×5 |
+| T5 | 15 workers, 15 threads | 2 | 1.34 / 1.33 | pass | 2.3 | 1196 | 0.19 % | pass | 13 ×1, 14 ×2, 15 ×3 |
+| T5 | the base, reference | 2 | 4.29 / 4.26 | not counted | 8.0 | 1215 | 0.66 % | not counted | one (the serial copy) |
+| T5 | the base, 15 workers | 2 | 4.38 / 4.34 | not counted | 8.2 | 1197 | 0.69 % | not counted | one (the serial copy) |
+| F | the build's default: reference, the count-up | 123 | 2.84 / 2.81 | pass | 168.7 | 69244 | 0.24 % | pass | 8 ×369 |
+| F | reference, 15 threads (made with the heap) | 123 | 2.79 / 2.69 | pass | 172.4 | 69371 | 0.25 % | pass | 8 ×1, 9 ×1, 10 ×6, 11 ×19, 12 ×34, 13 ×51, 14 ×79, 15 ×178 |
+| F | reference, `--gc-threads 1` | 123 | 10.62 / 10.41 | pass | 670.9 | 69750 | 0.96 % | pass | 1 ×369 |
+| F | 15 workers, the count-up | 84 | 5.63 / 3.99 | pass | 137.4 | 17684 | 0.78 % | pass | 4 ×61, 7 ×2, 8 ×171 |
+| F | 15 workers, 1 thread | 30 | 13.59 / 13.46 | pass | 193.0 | 17777 | 1.09 % | pass | 1 ×93 |
+| F | 15 workers, 4 threads | 65 | 5.93 / 5.77 | pass | 153.5 | 17896 | 0.86 % | pass | 4 ×195 |
+| F | 15 workers, 8 threads | 87 | 9.14 / 3.63 | pass | 136.5 | 17967 | 0.76 % | pass | 7 ×1, 8 ×253 |
+| F | 15 workers, 15 threads | 83 | 10.94 / 10.11 | pass | 133.7 | 17845 | 0.75 % | pass | 7 ×2, 8 ×1, 9 ×1, 12 ×7, 13 ×9, 14 ×6, 15 ×233 |
+| F | the base, reference | 55 | 10.83 / 10.82 | not counted | 334.4 | 68537 | 0.49 % | not counted | one (the serial copy) |
+| F | the base, 15 workers | 41 | 12.76 / 12.63 | not counted | 262.0 | 17849 | 1.47 % | not counted | one (the serial copy) |
+| F1 | the build's default: reference, the count-up | 1 | 1.53 / 1.47 | pass | 1.5 | 596 | 0.25 % | pass | 8 ×1, 15 ×2 |
+| F1 | reference, 15 threads (made with the heap) | 1 | 1.70 / 1.49 | pass | 1.5 | 598 | 0.25 % | pass | 11 ×1, 13 ×1, 15 ×1 |
+| F1 | reference, `--gc-threads 1` | 1 | 4.84 / 4.79 | pass | 4.8 | 594 | 0.81 % | pass | 1 ×3 |
+| F1 | 15 workers, the count-up | 1 | 1.59 / 1.54 | pass | 1.5 | 378 | 0.41 % | pass | 8 ×1, 15 ×2 |
+| F1 | 15 workers, 1 thread | 1 | 5.59 / 5.52 | pass | 5.5 | 378 | 1.46 % | pass | 1 ×3 |
+| F1 | 15 workers, 4 threads | 1 | 2.26 / 2.08 | pass | 2.1 | 378 | 0.55 % | pass | 4 ×3 |
+| F1 | 15 workers, 8 threads | 1 | 1.89 / 1.58 | pass | 1.6 | 376 | 0.42 % | pass | 8 ×3 |
+| F1 | 15 workers, 15 threads | 1 | 1.66 / 1.51 | pass | 1.5 | 375 | 0.40 % | pass | 15 ×3 |
+| F1 | the base, reference | 1 | 4.93 / 4.69 | not counted | 4.7 | 597 | 0.79 % | not counted | one (the serial copy) |
+| F1 | the base, 15 workers | 1 | 5.52 / 5.09 | not counted | 5.1 | 376 | 1.35 % | not counted | one (the serial copy) |
+
+### G.1's statement, sample by sample (ADR-031 L.2's form)
+
+Against 50 ms and 5 % each apart (D92), the counted samples only, on this machine, at **the build's
+default** (the reference executor, the count-up's choice, the rule), with the base beside:
+
+- **Pass both numbers**: rung 11's eight programs, S, T1 to T5, F and F1 (the longest pause 1.28 to
+  2.84 ms, the share 0.16 to 0.60 %; the base 4.16 to 10.83 ms and 0.27 to 2.07 %), and rung 10's
+  churn over 128 MiB (14.83 ms, 0.84 %; the base 61.59 ms, 13.22 %) and 512 MiB (32.87 ms, 1.04 %;
+  the base 232.67 ms, 12.89 %).
+- **Fail the pause number**: rung 10's churn over 1 GiB, **74.52 ms** (66.35 to 74.52 over its three
+  starts), passing the share by the run's length (no loop collection under the reference executor's
+  rule on counts; its pause number is the collection requested after the loop, question 14); the
+  base 411.34 ms and 20.46 %. In the first reading of the same conditions (H1, not kept) it read
+  70.96 ms.
+- **At 15 workers with 15 copy threads** (`par-15`) every counted sample passes both numbers: rung
+  10 7.69, 23.09 and 39.99 ms at 2.51, 2.14 and 2.40 %; rung 11 1.31 to 10.94 ms at 0.16 to 0.75 %.
+  **At 15 workers with the count-up** (`par`) the 1 GiB churn fails the pause number, 58.49 ms; the
+  rest pass. Under the reference executor at 15 threads (`ref-15`) every counted sample passes (the
+  1 GiB churn 44.31 ms; 51.21 ms in H1, not kept).
+- **At one thread** (`ref-1`, `par-1`) rung 10 fails the pause number at every heap (98.63 to 474.94
+  ms) and the share at 128 and 512 MiB under the reference executor (7.16 and 6.67 %) and at 512 MiB
+  and 1 GiB at 15 workers (7.45 and 12.34 %); rung 11 passes (at most 13.59 ms, 2.56 %).
+- **Held** at WS-P8.5's heaps (256 MiB, 1 GiB, 2 GiB; 15 workers): 128 and 512 MiB pass at every
+  count read; the 1 GiB churn held at 2 GiB fails the pause number at the count-up's choice (60.43
+  ms) and at 8 threads (60.36), passes at 15 (41.34 ms).
+
+### Question 5: the count-up's choice against the grid (D.4, D.6, D94, D95)
+
+The check D94 accepted: the count-up is accepted where its choice's longest pause per sample lies
+within 10 % of the grid's best, the grid 1, 4, 8 and 15 copy threads at 15 workers on the same
+samples, rung 11's small copies for V₀ and rung 10's heaps for the knee. **The count-up's choice,
+start by start** (the knee and V₀ each counting start read, the threads that copied, its pause
+number against its own grid's best: at 15 workers the grid of 1, 4, 8 and 15 threads, held the best
+of its heap's 8 and 15 threads, under the reference executor the better of `ref-15` and `ref-1`),
+from the kept hold H1r and H2:
+
+
+*128 MiB* — the best at 15 workers (`par-1` to `par-15`): 7.69 ms (par-15); held at 256 MiB the best
+of 8 and 15 threads 6.18 ms; under the reference executor the better of 15 and 1 thread, `ref-15`,
+11.07 ms, beside `par-15`'s 7.69 ms.
+
+| condition | start (`gc-log` run) | the count-up's knee, V₀ (words) | threads that copied | its pause number, ms | over its own grid's best | within 10 %? |
+|---|---|---|---|---:|---:|---|
+| the build's default: reference, the count-up | run 0 | 15, 9198 | 15 | 11.38 | 1.03 | yes |
+| the build's default: reference, the count-up | run 1 | 8, 18367 | 8 | 14.77 | 1.33 | **no** |
+| the build's default: reference, the count-up | run 2 | 8, 18367 | 8 | 14.83 | 1.34 | **no** |
+| 15 workers, the count-up | run 0 | 15, 18367 | 15 | 6.80 | 0.88 | yes |
+| 15 workers, the count-up | run 1 | 8, 18367 | 8 | 9.32 | 1.21 | **no** |
+| 15 workers, the count-up | run 2 | 8, 18367 | 8 | 9.02 | 1.17 | **no** |
+| 15 workers, the count-up, held | run 0 | 15, 9198 | 15 | 6.28 | 1.02 | yes |
+| 15 workers, the count-up, held | run 1 | 8, 18367 | 8 | 8.42 | 1.36 | **no** |
+| 15 workers, the count-up, held | run 2 | 15, 18367 | 15 | 6.77 | 1.10 | yes |
+
+*512 MiB* — the best at 15 workers (`par-1` to `par-15`): 23.09 ms (par-15); held at 1024 MiB the
+best of 8 and 15 threads 22.14 ms; under the reference executor the better of 15 and 1 thread,
+`ref-15`, 24.81 ms, beside `par-15`'s 23.09 ms.
+
+| condition | start (`gc-log` run) | the count-up's knee, V₀ (words) | threads that copied | its pause number, ms | over its own grid's best | within 10 %? |
+|---|---|---|---|---:|---:|---|
+| the build's default: reference, the count-up | run 0 | 8, 18367 | 8 | 32.23 | 1.30 | **no** |
+| the build's default: reference, the count-up | run 1 | 8, 18367 | 8 | 32.87 | 1.32 | **no** |
+| the build's default: reference, the count-up | run 2 | 8, 9198 | 8 | 32.35 | 1.30 | **no** |
+| 15 workers, the count-up | run 0 | 8, 18367 | 8 | 31.67 | 1.37 | **no** |
+| 15 workers, the count-up | run 1 | 8, 18367 | 8 | 30.68 | 1.33 | **no** |
+| 15 workers, the count-up | run 2 | 8, 18367 | 8 | 30.07 | 1.30 | **no** |
+| 15 workers, the count-up, held | run 0 | 8, 9198 | 8 | 30.62 | 1.38 | **no** |
+| 15 workers, the count-up, held | run 1 | 8, 18367 | 8 | 30.51 | 1.38 | **no** |
+| 15 workers, the count-up, held | run 2 | 8, 18367 | 8 | 30.79 | 1.39 | **no** |
+
+*1024 MiB* — the best at 15 workers (`par-1` to `par-15`): 39.99 ms (par-15); held at 2048 MiB the
+best of 8 and 15 threads 41.34 ms; under the reference executor the better of 15 and 1 thread,
+`ref-15`, 44.31 ms, beside `par-15`'s 39.99 ms.
+
+| condition | start (`gc-log` run) | the count-up's knee, V₀ (words) | threads that copied | its pause number, ms | over its own grid's best | within 10 %? |
+|---|---|---|---|---:|---:|---|
+| the build's default: reference, the count-up | run 0 | 8, 9198 | 8 | 66.46 | 1.50 | **no** |
+| the build's default: reference, the count-up | run 1 | 8, 18367 | 8 | 66.35 | 1.50 | **no** |
+| the build's default: reference, the count-up | run 2 | 8, 18367 | 8 | 74.52 | 1.68 | **no** |
+| 15 workers, the count-up | run 0 | 8, 18367 | 8 | 58.49 | 1.46 | **no** |
+| 15 workers, the count-up | run 1 | 8, 18367 | 8 | 58.01 | 1.45 | **no** |
+| 15 workers, the count-up | run 2 | 8, 9198 | 8 | 58.08 | 1.45 | **no** |
+| 15 workers, the count-up, held | run 0 | 15, 18367 | 15 | 40.37 | 0.98 | yes |
+| 15 workers, the count-up, held | run 1 | 8, 18367 | 8 | 60.43 | 1.46 | **no** |
+| 15 workers, the count-up, held | run 2 | 8, 18367 | 8 | 60.37 | 1.46 | **no** |
+
+**The first reading's 1 GiB starts** (H1, not kept: 6 of its 15 rounds kept marked), kept as asked:
+the build's default 70.96 ms (knee 8), 45.49 (knee 15) and 67.06 (knee 8); at 15 workers with the
+count-up 63.26, 60.36 and 62.50 ms (knee 8 each); the grid's best there 43.80 ms (`par-15`), `par-8`
+61.61 ms, `ref-15` 51.21 ms.
+
+**Per sample** (the most, as D94's check reads it, and the median of the runs' maxima beside it,
+since rung 11's longest pauses of 1 to 3 ms are decided by single collections):
+
+| sample | the choice (`par`): most / median of maxima, ms | its threads (collections) | the grid at 15 workers, 1 / 4 / 8 / 15 threads: most, ms | the grid's best | within 10 %? (ratio) | on the medians of maxima: grid 1 / 4 / 8 / 15, best, within 10 %? | the reference executor: default / 15 / 1, most, ms |
+|---|---|---|---|---|---|---|---|
+| rung 10, 128 MiB | 9.32 / 9.02 | 8 ×18, 15 ×13 | 105.38 / 19.28 / 9.56 / 7.69 | 7.69 | **no** (1.21) | 104.50 / 18.96 / 9.34 / 7.08, 7.08, **no** (1.27) | 14.83 / 11.07 / 98.63 |
+| rung 10, 512 MiB | 31.67 / 30.68 | 8 ×9 | 263.25 / 62.48 / 30.57 / 23.09 | 23.09 | **no** (1.37) | 253.86 / 62.01 / 30.31 / 22.41, 22.41, **no** (1.37) | 32.87 / 24.81 / 226.57 |
+| rung 10, 1024 MiB | 58.49 / 58.08 | 8 ×3 | 445.78 / 111.92 / 58.44 / 39.99 | 39.99 | **no** (1.46) | 444.28 / 111.28 / 58.29 / 38.84, 38.84, **no** (1.50) | 74.52 / 44.31 / 474.94 |
+| rung 11, S | 2.78 / 2.50 | 6 ×1, 7 ×6, 8 ×349, 11 ×1, 12 ×3, 13 ×8, 14 ×7, 15 ×160 | 6.51 / 3.11 / 3.12 / 2.61 | 2.61 | yes (1.07) | 6.27 / 3.02 / 2.61 / 2.35, 2.35, yes (1.06) | 2.37 / 2.41 / 5.39 |
+| rung 11, T1 | 2.02 / 1.39 | 4 ×16, 7 ×1, 8 ×15, 12 ×1, 13 ×1, 14 ×2, 15 ×12 | 4.49 / 2.20 / 1.48 / 1.31 | 1.31 | **no** (1.54) | 4.46 / 1.86 / 1.48 / 1.29, 1.29, yes (1.07) | 1.45 / 1.41 / 4.36 |
+| rung 11, T2 | 1.30 / 1.27 | 6 ×2, 7 ×1, 8 ×17, 12 ×1, 13 ×1, 14 ×1, 15 ×7 | 4.47 / 1.84 / 1.21 / 1.37 | 1.21 | yes (1.08) | 4.42 / 1.77 / 1.18 / 1.35, 1.18, yes (1.08) | 1.42 / 10.95 / 4.26 |
+| rung 11, T3 | 10.07 / 1.21 | 3 ×1, 4 ×7, 6 ×1, 8 ×15 | 5.04 / 15.82 / 1.39 / 1.40 | 1.39 | **no** (7.25) | 4.41 / 1.92 / 1.34 / 1.32, 1.32, yes (0.92) | 1.39 / 1.39 / 4.35 |
+| rung 11, T4 | 1.85 / 1.28 | 7 ×1, 8 ×5, 13 ×2, 14 ×1 | 4.57 / 10.05 / 1.58 / 1.46 | 1.46 | **no** (1.27) | 4.55 / 2.13 / 1.19 / 1.38, 1.19, yes (1.08) | 1.42 / 1.26 / 4.60 |
+| rung 11, T5 | 1.58 / 1.31 | 4 ×2, 8 ×2, 15 ×2 | 4.49 / 2.19 / 1.18 / 1.34 | 1.18 | **no** (1.34) | 4.46 / 1.54 / 1.16 / 1.33, 1.16, **no** (1.13) | 1.28 / 1.29 / 4.37 |
+| rung 11, F | 5.63 / 3.99 | 4 ×61, 7 ×2, 8 ×171 | 13.59 / 5.93 / 9.14 / 10.94 | 5.93 | yes (0.95) | 13.46 / 5.77 / 3.63 / 10.11, 3.63, **no** (1.10) | 2.84 / 2.79 / 10.62 |
+| rung 11, F1 | 1.59 / 1.54 | 8 ×1, 15 ×2 | 5.59 / 2.26 / 1.89 / 1.66 | 1.66 | yes (0.96) | 5.52 / 2.08 / 1.58 / 1.51, 1.51, yes (1.02) | 1.53 / 1.70 / 4.84 |
+
+**What the check finds, plainly.** On rung 10's three heaps the count-up's choice lies **outside 10
+% of the grid's best**: 1.21 times at 128 MiB, 1.37 at 512 MiB and 1.46 at 1 GiB, where the best is
+15 threads every time. **It chose a knee of 8 in about 87 to 95 % of the starts read** (95 of 100 in
+the prelude's starts; 8 of 9 counting starts of the 1 GiB churn), and 15 in the rest: every start
+that chose 15 lay within 10 % of its own grid's best, every start that chose 8 outside it. **On the
+1 GiB churn the choice fails D92 where a larger count passes**: 58.01 to 58.49 ms at 15 workers with
+the count-up (knee 8 in all three starts), 66.35 to 74.52 ms under the reference executor, against
+39.99 ms at 15 threads and 44.31 ms at the reference executor's 15. On rung 11 the choice lies
+within 10 % of the best on S, T2, F and F1 by the most, and on S, T1 to T4 and F1 by the median of
+the runs' maxima. T1, T3, T4 and T5 miss by the most (2.02, 10.07, 1.85 and 1.58 ms against 1.31,
+1.39, 1.46 and 1.18), T3's by one collection among ones of 1.2 to 1.4 ms (the median of its runs'
+maxima 1.21 ms). **V₀**: every session start read 72 KiB (9 198 words) or 143 KiB (18 367); the
+bench's own count-up also read 286 KiB (36 683) in 13 of its 100 starts. Every collection of every
+counted sample under a count-up copied with more than one thread (the image alone is about 13 MiB
+live, so ⌊L ÷ V₀⌋ is at least about 90), and by the median of the runs' maxima one thread is the
+slowest cell of the grid at every rung 11 program: V₀ lies below rung 11's small copies, as D.4
+meant.
+
+**The candidates, for the owner** (no floor or cap is proposed: D95; each reads as the grid shows,
+on these samples and this machine):
+
+- *As built* — the count-up's knee, 8 in most starts: rung 10's 1 GiB churn fails 50 ms at the
+  build's default (74.52 ms) and at 15 workers (58.49 ms); everything else passes.
+- *A floor of 15 on the release machine* — every collection of a large heap at 15 threads, as
+  `par-15` and `ref-15` read: every counted sample passes both numbers (rung 10 at most 39.99 ms at
+  15 workers and 44.31 ms under the reference executor; rung 11 at most 10.94 ms); rung 11 reads
+  1.31 to 10.94 ms against the choice's 1.30 to 10.07 by the most.
+- *A cap or floor of 8* — as `par-8` reads: the 1 GiB churn fails (58.44 ms), the rest pass.
+- *The count-up's mix* (WS-R1P.4's lever: its scratch graph holds 87 % of its words in pages of 1
+  000 slots, which favours 8; a heavier share of small objects reads closer to rung 10's heaps): not
+  read here.
+
+Which, if any, is the owner's decision (D95); the integrator brings it.
+
+### The observer's factor (D.5)
+
+The observer compares every full collection over 64 MiB live under a count-up with the count-up's
+rate at the threads that copied it (`gc-log`'s `slowdown_permille`). On the counted samples at the
+count-up's choice (rung 10's churn under the build's default, `par` and `held`):
+
+| reading | collections | slowdown, per mille: least / median / most | p95 |
+|---|---:|---|---:|
+| the first (H1, not kept) with H2's held heaps | 167 | 549 / 896 / 1 854 (the 128 MiB churn, the build's default, a knee of 4) | 1 113 |
+| the kept repeat (H1r) with H2's held heaps | 165 | 549 / 902 / 1 813 | 1 163 |
+
+Rung 11's heaps stay below 64 MiB: no collection of theirs is observed. So a copy beyond the caches
+runs at 0.55 to 1.85 times the count-up's own rate per word here, although the count-up reads a
+cached 20 MiB copy. **The factor is set to 2 500 per mille** (`count_up::OBSERVER_FACTOR`, the
+integrator's word of 2026-11-13): the highest counted reading with about a third more, rounded, so
+that the flag (at least 4 of the last 8 observed collections past it) stays silent on every counted
+sample here. WS-P9.2 checks it on the x86-64 machines and may change it. **What it cannot see**: it
+compares a collection with the count-up's own prediction, so a count chosen too low reads as on
+time. The 1 GiB churn at a knee of 8 reads about 1.0 times its prediction (765 to 1 163 per mille)
+and still fails 50 ms: question 5's grid finds that case, the observer does not.
+
+### G.2: the new rows
+
+Hold H6 (2026-11-13 19:40:21 to 20:06:13), the build's binary, the base's beside where a row
+compares (`gc_costs --only prelude,rule,shapes,idle,oversubscribed --starts 100 --runs 5`).
+
+**`prelude`: the count-up over 100 starts** (each start `run --eval` of one requested collection and
+`RuntimeDiagnostics copyThreads`, interleaved start by start with the start-ups below and with the
+bench's own count-up; ten starts a bracket, none marked, readings 1.9 to 4.9 %):
+
+| what | reading |
+|---|---|
+| the count-up's time, ms: median (range; 5 % and 95 %) | 11.09 (10.14 to 12.44; 5 % and 95 % 10.78, 11.73) |
+| why it ended | knee in 96, cores in 4 |
+| the knee | 8 in 95, 15 in 4, 4 in 1 |
+| V₀, words | 18367 in 84, 9198 in 16 |
+| the step of 2, ms (copies read) | 3.07 (2.93 to 3.60; 5 % and 95 % 2.99, 3.32) (100) |
+| the step of 4, ms (copies read) | 1.72 (1.70 to 2.13; 5 % and 95 % 1.71, 1.75) (100) |
+| the step of 8, ms (copies read) | 1.12 (1.08 to 1.69; 5 % and 95 % 1.08, 1.32) (100) |
+| the step of 15, ms (copies read) | 1.29 (1.08 to 1.53; 5 % and 95 % 1.16, 1.42) (99) |
+| the requested collection's threads / offered | 8/8 in 95, 15/15 in 4, 4/4 in 1 |
+
+**The count each collection took**: the one requested collection of the image's heap after the
+count-up copied with the knee's threads in every start (8 in 95, 15 in 4, 4 in 1): the image alone
+is about 13 MiB live, so ⌊L ÷ V₀⌋ is about 90 to 180 and the knee bounds every collection of a
+session; no collection of the counted samples copied at one thread below V₀ (G.1's threads columns).
+
+**The sweep's time**, from **the bench's own count-up, run as the session runs it** — not the
+session's start: `mt_heap::count_up` in a fresh child process of the bench per start, its pool
+placed `compact` (the QoS class on macOS), its cap, D.6's fallback and its ceiling as the session
+computes them (the integrator's ruling of 2026-11-13; `RuntimeDiagnostics copyThreads` does not
+report the sweep) —, beside the session's own readings in the same 100 starts:
+
+| what | reading |
+|---|---|
+| its time, ms | 11.12 (10.69 to 11.64; 5 % and 95 % 10.77, 11.55) |
+| the sweep's copies, ms (derived: each size's medians × 3 runs) | 0.32 (0.12 to 0.74; 5 % and 95 % 0.15, 0.71) |
+| the steps' copies, ms | 7.26 (6.99 to 7.80; 5 % and 95 % 7.07, 7.49) |
+| why it ended | knee in 96, cores in 4 |
+| the knee | 8 in 96, 15 in 4 |
+| V₀, words | 18367 in 81, 36683 in 13, 9198 in 6 |
+| the sweep at 9198 words (71 KiB): one thread µs / two threads µs / two over one (sizes read) | 19.3 (19.0 to 26.6; 5 % and 95 % 19.0, 20.5) / 19.1 (18.0 to 22.2; 5 % and 95 % 18.2, 21.2) / 0.987 (0.810 to 1.127; 5 % and 95 % 0.896, 1.074) (100) |
+| the sweep at 18367 words (143 KiB): one thread µs / two threads µs / two over one (sizes read) | 37.0 (36.4 to 40.5; 5 % and 95 % 36.6, 37.9) / 31.5 (29.2 to 36.7; 5 % and 95 % 30.7, 34.1) / 0.852 (0.773 to 0.933; 5 % and 95 % 0.817, 0.913) (94) |
+| the sweep at 36683 words (286 KiB): one thread µs / two threads µs / two over one (sizes read) | 73.0 (72.4 to 74.5; 5 % and 95 % 72.7, 73.7) / 54.7 (54.2 to 58.3; 5 % and 95 % 54.3, 55.0) / 0.749 (0.735 to 0.794; 5 % and 95 % 0.742, 0.760) (13) |
+
+**`rule`: the threshold and the share interval by interval** (`gc-log`; three runs a build and
+executor; the sample grows a live set to about 553 MiB of 16-slot Arrays over 2 000 000 iterations
+of rung 1's 1 024-byte loop, holds it to iteration 4 000 000, drops it, and runs on to 30 000 000
+iterations under the reference executor and 12 000 000 at 15 workers):
+
+| build | executor | collections (the runs) | the threshold after the hold, MiB → after the drop: its steps | B ÷ L while growing and held: median (range) | share of each interval while growing and held: median (most) | after the drop: share, median (most) | the longest pause, ms | resident set: the most, MiB |
+|---|---|---|---|---|---|---|---|---|
+| build | reference | 39, 39, 39 | 4704 → 4163 → 2088 → 1050 → 531 → 272 (run 0) | 7.31 (7.30–7.50) | 1.25 % (1.76 %) | 0.41 % (0.54 %) | 27.19 | 8953 |
+| build | 15 workers | 72, 69, 70 | 1334 → 793 → 403 → 208 → 110 (run 0) | 1.45 (1.00–2.67) | 3.10 % (3.83 %) | 1.53 % (2.11 %) | 27.61 | 3132 |
+| base | reference | 29, 29, 29 | 1600 → 1600 (run 0) | 1.89 (1.23–2.62) | 14.84 % (19.92 %) | 0.27 % (0.41 %) | 186.89 | 3234 |
+| base | 15 workers | 17, 17, 17 | 1600 → 1600 (run 0) | 1.89 (1.33–3.46) | 13.43 % (20.28 %) | 0.28 % (0.42 %) | 194.09 | 3235 |
+
+Rung 1's large-buffer cells, where the floor does not bind (G.2; three timed runs a cell, build and
+executor):
+
+| cell | executor | build | collections | time in pauses, ms | elapsed, ms | share | longest, ms |
+|---|---|---|---:|---:|---:|---:|---:|
+| 1048576 B × 20000, as written | 15 workers | base | 190 | 715.6 | 1390 | 51.48 % | 6.11 |
+| 1048576 B × 20000, as written | 15 workers | build | 22 | 22.7 | 790 | 2.88 % | 2.20 |
+| 1048576 B × 20000, as written | reference | base | 556 | 2051.3 | 2721 | 75.39 % | 4.50 |
+| 1048576 B × 20000, as written | reference | build | 4 | 4.1 | 1434 | 0.29 % | 1.36 |
+| 65536 B × 200000, as written | 15 workers | base | 135 | 509.2 | 1095 | 46.51 % | 6.61 |
+| 65536 B × 200000, as written | 15 workers | build | 21 | 19.1 | 683 | 2.80 % | 1.24 |
+| 65536 B × 200000, as written | reference | base | 386 | 1398.8 | 1988 | 70.36 % | 4.20 |
+| 65536 B × 200000, as written | reference | build | 2 | 2.4 | 1084 | 0.22 % | 1.39 |
+
+**`shapes`** (the reference executor; the timed runs' requested collections, five a run, three runs;
+the copy threads made with the heap for the fixed counts; 135 runs, 17 repeated, 11 kept marked,
+readings 1.0 to 18.3 %):
+
+| shape | copy threads | pause, ms: median (range; 5 % and 95 %) |
+|---|---|---|
+| chain | the count-up's choice | 47.50 (45.43 to 52.03; 5 % and 95 % 45.50, 50.05) |
+| chain | 1 threads | 49.52 (45.35 to 57.52; 5 % and 95 % 47.42, 56.26) |
+| chain | 4 threads | 46.72 (44.32 to 51.46; 5 % and 95 % 45.28, 50.47) |
+| chain | 8 threads | 45.46 (44.30 to 48.32; 5 % and 95 % 44.90, 47.55) |
+| chain | 15 threads | 46.36 (45.23 to 48.95; 5 % and 95 % 45.36, 47.39) |
+| chain's control: pages | the count-up's choice | 7.61 (6.26 to 7.93; 5 % and 95 % 6.29, 7.88) |
+| chain's control: pages | 1 threads | 53.37 (51.86 to 54.40; 5 % and 95 % 52.34, 54.19) |
+| chain's control: pages | 4 threads | 14.66 (14.30 to 14.80; 5 % and 95 % 14.48, 14.76) |
+| chain's control: pages | 8 threads | 7.78 (7.61 to 8.07; 5 % and 95 % 7.65, 8.06) |
+| chain's control: pages | 15 threads | 6.62 (6.36 to 7.06; 5 % and 95 % 6.39, 6.87) |
+| weak and ephemerons | the count-up's choice | 7.89 (7.21 to 10.33; 5 % and 95 % 7.26, 9.09) |
+| weak and ephemerons | 1 threads | 14.15 (14.07 to 14.56; 5 % and 95 % 14.10, 14.52) |
+| weak and ephemerons | 4 threads | 8.60 (7.67 to 8.99; 5 % and 95 % 8.45, 8.98) |
+| weak and ephemerons | 8 threads | 7.42 (7.11 to 8.14; 5 % and 95 % 7.14, 7.66) |
+| weak and ephemerons | 15 threads | 9.11 (7.78 to 10.94; 5 % and 95 % 7.84, 10.01) |
+| IDs | the count-up's choice | 4.25 (4.12 to 4.46; 5 % and 95 % 4.14, 4.43) |
+| IDs | 1 threads | 28.32 (27.87 to 28.77; 5 % and 95 % 27.90, 28.67) |
+| IDs | 4 threads | 7.91 (7.71 to 8.08; 5 % and 95 % 7.72, 8.03) |
+| IDs | 8 threads | 4.24 (4.10 to 4.46; 5 % and 95 % 4.11, 4.43) |
+| IDs | 15 threads | 3.65 (3.47 to 3.90; 5 % and 95 % 3.50, 3.82) |
+| IDs' control: no ID | the count-up's choice | 4.17 (3.49 to 4.50; 5 % and 95 % 3.49, 4.41) |
+| IDs' control: no ID | 1 threads | 28.23 (27.61 to 29.01; 5 % and 95 % 27.92, 28.90) |
+| IDs' control: no ID | 4 threads | 7.73 (7.61 to 7.85; 5 % and 95 % 7.63, 7.84) |
+| IDs' control: no ID | 8 threads | 4.24 (4.13 to 4.33; 5 % and 95 % 4.13, 4.33) |
+| IDs' control: no ID | 15 threads | 3.58 (3.46 to 3.79; 5 % and 95 % 3.49, 3.75) |
+| attempts open | the count-up's choice | 2.65 (2.43 to 3.57; 5 % and 95 % 2.45, 3.49) |
+| attempts open | 1 threads | 12.95 (12.83 to 13.94; 5 % and 95 % 12.83, 13.91) |
+| attempts open | 4 threads | 4.23 (4.14 to 5.02; 5 % and 95 % 4.16, 4.88) |
+| attempts open | 8 threads | 2.82 (2.67 to 3.59; 5 % and 95 % 2.68, 3.49) |
+| attempts open | 15 threads | 2.55 (2.38 to 3.49; 5 % and 95 % 2.44, 3.40) |
+| attempts' control: committed | the count-up's choice | 1.56 (1.29 to 3.03; 5 % and 95 % 1.38, 2.61) |
+| attempts' control: committed | 1 threads | 8.72 (8.67 to 9.87; 5 % and 95 % 8.67, 9.82) |
+| attempts' control: committed | 4 threads | 2.61 (2.55 to 3.07; 5 % and 95 % 2.55, 3.04) |
+| attempts' control: committed | 8 threads | 1.58 (1.48 to 2.41; 5 % and 95 % 1.48, 2.40) |
+| attempts' control: committed | 15 threads | 1.42 (1.29 to 2.60; 5 % and 95 % 1.31, 2.53) |
+| one attempt's graph, inside | the count-up's choice | 152.73 (148.65 to 157.97; 5 % and 95 % 149.60, 156.77) |
+| one attempt's graph, inside | 1 threads | 65.04 (62.75 to 65.92; 5 % and 95 % 64.21, 65.87) |
+| one attempt's graph, inside | 4 threads | 87.06 (80.90 to 89.58; 5 % and 95 % 82.57, 87.58) |
+| one attempt's graph, inside | 8 threads | 152.79 (150.08 to 162.77; 5 % and 95 % 150.47, 154.98) |
+| one attempt's graph, inside | 15 threads | 381.24 (376.77 to 386.35; 5 % and 95 % 378.48, 385.53) |
+| one attempt's graph, committed | the count-up's choice | 6.91 (5.08 to 13.05; 5 % and 95 % 5.11, 12.97) |
+| one attempt's graph, committed | 1 threads | 49.41 (48.33 to 51.69; 5 % and 95 % 48.61, 50.75) |
+| one attempt's graph, committed | 4 threads | 12.96 (12.78 to 13.17; 5 % and 95 % 12.83, 13.08) |
+| one attempt's graph, committed | 8 threads | 6.94 (6.80 to 7.10; 5 % and 95 % 6.83, 7.03) |
+| one attempt's graph, committed | 15 threads | 5.24 (5.13 to 5.44; 5 % and 95 % 5.14, 5.39) |
+
+**One attempt's large graph, collected inside the attempt: more copy threads, a longer pause.** A
+graph of 933 pages of 1 000 16-slot Arrays (about 148 MiB live with the image; 19 360 358 words
+copied a collection) built inside one `Transaction atomic:` and collected five times there, against
+the same graph after its attempt committed:
+
+| copy threads | inside the attempt, ms: median (range) | committed, ms: median (range) | inside over committed |
+|---|---|---|---:|
+| the count-up's choice | 152.73 (148.65 to 157.97) | 6.91 (5.08 to 13.05) | 22.1 |
+| 1 thread | 65.04 (62.75 to 65.92) | 49.41 (48.33 to 51.69) | 1.3 |
+| 4 threads | 87.06 (80.90 to 89.58) | 12.96 (12.78 to 13.17) | 6.7 |
+| 8 threads | 152.79 (150.08 to 162.77) | 6.94 (6.80 to 7.10) | 22.0 |
+| 15 threads | 381.24 (376.77 to 386.35) | 5.24 (5.13 to 5.44) | 72.8 |
+
+At one thread the attempt's graph copies a third slower than the committed one (65.0 against 49.4
+ms); every thread added makes its copy slower — 87.1 ms at 4, 152.8 at 8, 381.2 at 15 — while the
+committed graph's falls to 5.2 ms. `gc-log` puts the whole difference in the parallel scan step
+(`scan_ns`: 63.7 to 67.1 ms of 63.8 to 67.3 at one thread, 364.9 to 380.0 of 365.2 to 380.2 at 15),
+the words spread evenly over the threads (at 15, 1.0 to 1.7 million words each), the roots, the join
+and the serial steps about 0.1 ms. **The suspected cause** (A.4): every object of the attempt's
+label is placed by a compare-and-swap on the label's one shared chunk word, and a refill under the
+label's mutex; with one large label every thread contends on that word for every object, where
+committed objects go to each thread's own chunk. Not root-caused further and not fixed in this slice
+(the integrator plans a fix from this reading). A thousand attempts open at a collection, each a
+hundred 16-slot Arrays, do not show it (2.6 ms at the count-up's choice, 2.6 at 15 threads, against
+1.6 and 1.4 committed): each label then has few objects to contend for.
+
+**`idle`**: three `serve`s on `--port 0`, side by side for 60 s, two rounds, each stopped by its
+`stop` line: the build with its count-up used 190 to 220 ms of processor time a minute (13 threads
+in round 0, its knee 8 keeping 7 copy threads; 20 in round 1, its knee 15 keeping 14), the build at
+`--gc-threads 1` 200 to 210 ms (6 threads) and the base 200 to 220 ms (6 threads). The parked copy
+threads cost nothing that `ps`'s 10 ms resolution shows.
+
+**`oversubscribed`** (the `heap` section's doit over 256 MB, five requested collections, three runs;
+busy threads of the bench spinning at the system's default priority for the run's length):
+
+| copy threads | busy threads | mean pause, ms: median (range) |
+|---|---:|---|
+| 15 threads | 0 | 9.20 (9.02 to 9.45; 5 % and 95 % 9.02, 9.45) |
+| 15 threads | 15 | 34.51 (33.19 to 38.48; 5 % and 95 % 33.19, 38.48) |
+| 8 threads | 0 | 12.56 (12.34 to 12.68; 5 % and 95 % 12.34, 12.68) |
+| 8 threads | 8 | 15.42 (15.32 to 15.71; 5 % and 95 % 15.32, 15.71) |
+| the count-up's choice | 0 | 12.43 (9.18 to 12.53; 5 % and 95 % 9.18, 12.53) |
+| the count-up's choice | 15 | 113.95 (50.16 to 114.86; 5 % and 95 % 50.16, 114.86) |
+
+At 15 copy threads beside 15 busy threads the pause grew from 9.2 to 34.5 ms (one collection 53.8 ms
+with 9 of 15 threads joining; the busiest lane 4.8 to 11.1 million words against 3.0 alone): a
+preempted copy thread holds a phase's end (B.3). At 8 beside 8 it grew from 12.6 to 15.4 ms. **The
+count-up beside 15 busy threads chose one thread** in every start read (`gc-log`: every collection
+`planned=1`), so its collections copied serially, 103 to 116 ms: a start on a busy machine counts up
+short and keeps that count for the session (D.4: "A start on a busy machine may count up short, and
+the next start counts again").
+
+**The existing sections** (hold H7, 20:13:03 to 20:20:17, `--only heap,roots,rate,serial,burst
+--runs 5` and `--only soak --runs 1`, read as they stand on the build):
+
+*`heap`*: pauses over live heaps of small objects held by the doit, R requested collections each, at
+1, 4 and 15 workers (each run counting up at its start):
+
+| graph, MB | objects | workers | collections | wall per collection, ms | runtime's pause per collection, ms | live after, MB | ms of pause per MB live | roots visited |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 10.0 | 73000 | 1 worker | 20 | 1.20 | 1.22 | 23.0 | 0.05 | 2485 |
+| 10.0 | 73000 | 4 workers | 20 | 1.20 | 1.22 | 23.0 | 0.05 | 2602 |
+| 10.0 | 73000 | 15 workers | 20 | 1.40 | 1.40 | 23.0 | 0.06 | 3031 |
+| 100.1 | 729000 | 1 worker | 10 | 5.50 | 5.56 | 118.1 | 0.05 | 2485 |
+| 100.1 | 729000 | 4 workers | 10 | 5.50 | 5.56 | 118.1 | 0.05 | 2602 |
+| 100.1 | 729000 | 15 workers | 10 | 5.80 | 5.77 | 118.1 | 0.05 | 3031 |
+| 1000.0 | 7282000 | 1 worker | 5 | 48.40 | 48.56 | 1068.2 | 0.05 | 2485 |
+| 1000.0 | 7282000 | 4 workers | 5 | 48.60 | 48.59 | 1068.2 | 0.05 | 2602 |
+| 1000.0 | 7282000 | 15 workers | 5 | 49.20 | 49.29 | 1068.2 | 0.05 | 3031 |
+
+About 0.05 ms of pause per MB live at every size and worker count, against the serial collector's
+0.31 to 0.35 (ADR-025 S3): the 1 GB graph's collection 48.6 to 49.3 ms.
+
+*`roots`* (in-process): the root set at a burst's peak adds 0.3 to 2.5 ms to a collection of 3.7 ms
+(futures parked on a gate 5.81 ms at the peak, leases and grants 6.18, endpoints 3.93, actors 4.02,
+regions 4.22; 3.67 to 3.98 ms after each release). *`rate`*: G.5's allocating callbacks and futures
+at 1 to 15 workers, 4 to 22 collections an operation, the pauses 1.4 to 3.2 % of it. *`serial`*:
+ADR-018 G.5's run, the pauses' serial fraction 0.22 % at one worker, 0.77 % at 4 and 2.19 % at 15
+with 10 µs bodies, 5.43 % with 1 µs bodies at 15. *`burst`*: the first collection after G.5's
+operation inside one transaction 1.13 ms at 15 workers and 0.97 at one, against 0.97 and 1.21
+outside, the burst's residue 0.03 to 0.10 ms. *`soak`*: the stage-6 soak's selection, one pass at 15
+workers, 439 collections, 505.7 ms of pauses, 1.15 ms a collection, 2.14 % of its tests' time (175
+of its 1 027 tests not succeeding here, as the section reports for this composed pass).
+
+### G.3: "the interpreter pays nothing", read at two layouts
+
+ADR-026 A.1's guard rows, the build against its base, and WS-R1P.5's 5ce7f0f8 (F item 1: the stale
+stack slots cleared at materialisation) against the same base, apart: `platform_costs --only interp`
+under the reference executor and on one worker, `tx_costs --only plain,rollback` (C.1's loop, an
+empty transaction, the owned reads and writes whose ownership test is A.1 item 4's), the reference
+suite and `family_costs --only scaling` at 1 and 15 workers with 1, 10 and 100 µs bodies, each
+commit's own benches and binary at L0 (as Cargo builds it) and L1 (`-C metadata=placement-1`), three
+rounds, the six builds alternating run by run (`tools/platform_study.py run lever-heap --build
+base=79938907 --build heap=3cb70fee --extra r1p5=5ce7f0f8 --seed 1`; seven holds, G3a to G3g,
+2026-11-13 20:23 to 23:23). ρ₀ is a row's median at L0 over the base's at L0, ρ₁ the same at L1, σ
+the row's spread (`platform_study.py keep`: the larger of each pair's L1 against L0 and every
+build's own range). The rows' tolerance is the owner's to set after reading (ADR-031 L.2): this
+reports.
+
+| row | the build over the base: ρ₀ (L0) / ρ₁ (L1) | 5ce7f0f8 over the base: ρ₀ / ρ₁ | σ (the build's pair / 5ce7f0f8's) | medians, base L0 / L1, the build L0 / L1 |
+|---|---|---|---|---|
+| family_costs-1-100us: body: 100 µs / 1 / inside, window 0 / elapsed, ms | 1.001 / 0.961 | 0.995 / 0.992 | 0.025 / 0.025 | 842.0 / 863.0, 843.0 / 829.0 |
+| family_costs-1-100us: body: 100 µs / 1 / inside, window 0 / inline loop, ms | 1.013 / 1.007 | 0.989 / 1.009 | 0.018 / 0.025 | 879.0 / 875.0, 890.0 / 881.0 |
+| family_costs-1-100us: body: 100 µs / 1 / inside, window 16 / elapsed, ms | 1.001 / 0.964 | 0.999 / 1.006 | 0.028 / 0.036 | 844.0 / 868.0, 845.0 / 837.0 |
+| family_costs-1-100us: body: 100 µs / 1 / inside, window 16 / inline loop, ms | 1.029 / 1.013 | 1.001 / 1.009 | 0.028 / 0.028 | 868.0 / 870.0, 893.0 / 881.0 |
+| family_costs-1-100us: body: 100 µs / 1 / outside a transaction (M4) / elapsed, ms | 1.000 / 1.010 | 0.987 / 1.004 | 0.052 / 0.052 | 835.0 / 829.0, 835.0 / 837.0 |
+| family_costs-1-100us: body: 100 µs / 1 / outside a transaction (M4) / inline loop, ms | 1.015 / 1.002 | 1.000 / 1.006 | 0.031 / 0.031 | 875.0 / 882.0, 888.0 / 884.0 |
+| family_costs-1-10us: body: 10 µs / 1 / inside, window 0 / elapsed, ms | 1.059 / 0.990 | 0.995 / 1.004 | 0.078 / 0.036 | 955.0 / 980.0, 1011.0 / 970.0 |
+| family_costs-1-10us: body: 10 µs / 1 / inside, window 0 / inline loop, ms | 1.014 / 1.004 | 1.002 / 1.002 | 0.018 / 0.018 | 881.0 / 890.0, 893.0 / 894.0 |
+| family_costs-1-10us: body: 10 µs / 1 / inside, window 16 / elapsed, ms | 1.079 / 1.050 | 0.988 / 1.006 | 0.056 / 0.028 | 968.0 / 977.0, 1044.0 / 1026.0 |
+| family_costs-1-10us: body: 10 µs / 1 / inside, window 16 / inline loop, ms | 1.016 / 1.006 | 0.995 / 0.998 | 0.009 / 0.009 | 883.0 / 889.0, 897.0 / 894.0 |
+| family_costs-1-10us: body: 10 µs / 1 / outside a transaction (M4) / elapsed, ms | 1.019 / 1.010 | 1.003 / 1.006 | 0.016 / 0.017 | 888.0 / 888.0, 905.0 / 897.0 |
+| family_costs-1-10us: body: 10 µs / 1 / outside a transaction (M4) / inline loop, ms | 1.009 / 0.997 | 0.995 / 0.996 | 0.020 / 0.020 | 886.0 / 892.0, 894.0 / 889.0 |
+| family_costs-1-1us: body: 1 µs / 1 / inside, window 0 / elapsed, ms | 1.018 / 1.014 | 0.984 / 1.007 | 0.073 / 0.030 | 442.0 / 438.0, 450.0 / 444.0 |
+| family_costs-1-1us: body: 1 µs / 1 / inside, window 0 / inline loop, ms | 1.013 / 0.974 | 0.996 / 1.009 | 0.056 / 0.056 | 233.0 / 233.0, 236.0 / 227.0 |
+| family_costs-1-1us: body: 1 µs / 1 / inside, window 16 / elapsed, ms | 1.045 / 0.980 | 0.984 / 0.996 | 0.058 / 0.025 | 443.0 / 449.0, 463.0 / 440.0 |
+| family_costs-1-1us: body: 1 µs / 1 / inside, window 16 / inline loop, ms | 1.017 / 1.013 | 0.991 / 1.009 | 0.009 / 0.061 | 232.0 / 233.0, 236.0 / 236.0 |
+| family_costs-1-1us: body: 1 µs / 1 / outside a transaction (M4) / elapsed, ms | 0.991 / 1.051 | 1.003 / 1.022 | 0.044 / 0.037 | 320.0 / 315.0, 317.0 / 331.0 |
+| family_costs-1-1us: body: 1 µs / 1 / outside a transaction (M4) / inline loop, ms | 1.013 / 0.974 | 0.996 / 0.996 | 0.044 / 0.043 | 233.0 / 234.0, 236.0 / 228.0 |
+| family_costs-15-100us: body: 100 µs / 15 / inside, window 0 / elapsed, ms | 1.011 / 0.968 | 0.991 / 1.001 | 0.023 / 0.031 | 919.0 / 938.0, 929.0 / 908.0 |
+| family_costs-15-100us: body: 100 µs / 15 / inside, window 0 / inline loop, ms | 1.013 / 0.998 | 1.001 / 0.997 | 0.019 / 0.015 | 861.0 / 872.0, 872.0 / 870.0 |
+| family_costs-15-100us: body: 100 µs / 15 / inside, window 16 / elapsed, ms | 1.020 / 0.980 | 1.010 / 1.000 | 0.020 / 0.020 | 99.0 / 101.0, 101.0 / 99.0 |
+| family_costs-15-100us: body: 100 µs / 15 / inside, window 16 / inline loop, ms | 1.025 / 1.007 | 0.987 / 1.006 | 0.047 / 0.047 | 869.0 / 862.0, 891.0 / 868.0 |
+| family_costs-15-100us: body: 100 µs / 15 / outside a transaction (M4) / elapsed, ms | 1.028 / 0.973 | 1.028 / 0.973 | 0.028 / 0.042 | 72.0 / 74.0, 74.0 / 72.0 |
+| family_costs-15-100us: body: 100 µs / 15 / outside a transaction (M4) / inline loop, ms | 1.022 / 1.012 | 1.007 / 1.014 | 0.045 / 0.045 | 852.0 / 861.0, 871.0 / 871.0 |
+| family_costs-15-10us: body: 10 µs / 15 / inside, window 0 / elapsed, ms | 1.023 / 0.981 | 1.002 / 0.999 | 0.031 / 0.031 | 961.0 / 976.0, 983.0 / 957.0 |
+| family_costs-15-10us: body: 10 µs / 15 / inside, window 0 / inline loop, ms | 1.012 / 1.006 | 0.983 / 0.997 | 0.020 / 0.030 | 867.0 / 871.0, 877.0 / 876.0 |
+| family_costs-15-10us: body: 10 µs / 15 / inside, window 16 / elapsed, ms | 0.988 / 0.964 | 1.037 / 0.982 | 0.025 / 0.030 | 163.0 / 167.0, 161.0 / 161.0 |
+| family_costs-15-10us: body: 10 µs / 15 / inside, window 16 / inline loop, ms | 1.020 / 1.007 | 0.997 / 1.006 | 0.020 / 0.017 | 866.0 / 862.0, 883.0 / 868.0 |
+| family_costs-15-10us: body: 10 µs / 15 / outside a transaction (M4) / elapsed, ms | 0.978 / 1.022 | 1.011 / 1.034 | 0.056 / 0.056 | 90.0 / 89.0, 88.0 / 91.0 |
+| family_costs-15-10us: body: 10 µs / 15 / outside a transaction (M4) / inline loop, ms | 1.021 / 1.012 | 1.002 / 1.013 | 0.024 / 0.033 | 865.0 / 867.0, 883.0 / 877.0 |
+| family_costs-15-1us: body: 1 µs / 15 / inside, window 0 / elapsed, ms | 1.047 / 1.012 | 1.005 / 0.993 | 0.025 / 0.021 | 426.0 / 434.0, 446.0 / 439.0 |
+| family_costs-15-1us: body: 1 µs / 15 / inside, window 0 / inline loop, ms | 1.045 / 1.013 | 1.036 / 0.991 | 0.047 / 0.043 | 224.0 / 233.0, 234.0 / 236.0 |
+| family_costs-15-1us: body: 1 µs / 15 / inside, window 16 / elapsed, ms | 0.934 / 0.985 | 0.997 / 0.988 | 0.147 / 0.021 | 335.0 / 337.0, 313.0 / 332.0 |
+| family_costs-15-1us: body: 1 µs / 15 / inside, window 16 / inline loop, ms | 1.031 / 1.009 | 1.018 / 1.000 | 0.038 / 0.031 | 227.0 / 232.0, 234.0 / 234.0 |
+| family_costs-15-1us: body: 1 µs / 15 / outside a transaction (M4) / elapsed, ms | 0.942 / 0.942 | 1.000 / 1.000 | 0.020 / 0.019 | 52.0 / 52.0, 49.0 / 49.0 |
+| family_costs-15-1us: body: 1 µs / 15 / outside a transaction (M4) / inline loop, ms | 1.017 / 0.970 | 0.987 / 1.004 | 0.047 / 0.026 | 231.0 / 233.0, 235.0 / 226.0 |
+| interp-1: executor: 1 worker / 0 bytes (inherited) / their pauses, ms | 0.014 / 0.014 | 1.009 / 1.018 | 0.333 / 0.009 | 218.0 / 217.0, 3.0 / 3.0 |
+| interp-1: row: Array / x := Array new: 16 / 1 worker / 0 bytes (inherited) / 2000000 / ms, median (range) | 0.885 / 0.906 | 1.005 / 0.995 | 0.028 / 0.013 | 611.0 / 614.0, 541.0 / 556.0 |
+| interp-1: row: Float / f := f + 1.5 / 1 worker / 0 bytes (inherited) / 2000000 / ms, median (range) | 0.982 / 0.994 | 0.998 / 1.003 | 0.026 / 0.013 | 626.0 / 625.0, 615.0 / 621.0 |
+| interp-1: row: Plain / tx_costs / 1 worker / 0 bytes (inherited) / 1000000 / ms, median (range) | 0.993 / 1.004 | 1.006 / 0.994 | 0.069 / 0.069 | 2843.0 / 2844.0, 2824.0 / 2856.0 |
+| interp-1: row: SmallInteger / x := x + i / 1 worker / 0 bytes (inherited) / 4000000 / ms, median (range) | 1.013 / 0.998 | 0.998 / 0.993 | 0.042 / 0.042 | 552.0 / 558.0, 559.0 / 557.0 |
+| interp-1: row: garbage / x := Array new: 1000 / 1 worker / 0 bytes (inherited) / 100000 / ms, median (range) | 0.283 / 0.283 | 1.011 / 1.018 | 0.011 / 0.011 | 272.0 / 272.0, 77.0 / 77.0 |
+| interp-1: row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 0 bytes (inherited) / 4000000 / ms, median (range) | 1.019 / 1.016 | 1.007 / 1.005 | 0.014 / 0.009 | 426.0 / 426.0, 434.0 / 433.0 |
+| interp-1: row: object / x := Message basicNew / 1 worker / 0 bytes (inherited) / 2000000 / ms, median (range) | 0.961 / 0.977 | 0.994 / 1.006 | 0.017 / 0.011 | 358.0 / 355.0, 344.0 / 347.0 |
+| interp-1: row: send / x := i yourself / 1 worker / 0 bytes (inherited) / 4000000 / ms, median (range) | 0.994 / 1.014 | 1.009 / 1.010 | 0.026 / 0.016 | 704.0 / 695.0, 700.0 / 705.0 |
+| interp-reference: executor: reference / 0 bytes (inherited) / their pauses, ms | 0.005 / 0.005 | 1.000 / 1.014 | 0.009 / 0.018 | 217.0 / 218.0, 1.0 / 1.0 |
+| interp-reference: row: Array / x := Array new: 16 / reference / 0 bytes (inherited) / 2000000 / ms, median (range) | 0.883 / 0.893 | 1.000 / 0.997 | 0.011 / 0.013 | 616.0 / 615.0, 544.0 / 549.0 |
+| interp-reference: row: Float / f := f + 1.5 / reference / 0 bytes (inherited) / 2000000 / ms, median (range) | 0.989 / 0.987 | 0.997 / 0.995 | 0.019 / 0.016 | 629.0 / 634.0, 622.0 / 626.0 |
+| interp-reference: row: Plain / tx_costs / reference / 0 bytes (inherited) / 1000000 / ms, median (range) | 1.019 / 1.020 | 1.010 / 1.006 | 0.018 / 0.018 | 2824.0 / 2825.0, 2877.0 / 2881.0 |
+| interp-reference: row: SmallInteger / x := x + i / reference / 0 bytes (inherited) / 4000000 / ms, median (range) | 1.004 / 1.002 | 0.988 / 0.993 | 0.018 / 0.018 | 562.0 / 560.0, 564.0 / 561.0 |
+| interp-reference: row: garbage / x := Array new: 1000 / reference / 0 bytes (inherited) / 100000 / ms, median (range) | 0.300 / 0.298 | 0.996 / 1.011 | 0.012 / 0.022 | 273.0 / 275.0, 82.0 / 82.0 |
+| interp-reference: row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 0 bytes (inherited) / 4000000 / ms, median (range) | 1.021 / 1.012 | 0.995 / 0.995 | 0.021 / 0.012 | 430.0 / 431.0, 439.0 / 436.0 |
+| interp-reference: row: object / x := Message basicNew / reference / 0 bytes (inherited) / 2000000 / ms, median (range) | 0.975 / 0.986 | 0.997 / 1.000 | 0.023 / 0.048 | 358.0 / 359.0, 349.0 / 354.0 |
+| interp-reference: row: send / x := i yourself / reference / 0 bytes (inherited) / 4000000 / ms, median (range) | 1.004 / 1.034 | 1.013 / 1.007 | 0.030 / 0.007 | 701.0 / 701.0, 704.0 / 725.0 |
+| suite-reference:  | 0.990 / 1.009 | 1.013 / 1.018 | 0.016 / 0.016 | 27.5 / 27.28, 27.224 / 27.519 |
+| tx_costs: measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build / inside, ms | 0.995 / 0.971 | 1.000 / 0.997 | 0.030 / 0.042 | 380.0 / 382.0, 378.0 / 371.0 |
+| tx_costs: measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build / outside, ms | 1.043 / 1.021 | 1.022 / 1.000 | 0.022 / 0.022 | 46.0 / 47.0, 48.0 / 48.0 |
+| tx_costs: measurement: owned read (no instrumentation) / 3000 × 1000 / this build / inside, ms | 0.996 / 0.967 | 1.002 / 1.007 | 0.022 / 0.023 | 810.0 / 817.0, 807.0 / 790.0 |
+| tx_costs: measurement: owned read (no instrumentation) / 3000 × 1000 / this build / outside, ms | 1.001 / 1.023 | 0.999 / 1.001 | 0.014 / 0.012 | 775.0 / 766.0, 776.0 / 784.0 |
+| tx_costs: measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build / inside, ms | 0.978 / 0.974 | 0.992 / 1.001 | 0.015 / 0.015 | 928.0 / 934.0, 908.0 / 910.0 |
+| tx_costs: measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build / outside, ms | 1.021 / 1.037 | 1.013 / 0.981 | 0.043 / 0.034 | 847.0 / 845.0, 865.0 / 876.0 |
+| tx_costs: measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build / inside, ms | 0.989 / 0.976 | 1.002 / 0.998 | 0.017 / 0.017 | 900.0 / 907.0, 890.0 / 885.0 |
+| tx_costs: measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build / outside, ms | 1.006 / 1.036 | 0.998 / 1.008 | 0.031 / 0.027 | 876.0 / 860.0, 881.0 / 891.0 |
+| tx_costs: build: this build / median, ms | 1.005 / 1.011 | 1.006 / 0.995 | 0.011 / 0.014 | 2859.0 / 2850.0, 2872.0 / 2881.0 |
+
+What the rows read, numbers only:
+
+- **The interpreter's dispatch rows lie within about 2 % of the base but two.** Under the reference
+  executor `SmallInteger` reads 1.004 / 1.002, `Float` 0.989 / 0.987, `object` 0.975 / 0.986, `send`
+  1.004 / 1.034 (σ 0.030), `loop` 1.021 / 1.012 (σ 0.021) and C.1's `Plain` row 1.019 / 1.020 (σ
+  0.018); on one worker `loop` 1.019 / 1.016, `send` 0.994 / 1.014 and `Plain` 0.993 / 1.004. `send`
+  reads above 1 + σ at L1 alone, a layout's share (D75); `loop` and `Plain` under the reference
+  executor read about 1 to 2 % slower at both layouts, `loop` at 1 + σ at L0.
+- **The allocating rows are faster**: `Array new: 16` 0.883 / 0.893 and `Array new: 1000` 0.300 /
+  0.298, the collections they cause shorter (their pauses 217 ms against 1 ms in the row's `their
+  pauses` line): the heap rule and the parallel copy, not the interpreter.
+- **`tx_costs`**: C.1's loop 1.005 / 1.011; the empty transaction inside 0.995 / 0.971 and its twin
+  outside 1.043 / 1.021; the owned writes inside 0.978 / 0.974 and 0.989 / 0.976, outside 1.021 /
+  1.037 and 1.006 / 1.036; the owned read 0.996 / 0.967 inside. A.4's shared label chunks keep an
+  attempt's ranges as few as the serial copy's: the inside rows read no slower.
+- **The reference suite** 0.990 / 1.009 (27.50 and 27.28 s on the base; σ 0.016).
+- **`family_costs` scaling**: its inline loops 1.009 to 1.045 at L0 and 0.970 to 1.013 at L1; the
+  elapsed rows 0.934 to 1.079 at L0 and 0.942 to 1.051 at L1 (σ 0.016 to 0.147), the largest the 10
+  µs body inside a window of 16 on one worker (1.079 / 1.050, σ 0.056).
+- **F item 1 apart: 5ce7f0f8 against the base** reads 0.983 to 1.037 at L0 and 0.973 to 1.034 at L1
+  on every row, its `Plain` 1.010 / 1.006 and `loop` 0.995 / 0.995: of the build's `loop` and
+  `Plain` differences under the reference executor (about 1 to 2 %), 5ce7f0f8 already shows up to
+  1.0 point on `Plain` and none on `loop`. Its binary keeps `step::<Plain>` at the base's address at
+  L0 (16 256 within its page; WS-R1P.5's notes).
+
+### Start-up (D96, D97)
+
+From the `prelude` row's 100 starts (H6), interleaved start by start: `run --eval nil` with the
+count-up **24.46 ms** median (23.23 to 25.77), with `--gc-threads 15` **13.12 ms** (12.41 to 14.02),
+the base's 12.98 ms (11.92 to 13.65): **the count-up adds 11.35 ms to a start**, the session's
+count-up itself 11.09 ms (10.14 to 12.44; 5 % and 95 % 10.78 and 11.73), well inside its 100 ms
+budget; the bench's own count-up in a fresh child 11.12 ms, its sweep's copies about 0.32 ms
+(derived) and its steps' copies 7.26 ms, the rest the scratch graph's build, the touches and the
+threads. With `--gc-threads 15` the build starts as fast as its base (13.12 against 12.98 ms).
+
+### What this does and does not say
+
+It says, for the build 3cb70fee and its base on the release machine and these samples only:
+
+- **Which counted samples pass D92's two numbers, condition by condition**: every counted sample but
+  rung 10's 1 GiB churn at the build's default (74.52 ms against 50) and at 15 workers with the
+  count-up (58.49 ms); every counted sample at 15 copy threads under either executor.
+- **That the count-up's usual choice on this machine, a knee of 8, lies outside 10 % of the grid's
+  best on every heap of rung 10**, the best being 15 threads, and fails D92 on the 1 GiB churn where
+  15 passes; the candidates and what each reads are the owner's to weigh (D95).
+- **The observer's factor** set from these readings, and its blind spot.
+- **G.2's rows** as read, among them a pause that grows with the copy threads for one attempt's
+  large graph collected inside the attempt (A.4's shared label chunk suspected, not fixed here).
+- **G.3's rows at L0 and L1**: the interpreter's dispatch rows within about 1 to 3 % of the base at
+  either layout, the allocating rows faster; their tolerance is the owner's (ADR-031 L.2).
+
+It does not say:
+
+- **Anything of the x86-64 machines**: the owner's Linux and Windows machines are WS-P9.2's (the
+  grids at their default workers, question 5 there, the observer's factor there, D.3's residual of a
+  later collection's leader, B.3's seat order and B.4's wait).
+- **Anything of heaps or programs beyond these samples**: rung 10's heaps and rung 11's programs are
+  ADR-031's and D91's choice; a heap larger than 1 GiB was not read.
+- **A verdict**: no floor, cap or tolerance is proposed here; pass and fail are D92's numbers on
+  these readings only. The Mac was in the owner's use during the day's holds (the method above):
+  every hold's marks are reported beside it, and dropping the kept-marked runs changes no pass or
+  fail.
+- **Root causes**: the single-attempt contention and the oversubscribed count-up are read, not
+  examined (D75).
+
 ## Commands
 
 ```

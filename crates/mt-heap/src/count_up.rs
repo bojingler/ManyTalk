@@ -71,8 +71,9 @@
 //! live is compared with the count-up's rate at the threads that copied it, its slowdown —
 //! observed nanoseconds per live word over the count-up's — recorded in `GcStats` and reported by
 //! `RuntimeDiagnostics copyThreads` and `gc-log`. Nothing changes during the run and nothing
-//! persists. The mismatch flag waits for its factor ([`OBSERVER_FACTOR`], `None`): WS-P9.1 sets
-//! it from its readings.
+//! persists. The mismatch flag is at least 4 of the last 8 observed collections past
+//! [`OBSERVER_FACTOR`], 2.5 times, the release machine's reading (WS-P9.1); a count chosen too
+//! low reads as on time, which only the grids of WS-P9.1 and WS-P9.2 see.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -128,11 +129,26 @@ pub const KNEE_GAIN: f64 = 0.05;
 pub const OBSERVED_LIVE_WORDS: usize = (64 << 20) / 8;
 
 /// The slowdown, in per mille of the count-up's time per live word, past which an observed
-/// collection counts against the count-up (D.5): `None` until WS-P9.1 sets it from its readings
-/// (the integrator's ruling of 2026-11-12: no guessed factor). With it, at least 4 of the last 8
-/// observed collections past it is the mismatch `RuntimeDiagnostics copyThreads` and `gc-log`
-/// report; nothing changes during a run either way.
-pub const OBSERVER_FACTOR: Option<u32> = None;
+/// collection counts against the count-up (D.5): at least 4 of the last 8 observed collections
+/// past it is the mismatch `RuntimeDiagnostics copyThreads` and `gc-log` report; nothing changes
+/// during a run either way.
+///
+/// **2 500 per mille (2.5 times), the release machine's reading** (slice WS-P9.1, 2026-11-13;
+/// ADR-032 G.1, D.5's amendment; `benches/RESULTS.md`, "The collector's build on the release
+/// machine"): on the counted samples at the count-up's choice — rung 10's churn over 128 MiB,
+/// 512 MiB and 1 GiB under the build's default, at 15 workers and held — 167 observed
+/// collections of the first reading read 549 to 1 854 per mille (p95 1 113; the highest the
+/// 128 MiB churn under the reference executor with a knee of 4), and its repeat, kept by the
+/// round's rule, with the held heaps 165 collections of 549 to 1 813 (p95 1 163); rung 11's heaps
+/// stay below 64 MiB and are not observed. The factor is the highest reading with about a third
+/// more, rounded, so that the flag stays silent on every counted sample there. WS-P9.2 checks it
+/// on the x86-64 machines and may change it.
+///
+/// **What it cannot see**: it compares a collection with the count-up's own prediction at the
+/// threads that copied it, so a count chosen too low reads as on time. The 1 GiB churn copied by
+/// a knee of 8 reads about 1.0 times its prediction and still pauses past D92's 50 ms, where 15
+/// threads pass: question 5's grid, not the observer, finds that case.
+pub const OBSERVER_FACTOR: Option<u32> = Some(2_500);
 
 /// Each collection's copying threads (ADR-032 D.4): with no break-even volume (`break_even` 0:
 /// `--gc-threads`, the library's default) the knee `k`; else one thread while the last copy's live
@@ -1171,7 +1187,10 @@ mod tests {
         let pause = Duration::from_nanos((at8 * 3.0 * live as f64) as u64);
         let seen = observe(&mut stats, Some(&result), Cause::Full, live, pause, 8).unwrap();
         assert!((2990..=3010).contains(&seen.slowdown_permille), "{seen:?}");
-        assert!(!seen.mismatch, "no factor yet (WS-P9.1 sets it)");
+        assert!(
+            !seen.mismatch,
+            "one collection past the factor is no mismatch"
+        );
         assert_eq!((stats.observed, stats.copy_mismatch), (1, false));
         // Not observed: requested, below 64 MiB, or without a count-up.
         assert_eq!(
@@ -1184,6 +1203,46 @@ mod tests {
         );
         assert_eq!(observe(&mut stats, None, Cause::Full, live, pause, 8), None);
         assert_eq!(stats.observed, 1);
+    }
+
+    /// The observer's factor (D.5; slice WS-P9.1): 2.5 times the count-up's time per live word,
+    /// the release machine's reading; a mismatch is at least 4 of the last 8 observed collections
+    /// past it, never fewer, never collections below it, and a later run of collections below it
+    /// clears it. Nothing else of the stats changes.
+    #[test]
+    fn the_observer_flags_four_of_eight_past_its_factor() {
+        assert_eq!(OBSERVER_FACTOR, Some(2_500));
+        let mut probe = Synthetic::new(2_000.0, 2.5, 8);
+        let result = decide(&plan(15), &mut probe);
+        let live = OBSERVED_LIVE_WORDS;
+        let at8 = result.ns_per_word(8).unwrap();
+        let pause = |times: f64| Duration::from_nanos((at8 * times * live as f64) as u64);
+        let observe_at = |stats: &mut GcStats, times: f64| {
+            observe(stats, Some(&result), Cause::Full, live, pause(times), 8).unwrap()
+        };
+        // Below the factor, however many: the release machine's highest counted reading, 1.854.
+        let mut stats = GcStats::default();
+        for _ in 0..8 {
+            assert!(!observe_at(&mut stats, 1.9).mismatch);
+        }
+        assert_eq!((stats.observed, stats.observed_window), (8, 0));
+        // Three of eight past it: no mismatch; the fourth: a mismatch.
+        for _ in 0..3 {
+            assert!(!observe_at(&mut stats, 2.6).mismatch);
+        }
+        assert!(observe_at(&mut stats, 2.6).mismatch);
+        assert!(stats.copy_mismatch);
+        assert_eq!(stats.observed_window.count_ones(), 4);
+        // Five collections below it push four of the eight past ones out of the window.
+        for _ in 0..4 {
+            observe_at(&mut stats, 1.0);
+        }
+        assert!(
+            stats.copy_mismatch,
+            "the window still holds four past the factor"
+        );
+        assert!(!observe_at(&mut stats, 1.0).mismatch);
+        assert!(!stats.copy_mismatch);
     }
 
     /// The real count-up on this machine (untimed: its bounds only): the knee within the floor

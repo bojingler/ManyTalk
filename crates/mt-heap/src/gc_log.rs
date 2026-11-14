@@ -63,7 +63,8 @@ pub struct GcRecord {
     /// (ADR-032 D.5): `None` for a collection it does not observe (not full, under 64 MiB live,
     /// or no count-up ran).
     pub slowdown_permille: Option<u32>,
-    /// Whether the observer reports a mismatch after it (never while its factor is unset).
+    /// Whether the observer reports a mismatch after it: at least 4 of the last 8 observed
+    /// collections past `count_up::OBSERVER_FACTOR`.
     pub mismatch: bool,
 }
 

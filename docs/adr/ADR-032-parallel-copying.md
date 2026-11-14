@@ -2314,3 +2314,110 @@ slice's change: macOS's code is the same with and without it.
 **Left for WS-P9.2**: the residual of a later collection's leader on a copy thread's core (D.3's
 amendment), now on Windows too; the count-up's time, knee and V₀ read in holds. The clone on the
 owner's Windows machine is left at this branch's last commit, its build directories removed.
+
+## Implementation notes of slice WS-P9.1 (ADR-032 G.1 to G.3, D.5, question 5; 2026-11-13 and 14)
+
+The release machine's readings of the build, main 3cb70fee, beside its base, main 79938907, under
+the measuring lock and the quiet-window protocol: eighteen holds from 2026-11-13 12:44 to
+2026-11-14 01:05, the Mac in the owner's use (quiet starts up to 2 h 33 min; the integrator's split
+of the plan at 16:44 and the repeat rule of WS-P8.2 and WS-P8.5). Every number below is in
+`benches/RESULTS.md`, "The collector's build on the release machine (ADR-032 G.1 to G.3, WS-P9.1)",
+with the method, the holds and the binaries' hashes. This slice reads; no floor, cap or tolerance is
+proposed (D95; ADR-031 L.2).
+
+**What was built.** Bench code in `gc_costs`, and one line outside it:
+
+- *Grids G10 and G11* in the `ladder` section, adapted from WS-P8.5's grids P10 and P11 (branch
+  `ws-p8.5`, never merged): rung 10's churn and its unchanged control, rung 11's eight programs,
+  each under G.1's conditions (`--conds`) beside the base's binary in every round, each binary over
+  its own image and corpus. **G.1's addition, fixed before any reading**: rung 10's sample requests
+  one collection after its loop's readings, the retained heap still live, for the cells without a
+  loop collection (question 14). A counting build's rung 10 reads `RuntimeDiagnostics copyThreads`
+  after its loop, so each start's knee and V₀ are known.
+- *G.2's new rows* `prelude`, `rule`, `shapes`, `idle` and `oversubscribed`.
+- *`mt-platform` a dependency of `mt-conformance` on every platform* (its own commit; the
+  integrator's word: `mt-conformance` is not shipped), so that `prelude`'s child process runs the
+  library's count-up placed as the session places it: the sweep's medians, which `copyThreads` does
+  not report. Its figures are labelled the bench's own count-up, never the session's start; the
+  public API of `mt_heap` reached them as it stands.
+- *D.5's factor* (below), `count_up::OBSERVER_FACTOR`, with its unit test and rustdoc, and the texts
+  that said it was unset (`GcStats`, `gc_log`, `RuntimeDiagnostics class >> copyThreads`' comment,
+  `corpus/PRIMITIVES.md`).
+
+**G.1, per counted sample at the build's default** (the reference executor, the count-up's choice,
+the rule; the base in brackets): rung 11's eight programs pass both numbers (the longest pause 1.28
+to 2.84 ms, the share 0.16 to 0.60 %; the base 4.16 to 10.83 ms, 0.27 to 2.07 %); rung 10's churn
+over 128 MiB passes (14.83 ms, 0.84 %; 61.59 ms, 13.22 %) and over 512 MiB (32.87 ms, 1.04 %; 232.67
+ms, 12.89 %); **over 1 GiB it fails the pause number, 74.52 ms** (411.34 ms, 20.46 %), its share
+passing by the run's length. At 15 workers and 15 copy threads (`par-15`) and under the reference
+executor at 15 (`ref-15`) every counted sample passes both numbers; at 15 workers with the count-up
+the 1 GiB churn fails (58.49 ms).
+
+**Question 5.** The count-up chose a knee of 8 in 95 of 100 prelude starts and 8 of 9 counting
+starts of the 1 GiB churn, 15 in the rest (once 4). On rung 10's three heaps its choice lies outside
+10 % of the grid's best, which is 15 threads at every heap: 1.21, 1.37 and 1.46 times; every start
+that chose 15 lay within 10 % of its own grid's best and every start that chose 8 outside it. **On
+the 1 GiB churn the choice fails D92 where a larger count passes**: 58.01 to 58.49 ms at 15 workers
+and 66.35 to 74.52 ms under the reference executor at a knee of 8, against 39.99 and 44.31 ms at 15.
+On rung 11 the choice lies within 10 % on most programs; the misses are single collections of 10 to
+16 ms among 1 to 2 ms ones. V₀ read 72 to 286 KiB and no counted collection fell below it. The
+candidates for the owner — as built, a floor of 15 on the release machine, 8, and the count-up's mix
+(WS-R1P.4's lever, not read) — and what each reads are in `RESULTS.md`; the choice is the owner's.
+
+**D.5's amendment: the factor is 2 500 per mille** (the integrator's word of 2026-11-13, after the
+readings). On the counted samples at the count-up's choice the observer read 549 to 1 854 per mille
+(167 collections of the first reading, p95 1 113, the highest the 128 MiB churn under the reference
+executor at a knee of 4) and 549 to 1 813 in the kept repeat with the held heaps (165, p95 1 163);
+rung 11's heaps stay below 64 MiB. 2.5 times keeps the flag silent on every counted sample here;
+WS-P9.2 checks it on the x86-64 machines and may change it. **Its blind spot**: it compares a
+collection with the count-up's own prediction, so a count chosen too low reads as on time — the 1
+GiB churn at a knee of 8 reads about 1.0 times its prediction and still fails 50 ms. Question 5's
+grid finds that case; the observer cannot.
+
+**G.2.** The prelude: the session's count-up 11.09 ms median over 100 starts (10.14 to 12.44), V₀
+143 KiB in 84 and 72 KiB in 16; the bench's own count-up 11.12 ms, its sweep's copies about 0.32 ms
+(derived). The rule: B ÷ L about 7.3 under the reference executor's counts and 1.0 to 2.7 at 15
+workers while growing; the share of an interval 1.25 % and 3.10 % (medians; at most 1.76 and 3.83 %)
+against the base's 13 to 15 %; after the drop four quiet intervals and then halving steps down to
+272 MiB (reference) and 64 to 110 MiB (15 workers). The resident set does not show the pages given
+back (`ps`'s RSS keeps `MADV_FREE_REUSABLE` pages until the system takes them); a footprint reading
+would. Shapes: a chain of 128 MiB pauses 45 to 50 ms at any count (the copy's worst shape, G.2); the
+IDs read as their control and the weak objects and ephemerons scale to 8 threads (14.15 ms at one,
+7.42 at 8). **One attempt's 128 MiB graph collected inside its attempt pauses 65 ms at one copy
+thread, 87 at 4, 153 at 8 and 381 at 15**, against 49 down to 5 ms committed, the whole of it in the
+parallel scan with even lanes: every object of the one label placed by a compare-and-swap on its
+shared chunk word (A.4) is the suspected cause, not root-caused and not fixed here (the integrator
+plans the fix). Idle servers: 190 to 220 ms of processor time a minute with the count-up's copy
+threads parked, as at `--gc-threads 1` and as the base. Oversubscribed: 15 copy threads beside 15
+busy threads 34.5 ms against 9.2 alone; the count-up started beside 15 busy threads chose one thread
+and copied 103 to 116 ms a collection (D.4's "a start on a busy machine may count up short"). The
+existing sections as they stand: about 0.05 ms of pause per MB live at every size and worker count;
+the soak's pauses 2.14 % of its tests' time.
+
+**G.3** (ADR-026 A.1's guard rows, three rounds, the six builds alternating; ρ the build's median
+over the base's at L0 and L1): the reference suite 0.990 / 1.009; `tx_costs`' C.1 loop 1.005 /
+1.011, its attempt rows 0.967 to 1.043; the interpreter's dispatch rows within about 2 % but `loop`
+(1.021 / 1.012) and `Plain` (1.019 / 1.020) under the reference executor and `send` at L1 (1.034);
+the allocating rows faster (0.30 to 0.89); the scaling rows 0.934 to 1.079. F item 1 apart, 5ce7f0f8
+reads 0.973 to 1.037 against the base on every row, `Plain` 1.010 / 1.006. Their tolerance is the
+owner's.
+
+**Start-up** (D96, D97): `run --eval nil` 24.46 ms with the count-up against 13.12 ms at
+`--gc-threads 15` (the base 12.98): 11.35 ms a start.
+
+**Departures.** (1) The plan's holds were split once (2026-11-13 16:44) so that none passes its
+bound at that day's repeat rate; the commands' arguments unchanged but `--conds` and `--programs`.
+(2) `ref-15` carries the session's knob `MANYTALK_GC_EAGER=1`: as built, `--gc-threads 15` under the
+reference executor makes its copy threads only past 32 MiB live (B.4), so rung 11 would have copied
+at one thread. (3) By WS-P8.2's and WS-P8.5's repeat rule (the integrator's word): H1 kept 6 of its
+15 rounds marked and its repeat H1r none, H1r kept; H3 kept 29 of its 50 runs marked and its repeat,
+split by conditions into H3ra and H3rb, 15 of 50, the repeat kept; both readings reported. (4) The
+rule row's dropped phase runs 30 000 000 iterations under the reference executor and 12 000 000 at
+15 workers, so that its shrinks show (the smoke's reading). (5) G.3's `tx_costs` reads
+`plain,rollback` (A.1's guard command): the owned writes and reads of `rollback` are the ownership
+test of A.1 item 4.
+
+**Left for WS-P9.2** (the owner's Linux and Windows machines): the same grids at the machines'
+default workers and the count-up's choice; question 5 there; the factor checked there; the
+single-attempt contention on x86-64; D.3's residual of a later collection's leader; B.3's seat order
+and B.4's wait; the footprint before the load. The stage gates at 1 000 seeds are WS-H's.
