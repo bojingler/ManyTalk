@@ -66,6 +66,15 @@ pub struct GcRecord {
     /// Whether the observer reports a mismatch after it: at least 4 of the last 8 observed
     /// collections past `count_up::OBSERVER_FACTOR`.
     pub mismatch: bool,
+    /// The probe's reading when this collection was one (the owner's decision D108; slice
+    /// WS-R1P.9; with the measuring build `count-up-knobs` and `MANYTALK_GC_PROBE=1`,
+    /// `count_up::GcProbe`).
+    #[cfg(feature = "count-up-knobs")]
+    pub probe: Option<crate::count_up::ProbeReading>,
+    /// Whether the probe passed over this observed collection, neither probe nor comparison,
+    /// because its from-space held an open attempt's chunk (D108; the integrator's addition).
+    #[cfg(feature = "count-up-knobs")]
+    pub probe_passed: bool,
 }
 
 /// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
@@ -167,9 +176,13 @@ pub fn records() -> Vec<GcRecord> {
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
 /// to_top_words=<t> threshold_after_words=<a> workers=<n> weak_cleared=<x> ephemerons_cleared=<y>
 /// symbols_dropped=<z> planned=<k>`, for a collection the count-up's observer compared
-/// `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice WS-R1P.4), and after them, for the
-/// parallel copy, its threads and steps (`threads=`, then each [`ParLog`] field as `<name>=`), the
-/// fields' order fixed so that a reader splits on spaces.
+/// `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice WS-R1P.4), for a probe of the
+/// measuring build `count-up-knobs` `probe=<threads> probe_joined=<j> base_n=<n>
+/// base_threads=<k> base_live_words=<w> base_pause_ns=<p> gain_permille=<g>
+/// outcome=<kept|back|void>` and for an observed collection it passed over for an open attempt's
+/// chunk `probe_passed=1` (D108; slice WS-R1P.9), and after them, for the parallel copy, its
+/// threads and steps (`threads=`, then each [`ParLog`] field as `<name>=`), the fields' order
+/// fixed so that a reader splits on spaces.
 pub fn line(n: usize, r: &GcRecord) -> String {
     let mut line = format!(
         "gc-log: n={n} cause={} pause_ns={} used_words={} copied_words={} to_top_words={} \
@@ -192,6 +205,25 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             " slowdown_permille={slowdown} mismatch={}",
             u8::from(r.mismatch)
         ));
+    }
+    #[cfg(feature = "count-up-knobs")]
+    if let Some(p) = &r.probe {
+        line.push_str(&format!(
+            " probe={} probe_joined={} base_n={} base_threads={} base_live_words={} \
+             base_pause_ns={} gain_permille={} outcome={}",
+            p.threads,
+            p.joined,
+            p.base_collection,
+            p.base_threads,
+            p.base_live_words,
+            p.base_nanos,
+            p.gain_permille,
+            p.outcome.name()
+        ));
+    }
+    #[cfg(feature = "count-up-knobs")]
+    if r.probe_passed {
+        line.push_str(" probe_passed=1");
     }
     if let Some(p) = &r.par {
         line.push_str(&format!(

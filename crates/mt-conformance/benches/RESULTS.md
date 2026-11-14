@@ -33965,6 +33965,333 @@ It does not say:
 - **A verdict on D.4's rule**: no length, stride, `nil`, floor, cap or change to the knee's rule is
   proposed; the owner decides.
 
+## More threads tried on real collections on the release machine (ADR-032 D.5, D108, WS-R1P.9)
+
+The owner, 2026-11-14 (D108): "Please try more threads on real collections as you suggest as a
+last check. Then we leave it as it is and refer to  --gc-threads." After the salt (WS-R1P.7) and
+the knee copy's length, references and `nil` (WS-R1P.8) left the count-up's knee at eight on this
+machine, where rung 10's heaps copy 1.24 to 1.46 times faster at 15, this section reads a probe on
+the real heap: the full collections the observer compares try the count-up's next step and keep it
+where it copies at least `KNEE_GAIN` faster per live word. It is built in the measuring build alone
+(`count-up-knobs` under `MANYTALK_GC_PROBE=1`, `count_up::GcProbe`; ADR-032 D.5's paragraph
+"measuring build only, D108"); nothing shipped changes, and whether a probe that passes ships is
+the owner's.
+
+**The probe as built, fixed before any reading** (the integrator's approval of 2026-11-14, with
+one addition before the first hold):
+
+- *What it considers*: the collections the observer compares — full, a copy of 64 MiB live or
+  more (`OBSERVED_LIVE_WORDS`), under a count-up that read a step. Never a requested collection,
+  an image's save, the count-up's own copies, `--gc-threads` (`par-15`, `ref-15`), the reference
+  executor with a Level 0 form or D.6's fallback. **The integrator's addition**: never a
+  collection whose from-space holds an open attempt's chunk not discarded, read before the count is
+  fixed (the chunk table's label index; exact once the world is stopped, and a superset of the
+  collections that copy an open attempt's objects, whose survival is known only after the copy):
+  such a collection is neither probe nor comparison, copies at the count in use and is counted as
+  passed. The reason: ADR-032 A.4's shared label word made G.2's single-attempt graph slower at 15
+  threads than at eight (153 against 381 ms), a contention apart from the machine's scaling.
+- *Upward only*: the first observed collection at the knee k is the **comparison** and arms the
+  count-up's next step (8 → 15 here, the cap); the next full collection whose L (the last copy's
+  live words, from which every count is chosen) is 64 MiB or more copies at that step: the
+  **probe**. **Kept** when its live words copied per nanosecond of pause are at least 1.05 times
+  the comparison's (`KNEE_GAIN`, the count-up's own `>=`): its count is then the count in use for
+  every collection after it, requested ones too. Otherwise **back** to k, and the probe stops for
+  the session; a probe that cannot be compared (its copy under 64 MiB, fewer threads offered than
+  its step) is **void**, read as back. V₀'s rule stays.
+- *One collection of each*: under the reference executor rung 10's 512 MiB and 1 GiB heaps have
+  exactly two observed full collections, so a rule that wants two of each would never decide
+  there. **The confound**, stated before the readings: in a heap's growth the two differ in size —
+  rung 10's 1 GiB churn under the build's default compares 20.0 Mi words copied at eight with
+  123.0 Mi at 15, the parallel executor's growth about 16 Mi with 32 Mi — and size alone moves the
+  rate: in WS-R1P.8's `gc-log` of that churn, eight threads copied 0.492 ns a word at 20.0 Mi words
+  and 0.464 at 123.0 Mi, **5.7 % faster from size alone, more than `KNEE_GAIN`**. So a keep in the
+  growth can be flattered, and its count then stays. At 128 MiB both are loop collections of
+  19.36 Mi words. Each keep below is set beside the size-matched truth from the same rounds (the
+  integrator's ask): `par-15` against `par-8` under the parallel executor, `ref-15` against
+  `default@off`'s starts at eight under the reference executor.
+- *Its cost when it loses*: one collection a session at the step's count. Its copy threads beyond
+  the count in use are made after the comparison's round, never inside a pause (B.4), placed as the
+  pool places every copy thread (here the QoS class `USER_INTERACTIVE`), and stay parked when it
+  loses; under the reference executor seven more threads at a knee of eight, under the parallel
+  executor at 15 workers none (the stopped workers take the seats).
+- *Reported*: `GcStats`' `probes`, `probes_kept`, `probe_in_use`, `last_probe` and
+  `probes_passed`; `gc-log`'s `probe=… base_n=… base_threads=… base_live_words=… base_pause_ns=…
+  gain_permille=… outcome=…` and `probe_passed=1`; `RuntimeDiagnostics copyThreads`' twelfth field
+  `{ inUse. armed. ended. probes. passed }`. Nothing persists past the session.
+
+**What is read** (the plan the integrator approved, with `par-8` added before the first hold, so
+that each keep's size-matched truth comes from the same rounds): rung 10's three heaps under the
+build's default with the probe off and on (`default@off`, `default@probe`: the reference executor,
+the count-up's choice) and at 15 workers with the count-up (`par@off`, `par@probe`), beside
+`par-8`, `par-15` and `ref-15` in the same rounds (H1); rung 11's eight programs under
+`default@off` and `default@probe` (H2: S, T1 to T5, F1; H3, F, and H2's repeat skipped on the
+integrator's word, below). One binary for every condition,
+the measuring build of cc99a530; `@off` sets no variable, `@probe` sets `MANYTALK_GC_PROBE=1`.
+
+**Method.** WS-P9.1's definitions and WS-R1P.8's driver: the release machine (D39), under the
+measuring lock and the quiet-window protocol; each hold started after 60 s of readings below 5 %
+total CPU and a floor of ten readings; each cell's round of rung 10 over its conditions and every
+timed run of rung 11 bracketed by CPU readings and repeated once when read at 5 % or more; the
+`gc-log` runs after the timed runs in the same hold, unbracketed; five timed runs a cell (three for
+F) and three `gc-log` runs, so eight starts a cell and condition. The pause number, the share,
+question 5's check (within 10 % of the grid's best) and the counted samples are WS-P9.1's.
+
+| hold | what | ran (lock held) | its quiet start waited | rounds or runs: repeated / kept marked | readings |
+|---|---|---|---:|---|---|
+| H1 | G10: rung 10's three heaps, `default@off`, `default@probe`, `par@off`, `par@probe`, `par-8`, `par-15`, `ref-15` | 09:18:23 to 09:36:05 (17.7 min) | 50 min (the Mac in use, then WS-P9.2's check.sh holding the lock) | 15 rounds: 3 / 3 (kept: below a third) | 1.8 to 18.0 % |
+| H2 | G11: S, T1 to T5, F1 at `default@off` and `default@probe` | 09:38:42 to 10:01:05 (22.4 min) | 3 min | 75 runs: 42 / 37 (**disturbed**: more than a third) | 2.7 to 40.4 % |
+| H3, H2r | G11: F at both conditions; H2's repeat by the round's rule | **skipped** (the integrator, 2026-11-14 10:46): on rung 11 the probe cannot fire, so a reading would measure noise; H3's driver stopped in its pre-wait after 45 min, no lock taken | - | - | - |
+
+**The binaries**, each from a `git archive` of cc99a530 in a target directory of its own (SHA-256):
+the measuring build (`--features count-up-knobs`) `manytalk` d39b3c02…, its `gc-log` twin
+(`--features gc-log,count-up-knobs`) bec8629e…, the bench `gc_costs` (`--features
+count-up-knobs`) 8a8d3bf5…; the shipped build 8a4a710d…, whose bytes hold no probe name (the
+measuring build's hold it once) and whose `__TEXT,__text` is b7172b74…, byte for byte WS-R1P.8's
+shipped build's: **the shipped machine code is unchanged**; the image 459b2d5e…, WS-R1P.7's and
+WS-R1P.8's. Every condition runs the measuring build over that image and the archive's corpus.
+
+**The commands** (the holds' records; each takes `--manytalk <measuring build> --manytalk-log <its
+gc-log twin> --image <image> --corpus <corpus> --scratch <dir>`; `<T1 to T5>` WS-P8.0d's classes):
+
+```
+<gc_costs> --only ladder --grid g10 --conds default,par,par-8,par-15,ref-15 --knobs off,probe \
+    --runs 5 --log-runs 3                                                     # H1
+<gc_costs> --only ladder --grid g11 --programs T1,T2,T3,T4,T5,F1,S --classes <T1 to T5> \
+    --conds default --knobs off,probe --runs 5 --log-runs 3                   # H2
+```
+
+### Rung 10's three heaps, the probe off and on
+
+From hold H1 (15 rounds over the seven conditions: 3 repeated, 3 kept marked, below a third: kept
+by the round's rule; readings 1.8 to 18.0 %). WS-P9.1's definitions: the pause number is the most,
+over the three `gc-log` runs, of the loop's collections (the full collections between the setup's
+requested collection and the one after the loop), or of the collection requested after the loop
+where the loop has none (the 1 GiB churn under the reference executor); the time in pauses is the
+five timed runs' median over their median elapsed; the knees are the eight starts' (five timed,
+three `gc-log`). Every probe condition's starts read 0 collections passed for an open attempt (rung
+10 opens none), as the integrator expected.
+
+| heap | condition | loop collections | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, not counted: median (most) | threads (loop collections) | knees of the starts |
+|---|---|---:|---|---|---|---|---|---|---|---|
+| 128 MiB | default@off | 3 | 24.19 / 13.26 (the loop) | pass | 33.2 / 3179 | 1.04 % (0.79–1.85) | pass | 9.04 (14.41) | 4 ×3, 8 ×6 | 4 ×2, 8 ×5, 15 ×1 |
+| 128 MiB | default@probe | 3 | 13.25 / 13.15 (the loop) | pass | 30.2 / 3247 | 0.93 % (0.74–0.94) | pass | 9.38 (9.57) | 8 ×6, 15 ×3 | 8 ×7, 15 ×1 |
+| 128 MiB | ref-15 | 3 | 10.76 / 9.81 (the loop) | pass | 24.5 / 3165 | 0.77 % (0.73–0.79) | pass | 10.00 (10.35) | 15 ×9 | - |
+| 128 MiB | par@off | 9 | 14.11 / 9.62 (the loop) | pass | 85.4 / 3203 | 2.67 % (2.45–2.72) | pass | 7.22 (7.96) | 8 ×19, 14 ×1, 15 ×7 | 8 ×6, 15 ×2 |
+| 128 MiB | par@probe | 13 | 6.83 / 6.82 (the loop) | pass | 79.2 / 3214 | 2.47 % (2.34–2.57) | pass | 7.28 (7.43) | 15 ×39 | 8 ×8 |
+| 128 MiB | par-8 | 10 | 20.53 / 10.70 (the loop) | pass | 86.6 / 3234 | 2.68 % (2.50–2.74) | pass | 7.31 (18.94) | 8 ×29 | - |
+| 128 MiB | par-15 | 12 | 7.56 / 6.98 (the loop) | pass | 81.4 / 3179 | 2.56 % (2.43–2.60) | pass | 5.19 (5.43) | 15 ×37 | - |
+| 512 MiB | default@off | 1 | 30.49 / 30.34 (the loop) | pass | 30.0 / 3151 | 0.95 % (0.70–0.95) | pass | 30.24 (30.39) | 8 ×3 | 8 ×6, 15 ×2 |
+| 512 MiB | default@probe | 1 | 22.60 / 22.30 (the loop) | pass | 22.2 / 3134 | 0.71 % (0.68–0.71) | pass | 30.29 (30.33) | 15 ×3 | 8 ×7, 15 ×1 |
+| 512 MiB | ref-15 | 1 | 22.40 / 22.19 (the loop) | pass | 22.0 / 3167 | 0.69 % (0.69–0.70) | pass | 28.69 (29.15) | 15 ×3 | - |
+| 512 MiB | par@off | 3 | 29.96 / 29.82 (the loop) | pass | 88.8 / 3230 | 2.75 % (2.65–3.48) | pass | 25.67 (25.78) | 8 ×9 | 8 ×7, 15 ×1 |
+| 512 MiB | par@probe | 4 | 22.01 / 21.10 (the loop) | pass | 84.3 / 3188 | 2.64 % (2.02–2.68) | pass | 18.71 (22.34) | 15 ×11 | 8 ×7, 15 ×1 |
+| 512 MiB | par-8 | 3 | 29.93 / 29.69 (the loop) | pass | 88.8 / 3215 | 2.76 % (2.50–2.80) | pass | 26.11 (28.70) | 8 ×9 | - |
+| 512 MiB | par-15 | 4 | 21.38 / 21.30 (the loop) | pass | 85.2 / 3170 | 2.69 % (2.65–2.75) | pass | 18.30 (18.68) | 15 ×12 | - |
+| 1024 MiB | default@off | 0 | 64.05 / 63.68 (requested after the loop) | **fail** | 0.0 / 3191 | 0.00 % (0.00–0.00) | pass | 50.84 (50.84) | (after the loop) | 4 ×1, 8 ×6, 15 ×1 |
+| 1024 MiB | default@probe | 0 | 42.61 / 42.55 (requested after the loop) | pass | 0.0 / 3151 | 0.00 % (0.00–0.00) | pass | 34.73 (34.84) | (after the loop) | 8 ×7, 15 ×1 |
+| 1024 MiB | ref-15 | 0 | 41.72 / 41.66 (requested after the loop) | pass | 0.0 / 3167 | 0.00 % (0.00–0.00) | pass | 33.99 (34.01) | (after the loop) | - |
+| 1024 MiB | par@off | 2 | 57.14 / 56.44 (the loop) | **fail** | 114.6 / 3267 | 3.51 % (3.31–3.51) | pass | 50.14 (50.18) | 8 ×6 | 8 ×8 |
+| 1024 MiB | par@probe | 2 | 37.34 / 37.30 (the loop) | pass | 75.2 / 3244 | 2.32 % (2.31–2.36) | pass | 33.49 (62.26) | 15 ×6 | 8 ×8 |
+| 1024 MiB | par-8 | 2 | 56.84 / 56.79 (the loop) | **fail** | 57.0 / 3212 | 1.78 % (1.77–3.51) | pass | 50.47 (55.14) | 8 ×5 | - |
+| 1024 MiB | par-15 | 2 | 37.94 / 37.62 (the loop) | pass | 75.6 / 3241 | 2.33 % (1.92–2.35) | pass | 33.40 (33.43) | 15 ×6 | - |
+
+**Every start** (the eight of each cell and probe condition; the timed runs from `copyThreads`'
+twelfth field, the `gc-log` runs from their records; "the counted collection" is the pause
+number's: the loop's longest, or the one requested after the loop at 1 GiB under the reference
+executor, whose count is the count in use after the probe; for a timed start, which reports no
+collection apart, the count of the collection requested after its loop, `copyThreads`'
+`lastPlanned`, the count in use then):
+
+| heap | condition | knees of the 8 starts | probes: collection, sizes (MiB, probe / comparison), gains, outcomes | count at the counted collection (the 8 starts) |
+|---|---|---|---|---|
+| 128 MiB | default@off | 4 ×2, 8 ×5, 15 ×1 | none (off) | 4 ×2, 8 ×5, 15 ×1 |
+| 128 MiB | default@probe | 8 ×7, 15 ×1 | 7: n=3 ×7; 148–148 / 148–148; 0.854–0.890; back ×7 | 8 ×7, 15 ×1 |
+| 128 MiB | par@off | 8 ×6, 15 ×2 | none (off) | 8 ×6, 15 ×2 |
+| 128 MiB | par@probe | 8 ×8 | 8: n=3 ×1, 4 ×7; 148–148 / 65–136; 1.296–1.580; kept ×8 | 15 ×8 |
+| 512 MiB | default@off | 8 ×6, 15 ×2 | none (off) | 8 ×6, 15 ×2 |
+| 512 MiB | default@probe | 8 ×7, 15 ×1 | 7: n=3 ×7; 553–553 / 153–153; 1.511–1.657; kept ×7 | 15 ×8 |
+| 512 MiB | par@off | 8 ×7, 15 ×1 | none (off) | 8 ×7, 15 ×1 |
+| 512 MiB | par@probe | 8 ×7, 15 ×1 | 7: n=3 ×7; 242–297 / 121–143; 1.219–1.308; kept ×7 | 15 ×8 |
+| 1024 MiB | default@off | 4 ×1, 8 ×6, 15 ×1 | none (off) | 4 ×1, 8 ×6, 15 ×1 |
+| 1024 MiB | default@probe | 8 ×7, 15 ×1 | 7: n=2 ×7; 939–939 / 153–153; 1.038–1.088; back ×2, kept ×5 | 8 ×2, 15 ×6 |
+| 1024 MiB | par@off | 8 ×8 | none (off) | 8 ×8 |
+| 1024 MiB | par@probe | 8 ×8 | 8: n=3 ×8; 216–1094 / 108–221; 1.123–1.891; kept ×8 | 15 ×8 |
+
+So under the reference executor the probe kept 15 at 512 MiB in every start that probed, went back
+at 128 MiB in every one, and at 1 GiB kept 15 in five of seven; at 15 workers it kept 15 in every
+start at every heap. A start whose knee was already 15 made no probe (the cap).
+
+### Every keep against the size-matched truth (the integrator's ask)
+
+For each probe, the truth is the same collection's rate at 15 threads over its rate at eight,
+read in the same rounds: under the reference executor its **twins** — the same collection index
+of the same sample in `default@off`'s starts offered eight and in `ref-15`'s, which the steps
+clock places at the same words (E.7: collection n of a sample copies the same live words in every
+start) —; under the parallel executor, whose wall clock places collections differently from start
+to start, `par-8`'s and `par-15`'s full collections within 10 % of the probe's live words (25 %
+where none lies within 10 %). A keep is **real** where the truth is 1.05 or more, **flattered**
+where it is less; a probe that went back is **a false loss** where the truth is 1.05 or more. The
+truth on the comparison's collection beside it, and on the counted collection (the medians of the
+runs' maxima: `default@off`'s over `ref-15`'s, `par-8`'s over `par-15`'s):
+
+| heap | condition | probes: kept / back | the probe's gains | the truth on the probe's collection | on the comparison's | on the counted collection (the medians of the runs' maxima) | the verdicts |
+|---|---|---|---|---|---|---|---|
+| 128 MiB | default@probe | 0 / 7 | 0.854–0.890 | 1.348 (twins at n=3) | 1.373 (n=2) | 1.35 (`ref-15` / `default@off`) | a false loss ×7 |
+| 128 MiB | par@probe | 8 / 0 | 1.296–1.580 | 1.340 | 1.182–1.337 | 1.53 (`par-15` / `par-8`) | real ×8 |
+| 512 MiB | default@probe | 7 / 0 | 1.511–1.657 | 1.367 (twins at n=3) | 0.919 (n=1) | 1.37 | real ×7 |
+| 512 MiB | par@probe | 7 / 0 | 1.219–1.308 | 1.190–1.227 | 1.127–1.223 | 1.39 | real ×5, no size match ×2 |
+| 1024 MiB | default@probe | 5 / 2 | 1.038–1.088 | 1.002 (twins at n=2) | 0.932 (n=1) | 1.53 | flattered ×5; back ×2, right on its own collection, wrong on the counted one |
+| 1024 MiB | par@probe | 8 / 0 | 1.123–1.891 | 1.199–1.508 | 1.228–1.277 | 1.51 | real ×7, no size match ×1 |
+
+**The confound, read.** The rule compares one collection of each, and the readings show both of
+its faces:
+
+- **Flattered by size, at 1 GiB under the reference executor.** The probe is the growth's last
+  copy (n=2, 939 MiB), the comparison the growth's 153 MiB (n=1). On that collection 15 threads
+  are no faster than eight (its twins: 53.94 against 54.04 ms, 1.002), but the larger copy alone
+  is 7.1 % faster a word than the comparison at eight (2.277 against 2.126 words a ns; WS-R1P.8's
+  log read 5.7 %), so the probe's gains of 1.038 to 1.088 straddle `KNEE_GAIN`: kept in five of
+  seven starts, back in two, by the size effect rather than the threads. The keep happens to be
+  right for the counted collection (n=4, the one requested after the loop: 41.66 against 63.68
+  ms, 1.53), where 15 threads do scale; so the probe's outcome there is a coin toss whose winning
+  side is right.
+- **Deflated by position, at 128 MiB under the reference executor.** Both are loop collections of
+  the same 148 MiB, but the comparison is the loop's first (n=2), whose survivors are the setup's
+  compact copy, and the probe the second (n=3), whose survivors the churn has replaced and
+  scattered: at equal threads n=3 copies 1.54 times slower than n=2 (12.34 against 8.05 ms at
+  eight; 9.11 against 5.81 at 15). So the probe read 0.854 to 0.890 and went back in all seven
+  starts, where its own collection's twins read 1.348: **seven false losses**. The 128 MiB churn
+  passes both numbers either way (13.25 ms).
+- **Real** everywhere else: at 512 MiB under the reference executor the probe is the loop's
+  collection (n=3, 553 MiB, twins 1.367) and its gains of 1.511 to 1.657 hold size too (the
+  comparison's own twins read 0.919); at 15 workers, where the growth doubles from one collection to
+  the next (about 120 to 140 MiB to 240 to 300 MiB) and the probe is the growth's next copy, every
+  keep's truth is 1.19 to 1.51 at every heap.
+
+The size effect is this machine's and this sample's: a larger copy here is faster a word at eight
+threads, so a keep in the growth is flattered; a copy that slows with size (memory bandwidth, D.2)
+would deflate instead.
+
+### Question 5 with the probe on (D.4, D.6, D94)
+
+The choice's pause number against the grid's best, `par-15` and `ref-15` beside (within 10 %:
+WS-P9.1's check), on the most and on the median of the runs' maxima:
+
+| heap | condition | the pause number, ms (most) | against `par-15` | against `ref-15` | the median of the runs' maxima, ms | against `par-15` | against `ref-15` |
+|---|---|---|---|---|---|---|---|
+| 128 MiB | default@off | 24.19 | **no** (3.20) | **no** (2.25) | 13.26 | **no** (1.90) | **no** (1.35) |
+| 128 MiB | default@probe | 13.25 | **no** (1.75) | **no** (1.23) | 13.15 | **no** (1.88) | **no** (1.34) |
+| 128 MiB | par@off | 14.11 | **no** (1.87) | **no** (1.31) | 9.62 | **no** (1.38) | yes (0.98) |
+| 128 MiB | par@probe | 6.83 | yes (0.90) | yes (0.63) | 6.82 | yes (0.98) | yes (0.69) |
+| 512 MiB | default@off | 30.49 | **no** (1.43) | **no** (1.36) | 30.34 | **no** (1.42) | **no** (1.37) |
+| 512 MiB | default@probe | 22.60 | yes (1.06) | yes (1.01) | 22.30 | yes (1.05) | yes (1.00) |
+| 512 MiB | par@off | 29.96 | **no** (1.40) | **no** (1.34) | 29.82 | **no** (1.40) | **no** (1.34) |
+| 512 MiB | par@probe | 22.01 | yes (1.03) | yes (0.98) | 21.10 | yes (0.99) | yes (0.95) |
+| 1024 MiB | default@off | 64.05 | **no** (1.69) | **no** (1.54) | 63.68 | **no** (1.69) | **no** (1.53) |
+| 1024 MiB | default@probe | 42.61 | **no** (1.12) | yes (1.02) | 42.55 | **no** (1.13) | yes (1.02) |
+| 1024 MiB | par@off | 57.14 | **no** (1.51) | **no** (1.37) | 56.44 | **no** (1.50) | **no** (1.35) |
+| 1024 MiB | par@probe | 37.34 | yes (0.98) | yes (0.90) | 37.30 | yes (0.99) | yes (0.90) |
+
+With the probe on, every choice at 15 workers lies within 10 % of `par-15`, and under the
+reference executor within 10 % of `ref-15` at 512 MiB (1.01) and 1 GiB (1.02) but not at 128 MiB
+(1.23 on the most, 1.34 on the median of the maxima: the seven false losses), where the probe off
+read 1.36 to 1.54 times `ref-15` and 1.34 to 1.87 times `par-15` at every heap.
+
+**The 1 GiB churn against D92's 50 ms**:
+
+- **The build's default with the probe on: 42.61 ms, a pass** on the pause number, where the
+  probe off reads 64.05 ms (a fail) and `ref-15` 41.72 ms. All three `gc-log` starts kept 15; but
+  over the eight starts the count at the counted collection was 15 in six (five keeps and one knee
+  of 15) and eight in two (the probes that went back), and those two copy it at eight as the probe
+  off does (64.05 ms there): **a pass in six of eight starts, a fail in two**. The keep is a coin
+  toss of the size effect, and its winning side is right.
+- **At 15 workers with the probe on: 37.34 ms, a pass**, every start kept 15 (real keeps), where
+  the probe off reads 57.14 ms and `par-8` 56.84 ms (fails) and `par-15` 37.94 ms.
+
+### Rung 11's eight programs: no probe can fire, and none did
+
+Rung 11's heaps stay below 64 MiB, so the observer compares none of their collections (WS-P9.1)
+and the probe, which considers only those, cannot fire. Hold H2 read it directly: **660
+collections per condition in its `gc-log` runs, 0 observed, 0 probes, 0 passed**, the offered
+threads following each start's knee as with the probe off. **The numbers below are disturbed**:
+the Mac was in the owner's use, H2 kept 37 of its 75 timed runs marked (42 repeated; readings 2.7
+to 40.4 %), more than the third WS-P8.2's repeat rule allows, and its repeat H2r and hold H3 (F)
+were **skipped on the integrator's word** (2026-11-14): a timed reading of F or a cleaner S would
+only measure the noise between two runs of the same collector. **F is not read under the probe**,
+for that reason. Every program passes both numbers under both conditions.
+
+**The one known failure** (accepted by the integrator as documented): under `MANYTALK_GC_PROBE=1`
+the suite S reads 1 727 passed and 1 failed in every start, the failure
+`InspectorPrimitivesTest>>testCopyThreadsReportTheCountThePlacementAndTheObserver`'s "Expected
+11 but was 12": the test pins `copyThreads`' eleven fields of the shipped record, and the variable
+adds the probe's twelfth. Nothing of the collector differs; the corpus and the shipped image are
+unchanged, and check.sh, which runs the shipped build, stays green.
+
+| program | condition | collections (`gc-log`, median) | longest pause, ms: most / median of the runs' maxima | 50 ms | time in pauses, ms | elapsed − base, ms | share | 5 % | offered threads (`gc-log`) | the runs |
+|---|---|---:|---|---|---:|---:|---:|---|---|---|
+| S | default@off | 180 | 2.77 / 2.19 | pass | 164.0 | 27849.7 | 0.59 % | pass | 8 ×360, 15 ×180 | 1728 passed ×5 |
+| S | default@probe | 180 | 2.51 / 2.17 | pass | 163.2 | 27854.4 | 0.59 % | pass | 4 ×180, 8 ×360 | 1727 passed, 1 known failure ×5 |
+| T1 | default@off | 16 | 1.29 / 1.29 | pass | 15.5 | 9821.3 | 0.16 % | pass | 8 ×16, 15 ×32 | status 0 ×5 |
+| T1 | default@probe | 16 | 1.30 / 1.30 | pass | 15.5 | 9858.8 | 0.16 % | pass | 8 ×48 | status 0 ×5 |
+| T2 | default@off | 11 | 1.49 / 1.46 | pass | 12.1 | 4702.8 | 0.26 % | pass | 4 ×11, 8 ×22 | status 0 ×5 |
+| T2 | default@probe | 11 | 1.46 / 1.44 | pass | 14.4 | 4707.3 | 0.31 % | pass | 4 ×22, 8 ×11 | status 0 ×5 |
+| T3 | default@off | 7 | 1.30 / 1.19 | pass | 7.0 | 1683.0 | 0.41 % | pass | 8 ×14, 15 ×7 | status 0 ×5 |
+| T3 | default@probe | 7 | 1.24 / 1.22 | pass | 6.8 | 1678.3 | 0.41 % | pass | 8 ×14, 15 ×7 | status 0 ×5 |
+| T4 | default@off | 3 | 1.71 / 1.44 | pass | 3.4 | 1618.6 | 0.21 % | pass | 4 ×3, 8 ×6 | status 0 ×5 |
+| T4 | default@probe | 3 | 1.50 / 1.26 | pass | 3.3 | 1605.1 | 0.20 % | pass | 4 ×3, 15 ×6 | status 0 ×5 |
+| T5 | default@off | 2 | 10.09 / 1.46 | pass | 2.7 | 1229.3 | 0.22 % | pass | 4 ×2, 8 ×4 | status 0 ×5 |
+| T5 | default@probe | 2 | 1.42 / 1.29 | pass | 2.3 | 1232.6 | 0.19 % | pass | 8 ×4, 15 ×2 | status 0 ×5 |
+| F1 | default@off | 1 | 1.40 / 1.37 | pass | 1.4 | 595.6 | 0.23 % | pass | 8 ×2, 15 ×1 | status 0 ×5 |
+| F1 | default@probe | 1 | 1.37 / 1.36 | pass | 1.4 | 602.5 | 0.23 % | pass | 8 ×3 | status 0 ×5 |
+
+### What WS-P9.2 must read on x86-64
+
+The owner's Linux and Windows machines (Sunday 2026-11-15): the measuring build of cc99a530 from
+a `git archive` — `manytalk` with `--features count-up-knobs`, its twin with `--features
+gc-log,count-up-knobs`, `gc_costs` with `--features count-up-knobs` —; nothing in the probe is
+platform-specific, and its Windows arms are linted by check.sh (`--all-features` for both Windows
+targets). The same grid as H1 with the machine's counts: `--grid g10 --conds
+default,par,par-8,par-15,ref-15 --knobs off,probe`, beside the cap's own (`par-63`, or the
+machine's best of the grid). On a Threadripper the count-up's steps are 2, 4, 8, 16, 32 and 63, so
+from a knee of eight a session may probe up to three times (16, 32, 63), one collection each;
+under the parallel executor at the default 63 workers a step takes the stopped workers' seats and
+no copy thread is made, under the reference executor up to 62 copy threads are made after the
+comparison's round, pinned in the count-up's order around the start thread.
+
+**The question there** (the integrator's): whether a flattered keep can choose a count that is
+really slower. The readings would need to show, for every keep and every going back, the probe's
+gain beside the truth on its own collection (its twins under the reference executor; `par-8`,
+`par-16`, `par-32` and `par-63` at the probe's size under the parallel one, the same rounds) and on
+the counted collections after it. A keep is harmful only where the truth on the steady-state
+collections, the counted ones, is below 1.0 — the step really slower there, as D.2 expects past
+about 15 to 30 copying threads on Linux's memory —; a keep whose truth on its own collection is
+below 1.05 but whose counted collections scale (the 1 GiB churn here) is flattered and harmless.
+Here a larger copy is faster a word, which flatters a keep in the growth; a copy that slows with
+size (bandwidth) would deflate a probe in the growth instead, and the loop's position effect (the
+first loop collection 1.5 times faster than the next here) may differ there.
+
+### What this does and does not say
+
+It says, for the measuring build of cc99a530 on the release machine and these samples only: where
+the probe fires and what it keeps; how each keep and each going back compares with the same
+collection's truth at eight and at 15 threads; what the count in use is at each start's counted
+collection; that the 1 GiB churn passes 50 ms with the probe on under both executors on the pause
+number, in six of eight starts under the reference executor and in all eight at 15 workers; and
+that rung 11 makes no probe.
+
+It does not say:
+
+- **That the rule is sound beyond these samples.** One collection of each decides; the readings
+  show it flattered by size in a growth (the 1 GiB churn under the reference executor: kept on a
+  collection where 15 threads gain nothing, right only because the collections after it scale)
+  and deflated by position in a loop (the 128 MiB churn: back on a collection where 15 threads
+  gain 35 %, its comparison 1.5 times faster at equal threads by its place in the loop).
+- **Anything of the x86-64 machines**: WS-P9.2's, where more threads can be slower (D.2).
+- **Why the loop's first collection copies faster than its next ones**: an observation, not
+  root-caused (D75); the survivors' layout is the likely reason (the setup's compact copy against
+  the churn's scattered replacements).
+- **A verdict**: whether a probe ships, and on which rule, is the owner's (D108).
+
 ## Commands
 
 ```

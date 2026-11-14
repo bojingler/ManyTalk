@@ -90,6 +90,12 @@
 //! persists. The mismatch flag is at least 4 of the last 8 observed collections past
 //! [`OBSERVER_FACTOR`], 2.5 times, the release machine's reading (WS-P9.1); a count chosen too
 //! low reads as on time, which only the grids of WS-P9.1 and WS-P9.2 see.
+//!
+//! **The probe, measuring build only** (the owner's decision D108; slice WS-R1P.9; `GcProbe`):
+//! in the measuring build `count-up-knobs` under `MANYTALK_GC_PROBE=1` the observed collections
+//! try the count-up's next step and keep it where it copies at least [`KNEE_GAIN`] faster per
+//! live word — D.5's observation-only rule set aside for that check alone; the shipped build
+//! compiles none of it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1328,6 +1334,394 @@ pub(crate) fn observe(
     })
 }
 
+/// **The probe's switch** (the owner's decision D108, 2026-11-14; slice WS-R1P.9; ADR-032 D.5's
+/// paragraph "measuring build only, D108"; the measuring feature `count-up-knobs`, never
+/// shipped): `MANYTALK_GC_PROBE=1` has a session's heap try more copy threads than the
+/// count-up's knee on the collections the observer compares ([`GcProbe`]); `0` or unset, none:
+/// the heap copies as the shipped build does. Read once per heap, when it is made; a malformed
+/// value stops the start, as the count-up's knobs' do.
+#[cfg(any(test, feature = "count-up-knobs"))]
+pub const PROBE_KNOB: &str = "MANYTALK_GC_PROBE";
+
+/// The probe knob's value read: `0` or `1`.
+#[cfg(any(test, feature = "count-up-knobs"))]
+fn parse_probe(text: &str) -> Result<bool, String> {
+    match text.trim() {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!("{PROBE_KNOB} is 0 or 1, not {text:?}")),
+    }
+}
+
+/// Whether a heap made now probes ([`PROBE_KNOB`], D108): the measuring build alone reads it.
+#[cfg(feature = "count-up-knobs")]
+pub(crate) fn probe_on() -> bool {
+    std::env::var_os(PROBE_KNOB).is_some_and(|text| {
+        parse_probe(&text.to_string_lossy()).unwrap_or_else(|error| panic!("{error}"))
+    })
+}
+
+/// The count-up's next step above `k` under the cap `cap` (D.4's steps as
+/// [`CountUpPlan::for_machine`] makes them: doubling from two, the cap last — 2, 4, 8, 15 on the
+/// release machine): `None` at the cap or past it. The probe's next count (D108).
+#[cfg(any(test, feature = "count-up-knobs"))]
+pub fn next_step(k: usize, cap: usize) -> Option<usize> {
+    if k >= cap {
+        return None;
+    }
+    let mut step = 2;
+    while step <= k && step < cap {
+        step *= 2;
+    }
+    Some(step.min(cap))
+}
+
+/// How a probe ended (D108): [`GcProbe`]'s rule.
+#[cfg(any(test, feature = "count-up-knobs"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    /// It copied at least [`KNEE_GAIN`] faster per live word than the comparison: its count is
+    /// the count in use from then on, and the next step is tried in the same way.
+    Kept,
+    /// It did not: the count in use stays, and the probe stops for the session.
+    Back,
+    /// It could not be compared — its copy fell below [`OBSERVED_LIVE_WORDS`] live, or fewer
+    /// threads than its count took their seats (a copy thread the system refused) —: read as
+    /// [`Back`](Self::Back), so that a probe never takes more than its one collection.
+    Void,
+}
+
+#[cfg(any(test, feature = "count-up-knobs"))]
+impl ProbeOutcome {
+    /// The outcome's name, for the diagnostics and `gc-log`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ProbeOutcome::Kept => "kept",
+            ProbeOutcome::Back => "back",
+            ProbeOutcome::Void => "void",
+        }
+    }
+}
+
+/// One probe (D108): the collection that copied at the next step and the comparison it was read
+/// against, the last observed collection at the count in use.
+#[cfg(any(test, feature = "count-up-knobs"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProbeReading {
+    /// The probe's place among the heap's collections, 0 the first (`gc-log`'s `n=` in a session
+    /// whose one heap collects).
+    pub collection: u64,
+    /// The threads it was offered, the leader included: the step.
+    pub threads: u32,
+    /// The threads that copied an object.
+    pub joined: u32,
+    /// Its live words, exactly (C.3).
+    pub live_words: u64,
+    /// Its pause in nanoseconds, as `GcStats::last_pause` reads it.
+    pub nanos: u64,
+    /// The comparison's place among the heap's collections.
+    pub base_collection: u64,
+    /// The threads the comparison was offered: the count in use.
+    pub base_threads: u32,
+    /// The comparison's live words.
+    pub base_live_words: u64,
+    /// The comparison's pause in nanoseconds.
+    pub base_nanos: u64,
+    /// The probe's rate — live words copied per nanosecond of pause — over the comparison's, per
+    /// mille: at least 1 050 is a gain of [`KNEE_GAIN`]; 0 for a [`ProbeOutcome::Void`].
+    pub gain_permille: u32,
+    /// What became of it.
+    pub outcome: ProbeOutcome,
+}
+
+/// One observed collection as the probe keeps it for a comparison.
+#[cfg(any(test, feature = "count-up-knobs"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Seen {
+    collection: u64,
+    threads: u32,
+    live_words: u64,
+    nanos: u64,
+}
+
+#[cfg(any(test, feature = "count-up-knobs"))]
+impl Seen {
+    /// Live words copied per nanosecond of pause.
+    fn rate(&self) -> f64 {
+        self.live_words as f64 / self.nanos.max(1) as f64
+    }
+}
+
+/// What one collection tells the probe ([`GcProbe::after`]).
+#[cfg(any(test, feature = "count-up-knobs"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ProbeInput {
+    /// Why it ran.
+    pub(crate) cause: Cause,
+    /// The live words of the collection before it, L, from which its count was chosen (D.4).
+    pub(crate) prev_live: usize,
+    /// The threads it was offered, the leader included.
+    pub(crate) offered: usize,
+    /// The threads that copied an object.
+    pub(crate) joined: usize,
+    /// Its live words.
+    pub(crate) live: usize,
+    /// Its pause.
+    pub(crate) pause: Duration,
+    /// Whether the observer compared it (D.5, [`observe`]): full, [`OBSERVED_LIVE_WORDS`] live
+    /// or more, a count-up with a step to compare with.
+    pub(crate) observed: bool,
+    /// The count-up's cap (D.6: the cores available less one).
+    pub(crate) cap: usize,
+    /// Its place among the heap's collections, 0 the first.
+    pub(crate) collection: u64,
+    /// Whether its from-space held an open attempt's chunk not discarded (ADR-020 A.5; the
+    /// integrator's addition of 2026-11-14): the chunks whose objects the copy places through
+    /// their label's shared chunk word (ADR-032 A.4), its contention apart from the machine's
+    /// scaling.
+    pub(crate) labelled: bool,
+}
+
+/// **More threads tried on real collections, as a last check** (the owner's decision D108,
+/// 2026-11-14: "Please try more threads on real collections as you suggest as a last check. Then
+/// we leave it as it is and refer to  --gc-threads."; slice WS-R1P.9; ADR-032 D.5's paragraph
+/// "measuring build only, D108", which sets D.5's observation-only rule aside for this check
+/// alone). In the measuring build `count-up-knobs` under [`PROBE_KNOB`]; the shipped build
+/// compiles none of it.
+///
+/// - **What it considers**: the collections the observer compares (`observe`, D.5): full
+///   collections whose copy is [`OBSERVED_LIVE_WORDS`] (64 MiB) live or more, under a count-up
+///   that read a step. So never a requested collection, an image's save or the count-up's own
+///   copies; never under `--gc-threads` or `MANYTALK_GC_THREADS` (no count-up runs), under the
+///   reference executor with a Level 0 form (one thread, no count-up) or where the count-up fell
+///   back to D.6's count (no step read).
+/// - **Upward only** (the owner: "try more threads"): the first observed collection at the count
+///   in use — the knee `k` — is the **comparison**, and arms the probe at the count-up's next
+///   step ([`next_step`]: 8 → 15 on the release machine), capped at the count-up's cap. The next
+///   full collection whose L — the last copy's live words, from which every collection's count
+///   is chosen (D.4) — is 64 MiB or more copies at that step: the **probe**. It is kept when its
+///   rate, live words copied per nanosecond of pause, passes the comparison's by at least
+///   [`KNEE_GAIN`] (5 %, the count-up's own rule): its count is then the count in use and its
+///   reading the next comparison, and the step after it is tried in the same way, until the
+///   cap. Otherwise the count stays `k` and the probe stops for the session
+///   ([`ProbeOutcome::Back`]; a probe that cannot be compared is [`ProbeOutcome::Void`], read
+///   the same way). An observed collection at the count in use between the two (none on rung 10)
+///   becomes the comparison in its place: the comparison is always the last observed collection
+///   at the count in use.
+/// - **V₀'s rule stays** (D.4): a collection's count is min(the count, ⌊L ÷ V₀⌋), the probe's
+///   too; a collection where that rule leaves the step no more threads than the count in use is
+///   no probe (the probe waits for a larger L).
+/// - **No probe in an open attempt's collection** (the integrator's addition of 2026-11-14): a
+///   full collection whose from-space holds an open attempt's chunk not discarded — the chunk
+///   table's label index not empty when the world stopped, the chunks the copy places through
+///   their label's shared chunk word (ADR-032 A.4), whose contention made G.2's single-attempt
+///   graph slower at 15 threads than at eight (153 against 381 ms) — is neither a probe nor a
+///   comparison: it copies at the count in use, nothing is kept or lost, and an armed probe
+///   waits for the next observed collection ([`passed`](Self::passed) counts them). Exact for
+///   what the copy can meet: whether such a chunk's objects survive is known only after the
+///   copy, and its count is chosen before, so a collection whose labelled objects all died is
+///   passed over too.
+/// - **The cost of a losing probe**: one collection, once a session, copied at the step's count
+///   instead of `k`; its threads beyond the count in use are made after the comparison's round,
+///   never inside a pause, and stay parked. A probe kept on a collection it flattered (a
+///   comparison of another size, D.5's confound) keeps its count for every collection after it:
+///   that is the reading's question, not a cost the rule bounds.
+/// - **Reported**: [`GcStats`]' `probes`, `probes_kept`, `probe_in_use`, `last_probe` and
+///   `probes_passed`, `gc-log`'s probe fields and `RuntimeDiagnostics copyThreads`' twelfth
+///   field (whose eleven-field pin in `InspectorPrimitivesTest` then fails, the one known failure
+///   of the suite under the variable); nothing persists past the session.
+///
+/// **The release machine's readings** (slice WS-R1P.9, 2026-11-14; `benches/RESULTS.md`, "More
+/// threads tried on real collections on the release machine"): rung 10's 1 GiB churn passes D92's
+/// 50 ms with the probe on, 42.61 ms under the reference executor (six of eight starts copying its
+/// counted collection at 15) and 37.34 ms at 15 workers, against 64.05 and 57.14 ms without. The
+/// one-collection comparison is confounded both ways there: at 1 GiB under the reference executor
+/// the probe is the growth's largest copy, on which 15 threads gain nothing while its size alone
+/// gains 7.1 % a word, so its keep is flattered, a coin toss whose winning side is right (the
+/// collections after it are 1.53 times faster at 15); at 128 MiB the probe is the loop's second
+/// collection, 1.54 times slower than its first at equal threads, so it goes back where 15 threads
+/// gain 35 %. At 15 workers every keep is real. Rung 11 makes no probe (no observed collection).
+#[cfg(any(test, feature = "count-up-knobs"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GcProbe {
+    /// Whether the heap probes at all ([`PROBE_KNOB`]).
+    on: bool,
+    /// The count in use once a probe was kept; `None`: the knee.
+    in_use: Option<usize>,
+    /// The step the next eligible full collection probes.
+    armed: Option<usize>,
+    /// The comparison: the last observed collection at the count in use.
+    base: Option<Seen>,
+    /// Whether the probe has ended for the session: a probe not kept, or the cap reached.
+    ended: bool,
+    /// Every probe, in order.
+    readings: Vec<ProbeReading>,
+    /// The observed collections passed over for an open attempt's chunks.
+    passed: u64,
+}
+
+#[cfg(any(test, feature = "count-up-knobs"))]
+impl GcProbe {
+    /// A heap's probe, switched on or off.
+    pub fn new(on: bool) -> GcProbe {
+        GcProbe {
+            on,
+            ..GcProbe::default()
+        }
+    }
+
+    /// Whether it is switched on.
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// The count in use for a heap whose knee is `knee`: the knee until a probe is kept.
+    pub fn in_use(&self, knee: usize) -> usize {
+        self.in_use.unwrap_or(knee)
+    }
+
+    /// The step the next eligible full collection probes, if one is armed.
+    pub fn armed(&self) -> Option<usize> {
+        self.armed
+    }
+
+    /// Whether the probe has ended for the session.
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Every probe so far, in order.
+    pub fn readings(&self) -> &[ProbeReading] {
+        &self.readings
+    }
+
+    /// The observed collections it passed over, neither probe nor comparison, because their
+    /// from-space held an open attempt's chunk.
+    pub fn passed(&self) -> u64 {
+        self.passed
+    }
+
+    /// The step a collection for `cause`, the last copy's live words `live`, probes — `None`
+    /// for every other collection: a full one, L at least [`OBSERVED_LIVE_WORDS`], no open
+    /// attempt's chunk in its from-space (`labelled`), a step armed, and V₀'s rule leaving the
+    /// step more threads than the count in use.
+    pub(crate) fn probing(
+        &self,
+        cause: Cause,
+        knee: usize,
+        break_even: usize,
+        live: usize,
+        labelled: bool,
+    ) -> Option<usize> {
+        let step = self.armed?;
+        (self.on && cause == Cause::Full && live >= OBSERVED_LIVE_WORDS && !labelled)
+            .then_some(step)
+            .filter(|&step| {
+                per_collection_threads(step, break_even, live)
+                    > per_collection_threads(self.in_use(knee), break_even, live)
+            })
+    }
+
+    /// The count a collection for `cause` is chosen from, before V₀'s rule (D.4): the probe's step
+    /// where it probes, the count in use otherwise.
+    pub(crate) fn count_for(
+        &self,
+        cause: Cause,
+        knee: usize,
+        break_even: usize,
+        live: usize,
+        labelled: bool,
+    ) -> usize {
+        self.probing(cause, knee, break_even, live, labelled)
+            .unwrap_or_else(|| self.in_use(knee))
+    }
+
+    /// The threads the next full collection probes with, V₀'s rule applied, when it will probe
+    /// (the last copy's live words `live`, no open attempt's chunk then): the threads the heap
+    /// makes ahead, after the round.
+    pub(crate) fn wanted(&self, knee: usize, break_even: usize, live: usize) -> Option<usize> {
+        self.probing(Cause::Full, knee, break_even, live, false)
+            .map(|step| per_collection_threads(step, break_even, live))
+    }
+
+    /// After a collection (D108's rule, the type's documentation): the probe's reading when the
+    /// collection was one, `None` otherwise.
+    pub(crate) fn after(
+        &mut self,
+        knee: usize,
+        break_even: usize,
+        seen: ProbeInput,
+    ) -> Option<ProbeReading> {
+        if !self.on || self.ended {
+            return None;
+        }
+        if seen.labelled {
+            // An open attempt's collection: neither probe nor comparison; an armed probe waits.
+            self.passed += u64::from(seen.observed);
+            return None;
+        }
+        let this = Seen {
+            collection: seen.collection,
+            threads: u32::try_from(seen.offered).unwrap_or(u32::MAX),
+            live_words: seen.live as u64,
+            nanos: u64::try_from(seen.pause.as_nanos()).unwrap_or(u64::MAX),
+        };
+        if let Some(step) = self.probing(seen.cause, knee, break_even, seen.prev_live, false) {
+            let base = self.base.expect("a probe is armed by its comparison");
+            let intended = per_collection_threads(step, break_even, seen.prev_live);
+            let comparable = seen.observed && seen.offered >= intended;
+            let outcome = if !comparable {
+                ProbeOutcome::Void
+            } else if this.rate() >= base.rate() * (1.0 + KNEE_GAIN) {
+                ProbeOutcome::Kept
+            } else {
+                ProbeOutcome::Back
+            };
+            let gain_permille = if comparable {
+                (this.rate() / base.rate() * 1000.0)
+                    .round()
+                    .min(u32::MAX as f64) as u32
+            } else {
+                0
+            };
+            let reading = ProbeReading {
+                collection: this.collection,
+                threads: this.threads,
+                joined: u32::try_from(seen.joined).unwrap_or(u32::MAX),
+                live_words: this.live_words,
+                nanos: this.nanos,
+                base_collection: base.collection,
+                base_threads: base.threads,
+                base_live_words: base.live_words,
+                base_nanos: base.nanos,
+                gain_permille,
+                outcome,
+            };
+            self.readings.push(reading);
+            self.armed = None;
+            if outcome == ProbeOutcome::Kept {
+                self.in_use = Some(step);
+                self.base = Some(this);
+                self.armed = next_step(step, seen.cap);
+                self.ended = self.armed.is_none();
+            } else {
+                self.ended = true;
+            }
+            return Some(reading);
+        }
+        if seen.observed {
+            // The last observed collection at the count in use is the comparison; the first one
+            // arms the next step (none at the cap: nothing to try).
+            self.base = Some(this);
+            if self.armed.is_none() {
+                self.armed = next_step(self.in_use(knee), seen.cap);
+                self.ended = self.armed.is_none();
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2190,6 +2584,376 @@ mod tests {
                 graph.words
             );
             assert!(graph.built > Duration::ZERO);
+        }
+    }
+
+    /// The probe's synthetic collections (D108; slice WS-R1P.9): the release machine's rung 10
+    /// as a heap whose copy takes `ns_per_word` at the knee's eight threads and `faster` times
+    /// less at the next step, V₀ 143 KiB, the count-up's cap 15.
+    mod probe {
+        use super::*;
+
+        const V0: usize = (143 << 10) / 8;
+        const KNEE: usize = 8;
+        const CAP: usize = 15;
+        /// 160 MiB live, past the observer's 64 MiB.
+        const LIVE: usize = 20 << 20;
+
+        /// A collection of `live` words after one of `prev_live`, offered `offered` threads, at
+        /// `ns_per_word`, the `n`th of the heap.
+        fn seen(
+            cause: Cause,
+            prev_live: usize,
+            live: usize,
+            offered: usize,
+            ns_per_word: f64,
+            n: u64,
+        ) -> ProbeInput {
+            ProbeInput {
+                cause,
+                prev_live,
+                offered,
+                joined: offered,
+                live,
+                pause: Duration::from_nanos((live as f64 * ns_per_word) as u64),
+                observed: cause == Cause::Full && live >= OBSERVED_LIVE_WORDS,
+                cap: CAP,
+                collection: n,
+                labelled: false,
+            }
+        }
+
+        /// Runs `n` collections of a heap that stays at `live` words through `probe`, each copy at
+        /// the threads the probe chooses taking 0.5 ns a word at eight and `at15` at fifteen
+        /// threads; answers the threads each was offered.
+        fn run(probe: &mut GcProbe, causes: &[Cause], live: usize, at15: f64) -> Vec<usize> {
+            let mut prev = 3 << 20;
+            let mut offered = Vec::new();
+            for (n, &cause) in causes.iter().enumerate() {
+                let k =
+                    per_collection_threads(probe.count_for(cause, KNEE, V0, prev, false), V0, prev);
+                let ns = if k >= CAP { at15 } else { 0.5 };
+                probe.after(KNEE, V0, seen(cause, prev, live, k, ns, n as u64));
+                offered.push(k);
+                prev = live;
+            }
+            offered
+        }
+
+        #[test]
+        fn the_knob_reads_zero_or_one() {
+            assert_eq!(parse_probe("0"), Ok(false));
+            assert_eq!(parse_probe(" 1\n"), Ok(true));
+            for bad in ["2", "yes", "", "-1"] {
+                let error = parse_probe(bad).unwrap_err();
+                assert!(error.contains(PROBE_KNOB), "{error}");
+            }
+        }
+
+        /// The probe's next count is the count-up's next step, as `for_machine` makes the steps.
+        #[test]
+        fn the_next_count_is_the_count_ups_next_step() {
+            assert_eq!(next_step(8, 15), Some(15));
+            assert_eq!(next_step(4, 15), Some(8));
+            assert_eq!(next_step(15, 15), None);
+            assert_eq!(next_step(1, 15), Some(2));
+            assert_eq!(next_step(16, 63), Some(32));
+            assert_eq!(next_step(32, 63), Some(63));
+            for cap in 1..=70 {
+                let steps = CountUpPlan::for_machine(cap, None).steps;
+                for k in 1..=cap + 1 {
+                    assert_eq!(
+                        next_step(k, cap),
+                        steps.iter().copied().find(|&s| s > k),
+                        "{k} under {cap}"
+                    );
+                }
+            }
+        }
+
+        /// A probe that wins is kept: the first observed collection at the knee is the comparison
+        /// and arms the step of 15; the next full collection copies at 15, 25 % faster a word, and
+        /// 15 is the count in use for every collection after it, requested ones too; the cap ends
+        /// the probe.
+        #[test]
+        fn a_probe_that_wins_is_kept() {
+            let mut probe = GcProbe::new(true);
+            use Cause::{Full, Requested};
+            let offered = run(&mut probe, &[Full, Full, Requested, Full], LIVE, 0.4);
+            assert_eq!(offered, vec![8, 15, 15, 15]);
+            assert_eq!(probe.in_use(KNEE), 15);
+            assert!(probe.ended() && probe.armed().is_none());
+            let r = probe.readings();
+            assert_eq!(r.len(), 1, "{r:?}");
+            assert_eq!(r[0].outcome, ProbeOutcome::Kept);
+            assert_eq!((r[0].collection, r[0].base_collection), (1, 0));
+            assert_eq!((r[0].threads, r[0].base_threads), (15, 8));
+            assert_eq!(r[0].gain_permille, 1250);
+            assert_eq!(r[0].live_words, LIVE as u64);
+        }
+
+        /// A probe that loses goes back: 15 threads only 3 % faster than eight (less than the
+        /// count-up's 5 %), the count goes back to eight and the probe stops for the session —
+        /// later collections at eight, however they would read.
+        #[test]
+        fn a_probe_that_loses_goes_back() {
+            let mut probe = GcProbe::new(true);
+            let offered = run(&mut probe, &[Cause::Full; 6], LIVE, 0.5 / 1.03);
+            assert_eq!(offered, vec![8, 15, 8, 8, 8, 8]);
+            assert_eq!(probe.in_use(KNEE), 8);
+            assert!(probe.ended());
+            let r = probe.readings();
+            assert_eq!(r.len(), 1);
+            assert_eq!(
+                (r[0].outcome, r[0].gain_permille),
+                (ProbeOutcome::Back, 1030)
+            );
+            // A gain of exactly 5 % is kept, the count-up's rule (`>=`).
+            let mut edge = GcProbe::new(true);
+            run(&mut edge, &[Cause::Full; 2], LIVE, 0.5 / 1.05);
+            assert_eq!(edge.readings()[0].outcome, ProbeOutcome::Kept);
+            // Slower at 15 than at eight: back too.
+            let mut slower = GcProbe::new(true);
+            run(&mut slower, &[Cause::Full; 3], LIVE, 0.6);
+            assert_eq!(slower.readings()[0].outcome, ProbeOutcome::Back);
+            assert_eq!(slower.in_use(KNEE), 8);
+        }
+
+        /// The cap: from a knee of four the probe tries 8 and then 15 and stops there; from a knee
+        /// at the cap it tries nothing; a Threadripper's 16 tries 32 and then 63.
+        #[test]
+        fn the_probe_climbs_to_the_cap_and_stops() {
+            let mut probe = GcProbe::new(true);
+            let mut prev = LIVE;
+            let mut ns = 1.0;
+            for n in 0..5 {
+                let k = per_collection_threads(
+                    probe.count_for(Cause::Full, 4, V0, prev, false),
+                    V0,
+                    prev,
+                );
+                probe.after(4, V0, seen(Cause::Full, prev, LIVE, k, ns, n));
+                ns *= 0.8;
+                prev = LIVE;
+            }
+            let steps: Vec<(u32, u32, ProbeOutcome)> = probe
+                .readings()
+                .iter()
+                .map(|r| (r.base_threads, r.threads, r.outcome))
+                .collect();
+            assert_eq!(
+                steps,
+                vec![(4, 8, ProbeOutcome::Kept), (8, 15, ProbeOutcome::Kept)]
+            );
+            assert_eq!(probe.in_use(4), CAP);
+            assert!(probe.ended());
+            // The knee at the cap: nothing to try.
+            let mut capped = GcProbe::new(true);
+            capped.after(CAP, V0, seen(Cause::Full, LIVE, LIVE, CAP, 0.5, 0));
+            assert!(capped.ended() && capped.readings().is_empty());
+            assert_eq!(capped.armed(), None);
+            assert_eq!(capped.count_for(Cause::Full, CAP, V0, LIVE, false), CAP);
+            // A Threadripper's cap of 63, its knee 16: 32, then 63.
+            let mut wide = GcProbe::new(true);
+            let tr = |n, offered, ns| ProbeInput {
+                cap: 63,
+                ..seen(Cause::Full, LIVE, LIVE, offered, ns, n)
+            };
+            wide.after(16, V0, tr(0, 16, 1.0));
+            assert_eq!(wide.count_for(Cause::Full, 16, V0, LIVE, false), 32);
+            wide.after(16, V0, tr(1, 32, 0.8));
+            assert_eq!(wide.count_for(Cause::Full, 16, V0, LIVE, false), 63);
+            wide.after(16, V0, tr(2, 63, 0.79));
+            assert_eq!(wide.in_use(16), 32, "63 gained 1.3 %: back to 32");
+            assert!(wide.ended());
+        }
+
+        /// No probe where the rules exclude one: switched off; requested collections, neither
+        /// compared nor probed; collections under 64 MiB live; no count-up to observe with
+        /// (`--gc-threads`, a Level 0 form under the reference executor, D.6's fallback: the
+        /// observer compares nothing); V₀'s rule leaving the step no more threads.
+        #[test]
+        fn no_probe_where_the_rules_exclude_one() {
+            // Off: the count in use is the knee, always.
+            let mut off = GcProbe::new(false);
+            assert_eq!(run(&mut off, &[Cause::Full; 4], LIVE, 0.1), vec![8; 4]);
+            assert!(off.readings().is_empty() && off.armed().is_none());
+            // Requested collections only: nothing compared, nothing armed.
+            let mut requested = GcProbe::new(true);
+            assert_eq!(
+                run(&mut requested, &[Cause::Requested; 4], LIVE, 0.1),
+                vec![8; 4]
+            );
+            assert!(requested.armed().is_none() && requested.readings().is_empty());
+            // Under 64 MiB live: never observed, never armed.
+            let mut small = GcProbe::new(true);
+            let below = OBSERVED_LIVE_WORDS - 1;
+            assert_eq!(run(&mut small, &[Cause::Full; 4], below, 0.1), vec![8; 4]);
+            assert!(small.armed().is_none() && small.readings().is_empty());
+            // No count-up: the observer compares nothing, so nothing is armed.
+            let mut unobserved = GcProbe::new(true);
+            for n in 0..4 {
+                let input = ProbeInput {
+                    observed: false,
+                    ..seen(Cause::Full, LIVE, LIVE, KNEE, 0.5, n)
+                };
+                assert_eq!(unobserved.after(KNEE, V0, input), None);
+            }
+            assert!(unobserved.armed().is_none());
+            // An armed probe waits while L is under 64 MiB, and for a full collection.
+            let mut waits = GcProbe::new(true);
+            waits.after(KNEE, V0, seen(Cause::Full, 3 << 20, LIVE, KNEE, 0.5, 0));
+            assert_eq!(waits.armed(), Some(15));
+            assert_eq!(waits.count_for(Cause::Full, KNEE, V0, below, false), KNEE);
+            assert_eq!(
+                waits.count_for(Cause::Requested, KNEE, V0, LIVE, false),
+                KNEE
+            );
+            assert_eq!(waits.wanted(KNEE, V0, below), None);
+            assert_eq!(waits.wanted(KNEE, V0, LIVE), Some(15));
+            assert_eq!(waits.count_for(Cause::Full, KNEE, V0, LIVE, false), 15);
+            // An image's save and the count-up's own copies are never probed.
+            assert_eq!(waits.probing(Cause::Save, KNEE, V0, LIVE, false), None);
+            assert_eq!(
+                waits.probing(Cause::CountUp(8), KNEE, V0, LIVE, false),
+                None
+            );
+            // V₀'s rule: with V₀ a tenth of L the step's count comes to ten threads, more than
+            // eight, a probe; with V₀ an eighth of L both come to eight, so nothing is probed.
+            assert_eq!(per_collection_threads(15, LIVE / 10, LIVE), 10);
+            assert_eq!(
+                waits.probing(Cause::Full, KNEE, LIVE / 10, LIVE, false),
+                Some(15)
+            );
+            assert_eq!(waits.wanted(KNEE, LIVE / 10, LIVE), Some(10));
+            assert_eq!(
+                waits.probing(Cause::Full, KNEE, LIVE / 8, LIVE, false),
+                None
+            );
+            assert_eq!(waits.wanted(KNEE, LIVE / 8, LIVE), None);
+            assert_eq!(
+                waits.count_for(Cause::Full, KNEE, LIVE / 8, LIVE, false),
+                KNEE
+            );
+        }
+
+        /// A probe that cannot be compared is read as one not kept: its copy fell under 64 MiB
+        /// live, or fewer threads than its step were offered (a copy thread refused).
+        #[test]
+        fn a_probe_that_cannot_be_compared_goes_back() {
+            for (live, offered) in [(OBSERVED_LIVE_WORDS - 1, 15), (LIVE, 12)] {
+                let mut probe = GcProbe::new(true);
+                probe.after(KNEE, V0, seen(Cause::Full, 3 << 20, LIVE, KNEE, 0.5, 0));
+                let reading = probe
+                    .after(KNEE, V0, seen(Cause::Full, LIVE, live, offered, 0.1, 1))
+                    .expect("the probe's reading");
+                assert_eq!(
+                    (reading.outcome, reading.gain_permille),
+                    (ProbeOutcome::Void, 0)
+                );
+                assert_eq!(probe.in_use(KNEE), KNEE);
+                assert!(probe.ended());
+                assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, false), KNEE);
+            }
+        }
+
+        /// No probe in an open attempt's collection (the integrator's addition of 2026-11-14): a
+        /// full collection whose from-space holds an open attempt's chunk is neither the
+        /// comparison nor the probe — it copies at the count in use, a slow contended copy (G.2's
+        /// single-attempt graph) neither arms, compares, keeps nor ends anything —, and the armed
+        /// probe waits for the next observed collection outside an attempt, against the same
+        /// comparison.
+        #[test]
+        fn an_open_attempts_collection_is_neither_probe_nor_comparison() {
+            let inside = |input: ProbeInput| ProbeInput {
+                labelled: true,
+                ..input
+            };
+            let mut probe = GcProbe::new(true);
+            // The first observed collection inside an attempt: no comparison, nothing armed.
+            assert_eq!(
+                probe.after(
+                    KNEE,
+                    V0,
+                    inside(seen(Cause::Full, 3 << 20, LIVE, KNEE, 0.5, 0))
+                ),
+                None
+            );
+            assert_eq!((probe.armed(), probe.passed()), (None, 1));
+            // The next, outside one: the comparison, which arms 15.
+            probe.after(KNEE, V0, seen(Cause::Full, LIVE, LIVE, KNEE, 0.5, 1));
+            assert_eq!(probe.armed(), Some(15));
+            // Inside an attempt with L past 64 MiB: the count in use, no reading, still armed.
+            assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, true), KNEE);
+            assert_eq!(
+                probe.after(
+                    KNEE,
+                    V0,
+                    inside(seen(Cause::Full, LIVE, LIVE, KNEE, 1.3, 2))
+                ),
+                None
+            );
+            assert_eq!((probe.armed(), probe.passed()), (Some(15), 2));
+            assert!(probe.readings().is_empty() && !probe.ended());
+            assert_eq!(probe.in_use(KNEE), KNEE);
+            // Collections under 64 MiB inside an attempt are not counted as passed.
+            probe.after(
+                KNEE,
+                V0,
+                inside(seen(Cause::Full, LIVE, LIVE / 4, KNEE, 1.3, 3)),
+            );
+            assert_eq!(probe.passed(), 2);
+            // Outside again: the probe, read against collection 1, not the contended one.
+            assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, false), 15);
+            let r = probe
+                .after(KNEE, V0, seen(Cause::Full, LIVE, LIVE, 15, 0.4, 4))
+                .expect("the probe");
+            assert_eq!(
+                (r.collection, r.base_collection, r.outcome, r.gain_permille),
+                (4, 1, ProbeOutcome::Kept, 1250)
+            );
+            // Once kept, an attempt's collection copies at the count in use, 15.
+            assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, true), 15);
+        }
+
+        /// Rung 10's 1 GiB churn under the reference executor as WS-R1P.8's `gc-log` read it, a
+        /// knee of 8: collection 1 (20 MiB words live, 9.87 ms) is the comparison, collection 2
+        /// (123 Mi words, the growth's last) the probe at 15 — 54.50 ms, `ref-15`'s reading —,
+        /// 11 % faster a word: kept, and the requested collections after it copy at 15.
+        #[test]
+        fn rung_10s_1_gib_churn_as_read() {
+            let mut probe = GcProbe::new(true);
+            let input = |cause, prev: usize, live: usize, offered, ms: f64, n| ProbeInput {
+                pause: Duration::from_secs_f64(ms / 1e3),
+                ..seen(cause, prev, live, offered, 0.0, n)
+            };
+            let k0 = probe.count_for(Cause::Full, KNEE, V0, 3_268_643, false);
+            probe.after(
+                KNEE,
+                V0,
+                input(Cause::Full, 3_268_643, 3_258_435, k0, 1.91, 0),
+            );
+            let k1 = probe.count_for(Cause::Full, KNEE, V0, 3_258_435, false);
+            probe.after(
+                KNEE,
+                V0,
+                input(Cause::Full, 3_258_435, 20_046_975, k1, 9.87, 1),
+            );
+            let k2 = probe.count_for(Cause::Full, KNEE, V0, 20_046_975, false);
+            let r = probe
+                .after(
+                    KNEE,
+                    V0,
+                    input(Cause::Full, 20_046_975, 123_024_699, k2, 54.50, 2),
+                )
+                .expect("the probe");
+            assert_eq!((k0, k1, k2), (8, 8, 15));
+            assert_eq!(r.outcome, ProbeOutcome::Kept);
+            assert!((1100..1130).contains(&r.gain_permille), "{r:?}");
+            assert_eq!(
+                probe.count_for(Cause::Requested, KNEE, V0, 123_024_699, false),
+                15
+            );
         }
     }
 

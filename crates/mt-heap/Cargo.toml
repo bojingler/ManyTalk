@@ -59,7 +59,10 @@ placement = ["mt-platform/placement"]
 # `MANYTALK_COUNT_UP_REF_STRIDE=<k>` links the scratch's pages every k-th slot, a divisor of 64
 # (`count_up::REF_STRIDE_KNOB`; slice WS-R1P.8), and `MANYTALK_COUNT_UP_NIL=1` gives the scratch
 # heap a `nil` of its own that its empty slots refer to (`count_up::NIL_KNOB`; slice WS-R1P.8).
-# Named `count-up-salt`
+# And `MANYTALK_GC_PROBE=1` has a heap's full collections over 64 MiB live try more copy threads
+# than the count-up's knee, the count-up's next step, kept where it copies at least `KNEE_GAIN`
+# faster per live word (`count_up::GcProbe`, `count_up::PROBE_KNOB`; the owner's decision D108,
+# slice WS-R1P.9). Named `count-up-salt`
 # until slice WS-R1P.8. The default build compiles none of it and keeps
 # `count_up::SALT_PERMILLE` and the copy as built.
 count-up-knobs = []

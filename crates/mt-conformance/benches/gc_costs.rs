@@ -5620,6 +5620,11 @@ const REF_STRIDE_KNOB: &str = "MANYTALK_COUNT_UP_REF_STRIDE";
 /// heap's own `nil`, which its empty slots refer to (`mt_heap::count_up::NIL_KNOB`).
 const NIL_KNOB: &str = "MANYTALK_COUNT_UP_NIL";
 
+/// The probe's variable (the owner's decision D108; slice WS-R1P.9): the session's full
+/// collections over 64 MiB live try the count-up's next step and keep it where it copies at least
+/// 5 % faster per live word (`mt_heap::count_up::PROBE_KNOB`, `GcProbe`).
+const PROBE_KNOB: &str = "MANYTALK_GC_PROBE";
+
 /// `--knees a,b,…` (slice WS-R1P.8): the knee copy's whole multiples each counting condition of
 /// grids G10 and G11 and the `prelude` row is read at — the condition `default` becomes
 /// `default@1x`, `default@2x`, … with `MANYTALK_COUNT_UP_KNEE_TIMES` set —; `None` without the
@@ -5640,10 +5645,10 @@ fn knees(args: &Args) -> Option<Vec<&'static str>> {
     )
 }
 
-/// One variant of the measuring build's knobs (slices WS-R1P.7 and WS-R1P.8): the suffix its
-/// names read under — `@250` a salt share, `@4x` a knee multiple, `@s8` a reference stride,
-/// `@nil` the scratch's own `nil`, `@250+4x`, `@4x+s8`, `@1x+nil` together — and the knobs it
-/// sets.
+/// One variant of the measuring build's knobs (slices WS-R1P.7, WS-R1P.8 and WS-R1P.9): the
+/// suffix its names read under — `@250` a salt share, `@4x` a knee multiple, `@s8` a reference
+/// stride, `@nil` the scratch's own `nil`, `@probe` the probe of more threads (D108), `@off` none
+/// of them, `@250+4x`, `@4x+s8`, `@1x+nil` together — and the knobs it sets.
 #[derive(Clone, Debug)]
 struct KnobSetting {
     suffix: &'static str,
@@ -5651,6 +5656,7 @@ struct KnobSetting {
     knee: Option<&'static str>,
     stride: Option<&'static str>,
     nil: bool,
+    probe: bool,
 }
 
 impl KnobSetting {
@@ -5668,6 +5674,9 @@ impl KnobSetting {
         }
         if self.nil {
             env.push((NIL_KNOB, "1"));
+        }
+        if self.probe {
+            env.push((PROBE_KNOB, "1"));
         }
         env
     }
@@ -5687,14 +5696,21 @@ impl KnobSetting {
         if self.nil {
             parts.push("the empty slots referring to the scratch's own nil".to_string());
         }
+        if self.probe {
+            parts.push("the probe of more threads on the observed collections".to_string());
+        }
+        if parts.is_empty() {
+            parts.push("the build's own knobs".to_string());
+        }
         parts.join(", ")
     }
 }
 
 /// `--knobs a,b,…` (slice WS-R1P.8): the variants listed one by one, each its tokens joined by
 /// `+` — a per mille the salt's share (`250`), `<n>x` the knee copy's multiple (`4x`), `s<k>` the
-/// pages' reference stride (`s8`), `nil` the scratch's own `nil` —, its suffix `@` and the item as
-/// given (`default@4x+s8`); a
+/// pages' reference stride (`s8`), `nil` the scratch's own `nil`, `probe` the probe of more
+/// threads (slice WS-R1P.9, D108; `MANYTALK_GC_PROBE=1`), `off` no knob at all —, its suffix `@`
+/// and the item as given (`default@4x+s8`, `default@off`, `par@probe`); a
 /// knob a variant leaves out is the build's own. Not combined with `--salts` or `--knees`.
 fn listed_knobs(args: &Args) -> Option<Vec<KnobSetting>> {
     let list = args.option("knobs")?;
@@ -5711,10 +5727,15 @@ fn listed_knobs(args: &Args) -> Option<Vec<KnobSetting>> {
                     knee: None,
                     stride: None,
                     nil: false,
+                    probe: false,
                 };
                 for token in item.split('+') {
                     if token == "nil" {
                         k.nil = true;
+                    } else if token == "probe" {
+                        k.probe = true;
+                    } else if token == "off" {
+                        // No knob: the build's own count-up and no probe.
                     } else if let Some(n) = token.strip_suffix('x') {
                         assert!(
                             n.parse::<u32>()
@@ -5772,6 +5793,7 @@ fn knob_settings(args: &Args) -> Option<Vec<KnobSetting>> {
                 knee,
                 stride: None,
                 nil: false,
+                probe: false,
             });
         }
     }
@@ -5828,14 +5850,33 @@ fn assert_knob(binary: &Path, knob: &str) {
 /// `RuntimeDiagnostics copyThreads`' knee, V₀ in words, the count-up's µs (−1 without one), why
 /// it ended (its index in `#(#knee #cores #budget #noBreakEven #oneCore #refused #memory)`, 0
 /// without one), the last collection's threads and offered threads, the observed collections,
-/// the last slowdown in per mille (−1 before one) and the mismatch (1 or 0).
+/// the last slowdown in per mille (−1 before one) and the mismatch (1 or 0). Since slice
+/// WS-R1P.9 (D108), the probe's twelfth field after them — the count in use, the step armed (0
+/// none), whether it ended (1 or 0), the probes and those kept, the observed collections passed
+/// over for an open attempt's chunk, and the first three probes each
+/// as its collection, threads, live words, pause in ns, the comparison's collection, threads,
+/// live words and pause, the gain in per mille and the outcome's index in `#(#kept #back
+/// #void)` —, every one −1 where the record has no twelfth field (the probe off, the shipped
+/// build) or the probe is missing.
 const G1_COPY_THREADS: &str = "([ :ct | { ct at: 1. ct at: 2. (ct at: 4) ifNil: [ -1 ]. \
      #(#knee #cores #budget #noBreakEven #oneCore #refused #memory) indexOf: (ct at: 5). \
-     ct at: 7. ct at: 8. ct at: 9. (ct at: 10) ifNil: [ -1 ]. (ct at: 11) ifTrue: [ 1 ] ifFalse: [ 0 ] } ] \
+     ct at: 7. ct at: 8. ct at: 9. (ct at: 10) ifNil: [ -1 ]. (ct at: 11) ifTrue: [ 1 ] ifFalse: [ 0 ]. \
+     ([ :rec | ct size < 12 \
+         ifTrue: [ { -1. -1. -1. -1. -1. -1. rec value: nil. rec value: nil. rec value: nil } ] \
+         ifFalse: [ | p ps | p := ct at: 12. ps := p at: 4. \
+             { p at: 1. p at: 2. (p at: 3) ifTrue: [ 1 ] ifFalse: [ 0 ]. ps size. \
+               (ps select: [ :r | (r at: 11) = #kept ]) size. p at: 5. \
+               rec value: (ps size >= 1 ifTrue: [ ps at: 1 ] ifFalse: [ nil ]). \
+               rec value: (ps size >= 2 ifTrue: [ ps at: 2 ] ifFalse: [ nil ]). \
+               rec value: (ps size >= 3 ifTrue: [ ps at: 3 ] ifFalse: [ nil ]) } ] ] \
+       value: [ :r | r isNil \
+         ifTrue: [ { -1. -1. -1. -1. -1. -1. -1. -1. -1. -1 } ] \
+         ifFalse: [ { r at: 1. r at: 2. r at: 4. r at: 5. r at: 6. r at: 7. r at: 8. r at: 9. \
+             r at: 10. #(#kept #back #void) indexOf: (r at: 11) } ] ]) } ] \
      value: RuntimeDiagnostics copyThreads)";
 
 /// The names of [`G1_COPY_THREADS`]' fields in the lines.
-const G1_COPY_THREADS_FIELDS: [&str; 9] = [
+const G1_COPY_THREADS_FIELDS: [&str; 45] = [
     "knee",
     "v0_words",
     "countup_us",
@@ -5845,6 +5886,42 @@ const G1_COPY_THREADS_FIELDS: [&str; 9] = [
     "observed",
     "slowdown_permille",
     "mismatch",
+    "probe_in_use",
+    "probe_armed",
+    "probe_ended",
+    "probes",
+    "probes_kept",
+    "probes_passed",
+    "p1_n",
+    "p1_threads",
+    "p1_live_words",
+    "p1_pause_ns",
+    "p1_base_n",
+    "p1_base_threads",
+    "p1_base_live_words",
+    "p1_base_pause_ns",
+    "p1_gain_permille",
+    "p1_outcome",
+    "p2_n",
+    "p2_threads",
+    "p2_live_words",
+    "p2_pause_ns",
+    "p2_base_n",
+    "p2_base_threads",
+    "p2_base_live_words",
+    "p2_base_pause_ns",
+    "p2_gain_permille",
+    "p2_outcome",
+    "p3_n",
+    "p3_threads",
+    "p3_live_words",
+    "p3_pause_ns",
+    "p3_base_n",
+    "p3_base_threads",
+    "p3_base_live_words",
+    "p3_base_pause_ns",
+    "p3_gain_permille",
+    "p3_outcome",
 ];
 
 /// Rung 10's sample as WS-P8.0e wrote it ([`ladder_doit`], forked), with G.1's addition, fixed

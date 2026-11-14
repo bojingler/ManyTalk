@@ -482,6 +482,12 @@ pub struct SharedHeap {
     /// ([`CopyPool`]; ADR-032 D.4).
     copiers: Arc<gc_par::CopyThreads>,
     config: HeapConfig,
+    /// The probe of more copy threads on the observed collections (the owner's decision D108;
+    /// slice WS-R1P.9; the measuring build `count-up-knobs` under `MANYTALK_GC_PROBE=1`,
+    /// [`count_up::GcProbe`]), boxed as `rule` and `copiers` are; the shipped build has no such
+    /// field.
+    #[cfg(feature = "count-up-knobs")]
+    probe: Box<Mutex<count_up::GcProbe>>,
 }
 
 impl SharedHeap {
@@ -637,6 +643,8 @@ impl SharedHeap {
             census: Mutex::new(TagCensus::new()),
             copiers,
             config,
+            #[cfg(feature = "count-up-knobs")]
+            probe: Box::new(Mutex::new(count_up::GcProbe::new(count_up::probe_on()))),
         };
         heap.warm_locks();
         // ADR-032 B.4: the tests' heaps that read the copy at N threads from the start.
@@ -659,6 +667,8 @@ impl SharedHeap {
         drop(lock(&self.symbols));
         drop(lock(&self.fault));
         drop(lock(&self.census));
+        #[cfg(feature = "count-up-knobs")]
+        drop(lock(&self.probe));
         drop(self.slots.read().unwrap_or_else(PoisonError::into_inner));
     }
 
@@ -695,6 +705,16 @@ impl SharedHeap {
     /// with (D.5).
     pub fn count_up(&self) -> Option<&count_up::CountUp> {
         self.copiers.count_up()
+    }
+
+    /// The probe of more copy threads (the owner's decision D108; slice WS-R1P.9; the measuring
+    /// build `count-up-knobs`), a copy, when `MANYTALK_GC_PROBE=1` switched it on for this heap:
+    /// the count in use, the step armed and every probe's reading, for `RuntimeDiagnostics
+    /// copyThreads`.
+    #[cfg(feature = "count-up-knobs")]
+    pub fn probe(&self) -> Option<count_up::GcProbe> {
+        let probe = lock(&self.probe);
+        probe.is_on().then(|| probe.clone())
     }
 
     /// Where this heap's copy threads are placed (ADR-032 D.3; slice WS-R1P.4), when a placement
@@ -1864,6 +1884,12 @@ impl Heap {
                 >= self.shared.config.copy_threads_at_live_words
         {
             self.shared.ensure_copy_threads(stopped);
+        }
+        // D108 (measuring build `count-up-knobs`): the threads of a probe armed by this round's
+        // collection, made after the round as B.4 makes every copy thread.
+        #[cfg(feature = "count-up-knobs")]
+        if kind == RoundKind::Collect {
+            self.shared.ensure_probe_threads(stopped);
         }
         // Copy thread 0 runs it after the release, created now when none exists (B.4).
         if posted {

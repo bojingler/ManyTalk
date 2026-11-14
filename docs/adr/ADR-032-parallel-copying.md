@@ -568,6 +568,39 @@ to the stopped workers alone, and that it can lengthen a pause, the risk the own
 observed collection's slowdown in `GcStats`, `RuntimeDiagnostics copyThreads` and `gc-log` — and
 no flag yet: the factor's place is `count_up::OBSERVER_FACTOR`, `None` until WS-P9.1 sets it from
 its readings; the flag is then reported, and nothing changes during a run either way.
+*Measuring build only, D108 (the owner's decision of 2026-11-14; slice WS-R1P.9).* The owner:
+"Please try more threads on real collections as you suggest as a last check. Then we leave it as
+it is and refer to  --gc-threads." For this check alone D.5's observation-only rule is set aside,
+and only in the measuring build `count-up-knobs` under `MANYTALK_GC_PROBE=1`
+(`count_up::GcProbe`); **the shipped build keeps D.5 as written**: it compiles none of the probe,
+holds no such name, and its `__TEXT,__text` is byte for byte that of slice WS-R1P.8's shipped
+build (ab285a65, whose code main 2017d6c9 keeps but for four lines of rustdoc).
+The probe considers the collections the observer compares — full, 64 MiB live or more, under a
+count-up that read a step —, so never a requested collection, an image's save, the count-up's own
+copies, `--gc-threads`, the reference executor with a Level 0 form or D.6's fallback; and,
+by the integrator's addition, never a collection whose from-space holds an open attempt's chunk
+not discarded (read before the count is fixed: a superset of the collections that copy an open
+attempt's objects, whose A.4 contention made G.2's single-attempt graph slower at 15 threads than
+at eight), which is neither probe nor comparison and copies at the count in use. **Upward only**:
+the first observed collection at the knee k is the comparison and arms the count-up's next step
+(8 → 15 on the release machine), capped at its cap; the next full collection whose L is 64 MiB or
+more copies at that step, and is kept where its live words copied per nanosecond of pause pass
+the comparison's by at least `KNEE_GAIN` (5 %, the count-up's own rule) — its count is then the
+count in use for every collection after it, requested ones too, its reading the next comparison,
+and the step after it is tried the same way up to the cap —; otherwise the count goes back to k
+and the probe stops for the session (a probe that cannot be compared, its copy under 64 MiB live
+or fewer threads offered than its step, likewise). One collection of each, fixed before any
+reading: rung 10's 512 MiB and 1 GiB heaps have exactly two observed full collections under the
+reference executor. **The confound**: in a heap's growth the two differ in size (rung 10's 1 GiB
+churn: 20.0 Mi words at eight against 123.0 Mi at 15), and size alone made eight threads 5.7 %
+faster a word there (0.492 against 0.464 ns), more than `KNEE_GAIN`, so a keep in the growth may
+be flattered; the readings set each keep beside the size-matched grid. V₀'s rule stays. **Its
+cost**: one collection a session at the step's count when it loses; its copy threads beyond the
+count in use are made after the comparison's round, never inside a pause (B.4), placed as the
+pool places every copy thread, and stay parked when it loses. Reported by `GcStats` (`probes`,
+`probes_kept`, `probe_in_use`, `last_probe`, `probes_passed`), `gc-log` and `RuntimeDiagnostics
+copyThreads`' twelfth field; nothing persists. The readings: the slice's notes at the end and
+`benches/RESULTS.md`; whether a probe ships is the owner's.
 
 **D.6 The bounds the grid sets.** The count-up counts between a floor and a cap per kind of machine,
 which the grids of WS-P9.1 and WS-P9.2 set (question 5). Until they read: the floor 1, the cap the
@@ -2575,3 +2608,81 @@ the integrator's word after H1: they protect rung 11 from a variant that would s
 is a candidate; H2's driver was stopped in its pre-wait, no lock taken. (3) The feature was renamed
 (WS-R1P.7's notes and section keep its name at 0d82c022). Every knob stays in the measuring feature,
 for WS-P9.2's `prelude` row on the x86-64 machines; the shipped constants are unchanged.
+
+## Implementation notes of slice WS-R1P.9 (ADR-032 D.5, D108; 2026-11-14)
+
+The owner's decision D108 (2026-11-14), verbatim: "Please try more threads on real collections as
+you suggest as a last check. Then we leave it as it is and refer to  --gc-threads."
+
+**What was built** (8a2e5e0a, cc99a530; D.5's paragraph "measuring build only, D108"): in the
+measuring feature `count-up-knobs`, never shipped, under `MANYTALK_GC_PROBE=1`, the probe
+`count_up::GcProbe` with `ProbeReading`, `ProbeOutcome`, `next_step` and `PROBE_KNOB`; the heap
+consults it where a collection takes its count (`SharedHeap::collection_threads`) and after the
+observer (`collect_world`, `probe_after`), and makes its threads after the comparison's round
+(`ensure_probe_threads`, in `Heap::lead` after the round closes, B.4's place). `GcStats` gains
+`probes`, `probes_kept`, `probe_in_use`, `last_probe` and `probes_passed`; `gc-log` the probe's
+fields and `probe_passed=1`; `RuntimeDiagnostics copyThreads` a twelfth field `{ inUse. armed.
+ended. probes. passed }` with the variable set (`mt-interp` gains the feature, `manytalk`'s turns it
+on; the corpus is unchanged). `gc_costs --knobs off,probe` and G10's lines read it. Nine unit tests
+on synthetic timings (kept, back, the cap and a Threadripper's steps, no probe where the rules
+exclude one, void, an open attempt's collection, rung 10's 1 GiB churn as WS-R1P.8 read it, the
+knob, the steps); check.sh lints `mt-interp` with the feature and runs the count-up's tests with it.
+**The shipped build is unchanged**: every line is behind the feature, its binary holds no probe
+name, and its `__TEXT,__text` is byte for byte the shipped build's of WS-R1P.8 (b7172b74…, ab285a65,
+whose code main 2017d6c9 keeps but for four lines of rustdoc); the image is the same (459b2d5e…).
+
+**Fixed before any reading, with the integrator**: the comparison is one collection of each — the
+last observed collection at the count in use against the probe, live words copied per nanosecond
+of pause, kept at `KNEE_GAIN` (5 %) or more —, since rung 10's 512 MiB and 1 GiB heaps have two
+observed full collections under the reference executor; the confound of size stated (5.7 % from
+size alone in WS-R1P.8's log of the 1 GiB growth); the threads made on demand outside a pause and
+left parked when the probe loses; and the integrator's addition: no probe and no comparison in a
+collection whose from-space holds an open attempt's chunk not discarded (a superset of the
+collections that copy an open attempt's objects, the only fact known before the count is fixed),
+for A.4's contention in G.2's single-attempt graph (153 ms at eight, 381 at 15).
+
+**The readings** (`benches/RESULTS.md`, "More threads tried on real collections on the release
+machine"; hold H1, 2026-11-14 09:18:23 to 09:36:05, rung 10 at `default@off`, `default@probe`,
+`par@off`, `par@probe`, `par-8`, `par-15` and `ref-15`; hold H2, 09:38:42 to 10:01:05, rung 11 but
+F; every probe start read 0 collections passed, rung 10 opening no attempt):
+
+- **The 1 GiB churn passes 50 ms with the probe on**: 42.61 ms under the build's default (64.05
+  off, `ref-15` 41.72) and 37.34 ms at 15 workers (57.14 off, `par-8` 56.84, `par-15` 37.94), on
+  the pause number. Over the eight starts at the default the counted collection copied at 15 in
+  six and at eight in two, the two whose probe went back: **a pass in six of eight starts**.
+- **Flattered by size in the growth** (1 GiB, the reference executor): the probe is the growth's
+  939 MiB copy against its 153 MiB one, on which 15 threads gain nothing (the probe's twins, the
+  same collection in `default@off` and `ref-15`, 1.002), while the larger copy alone is 7.1 %
+  faster a word: gains of 1.038 to 1.088 straddle `KNEE_GAIN`, kept in five of seven starts. The
+  collections after it scale (the counted one 1.53 times faster at 15), so the outcome is **a
+  coin toss whose winning side is right**.
+- **Deflated by position in the loop** (128 MiB, the reference executor): the comparison is the
+  loop's first collection, whose survivors are the setup's compact copy, and the probe the second,
+  1.54 times slower at equal threads; the probe read 0.854 to 0.890 and went back in all seven
+  starts where its twins read 1.348: **seven false losses**, harmless here (13.25 ms) but question
+  5's miss stays (1.23 times `ref-15`).
+- **Real everywhere else**: at 512 MiB under the reference executor (twins 1.367, kept 7 of 7)
+  and at 15 workers at every heap (truth 1.19 to 1.51, kept 23 of 23); question 5 is then within
+  10 % of `par-15` at every heap and of `ref-15` at 512 MiB and 1 GiB.
+- **Rung 11 makes no probe**: its heaps stay below 64 MiB, so 660 collections a condition read 0
+  observed, 0 probes, 0 passed; every program passes both numbers (H2 disturbed: 37 of 75 runs
+  kept marked). Under the variable the suite reads 1 727 passed and **1 known failure**,
+  `InspectorPrimitivesTest`'s pin of `copyThreads`' eleven fields, which the twelfth breaks
+  (accepted by the integrator as documented; the corpus unchanged).
+
+**What WS-P9.2 must read** (`benches/RESULTS.md`): the same grid at the machine's counts, each
+keep and each going back beside its truth on its own collection and on the counted ones; a keep
+is harmful only where the steady-state collections are slower at the step, which D.2 expects on
+Linux's memory past about 15 to 30 threads.
+
+**Departures.** (1) `par-8` joined H1 before its first reading (the integrator's size-matched
+truth names it): the chain was stopped in its pre-wait, no lock taken, and restarted. (2) **H3
+(F) and H2's repeat were skipped** on the integrator's word (2026-11-14 10:46): on rung 11 the
+probe cannot fire, so they would only read the noise between two runs of the same collector; F is
+not read under the probe, H2's numbers are labelled disturbed, and H3's driver was stopped in its
+pre-wait after 45 minutes, no lock taken. (3) The
+reference executor's truth is read on each probe's twin collections (the same index of the same
+sample, which the steps clock places at the same words) rather than by size: at 128 MiB both
+collections are 148 MiB and differ 1.5 times in speed at equal threads by their position. (4) The
+copy's rate per word is a pause's live words over its pause, the observer's measure; nothing of
+`gc_par` changed.

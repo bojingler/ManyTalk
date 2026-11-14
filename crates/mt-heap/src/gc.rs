@@ -209,6 +209,26 @@ pub struct GcStats {
     /// Whether at least 4 of the last 8 observed collections passed the factor: the mismatch D.5
     /// reports. Observation only: nothing changes on it.
     pub copy_mismatch: bool,
+    /// The probe's collections so far (the owner's decision D108; slice WS-R1P.9; the measuring
+    /// build `count-up-knobs` under `MANYTALK_GC_PROBE=1`, `count_up::GcProbe`): those that
+    /// copied at the count-up's next step to compare it with the count in use.
+    #[cfg(feature = "count-up-knobs")]
+    pub probes: u32,
+    /// Of them, those kept: their count became the count in use (D108).
+    #[cfg(feature = "count-up-knobs")]
+    pub probes_kept: u32,
+    /// The count in use after the last collection, before V₀'s rule: the knee until a probe is
+    /// kept, then the probe's step (D108); 0 with the probe off.
+    #[cfg(feature = "count-up-knobs")]
+    pub probe_in_use: u32,
+    /// The last probe's reading (D108): its collection, threads, live words and pause, the
+    /// comparison's, the gain and the outcome.
+    #[cfg(feature = "count-up-knobs")]
+    pub last_probe: Option<crate::count_up::ProbeReading>,
+    /// The observed collections the probe passed over, neither probe nor comparison, because their
+    /// from-space held an open attempt's chunk (D108; the integrator's addition of 2026-11-14).
+    #[cfg(feature = "count-up-knobs")]
+    pub probes_passed: u64,
 }
 
 /// The image's symbol table as a copy finds it before anything moves (ADR-023 D.3): special
@@ -834,12 +854,76 @@ impl SharedHeap {
             Cause::CountUp(threads) => threads.clamp(1, MAX_COPY_THREADS as usize),
             Cause::Full | Cause::Requested => {
                 let k = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
+                // D108 (measuring build `count-up-knobs`, `count_up::GcProbe`): the count in use,
+                // or the probe's step for the full collection that probes it, V₀'s rule after.
+                // An open attempt's chunk in the space (the integrator's addition): no probe. Read
+                // under the chunk table's own lock, before the probe's, and exact once the world
+                // is stopped, as the leader's second call reads it.
+                #[cfg(feature = "count-up-knobs")]
+                let labelled = cause == Cause::Full && lock(&self.chunks).has_labels();
+                #[cfg(feature = "count-up-knobs")]
+                let k = lock(&self.probe)
+                    .count_for(
+                        cause,
+                        k,
+                        self.config.copy_break_even_words,
+                        self.live.load(Ordering::Acquire),
+                        labelled,
+                    )
+                    .clamp(1, MAX_COPY_THREADS as usize);
                 crate::count_up::per_collection_threads(
                     k,
                     self.config.copy_break_even_words,
                     self.live.load(Ordering::Acquire),
                 )
             }
+        }
+    }
+
+    /// The probe after a collection (the owner's decision D108; slice WS-R1P.9; the measuring
+    /// build `count-up-knobs`, `count_up::GcProbe`), under the statistics' lock, the world still
+    /// stopped and the pause already read: its rule over `seen`, the counts and the last probe
+    /// into `stats`; the probe's reading when the collection was one, and whether the probe passed
+    /// over it for an open attempt's chunk.
+    #[cfg(feature = "count-up-knobs")]
+    fn probe_after(
+        &self,
+        stats: &mut GcStats,
+        seen: crate::count_up::ProbeInput,
+    ) -> (Option<crate::count_up::ProbeReading>, bool) {
+        let knee = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
+        let mut probe = lock(&self.probe);
+        if !probe.is_on() {
+            return (None, false);
+        }
+        let passed = probe.passed();
+        let reading = probe.after(knee, self.config.copy_break_even_words, seen);
+        let passed = probe.passed() > passed;
+        stats.probes_passed = probe.passed();
+        if let Some(r) = reading {
+            stats.probes += 1;
+            stats.probes_kept += u32::from(r.outcome == crate::count_up::ProbeOutcome::Kept);
+            stats.last_probe = Some(r);
+        }
+        stats.probe_in_use = u32::try_from(probe.in_use(knee)).unwrap_or(u32::MAX);
+        (reading, passed)
+    }
+
+    /// Creates the copy threads the next full collection's probe takes beside `others` stopped
+    /// workers, when one is armed and L lets it probe (D108; the measuring build `count-up-knobs`):
+    /// after the round that armed it, never inside one (B.4), placed as the pool places every copy
+    /// thread. A probe that does not keep its count leaves them parked: no round wakes them.
+    #[cfg(feature = "count-up-knobs")]
+    pub(crate) fn ensure_probe_threads(&self, others: usize) {
+        let knee = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
+        let wanted = lock(&self.probe).wanted(
+            knee,
+            self.config.copy_break_even_words,
+            self.live.load(Ordering::Acquire),
+        );
+        if let Some(threads) = wanted {
+            self.copiers
+                .ensure(threads.saturating_sub(1).saturating_sub(others));
         }
     }
 
@@ -904,11 +988,20 @@ impl SharedHeap {
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_begins();
         let started = Instant::now();
+        // D108 (measuring build): L, the last copy's live words, from which the probe chose.
+        #[cfg(feature = "count-up-knobs")]
+        let prev_live = self.live.load(Ordering::Acquire);
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
         // ADR-032 E.1 (and ADR-031 I.1's `gc-log`): the words carved when the collection starts.
         let used_words_before = from.top();
         let from_chunks = lock(&self.chunks).take_chunks();
+        // D108 (measuring build; the integrator's addition): an open attempt's chunk in from-space,
+        // as the copy routes its objects (ADR-032 A.4).
+        #[cfg(feature = "count-up-knobs")]
+        let labelled = from_chunks
+            .iter()
+            .any(|c| c.attempt.is_some() && !c.discarded);
         let old_ids = std::mem::take(&mut *lock(&self.ids));
         // The census the hooks ask for: the heap's bitmap, lent to the copy for the round; an
         // empty one, which covers nothing, otherwise.
@@ -992,6 +1085,27 @@ impl SharedHeap {
             pause,
             collected.threads,
         );
+        // D108 (measuring build `count-up-knobs`): the probe, after the observer, on its readings.
+        #[cfg(feature = "count-up-knobs")]
+        let collection = stats.collections - 1;
+        #[cfg(feature = "count-up-knobs")]
+        let (probed, passed) = self.probe_after(
+            &mut stats,
+            crate::count_up::ProbeInput {
+                cause,
+                prev_live,
+                offered: threads,
+                joined: collected.threads,
+                live,
+                pause,
+                observed: observed.is_some(),
+                cap: self.copiers.count_up().map_or(1, |c| c.cap),
+                collection,
+                labelled,
+            },
+        );
+        #[cfg(all(feature = "count-up-knobs", not(feature = "gc-log")))]
+        let _ = (probed, passed);
         #[cfg(not(feature = "gc-log"))]
         let _ = observed;
         drop(stats);
@@ -1027,6 +1141,10 @@ impl SharedHeap {
                 planned_threads: u32::try_from(threads).unwrap_or(u32::MAX),
                 slowdown_permille: observed.map(|o| o.slowdown_permille),
                 mismatch: observed.is_some_and(|o| o.mismatch),
+                #[cfg(feature = "count-up-knobs")]
+                probe: probed,
+                #[cfg(feature = "count-up-knobs")]
+                probe_passed: passed,
             });
         }
         self.collections.fetch_add(1, Ordering::Release);
