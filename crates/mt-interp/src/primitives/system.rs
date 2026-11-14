@@ -2820,11 +2820,13 @@ pub fn collection_stats(
 ///
 /// **The probe** (the owner's decision D108; slice WS-R1P.9): in the measuring build
 /// `count-up-knobs` under `MANYTALK_GC_PROBE=1` the record has a twelfth field, a read-only `{
-/// inUse. armed. ended. probes }` — the count in use (the knee until a probe was kept), the step
-/// the next eligible full collection probes (0 when none is armed), whether the probe has ended
-/// for the session, and an Array of read-only `{ collection. threads. joined. liveWords. nanos.
+/// inUse. armed. ended. probes. passed }` — the count in use (the knee until a probe was kept),
+/// the step the next eligible full collection probes (0 when none is armed), whether the probe
+/// has ended for the session, an Array of read-only `{ collection. threads. joined. liveWords. nanos.
 /// baseCollection. baseThreads. baseLiveWords. baseNanos. gainPermille. outcome }`, one a probe,
-/// the outcome `#kept`, `#back` or `#void` (`mt_heap::count_up::GcProbe`). Without the variable,
+/// the outcome `#kept`, `#back` or `#void`, and the observed collections passed over, neither
+/// probe nor comparison, for an open attempt's chunk (`mt_heap::count_up::GcProbe`). Without the
+/// variable,
 /// and in the shipped build, eleven fields as above.
 pub fn copy_thread_stats(
     interp: &mut Interpreter,
@@ -2917,7 +2919,7 @@ pub fn copy_thread_stats(
 }
 
 /// `copyThreads`' twelfth field in the measuring build `count-up-knobs` (D108; slice WS-R1P.9;
-/// [`copy_thread_stats`]): `{ inUse. armed. ended. probes }`, the probes an Array of read-only
+/// [`copy_thread_stats`]): `{ inUse. armed. ended. probes. passed }`, the probes an Array of read-only
 /// records, every part held on the interpreter's scratch stack while the next is allocated.
 #[cfg(feature = "count-up-knobs")]
 fn probe_record(
@@ -2959,6 +2961,7 @@ fn probe_record(
         count(probe.armed().map_or(0, |s| s as u64)),
         interp.boolean(probe.ended()),
         interp.scratch[at],
+        count(probe.passed()),
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &fields)?;
     interp.scratch.truncate(at);

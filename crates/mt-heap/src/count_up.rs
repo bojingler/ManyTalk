@@ -1469,6 +1469,11 @@ pub(crate) struct ProbeInput {
     pub(crate) cap: usize,
     /// Its place among the heap's collections, 0 the first.
     pub(crate) collection: u64,
+    /// Whether its from-space held an open attempt's chunk not discarded (ADR-020 A.5; the
+    /// integrator's addition of 2026-11-14): the chunks whose objects the copy places through
+    /// their label's shared chunk word (ADR-032 A.4), its contention apart from the machine's
+    /// scaling.
+    pub(crate) labelled: bool,
 }
 
 /// **More threads tried on real collections, as a last check** (the owner's decision D108,
@@ -1500,14 +1505,24 @@ pub(crate) struct ProbeInput {
 /// - **V₀'s rule stays** (D.4): a collection's count is min(the count, ⌊L ÷ V₀⌋), the probe's
 ///   too; a collection where that rule leaves the step no more threads than the count in use is
 ///   no probe (the probe waits for a larger L).
+/// - **No probe in an open attempt's collection** (the integrator's addition of 2026-11-14): a
+///   full collection whose from-space holds an open attempt's chunk not discarded — the chunk
+///   table's label index not empty when the world stopped, the chunks the copy places through
+///   their label's shared chunk word (ADR-032 A.4), whose contention made G.2's single-attempt
+///   graph slower at 15 threads than at eight (153 against 381 ms) — is neither a probe nor a
+///   comparison: it copies at the count in use, nothing is kept or lost, and an armed probe
+///   waits for the next observed collection ([`passed`](Self::passed) counts them). Exact for
+///   what the copy can meet: whether such a chunk's objects survive is known only after the
+///   copy, and its count is chosen before, so a collection whose labelled objects all died is
+///   passed over too.
 /// - **The cost of a losing probe**: one collection, once a session, copied at the step's count
 ///   instead of `k`; its threads beyond the count in use are made after the comparison's round,
 ///   never inside a pause, and stay parked. A probe kept on a collection it flattered (a
 ///   comparison of another size, D.5's confound) keeps its count for every collection after it:
 ///   that is the reading's question, not a cost the rule bounds.
-/// - **Reported**: [`GcStats`]' `probes`, `probes_kept`, `probe_in_use` and `last_probe`,
-///   `gc-log`'s probe fields and `RuntimeDiagnostics copyThreads`' twelfth field; nothing
-///   persists past the session.
+/// - **Reported**: [`GcStats`]' `probes`, `probes_kept`, `probe_in_use`, `last_probe` and
+///   `probes_passed`, `gc-log`'s probe fields and `RuntimeDiagnostics copyThreads`' twelfth
+///   field; nothing persists past the session.
 #[cfg(any(test, feature = "count-up-knobs"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GcProbe {
@@ -1523,6 +1538,8 @@ pub struct GcProbe {
     ended: bool,
     /// Every probe, in order.
     readings: Vec<ProbeReading>,
+    /// The observed collections passed over for an open attempt's chunks.
+    passed: u64,
 }
 
 #[cfg(any(test, feature = "count-up-knobs"))]
@@ -1560,18 +1577,26 @@ impl GcProbe {
         &self.readings
     }
 
+    /// The observed collections it passed over, neither probe nor comparison, because their
+    /// from-space held an open attempt's chunk.
+    pub fn passed(&self) -> u64 {
+        self.passed
+    }
+
     /// The step a collection for `cause`, the last copy's live words `live`, probes — `None`
-    /// for every other collection: a full one, L at least [`OBSERVED_LIVE_WORDS`], a step armed,
-    /// and V₀'s rule leaving the step more threads than the count in use.
+    /// for every other collection: a full one, L at least [`OBSERVED_LIVE_WORDS`], no open
+    /// attempt's chunk in its from-space (`labelled`), a step armed, and V₀'s rule leaving the
+    /// step more threads than the count in use.
     pub(crate) fn probing(
         &self,
         cause: Cause,
         knee: usize,
         break_even: usize,
         live: usize,
+        labelled: bool,
     ) -> Option<usize> {
         let step = self.armed?;
-        (self.on && cause == Cause::Full && live >= OBSERVED_LIVE_WORDS)
+        (self.on && cause == Cause::Full && live >= OBSERVED_LIVE_WORDS && !labelled)
             .then_some(step)
             .filter(|&step| {
                 per_collection_threads(step, break_even, live)
@@ -1587,15 +1612,17 @@ impl GcProbe {
         knee: usize,
         break_even: usize,
         live: usize,
+        labelled: bool,
     ) -> usize {
-        self.probing(cause, knee, break_even, live)
+        self.probing(cause, knee, break_even, live, labelled)
             .unwrap_or_else(|| self.in_use(knee))
     }
 
     /// The threads the next full collection probes with, V₀'s rule applied, when it will probe
-    /// (the last copy's live words `live`): the threads the heap makes ahead, after the round.
+    /// (the last copy's live words `live`, no open attempt's chunk then): the threads the heap
+    /// makes ahead, after the round.
     pub(crate) fn wanted(&self, knee: usize, break_even: usize, live: usize) -> Option<usize> {
-        self.probing(Cause::Full, knee, break_even, live)
+        self.probing(Cause::Full, knee, break_even, live, false)
             .map(|step| per_collection_threads(step, break_even, live))
     }
 
@@ -1610,13 +1637,18 @@ impl GcProbe {
         if !self.on || self.ended {
             return None;
         }
+        if seen.labelled {
+            // An open attempt's collection: neither probe nor comparison; an armed probe waits.
+            self.passed += u64::from(seen.observed);
+            return None;
+        }
         let this = Seen {
             collection: seen.collection,
             threads: u32::try_from(seen.offered).unwrap_or(u32::MAX),
             live_words: seen.live as u64,
             nanos: u64::try_from(seen.pause.as_nanos()).unwrap_or(u64::MAX),
         };
-        if let Some(step) = self.probing(seen.cause, knee, break_even, seen.prev_live) {
+        if let Some(step) = self.probing(seen.cause, knee, break_even, seen.prev_live, false) {
             let base = self.base.expect("a probe is armed by its comparison");
             let intended = per_collection_threads(step, break_even, seen.prev_live);
             let comparable = seen.observed && seen.offered >= intended;
@@ -2569,6 +2601,7 @@ mod tests {
                 observed: cause == Cause::Full && live >= OBSERVED_LIVE_WORDS,
                 cap: CAP,
                 collection: n,
+                labelled: false,
             }
         }
 
@@ -2579,7 +2612,8 @@ mod tests {
             let mut prev = 3 << 20;
             let mut offered = Vec::new();
             for (n, &cause) in causes.iter().enumerate() {
-                let k = per_collection_threads(probe.count_for(cause, KNEE, V0, prev), V0, prev);
+                let k =
+                    per_collection_threads(probe.count_for(cause, KNEE, V0, prev, false), V0, prev);
                 let ns = if k >= CAP { at15 } else { 0.5 };
                 probe.after(KNEE, V0, seen(cause, prev, live, k, ns, n as u64));
                 offered.push(k);
@@ -2675,7 +2709,11 @@ mod tests {
             let mut prev = LIVE;
             let mut ns = 1.0;
             for n in 0..5 {
-                let k = per_collection_threads(probe.count_for(Cause::Full, 4, V0, prev), V0, prev);
+                let k = per_collection_threads(
+                    probe.count_for(Cause::Full, 4, V0, prev, false),
+                    V0,
+                    prev,
+                );
                 probe.after(4, V0, seen(Cause::Full, prev, LIVE, k, ns, n));
                 ns *= 0.8;
                 prev = LIVE;
@@ -2696,7 +2734,7 @@ mod tests {
             capped.after(CAP, V0, seen(Cause::Full, LIVE, LIVE, CAP, 0.5, 0));
             assert!(capped.ended() && capped.readings().is_empty());
             assert_eq!(capped.armed(), None);
-            assert_eq!(capped.count_for(Cause::Full, CAP, V0, LIVE), CAP);
+            assert_eq!(capped.count_for(Cause::Full, CAP, V0, LIVE, false), CAP);
             // A Threadripper's cap of 63, its knee 16: 32, then 63.
             let mut wide = GcProbe::new(true);
             let tr = |n, offered, ns| ProbeInput {
@@ -2704,9 +2742,9 @@ mod tests {
                 ..seen(Cause::Full, LIVE, LIVE, offered, ns, n)
             };
             wide.after(16, V0, tr(0, 16, 1.0));
-            assert_eq!(wide.count_for(Cause::Full, 16, V0, LIVE), 32);
+            assert_eq!(wide.count_for(Cause::Full, 16, V0, LIVE, false), 32);
             wide.after(16, V0, tr(1, 32, 0.8));
-            assert_eq!(wide.count_for(Cause::Full, 16, V0, LIVE), 63);
+            assert_eq!(wide.count_for(Cause::Full, 16, V0, LIVE, false), 63);
             wide.after(16, V0, tr(2, 63, 0.79));
             assert_eq!(wide.in_use(16), 32, "63 gained 1.3 %: back to 32");
             assert!(wide.ended());
@@ -2748,22 +2786,37 @@ mod tests {
             let mut waits = GcProbe::new(true);
             waits.after(KNEE, V0, seen(Cause::Full, 3 << 20, LIVE, KNEE, 0.5, 0));
             assert_eq!(waits.armed(), Some(15));
-            assert_eq!(waits.count_for(Cause::Full, KNEE, V0, below), KNEE);
-            assert_eq!(waits.count_for(Cause::Requested, KNEE, V0, LIVE), KNEE);
+            assert_eq!(waits.count_for(Cause::Full, KNEE, V0, below, false), KNEE);
+            assert_eq!(
+                waits.count_for(Cause::Requested, KNEE, V0, LIVE, false),
+                KNEE
+            );
             assert_eq!(waits.wanted(KNEE, V0, below), None);
             assert_eq!(waits.wanted(KNEE, V0, LIVE), Some(15));
-            assert_eq!(waits.count_for(Cause::Full, KNEE, V0, LIVE), 15);
+            assert_eq!(waits.count_for(Cause::Full, KNEE, V0, LIVE, false), 15);
             // An image's save and the count-up's own copies are never probed.
-            assert_eq!(waits.probing(Cause::Save, KNEE, V0, LIVE), None);
-            assert_eq!(waits.probing(Cause::CountUp(8), KNEE, V0, LIVE), None);
+            assert_eq!(waits.probing(Cause::Save, KNEE, V0, LIVE, false), None);
+            assert_eq!(
+                waits.probing(Cause::CountUp(8), KNEE, V0, LIVE, false),
+                None
+            );
             // V₀'s rule: with V₀ a tenth of L the step's count comes to ten threads, more than
             // eight, a probe; with V₀ an eighth of L both come to eight, so nothing is probed.
             assert_eq!(per_collection_threads(15, LIVE / 10, LIVE), 10);
-            assert_eq!(waits.probing(Cause::Full, KNEE, LIVE / 10, LIVE), Some(15));
+            assert_eq!(
+                waits.probing(Cause::Full, KNEE, LIVE / 10, LIVE, false),
+                Some(15)
+            );
             assert_eq!(waits.wanted(KNEE, LIVE / 10, LIVE), Some(10));
-            assert_eq!(waits.probing(Cause::Full, KNEE, LIVE / 8, LIVE), None);
+            assert_eq!(
+                waits.probing(Cause::Full, KNEE, LIVE / 8, LIVE, false),
+                None
+            );
             assert_eq!(waits.wanted(KNEE, LIVE / 8, LIVE), None);
-            assert_eq!(waits.count_for(Cause::Full, KNEE, LIVE / 8, LIVE), KNEE);
+            assert_eq!(
+                waits.count_for(Cause::Full, KNEE, LIVE / 8, LIVE, false),
+                KNEE
+            );
         }
 
         /// A probe that cannot be compared is read as one not kept: its copy fell under 64 MiB
@@ -2782,8 +2835,67 @@ mod tests {
                 );
                 assert_eq!(probe.in_use(KNEE), KNEE);
                 assert!(probe.ended());
-                assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE), KNEE);
+                assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, false), KNEE);
             }
+        }
+
+        /// No probe in an open attempt's collection (the integrator's addition of 2026-11-14): a
+        /// full collection whose from-space holds an open attempt's chunk is neither the
+        /// comparison nor the probe — it copies at the count in use, a slow contended copy (G.2's
+        /// single-attempt graph) neither arms, compares, keeps nor ends anything —, and the armed
+        /// probe waits for the next observed collection outside an attempt, against the same
+        /// comparison.
+        #[test]
+        fn an_open_attempts_collection_is_neither_probe_nor_comparison() {
+            let inside = |input: ProbeInput| ProbeInput {
+                labelled: true,
+                ..input
+            };
+            let mut probe = GcProbe::new(true);
+            // The first observed collection inside an attempt: no comparison, nothing armed.
+            assert_eq!(
+                probe.after(
+                    KNEE,
+                    V0,
+                    inside(seen(Cause::Full, 3 << 20, LIVE, KNEE, 0.5, 0))
+                ),
+                None
+            );
+            assert_eq!((probe.armed(), probe.passed()), (None, 1));
+            // The next, outside one: the comparison, which arms 15.
+            probe.after(KNEE, V0, seen(Cause::Full, LIVE, LIVE, KNEE, 0.5, 1));
+            assert_eq!(probe.armed(), Some(15));
+            // Inside an attempt with L past 64 MiB: the count in use, no reading, still armed.
+            assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, true), KNEE);
+            assert_eq!(
+                probe.after(
+                    KNEE,
+                    V0,
+                    inside(seen(Cause::Full, LIVE, LIVE, KNEE, 1.3, 2))
+                ),
+                None
+            );
+            assert_eq!((probe.armed(), probe.passed()), (Some(15), 2));
+            assert!(probe.readings().is_empty() && !probe.ended());
+            assert_eq!(probe.in_use(KNEE), KNEE);
+            // Collections under 64 MiB inside an attempt are not counted as passed.
+            probe.after(
+                KNEE,
+                V0,
+                inside(seen(Cause::Full, LIVE, LIVE / 4, KNEE, 1.3, 3)),
+            );
+            assert_eq!(probe.passed(), 2);
+            // Outside again: the probe, read against collection 1, not the contended one.
+            assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, false), 15);
+            let r = probe
+                .after(KNEE, V0, seen(Cause::Full, LIVE, LIVE, 15, 0.4, 4))
+                .expect("the probe");
+            assert_eq!(
+                (r.collection, r.base_collection, r.outcome, r.gain_permille),
+                (4, 1, ProbeOutcome::Kept, 1250)
+            );
+            // Once kept, an attempt's collection copies at the count in use, 15.
+            assert_eq!(probe.count_for(Cause::Full, KNEE, V0, LIVE, true), 15);
         }
 
         /// Rung 10's 1 GiB churn under the reference executor as WS-R1P.8's `gc-log` read it, a
@@ -2797,19 +2909,19 @@ mod tests {
                 pause: Duration::from_secs_f64(ms / 1e3),
                 ..seen(cause, prev, live, offered, 0.0, n)
             };
-            let k0 = probe.count_for(Cause::Full, KNEE, V0, 3_268_643);
+            let k0 = probe.count_for(Cause::Full, KNEE, V0, 3_268_643, false);
             probe.after(
                 KNEE,
                 V0,
                 input(Cause::Full, 3_268_643, 3_258_435, k0, 1.91, 0),
             );
-            let k1 = probe.count_for(Cause::Full, KNEE, V0, 3_258_435);
+            let k1 = probe.count_for(Cause::Full, KNEE, V0, 3_258_435, false);
             probe.after(
                 KNEE,
                 V0,
                 input(Cause::Full, 3_258_435, 20_046_975, k1, 9.87, 1),
             );
-            let k2 = probe.count_for(Cause::Full, KNEE, V0, 20_046_975);
+            let k2 = probe.count_for(Cause::Full, KNEE, V0, 20_046_975, false);
             let r = probe
                 .after(
                     KNEE,
@@ -2820,7 +2932,10 @@ mod tests {
             assert_eq!((k0, k1, k2), (8, 8, 15));
             assert_eq!(r.outcome, ProbeOutcome::Kept);
             assert!((1100..1130).contains(&r.gain_permille), "{r:?}");
-            assert_eq!(probe.count_for(Cause::Requested, KNEE, V0, 123_024_699), 15);
+            assert_eq!(
+                probe.count_for(Cause::Requested, KNEE, V0, 123_024_699, false),
+                15
+            );
         }
     }
 

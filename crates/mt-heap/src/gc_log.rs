@@ -71,6 +71,10 @@ pub struct GcRecord {
     /// `count_up::GcProbe`).
     #[cfg(feature = "count-up-knobs")]
     pub probe: Option<crate::count_up::ProbeReading>,
+    /// Whether the probe passed over this observed collection, neither probe nor comparison,
+    /// because its from-space held an open attempt's chunk (D108; the integrator's addition).
+    #[cfg(feature = "count-up-knobs")]
+    pub probe_passed: bool,
 }
 
 /// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
@@ -175,7 +179,8 @@ pub fn records() -> Vec<GcRecord> {
 /// `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice WS-R1P.4), for a probe of the
 /// measuring build `count-up-knobs` `probe=<threads> probe_joined=<j> base_n=<n>
 /// base_threads=<k> base_live_words=<w> base_pause_ns=<p> gain_permille=<g>
-/// outcome=<kept|back|void>` (D108; slice WS-R1P.9), and after them, for the parallel copy, its
+/// outcome=<kept|back|void>` and for an observed collection it passed over for an open attempt's
+/// chunk `probe_passed=1` (D108; slice WS-R1P.9), and after them, for the parallel copy, its
 /// threads and steps (`threads=`, then each [`ParLog`] field as `<name>=`), the fields' order
 /// fixed so that a reader splits on spaces.
 pub fn line(n: usize, r: &GcRecord) -> String {
@@ -215,6 +220,10 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             p.gain_permille,
             p.outcome.name()
         ));
+    }
+    #[cfg(feature = "count-up-knobs")]
+    if r.probe_passed {
+        line.push_str(" probe_passed=1");
     }
     if let Some(p) = &r.par {
         line.push_str(&format!(

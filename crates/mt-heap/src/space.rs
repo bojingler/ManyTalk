@@ -158,6 +158,13 @@ impl ChunkTable {
         self.labels.get(&attempt).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether any attempt label owns a chunk not discarded: an open attempt's objects may be in
+    /// the space (the probe of the measuring build `count-up-knobs`, D108; slice WS-R1P.9).
+    #[cfg(feature = "count-up-knobs")]
+    pub(crate) fn has_labels(&self) -> bool {
+        self.labels.values().any(|list| !list.is_empty())
+    }
+
     /// Relabels every chunk of `attempt` as `into`'s (a parent label, or committed state for
     /// `None`) and answers how many there were. Into committed state allocates nothing; into a
     /// parent label the parent's list takes the positions by a merge of the two sorted lists

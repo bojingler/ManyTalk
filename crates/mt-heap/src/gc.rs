@@ -225,6 +225,10 @@ pub struct GcStats {
     /// comparison's, the gain and the outcome.
     #[cfg(feature = "count-up-knobs")]
     pub last_probe: Option<crate::count_up::ProbeReading>,
+    /// The observed collections the probe passed over, neither probe nor comparison, because their
+    /// from-space held an open attempt's chunk (D108; the integrator's addition of 2026-11-14).
+    #[cfg(feature = "count-up-knobs")]
+    pub probes_passed: u64,
 }
 
 /// The image's symbol table as a copy finds it before anything moves (ADR-023 D.3): special
@@ -852,6 +856,11 @@ impl SharedHeap {
                 let k = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
                 // D108 (measuring build `count-up-knobs`, `count_up::GcProbe`): the count in use,
                 // or the probe's step for the full collection that probes it, V₀'s rule after.
+                // An open attempt's chunk in the space (the integrator's addition): no probe. Read
+                // under the chunk table's own lock, before the probe's, and exact once the world
+                // is stopped, as the leader's second call reads it.
+                #[cfg(feature = "count-up-knobs")]
+                let labelled = cause == Cause::Full && lock(&self.chunks).has_labels();
                 #[cfg(feature = "count-up-knobs")]
                 let k = lock(&self.probe)
                     .count_for(
@@ -859,6 +868,7 @@ impl SharedHeap {
                         k,
                         self.config.copy_break_even_words,
                         self.live.load(Ordering::Acquire),
+                        labelled,
                     )
                     .clamp(1, MAX_COPY_THREADS as usize);
                 crate::count_up::per_collection_threads(
@@ -873,26 +883,30 @@ impl SharedHeap {
     /// The probe after a collection (the owner's decision D108; slice WS-R1P.9; the measuring
     /// build `count-up-knobs`, `count_up::GcProbe`), under the statistics' lock, the world still
     /// stopped and the pause already read: its rule over `seen`, the counts and the last probe
-    /// into `stats`; the probe's reading when the collection was one.
+    /// into `stats`; the probe's reading when the collection was one, and whether the probe passed
+    /// over it for an open attempt's chunk.
     #[cfg(feature = "count-up-knobs")]
     fn probe_after(
         &self,
         stats: &mut GcStats,
         seen: crate::count_up::ProbeInput,
-    ) -> Option<crate::count_up::ProbeReading> {
+    ) -> (Option<crate::count_up::ProbeReading>, bool) {
         let knee = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
         let mut probe = lock(&self.probe);
         if !probe.is_on() {
-            return None;
+            return (None, false);
         }
+        let passed = probe.passed();
         let reading = probe.after(knee, self.config.copy_break_even_words, seen);
+        let passed = probe.passed() > passed;
+        stats.probes_passed = probe.passed();
         if let Some(r) = reading {
             stats.probes += 1;
             stats.probes_kept += u32::from(r.outcome == crate::count_up::ProbeOutcome::Kept);
             stats.last_probe = Some(r);
         }
         stats.probe_in_use = u32::try_from(probe.in_use(knee)).unwrap_or(u32::MAX);
-        reading
+        (reading, passed)
     }
 
     /// Creates the copy threads the next full collection's probe takes beside `others` stopped
@@ -982,6 +996,12 @@ impl SharedHeap {
         // ADR-032 E.1 (and ADR-031 I.1's `gc-log`): the words carved when the collection starts.
         let used_words_before = from.top();
         let from_chunks = lock(&self.chunks).take_chunks();
+        // D108 (measuring build; the integrator's addition): an open attempt's chunk in from-space,
+        // as the copy routes its objects (ADR-032 A.4).
+        #[cfg(feature = "count-up-knobs")]
+        let labelled = from_chunks
+            .iter()
+            .any(|c| c.attempt.is_some() && !c.discarded);
         let old_ids = std::mem::take(&mut *lock(&self.ids));
         // The census the hooks ask for: the heap's bitmap, lent to the copy for the round; an
         // empty one, which covers nothing, otherwise.
@@ -1069,7 +1089,7 @@ impl SharedHeap {
         #[cfg(feature = "count-up-knobs")]
         let collection = stats.collections - 1;
         #[cfg(feature = "count-up-knobs")]
-        let probed = self.probe_after(
+        let (probed, passed) = self.probe_after(
             &mut stats,
             crate::count_up::ProbeInput {
                 cause,
@@ -1081,10 +1101,11 @@ impl SharedHeap {
                 observed: observed.is_some(),
                 cap: self.copiers.count_up().map_or(1, |c| c.cap),
                 collection,
+                labelled,
             },
         );
         #[cfg(all(feature = "count-up-knobs", not(feature = "gc-log")))]
-        let _ = probed;
+        let _ = (probed, passed);
         #[cfg(not(feature = "gc-log"))]
         let _ = observed;
         drop(stats);
@@ -1122,6 +1143,8 @@ impl SharedHeap {
                 mismatch: observed.is_some_and(|o| o.mismatch),
                 #[cfg(feature = "count-up-knobs")]
                 probe: probed,
+                #[cfg(feature = "count-up-knobs")]
+                probe_passed: passed,
             });
         }
         self.collections.fetch_add(1, Ordering::Release);
