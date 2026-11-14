@@ -33251,6 +33251,65 @@ It does not say:
 - **Root causes**: the single-attempt contention and the oversubscribed count-up are read, not
   examined (D75).
 
+## The count-up's salt on the release machine (ADR-032 D.4, D105, WS-R1P.7)
+
+The owner, 2026-11-14 (D105), on WS-P9.1's question 5: "Re 1: my understanding of the reading is
+that the scrap heap does not match "real heaps" to pick up 15 threads. This is, however, still an
+observation of this particular machine and should not be over-generalized and "a floor of 8" would
+likely be a bad idea on another Apple silicon model. My suggestion is to scatter in a significant
+number of very small objects as "salt" and have a look if that works for Linux and Windows as
+well." No floor or cap is set; the knee's rule (`KNEE_GAIN`) and the observer's factor are
+unchanged. This section (slice WS-R1P.7) reads the salt on the release machine; the share shipped is
+the integrator's to decide until slice WS-P9.2 reads the x86-64 machines, the owner's after both.
+
+**The salt as built** (0d82c022; ADR-032 D.4's amendment of 2026-11-14): very small pointer objects
+of 0 to 3 slots (`count_up::SALT_MAX_SLOTS`, uniform: two to five words with the header; their
+slots `nil`), a share of the scratch graph's words (`count_up::SALT_PERMILLE`, 0 as committed: the
+graph as built by WS-R1P.4). A tree's salt is allocated in equal parts after each of its four pages
+and 64 leaves and hung in the free slots of its pages (the slots between the references to earlier
+trees), so it is live, reached from the trees, and scattered in address order; its own generator
+keeps every share's trees and pages those of share 0, object for object. The measuring build
+`count-up-salt` (never shipped) reads `MANYTALK_COUNT_UP_SALT=<per mille>`, 0 to 700, for every
+plan `CountUpPlan::for_machine` makes, the session's and the bench's own; `gc_costs --salts a,b,…`
+reads each counting condition and the `prelude` row at each share and refuses a binary that does not
+read the knob. The shipped build reads no variable: its binary does not hold the knob's name.
+
+**The variants, fixed before any reading** (D102's principle; proposed to the integrator and
+approved, 2026-11-14 02:20, before the first hold): the share as built, **0**, and **100**, **250**
+and **500 per mille** of the graph's words. As context, not as a target (the image from its file;
+rung 10's retained heap by construction; rung 11's allocation from WS-P8.0d's census; the scratch
+graph from the bench's own count-up at each share):
+
+| what is copied | words in pointer objects of 4 slots or fewer | objects a word |
+|---|---:|---:|
+| the image (12.44 MiB; most of what rung 11's collections copy) | 19.8 % (56.5 % of its objects; bytes 53.8 % of its words) | 0.098 |
+| rung 11's allocation, by class (WS-P8.0d's census; allocated, not live) | 24 to 29 % (`BlockClosure` 17 to 23 %) | - |
+| rung 10's live heap at 128 MiB, 512 MiB, 1 GiB (the image and Arrays of 16 slots in pages of 1 000) | 1.7, 0.45, 0.23 % (the image's alone) | 0.057, 0.054, 0.054 |
+| the scratch graph at 0, 100, 250, 500 per mille (as built at the share) | 0, 10, 25, 50 % | 0.019, 0.046, 0.086, 0.152 |
+
+**A hypothesis, labelled so** (the slice's reading of the context; the knees test it): rung 10's
+heaps hold almost no small objects and still copy fastest at 15 threads, so what moves the knee is
+more likely the copy's work per object — a header read, words carved, a forwarding installed — over
+its words than the small objects' share of the words. The scratch as built has a third of rung 10's
+objects a word (87 % of its words in pages of 1 000 slots); 100 per mille brings it near rung 10's
+and 250 near the image's.
+
+**A limit, stated plainly** (the integrator's word of 2026-11-14): the salt's slots are `nil`, so
+the salt adds the copy's work per object (its header, its carving and placement, its forwarding)
+but no reference to trace: no load of a referent's header, no forwarding looked up, no cache miss to
+an object elsewhere.
+
+**What is read** (the holds below): the `prelude` row, 100 starts at each share interleaved start by
+start (the session's count-up — its knee, V₀ and time —, `run --eval nil` and the bench's own
+count-up with the graph's building time); rung 10's three heaps under the build's default
+(`default@s`, the reference executor with the count-up) and at 15 workers with the count-up
+(`par@s`) at each share, beside `par-15` (15 workers, 15 copy threads: the grid's best at every heap
+in WS-P9.1) and `ref-15` (the reference executor at 15 copy threads, made with the heap) in the same
+rounds; rung 11's eight programs under `default@s` at each share beside `ref-15`; and question
+5's check per share: the choice's longest pause per sample within 10 % of the grid's best — `par@s`
+against `par-15`, `default@s` against `ref-15`. One binary for every condition: the measuring build
+of 0d82c022, its share set by the knob, `@0` the graph as built.
+
 ## Commands
 
 ```
