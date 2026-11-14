@@ -170,6 +170,17 @@ from 0.1.0 on.
   E.5's ladder of the largest live heap copied under 50 ms; the `idle` row adds a server at the
   grid's largest count, its copy threads made with the heap and parked (B.4), and reads its
   processes through `/proc` on Linux and `Get-Process` on Windows.
+- The collector's build read on the owner's Windows machine (slice WS-P9.2, Part B; ADR-032 G.1,
+  B.3, B.4, D.3 to D.5, question 5; ADR-033 E.5; `benches/RESULTS.md`): at the build's default every
+  counted sample passes 50 ms and 5 % but rung 10's 1 GiB churn (96.43 ms; at 63 workers with the
+  count-up 80.21 ms), and at 63 copy threads every counted sample passes. The count-up's choice lies
+  outside 10 % of the grid's best on every rung 10 heap (1.66 to 4.36 times at 63 workers; the best
+  32 and 63 threads, the knee 8 or 16). At the knee the largest live heap copied under 50 ms is 553
+  MiB, R about 20 MiB/ms; at 63 threads 2 175 MiB. Salts 250 and 500 and the knee copy at two and
+  four times make 16 the usual knee and the 1 GiB churn passes in the starts that choose 16; the
+  probe (not shipped, D109) goes back at 1 GiB in every start, deflated by the growth's slow copies.
+  The count-up takes 25 ms of D97's 100 (27 ms a start); one attempt's graph pauses twice as long at
+  4 and 8 threads as at one. No floor, cap or default is proposed.
 
 ### Changed
 

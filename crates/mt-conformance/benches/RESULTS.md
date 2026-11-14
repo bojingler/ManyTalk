@@ -34292,6 +34292,861 @@ It does not say:
   the churn's scattered replacements).
 - **A verdict**: whether a probe ships, and on which rule, is the owner's (D108).
 
+## The collector's build on the owner's Windows machine (ADR-032 G.1, ADR-033 E.5, WS-P9.2)
+
+The owner, 2026-11-14 18:22: "The Windows machine is now available ahead of time and yours." This
+section (slice WS-P9.2, Part B; ADR-032 H) reads on the owner's Windows machine what WS-P9.1 read on
+the release machine, with the machine's own counts, and the rows WS-P9.1, WS-R1P.6, WS-R1P.7,
+WS-R1P.8 and WS-R1P.9 left for x86-64. It reads; it proposes no floor, cap, default or tolerance
+(D95, D108): those are the owner's. The probe of D108 is not shipped (the owner's decision D109,
+2026-11-14 18:30, during these holds); its readings below are data for the release's reference to
+`--gc-threads` for large heaps.
+
+**The machine**: Windows 11 Pro on x86-64, an AMD Ryzen Threadripper PRO 9985WX, 64 cores and 128
+logical processors in two processor groups of 64, 255 GiB of memory; the standard installation (D55:
+no configuration experiment), ProBalance off (D57; `OocOn=false` read before every hold).
+`manytalk`'s default workers there are 63 (`available_parallelism` answers the start thread's group,
+64, less one), and the count-up's cap is 63 (the cores less one, D.6); its steps are 2, 4, 8, 16, 32
+and 63.
+
+**The measured commit C** is main 5203bcd9: the collector WS-P9.1 read on the release machine (main
+3cb70fee) with WS-R1P.6's order of the copy threads around the leader on Windows (D98), WS-R1P.7's
+salt, WS-R1P.8's knee copy variants and WS-R1P.9's probe in the measuring build `count-up-knobs`
+(none of them shipped: the shipped build's count-up is the one the release carries), and Part A's
+bench. **The control** is the base, main 79938907 (D94), as in WS-P9.1, in every G.1 round.
+
+**Counted (D92), as on the release machine**: rung 11's eight programs (S, T1 to T5, F, F1) and rung
+10's churn over 128 MiB, 512 MiB and 1 GiB; the base's binary, rung 10's unchanged retained heaps
+and rung 11's base `run --eval nil` are read in the same rounds and not counted. The definitions are
+WS-P9.1's (G.1 with its addition, question 14) and the tables Part A's generalisation of WS-P9.1's.
+
+**The conditions** (Part A's keys; each binary over the image it builds and its own corpus):
+
+| condition | binary | options |
+|---|---|---|
+| `default`, the build's default | the build | none: the reference executor, the count-up's choice, the heap rule |
+| `par` | the build | `--parallel --workers 63`, the count-up's choice |
+| `par-1`, `par-4`, `par-8`, `par-16`, `par-32`, `par-63` (the grid) | the build | `--parallel --workers 63 --gc-threads n` |
+| `ref-1`, `ref-B` | the build | the reference executor at `--gc-threads 1` and at the grid's best B, its copy threads made with the heap (`MANYTALK_GC_EAGER=1`, as WS-P9.1's `ref-15`) |
+| `parw<n>-n`, `ref-n` (B.3, B.4) | the build | `--parallel --workers n --gc-threads n`; the reference executor at n |
+| `base-ref`, `base-par` | the base | the reference executor; `--parallel --workers 63` |
+| `@off`, `@probe` (D108) | the measuring build | `default` and `par` with `MANYTALK_GC_PROBE` unset and `1`, beside the grid at 8, 16, 32 and 63 under both executors, all on the measuring build |
+
+**Method.** The integrator's plan for Part B (Part A's `sunday-plan`, approved 2026-11-14 with the
+integrator's rulings 1 to 3, moved to Saturday evening when the owner gave the machine, H12 split in
+two with the integrator's approval): fourteen holds, H1 to H12 and H12b back to back and H13 after
+them, unattended, each through Part A's hold driver under the work directory's lock, started through
+WMI (`Win32_Process.Create`) of the slice's own processes only, no elevation and nothing persistent.
+Each hold started after 60 s of readings below **1 %** total CPU over every processor group (D55)
+and a floor of ten readings whose median stays below it, with ProBalance's `OocOn=false` read first
+(before H1 by hand: the driver read Process Lasso's file, which is UTF-16, as absent until the slice
+fixed it for H2); every round of rung 10 over its conditions and every timed run of rung 11
+bracketed by CPU readings and repeated once when read at 1 % or more (`--mark-at 1`); the `gc-log`
+runs follow the timed runs, unbracketed. Five timed runs a cell (three for F under the reference
+executor) and three `gc-log` runs. The grid's best count B is read after H1 (Part A's `best.py`: the
+grid's best at the largest heap), and the later holds take `ref-B` and `par-B` from it. No process
+of the owner's was touched.
+
+| hold | what | ran (lock held) | its quiet start waited | rounds or timed runs: repeated / kept marked (the bench's own count) | readings |
+|---|---|---|---:|---|---|
+| H1 | G10: rung 10's three heaps, `default`, `par`, the grid `par-1` to `par-63`, `ref-1`, `base-ref`, `base-par` | 18:34:05 to 19:03:55 (29.8 min) | 1 min | 15: 0 / 0 | 0.3 to 0.7 % |
+| H2 | G10: `ref-63` (B = 63); E.5's ladder at `default`, `par`, `par-63` | 19:04:58 to 19:21:08 (16.2 min) | 1 min | 15: 0 / 0; 6: 0 / 0 | 0.4 to 0.7 % |
+| H3 | `prelude` (salts, knobs); `shapes` ("one attempt"); `idle`; D.3's residual at 16 and 63; the count-up's starts by group; the footprint | 19:25:29 to 19:44:15 (18.8 min) | 4 min | 42: 0 / 0; 10 brackets: 0 / 0 and 1 / 1 | 0.3 to 3.6 % |
+| H4 | G11: S at `default`, `ref-63`, `ref-1`, `base-ref`, `par` | 19:46:55 to 20:10:18 (23.4 min) | 3 min | 30: 0 / 0 | 0.4 to 0.7 % |
+| H5 | G11: S at `par-1`, `par-4`, `par-8`, `par-16` | 20:13:03 to 20:32:15 (19.2 min) | 3 min | 25: 0 / 0 | 0.3 to 0.6 % |
+| H6 | G11: S at `par-32`, `par-63`, `base-par`; F1 at all twelve | 20:33:17 to 20:51:27 (18.2 min) | 1 min | 65: 0 / 0; 20: 0 / 0 | 0.3 to 0.6 % |
+| H7 | G11: T1 to T5 at `default`, `ref-63`, `ref-1`, `base-ref`, `par`, `par-1` | 20:54:31 to 21:18:18 (23.8 min) | 3 min | 155: 0 / 0 | 0.3 to 0.7 % |
+| H8 | G11: T1 to T5 at `par-4` to `par-63`, `base-par` | 21:19:20 to 21:43:05 (23.7 min) | 1 min | 155: 0 / 0 | 0.3 to 0.6 % |
+| H9 | G11: F at `default`, `ref-63` (three timed runs) | 21:45:48 to 22:03:17 (17.5 min) | 3 min | 9: 0 / 0 | 0.4 to 0.5 % |
+| H10 | G11: F at `ref-1`, `base-ref` (three timed runs) | 22:04:19 to 22:21:40 (17.3 min) | 1 min | 9: 0 / 0 | 0.4 to 0.6 % |
+| H11 | G11: F at `par`, `par-1` to `par-63`, `base-par` | 22:24:25 to 22:45:50 (21.4 min) | 3 min | 45: 0 / 0 | 0.3 to 0.7 % |
+| H12 | G10 at 512 MiB and 1 GiB: B.3/B.4's proxy | 22:48:33 to 23:04:18 (15.7 min) | 3 min | 10: 0 / 0 | 0.4 to 0.6 % |
+| H12b | G10: the probe off and on, the fixed counts beside | 23:07:03 to 23:38:12 (31.1 min) | 3 min | 15: 0 / 0 | 0.5 to 0.7 % |
+| H13 | G10 at the default: six knob variants and the variant as built | 23:40:55 to 23:59:40 (18.7 min) | 3 min | 15: 0 / 0 | 0.3 to 0.6 % |
+
+The quiet starts that waited about 3 minutes waited out one or two 90 s pauses after a reading of
+1.1 to 2.4 %, in the minutes the slice fetched the last hold's records and logged in again over ssh.
+Every hold ran within its projection (H1 29.8 of 33.5 min), so the later holds kept their split. The
+day is 2026-11-14 throughout.
+
+**The binaries**, each from a `git archive` of its commit on the machine, in a target directory of
+its own, `--locked`, rustc 1.99.1 (`x86_64-pc-windows-msvc`), SHA-256:
+
+| what | commit | `manytalk` (shipped) | `gc-log` | `count-up-knobs` | `gc-log,count-up-knobs` | image |
+|---|---|---|---|---|---|---|
+| the build C | 5203bcd9 | 4b41138c… | 14a995cd… | e57512b7… | 2bc113dd… | 459b2d5e… |
+| the base | 79938907 | eb98dde1… | faf5b3d4… | - | - | 799cccac… |
+
+The bench `gc_costs` (`--features count-up-knobs`) 72d1f7d1…. Both images are the release machine's
+byte for byte (WS-R1P.7 to WS-R1P.9's 459b2d5e…, WS-P9.1's base 799cccac…); the knobs build's image
+is the shipped build's. The shipped builds' bytes hold no knob variable's name
+(`MANYTALK_COUNT_UP_SALT`), the measuring builds' hold it once. The base runs over its own image and
+corpus; every probe row and H13 run the measuring build over the build's image and corpus.
+
+**The commands** (the holds' records; each G10 and G11 command takes `--manytalk <build>
+--manytalk-log <build gc-log> --image <image> --corpus <corpus> --control <base> --control-log
+<base gc-log> --control-image <base image> --control-corpus <base corpus> --mark-at 1 --gc-grid
+1,4,8,16,32,cap --scratch <dir>`, the `prelude`, probe and H13 rows the measuring builds in place
+of the build's; `<T1 to T5>` WS-P8.0d's classes):
+
+```
+<gc_costs> --only ladder --grid g10 --conds default,par,par-1,par-4,par-8,par-16,par-32,par-cap,\
+ref-1,base-ref,base-par --runs 5 --log-runs 3                                 # H1
+<gc_costs> --only ladder --grid g10 --conds ref-cap --runs 5 --log-runs 3     # H2
+<gc_costs> --only ladder --grid g10 --conds default,par,par-cap --runs 1 --log-runs 3 \
+    --mibs 128,256,512,1024,2048,4096                                         # H2, E.5
+<gc_costs> --only prelude --starts 100 --salts 0,100,250,500                  # H3
+<gc_costs> --only prelude --starts 100 --knobs 1x,2x,4x,8x,1x+s8,1x+s1,4x+s8,4x+s1,1x+nil,4x+nil
+<gc_costs> --only shapes --shapes "one attempt"; <gc_costs> --only idle --idle-s 60 --idle-runs 2
+python starts.py late <manytalk> <image> 10 16; ... 10 63                     # H3, D.3
+python starts.py countup <manytalk> <image> 100 none|0:0|1:0; ... footprint <manytalk> <image> 5
+<gc_costs> --only ladder --grid g11 --programs S --conds default,ref-cap,ref-1,base-ref,par \
+    --runs 5 --log-runs 3                                                     # H4
+<gc_costs> --only ladder --grid g11 --programs S --conds par-1,par-4,par-8,par-16 ...   # H5
+<gc_costs> --only ladder --grid g11 --programs S --conds par-32,par-cap,base-par ...     # H6
+<gc_costs> --only ladder --grid g11 --programs F1 --conds <all twelve> ...               # H6
+<gc_costs> --only ladder --grid g11 --programs T1,T2,T3,T4,T5 --classes <T1 to T5> \
+    --conds default,ref-cap,ref-1,base-ref,par,par-1 ...                      # H7
+<gc_costs> ... --programs T1,T2,T3,T4,T5 ... \
+    --conds par-4,par-8,par-16,par-32,par-cap,base-par                        # H8
+<gc_costs> --only ladder --grid g11 --programs F --conds default,ref-cap --runs 3 ...    # H9
+<gc_costs> --only ladder --grid g11 --programs F --conds ref-1,base-ref --runs 3 ...     # H10
+<gc_costs> --only ladder --grid g11 --programs F --conds par,par-1,par-4,par-8,par-16,par-32,\
+par-cap,base-par --runs 5 ...                                                 # H11
+<gc_costs> --only ladder --grid g10 --mibs 512,1024 --conds par-16,parw16-16,ref-16,par-32,\
+parw32-32,ref-32,par-cap,ref-cap --runs 5 --log-runs 3                        # H12
+<gc_costs> --only ladder --grid g10 --conds default,par,par-8,par-16,par-32,par-cap,ref-8,ref-16,\
+ref-32,ref-cap --knobs off,probe --runs 5 --log-runs 3                        # H12b
+<gc_costs> --only ladder --grid g10 --conds default --knobs 0,250,500,2x,4x,4x+nil,4x+s8 \
+    --runs 5 --log-runs 3                                                     # H13
+```
+
+### G.1: rung 10's three heaps, counted
+
+Per heap and condition, from hold H1 (`ref-63`, the grid's best B, from H2): WS-P9.1's columns. The
+base copies serially.
+
+| heap | condition | loop collections | threshold first → last, MiB | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, first touch, not counted: ms, median (most) | threads (loop collections) |
+|---|---|---:|---|---|---|---|---|---|---|---|
+| 128 MiB | `default` | 3 | 1021 → 1359 | 10.95 / 7.58 (the loop) | pass | 20.1 / 3561 | 0.56 % (0.45–0.81) | pass | 23.16 (23.29) | 8 ×3, 16 ×6 |
+| 128 MiB | `par` | 11 | 304 → 364 | 10.90 / 10.79 (the loop) | pass | 91.4 / 3663 | 2.50 % (1.35–2.63) | pass | 9.99 (10.09) | 8 ×32 |
+| 128 MiB | `par-1` | 2 | 1191 → 1597 | 92.88 / 86.07 (the loop) | **fail** | 162.0 / 3774 | 4.29 % (3.70–4.71) | pass | 45.34 (78.24) | 1 ×6 |
+| 128 MiB | `par-4` | 6 | 381 → 574 | 21.62 / 19.62 (the loop) | pass | 105.9 / 3615 | 2.93 % (2.48–3.10) | pass | 14.50 (18.48) | 4 ×19 |
+| 128 MiB | `par-8` | 11 | 312 → 368 | 11.61 / 10.04 (the loop) | pass | 92.5 / 3703 | 2.50 % (2.13–2.50) | pass | 10.47 (10.53) | 8 ×32 |
+| 128 MiB | `par-16` | 7 | 457 → 457 | 7.21 / 6.86 (the loop) | pass | 44.5 / 3536 | 1.26 % (1.07–1.26) | pass | 5.77 (5.89) | 16 ×21 |
+| 128 MiB | `par-32` | 4 | 608 → 608 | 6.56 / 6.51 (the loop) | pass | 25.4 / 3541 | 0.72 % (0.70–0.77) | pass | 6.00 (6.06) | 32 ×13 |
+| 128 MiB | `par-63` | 4 | 739 → 739 | 9.32 / 9.30 (the loop) | pass | 33.7 / 3570 | 0.94 % (0.81–0.99) | pass | 37.91 (38.01) | 63 ×12 |
+| 128 MiB | `ref-63` | 3 | 1021 → 1359 | 13.04 / 9.08 (the loop) | pass | 26.1 / 3543 | 0.74 % (0.71–0.77) | pass | 38.61 (38.99) | 63 ×9 |
+| 128 MiB | `ref-1` | 3 | 1021 → 1359 | 63.14 / 63.11 (the loop) | **fail** | 170.5 / 3683 | 4.63 % (4.57–4.67) | pass | 50.05 (51.21) | 1 ×9 |
+| 128 MiB | `base-ref` | 8 | 400 → 400 | 45.83 / 45.39 (the loop) | not counted | 348.4 / 3761 | 9.26 % (9.24–9.27) | not counted | 41.87 (41.89) | one (the serial copy) |
+| 128 MiB | `base-par` | 6 | 504 → 504 | 77.95 / 77.84 (the loop) | not counted | 341.4 / 3896 | 8.76 % (8.39–9.66) | not counted | 49.54 (77.49) | one (the serial copy) |
+| 512 MiB | `default` | 1 | 3766 → 3766 | 29.39 / 28.46 (the loop) | pass | 28.2 / 3555 | 0.79 % (0.54–0.81) | pass | 43.65 (46.79) | 8 ×3 |
+| 512 MiB | `par` | 3 | 1125 → 1278 | 31.63 / 30.34 (the loop) | pass | 90.9 / 3572 | 2.55 % (1.14–2.80) | pass | 26.71 (28.70) | 8 ×6, 16 ×2 |
+| 512 MiB | `par-1` | 1 | 3559 → 3559 | 246.23 / 194.00 (the loop) | **fail** | 201.1 / 3775 | 5.33 % (5.27–7.99) | **fail** | 198.31 (235.38) | 1 ×3 |
+| 512 MiB | `par-4` | 2 | 1427 → 1596 | 57.88 / 57.60 (the loop) | **fail** | 112.7 / 3651 | 3.09 % (2.65–3.62) | pass | 50.94 (57.68) | 4 ×6 |
+| 512 MiB | `par-8` | 3 | 1106 → 1246 | 30.43 / 30.05 (the loop) | pass | 94.3 / 3622 | 2.60 % (2.45–2.72) | pass | 28.25 (44.59) | 8 ×9 |
+| 512 MiB | `par-16` | 2 | 1392 → 1392 | 22.42 / 20.49 (the loop) | pass | 41.5 / 3591 | 1.15 % (1.00–1.17) | pass | 18.86 (20.45) | 16 ×6 |
+| 512 MiB | `par-32` | 1 | 1987 → 1987 | 15.36 / 15.34 (the loop) | pass | 29.0 / 3564 | 0.81 % (0.78–0.84) | pass | 13.66 (98.77) | 32 ×4 |
+| 512 MiB | `par-63` | 1 | 2243 → 2243 | 11.71 / 11.65 (the loop) | pass | 11.7 / 3568 | 0.33 % (0.32–0.33) | pass | 109.93 (111.70) | 63 ×3 |
+| 512 MiB | `ref-63` | 1 | 3766 → 3766 | 12.74 / 11.58 (the loop) | pass | 11.5 / 3568 | 0.32 % (0.16–0.46) | pass | 115.29 (115.33) | 63 ×3 |
+| 512 MiB | `ref-1` | 1 | 3766 → 3766 | 164.31 / 162.82 (the loop) | **fail** | 165.7 / 3701 | 4.48 % (4.41–4.59) | pass | 172.38 (173.78) | 1 ×3 |
+| 512 MiB | `base-ref` | 2 | 1600 → 1600 | 161.85 / 161.19 (the loop) | not counted | 324.7 / 3883 | 8.36 % (8.28–8.39) | not counted | 146.75 (152.33) | one (the serial copy) |
+| 512 MiB | `base-par` | 2 | 1600 → 1600 | 268.49 / 184.61 (the loop) | not counted | 380.3 / 4015 | 9.47 % (9.27–11.00) | not counted | 178.49 (233.98) | one (the serial copy) |
+| 1024 MiB | `default` | 0 | - | 96.43 / 62.24 (requested after the loop) | **fail** | 0.0 / 3505 | 0.00 % (0.00–0.00) | pass | 50.41 (79.74) | (after the loop) |
+| 1024 MiB | `par` | 1 | 2583 → 2583 | 80.21 / 65.20 (the loop) | **fail** | 65.1 / 3738 | 1.74 % (0.93–4.97) | pass | 53.91 (134.90) | 8 ×2, 16 ×1 |
+| 1024 MiB | `par-1` | 0 | - | 394.52 / 387.35 (requested after the loop) | **fail** | 372.4 / 3907 | 9.53 % (0.00–9.81) | **fail** | 411.95 (437.64) | (after the loop) |
+| 1024 MiB | `par-4` | 1 | 2793 → 2793 | 105.57 / 103.57 (the loop) | **fail** | 104.3 / 3662 | 2.85 % (2.34–2.93) | pass | 113.49 (134.55) | 4 ×3 |
+| 1024 MiB | `par-8` | 1 | 2301 → 2301 | 65.56 / 59.06 (the loop) | **fail** | 60.9 / 3621 | 1.68 % (1.54–1.73) | pass | 57.66 (99.30) | 8 ×4 |
+| 1024 MiB | `par-16` | 1 | 2970 → 2970 | 34.31 / 34.25 (the loop) | pass | 34.3 / 3668 | 0.93 % (0.57–1.02) | pass | 119.33 (137.09) | 16 ×3 |
+| 1024 MiB | `par-32` | 1 | 2685 → 2685 | 22.28 / 22.13 (the loop) | pass | 22.3 / 3606 | 0.62 % (0.42–0.63) | pass | 37.23 (58.17) | 32 ×3 |
+| 1024 MiB | `par-63` | 0 | - | 18.38 / 18.20 (requested after the loop) | pass | 0.0 / 3576 | 0.00 % (0.00–0.00) | pass | 16.56 (16.81) | (after the loop) |
+| 1024 MiB | `ref-63` | 0 | - | 18.83 / 18.58 (requested after the loop) | pass | 0.0 / 3546 | 0.00 % (0.00–0.00) | pass | 16.47 (16.48) | (after the loop) |
+| 1024 MiB | `ref-1` | 0 | - | 345.42 / 344.75 (requested after the loop) | **fail** | 0.0 / 3525 | 0.00 % (0.00–0.00) | pass | 290.83 (294.19) | (after the loop) |
+| 1024 MiB | `base-ref` | 2 | 2048 → 2048 | 295.86 / 293.31 (the loop) | not counted | 588.7 / 4139 | 14.22 % (14.11–14.31) | not counted | 288.99 (300.20) | one (the serial copy) |
+| 1024 MiB | `base-par` | 2 | 2048 → 2048 | 499.47 / 343.52 (the loop) | not counted | 687.8 / 4349 | 15.82 % (15.33–16.90) | not counted | 336.86 (347.07) | one (the serial copy) |
+
+### G.1: rung 11's eight programs, counted
+
+From holds H4 to H11 (S in H4 to H6, F1 in H6, T1 to T5 in H7 and H8, F in H9 to H11; three timed
+runs a cell for F under the reference executor, five elsewhere). The share is the `gc-log` runs'
+median sum over the timed runs' median elapsed less the same condition's median base `run --eval
+nil`.
+
+| program | condition | collections (gc-log, median) | longest pause, ms: most / median of maxima | 50 ms | time in pauses, ms | elapsed − base, ms | share | 5 % | offered threads (gc-log) | status |
+|---|---|---:|---|---|---:|---:|---:|---|---|---|
+| S | `default` | 180 | 6.48 / 5.93 | pass | 225.8 | 32198.6 | 0.70 % | pass | 8 ×180, 16 ×360 | 1728 passed ×5 |
+| S | `ref-63` | 180 | 9.05 / 8.56 | pass | 419.8 | 32546.2 | 1.29 % | pass | 63 ×540 | 1728 passed ×5 |
+| S | `ref-1` | 180 | 6.85 / 6.19 | pass | 652.4 | 32737.2 | 1.99 % | pass | 1 ×540 | 1728 passed ×5 |
+| S | `par` | 177 | 3.78 / 3.76 | pass | 217.5 | 33096.7 | 0.66 % | pass | 8 ×531 | 1728 passed ×5 |
+| S | `par-1` | 169 | 9.73 / 8.68 | pass | 770.6 | 33498.2 | 2.30 % | pass | 1 ×509 | 1728 passed ×5 |
+| S | `par-4` | 177 | 5.23 / 4.88 | pass | 299.5 | 33063.3 | 0.91 % | pass | 4 ×531 | 1728 passed ×5 |
+| S | `par-8` | 177 | 7.02 / 4.23 | pass | 221.0 | 32973.9 | 0.67 % | pass | 8 ×532 | 1728 passed ×5 |
+| S | `par-16` | 176 | 4.21 / 3.97 | pass | 251.5 | 33056.8 | 0.76 % | pass | 16 ×529 | 1728 passed ×5 |
+| S | `par-32` | 177 | 6.17 / 4.34 | pass | 282.3 | 33325.7 | 0.85 % | pass | 32 ×531 | 1728 passed ×5 |
+| S | `par-63` | 176 | 5.81 / 5.56 | pass | 397.7 | 33307.6 | 1.19 % | pass | 63 ×529 | 1728 passed ×5 |
+| S | `base-ref` | 147 | 7.22 / 6.21 | not counted | 505.1 | 32161.4 | 1.57 % | not counted | one (the serial copy) | 1727 passed ×5 |
+| S | `base-par` | 144 | 9.67 / 6.81 | not counted | 600.1 | 33322.7 | 1.80 % | not counted | one (the serial copy) | 1727 passed ×5 |
+| T1 | `default` | 16 | 1.76 / 1.70 | pass | 15.3 | 11195.6 | 0.14 % | pass | 8 ×48 | status 0 ×5 |
+| T1 | `ref-63` | 16 | 7.10 / 6.90 | pass | 42.3 | 11157.5 | 0.38 % | pass | 63 ×48 | status 0 ×5 |
+| T1 | `ref-1` | 16 | 4.72 / 4.49 | pass | 57.1 | 11191.3 | 0.51 % | pass | 1 ×48 | status 0 ×5 |
+| T1 | `par` | 16 | 3.53 / 3.47 | pass | 21.7 | 11290.8 | 0.19 % | pass | 8 ×32, 16 ×16 | status 0 ×5 |
+| T1 | `par-1` | 16 | 5.42 / 5.25 | pass | 62.5 | 11296.5 | 0.55 % | pass | 1 ×48 | status 0 ×5 |
+| T1 | `par-4` | 16 | 2.47 / 2.43 | pass | 25.9 | 11296.3 | 0.23 % | pass | 4 ×48 | status 0 ×5 |
+| T1 | `par-8` | 16 | 2.53 / 2.19 | pass | 20.2 | 11287.6 | 0.18 % | pass | 8 ×48 | status 0 ×5 |
+| T1 | `par-16` | 16 | 3.94 / 3.42 | pass | 24.7 | 11247.2 | 0.22 % | pass | 16 ×48 | status 0 ×5 |
+| T1 | `par-32` | 16 | 4.55 / 4.50 | pass | 28.7 | 11352.0 | 0.25 % | pass | 32 ×48 | status 0 ×5 |
+| T1 | `par-63` | 16 | 5.58 / 5.54 | pass | 38.1 | 11282.6 | 0.34 % | pass | 63 ×48 | status 0 ×5 |
+| T1 | `base-ref` | 15 | 4.30 / 4.18 | not counted | 51.2 | 11169.6 | 0.46 % | not counted | one (the serial copy) | status 0 ×5 |
+| T1 | `base-par` | 16 | 5.80 / 5.10 | not counted | 58.3 | 11237.7 | 0.52 % | not counted | one (the serial copy) | status 0 ×5 |
+| T2 | `default` | 11 | 5.80 / 2.56 | pass | 15.9 | 5393.3 | 0.29 % | pass | 8 ×22, 16 ×11 | status 0 ×5 |
+| T2 | `ref-63` | 11 | 5.52 / 5.42 | pass | 28.1 | 5413.9 | 0.52 % | pass | 63 ×33 | status 0 ×5 |
+| T2 | `ref-1` | 11 | 4.52 / 4.49 | pass | 42.4 | 5361.8 | 0.79 % | pass | 1 ×33 | status 0 ×5 |
+| T2 | `par` | 10 | 2.48 / 2.19 | pass | 13.6 | 5566.3 | 0.25 % | pass | 8 ×30 | status 0 ×5 |
+| T2 | `par-1` | 10 | 6.99 / 5.67 | pass | 43.5 | 5584.0 | 0.78 % | pass | 1 ×30 | status 0 ×5 |
+| T2 | `par-4` | 10 | 2.30 / 2.27 | pass | 17.4 | 5500.2 | 0.32 % | pass | 4 ×30 | status 0 ×5 |
+| T2 | `par-8` | 10 | 2.26 / 1.79 | pass | 12.6 | 5532.4 | 0.23 % | pass | 8 ×30 | status 0 ×5 |
+| T2 | `par-16` | 10 | 3.15 / 3.04 | pass | 17.2 | 5579.0 | 0.31 % | pass | 16 ×30 | status 0 ×5 |
+| T2 | `par-32` | 10 | 4.13 / 4.13 | pass | 19.8 | 5546.2 | 0.36 % | pass | 32 ×30 | status 0 ×5 |
+| T2 | `par-63` | 10 | 5.84 / 5.49 | pass | 28.3 | 5578.5 | 0.51 % | pass | 63 ×30 | status 0 ×5 |
+| T2 | `base-ref` | 5 | 4.16 / 4.16 | not counted | 18.9 | 5455.8 | 0.35 % | not counted | one (the serial copy) | status 0 ×5 |
+| T2 | `base-par` | 4 | 5.76 / 4.61 | not counted | 17.1 | 5630.1 | 0.30 % | not counted | one (the serial copy) | status 0 ×5 |
+| T3 | `default` | 7 | 2.75 / 1.85 | pass | 7.1 | 1986.6 | 0.36 % | pass | 8 ×14, 16 ×7 | status 0 ×5 |
+| T3 | `ref-63` | 7 | 5.69 / 5.30 | pass | 17.7 | 2006.1 | 0.88 % | pass | 63 ×21 | status 0 ×5 |
+| T3 | `ref-1` | 7 | 4.54 / 4.45 | pass | 25.7 | 2042.1 | 1.26 % | pass | 1 ×21 | status 0 ×5 |
+| T3 | `par` | 8 | 3.76 / 2.90 | pass | 13.7 | 1697.6 | 0.81 % | pass | 4 ×8, 8 ×8, 16 ×8 | status 0 ×5 |
+| T3 | `par-1` | 5 | 8.74 / 7.85 | pass | 28.8 | 1741.2 | 1.66 % | pass | 1 ×16 | status 0 ×5 |
+| T3 | `par-4` | 8 | 3.05 / 2.95 | pass | 15.9 | 1696.5 | 0.94 % | pass | 4 ×24 | status 0 ×5 |
+| T3 | `par-8` | 8 | 2.24 / 2.19 | pass | 11.3 | 1708.0 | 0.66 % | pass | 8 ×24 | status 0 ×5 |
+| T3 | `par-16` | 8 | 3.50 / 3.41 | pass | 13.8 | 1706.3 | 0.81 % | pass | 16 ×24 | status 0 ×5 |
+| T3 | `par-32` | 8 | 4.62 / 4.52 | pass | 16.1 | 1717.4 | 0.94 % | pass | 32 ×24 | status 0 ×5 |
+| T3 | `par-63` | 7 | 5.57 / 5.50 | pass | 19.2 | 1718.3 | 1.12 % | pass | 63 ×21 | status 0 ×5 |
+| T3 | `base-ref` | 4 | 4.09 / 4.08 | not counted | 14.3 | 1999.2 | 0.72 % | not counted | one (the serial copy) | status 0 ×5 |
+| T3 | `base-par` | 4 | 6.63 / 6.57 | not counted | 22.1 | 1734.0 | 1.27 % | not counted | one (the serial copy) | status 0 ×5 |
+| T4 | `default` | 3 | 2.91 / 1.86 | pass | 3.5 | 1868.0 | 0.19 % | pass | 8 ×6, 16 ×3 | status 0 ×5 |
+| T4 | `ref-63` | 3 | 10.73 / 5.47 | pass | 9.6 | 1891.9 | 0.51 % | pass | 63 ×9 | status 0 ×5 |
+| T4 | `ref-1` | 3 | 4.55 / 4.54 | pass | 11.5 | 1869.4 | 0.61 % | pass | 1 ×9 | status 0 ×5 |
+| T4 | `par` | 3 | 3.71 / 3.20 | pass | 5.7 | 1924.3 | 0.29 % | pass | 8 ×9 | status 0 ×5 |
+| T4 | `par-1` | 3 | 5.49 / 5.12 | pass | 12.7 | 1965.6 | 0.65 % | pass | 1 ×9 | status 0 ×5 |
+| T4 | `par-4` | 3 | 2.42 / 2.37 | pass | 5.6 | 1909.3 | 0.29 % | pass | 4 ×9 | status 0 ×5 |
+| T4 | `par-8` | 3 | 2.24 / 2.00 | pass | 4.5 | 1911.4 | 0.24 % | pass | 8 ×9 | status 0 ×5 |
+| T4 | `par-16` | 3 | 3.52 / 3.47 | pass | 6.2 | 1918.6 | 0.32 % | pass | 16 ×9 | status 0 ×5 |
+| T4 | `par-32` | 3 | 4.55 / 4.49 | pass | 7.6 | 1925.3 | 0.39 % | pass | 32 ×9 | status 0 ×5 |
+| T4 | `par-63` | 3 | 5.82 / 5.70 | pass | 10.2 | 1920.3 | 0.53 % | pass | 63 ×9 | status 0 ×5 |
+| T4 | `base-ref` | 1 | 4.21 / 4.18 | not counted | 4.2 | 1850.7 | 0.23 % | not counted | one (the serial copy) | status 0 ×5 |
+| T4 | `base-par` | 1 | 4.48 / 4.43 | not counted | 4.5 | 1912.8 | 0.23 % | not counted | one (the serial copy) | status 0 ×5 |
+| T5 | `default` | 2 | 2.78 / 1.69 | pass | 2.6 | 1445.6 | 0.18 % | pass | 8 ×4, 16 ×2 | status 0 ×5 |
+| T5 | `ref-63` | 2 | 5.71 / 5.44 | pass | 7.6 | 1455.4 | 0.52 % | pass | 63 ×6 | status 0 ×5 |
+| T5 | `ref-1` | 2 | 4.63 / 4.55 | pass | 8.1 | 1449.2 | 0.56 % | pass | 1 ×6 | status 0 ×5 |
+| T5 | `par` | 2 | 2.04 / 2.01 | pass | 3.2 | 1492.0 | 0.21 % | pass | 8 ×6 | status 0 ×5 |
+| T5 | `par-1` | 2 | 6.31 / 5.77 | pass | 9.4 | 1498.2 | 0.63 % | pass | 1 ×6 | status 0 ×5 |
+| T5 | `par-4` | 2 | 2.45 / 2.43 | pass | 4.0 | 1480.5 | 0.27 % | pass | 4 ×6 | status 0 ×5 |
+| T5 | `par-8` | 2 | 2.55 / 2.21 | pass | 3.4 | 1483.9 | 0.23 % | pass | 8 ×6 | status 0 ×5 |
+| T5 | `par-16` | 2 | 3.64 / 3.54 | pass | 4.9 | 1492.5 | 0.33 % | pass | 16 ×6 | status 0 ×5 |
+| T5 | `par-32` | 2 | 4.53 / 4.08 | pass | 5.8 | 1501.6 | 0.39 % | pass | 32 ×6 | status 0 ×5 |
+| T5 | `par-63` | 2 | 5.69 / 5.64 | pass | 7.9 | 1490.2 | 0.53 % | pass | 63 ×6 | status 0 ×5 |
+| T5 | `base-ref` | 2 | 4.22 / 4.17 | not counted | 7.5 | 1448.0 | 0.52 % | not counted | one (the serial copy) | status 0 ×5 |
+| T5 | `base-par` | 2 | 4.25 / 4.24 | not counted | 8.0 | 1498.8 | 0.53 % | not counted | one (the serial copy) | status 0 ×5 |
+| F | `default` | 123 | 6.23 / 5.50 | pass | 206.5 | 81865.8 | 0.25 % | pass | 8 ×123, 16 ×246 | status 0 ×3 |
+| F | `ref-63` | 123 | 9.41 / 8.98 | pass | 369.0 | 83113.1 | 0.44 % | pass | 63 ×369 | status 0 ×3 |
+| F | `ref-1` | 123 | 11.18 / 10.69 | pass | 655.1 | 82439.3 | 0.79 % | pass | 1 ×369 | status 0 ×3 |
+| F | `par` | 28 | 16.29 / 8.56 | pass | 95.9 | 17710.8 | 0.54 % | pass | 2 ×19, 8 ×64 | status 0 ×5 |
+| F | `par-1` | 12 | 31.67 / 30.92 | pass | 139.4 | 17878.3 | 0.78 % | pass | 1 ×35 | status 0 ×5 |
+| F | `par-4` | 25 | 11.04 / 10.95 | pass | 100.2 | 18028.5 | 0.56 % | pass | 4 ×74 | status 0 ×5 |
+| F | `par-8` | 33 | 8.67 / 8.66 | pass | 92.0 | 17839.8 | 0.52 % | pass | 8 ×99 | status 0 ×5 |
+| F | `par-16` | 28 | 7.62 / 7.43 | pass | 76.4 | 17856.4 | 0.43 % | pass | 16 ×84 | status 0 ×5 |
+| F | `par-32` | 24 | 7.88 / 7.83 | pass | 70.4 | 17758.7 | 0.40 % | pass | 32 ×76 | status 0 ×5 |
+| F | `par-63` | 21 | 8.51 / 8.47 | pass | 80.3 | 17918.9 | 0.45 % | pass | 63 ×73 | status 0 ×5 |
+| F | `base-ref` | 55 | 10.66 / 10.59 | not counted | 318.4 | 81557.4 | 0.39 % | not counted | one (the serial copy) | status 0 ×3 |
+| F | `base-par` | 21 | 22.43 / 21.00 | not counted | 191.8 | 17821.7 | 1.08 % | not counted | one (the serial copy) | status 0 ×5 |
+| F1 | `default` | 1 | 3.02 / 2.15 | pass | 2.2 | 747.0 | 0.29 % | pass | 8 ×2, 16 ×1 | status 0 ×5 |
+| F1 | `ref-63` | 1 | 5.66 / 5.66 | pass | 5.7 | 750.3 | 0.75 % | pass | 63 ×3 | status 0 ×5 |
+| F1 | `ref-1` | 1 | 5.17 / 5.15 | pass | 5.2 | 749.6 | 0.69 % | pass | 1 ×3 | status 0 ×5 |
+| F1 | `par` | 1 | 2.80 / 2.69 | pass | 2.7 | 484.9 | 0.56 % | pass | 8 ×3 | status 0 ×5 |
+| F1 | `par-1` | 1 | 8.11 / 7.95 | pass | 7.9 | 487.6 | 1.63 % | pass | 1 ×3 | status 0 ×5 |
+| F1 | `par-4` | 1 | 3.52 / 3.11 | pass | 3.1 | 485.4 | 0.64 % | pass | 4 ×3 | status 0 ×5 |
+| F1 | `par-8` | 1 | 3.36 / 2.65 | pass | 2.7 | 479.6 | 0.55 % | pass | 8 ×3 | status 0 ×5 |
+| F1 | `par-16` | 1 | 4.11 / 3.55 | pass | 3.5 | 482.0 | 0.74 % | pass | 16 ×3 | status 0 ×5 |
+| F1 | `par-32` | 1 | 5.03 / 4.84 | pass | 4.8 | 484.6 | 1.00 % | pass | 32 ×3 | status 0 ×5 |
+| F1 | `par-63` | 1 | 6.19 / 6.17 | pass | 6.2 | 484.9 | 1.27 % | pass | 63 ×3 | status 0 ×5 |
+| F1 | `base-ref` | 1 | 4.90 / 4.73 | not counted | 4.7 | 752.2 | 0.63 % | not counted | one (the serial copy) | status 0 ×5 |
+| F1 | `base-par` | 1 | 6.94 / 6.78 | not counted | 6.8 | 487.5 | 1.39 % | not counted | one (the serial copy) | status 0 ×5 |
+
+### G.1's statement, sample by sample (ADR-031 L.2's form)
+
+Against 50 ms and 5 % each apart (D92), the counted samples only, on this machine, at **the build's
+default** (the reference executor, the count-up's choice, the rule), with the base beside:
+
+- **Pass both numbers**: rung 11's eight programs, S, T1 to T5, F and F1 (the longest pause 1.76 to
+  6.48 ms, the share 0.14 to 0.70 %; the base 4.09 to 10.66 ms and 0.23 to 1.57 %), and rung 10's
+  churn over 128 MiB (10.95 ms, 0.56 %; the base 45.83 ms, 9.26 %) and 512 MiB (29.39 ms, 0.79 %;
+  the base 161.85 ms, 8.36 %).
+- **Fail the pause number**: rung 10's churn over 1 GiB, **96.43 ms** (61.66 to 96.43 over its three
+  starts, knees of 8, 4 and 8), passing the share by the run's length (no loop collection under the
+  reference executor; its pause number is the collection requested after the loop, question 14); the
+  base 295.86 ms and 14.22 %.
+- **At 63 workers with the count-up** (`par`) the 1 GiB churn fails the pause number too, **80.21
+  ms** (37.12 to 80.21 over three starts, knees of 8, 8 and 16); every other counted sample passes
+  (rung 10 10.90 and 31.63 ms at 2.50 and 2.55 %; rung 11 2.04 to 16.29 ms at 0.19 to 0.81 %).
+- **At 63 copy threads** every counted sample passes both numbers: at 63 workers (`par-63`) rung 10
+  9.32, 11.71 and 18.38 ms at 0.94, 0.33 and 0.00 %, rung 11 5.57 to 8.51 ms at 0.34 to 1.27 %;
+  under the reference executor (`ref-63`) rung 10 13.04, 12.74 and 18.83 ms, rung 11 5.52 to 10.73
+  ms at 0.38 to 1.29 %. So do 16 and 32 threads at 63 workers (the 1 GiB churn 34.31 and 22.28 ms);
+  8 threads fail it (65.56 ms) and 4 fail 512 MiB and 1 GiB (57.88 and 105.57 ms).
+- **At one thread** (`ref-1`, `par-1`) rung 10 fails the pause number at every heap (63.14 to 394.52
+  ms) and at 63 workers the share at 512 MiB and 1 GiB (5.33 and 9.53 %); rung 11 passes (at most
+  31.67 ms, F at `par-1`, and 2.30 %).
+
+### Question 5: the count-up's choice against the grid (D.4, D.6, D94, D95)
+
+The check D94 accepted (WS-P9.1's form): the count-up is accepted where its choice's longest pause
+per sample lies within 10 % of the grid's best, here the grid of 1, 4, 8, 16, 32 and 63 copy threads
+at the default 63 workers in the same rounds. **Rung 10, from hold H1** (`ref-63` from H2):
+
+| heap | the grid at 63 workers: 1 / 4 / 8 / 16 / 32 / 63 threads, the pause number, ms | the grid's best | the choice: `par` / `default` | over the best | within 10 %? | `ref-63` |
+|---|---|---|---|---|---|---:|
+| 128 MiB | 92.88 / 21.62 / 11.61 / 7.21 / 6.56 / 9.32 | 32 (6.56) | 10.90 / 10.95 | 1.66 / 1.67 | **no** / **no** | 13.04 |
+| 512 MiB | 246.23 / 57.88 / 30.43 / 22.42 / 15.36 / 11.71 | 63 (11.71) | 31.63 / 29.39 | 2.70 / 2.51 | **no** / **no** | 12.74 |
+| 1 GiB | 394.52 / 105.57 / 65.56 / 34.31 / 22.28 / 18.38 | 63 (18.38) | 80.21 / 96.43 | 4.36 / 5.25 | **no** / **no** | 18.83 |
+
+On the medians of the runs' maxima the same: 1.66, 2.60 and 3.58 times at 63 workers. **Start by
+start** (the three `gc-log` starts of each cell; the knee and V₀ each start read, the threads that
+copied its counted collection, its pause number over the grid's best):
+
+| heap | condition | start | the knee, V₀ (words) | threads | its pause number, ms | over the grid's best | within 10 %? |
+|---|---|---|---|---|---:|---:|---|
+| 128 MiB | `default` | run 0 | 16, 9198 | 16 | 7.58 | 1.16 | **no** |
+| 128 MiB | `default` | run 1 | 8, 9198 | 8 | 10.95 | 1.67 | **no** |
+| 128 MiB | `default` | run 2 | 16, 18367 | 16 | 7.39 | 1.13 | **no** |
+| 128 MiB | `par` | run 0 | 8, 9198 | 8 | 8.84 | 1.35 | **no** |
+| 128 MiB | `par` | run 1 | 8, 18367 | 8 | 10.90 | 1.66 | **no** |
+| 128 MiB | `par` | run 2 | 8, 9198 | 8 | 10.79 | 1.64 | **no** |
+| 512 MiB | `default` | run 0 | 8, 9198 | 8 | 28.46 | 2.43 | **no** |
+| 512 MiB | `default` | run 1 | 8, 18367 | 8 | 29.39 | 2.51 | **no** |
+| 512 MiB | `default` | run 2 | 8, 18367 | 8 | 28.35 | 2.42 | **no** |
+| 512 MiB | `par` | run 0 | 16, 18367 | 16 | 20.47 | 1.75 | **no** |
+| 512 MiB | `par` | run 1 | 8, 9198 | 8 | 30.34 | 2.59 | **no** |
+| 512 MiB | `par` | run 2 | 8, 9198 | 8 | 31.63 | 2.70 | **no** |
+| 1 GiB | `default` | run 0 | 8, 18367 | 8 | 62.24 | 3.39 | **no** |
+| 1 GiB | `default` | run 1 | 4, 9198 | 4 | 96.43 | 5.25 | **no** |
+| 1 GiB | `default` | run 2 | 8, 18367 | 8 | 61.66 | 3.35 | **no** |
+| 1 GiB | `par` | run 0 | 8, 18367 | 8 | 65.20 | 3.55 | **no** |
+| 1 GiB | `par` | run 1 | 8, 9198 | 8 | 80.21 | 4.36 | **no** |
+| 1 GiB | `par` | run 2 | 16, 9198 | 16 | 37.12 | 2.02 | **no** |
+
+**Not one start lies within 10 %** of the grid's best, whichever knee it chose. A knee of 16 comes
+closest (1.13 to 1.16 at 128 MiB, 1.75 and 2.02 at 512 MiB and 1 GiB); the grid's best is 32 at 128
+MiB and 63, the cap, at 512 MiB and 1 GiB, and it improves at every step up to the cap at both
+larger heaps. The knees over every counting start of H1 (48: five timed and three `gc-log` per heap
+and condition): 8 in 34, 16 in 12, 4 in 1, 2 in 1.
+
+**Rung 11** (H4 to H8 and H11; the most, the longest pause of the `gc-log` runs; the medians of the
+runs' maxima beside):
+
+| program | the choice (`par`): most / median of maxima, ms | its threads (collections) | the grid at 63 workers, 1 / 4 / 8 / 16 / 32 / 63: most, ms | the grid's best | within 10 %? | on the medians of maxima |
+|---|---|---|---|---|---|---|
+| S | 3.78 / 3.76 | 8 ×531 | 9.73 / 5.23 / 7.02 / 4.21 / 6.17 / 5.81 | 16 (4.21) | yes (0.90) | yes (0.95) |
+| T1 | 3.53 / 3.47 | 8 ×32, 16 ×16 | 5.42 / 2.47 / 2.53 / 3.94 / 4.55 / 5.58 | 4 (2.47) | **no** (1.43) | **no** (1.58) |
+| T2 | 2.48 / 2.19 | 8 ×30 | 6.99 / 2.30 / 2.26 / 3.15 / 4.13 / 5.84 | 8 (2.26) | yes (1.10) | **no** (1.22) |
+| T3 | 3.76 / 2.90 | 4 ×8, 8 ×8, 16 ×8 | 8.74 / 3.05 / 2.24 / 3.50 / 4.62 / 5.57 | 8 (2.24) | **no** (1.68) | **no** (1.32) |
+| T4 | 3.71 / 3.20 | 8 ×9 | 5.49 / 2.42 / 2.24 / 3.52 / 4.55 / 5.82 | 8 (2.24) | **no** (1.65) | **no** (1.60) |
+| T5 | 2.04 / 2.01 | 8 ×6 | 6.31 / 2.45 / 2.55 / 3.64 / 4.53 / 5.69 | 4 (2.45) | yes (0.83) | yes (0.91) |
+| F | 16.29 / 8.56 | 2 ×19, 8 ×64 | 31.67 / 11.04 / 8.67 / 7.62 / 7.88 / 8.51 | 16 (7.62) | **no** (2.14) | **no** (1.15) |
+| F1 | 2.80 / 2.69 | 8 ×3 | 8.11 / 3.52 / 3.36 / 4.11 / 5.03 / 6.19 | 8 (3.36) | yes (0.83) | yes (1.02) |
+
+On rung 11's small heaps (13 to 23 MiB) the grid's best is 4 to 16 threads and 63 reads slower than
+8 on six of the eight programs (all but S and F); the choice lies within 10 % on S, T2, T5 and F1
+and outside on T1, T3, T4 and F, by 1.1 to 1.5 ms on pauses of 2 to 4 ms, but for F, where one
+start's knee of 2 copied 19 collections at two threads (16.29 ms). Rung 11's records carry no V₀;
+the `prelude` row's (below) read 9 198 words in most starts.
+
+### D105's salt and WS-R1P.8's knobs: the `prelude` row (100 starts a variant)
+
+From hold H3 (`--only prelude --starts 100 --salts 0,100,250,500` and `--knobs
+1x,2x,4x,8x,1x+s8,1x+s1,4x+s8,4x+s1,1x+nil,4x+nil` on the measuring build; ten starts a bracket: the
+salts none repeated, readings 0.3 to 0.5 %; the knobs one of ten brackets repeated and kept marked,
+readings 0.4 to 3.6 %, kept by the round's rule). Per variant the session's count-up
+(`RuntimeDiagnostics copyThreads` after one requested collection of the image's heap), its time
+against D97's budget of 100 ms, why it ended, the knee and V₀:
+
+| variant | the count-up's time, ms: median (range) | over 100 ms (D97) | why it ended | the knee | V₀, words | the knee's copy, MiB | the scratch's footprint, MiB (derived) |
+|---|---|---|---|---|---|---:|---:|
+| `0`, as built (the salts' run) | 25.01 (23.73 to 31.57) | 0 | knee in 100 | 8 in 72, 16 in 27, 4 in 1 | 9198 in 81, 18367 in 19 | 40.03 | 82.1 |
+| `100` | 30.61 (28.06 to 35.15) | 0 | knee in 100 | 8 in 55, 16 in 43, 2 in 1, 4 in 1 | 10217 in 94, 20409 in 4, 35674 in 1, 66212 in 1 | 40.01 | 82.0 |
+| `250` | 37.42 (33.34 to 46.42) | 0 | knee in 100 | 16 in 65, 8 in 30, 4 in 3, 2 in 1, 32 in 1 | 12251 in 95, 18402 in 3, 67207 in 2 | 40.03 | 82.1 |
+| `500` | 47.26 (44.22 to 54.72) | 0 | knee in 100 | 16 in 92, 4 in 3, 32 in 3, 8 in 2 | 9146 in 92, 18357 in 7, 36755 in 1 | 40.03 | 82.1 |
+| `1x`, as built (the knobs' run) | 25.08 (23.94 to 33.66) | 0 | knee in 100 | 8 in 68, 16 in 28, 4 in 3, 2 in 1 | 9198 in 90, 18367 in 9, 133039 in 1 | 40.03 | 82.1 |
+| `2x` | 52.61 (47.11 to 59.62) | 0 | knee in 100 | 16 in 51, 8 in 48, 4 in 1 | 9198 in 88, 18367 in 12 | 80.03 | 162.1 |
+| `4x` | 104.14 (91.12 to 111.86) | 78 | knee in 100 | 16 in 77, 8 in 20, 4 in 3 | 9198 in 89, 18367 in 11 | 160.03 | 322.1 |
+| `8x` | 123.09 (120.78 to 142.83) | 100 | budget in 100 | 4 in 100 | 9198 in 88, 18367 in 11, 68781 in 1 | 256.01 | 514.0 |
+| `1x+s8` | 25.92 (23.59 to 34.29) | 0 | knee in 100 | 8 in 76, 16 in 21, 2 in 2, 4 in 1 | 9198 in 90, 18367 in 10 | 40.03 | 82.1 |
+| `1x+s1` | 42.62 (39.19 to 48.49) | 0 | knee in 100 | 8 in 50, 16 in 47, 4 in 3 | 9198 in 96, 18367 in 4 | 40.03 | 82.1 |
+| `4x+s8` | 109.75 (95.42 to 124.22) | 92 | knee in 100 | 16 in 83, 8 in 15, 4 in 2 | 9198 in 89, 18367 in 10, 36683 in 1 | 160.03 | 322.1 |
+| `4x+s1` | 122.63 (121.33 to 136.19) | 100 | budget in 100 | 2 in 100 | 9198 in 94, 18367 in 5, 36683 in 1 | 160.03 | 322.1 |
+| `1x+nil` | 28.34 (24.63 to 33.09) | 0 | knee in 100 | 8 in 63, 16 in 33, 4 in 3, 2 in 1 | 9200 in 96, 18369 in 3, 36685 in 1 | 40.03 | 82.1 |
+| `4x+nil` | 110.37 (95.77 to 115.81) | 97 | knee in 100 | 16 in 87, 8 in 12, 4 in 1 | 9200 in 95, 18369 in 5 | 160.03 | 322.1 |
+
+Start-up, `run --eval nil` from the process's start to its exit (medians, ms): 45.80 with the
+count-up as built (the salts' run; 45.51 in the knobs' run), 50.14, 58.89 and 68.60 at salts 100,
+250 and 500; 71.66, 128.74 and 148.45 at the knee copy two, four and eight times; 18.97 and 18.42 at
+`--gc-threads 15` (no count-up) and 18.16 and 18.26 for the base. **The count-up costs a start about
+27 ms here** (26.83 and 27.09: its median less `--gc-threads 15`'s), against 11.35 ms on the release
+machine.
+
+So on this machine:
+
+- **The knee as built is 8 in about three of four starts and 16 in the rest** (8 in 72 and 68, 16 in
+  27 and 28 of 100); a salt of 250 or 500 per mille makes 16 the usual knee (65 and 92 of 100), as
+  do the knee copy at two and four times (51 and 77) and four times with the pages' references every
+  eight slots or with its own `nil` (83 and 87). **No variant makes 32 or 63 the usual knee** (32 in
+  at most 3 starts of 100), where rung 10's grid is best at 32 (128 MiB) and at 63 (512 MiB and 1
+  GiB), so no variant's usual knee lies within 10 % of the grid's best at 512 MiB or 1 GiB; a knee
+  of 16 lies within it at 128 MiB (7.21 against 6.56 ms, 1.099; Part A's `best.py --prelude`), which
+  brought H13 (below).
+- **The count-up's time against D97's 100 ms**: as built 25.0 ms (at most 31.6); the salts 30.6 to
+  47.3 ms; the knee copy at two times 52.6 ms; **at four times 104.1 to 110.4 ms, over the budget in
+  most starts, and at eight times and at four times with every slot a reference the budget ends the
+  count-up in every start** (122.6 to 123.1 ms, knees of 4 and 2). The release machine read 13.4 to
+  18.6 ms for the salts and 86 ms at eight times (WS-R1P.7, WS-R1P.8).
+
+### H13: rung 10 at the default for the variants whose knee lies within 10 % of the grid's best
+
+The plan's rule (Part A's `best.py --prelude`, read after H3): a variant whose usual knee lies
+within 10 % of the grid's best reads rung 10 at the default. Six do, each at 128 MiB alone (their
+usual knee 16 reads 7.21 ms against the grid's best 6.56 at 32, 1.099): salts 250 and 500 and the
+knee copy at two and four times, four times with the pages' references every eight slots and with
+its own `nil`; none at 512 MiB or 1 GiB, where the grid's best is 63. The slice added the variant as
+built (`0`) as the same rounds' control. From hold H13 (2026-11-14 23:41:15 to 23:59:40; the
+measuring build, `--conds default --knobs 0,250,500,2x,4x,4x+nil,4x+s8`; fifteen rounds, none
+repeated, readings 0.3 to 0.6 %):
+
+| heap | condition | loop collections | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, not counted: median (most) | threads (loop collections) | knees of the starts |
+|---|---|---:|---|---|---|---|---|---|---|---|
+| 128 MiB | `default@0` | 3 | 11.18 / 11.12 (the loop) | pass | 19.9 / 3621 | 0.55 % (0.45–0.80) | pass | 14.38 (22.82) | 8 ×6, 16 ×3 | 8 ×3, 16 ×5 |
+| 128 MiB | `default@250` | 3 | 11.08 / 10.93 (the loop) | pass | 20.5 / 3603 | 0.57 % (0.55–1.28) | pass | 14.27 (15.65) | 8 ×9 | 4 ×1, 8 ×4, 16 ×3 |
+| 128 MiB | `default@500` | 3 | 7.65 / 7.61 (the loop) | pass | 19.9 / 3604 | 0.55 % (0.54–0.79) | pass | 24.14 (24.25) | 16 ×9 | 8 ×1, 16 ×7 |
+| 128 MiB | `default@2x` | 3 | 11.03 / 11.02 (the loop) | pass | 28.5 / 3613 | 0.79 % (0.54–0.80) | pass | 14.03 (14.15) | 8 ×9 | 8 ×6, 16 ×2 |
+| 128 MiB | `default@4x` | 3 | 11.28 / 11.10 (the loop) | pass | 28.8 / 3620 | 0.79 % (0.57–0.88) | pass | 14.50 (23.73) | 8 ×6, 16 ×3 | 8 ×6, 16 ×2 |
+| 128 MiB | `default@4x+s8` | 3 | 11.11 / 7.44 (the loop) | pass | 20.0 / 3616 | 0.55 % (0.45–0.78) | pass | 23.20 (23.99) | 8 ×3, 16 ×6 | 8 ×2, 16 ×6 |
+| 128 MiB | `default@4x+nil` | 3 | 8.67 / 7.64 (the loop) | pass | 20.0 / 3604 | 0.55 % (0.55–0.61) | pass | 23.24 (26.53) | 16 ×9 | 16 ×8 |
+| 512 MiB | `default@0` | 1 | 28.90 / 28.61 (the loop) | pass | 28.5 / 3607 | 0.79 % (0.52–0.79) | pass | 43.32 (45.10) | 8 ×3 | 8 ×6, 16 ×2 |
+| 512 MiB | `default@250` | 1 | 29.55 / 28.64 (the loop) | pass | 28.1 / 3625 | 0.77 % (0.53–0.79) | pass | 43.01 (43.47) | 8 ×3 | 8 ×6, 16 ×2 |
+| 512 MiB | `default@500` | 1 | 20.08 / 19.58 (the loop) | pass | 18.9 / 3623 | 0.52 % (0.51–0.53) | pass | 66.46 (67.11) | 16 ×3 | 16 ×8 |
+| 512 MiB | `default@2x` | 1 | 28.99 / 28.76 (the loop) | pass | 19.4 / 3627 | 0.53 % (0.52–0.79) | pass | 43.31 (43.69) | 8 ×3 | 8 ×5, 16 ×3 |
+| 512 MiB | `default@4x` | 1 | 29.11 / 28.85 (the loop) | pass | 19.3 / 3626 | 0.53 % (0.53–0.79) | pass | 43.26 (80.05) | 8 ×2, 16 ×1 | 8 ×4, 16 ×4 |
+| 512 MiB | `default@4x+s8` | 1 | 28.74 / 19.16 (the loop) | pass | 19.1 / 3601 | 0.53 % (0.53–1.26) | pass | 64.02 (64.95) | 8 ×1, 16 ×2 | 4 ×1, 8 ×2, 16 ×5 |
+| 512 MiB | `default@4x+nil` | 1 | 19.61 / 19.27 (the loop) | pass | 19.0 / 3625 | 0.52 % (0.51–1.24) | pass | 66.80 (69.46) | 16 ×3 | 4 ×1, 16 ×7 |
+| 1 GiB | `default@0` | 0 | 60.24 / 60.03 (requested after the loop) | **fail** | 0.0 / 3589 | 0.00 % (0.00–0.00) | pass | 50.42 (51.40) | (after the loop) | 4 ×1, 8 ×6, 16 ×1 |
+| 1 GiB | `default@250` | 0 | 61.45 / 60.92 (requested after the loop) | **fail** | 0.0 / 3582 | 0.00 % (0.00–0.00) | pass | 49.92 (50.37) | (after the loop) | 8 ×5, 16 ×3 |
+| 1 GiB | `default@500` | 0 | 36.26 / 35.57 (requested after the loop) | pass | 0.0 / 3568 | 0.00 % (0.00–0.00) | pass | 30.92 (31.05) | (after the loop) | 16 ×7, 32 ×1 |
+| 1 GiB | `default@2x` | 0 | 60.65 / 59.88 (requested after the loop) | **fail** | 0.0 / 3568 | 0.00 % (0.00–0.00) | pass | 49.85 (49.90) | (after the loop) | 8 ×5, 16 ×3 |
+| 1 GiB | `default@4x` | 0 | 59.70 / 59.54 (requested after the loop) | **fail** | 0.0 / 3574 | 0.00 % (0.00–0.00) | pass | 50.03 (50.05) | (after the loop) | 8 ×3, 16 ×5 |
+| 1 GiB | `default@4x+s8` | 0 | 62.01 / 60.21 (requested after the loop) | **fail** | 0.0 / 3591 | 0.00 % (0.00–0.00) | pass | 50.17 (50.22) | (after the loop) | 8 ×3, 16 ×5 |
+| 1 GiB | `default@4x+nil` | 0 | 36.17 / 35.44 (requested after the loop) | pass | 0.0 / 3574 | 0.00 % (0.00–0.00) | pass | 31.27 (32.51) | (after the loop) | 16 ×8 |
+
+**Every start that chose 16 passes the 1 GiB churn and every start that chose 8 fails it**: over the
+21 `gc-log` starts at 1 GiB, a knee of 16 read 35.1 to 37.7 ms (10 starts) and a knee of 8 59.5 to
+62.0 ms (11 starts). So the variants pass in the proportion they choose 16: **salt 500 and the knee
+copy at four times with its own `nil` chose 16 in all three `gc-log` starts and pass** (36.26 and
+36.17 ms); the others fail on the pause number (59.70 to 62.01 ms), as built 60.24 ms. Their
+`prelude` rows (H3): 16 in 92 and 87 of 100 starts, the count-up taking 47.26 ms at salt 500 and
+110.37 ms at four times with `nil`, over D97's 100 ms in 97 of 100 starts. At 128 and 512 MiB every
+variant passes both numbers. No variant reaches the grid's best (63 threads: 18.38 ms at 1 GiB).
+
+### WS-R1P.9's probe, off and on (D108; not shipped, D109)
+
+The owner decided D109 during these holds: the probe is not shipped and stays in the measuring
+build; the release's documents refer to `--gc-threads` for large heaps. These readings are data for
+that reference. From hold H12b (2026-11-14 23:07:03 to 23:38:12; fifteen rounds, none repeated,
+readings 0.5 to 0.7 %): rung 10's three heaps under the build's default and at 63 workers with the
+count-up, the probe off and on (`@off`, `@probe`: `MANYTALK_GC_PROBE` unset and `1`), beside the
+fixed counts 8, 16, 32 and 63 under both executors in the same rounds, every condition on the
+measuring build (the integrator's approval of the hold, so that each keep's truth stands beside it).
+On this machine the count-up's steps are 2, 4, 8, 16, 32 and 63, so a session may probe up to three
+times from a knee of 8, one collection each; every probe start read 0 collections passed for an open
+attempt.
+
+| heap | condition | loop collections | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, not counted: median (most) | threads (loop collections) | knees of the starts |
+|---|---|---:|---|---|---|---|---|---|---|---|
+| 128 MiB | `default@off` | 3 | 13.38 / 7.49 (the loop) | pass | 28.9 / 3607 | 0.80 % (0.60–0.91) | pass | 23.28 (23.44) | 8 ×3, 16 ×6 | 8 ×5, 16 ×3 |
+| 128 MiB | `default@probe` | 3 | 12.15 / 11.57 (the loop) | pass | 25.9 / 3596 | 0.72 % (0.54–0.83) | pass | 14.28 (23.54) | 8 ×4, 16 ×4, 32 ×1 | 8 ×6, 16 ×2 |
+| 128 MiB | `par@off` | 11 | 10.63 / 10.54 (the loop) | pass | 92.2 / 3610 | 2.55 % (2.45–2.83) | pass | 10.49 (10.85) | 8 ×32 | 4 ×1, 8 ×7 |
+| 128 MiB | `par@probe` | 7 | 8.71 / 8.69 (the loop) | pass | 76.2 / 3605 | 2.11 % (1.07–2.25) | pass | 6.57 (10.27) | 16 ×1, 32 ×24, 63 ×3 | 8 ×5, 16 ×3 |
+| 128 MiB | `par-8` | 11 | 11.19 / 11.07 (the loop) | pass | 92.0 / 3778 | 2.43 % (2.36–2.68) | pass | 9.82 (10.05) | 8 ×33 | - |
+| 128 MiB | `par-16` | 7 | 6.84 / 6.48 (the loop) | pass | 38.7 / 3586 | 1.08 % (1.04–1.28) | pass | 5.90 (5.98) | 16 ×21 | - |
+| 128 MiB | `par-32` | 4 | 6.78 / 6.61 (the loop) | pass | 25.1 / 3613 | 0.69 % (0.68–0.86) | pass | 6.13 (6.14) | 32 ×12 | - |
+| 128 MiB | `par-63` | 4 | 9.18 / 9.08 (the loop) | pass | 34.4 / 3648 | 0.94 % (0.61–0.97) | pass | 37.86 (38.58) | 63 ×12 | - |
+| 128 MiB | `ref-8` | 3 | 12.37 / 12.31 (the loop) | pass | 33.0 / 3609 | 0.91 % (0.90–1.04) | pass | 37.34 (38.00) | 8 ×9 | - |
+| 128 MiB | `ref-16` | 3 | 8.22 / 8.01 (the loop) | pass | 21.8 / 3631 | 0.60 % (0.59–0.61) | pass | 31.78 (32.08) | 16 ×9 | - |
+| 128 MiB | `ref-32` | 3 | 6.81 / 6.76 (the loop) | pass | 18.8 / 3603 | 0.52 % (0.51–0.70) | pass | 29.17 (29.20) | 32 ×9 | - |
+| 128 MiB | `ref-63` | 3 | 12.21 / 9.34 (the loop) | pass | 27.3 / 3611 | 0.76 % (0.71–0.82) | pass | 37.42 (42.10) | 63 ×9 | - |
+| 512 MiB | `default@off` | 1 | 28.83 / 28.69 (the loop) | pass | 28.2 / 3666 | 0.77 % (0.53–0.78) | pass | 42.71 (64.37) | 8 ×2, 16 ×1 | 8 ×5, 16 ×3 |
+| 512 MiB | `default@probe` | 1 | 28.53 / 23.84 (the loop) | pass | 18.6 / 3613 | 0.52 % (0.37–0.52) | pass | 42.99 (54.71) | 8 ×1, 16 ×2 | 4 ×1, 8 ×7 |
+| 512 MiB | `par@off` | 3 | 37.03 / 30.41 (the loop) | pass | 88.7 / 3677 | 2.41 % (1.40–2.48) | pass | 27.55 (29.26) | 8 ×6, 16 ×2 | 8 ×5, 16 ×3 |
+| 512 MiB | `par@probe` | 3 | 31.10 / 29.54 (the loop) | pass | 42.9 / 3659 | 1.17 % (1.11–2.58) | pass | 26.65 (37.71) | 8 ×6, 16 ×2 | 8 ×4, 16 ×4 |
+| 512 MiB | `par-8` | 3 | 34.47 / 31.98 (the loop) | pass | 88.9 / 4285 | 2.07 % (1.45–2.49) | pass | 27.14 (28.74) | 8 ×9 | - |
+| 512 MiB | `par-16` | 2 | 20.86 / 20.70 (the loop) | pass | 41.8 / 3678 | 1.14 % (1.10–1.14) | pass | 18.98 (20.67) | 16 ×6 | - |
+| 512 MiB | `par-32` | 2 | 16.08 / 15.31 (the loop) | pass | 28.7 / 3657 | 0.78 % (0.41–0.79) | pass | 99.89 (102.44) | 32 ×6 | - |
+| 512 MiB | `par-63` | 1 | 11.89 / 11.83 (the loop) | pass | 11.6 / 3631 | 0.32 % (0.32–0.32) | pass | 106.90 (109.59) | 63 ×3 | - |
+| 512 MiB | `ref-8` | 1 | 32.36 / 31.86 (the loop) | pass | 31.2 / 3644 | 0.86 % (0.85–0.87) | pass | 101.93 (102.61) | 8 ×3 | - |
+| 512 MiB | `ref-16` | 1 | 21.00 / 20.79 (the loop) | pass | 20.4 / 3612 | 0.57 % (0.29–0.57) | pass | 87.00 (87.28) | 16 ×3 | - |
+| 512 MiB | `ref-32` | 1 | 14.03 / 13.90 (the loop) | pass | 13.7 / 3622 | 0.38 % (0.38–0.38) | pass | 81.78 (85.27) | 32 ×3 | - |
+| 512 MiB | `ref-63` | 1 | 11.83 / 11.82 (the loop) | pass | 11.6 / 3620 | 0.32 % (0.31–0.39) | pass | 114.41 (120.75) | 63 ×3 | - |
+| 1 GiB | `default@off` | 0 | 64.94 / 59.14 (requested after the loop) | **fail** | 0.0 / 3577 | 0.00 % (0.00–0.00) | pass | 49.80 (50.42) | (after the loop) | 8 ×7, 16 ×1 |
+| 1 GiB | `default@probe` | 0 | 61.48 / 59.67 (requested after the loop) | **fail** | 0.0 / 3584 | 0.00 % (0.00–0.00) | pass | 51.64 (52.11) | (after the loop) | 8 ×6, 16 ×2 |
+| 1 GiB | `par@off` | 1 | 59.55 / 36.57 (the loop) | **fail** | 60.2 / 3678 | 1.64 % (0.92–3.30) | pass | 53.90 (120.08) | 8 ×1, 16 ×2 | 8 ×5, 16 ×3 |
+| 1 GiB | `par@probe` | 1 | 60.61 / 57.64 (the loop) | **fail** | 58.6 / 3683 | 1.59 % (0.95–1.64) | pass | 88.50 (137.75) | 8 ×2, 16 ×1 | 4 ×1, 8 ×5, 16 ×2 |
+| 1 GiB | `par-8` | 2 | 67.16 / 65.52 (the loop) | **fail** | 58.9 / 3713 | 1.59 % (1.52–3.24) | pass | 54.46 (56.11) | 8 ×5 | - |
+| 1 GiB | `par-16` | 1 | 34.77 / 34.75 (the loop) | pass | 34.1 / 3660 | 0.93 % (0.91–0.94) | pass | 115.22 (119.29) | 16 ×3 | - |
+| 1 GiB | `par-32` | 1 | 23.42 / 22.90 (the loop) | pass | 21.9 / 3627 | 0.60 % (0.58–0.62) | pass | 34.65 (68.23) | 32 ×3 | - |
+| 1 GiB | `par-63` | 0 | 18.52 / 18.24 (requested after the loop) | pass | 0.0 / 3615 | 0.00 % (0.00–0.00) | pass | 17.34 (17.46) | (after the loop) | - |
+| 1 GiB | `ref-8` | 0 | 65.46 / 65.41 (requested after the loop) | **fail** | 0.0 / 3583 | 0.00 % (0.00–0.00) | pass | 55.40 (55.61) | (after the loop) | - |
+| 1 GiB | `ref-16` | 0 | 36.64 / 36.09 (requested after the loop) | pass | 0.0 / 3592 | 0.00 % (0.00–0.00) | pass | 31.80 (31.92) | (after the loop) | - |
+| 1 GiB | `ref-32` | 0 | 22.10 / 22.09 (requested after the loop) | pass | 0.0 / 3586 | 0.00 % (0.00–0.00) | pass | 20.18 (24.66) | (after the loop) | - |
+| 1 GiB | `ref-63` | 0 | 19.00 / 17.95 (requested after the loop) | pass | 0.0 / 3574 | 0.00 % (0.00–0.00) | pass | 16.75 (21.03) | (after the loop) | - |
+
+**Each probe beside its truth from the same rounds** (WS-R1P.9's form). Under the reference executor
+the truth is the probe's twins, the same collection index of the same sample, which the steps clock
+places at the same words (E.7): first from the count-up's own sessions (`default@off`'s starts whose
+collection copied at both counts), and beside it from `--gc-threads` (`ref-<n>`, its copy threads
+made with the heap). Under the parallel executor, whose collections fall where the wall clock puts
+them, `par-<n>`'s full collections within 10 % of the probe's live words (25 % where none). A keep
+is **real** where the truth is 1.05 or more and **flattered** where it is less; a going back is **a
+false loss** where the truth is 1.05 or more and **right** otherwise.
+
+| heap | condition | the step: count, the probe's collection (its comparison's) | probes: kept / back | the probe's gains | live MiB: the probe's / the comparison's | the truth on the probe's collection | on the comparison's (own / `ref`) | the verdicts |
+|---|---|---|---|---|---|---|---|---|
+| 128 MiB | `default@probe` | 8 → 16, n=3 (n=2) | 1 / 5 | 0.666–1.736 | 148 / 148 | twins at n=3: the count-up's own 1.470; `ref-16` / `ref-8` 1.496 | 1.331 / 1.433 | **a false loss** ×5, real ×1 |
+| 128 MiB | `default@probe` | 16 → 32, n=3 (n=2) | 0 / 2 | 0.845–0.856 | 148 / 148 | twins at n=3: the count-up's own: none at both counts; `ref-32` / `ref-16` 1.178 | - / 1.128 | **a false loss** ×2 |
+| 128 MiB | `default@probe` | 16 → 32, n=4 (n=3) | 1 / 0 | 1.102 | 148 / 148 | twins at n=4: the count-up's own: none at both counts; `ref-32` / `ref-16` 1.254 | - / 1.178 | real ×1 |
+| 128 MiB | `par@probe` | 8 → 16, n=3 (n=1) | 4 / 0 | 2.181–3.162 | 148 / 65–66 | 1.344 (`par-16` / `par-8` within 10 % of its size) | - | real ×4 |
+| 128 MiB | `par@probe` | 16 → 32, n=3 (n=1) | 3 / 0 | 3.587–4.073 | 148 / 105–106 | 0.994 (`par-32` / `par-16` within 10 % of its size) | 0.785 | **flattered** ×3 |
+| 128 MiB | `par@probe` | 8 → 16, n=4 (n=3) | 1 / 0 | 1.575 | 148 / 148 | 1.344 (`par-16` / `par-8` within 10 % of its size) | 1.344 | real ×1 |
+| 128 MiB | `par@probe` | 16 → 32, n=4 (n=3) | 1 / 3 | 0.975–1.059 | 148 / 148 | 0.994 (`par-32` / `par-16` within 10 % of its size) | 0.993 | **flattered** ×1, right ×3 |
+| 128 MiB | `par@probe` | 32 → 63, n=4 (n=3) | 0 / 3 | 0.697–0.720 | 148 / 148 | 0.721 (`par-63` / `par-32` within 10 % of its size) | 0.722 | right ×3 |
+| 128 MiB | `par@probe` | 16 → 32, n=5 (n=4) | 0 / 1 | 1.020 | 148 / 148 | 0.994 (`par-32` / `par-16` within 10 % of its size) | 0.993 | right ×1 |
+| 128 MiB | `par@probe` | 32 → 63, n=5 (n=4) | 0 / 1 | 0.650 | 148 / 148 | 0.721 (`par-63` / `par-32` within 10 % of its size) | 0.722 | right ×1 |
+| 512 MiB | `default@probe` | 4 → 8, n=3 (n=1) | 1 / 0 | 2.112 | 553 / 153 | twins at n=3: the count-up's own: none at both counts; `ref-8` / `ref-4` - | - / - | no match ×1 |
+| 512 MiB | `default@probe` | 8 → 16, n=3 (n=1) | 7 / 0 | 2.226–2.909 | 553 / 153 | twins at n=3: the count-up's own 1.498; `ref-16` / `ref-8` 1.532 | 0.608 / 1.185 | real ×7 |
+| 512 MiB | `par@probe` | 8 → 16, n=2 (n=1) | 0 / 4 | 0.771–0.922 | 157–284 / 65–91 | no size match within 25 % | 0.560 | no match ×4 |
+| 512 MiB | `par@probe` | 16 → 32, n=2 (n=1) | 0 / 4 | 0.882–0.921 | 380–412 / 102–107 | no size match within 25 % | 0.809 | no match ×4 |
+| 1 GiB | `default@probe` | 8 → 16, n=2 (n=1) | 0 / 6 | 0.595–0.680 | 939 / 153 | twins at n=2: the count-up's own 0.591; `ref-16` / `ref-8` 1.122 | 0.663 / 1.190 | right ×6 |
+| 1 GiB | `default@probe` | 16 → 32, n=2 (n=1) | 0 / 2 | 0.712–0.726 | 939 / 153 | twins at n=2: the count-up's own: none at both counts; `ref-32` / `ref-16` 1.046 | - / 1.087 | right ×2 |
+| 1 GiB | `par@probe` | 4 → 8, n=2 (n=1) | 1 / 0 | 1.249 | 188 / 69 | no size match within 25 % | - | no match ×1 |
+| 1 GiB | `par@probe` | 8 → 16, n=2 (n=1) | 0 / 5 | 0.816–1.038 | 158–288 / 65–88 | no size match within 25 % | 0.546 | no match ×5 |
+| 1 GiB | `par@probe` | 16 → 32, n=2 (n=1) | 0 / 2 | 0.883–0.908 | 359–379 / 98–102 | no size match within 25 % | 0.811 | no match ×2 |
+| 1 GiB | `par@probe` | 8 → 16, n=3 (n=2) | 0 / 1 | 0.816 | 460 / 188 | 0.624 (`par-16` / `par-8` within 25 % of its size) | - | right ×1 |
+
+**And on the counted collection** (the pause number's: the loop's longest, or the one requested
+after the loop at 1 GiB under the reference executor; the medians of the runs' maxima of the fixed
+counts in the same rounds): where a start kept, its knee's count over the count it kept; where it
+went back, its knee's over the step it tried.
+
+| heap | condition | starts | the knee → the count in use after the probes | the truth on the counted collection | the reading |
+|---|---|---:|---|---|---|
+| 128 MiB | `default@probe` | 5 | 8 → 8 (back) | 1.54 (`ref-8` / `ref-16`) | the step was faster there |
+| 128 MiB | `default@probe` | 2 | 16 → 16 (back) | 1.19 (`ref-16` / `ref-32`) | the step was faster there |
+| 128 MiB | `default@probe` | 1 | 8 → 32 | 1.82 (`ref-8` / `ref-32`) | harmless |
+| 128 MiB | `par@probe` | 4 | 8 → 16 | 1.71 (`par-8` / `par-16`) | harmless |
+| 128 MiB | `par@probe` | 1 | 8 → 32 | 1.68 (`par-8` / `par-32`) | harmless |
+| 128 MiB | `par@probe` | 3 | 16 → 32 | 0.98 (`par-16` / `par-32`) | **below 1.0**: 2 % slower |
+| 512 MiB | `default@probe` | 7 | 8 → 16 | 1.53 (`ref-8` / `ref-16`) | harmless |
+| 512 MiB | `default@probe` | 1 | 4 → 8 | - (no `ref-4`) | - |
+| 512 MiB | `par@probe` | 4 | 8 → 8 (back) | 1.55 (`par-8` / `par-16`) | the step was faster there |
+| 512 MiB | `par@probe` | 4 | 16 → 16 (back) | 1.35 (`par-16` / `par-32`) | the step was faster there |
+| 1 GiB | `default@probe` | 6 | 8 → 8 (back) | 1.81 (`ref-8` / `ref-16`) | the step was faster there |
+| 1 GiB | `default@probe` | 2 | 16 → 16 (back) | 1.63 (`ref-16` / `ref-32`) | the step was faster there |
+| 1 GiB | `par@probe` | 5 | 8 → 8 (back) | 1.89 (`par-8` / `par-16`) | the step was faster there |
+| 1 GiB | `par@probe` | 2 | 16 → 16 (back) | 1.52 (`par-16` / `par-32`) | the step was faster there |
+| 1 GiB | `par@probe` | 1 | 4 → 8 | - (no `par-4`) | - |
+
+**What the probe does here** (the readings, each against WS-R1P.9's on the release machine):
+
+- **At 1 GiB its last probe goes back in every start, under both executors** (16 of 16; gains 0.595
+  to 1.038; one start from a knee of 4 kept 8 first), and the 1 GiB churn fails 50 ms with it on as
+  off: 61.48 ms under the build's default (64.94 off) and 60.61 ms at 63 workers (59.55 off), where
+  16 threads take 36.64 and 34.77 ms and 63 threads 19.00 and 18.52. Under the reference executor
+  the going back is **right on the probe's own collection** — the growth's 939 MiB copy, on which 16
+  threads are slower than 8 in the count-up's own sessions (0.591) — **and wrong on the counted
+  one**, 1.81 times faster at 16. In the count-up's own sessions (`default@off`) the growth's copy
+  took 85.16 and 86.77 ms at 8 threads and 145.56 ms at 16, the counted collection 59.14 and 64.94
+  ms at 8 and 34.74 ms at 16. The release machine's probe kept 15 at 1 GiB in five of seven starts,
+  flattered by size; here **the growth deflates it**: its collections copy slower per word than the
+  steady state's (1.44 words a ns at 8 threads and 0.85 at 16 for the 939 MiB copy, against 2.42 and
+  4.13 for the counted one) and lose from more threads, so a one-collection comparison in the growth
+  reads the step as slower. At 63 workers the growth's probes find no fixed count's collection of
+  their size in the same rounds (no size match within 25 %).
+- **At 512 MiB it keeps the step under the reference executor in every start** (16 in seven, 8 from
+  a knee of 4 in one; real: twins 1.498, the counted collection 1.53 times faster; the pause number
+  28.53 against 28.83 off, the start at 8 the most, the median of the maxima 23.84 against 28.69)
+  **and goes back at 63 workers in every start** (8 of 8, the step 1.35 to 1.55 times faster on the
+  counted collection).
+- **At 128 MiB** under the reference executor it went back in 7 of 9 probes, **false losses** (twins
+  1.470 and 1.178), the loop's second collection against its first as on the release machine; at 63
+  workers it kept 16 in every probe from 8 (5 of 5, real, 1.344), kept 32 from 16 in four of nine
+  probes (**flattered**: 0.994 on its own collection; 0.98 on the counted one in the three starts
+  that kept 32 from a knee of 16) and went back from 32 to 63 in every probe (4 of 4, right: 0.721).
+- **`--gc-threads 63` against the probe**: with the probe on the 1 GiB churn reads 34.82 to 61.48 ms
+  over the three `gc-log` starts under the build's default and 35.13 to 60.61 at 63 workers (the
+  knee's count each time, the probe having gone back); `ref-63` reads 19.00 ms and `par-63` 18.52 ms
+  in the same rounds.
+
+**Question 5 with the probe on** (against the best fixed count of the same rounds): no condition
+lies within 10 % at any heap, probe on or off: 1.28 to 3.27 times its executor's best with it on,
+1.57 to 3.42 off.
+
+**One confound, read beside the twins**: under the reference executor the growth's collections copy
+2.5 times slower under `--gc-threads` than in the count-up's own sessions at the same count (the 1
+GiB churn's 939 MiB copy at 8 threads: 220.68 ms in `ref-8`, 85.16 and 86.77 ms in `default@off`),
+while the steady-state collections agree (the counted collection 65.41 against 59.14 to 64.94 ms).
+So `ref-<n>`'s twins of a growth collection are not the count-up's own: the table gives both, and
+the verdicts follow the count-up's own where they exist. Why the growth copies so slowly here, and
+slower under `--gc-threads`, is not looked into (D75).
+
+### ADR-033 E.5: the largest live heap copied under 50 ms, and R
+
+From hold H2's ladder (`--mibs 128,256,512,1024,2048,4096 --conds default,par,par-63 --runs 1
+--log-runs 3`; six rounds, none repeated, readings 0.4 to 0.7 %): per retained size and condition
+the steady-state full copies of the three `gc-log` runs (the loop's full collections and the
+collection requested after the loop; the setup's, the first copy into an untouched to-space, beside
+and not counted), the live MiB each copies (`copied_words`), the pause number (the most) and R, the
+live MiB over the median pause (D.1's copy rate). `default` and `par` are the count-up's choice (the
+knees of the ladder's 36 `gc-log` starts: 8 in 27, 16 in 9); `par-63` is the grid's best at the 512
+MiB and 1 GiB heaps (H1).
+
+| condition | retained, MiB | live MiB (copied) | full copies read | pause, ms: most / median | 50 ms | R, MiB/ms (live over the median) | setup, first touch, not counted, ms | threads |
+|---|---:|---:|---:|---|---|---:|---:|---|
+| `default` | 128 | 148 | 12 | 11.11 / 9.33 | under | 15.8 | 15.83 | 8 ×12 |
+| `default` | 256 | 283 | 6 | 20.25 / 17.55 | under | 16.1 | 13.27 | 8 ×6 |
+| `default` | 512 | 553 | 6 | 31.25 / 22.96 | under | 24.1 | 65.55 | 8 ×2, 16 ×4 |
+| `default` | 1024 | 1094 | 3 | 62.73 / 60.17 | **over** | 18.2 | 50.33 | 8 ×2, 16 ×1 |
+| `default` | 2048 | 2175 | 3 | 107.77 / 107.57 | **over** | 20.2 | 138.33 | 8 ×2, 16 ×1 |
+| `default` | 4096 | 4337 | 3 | 209.93 / 208.19 | **over** | 20.8 | 351.72 | 8 ×3 |
+| `par` | 128 | 148 | 32 | 11.33 / 8.20 | under | 18.0 | 11.98 | 8 ×23, 16 ×9 |
+| `par` | 256 | 283 | 20 | 16.67 / 14.96 | under | 18.9 | 30.13 | 8 ×14, 16 ×6 |
+| `par` | 512 | 553 | 12 | 31.85 / 29.55 | under | 18.7 | 29.47 | 8 ×12 |
+| `par` | 1024 | 1094 | 9 | 62.09 / 59.02 | **over** | 18.5 | 67.38 | 8 ×9 |
+| `par` | 2048 | 2175 | 4 | 114.58 / 108.72 | **over** | 20.0 | 115.90 | 8 ×3, 16 ×1 |
+| `par` | 4096 | 4337 | 3 | 222.44 / 113.82 | **over** | 38.1 | 436.61 | 8 ×1, 16 ×2 |
+| `par-63` | 128 | 148 | 15 | 9.23 / 8.61 | under | 17.2 | 37.90 | 63 ×15 |
+| `par-63` | 256 | 283 | 11 | 10.18 / 9.57 | under | 29.6 | 14.40 | 63 ×11 |
+| `par-63` | 512 | 553 | 6 | 12.73 / 12.27 | under | 45.1 | 108.88 | 63 ×6 |
+| `par-63` | 1024 | 1094 | 3 | 18.14 / 18.01 | under | 60.7 | 16.88 | 63 ×3 |
+| `par-63` | 2048 | 2175 | 3 | 28.31 / 28.31 | under | 76.8 | 158.67 | 63 ×3 |
+| `par-63` | 4096 | 4337 | 3 | 51.60 / 50.63 | **over** | 85.7 | 708.99 | 63 ×3 |
+
+| condition | the largest live heap read under 50 ms (its pause number) | the smallest over | R, MiB/ms: median over the heaps from 512 MiB | derived: the fit's a, ms, and R, MiB/ms | derived: the live heap at 50 ms, MiB |
+|---|---|---|---:|---|---:|
+| `default` | 553 MiB (31.25 ms) | 1094 MiB (62.73 ms) | 20.5 | 2.75, 21.0 | 992 |
+| `par` | 553 MiB (31.85 ms) | 1094 MiB (62.09 ms) | 19.4 | 18.06, 38.0 | 1214 |
+| `par-63` | 2175 MiB (28.31 ms) | 4337 MiB (51.60 ms) | 68.8 | 6.83, 99.4 | 4291 |
+
+So **at the count-up's knee the largest live heap read under 50 ms is 553 MiB** (31.25 ms under the
+build's default, 31.85 ms at 63 workers), the next, 1 094 MiB, reading 62.73 and 62.09 ms; **R at
+the knee is about 19 to 21 MiB/ms** (the median over the heaps from 512 MiB: 20.5 and 19.4) and does
+not grow with the heap. At 63 copy threads the largest under 50 ms is 2 175 MiB (28.31 ms), 4 337
+MiB reading 51.60 ms, and R grows with the heap, 45 MiB/ms at 553 MiB to 86 at 4 337 MiB (the fit,
+derived: 99 MiB/ms past a fixed 6.8 ms, 50 ms at about 4.2 GiB live). On the release machine WS-P9.1
+read the same 1 GiB churn at 66.35 to 74.52 ms at a knee of 8 under the reference executor, and at
+39.99 ms (`par-15`) and 44.31 ms (`ref-15`) at 15 threads; E.5's ladder was not read there.
+
+### The observer's factor (D.5)
+
+The observer compares every full collection over 64 MiB live under a count-up with the count-up's
+rate at the threads that copied it (`gc-log`'s `slowdown_permille`); the flag, at least 4 of the
+last 8 observed collections past `OBSERVER_FACTOR` (2 500 per mille, WS-P9.1's reading on the
+release machine), is each start's `mismatch`. Under the count-up's choice (`default`, `par`):
+
+| reading | collections | slowdown, per mille: least / median / most | p95 | past 2 500 | at 8 threads: most | at 16 threads: median / most |
+|---|---:|---|---:|---:|---:|---|
+| the counted samples (H1, rung 10) | 85 | 651 / 1 188 / 3 252 | 2 152 | 4 | 2 152 (70 collections) | 1 028 / 3 252 (13) |
+| E.5's ladder (H2, 128 MiB to 4 GiB) | 153 | 674 / 1 392 / 3 639 | 3 315 | 15 | 2 365 (120) | 2 325 / 3 639 (33) |
+| the probe hold's `@off` starts (H12b) | 83 | 654 / 1 161 / 4 051 | 3 244 | 10 | 2 206 (62) | 1 008 / 4 051 (21) |
+
+**The flag stayed down in every start** (`mismatch` 0 in all 321 collections' records and every
+start's `copyThreads`). But **every reading past 2 500 copied at 16 threads**, a knee of 16: there
+the real heaps took up to 3.6 times the count-up's own time per word, against at most 2.4 times at a
+knee of 8 (WS-P9.1's highest on the release machine: 1.85). Four of the last eight observed
+collections past the factor did not happen in any start here, since a session has few large
+collections and most starts chose 8; whether a longer session at a knee of 16 would raise the flag
+is not read. The factor is the integrator's; no change is proposed (D95). Its blind spot stands as
+WS-P9.1 wrote it: the 1 GiB churn at a knee of 8 reads 1.2 to 2.0 times its prediction and pauses
+61.66 to 80.21 ms, failing 50 ms, where 63 threads take 18.38.
+
+### B.3's seat order and B.4's wait: the proxy (the integrator's ruling 3)
+
+B.3 offers a collection's k − 1 seats to the pinned copy threads first where the placement asks for
+cores the workers do not occupy, else to the stopped workers; B.4 leaves the stopped workers waiting
+while the copy runs. Nothing different is built; the proxy is `parw<k>-k`, **k workers and k copy
+threads, so that no stopped worker is left waiting beside the copy**, against `par-k` (63 workers, k
+copy threads: 63 − k workers waiting) and `ref-k` (the reference executor: no worker at all), in the
+same rounds. From hold H12 (rung 10 at 512 MiB and 1 GiB, ten rounds, none repeated, readings 0.4 to
+0.6 %; the heap rule's thresholds follow the workers, so the proxy's collections fall at other
+points than `par-k`'s):
+
+| heap | condition | loop collections | threshold first → last, MiB | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, first touch, not counted: ms, median (most) | threads (loop collections) |
+|---|---|---:|---|---|---|---|---|---|---|---|
+| 512 MiB | `par-16` | 2 | 1419 → 1419 | 23.23 / 20.82 (the loop) | pass | 41.5 / 3564 | 1.17 % (0.61–1.20) | pass | 19.82 (20.11) | 16 ×6 |
+| 512 MiB | `parw16-16` | 2 | 1508 → 1508 | 20.93 / 20.46 (the loop) | pass | 40.1 / 3576 | 1.12 % (1.10–1.14) | pass | 18.59 (19.31) | 16 ×6 |
+| 512 MiB | `ref-16` | 1 | 3766 → 3766 | 21.12 / 20.67 (the loop) | pass | 20.5 / 3551 | 0.58 % (0.57–0.59) | pass | 85.62 (86.82) | 16 ×3 |
+| 512 MiB | `par-32` | 2 | 2045 → 2045 | 15.01 / 14.82 (the loop) | pass | 29.3 / 3572 | 0.82 % (0.81–0.83) | pass | 98.10 (103.10) | 32 ×6 |
+| 512 MiB | `parw32-32` | 2 | 2115 → 2115 | 14.83 / 14.80 (the loop) | pass | 28.7 / 3574 | 0.80 % (0.39–0.84) | pass | 102.04 (104.78) | 32 ×5 |
+| 512 MiB | `ref-32` | 1 | 3766 → 3766 | 13.80 / 13.77 (the loop) | pass | 13.7 / 3538 | 0.39 % (0.39–0.53) | pass | 81.73 (83.12) | 32 ×3 |
+| 512 MiB | `par-63` | 1 | 2216 → 2216 | 12.07 / 11.70 (the loop) | pass | 11.6 / 3556 | 0.33 % (0.32–0.34) | pass | 105.93 (108.81) | 63 ×3 |
+| 512 MiB | `ref-63` | 1 | 3766 → 3766 | 11.77 / 11.61 (the loop) | pass | 11.5 / 3529 | 0.33 % (0.32–0.34) | pass | 113.43 (114.02) | 63 ×3 |
+| 1024 MiB | `par-16` | 1 | 2913 → 2913 | 34.82 / 34.67 (the loop) | pass | 34.7 / 3575 | 0.97 % (0.94–1.04) | pass | 115.93 (127.89) | 16 ×3 |
+| 1024 MiB | `parw16-16` | 1 | 2672 → 2672 | 32.92 / 32.47 (the loop) | pass | 32.9 / 3562 | 0.92 % (0.58–0.94) | pass | 98.27 (121.22) | 16 ×3 |
+| 1024 MiB | `ref-16` | 0 | - | 35.66 / 35.52 (requested after the loop) | pass | 0.0 / 3514 | 0.00 % (0.00–0.00) | pass | 31.80 (31.84) | (after the loop) |
+| 1024 MiB | `par-32` | 1 | 2782 → 2782 | 24.46 / 24.41 (the loop) | pass | 21.7 / 3598 | 0.60 % (0.59–0.62) | pass | 26.60 (45.72) | 32 ×3 |
+| 1024 MiB | `parw32-32` | 1 | 2853 → 2853 | 21.99 / 21.63 (the loop) | pass | 21.5 / 3607 | 0.60 % (0.57–0.62) | pass | 23.98 (29.74) | 32 ×3 |
+| 1024 MiB | `ref-32` | 0 | - | 22.00 / 21.58 (requested after the loop) | pass | 0.0 / 3538 | 0.00 % (0.00–0.00) | pass | 20.02 (25.12) | (after the loop) |
+| 1024 MiB | `par-63` | 0 | - | 18.64 / 18.17 (requested after the loop) | pass | 0.0 / 3525 | 0.00 % (0.00–0.00) | pass | 16.83 (17.02) | (after the loop) |
+| 1024 MiB | `ref-63` | 0 | - | 22.86 / 22.32 (requested after the loop) | pass | 0.0 / 3542 | 0.00 % (0.00–0.00) | pass | 16.41 (16.52) | (after the loop) |
+
+| heap | k | `par-k` / `parw<k>-k`: the pause number (the median of the runs' maxima) | `ref-k` / `parw<k>-k` |
+|---|---:|---|---|
+| 512 MiB | 16 | 1.110 (1.018) | 1.009 (1.010) |
+| 512 MiB | 32 | 1.012 (1.001) | 0.931 (0.930) |
+| 1 GiB | 16 | 1.058 (1.068) | 1.083 (1.094) |
+| 1 GiB | 32 | 1.112 (1.129) | 1.000 (0.998) |
+
+So **with 63 − k stopped workers waiting beside the copy, a collection pauses 0 to 13 % longer than
+with none** (the median of the runs' maxima: 1.001 to 1.129; the most: 1.012 to 1.112), the most at
+1 GiB, and the reference executor, which has no worker, reads as the proxy within 7 % but for 1 GiB
+at 16 (8 to 9 % longer). Whether the waiting workers' spinning or their place on the copy threads'
+SMT siblings costs it, the proxy cannot tell: a reading, not a change (no worker blocking was
+built). At k = 63 every worker takes a seat: `par-63` 12.07 and 18.64 ms against `ref-63` 11.77 and
+22.86.
+
+### D.3's residual and V₀ by processor group (WS-R1P.6's rows)
+
+From hold H3, Part A's `starts.py` (WS-R1P.6's script; each start `run --image <image> --eval
+<doit>` created suspended, its threads read and pinned through handles of its own; nothing left
+running).
+
+**D.3's residual: a later collection's leader on a copy thread's core.** The reference executor at
+16 and at 63 copy threads made with the heap (`MANYTALK_GC_THREADS`, `MANYTALK_GC_EAGER=1`,
+`MANYTALK_GC_PLACEMENT=compact`); once every copy thread is pinned the main thread, the leader of
+every collection, is pinned from outside: `none` left as built, `copy0` on copy thread 0's
+processor, `sib0` on its SMT sibling, `away` on a core no copy thread holds; ten rounds of the four
+in alternating order, each start's doit the mean and longest pause of ten requested collections of
+about 264 MiB live (a million 30-slot Arrays). Every pin took (`SetThreadGroupAffinity` true); copy
+thread 0 sat on (0, 0) in every start.
+
+| copy threads | variant | the mean pause over ten collections, ms: median of 10 starts (range) | against `none` |
+|---|---|---|---:|
+| 16 | `none` | 30.60 (24.81 to 34.97) | 1.000 |
+| 16 | `copy0` | 32.19 (28.27 to 34.26) | 1.052 |
+| 16 | `sib0` | 31.96 (27.19 to 34.87) | 1.044 |
+| 16 | `away` | 29.87 (24.18 to 34.49) | 0.976 |
+| 63 | `none` | 67.99 (60.68 to 75.31) | 1.000 |
+| 63 | `copy0` | 66.44 (62.49 to 74.69) | 0.977 |
+| 63 | `sib0` | 66.85 (58.05 to 72.95) | 0.983 |
+| 63 | `away` | 66.03 (63.14 to 72.81) | 0.971 |
+
+So the residual reads about 4 to 5 % at 16 threads with the leader on copy thread 0's core and none
+at 63, each inside the starts' spread (the ranges overlap throughout); the untimed look in
+WS-R1P.4's notes put it at about 2 %. **This sample copies slower at 63 threads than at 16** (66 to
+68 against 30 to 32 ms a collection): a heap of a million small Arrays held by one Array of a
+million slots, unlike rung 10's churn, where 63 threads are the grid's best; not looked into (D75).
+
+**V₀ by the leader's processor group** (100 count-up starts each, `starts.py countup`, the main
+thread unpinned or held before it runs on processor 0 of group 0 or of group 1; every pin took):
+
+| the leader | the count-up's time, ms: median (5 % to 95 %; most) | over 100 ms | the knee | V₀, words |
+|---|---|---:|---|---|
+| unpinned | 24.78 (24.10 to 30.45; 32.68) | 0 | 8 in 78, 16 in 20, 4 in 2 | 9198 in 89, 18367 in 8, 265996 in 2, 133039 in 1 |
+| held on (0, 0) | 24.92 (24.17 to 28.84; 32.84) | 0 | 8 in 79, 16 in 16, 4 in 3, 2 in 2 | 9198 in 82, 18367 in 16, 68781 in 2 |
+| held on (1, 0) | 25.84 (25.28 to 29.55; 33.93) | 0 | 8 in 77, 16 in 22, 4 in 1 | 18367 in 84, 9198 in 15, 36683 in 1 |
+
+Every start ended by its knee. **With the leader in the second group V₀ is 18 367 words in 84 of 100
+starts, against 9 198 in 82 to 89 with it in the first**, as WS-R1P.6 saw untimed (18 367 in most
+starts on (1, 0)); the knee does not move with the group. Its cause is not read (D75).
+
+### The single-attempt graph, idle servers and the footprint (G.2's rows on x86-64)
+
+From hold H3 (the shipped build; `--only shapes --shapes "one attempt"`, `--only idle --idle-s 60
+--idle-runs 2`, each with `--gc-grid 1,4,8,16,32,63`; the shapes' 42 timed runs none repeated,
+readings 0.3 to 0.6 %).
+
+**One attempt's graph** (WS-P9.1: about 148 MiB, collected by a requested collection inside its
+attempt, and the same graph committed; the timed runs' pauses, ms, median (range)):
+
+| copy threads | inside its attempt | committed |
+|---|---|---|
+| the count-up's choice | 41.86 (21.94 to 46.06) | 6.94 (6.77 to 11.53) |
+| 1 | 55.91 (55.36 to 57.73) | 39.19 (38.86 to 39.66) |
+| 4 | 113.70 (112.21 to 115.91) | 15.44 (14.10 to 16.08) |
+| 8 | 109.37 (106.55 to 111.44) | 9.90 (9.62 to 13.18) |
+| 16 | 78.88 (76.05 to 83.99) | 6.74 (6.60 to 11.01) |
+| 32 | 60.50 (56.98 to 68.05) | 6.25 (6.01 to 6.97) |
+| 63 | 53.92 (52.27 to 58.76) | 8.40 (7.86 to 12.94) |
+
+So **WS-P9.1's contention reads on x86-64 too, with another shape**: inside its attempt the graph
+pauses twice as long at 4 and 8 threads as at one (113.70 and 109.37 against 55.91 ms), and more
+threads bring it back down to about one thread's (53.92 ms at 63); committed, it scales to 32
+threads (6.25 ms, 6.3 times one thread). The release machine read 65, 87, 153 and 381 ms at 1, 4, 8
+and 15. The count-up's choice (16 threads in the `gc-log` starts) reads faster than every fixed
+count inside the attempt (41.86 ms, one timed start at about 22): read, not looked into (D75). A.4's
+shared label word stays the suspected cause; the fix is the integrator's to plan.
+
+**Idle servers** (`serve --port 0` side by side for 60 s, two rounds; processor time from
+PowerShell's `Get-Process`, whose `TotalProcessorTime` moves in steps of the 15.625 ms clock tick):
+
+| server | processor time over 60 s, ms: median (the two rounds) | threads |
+|---|---|---|
+| the build, the count-up | 125 (94, 125) | 13 |
+| the build, `--gc-threads 1` | 94 (78, 94) | 6 |
+| the build, `--gc-threads 63`, its copy threads made with the heap and parked | 172 (172, 0) | 68 |
+| the base | 125 (109, 125) | 6 |
+
+So parked copy threads cost no processor time a reading here can see: 94 to 172 ms a minute with the
+count-up's threads, with 62 copy threads made and parked, at one thread and for the base, all within
+a few clock ticks of each other (one round of the 63-thread server read no tick at all); the release
+machine read 190 to 220 ms a minute. B.4's claim holds on this machine at its largest pool.
+
+**The footprint before the load** (`starts.py footprint`: `run --eval nil`, five rounds of four
+variants interleaved, each start's peak working set and peak private commit from
+`GetProcessMemoryInfo` after it exits; medians):
+
+| start | wall, ms | peak working set, MiB | peak commit, MiB |
+|---|---:|---:|---:|
+| the count-up | 45.7 | 92.6 | 169.0 |
+| `MANYTALK_GC_THREADS=15` (no count-up) | 18.5 | 42.1 | 118.9 |
+| the count-up, `--heap-limit 64M` | 19.7 | 42.4 | 127.5 |
+| `MANYTALK_GC_THREADS=15`, `--heap-limit 64M` | 18.4 | 42.1 | 118.9 |
+
+The count-up adds about 50 MiB of working set and of commit to a start, and 27 ms; under a ceiling
+of 64 MiB it ends by memory with the sweep alone and adds about 1 ms. These are WS-R1P.2's readings
+of the same rows on this machine (92.2 and 168.8 MiB with the count-up, 41.9 and 118.9 MiB without),
+within 0.4 MiB.
+
+### What this does and does not say
+
+It says, for the build of 5203bcd9 on the owner's Windows machine and these samples only: which
+counted samples pass D92's numbers at the build's default, at 63 workers with the count-up and at
+each count of the grid; that the count-up's choice lies outside 10 % of the grid's best on every
+rung 10 heap and on four of rung 11's eight programs; the largest live heap copied under 50 ms at
+the count-up's knee and at 63 threads, and R; what the salts, the knee copy's variants and the probe
+choose and cost here, and what rung 10 reads under those that choose 16; the observer's readings
+against its factor; B.3/B.4's proxy; D.3's residual; V₀ by the leader's processor group; the
+single-attempt graph, idle servers and the footprint before the load.
+
+It does not say:
+
+- **Anything of the owner's Linux machine**, which reads the same plan in its own section, or of the
+  release machine beyond WS-P9.1's, WS-R1P.7's to WS-R1P.9's sections.
+- **A floor, cap, default or tolerance**, nor whether a salt, a knee copy variant or the probe
+  should ship: those are the owner's (D95, D108); D109 kept the probe in the measuring build.
+- **Why** the count-up's knee stays at 8 or 16 where 63 threads copy rung 10's heaps fastest, why
+  the growth's collections copy slower per word than the steady state's and lose from more threads,
+  slower still under `--gc-threads`, why the single-attempt graph pauses longest at 4 and 8 threads,
+  why the D.3 sample copies slower at 63 threads than at 16, or why V₀ doubles with the leader in
+  the second group: observations, not root-caused (D75).
+- **That the proxy is B.4's change**: `parw<k>-k` changes the workers and with them the heap rule's
+  points; no worker blocking was built.
+- **A Windows release check**: these are measurements in the owner's window (D55's 1 %, ProBalance
+  off), not the release gate, which is WS-H's.
+
 ## Commands
 
 ```
