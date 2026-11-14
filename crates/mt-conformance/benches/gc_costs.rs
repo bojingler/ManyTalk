@@ -146,7 +146,13 @@
 //!   why it ended, its steps and a collection's threads), `run --eval nil` with the count-up and
 //!   with `--gc-threads 15`, the base's (`--control`), and the bench's own count-up in a child of
 //!   the bench (`--prelude-child`: `mt_heap::count_up` placed as the session places it, the sweep's
-//!   medians beside; not the session's start).
+//!   medians beside; not the session's start). A measuring build `count-up-knobs` of `manytalk`
+//!   and of this bench reads grids G10 and G11's counting conditions and this row at each variant
+//!   of its knobs: `--salts a,b,…` the salt's shares (slice WS-R1P.7, D105), `--knees a,b,…` the
+//!   knee copy's multiples (slice WS-R1P.8), or `--knobs a,b,…` variants listed one by one (`4x`,
+//!   `1x+s8`, `1x+nil`: the pages' reference stride and the scratch's own `nil` too), beside them the peak memory of a start
+//!   (`/usr/bin/time`) and, for each pair of multiples, the knee taken from the marginal rate
+//!   (remedy (b)).
 //! - `rule` (ADR-032 G.2, E.2 to E.5): the threshold and the share interval by interval over a
 //!   live set grown to 512 MiB, held and dropped, under `gc-log` at both executors, the resident
 //!   set sampled; and rung 1's large-buffer cells, where the floor does not bind, beside the base.
@@ -5486,10 +5492,10 @@ struct G1Cond {
     /// Held at WS-P8.5's heap (rung 10, about 1.8 times the live set): `--heap-fixed` on the
     /// build, `--heap-limit` (its hold) on the base.
     held: bool,
-    /// The count-up's salt in per mille, `MANYTALK_COUNT_UP_SALT` (ADR-032 D.4's amendment, slice
-    /// WS-R1P.7, D105: the measuring build `count-up-salt`'s knob), on a condition that counts
-    /// up; `None` the build's own share. `--salts` sets it.
-    salt: Option<&'static str>,
+    /// The measuring build `count-up-knobs`' knobs on a condition that counts up (slices WS-R1P.7
+    /// and WS-R1P.8: the salt's share, the knee copy's multiple, the pages' reference stride);
+    /// `None` the build's own. `--salts`, `--knees` and `--knobs` set them.
+    knobs: Option<KnobSetting>,
 }
 
 impl G1Cond {
@@ -5523,8 +5529,8 @@ impl G1Cond {
         if self.eager {
             env.push(("MANYTALK_GC_EAGER", "1"));
         }
-        if let Some(salt) = self.salt {
-            env.push((SALT_KNOB, salt));
+        if let Some(knobs) = &self.knobs {
+            env.extend(knobs.env());
         }
         env
     }
@@ -5549,7 +5555,7 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
         gc_threads,
         eager,
         held,
-        salt: None,
+        knobs: None,
     };
     let all = vec![
         c("default", 0, false, None, false, false),
@@ -5574,16 +5580,16 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
         }
         None => all,
     };
-    match salts(args) {
-        Some(salts) => conds
+    match knob_settings(args) {
+        Some(settings) => conds
             .into_iter()
             .flat_map(|c| {
                 if c.counts_up() {
-                    salts
+                    settings
                         .iter()
-                        .map(|&s| G1Cond {
-                            key: leak(format!("{}@{s}", c.key)),
-                            salt: Some(s),
+                        .map(|k| G1Cond {
+                            key: leak(format!("{}{}", c.key, k.suffix)),
+                            knobs: Some(k.clone()),
                             ..c.clone()
                         })
                         .collect::<Vec<_>>()
@@ -5598,8 +5604,188 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
 
 /// The measuring knob's variable (ADR-032 D.4's amendment, slice WS-R1P.7, the owner's decision
 /// D105): the count-up's salt in per mille of its scratch graph's words, read by the measuring
-/// builds `count-up-salt` of `manytalk` and of this bench (`mt_heap::count_up::SALT_KNOB`).
+/// builds `count-up-knobs` of `manytalk` and of this bench (`mt_heap::count_up::SALT_KNOB`).
 const SALT_KNOB: &str = "MANYTALK_COUNT_UP_SALT";
+
+/// The second knob's variable (slice WS-R1P.8): the knee copy's whole multiple of its size as
+/// built, read by the same measuring builds (`mt_heap::count_up::KNEE_TIMES_KNOB`).
+const KNEE_TIMES_KNOB: &str = "MANYTALK_COUNT_UP_KNEE_TIMES";
+
+/// The third knob's variable (slice WS-R1P.8, the integrator's second hypothesis): the scratch
+/// pages' reference stride, a divisor of 64, read by the same measuring builds
+/// (`mt_heap::count_up::REF_STRIDE_KNOB`).
+const REF_STRIDE_KNOB: &str = "MANYTALK_COUNT_UP_REF_STRIDE";
+
+/// The fourth knob's variable (slice WS-R1P.8, the integrator's third hypothesis): the scratch
+/// heap's own `nil`, which its empty slots refer to (`mt_heap::count_up::NIL_KNOB`).
+const NIL_KNOB: &str = "MANYTALK_COUNT_UP_NIL";
+
+/// `--knees a,b,…` (slice WS-R1P.8): the knee copy's whole multiples each counting condition of
+/// grids G10 and G11 and the `prelude` row is read at — the condition `default` becomes
+/// `default@1x`, `default@2x`, … with `MANYTALK_COUNT_UP_KNEE_TIMES` set —; `None` without the
+/// option. Each is checked to be from 1 to 16, the knob's bound (`count_up::MAX_KNEE_TIMES`).
+fn knees(args: &Args) -> Option<Vec<&'static str>> {
+    let list = args.option("knees")?;
+    Some(
+        list.split(',')
+            .map(|s| {
+                assert!(
+                    s.parse::<u32>()
+                        .is_ok_and(|n| (1..=mt_heap::count_up::MAX_KNEE_TIMES).contains(&n)),
+                    "--knees takes whole multiples from 1 to 16, not {s:?}"
+                );
+                leak(s.to_string())
+            })
+            .collect(),
+    )
+}
+
+/// One variant of the measuring build's knobs (slices WS-R1P.7 and WS-R1P.8): the suffix its
+/// names read under — `@250` a salt share, `@4x` a knee multiple, `@s8` a reference stride,
+/// `@nil` the scratch's own `nil`, `@250+4x`, `@4x+s8`, `@1x+nil` together — and the knobs it
+/// sets.
+#[derive(Clone, Debug)]
+struct KnobSetting {
+    suffix: &'static str,
+    salt: Option<&'static str>,
+    knee: Option<&'static str>,
+    stride: Option<&'static str>,
+    nil: bool,
+}
+
+impl KnobSetting {
+    /// The variables it sets.
+    fn env(&self) -> Vec<(&'static str, &'static str)> {
+        let mut env = Vec::new();
+        if let Some(s) = self.salt {
+            env.push((SALT_KNOB, s));
+        }
+        if let Some(k) = self.knee {
+            env.push((KNEE_TIMES_KNOB, k));
+        }
+        if let Some(k) = self.stride {
+            env.push((REF_STRIDE_KNOB, k));
+        }
+        if self.nil {
+            env.push((NIL_KNOB, "1"));
+        }
+        env
+    }
+
+    /// Its words in the tables' headings.
+    fn shown(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(s) = self.salt {
+            parts.push(format!("the salt at {s} per mille"));
+        }
+        if let Some(k) = self.knee {
+            parts.push(format!("the knee copy {k} times its size as built"));
+        }
+        if let Some(k) = self.stride {
+            parts.push(format!("the pages' references every {k} slots"));
+        }
+        if self.nil {
+            parts.push("the empty slots referring to the scratch's own nil".to_string());
+        }
+        parts.join(", ")
+    }
+}
+
+/// `--knobs a,b,…` (slice WS-R1P.8): the variants listed one by one, each its tokens joined by
+/// `+` — a per mille the salt's share (`250`), `<n>x` the knee copy's multiple (`4x`), `s<k>` the
+/// pages' reference stride (`s8`), `nil` the scratch's own `nil` —, its suffix `@` and the item as
+/// given (`default@4x+s8`); a
+/// knob a variant leaves out is the build's own. Not combined with `--salts` or `--knees`.
+fn listed_knobs(args: &Args) -> Option<Vec<KnobSetting>> {
+    let list = args.option("knobs")?;
+    assert!(
+        args.option("salts").is_none() && args.option("knees").is_none(),
+        "--knobs lists the variants itself: not with --salts or --knees"
+    );
+    Some(
+        list.split(',')
+            .map(|item| {
+                let mut k = KnobSetting {
+                    suffix: leak(format!("@{item}")),
+                    salt: None,
+                    knee: None,
+                    stride: None,
+                    nil: false,
+                };
+                for token in item.split('+') {
+                    if token == "nil" {
+                        k.nil = true;
+                    } else if let Some(n) = token.strip_suffix('x') {
+                        assert!(
+                            n.parse::<u32>()
+                                .is_ok_and(|n| (1..=mt_heap::count_up::MAX_KNEE_TIMES).contains(&n)),
+                            "--knobs: a knee multiple from 1 to 16, not {token:?}"
+                        );
+                        k.knee = Some(leak(n.to_string()));
+                    } else if let Some(n) = token.strip_prefix('s') {
+                        assert!(
+                            n.parse::<usize>().is_ok_and(|n| n >= 1
+                                && mt_heap::count_up::PAGE_REF_STRIDE.is_multiple_of(n)),
+                            "--knobs: a reference stride dividing 64, not {token:?}"
+                        );
+                        k.stride = Some(leak(n.to_string()));
+                    } else {
+                        assert!(
+                            token.parse::<u32>().is_ok_and(|p| p <= 700),
+                            "--knobs: a salt per mille from 0 to 700, not {token:?}"
+                        );
+                        k.salt = Some(leak(token.to_string()));
+                    }
+                }
+                k
+            })
+            .collect(),
+    )
+}
+
+/// The variants `--salts` and `--knees` ask (every salt share at every knee multiple), in the
+/// order given; `None` with neither.
+fn knob_settings(args: &Args) -> Option<Vec<KnobSetting>> {
+    if let Some(listed) = listed_knobs(args) {
+        return Some(listed);
+    }
+    let (salts, knees) = (salts(args), knees(args));
+    if salts.is_none() && knees.is_none() {
+        return None;
+    }
+    let salts: Vec<Option<&'static str>> =
+        salts.map_or(vec![None], |v| v.into_iter().map(Some).collect());
+    let knees: Vec<Option<&'static str>> =
+        knees.map_or(vec![None], |v| v.into_iter().map(Some).collect());
+    let mut settings = Vec::new();
+    for &salt in &salts {
+        for &knee in &knees {
+            let suffix = match (salt, knee) {
+                (Some(s), None) => format!("@{s}"),
+                (None, Some(k)) => format!("@{k}x"),
+                (Some(s), Some(k)) => format!("@{s}+{k}x"),
+                (None, None) => String::new(),
+            };
+            settings.push(KnobSetting {
+                suffix: leak(suffix),
+                salt,
+                knee,
+                stride: None,
+                nil: false,
+            });
+        }
+    }
+    Some(settings)
+}
+
+/// That `binary` reads every knob `args` asks for (`assert_knob`).
+fn assert_knobs(args: &Args, binary: &Path) {
+    for k in knob_settings(args).unwrap_or_default() {
+        for (name, _) in k.env() {
+            assert_knob(binary, name);
+        }
+    }
+}
 
 /// `--salts a,b,…` (slice WS-R1P.7): the salt shares in per mille each counting condition of grids
 /// G10 and G11 and the `prelude` row is read at — the condition `default` becomes `default@a`,
@@ -5625,16 +5811,15 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-/// With `--salts`, that `binary` is a measuring build `count-up-salt` — that it names
-/// [`SALT_KNOB`], which no other build does —, so that no share is read on a build that ignores
-/// it (slice WS-R1P.7); the bench's own count-up must be built so too.
-fn assert_salt_knob(binary: &Path) {
+/// With `--salts` or `--knees`, that `binary` is a measuring build `count-up-knobs` — that it
+/// names the knob's variable `knob`, which no other build does —, so that no variant is read on a
+/// build that ignores it (slices WS-R1P.7 and WS-R1P.8); the bench's own count-up must be built
+/// so too.
+fn assert_knob(binary: &Path, knob: &str) {
     let bytes = std::fs::read(binary).expect("the binary reads");
     assert!(
-        bytes
-            .windows(SALT_KNOB.len())
-            .any(|w| w == SALT_KNOB.as_bytes()),
-        "--salts needs a `count-up-salt` build: {} does not read {SALT_KNOB}",
+        bytes.windows(knob.len()).any(|w| w == knob.as_bytes()),
+        "--salts and --knees need a `count-up-knobs` build: {} does not read {knob}",
         binary.display()
     );
 }
@@ -5749,11 +5934,9 @@ fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
         .option("log-runs")
         .and_then(|v| v.parse().ok())
         .unwrap_or(3);
-    if salts(args).is_some() {
-        assert_salt_knob(&builds[0].manytalk);
-        if let Some(log) = &builds[0].log {
-            assert_salt_knob(log);
-        }
+    assert_knobs(args, &builds[0].manytalk);
+    if let Some(log) = &builds[0].log {
+        assert_knobs(args, log);
     }
     let mut br = Bracketer::from_args(args);
     std::fs::create_dir_all(scratch).expect("the scratch directory");
@@ -6262,14 +6445,21 @@ fn prelude_child() {
         .sum();
     let steps_ns: u64 = r.steps.iter().map(|s| s.nanos).sum();
     // Slice WS-R1P.7 (D105): the plan's salt share and the graph as built — its words, objects,
-    // the salt's, and its building time.
+    // the salt's, and its building time. Slice WS-R1P.8: the plan's knee multiple and the knee's
+    // copy it makes, cut at the cap and the ceiling.
     let g = r.graph;
     println!(
-        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} salt_permille {} graph_words {} salt_words {} objects {} salt_objects {} built_us {} | sweep {} | steps {}",
+        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} knee_times {} knee_words {} ref_stride {} refs {} slots {} nil {} salt_permille {} graph_words {} salt_words {} objects {} salt_objects {} built_us {} | sweep {} | steps {}",
         r.elapsed.as_micros(),
         r.knee,
         r.break_even_words,
         r.ended.name(),
+        plan.knee_times,
+        plan.knee_words(),
+        plan.ref_stride,
+        g.refs,
+        g.slots,
+        u8::from(g.nil),
         plan.salt_permille,
         g.words,
         g.salt_words,
@@ -6323,7 +6513,12 @@ fn g2_counts<T: Ord + std::fmt::Display + Clone>(v: &[T]) -> String {
 /// bench's own count-up** in a child process of the bench ([`prelude_child`]: the sweep's medians,
 /// which the session does not report). Bracketed ten starts at a time. With `--salts a,b,…`
 /// (slice WS-R1P.7, D105) the count-up's three variants at each salt share, the measuring knob
-/// `MANYTALK_COUNT_UP_SALT` set, the graph's building time and the salt as built beside.
+/// `MANYTALK_COUNT_UP_SALT` set, the graph's building time and the salt as built beside; with
+/// `--knees a,b,…` (slice WS-R1P.8) at each knee multiple, `MANYTALK_COUNT_UP_KNEE_TIMES` set,
+/// the knee's copy as copied and the scratch's footprint beside, and remedy (b)'s tables for each
+/// pair of multiples ([`marginal_tables`]). Since slice WS-R1P.8, a start's peak memory too
+/// (`/usr/bin/time` around `run --eval nil`, `--mem off` leaves it out) at each variant and at
+/// `--gc-threads 15`.
 fn prelude(cli: &Cli, args: &Args) {
     let section = Section::start(
         "the count-up prelude (ADR-032 G.2 `prelude`, D.4, D96, D97, question 5): the session's count-up and the bench's own over many starts, and start-up with and without it",
@@ -6344,26 +6539,46 @@ fn prelude(cli: &Cli, args: &Args) {
         v.extend(["--eval".to_string(), doit.to_string()]);
         v
     };
-    // Slice WS-R1P.7 (D105): with `--salts`, the session's count-up, its start-up and the bench's
-    // own count-up at each salt share, `MANYTALK_COUNT_UP_SALT` set, interleaved start by start;
-    // both builds must read the knob.
+    // Slices WS-R1P.7 (D105) and WS-R1P.8: with `--salts` or `--knees`, the session's count-up,
+    // its start-up, its peak memory and the bench's own count-up at each variant of the knobs,
+    // their variables set, interleaved start by start; both builds must read the knobs.
     let child_on = args.option("child").is_none_or(|v| v != "off");
-    let salts: Vec<Option<&'static str>> = match salts(args) {
+    let settings: Vec<Option<KnobSetting>> = match knob_settings(args) {
         Some(list) => {
-            assert_salt_knob(&cli.manytalk);
+            assert_knobs(args, &cli.manytalk);
             assert!(
-                !child_on || cfg!(feature = "count-up-salt"),
-                "--salts needs the bench built with `count-up-salt` for its own count-up"
+                !child_on || cfg!(feature = "count-up-knobs"),
+                "--salts and --knees need the bench built with `count-up-knobs` for its own count-up"
             );
             list.into_iter().map(Some).collect()
         }
         None => vec![None],
     };
-    let tagged = |name: &str, salt: Option<&str>| -> &'static str {
-        match salt {
-            Some(s) => leak(format!("{name}@{s}")),
-            None => leak(name.to_string()),
-        }
+    let suffix_of = |setting: &Option<KnobSetting>| setting.as_ref().map_or("", |k| k.suffix);
+    let tagged = |name: &str, setting: &Option<KnobSetting>| -> &'static str {
+        leak(format!("{name}{}", suffix_of(setting)))
+    };
+    // Slice WS-R1P.8: a start's peak memory, `/usr/bin/time` around `run --eval nil` (macOS's `-l`:
+    // its peak memory footprint and its maximum resident set; Linux's `-v`: its maximum resident
+    // set), where the system has it and `--mem off` is not given.
+    let time_flag = if cfg!(target_os = "macos") {
+        Some("-l")
+    } else if cfg!(target_os = "linux") {
+        Some("-v")
+    } else {
+        None
+    };
+    let time_binary = PathBuf::from("/usr/bin/time");
+    let mem_on = args.option("mem").is_none_or(|v| v != "off")
+        && time_flag.is_some()
+        && time_binary.exists();
+    let timed = |extra: &[&str]| -> Vec<String> {
+        let mut v = vec![
+            time_flag.unwrap_or("-l").to_string(),
+            cli.manytalk.display().to_string(),
+        ];
+        v.extend(eval(extra, "nil", &image));
+        v
     };
     type Variant = (
         &'static str,
@@ -6372,24 +6587,32 @@ fn prelude(cli: &Cli, args: &Args) {
         Vec<(&'static str, &'static str)>,
     );
     let mut variants: Vec<Variant> = Vec::new();
-    for &salt in &salts {
+    for setting in &settings {
         let env: Vec<(&'static str, &'static str)> =
-            salt.map(|s| vec![(SALT_KNOB, s)]).unwrap_or_default();
+            setting.as_ref().map(KnobSetting::env).unwrap_or_default();
         variants.push((
-            tagged("copyThreads", salt),
+            tagged("copyThreads", setting),
             cli.manytalk.clone(),
             eval(&[], PRELUDE_DOIT, &image),
             env.clone(),
         ));
         variants.push((
-            tagged("nil", salt),
+            tagged("nil", setting),
             cli.manytalk.clone(),
             eval(&[], "nil", &image),
             env.clone(),
         ));
+        if mem_on {
+            variants.push((
+                tagged("mem", setting),
+                time_binary.clone(),
+                timed(&[]),
+                env.clone(),
+            ));
+        }
         if child_on {
             variants.push((
-                tagged("child", salt),
+                tagged("child", setting),
                 me.clone(),
                 vec!["--prelude-child".to_string(), "1".to_string()],
                 env,
@@ -6402,6 +6625,14 @@ fn prelude(cli: &Cli, args: &Args) {
         eval(&["--gc-threads", "15"], "nil", &image),
         Vec::new(),
     ));
+    if mem_on {
+        variants.push((
+            "mem-gc15",
+            time_binary.clone(),
+            timed(&["--gc-threads", "15"]),
+            Vec::new(),
+        ));
+    }
     if let Some(c) = &control {
         variants.push((
             "base-nil",
@@ -6454,6 +6685,9 @@ fn prelude(cli: &Cli, args: &Args) {
                     .find(|l| l.starts_with("prelude-child: "))
                     .unwrap_or("")
                     .to_string()
+            } else if name.starts_with("mem") {
+                let (peak, rss) = time_memory(text);
+                format!("peak_footprint_bytes {peak} max_rss_bytes {rss}")
             } else {
                 String::new()
             };
@@ -6467,9 +6701,12 @@ fn prelude(cli: &Cli, args: &Args) {
     }
     let wall =
         |name: &str| -> Vec<f64> { lines.iter().filter(|l| l.1 == name).map(|l| l.2).collect() };
-    for &salt in &salts {
-        let suffix = salt.map_or(String::new(), |s| format!("@{s}"));
-        let share = salt.map_or(String::new(), |s| format!(", the salt at {s} per mille"));
+    let mib = |bytes: f64| bytes / f64::from(1u32 << 20);
+    for setting in &settings {
+        let suffix = suffix_of(setting);
+        let share = setting
+            .as_ref()
+            .map_or(String::new(), |k| format!(", {}", k.shown()));
         // The session's count-up.
         let ct_name = format!("copyThreads{suffix}");
         let ct: Vec<Vec<f64>> = lines
@@ -6519,6 +6756,42 @@ fn prelude(cli: &Cli, args: &Args) {
             "| the requested collection's threads / offered | {} |",
             g2_counts(&threads)
         );
+        // Slice WS-R1P.8: the knee's copy as the steps copied it, the scratch's footprint for it
+        // (derived: both semispaces at the copy and its tails, `count_up::footprint_bytes`) and a
+        // start's peak memory beside `--gc-threads 15`'s.
+        let copied: Vec<f64> = ct
+            .iter()
+            .filter_map(|v| prelude_steps(v).first().map(|s| s.1))
+            .collect();
+        println!(
+            "| the knee's copy, MiB (the steps' words) | {} |",
+            g2_spread(&copied.iter().map(|w| mib(w * 8.0)).collect::<Vec<_>>(), 2)
+        );
+        println!(
+            "| the scratch's footprint for it, MiB (derived: both semispaces, the copy and its tails) | {} |",
+            g2_spread(
+                &copied
+                    .iter()
+                    .map(|&w| mib(mt_heap::count_up::footprint_bytes(w as usize) as f64))
+                    .collect::<Vec<_>>(),
+                1
+            )
+        );
+        let mem: Vec<(f64, f64)> = lines
+            .iter()
+            .filter(|l| l.1 == format!("mem{suffix}"))
+            .map(|l| time_memory(&l.3))
+            .collect();
+        if !mem.is_empty() {
+            println!(
+                "| a start's peak memory footprint, MiB (`/usr/bin/time`, `run --eval nil`) | {} |",
+                g2_spread(&mem.iter().map(|m| mib(m.0)).collect::<Vec<_>>(), 1)
+            );
+            println!(
+                "| a start's maximum resident set, MiB (the same runs) | {} |",
+                g2_spread(&mem.iter().map(|m| mib(m.1)).collect::<Vec<_>>(), 1)
+            );
+        }
         // The bench's own count-up.
         let child_name = format!("child{suffix}");
         let child: Vec<&str> = lines
@@ -6540,7 +6813,26 @@ fn prelude(cli: &Cli, args: &Args) {
         let ms = |key: &str, scale: f64| -> Vec<f64> {
             child.iter().map(|l| field(l, key) / scale).collect()
         };
-        if let Some(s) = salt {
+        if let Some(k) = setting.as_ref().and_then(|k| k.knee) {
+            // Slice WS-R1P.8: the knob reached the bench's own count-up: its plan's multiple is
+            // the one asked.
+            let asked: f64 = k.parse().expect("a multiple");
+            for l in &child {
+                assert_eq!(field(l, "knee_times"), asked, "{l}");
+            }
+        }
+        if let Some(k) = setting.as_ref().and_then(|k| k.stride) {
+            let asked: f64 = k.parse().expect("a stride");
+            for l in &child {
+                assert_eq!(field(l, "ref_stride"), asked, "{l}");
+            }
+        }
+        if setting.as_ref().is_some_and(|k| k.nil) {
+            for l in &child {
+                assert_eq!(field(l, "nil"), 1.0, "{l}");
+            }
+        }
+        if let Some(s) = setting.as_ref().and_then(|k| k.salt) {
             // The knob reached the bench's own count-up: its plan's share is the one asked.
             let asked: f64 = s.parse().expect("a per mille");
             for l in &child {
@@ -6594,6 +6886,22 @@ fn prelude(cli: &Cli, args: &Args) {
             g2_spread(&ms("elapsed_us", 1e3), 2)
         );
         println!(
+            "| its plan's knee copy, MiB (`CountUpPlan::knee_words`: the multiple {}, cut at 256 MiB and the ceiling) | {} |",
+            g2_counts(
+                &child
+                    .iter()
+                    .map(|l| field(l, "knee_times") as u64)
+                    .collect::<Vec<_>>()
+            ),
+            g2_spread(
+                &child
+                    .iter()
+                    .map(|l| mib(field(l, "knee_words") * 8.0))
+                    .collect::<Vec<_>>(),
+                2
+            )
+        );
+        println!(
             "| the graph's building, ms (its trees, pages and salt allocated and linked) | {} |",
             g2_spread(&ms("built_us", 1e3), 2)
         );
@@ -6604,6 +6912,49 @@ fn prelude(cli: &Cli, args: &Args) {
         println!(
             "| the graph's objects per word | {} |",
             g2_spread(&per_word, 4)
+        );
+        // Slice WS-R1P.8: the references the graph holds, counted as built (its other slots are
+        // null words, not references to `nil`).
+        println!(
+            "| the graph's references per word (its slots linked as built; the pages' stride {}) | {} |",
+            g2_counts(
+                &child
+                    .iter()
+                    .map(|l| field(l, "ref_stride") as u64)
+                    .collect::<Vec<_>>()
+            ),
+            g2_spread(
+                &child
+                    .iter()
+                    .map(|l| field(l, "refs") / field(l, "graph_words"))
+                    .collect::<Vec<_>>(),
+                4
+            )
+        );
+        // Its reference slots, the scratch's own `nil` included where it has one (its empty
+        // slots null words otherwise), beside rung 10's 0.84 to 0.89.
+        println!(
+            "| the graph's reference slots per word (its own nil included where it has one: {}) | {} |",
+            g2_counts(
+                &child
+                    .iter()
+                    .map(|l| field(l, "nil") as u64)
+                    .collect::<Vec<_>>()
+            ),
+            g2_spread(
+                &child
+                    .iter()
+                    .map(|l| {
+                        let linked = if field(l, "nil") == 1.0 {
+                            field(l, "slots")
+                        } else {
+                            field(l, "refs")
+                        };
+                        linked / field(l, "graph_words")
+                    })
+                    .collect::<Vec<_>>(),
+                4
+            )
         );
         println!(
             "| the sweep's copies, ms (derived: each size's medians × {} runs) | {} |",
@@ -6636,9 +6987,9 @@ fn prelude(cli: &Cli, args: &Args) {
     );
     println!("| run | ms |");
     println!("|---|---|");
-    let nils: Vec<String> = salts
+    let nils: Vec<String> = settings
         .iter()
-        .map(|salt| salt.map_or("nil".to_string(), |s| format!("nil@{s}")))
+        .map(|setting| format!("nil{}", suffix_of(setting)))
         .collect();
     for name in nils
         .iter()
@@ -6657,11 +7008,393 @@ fn prelude(cli: &Cli, args: &Args) {
             median(&mut a) - median(&mut b)
         );
     }
+    if mem_on {
+        // Slice WS-R1P.8: a start's peak memory with the count-up at each variant against
+        // `--gc-threads 15`, which counts nothing up.
+        println!(
+            "\n**A start's peak memory** (`/usr/bin/time {}` around `run --eval nil`, MiB; macOS's peak memory footprint and maximum resident set, Linux's maximum resident set):\n",
+            time_flag.unwrap_or("")
+        );
+        println!(
+            "| run | peak memory footprint | maximum resident set | the footprint over `mem-gc15`'s (medians) |"
+        );
+        println!("|---|---|---|---|");
+        let of = |name: &str| -> Vec<(f64, f64)> {
+            lines
+                .iter()
+                .filter(|l| l.1 == name)
+                .map(|l| time_memory(&l.3))
+                .collect()
+        };
+        let mut base: Vec<f64> = of("mem-gc15").iter().map(|m| mib(m.0)).collect();
+        let base = median(&mut base);
+        let names: Vec<String> = settings
+            .iter()
+            .map(|setting| format!("mem{}", suffix_of(setting)))
+            .chain(["mem-gc15".to_string()])
+            .collect();
+        for name in &names {
+            let m = of(name);
+            let mut peak: Vec<f64> = m.iter().map(|m| mib(m.0)).collect();
+            let rss: Vec<f64> = m.iter().map(|m| mib(m.1)).collect();
+            println!(
+                "| {name} | {} | {} | {:.1} |",
+                g2_spread(&peak, 1),
+                g2_spread(&rss, 1),
+                median(&mut peak) - base
+            );
+        }
+    }
+    marginal_tables(&lines, &settings);
     println!(
         "\nThe section's brackets (ten starts each): {}.",
         support::brackets_summary(&brackets)
     );
     section.end();
+}
+
+/// A session's count-up steps from [`PRELUDE_DOIT`]'s values: each step's threads, words and
+/// nanoseconds, as `RuntimeDiagnostics copyThreads` reports them.
+fn prelude_steps(v: &[f64]) -> Vec<(u64, f64, f64)> {
+    let n = v.get(6).map_or(0, |&n| n as usize);
+    (0..n)
+        .filter_map(|s| v.get(7 + 3 * s..10 + 3 * s))
+        .map(|t| (t[0] as u64, t[1], t[2]))
+        .collect()
+}
+
+/// A start's peak memory as `/usr/bin/time` reports it (slice WS-R1P.8): macOS's `-l` its peak
+/// memory footprint and its maximum resident set, in bytes; Linux's `-v` its maximum resident set
+/// (in KiB, answered in bytes) for both; `NaN` where a line is missing.
+fn time_memory(text: &str) -> (f64, f64) {
+    let number = |s: &str| s.trim().parse::<f64>().unwrap_or(f64::NAN);
+    let (mut peak, mut rss) = (f64::NAN, f64::NAN);
+    for line in text.lines().map(str::trim) {
+        if let Some(n) = line.strip_suffix("peak memory footprint") {
+            peak = number(n);
+        } else if let Some(n) = line.strip_suffix("maximum resident set size") {
+            rss = number(n);
+        } else if let Some(n) = line.strip_prefix("Maximum resident set size (kbytes):") {
+            rss = number(n) * 1024.0;
+        }
+    }
+    if peak.is_nan() {
+        peak = rss;
+    }
+    (peak, rss)
+}
+
+/// How remedy (b)'s rule ended on one pair of readings (slice WS-R1P.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarginalEnd {
+    /// A step's marginal rate passed the best before it by less than `KNEE_GAIN`.
+    Knee,
+    /// Every step gained, up to the cap.
+    Cores,
+    /// The steps read at one of the two copies ended before the rule did: the knee is at least
+    /// the last step that gained.
+    Open,
+    /// A step's larger copy took no longer than its smaller one: no marginal rate.
+    Undefined,
+}
+
+impl MarginalEnd {
+    fn name(self) -> &'static str {
+        match self {
+            MarginalEnd::Knee => "knee",
+            MarginalEnd::Cores => "cores",
+            MarginalEnd::Open => "open",
+            MarginalEnd::Undefined => "undefined",
+        }
+    }
+}
+
+/// Remedy (b) on one pair of readings (slice WS-R1P.8): the knee, the last step that gained (0
+/// where none did), why the rule ended, the steps it read and their marginal rates in words per
+/// ms.
+struct Marginal {
+    knee: u64,
+    ended: MarginalEnd,
+    read: Vec<u64>,
+    rates: Vec<(u64, f64)>,
+}
+
+/// **Remedy (b)'s rule** (slice WS-R1P.8) over one pair of a count-up's steps, `small` at the
+/// smaller knee copy and `large` at the larger, each (threads, words, ns): each step's marginal
+/// rate, the words the larger copy adds over the time it adds — a cost fixed per copy and thread
+/// count cancels —, read as `count_up` reads its steps: from two threads up, a step gains where
+/// its rate passes the best so far by at least `count_up::KNEE_GAIN` (5 %), the knee the last
+/// step that gained, the rule ended at the first step that does not.
+fn marginal_knee(small: &[(u64, f64, f64)], large: &[(u64, f64, f64)], cap: u64) -> Marginal {
+    let gain = mt_heap::count_up::KNEE_GAIN;
+    let mut m = Marginal {
+        knee: 0,
+        ended: MarginalEnd::Open,
+        read: Vec::new(),
+        rates: Vec::new(),
+    };
+    let mut best = 0.0;
+    for &(k, ws, ts) in small {
+        let Some(&(_, wl, tl)) = large.iter().find(|l| l.0 == k) else {
+            return m;
+        };
+        m.read.push(k);
+        let (dw, dt) = (wl - ws, tl - ts);
+        if dw <= 0.0 || dt <= 0.0 {
+            m.ended = MarginalEnd::Undefined;
+            return m;
+        }
+        let rate = dw / (dt / 1e6);
+        m.rates.push((k, rate));
+        if rate >= best * (1.0 + gain) {
+            m.knee = k;
+            best = rate;
+        } else {
+            m.ended = MarginalEnd::Knee;
+            return m;
+        }
+    }
+    if m.knee == cap {
+        m.ended = MarginalEnd::Cores;
+    }
+    m
+}
+
+/// Remedy (b)'s count-up time on one pair, in ms, derived (slice WS-R1P.8): the session's
+/// count-up at the larger copy (`elapsed_us`), its steps past those (b) reads taken out, and the
+/// smaller copy's steps (b) reads added — one more copy a step. The threads, the graph's growth
+/// to the larger copy and its touch as the larger copy's start read them.
+fn marginal_cost_ms(
+    elapsed_us: f64,
+    small: &[(u64, f64, f64)],
+    large: &[(u64, f64, f64)],
+    read: &[u64],
+) -> f64 {
+    let past: f64 = large
+        .iter()
+        .filter(|s| !read.contains(&s.0))
+        .map(|s| s.2)
+        .sum();
+    let added: f64 = small
+        .iter()
+        .filter(|s| read.contains(&s.0))
+        .map(|s| s.2)
+        .sum();
+    (elapsed_us * 1e3 - past + added) / 1e6
+}
+
+/// **Remedy (b)'s tables** (slice WS-R1P.8; `--knees` with two multiples or more), derived from
+/// the session's steps: for each pair of multiples at each salt share, the session's count-ups
+/// at both copies paired start by start (the same start's rotation, adjacent in time; two
+/// processes, not one), each pair's knee by [`marginal_knee`], its time by
+/// [`marginal_cost_ms`], (a)'s knees and rates in the same starts beside, and the same rule over
+/// the steps' medians. Its lines `rawmarginal:` give every pair.
+fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<KnobSetting>]) {
+    type Steps = Vec<(u64, f64, f64)>;
+    // A start's count-up: its µs, its knee and its steps.
+    type Start = (f64, u64, Steps);
+    let multiple = |k: &KnobSetting| k.knee.and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+    type Group<'s> = (
+        (Option<&'s str>, Option<&'s str>, bool),
+        Vec<&'s KnobSetting>,
+    );
+    let mut groups: Vec<Group> = Vec::new();
+    for k in settings.iter().flatten().filter(|k| k.knee.is_some()) {
+        match groups.iter_mut().find(|g| g.0 == (k.salt, k.stride, k.nil)) {
+            Some(g) => g.1.push(k),
+            None => groups.push(((k.salt, k.stride, k.nil), vec![k])),
+        }
+    }
+    let by_start = |k: &KnobSetting| -> std::collections::BTreeMap<usize, Start> {
+        let name = format!("copyThreads{}", k.suffix);
+        lines
+            .iter()
+            .filter(|l| l.1 == name)
+            .map(|l| {
+                let v = integers(l.3.lines().last().unwrap_or(""));
+                (l.0, (v[2], v[0] as u64, prelude_steps(&v)))
+            })
+            .collect()
+    };
+    let mib_per_ms = |words_per_ms: f64| words_per_ms * 8.0 / f64::from(1u32 << 20);
+    for ((salt, stride, nil), group) in &mut groups {
+        group.sort_by_key(|k| multiple(k));
+        if group.len() < 2 {
+            continue;
+        }
+        let read: Vec<_> = group.iter().map(|k| by_start(k)).collect();
+        let cap = read
+            .iter()
+            .flat_map(|m| m.values().flat_map(|v| v.2.iter().map(|s| s.0)))
+            .max()
+            .unwrap_or(0);
+        let salt_text = salt.map_or(String::new(), |s| format!(", the salt at {s} per mille"))
+            + &stride.map_or(String::new(), |k| {
+                format!(", the pages' references every {k} slots")
+            })
+            + if *nil {
+                ", the scratch's own nil in its empty slots"
+            } else {
+                ""
+            };
+        for i in 0..group.len() {
+            for j in i + 1..group.len() {
+                let (a, b) = (multiple(group[i]), multiple(group[j]));
+                let pairs: Vec<(&Start, &Start)> = read[i]
+                    .iter()
+                    .filter_map(|(s, small)| read[j].get(s).map(|large| (small, large)))
+                    .collect();
+                if pairs.is_empty() {
+                    continue;
+                }
+                let results: Vec<Marginal> = pairs
+                    .iter()
+                    .map(|(small, large)| marginal_knee(&small.2, &large.2, cap))
+                    .collect();
+                for (n, ((small, large), m)) in pairs.iter().zip(&results).enumerate() {
+                    println!(
+                        "rawmarginal: {a}x-{b}x{}{} | pair {n} | knee {} | ended {} | rates {} | cost_ms {:.3} | a_knees {} {}",
+                        salt.map_or(String::new(), |s| format!(" salt {s}")),
+                        stride.map_or(String::new(), |k| format!(" stride {k}"))
+                            + if *nil { " nil" } else { "" },
+                        m.knee,
+                        m.ended.name(),
+                        m.rates
+                            .iter()
+                            .map(|(k, r)| format!("{k}:{r:.0}"))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        marginal_cost_ms(large.0, &small.2, &large.2, &m.read),
+                        small.1,
+                        large.1
+                    );
+                }
+                let shown: Vec<String> = results
+                    .iter()
+                    .map(|m| match m.ended {
+                        MarginalEnd::Open => format!("at least {} (open)", m.knee),
+                        MarginalEnd::Undefined => "undefined".to_string(),
+                        _ => m.knee.to_string(),
+                    })
+                    .collect();
+                let ended: Vec<&str> = results.iter().map(|m| m.ended.name()).collect();
+                let knees_a: Vec<u64> = pairs.iter().map(|p| p.0.1).collect();
+                let knees_b: Vec<u64> = pairs.iter().map(|p| p.1.1).collect();
+                let cost: Vec<f64> = pairs
+                    .iter()
+                    .zip(&results)
+                    .map(|((small, large), m)| {
+                        marginal_cost_ms(large.0, &small.2, &large.2, &m.read)
+                    })
+                    .collect();
+                let elapsed_b: Vec<f64> = pairs.iter().map(|p| p.1.0 / 1e3).collect();
+                println!(
+                    "\n**Remedy (b) from the knee copies {a} and {b} times the size as built{salt_text}** (derived from the session's steps at both copies, paired start by start: {} pairs; the rule `KNEE_GAIN`'s on each step's marginal rate, the words the larger copy adds over the time it adds; rates in MiB per ms):\n",
+                    pairs.len()
+                );
+                println!("| what | reading |");
+                println!("|---|---|");
+                println!("| (b)'s knee | {} |", g2_counts(&shown));
+                println!("| why its rule ended | {} |", g2_counts(&ended));
+                println!(
+                    "| (a)'s knee in the same starts, at {a} / at {b} times | {} / {} |",
+                    g2_counts(&knees_a),
+                    g2_counts(&knees_b)
+                );
+                let threads: std::collections::BTreeSet<u64> = pairs
+                    .iter()
+                    .flat_map(|p| p.0.2.iter().map(|s| s.0))
+                    .collect();
+                let rate_of = |steps: &Steps, k: u64| {
+                    steps.iter().find(|s| s.0 == k).map(|s| s.1 / (s.2 / 1e6))
+                };
+                let mut medians: Vec<(u64, f64)> = Vec::new();
+                let mut previous: Option<u64> = None;
+                for &k in &threads {
+                    let ra: Vec<f64> = pairs
+                        .iter()
+                        .filter_map(|p| rate_of(&p.0.2, k))
+                        .map(mib_per_ms)
+                        .collect();
+                    let rb: Vec<f64> = pairs
+                        .iter()
+                        .filter_map(|p| rate_of(&p.1.2, k))
+                        .map(mib_per_ms)
+                        .collect();
+                    let rm: Vec<f64> = results
+                        .iter()
+                        .filter_map(|m| m.rates.iter().find(|r| r.0 == k).map(|r| mib_per_ms(r.1)))
+                        .collect();
+                    println!(
+                        "| the step of {k}: (a)'s rate at {a} / at {b} times (medians); (b)'s marginal rate (pairs read) | {:.2} / {:.2}; {} ({}) |",
+                        median(&mut ra.clone()),
+                        median(&mut rb.clone()),
+                        g2_spread(&rm, 2),
+                        rm.len()
+                    );
+                    // The step's rate over the step before it, start by start.
+                    if let Some(p) = previous {
+                        let over = |steps: &Steps| -> Option<f64> {
+                            Some(rate_of(steps, k)? / rate_of(steps, p)?)
+                        };
+                        let oa: Vec<f64> = pairs.iter().filter_map(|q| over(&q.0.2)).collect();
+                        let ob: Vec<f64> = pairs.iter().filter_map(|q| over(&q.1.2)).collect();
+                        let om: Vec<f64> = results
+                            .iter()
+                            .filter_map(|m| {
+                                let r = |t: u64| m.rates.iter().find(|r| r.0 == t).map(|r| r.1);
+                                Some(r(k)? / r(p)?)
+                            })
+                            .collect();
+                        println!(
+                            "| the step of {k}'s rate over the step of {p}'s: (a) at {a} / at {b} times; (b) (medians; the rule gains at {:.2}) | {:.3} / {:.3}; {:.3} |",
+                            1.0 + mt_heap::count_up::KNEE_GAIN,
+                            median(&mut oa.clone()),
+                            median(&mut ob.clone()),
+                            median(&mut om.clone())
+                        );
+                    }
+                    previous = Some(k);
+                    // The steps' medians at both copies, for the rule over medians.
+                    let col = |side: usize, f: fn(&(u64, f64, f64)) -> f64| -> Vec<f64> {
+                        pairs
+                            .iter()
+                            .filter_map(|p| {
+                                let steps = if side == 0 { &p.0.2 } else { &p.1.2 };
+                                steps.iter().find(|s| s.0 == k).map(f)
+                            })
+                            .collect()
+                    };
+                    let (wa, ta) = (median(&mut col(0, |s| s.1)), median(&mut col(0, |s| s.2)));
+                    let (wb, tb) = (median(&mut col(1, |s| s.1)), median(&mut col(1, |s| s.2)));
+                    if !wa.is_nan() && !wb.is_nan() {
+                        medians.push((k, (wb - wa) / ((tb - ta) / 1e6)));
+                    }
+                }
+                let small: Steps = medians.iter().map(|&(k, _)| (k, 0.0, 0.0)).collect();
+                let large: Steps = medians.iter().map(|&(k, r)| (k, r, 1e6)).collect();
+                let over_medians = marginal_knee(&small, &large, cap);
+                println!(
+                    "| (b) over the steps' medians: each step's marginal rate, and the knee | {}; the knee {} ({}) |",
+                    medians
+                        .iter()
+                        .map(|(k, r)| format!("{k}: {:.2}", mib_per_ms(*r)))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    over_medians.knee,
+                    over_medians.ended.name()
+                );
+                println!(
+                    "| (b)'s count-up time, ms (derived: the session's count-up at {b} times, its steps past those (b) reads out, the steps (b) reads at {a} times added) | {} |",
+                    g2_spread(&cost, 2)
+                );
+                println!(
+                    "| (a)'s count-up time at {b} times in the same starts, ms | {} |",
+                    g2_spread(&elapsed_b, 2)
+                );
+            }
+        }
+    }
 }
 
 /// The `rule` row's sample (ADR-032 G.2 `rule`, E.2 to E.5): rung 1's loop of 1 024-byte buffers

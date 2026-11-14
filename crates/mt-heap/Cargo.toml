@@ -50,9 +50,16 @@ zeroed-semispaces = []
 # in `mt-platform` on Windows), and the semispaces' real addresses for `manytalk`'s report. The
 # default build compiles none of it; `manytalk --features placement` reads `MT_PLACEMENT`.
 placement = ["mt-platform/placement"]
-# A measuring build (ADR-032 D.4's amendment, slice WS-R1P.7, the owner's decision D105; never
-# shipped): `MANYTALK_COUNT_UP_SALT=<per mille>` sets the count-up's salt, the share of its
-# scratch graph's words in very small objects (`count_up::SALT_KNOB`), for every plan
-# `CountUpPlan::for_machine` makes, so that the salted shares are read on a machine without
-# rebuilding. The default build compiles none of it and keeps `count_up::SALT_PERMILLE`.
-count-up-salt = []
+# A measuring build of the count-up's knobs (ADR-032 D.4; never shipped), read for every plan
+# `CountUpPlan::for_machine` makes, so that each machine reads the variants without rebuilding:
+# `MANYTALK_COUNT_UP_SALT=<per mille>` sets the count-up's salt, the share of its scratch graph's
+# words in very small objects (`count_up::SALT_KNOB`; slice WS-R1P.7, the owner's decision D105),
+# and `MANYTALK_COUNT_UP_KNEE_TIMES=<n>` counts the knee on n times its copy as built, cut at
+# 256 MiB and the ceiling (`count_up::KNEE_TIMES_KNOB`; slice WS-R1P.8), and
+# `MANYTALK_COUNT_UP_REF_STRIDE=<k>` links the scratch's pages every k-th slot, a divisor of 64
+# (`count_up::REF_STRIDE_KNOB`; slice WS-R1P.8), and `MANYTALK_COUNT_UP_NIL=1` gives the scratch
+# heap a `nil` of its own that its empty slots refer to (`count_up::NIL_KNOB`; slice WS-R1P.8).
+# Named `count-up-salt`
+# until slice WS-R1P.8. The default build compiles none of it and keeps
+# `count_up::SALT_PERMILLE` and the copy as built.
+count-up-knobs = []

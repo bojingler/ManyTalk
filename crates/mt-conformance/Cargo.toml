@@ -26,10 +26,12 @@ timer-period = ["mt-platform/timer-period"]
 # semispaces on Windows, as the `zeroed-semispaces` build of `manytalk` runs; for the bench alone,
 # never for this crate's tests, whose heaps on every thread would each commit 4 GiB at once.
 zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
-# ADR-032 D.4's amendment (slice WS-R1P.7, D105; never shipped): `gc_costs`' `prelude` row, whose
-# child process runs the library's count-up, honours `MANYTALK_COUNT_UP_SALT` as the `count-up-salt`
-# build of `manytalk` does, so that `--salts` reads the bench's own count-up at each share.
-count-up-salt = ["mt-heap/count-up-salt"]
+# ADR-032 D.4 (slices WS-R1P.7 and WS-R1P.8; never shipped): `gc_costs`' `prelude` row, whose
+# child process runs the library's count-up, honours `MANYTALK_COUNT_UP_SALT`,
+# `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE` and `MANYTALK_COUNT_UP_NIL` as the
+# `count-up-knobs` build of `manytalk` does, so that `--salts`, `--knees` and `--knobs` read the
+# bench's own count-up at each variant. Named `count-up-salt` until slice WS-R1P.8.
+count-up-knobs = ["mt-heap/count-up-knobs"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

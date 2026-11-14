@@ -66,11 +66,17 @@ zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
 # `stderr`: standard error; else a file to append to): the method cache's counts per worker, the
 # addresses the run found (`src/placement.rs`). The default build compiles none of it.
 placement = ["mt-heap/placement", "mt-interp/placement", "mt-platform/placement"]
-# A measuring binary (ADR-032 D.4's amendment, slice WS-R1P.7, the owner's decision D105; never
-# shipped): `MANYTALK_COUNT_UP_SALT=<per mille>`, read at the count-up, sets the share of its
-# scratch graph's words in very small objects, the salt (`mt_heap::count_up::SALT_KNOB`); unset,
-# the build's `SALT_PERMILLE`. The default build compiles none of it.
-count-up-salt = ["mt-heap/count-up-salt"]
+# A measuring binary of the count-up's knobs (ADR-032 D.4; never shipped), read at the count-up:
+# `MANYTALK_COUNT_UP_SALT=<per mille>` sets the share of its scratch graph's words in very small
+# objects, the salt (`mt_heap::count_up::SALT_KNOB`; slice WS-R1P.7, D105); unset, the build's
+# `SALT_PERMILLE`. `MANYTALK_COUNT_UP_KNEE_TIMES=<n>` counts the knee on n times its copy as
+# built (`mt_heap::count_up::KNEE_TIMES_KNOB`; slice WS-R1P.8); unset, the copy as built.
+# `MANYTALK_COUNT_UP_REF_STRIDE=<k>` links the scratch's pages every k-th slot (a divisor of 64;
+# `mt_heap::count_up::REF_STRIDE_KNOB`; slice WS-R1P.8); unset, every 64th.
+# `MANYTALK_COUNT_UP_NIL=1` gives the scratch heap a `nil` of its own that its empty slots refer
+# to (`mt_heap::count_up::NIL_KNOB`; slice WS-R1P.8). Named
+# `count-up-salt` until slice WS-R1P.8. The default build compiles none of it.
+count-up-knobs = ["mt-heap/count-up-knobs"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

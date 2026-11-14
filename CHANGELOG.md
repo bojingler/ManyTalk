@@ -137,6 +137,17 @@ from 0.1.0 on.
   mille makes 15 threads the count-up's usual choice (a knee of 15 in 1, 6 and 32 of 100 starts
   against 11 as built), rung 10's 1 GiB churn fails 50 ms at every share, rung 11 reads as at share
   0, and the count-up takes 13.4 to 18.6 ms against 11.5.
+- The count-up's measuring build reads the knee copy's length, its pages' references and a `nil`
+  of its own (ADR-032 D.4, after D105; slice WS-R1P.8; nothing shipped changes): the feature
+  `count-up-salt` is renamed `count-up-knobs` and gains `MANYTALK_COUNT_UP_KNEE_TIMES` (the knee
+  counted on n times its copy as built, cut at 256 MiB and the ceiling),
+  `MANYTALK_COUNT_UP_REF_STRIDE` (the scratch's pages linked every k-th slot) and
+  `MANYTALK_COUNT_UP_NIL` (its empty slots referring to a `nil` of its own); `gc_costs --knobs`
+  reads them, a start's peak memory and the knee from the marginal rate. On the release machine
+  (`benches/RESULTS.md`) no length, stride or `nil` makes 15 threads the usual choice, the step of
+  15 is no faster than eight at every variant, with the fixed cost cancelled too, and rung 10's
+  1 GiB churn fails 50 ms at every variant; at eight times the copy the count-up takes 86 ms and a
+  start's peak memory 350 MiB.
 
 ### Changed
 
