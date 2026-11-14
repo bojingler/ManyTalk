@@ -63,9 +63,12 @@ cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
     --features mt-heap/placement,mt-interp/placement,manytalk/placement --quiet -- -D warnings
 
 step "cargo clippy --features count-up-knobs (ADR-032 D.4's measuring build, D105, never shipped)"
-cargo clippy -p mt-heap -p manytalk -p mt-conformance --all-targets \
-    --features mt-heap/count-up-knobs,manytalk/count-up-knobs,mt-conformance/count-up-knobs \
+cargo clippy -p mt-heap -p mt-interp -p manytalk -p mt-conformance --all-targets \
+    --features mt-heap/count-up-knobs,mt-interp/count-up-knobs,manytalk/count-up-knobs,mt-conformance/count-up-knobs \
     --quiet -- -D warnings
+
+step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
+cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log --quiet -- count_up gc_log
 
 step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
 windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)

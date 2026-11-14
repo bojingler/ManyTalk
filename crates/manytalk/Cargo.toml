@@ -75,8 +75,11 @@ placement = ["mt-heap/placement", "mt-interp/placement", "mt-platform/placement"
 # `mt_heap::count_up::REF_STRIDE_KNOB`; slice WS-R1P.8); unset, every 64th.
 # `MANYTALK_COUNT_UP_NIL=1` gives the scratch heap a `nil` of its own that its empty slots refer
 # to (`mt_heap::count_up::NIL_KNOB`; slice WS-R1P.8). Named
-# `count-up-salt` until slice WS-R1P.8. The default build compiles none of it.
-count-up-knobs = ["mt-heap/count-up-knobs"]
+# `count-up-salt` until slice WS-R1P.8. `MANYTALK_GC_PROBE=1` has the session's full collections
+# over 64 MiB live try the count-up's next step and keep it where it copies at least 5 % faster
+# per live word (`mt_heap::count_up::GcProbe`; the owner's decision D108, slice WS-R1P.9), and
+# `RuntimeDiagnostics copyThreads` report it. The default build compiles none of it.
+count-up-knobs = ["mt-heap/count-up-knobs", "mt-interp/count-up-knobs"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

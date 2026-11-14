@@ -40,6 +40,11 @@ level0-bound = ["mt-authority/level0-bound", "mt-heap/level0-bound"]
 # and the authority tables classify the tags; `manytalk --features gc-census` reports under
 # `MANYTALK_GC_CENSUS`. `scripts/check.sh` lints it and runs its tests.
 gc-census = ["mt-authority/gc-census", "mt-heap/gc-census"]
+# A measuring build, never shipped (the owner's decision D108; slice WS-R1P.9): under
+# `MANYTALK_GC_PROBE=1` `RuntimeDiagnostics copyThreads` answers a twelfth field, the probe of
+# more copy threads on the observed collections (`mt_heap::count_up::GcProbe`): the count in use,
+# the step armed and every probe's reading. `manytalk --features count-up-knobs` turns it on.
+count-up-knobs = ["mt-heap/count-up-knobs"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

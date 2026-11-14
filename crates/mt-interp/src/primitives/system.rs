@@ -2817,6 +2817,15 @@ pub fn collection_stats(
 /// collections over 64 MiB live it compared, the last one's slowdown against the count-up in per
 /// mille (`nil` before one) and whether it reports a mismatch (`false` while its factor is
 /// unset). Counts only, never an address or a worker. Diagnostics.
+///
+/// **The probe** (the owner's decision D108; slice WS-R1P.9): in the measuring build
+/// `count-up-knobs` under `MANYTALK_GC_PROBE=1` the record has a twelfth field, a read-only `{
+/// inUse. armed. ended. probes }` — the count in use (the knee until a probe was kept), the step
+/// the next eligible full collection probes (0 when none is armed), whether the probe has ended
+/// for the session, and an Array of read-only `{ collection. threads. joined. liveWords. nanos.
+/// baseCollection. baseThreads. baseLiveWords. baseNanos. gainPermille. outcome }`, one a probe,
+/// the outcome `#kept`, `#back` or `#void` (`mt_heap::count_up::GcProbe`). Without the variable,
+/// and in the shipped build, eleven fields as above.
 pub fn copy_thread_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2859,6 +2868,16 @@ pub fn copy_thread_stats(
     heap.set_tag(interp.scratch[mark], Tag::VALUE);
     let placement = interp.intern(heap, process, placement)?;
     interp.scratch.push(placement);
+    // D108 (measuring build `count-up-knobs`): the probe's record, on the scratch stack.
+    #[cfg(feature = "count-up-knobs")]
+    let probed = match heap.probe() {
+        Some(probe) => {
+            let record = probe_record(interp, heap, process, &probe, knee)?;
+            interp.scratch.push(record);
+            true
+        }
+        None => false,
+    };
     let ended = match &count_up {
         Some(result) => interp.intern(heap, process, result.ended.name().as_bytes())?,
         None => interp.nil,
@@ -2883,9 +2902,67 @@ pub fn copy_thread_stats(
         },
         interp.boolean(stats.copy_mismatch),
     ];
+    // D108 (measuring build): the probe's twelfth field, built before the values were read.
+    #[cfg(feature = "count-up-knobs")]
+    let values = {
+        let mut values = values.to_vec();
+        if probed {
+            values.push(interp.scratch[mark + 2]);
+        }
+        values
+    };
     interp.scratch.truncate(mark);
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
+}
+
+/// `copyThreads`' twelfth field in the measuring build `count-up-knobs` (D108; slice WS-R1P.9;
+/// [`copy_thread_stats`]): `{ inUse. armed. ended. probes }`, the probes an Array of read-only
+/// records, every part held on the interpreter's scratch stack while the next is allocated.
+#[cfg(feature = "count-up-knobs")]
+fn probe_record(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    probe: &mt_heap::count_up::GcProbe,
+    knee: u64,
+) -> Result<Oop, VmError> {
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let readings = probe.readings();
+    let at = interp.scratch.len();
+    let array = interp.new_array(heap, process, readings.len())?;
+    interp.scratch.push(array);
+    for (i, r) in readings.iter().enumerate() {
+        let outcome = interp.intern(heap, process, r.outcome.name().as_bytes())?;
+        interp.scratch.push(outcome);
+        let fields = [
+            count(r.collection),
+            count(u64::from(r.threads)),
+            count(u64::from(r.joined)),
+            count(r.live_words),
+            count(r.nanos),
+            count(r.base_collection),
+            count(u64::from(r.base_threads)),
+            count(r.base_live_words),
+            count(r.base_nanos),
+            count(u64::from(r.gain_permille)),
+            interp.scratch[at + 1],
+        ];
+        let record = super::ownership::read_only_record(interp, heap, process, &fields)?;
+        rt_set_slot(heap, interp.scratch[at], i, record)?;
+        interp.scratch.truncate(at + 1);
+    }
+    heap.set_tag(interp.scratch[at], Tag::VALUE);
+    let knee = usize::try_from(knee).unwrap_or(usize::MAX);
+    let fields = [
+        count(probe.in_use(knee) as u64),
+        count(probe.armed().map_or(0, |s| s as u64)),
+        interp.boolean(probe.ended()),
+        interp.scratch[at],
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &fields)?;
+    interp.scratch.truncate(at);
+    Ok(record)
 }
 
 /// `RuntimeDiagnostics class >> tagBudget` (ADR-021 E.4 (h); ADR-018 A.7, D.2, G.3; §31; slice
