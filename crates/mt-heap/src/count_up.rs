@@ -107,6 +107,14 @@ pub const BUDGET: Duration = Duration::from_millis(100);
 /// Windows machines' of slice WS-P9.2 read the salted shares beside it with the measuring knob
 /// (the feature `count-up-salt`; `benches/RESULTS.md`, "The count-up's salt on the release
 /// machine"). At most [`MAX_SALT_PERMILLE`].
+///
+/// **The release machine's readings** (slice WS-R1P.7, 2026-11-14): at 100, 250 and 500 per mille
+/// the session's count-up chose a knee of 15 in 1, 6 and 32 of 100 starts, against 11 at 0; no
+/// share brought the choice within 10 % of the grid's best on rung 10 (question 5), the 1 GiB churn
+/// failed D92's 50 ms at every share, rung 11 read as at 0, and the count-up took 13.4, 15.5 and
+/// 18.6 ms against 11.5 (the graph's building 3.0, 4.3 and 6.1 ms against 2.2). The step of 15 was
+/// no faster than the step of eight at any share on the knee's copy of about a millisecond, where
+/// rung 10's heaps copy 1.24 to 1.46 times faster at 15: an observation, not a root cause.
 pub const SALT_PERMILLE: u32 = 0;
 
 /// The most slots a salt object has: 0 to 3, uniformly, so two to five words with the header

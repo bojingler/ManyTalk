@@ -128,6 +128,15 @@ from 0.1.0 on.
   observer's factor is set to 2.5 times, the release machine's reading
   (`count_up::OBSERVER_FACTOR`), and its blind spot stated: a count chosen too low reads as on time.
   No floor, cap or tolerance is proposed; those are the owner's.
+- The count-up's scratch graph can carry salt (the owner's decision D105; ADR-032 D.4's amendment;
+  slice WS-R1P.7): very small objects of 0 to 3 slots scattered among its trees and pages, a share
+  of its words `count_up::SALT_PERMILLE`, 0 as committed, the graph as built, until the readings
+  decide. The measuring build `count-up-salt` (never shipped) sets the share at run time with
+  `MANYTALK_COUNT_UP_SALT`, and `gc_costs --salts` reads each counting condition and the `prelude`
+  row at each share. On the release machine (`benches/RESULTS.md`) no share of 100, 250 or 500 per
+  mille makes 15 threads the count-up's usual choice (a knee of 15 in 1, 6 and 32 of 100 starts
+  against 11 as built), rung 10's 1 GiB churn fails 50 ms at every share, rung 11 reads as at share
+  0, and the count-up takes 13.4 to 18.6 ms against 11.5.
 
 ### Changed
 
@@ -199,6 +208,9 @@ from 0.1.0 on.
   a to-space that could run out with about 300 attempt labels open at a collection and no heap
   limit. `mt-heap`'s copy tests take the test knob `MT_COPY_COUNTS` for other thread counts than 1,
   4, 8 and 15.
+- The CLI help of `--gc-threads` and `docs/architecture.md` name it for a start on a busy machine,
+  which counts up as it finds the machine, nothing counting again (the owner's decision D107;
+  slice WS-R1P.7).
 
 ### Fixed
 
