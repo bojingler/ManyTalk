@@ -148,6 +148,13 @@ from 0.1.0 on.
   15 is no faster than eight at every variant, with the fixed cost cancelled too, and rung 10's
   1 GiB churn fails 50 ms at every variant; at eight times the copy the count-up takes 86 ms and a
   start's peak memory 350 MiB.
+- `gc_costs`' grids and G.2's rows run on any machine (slice WS-P9.2, Part A; ADR-032 G.1, B.3,
+  B.4, D.6; ADR-033 E.5; bench code only): `--g1-workers N` (by default `manytalk`'s own workers,
+  the processors less one) and `--gc-grid a,b,…` (the copy threads' grid, by default the release
+  machine's 1, 4, 8 and 15; `cap` the count-up's cap) make the default conditions and the counts of
+  `shapes` and `oversubscribed`; `--conds` names any condition by its key (`par-16`, `ref-cap`,
+  `parw32-32` at 32 workers) and fails on one it does not know; grid G10 reads any retained size,
+  E.5's ladder of the largest live heap copied under 50 ms; the `idle` row reads `/proc` on Linux.
 
 ### Changed
 
