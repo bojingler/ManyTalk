@@ -150,7 +150,7 @@
 //!   and of this bench reads grids G10 and G11's counting conditions and this row at each variant
 //!   of its knobs: `--salts a,b,…` the salt's shares (slice WS-R1P.7, D105), `--knees a,b,…` the
 //!   knee copy's multiples (slice WS-R1P.8), or `--knobs a,b,…` variants listed one by one (`4x`,
-//!   `1x+s8`: the pages' reference stride too), beside them the peak memory of a start
+//!   `1x+s8`, `1x+nil`: the pages' reference stride and the scratch's own `nil` too), beside them the peak memory of a start
 //!   (`/usr/bin/time`) and, for each pair of multiples, the knee taken from the marginal rate
 //!   (remedy (b)).
 //! - `rule` (ADR-032 G.2, E.2 to E.5): the threshold and the share interval by interval over a
@@ -5616,6 +5616,10 @@ const KNEE_TIMES_KNOB: &str = "MANYTALK_COUNT_UP_KNEE_TIMES";
 /// (`mt_heap::count_up::REF_STRIDE_KNOB`).
 const REF_STRIDE_KNOB: &str = "MANYTALK_COUNT_UP_REF_STRIDE";
 
+/// The fourth knob's variable (slice WS-R1P.8, the integrator's third hypothesis): the scratch
+/// heap's own `nil`, which its empty slots refer to (`mt_heap::count_up::NIL_KNOB`).
+const NIL_KNOB: &str = "MANYTALK_COUNT_UP_NIL";
+
 /// `--knees a,b,…` (slice WS-R1P.8): the knee copy's whole multiples each counting condition of
 /// grids G10 and G11 and the `prelude` row is read at — the condition `default` becomes
 /// `default@1x`, `default@2x`, … with `MANYTALK_COUNT_UP_KNEE_TIMES` set —; `None` without the
@@ -5638,13 +5642,15 @@ fn knees(args: &Args) -> Option<Vec<&'static str>> {
 
 /// One variant of the measuring build's knobs (slices WS-R1P.7 and WS-R1P.8): the suffix its
 /// names read under — `@250` a salt share, `@4x` a knee multiple, `@s8` a reference stride,
-/// `@250+4x`, `@4x+s8` together — and the knobs it sets.
+/// `@nil` the scratch's own `nil`, `@250+4x`, `@4x+s8`, `@1x+nil` together — and the knobs it
+/// sets.
 #[derive(Clone, Debug)]
 struct KnobSetting {
     suffix: &'static str,
     salt: Option<&'static str>,
     knee: Option<&'static str>,
     stride: Option<&'static str>,
+    nil: bool,
 }
 
 impl KnobSetting {
@@ -5659,6 +5665,9 @@ impl KnobSetting {
         }
         if let Some(k) = self.stride {
             env.push((REF_STRIDE_KNOB, k));
+        }
+        if self.nil {
+            env.push((NIL_KNOB, "1"));
         }
         env
     }
@@ -5675,13 +5684,17 @@ impl KnobSetting {
         if let Some(k) = self.stride {
             parts.push(format!("the pages' references every {k} slots"));
         }
+        if self.nil {
+            parts.push("the empty slots referring to the scratch's own nil".to_string());
+        }
         parts.join(", ")
     }
 }
 
 /// `--knobs a,b,…` (slice WS-R1P.8): the variants listed one by one, each its tokens joined by
 /// `+` — a per mille the salt's share (`250`), `<n>x` the knee copy's multiple (`4x`), `s<k>` the
-/// pages' reference stride (`s8`) —, its suffix `@` and the item as given (`default@4x+s8`); a
+/// pages' reference stride (`s8`), `nil` the scratch's own `nil` —, its suffix `@` and the item as
+/// given (`default@4x+s8`); a
 /// knob a variant leaves out is the build's own. Not combined with `--salts` or `--knees`.
 fn listed_knobs(args: &Args) -> Option<Vec<KnobSetting>> {
     let list = args.option("knobs")?;
@@ -5697,9 +5710,12 @@ fn listed_knobs(args: &Args) -> Option<Vec<KnobSetting>> {
                     salt: None,
                     knee: None,
                     stride: None,
+                    nil: false,
                 };
                 for token in item.split('+') {
-                    if let Some(n) = token.strip_suffix('x') {
+                    if token == "nil" {
+                        k.nil = true;
+                    } else if let Some(n) = token.strip_suffix('x') {
                         assert!(
                             n.parse::<u32>()
                                 .is_ok_and(|n| (1..=mt_heap::count_up::MAX_KNEE_TIMES).contains(&n)),
@@ -5755,6 +5771,7 @@ fn knob_settings(args: &Args) -> Option<Vec<KnobSetting>> {
                 salt,
                 knee,
                 stride: None,
+                nil: false,
             });
         }
     }
@@ -6432,7 +6449,7 @@ fn prelude_child() {
     // copy it makes, cut at the cap and the ceiling.
     let g = r.graph;
     println!(
-        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} knee_times {} knee_words {} ref_stride {} refs {} salt_permille {} graph_words {} salt_words {} objects {} salt_objects {} built_us {} | sweep {} | steps {}",
+        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} knee_times {} knee_words {} ref_stride {} refs {} slots {} nil {} salt_permille {} graph_words {} salt_words {} objects {} salt_objects {} built_us {} | sweep {} | steps {}",
         r.elapsed.as_micros(),
         r.knee,
         r.break_even_words,
@@ -6441,6 +6458,8 @@ fn prelude_child() {
         plan.knee_words(),
         plan.ref_stride,
         g.refs,
+        g.slots,
+        u8::from(g.nil),
         plan.salt_permille,
         g.words,
         g.salt_words,
@@ -6808,6 +6827,11 @@ fn prelude(cli: &Cli, args: &Args) {
                 assert_eq!(field(l, "ref_stride"), asked, "{l}");
             }
         }
+        if setting.as_ref().is_some_and(|k| k.nil) {
+            for l in &child {
+                assert_eq!(field(l, "nil"), 1.0, "{l}");
+            }
+        }
         if let Some(s) = setting.as_ref().and_then(|k| k.salt) {
             // The knob reached the bench's own count-up: its plan's share is the one asked.
             let asked: f64 = s.parse().expect("a per mille");
@@ -6903,6 +6927,31 @@ fn prelude(cli: &Cli, args: &Args) {
                 &child
                     .iter()
                     .map(|l| field(l, "refs") / field(l, "graph_words"))
+                    .collect::<Vec<_>>(),
+                4
+            )
+        );
+        // Its reference slots, the scratch's own `nil` included where it has one (its empty
+        // slots null words otherwise), beside rung 10's 0.84 to 0.89.
+        println!(
+            "| the graph's reference slots per word (its own nil included where it has one: {}) | {} |",
+            g2_counts(
+                &child
+                    .iter()
+                    .map(|l| field(l, "nil") as u64)
+                    .collect::<Vec<_>>()
+            ),
+            g2_spread(
+                &child
+                    .iter()
+                    .map(|l| {
+                        let linked = if field(l, "nil") == 1.0 {
+                            field(l, "slots")
+                        } else {
+                            field(l, "refs")
+                        };
+                        linked / field(l, "graph_words")
+                    })
                     .collect::<Vec<_>>(),
                 4
             )
@@ -7145,12 +7194,15 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
     // A start's count-up: its µs, its knee and its steps.
     type Start = (f64, u64, Steps);
     let multiple = |k: &KnobSetting| k.knee.and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-    type Group<'s> = ((Option<&'s str>, Option<&'s str>), Vec<&'s KnobSetting>);
+    type Group<'s> = (
+        (Option<&'s str>, Option<&'s str>, bool),
+        Vec<&'s KnobSetting>,
+    );
     let mut groups: Vec<Group> = Vec::new();
     for k in settings.iter().flatten().filter(|k| k.knee.is_some()) {
-        match groups.iter_mut().find(|g| g.0 == (k.salt, k.stride)) {
+        match groups.iter_mut().find(|g| g.0 == (k.salt, k.stride, k.nil)) {
             Some(g) => g.1.push(k),
-            None => groups.push(((k.salt, k.stride), vec![k])),
+            None => groups.push(((k.salt, k.stride, k.nil), vec![k])),
         }
     }
     let by_start = |k: &KnobSetting| -> std::collections::BTreeMap<usize, Start> {
@@ -7165,7 +7217,7 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
             .collect()
     };
     let mib_per_ms = |words_per_ms: f64| words_per_ms * 8.0 / f64::from(1u32 << 20);
-    for ((salt, stride), group) in &mut groups {
+    for ((salt, stride, nil), group) in &mut groups {
         group.sort_by_key(|k| multiple(k));
         if group.len() < 2 {
             continue;
@@ -7179,7 +7231,12 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
         let salt_text = salt.map_or(String::new(), |s| format!(", the salt at {s} per mille"))
             + &stride.map_or(String::new(), |k| {
                 format!(", the pages' references every {k} slots")
-            });
+            })
+            + if *nil {
+                ", the scratch's own nil in its empty slots"
+            } else {
+                ""
+            };
         for i in 0..group.len() {
             for j in i + 1..group.len() {
                 let (a, b) = (multiple(group[i]), multiple(group[j]));
@@ -7198,7 +7255,8 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
                     println!(
                         "rawmarginal: {a}x-{b}x{}{} | pair {n} | knee {} | ended {} | rates {} | cost_ms {:.3} | a_knees {} {}",
                         salt.map_or(String::new(), |s| format!(" salt {s}")),
-                        stride.map_or(String::new(), |k| format!(" stride {k}")),
+                        stride.map_or(String::new(), |k| format!(" stride {k}"))
+                            + if *nil { " nil" } else { "" },
                         m.knee,
                         m.ended.name(),
                         m.rates

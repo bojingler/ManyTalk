@@ -54,7 +54,9 @@
 //!   [`MAX_KNEE_COPY_BYTES`] and the ceiling: [`CountUpPlan::knee_words`]; slice WS-R1P.8's
 //!   reading of whether the copy is too short for 15 threads; never shipped; and a measuring
 //!   build sets the pages' reference stride, `MANYTALK_COUNT_UP_REF_STRIDE`, the integrator's
-//!   second hypothesis of 2026-11-14, that the copy's references per word decide). Its steps
+//!   second hypothesis of 2026-11-14, that the copy's references per word decide; and a
+//!   measuring build gives the scratch heap a `nil` of its own, `MANYTALK_COUNT_UP_NIL`, so that
+//!   its empty slots refer to it as a real heap's do, the third). Its steps
 //!   double from two threads ([`CountUpPlan::for_machine`]: 2, 4, 8, … and the cap), two being the
 //!   baseline since V₀ found two beating one on a smaller copy; a step gains when its rate (words
 //!   copied per ms) passes the best so far by at least [`KNEE_GAIN`] (5 %), and the count-up stops
@@ -249,6 +251,39 @@ fn ref_stride(salt_permille: u32) -> usize {
     PAGE_REF_STRIDE
 }
 
+/// **The measuring knob of the scratch's `nil`** (slice WS-R1P.8, the integrator's third
+/// hypothesis of 2026-11-14: a real heap's empty slots refer to `nil`, each forwarded by the copy
+/// one slot at a time, where the scratch's are null words that `fwd` passes without a load; the
+/// measuring feature `count-up-knobs`, never shipped): `MANYTALK_COUNT_UP_NIL=1` sets
+/// [`CountUpPlan::nil_stand_in`] for every plan [`CountUpPlan::for_machine`] makes: before its
+/// graph the scratch heap allocates one empty pointer object and installs it as its own `nil`
+/// (`SharedHeap::set_nil`), so that the allocator fills every pointer slot with it as it fills a
+/// real heap's, and the collection forwards it first as a root and each slot holding it through
+/// `fwd` as a real heap's `nil`; the graph's objects, draws and links are those as built. `0` or
+/// unset: none, the slots null as built.
+#[cfg(any(test, feature = "count-up-knobs"))]
+pub const NIL_KNOB: &str = "MANYTALK_COUNT_UP_NIL";
+
+/// The `nil` knob's value read: `0` or `1`.
+#[cfg(any(test, feature = "count-up-knobs"))]
+fn parse_nil(text: &str) -> Result<bool, String> {
+    match text.trim() {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!("{NIL_KNOB} is 0 or 1, not {text:?}")),
+    }
+}
+
+/// Whether a plan's scratch heap starts with a `nil` of its own: no, as built; in the measuring
+/// build `count-up-knobs` the knob's (`MANYTALK_COUNT_UP_NIL`) where it is set.
+fn nil_stand_in() -> bool {
+    #[cfg(feature = "count-up-knobs")]
+    if let Some(text) = std::env::var_os(NIL_KNOB) {
+        return parse_nil(&text.to_string_lossy()).unwrap_or_else(|error| panic!("{error}"));
+    }
+    false
+}
+
 /// The sweep's first size: 64 KiB (D.4).
 pub const SWEEP_FIRST_WORDS: usize = (64 << 10) / 8;
 
@@ -419,6 +454,10 @@ pub struct CountUpPlan {
     /// (`MANYTALK_COUNT_UP_REF_STRIDE`, a divisor of 64) in the measuring build `count-up-knobs`.
     /// A value that does not divide 64 is taken as 64.
     pub ref_stride: usize,
+    /// Whether the scratch heap has a `nil` of its own that its empty slots refer to (slice
+    /// WS-R1P.8): **no, as built**, in every shipped build, the empty slots null words; the
+    /// measuring knob's (`MANYTALK_COUNT_UP_NIL`) in the measuring build `count-up-knobs`.
+    pub nil_stand_in: bool,
 }
 
 impl CountUpPlan {
@@ -429,7 +468,8 @@ impl CountUpPlan {
     /// ([`SALT_PERMILLE`]; in the measuring build `count-up-knobs` the knob's,
     /// `MANYTALK_COUNT_UP_SALT`), the knee copy's multiple, 1 (in that build the knob's,
     /// `MANYTALK_COUNT_UP_KNEE_TIMES`), and the pages' reference stride, [`PAGE_REF_STRIDE`] (in
-    /// that build the knob's, `MANYTALK_COUNT_UP_REF_STRIDE`).
+    /// that build the knob's, `MANYTALK_COUNT_UP_REF_STRIDE`), and no `nil` of the scratch's own
+    /// (in that build the knob's, `MANYTALK_COUNT_UP_NIL`).
     pub fn for_machine(cap: usize, cache_bytes: Option<u64>) -> CountUpPlan {
         let mut steps = Vec::new();
         let mut k = 2;
@@ -454,6 +494,7 @@ impl CountUpPlan {
             salt_permille: salt_permille(),
             knee_times: knee_times(),
             ref_stride: ref_stride(salt_permille()),
+            nil_stand_in: nil_stand_in(),
         }
     }
 
@@ -567,6 +608,13 @@ pub struct Graph {
     /// the scratch's other slots being null words, which the copy reads and passes over (a real
     /// heap's empty slots refer to `nil`).
     pub refs: u64,
+    /// Its pointer slots, linked or empty (slice WS-R1P.8): with a `nil` of the scratch's own
+    /// ([`CountUpPlan::nil_stand_in`]) every one of them holds a reference, `refs` to the graph
+    /// and the rest to that `nil`; without one the rest are null words.
+    pub slots: u64,
+    /// Whether the scratch heap had a `nil` of its own (its object counted in `words` and
+    /// `objects`).
+    pub nil: bool,
     /// The wall time spent allocating and linking it (its trees, pages and salt), within the
     /// count-up's; its touches and copies apart.
     pub built: Duration,
@@ -790,6 +838,10 @@ struct Scratch {
     ref_rng: u64,
     /// The slots linked so far ([`Graph::refs`]).
     refs: u64,
+    /// The pointer slots allocated so far ([`Graph::slots`]).
+    slots: u64,
+    /// Whether the scratch heap is to have a `nil` of its own ([`CountUpPlan::nil_stand_in`]).
+    nil_stand_in: bool,
     /// The tests' record of every allocation in order: its address and whether it is salt.
     #[cfg(test)]
     log: Vec<(u64, bool)>,
@@ -826,6 +878,8 @@ impl Scratch {
             free_slots: page_free_slots(ref_stride),
             ref_rng: 0x2545_F491_4F6C_DD1D,
             refs: 0,
+            slots: 0,
+            nil_stand_in: plan.nil_stand_in,
             #[cfg(test)]
             log: Vec::new(),
         }
@@ -868,6 +922,7 @@ impl Scratch {
             .map_err(|_| Ended::Refused)?;
         self.live += crate::space::HEADER_WORDS + slots;
         self.objects += 1;
+        self.slots += slots as u64;
         self.roots.push(object);
         #[cfg(test)]
         self.log.push((object.raw(), false));
@@ -938,6 +993,13 @@ impl Scratch {
 
     /// [`grow`](Self::grow) without its clock.
     fn grow_trees(&mut self, words: usize) -> Result<(), Ended> {
+        // Slice WS-R1P.8: the scratch's own `nil` first, before any slot is filled — a root of
+        // the heap as a real heap's `nil` is, not of the graph's roots.
+        if self.nil_stand_in && self.heap.shared().nil() == Oop::NULL {
+            let nil = self.object(0)?;
+            self.roots.pop();
+            self.heap.shared().set_nil(nil);
+        }
         while self.live < words {
             if self.began.elapsed() >= self.budget {
                 return Err(Ended::Budget);
@@ -1083,6 +1145,8 @@ impl Probe for Scratch {
             objects: self.objects,
             salt_objects: self.salt_objects,
             refs: self.refs,
+            slots: self.slots,
+            nil: self.heap.shared().nil() != Oop::NULL,
             built: self.built,
         }
     }
@@ -1330,6 +1394,7 @@ mod tests {
         CountUpPlan {
             knee_times: 1,
             ref_stride: PAGE_REF_STRIDE,
+            nil_stand_in: false,
             ..CountUpPlan::for_machine(cap, Some(16 << 20))
         }
     }
@@ -1890,6 +1955,7 @@ mod tests {
             let (pool, mut scratch) = salted_scratch(&CountUpPlan {
                 salt_permille: 0,
                 ref_stride: stride,
+                nil_stand_in: false,
                 ..CountUpPlan::for_machine(4, None)
             });
             scratch.grow(words).expect("the graph grows");
@@ -1953,6 +2019,87 @@ mod tests {
         assert_eq!(odd.graph().refs, as_built.graph().refs);
     }
 
+    /// The `nil` knob's values (slice WS-R1P.8): `0` or `1`, anything else refused; without the
+    /// measuring feature's variable a plan's scratch has no `nil` of its own.
+    #[test]
+    fn the_nil_knob_reads_zero_or_one() {
+        assert_eq!(parse_nil("0"), Ok(false));
+        assert_eq!(parse_nil(" 1\n"), Ok(true));
+        for bad in ["2", "yes", "", "-1"] {
+            let error = parse_nil(bad).unwrap_err();
+            assert!(error.contains(NIL_KNOB), "{error}");
+        }
+        if std::env::var_os(NIL_KNOB).is_none() {
+            assert!(!CountUpPlan::for_machine(15, None).nil_stand_in);
+        }
+    }
+
+    /// The scratch's own `nil` (slice WS-R1P.8) on a real scratch heap, at the stride as built and
+    /// at eight: the heap's `nil` is one empty object made before the graph; every slot that is a
+    /// null word without it refers to it, every linked slot is the same, the objects after it
+    /// those as built in order and size, so that `Graph::slots` slots all hold references; a
+    /// collection of the roots copies every word and forwards the `nil` as the heap's root, every
+    /// empty slot then referring to its copy.
+    #[test]
+    fn the_nil_stand_in_fills_every_empty_slot() {
+        let words = SWEEP_LAST_WORDS;
+        for stride in [PAGE_REF_STRIDE, 8] {
+            let build = |nil: bool| {
+                let (pool, mut scratch) = salted_scratch(&CountUpPlan {
+                    salt_permille: 0,
+                    ref_stride: stride,
+                    nil_stand_in: nil,
+                    ..CountUpPlan::for_machine(4, None)
+                });
+                scratch.grow(words).expect("the graph grows");
+                (pool, scratch)
+            };
+            let (_p0, plain) = build(false);
+            let (_p1, mut with) = build(true);
+            let nil = with.heap.nil();
+            assert_ne!(nil, Oop::NULL, "{stride}");
+            assert_eq!(plain.heap.nil(), Oop::NULL, "{stride}");
+            assert_eq!(Oop::from_raw(with.log[0].0), nil, "{stride}: made first");
+            assert_eq!(with.heap.len(nil), 0);
+            assert_eq!(with.log.len(), plain.log.len() + 1, "{stride}");
+            for (&(a, _), &(b, _)) in plain.log.iter().zip(&with.log[1..]) {
+                let (a, b) = (Oop::from_raw(a), Oop::from_raw(b));
+                assert_eq!(plain.heap.len(a), with.heap.len(b), "{stride}");
+                for i in 0..plain.heap.len(a) {
+                    let (x, y) = (plain.heap.slot(a, i), with.heap.slot(b, i));
+                    if x == Oop::NULL {
+                        assert_eq!(y, nil, "{stride}: an empty slot refers to the nil");
+                    } else {
+                        assert_ne!(y, nil, "{stride}: a linked slot stays linked");
+                    }
+                }
+            }
+            let (g0, g1) = (plain.graph(), with.graph());
+            assert_eq!((g1.refs, g1.slots), (g0.refs, g0.slots), "{stride}");
+            assert!(g1.nil && !g0.nil);
+            assert_eq!(g1.words, g0.words + crate::space::HEADER_WORDS);
+            let reading = with.copy(words, 2).expect("the copy");
+            assert!(
+                reading.words >= g1.words as u64 && reading.words - (g1.words as u64) < 64,
+                "{stride}: copied {} of {} words",
+                reading.words,
+                g1.words
+            );
+            let moved = with.heap.nil();
+            assert_ne!(moved, nil, "{stride}: the nil forwarded");
+            let slots: Vec<Oop> = with
+                .roots
+                .iter()
+                .flat_map(|&r| (0..with.heap.len(r)).map(move |i| (r, i)))
+                .map(|(r, i)| with.heap.slot(r, i))
+                .collect();
+            assert!(
+                slots.contains(&moved) && !slots.contains(&nil),
+                "{stride}: the roots' empty slots refer to the nil's copy"
+            );
+        }
+    }
+
     /// The salt (D105; slice WS-R1P.7) at shares up to `MAX_SALT_PERMILLE`, on a real scratch
     /// heap: **at its share** of the graph's words (within one percentage point); **live**, every
     /// word allocated copied by a collection of the roots alone, so every salt object is reached
@@ -1975,6 +2122,7 @@ mod tests {
             let (_pool, mut scratch) = salted_scratch(&CountUpPlan {
                 salt_permille: 0,
                 ref_stride: PAGE_REF_STRIDE,
+                nil_stand_in: false,
                 ..CountUpPlan::for_machine(4, None)
             });
             scratch.grow(words).expect("the graph grows");
@@ -1986,6 +2134,7 @@ mod tests {
             let (_pool, mut scratch) = salted_scratch(&CountUpPlan {
                 salt_permille: permille,
                 ref_stride: PAGE_REF_STRIDE,
+                nil_stand_in: false,
                 ..CountUpPlan::for_machine(4, None)
             });
             scratch.grow(words).expect("the graph grows");

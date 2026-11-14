@@ -57,7 +57,9 @@ placement = ["mt-platform/placement"]
 # and `MANYTALK_COUNT_UP_KNEE_TIMES=<n>` counts the knee on n times its copy as built, cut at
 # 256 MiB and the ceiling (`count_up::KNEE_TIMES_KNOB`; slice WS-R1P.8), and
 # `MANYTALK_COUNT_UP_REF_STRIDE=<k>` links the scratch's pages every k-th slot, a divisor of 64
-# (`count_up::REF_STRIDE_KNOB`; slice WS-R1P.8). Named `count-up-salt`
+# (`count_up::REF_STRIDE_KNOB`; slice WS-R1P.8), and `MANYTALK_COUNT_UP_NIL=1` gives the scratch
+# heap a `nil` of its own that its empty slots refer to (`count_up::NIL_KNOB`; slice WS-R1P.8).
+# Named `count-up-salt`
 # until slice WS-R1P.8. The default build compiles none of it and keeps
 # `count_up::SALT_PERMILLE` and the copy as built.
 count-up-knobs = []
