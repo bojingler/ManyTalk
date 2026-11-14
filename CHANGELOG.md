@@ -161,6 +161,15 @@ from 0.1.0 on.
   is right, and the probe at 128 MiB goes back in every start though 15 threads are 1.35 times
   faster there, deflated by its place in the loop; at 15 workers every keep is real. Rung 11 makes
   no probe.
+- `gc_costs`' grids and G.2's rows run on any machine (slice WS-P9.2, Part A; ADR-032 G.1, B.3,
+  B.4, D.6; ADR-033 E.5; bench code only): `--g1-workers N` (by default `manytalk`'s own workers,
+  the processors less one) and `--gc-grid a,b,…` (the copy threads' grid, by default the release
+  machine's 1, 4, 8 and 15; `cap` the count-up's cap) make the default conditions and the counts of
+  `shapes` and `oversubscribed`; `--conds` names any condition by its key (`par-16`, `ref-cap`,
+  `parw32-32` at 32 workers) and fails on one it does not know; grid G10 reads any retained size,
+  E.5's ladder of the largest live heap copied under 50 ms; the `idle` row adds a server at the
+  grid's largest count, its copy threads made with the heap and parked (B.4), and reads its
+  processes through `/proc` on Linux and `Get-Process` on Windows.
 
 ### Changed
 
