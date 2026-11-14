@@ -66,6 +66,11 @@ zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
 # `stderr`: standard error; else a file to append to): the method cache's counts per worker, the
 # addresses the run found (`src/placement.rs`). The default build compiles none of it.
 placement = ["mt-heap/placement", "mt-interp/placement", "mt-platform/placement"]
+# A measuring binary (ADR-032 D.4's amendment, slice WS-R1P.7, the owner's decision D105; never
+# shipped): `MANYTALK_COUNT_UP_SALT=<per mille>`, read at the count-up, sets the share of its
+# scratch graph's words in very small objects, the salt (`mt_heap::count_up::SALT_KNOB`); unset,
+# the build's `SALT_PERMILLE`. The default build compiles none of it.
+count-up-salt = ["mt-heap/count-up-salt"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

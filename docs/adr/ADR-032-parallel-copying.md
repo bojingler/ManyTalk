@@ -449,6 +449,25 @@ more than some ms and prelude is not critical.").
   not made: the V₀ sweep runs alone if its own scratch fits, else nothing runs, and the knee is
   D.6's count (`#memory`). When the budget runs out before the knee's first step, the knee is
   D.6's count too, no longer two.
+  *Amendment 2026-11-14 (the owner's decision D105; slice WS-R1P.7): the mix gains salt.* The
+  owner: "Re 1: my understanding of the reading is that the scrap heap does not match "real heaps"
+  to pick up 15 threads. This is, however, still an observation of this particular machine and
+  should not be over-generalized and "a floor of 8" would likely be a bad idea on another Apple
+  silicon model. My suggestion is to scatter in a significant number of very small objects as
+  "salt" and have a look if that works for Linux and Windows as well." No floor or cap is set and
+  the knee's rule is unchanged. The scratch graph's trees and pages stay as built and a share of
+  its words, `count_up::SALT_PERMILLE` per mille, is salt: pointer objects of 0 to 3 slots
+  (uniform, their slots `nil`), a tree's salt allocated in equal parts after each of its pages and
+  leaves and hung in the free slots of its pages, so that it is live, reached from the trees and
+  scattered in address order, every share building share 0's trees object for object. The share
+  is decided on readings, not a priori (D102's principle): **0 as committed**, the graph as built,
+  until the integrator sets an interim share from the release machine's readings and the owner
+  decides after slice WS-P9.2's on the Linux and Windows machines. A measuring build reads the
+  share at run time (the feature `count-up-salt`, never shipped: `MANYTALK_COUNT_UP_SALT=<per
+  mille>`, 0 to 700, for every plan `CountUpPlan::for_machine` makes), so that each machine reads
+  the same shares without rebuilding; `CountUp::graph` reports the graph as built and its building
+  time. The release machine's readings: `benches/RESULTS.md`, "The count-up's salt on the release
+  machine"; the slice's notes at the end.
 - *Its budget: a few milliseconds.* The count-up stops at 5 ms of wall time (a judgement within the
   owner's "some ms") and takes the last step reached. What fits: the one-thread copy runs at about
   0.31 to 0.40 ms per MB live on all three machines (ADR-025 S3), so a scratch heap of 4 MiB of
@@ -507,7 +526,13 @@ more than some ms and prelude is not critical.").
   a cached reading applied to uncached copies: **that remains a judgement**, which WS-P9.1's and
   WS-P9.2's grids check on rung 10's heaps (question 5).
 - *Nothing is kept between starts*: no per-machine file, no key, no back-off and no busy check. A
-  start on a busy machine may count up short, and the next start counts again. Determinism is
+  start on a busy machine may count up short, and the next start counts again.
+  *Amendment 2026-11-14 (the owner's decision D107; slice WS-R1P.7):* "3: it is ok that a busy
+  machine results in a different tune-in as the machine can well also stay busy. So a CLI override
+  would be a better idea to handle this." A busy start counts up as it finds the machine and
+  nothing counts again during the run; the override is `--gc-threads <n>` (or
+  `MANYTALK_GC_THREADS`), which skips the count-up, and the CLI help and `docs/architecture.md`
+  name it for a start on a busy machine. Determinism is
   untouched, checked against C.3 (a): the knee and V₀ may differ from start to start and the count
   from collection to collection, but every input of where collections fall is an exact count (the
   live words, the words carved, the logical threshold and TLAB size, out of memory in exact words
@@ -2421,3 +2446,70 @@ test of A.1 item 4.
 default workers and the count-up's choice; question 5 there; the factor checked there; the
 single-attempt contention on x86-64; D.3's residual of a later collection's leader; B.3's seat order
 and B.4's wait; the footprint before the load. The stage gates at 1 000 seeds are WS-H's.
+
+## Implementation notes of slice WS-R1P.7 (ADR-032 D.4, D105, D107; 2026-11-14)
+
+The owner's decision D105 (2026-11-14), verbatim: "Re 1: my understanding of the reading is that the
+scrap heap does not match "real heaps" to pick up 15 threads. This is, however, still an observation
+of this particular machine and should not be over-generalized and "a floor of 8" would likely be a
+bad idea on another Apple silicon model. My suggestion is to scatter in a significant number of very
+small objects as "salt" and have a look if that works for Linux and Windows as well." And D107: "3:
+it is ok that a busy machine results in a different tune-in as the machine can well also stay busy.
+So a CLI override would be a better idea to handle this."
+
+**What was built** (0d82c022; D.4's amendment): the salt in `Scratch`'s growth — pointer objects of
+0 to 3 slots (`SALT_MAX_SLOTS`; uniform, their slots `nil`), a tree's share allocated in equal parts
+after each of its pages and leaves and hung in its pages' free slots, its own generator so that
+every share builds share 0's trees; the share one constant, `count_up::SALT_PERMILLE`, **0 as
+committed** (the integrator's word: the interim share is the integrator's from these readings, the
+owner's after WS-P9.2), at most `MAX_SALT_PERMILLE` (700, what a tree's pages' free slots hold with
+a fifth to spare); `CountUpPlan::salt_permille`; `CountUp::graph`, the graph as built and its
+building time. The measuring knob: the features `count-up-salt` of `mt-heap`, `manytalk` and
+`mt-conformance`, never shipped, `MANYTALK_COUNT_UP_SALT` read in `CountUpPlan::for_machine`;
+check.sh lints it; the shipped binary does not hold the variable's name (its release build's bytes
+searched: none; the knob build's: one). `gc_costs --salts` reads each counting condition of grids
+G10 and G11 and the `prelude` row at each share and refuses a binary without the knob. The unit test
+`the_salt_is_live_scattered_and_at_its_share` at 100, 250, 500 and 700 per mille on a real scratch
+heap: the share within one point, every word allocated copied by a collection of the roots (live), 0
+to 3 slots, every page and leaf followed by salt in address order and no run of salt above three
+times a place's share, the trees and pages of share 0 object for object; read: within 0.05 per mille
+of the share, the copied words equal to the allocated. D107: the CLI help of `manytalk` and of
+`run`, `test`, `serve` and `verify`, `docs/architecture.md` and D.4.
+
+**The readings** (`benches/RESULTS.md`, "The count-up's salt on the release machine"; five holds
+2026-11-14 02:44 to 05:14, one knob build for every condition, the shares 0, 100, 250 and 500 per
+mille fixed before any reading and approved by the integrator):
+
+- *The knee.* The session's count-up chose 15 in 11, 1, 6 and 32 of 100 starts at 0, 100, 250 and
+  500 per mille; over rung 10's starts in 17, 0, 0 and 19 of 48. **No share makes 15 the usual
+  choice**, and 100 and 250 make 8 nearly certain.
+- *Rung 10 against `par-15` and `ref-15`* (question 5): no share within 10 % of the grid's best at
+  any heap by D94's check (1.26 to 1.44 times `par-15`, 1.32 to 1.58 times `ref-15`); the `gc-log`
+  starts that chose 15 read 0.87 to 1.01 times the best, those that chose 8 1.22 to 1.58 times. The
+  1 GiB churn fails 50 ms at every share (67.12 to 72.73 ms under the build's default, 58.58 to
+  59.41 at 15 workers), where 15 threads pass (41.18 and 46.13 ms).
+- *Rung 11*: every program passes both numbers at every share, its longest pauses and time in pauses
+  as at share 0 within single collections; V₀ (9 146 to 67 207 words) far below its copies.
+- *Cost*: the knee's graph builds in 2.17, 3.04, 4.27 and 6.11 ms; the count-up takes 11.46, 13.41,
+  15.54 and 18.60 ms and `run --eval nil` 23.88, 25.68, 27.93 and 31.04; inside the 100 ms budget
+  (D97).
+- *The observer*: 521 to 1 604 per mille at every share, below the factor of 2 500.
+
+**Findings.** (1) The slice's hypothesis — that the copy's work per object, not the small objects'
+share of the words, moves the knee — is not borne out: salt raised the graph's objects a word from
+0.019 to 0.152, past rung 10's 0.054 to 0.057 and the image's 0.098, and the knee stayed at 8. (2)
+An observation, not root-caused (D75): the knee's copy of 20 MiB takes about 1.1 to 1.5 ms at eight
+threads, and the step of 15 is no faster than eight at any share, while rung 10's heaps copy 1.24 to
+1.46 times faster at 15 than at eight; on this machine the knee seems bounded by the copy's
+shortness rather than its mix. The copy's size is D95's; a look at it is not this slice's. (3) The
+salt's slots are `nil` (the integrator's limit): it adds per-object work, no reference to trace. A
+judgement: salt with references is worth a later look only together with a longer knee copy; not
+built. **The share proposed: 0, the graph as built**; the interim share is the integrator's, the
+owner's after WS-P9.2 reads the same shares on the Linux and Windows machines.
+
+**Departures.** (1) F, rung 11's fixpoint, is read in two holds, `default@0`, `@100`, `@250` and
+then `default@0`, `@500`, `ref-15`, so that neither passes 45 minutes (the plan as approved);
+`default@0` is read in both. (2) H3's first start was voided by its floor and restarted once, as the
+round's rules allow. (3) `docs/development.md` gained the measuring build's row and check.sh its
+clippy step. (4) `CountUp` gained `graph` and `CountUpPlan` `salt_permille`: public fields of
+`mt-heap`'s count-up, which the session and the bench fill through `CountUpPlan::for_machine`.

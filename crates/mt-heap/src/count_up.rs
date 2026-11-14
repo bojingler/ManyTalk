@@ -16,11 +16,19 @@
 //! application side)."
 //!
 //! - **The scratch heap**: two semispaces apart from the program's, at a base of their own,
-//!   holding a synthetic graph built here — trees of about 320 small pointer objects of 2 to 8
+//!   holding a synthetic graph built here — trees of about 80 small pointer objects of 2 to 8
 //!   slots, each with [`PAGES_PER_TREE`] pages of 1 000 slots among its leaves, a page referring
 //!   to the trees before it every [`PAGE_REF_STRIDE`]th slot (the mix a judgement, D.4; most of
 //!   the words in pages, which build fast), the trees' roots the heap's roots —, grown as the
-//!   steps need. Its copies are the shipped copy's, the job of `gc_par`, at the thread count
+//!   steps need. **Its salt** (the owner's decision D105, 2026-11-14; slice WS-R1P.7): a share
+//!   of its words, [`SALT_PERMILLE`] per mille, in very small pointer objects of 0 to
+//!   [`SALT_MAX_SLOTS`] slots, allocated between the trees' pages and leaves and hung in the
+//!   pages' free slots, so that the graph holds many small objects scattered in address order as
+//!   a real heap does (D105: "My suggestion is to scatter in a significant number of very small
+//!   objects as "salt" and have a look if that works for Linux and Windows as well."); a
+//!   measuring build sets the share at run time (the feature `count-up-salt`,
+//!   `MANYTALK_COUNT_UP_SALT`; never shipped). Its copies are the shipped copy's, the job of
+//!   `gc_par`, at the thread count
 //!   asked; their time is the collection's pause as `GcStats` reads it, their words the words
 //!   copied. Before a sweep size's first timed copy, and before the knee's first step, the idle
 //!   semispace's pages are touched (the heap's own `Space::touch`, within the budget), so that no
@@ -89,6 +97,69 @@ use crate::{AllocRequest, ClassRecord, GcStats, Heap, HeapConfig, RootSet, SPACE
 /// the application side)."), so that the count-up ends by its knee on the Threadripper machines
 /// too. ADR-032 D.4's "some ms" was 5 ms, then 10 ms by the owner's word of 2026-11-12 06:03 (D95).
 pub const BUDGET: Duration = Duration::from_millis(100);
+
+/// **The salt's share of the scratch graph's words, in per mille** (the owner's decision D105,
+/// 2026-11-14; ADR-032 D.4's amendment of slice WS-R1P.7): the words of the very small pointer
+/// objects ([`SALT_MAX_SLOTS`]) scattered among the graph's trees and pages, over the graph's
+/// words, the salt's included. **0, the graph as built by slice WS-R1P.4**, until the readings
+/// decide (D105: "and have a look if that works for Linux and Windows as well"; D102's principle:
+/// no share fixed a priori): the release machine's readings of slice WS-R1P.7 and the Linux and
+/// Windows machines' of slice WS-P9.2 read the salted shares beside it with the measuring knob
+/// (the feature `count-up-salt`; `benches/RESULTS.md`, "The count-up's salt on the release
+/// machine"). At most [`MAX_SALT_PERMILLE`].
+///
+/// **The release machine's readings** (slice WS-R1P.7, 2026-11-14): at 100, 250 and 500 per mille
+/// the session's count-up chose a knee of 15 in 1, 6 and 32 of 100 starts, against 11 at 0; no
+/// share brought the choice within 10 % of the grid's best on rung 10 (question 5), the 1 GiB churn
+/// failed D92's 50 ms at every share, rung 11 read as at 0, and the count-up took 13.4, 15.5 and
+/// 18.6 ms against 11.5 (the graph's building 3.0, 4.3 and 6.1 ms against 2.2). The step of 15 was
+/// no faster than the step of eight at any share on the knee's copy of about a millisecond, where
+/// rung 10's heaps copy 1.24 to 1.46 times faster at 15: an observation, not a root cause.
+pub const SALT_PERMILLE: u32 = 0;
+
+/// The most slots a salt object has: 0 to 3, uniformly, so two to five words with the header
+/// (slice WS-R1P.7, a judgement after the brief's "say 0 to 3 slots"): the sizes of a real heap's
+/// smallest pointer objects — an empty collection's, an `Association`'s or a `Point`'s two, a
+/// `Fraction`'s or an `Interval`'s three —, each the copy's whole per-object work (its header
+/// read, its words carved and copied, its forwarding installed, its slots scanned) for a few
+/// words. Its slots are `nil`, as rung 10's retained Arrays' are and as a `Point`'s
+/// SmallIntegers are to the copy: read and not followed.
+pub const SALT_MAX_SLOTS: usize = 3;
+
+/// The largest salt share a plan may ask, 700 per mille: the free slots of a tree's pages, 984 a
+/// page, hold the salt of its words with a fifth to spare at that share (about 3 050 objects of
+/// 3 936 slots; slice WS-R1P.7).
+pub const MAX_SALT_PERMILLE: u32 = 700;
+
+/// The measuring knob's variable (ADR-032 D.4's amendment of slice WS-R1P.7; the measuring
+/// feature `count-up-salt`, never shipped): `MANYTALK_COUNT_UP_SALT=<per mille>`, 0 to
+/// [`MAX_SALT_PERMILLE`], sets [`CountUpPlan::salt_permille`] for every plan
+/// [`CountUpPlan::for_machine`] makes — the session's and the bench's own count-up —, so that the
+/// salted shares are read on a machine without rebuilding. A malformed value stops the start.
+#[cfg(any(test, feature = "count-up-salt"))]
+pub const SALT_KNOB: &str = "MANYTALK_COUNT_UP_SALT";
+
+/// The knob's value read: a per mille from 0 to [`MAX_SALT_PERMILLE`].
+#[cfg(any(test, feature = "count-up-salt"))]
+fn parse_salt(text: &str) -> Result<u32, String> {
+    match text.trim().parse::<u32>() {
+        Ok(permille) if permille <= MAX_SALT_PERMILLE => Ok(permille),
+        _ => Err(format!(
+            "{SALT_KNOB} is a per mille of the scratch graph's words from 0 to \
+             {MAX_SALT_PERMILLE}, not {text:?}"
+        )),
+    }
+}
+
+/// The salt's share a plan starts with: [`SALT_PERMILLE`]; in the measuring build
+/// `count-up-salt` the knob's (`MANYTALK_COUNT_UP_SALT`) where it is set.
+fn salt_permille() -> u32 {
+    #[cfg(feature = "count-up-salt")]
+    if let Some(text) = std::env::var_os(SALT_KNOB) {
+        return parse_salt(&text.to_string_lossy()).unwrap_or_else(|error| panic!("{error}"));
+    }
+    SALT_PERMILLE
+}
 
 /// The sweep's first size: 64 KiB (D.4).
 pub const SWEEP_FIRST_WORDS: usize = (64 << 10) / 8;
@@ -245,13 +316,19 @@ pub struct CountUpPlan {
     /// `--heap-fixed`, else a quarter of the memory or a cgroup's or Job Object's limit), which the
     /// scratch's footprint may not exceed (the integrator's ruling of 2026-11-13).
     pub ceiling_bytes: u64,
+    /// The salt's share of the scratch graph's words, per mille (D105; slice WS-R1P.7):
+    /// [`SALT_PERMILLE`], or the measuring knob's (`MANYTALK_COUNT_UP_SALT`); held at
+    /// [`MAX_SALT_PERMILLE`].
+    pub salt_permille: u32,
 }
 
 impl CountUpPlan {
     /// The count-up for a machine whose count is capped at `cap` and whose largest cache holds
     /// `cache_bytes` (D.4, D95): steps doubling from two — 2, 4, 8, … — and the cap last, a copy
     /// beyond the cache ([`beyond_cache_words`]), the full budget, the floor 1, D.6's count from
-    /// `available_parallelism` and no ceiling (the session sets its own).
+    /// `available_parallelism`, no ceiling (the session sets its own) and the salt's share
+    /// ([`SALT_PERMILLE`]; in the measuring build `count-up-salt` the knob's,
+    /// `MANYTALK_COUNT_UP_SALT`).
     pub fn for_machine(cap: usize, cache_bytes: Option<u64>) -> CountUpPlan {
         let mut steps = Vec::new();
         let mut k = 2;
@@ -273,6 +350,7 @@ impl CountUpPlan {
                 .saturating_sub(1)
                 .clamp(1, 16),
             ceiling_bytes: u64::MAX,
+            salt_permille: salt_permille(),
         }
     }
 
@@ -338,6 +416,26 @@ pub struct CountUp {
     pub floor: usize,
     /// The cap.
     pub cap: usize,
+    /// The scratch graph as it was built (D105; slice WS-R1P.7): its words and objects, the
+    /// salt's apart, and its building time; all zero where no graph was built.
+    pub graph: Graph,
+}
+
+/// The scratch graph as the count-up built it (D.4, D105; slice WS-R1P.7), for the bench's own
+/// count-up and the tests: what the salt's share came to and what building it cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Graph {
+    /// Its live words, headers and the salt's included.
+    pub words: usize,
+    /// The salt's live words.
+    pub salt_words: usize,
+    /// Its objects, the salt's included.
+    pub objects: u64,
+    /// The salt's objects.
+    pub salt_objects: u64,
+    /// The wall time spent allocating and linking it (its trees, pages and salt), within the
+    /// count-up's; its touches and copies apart.
+    pub built: Duration,
 }
 
 impl CountUp {
@@ -375,6 +473,10 @@ pub(crate) trait Probe {
     fn copy(&mut self, words: usize, threads: usize) -> Result<Reading, Ended>;
     /// The wall time since the count-up began.
     fn elapsed(&self) -> Duration;
+    /// The graph as built so far (none for the tests' synthetic timings).
+    fn graph(&self) -> Graph {
+        Graph::default()
+    }
 }
 
 /// The count-up's decision over `probe` (D.4, D95): V₀ first, then the knee beyond the cache,
@@ -390,6 +492,7 @@ pub(crate) fn decide(plan: &CountUpPlan, probe: &mut impl Probe) -> CountUp {
             Ok(ended) | Err(ended) => ended,
         }
     };
+    result.graph = probe.graph();
     result.finished(ended, probe.elapsed(), plan.fallback)
 }
 
@@ -473,6 +576,7 @@ impl CountUp {
             threads: 0,
             floor: plan.floor.max(1),
             cap: plan.cap.max(1),
+            graph: Graph::default(),
         }
     }
 
@@ -513,14 +617,14 @@ fn scratch_class(heap: &Heap) -> Option<ClassIndex> {
         .ok()
 }
 
-/// The scratch heap and its graph (D.4).
+/// The scratch heap and its graph (D.4; its salt D105).
 struct Scratch {
     heap: Heap,
     roots: RootSet,
     class: ClassIndex,
-    /// The live words allocated so far.
+    /// The live words allocated so far, the salt's included.
     live: usize,
-    /// The objects allocated so far.
+    /// The objects allocated so far, the salt's included.
     objects: u64,
     /// The trees allocated so far.
     trees: u64,
@@ -528,14 +632,65 @@ struct Scratch {
     began: Instant,
     /// The count-up's budget, looked at while the graph grows.
     budget: Duration,
+    /// The salt's share of the graph's words, per mille (D105), at most [`MAX_SALT_PERMILLE`].
+    salt_permille: u32,
+    /// The salt's live words so far.
+    salt_words: usize,
+    /// The salt's objects so far.
+    salt_objects: u64,
+    /// The salt's own generator, apart from the trees', so that every share builds the same
+    /// trees and pages.
+    salt_rng: u64,
+    /// The free slots each page of the tree being built has given to the salt.
+    hung: [usize; PAGES_PER_TREE],
+    /// The last tree's own words, the salt's apart: what the next tree is expected to hold.
+    tree_words: usize,
+    /// The time spent building the graph.
+    built: Duration,
+    /// The tests' record of every allocation in order: its address and whether it is salt.
+    #[cfg(test)]
+    log: Vec<(u64, bool)>,
 }
 
 impl Scratch {
+    /// A scratch graph on `heap`, of the pointer class `class`, for `plan`, the count-up begun at
+    /// `began`.
+    fn new(heap: Heap, class: ClassIndex, plan: &CountUpPlan, began: Instant) -> Scratch {
+        Scratch {
+            heap,
+            roots: RootSet::new(),
+            class,
+            live: 0,
+            objects: 0,
+            trees: 0,
+            rng: 0x9E37_79B9_7F4A_7C15,
+            began,
+            budget: plan.budget,
+            salt_permille: plan.salt_permille.min(MAX_SALT_PERMILLE),
+            salt_words: 0,
+            salt_objects: 0,
+            salt_rng: 0xD1B5_4A32_D192_ED03,
+            hung: [0; PAGES_PER_TREE],
+            tree_words: TREE_WORDS,
+            built: Duration::ZERO,
+            #[cfg(test)]
+            log: Vec::new(),
+        }
+    }
+
     fn next(&mut self, n: u64) -> u64 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
         self.rng ^= self.rng << 17;
         self.rng % n
+    }
+
+    /// The salt's generator, as [`next`](Self::next).
+    fn next_salt(&mut self, n: u64) -> u64 {
+        self.salt_rng ^= self.salt_rng << 13;
+        self.salt_rng ^= self.salt_rng >> 7;
+        self.salt_rng ^= self.salt_rng << 17;
+        self.salt_rng % n
     }
 
     /// Allocates one object of `slots` slots, its first slots the `children`; the object is
@@ -553,7 +708,48 @@ impl Scratch {
         self.live += crate::space::HEADER_WORDS + slots;
         self.objects += 1;
         self.roots.push(object);
+        #[cfg(test)]
+        self.log.push((object.raw(), false));
         Ok(object)
+    }
+
+    /// The salt's words for a graph whose own words, the salt's apart, are `own`: its share of
+    /// the whole, `own × s ÷ (1000 − s)` for `s` per mille.
+    fn salt_for(&self, own: usize) -> usize {
+        let s = self.salt_permille as usize;
+        own.saturating_mul(s) / (1000 - s)
+    }
+
+    /// Salt objects of 0 to [`SALT_MAX_SLOTS`] slots allocated until the salt holds `until`
+    /// words (D105), each hung in the next free slot of the least filled of the tree's first
+    /// `pages` pages, `roots[base..base + pages]` (a slot not a multiple of [`PAGE_REF_STRIDE`],
+    /// whose slots refer to the earlier trees). Its pages full, the tree takes no more salt and
+    /// the next tree's share makes up for it. A salt object is linked at once, the page read
+    /// back from the roots after the allocation, as the trees' nodes are.
+    fn salt(&mut self, base: usize, pages: usize, until: usize) -> Result<(), Ended> {
+        while self.salt_words < until {
+            let Some(page) = (0..pages).min_by_key(|&p| self.hung[p]) else {
+                return Ok(());
+            };
+            let free = self.hung[page];
+            if free >= PAGE_FREE_SLOTS {
+                return Ok(());
+            }
+            // The free slots skip every `PAGE_REF_STRIDE`th, whose references are the trees'.
+            let slot = free + free / (PAGE_REF_STRIDE - 1) + 1;
+            let slots = self.next_salt(SALT_MAX_SLOTS as u64 + 1) as usize;
+            let salt = self.object(slots)?;
+            self.roots.pop();
+            self.heap.set_slot(self.roots[base + page], slot, salt);
+            self.hung[page] += 1;
+            self.salt_words += crate::space::HEADER_WORDS + slots;
+            self.salt_objects += 1;
+            #[cfg(test)]
+            if let Some(last) = self.log.last_mut() {
+                last.1 = true;
+            }
+        }
+        Ok(())
     }
 
     /// Allocates trees until the graph holds `words` live words (D.4's mix, a judgement): each
@@ -564,14 +760,35 @@ impl Scratch {
     /// stay few and small; a node is linked only once allocated, its children read back from the
     /// roots, so a collection meanwhile would move nothing out from under it. The budget is
     /// looked at once a tree.
+    ///
+    /// **The salt** (D105; slice WS-R1P.7): a tree's share of salt — the words that bring the
+    /// graph's salt to its share once the tree's own words, expected as the last tree's, are
+    /// added — is allocated in equal parts after each of its pages and leaves ([`Scratch::salt`]),
+    /// so that in address order every page and leaf is followed by a few salt objects, never one
+    /// block. At share 0 nothing of it runs and the graph is WS-R1P.4's, object for object.
     fn grow(&mut self, words: usize) -> Result<(), Ended> {
+        let started = Instant::now();
+        let grown = self.grow_trees(words);
+        self.built += started.elapsed();
+        grown
+    }
+
+    /// [`grow`](Self::grow) without its clock.
+    fn grow_trees(&mut self, words: usize) -> Result<(), Ended> {
         while self.live < words {
             if self.began.elapsed() >= self.budget {
                 return Err(Ended::Budget);
             }
             let base = self.roots.len();
             self.trees += 1;
-            for _ in 0..PAGES_PER_TREE {
+            let own_before = self.live - self.salt_words;
+            let salt_from = self.salt_words;
+            let due = self
+                .salt_for(own_before + self.tree_words)
+                .saturating_sub(salt_from);
+            let share = |place: usize| salt_from + due * place / SALT_PLACES;
+            self.hung = [0; PAGES_PER_TREE];
+            for p in 0..PAGES_PER_TREE {
                 let page = self.object(PAGE_SLOTS)?;
                 for i in (0..PAGE_SLOTS).step_by(PAGE_REF_STRIDE) {
                     if base == 0 {
@@ -580,10 +797,16 @@ impl Scratch {
                     let at = self.next(base as u64) as usize;
                     self.heap.set_slot(page, i, self.roots[at]);
                 }
+                if due > 0 {
+                    self.salt(base, p + 1, share(p + 1))?;
+                }
             }
-            for _ in 0..TREE_LEAVES {
+            for leaf in 0..TREE_LEAVES {
                 let slots = 2 + self.next(7) as usize;
                 self.object(slots)?;
+                if due > 0 {
+                    self.salt(base, PAGES_PER_TREE, share(PAGES_PER_TREE + leaf + 1))?;
+                }
             }
             // Parents over the level `roots[base..]`, until one node is left.
             while self.roots.len() - base > 1 {
@@ -600,6 +823,7 @@ impl Scratch {
                 }
                 self.roots.drain(base..base + level);
             }
+            self.tree_words = self.live - self.salt_words - own_before;
         }
         Ok(())
     }
@@ -607,21 +831,33 @@ impl Scratch {
 
 /// The leaves of one tree of the scratch graph (D.4's mix, a judgement): with 2 to 8 slots a node,
 /// a tree of about 80 objects and 4.6 KiB, and its pages 31 KiB more, so that the sweep's 64 KiB
-/// are two trees and 20 MiB about 570, roots enough for every thread to find work.
+/// are two trees and 20 MiB about 570, roots enough for every thread to find work (with salt
+/// fewer: about 285 at half the words).
 const TREE_LEAVES: usize = 64;
 
 /// The slots of a page of the scratch graph (D.4: "a few pages of 1 000 slots").
 const PAGE_SLOTS: usize = 1000;
 
 /// The pages among a tree's leaves (a judgement, slice WS-R1P.4): most of the scratch's words
-/// (about 87 %), so that a graph beyond the cache builds within the budget — 20 MiB in about
-/// 2.2 ms on the release machine against 6 ms with a page every fourth tree — while its copy
-/// reads alike (both scaling to 15 threads: 6.3 against 8.3 ms at one thread, 0.9 against 1.1 at
-/// fifteen).
+/// (about 87 % without salt), so that a graph beyond the cache builds within the budget — 20 MiB
+/// in about 2.2 ms on the release machine against 6 ms with a page every fourth tree — while its
+/// copy reads alike (both scaling to 15 threads: 6.3 against 8.3 ms at one thread, 0.9 against
+/// 1.1 at fifteen).
 pub const PAGES_PER_TREE: usize = 4;
 
 /// A page's slots refer to an earlier tree every this many slots, `nil` between (a judgement).
 pub const PAGE_REF_STRIDE: usize = 64;
+
+/// A page's slots free for the salt: those not a multiple of [`PAGE_REF_STRIDE`], 984.
+const PAGE_FREE_SLOTS: usize = PAGE_SLOTS - PAGE_SLOTS.div_ceil(PAGE_REF_STRIDE);
+
+/// The places of a tree where its salt is allocated: after each page and each leaf.
+const SALT_PLACES: usize = PAGES_PER_TREE + TREE_LEAVES;
+
+/// A tree's own words as the first tree's salt expects them: its pages, its leaves and about a
+/// quarter as many parents, of five slots on average (the later trees expect the last tree's).
+const TREE_WORDS: usize = PAGES_PER_TREE * (crate::space::HEADER_WORDS + PAGE_SLOTS)
+    + (TREE_LEAVES + TREE_LEAVES / 4) * (crate::space::HEADER_WORDS + 5);
 
 impl Probe for Scratch {
     fn prepare(&mut self, words: usize) -> Result<(), Ended> {
@@ -664,6 +900,16 @@ impl Probe for Scratch {
 
     fn elapsed(&self) -> Duration {
         self.began.elapsed()
+    }
+
+    fn graph(&self) -> Graph {
+        Graph {
+            words: self.live,
+            salt_words: self.salt_words,
+            objects: self.objects,
+            salt_objects: self.salt_objects,
+            built: self.built,
+        }
     }
 }
 
@@ -762,20 +1008,7 @@ pub fn count_up_held(pool: &CopyPool, plan: &CountUpPlan) -> (CountUp, Option<He
             }
             let heap = shared.attach(WorkerId(0));
             let result = match scratch_class(&heap) {
-                Some(class) => decide(
-                    plan,
-                    &mut Scratch {
-                        heap,
-                        roots: RootSet::new(),
-                        class,
-                        live: 0,
-                        objects: 0,
-                        trees: 0,
-                        rng: 0x9E37_79B9_7F4A_7C15,
-                        began,
-                        budget: plan.budget,
-                    },
-                ),
+                Some(class) => decide(plan, &mut Scratch::new(heap, class, plan, began)),
                 None => {
                     drop(heap);
                     CountUp::nothing(plan).finished(Ended::Refused, began.elapsed(), plan.fallback)
@@ -1283,6 +1516,15 @@ mod tests {
         };
         assert_eq!(pool.threads(), kept, "{result:?}");
         assert_eq!(pool.count_up(), Some(&result));
+        // The graph as built (slice WS-R1P.7): the salt at the plan's share.
+        let graph = result.graph;
+        if graph.words > 0 {
+            let share = graph.salt_words as f64 * 1000.0 / graph.words as f64;
+            assert!(
+                (share - f64::from(plan.salt_permille)).abs() <= 10.0,
+                "{result:?}"
+            );
+        }
         if let Some(first) = result.steps.first() {
             assert_eq!(first.threads, 2);
             assert!(first.words >= plan.scratch_words as u64, "{first:?}");
@@ -1291,6 +1533,133 @@ mod tests {
         let heap = pool.lend(|| Heap::new(HeapConfig::default()));
         assert_eq!(heap.copy_threads_created(), kept);
         drop(heap);
+    }
+
+    /// A scratch graph on a real scratch heap made as the count-up makes it, for `plan`, with a
+    /// budget long enough for a debug build.
+    fn salted_scratch(plan: &CountUpPlan) -> (CopyPool, Scratch) {
+        let pool = CopyPool::new(None);
+        let plan = CountUpPlan {
+            budget: Duration::from_secs(600),
+            ..plan.clone()
+        };
+        let shared = crate::SharedHeap::try_with_copiers(
+            scratch_config(&plan),
+            pool.shared().clone(),
+            crate::ClassTable::with_capacity(SCRATCH_CLASSES),
+        )
+        .expect("the scratch heap");
+        let heap = shared.attach(WorkerId(0));
+        let class = scratch_class(&heap).expect("the scratch class");
+        let scratch = Scratch::new(heap, class, &plan, Instant::now());
+        (pool, scratch)
+    }
+
+    /// The knob's values (ADR-032 D.4's amendment of slice WS-R1P.7): a per mille from 0 to
+    /// `MAX_SALT_PERMILLE`, anything else refused.
+    #[test]
+    fn the_knob_reads_a_per_mille() {
+        assert_eq!(parse_salt("0"), Ok(0));
+        assert_eq!(parse_salt(" 250\n"), Ok(250));
+        assert_eq!(parse_salt("700"), Ok(MAX_SALT_PERMILLE));
+        for bad in ["701", "-1", "0.25", "", "half"] {
+            let error = parse_salt(bad).unwrap_err();
+            assert!(error.contains(SALT_KNOB), "{error}");
+        }
+        // Without the measuring feature's variable, a plan takes the built share.
+        if std::env::var_os(SALT_KNOB).is_none() {
+            assert_eq!(
+                CountUpPlan::for_machine(15, None).salt_permille,
+                SALT_PERMILLE
+            );
+        }
+    }
+
+    /// The salt (D105; slice WS-R1P.7) at shares up to `MAX_SALT_PERMILLE`, on a real scratch
+    /// heap: **at its share** of the graph's words (within one percentage point); **live**, every
+    /// word allocated copied by a collection of the roots alone, so every salt object is reached
+    /// from its tree's pages; **small**, 0 to `SALT_MAX_SLOTS` slots; **scattered**, in address
+    /// order after nearly every page and leaf, its longest run a few times a place's share, never
+    /// a block; and **beside the same trees**, the trees and pages of every share those of share 0,
+    /// object for object, at share 0 no salt at all.
+    #[test]
+    fn the_salt_is_live_scattered_and_at_its_share() {
+        let words = SWEEP_LAST_WORDS;
+        let own_sizes = |scratch: &Scratch| -> Vec<usize> {
+            scratch
+                .log
+                .iter()
+                .filter(|(_, salt)| !salt)
+                .map(|&(raw, _)| scratch.heap.len(Oop::from_raw(raw)))
+                .collect()
+        };
+        let plain = {
+            let (_pool, mut scratch) = salted_scratch(&CountUpPlan {
+                salt_permille: 0,
+                ..CountUpPlan::for_machine(4, None)
+            });
+            scratch.grow(words).expect("the graph grows");
+            assert_eq!((scratch.salt_words, scratch.salt_objects), (0, 0));
+            assert!(scratch.log.iter().all(|(_, salt)| !salt));
+            own_sizes(&scratch)
+        };
+        for permille in [100u32, 250, 500, MAX_SALT_PERMILLE] {
+            let (_pool, mut scratch) = salted_scratch(&CountUpPlan {
+                salt_permille: permille,
+                ..CountUpPlan::for_machine(4, None)
+            });
+            scratch.grow(words).expect("the graph grows");
+            let graph = scratch.graph();
+            assert!(graph.words >= words, "{permille}: {graph:?}");
+            let share = graph.salt_words as f64 * 1000.0 / graph.words as f64;
+            assert!(
+                (share - f64::from(permille)).abs() <= 10.0,
+                "{permille}: the salt came to {share:.1} per mille ({graph:?})"
+            );
+            // Small: 0 to 3 slots each.
+            for &(raw, salt) in &scratch.log {
+                if salt {
+                    assert!(scratch.heap.len(Oop::from_raw(raw)) <= SALT_MAX_SLOTS);
+                }
+            }
+            // The same trees and pages as share 0's, in the same order.
+            let own = own_sizes(&scratch);
+            assert!(own.len() < plain.len() + 200, "{permille}");
+            let common = own.len().min(plain.len());
+            assert_eq!(own[..common], plain[..common], "{permille}");
+            // Scattered: in address order, the places followed by salt and the longest run.
+            let mut by_address = scratch.log.clone();
+            by_address.sort_unstable();
+            let followed = by_address.windows(2).filter(|w| !w[0].1 && w[1].1).count() as u64;
+            let places = scratch.trees * SALT_PLACES as u64;
+            assert!(
+                followed * 100 >= places * 95,
+                "{permille}: {followed} of {places} places followed by salt"
+            );
+            let (mut run, mut longest) = (0usize, 0usize);
+            for &(raw, salt) in &by_address {
+                if salt {
+                    run += scratch.heap.object_words(Oop::from_raw(raw));
+                    longest = longest.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            let per_place = graph.salt_words / places as usize;
+            assert!(
+                longest <= 3 * per_place + 2 * (crate::space::HEADER_WORDS + SALT_MAX_SLOTS),
+                "{permille}: a run of {longest} salt words, {per_place} a place"
+            );
+            // Live: a collection of the roots alone copies every word allocated.
+            let reading = scratch.copy(words, 1).expect("the copy");
+            assert!(
+                reading.words >= graph.words as u64 && reading.words - (graph.words as u64) < 64,
+                "{permille}: copied {} of {} words",
+                reading.words,
+                graph.words
+            );
+            assert!(graph.built > Duration::ZERO);
+        }
     }
 
     /// A malformed cache report on a real scratch heap: the scratch is made for the sweep alone,
