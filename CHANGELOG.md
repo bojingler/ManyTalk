@@ -148,6 +148,19 @@ from 0.1.0 on.
   15 is no faster than eight at every variant, with the fixed cost cancelled too, and rung 10's
   1 GiB churn fails 50 ms at every variant; at eight times the copy the count-up takes 86 ms and a
   start's peak memory 350 MiB.
+- More copy threads tried on real collections, as a last check (the owner's decision D108; ADR-032
+  D.5's paragraph "measuring build only, D108"; slice WS-R1P.9; nothing shipped changes, the
+  shipped build's machine code identical): under `MANYTALK_GC_PROBE=1` the measuring build
+  `count-up-knobs` has the full collections over 64 MiB live try the count-up's next step, one
+  collection against the last at the knee, kept at 5 % faster per live word, else back for the
+  session; never in an open attempt's collection. On the release machine (`benches/RESULTS.md`)
+  rung 10's 1 GiB churn passes 50 ms with it, 42.61 ms under the reference executor (in six of
+  eight starts) and 37.34 ms at 15 workers, against 64.05 and 57.14 ms without. The one-collection
+  rule is confounded both ways: under the reference executor the keep at 1 GiB is flattered by the
+  growth's size, 15 threads no faster on the probe's own collection, a coin toss whose winning side
+  is right, and the probe at 128 MiB goes back in every start though 15 threads are 1.35 times
+  faster there, deflated by its place in the loop; at 15 workers every keep is real. Rung 11 makes
+  no probe.
 
 ### Changed
 

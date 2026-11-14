@@ -90,6 +90,12 @@
 //! persists. The mismatch flag is at least 4 of the last 8 observed collections past
 //! [`OBSERVER_FACTOR`], 2.5 times, the release machine's reading (WS-P9.1); a count chosen too
 //! low reads as on time, which only the grids of WS-P9.1 and WS-P9.2 see.
+//!
+//! **The probe, measuring build only** (the owner's decision D108; slice WS-R1P.9; `GcProbe`):
+//! in the measuring build `count-up-knobs` under `MANYTALK_GC_PROBE=1` the observed collections
+//! try the count-up's next step and keep it where it copies at least [`KNEE_GAIN`] faster per
+//! live word — D.5's observation-only rule set aside for that check alone; the shipped build
+//! compiles none of it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1483,7 +1489,7 @@ pub(crate) struct ProbeInput {
 /// alone). In the measuring build `count-up-knobs` under [`PROBE_KNOB`]; the shipped build
 /// compiles none of it.
 ///
-/// - **What it considers**: the collections the observer compares ([`observe`]): full
+/// - **What it considers**: the collections the observer compares (`observe`, D.5): full
 ///   collections whose copy is [`OBSERVED_LIVE_WORDS`] (64 MiB) live or more, under a count-up
 ///   that read a step. So never a requested collection, an image's save or the count-up's own
 ///   copies; never under `--gc-threads` or `MANYTALK_GC_THREADS` (no count-up runs), under the
@@ -1522,7 +1528,19 @@ pub(crate) struct ProbeInput {
 ///   that is the reading's question, not a cost the rule bounds.
 /// - **Reported**: [`GcStats`]' `probes`, `probes_kept`, `probe_in_use`, `last_probe` and
 ///   `probes_passed`, `gc-log`'s probe fields and `RuntimeDiagnostics copyThreads`' twelfth
-///   field; nothing persists past the session.
+///   field (whose eleven-field pin in `InspectorPrimitivesTest` then fails, the one known failure
+///   of the suite under the variable); nothing persists past the session.
+///
+/// **The release machine's readings** (slice WS-R1P.9, 2026-11-14; `benches/RESULTS.md`, "More
+/// threads tried on real collections on the release machine"): rung 10's 1 GiB churn passes D92's
+/// 50 ms with the probe on, 42.61 ms under the reference executor (six of eight starts copying its
+/// counted collection at 15) and 37.34 ms at 15 workers, against 64.05 and 57.14 ms without. The
+/// one-collection comparison is confounded both ways there: at 1 GiB under the reference executor
+/// the probe is the growth's largest copy, on which 15 threads gain nothing while its size alone
+/// gains 7.1 % a word, so its keep is flattered, a coin toss whose winning side is right (the
+/// collections after it are 1.53 times faster at 15); at 128 MiB the probe is the loop's second
+/// collection, 1.54 times slower than its first at equal threads, so it goes back where 15 threads
+/// gain 35 %. At 15 workers every keep is real. Rung 11 makes no probe (no observed collection).
 #[cfg(any(test, feature = "count-up-knobs"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GcProbe {
