@@ -403,7 +403,15 @@ copy the stopped workers and the heap's copy threads run together, built since s
   heap (`CopyPool`). Each collection then copies with one thread below V₀ of the last live words L
   and min(knee, ⌊L ÷ V₀⌋) above it: L is an exact count, so the count follows the program and moves
   no collection point. Nothing is kept between starts; `--gc-threads` replaces the count-up, and the
-  reference executor with a Level 0 form copies at one thread without one. An observer compares
+  reference executor with a Level 0 form copies at one thread without one. **A start on a busy
+  machine** counts up as it finds the machine, and nothing counts again later (the owner's decision
+  D107: "a busy machine results in a different tune-in as the machine can well also stay busy. So
+  a CLI override would be a better idea to handle this."): there `--gc-threads <n>` (or
+  `MANYTALK_GC_THREADS`) sets the count and skips the count-up. The scratch graph is trees of small
+  objects with pages of 1 000 slots among their leaves and, since slice WS-R1P.7 (D105), a share
+  of its words in salt, very small objects of 0 to 3 slots scattered among the pages and leaves
+  (`count_up::SALT_PERMILLE`, 0 until the readings decide; a measuring build sets it at run time
+  with `MANYTALK_COUNT_UP_SALT`). An observer compares
   every full collection over 64 MiB live with the count-up's rate and reports it
   (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run. Windows'
   reservation arm counts up and places alike since slice WS-R1P.2.

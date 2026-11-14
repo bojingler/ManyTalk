@@ -127,7 +127,10 @@ Runtime options (before or after the command; ADR-011 A):
                             `serve`, `verify --fixpoint`; not `build`); 1 the serial setting;
                             default MANYTALK_GC_THREADS, else a count-up at every start (at most
                             100 ms) chooses the most threads and the volume one thread copies
-                            alone; one thread under --reference with --level0 (a seed repeats)
+                            alone; one thread under --reference with --level0 (a seed repeats).
+                            The count-up counts the machine as it finds it and nothing counts
+                            again: on a busy machine give <n> (or MANYTALK_GC_THREADS), which
+                            skips the count-up (D107)
   --gc-placement <name>     where the copy threads go (ADR-032 D.3): compact (fill an L3 slice,
                             then the next), spread (one core of each slice in turn) or none; on
                             macOS compact and spread set their QoS class; default
@@ -212,7 +215,8 @@ Options:
                              E.8); by default a quarter of physical memory
   --heap-fixed <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up
+                             under the reference executor with --level0; default a count-up;
+                             on a busy machine give <n>, which skips the count-up (D107)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
@@ -241,7 +245,8 @@ Options:
                              default a quarter of physical memory
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up
+                             under the reference executor with --level0; default a count-up;
+                             on a busy machine give <n>, which skips the count-up (D107)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
@@ -287,7 +292,8 @@ Options:
                              default a quarter of physical memory
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up
+                             under the reference executor with --level0; default a count-up;
+                             on a busy machine give <n>, which skips the count-up (D107)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
@@ -348,7 +354,8 @@ Options:
                              default a quarter of physical memory
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up
+                             under the reference executor with --level0; default a count-up;
+                             on a busy machine give <n>, which skips the count-up (D107)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 "
         )
