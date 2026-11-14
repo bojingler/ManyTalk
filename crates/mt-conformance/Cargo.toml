@@ -28,8 +28,9 @@ timer-period = ["mt-platform/timer-period"]
 zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
 # ADR-032 D.4 (slices WS-R1P.7 and WS-R1P.8; never shipped): `gc_costs`' `prelude` row, whose
 # child process runs the library's count-up, honours `MANYTALK_COUNT_UP_SALT` and
-# `MANYTALK_COUNT_UP_KNEE_TIMES` as the `count-up-knobs` build of `manytalk` does, so that
-# `--salts` and `--knees` read the bench's own count-up at each variant. Named `count-up-salt`
+# `MANYTALK_COUNT_UP_KNEE_TIMES` and `MANYTALK_COUNT_UP_REF_STRIDE` as the `count-up-knobs`
+# build of `manytalk` does, so that `--salts`, `--knees` and `--knobs` read the bench's own
+# count-up at each variant. Named `count-up-salt`
 # until slice WS-R1P.8.
 count-up-knobs = ["mt-heap/count-up-knobs"]
 

@@ -52,7 +52,9 @@
 //!   semispaces cannot stay in the caches and the knee reflects memory, not cache (a measuring
 //!   build sets a whole multiple of that copy at run time, `MANYTALK_COUNT_UP_KNEE_TIMES`, cut at
 //!   [`MAX_KNEE_COPY_BYTES`] and the ceiling: [`CountUpPlan::knee_words`]; slice WS-R1P.8's
-//!   reading of whether the copy is too short for 15 threads; never shipped). Its steps
+//!   reading of whether the copy is too short for 15 threads; never shipped; and a measuring
+//!   build sets the pages' reference stride, `MANYTALK_COUNT_UP_REF_STRIDE`, the integrator's
+//!   second hypothesis of 2026-11-14, that the copy's references per word decide). Its steps
 //!   double from two threads ([`CountUpPlan::for_machine`]: 2, 4, 8, … and the cap), two being the
 //!   baseline since V₀ found two beating one on a smaller copy; a step gains when its rate (words
 //!   copied per ms) passes the best so far by at least [`KNEE_GAIN`] (5 %), and the count-up stops
@@ -202,6 +204,49 @@ fn knee_times() -> u32 {
         return parse_knee_times(&text.to_string_lossy()).unwrap_or_else(|error| panic!("{error}"));
     }
     1
+}
+
+/// **The measuring knob of the pages' reference stride** (slice WS-R1P.8, the integrator's second
+/// hypothesis of 2026-11-14: rung 10's copy scales to 15 threads because of the references it
+/// traces and forwards, which the scratch's pages hold one slot in [`PAGE_REF_STRIDE`]; the
+/// measuring feature `count-up-knobs`, never shipped): `MANYTALK_COUNT_UP_REF_STRIDE=<k>`, a
+/// divisor of [`PAGE_REF_STRIDE`] (1, 2, 4, 8, 16, 32 or 64), sets [`CountUpPlan::ref_stride`]
+/// for every plan [`CountUpPlan::for_machine`] makes: a page refers to an earlier tree every
+/// `k`th slot. The slots of the stride as built keep their references, drawn as built, and the
+/// others are drawn from a generator of their own, so that every stride builds the same objects
+/// as the graph as built and only adds references to them. Not combined with a salt share above
+/// 0, whose objects hang in the slots the stride leaves free: such a start stops, as a malformed
+/// value does.
+#[cfg(any(test, feature = "count-up-knobs"))]
+pub const REF_STRIDE_KNOB: &str = "MANYTALK_COUNT_UP_REF_STRIDE";
+
+/// The stride knob's value read: a divisor of [`PAGE_REF_STRIDE`].
+#[cfg(any(test, feature = "count-up-knobs"))]
+fn parse_ref_stride(text: &str) -> Result<usize, String> {
+    match text.trim().parse::<usize>() {
+        Ok(k) if k >= 1 && PAGE_REF_STRIDE.is_multiple_of(k) => Ok(k),
+        _ => Err(format!(
+            "{REF_STRIDE_KNOB} is a divisor of {PAGE_REF_STRIDE}, the pages' reference stride \
+             as built, not {text:?}"
+        )),
+    }
+}
+
+/// The pages' reference stride a plan starts with: [`PAGE_REF_STRIDE`]; in the measuring build
+/// `count-up-knobs` the knob's (`MANYTALK_COUNT_UP_REF_STRIDE`) where it is set, refused beside a
+/// salt share above 0.
+fn ref_stride(salt_permille: u32) -> usize {
+    #[cfg(feature = "count-up-knobs")]
+    if let Some(text) = std::env::var_os(REF_STRIDE_KNOB) {
+        let k = parse_ref_stride(&text.to_string_lossy()).unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            k == PAGE_REF_STRIDE || salt_permille == 0,
+            "{REF_STRIDE_KNOB} {k} is not combined with a salt share above 0 ({salt_permille})"
+        );
+        return k;
+    }
+    let _ = salt_permille;
+    PAGE_REF_STRIDE
 }
 
 /// The sweep's first size: 64 KiB (D.4).
@@ -369,6 +414,11 @@ pub struct CountUpPlan {
     /// (`MANYTALK_COUNT_UP_KNEE_TIMES`) in the measuring build `count-up-knobs`. Held between 1
     /// and [`MAX_KNEE_TIMES`]; [`knee_words`](Self::knee_words) applies it.
     pub knee_times: u32,
+    /// The scratch's pages refer to an earlier tree every this many slots (slice WS-R1P.8):
+    /// **[`PAGE_REF_STRIDE`], 64, as built**, in every shipped build; the measuring knob's
+    /// (`MANYTALK_COUNT_UP_REF_STRIDE`, a divisor of 64) in the measuring build `count-up-knobs`.
+    /// A value that does not divide 64 is taken as 64.
+    pub ref_stride: usize,
 }
 
 impl CountUpPlan {
@@ -377,8 +427,9 @@ impl CountUpPlan {
     /// beyond the cache ([`beyond_cache_words`]), the full budget, the floor 1, D.6's count from
     /// `available_parallelism`, no ceiling (the session sets its own) and the salt's share
     /// ([`SALT_PERMILLE`]; in the measuring build `count-up-knobs` the knob's,
-    /// `MANYTALK_COUNT_UP_SALT`) and the knee copy's multiple, 1 (in that build the knob's,
-    /// `MANYTALK_COUNT_UP_KNEE_TIMES`).
+    /// `MANYTALK_COUNT_UP_SALT`), the knee copy's multiple, 1 (in that build the knob's,
+    /// `MANYTALK_COUNT_UP_KNEE_TIMES`), and the pages' reference stride, [`PAGE_REF_STRIDE`] (in
+    /// that build the knob's, `MANYTALK_COUNT_UP_REF_STRIDE`).
     pub fn for_machine(cap: usize, cache_bytes: Option<u64>) -> CountUpPlan {
         let mut steps = Vec::new();
         let mut k = 2;
@@ -402,6 +453,7 @@ impl CountUpPlan {
             ceiling_bytes: u64::MAX,
             salt_permille: salt_permille(),
             knee_times: knee_times(),
+            ref_stride: ref_stride(salt_permille()),
         }
     }
 
@@ -510,6 +562,11 @@ pub struct Graph {
     pub objects: u64,
     /// The salt's objects.
     pub salt_objects: u64,
+    /// Its slots that hold a reference (slice WS-R1P.8): every slot the building linked — a
+    /// page's references to earlier trees, a parent's to its children, a page's to its salt —,
+    /// the scratch's other slots being null words, which the copy reads and passes over (a real
+    /// heap's empty slots refer to `nil`).
+    pub refs: u64,
     /// The wall time spent allocating and linking it (its trees, pages and salt), within the
     /// count-up's; its touches and copies apart.
     pub built: Duration,
@@ -724,6 +781,15 @@ struct Scratch {
     tree_words: usize,
     /// The time spent building the graph.
     built: Duration,
+    /// The pages' reference stride (slice WS-R1P.8): [`PAGE_REF_STRIDE`] as built.
+    ref_stride: usize,
+    /// A page's slots free for the salt at that stride.
+    free_slots: usize,
+    /// The generator of the references a stride below [`PAGE_REF_STRIDE`] adds, apart from the
+    /// trees', so that every stride builds the same objects.
+    ref_rng: u64,
+    /// The slots linked so far ([`Graph::refs`]).
+    refs: u64,
     /// The tests' record of every allocation in order: its address and whether it is salt.
     #[cfg(test)]
     log: Vec<(u64, bool)>,
@@ -733,6 +799,12 @@ impl Scratch {
     /// A scratch graph on `heap`, of the pointer class `class`, for `plan`, the count-up begun at
     /// `began`.
     fn new(heap: Heap, class: ClassIndex, plan: &CountUpPlan, began: Instant) -> Scratch {
+        let ref_stride = if plan.ref_stride >= 1 && PAGE_REF_STRIDE.is_multiple_of(plan.ref_stride)
+        {
+            plan.ref_stride
+        } else {
+            PAGE_REF_STRIDE
+        };
         Scratch {
             heap,
             roots: RootSet::new(),
@@ -750,6 +822,10 @@ impl Scratch {
             hung: [0; PAGES_PER_TREE],
             tree_words: TREE_WORDS,
             built: Duration::ZERO,
+            ref_stride,
+            free_slots: page_free_slots(ref_stride),
+            ref_rng: 0x2545_F491_4F6C_DD1D,
+            refs: 0,
             #[cfg(test)]
             log: Vec::new(),
         }
@@ -760,6 +836,14 @@ impl Scratch {
         self.rng ^= self.rng >> 7;
         self.rng ^= self.rng << 17;
         self.rng % n
+    }
+
+    /// The added references' generator, as [`next`](Self::next) (slice WS-R1P.8).
+    fn next_ref(&mut self, n: u64) -> u64 {
+        self.ref_rng ^= self.ref_rng << 13;
+        self.ref_rng ^= self.ref_rng >> 7;
+        self.ref_rng ^= self.ref_rng << 17;
+        self.ref_rng % n
     }
 
     /// The salt's generator, as [`next`](Self::next).
@@ -809,15 +893,17 @@ impl Scratch {
                 return Ok(());
             };
             let free = self.hung[page];
-            if free >= PAGE_FREE_SLOTS {
+            if free >= self.free_slots {
                 return Ok(());
             }
-            // The free slots skip every `PAGE_REF_STRIDE`th, whose references are the trees'.
-            let slot = free + free / (PAGE_REF_STRIDE - 1) + 1;
+            // The free slots skip every `ref_stride`th, whose references are the trees' (a free
+            // slot exists only at a stride of two or more).
+            let slot = free + free / (self.ref_stride - 1) + 1;
             let slots = self.next_salt(SALT_MAX_SLOTS as u64 + 1) as usize;
             let salt = self.object(slots)?;
             self.roots.pop();
             self.heap.set_slot(self.roots[base + page], slot, salt);
+            self.refs += 1;
             self.hung[page] += 1;
             self.salt_words += crate::space::HEADER_WORDS + slots;
             self.salt_objects += 1;
@@ -867,12 +953,19 @@ impl Scratch {
             self.hung = [0; PAGES_PER_TREE];
             for p in 0..PAGES_PER_TREE {
                 let page = self.object(PAGE_SLOTS)?;
-                for i in (0..PAGE_SLOTS).step_by(PAGE_REF_STRIDE) {
+                for i in (0..PAGE_SLOTS).step_by(self.ref_stride) {
                     if base == 0 {
                         break;
                     }
-                    let at = self.next(base as u64) as usize;
+                    // The stride as built draws from the trees' generator; the slots a smaller
+                    // stride adds from their own (slice WS-R1P.8).
+                    let at = if i.is_multiple_of(PAGE_REF_STRIDE) {
+                        self.next(base as u64)
+                    } else {
+                        self.next_ref(base as u64)
+                    } as usize;
                     self.heap.set_slot(page, i, self.roots[at]);
+                    self.refs += 1;
                 }
                 if due > 0 {
                     self.salt(base, p + 1, share(p + 1))?;
@@ -896,6 +989,7 @@ impl Scratch {
                     for i in 0..take {
                         self.heap.set_slot(parent, i, self.roots[base + at + i]);
                     }
+                    self.refs += take as u64;
                     at += take;
                 }
                 self.roots.drain(base..base + level);
@@ -925,8 +1019,11 @@ pub const PAGES_PER_TREE: usize = 4;
 /// A page's slots refer to an earlier tree every this many slots, `nil` between (a judgement).
 pub const PAGE_REF_STRIDE: usize = 64;
 
-/// A page's slots free for the salt: those not a multiple of [`PAGE_REF_STRIDE`], 984.
-const PAGE_FREE_SLOTS: usize = PAGE_SLOTS - PAGE_SLOTS.div_ceil(PAGE_REF_STRIDE);
+/// A page's slots free for the salt at the reference stride `stride`: those not a multiple of it,
+/// 984 at [`PAGE_REF_STRIDE`], none at one.
+const fn page_free_slots(stride: usize) -> usize {
+    PAGE_SLOTS - PAGE_SLOTS.div_ceil(stride)
+}
 
 /// The places of a tree where its salt is allocated: after each page and each leaf.
 const SALT_PLACES: usize = PAGES_PER_TREE + TREE_LEAVES;
@@ -985,6 +1082,7 @@ impl Probe for Scratch {
             salt_words: self.salt_words,
             objects: self.objects,
             salt_objects: self.salt_objects,
+            refs: self.refs,
             built: self.built,
         }
     }
@@ -1226,10 +1324,12 @@ mod tests {
     }
 
     /// The release machine's plan: 15 at most, a 16 MiB cache (its performance cluster's L2);
-    /// the knee copy as built whatever a measuring build's knob says (slice WS-R1P.8).
+    /// the knee copy and the stride as built whatever a measuring build's knobs say (slice
+    /// WS-R1P.8).
     fn plan(cap: usize) -> CountUpPlan {
         CountUpPlan {
             knee_times: 1,
+            ref_stride: PAGE_REF_STRIDE,
             ..CountUpPlan::for_machine(cap, Some(16 << 20))
         }
     }
@@ -1759,6 +1859,100 @@ mod tests {
         assert_eq!((knee_at(8).knee, knee_at(8).ended), (15, Ended::Cores));
     }
 
+    /// The stride knob's values (slice WS-R1P.8): a divisor of `PAGE_REF_STRIDE`, anything else
+    /// refused; without the measuring feature's variable a plan's stride is the one as built.
+    #[test]
+    fn the_stride_knob_reads_a_divisor_of_64() {
+        for k in [1, 2, 4, 8, 16, 32, 64] {
+            assert_eq!(parse_ref_stride(&format!(" {k}\n")), Ok(k));
+        }
+        for bad in ["0", "3", "48", "128", "-1", "", "dense"] {
+            let error = parse_ref_stride(bad).unwrap_err();
+            assert!(error.contains(REF_STRIDE_KNOB), "{error}");
+        }
+        if std::env::var_os(REF_STRIDE_KNOB).is_none() {
+            assert_eq!(
+                CountUpPlan::for_machine(15, None).ref_stride,
+                PAGE_REF_STRIDE
+            );
+        }
+    }
+
+    /// The pages' reference stride (slice WS-R1P.8) on a real scratch heap: every stride builds
+    /// the objects of the stride as built, in the same order and of the same sizes, and only adds
+    /// references; the references counted ([`Graph::refs`]) are the graph's slots that are not
+    /// null, every one of them reached by a collection of the roots; a page after the first tree
+    /// holds one every `k`th slot; a stride that does not divide 64 builds the graph as built.
+    #[test]
+    fn a_smaller_stride_adds_references_to_the_same_objects() {
+        let words = SWEEP_LAST_WORDS;
+        let build = |stride: usize| {
+            let (pool, mut scratch) = salted_scratch(&CountUpPlan {
+                salt_permille: 0,
+                ref_stride: stride,
+                ..CountUpPlan::for_machine(4, None)
+            });
+            scratch.grow(words).expect("the graph grows");
+            (pool, scratch)
+        };
+        let shape = |scratch: &Scratch| -> Vec<usize> {
+            scratch
+                .log
+                .iter()
+                .map(|&(raw, _)| scratch.heap.len(Oop::from_raw(raw)))
+                .collect()
+        };
+        let linked = |scratch: &Scratch| -> u64 {
+            let mut n = 0u64;
+            for &(raw, _) in &scratch.log {
+                let oop = Oop::from_raw(raw);
+                for i in 0..scratch.heap.len(oop) {
+                    n += u64::from(scratch.heap.slot(oop, i) != Oop::NULL);
+                }
+            }
+            n
+        };
+        let (_p, as_built) = build(PAGE_REF_STRIDE);
+        let built_shape = shape(&as_built);
+        let mut last = linked(&as_built);
+        assert_eq!(as_built.graph().refs, last);
+        for stride in [8, 1] {
+            let (_p, mut scratch) = build(stride);
+            assert_eq!(shape(&scratch), built_shape, "{stride}: the same objects");
+            let refs = scratch.graph().refs;
+            assert_eq!(refs, linked(&scratch), "{stride}");
+            assert!(refs > last, "{stride}: {refs} against {last}");
+            last = refs;
+            // A page of the last tree: one reference every `stride`th slot, null between.
+            let page = scratch
+                .log
+                .iter()
+                .rev()
+                .map(|&(raw, _)| Oop::from_raw(raw))
+                .find(|&o| scratch.heap.len(o) == PAGE_SLOTS)
+                .expect("a page");
+            for i in 0..PAGE_SLOTS {
+                assert_eq!(
+                    scratch.heap.slot(page, i) != Oop::NULL,
+                    i.is_multiple_of(stride),
+                    "{stride}: slot {i}"
+                );
+            }
+            // Live: a collection of the roots copies every word allocated.
+            let graph = scratch.graph();
+            let reading = scratch.copy(words, 1).expect("the copy");
+            assert!(
+                reading.words >= graph.words as u64 && reading.words - (graph.words as u64) < 64,
+                "{stride}: copied {} of {} words",
+                reading.words,
+                graph.words
+            );
+        }
+        let (_p, odd) = build(48);
+        assert_eq!(odd.ref_stride, PAGE_REF_STRIDE);
+        assert_eq!(odd.graph().refs, as_built.graph().refs);
+    }
+
     /// The salt (D105; slice WS-R1P.7) at shares up to `MAX_SALT_PERMILLE`, on a real scratch
     /// heap: **at its share** of the graph's words (within one percentage point); **live**, every
     /// word allocated copied by a collection of the roots alone, so every salt object is reached
@@ -1780,6 +1974,7 @@ mod tests {
         let plain = {
             let (_pool, mut scratch) = salted_scratch(&CountUpPlan {
                 salt_permille: 0,
+                ref_stride: PAGE_REF_STRIDE,
                 ..CountUpPlan::for_machine(4, None)
             });
             scratch.grow(words).expect("the graph grows");
@@ -1790,6 +1985,7 @@ mod tests {
         for permille in [100u32, 250, 500, MAX_SALT_PERMILLE] {
             let (_pool, mut scratch) = salted_scratch(&CountUpPlan {
                 salt_permille: permille,
+                ref_stride: PAGE_REF_STRIDE,
                 ..CountUpPlan::for_machine(4, None)
             });
             scratch.grow(words).expect("the graph grows");

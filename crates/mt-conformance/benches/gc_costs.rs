@@ -149,8 +149,10 @@
 //!   medians beside; not the session's start). A measuring build `count-up-knobs` of `manytalk`
 //!   and of this bench reads grids G10 and G11's counting conditions and this row at each variant
 //!   of its knobs: `--salts a,b,…` the salt's shares (slice WS-R1P.7, D105), `--knees a,b,…` the
-//!   knee copy's multiples (slice WS-R1P.8), beside them the peak memory of a start (`/usr/bin/time`)
-//!   and, for each pair of multiples, the knee taken from the marginal rate (remedy (b)).
+//!   knee copy's multiples (slice WS-R1P.8), or `--knobs a,b,…` variants listed one by one (`4x`,
+//!   `1x+s8`: the pages' reference stride too), beside them the peak memory of a start
+//!   (`/usr/bin/time`) and, for each pair of multiples, the knee taken from the marginal rate
+//!   (remedy (b)).
 //! - `rule` (ADR-032 G.2, E.2 to E.5): the threshold and the share interval by interval over a
 //!   live set grown to 512 MiB, held and dropped, under `gc-log` at both executors, the resident
 //!   set sampled; and rung 1's large-buffer cells, where the floor does not bind, beside the base.
@@ -5490,14 +5492,10 @@ struct G1Cond {
     /// Held at WS-P8.5's heap (rung 10, about 1.8 times the live set): `--heap-fixed` on the
     /// build, `--heap-limit` (its hold) on the base.
     held: bool,
-    /// The count-up's salt in per mille, `MANYTALK_COUNT_UP_SALT` (ADR-032 D.4's amendment, slice
-    /// WS-R1P.7, D105: a knob of the measuring build `count-up-knobs`), on a condition that counts
-    /// up; `None` the build's own share. `--salts` sets it.
-    salt: Option<&'static str>,
-    /// The knee copy's multiple, `MANYTALK_COUNT_UP_KNEE_TIMES` (slice WS-R1P.8: the other knob of
-    /// `count-up-knobs`), on a condition that counts up; `None` the copy as built. `--knees` sets
-    /// it.
-    knee: Option<&'static str>,
+    /// The measuring build `count-up-knobs`' knobs on a condition that counts up (slices WS-R1P.7
+    /// and WS-R1P.8: the salt's share, the knee copy's multiple, the pages' reference stride);
+    /// `None` the build's own. `--salts`, `--knees` and `--knobs` set them.
+    knobs: Option<KnobSetting>,
 }
 
 impl G1Cond {
@@ -5531,11 +5529,8 @@ impl G1Cond {
         if self.eager {
             env.push(("MANYTALK_GC_EAGER", "1"));
         }
-        if let Some(salt) = self.salt {
-            env.push((SALT_KNOB, salt));
-        }
-        if let Some(knee) = self.knee {
-            env.push((KNEE_TIMES_KNOB, knee));
+        if let Some(knobs) = &self.knobs {
+            env.extend(knobs.env());
         }
         env
     }
@@ -5560,8 +5555,7 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
         gc_threads,
         eager,
         held,
-        salt: None,
-        knee: None,
+        knobs: None,
     };
     let all = vec![
         c("default", 0, false, None, false, false),
@@ -5595,8 +5589,7 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
                         .iter()
                         .map(|k| G1Cond {
                             key: leak(format!("{}{}", c.key, k.suffix)),
-                            salt: k.salt,
-                            knee: k.knee,
+                            knobs: Some(k.clone()),
                             ..c.clone()
                         })
                         .collect::<Vec<_>>()
@@ -5614,9 +5607,14 @@ fn g1_conditions(args: &Args) -> Vec<G1Cond> {
 /// builds `count-up-knobs` of `manytalk` and of this bench (`mt_heap::count_up::SALT_KNOB`).
 const SALT_KNOB: &str = "MANYTALK_COUNT_UP_SALT";
 
-/// The other knob's variable (slice WS-R1P.8): the knee copy's whole multiple of its size as
+/// The second knob's variable (slice WS-R1P.8): the knee copy's whole multiple of its size as
 /// built, read by the same measuring builds (`mt_heap::count_up::KNEE_TIMES_KNOB`).
 const KNEE_TIMES_KNOB: &str = "MANYTALK_COUNT_UP_KNEE_TIMES";
+
+/// The third knob's variable (slice WS-R1P.8, the integrator's second hypothesis): the scratch
+/// pages' reference stride, a divisor of 64, read by the same measuring builds
+/// (`mt_heap::count_up::REF_STRIDE_KNOB`).
+const REF_STRIDE_KNOB: &str = "MANYTALK_COUNT_UP_REF_STRIDE";
 
 /// `--knees a,b,…` (slice WS-R1P.8): the knee copy's whole multiples each counting condition of
 /// grids G10 and G11 and the `prelude` row is read at — the condition `default` becomes
@@ -5639,13 +5637,14 @@ fn knees(args: &Args) -> Option<Vec<&'static str>> {
 }
 
 /// One variant of the measuring build's knobs (slices WS-R1P.7 and WS-R1P.8): the suffix its
-/// names read under — `@250` a salt share, `@4x` a knee multiple, `@250+4x` both — and the knobs
-/// it sets.
+/// names read under — `@250` a salt share, `@4x` a knee multiple, `@s8` a reference stride,
+/// `@250+4x`, `@4x+s8` together — and the knobs it sets.
 #[derive(Clone, Debug)]
 struct KnobSetting {
     suffix: &'static str,
     salt: Option<&'static str>,
     knee: Option<&'static str>,
+    stride: Option<&'static str>,
 }
 
 impl KnobSetting {
@@ -5657,6 +5656,9 @@ impl KnobSetting {
         }
         if let Some(k) = self.knee {
             env.push((KNEE_TIMES_KNOB, k));
+        }
+        if let Some(k) = self.stride {
+            env.push((REF_STRIDE_KNOB, k));
         }
         env
     }
@@ -5670,13 +5672,67 @@ impl KnobSetting {
         if let Some(k) = self.knee {
             parts.push(format!("the knee copy {k} times its size as built"));
         }
+        if let Some(k) = self.stride {
+            parts.push(format!("the pages' references every {k} slots"));
+        }
         parts.join(", ")
     }
+}
+
+/// `--knobs a,b,…` (slice WS-R1P.8): the variants listed one by one, each its tokens joined by
+/// `+` — a per mille the salt's share (`250`), `<n>x` the knee copy's multiple (`4x`), `s<k>` the
+/// pages' reference stride (`s8`) —, its suffix `@` and the item as given (`default@4x+s8`); a
+/// knob a variant leaves out is the build's own. Not combined with `--salts` or `--knees`.
+fn listed_knobs(args: &Args) -> Option<Vec<KnobSetting>> {
+    let list = args.option("knobs")?;
+    assert!(
+        args.option("salts").is_none() && args.option("knees").is_none(),
+        "--knobs lists the variants itself: not with --salts or --knees"
+    );
+    Some(
+        list.split(',')
+            .map(|item| {
+                let mut k = KnobSetting {
+                    suffix: leak(format!("@{item}")),
+                    salt: None,
+                    knee: None,
+                    stride: None,
+                };
+                for token in item.split('+') {
+                    if let Some(n) = token.strip_suffix('x') {
+                        assert!(
+                            n.parse::<u32>()
+                                .is_ok_and(|n| (1..=mt_heap::count_up::MAX_KNEE_TIMES).contains(&n)),
+                            "--knobs: a knee multiple from 1 to 16, not {token:?}"
+                        );
+                        k.knee = Some(leak(n.to_string()));
+                    } else if let Some(n) = token.strip_prefix('s') {
+                        assert!(
+                            n.parse::<usize>().is_ok_and(|n| n >= 1
+                                && mt_heap::count_up::PAGE_REF_STRIDE.is_multiple_of(n)),
+                            "--knobs: a reference stride dividing 64, not {token:?}"
+                        );
+                        k.stride = Some(leak(n.to_string()));
+                    } else {
+                        assert!(
+                            token.parse::<u32>().is_ok_and(|p| p <= 700),
+                            "--knobs: a salt per mille from 0 to 700, not {token:?}"
+                        );
+                        k.salt = Some(leak(token.to_string()));
+                    }
+                }
+                k
+            })
+            .collect(),
+    )
 }
 
 /// The variants `--salts` and `--knees` ask (every salt share at every knee multiple), in the
 /// order given; `None` with neither.
 fn knob_settings(args: &Args) -> Option<Vec<KnobSetting>> {
+    if let Some(listed) = listed_knobs(args) {
+        return Some(listed);
+    }
     let (salts, knees) = (salts(args), knees(args));
     if salts.is_none() && knees.is_none() {
         return None;
@@ -5698,6 +5754,7 @@ fn knob_settings(args: &Args) -> Option<Vec<KnobSetting>> {
                 suffix: leak(suffix),
                 salt,
                 knee,
+                stride: None,
             });
         }
     }
@@ -5706,11 +5763,10 @@ fn knob_settings(args: &Args) -> Option<Vec<KnobSetting>> {
 
 /// That `binary` reads every knob `args` asks for (`assert_knob`).
 fn assert_knobs(args: &Args, binary: &Path) {
-    if salts(args).is_some() {
-        assert_knob(binary, SALT_KNOB);
-    }
-    if knees(args).is_some() {
-        assert_knob(binary, KNEE_TIMES_KNOB);
+    for k in knob_settings(args).unwrap_or_default() {
+        for (name, _) in k.env() {
+            assert_knob(binary, name);
+        }
     }
 }
 
@@ -6376,13 +6432,15 @@ fn prelude_child() {
     // copy it makes, cut at the cap and the ceiling.
     let g = r.graph;
     println!(
-        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} knee_times {} knee_words {} salt_permille {} graph_words {} salt_words {} objects {} salt_objects {} built_us {} | sweep {} | steps {}",
+        "prelude-child: elapsed_us {} knee {} v0_words {} ended {} sweep_ns {sweep_ns} steps_ns {steps_ns} knee_times {} knee_words {} ref_stride {} refs {} salt_permille {} graph_words {} salt_words {} objects {} salt_objects {} built_us {} | sweep {} | steps {}",
         r.elapsed.as_micros(),
         r.knee,
         r.break_even_words,
         r.ended.name(),
         plan.knee_times,
         plan.knee_words(),
+        plan.ref_stride,
+        g.refs,
         plan.salt_permille,
         g.words,
         g.salt_words,
@@ -6744,6 +6802,12 @@ fn prelude(cli: &Cli, args: &Args) {
                 assert_eq!(field(l, "knee_times"), asked, "{l}");
             }
         }
+        if let Some(k) = setting.as_ref().and_then(|k| k.stride) {
+            let asked: f64 = k.parse().expect("a stride");
+            for l in &child {
+                assert_eq!(field(l, "ref_stride"), asked, "{l}");
+            }
+        }
         if let Some(s) = setting.as_ref().and_then(|k| k.salt) {
             // The knob reached the bench's own count-up: its plan's share is the one asked.
             let asked: f64 = s.parse().expect("a per mille");
@@ -6824,6 +6888,24 @@ fn prelude(cli: &Cli, args: &Args) {
         println!(
             "| the graph's objects per word | {} |",
             g2_spread(&per_word, 4)
+        );
+        // Slice WS-R1P.8: the references the graph holds, counted as built (its other slots are
+        // null words, not references to `nil`).
+        println!(
+            "| the graph's references per word (its slots linked as built; the pages' stride {}) | {} |",
+            g2_counts(
+                &child
+                    .iter()
+                    .map(|l| field(l, "ref_stride") as u64)
+                    .collect::<Vec<_>>()
+            ),
+            g2_spread(
+                &child
+                    .iter()
+                    .map(|l| field(l, "refs") / field(l, "graph_words"))
+                    .collect::<Vec<_>>(),
+                4
+            )
         );
         println!(
             "| the sweep's copies, ms (derived: each size's medians × {} runs) | {} |",
@@ -7063,11 +7145,12 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
     // A start's count-up: its µs, its knee and its steps.
     type Start = (f64, u64, Steps);
     let multiple = |k: &KnobSetting| k.knee.and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-    let mut groups: Vec<(Option<&str>, Vec<&KnobSetting>)> = Vec::new();
+    type Group<'s> = ((Option<&'s str>, Option<&'s str>), Vec<&'s KnobSetting>);
+    let mut groups: Vec<Group> = Vec::new();
     for k in settings.iter().flatten().filter(|k| k.knee.is_some()) {
-        match groups.iter_mut().find(|g| g.0 == k.salt) {
+        match groups.iter_mut().find(|g| g.0 == (k.salt, k.stride)) {
             Some(g) => g.1.push(k),
-            None => groups.push((k.salt, vec![k])),
+            None => groups.push(((k.salt, k.stride), vec![k])),
         }
     }
     let by_start = |k: &KnobSetting| -> std::collections::BTreeMap<usize, Start> {
@@ -7082,7 +7165,7 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
             .collect()
     };
     let mib_per_ms = |words_per_ms: f64| words_per_ms * 8.0 / f64::from(1u32 << 20);
-    for (salt, group) in &mut groups {
+    for ((salt, stride), group) in &mut groups {
         group.sort_by_key(|k| multiple(k));
         if group.len() < 2 {
             continue;
@@ -7093,7 +7176,10 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
             .flat_map(|m| m.values().flat_map(|v| v.2.iter().map(|s| s.0)))
             .max()
             .unwrap_or(0);
-        let salt_text = salt.map_or(String::new(), |s| format!(", the salt at {s} per mille"));
+        let salt_text = salt.map_or(String::new(), |s| format!(", the salt at {s} per mille"))
+            + &stride.map_or(String::new(), |k| {
+                format!(", the pages' references every {k} slots")
+            });
         for i in 0..group.len() {
             for j in i + 1..group.len() {
                 let (a, b) = (multiple(group[i]), multiple(group[j]));
@@ -7110,8 +7196,9 @@ fn marginal_tables(lines: &[(usize, &str, f64, String)], settings: &[Option<Knob
                     .collect();
                 for (n, ((small, large), m)) in pairs.iter().zip(&results).enumerate() {
                     println!(
-                        "rawmarginal: {a}x-{b}x{} | pair {n} | knee {} | ended {} | rates {} | cost_ms {:.3} | a_knees {} {}",
+                        "rawmarginal: {a}x-{b}x{}{} | pair {n} | knee {} | ended {} | rates {} | cost_ms {:.3} | a_knees {} {}",
                         salt.map_or(String::new(), |s| format!(" salt {s}")),
+                        stride.map_or(String::new(), |k| format!(" stride {k}")),
                         m.knee,
                         m.ended.name(),
                         m.rates
