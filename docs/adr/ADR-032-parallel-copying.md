@@ -449,6 +449,25 @@ more than some ms and prelude is not critical.").
   not made: the V₀ sweep runs alone if its own scratch fits, else nothing runs, and the knee is
   D.6's count (`#memory`). When the budget runs out before the knee's first step, the knee is
   D.6's count too, no longer two.
+  *Amendment 2026-11-14 (the owner's decision D105; slice WS-R1P.7): the mix gains salt.* The
+  owner: "Re 1: my understanding of the reading is that the scrap heap does not match "real heaps"
+  to pick up 15 threads. This is, however, still an observation of this particular machine and
+  should not be over-generalized and "a floor of 8" would likely be a bad idea on another Apple
+  silicon model. My suggestion is to scatter in a significant number of very small objects as
+  "salt" and have a look if that works for Linux and Windows as well." No floor or cap is set and
+  the knee's rule is unchanged. The scratch graph's trees and pages stay as built and a share of
+  its words, `count_up::SALT_PERMILLE` per mille, is salt: pointer objects of 0 to 3 slots
+  (uniform, their slots `nil`), a tree's salt allocated in equal parts after each of its pages and
+  leaves and hung in the free slots of its pages, so that it is live, reached from the trees and
+  scattered in address order, every share building share 0's trees object for object. The share
+  is decided on readings, not a priori (D102's principle): **0 as committed**, the graph as built,
+  until the integrator sets an interim share from the release machine's readings and the owner
+  decides after slice WS-P9.2's on the Linux and Windows machines. A measuring build reads the
+  share at run time (the feature `count-up-salt`, never shipped: `MANYTALK_COUNT_UP_SALT=<per
+  mille>`, 0 to 700, for every plan `CountUpPlan::for_machine` makes), so that each machine reads
+  the same shares without rebuilding; `CountUp::graph` reports the graph as built and its building
+  time. The release machine's readings: `benches/RESULTS.md`, "The count-up's salt on the release
+  machine"; the slice's notes at the end.
 - *Its budget: a few milliseconds.* The count-up stops at 5 ms of wall time (a judgement within the
   owner's "some ms") and takes the last step reached. What fits: the one-thread copy runs at about
   0.31 to 0.40 ms per MB live on all three machines (ADR-025 S3), so a scratch heap of 4 MiB of
@@ -507,7 +526,13 @@ more than some ms and prelude is not critical.").
   a cached reading applied to uncached copies: **that remains a judgement**, which WS-P9.1's and
   WS-P9.2's grids check on rung 10's heaps (question 5).
 - *Nothing is kept between starts*: no per-machine file, no key, no back-off and no busy check. A
-  start on a busy machine may count up short, and the next start counts again. Determinism is
+  start on a busy machine may count up short, and the next start counts again.
+  *Amendment 2026-11-14 (the owner's decision D107; slice WS-R1P.7):* "3: it is ok that a busy
+  machine results in a different tune-in as the machine can well also stay busy. So a CLI override
+  would be a better idea to handle this." A busy start counts up as it finds the machine and
+  nothing counts again during the run; the override is `--gc-threads <n>` (or
+  `MANYTALK_GC_THREADS`), which skips the count-up, and the CLI help and `docs/architecture.md`
+  name it for a start on a busy machine. Determinism is
   untouched, checked against C.3 (a): the knee and V₀ may differ from start to start and the count
   from collection to collection, but every input of where collections fall is an exact count (the
   live words, the words carved, the logical threshold and TLAB size, out of memory in exact words
