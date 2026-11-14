@@ -600,7 +600,9 @@ count in use are made after the comparison's round, never inside a pause (B.4), 
 pool places every copy thread, and stay parked when it loses. Reported by `GcStats` (`probes`,
 `probes_kept`, `probe_in_use`, `last_probe`, `probes_passed`), `gc-log` and `RuntimeDiagnostics
 copyThreads`' twelfth field; nothing persists. The readings: the slice's notes at the end and
-`benches/RESULTS.md`; whether a probe ships is the owner's.
+`benches/RESULTS.md`; whether a probe ships is the owner's. **It does not** (D109, 2026-11-14:
+"I follow your recommendation regading the probe question."): it stays in the measuring build, and
+the release's documents refer to `--gc-threads` for large heaps.
 
 **D.6 The bounds the grid sets.** The count-up counts between a floor and a cap per kind of machine,
 which the grids of WS-P9.1 and WS-P9.2 set (question 5). Until they read: the floor 1, the cap the

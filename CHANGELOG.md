@@ -160,7 +160,8 @@ from 0.1.0 on.
   growth's size, 15 threads no faster on the probe's own collection, a coin toss whose winning side
   is right, and the probe at 128 MiB goes back in every start though 15 threads are 1.35 times
   faster there, deflated by its place in the loop; at 15 workers every keep is real. Rung 11 makes
-  no probe.
+  no probe. The owner's decision D109: the probe is not shipped; it stays in the measuring build,
+  and the release's documents refer to `--gc-threads` for large heaps.
 - `gc_costs`' grids and G.2's rows run on any machine (slice WS-P9.2, Part A; ADR-032 G.1, B.3,
   B.4, D.6; ADR-033 E.5; bench code only): `--g1-workers N` (by default `manytalk`'s own workers,
   the processors less one) and `--gc-grid a,b,…` (the copy threads' grid, by default the release
