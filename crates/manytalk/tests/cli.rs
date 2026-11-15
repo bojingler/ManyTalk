@@ -243,6 +243,18 @@ fn usage_and_unimplemented_commands() {
     let build_help = manytalk(&["help", "build"]);
     assert!(build_help.status.success());
     assert!(stdout(&build_help).contains("--no-sources"));
+    // ADR-032 D.4 (D107, D109; slice WS-H6.1): the binary's help, the Windows build's included,
+    // names `--gc-threads` for a busy machine and for large live heaps, in the general help and in
+    // a command's.
+    let run_help = manytalk(&["help", "run"]);
+    assert!(run_help.status.success());
+    for text in [stdout(&help), stdout(&run_help)] {
+        assert!(text.contains("skips the count-up (D107)"), "{text}");
+        assert!(
+            text.contains("from about half a GiB live, give the cores less one (D109)"),
+            "{text}"
+        );
+    }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
     // layout versions beside it, from `version` and from `--version` alike.
     let version = manytalk(&["version"]);
