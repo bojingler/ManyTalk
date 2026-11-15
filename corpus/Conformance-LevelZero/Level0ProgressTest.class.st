@@ -170,7 +170,7 @@ Level0ProgressTest class >> handshakePeerOf: aFlag ack: anAck [
 
 { #category : #tests }
 Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed [
-	| cell sink stop writer before first taught var runs var rest var from var after elsewhere |
+	| cell sink stop writer before first taught var runs var rest var from var after var unrecovered elsewhere |
 	"§26.1–26.3, §35 item 20 (ADR-028 J.1–J.4, L.5): candidate sends whose segments each read a cell
 	a busy writer keeps incrementing, after the chain's first buffered write: a release validates
 	the read and fails, the segment is recovered by interference and re-executed inline (J.3:
@@ -182,13 +182,15 @@ Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSit
 	of the next 70 recovers no more and opens no segment, each a candidacy the predictor
 	suppressed; and the suppression is the site's, not a zero-overlap or drop lesson of the
 	method's: the same callee sent from another site, pureSends:, still opens segments.
-	The lesson is in force on the worker that learnt it; another worker takes it at its next
-	classification of the callee or from its own next lesson (J.4 item 3: the predictor is advice,
-	shared lazily). The test process moves to a helper's worker when it waits for its attempt, so
-	a worker it ran on before the lesson lasted may let one later candidacy through, the segment
-	recovered and that worker taught (slice WS-K17: 0.4.0's Windows gate, about 2 seeds in 10 000
-	with another session beside it). So the 70 sends are run again, up to 5 runs, until a run opens
-	no segment, and that run carries the assertions."
+	Why the 70 may run again (slice WS-K17; J.4 item 3): the view of a lesson is per worker. The
+	worker that learnt it holds it at once; another takes the workers' shared lesson only at its
+	next classification of the callee or from its own next lesson there (the predictor is advice,
+	shared lazily). The test process moves to a helper's worker when it waits for its attempt, so a
+	worker it ran on before the lesson lasted may let one later candidacy through: a segment that
+	recovers by interference and teaches that worker (0.4.0's Windows gate: about 2 seeds in 10 000
+	with another session beside it). So the 70 sends run again, up to 5 runs, until a run opens no
+	segment; every segment of a run before it recovered by interference, the documented rule's
+	stale worker, and the clean run carries J.4 item 2's assertions."
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	cell := SharedStorage size: 1 initial: 0.
@@ -200,17 +202,21 @@ Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSit
 	taught := RuntimeDiagnostics levelZero.
 	runs := 0.
 	rest := 0.
+	unrecovered := 0.
 	after := taught.
 	[ from := after.
 	  rest := rest + (Level0ProgressTest invalidated: 70 reading: cell writing: sink).
 	  after := RuntimeDiagnostics levelZero.
 	  runs := runs + 1.
+	  unrecovered := unrecovered + ((self delta: #segments from: from to: after)
+		- (self delta: #recoveredByInterference from: from to: after)) abs.
 	  runs < 5 and: [ (self delta: #segments from: from to: after) > 0 ] ] whileTrue.
 	stop at: 1 put: 1.
 	self assert: #stopped equals: writer observation value.
 	self assert: 30 + (70 * runs) equals: first + rest.
 	self assert: 70 equals: (sink at: 1).
 	self assert: (self delta: #recoveredByInterference from: before to: taught) >= 1.
+	self assert: 0 equals: unrecovered.
 	self assert: 0 equals: (self delta: #recoveredByInterference from: from to: after).
 	self assert: 0 equals: (self delta: #segments from: from to: after).
 	self assert: (self delta: #suppressed from: from to: after) >= 70.
