@@ -78,13 +78,16 @@ at the end of the round "the levers' follow-ups", ADR-027 E (a) as the owner's d
 chose it; the fifth at M9's close, ManyTalk 0.3.0, version `0.3.0`, ADR-028 P.1 as the owner's
 decisions D74, item 9, and D76 took it):
 
-1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9; ADR-021 J.1, ADR-022
-   K.4, ADR-028 N.4) passes on the release candidate with every step green: the stage-6 conformance
-   gate over both executors, since M8 the stage-7 gate on its results (step 1b), since M9 the
-   stage-8 gate on both (step 1c), the bootstrap fixpoint, the staged-conformance statement under
-   both executors without the flag and under `--level0` and `--level0=broad`, the browser checks,
-   the §34.4 baseline measured on that candidate, the README quickstart from a fresh clone,
-   `scripts/check.sh`, the version and the archive. The stage-7 gate, `scripts/stage7-gate.sh`
+1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2; ADR-021
+   J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4) passes on the release candidate with every step
+   green: the stage-6 conformance gate over both executors, since M8 the stage-7 gate on its results
+   (step 1b), since M9 the stage-8 gate on both (step 1c), since 0.4.0 the collector's correctness
+   checks at the machine's copy-thread counts (step 1d: the heap's tests at every count, the suite
+   under both executors at every count, GC stress, the aligned comparison against the oracle, C.3's
+   determinism test and an oversubscription soak), the bootstrap fixpoint, the staged-conformance
+   statement under both executors without the flag and under `--level0` and `--level0=broad`, the
+   browser checks, the §34.4 baseline measured on that candidate, the README quickstart from a
+   fresh clone, `scripts/check.sh`, the version and the archive. The stage-7 gate, `scripts/stage7-gate.sh`
    (ADR-022 K.4; slice WS-D8.2), runs every row of stages 1 to 6 with the flag off, the suite and
    `Conformance-LevelZero` with `--level0` under both executors, and `tools/level0_diff.py`, which
    fails when a test's outcome or failure message under the flag differs from the reference
@@ -99,7 +102,7 @@ decisions D74, item 9, and D76 took it):
    `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the measuring lock
    `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on a quiet
    machine, step 5's rerun since M9 unbracketed (`--brackets off`; ADR-028 M row 4d); a rehearsal
-   runs `--seeds 100`, and `--dry-run` lists the twelve steps with their commands and limits
+   runs `--seeds 100`, and `--dry-run` lists the thirteen steps with their commands and limits
    (`docs/conformance.md`, "The release gate"). Between releases `scripts/check.sh` and the stage
    gates are what every merge keeps green.
 

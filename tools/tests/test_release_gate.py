@@ -1,14 +1,16 @@
 """Tests for scripts/release-gate.sh, the release gate as one command (ADR-021 J.1; WS-D7.1 laid
-down the frame, WS-D7.2 completed it; WS-D8.2 extended it for M8's release, ADR-022 K.4 and M, and
-WS-D9.3 for M9's, ADR-028 N.4), as test_stage6_gate.py tests the stage-6 gate: the script parses
-and answers --help; a dry run lists the twelve steps of J.1, K.4 and N.4 — step 1b the stage-7 gate
-after the stage-6 gate, reading its results, and step 1c the stage-8 gate after both, reading
-theirs —, every one with its real command and its limit, and runs nothing; --with-benches,
---no-browser and --no-build change what J.1 says they change; step 3 runs the statement without
-the flag and under either form; step 8 expects the release's version, 0.3.0 (D76), of Cargo.toml, the binary
-and the CHANGELOG, which its shell checks against stand-ins; the browser step's flag list follows
-D37 with WS-E9.0's four legs and WS-E9.2's two, and a leg tools/browser_check.py does not offer yet
-is listed as not built yet; the statement's filter selects the statement's tests, which the corpus
+down the frame, WS-D7.2 completed it; WS-D8.2 extended it for M8's release, ADR-022 K.4 and M,
+WS-D9.3 for M9's, ADR-028 N.4, and WS-H6.2 for the collector's, ADR-032 G.4), as
+test_stage6_gate.py tests the stage-6 gate: the script parses and answers --help; a dry run lists
+the thirteen steps of J.1, K.4, N.4 and G.4 — step 1b the stage-7 gate after the stage-6 gate,
+reading its results, step 1c the stage-8 gate after both, reading theirs, and step 1d the
+collector's checks after them, at the machine's counts —, every one with its real command and its
+limit, and runs nothing; --with-benches, --no-browser and --no-build change what J.1 says they
+change; step 3 runs the statement without the flag and under either form; step 1d's selections
+are the stage-6 gate's; step 8 expects the release's version, 0.4.0 (D94), of Cargo.toml, the
+binary and the CHANGELOG, which its shell checks against stand-ins; the browser step's flag list
+follows D37 with WS-E9.0's four legs and WS-E9.2's two, and a leg tools/browser_check.py does not
+offer yet is listed as not built yet; the statement's filter selects the statement's tests, which the corpus
 defines; and the session token never reaches a log — tools/browser_legs.py, step 4's driver, run
 against a stand-in server and a stand-in browser check that both print the URL, shows neither the
 URL nor the token in its output, its saved summaries or the server's log, every ``token=…``
@@ -34,6 +36,7 @@ from pathlib import Path
 from helpers import BASH, REPO, run_step_harness
 
 import browser_legs
+import gc_checks
 import machine
 import proctree
 import conformance_sync
@@ -45,9 +48,10 @@ STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
 # --workers —, by their names in tools/browser_check.py.
 FLAGS = ["", "--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
          "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"]
-# The steps in their order: J.1's ten with K.4's 1b and N.4's 1c.
-STEPS = ["0", "1", "1b", "1c", "2", "3", "4", "5", "6", "7", "8", "9"]
-RELEASE_VERSION = "0.3.0"
+# The steps in their order: J.1's ten with K.4's 1b, N.4's 1c and ADR-032 G.4's 1d.
+STEPS = ["0", "1", "1b", "1c", "1d", "2", "3", "4", "5", "6", "7", "8", "9"]
+RELEASE_VERSION = "0.4.0"
+STAGE6 = REPO / "scripts" / "stage6-gate.sh"
 
 
 @functools.cache
@@ -81,10 +85,23 @@ def threads_passed() -> str:
     return "" if count is None else f" --test-threads {count}"
 
 
+def filters_of(array: str, path: Path = SCRIPT) -> list[str]:
+    """The ``--filter`` values of the bash array ``array=( ... )`` in a gate script (as
+    test_stage7_gate.py reads them)."""
+    match = re.search(rf"^{array}=\((.*?)\)$", path.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    if match is None:
+        raise AssertionError(f"no {array}=( ... ) in {path}")
+    words = shlex.split(match.group(1), comments=True)
+    values = [b for a, b in zip(words, words[1:]) if a == "--filter"]
+    if len(values) * 2 != len(words):
+        raise AssertionError(f"{array} holds something besides --filter pairs: {words}")
+    return values
+
+
 def listed_steps(stdout: str) -> dict[str, list[tuple[str, str]]]:
     steps: dict[str, list[tuple[str, str]]] = {}
     for line in stdout.splitlines():
-        match = re.match(r"^step (\d+[bc]?)\s+(\S+)\s+(.*)$", line)
+        match = re.match(r"^step (\d+[bcd]?)\s+(\S+)\s+(.*)$", line)
         if match:
             steps.setdefault(match.group(1), []).append((match.group(2), match.group(3)))
     return steps
@@ -109,9 +126,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertIn(flag, result.stdout)
         for part in ("ADR-021 J.1", "ADR-022 K.4", "tools/browser_legs.py", "tools/baseline_check.py",
                      "scripts/quickstart-check.sh", "scripts/package.sh --out DIR/package --no-build", "token=… redacted",
-                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D76",
+                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D94",
                      "scripts/stage8-gate.sh --seeds N --out", "--skip-stage7 --stage7-out DIR/stage7", "ADR-028 N.4",
-                     "--brackets off", "--level0=broad", "level0-trace"):
+                     "--brackets off", "--level0=broad", "level0-trace", "ADR-032 G.4", "tools/gc_checks.py",
+                     "copier-oracle,gc-log", "target/oracle/release", "MT_COPY_COUNTS"):
             self.assertIn(part, result.stdout)
         for number in STEPS:
             self.assertRegex(result.stdout, rf"(?m)^\s*{number}\. ")
@@ -128,13 +146,19 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         steps = listed_steps(result.stdout)
         self.assertEqual(list(steps), STEPS, result.stdout)
-        self.assertEqual(sum(len(v) for v in steps.values()), 21)
+        counts = gc_checks.counts_of(machine.facts())
+        # Step 1d's parts: the heap's tests, a suite per executor and count, GC stress under both,
+        # the two aligned comparisons, the two determinism tests and the soak.
+        self.assertEqual(len(steps["1d"]), 8 + 2 * len(counts.copies))
+        self.assertEqual(sum(len(v) for v in steps.values()), 22 + 8 + 2 * len(counts.copies))
         image = f"{out}/kernel.mtimage"
         threads = threads_passed()
         expected = {
             ("0", "build-release"): (3600, "cargo build --release -p manytalk"),
             ("0", "build-fi"): (3600, "cargo build --release --features fault-injection -p manytalk --target-dir target/fi"),
             ("0", "build-trace"): (3600, "cargo build --release --features level0-trace -p manytalk --target-dir target/l0t"),
+            ("0", "build-oracle"): (3600, "cargo build --release --features copier-oracle,gc-log -p manytalk "
+                                          "--target-dir target/oracle"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
             ("1", "stage6-gate"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
                                                   f"{threads} --dry-run"),
@@ -171,6 +195,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
         for (number, name), (limit, command) in expected.items():
             with self.subTest(step=number, name=name):
                 self.assertEqual(command_of(steps, number, name), (limit, command))
+        self.assertEqual(set(expected) | {("1d", name) for name, _ in steps["1d"]},
+                         {(number, name) for number, parts in steps.items() for name, _ in parts})
         self.assertIn("nothing run", result.stdout)
         # A leg tools/browser_check.py does not offer yet is listed as not built yet (--inspect was, until WS-E8.3).
         offered = set(subprocess.run([sys.executable, "-B", str(REPO / "tools" / "browser_legs.py"), "--offered"],
@@ -239,6 +265,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertNotIn("build-release", result.stdout)
         self.assertNotIn("build-fi", result.stdout)
         self.assertNotIn("build-trace", result.stdout)
+        self.assertNotIn("build-oracle", result.stdout)
 
     def test_step_1b_runs_the_stage7_gate_on_step_1s_results(self):
         # ADR-022 K.4: step 1b after step 1, without its own stage-6 gate, reading step 1's directory.
@@ -262,8 +289,71 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertIn("--no-build --skip-stage7 --stage7-out", command)
         self.assertRegex(command, r"--out (\S+)/stage8 .*--stage7-out \1/stage7 --stage6-out \1/stage6")
 
+    def test_step_1d_runs_g4s_checks_at_the_machines_counts(self):
+        # ADR-032 G.4 (slice WS-H6.2): after steps 1 to 1c and before step 2, at the machine's
+        # counts as tools/gc_checks.py reads them (1, 4, 8, 15 on the release machine), each part
+        # with its limit; the oracle build of step 0 for the comparisons, the soak's seeds the
+        # stage gates' N up to 100.
+        text = script_text()
+        self.assertLess(text.index("run_step 1c stage8-gate"), text.index("run_step 1d gc-heap-tests"))
+        self.assertLess(text.index("run_step 1d gc-oversubscribed"), text.index("run_step 2 fixpoint"))
+        self.assertLess(text.index("run_step 0 build-oracle"), text.index("run_step 0 image"))
+        result, out, _ = dry_run("--seeds", "7")
+        steps = listed_steps(result.stdout)
+        counts = gc_checks.counts_of(machine.facts())
+        listed = ",".join(str(n) for n in counts.copies)
+        image = f"{out}/kernel.mtimage"
+        release, oracle = "./target/release/manytalk", "./target/oracle/release/manytalk"
+        self.assertEqual(command_of(steps, "1d", "gc-heap-tests"),
+                         (1800, f"python3 -B tools/gc_checks.py heap-tests --counts {listed}{threads_passed()}"))
+        for count in counts.copies:
+            with self.subTest(count=count):
+                self.assertEqual(command_of(steps, "1d", f"gc-suite-reference-{count}"),
+                                 (900, f"env MANYTALK_GC_EAGER=1 {release} test --image {image} --gc-threads {count}"))
+                self.assertEqual(command_of(steps, "1d", f"gc-suite-parallel-{count}"),
+                                 (900, f"env MANYTALK_GC_EAGER=1 {release} test --image {image} --parallel "
+                                       f"--gc-threads {count}"))
+        for executor, flag in (("reference", ""), ("parallel", " --parallel")):
+            self.assertEqual(command_of(steps, "1d", f"gc-stress-{executor}"),
+                             (1200, f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image {image}"
+                                    f"{flag} --gc-threads {counts.cores_less_one}"))
+        for program in ("suite", "fixpoint"):
+            limit, command = command_of(steps, "1d", f"gc-aligned-{program}")
+            self.assertEqual(limit, 1800)
+            self.assertTrue(command.startswith(f"python3 -B tools/gc_checks.py aligned --manytalk {oracle} --image "
+                                               f"{image} --out {out}/gc/aligned --counts {listed} --program {program}"),
+                            command)
+        self.assertIn("--exclude Web-Tools.ToolSessionTest", command_of(steps, "1d", "gc-aligned-suite")[1])
+        interleavings = " ".join(f"--filter {value}" for value in filters_of("interleaving_filters", STAGE6))
+        for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 16M")):
+            self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}"),
+                             (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image {image} "
+                                    f"--out {out}/gc/determinism-{setting} --threads {counts.cores_less_one} "
+                                    f"--seeds 1..300 {option} -- {interleavings}"))
+        limit, command = command_of(steps, "1d", "gc-oversubscribed")
+        self.assertEqual(limit, 1800 + 12 * 7)
+        self.assertTrue(command.startswith(f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image "
+                                           f"{image} --parallel --gc-threads {counts.oversubscribed} --seeds 1..7 "
+                                           f"--test-budget 100 --filter Conformance- "), command)
+        self.assertGreater(counts.oversubscribed, machine.facts().logical)
+        _, command = command_of(listed_steps(dry_run("--seeds", "1000", "--no-build")[0].stdout), "1d",
+                                "gc-oversubscribed")
+        self.assertIn(" --seeds 1..100 ", command)
+        # The test threads of the stage gates reach the heap's tests.
+        _, command = command_of(listed_steps(dry_run("--seeds", "3", "--test-threads", "5")[0].stdout), "1d",
+                                "gc-heap-tests")
+        self.assertTrue(command.endswith(" --test-threads 5"), command)
+        # Should the counts not be read, the step fails with the tool's own answer.
+        self.assertIn('run_step 1d gc-counts 60 bash -c "$gc_counts_sh"', text)
+
+    def test_step_1ds_selections_are_the_stage6_gates(self):
+        # The determinism test's interleaving rows and the soak's selection, verbatim.
+        self.assertEqual(filters_of("gc_interleaving_filters"), filters_of("interleaving_filters", STAGE6))
+        self.assertEqual(filters_of("gc_soak_filters"), filters_of("soak_filters", STAGE6))
+
     def test_step_8_expects_the_release_version_of_cargo_the_binary_and_the_changelog(self):
-        # D76: 0.3.0, M9's release (ADR-028 P.1); the shell checks all three, in a scratch tree.
+        # D94: 0.4.0, the collector's release (ADR-032 H, question 11); the shell checks all three,
+        # in a scratch tree.
         self.assertIn(f"release_version={RELEASE_VERSION}", script_text())
         program = re.search(r"^version_sh='\n(.*?)\n'$", script_text(), re.MULTILINE | re.DOTALL).group(1)
         with tempfile.TemporaryDirectory() as tmp:
@@ -278,21 +368,21 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 argv = [BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION]
                 return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root)
 
-            good = "manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 9)"
-            result = attempt("0.3.0", good, "## [0.3.0] - 2026-11-15")
+            good = "manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 9)"
+            result = attempt("0.4.0", good, "## [0.4.0] - 2026-11-15")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for part in ("workspace version 0.3.0 in Cargo.toml is the release version", "version line matches 0.3.0",
-                         "CHANGELOG.md has ## [0.3.0]"):
+            for part in ("workspace version 0.4.0 in Cargo.toml is the release version", "version line matches 0.4.0",
+                         "CHANGELOG.md has ## [0.4.0]"):
                 self.assertIn(part, result.stdout)
-            result = attempt("0.1.0", good, "## [0.3.0] - 2026-11-15")
+            result = attempt("0.1.0", good, "## [0.4.0] - 2026-11-15")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.3.0", result.stderr)
-            result = attempt("0.3.0", "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)", "## [0.3.0]")
+            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.4.0", result.stderr)
+            result = attempt("0.4.0", "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)", "## [0.4.0]")
             self.assertEqual(result.returncode, 1)
             self.assertIn("the version line is not", result.stderr)
-            result = attempt("0.3.0", good, "## [0.1.0] - 2026-10-28")
+            result = attempt("0.4.0", good, "## [0.3.0] - 2026-11-09")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("CHANGELOG.md has no ## [0.3.0] heading", result.stderr)
+            self.assertIn("CHANGELOG.md has no ## [0.4.0] heading", result.stderr)
 
     def test_no_browser_skips_step_4(self):
         result, _, _ = dry_run("--no-browser")
@@ -329,7 +419,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 18)
         self.assertEqual(sorted({number for number, _, _ in calls}, key=STEPS.index), STEPS)
         for number, name, limit in calls:
-            self.assertRegex(number, r"^[0-9][bc]?$", name)
+            self.assertRegex(number, r"^[0-9][bcd]?$", name)
             self.assertTrue(re.match(r"^[0-9]+$", limit) or limit.startswith("$(("), f"{name}: {limit}")
 
     def test_the_statement_filter_selects_the_statements_tests(self):
@@ -360,9 +450,13 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "none disagreeing with the oracle",
             "    level0_diff: DISAGREEMENT P.C>>testX: the oracle passed (results.json), under the flag failed: boom (x.json)",
             "fixpoint: 5953 methods, 6672 blocks, 0 differences",
-            "workspace version 0.3.0 in Cargo.toml is the release version (ADR-028 P.1, D76)",
-            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.3.0 (the round sets it, ADR-028 P.1)",
-            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; ADR-028 P.1)",
+            "workspace version 0.4.0 in Cargo.toml is the release version (ADR-032 H, D94)",
+            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.4.0 (the round sets it, ADR-032 H)",
+            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; ADR-032 H)",
+            "gc_checks: passed: cargo test -p mt-heap at 1,4,8,15 copy threads (MT_COPY_COUNTS): 120 passed, 0 failed, "
+            "0 ignored in 3 test binaries",
+            "gc_checks: suite-threads-15: equal to the oracle over 958 collections (1575052054 words copied) of its 958",
+            "gc_checks: FAILED: C.3's determinism test over seeds 1..300 under --heap-fixed 16M: 1 problem(s)",
             "browser leg --edit: FAILED: edit.complete is false",
             "browser checks: 5 of 7 legs passed; failed: --edit, --inspect",
             "browser checks: 7 throw-away server(s), 7 stopped by a stop line with exit status 0",

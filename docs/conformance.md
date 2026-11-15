@@ -65,6 +65,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/baseline_check.py [RESULTS.md] [--with-benches] [--this-machine MODEL:P:E]` | The release gate's step 5 (ADR-021 E.6, J.1): the §34.4 baseline section of `crates/mt-conformance/benches/RESULTS.md` complete under its contract and measured on an ancestor of `HEAD` with nothing measured changed since, else "re-measure"; the two ratified numbers and the owner's target as checks; the machine they bind, the section's `**Machine:**` paragraph against the machine the tool runs on (D39, slice WS-D8.1); `--with-benches` reruns the regression rows on a quiet machine under the measuring lock, verdicts on the release machine and data elsewhere ("The baseline check" below) |
 | `python3 tools/quickstart_check.py lines\|run [--root DIR] README.md` | The half of `scripts/quickstart-check.sh` that reads README.md's quickstart block and runs it line by line, the serve line's interaction replaced (ADR-021 G.5; "The quickstart check" below) |
 | `python3 tools/browser_legs.py --manytalk BIN --image IMAGE --out DIR -- FLAG...` | The release gate's step 4 (ADR-021 D.9, J.1): every leg of `tools/browser_check.py` against one throw-away server whose session token never reaches a log, each leg's verdict read from its summary, a flag the check does not offer yet "not built yet"; `--offered` lists the flags it offers ("The release gate" below) |
+| `python3 tools/gc_checks.py counts\|heap-tests\|aligned\|determinism …` | The release gate's step 1d (ADR-032 G.4; slice WS-H6.2): the machine's copy-thread counts, `cargo test -p mt-heap` at them (`MT_COPY_COUNTS`), the aligned comparison of the oracle build's `Copier` against the parallel copy at every count, collection by collection, and C.3's determinism test seed by seed ("The collector's checks" below) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
 `--corpus`, `--matrix` and `--coverage` override the repository paths; the tests use them.
@@ -3528,12 +3529,15 @@ WS-H3.1 step 8 expected 0.2.1, the platform levers' release (ADR-026 D (a), D62)
 WS-H4.1 0.2.2, the levers' follow-ups' release (ADR-027 E (a), D69); for M9's release slice WS-D9.3
 added ADR-028 N.4's step 1c (the stage-8 gate on the results of steps 1 and 1b), step 0's recorder
 build, step 3's legs under `--level0=broad` and step 5's unbracketed rerun, and since slice WS-H5.3
-step 8 expects 0.3.0 (ADR-028 P.1, D76) — twelve steps:
+step 8 expected 0.3.0 (ADR-028 P.1, D76); for the collector's release, 0.4.0, slice WS-H6.2 added
+ADR-032 G.4's step 1d (the collector's correctness checks at the machine's counts, "The collector's
+checks" below) and step 0's oracle build, and step 8 expects 0.4.0 (ADR-032 H, the owner's decision
+D94, question 11) — thirteen steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
 scripts/release-gate.sh --seeds 100 --out DIR              # a rehearsal: every step, the stage gates as dry runs
-scripts/release-gate.sh --dry-run                          # list the twelve steps with their commands and limits; run nothing
+scripts/release-gate.sh --dry-run                          # list the thirteen steps with their commands and limits; run nothing
 ```
 
 `[--seeds N] [--out DIR] [--dry-run] [--no-build]`
@@ -3541,7 +3545,8 @@ scripts/release-gate.sh --dry-run                          # list the twelve ste
 1000), the output directory (default `build/release-gate`) holds the fresh image, the stage-6 gate's
 directory, the results files, the browser checks' screenshots and summaries, the archive and one log
 per step, `--dry-run` lists the steps with their commands and limits and runs nothing, `--no-build`
-uses the binaries in `target/release`, `target/fi/release` and `target/l0t/release` as they are,
+uses the binaries in `target/release`, `target/fi/release`, `target/l0t/release` and
+`target/oracle/release` as they are,
 `--no-browser` skips step 4 and reports it "skipped", `--with-benches` makes step 5 rerun the
 regression rows on a quiet machine under the measuring lock (`$MT_MEASURING_LOCK`), unbracketed.
 Each step runs in a process group of its own under a wall-clock limit, stopped whole when the limit
@@ -3583,17 +3588,18 @@ run should take about 4 to 4.5 hours (ADR-024 "Implementation notes of slice N2.
 
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
-| 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi` and with `--features level0-trace` into `target/l0t` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries — the recorder's, never shipped, for step 1c's trace check (ADR-028 K.2) — and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
+| 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi`, with `--features level0-trace` into `target/l0t` and with `--features copier-oracle,gc-log` into `target/oracle` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries — the recorder's, never shipped, for step 1c's trace check (ADR-028 K.2), and since slice WS-H6.2 the oracle's, never shipped, `Copier` beside the parallel copy with a record per collection, for step 1d's comparisons (ADR-032 A.2) — and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
 | 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
 | 1b | `scripts/stage7-gate.sh --seeds N --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` | restricted Level 0 (ADR-022 K.4, slice WS-D8.2): the suite and the stage-6 soak's selection under `--level0` on both executors, the two stage-7 rows, the differential check against step 1's runs without the flag, the exit tests and the model check of the slot protocol ("The stage-7 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-022 G.5 remove the flag, the step goes with it (A.4) | 3600 + 18·N s |
 | 1c | `scripts/stage8-gate.sh --seeds N --out DIR/stage8 --no-build --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6` | broader Level 0 (ADR-028 N.4, slice WS-D9.3): the suite and the stage-6 soak's selection under `--level0=broad` on both executors, the eight stage-8 rows, the differential check against step 1's runs without the flag, the recorder's trace check, the exit tests and the model check of the chain's protocol, every row of stages 1 to 8 over the files of steps 1 to 1c ("The stage-8 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-028 L.5 remove `broad`, the step goes with it (A.5) | 3600 + 18·N s |
+| 1d | `python3 tools/gc_checks.py heap-tests`, `manytalk test --gc-threads K` under both executors per count K, the same under `MANYTALK_GC_STRESS=2000`, `tools/gc_checks.py aligned` over the suite and the fixpoint, `tools/gc_checks.py determinism` under the heap rule and `--heap-fixed 16M`, and the oversubscription soak, at the machine's counts (`tools/gc_checks.py counts`) | the collector's correctness checks (ADR-032 G.4, slice WS-H6.2) that steps 1 to 1c and 7 do not run: `cargo test -p mt-heap` at every count, the image suite under both executors at every count, GC stress at the cores less one, the aligned comparison against the oracle, C.3's determinism test, and an oversubscription soak with more copy threads than the machine has logical processors ("The collector's checks" below) | 1800 s the heap's tests, the comparisons and each determinism test, 900 s each suite, 1200 s each stress, 1800 + 12·min(N, 100) s the soak |
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
 | 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4) and the statement's rows against the matrix (above) | 600 s each |
 | 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), and since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | the release's version, `0.3.0` (ADR-028 P.1, the owner's decisions D74, item 9, and D76; `0.2.2` before it, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.3.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.2.2]` heading — failing until the round sets the version (slice WS-H4.1) and cuts the section (ADR-021 G.6; ADR-027 E (a)), as J.1 intends | 60 s |
+| 8 | the release's version, `0.4.0` (ADR-032 H, the owner's decision D94, question 11; `0.3.0` before it, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.4.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.4.0]` heading — failing until the round sets the version (slice WS-H6.1) and cuts the section (ADR-021 G.6; ADR-032 H), as J.1 intends | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`; the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -3618,6 +3624,83 @@ section of the summary (`two_tabs` for `--two-tabs`) has `ok` true and, where it
 fixpoint was unbuilt (`--inspect` was, until WS-E8.3 merged). After its leg each server gets a
 `stop` line and, should it not end within 10 s, its process group a TERM and a KILL; a TERM to the
 driver — the gate's limit — stops the running leg and its server first.
+
+### The collector's checks (step 1d)
+
+ADR-032 G.4 names the release gate's correctness checks of the parallel copy; step 1d (slice
+WS-H6.2) runs those that the stage gates (steps 1 to 1c) and `scripts/check.sh` (step 7) do not.
+**The counts are the machine's**, never a constant: `tools/gc_checks.py counts` reads
+`tools/machine.py`'s facts and answers the copy-thread counts — 1, 4, 8, the cores less one and,
+where that is more, the logical processors less one —, the cores less one and twice the logical
+processors: `1,4,8,15 15 32` on the release machine (16 cores of one thread each), `1,4,8,63,127 63
+256` on the owner's Windows machine (64 cores, 128 logical processors). Every part that names a
+copy count runs with `MANYTALK_GC_EAGER=1`, the session's test knob that creates the copy threads
+with the heap: below 32 MiB live they are otherwise not made, and the image's heap lies below it.
+Each part is a step of its own in the summary, under its own limit, with its log, wall time and
+peak; the lines `tools/gc_checks.py` prints, `gc_checks: …`, are repeated there.
+
+| G.4's check | Where it runs |
+|---|---|
+| `cargo test -p mt-heap` at 1, 4, 8 and 15, and 63 and 127 on the owner's machines | `gc-heap-tests`: `tools/gc_checks.py heap-tests --counts …`, `cargo test -p mt-heap` with `MT_COPY_COUNTS` set to the counts and the stage gates' test threads — the copy against its oracle (`copy_tests`) and `tests/properties.rs`' `at_every_count` at every count, the other tests once —, in the test profile with its debug assertions, as G.4 names it (step 7 runs the same at 1, 4, 8 and 15) |
+| the image suite under both executors at those counts | `gc-suite-reference-K` and `gc-suite-parallel-K`: `manytalk test --gc-threads K`, the parallel executor at its default workers, whose stopped workers take the seats before any copy thread |
+| GC stress at the cores less one | `gc-stress-reference` and `gc-stress-parallel`: the suite under `MANYTALK_GC_STRESS=2000` at `--gc-threads` the cores less one |
+| the aligned comparison against the oracle | `gc-aligned-suite` and `gc-aligned-fixpoint`: `tools/gc_checks.py aligned`, below |
+| C.3's determinism test, under the rule and under `--heap-fixed` | `gc-determinism-rule` and `gc-determinism-fixed`: `tools/gc_checks.py determinism`, below |
+| the restore test | inside `gc-heap-tests`: `restore_at_a_different_base_is_identical_up_to_relocation` of `tests/properties.rs`, its save and its relocation at one thread, at every count of its heap's collections; and step 7 |
+| the model check of the job slot, the seats and the phases' end | step 7: `scripts/check.sh`'s `cargo test` runs `crates/mt-conformance/tests/copy_model.rs` whole, no bound left out |
+| an oversubscription soak with more copy threads than cores | `gc-oversubscribed`: the stage-6 soak's selection under the parallel executor over seeds 1..min(N, 100) at `--test-budget 100`, under `MANYTALK_GC_STRESS=2000`, at `--gc-threads` twice the logical processors — 32 copy threads on the release machine's 16 processors, 256 on the owner's 128 —, so that copy threads holding work are preempted in every phase |
+| the stage gates 6 to 8 at 1 000 seeds on both machines | steps 1, 1b and 1c at the gate's 1 000 seeds |
+| an independent review of the copy and its termination | before WS-R1P.1 merged (ADR-032's notes of slice WS-R1P.1); no step |
+
+**The aligned comparison** (`tools/gc_checks.py aligned`; A.2): the oracle build of step 0
+(`target/oracle`, `copier-oracle` and `gc-log`, never shipped) runs the program twice with `Copier`
+(`MANYTALK_GC_THREADS=0`) and once with the parallel copy at each count, every run at once, under
+the reference executor and `MANYTALK_GC_STRESS=10000`. Each collection's record is compared: its
+cause, the words the mutators carved since the last one (the first one's left out: they start at
+the load's top, which the oracle's own copy lays out), the words it copied, and the weak slots,
+ephemerons and Symbols it cleared. Every run must pass, the oracle must repeat every one of its
+collections, and every count must give the oracle's collections, their number included. The
+programs are the fixpoint over the corpus and the image suite at seed 1 **less the tests whose
+allocation depends on time**: with them the oracle's two runs and the counts' parted from run to run
+at collections 501 and 957 of about 1 150 on the release machine — where slices WS-R1P.1 and
+WS-R1P.2 compared up to the parting —, and two runs of the oracle could agree by chance where a
+count's did not. Left out (`--exclude`): the three tests that time themselves by the wall clock less
+the collections' pauses —
+`MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime`,
+`ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength` and
+`BorrowTest>>testTenThousandRangeRegistrationsAreQuick` — and the classes `HttpServerTest` and
+`ToolSessionTest`, which serve over sockets and drive the web tools' sessions in real time.
+`manytalk test` selects by substring and excludes nothing, so the tool selects every other test
+class of the corpus by `--filter Package.Class>>`, and the other tests of a class with an excluded
+one by name;
+an exclusion the corpus no longer defines is an error, so a rename is noticed. Should a new test
+make the oracle's runs part again, the step says so — "the oracle does not repeat itself" — and
+names the collection: a test to leave out, not a finding about the copy.
+
+**The determinism test** (`tools/gc_checks.py determinism`; C.3): the stage gates' interleaving rows
+over reference seeds 1..300 (the stage-6 gate's `interleaving_filters`), each seed a process of its
+own with a gc-log and a results file, four times: at one copy thread twice, at the cores less one
+and under the count-up, half the logical processors' processes at once. Every seed must repeat
+itself at one thread, and give at the cores less one and under the count-up the same collections
+(cause, carved, copied, weak, ephemerons, Symbols) and the same results, checkpoint traces included.
+It runs under the heap rule with `MANYTALK_GC_STRESS=1000` (at the default ceiling no collection
+falls in those runs, slice WS-R1P.3) and under `--heap-fixed 16M`.
+
+**Slice WS-H6.2's rehearsals** (2026-11-15, untimed: data; the step alone, through the gate's own
+step runner with step 0's release and oracle builds and image, `--seeds 100`). Every part passed on
+both machines. On the release machine (10:55 to 11:08, under the measuring lock) the step took
+775 s: the heap's tests 28 s (133 passed, 1 ignored), each suite 27 to 29 s, GC stress 32 and 33 s,
+the aligned comparison of the suite 27 s — the oracle repeating all 947 collections and every count
+copying the same 1 556 869 529 words in them — and of the fixpoint 99 s (2 902 collections,
+5 824 916 360 words), the determinism test 52 s under the rule (300 seeds, 13 976 collections and
+18 900 traces at one thread) and 25 s under the fixed heap (600 collections), and the soak 255 s
+(seeds 1..100 at 32 copy threads, 903 passed, 130 skipped). On the owner's Windows machine (a clone
+of the branch from a bundle, detached through WMI, 10:39 to 11:05; 47 test threads) the step took
+1 484 s: the heap's tests 27 s (139 passed at 1, 4, 8, 63 and 127, 1 ignored), each suite 32 to
+34 s, GC stress 47 s each, the aligned comparisons 49 and 173 s — the same collections and words as
+on the release machine at every count —, the determinism tests 39 and 18 s with the same counts, and
+the soak 755 s at 256 copy threads. At 63 and 127 a collection was now and then copied by one or two
+threads fewer than offered, a seat not taken in time, as slice WS-R1P.2 read.
 
 ### The baseline check
 
@@ -3755,12 +3838,16 @@ takes the bundle the owner's machine clones from (D52); the scratch directory is
 ### What `test_release_gate.py` checks
 
 `tools/tests/test_release_gate.py` checks, with every run of `scripts/check.sh`, that the gate
-parses and answers `--help`; that a dry run lists the twelve steps, every one with its real command
-and its limit, and creates nothing; that `--with-benches`, `--no-browser` and `--no-build` change
-what J.1 says; that step 1b follows step 1 and reads its directory, step 1c follows step 1b and
-reads both directories (slice WS-D9.3), and step 3 runs the statement without the flag and under
-either form; that step 8's shell, run against a stand-in binary, `Cargo.toml` and
-`CHANGELOG.md` in a scratch tree, passes on `0.3.0` everywhere and fails on each of the three wrong;
+parses and answers `--help`; that a dry run lists the thirteen steps, every one with its real
+command and its limit, and creates nothing; that `--with-benches`, `--no-browser` and `--no-build`
+change what J.1 says; that step 1b follows step 1 and reads its directory, step 1c follows step 1b
+and reads both directories (slice WS-D9.3), and step 3 runs the statement without the flag and under
+either form; that step 1d follows step 1c with every part at the machine's counts as
+`tools/gc_checks.py counts` reads them, its oracle built in step 0, the stage gates' test threads
+reaching its `cargo test`, its selections the stage-6 gate's verbatim and its soak's seeds N up to
+100 (slice WS-H6.2; `tools/tests/test_gc_checks.py` checks the tool); that step 8's shell, run
+against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.4.0`
+everywhere and fails on each of the three wrong;
 that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does not
 offer is listed as not built yet; that no stub or guard is left; that the statement's filter selects
 the statement's tests; and that the session token never reaches a log — step 4's driver, run against

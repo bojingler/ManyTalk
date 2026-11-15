@@ -3010,3 +3010,81 @@ source paths), prints `manytalk 0.4.0 (image format 1, bytecode 2, runtime layou
 image it builds, byte-identical twice, SHA-256
 018ae522d36fc508657b8dcb8cbfd34e9c806450700fed4ed5f5f6d7f629a297 (corpus hash 6c473973…). After
 842455b1 the tree changed by these notes alone.
+
+## Implementation notes of slice WS-H6.2 (ADR-032 G.4, H; 2026-11-15)
+
+Built on branch `ws-h6.2` from main a5ffc043 (the owner, 2026-11-15 10:04: "Please go on with WS-H.",
+the owner's Windows machine and its share made available the same day). Untimed throughout: every
+time below is data. No change to the collector's code.
+
+**What was built.** The release gate's **step 1d**, numbered as the stage gates' companion after
+steps 1 to 1c (`scripts/release-gate.sh`; `docs/conformance.md`, "The collector's checks (step
+1d)"), runs G.4's checks that steps 1 to 1c and `scripts/check.sh` do not, at **the machine's
+counts** — `tools/gc_checks.py counts` (new) reads `tools/machine.py`'s facts: 1, 4, 8, the cores
+less one and, where that is more, the logical processors less one, so 1, 4, 8, 15 on the release
+machine and 1, 4, 8, 63, 127 on the owner's Windows machine —, each part a step of its own in the
+summary with its limit, log, wall time and peak, every copy count's copy threads with the heap
+(`MANYTALK_GC_EAGER=1`). Step 0 builds the oracle (`copier-oracle`, `gc-log`, into
+`target/oracle`); `release_version=0.4.0` (H, D94 question 11), with `test_release_gate.py`'s pins.
+Where each item of G.4 runs:
+
+- `cargo test -p mt-heap` at the counts: `gc-heap-tests`, with `MT_COPY_COUNTS` and the stage
+  gates' test threads, the test profile as G.4 names it (step 7 runs the same at 1, 4, 8, 15);
+- the image suite under both executors at those counts: `gc-suite-reference-K`,
+  `gc-suite-parallel-K` (`--gc-threads K`, the parallel executor at its default workers);
+- GC stress at the cores less one: `gc-stress-reference`, `gc-stress-parallel`
+  (`MANYTALK_GC_STRESS=2000`);
+- the aligned comparison against the oracle: `gc-aligned-suite`, `gc-aligned-fixpoint`
+  (`tools/gc_checks.py aligned`, `MANYTALK_GC_STRESS=10000`, `Copier` twice and every count at once,
+  every collection's record compared and their number);
+- C.3's determinism test under the rule and under `--heap-fixed`: `gc-determinism-rule` (with
+  `MANYTALK_GC_STRESS=1000`) and `gc-determinism-fixed` (`--heap-fixed 16M`), `tools/gc_checks.py
+  determinism` over the interleaving rows' seeds 1..300, each seed at one copy thread twice, at the
+  cores less one and under the count-up;
+- the restore test: inside `gc-heap-tests` (`tests/properties.rs`), and step 7;
+- the model check: step 7 (`copy_model.rs`, run whole by `cargo test`);
+- the oversubscription soak: `gc-oversubscribed`, the stage-6 soak's selection under the parallel
+  executor and `MANYTALK_GC_STRESS=2000` at twice the logical processors' copy threads, seeds
+  1..min(N, 100);
+- the stage gates 6 to 8 at 1 000 seeds: steps 1 to 1c; the independent review: done before
+  WS-R1P.1 merged.
+
+**The rehearsals** (the step alone through the gate's own step runner, `--seeds 100`): every part
+passed on both machines, in 775 s on the release machine (10:55 to 11:08, under the measuring lock)
+and 1 484 s on the owner's Windows machine (a clone from a bundle over the share, detached through
+WMI, 10:39 to 11:05, the job with its builds 1 541 s); the soak the longest part, 255 s and 755 s.
+Both machines copied the same words in the same collections: the suite's 947 collections
+1 556 869 529 words and the fixpoint's 2 902 collections 5 824 916 360 words, at every count and
+under the oracle. The determinism test: 300 seeds alike four ways under each setting on both, 13 976
+collections and 18 900 traces under the rule, 600 collections under the fixed heap. The numbers per
+part are in `docs/conformance.md`. Afterwards the Windows work directory (its toolchain override
+unset) and the share's folder were removed, and no process of the slice was left there.
+
+**Departures.**
+
+1. *The aligned comparison reads every collection of a suite without the tests whose allocation
+   depends on time*, where WS-R1P.1 and WS-R1P.2 compared over the collections the oracle's two
+   runs repeated (501 and 957 of about 1 150). That prefix is not a sound verdict for a gate: in
+   this slice's first probe the oracle's runs agreed on 958 and both counts' runs parted at 957;
+   in another the one-thread runs and the multi-thread runs parted at 501, split by their speed.
+   Per class, three runs each at one copy thread under `MANYTALK_GC_STRESS=1000`, only `BorrowTest`,
+   `HttpServerTest` and `ToolSessionTest` gave other collections from run to run; the parting at 501
+   lies in `MethodCompilerTest`, whose linear-time test, as `ParserTest`'s and one of
+   `BorrowTest`'s, times itself by the wall clock less the collections' pauses. With those three tests and the two
+   classes left out the oracle repeated every collection in eleven of eleven runs on the release
+   machine and in the rehearsal on Windows, and every count was equal to it in all of them. The
+   suite is selected by `--filter Package.Class>>` from the corpus (`manytalk test` excludes
+   nothing); a renamed exclusion fails the step.
+2. *The determinism test runs the oracle build* for its gc-log, whose copy at one thread or more is
+   the shipped job, and adds the count-up as a fourth run of each seed (WS-R1P.4's form).
+3. *The heap's tests run in the test profile*, not `--release`: under `--release` two of `mt-heap`'s
+   unit tests that are not G.4's fail on the release machine —
+   `space::tests::spaces_hand_out_chunks_below_the_limit` (`try_zeroed_words(1 << 55).is_none()`)
+   and the timing-dependent `count_up::tests::a_malformed_cache_runs_the_sweep_alone` —, a finding
+   for the collector's stream, not looked into here (D75) and not fixed (the collector's code).
+
+**Findings.** (1) The suite under `MANYTALK_GC_STRESS` is not a function of the seed alone at one
+copy thread (departure 1): five tests read the clock or the network; no collector's difference. (2)
+On the release machine the heap's tests peak at 73 GB resident (cargo's 16 test threads); on the
+owner's Windows machine 2.2 GB committed at 47; a reading. (3) At 63 and 127 threads a collection is
+now and then copied by one or two threads fewer than offered (WS-R1P.2's reading).
