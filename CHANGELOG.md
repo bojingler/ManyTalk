@@ -6,299 +6,249 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-XX
+
+ManyTalk 0.4 (ADR-032's build, the engine plan's step R1P): the parallel copying collector — one
+stop-the-world collector whose copy the stopped workers and the heap's copy threads make together,
+a count-up at every start choosing its threads, a heap rule under a ceiling of a quarter of physical
+memory — with the language, the tools and Level 0's two forms as in 0.3; for macOS on Apple Silicon
+and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout 10 as in 0.3. Built
+with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
+`manytalk-0.4.0-macos-arm64.tar.gz` and `manytalk-0.4.0-windows-x86_64.zip`, which replace 0.3.0's
+as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
+`corpus/`, `spec/` and the documents, each with its SHA-256 beside it.
+
 ### Added
 
-- The next round (the owner's decision D78): the Level 0 levers, the first of the rounds ADR-028
-  places after 0.3.0 — deferred references in heap slots of fresh owned storage, borrowed read-only
-  storage and owned reads under validation, cluster-aware helpers, adaptive precision: what would
-  open the corpus's loops and collections to Level 0. Its design first.
-- ADR-029 (Proposed, 2026-11-10), the design of the Level 0 levers' round by the owner's decision
-  D78 ([ADR-029](docs/adr/ADR-029-level0-levers.md)): a measurement before a mechanism, a census of
-  what each lever could give at best and an eager prototype only for the levers it leaves open,
-  whose rules can say "do not build"; the levers built only on a confirm. Documentation only.
-- ADR-029's five questions decided (the owner's decision D79): the study's thresholds fixed before
-  any number exists; a lever that pays only on its own kernels deferred and re-measured later with
-  a larger corpus; the idle limits of 2 % standing; 0.4.0 if a lever is kept, in place under
-  `--level0=broad`, and no release otherwise.
-- The census of the Level 0 levers' study (slice WS-P7.1, ADR-029 A.2 to A.4, A.7, K row 6): the
-  never-shipped build `level0-bound` and `tools/level0_bound.py`, which read per activation its
-  steps, its effect bits and the next bytecode's class over the suite, the soak's selection, the
-  fixpoint, the controls and two target kernels, and A.3's rule: ceilings in steps, never elapsed
-  time. No lever is closed, so the eager prototype (WS-P7.4) decides every lever. K row 6's
-  no-record candidacies are reported as two cases, a method classified without a predictor record
-  (0.32 % of the suite's candidacies) and a record replaced later (2.79 % of the suite's, 18.6 % of
-  the fixpoint's); nothing is fixed here.
-- Stage 2 of the Level 0 levers' study (slice WS-P7.4, ADR-029 A.5, A.6; D79, D80): the eager
-  prototype on a branch of its own, never merged, and its numbers in `RESULTS.md`. A.5's calibration
-  reads outcome (1) on the clock D80 weighted, so every ratio and verdict is computed on an
-  instrument A.5 calls defective, and the verdicts differ with the denominator.
-- The Level 0 levers' study closed (the owner's decision D81; ADR-029 accepted with the study and
-  "not built"): no lever is built and nothing ships. In its model the levers read 2.6× to 4.6×
-  over `--level0=broad` on the kernels made for them and about 1× on the suite and the soak; the
-  model's calibration failed, so these are information, not verdicts. The levers stay deferred to
-  a re-measurement on a larger corpus, which begins by fixing the calibration.
-- The execution engine's next steps planned (the owner's decision D82; `docs/engine-plan.md`): the
-  project's references to a JIT gathered, what a JIT and a concurrent collector must honour, what
-  waits for them, new work streams R and J, and the order: the concurrent collector first, its
-  design round next on the owner's word, then the JIT. The Level 0 idle costs are read again in the
-  tuning steps after both and are no longer a condition of the next release. Documentation only.
-- The next round (the owner's decision D83): the concurrent collector, its design first.
-- ADR-030 (Proposed, 2026-11-10), the concurrent collector's design by the owner's shape
-  ([ADR-030](docs/adr/ADR-030-concurrent-collector.md)): collection decoupled from execution as far as
-  it can be, in two levels that change nothing the world can see and recycle garbage in place, the
-  forced collection as the only stop, and the existing collector kept, the concurrent one engaged by
-  a rule. An evidence round first, whose numbers can stop it. Documentation only. Parked by the
-  owner's decision D84 beside an alternative to compare with it.
-- ADR-030A (Proposed, 2026-11-10), that alternative ([ADR-030A](docs/adr/ADR-030A-concurrent-marking.md)):
-  tri-colour marking with a snapshot at the beginning, no context interrupted, one coordinator for
-  allocation and sweeping, and a compactor with forwarding and a load barrier, built only on
-  evidence. Documentation only.
-- ADR-031 (Proposed, 2026-11-10), the synthesis of the two collector designs by the owner's decision
-  D85 ([ADR-031](docs/adr/ADR-031-collector-evidence.md)): what they share, what decides each
-  difference, and one shared evidence round, simple code samples first, read per sample. Documentation
-  only.
-- The runtime option `--heap-limit SIZE` (ADR-031 J.2, slice WS-K15; `run`, `test`, `serve`, `verify
-  --fixpoint`): the heap held at `64M`, `2G`, its collection threshold there from the start and
-  allocation bounded by it, off by default. A limit below what the image needs is a usage error
-  naming the image's size. A limit reached is what heap exhaustion is today: under a lease
-  `ResourceExhausted`, in plain code the existing fatal error, never a panic.
-- The spike `spikes/gc-barrier` (slice WS-P8.3, ADR-031 K row 4): a first reading, on the release
-  machine alone, of what the collector's barrier forms cost as compiled code pays them, and of the
-  slow paths' latency as distributions ([its results](spikes/gc-barrier/RESULTS.md)). Numbers only:
-  no verdict and no recommended limit.
-- The first reading of the collector study's ladder (slice WS-P8.0, ADR-031 G, I.1, K row 1):
-  `gc_costs --only ladder` and the never-shipped build `gc-log` (one record per collection), over the
-  owner's buffer loop at chosen buffer sizes, iterations, heap limits and worker counts and, by the
-  owner's widening, a star of single properties around one base cell (survivors, a retained live
-  heap, an escape). Readings in `RESULTS.md`, one table per grid; no aggregate, nothing decided.
-- Rung 2 of the collector study's ladder and the census's first part (slice WS-P8.1a, ADR-031 H row
-  2, I.2, J.3, E step 3): the never-shipped build `gc-census` (interpreter steps, the stores and
-  loads of an oop slot a barrier would see by the holder's and the value's kind, objects and words
-  allocated), checked against counts known by hand on rungs 1 and 2; rung 2, one reference store
-  per iteration into an aged holder, timed beside rung 1; the per-sample store and load rates and
-  E step 3's derived barrier time, labelled so. Numbers only: no verdict and no limit.
-- Rung 3 of the collector study's ladder (slice WS-P8.0b, ADR-031 H row 3, I.1, J.3, E step 3):
-  rung 2's store going into a sliding window of buffers, at windows holding 1, 8 and 32 MiB, timed
-  beside rung 2 under today's threshold rule and at held heaps; each collection's pause against the
-  words it copied, which match a count made by hand in every cell, and the census's count of rung 3
-  in J.3's test. Numbers only: no verdict and no limit.
-- Rung 4 of the collector study's ladder (slice WS-P8.0c, ADR-031 H row 4, I.1, I.2, J.3, E step
-  3): real blocks, a block created each iteration that captures the doit's binding, in the doit's
-  own frame (4a) and in a frame entered each iteration (4b), timed beside rung 1; the census of the
-  measuring build `gc-census` tells a `Context` and a `BlockClosure` from other objects, so that
-  the stores a barrier sees into a `Context` are read apart, and J.3's test counts both forms.
-  Numbers only: no verdict and no limit.
-- Rung 11's first part of the collector study's ladder, real code (slice WS-P8.0d, ADR-031 H row
-  11, I.1, I.2, K row 2, E step 3): the image's test suite, its five heaviest test classes and the
-  in-image compiler's bootstrap fixpoint, whole and of one package, timed beside the base start-up,
-  each read per program, never aggregated: pauses and collections by cause, the stores a barrier
-  sees by the holder's class, allocation by class, and E step 3's derived figure. The measuring
-  build `gc-census` names every class, and `gc-log` tells the test runner's collections apart.
-  Numbers only: no verdict and no limit.
-- Rung 10 of the collector study's ladder (slice WS-P8.0e, ADR-031 H row 10, I.1, I.2, J.3, E step
-  3): churn over a retained heap of 128 MiB, 512 MiB and 1 GiB, one of its 16-slot Arrays replaced
-  each iteration, timed beside rung 1 and the same heap left unchanged under today's threshold rule
-  and at held heaps of about 1.8 and 3.6 times each live set, forked into a `Task` because the
-  doit's own steps exceed `run`'s budget; the pause against what survives, the copy against a
-  count made by hand, the stores a barrier sees and what a whole-heap marker would face, as counts.
-  Numbers only: no verdict and no limit.
-- The collector study's counted reading (slice WS-P8.2, ADR-031 E step 1, K row 3; D92): rung 11's
-  eight programs and rung 10's three heaps read again as counted, by the same commands and grids,
-  against the owner's 50 ms and 5 %, sample by sample, beside their earlier readings, which stay
-  not counted. Rung 11's eight pass both numbers as the runtime stands; the 128 MiB and 512 MiB
-  churn fail the pause number at every heap read; the 1 GiB churn passes only at a held 4 GiB, by
-  the run's length (no collection falls in its loop; a collection of its heap pauses about 409 ms).
-  No code change.
-- Parallel copying, measured on a branch, not shipped (slice WS-P8.5, ADR-031 E step 2, K row 6):
-  today's stop-the-world copy run in parallel by the stopped workers, a prototype on branch
-  `ws-p8.5` that never merges, read on the counted samples of D92 — rung 10's churn over 128 MiB,
-  512 MiB and 1 GiB under today's threshold rule and held, rung 11's suite, five test classes and
-  the compiler's fixpoint — at 1, 4, 8 and 15 workers beside main's serial copy in the same rounds,
-  each against 50 ms and 5 %, with each collection's serial steps and the copied words checked
-  against the serial collector's. Numbers only: no verdict and no limit.
-- The collector's build read on the release machine (slice WS-P9.1, ADR-032 G.1 to G.3, D.5,
-  question 5; `benches/RESULTS.md`): `gc_costs`' grids G10 and G11 read D92's counted samples under
-  the build's default, at 15 workers with the count-up and at 1, 4, 8 and 15 copy threads, under the
-  reference executor at 15 and 1 and held, beside the base's binary; G.2's new rows `prelude`,
-  `rule`, `shapes`, `idle` and `oversubscribed`; G.3's guard rows at L0 and L1. Every counted sample
-  passes 50 ms and 5 % at 15 copy threads; at the build's default the 1 GiB churn fails the pause
-  number (74.52 ms), where the count-up chose a knee of 8, outside 10 % of the grid's best (15
-  threads) on every heap of rung 10. One attempt's large graph collected inside its attempt pauses
-  longer the more threads copy it (65 ms at one, 381 at 15), A.4's shared label chunk suspected. The
-  observer's factor is set to 2.5 times, the release machine's reading
-  (`count_up::OBSERVER_FACTOR`), and its blind spot stated: a count chosen too low reads as on time.
-  No floor, cap or tolerance is proposed; those are the owner's.
-- The count-up's scratch graph can carry salt (the owner's decision D105; ADR-032 D.4's amendment;
-  slice WS-R1P.7): very small objects of 0 to 3 slots scattered among its trees and pages, a share
-  of its words `count_up::SALT_PERMILLE`, 0 as committed, the graph as built, until the readings
-  decide. The measuring build `count-up-salt` (never shipped) sets the share at run time with
-  `MANYTALK_COUNT_UP_SALT`, and `gc_costs --salts` reads each counting condition and the `prelude`
-  row at each share. On the release machine (`benches/RESULTS.md`) no share of 100, 250 or 500 per
-  mille makes 15 threads the count-up's usual choice (a knee of 15 in 1, 6 and 32 of 100 starts
-  against 11 as built), rung 10's 1 GiB churn fails 50 ms at every share, rung 11 reads as at share
-  0, and the count-up takes 13.4 to 18.6 ms against 11.5.
-- The count-up's measuring build reads the knee copy's length, its pages' references and a `nil`
-  of its own (ADR-032 D.4, after D105; slice WS-R1P.8; nothing shipped changes): the feature
-  `count-up-salt` is renamed `count-up-knobs` and gains `MANYTALK_COUNT_UP_KNEE_TIMES` (the knee
-  counted on n times its copy as built, cut at 256 MiB and the ceiling),
-  `MANYTALK_COUNT_UP_REF_STRIDE` (the scratch's pages linked every k-th slot) and
-  `MANYTALK_COUNT_UP_NIL` (its empty slots referring to a `nil` of its own); `gc_costs --knobs`
-  reads them, a start's peak memory and the knee from the marginal rate. On the release machine
-  (`benches/RESULTS.md`) no length, stride or `nil` makes 15 threads the usual choice, the step of
-  15 is no faster than eight at every variant, with the fixed cost cancelled too, and rung 10's
-  1 GiB churn fails 50 ms at every variant; at eight times the copy the count-up takes 86 ms and a
-  start's peak memory 350 MiB.
-- More copy threads tried on real collections, as a last check (the owner's decision D108; ADR-032
-  D.5's paragraph "measuring build only, D108"; slice WS-R1P.9; nothing shipped changes, the
-  shipped build's machine code identical): under `MANYTALK_GC_PROBE=1` the measuring build
-  `count-up-knobs` has the full collections over 64 MiB live try the count-up's next step, one
-  collection against the last at the knee, kept at 5 % faster per live word, else back for the
-  session; never in an open attempt's collection. On the release machine (`benches/RESULTS.md`)
-  rung 10's 1 GiB churn passes 50 ms with it, 42.61 ms under the reference executor (in six of
-  eight starts) and 37.34 ms at 15 workers, against 64.05 and 57.14 ms without. The one-collection
-  rule is confounded both ways: under the reference executor the keep at 1 GiB is flattered by the
-  growth's size, 15 threads no faster on the probe's own collection, a coin toss whose winning side
-  is right, and the probe at 128 MiB goes back in every start though 15 threads are 1.35 times
-  faster there, deflated by its place in the loop; at 15 workers every keep is real. Rung 11 makes
-  no probe. The owner's decision D109: the probe is not shipped; it stays in the measuring build,
-  and the release's documents refer to `--gc-threads` for large heaps.
-- `gc_costs`' grids and G.2's rows run on any machine (slice WS-P9.2, Part A; ADR-032 G.1, B.3,
-  B.4, D.6; ADR-033 E.5; bench code only): `--g1-workers N` (by default `manytalk`'s own workers,
-  the processors less one) and `--gc-grid a,b,…` (the copy threads' grid, by default the release
-  machine's 1, 4, 8 and 15; `cap` the count-up's cap) make the default conditions and the counts of
-  `shapes` and `oversubscribed`; `--conds` names any condition by its key (`par-16`, `ref-cap`,
-  `parw32-32` at 32 workers) and fails on one it does not know; grid G10 reads any retained size,
-  E.5's ladder of the largest live heap copied under 50 ms; the `idle` row adds a server at the
-  grid's largest count, its copy threads made with the heap and parked (B.4), and reads its
-  processes through `/proc` on Linux and `Get-Process` on Windows.
-- The collector's build read on the owner's Windows machine (slice WS-P9.2, Part B; ADR-032 G.1,
-  B.3, B.4, D.3 to D.5, question 5; ADR-033 E.5; `benches/RESULTS.md`): at the build's default every
-  counted sample passes 50 ms and 5 % but rung 10's 1 GiB churn (96.43 ms; at 63 workers with the
-  count-up 80.21 ms), and at 63 copy threads every counted sample passes. The count-up's choice lies
-  outside 10 % of the grid's best on every rung 10 heap (1.66 to 4.36 times at 63 workers; the best
-  32 and 63 threads, the knee 8 or 16). At the knee the largest live heap copied under 50 ms is 553
-  MiB, R about 20 MiB/ms; at 63 threads 2 175 MiB. Salts 250 and 500 and the knee copy at two and
-  four times make 16 the usual knee and the 1 GiB churn passes in the starts that choose 16; the
-  probe (not shipped, D109) goes back at 1 GiB in every start, deflated by the growth's slow copies.
-  The count-up takes 25 ms of D97's 100 (27 ms a start); one attempt's graph pauses twice as long at
-  4 and 8 threads as at one. No floor, cap or default is proposed.
-- The collector's build read on the owner's Linux machine (slice WS-P9.2, Part B; ADR-032 G.1, B.3,
-  B.4, D.3 to D.5, question 5; ADR-033 E.5; `benches/RESULTS.md`): at the build's default every
-  counted sample passes 50 ms and 5 % but rung 10's 1 GiB churn (84.29 ms; at 127 workers with the
-  count-up 135.75 ms), and at 63 copy threads every counted sample passes; 16 threads fail the 1 GiB
-  churn here. The count-up's choice lies outside 10 % of the grid's best on every rung 10 heap at
-  127 workers (1.56 to 3.36 times; the best 32 and 63 threads), the knee 32 or 8 start by start, and
-  the starts that chose 32 pass the 1 GiB churn. At a knee of 8 the largest live heap copied under
-  50 ms is 553 MiB, at 32 2 175 MiB, at 63 threads 2 175 MiB. No salt or knee copy makes 32 or 63
-  the usual knee, and H13 did not run by its rule; every knee copy at four or eight times ends by
-  D97's budget. With 127 − k workers waiting a collection pauses 11 to 46 % longer than with none.
-  The probe (not shipped, D109) goes back at 1 GiB under the default in every start. The count-up
-  takes 31 to 33 ms of D97's 100 (34 ms a start). No floor, cap or default is proposed.
-- The release gate's step 1d runs ADR-032 G.4's correctness checks of the collector at the
-  machine's copy-thread counts — 1, 4, 8, the cores less one and the logical processors less one
-  where that is more: 1, 4, 8, 15 on the release machine, 1, 4, 8, 63, 127 on the owner's Windows
-  machine — through `tools/gc_checks.py`: `cargo test -p mt-heap` at them, the image suite under
-  both executors at each, GC stress at the cores less one, the aligned comparison of the oracle's
-  `Copier` against every count over the suite and the fixpoint, C.3's determinism test under the
-  heap rule and a fixed heap, and an oversubscription soak at twice the logical processors' copy
-  threads; step 0 builds the oracle (`copier-oracle`, `gc-log`) and step 8 expects 0.4.0 (ADR-032
-  H, D94; slice WS-H6.2).
+- **The parallel copying collector** (ADR-032 A to C; the owner's decisions D93 and D94). Every
+  collection still stops the world; its copy is now made by the stopped workers and the heap's own
+  copy threads together, the copy threads parked between collections, under either executor and on
+  both platforms — on Windows through the reservation's views, one for each copying thread (F item
+  4). The one-thread setting is `--gc-threads 1`, and an image's save and its load copy at one
+  thread. Allocation, stores and the safepoint poll are as they were: the program pays no barrier.
+  Against the owner's numbers for the counted samples — the longest pause at most 50 ms, the time in
+  pauses at most 5 % of the run (D92) — the build's default passes every counted sample but one on
+  the release machine and on the owner's 64-core Windows and Linux machines (Linux read, not
+  shipped): rung 11's eight programs, the image's suite, five of its test classes and the in-image
+  compiler's fixpoint whole and of one package, pause at most 8.03 ms and spend at most 1.00 % in
+  pauses, and the churn over 512 MiB live pauses 32.87 ms a collection on the release machine, where
+  0.3's serial copy paused 232.67 ms; the churn over 1 GiB live is in the known limits below
+  (`crates/mt-conformance/benches/RESULTS.md`, "The collector's build on the release machine", "… on
+  the owner's Windows machine" and "… on the owner's Linux machine").
+- **The count-up at every start** (ADR-032 D.3 to D.8; the owner's decisions D94 to D98). Without
+  `--gc-threads`, `run`, `test`, `serve` and `verify --fixpoint` copy a scratch heap of their own
+  before the image loads: first at one and two threads to find the break-even volume V₀, the
+  smallest copy two threads make faster than one, then a copy beyond the machine's largest cache at
+  2, 4, 8 threads and on to the cores less one, keeping the knee, the count past which a step gains
+  less than 5 %. Each collection then copies with one thread while its last live words are below V₀,
+  and above it with one thread for every V₀ of them, the knee's at most. The start waits for the
+  count-up within a budget of 100 ms: about 11 ms and 3.5 MiB on the release machine, 27 and 34 ms
+  and 50 and 57 MiB on the owner's Windows and Linux machines; nothing is kept between starts.
+  `--gc-placement compact|spread|none` (or `MANYTALK_GC_PLACEMENT`) places the copy threads, never
+  the workers: on Windows pinned by L3 slice over both processor groups around the processor of the
+  thread that leads the count-up's copies, on macOS at the performance cores' QoS class.
+  `RuntimeDiagnostics copyThreads` answers what the start chose and its steps, the threads the last
+  collection copied with, and an observer's comparison of the full collections over 64 MiB live with
+  the count-up, which only reports (D.5).
+- **`--gc-threads N`** and `MANYTALK_GC_THREADS` (ADR-032 B, D.4, D.6): every collection copies with
+  N threads, the leader included, and the start runs no count-up; the copy threads are then made
+  after the first collection past 32 MiB live. The CLI help and `docs/getting-started.md`, section
+  13, give it for two cases, each an advice from the readings, not a default: a start on a busy
+  machine, which counts up as it finds the machine and keeps that count (D107), and live heaps from
+  about half a GiB, where the cores less one passed the 1 GiB churn's 50 ms on the three machines
+  read (D108, D109; the known limits).
+- **The heap rule and its ceiling** (ADR-032 E; the owner's decisions D92 and D94). Each collection
+  places the next so that pauses take about 2.5 % of the time, a threshold of at least twice the
+  live words, shrinking by at most half after four quiet intervals and giving pages back; a
+  requested collection never grows it; under the reference executor it reads interpreter steps for
+  time, so a seed's collections repeat. The ceiling, both semispaces' memory, is a quarter of
+  physical memory by default: `--heap-limit SIZE` (`64M`, `2G`, below 4096G) sets it, and
+  `--heap-fixed SIZE` holds the heap at SIZE instead, never both, for `run`, `test`, `serve` and
+  `verify --fixpoint`. A size below what the image needs, or a ceiling the system refuses to
+  reserve, is a usage error (a refused default is halved); what does not fit after a collection at
+  the bound is heap exhaustion as before, `ResourceExhausted` under an allocation lease and the
+  fatal error otherwise. Between collections one copy thread touches the idle semispace ahead of the
+  next copy. Under Windows' `--zeroed-semispaces` the ceiling is at most 2 GiB.
+- `mt-platform`'s foreign functions on macOS and Linux, beside Windows' (ADR-032 D.8, ADR-007 and
+  ADR-024 amended; the owner's decisions D94 and D98): the machine's memory, its cores and caches,
+  the copy threads' placement and the pages a heap gives back, each behind a safe wrapper with a
+  `std`-only fallback; on Windows `GetCurrentProcessorNumberEx` joins them.
+- **The collector's checks in the release gate**, step 1d (ADR-032 G.4; slice WS-H6.2): at the
+  machine's copy-thread counts — 1, 4, 8 and 15 on the release machine, 1, 4, 8, 63 and 127 on the
+  owner's Windows machine — the heap's tests, the image suite under both executors, GC stress, the
+  comparison of every collection over the suite and the fixpoint with the serial copy as the oracle
+  (a never-shipped build), C.3's determinism test under the heap rule and a fixed heap, and a soak
+  with more copy threads than processors; a bounded model check of the copy's protocol
+  (`copy_model`) runs with `cargo test`.
+- The collector's evidence round and the build's readings, numbers only, in `RESULTS.md` (ADR-030,
+  ADR-030A, ADR-031, ADR-032 G; the owner's decisions D82 to D93 and D105 to D109): a ladder of
+  samples from the owner's buffer loop to real code and to churn over retained heaps of up to 1 GiB,
+  the stores and loads a barrier would see, the barriers' cost in a spike (`spikes/gc-barrier`),
+  0.3's collector against the owner's numbers and parallel copying on a branch; then the build on
+  the three machines. Its outcome (D93): parallel copying alone, a shorter stop in place of no stop,
+  the concurrent collector parked with its designs. The count-up's variants — salt in its scratch
+  graph, its knee copy's length, references and `nil`, and a probe of more threads on a session's
+  own collections — were read in the measuring build `count-up-knobs` and none is shipped (D105,
+  D108, D109). The instruments are never-shipped builds: `gc-log`, `gc-census`, `copier-oracle` and
+  `count-up-knobs`.
+- The §34.4 baseline of 0.4.0 (slice WS-P9.3), measuring only, in
+  `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.4: the §34.4 baseline (release
+  candidate d8c09b63)", the one `tools/baseline_check.py` reads: every category with the flag off on
+  the release candidate over two code layouts, written L0 (L1), the criteria binding L0, 0.3.0's
+  numbers beside them. The release gate's three checks cold at L0: <P9.3: D39's first check, cold
+  at L0>× for 10 µs bodies on 15 workers, <P9.3: the second check, cold at L0>× for 100 µs bodies
+  inside one transaction and <P9.3: the third check, cold at L0>× for 10 µs bodies inside one
+  transaction, against 8×, 7× and 5× (<P9.3: the three checks cold at L1>× at L1; <P9.3: the three
+  checks warm at L0>× warm).
+- The Level 0 levers' study, closed without building (ADR-029; the owner's decisions D78 to D81): a
+  census over the never-shipped build `level0-bound` and an eager prototype on a branch read what
+  deferred references in heap slots, borrowed read-only storage, owned reads under validation,
+  cluster-aware helpers and adaptive precision could give the corpus's loops and collections. The
+  prototype's calibration failed, so its numbers are information, not verdicts: no lever is built
+  and nothing of it ships; the levers wait for a re-measurement on a larger corpus.
+- The design records since 0.3.0: ADR-029, accepted with its study as "not built" (D81); ADR-030
+  and ADR-030A, two designs of a concurrent collector, parked (D84, D93); ADR-031, their synthesis
+  and shared evidence round (D85); ADR-032, the build (D93 to D109); ADR-033, zoning by age and by
+  provenance with the store barrier's contract (D99 to D103), and ADR-034, sliding compaction (D102,
+  D104), both Proposed, for after 0.4.0; and `docs/engine-plan.md`, the engine's next steps, the
+  collector before the JIT (D82).
 
 ### Changed
 
-- `RuntimeDiagnostics levelZero` counts ADR-028 B.7's two cases apart (ADR-029 K row 10):
-  `resolvedByStepBound` and `resolvedAtPickEnd` replace `resolvedByBound`, so a large reading tells
-  whether a chain reached its step bound or its owner gave its worker up. The record has 30 fields,
-  every count still 0 without the flag.
-- `scripts/check.sh` runs the whole image suite under both executors, on the release binary since the
-  suite's per-test limits are too short for the debug one (slice WS-K14). It ran `Conformance-LevelZero`
-  alone before, which let a stale test pin through.
-- The release gate's procedure: the integrator runs step 4's browser legs on the release candidate
-  before the gates start (ADR-029 K row 8), so that a tool's finding costs no gate.
-- The Level 0 idle costs' bounded look (slice WS-P7.2, ADR-029 G.2, G.3, K row 12): `restricted`'s
-  idle cost against the flag off reads +3.65 % on the base (five placements; the limit of 2 % stays
-  the owner's to weigh should a release come), and `broad` against `restricted` is over 2 % on 2 of
-  12 kernel rows. `level0_costs`' `idle-broad` rows report µs, read by a vernier on the image's
-  millisecond clock, which `--clock-twins` checks. The one fix attempt, two calls of the `Level0`
-  mode made inline, improved the idle median by 1.43 points but left ADR-026 A.1's flag-off guard
-  rows above their spread, so by G.3's rule it is not kept and is reverted.
-- One collector, its copy parallel (ADR-032 A, B, C; the owner's decision D94; slice WS-R1P.1):
-  every collection's copy is run by the stopped workers and the heap's own copy threads in the same
-  stop — k threads, `--gc-threads N` or `MANYTALK_GC_THREADS`, by default the processors less one
-  within 1 and 16 (15 on the release machine); the copy threads are parked between collections and
-  created after the first collection past 32 MiB live —, under either executor; an image's save
-  and its load copy at one thread. The threshold, the TLAB size and `RuntimeDiagnostics
-  collections`' `lastLiveWords` read the words the copy copied, not the to-space's top with its
-  chunk tails, so a collection falls at the same word of a program at any thread count. Allocation,
-  stores and the safepoint poll are unchanged. The serial copy stays in the tests as the oracle,
-  and is still the copy on Windows' reservation arm (slice WS-R1P.2); the measuring build
-  `gc-census` counts the method lookups that fill the cache apart from execution's loads. A panic
-  inside a copy with helpers aborts the process with a message naming it, where it would have
-  hung the collection.
-- The heap rule and its ceiling (ADR-032 E, F item 3; the owner's decisions D92 and D94; slice
-  WS-R1P.3): each collection places the next as a budget above the copy's top that keeps pauses
-  near 2.5 % of the time, at least twice the live words, shrinking after four quiet intervals by
-  at most half; requested collections never grow it; under the reference executor it reads
-  interpreter steps instead of time, so a seed's collection points repeat. `--heap-limit SIZE` is
-  now the heap's ceiling over both semispaces, by default a quarter of physical memory, any size
-  below 4096G; the old hold is `--heap-fixed SIZE`, counted from the copy's top; both together are
-  a usage error, and under Windows' `--zeroed-semispaces` the ceiling is at most 2 GiB. A ceiling
-  the system refuses to reserve is a usage error (a refused default is halved), never an abort.
-  Between collections one copy thread touches the idle semispace ahead of the next copy and gives
-  its pages back after a shrink. The semispaces lie 4 TiB apart (`SPACE_STRIDE` 2⁴²); the image
-  format and the runtime layout are unchanged.
-- The copy threads counted up at every start (ADR-032 D.3 to D.8; the owner's decisions D94 to D97;
-  slice WS-R1P.4): without `--gc-threads`, `run`, `test`, `serve` and `verify --fixpoint` copy a
-  scratch heap of their own before the image loads, first at one and two threads over sizes from
-  64 KiB to find the smallest copy two threads do faster, then a copy beyond the machine's largest
-  cache at 2, 4, 8 threads and on to the cores less one, within a budget of 100 ms (about 10 ms on
-  the release machine and 32 ms on a 64-core Threadripper under Linux, where the scratch heap alone
-  takes huge pages; the scratch heap under the session's own ceiling, else D.6's fixed count), and
-  keep the threads of the count past which more stop paying; each collection then copies with one
-  thread below that volume and with one thread per that volume of its last live words above it, up
-  to the count. Nothing is kept between starts.
-  `--gc-placement compact|spread|none` (and `MANYTALK_GC_PLACEMENT`) places the copy threads: pinned
-  by L3 slice on Linux (no copy thread on the core of the thread that leads the count-up) and over
-  both processor groups on Windows, at the performance cores' QoS class on macOS.
-  `RuntimeDiagnostics copyThreads` reports the count, the volume, the placement, the count-up's
-  steps and how the collections compare with it (an observation only). `mt-platform` holds macOS's
-  and Linux's foreign functions for the first time — the machine's memory, its cores, the placement
-  and pages given back —, each with its `std`-only fallback.
-- Windows' collections copy in parallel too (ADR-032 A.2, F item 4; the owner's decision D94; slice
-  WS-R1P.2): the Windows build, which reads each semispace through a view of the words it has
-  carved, runs the same copy as macOS — the stopped workers and the heap's copy threads in one stop
-  —, each copying thread with a view of its own, taken again whenever words another thread carved
-  reach it, and commits its to-space ahead by a chunk's tail for each thread and each attempt label;
-  its starts count the copy threads up and place them as the other platforms' do. The serial copy is
-  shipped on no platform any more; it stays in the tests as the oracle, and with it its older limit,
-  a to-space that could run out with about 300 attempt labels open at a collection and no heap
-  limit. `mt-heap`'s copy tests take the test knob `MT_COPY_COUNTS` for other thread counts than 1,
-  4, 8 and 15.
-- The CLI help of `--gc-threads` and `docs/architecture.md` name it for a start on a busy machine,
-  which counts up as it finds the machine, nothing counting again (the owner's decision D107;
-  slice WS-R1P.7).
+- The reference executor copies with threads too, and a collection falls at the same point of a
+  program's run at any thread count, by exact counts, so a seed repeats (ADR-032 C; D94); its
+  collection points moved once, from 0.3's threshold rule to the heap rule's counts (E.7). Under
+  either Level 0 form it copies at one thread whatever `--gc-threads` says: Level 0's decisions
+  read the method cache, whose entries the heap's layout places.
+- `RuntimeDiagnostics collections`' `lastLiveWords`, the collection threshold and the TLAB size read
+  the words the copy copied, not the to-space's top with its chunk tails (C.3); the web tools'
+  `diag.collections` alike.
+- The semispaces lie 4 TiB apart (`SPACE_STRIDE` 2⁴², ADR-032 E.9), each reserving the session's
+  ceiling; the image format and the runtime layout are unchanged.
+- `RuntimeDiagnostics levelZero`'s record has 30 fields: `resolvedByStepBound` and
+  `resolvedAtPickEnd` replace `resolvedByBound`, so a large reading tells a chain that reached its
+  step bound from one whose owner gave its worker up (ADR-029 K row 10).
+- The staged-conformance statement is ManyTalk 0.4's, its scope 0.3's: `StagedConformance current`
+  answers the version `'0.4.0'`.
+- The release gate builds the oracle in step 0, runs the collector's checks as step 1d and checks
+  the version 0.4.0 in step 8; step 4's browser legs run on the candidate before the gates start
+  (ADR-029 K row 8). `scripts/check.sh` runs the whole image suite under both executors, on the
+  release binary (slice WS-K14).
+
+### Removed
+
+- The serial copy as a shipped path: `Copier`, 0.3's copy, is compiled for the tests and the
+  never-shipped oracle build alone, where every collection is checked against it (ADR-032 A.2; D94).
+- Support for 0.3.x: only the current series, 0.4.x, is supported (the owner's decision D45).
 
 ### Fixed
 
+- A frame's stack slots no longer keep its temporaries' old values alive once the frame is
+  materialised into a `Context`, where a loop creating a block in a doit kept its first iteration's
+  buffer through every collection (ADR-032 F item 1).
+- `ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles` failed about once in 3 000 runs under
+  `--parallel`: it now waits for its message's turn, not the init turn's; the runtime and the tools
+  were right (slice WS-K16).
 - The tests of the committed conformance plans read a row's status from the matrix and accept
   `planned` or `passing`, where a pin of the status their own 1000-seed gate rewrites failed the
   gates of 0.2.0 and 0.3.0 (ADR-029 K row 7).
-- A frame's stack slots no longer keep its temporaries' old values alive once the frame is
-  materialised into a `Context`: materialising sets them to `nil`, where the collector still
-  traced them for the frame's life, so that a loop creating a block in a doit kept its first
-  iteration's buffer through every collection (ADR-032 F item 1; slice WS-R1P.5).
-- `ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles` failed about once in 3 000 runs
-  under `--parallel`: it took the first active turn after its `waitOn:` for that message's, while
-  `Actor spawn:` answers once the init turn has started and a message queues behind it (ADR-017
-  E.1, §15.3). The test now holds the init turn at its end until the message is queued and waits
-  for a turn with nothing queued; the runtime and the tools were right (slice WS-K16).
-- On Windows the copy threads are placed around the thread that leads the count-up's copies, as on
-  Linux (ADR-032 D.3, D.8; the owner's decision D98, 2026-11-13: "Ok for
-  GetCurrentProcessorNumberEx on Windows."; slice WS-R1P.6): `mt-platform` reads that thread's
-  processor with `GetCurrentProcessorNumberEx`, and no copy thread is pinned to its core. Before,
-  a leader on copy thread 0's processor, or on its SMT sibling, shared its core with that copy
-  thread: held there, it found no break-even in 28 and 16 starts of 30 on the owner's Windows
-  machine.
+
+### Specification
+
+- None consumed since 0.3.0; the specification and the matrix's 311 rows are 0.3.0's. Pending as
+  then: F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the owner's next
+  revision of the Foundation (D35, D36); the row is tested unconditionally.
+
+### Known limits
+
+- **What 0.4 leaves out** (the staged-conformance statement, `docs/conformance.md`), as 0.3, each
+  refused before effect with its test: replay, public `become:`, unrestricted native integration,
+  describers, persisted non-quiescent images, parcels, a debugger, platforms other than macOS on
+  Apple Silicon and Windows on x86_64, and remote access. Stage 9's row stays `missing`.
+- **The count-up's choice on large heaps.** Its knee is read on a copy of some tens of MiB and
+  stopped mostly at 8 threads on the release machine, at 8 or 16 on the owner's Windows machine and
+  at 8, 16 or 32 on the owner's Linux machine, where a heap of a GiB copies faster with more: rung
+  10's churn over 1 GiB live fails the 50 ms pause at the build's default (74.52, 96.43 and 84.29
+  ms) and passes at the cores less one (44.31, 18.83 and 26.85 ms under the reference executor).
+  D94's check, the choice within 10 % of the grid's best, fails on rung 10's heaps on all three
+  machines but for the Linux machine's 512 MiB under the default (1.05 times). From about half a GiB
+  live give `--gc-threads` the cores less one (15 on the release machine, 63 on a 64-core
+  Threadripper; `MANYTALK_GC_THREADS` alike): an advice from three machines' readings, not a
+  default (D108, D109). A start on a busy machine counts up short and keeps that count for the
+  session: give `--gc-threads` there too (D107).
+- **The probe of more threads is not shipped** (D109): trying the count-up's next step on a
+  session's own full collections passed the 1 GiB churn in six of eight starts on the release
+  machine, but its one-collection comparison was flattered by a heap's growth and deflated by a
+  collection's place in a loop, and on the x86-64 machines its 1 GiB probe under the default went
+  back in every start; it stays in the measuring build `count-up-knobs` (`MANYTALK_GC_PROBE=1`).
+- **Every collection stops the world and copies the whole live heap**, so a pause grows with it:
+  18 to 44 ms for 1 GiB at the cores less one on the machines read. Zoning by age and by provenance
+  (ADR-033) and sliding compaction (ADR-034) are designed, Proposed, and not built; they come after
+  0.4.0 and before the JIT's design round (D99, D102).
+- **One attempt's large graph** collected while its attempt is open pauses longer the more threads
+  copy it: on the release machine a graph of about 148 MiB live 65 ms at one copy thread, 153 ms at
+  8 and 381 ms at 15, where the same graph committed takes 49 ms down to 5 ms; on the x86-64
+  machines 1.5 to 2 times one thread's at 4 and 8 threads. The suspected cause is the threads'
+  contention on the attempt's shared copy chunk (ADR-032 A.4); not fixed.
+- **Waiting workers beside the copy.** On the owner's Linux machine a collection with 127 − k
+  stopped workers waiting beside k copy threads paused 11 to 46 % longer than with none (B.4's
+  proxy, k workers and k copy threads), on the owner's Windows machine 0 to 13 % at 63 workers. A
+  reading: nothing is built for it, and nothing ships for Linux.
+- **The count-up's cost**: every start of `run`, `test`, `serve` and `verify --fixpoint` pays about
+  11 ms on the release machine and 27 and 34 ms on the owner's Windows and Linux machines, and holds
+  3.5, 50 and 57 MiB more before the image loads; `--gc-threads` skips it.
+- **Memory.** A session's heap may grow to its ceiling, a quarter of physical memory by default,
+  before an allocation fails; `--heap-limit` bounds it. The reference executor, the default of
+  `run` and `test`, sizes its heap for one thread's pause (κ, 0.11 steps per copied word, E.7), so
+  it holds more than the parallel executor for the same program: with 512 MiB live its collection
+  threshold read 3 766 MiB on the release machine, against 1 149 to 1 378 MiB on 15 workers.
+- **What broader Level 0 does not gain**, as in 0.3: loops and collections, since a block the
+  compilers do not inline ends the chain where it is created and a speculative result lives only on
+  the stack of the method that sent it; work inside a transaction, where nothing speculates; a send
+  whose method reads storage the continuation may write, or borrowed storage (ADR-028 G.4). The
+  levers that would open them were studied and not built (D81); they wait for a re-measurement on a
+  larger corpus after the collector and the JIT (D82). Its gain is on several independent pure
+  sends separated by stores inside one method, 3.05× for four and 4.84× for eight of 100 µs on 15
+  workers; the corpus's own tests ran 8 to 9 % longer under the flag (7 to 9 % under `--level0`)
+  and the soak's selection 44 % longer (32 %), as measured for 0.3 and not read again. Level 0
+  needs workers: under the reference executor it gains nothing. Owned reads and borrowed storage
+  under validation, speculation inside transactions, adaptive precision and finer recovery stay
+  deferred (ADR-028 M rows 1a, 1c, 1d, 1h, 2).
+- **What Level 0 costs with nothing to speculate.** `--level0`'s idle cost on the dispatch-bound
+  `Plain` loop reads <P9.3: restricted's idle row (G.5 (ii)) on the Plain loop, the median of the
+  placements, at L0 (L1)> on the release candidate against ADR-022 G.5's limit of 2 %, which no
+  longer binds a release (D82; about 3 % accepted for 0.3.0, D76, and +3.65 % in the Level 0 levers'
+  bounded look, WS-P7.2), and `--level0=broad`'s `idle-broad` row on the `Plain` loop <P9.3:
+  idle-broad on the Plain loop at L0 (L1)>; <P9.3: whether the collector moved them>. The idle costs
+  are read again in the tuning after the collector and the JIT (D82).
+- **The flag-off rows against 0.3.0's.** <P9.3: how many of the baseline's values lie beyond 0.3.0's
+  range at either layout, how many of them by 3 % or more, slower and faster>, each named in
+  `crates/mt-conformance/benches/RESULTS.md`. The build's guard rows read beforehand the interpreter
+  within about 2 % of its base, the reference executor's `loop` and `Plain` about 2 % and `send` at
+  L1 3.4 % slower (ADR-032 G.3), accepted as read and not root-caused (the owner's decision D106).
+- The chain's bounds: at most eight segments, 4 096 entries of its logs and 65 536 of its owner's
+  steps while it holds a buffered write. No workload measured reached the entries; the bounds are
+  constants of the runtime, not options.
+- On Windows the workers' spread over the processor groups and the default worker count from one
+  group wait for a later Windows round (ADR-028 M row 3b; the copy threads are placed over both
+  groups since 0.4); a write blocked on a peer that stopped reading ends at its send timeout, at
+  most 30 s, not at a close; the x86_64 archive under ARM64 Windows' emulation is not supported.
+- The tag budget: about 1.3 hours of allocating parallel callbacks on 15 workers without a full
+  collection exhausts it, where such a workload collects about every half second.
+- Weak structures hold every entry strongly in class-side state and globals, shared regions, lent
+  storage and while their owner is inside a transaction; nothing is finalized.
+- The browser's edits live in the running image unless `serve --sources-dir` writes them back; a new
+  version of a class with subclasses is refused (D37, question 12); an actor an earlier evaluation
+  of a browser session spawned is listed but can be closed only by that evaluation or by itself
+  (ADR-017 E.2; D50).
+- The archives are unsigned, the macOS one not notarised (Gatekeeper; D37, question 15) and the
+  Windows one subject to SmartScreen and Smart App Control (D52): the README says what to do.
+- `SECURITY.md`'s known limits: whoever holds the session token controls the image; an authenticated
+  user can spawn tasks and actors until the ledger and the actor table are full; an actor something
+  still reaches, a busy actor and two actors in a request cycle stay; no TLS.
+- The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
+  machine, <P9.3: D39's third check, cold at L0>× cold on the release candidate; the owner's 8×
+  target is closed (D46).
 
 ## [0.3.0] - 2026-11-10
 
