@@ -2,8 +2,9 @@
 # The release gate (ADR-021 J.1, ADR-022 K.4 and M; docs/conformance.md "The release gate") as one
 # command — M7's exit for ManyTalk 0.1, extended by slice WS-D8.2 for M8's release, 0.2.0 (D47),
 # the gate of the platform levers' release, 0.2.1 (ADR-026 D (a), D62), of the levers' follow-ups'
-# release, 0.2.2 (ADR-027 E (a), D69), and, extended by slice WS-D9.3, of M9's release, 0.3.0
-# (ADR-028 N.4, P.1, D76) —, derived from scripts/stage6-gate.sh:
+# release, 0.2.2 (ADR-027 E (a), D69), extended by slice WS-D9.3, of M9's release, 0.3.0 (ADR-028
+# N.4, P.1, D76), and, extended by slice WS-H6.2, of the collector's release, 0.4.0 (ADR-032 G.4,
+# H; the owner's decision D94, question 11) —, derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
 #                           [--test-threads N]
@@ -13,9 +14,9 @@
 #   --out DIR         where the fresh image, the stage gates' directories, the results files, the
 #                     browser checks' screenshots and summaries, the archive and one log per step go
 #                     (default build/release-gate)
-#   --dry-run         list the twelve steps with their commands and limits; run nothing
-#   --no-build        use the binaries in target/release, target/fi/release and
-#                     target/l0t/release as they are
+#   --dry-run         list the thirteen steps with their commands and limits; run nothing
+#   --no-build        use the binaries in target/release, target/fi/release, target/l0t/release
+#                     and target/oracle/release as they are
 #   --no-browser      skip step 4, the browser checks, and report it "skipped"
 #   --with-benches    step 5 reruns the regression rows of the baseline on a quiet machine, under
 #                     the measuring lock ($MT_MEASURING_LOCK), unbracketed (--brackets off)
@@ -23,15 +24,16 @@
 #                     take about 4 GB each (ADR-024 G.3, the owner's decision D52); by default the
 #                     machine's choice, tools/machine.py test-threads — none on a machine where
 #                     cargo's own fit in three quarters of the memory, 47 on the owner's Windows
-#                     machine —, passed to steps 1, 1b and 1c
+#                     machine —, passed to steps 1, 1b, 1c and 1d's cargo test
 #
 # The steps in the order they run, numbered as ADR-021 J.1 numbers them, each in a process group
 # of its own under a wall-clock limit so that a hang ends as a failure, with its log, wall time
 # and peak resident size in the summary:
-#   0. the release binaries — plain, with the cargo feature fault-injection (target/fi) and with
+#   0. the release binaries — plain, with the cargo feature fault-injection (target/fi), with
 #      the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
-#      check runs — and a fresh image built from corpus/ into DIR, never a stale
-#      build/kernel.mtimage;
+#      check runs, and with the never-shipped oracle and record copier-oracle,gc-log
+#      (target/oracle, ADR-032 A.2), which step 1d's comparisons run — and a fresh image built
+#      from corpus/ into DIR, never a stale build/kernel.mtimage;
 #   1. the conformance gate: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build — every
 #      row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check —;
 #      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
@@ -49,6 +51,24 @@
 #      check of the recorder's logs, the exit tests and the model check of the chain's protocol,
 #      every row of stages 1 to 8 over steps 1 to 1c's files —, a dry run below 1000 seeds as
 #      step 1 is; should ADR-028 L.5's rule remove broad, the step goes with it (A.5);
+#   1d. the collector's correctness checks (ADR-032 G.4; slice WS-H6.2) that steps 1 to 1c and 7
+#      do not run, at the machine's counts — tools/gc_checks.py counts: the copy threads 1, 4, 8,
+#      the cores less one and, where that is more, the logical processors less one (1, 4, 8, 15
+#      on the release machine; 1, 4, 8, 63, 127 on the owner's Windows machine), never a
+#      constant —, each part under a limit of its own: cargo test -p mt-heap at those counts
+#      (MT_COPY_COUNTS: the copy against its oracle and the property tests, the restore test
+#      among them); the image suite under the reference and the parallel executor at
+#      --gc-threads per count; GC stress (MANYTALK_GC_STRESS=2000) under both at the cores less
+#      one; tools/gc_checks.py aligned, the oracle build's Copier against the parallel copy at
+#      every count under MANYTALK_GC_STRESS=10000, collection by collection, over the suite (less
+#      three classes whose allocation depends on time) and the fixpoint; tools/gc_checks.py
+#      determinism, C.3's test over the interleaving rows' reference seeds 1..300 at one thread
+#      twice, at the cores less one and under the count-up, under the heap rule (with
+#      MANYTALK_GC_STRESS=1000) and under --heap-fixed 16M; and an oversubscription soak, the
+#      stage-6 soak's selection under the parallel executor and GC stress at twice the logical
+#      processors' copy threads over seeds 1..min(N, 100). Every copy count of 1d has its copy
+#      threads with the heap (MANYTALK_GC_EAGER=1). The model check of the copy (copy_model.rs)
+#      runs whole in step 7's cargo test, the stage gates at 1000 seeds in steps 1 to 1c;
 #   2. the fixpoint (ADR-021 B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel,
 #      the whole corpus recompiled in the image, 0 differences;
 #   3. the statement (A.2; ADR-022 A.3, K.4; ADR-028 N.4): manytalk test --filter
@@ -77,11 +97,11 @@
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: the release's version, 0.3.0 — M9's release (ADR-028 P.1, the owner's
-#      decisions D74, item 9, and D76) —, is the workspace version of Cargo.toml, manytalk
+#   8. the version: the release's version, 0.4.0 — the collector's release (ADR-032 H, the
+#      owner's decision D94, question 11) —, is the workspace version of Cargo.toml, manytalk
 #      --version prints it with the three format versions, and CHANGELOG.md has its
-#      "## [0.3.0]" heading — failing until the round sets the version and cuts the section
-#      (ADR-021 G.6; ADR-028 P.1), as J.1 intends;
+#      "## [0.4.0]" heading — failing until the round sets the version and cuts the section
+#      (ADR-021 G.6; ADR-032 H), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -89,7 +109,8 @@
 # Slice D7.1 laid down the frame; slice D7.2 built steps 4 to 6 and the real commands of steps 2
 # and 9; slice WS-D8.2 added step 1b, step 3's legs with the flag, E9.0's four browser legs and
 # step 8's release version; slice WS-D9.3 step 1c, step 3's legs under --level0=broad, step 0's
-# recorder and step 5's unbracketed rerun. Every step runs whatever an earlier one answered; the exit status is 1
+# recorder and step 5's unbracketed rerun; slice WS-H6.2 step 1d and step 0's oracle build. Every
+# step runs whatever an earlier one answered; the exit status is 1
 # when any step failed (a skipped step does not count). Every step's log has its token=… redacted
 # after the step. The gate passed on the release candidate at 1000 seeds is a milestone's exit
 # (ADR-021 J.1; ADR-022 L.6). On Windows (ADR-024 C.2) the same script runs under Git Bash: every
@@ -149,6 +170,19 @@ if [[ -n $test_threads ]]; then
     threads_shown=$test_threads
     stage_threads=(--test-threads "$test_threads")
 fi
+# Step 1d's counts (ADR-032 G.4; slice WS-H6.2), the machine's, never a constant: the copy-thread
+# counts (1, 4, 8, the cores less one and, where that is more, the logical processors less one),
+# the cores less one (GC stress, the determinism test) and twice the logical processors (the
+# oversubscription soak), as tools/gc_checks.py counts reads them from tools/machine.py's facts.
+gc_counts=
+gc_cores_less_one=
+gc_oversubscribed=
+gc_line=$(python3 -B tools/gc_checks.py counts 2> /dev/null) || gc_line=
+read -r gc_counts gc_cores_less_one gc_oversubscribed <<< "$gc_line"
+gc_count_list=()
+if [[ -n $gc_counts ]]; then
+    IFS=, read -r -a gc_count_list <<< "$gc_counts"
+fi
 # The stage gates' count (their default): below it a gate is a rehearsal that writes no matrix.
 gate_seeds=1000
 gate_dry_run=
@@ -177,9 +211,55 @@ fi
 image=$out_abs/kernel.mtimage
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
-# The release this gate admits: M9's release, 0.3.0 (ADR-028 P.1; ADR-026 Found 7; the owner's
-# decisions D74, item 9, and D76); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
-release_version=0.3.0
+oracle_release=./target/oracle/release/manytalk
+# The release this gate admits: the collector's release, 0.4.0 (ADR-032 H; ADR-026 Found 7; the
+# owner's decision D94, question 11); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
+release_version=0.4.0
+
+# Step 1d's selections (ADR-032 G.4). The determinism test's: the stage gates' interleaving rows,
+# scripts/stage6-gate.sh's interleaving_filters verbatim (C.3's test of slices WS-R1P.1, WS-R1P.3
+# and WS-R1P.4). The oversubscription soak's: the stage-6 soak's selection, its soak_filters
+# verbatim, as the stage-7 and stage-8 gates take it. tools/tests keep both equal to the stage-6
+# gate's.
+gc_interleaving_filters=(
+    --filter Conformance-Transactions --filter Conformance-SharedAccess
+    --filter Conformance-SafeCallables --filter Conformance-ClosedChildren
+    --filter Conformance-TransactionLocal --filter Conformance-Allocation
+    --filter Example24 --filter Example25
+)
+gc_soak_filters=(
+    --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
+    --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
+    --filter TaskSchedulingTest --filter RuntimeTablesTest --filter ReferenceFreeValueTest
+    --filter ExportProjectionTest --filter ActorTest --filter PrimitiveBarrierTest
+    --filter TranscriptServiceTest --filter SystemChangeNotifierTest --filter BorrowTest
+    --filter AllocationLeaseTest --filter TaskScopeTest --filter ParallelCollectionTest
+    --filter ReductionTest --filter StructuredPlanTest --filter StructuredTurnTest
+    --filter CapturePlanTest --filter TransactionTest --filter TransactionLitmusTest
+    --filter SharedRegionTest --filter AwaitAccessTest --filter TransactionFailureTest
+    --filter SharedDictionaryTest --filter SharedQueueTest
+    --filter NestedTransactionTest --filter TransactionalCollectionTest --filter FamilyLitmusTest
+    --filter ChildFailureExportTest --filter TransactionLocalGrantTest
+    --filter FamilyDiagnosticsTest
+    --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
+    --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
+    --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
+)
+# The aligned comparison's suite leaves out the tests whose allocation depends on time, so that the
+# oracle repeats every collection and every count is compared with all of them (slice WS-H6.2:
+# with them the oracle's runs and the counts' parted at collections 501 and 957 of about 1 150 on
+# the release machine, where slices WS-R1P.1 and WS-R1P.2 compared up to the parting): three tests
+# that time themselves by the wall clock less the collections' pauses (bestOf:large:small: and
+# millisecondsWithoutPausesToRun:), and two classes that serve over sockets and drive the web
+# tools' sessions in real time.
+gc_aligned_excluded=(
+    --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
+    --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
+    --exclude 'Kernel-Tests.BorrowTest>>testTenThousandRangeRegistrationsAreQuick'
+    --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
+)
+# The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
+gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))
 
 # The browser checks of step 4, every flag of tools/browser_check.py the gate runs, '' the default
 # leg (ADR-021 D.9; the --cancel leg, cut by D37, question 6, for 0.1, since slice WS-E9.2; a
@@ -198,8 +278,9 @@ redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'
 # gates, the differential and trace checks' verdicts (steps 1b, 1c), the fixpoint's differences, the matrix and the
 # documents, the version lines and the CHANGELOG heading, the browser legs' verdicts, the
 # baseline's commit, machine (D39: on another machine a rerun is data), categories and checks, the
-# quickstart's lines, the archive's name, size and digest.
-summary_re='^[0-9]+ tests: |^leftover turns: |stage-[678] gate (passed|FAILED)|stage gate|soak gate|mode gate|level0_diff: (differential check|DISAGREEMENT|trace check)|spec_matrix: |docs_check: |all gates passed|version line|workspace version|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
+# quickstart's lines, the archive's name, size and digest, and step 1d's lines of
+# tools/gc_checks.py (its counts, comparisons and verdicts).
+summary_re='^[0-9]+ tests: |^leftover turns: |stage-[678] gate (passed|FAILED)|stage gate|soak gate|mode gate|level0_diff: (differential check|DISAGREEMENT|trace check)|spec_matrix: |docs_check: |all gates passed|version line|workspace version|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: |^gc_checks: '
 
 summary=()
 failed=0
@@ -312,9 +393,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-028 P.1, D76)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-032 H, D94)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-028 P.1)" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-032 H)" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -329,9 +410,16 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-028 P.1)" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-032 H)" >&2
     exit 1
 fi
+'
+
+# Step 1d's guard, run under the limit as a shell of its own: the counts could not be read.
+gc_counts_sh='
+echo "release-gate: tools/gc_checks.py counts gave no counts; step 1d cannot run (ADR-032 G.4)" >&2
+python3 -B tools/gc_checks.py counts --explain
+exit 1
 '
 
 # 0. The release binaries and a fresh image.
@@ -339,6 +427,7 @@ if [[ -n $build ]]; then
     run_step 0 build-release 3600 cargo build --release -p manytalk
     run_step 0 build-fi 3600 cargo build --release --features fault-injection -p manytalk --target-dir target/fi
     run_step 0 build-trace 3600 cargo build --release --features level0-trace -p manytalk --target-dir target/l0t
+    run_step 0 build-oracle 3600 cargo build --release --features copier-oracle,gc-log -p manytalk --target-dir target/oracle
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
@@ -357,6 +446,48 @@ run_step 1b stage7-gate $((3600 + 18 * seeds)) scripts/stage7-gate.sh --seeds "$
 run_step 1c stage8-gate $((3600 + 18 * seeds)) scripts/stage8-gate.sh --seeds "$seeds" --out "$out_abs/stage8" \
     --no-build --skip-stage7 --stage7-out "$out_abs/stage7" --stage6-out "$out_abs/stage6" \
     ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
+
+# 1d. The collector's correctness checks (ADR-032 G.4; slice WS-H6.2) at the machine's counts, each
+#     part under a limit of its own; on the release machine about 20 minutes in all. Should the
+#     counts not be read, the step fails with tools/gc_checks.py's own answer.
+gc_out=$out_abs/gc
+if [[ ${#gc_count_list[@]} -eq 0 ]]; then
+    run_step 1d gc-counts 60 bash -c "$gc_counts_sh" release-gate-gc-counts
+else
+    # cargo test -p mt-heap at every count (MT_COPY_COUNTS), on the stage gates' test threads.
+    run_step 1d gc-heap-tests 1800 python3 -B tools/gc_checks.py heap-tests --counts "$gc_counts" \
+        ${stage_threads[@]+"${stage_threads[@]}"}
+    # The image suite under the reference and the parallel executor at each count.
+    for count in "${gc_count_list[@]}"; do
+        run_step 1d "gc-suite-reference-$count" 900 env MANYTALK_GC_EAGER=1 "$release" test --image "$image" \
+            --gc-threads "$count"
+    done
+    for count in "${gc_count_list[@]}"; do
+        run_step 1d "gc-suite-parallel-$count" 900 env MANYTALK_GC_EAGER=1 "$release" test --image "$image" \
+            --parallel --gc-threads "$count"
+    done
+    # GC stress at the cores less one under both executors.
+    run_step 1d gc-stress-reference 1200 env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 "$release" test \
+        --image "$image" --gc-threads "$gc_cores_less_one"
+    run_step 1d gc-stress-parallel 1200 env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 "$release" test \
+        --image "$image" --parallel --gc-threads "$gc_cores_less_one"
+    # The aligned comparison against the oracle, Copier in the oracle build (A.2).
+    run_step 1d gc-aligned-suite 1800 python3 -B tools/gc_checks.py aligned --manytalk "$oracle_release" \
+        --image "$image" --out "$gc_out/aligned" --counts "$gc_counts" --program suite "${gc_aligned_excluded[@]}"
+    run_step 1d gc-aligned-fixpoint 1800 python3 -B tools/gc_checks.py aligned --manytalk "$oracle_release" \
+        --image "$image" --out "$gc_out/aligned" --counts "$gc_counts" --program fixpoint
+    # C.3's determinism test under the heap rule and under a fixed heap.
+    run_step 1d gc-determinism-rule 1800 python3 -B tools/gc_checks.py determinism --manytalk "$oracle_release" \
+        --image "$image" --out "$gc_out/determinism-rule" --threads "$gc_cores_less_one" --seeds 1..300 \
+        --stress 1000 -- "${gc_interleaving_filters[@]}"
+    run_step 1d gc-determinism-fixed 1800 python3 -B tools/gc_checks.py determinism --manytalk "$oracle_release" \
+        --image "$image" --out "$gc_out/determinism-fixed" --threads "$gc_cores_less_one" --seeds 1..300 \
+        --heap-fixed 16M -- "${gc_interleaving_filters[@]}"
+    # The oversubscription soak: more copy threads than the machine has logical processors.
+    run_step 1d gc-oversubscribed $((1800 + 12 * gc_soak_seeds)) env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 \
+        "$release" test --image "$image" --parallel --gc-threads "$gc_oversubscribed" --seeds "1..$gc_soak_seeds" \
+        --test-budget 100 "${gc_soak_filters[@]}"
+fi
 
 # 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
 run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
@@ -406,7 +537,7 @@ run_step 6 quickstart 1800 scripts/quickstart-check.sh
 # 7. Every gate of a slice.
 run_step 7 check 3600 scripts/check.sh
 
-# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (D76).
+# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (D94).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 9. The archive of step 0's binary and its smoke test (WS-H1.1: the smoke test is the script's).
