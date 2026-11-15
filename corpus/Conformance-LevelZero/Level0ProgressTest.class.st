@@ -190,11 +190,13 @@ Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSit
 	worker it ran on before the lesson lasted may let one later candidacy through: a segment that
 	recovers by interference and teaches that worker (0.4.0's Windows gate: about 2 seeds in 10 000
 	with another session beside it). So the 70 sends run again, up to 5 runs, until a run opens no
-	segment; every segment of a run before it, the documented rule's stale worker, recovered by
-	interference — teaching that worker — or was released, nothing having written the cell during
-	it (sound, and no lesson), and the clean run carries J.4 item 2's assertions. Between the runs
-	the counts are read with at: alone, the indices taken before the predictor's reset: a send of
-	delta:from:to: there is a candidate itself, whose segments the next run would count."
+	segment; every segment of a run before it, the documented rule's stale worker, was released —
+	nothing wrote the cell during it, and it taught nothing — or recovered by interference,
+	teaching that worker: both sound outcomes under J.4 items 2 and 3. The clean run carries J.4
+	item 2's assertions. Between the runs the counts are read with at: alone, since a send of
+	delta:from:to: there is a candidate itself, whose segments the next run would count; the
+	indices are taken before the predictor's reset, so that their indexOf: sends, candidates too,
+	leave no lesson and no segment inside the test's records."
 	self requireBroadLevelZero.
 	segmentsAt := self class fields indexOf: #segments.
 	releasedAt := self class fields indexOf: #released.
