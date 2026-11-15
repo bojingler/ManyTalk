@@ -371,8 +371,12 @@ an access edge. **Admission ledger** (badge *diagnostics*) lists the ten counts 
 `RuntimeDiagnostics ledgerCounts`. **Collections** (badge *diagnostics*, since slice WS-E8.4;
 ADR-021 D.7, E.1; §29.1, §31) lists the collector's counters of `RuntimeDiagnostics collections`
 (`diag.collections`): the stop-the-world collections so far, their total and their longest pause in
-milliseconds, the words the last one left live and the root slots it visited — counts only, the
-numbers `gc_costs` reads; a counter a later runtime adds is listed under its own name. The toolbar
+milliseconds, the words the last one left live — since 0.4 the words its parallel copy counted,
+exactly (ADR-032 C.3) — and the root slots it visited — counts only, the numbers `gc_costs` reads;
+a counter a later runtime adds is listed under its own name. The copy threads' record,
+`RuntimeDiagnostics copyThreads` (ADR-032 D.4, D.5: the count-up's knee, V₀, placement, time and
+steps, the last collection's threads and the observer's readings), has no operation of its own:
+evaluate it in the workspace. The toolbar
 has **Refresh**, **Auto-refresh every second** (while the view is shown and the connection is up),
 **Show ended processes** and, at its end, **Stop server…** (the `server.stop` operation after a
 confirmation: every connection closes, this tab's included, and `manytalk serve` exits). **Show
@@ -973,27 +977,28 @@ The collections and the cancel of another tab (since slice WS-E8.4; ADR-021 D.5,
 ```
 
 `diag.collections` answers `RuntimeDiagnostics collections` (§29.1, §31) under its names: `count`
-the stop-the-world collections so far, `totalMillis` and `maxMillis` their total and their
-longest pause in milliseconds (Floats: a pause is a fraction of a millisecond), `lastLiveWords`
-the words the last collection's survivors occupy and `lastRootsVisited` the root slots it
-visited — counts only, read generically like `diag.grants`' records, so a counter a later runtime
-appends appears as `field6`. `server.cancelConnection { pid }` asks the listener actor serving the
-connection to cancel the connection task whose process has `pid`, as `diag.processes` lists it
-(`HttpServer >> cancelConnection:`): the listener finds the connection in its table — each
-connection task records its own pid in its control cell when its session starts — and cancels
-the task through the `CancellationCapability` the table keeps (ADR-017 J, ADR-011 B.4), and the
-session answers `true`. The cancelled task unwinds at its next send, backward jump or park: an
-evaluation it was running ends with the cancellation, its `ensure:` closes the socket — since
-slice WS-E9.0 the session's `finish` closes its evaluator and its connection, with a close frame
-(status 1000) —, and that tab's page reconnects with a new task. The refusals, each before
-anything is cancelled: `ownConnection` for the asking session's own task (a tab does not cancel
-itself; `server.stop` ends every connection, its own included), `notFound` for a pid no
-connection of the server has (a turn, an evaluation's child, a connection that ended),
-`unavailable` without a listener actor (a test's session), `badRequest` without an Integer `pid`.
-It is a **control of the server**, the `server.*` kind (ADR-008), not ADR-015 §5's debug
-authority: the listener uses the capability its table already holds for `server.stop`, and
-nothing of the cancelled process — its stack, its objects — is read or answered (§28.2; the
-inspector of slice E8.3 answers `OwnershipError` for another process's objects).
+the stop-the-world collections so far, `totalMillis` and `maxMillis` their total and their longest
+pause in milliseconds (Floats: a pause is a fraction of a millisecond), `lastLiveWords` the words
+the last collection's survivors occupy (the words the copy counted, whatever threads copied them and
+whatever chunk tails they left, since slice WS-R1P.1; ADR-032 C.3) and `lastRootsVisited` the root
+slots it visited — counts only, read generically like `diag.grants`' records, so a counter a later
+runtime appends appears as `field6`. `server.cancelConnection { pid }` asks the listener actor
+serving the connection to cancel the connection task whose process has `pid`, as `diag.processes`
+lists it (`HttpServer >> cancelConnection:`): the listener finds the connection in its table — each
+connection task records its own pid in its control cell when its session starts — and cancels the
+task through the `CancellationCapability` the table keeps (ADR-017 J, ADR-011 B.4), and the session
+answers `true`. The cancelled task unwinds at its next send, backward jump or park: an evaluation it
+was running ends with the cancellation, its `ensure:` closes the socket — since slice WS-E9.0 the
+session's `finish` closes its evaluator and its connection, with a close frame (status 1000) —, and
+that tab's page reconnects with a new task. The refusals, each before anything is cancelled:
+`ownConnection` for the asking session's own task (a tab does not cancel itself; `server.stop` ends
+every connection, its own included), `notFound` for a pid no connection of the server has (a turn,
+an evaluation's child, a connection that ended), `unavailable` without a listener actor (a test's
+session), `badRequest` without an Integer `pid`. It is a **control of the server**, the `server.*`
+kind (ADR-008), not ADR-015 §5's debug authority: the listener uses the capability its table already
+holds for `server.stop`, and nothing of the cancelled process — its stack, its objects — is read or
+answered (§28.2; the inspector of slice E8.3 answers `OwnershipError` for another process's
+objects).
 
 The region and lease inspector (ADR-018 K, and since M5 ADR-019 J.9 for shared regions; one
 logical and one diagnostic operation):
