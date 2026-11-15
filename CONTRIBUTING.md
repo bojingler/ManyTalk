@@ -152,16 +152,20 @@ decisions D74, item 9, and D76 took it):
 ## Conventions
 
 - Rust edition 2024; `unsafe` only in the crates that opt in at crate level, `mt-core`, `mt-heap`
-  and `mt-platform` — Windows' foreign calls behind safe wrappers, empty off Windows (ADR-007 as
-  amended by D52; ADR-024) —, each block with a `// SAFETY:` comment. Another crate calls a
+  and `mt-platform` — the platforms' foreign calls behind safe wrappers: Windows' since D52, and
+  since D94 the collector's on macOS and Linux too, the copy threads' placement, the machine's
+  memory and the pages a heap gives back (ADR-007 as amended by D52 and D94; ADR-024; ADR-032
+  D.8) —, each block with a `// SAFETY:` comment. Another crate calls a
   platform's functions through `mt-platform`'s wrappers, never `unsafe` of its own.
 - Code for one processor architecture (`cfg(target_arch = …)`) keeps every arm compiled by
   `scripts/check.sh` — its Windows step compiles `x86_64` and `aarch64` — and its ADR names the
   arms (ADR-024 D.4, point 2); the workspace has none today.
 - A `compare_exchange_weak` stands in a loop that retries on failure: on ARM64 without the ARMv8.1
   atomics — Windows' default instructions, which a build that bypasses `.cargo/config.toml` gets —
-  it may fail spuriously (ADR-024 D.4, point 5). All five do today (`mt-heap`'s `space.rs`,
-  `mt-authority`'s `tables.rs` twice, `mt-ledger`'s `lib.rs`, `mt-values`' `domain.rs`).
+  it may fail spuriously (ADR-024 D.4, point 5). All twelve do today (`mt-heap`'s `gc_par.rs`,
+  the parallel copy's, three times and `space.rs` twice, `mt-platform`'s `windows.rs` twice,
+  `mt-authority`'s `tables.rs` twice, `mt-interp`'s `level0_predictor.rs`, a bounded retry,
+  `mt-ledger`'s `lib.rs`, `mt-values`' `domain.rs`).
 - Every crate has a `//!` crate-level comment naming the specification sections it implements
   and the invariants it maintains.
 - Every corpus class has a class comment; every package a package comment (`manytalk lint`
