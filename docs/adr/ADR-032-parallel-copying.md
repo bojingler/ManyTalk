@@ -2759,3 +2759,75 @@ prints it with backslashes on Windows) and the UTF-16 file above.
 growth's copies are slow and lose from threads (and slower under `--gc-threads`), why one attempt's
 graph pauses longest at 4 and 8 threads, why D.3's sample copies slower at 63 than at 16, and why V₀
 doubles with the leader in group 1.
+
+## Implementation notes of slice WS-P9.2, Part B on Linux (ADR-032 G.1, H; 2026-11-15)
+
+The owner, 2026-11-14: "Sunday for quite Linux and Windows machines is fine."; 2026-11-15 01:12:
+"The linux machine is now silent." Part B read the build, main 5203bcd9, beside its base, main
+79938907, on the owner's Linux machine (the Windows machine's processor, 64 cores and 128 logical
+processors in one group and one NUMA node, the default 127 workers, the count-up's steps 2 to 63) in
+thirteen holds from 01:14 to 06:38, under D55's 1 % (every reading at or below 0.14 %), by Part A's
+plan with the Windows half's approved departures. Every number is in `benches/RESULTS.md`, "The
+collector's build on the owner's Linux machine", with the method, the holds, the binaries' hashes
+(the images the release machine's) and the commands. Nothing was built and nothing in the
+repository's code changed; no floor, cap, default or tolerance is proposed (D95, D108).
+
+**The readings, against D92's numbers and question 5:**
+
+- **G.1 at the build's default**: every counted sample passes but rung 10's 1 GiB churn, which fails
+  the pause number at **84.29 ms** (29.44 at a knee of 32, 84.28 and 84.29 at 8); at 127 workers
+  with the count-up it fails at 135.75 ms. **At 63 copy threads every counted sample passes both
+  numbers** (`par-63` 15.56 to 40.40 ms on rung 10, `ref-63` 15.52 to 26.85), and so do 32 threads;
+  **16 threads fail the 1 GiB churn here (68.93 ms; 34.31 on Windows)**, 8 fail 512 MiB and 1 GiB.
+  Rung 10's pauses run 1.7 to 2.5 times the Windows machine's at the same count.
+- **Question 5 fails on every rung 10 heap at 127 workers** (1.86, 1.56 and 3.36 times the grid's
+  best, 32 threads at 128 MiB and 63 at 512 MiB and 1 GiB); under the build's default it holds at
+  512 MiB (1.05). Start by start the knee is 32 or 8 here (32 in 22 and 8 in 19 of H1's 48 counting
+  starts, 16 in 6, one `noBreakEven` start at 1), not Windows' 8 or 16: under the default every
+  start that chose 32 lies within 10 % and every one that chose 8 outside. On rung 11 the choice
+  lies within 10 % on S, T1, F and F1 and outside on T2 to T5, the grid's best 16 or 32.
+- **ADR-033 E.5**: at a knee of 8 the largest live heap copied under 50 ms is 553 MiB under the
+  default and 283 MiB at 127 workers, R about 7 to 17 MiB/ms; at a knee of 32 2 175 and 1 094 MiB, R
+  13 to 51; at 63 threads 2 175 MiB, R growing to 50 MiB/ms at 4 337 MiB.
+- **D105's salt and WS-R1P.8's knobs**: as built the `prelude` row's knee is 16 in 72 and 52 of 100
+  starts; the salts and the knee copy at two times keep 16 the usual knee, none makes 32 or 63
+  usual; the count-up takes 30.7 to 33.4 ms as built against D97's 100 ms (about 34 ms of a start),
+  39.9 to 59.0 at the salts, 62.6 at two times, and **every variant at four or eight times ends by
+  the budget in every start**. **H13 did not run, by its rule**: a knee of 16 reads 1.127 times the
+  grid's best at 128 MiB (Windows 1.099, which ran it); the integrator kept the rule.
+- **WS-R1P.9's probe (not shipped, D109)**: under the default at 1 GiB its probe from 16 goes back
+  in every start and the churn fails with it on as off (54.10 and 50.78 ms), though 32 threads are
+  1.86 times faster on the counted collection; the growth deflates it as on Windows, the twins'
+  confound milder (1.24 times). At 512 MiB it keeps 32 from 16 in every start (real) and the pause
+  number halves (21.27 against 40.36 ms); at 127 workers the starts that kept 63 pass 1 GiB (31.11,
+  32.94 ms) and the one that kept 16 from 8 fails it (73.51). `ref-63` reads 26.65 ms in the same
+  rounds.
+- **The observer's factor**: the flag stayed down in every start; 8 of 330 observed collections read
+  past 2 500 per mille (at most 2 852), every one at 8 threads, where on Windows they were at 16.
+- **B.3/B.4's proxy** (`parw<k>-k`, no worker left waiting): with 127 − k workers waiting a
+  collection pauses 11 to 46 % longer than with none (Windows 0 to 13 % at 63 workers), the most at
+  16 threads, and still 15 to 18 % at the cap; a reading and no change.
+- **D.3's residual**: none reads here; the leader pinned onto copy thread 0's processor or its
+  sibling collects 15 to 19 % faster at 16 threads than left to the scheduler, and within 7 % at 63.
+- **The single-attempt graph** pauses 1.5 to 1.7 times as long at 4 and 8 threads as at one inside
+  its attempt, as on Windows; committed it scales to 32. **Idle servers** with 62 parked copy
+  threads read 70 to 80 ms a minute, as the others. **The footprint before the load**: the count-up
+  adds about 57 MiB of resident set and 34 ms to `run --eval nil`.
+
+**Departures.** (1) As on Windows, H12 was split (`h12-seats`, here with `parwcap-cap` as the plan
+says, and `h12b-probe` with the fixed counts beside) and C is main 5203bcd9 with the probe. (2) The
+chain was started at 00:44 behind a not-before gate of 08:00:00; on the owner's word at 01:12 the
+integrator lifted it, and the waiting chain was stopped at its gate by its stop file (no hold begun,
+no lock taken) and started again at 01:13. (3) H13 did not run, by its rule; for the comparison with
+Windows the 1 GiB churn is read by the knee from H1's starts. (4) The tables of question 5, E.5 and
+the probe split by the knee or the copying threads where the knee differs start by start, in the
+slice's scratch tools beside Part A's. (5) Part A's tools were copied and fixed in the slice's
+scratch: the build directory made absolute (Linux's relative target directory sent cargo's output
+under the source tree), the detached start of `linux.sh` no longer holding ssh open, the bash 3.2
+quote, a TERM handler in the hold driver (the tree stopped and the lock released), a not-before gate
+in `chain.sh`.
+
+**Not looked into (D75)**: why the knee is 32 or 8 here start by start, why rung 10 pauses 1.7 to
+2.5 times the Windows machine's at the same count, why waiting workers cost so much more here, why a
+pinned leader collects faster than an unpinned one, why D.3's sample copies slower at 63 than at 16,
+and why one attempt's graph pauses longest at 4 and 8 threads.

@@ -182,6 +182,18 @@ from 0.1.0 on.
   probe (not shipped, D109) goes back at 1 GiB in every start, deflated by the growth's slow copies.
   The count-up takes 25 ms of D97's 100 (27 ms a start); one attempt's graph pauses twice as long at
   4 and 8 threads as at one. No floor, cap or default is proposed.
+- The collector's build read on the owner's Linux machine (slice WS-P9.2, Part B; ADR-032 G.1, B.3,
+  B.4, D.3 to D.5, question 5; ADR-033 E.5; `benches/RESULTS.md`): at the build's default every
+  counted sample passes 50 ms and 5 % but rung 10's 1 GiB churn (84.29 ms; at 127 workers with the
+  count-up 135.75 ms), and at 63 copy threads every counted sample passes; 16 threads fail the 1 GiB
+  churn here. The count-up's choice lies outside 10 % of the grid's best on every rung 10 heap at
+  127 workers (1.56 to 3.36 times; the best 32 and 63 threads), the knee 32 or 8 start by start, and
+  the starts that chose 32 pass the 1 GiB churn. At a knee of 8 the largest live heap copied under
+  50 ms is 553 MiB, at 32 2 175 MiB, at 63 threads 2 175 MiB. No salt or knee copy makes 32 or 63
+  the usual knee, and H13 did not run by its rule; every knee copy at four or eight times ends by
+  D97's budget. With 127 − k workers waiting a collection pauses 11 to 46 % longer than with none.
+  The probe (not shipped, D109) goes back at 1 GiB under the default in every start. The count-up
+  takes 31 to 33 ms of D97's 100 (34 ms a start). No floor, cap or default is proposed.
 
 ### Changed
 
