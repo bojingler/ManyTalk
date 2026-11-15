@@ -565,7 +565,8 @@ def cmd_determinism(args: argparse.Namespace) -> int:
     if not args.filters:
         raise InputError("the determinism test needs its selection after --, as --filter's texts")
     args.out.mkdir(parents=True, exist_ok=True)
-    runs = execute_all(determinism_runs(args), args.jobs, args.limit)
+    jobs = args.jobs or max(2, min(16, (os.cpu_count() or 4) // 2))
+    runs = execute_all(determinism_runs(args), jobs, args.limit)
     problems, found = compare_determinism(runs, args.threads)
     tally, copied_with = found["tally"], found["copied_with"]
     first, last = args.seeds
@@ -622,7 +623,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     setting = det.add_mutually_exclusive_group()
     setting.add_argument("--stress", type=positive)
     setting.add_argument("--heap-fixed")
-    det.add_argument("--jobs", type=positive, default=8)
+    det.add_argument("--jobs", type=positive, help="processes at once (default: half the logical processors, "
+                                                   "from 2 to 16)")
     det.add_argument("filters", nargs="*", help="the selection, each a --filter text (after --)")
     return parser.parse_args(argv)
 
