@@ -2086,8 +2086,12 @@ the go/no-go table of ADR-028 L.5 and "M9's flag-off rows on round 2's tree (5dc
 flag-off cost came from" (slice WS-P6.4), none of them naming the baseline; and on 0.3.0's release
 candidate after the version's bump (slice WS-P6.3) "ManyTalk 0.3: the §34.4 baseline (release
 candidate 9cf29e97)", every category at both layouts with D39's checks, the last section naming the
-baseline, which step 5 reads (ADR-028 L.3), and "ManyTalk 0.3: the go/no-go rows on the release
-candidate (9cf29e97)", whose heading does not.
+baseline until 0.4.0's (ADR-028 L.3), and "ManyTalk 0.3: the go/no-go rows on the release
+candidate (9cf29e97)", whose heading does not. Since then the Level 0 levers' study (ADR-029) and
+the collector's round (ADR-031, ADR-032) have added sections of data, not checks, none naming the
+baseline; on 0.4.0's release candidate (slice WS-P9.3) "ManyTalk 0.4: the §34.4 baseline (release
+candidate d8c09b63)", every category at both layouts with D39's checks, is the last section naming
+the baseline, which step 5 reads.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
