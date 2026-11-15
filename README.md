@@ -33,29 +33,29 @@ ManyTalk 0.4 implements the reference language — stages 1 to 6 under both exec
 disabled — in every execution without `--level0`, with restricted Level 0 (stage 7) behind
 `--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by default, as in 0.3.
 What it adds is its collector (ADR-032): collections still stop the world, but the stopped workers
-and the heap's own copy threads copy the survivors together, a count-up at every start choosing
-how many, so that on the release machine a loop churning a 512 MiB live heap pauses 32.87 ms a
-collection where 0.3 paused 232.67 ms; from about half a GiB live `--gc-threads` with the cores
-less one is the advice ([Getting started](docs/getting-started.md), section 13). It leaves out
-replay, public `become:`, unrestricted native integration, describers, persisted non-quiescent
-images, parcels, a debugger, platforms other than macOS on Apple Silicon and Windows on x86_64,
-and remote access, each refused before effect with a test: see the staged-conformance statement in
+and the heap's own copy threads copy the survivors together, a count-up at every start choosing how
+many, so that on the release machine a loop churning a 512 MiB live heap pauses 32.87 ms a
+collection where 0.3 paused 232.67 ms; from about half a GiB live `--gc-threads` with the cores less
+one is the advice ([Getting started](docs/getting-started.md), section 13). It leaves out replay,
+public `become:`, unrestricted native integration, describers, persisted non-quiescent images,
+parcels, a debugger, platforms other than macOS on Apple Silicon and Windows on x86_64, and remote
+access, each refused before effect with a test: see the staged-conformance statement in
 [docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-04), of which
-the image carries its own copy, `StagedConformance current`. Broader Level 0 gains, as in 0.3,
-where restricted Level 0 stopped: several independent pure sends of 100 µs or more inside one
-method, separated by stores to the method's own objects or to shared cells — 3.05× for four and
-4.84× for eight on 15 workers, where `--level0` gains about 1.0× —, and nothing more on loops and
-collections, whose blocks end the chain where they are created, nor on work inside `Transaction
-atomic:`, where nothing speculates; the corpus's own tests ran 8 to 9 % longer under
-`--level0=broad` (ADR-028 L.2; the section "ManyTalk 0.3: broader Level 0 behind `--level0=broad`"
-of `crates/mt-conformance/benches/RESULTS.md` in the repository). ManyTalk 0.4's §34.4 performance
+the image carries its own copy, `StagedConformance current`. Broader Level 0 gains, as in 0.3, where
+restricted Level 0 stopped: several independent pure sends of 100 µs or more inside one method,
+separated by stores to the method's own objects or to shared cells — 3.05× for four and 4.84× for
+eight on 15 workers, where `--level0` gains about 1.0× —, and nothing more on loops and collections,
+whose blocks end the chain where they are created, nor on work inside `Transaction atomic:`, where
+nothing speculates; the corpus's own tests ran 8 to 9 % longer under `--level0=broad` (ADR-028 L.2;
+the section "ManyTalk 0.3: broader Level 0 behind `--level0=broad`" of
+`crates/mt-conformance/benches/RESULTS.md` in the repository). ManyTalk 0.4's §34.4 performance
 baseline is measured with the flag off — every category, with the release gate's three checks — in
 the last of that file's sections naming it, "ManyTalk 0.4: the §34.4 baseline (release candidate
 d8c09b63)", over two code layouts (ADR-026 C.2); the flags' numbers are in sibling sections whose
-headings do not name the baseline, <P9.3: the heading of its section of the flag's idle rows>,
-"ManyTalk 0.3: the go/no-go rows on the release candidate" and those of restricted Level 0 kept
-from 0.2 (ADR-022 G.1; ADR-028 L.1), and the collector's in "The collector's build on the release
-machine" and its two siblings for the owner's Windows and Linux machines. See
+headings do not name the baseline, "ManyTalk 0.4: restricted's and broad's idle rows on the release
+candidate (d8c09b63)", "ManyTalk 0.3: the go/no-go rows on the release candidate" and those of
+restricted Level 0 kept from 0.2 (ADR-022 G.1; ADR-028 L.1), and the collector's in "The collector's
+build on the release machine" and its two siblings for the owner's Windows and Linux machines. See
 [docs/roadmap.md](docs/roadmap.md) for scope and exit criteria of every milestone.
 
 ## What is different

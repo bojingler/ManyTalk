@@ -95,11 +95,9 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.4: the §34.4 baseline (release
   candidate d8c09b63)", the one `tools/baseline_check.py` reads: every category with the flag off on
   the release candidate over two code layouts, written L0 (L1), the criteria binding L0, 0.3.0's
-  numbers beside them. The release gate's three checks cold at L0: <P9.3: D39's first check, cold
-  at L0>× for 10 µs bodies on 15 workers, <P9.3: the second check, cold at L0>× for 100 µs bodies
-  inside one transaction and <P9.3: the third check, cold at L0>× for 10 µs bodies inside one
-  transaction, against 8×, 7× and 5× (<P9.3: the three checks cold at L1>× at L1; <P9.3: the three
-  checks warm at L0>× warm).
+  numbers beside them. The release gate's three checks cold at L0: 10.18× for 10 µs bodies on 15
+  workers, 8.81× for 100 µs bodies inside one transaction and 5.52× for 10 µs bodies inside one
+  transaction, against 8×, 7× and 5× (10.17×, 8.60× and 5.03× at L1; 10.81×, 9.14× and 5.98× warm).
 - The Level 0 levers' study, closed without building (ADR-029; the owner's decisions D78 to D81): a
   census over the never-shipped build `level0-bound` and an eager prototype on a branch read what
   deferred references in heap slots, borrowed read-only storage, owned reads under validation,
@@ -215,17 +213,20 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   under validation, speculation inside transactions, adaptive precision and finer recovery stay
   deferred (ADR-028 M rows 1a, 1c, 1d, 1h, 2).
 - **What Level 0 costs with nothing to speculate.** `--level0`'s idle cost on the dispatch-bound
-  `Plain` loop reads <P9.3: restricted's idle row (G.5 (ii)) on the Plain loop, the median of the
-  placements, at L0 (L1)> on the release candidate against ADR-022 G.5's limit of 2 %, which no
-  longer binds a release (D82; about 3 % accepted for 0.3.0, D76, and +3.65 % in the Level 0 levers'
-  bounded look, WS-P7.2), and `--level0=broad`'s `idle-broad` row on the `Plain` loop <P9.3:
-  idle-broad on the Plain loop at L0 (L1)>; <P9.3: whether the collector moved them>. The idle costs
-  are read again in the tuning after the collector and the JIT (D82).
-- **The flag-off rows against 0.3.0's.** <P9.3: how many of the baseline's values lie beyond 0.3.0's
-  range at either layout, how many of them by 3 % or more, slower and faster>, each named in
-  `crates/mt-conformance/benches/RESULTS.md`. The build's guard rows read beforehand the interpreter
-  within about 2 % of its base, the reference executor's `loop` and `Plain` about 2 % and `send` at
-  L1 3.4 % slower (ADR-032 G.3), accepted as read and not root-caused (the owner's decision D106).
+  `Plain` loop reads +3.29 % at L0 (+3.29 % at L1), the median of five placements (+3.14 to +3.80 %;
+  0.3.0 +2.72 %, +2.57 to +3.67 %), on the release candidate against ADR-022 G.5's limit of 2 %,
+  which no longer binds a release (D82; about 3 % accepted for 0.3.0, D76, and +3.65 % in the Level
+  0 levers' bounded look, WS-P7.2), and `--level0=broad`'s `idle-broad` row on the `Plain` loop
+  reads −4.00 to +0.13 % of `restricted`'s over three sizes and two layouts (0.3.0 −1.23 to +0.42
+  %); `restricted`'s range meets 0.3.0's, and `broad`'s reaches lower. The idle costs are read again
+  in the tuning after the collector and the JIT (D82).
+- **The flag-off rows against 0.3.0's.** Of the baseline's 537 values beside 0.3.0's, 203 lie beyond
+  0.3.0's range at both layouts, 98 of them by 3 % or more of its nearer end (18 up and 80 down,
+  each by its value's own sign; 38 of the 98 the collector's `gc_costs` rows, all lower), each named
+  in `crates/mt-conformance/benches/RESULTS.md`. The build's guard rows read beforehand the
+  interpreter within about 2 % of its base, the reference executor's `loop` and `Plain` about 2 %
+  and `send` at L1 3.4 % slower (ADR-032 G.3), accepted as read and not root-caused (the owner's
+  decision D106).
 - The chain's bounds: at most eight segments, 4 096 entries of its logs and 65 536 of its owner's
   steps while it holds a buffered write. No workload measured reached the entries; the bounds are
   constants of the runtime, not options.
@@ -247,8 +248,7 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   user can spawn tasks and actors until the ledger and the actor table are full; an actor something
   still reaches, a busy actor and two actors in a request cycle stay; no TLS.
 - The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
-  machine, <P9.3: D39's third check, cold at L0>× cold on the release candidate; the owner's 8×
-  target is closed (D46).
+  machine, 5.52× (5.03× at L1) cold on the release candidate; the owner's 8× target is closed (D46).
 
 ## [0.3.0] - 2026-11-10
 
