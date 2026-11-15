@@ -2834,9 +2834,9 @@ and why one attempt's graph pauses longest at 4 and 8 threads.
 
 ## Implementation notes of slice WS-H6.2 (ADR-032 G.4, H; 2026-11-15)
 
-Built on branch `ws-h6.2` from main a5ffc043 (the owner, 2026-11-15 10:04: "Please go on with WS-H.
-The Windows machine and the mount on /Volumes/ts-2 are available."). Untimed throughout: every time
-below is data. No change to the collector's code.
+Built on branch `ws-h6.2` from main a5ffc043 (the owner, 2026-11-15 10:04: "Please go on with WS-H.",
+the owner's Windows machine and its share made available the same day). Untimed throughout: every
+time below is data. No change to the collector's code.
 
 **What was built.** The release gate's **step 1d**, numbered as the stage gates' companion after
 steps 1 to 1c (`scripts/release-gate.sh`; `docs/conformance.md`, "The collector's checks (step
