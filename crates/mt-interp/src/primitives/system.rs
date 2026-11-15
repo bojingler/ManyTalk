@@ -2815,8 +2815,9 @@ pub fn collection_stats(
 /// first: D95), the threads
 /// that copied the last collection and those it was offered, and the observer's (D.5): the full
 /// collections over 64 MiB live it compared, the last one's slowdown against the count-up in per
-/// mille (`nil` before one) and whether it reports a mismatch (`false` while its factor is
-/// unset). Counts only, never an address or a worker. Diagnostics.
+/// mille (`nil` before one) and whether it reports a mismatch (at least 4 of the last 8 observed
+/// collections past `mt_heap::count_up::OBSERVER_FACTOR`, 2 500 per mille since slice WS-P9.1).
+/// Counts only, never an address or a worker. Diagnostics.
 ///
 /// **The probe** (the owner's decision D108; slice WS-R1P.9): in the measuring build
 /// `count-up-knobs` under `MANYTALK_GC_PROBE=1` the record has a twelfth field, a read-only `{

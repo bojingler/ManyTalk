@@ -130,10 +130,11 @@ pub fn default_workers() -> u32 {
     u32::try_from(cores.saturating_sub(1).max(1)).unwrap_or(1)
 }
 
-/// The copying threads of a collection without `--gc-threads` and `MANYTALK_GC_THREADS` (ADR-032
-/// D.6, the owner's decision D94; slice WS-R1P.1): the processors the process may use less one, at
-/// most 16 and at least 1 — 15 on the release machine — until slice WS-R1P.4's count-up chooses
-/// the count at every start.
+/// ADR-032 D.6's count of copying threads (the owner's decision D94; slice WS-R1P.1): the
+/// processors the process may use less one, at most 16 and at least 1 — 15 on the release machine.
+/// Since slice WS-R1P.4 the start's count-up chooses the count; this is the count it falls back to
+/// (`CountUpPlan::fallback`) and [`RuntimeOptions::gc_threads`]' last resort, without
+/// `--gc-threads` and `MANYTALK_GC_THREADS`.
 pub fn default_gc_threads() -> u32 {
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
     u32::try_from(processors.saturating_sub(1).clamp(1, 16)).unwrap_or(1)

@@ -263,13 +263,15 @@ pub struct HeapConfig {
     /// `manytalk`'s session sets it.
     pub pages: bool,
     /// The threads a collection copies with, the leader included (ADR-032 B, D.6; slice WS-R1P.1):
-    /// the stopped workers take its seats first, then the heap's copy threads. 1 by default —
-    /// the copy's one-thread setting, no helper —; `manytalk`'s session fills it from
-    /// `--gc-threads` or `MANYTALK_GC_THREADS`, by default ADR-032 D.6's value for the machine,
-    /// until slice WS-R1P.4's count-up chooses it per collection. Clamped to [`MAX_COPY_THREADS`]. An image's
-    /// save and its load copy at one thread whatever it says (A.2). 0 selects the serial copy, the
-    /// collector's oracle, for every copy of the heap where the oracle is compiled (the tests, the
-    /// measuring feature `copier-oracle`; [`COPIER_ORACLE`]), and counts as 1 elsewhere.
+    /// the stopped workers take its seats first, then the heap's copy threads. 1 by default — the
+    /// copy's one-thread setting, no helper —; `manytalk`'s session fills it from `--gc-threads` or
+    /// `MANYTALK_GC_THREADS`, by default with the start's count-up's knee (ADR-032 D.4; slice
+    /// WS-R1P.4), or D.6's value for the machine where the count-up falls back; each collection
+    /// then copies with as many as V₀'s rule allows (`copy_break_even_words`). Clamped to
+    /// [`MAX_COPY_THREADS`]. An image's save and its load copy at one thread whatever it says
+    /// (A.2). 0 selects the serial copy, the collector's oracle, for every copy of the heap where
+    /// the oracle is compiled (the tests, the measuring feature `copier-oracle`;
+    /// [`COPIER_ORACLE`]), and counts as 1 elsewhere.
     pub copy_threads: u32,
     /// The live words of the first collection after whose round the heap creates its copy threads
     /// — as many as `copy_threads` asks beyond the stopped workers, parked between collections
