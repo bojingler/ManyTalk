@@ -170,8 +170,8 @@ Level0ProgressTest class >> handshakePeerOf: aFlag ack: anAck [
 
 { #category : #tests }
 Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed [
-	| segmentsAt interferenceAt cell sink stop writer before first taught var runs var rest var from var after
-	  var unrecovered elsewhere |
+	| segmentsAt releasedAt interferenceAt cell sink stop writer before first taught var runs var rest
+	  var from var after var unexplained elsewhere |
 	"§26.1–26.3, §35 item 20 (ADR-028 J.1–J.4, L.5): candidate sends whose segments each read a cell
 	a busy writer keeps incrementing, after the chain's first buffered write: a release validates
 	the read and fails, the segment is recovered by interference and re-executed inline (J.3:
@@ -190,12 +190,14 @@ Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSit
 	worker it ran on before the lesson lasted may let one later candidacy through: a segment that
 	recovers by interference and teaches that worker (0.4.0's Windows gate: about 2 seeds in 10 000
 	with another session beside it). So the 70 sends run again, up to 5 runs, until a run opens no
-	segment; every segment of a run before it recovered by interference, the documented rule's
-	stale worker, and the clean run carries J.4 item 2's assertions. Between the runs the counts
-	are read with at: alone, the indices taken before the predictor's reset: a send of delta:from:to:
-	there is a candidate itself, whose segments the next run would count."
+	segment; every segment of a run before it, the documented rule's stale worker, recovered by
+	interference — teaching that worker — or was released, nothing having written the cell during
+	it (sound, and no lesson), and the clean run carries J.4 item 2's assertions. Between the runs
+	the counts are read with at: alone, the indices taken before the predictor's reset: a send of
+	delta:from:to: there is a candidate itself, whose segments the next run would count."
 	self requireBroadLevelZero.
 	segmentsAt := self class fields indexOf: #segments.
+	releasedAt := self class fields indexOf: #released.
 	interferenceAt := self class fields indexOf: #recoveredByInterference.
 	self forgetPredictions.
 	cell := SharedStorage size: 1 initial: 0.
@@ -207,13 +209,14 @@ Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSit
 	taught := RuntimeDiagnostics levelZero.
 	runs := 0.
 	rest := 0.
-	unrecovered := 0.
+	unexplained := 0.
 	after := taught.
 	[ from := after.
 	  rest := rest + (Level0ProgressTest invalidated: 70 reading: cell writing: sink).
 	  after := RuntimeDiagnostics levelZero.
 	  runs := runs + 1.
-	  unrecovered := unrecovered + ((after at: segmentsAt) - (from at: segmentsAt))
+	  unexplained := unexplained + ((after at: segmentsAt) - (from at: segmentsAt))
+		- ((after at: releasedAt) - (from at: releasedAt))
 		- ((after at: interferenceAt) - (from at: interferenceAt)).
 	  runs < 5 and: [ (after at: segmentsAt) > (from at: segmentsAt) ] ] whileTrue.
 	stop at: 1 put: 1.
@@ -221,7 +224,7 @@ Level0ProgressTest >> testABusyWriterInvalidatingEverySegmentCompletesWithTheSit
 	self assert: 30 + (70 * runs) equals: first + rest.
 	self assert: 70 equals: (sink at: 1).
 	self assert: (self delta: #recoveredByInterference from: before to: taught) >= 1.
-	self assert: 0 equals: unrecovered.
+	self assert: 0 equals: unexplained.
 	self assert: 0 equals: (self delta: #recoveredByInterference from: from to: after).
 	self assert: 0 equals: (self delta: #segments from: from to: after).
 	self assert: (self delta: #suppressed from: from to: after) >= 70.
