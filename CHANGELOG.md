@@ -150,6 +150,13 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
 - The tests of the committed conformance plans read a row's status from the matrix and accept
   `planned` or `passing`, where a pin of the status their own 1000-seed gate rewrites failed the
   gates of 0.2.0 and 0.3.0 (ADR-029 K row 7).
+- `Level0ProgressTest`'s busy-writer test (ADR-028 J.4) no longer assumes that a site's lesson
+  holds on every worker at once: its later sends run again, up to five runs, until a run opens no
+  segment, each earlier segment released or recovered by interference (J.4 item 3's per-worker
+  view, learnt at the worker's next classification or own lesson). It failed about 2 seeds in
+  10 000 under load, in 0.3.0 too; the runtime is unchanged.
+- Two documents linked into `spikes/`, which the archives do not ship; they now name those files
+  as repository paths, and the package step's link check passes.
 
 ### Specification
 
