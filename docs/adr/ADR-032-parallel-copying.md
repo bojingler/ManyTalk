@@ -2955,10 +2955,11 @@ the known limits below and in getting-started's.
     8, 16 or 32 on the owner's Linux machine, where rung 10's churn over 1 GiB live fails the 50 ms
     pause at the build's default (74.52, 96.43 and 84.29 ms) and passes at the cores less one
     (44.31, 18.83 and 26.85 ms under the reference executor); question 5's check (the choice
-    within 10 % of the grid's best) fails on rung 10's heaps on all three machines. From about half
-    a GiB live give `--gc-threads` the cores less one (15 on the release machine, 63 on a 64-core
-    Threadripper; `MANYTALK_GC_THREADS` alike): an advice from three machines' readings, not a
-    default (D108, D109). A start on a busy machine counts up short and keeps that count for the
+    within 10 % of the grid's best) fails on rung 10's heaps on all three machines, but for the
+    Linux machine's 512 MiB under the default (1.05 times). From about half a GiB live give
+    `--gc-threads` the cores less one (15 on the release machine, 63 on a 64-core Threadripper;
+    `MANYTALK_GC_THREADS` alike): an advice from three machines' readings, not a default (D108,
+    D109). A start on a busy machine counts up short and keeps that count for the
     session: give `--gc-threads` there too (D107).
   - **The probe of more threads is not shipped** (D109): trying the next count up on a session's
     own full collections passed the 1 GiB churn in six of eight starts on the release machine, but
@@ -2993,3 +2994,19 @@ the known limits below and in getting-started's.
   the release gate's (WS-H6.2's); a collector section in `docs/getting-started.md` with
   `--gc-threads` for a busy machine and for large live heaps, the CLI help's advice beside D107's,
   the architecture, the glossary, the web tools and the statement of 0.4."
+
+**The checks** (the release machine, 2026-11-15). `python3 -I tools/docs_check.py` and
+`tools/spec_matrix.py --check` green. `scripts/check.sh` green on 842455b1 under the measuring lock
+(10:31:26 to 10:55:18): the cargo tests' counts line for line and the image suite's equal to the
+base's (WS-P9.2's log of 5e42ee1a) — 1 858 tests, 1 728 passed and 130 skipped under both
+executors; `Conformance-LevelZero` 82, 48 passed and 34 skipped under `--level0` and 82 passed
+under `--level0=broad`, under both. The fixpoint over the whole corpus: 7 093 methods, 7 979
+blocks, 0 differences. `scripts/release-gate.sh --dry-run` lists its 21 steps; step 8's version
+check, run alone, fails as expected until slice WS-H6.2's gate is merged — against the gate's
+0.3.0 at `Cargo.toml`'s 0.4.0, and against 0.4.0 at the CHANGELOG's `## [0.4.0]` heading alone,
+the cut's. The release `manytalk` built in the worktree, SHA-256
+923628f1a6e2a0e5a6e144fe0105e37b6e10f89dc3c11ddd2e33156e30c30643 (a build elsewhere embeds other
+source paths), prints `manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 10)`; the kernel
+image it builds, byte-identical twice, SHA-256
+018ae522d36fc508657b8dcb8cbfd34e9c806450700fed4ed5f5f6d7f629a297 (corpus hash 6c473973…). After
+842455b1 the tree changed by these notes alone.
