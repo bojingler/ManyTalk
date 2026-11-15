@@ -29,34 +29,34 @@ coverage in a conformance matrix.
 | M9 Broader Level 0 as a flagged experiment | 8 | done (2026-11-10): ManyTalk 0.3 for macOS and Windows — the reference language as in 0.2 in every execution without `--level0`, restricted Level 0 behind `--level0` as in 0.2, and with `--level0=broad`, off by default, broader Level 0 (stage 8): the continuation of a process with live speculative attempts run on as a chain of segments, owned stores logged and shared writes buffered, the chain validated whole and released segment by segment, a segment that can no longer be justified recovered and run again inline, every released write standing (ADR-028); checked by the stage-8 gate's differential oracle and trace check and the eight stage-8 rows, 300 of the 311 rows passing and every test of stages 1 to 8 run over 1000 seeds on both machines. The corpus's 1857 tests: 1727 passed and 130 skipped without the flag, 1775 and 82 under `--level0`, 1810 and 47 under `--level0=broad`. `--level0=broad` kept by ADR-028 L.5's rule (the owner's decisions D76 and D77): 3.05× for four and 4.84× for eight independent pure sends separated by stores on 15 workers, thrash within 1.03× of the flag off; its idle cost and `--level0`'s, over their limits on some rows, named in the CHANGELOG's known limits. Tagged `v0.3.0` with both archives |
 | The Level 0 levers | — | closed, not built (2026-11-10; D81, [ADR-029](docs/adr/ADR-029-level0-levers.md)): a two-stage study of what would open the corpus's loops and collections to Level 0. No lever was built and nothing shipped. In a model of the levers, long independent pure work inside `collect:` or a `to:do:` loop storing its results gained 2.6× to 4.6× over `--level0=broad`; the corpus has almost none of that, and its suite and soak showed no gain. The model's own calibration failed, reading below the speed-ups measured on real runs, so these numbers are information and not verdicts. The levers stay deferred to a re-measurement on a larger corpus. |
 
-ManyTalk 0.3 implements the reference language — stages 1 to 6 under both executors, Level 0
-disabled — in every execution without `--level0`; with `--level0`, off by default, restricted Level
-0 (stage 7) as in 0.2; and with `--level0=broad`, off by default, broader Level 0 (stage 8): while
-the pure sends of a method run ahead on helper workers, the method runs on past its stores — those
-to its own objects logged so that they can be undone, those to shared storage held back — until each
-part of it is validated and published in order, and a part whose reads another process overwrote
-meanwhile runs again, a published write never retracted or repeated, checked by the differential
-oracle, a trace check and the eight stage-8 rows. It leaves out replay, public `become:`,
-unrestricted native integration, describers, persisted non-quiescent images, parcels, a debugger,
-platforms other than macOS on Apple Silicon and Windows on x86_64, and remote access, each refused
-before effect with a test: see the staged-conformance statement in
-[docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-03), of which
-the image carries its own copy, `StagedConformance current`. Broader Level 0 gains where restricted
-Level 0 stopped: several independent pure sends of 100 µs or more inside one method, separated by
-stores to the method's own objects or to shared cells — 3.05× for four and 4.84× for eight on 15
-workers, where `--level0` gains about 1.0×, its first store waiting for the first send. It gains
-nothing more on loops and collections — a block the compilers do not inline (`do:`, `collect:`,
-`select:`, `inject:into:`, `detect:`, `timesRepeat:`, a block passed as an argument) ends the chain
-where it is created, and results kept in objects wait for a later round —, nor on work inside
-`Transaction atomic:`, where nothing speculates; the corpus's own tests run 8 to 9 % longer under
-`--level0=broad`, measured, not assumed (ADR-028 L.2; the section "ManyTalk 0.3: broader Level 0
-behind `--level0=broad`" of `crates/mt-conformance/benches/RESULTS.md` in the repository). ManyTalk
-0.3's §34.4 performance baseline is measured with the flag off — every category, with the release
-gate's three checks — in the last of that file's sections naming it, "ManyTalk 0.3: the §34.4
-baseline (release candidate 9cf29e97)", over two code layouts (ADR-026 C.2), the flags' numbers in
-their sibling sections, "ManyTalk 0.3: the go/no-go rows on the release candidate" and those of
-restricted Level 0 kept from 0.2, whose headings do not name the baseline (ADR-022 G.1; ADR-028
-L.1). See [docs/roadmap.md](docs/roadmap.md) for scope and exit criteria of every milestone.
+ManyTalk 0.4 implements the reference language — stages 1 to 6 under both executors, Level 0
+disabled — in every execution without `--level0`, with restricted Level 0 (stage 7) behind
+`--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by default, as in 0.3.
+What it adds is its collector (ADR-032): collections still stop the world, but the stopped workers
+and the heap's own copy threads copy the survivors together, a count-up at every start choosing
+how many, so that on the release machine a loop churning a 512 MiB live heap pauses 32.87 ms a
+collection where 0.3 paused 232.67 ms; from about half a GiB live `--gc-threads` with the cores
+less one is the advice ([Getting started](docs/getting-started.md), section 13). It leaves out
+replay, public `become:`, unrestricted native integration, describers, persisted non-quiescent
+images, parcels, a debugger, platforms other than macOS on Apple Silicon and Windows on x86_64,
+and remote access, each refused before effect with a test: see the staged-conformance statement in
+[docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-04), of which
+the image carries its own copy, `StagedConformance current`. Broader Level 0 gains, as in 0.3,
+where restricted Level 0 stopped: several independent pure sends of 100 µs or more inside one
+method, separated by stores to the method's own objects or to shared cells — 3.05× for four and
+4.84× for eight on 15 workers, where `--level0` gains about 1.0× —, and nothing more on loops and
+collections, whose blocks end the chain where they are created, nor on work inside `Transaction
+atomic:`, where nothing speculates; the corpus's own tests ran 8 to 9 % longer under
+`--level0=broad` (ADR-028 L.2; the section "ManyTalk 0.3: broader Level 0 behind `--level0=broad`"
+of `crates/mt-conformance/benches/RESULTS.md` in the repository). ManyTalk 0.4's §34.4 performance
+baseline is measured with the flag off — every category, with the release gate's three checks — in
+the last of that file's sections naming it, "ManyTalk 0.4: the §34.4 baseline (release candidate
+d8c09b63)", over two code layouts (ADR-026 C.2); the flags' numbers are in sibling sections whose
+headings do not name the baseline, <P9.3: the heading of its section of the flag's idle rows>,
+"ManyTalk 0.3: the go/no-go rows on the release candidate" and those of restricted Level 0 kept
+from 0.2 (ADR-022 G.1; ADR-028 L.1), and the collector's in "The collector's build on the release
+machine" and its two siblings for the owner's Windows and Linux machines. See
+[docs/roadmap.md](docs/roadmap.md) for scope and exit criteria of every milestone.
 
 ## What is different
 
@@ -75,6 +75,10 @@ L.1). See [docs/roadmap.md](docs/roadmap.md) for scope and exit criteria of ever
   is one explicit value passed with `under:` — what crosses a process boundary, and who may change
   shared state, is visible in the source (ADR-012 to ADR-014, accepted and
   implemented 2026-10-17).
+- **A parallel copying collector.** Collections stop the world for a copy that the stopped workers
+  and the heap's own copy threads make together, their number counted up on the machine at every
+  start (since 0.4; ADR-032); under the seeded reference executor a collection falls at the same
+  point of a run at any thread count, so a seed repeats.
 - **Headless by default.** The image serves its own browser-based tools.
 
 ## Quickstart
@@ -108,26 +112,27 @@ edits live in the running image unless `serve --sources-dir corpus/` writes them
 files ([Getting started](docs/getting-started.md), section 7). A reload keeps the tab's session: an
 evaluation still running answers afterwards, and the workspace's text and the browser's selection
 come back. `run`, `test` and `serve` take `--level0` to run restricted Level 0 and
-`--level0=broad` to run broader Level 0, each off by default
-([Getting started](docs/getting-started.md), sections 11 and 12).
+`--level0=broad` to run broader Level 0, each off by default, and `--gc-threads`, `--heap-limit`
+and `--heap-fixed` for the collector ([Getting started](docs/getting-started.md), sections 11 to
+13).
 `scripts/check.sh` runs the build, test, lint and documentation gates.
 
 ## The release archive
 
-ManyTalk 0.3 for macOS on Apple Silicon also comes as `manytalk-0.3.0-macos-arm64.tar.gz`, built by
-`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.3.0`
+ManyTalk 0.4 for macOS on Apple Silicon also comes as `manytalk-0.4.0-macos-arm64.tar.gz`, built by
+`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.4.0`
 (ADR-021 G.1): the `manytalk` binary, a `kernel.mtimage` built from the `corpus/` it also carries,
 and this documentation — no installer, nothing to build. Its runtime layout is 10 (ADR-023 D.2;
-unchanged in 0.3, ADR-028 P.2): `verify` refuses an image of 0.1, and `run`, `test` and `serve` do
-not compare the layout, so rebuild such an image — a checkout's `build/kernel.mtimage` among them —
-with `manytalk build` before a 0.3 binary runs it.
+unchanged in 0.3 and 0.4, ADR-028 P.2, ADR-032 E.9): `verify` refuses an image of 0.1, and `run`,
+`test` and `serve` do not compare the layout, so rebuild such an image — a checkout's
+`build/kernel.mtimage` among them — with `manytalk build` before a 0.4 binary runs it.
 
 ```sh
-shasum -a 256 -c manytalk-0.3.0-macos-arm64.tar.gz.sha256   # "manytalk-0.3.0-macos-arm64.tar.gz: OK"
-tar xzf manytalk-0.3.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.3.0-macos-arm64/
-cd manytalk-0.3.0-macos-arm64
+shasum -a 256 -c manytalk-0.4.0-macos-arm64.tar.gz.sha256   # "manytalk-0.4.0-macos-arm64.tar.gz: OK"
+tar xzf manytalk-0.4.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.4.0-macos-arm64/
+cd manytalk-0.4.0-macos-arm64
 xattr -dr com.apple.quarantine .                            # only if a browser downloaded the archive: see the Gatekeeper note
-./manytalk --version                                        # manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 10)
+./manytalk --version                                        # manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 10)
 ./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
 ./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
 ./manytalk serve                                            # the browser tools, as above
@@ -137,21 +142,21 @@ xattr -dr com.apple.quarantine .                            # only if a browser 
 A copy that a browser downloaded carries macOS's quarantine attribute, and Gatekeeper then refuses
 to run `manytalk` ("cannot be opened because the developer cannot be verified" or "Apple could not
 verify …"). Either remove the attribute from the unpacked directory after checking the digest —
-`xattr -dr com.apple.quarantine manytalk-0.3.0-macos-arm64`, the line above — or, after the first
+`xattr -dr com.apple.quarantine manytalk-0.4.0-macos-arm64`, the line above — or, after the first
 refusal, allow it under System Settings › Privacy & Security ("Open Anyway") and run the command
 again. A copy fetched with `curl` or `git`, or built from source as above, carries no quarantine
 attribute.
 
-For Windows 11 on x86_64 it comes as `manytalk-0.3.0-windows-x86_64.zip`, built by the same
+For Windows 11 on x86_64 it comes as `manytalk-0.4.0-windows-x86_64.zip`, built by the same
 script on Windows with the same contents (`manytalk.exe` in place of `manytalk`) and its SHA-256
 beside it (ADR-024 E.1). The executable needs no Visual C++ Redistributable. In PowerShell:
 
 ```powershell
-(Get-FileHash .\manytalk-0.3.0-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.3.0-windows-x86_64.zip.sha256).Split(' ')[0]   # True
-Unblock-File .\manytalk-0.3.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
-Expand-Archive .\manytalk-0.3.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.3.0-windows-x86_64\
-cd manytalk-0.3.0-windows-x86_64
-.\manytalk.exe --version                                                   # manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 10)
+(Get-FileHash .\manytalk-0.4.0-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.4.0-windows-x86_64.zip.sha256).Split(' ')[0]   # True
+Unblock-File .\manytalk-0.4.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
+Expand-Archive .\manytalk-0.4.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.4.0-windows-x86_64\
+cd manytalk-0.4.0-windows-x86_64
+.\manytalk.exe --version                                                   # manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 10)
 .\manytalk.exe run --eval '3 + 4'                                          # 7
 .\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
 .\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop
@@ -177,8 +182,8 @@ directory you do not trust.
 ## Documentation
 
 - [Getting started](docs/getting-started.md) — from a checkout or the archive to the image, the
-  browser tools and editing in the browser, futures, structured concurrency, transactions and
-  restricted and broader Level 0
+  browser tools and editing in the browser, futures, structured concurrency, transactions,
+  restricted and broader Level 0 and the collector
 - [Web tools](docs/web-tools.md) — the system browser and its editing half, the workspace,
   transcript, processes tool, region and lease inspector and object inspector: URL and token flow,
   protocol ops, security headers, a durable session of two processes per tab, writing the sources
@@ -188,8 +193,8 @@ directory you do not trust.
 - [Architecture decision records](docs/adr/README.md)
 - [Roadmap](docs/roadmap.md)
 - [Conformance](docs/conformance.md) — how the specification is turned into tests; the
-  staged-conformance statement of ManyTalk 0.3, the stage-7 and stage-8 gates and the release
-  gate
+  staged-conformance statement of ManyTalk 0.4, the stage-7 and stage-8 gates and the release
+  gate with the collector's checks
 - [Programming-model examples](docs/programming-model/README.md) — the §33.6 examples, each an
   executable class with its narrative
 - [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately

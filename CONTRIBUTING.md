@@ -76,7 +76,8 @@ the third ManyTalk 0.2.1, version `0.2.1`, at the end of the round "the platform
 ADR-026 D (a) as the owner's decision D62 chose it; the fourth ManyTalk 0.2.2, version `0.2.2`,
 at the end of the round "the levers' follow-ups", ADR-027 E (a) as the owner's decision D69
 chose it; the fifth at M9's close, ManyTalk 0.3.0, version `0.3.0`, ADR-028 P.1 as the owner's
-decisions D74, item 9, and D76 took it):
+decisions D74, item 9, and D76 took it; the sixth at the end of the collector's build, ManyTalk
+0.4.0, version `0.4.0`, ADR-032 H as the owner's decision D94, question 11, took it):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2; ADR-021
    J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4) passes on the release candidate with every step
@@ -134,10 +135,10 @@ decisions D74, item 9, and D76 took it):
    above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the series, `README.md`'s
    status table and `docs/roadmap.md` close the milestone, `docs/adr/README.md` records the
    milestone's or the round's ADR as accepted (ADR-021 for 0.1, ADR-022 for 0.2, ADR-026 for 0.2.1,
-   ADR-027 for 0.2.2, ADR-028 for 0.3.0), and the toolchain of the release build (`rustc --version`)
-   is recorded in the CHANGELOG section and the baseline (G.3). `[workspace.package] version` is the
-   version `manytalk --version` prints with the image format, bytecode and runtime layout versions
-   beside it (G.2).
+   ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0), and the toolchain of the release build
+   (`rustc --version`) is recorded in the CHANGELOG section and the baseline (G.3).
+   `[workspace.package] version` is the version `manytalk --version` prints with the image format,
+   bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
    `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/` and this
