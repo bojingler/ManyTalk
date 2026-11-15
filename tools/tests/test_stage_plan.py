@@ -47,16 +47,30 @@ TEST_HEADER_RE = re.compile(r"^\w+ >> (test\w+) \[$", re.MULTILINE)
 
 
 def test_methods(path) -> dict[str, list[str]]:
-    """The test methods of a Tonel class file, by selector: each method's statements, the comments
-    and the temporaries and pragma lines left out, one per line."""
+    """The test methods of a Tonel class file, by selector: each method's statements, the comments,
+    the pragma lines and the temporaries — on one line or continued over several, as WS-K17's
+    busy-writer test declares them — left out, one per line."""
     text = path.read_text(encoding="utf-8")
     methods: dict[str, list[str]] = {}
     headers = list(TEST_HEADER_RE.finditer(text))
     for index, header in enumerate(headers):
         end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
         body = re.sub(r'"[^"]*"', "", text[header.end():end].split("\n{ #category")[0])
-        methods[header.group(1)] = [line.strip() for line in body.splitlines()
-                                    if line.strip() and not line.strip().startswith(("<", "|"))]
+        statements: list[str] = []
+        in_temporaries = False
+        for line in body.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if in_temporaries:
+                in_temporaries = not line.endswith("|")
+                continue
+            if line.startswith("|"):
+                in_temporaries = len(line) == 1 or not line.endswith("|")
+                continue
+            if not line.startswith("<"):
+                statements.append(line)
+        methods[header.group(1)] = statements
     return methods
 
 
