@@ -124,7 +124,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "manytalk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-authority",
  "mt-boot",
@@ -152,7 +152,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mt-authority"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-core",
  "mt-heap",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "mt-boot"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-bytecode",
  "mt-compiler",
@@ -173,14 +173,14 @@ dependencies = [
 
 [[package]]
 name = "mt-bytecode"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-core",
 ]
 
 [[package]]
 name = "mt-compiler"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-bytecode",
  "mt-core",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "mt-conformance"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-authority",
  "mt-boot",
@@ -211,11 +211,11 @@ dependencies = [
 
 [[package]]
 name = "mt-core"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "mt-facilities"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-authority",
  "mt-boot",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "mt-heap"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-core",
  "mt-platform",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "mt-interp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-authority",
  "mt-boot",
@@ -256,14 +256,14 @@ dependencies = [
 
 [[package]]
 name = "mt-ledger"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-core",
 ]
 
 [[package]]
 name = "mt-net"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-core",
  "mt-platform",
@@ -271,11 +271,11 @@ dependencies = [
 
 [[package]]
 name = "mt-platform"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "mt-process"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-authority",
  "mt-core",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "mt-sched"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-authority",
  "mt-core",
@@ -297,11 +297,11 @@ dependencies = [
 
 [[package]]
 name = "mt-syntax"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "mt-tx"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-authority",
  "mt-boot",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "mt-values"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mt-core",
  "mt-heap",

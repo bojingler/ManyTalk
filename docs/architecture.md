@@ -27,6 +27,7 @@ mt-ledger              admission records (children, endpoints, actors; lease and
 mt-values              descriptors, equality domains, completion, semantic =/hash,
                        == as representation identity, the numeric domain's total order
 mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake, IdTable, image I/O
+                       the parallel copy and its copy threads, the heap rule, the count-up (ADR-032);
                        the tag census; the weak policy, the ephemeron fixpoint and the ephemeron
                        roots' interface, the weak symbol table (ADR-022 J row 5, ADR-023)
 mt-core                Oop tagging, header layout, IDs, error categories
@@ -316,7 +317,10 @@ described below, a non-moving one with a level one in an execution context and a
 level two, recycling garbage in place, the forced collection the only stop. The owner chose
 parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
-("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3.*
+("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
+ManyTalk 0.4. Zoning by age and by provenance (ADR-033) and sliding compaction (ADR-034) are
+designed, both Proposed, and not built: they come after 0.4.0 and before the JIT's design round (the
+owner's decisions D99 and D102; the engine plan's rows RZ and RC).*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
@@ -324,8 +328,9 @@ copy the stopped workers and the heap's copy threads run together, built since s
   never moves and every access is a single-word atomic (§3.2); their virtual bases lie
   `SPACE_STRIDE`, 4 TiB, apart since slice WS-R1P.3 (ADR-032 E.9), and a session's heap reserves
   its ceiling per semispace (below), a refused reservation answered, never an abort; shared
-  cells and region 0 (`var` class variables, class-side cells, region-0 objects) run the versioned protocol over
-  their orecs, every access of it SeqCst (§3.3; ADR-019 D.2, since WS-T2.2 for region 0).
+  cells and region 0 (`var` class variables, class-side cells, region-0 objects) run the versioned
+  protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2, since WS-T2.2 for
+  region 0).
 - *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
   identity-hash stream and ID block.
 - *Rounds.* An allocation that finds the space above the threshold leads a round of the
@@ -346,8 +351,9 @@ copy the stopped workers and the heap's copy threads run together, built since s
   through the heap's job slot.
   The stopped workers take them first, a parked one from its safepoint's spin and a held idle one
   from its managed wait, whose thread the leader unparks; then the heap's **copy threads**,
-  parked between collections, created after the round of the first collection past 32 MiB live
-  and woken by the leader before it waits for the workers to park. The copy never waits for a
+  parked between collections — made by the count-up at the session's start (below), or under
+  `--gc-threads` after the round of the first collection past 32 MiB live — and woken by the
+  leader before it waits for the workers to park. The copy never waits for a
   seat, so under the reference executor, whose only worker leads, the copy threads are its
   helpers. Threads claim objects by a compare-and-swap of their header, scan from private
   stacks, hand work to idle threads through donation deques, and end each scan phase on one
@@ -407,14 +413,29 @@ copy the stopped workers and the heap's copy threads run together, built since s
   machine** counts up as it finds the machine, and nothing counts again later (the owner's decision
   D107: "a busy machine results in a different tune-in as the machine can well also stay busy. So
   a CLI override would be a better idea to handle this."): there `--gc-threads <n>` (or
-  `MANYTALK_GC_THREADS`) sets the count and skips the count-up. The scratch graph is trees of small
-  objects with pages of 1 000 slots among their leaves and, since slice WS-R1P.7 (D105), a share
-  of its words in salt, very small objects of 0 to 3 slots scattered among the pages and leaves
-  (`count_up::SALT_PERMILLE`, 0 until the readings decide; a measuring build sets it at run time
-  with `MANYTALK_COUNT_UP_SALT`). An observer compares
-  every full collection over 64 MiB live with the count-up's rate and reports it
-  (`RuntimeDiagnostics copyThreads`, `gc-log`); it changes nothing during a run. Windows'
-  reservation arm counts up and places alike since slice WS-R1P.2.
+  `MANYTALK_GC_THREADS`) sets the count and skips the count-up. **Large live heaps** are the
+  override's other case (the owner's decisions D108 and D109): the knee is read on a copy of some
+  tens of MiB, and on the three machines read it stopped mostly at 8 on the release machine, at 8
+  or 16 on the owner's Windows machine and at 8, 16 or 32 on the owner's Linux machine, while rung
+  10's churn over 1 GiB live paused 74.52, 96.43 and 84.29 ms there under the default and 18 to
+  44 ms at the cores less one (15, and 63 on the 64-core machines), the count at which every
+  counted sample passed D92's 50 ms and 5 % on all three (slices WS-P9.1 and WS-P9.2). So the
+  documents advise `--gc-threads` with the cores less one from about half a GiB live, a reading
+  of three machines, not a default. A probe that tried the next count up on a session's own full
+  collections (D108; slice WS-R1P.9) stays in the measuring build `count-up-knobs`
+  (`MANYTALK_GC_PROBE=1`) and is not shipped (D109): its one-collection comparison was flattered
+  by a heap's growth and deflated by a collection's place in a loop. The scratch graph is trees of
+  small objects with pages of 1 000 slots among their leaves and, since slice WS-R1P.7 (D105), a
+  share of its words in salt, very small objects of 0 to 3 slots scattered among the pages and
+  leaves (`count_up::SALT_PERMILLE`, 0 as shipped: on none of the three machines did a share or
+  one of slice WS-R1P.8's variants of the knee's copy make the grid's best count the usual knee,
+  and the count-up is left as it stands, D108; the measuring build sets the share at run time with
+  `MANYTALK_COUNT_UP_SALT`). An observer
+  compares every full collection over 64 MiB live with the count-up's rate and reports a mismatch
+  when 4 of the last 8 read past 2.5 times the count-up's prediction (`count_up::OBSERVER_FACTOR`,
+  set from slice WS-P9.1's readings; `RuntimeDiagnostics copyThreads`, `gc-log`); it changes
+  nothing during a run, and a count chosen too low reads as on time to it. Windows' reservation arm
+  counts up and places alike since slice WS-R1P.2.
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service
@@ -2206,7 +2227,7 @@ callback's unhandled-error report reaches the `Transcript` service instead of st
 `server.cancelConnection` cancels another tab's connection task through the cancellation
 capability the listener holds for it, reading nothing of that process; and since slice WS-E9.0
 `server.cancelEvaluation` cancels an evaluation through the session that started it. The
-staged-conformance statement lists the debugger among what 0.3 leaves out (row `R-21.1-08`).
+staged-conformance statement lists the debugger among what 0.4 leaves out (row `R-21.1-08`).
 
 *The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
 live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless

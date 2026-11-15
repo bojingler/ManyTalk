@@ -243,19 +243,31 @@ fn usage_and_unimplemented_commands() {
     let build_help = manytalk(&["help", "build"]);
     assert!(build_help.status.success());
     assert!(stdout(&build_help).contains("--no-sources"));
+    // ADR-032 D.4 (D107, D109; slice WS-H6.1): the binary's help, the Windows build's included,
+    // names `--gc-threads` for a busy machine and for large live heaps, in the general help and in
+    // a command's.
+    let run_help = manytalk(&["help", "run"]);
+    assert!(run_help.status.success());
+    for text in [stdout(&help), stdout(&run_help)] {
+        assert!(text.contains("skips the count-up (D107)"), "{text}");
+        assert!(
+            text.contains("from about half a GiB live, give the cores less one (D109)"),
+            "{text}"
+        );
+    }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
     // layout versions beside it, from `version` and from `--version` alike.
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.3.0 (image format 1, bytecode 2, runtime layout 10)\n"
+        "manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 10)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());
     assert_eq!(stdout(&flag), stdout(&version));
     // The general help's first line names the series of that version, derived from the crate's
-    // version as the version line is (slice WS-H2.3): `ManyTalk 0.3` for `0.3.0`.
+    // version as the version line is (slice WS-H2.3): `ManyTalk 0.4` for `0.4.0`.
     let series = stdout(&version)
         .split_whitespace()
         .nth(1)

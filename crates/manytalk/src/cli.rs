@@ -25,7 +25,7 @@ use crate::session::{
 use crate::test::TestArgs;
 
 /// The general help text. Its first line names the release series from the crate's version
-/// (`ManyTalk 0.3` for `0.3.0`, ADR-021 G.2), so that it never goes stale.
+/// (`ManyTalk 0.4` for `0.4.0`, ADR-021 G.2), so that it never goes stale.
 pub const USAGE: &str = concat!(
     "\
 manytalk — a parallel Smalltalk (ManyTalk ",
@@ -130,7 +130,8 @@ Runtime options (before or after the command; ADR-011 A):
                             alone; one thread under --reference with --level0 (a seed repeats).
                             The count-up counts the machine as it finds it and nothing counts
                             again: on a busy machine give <n> (or MANYTALK_GC_THREADS), which
-                            skips the count-up (D107)
+                            skips the count-up (D107);
+                            from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>     where the copy threads go (ADR-032 D.3): compact (fill an L3 slice,
                             then the next), spread (one core of each slice in turn) or none; on
                             macOS compact and spread set their QoS class; default
@@ -216,7 +217,8 @@ Options:
   --heap-fixed <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107)
+                             on a busy machine give <n>, which skips the count-up (D107);
+                             from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
@@ -246,7 +248,8 @@ Options:
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107)
+                             on a busy machine give <n>, which skips the count-up (D107);
+                             from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
@@ -293,7 +296,8 @@ Options:
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107)
+                             on a busy machine give <n>, which skips the count-up (D107);
+                             from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 ";
 
@@ -355,7 +359,8 @@ Options:
   --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
   --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
                              under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107)
+                             on a busy machine give <n>, which skips the count-up (D107);
+                             from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
 "
         )
@@ -2278,6 +2283,13 @@ mod tests {
             // (slice WS-R1P.4).
             assert!(text.contains("--gc-threads <n>"), "{text}");
             assert!(text.contains("--gc-placement <name>"), "{text}");
+            // D107 (slice WS-R1P.7) and D109 (slice WS-H6.1): `--gc-threads`' two cases, a busy
+            // machine and large live heaps, beside it.
+            assert!(text.contains("skips the count-up (D107)"), "{text}");
+            assert!(
+                text.contains("from about half a GiB live, give the cores less one (D109)"),
+                "{text}"
+            );
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--heap-limit"));
