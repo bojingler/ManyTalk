@@ -448,8 +448,9 @@ run_step 1c stage8-gate $((3600 + 18 * seeds)) scripts/stage8-gate.sh --seeds "$
     ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
 
 # 1d. The collector's correctness checks (ADR-032 G.4; slice WS-H6.2) at the machine's counts, each
-#     part under a limit of its own; on the release machine about 20 minutes in all. Should the
-#     counts not be read, the step fails with tools/gc_checks.py's own answer.
+#     part under a limit of its own: 13 minutes on the release machine and 25 on the owner's Windows
+#     machine in the slice's rehearsals. Should the counts not be read, the step fails with
+#     tools/gc_checks.py's own answer.
 gc_out=$out_abs/gc
 if [[ ${#gc_count_list[@]} -eq 0 ]]; then
     run_step 1d gc-counts 60 bash -c "$gc_counts_sh" release-gate-gc-counts

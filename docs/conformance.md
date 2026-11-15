@@ -3686,6 +3686,22 @@ itself at one thread, and give at the cores less one and under the count-up the 
 It runs under the heap rule with `MANYTALK_GC_STRESS=1000` (at the default ceiling no collection
 falls in those runs, slice WS-R1P.3) and under `--heap-fixed 16M`.
 
+**Slice WS-H6.2's rehearsals** (2026-11-15, untimed: data; the step alone, through the gate's own
+step runner with step 0's release and oracle builds and image, `--seeds 100`). Every part passed on
+both machines. On the release machine (10:55 to 11:08, under the measuring lock) the step took
+775 s: the heap's tests 28 s (133 passed, 1 ignored), each suite 27 to 29 s, GC stress 32 and 33 s,
+the aligned comparison of the suite 27 s — the oracle repeating all 947 collections and every count
+copying the same 1 556 869 529 words in them — and of the fixpoint 99 s (2 902 collections,
+5 824 916 360 words), the determinism test 52 s under the rule (300 seeds, 13 976 collections and
+18 900 traces at one thread) and 25 s under the fixed heap (600 collections), and the soak 255 s
+(seeds 1..100 at 32 copy threads, 903 passed, 130 skipped). On the owner's Windows machine (a clone
+of the branch from a bundle, detached through WMI, 10:39 to 11:05; 47 test threads) the step took
+1 484 s: the heap's tests 27 s (139 passed at 1, 4, 8, 63 and 127, 1 ignored), each suite 32 to
+34 s, GC stress 47 s each, the aligned comparisons 49 and 173 s — the same collections and words as
+on the release machine at every count —, the determinism tests 39 and 18 s with the same counts, and
+the soak 755 s at 256 copy threads. At 63 and 127 a collection was now and then copied by one or two
+threads fewer than offered, a seat not taken in time, as slice WS-R1P.2 read.
+
 ### The baseline check
 
 `tools/baseline_check.py [RESULTS.md] [--repo DIR] [--with-benches] [--bench-output FILE] [--lock
