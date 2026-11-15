@@ -2,9 +2,9 @@
 
 This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
 code in a freshly built image, in the browser, and to changing the image's classes and methods from
-the browser. It describes ManyTalk 0.3 (version `0.3.0`, milestone M9), with restricted Level 0
-behind `--level0` (section 11) and broader Level 0 behind `--level0=broad` (section 12); what 0.3
-leaves out is listed at the end.
+the browser. It describes ManyTalk 0.4 (version `0.4.0`, the build of ADR-032, whose collector
+copies in parallel; section 13), with restricted Level 0 behind `--level0` (section 11) and broader
+Level 0 behind `--level0=broad` (section 12); what 0.4 leaves out is listed at the end.
 
 ## 1. Prerequisites
 
@@ -48,12 +48,12 @@ generation (2013), AMD's Excavator (2015) and, in Intel's Atom line, Gracemont (
 Ryzen has them; some Intel processors sold since still lack AVX. No gate builds or runs one:
 `scripts/package.sh` refuses to build with `RUSTFLAGS` set on Windows.
 
-The release archive is the other way in: `manytalk-0.3.0-macos-arm64.tar.gz` holds the `manytalk`
+The release archive is the other way in: `manytalk-0.4.0-macos-arm64.tar.gz` holds the `manytalk`
 binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
 specification — nothing to build. Check its digest and unpack it as the README's section [The
 release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
 `target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
-next to itself (section 3). On Windows the archive is `manytalk-0.3.0-windows-x86_64.zip`, with its
+next to itself (section 3). On Windows the archive is `manytalk-0.4.0-windows-x86_64.zip`, with its
 own lines and its SmartScreen note in the same README section.
 
 ## 2. Build the kernel image
@@ -71,8 +71,9 @@ class-side state and global bindings, ADR-014), runs the work the boot left — 
 of the actors it spawned — to quiescence, and writes the image with its idle actors (ADR-017 H)
 to `build/kernel.mtimage` (about 13 MB with the method sources, in about a quarter of a second).
 Two builds of the same sources are byte-identical. An image is read by the binary of its runtime
-layout, 10 since 0.2 (ADR-023 D.2; unchanged in 0.3, ADR-028 P.2), so an image an older binary
-built is rebuilt, not reused — `verify` refuses it, and `run`, `test` and `serve` do not check.
+layout, 10 since 0.2 (ADR-023 D.2; unchanged in 0.3 and 0.4, ADR-028 P.2, ADR-032 E.9), so an image
+an older binary built is rebuilt, not reused — `verify` refuses it, and `run`, `test` and `serve`
+do not check.
 
 ```sh
 target/release/manytalk inspect build/kernel.mtimage      # header, segments, classes, symbols, primitives
@@ -158,28 +159,13 @@ On Windows a heap's two semispaces are address space that `manytalk` commits as 
 Windows build's runtime option `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62) makes
 them zeroed allocations instead, which Windows commits when the heap is made: about 4 GiB of commit
 per process from its start, so that on a machine with little memory a few such processes at once
-can reach the commit limit; with it the heap's ceiling (below) is at most 2 GiB, and a larger
+can reach the commit limit; with it the heap's ceiling (section 13) is at most 2 GiB, and a larger
 `--heap-limit` is refused, as is a `--heap-fixed` above 1 GiB. `run`, `test`, `serve` and `verify
 --fixpoint` take it, before the command or after it, `build` does not; it is off by default, and
 the macOS build does not know it.
 
-The heap sizes itself (ADR-032 E): it collects when the space the last collection left fills,
-and grows that space for a program that allocates fast, so that collections take about 2.5 % of
-the time, keeping at least twice the data that survives and giving memory back once the program
-has been quiet for a while. Its ceiling is a quarter of the machine's memory, counted over the
-heap's two semispaces. The runtime option `--heap-limit SIZE` sets the ceiling, `64M` or `2G` (a
-positive integer with `K`, `M` or `G`, powers of 1 024, below 4096G), above the quarter or below
-it; `--heap-fixed SIZE` instead holds the heap at SIZE, collecting when it reaches SIZE and no
-later, to see how a program behaves with that much memory or to test the collector. `run`,
-`test`, `serve` and `verify --fixpoint` take either, before the command or after it, never both;
-`build` takes neither. A size below what the image needs stops the command with the image's size.
-What still does not fit after a collection at the bound ends as heap exhaustion always does:
-`ResourceExhausted` under an allocation lease, and otherwise a fatal error, exit status 1:
-
-```sh
-target/release/manytalk run --heap-limit 128M --eval '3 + 4'
-target/release/manytalk run --heap-fixed 64M --eval '3 + 4'
-```
+The heap sizes itself under a ceiling, and its collector copies with several threads: section 13
+says how, with the runtime options `--heap-limit`, `--heap-fixed` and `--gc-threads`.
 
 ## 4. Change the corpus
 
@@ -389,7 +375,7 @@ selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; 
 (Ctrl/Cmd-P) inserts it after the selection, and **Inspect it** (Ctrl/Cmd-I) opens it in the
 Inspector. A failed evaluation lists its logical stack under the status line — the class and
 selector of each activation of your evaluation, `[] in` for a block —, which is where a debugger
-would be: 0.3 has none (section 13). The transcript shows what the image writes to `Transcript`:
+would be: 0.4 has none (section 14). The transcript shows what the image writes to `Transcript`:
 evaluate `Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript pane while `7`
 appears in the workspace; under `serve` it also shows the report of an error a callback did not
 handle. The **Transcript** item shows the same transcript full width. The selected item is
@@ -504,7 +490,7 @@ target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
   (§28.6.1): the pane names the properties and offers **Create new version**, a new class under
   the name with the methods recompiled from their sources; the old class stays listed, marked
   `v1 retired` and read-only, and its instances keep working with it (§28.6.2, §28.6.6). A class
-  with subclasses gets no new version in 0.1 to 0.3 (D37, question 12), and the pane names them. A
+  with subclasses gets no new version in 0.1 to 0.4 (D37, question 12), and the pane names them. A
   rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
   class are refused.
 - **Remove…:** removes the selected class or package after a confirmation; a package goes once its
@@ -528,7 +514,7 @@ target/release/manytalk verify corpus build/kernel.mtimage
 ```
 
 Only the browser's operations are written: a method installed by evaluating code in the workspace
-changes the image alone. Where a debugger would be, 0.3 has the error-report viewer of section 6 —
+changes the image alone. Where a debugger would be, 0.4 has the error-report viewer of section 6 —
 a failed evaluation's logical stack, a callback's unhandled errors in the Transcript, **Cancel…**
 for an evaluation — and no debugger (D37, question 2). [web-tools.md](web-tools.md) has the
 details, and [SECURITY.md](../SECURITY.md) what `--sources-dir` grants.
@@ -1004,13 +990,98 @@ flag, the stage-8 tests among it, which run only there, and `manytalk serve --le
 every evaluation of the workspace so, the Processes view's Level 0 line opening *Broader Level 0
 (serve --level0=broad):* (section 6).
 
-## 13. What 0.3 leaves out
+## 13. The collector
 
-ManyTalk 0.3 is the reference language — stages 1 to 6 of the specification's sequence under both
+ManyTalk 0.4's collector is the stop-the-world copying collector of the earlier releases, its copy
+now made by several threads at once (ADR-032; the owner's decisions D93 and D94): when a collection
+stops the workers, the stopped workers and the heap's own **copy threads** copy the survivors
+together, and the program goes on when the last of them is done. A program sees nothing else:
+allocation, stores and the safepoint poll are as they were, and under the reference executor a
+collection falls at the same point of a program's run at any thread count, so a seed repeats
+(ADR-032 C.3). What changes is how long a pause lasts. Against the owner's numbers for the counted
+samples — the longest pause at most 50 ms and the time in pauses at most 5 % of the run (D92) —, a
+loop that churns a 512 MiB live heap paused 232.67 ms a collection on the release machine with 0.3's
+serial copy and 32.87 ms with 0.4's default (`crates/mt-conformance/benches/RESULTS.md`, "The
+collector's build on the release machine").
+
+**The count-up.** At every start of `run`, `test`, `serve` and `verify --fixpoint`, before the image
+loads, the session counts its copy threads up on a scratch heap of its own (ADR-032 D.4; D95 to
+D97): first the **break-even volume** V₀, the smallest copy two threads do faster than one (71 to
+286 KiB on the machines read), then a copy larger than the machine's largest cache at 2, 4, 8
+threads and on to the cores less one, ending at the first step that gains less than 5 % — the
+**knee**. Each collection then copies with one thread while the last collection's live words are
+below V₀, and above it with one thread for every V₀ of them, the knee's at most. The start waits for
+the count-up, within a budget of 100 ms: on the release machine it adds about 11 ms to a start
+(`run --eval nil` 24.46 ms against 13.12 ms without it) and 3.5 MiB of memory before the image
+loads, on the owner's 64-core Windows and Linux machines about 27 and 34 ms and 50 and 57 MiB.
+Nothing is kept between starts. `RuntimeDiagnostics copyThreads` answers what the start chose — the
+knee, V₀ in words, the placement, the count-up's time in µs, why it ended (`#knee`, `#cores` at the
+cap, `#budget`, …) and its steps as `{ threads. words. nanos }` —, then the threads that copied the
+last collection and those it was offered, and an observer's comparison of every full collection
+over 64 MiB live with the count-up, which only reports (D.5):
+
+```sh
+$ target/release/manytalk run --eval 'RuntimeDiagnostics copyThreads'
+#(8 18367 #compact 10927 #knee #(#(2 2623356 3084166) #(4 2623356 1769750) #(8 2623356 1094583) #(15 2623356 1307875)) 0 0 0 nil false)
+```
+
+On the release machine this start chose 8 threads, the knee, and a V₀ of 18 367 words, 143 KiB, in
+10.9 ms; its 20 MiB copy took 1.09 ms at 8 threads and 1.31 ms at 15. No collection had run yet, so
+the last five fields are 0, 0, 0, `nil` and `false`.
+
+**The heap rule and its ceiling** (ADR-032 E). The heap collects when the space the last collection
+left fills, and grows that space for a program that allocates fast, so that collections take about
+2.5 % of the time, keeping at least twice the data that survives and giving memory back once the
+program has been quiet for a while. Its ceiling is a quarter of the machine's memory, counted over
+the heap's two semispaces. The runtime option `--heap-limit SIZE` sets the ceiling, `64M` or `2G` (a
+positive integer with `K`, `M` or `G`, powers of 1 024, below 4096G), above the quarter or below it;
+`--heap-fixed SIZE` instead holds the heap at SIZE, collecting when it reaches SIZE and no later, to
+see how a program behaves with that much memory or to test the collector. `run`, `test`, `serve` and
+`verify --fixpoint` take either, before the command or after it, never both; `build` takes neither.
+A size below what the image needs stops the command with the image's size. What still does not fit
+after a collection at the bound ends as heap exhaustion always does: `ResourceExhausted` under an
+allocation lease, and otherwise a fatal error, exit status 1:
+
+```sh
+target/release/manytalk run --heap-limit 128M --eval '3 + 4'
+target/release/manytalk run --heap-fixed 64M --eval '3 + 4'
+```
+
+**`--gc-threads <n>`** copies every collection with n threads, the leader included, and skips the
+count-up (`--gc-threads 1` is the serial copy; one thread under the reference executor with a
+Level 0 form, so that a seed repeats); `MANYTALK_GC_THREADS=<n>` in the environment does the same
+when the option is absent. The copy threads are then made after the first collection whose live
+words pass 32 MiB, so a small heap copies with the collection's leader and the stopped workers
+alone (ADR-032 B.4), and they are placed `spread`, one core of each L3 slice in turn
+(`--gc-placement`, D.3). The count-up stays the default (the owner's decisions D108 and D109); two
+cases call for the option, each an advice from the readings below, not a default:
+
+- **A busy machine.** The count-up reads the machine as it finds it at the start, and nothing counts
+  again during the run (the owner's decision D107: "it is ok that a busy machine results in a
+  different tune-in as the machine can well also stay busy. So a CLI override would be a better idea
+  to handle this."). On the release machine a start beside 15 busy threads chose one thread, and its
+  collections of a 256 MB heap took 103 to 116 ms where 15 copy threads beside the same load took
+  34.5 ms (9.2 ms on a quiet machine; `RESULTS.md`, WS-P9.1's `oversubscribed` row). On a machine
+  busy at the start, give the count with `--gc-threads <n>`.
+- **Large live heaps.** From about half a GiB live, give the cores less one: `--gc-threads 15` on
+  the release machine's 16 cores, `--gc-threads 63` on a 64-core Threadripper. The count-up's knee
+  is read on a copy of some tens of MiB, and on the three machines read it stopped mostly at 8 on
+  the release machine, at 8 or 16 on the owner's Windows machine and at 8, 16 or 32 on the owner's
+  Linux machine, where a heap of a GiB copies faster with more threads. Rung 10's churn over 1 GiB
+  live, a counted sample, paused 74.52, 96.43 and 84.29 ms on the three machines under the default
+  and 44.31, 18.83 and 26.85 ms at the cores less one (the reference executor; 39.99, 18.38 and
+  40.40 ms at the machines' default workers), and at that count every counted sample passed both
+  numbers on all three machines; over 512 MiB the default's choice passed on each (32.87, 29.39 and
+  22.57 ms). `RESULTS.md` has the three machines' sections: "The collector's build on the release
+  machine", "… on the owner's Windows machine" and "… on the owner's Linux machine".
+
+## 14. What 0.4 leaves out
+
+ManyTalk 0.4 is the reference language — stages 1 to 6 of the specification's sequence under both
 executors, Level 0 disabled (§21.1) — in every execution without `--level0`, restricted Level 0
 (stage 7) with `--level0` (section 11) and broader Level 0 (stage 8) with `--level0=broad` (section
 12). The staged-conformance statement in
-[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-03) lists what it
+[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-04) lists what it
 leaves out, each refused before it has any effect and each refusal tested: replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
 (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple
@@ -1026,7 +1097,7 @@ $ target/release/manytalk run --level0=broad --eval 'StagedConformance current l
 #broad
 ```
 
-Beside the statement, the known limits of 0.3:
+Beside the statement, the known limits of 0.4:
 
 - The browser's edits live in the running image unless `manytalk serve --sources-dir` writes them
   to the sources (section 7), and a new version of a class with subclasses is refused (the owner's
@@ -1055,9 +1126,19 @@ Beside the statement, the known limits of 0.3:
 - A weak structure in region 0, in a shared region, in lent storage or while its owner is inside a
   transaction holds every entry strongly (ADR-023 B.2), which the contract allows: no entry is ever
   promised to vanish (section 4).
+- The collector stops the world for every collection, its pause growing with the live heap: at
+  the cores less one a 1 GiB heap paused 18 to 44 ms on the machines read (section 13). The
+  count-up's choice falls short of that from about half a GiB live, where `--gc-threads` with the
+  cores less one is the advice; a probe that tried more threads on a session's own collections was
+  read and is not shipped (the owner's decision D109). One attempt's large graph collected while
+  the attempt is open pauses longer with more threads — on the release machine 65 ms at one copy
+  thread and 381 ms at 15 for 128 MiB, where the same graph committed takes 49 down to 5 ms —, the
+  suspected cause the threads' contention on the attempt's shared copy chunk (ADR-032 A.4;
+  WS-P9.1's `shapes` row), not fixed in 0.4. Zoning by age and sliding compaction are designed (ADR-033, ADR-034) and
+  not built.
 - The release archive is unsigned and not notarised: the README's Gatekeeper note says what to do.
 
-## 14. Where to look next
+## 15. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, the sources
