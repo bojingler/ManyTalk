@@ -2831,3 +2831,165 @@ in `chain.sh`.
 2.5 times the Windows machine's at the same count, why waiting workers cost so much more here, why a
 pinned leader collects faster than an unpinned one, why D.3's sample copies slower at 63 than at 16,
 and why one attempt's graph pauses longest at 4 and 8 threads.
+
+## Implementation notes of slice WS-H6.1 (ADR-032 H; D94 question 11, D107 to D109; 2026-11-15)
+
+The documents and the version of release 0.4.0 (the owner, 2026-11-15 10:04: "Please go on with
+WS-H."), on branch `ws-h6.1` from main a5ffc043, 2026-11-15 from 10:07. Slice WS-H6.2 adds G.4's
+checks to the release gate beside it and owns `scripts/release-gate.sh`, its test and the gate's
+documents; the CHANGELOG's cut, `README.md`, `SECURITY.md`'s table, the gates, the acceptance and
+the tag are the integrator's. No collector code changed; untimed throughout.
+
+**The version** (`0.3.0` → `0.4.0`, "ManyTalk 0.3" → "ManyTalk 0.4" where a text names the current
+series): `Cargo.toml` and its 18 members in `Cargo.lock`; `corpus/System/StagedConformance.class.st`
+(the record's `'0.4.0'`, its comments, the statement's heading); `corpus/Conformance-Statement/`
+(`StagedConformanceTest`'s three asserts and comment, `package.st`, the two describer fixtures'
+comments); `crates/manytalk`: `USAGE`'s rustdoc example, `tests/cli.rs`' version line and
+`tests/statement.rs`' print string; `tools/tests/test_package.py` (the version line, two archive
+names) and `test_package_zip.py`; `docs/development.md`'s `manytalk version` row;
+`docs/conformance.md`'s results schema example and the staged-conformance statement, its heading
+"of ManyTalk 0.4" with `tools/spec_matrix.py`'s `STATEMENT_HEADING` (WS-D's file, a commit of its
+own, as for 0.3); `docs/getting-started.md`'s opening, archive names, section 14 and its anchor;
+`docs/architecture.md`'s debugger row, `docs/glossary.md`'s statement row and `corpus/README.md`'s
+`Conformance-Statement` row. `manytalk --version` prints `manytalk 0.4.0 (image format 1, bytecode
+2, runtime layout 10)`: **the image format, the bytecode and the runtime layout are 0.3.0's**
+(E.9). From `v0.3.0` to a5ffc043 `crates/mt-bytecode/src/layout.rs` and
+`crates/mt-core/src/layout.rs` are unchanged and `crates/mt-heap/src/image.rs` changed in its
+error variants and the save's call alone (WS-K15, WS-R1P.1, WS-R1P.3), no format constant; the
+kernel image's bytes differ from 0.3.0's by the statement's string, the corpus's changes and the
+one-thread copy's layout (A.2).
+
+**Left alone, with the reasons**: `scripts/release-gate.sh` and `tools/tests/test_release_gate.py`
+(WS-H6.2's, the version lines included), `docs/conformance.md`'s "The release gate" (its lines
+naming 0.3.0: step 8's paragraph, table row 8 and its test; WS-H6.2 edits the section),
+`docs/development.md`'s `release-gate.sh` row (WS-H6.2's); `CHANGELOG.md`, `README.md` (its status,
+paragraph, archive commands and the statement's link anchor `#…-of-manytalk-03`, which the
+heading's rename makes `-04`), `SECURITY.md`'s table, `docs/roadmap.md`, `docs/history.md`, the
+ADRs' records and `RESULTS.md`'s sections (the integrator's or the owner's); `CONTRIBUTING.md`'s
+list of releases and "ADR-028 for 0.3.0" in "The release" (adjacent to the gate list, WS-H6.2's;
+the sixth release is the integrator's to add); and every line naming 0.3.0 as history — the
+architecture's and getting-started's section names of `RESULTS.md` ("ManyTalk 0.3: …"), "a round
+after 0.3.0" in getting-started's limits, `tools/tests/helpers.py` and `test_stage_plan.py`'s
+gate history, `conformance/samples/results-sample.json`'s `0.0.0`.
+
+**The documents** (Part A; every name cited read in the code on the base):
+
+- `docs/getting-started.md`: section 13, the collector in 0.4 — the copy in the same stop, the
+  count-up at every start and its cost on the three machines (11, 27 and 34 ms of a start; 3.5, 50
+  and 57 MiB before the image loads), `RuntimeDiagnostics copyThreads` with a real start's record,
+  the heap rule, the ceiling, `--heap-limit` and `--heap-fixed` (moved from section 3, which
+  points there) — and `--gc-threads` (and `MANYTALK_GC_THREADS`) for its two cases, each an advice
+  with its readings, not a default (D95, D108): a busy machine (D107; WS-P9.1's `oversubscribed`
+  row) and large live heaps, from about half a GiB live the cores less one, 15 on the release
+  machine and 63 on the owner's Windows and Linux machines (the 1 GiB churn 74.52, 96.43 and
+  84.29 ms at the default against 44.31, 18.83 and 26.85 ms at that count, every counted sample
+  passing both numbers there; RESULTS.md's WS-P9.1 and two WS-P9.2 sections). Section 14 "What
+  0.4 leaves out" gains the collector's known limits; sections 14 and 15 renumbered.
+- `crates/manytalk/src/cli.rs`: every help text's `--gc-threads` entry (the general help, which
+  the Windows build prints too, and `run`, `test`, `serve`, `verify`) gains "from about half a GiB
+  live, give the cores less one (D109)" beside D107's line; pinned in its help test and in
+  `tests/cli.rs` on the binary's `--help` and `help run`.
+- `docs/architecture.md`: mt-heap's row of the layers; the parked collector's note (released as
+  0.4; ADR-033 and ADR-034 designed, not built); the copy threads made by the count-up or, under
+  `--gc-threads`, after the first collection past 32 MiB live; large live heaps beside D107's
+  busy start; the probe in the measuring build alone (D109); the salt 0 as shipped, the count-up
+  left as it stands (D108); the observer's factor and its blind spot.
+- `docs/glossary.md`: break-even volume, ceiling, copy thread, count-up, heap rule, knee, observer.
+- `docs/conformance.md` (the statement, above), `docs/web-tools.md` (the Collections section's and
+  `diag.collections`' `lastLiveWords` as the copy's exact count, C.3; `copyThreads` read in the
+  workspace), `CONTRIBUTING.md` (`mt-platform`'s foreign calls on macOS and Linux since D94; the
+  weak compare-and-swaps in retry loops are twelve, the copy's three among them, each read).
+
+**Findings, not changed** (rustdoc outside the brief's files): `manytalk`'s `default_gc_threads`
+("until slice WS-R1P.4's count-up chooses the count") and `HeapConfig::copy_threads` (the same
+clause) describe D.6's count as interim, where it is the count-up's fallback and `--gc-threads`'
+absence of one; `mt-interp`'s `copy_thread_stats` says the mismatch is "`false` while its factor
+is unset", set to 2 500 per mille since WS-P9.1. G.2's single-attempt contention (WS-P9.1's
+`shapes` row: 65 ms at one copy thread, 381 ms at 15) is not fixed on the base; it is named among
+the known limits below and in getting-started's.
+
+**Drafts for the integrator** (not in the files):
+
+- *`README.md`'s status row*: "| The parallel copying collector: ManyTalk 0.4 | — | done
+  (2026-11-xx): ManyTalk 0.4 for macOS and Windows — the language, the tools, Level 0's two forms
+  and the formats 0.3.0's, with ADR-032's collector: one stop-the-world collector whose copy the
+  stopped workers and the heap's copy threads make together, the serial copy its one-thread
+  setting and kept in the tests as the oracle; the reference executor copying with threads, its
+  collection points repeating per seed by exact counts; a count-up at every start choosing the
+  threads per collection (about 11 ms of a start on the release machine, 27 and 34 ms on the
+  owner's 64-core machines), `--gc-threads` and `--gc-placement` its overrides; a heap rule keeping
+  pauses near 2.5 % of the time under a ceiling of a quarter of physical memory, `--heap-limit` the
+  ceiling and `--heap-fixed` the hold; foreign functions on macOS and Linux for the copy threads'
+  placement, the memory and the pages given back (D.8). On every counted sample but one the
+  default meets the owner's 50 ms and 5 % on all three machines read (rung 11's eight programs at
+  most 8.03 ms and 1.00 %; rung 10's churn over 128 and 512 MiB at most 32.87 ms); the churn over
+  1 GiB passes at the cores less one (18 to 44 ms) and not at the count-up's choice (74.52 to
+  96.43 ms), for which the documents advise `--gc-threads` (D108, D109). The corpus's <n> tests:
+  <passed> passed and <skipped> skipped; the release gate <…>; ADR-032 accepted as built <D…>;
+  tagged `v0.4.0` with both archives |".
+- *`README.md`'s paragraph*, replacing "ManyTalk 0.3 implements …" in its first sentences:
+  "ManyTalk 0.4 implements the reference language — stages 1 to 6 under both executors, Level 0
+  disabled — in every execution without `--level0`, with restricted Level 0 behind `--level0` and
+  broader Level 0 behind `--level0=broad` as in 0.3. What it adds is its collector (ADR-032):
+  collections still stop the world, but the stopped workers and the heap's own copy threads copy
+  the survivors together, a count-up at every start choosing how many, so that on the release
+  machine a loop churning a 512 MiB live heap pauses 32.87 ms a collection where 0.3 paused
+  232.67 ms; from about half a GiB live `--gc-threads` with the cores less one is the advice
+  (the README's link to the getting-started guide, section 13)." The statement's link becomes
+  `docs/conformance.md#the-staged-conformance-statement-of-manytalk-04`; the archive commands and
+  line 191's "statement of ManyTalk 0.3" name 0.4; the baseline's sentence names the candidate's
+  section.
+- *The CHANGELOG cut's first line*: "ManyTalk 0.4 (ADR-032's build, the engine plan's step R1P):
+  the parallel copying collector — one stop-the-world collector whose copy the stopped workers and
+  the heap's copy threads make together, a count-up at every start choosing its threads, a heap
+  rule under a ceiling of a quarter of physical memory — with the language, the tools and Level
+  0's two forms as in 0.3; for macOS on Apple Silicon and Windows 11 on x86_64, with image format
+  1, bytecode 2 and runtime layout 10 as in 0.3. Built with rustc 1.99.1 (58cf8f9c3 2026-10-13) on
+  both platforms; the archives `manytalk-0.4.0-macos-arm64.tar.gz` and
+  `manytalk-0.4.0-windows-x86_64.zip`, which replace 0.3.0's as the supported series' (D45), hold
+  `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`, `corpus/`, `spec/` and the documents,
+  each with its SHA-256 beside it. The release gate over 1000 seeds <…>."
+- *The cut's Known limits*, the collector's bullets beside 0.3's carried forward:
+  - **The count-up's choice on large heaps.** Its knee is read on a copy of some tens of MiB and
+    stopped mostly at 8 on the release machine, at 8 or 16 on the owner's Windows machine and at
+    8, 16 or 32 on the owner's Linux machine, where rung 10's churn over 1 GiB live fails the 50 ms
+    pause at the build's default (74.52, 96.43 and 84.29 ms) and passes at the cores less one
+    (44.31, 18.83 and 26.85 ms under the reference executor); question 5's check (the choice
+    within 10 % of the grid's best) fails on rung 10's heaps on all three machines. From about half
+    a GiB live give `--gc-threads` the cores less one (15 on the release machine, 63 on a 64-core
+    Threadripper; `MANYTALK_GC_THREADS` alike): an advice from three machines' readings, not a
+    default (D108, D109). A start on a busy machine counts up short and keeps that count for the
+    session: give `--gc-threads` there too (D107).
+  - **The probe of more threads is not shipped** (D109): trying the next count up on a session's
+    own full collections passed the 1 GiB churn in six of eight starts on the release machine, but
+    its one-collection comparison was flattered by a heap's growth and deflated by a collection's
+    place in a loop, and on the x86-64 machines its 1 GiB probe under the default went back in
+    every start; it stays in the measuring build `count-up-knobs` (`MANYTALK_GC_PROBE=1`).
+  - **Zoning and sliding compaction are designed and not built**: ADR-033 (zones by age and by
+    provenance, the store site's contract of D101) and ADR-034 (sliding compaction, D102, D104),
+    both Proposed, come after 0.4.0 and before the JIT's design round. Every collection copies the
+    whole live heap, so a pause grows with it: 18 to 44 ms for 1 GiB at the cores less one.
+  - **One attempt's large graph** collected while its attempt is open pauses longer with more
+    threads — 65 ms at one copy thread and 381 ms at 15 for 128 MiB on the release machine, 1.5 to
+    2 times one thread's at 4 and 8 on the x86-64 machines —, the suspected cause the threads'
+    contention on the attempt's shared copy chunk (A.4); not fixed.
+  - **The count-up's cost**: every start of `run`, `test`, `serve` and `verify --fixpoint` pays
+    about 11 ms on the release machine and 27 and 34 ms on the owner's Windows and Linux machines,
+    and holds 3.5, 50 and 57 MiB more before the image loads; `--gc-threads` skips it.
+  - **The reference executor's heap** is sized for one thread's pause (κ = 0.11, E.7), so it holds
+    more memory than the parallel executor's for the same program, and under a Level 0 form it
+    copies at one thread whatever `--gc-threads` says (the method cache's address-indexed entries;
+    question 2's scope as amended).
+- *`SECURITY.md`'s supported versions*:
+  "| 0.4.x — `main`, from which ManyTalk 0.4 is cut (version `0.4.0`, ADR-032 H as the owner's
+  decision D94, question 11, took it) | yes: security fixes land on `main` and ship in the next
+  0.4.x archive |" and "| 0.3.x — ManyTalk 0.3, the tag `v0.3.0` | no: its support ended with the
+  cut of 0.4.0; upgrade to 0.4.x |" above the 0.2.x, 0.1.x and milestone rows as they stand (whose
+  "upgrade to" names the series of their own cut). Optional, for its known limits: a session's
+  heap may grow to its ceiling, a quarter of physical memory by default, before an allocation
+  fails; `--heap-limit` bounds it.
+- *A CHANGELOG line under `[Unreleased]`*, should the cut want one: "Slice WS-H6.1 (ADR-032 H; D94,
+  D107 to D109): the documents and the version of ManyTalk 0.4 — the version 0.4.0 everywhere but
+  the release gate's (WS-H6.2's); a collector section in `docs/getting-started.md` with
+  `--gc-threads` for a busy machine and for large live heaps, the CLI help's advice beside D107's,
+  the architecture, the glossary, the web tools and the statement of 0.4."
