@@ -194,6 +194,15 @@ from 0.1.0 on.
   D97's budget. With 127 − k workers waiting a collection pauses 11 to 46 % longer than with none.
   The probe (not shipped, D109) goes back at 1 GiB under the default in every start. The count-up
   takes 31 to 33 ms of D97's 100 (34 ms a start). No floor, cap or default is proposed.
+- The release gate's step 1d runs ADR-032 G.4's correctness checks of the collector at the
+  machine's copy-thread counts — 1, 4, 8, the cores less one and the logical processors less one
+  where that is more: 1, 4, 8, 15 on the release machine, 1, 4, 8, 63, 127 on the owner's Windows
+  machine — through `tools/gc_checks.py`: `cargo test -p mt-heap` at them, the image suite under
+  both executors at each, GC stress at the cores less one, the aligned comparison of the oracle's
+  `Copier` against every count over the suite and the fixpoint, C.3's determinism test under the
+  heap rule and a fixed heap, and an oversubscription soak at twice the logical processors' copy
+  threads; step 0 builds the oracle (`copier-oracle`, `gc-log`) and step 8 expects 0.4.0 (ADR-032
+  H, D94; slice WS-H6.2).
 
 ### Changed
 
