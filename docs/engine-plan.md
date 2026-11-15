@@ -40,7 +40,7 @@ separately.
 | Source | What it says | What it means |
 |---|---|---|
 | [ADR-002](adr/ADR-002-ownership-and-access-barrier.md), Consequences | In tight loops the access check costs about +0.3 ns per access (+28 % of a 0.6 ns bytecode), "which only a per-method hoist or a later JIT can remove" | A stated gain, and §4.10 limits how it may be taken |
-| [The barrier spike](../spikes/authority-barrier/RESULTS.md), §6 item 6 | The cost in tight loops is interpreter-only, "to be recovered by the JIT/elision later" | The same gain, on a loop with no sends or allocation |
+| The barrier spike (`spikes/authority-barrier/RESULTS.md` in the repository), §6 item 6 | The cost in tight loops is interpreter-only, "to be recovered by the JIT/elision later" | The same gain, on a loop with no sends or allocation |
 | [ADR-015](adr/ADR-015-memory-model-race-freedom-through-ownership.md), forbidden item 3 | No executing thread mutates shared code objects, "future inline caches or JIT code"; caches are per worker or published atomically under H7 | A binding constraint |
 | D60; [ADR-025](adr/ADR-025-platform-performance-study.md); [ADR-026](adr/ADR-026-platform-levers.md) | Windows' zeroed semispaces, the interpreter in one codegen unit and the stack band are "revisited when a JIT compiler arrives" | Parked |
 | [ADR-027](adr/ADR-027-levers-follow-ups.md); ADR-026 | "no JIT": outside those rounds | Scope notes only |

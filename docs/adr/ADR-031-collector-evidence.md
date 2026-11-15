@@ -676,8 +676,9 @@ access, the value bit), with the ADR-002 check, a fence and a CAS for scale; and
 the record into a per-worker buffer with its hand-in (F.5), the translation through a side table
 (I.3) and the wait on a copier (I.6). **It produces numbers and nothing else:** no limit, no
 verdict, no weighing against a pause (L.2, E step 3). The numbers, and what they do and do not say,
-are in [its results](../../spikes/gc-barrier/RESULTS.md), in ns per store and per load so that a
-sample's rates (K row 2) can turn them into time. The x86-64 rows are a later step (O).
+are in its results (`spikes/gc-barrier/RESULTS.md` in the repository), in ns per store and per
+load so that a sample's rates (K row 2) can turn them into time. The x86-64 rows are a later step
+(O).
 
 No "to be verified" item of this record is the slice's. J.3's rule between K and H needs both
 machines and is not applied; its arm64 figures at layout L0 are K +0.155 and H +0.167 ns per store
