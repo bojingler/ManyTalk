@@ -3088,3 +3088,84 @@ copy thread (departure 1): five tests read the clock or the network; no collecto
 On the release machine the heap's tests peak at 73 GB resident (cargo's 16 test threads); on the
 owner's Windows machine 2.2 GB committed at 47; a reading. (3) At 63 and 127 threads a collection is
 now and then copied by one or two threads fewer than offered (WS-R1P.2's reading).
+
+## Implementation notes of slice WS-P9.3 (ADR-032 H's WS-H; 2026-11-15)
+
+The §34.4 baseline of release 0.4.0 on its candidate, main d8c09b63 (the version 0.4.0, WS-H6.1's
+merge, and three rustdoc fixes), measured on the release machine (the owner, 2026-11-15 10:04:
+"Please go on with WS-H."), as WS-P6.3 measured 0.3.0's. Measuring and documents only; no code
+changed. The sections are in `crates/mt-conformance/benches/RESULTS.md`: "ManyTalk 0.4: the §34.4
+baseline (release candidate d8c09b63)", the one `tools/baseline_check.py` reads from now on, written
+as WS-P6.3's (`L0 (L1)` beside 0.3.0's), and "ManyTalk 0.4: restricted's and broad's idle rows on
+the release candidate (d8c09b63)", whose heading does not name the baseline. The records stay in the
+slice's scratch directory on the release machine (ADR-025 E).
+
+**The builds** (each binary a `git archive` of the commit in a tree of its own, its image built by
+its own binary; without the lock, four jobs, while WS-H6.2's rehearsal held it): L0 the commit as
+Cargo builds it (`manytalk` `e8ec3609…`, code sections `39d55966…` against 0.3.0's `be3a0f2f…`), L1
+`-C metadata=placement-1` (`c6b24a36…`), and for G.5 (ii) `placement-2`, `-3`, `-4`; every tree
+builds the kernel image `018ae522…`, WS-H6.1's, and e4b4bfb's tree is byte for byte WS-P6.3's (the
+toolchain unchanged). **The seed moved `step::<Plain>` by 4 bytes only** (page offset 14 628 to
+14 632; `send_at::<Plain>` stays at 9 216), where 0.3.0's moved it from 14 336 to 1 008: another
+offset within its page, so L1 is the reseeded build by the rule fixed before any reading, and
+`fn-32` is not used (the integrator's ruling of 11:09). Its reshuffle of the dispatch loop is small,
+which the `reshuffle` column carries.
+
+**The holds** (the plan sent to the integrator before the first and approved at 11:09, the first
+started on the integrator's word of 11:10 after WS-H6.2's rehearsal of the gate passed; each
+`MEASURING` and `HOLD`, a quiet start of 60 s below 5 % outside the lock, the floor, a settle guard
+per command, a marked command repeated once, 300 s between holds): H1 11:41–12:21 (39.9 min, floor
+2.79 %), G1 12:27–12:54 (27.5, 3.46 %), H2 13:02–14:01 (59.0, 4.22 %), H3 14:07–14:37 (29.3,
+2.78 %), H4 14:43–15:13 (29.9, 2.76 %), and H2.r1 15:21–15:28 (6.7, 2.60 %); 192.2 minutes of the
+lock, every command exit 0. H2 reached its bound (both `scaling` runs and `conflict@L0` marked and
+run again) and deferred `recovery@L0` and `layers-members` at both layouts, which ran in the
+remainder hold H2.r1 with `recovery@L1` again (the integrator's approval of 14:02). Kept marked
+after two tries: `tm_costs` and `commit_clock` at both layouts (H1) and `recovery@L1` (H2.r1). H1's
+start waited for the integrator's `scripts/check.sh` (11:13 to 11:38). The repeats and marks are in
+the section's holds table.
+
+**The checks** (D39, D46), the recorded `measured` numbers cold at L0: **10.18×, 8.81×, 5.52×**
+against 8×, 7× and 5×; at L1, the reshuffle, 10.17×, 8.60×, 5.03×; warm 10.81×, 9.14×, 5.98×
+(10.78×, 8.97×, 5.88×); 0.3.0's 9.40×, 8.43×, 5.35× (9.62×, 8.48×, 5.41×).
+`tools/baseline_check.py`: green without `--with-benches`; and with it, on the release machine under
+the lock after the holds (15:31 to 15:35), its rerun of the gate's `family_costs --runs 3 --only
+scaling` reads 9.77×, 8.79× and 5.24×, each passing; `python3 -I tools/docs_check.py` green.
+
+**Part 2, the flag's rows the release states**: `restricted`'s idle cost on the `Plain` loop (G.5
+(ii)) **+3.29 %**, the median of five placements (+3.14 to +3.80 % per placement; all 15 readings
+median +3.29 %, +2.49 to +4.39 %), at L0 +3.29 % and at L1 +3.29 %, against 0.3.0's +2.72 % (+2.57
+to +3.67 %; L0 +2.72 %, L1 +3.09 %): the two versions' per-placement ranges meet, so not beyond its
+recorded spread, at their upper end. D76 accepted about 3 % for 0.3.0's release alone; by D82 the
+idle costs are read again in the tuning and are no longer a condition of the next release, so the
+row is reported and published. `idle-broad` on the `Plain` loop, `broad` − `restricted` paired,
+−4.00 to +0.13 % over three sizes and two layouts (0.3.0: −1.23 to +0.42 %); `restricted` − off in
+its runs +2.25 to +7.02 %, median +3.79 % (0.3.0: +2.90 to +4.72 %, +3.52 %). Its times are µs since
+WS-P7.2's vernier; 0.3.0's ms are converted to µs in the table (the integrator's ruling of 11:09).
+
+**The flag-off rows against 0.3.0's** ("Rows beyond 0.3.0's range", the list): 203 of 537 values lie
+beyond 0.3.0's range, **98 by 3 % or more** (18 up, 80 down, the sign the value's own). The
+collector explains `gc_costs`' — 53 of the 203, 38 of the 98, every one of those lower: the parallel
+copy in the same stop at the count-up's threads and the heap rule (A, B, D, E; WS-P9.1's reading of
+the sections as they stand) —, a pause per MB live of 0.05 to 0.06 ms against 0.30 to 0.34 (1 GB:
+49.8 ms on one worker against 352.8), the soak's pauses 1.93 % of its tests against 4.98 %; and the
+stack band's two allocating rows, `Array` 0.88 to 0.91 and `garbage` 0.29 to 0.30 of 0.3.0's time
+(WS-P9.1's G.3: "the allocating rows faster"). The rest are named without a cause (D75):
+`family_costs`' member and establishment rows, `tx_costs`' few-ns rows, `tm_costs`, the failures'
+rows, the warm checks. One finding outside the list: **`tx_costs`' `Plain` loop at an environment of
+1 280 bytes reads about 8 % above its other two sizes at both layouts** (L0 3 138 ms against 2 906
+and 2 877; e4b4bfb alike at the three sizes), where `level0_costs`' `Plain` loop at that size does
+not; named, not dug into. The other dispatch rows read 0.966 to 1.032 of 0.3.0's at the same layout;
+no layout landed in the stack band.
+
+**Departures**: (1) G.5 (ii) over five placements, beyond the brief's "both layouts", so that it
+compares with D76's reading (approved at 11:09). (2) The stack band's four invocations moved from H1
+to H3, so that H1 keeps inside its bound. (3) The remainder hold H2.r1 (approved at 14:02). (4)
+`scripts/check.sh` not run: the integrator's word of 15:30 (the branch changes documents only; the
+release gate on this Mac reruns the benches against the section); `tools/docs_check.py` is the
+check. (5) The `--quick` smoke outside the holds was stopped during its third command when the word
+came (about 2 minutes of it; the checks' doits and `plain-0` exited 0); the tables' code was tested
+over WS-P6.3's records instead, and each hold's parts rendered after it.
+
+**Verification**: `tools/baseline_check.py` with and without `--with-benches` and `python3 -I
+tools/docs_check.py`, as above and in the hand-back. No process of the slice is left running and no
+lock of it is held.
