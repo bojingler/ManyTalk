@@ -93,11 +93,14 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   `count-up-knobs`.
 - The §34.4 baseline of 0.4.0 (slice WS-P9.3), measuring only, in
   `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.4: the §34.4 baseline (release
-  candidate d8c09b63)", the one `tools/baseline_check.py` reads: every category with the flag off on
+  candidate 2db0c934)", the one `tools/baseline_check.py` reads: every category with the flag off on
   the release candidate over two code layouts, written L0 (L1), the criteria binding L0, 0.3.0's
-  numbers beside them. The release gate's three checks cold at L0: 10.18× for 10 µs bodies on 15
-  workers, 8.81× for 100 µs bodies inside one transaction and 5.52× for 10 µs bodies inside one
-  transaction, against 8×, 7× and 5× (10.17×, 8.60× and 5.03× at L1; 10.81×, 9.14× and 5.98× warm).
+  numbers beside them. The release gate's three checks cold at L0: 9.66× for 10 µs bodies on 15
+  workers, 8.84× for 100 µs bodies inside one transaction and 5.27× for 10 µs bodies inside one
+  transaction, against 8×, 7× and 5× (9.99×, 8.63× and 4.93× at L1, reported and not checked;
+  10.95×, 9.09× and 6.01× warm). The baseline was measured twice on the same binaries, a test fix
+  between the runs (D110); every reading of the third check, 4.96× to 5.62× at L0, is in that
+  section.
 - The Level 0 levers' study, closed without building (ADR-029; the owner's decisions D78 to D81): a
   census over the never-shipped build `level0-bound` and an eager prototype on a branch read what
   deferred references in heap slots, borrowed read-only storage, owned reads under validation,
@@ -232,9 +235,9 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   reads −4.00 to +0.13 % of `restricted`'s over three sizes and two layouts (0.3.0 −1.23 to +0.42
   %); `restricted`'s range meets 0.3.0's, and `broad`'s reaches lower. The idle costs are read again
   in the tuning after the collector and the JIT (D82).
-- **The flag-off rows against 0.3.0's.** Of the baseline's 537 values beside 0.3.0's, 203 lie beyond
-  0.3.0's range at both layouts, 98 of them by 3 % or more of its nearer end (18 up and 80 down,
-  each by its value's own sign; 38 of the 98 the collector's `gc_costs` rows, all lower), each named
+- **The flag-off rows against 0.3.0's.** Of the baseline's 537 values beside 0.3.0's, 205 lie beyond
+  0.3.0's range at both layouts, 90 of them by 3 % or more of its nearer end (11 up and 79 down,
+  each by its value's own sign; 38 of the 90 the collector's `gc_costs` rows, all lower), each named
   in `crates/mt-conformance/benches/RESULTS.md`. The build's guard rows read beforehand the
   interpreter within about 2 % of its base, the reference executor's `loop` and `Plain` about 2 %
   and `send` at L1 3.4 % slower (ADR-032 G.3), accepted as read and not root-caused (the owner's
@@ -260,7 +263,8 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   user can spawn tasks and actors until the ledger and the actor table are full; an actor something
   still reaches, a busy actor and two actors in a request cycle stay; no TLS.
 - The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
-  machine, 5.52× (5.03× at L1) cold on the release candidate; the owner's 8× target is closed (D46).
+  machine, 5.27× cold on the release candidate (4.93× at L1, and 4.96× to 5.62× over every reading
+  at L0; D110); the owner's 8× target is closed (D46).
 
 ## [0.3.0] - 2026-11-10
 

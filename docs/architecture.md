@@ -2090,7 +2090,7 @@ baseline until 0.4.0's (ADR-028 L.3), and "ManyTalk 0.3: the go/no-go rows on th
 candidate (9cf29e97)", whose heading does not. Since then the Level 0 levers' study (ADR-029) and
 the collector's round (ADR-031, ADR-032) have added sections of data, not checks, none naming the
 baseline; on 0.4.0's release candidate (slice WS-P9.3) "ManyTalk 0.4: the §34.4 baseline (release
-candidate d8c09b63)", every category at both layouts with D39's checks, is the last section naming
+candidate 2db0c934)", every category at both layouts with D39's checks, is the last section naming
 the baseline, which step 5 reads.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols

@@ -51,12 +51,13 @@ the section "ManyTalk 0.3: broader Level 0 behind `--level0=broad`" of
 `crates/mt-conformance/benches/RESULTS.md` in the repository). ManyTalk 0.4's §34.4 performance
 baseline is measured with the flag off — every category, with the release gate's three checks — in
 the last of that file's sections naming it, "ManyTalk 0.4: the §34.4 baseline (release candidate
-d8c09b63)", over two code layouts (ADR-026 C.2); the flags' numbers are in sibling sections whose
-headings do not name the baseline, "ManyTalk 0.4: restricted's and broad's idle rows on the release
-candidate (d8c09b63)", "ManyTalk 0.3: the go/no-go rows on the release candidate" and those of
-restricted Level 0 kept from 0.2 (ADR-022 G.1; ADR-028 L.1), and the collector's in "The collector's
-build on the release machine" and its two siblings for the owner's Windows and Linux machines. See
-[docs/roadmap.md](docs/roadmap.md) for scope and exit criteria of every milestone.
+2db0c934)", over two code layouts (ADR-026 C.2) and measured twice on the same binaries (D110); the
+flags' numbers are in sibling sections whose headings do not name the baseline, "ManyTalk 0.4:
+restricted's and broad's idle rows on the release candidate (d8c09b63)", "ManyTalk 0.3: the go/no-go
+rows on the release candidate" and those of restricted Level 0 kept from 0.2 (ADR-022 G.1; ADR-028
+L.1), and the collector's in "The collector's build on the release machine" and its two siblings for
+the owner's Windows and Linux machines. See [docs/roadmap.md](docs/roadmap.md) for scope and exit
+criteria of every milestone.
 
 ## What is different
 
