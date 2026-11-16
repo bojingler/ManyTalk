@@ -19,8 +19,9 @@ predictor first admits a method (H.2). Class side — a class receiver, admitted
 - firstOf: anArray, the first element of its argument through a send (F-34.3-192's lent operand);
 - digitsOf: anInteger, the decimal digits of anInteger as an Array, by a loop (the operand tests'
   identity result), and sumIsEven:, a Boolean by sumTo:'s loop (the conditional jump's);
-- sumTo:thenDatumOf: aFixture, sumTo:'s loop and then aFixture's datum — every attempt of it a
-  guard's drop after the loop's work (Level0ProgressTest's thrashing workload);
+- sumTo:thenDatumOf: aFixture, sumTo: and then aFixture's datum — no candidate under H.2's cost
+  hint (three sends, no loop), so it runs inline; the guarded candidate of the same name, every
+  attempt of it a guard's drop after its loop, is Level0Kernels' (the thrashing workloads');
 - slowPure: anInteger, anInteger itself after a loop of its own over 2000: the callee of broader
   Level 0's tests (ADR-028 D.7's Level0Fixture slowPure: 1), whose attempt runs long enough for
   its segment to run on beside it and answers a value the test can predict.
@@ -132,9 +133,10 @@ Level0Fixture class >> processNamed: aString [
 
 { #category : #guards }
 Level0Fixture class >> sumTo: anInteger thenDatumOf: aFixture [
-	"sumTo:'s loop, then the datum of aFixture, an ordinary object: inside an attempt the read is a
-	guard after the loop's work, so every attempt of it is dropped and the send re-executed inline
-	(ADR-022 B.2, C.7; Level0ProgressTest's thrashing workload)."
+	"sumTo:, then the datum of aFixture, an ordinary object (ADR-022 B.2, C.7). No candidate under
+	H.2's cost hint — three sends, no loop —, so it runs inline and only its inner sumTo: may be
+	attempted; the guarded candidate, its loop its own, is Level0Kernels sumTo:thenDatumOf:, which
+	Level0ProgressTest's thrashing workload sends since slice WS-K18."
 	^ (self sumTo: anInteger) + aFixture datum
 ]
 
