@@ -35,11 +35,14 @@ Class {
 
 { #category : #bodies }
 Level0ProgressTest class >> thrash: aCount reading: aFixture [
-	"aCount sends of a method whose every attempt meets a guard after its loop (Level0Fixture
-	sumTo:thenDatumOf:), each result observed by the next addition: answers their total."
+	"aCount sends of a method whose every attempt meets a guard after its loop (Level0Kernels
+	sumTo:thenDatumOf:), each result observed by the next addition: answers their total. Since
+	slice WS-K18 the callee is Level0Kernels', a candidate by its own loop (H.2's cost hint):
+	Level0Fixture's is no candidate — three sends, no loop —, so its sends ran inline and the
+	attempts were those of its inner pure sumTo:, whose zero-overlap lessons are counted per worker."
 	| var total |
 	total := 0.
-	1 to: aCount do: [ :i | total := total + (Level0Fixture sumTo: 500 thenDatumOf: aFixture) ].
+	1 to: aCount do: [ :i | total := total + (Level0Kernels sumTo: 500 thenDatumOf: aFixture) ].
 	^ total
 ]
 
@@ -55,12 +58,17 @@ Level0ProgressTest class >> observeAtOnce: aCount [
 { #category : #tests }
 Level0ProgressTest >> testAThrashingWorkloadCompletesWithItsMethodSuppressed [
 	| fixture before total after |
-	"§26.3, §27.5 (ADR-022 H.2, H.3, F.6 'progress'): 100 sends of Level0Fixture
+	"§26.3, §27.5 (ADR-022 H.2, H.3, F.6 'progress'): 100 sends of Level0Kernels
 	sumTo:thenDatumOf:, whose attempts a guard drops after 500 steps of pure work — the read of an
 	ordinary object's datum —, complete with the reference execution's total. The predictor
 	suppresses the method after its first drop, so the session tried fewer attempts than there were
 	sends, counted at least one guard drop and at least one suppression, and every dropped send was
-	re-executed inline at its position."
+	re-executed inline at its position. A drop's lesson goes to the table the workers share (ADR-028
+	J.4 item 3), so a worker builds on the others' drops wherever the test process runs. Until
+	slice WS-K18 the sends were Level0Fixture's, no candidate, and the count of attempts rested on
+	the inner pure send's zero-overlap run, which is per worker: in a debug build whose owner waited
+	for every attempt, moving to the helper's worker each time, it was tried about 100 times
+	(check.sh on the owner's Windows machine, about 1 session in 20)."
 	self requireLevelZero.
 	self forgetPredictions.
 	fixture := Level0Fixture datum: 1.
