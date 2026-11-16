@@ -3169,3 +3169,60 @@ over WS-P6.3's records instead, and each hold's parts rendered after it.
 **Verification**: `tools/baseline_check.py` with and without `--with-benches` and `python3 -I
 tools/docs_check.py`, as above and in the hand-back. No process of the slice is left running and no
 lock of it is held.
+
+## Implementation notes of slice WS-P9.3, the second run (ADR-032 H's WS-H; D110; 2026-11-16)
+
+The baseline measured again on the release candidate main 2db0c934 (the owner's decision D110,
+2026-11-16: "Re-measure (Recommended)"), after the release gate on ae519580 failed its step 5 twice
+over: `tools/baseline_check.py`'s rule (a file under `corpus/` changed since d8c09b63: re-measure)
+and its bench rerun of the third check, 4.96× against 5×. Since d8c09b63 main gained slices WS-K17's
+and WS-K18's fixes of two corpus tests that run only under the flag (`Level0ProgressTest`'s
+busy-writer and thrash tests, `Level0Fixture`), tool tests' fixes and documents. The section is
+"ManyTalk 0.4: the §34.4 baseline (release candidate 2db0c934)", the one `tools/baseline_check.py`
+reads from now on, with the first run kept above it as "ManyTalk 0.4: the §34.4 baseline, its first
+run (d8c09b63)" and its idle rows' section unchanged. Measuring and documents only; no code changed.
+
+**The builds** (2026-11-16, 03:37 to 03:39, each a `git archive` of 2db0c934 in a tree of its own):
+**every `manytalk` is byte for byte the first run's and ae519580's** — L0 `e8ec3609…`, L1
+`c6b24a36…` (the seed moving `step::<Plain>` 14 628 to 14 632 again), both fault-injection builds,
+the measuring build, and e4b4bfb's —; the kernel image is `a09bcee6…` (d8c09b63's `018ae522…`,
+ae519580's `ac1927d7…`), the two tests' classes. So the first run, the gate on ae519580 and this run
+time the same machine code. A run on ae519580 was built and stopped in its quiet start, before any
+hold, when WS-K18's fix was coming (2026-11-16 01:09, the integrator's word).
+
+**The holds** (the first run's plan, H1 to H4; each `MEASURING` and `HOLD`, a quiet start outside
+the lock, the floor, a settle guard per command, a marked command repeated once, 300 s between
+holds): H1 04:20–05:05 (45.1 min, floor 3.34 %), H2 05:14–05:53 (38.7, 3.71 %), H3 06:05–06:38
+(33.1, 2.60 %), H4 06:49–07:18 (29.4, 3.65 %); 146.2 minutes of the lock, every command exit 0,
+nothing deferred, so no remainder hold. H1's quiet start waited 41 minutes (contactsd, searchpartyd
+and Spotlight, left alone); H4's first floor was refused at 06:44 (median 10.56 %, Spotlight) and
+the lock taken again at 06:48. Kept marked after their two tries: `tm_costs@L0`, `commit_clock` at
+both layouts (H1), `futures-loops@L1`, `classSide@L1` (H3), `gc-burst@L0` (H4). G1, the flag's idle
+rows, was not run again (the integrator: only if a hold had room); they are the first run's, on the
+same binaries.
+
+**The checks** (D39, D46), the recorded `measured` numbers cold at L0: **9.66×, 8.84×, 5.27×**
+against 8×, 7× and 5×; at L1, the reshuffle, reported and never checked, 9.99×, 8.63×, 4.93×; warm
+10.95×, 9.09×, 6.01× (10.62×, 8.93×, 5.79×). `tools/baseline_check.py`: green without
+`--with-benches`; with it, on the release machine under the lock after the holds (07:30 to 07:34),
+its rerun of the gate's `family_costs --runs 3 --only scaling` reads 9.85×, 8.71× and 5.54×, each
+passing; `python3 -I tools/docs_check.py` green.
+
+**The third check across the runs** (the section's table, every reading on the same binaries, D110:
+published, not judged): at L0 the first run's doits 5.52× (1 280 and 2 560 bytes 5.48×, 5.61×), its
+scaling bench 5.55×, its `--with-benches` rerun 5.24×; the gate on ae519580 4.96×; this run's doits
+5.27× (5.62×, 5.60×), scaling 5.53×, `--with-benches` 5.54× — 4.96× to 5.62× over 11 readings, the
+highest 13.3 % over the lowest; at L1 4.93× to 5.57× over 8. D110 accepts a gate's bench rerun under
+5× as noise at the limit while the recorded baseline's check passes.
+
+**The flag-off rows against 0.3.0's**: 205 of 537 values lie beyond 0.3.0's range, 90 by 3 % or more
+(11 up, 79 down), the collector's `gc_costs` rows 54 of the 205 and 38 of the 90, every one of those
+lower (ADR-032 A, B, D, E; a pause per MB live of 0.05 to 0.06 ms against 0.30 to 0.34), the stack
+band's allocating rows `Array` and `garbage` faster (0.29 to 0.91 of 0.3.0's), the rest named
+without a cause (D75). **`tx_costs`' `Plain` loop at an environment of 1 280 bytes reads 7.8 to
+9.4 % above its other two sizes at both layouts** again (the first run 8.0 to 8.6 %), named, not dug
+into.
+
+**Departures**: G1 not run again (the integrator's word); `scripts/check.sh` not run (documents
+only; the integrator's word; check.sh was green on 2db0c934 at 03:14–03:36); everything else as the
+first run. No process of the slice is left running and no lock of it is held.
