@@ -155,6 +155,11 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   segment, each earlier segment released or recovered by interference (J.4 item 3's per-worker
   view, learnt at the worker's next classification or own lesson). It failed about 2 seeds in
   10 000 under load, in 0.3.0 too; the runtime is unchanged.
+- `Level0ProgressTest`'s thrashing workload (ADR-022 H.2, H.3) now sends the guarded candidate it
+  describes, `Level0Kernels sumTo:thenDatumOf:`: `Level0Fixture`'s is too cheap to be a candidate,
+  so the test counted its inner send's attempts, held under its bound only by a run count kept per
+  worker. It failed check.sh's debug build now and then (6 sessions in 100; 10 in 300 at 0.3.0),
+  never a release build; the runtime is unchanged.
 - Two documents linked into `spikes/`, which the archives do not ship; they now name those files
   as repository paths, and the package step's link check passes.
 
