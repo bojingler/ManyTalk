@@ -38428,6 +38428,33 @@ holds. Read, not looked into (D75). SHA-256: before `manytalk.exe` 2dced588…, 
 3815c87d…, the bench d9bd446a…; after 6c74eba3…, ec8e68f0…, e454d2bd…; the image e6e34639… for
 both, as on the release machine.
 
+## Zoning's counts: what a young zone and an old zone would copy and record (ADR-033 D.1, D.2, WS-Z1)
+
+The owner, 2026-11-13 (D99): "we should at least measure zoning to have a decision base and I think
+we need to do this before JIT as any decision on the GC will affect JIT." And (D102, question 15):
+"zoning in general is to measure in MiBs copied not in number of objects and that there should not
+be a threshold a priori. This needs to be decided on metrics (i.e. what percentage would be a
+break-even between both concepts." This section (slice WS-Z1) counts, in measuring builds that are
+never shipped and never timed, what ADR-033's two stages would copy and record on today's one-space
+heap, and states D.1's two break-evens per counted sample beside their measured values. It reads;
+it decides nothing and sets no threshold: whether Z3's prototypes are built is the owner's (D102).
+
+**Status, recorded here before any count of this section was read** (ADR-031 L.2; ADR-033 D.1,
+question 4 as decided): **counted, D92's samples**: rung 11's eight programs (S, T1 to T5, F, F1)
+and rung 10's churn over 128 MiB, 512 MiB and 1 GiB. **Reported beside, blocking nothing unless the
+owner says so**: rung 3's sliding window, the medium-lifetime sample (1 024 B; windows of 1, 8 and
+32 MiB; the integrator's ruling of 2026-11-18, question 2), and the `serve` soak. Rung 11's base
+`run --eval nil` is shown as the start's share, not as a sample.
+
+**What is counted, fixed before any count** (ADR-033 D.2; the integrator's rulings of 2026-11-18,
+listed in ADR-033's notes of slice WS-Z1): every count in words, stated in MiB (2²⁰ bytes); each
+sample at the reference executor and at 15 workers, under the build's default (the heap rule) and
+under the nursery knob at N_Y = 4, 16 and 64 MiB. The sample's window: rung 11 and the soak whole;
+rung 10 the collections after its setup's requested collection up to and including the one it
+requests after its loop (ADR-032 G.1's form), and the intervals they end; rung 3 the collections and
+intervals after its setup's request. Stage I's "old" is the image; stage T's the image and every
+object that survived twice, an object an open attempt labels never old.
+
 ## Commands
 
 ```
