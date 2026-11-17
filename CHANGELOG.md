@@ -21,6 +21,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which
   failed `testAReturnIsResolvedFirst` one seed in 1000 in 0.4.0's Windows gate (2 in 20 000 under
   load; 3 at 0.3.0). The runtime is unchanged (slice WS-K19; the owner's decision D111).
+- Tests that could fail while the runtime is right, each made robust with its property unchanged
+  (slice WS-K21). Under `--release` three of `mt-heap`'s unit tests failed on the release machine:
+  `spaces_hand_out_chunks_below_the_limit`, whose refused reservation the optimiser removed unread
+  (its answers now pass through `black_box`), and two of the count-up's, which beside the other
+  tests met a legal end they refused — no break-even in the sweep — or a V₀ past the sweep's last
+  size, as copied (ADR-032 D.4, D.6, E.9). The property suite's heaps reserve 128 MiB semispaces
+  instead of the default's 2 GiB, which macOS made resident whenever a heap reused another's freed
+  blocks: the suite peaked at 76.6 GB under cargo's 16 test threads, now 5.5 GB. Three Level 0
+  tests read as WS-K19's: `seg14` and `Level0BarrierTest`'s row 10 under `--level0=broad` look for
+  the resolution after the region's first issue (`Level0Case>>passesAfterTheIssueIn:`; ADR-022
+  C.7, C.8), and `withoutLevelZeroDo:`'s test takes its window again, up to five times, until one
+  counts no candidacy, since another process's candidacy counts in the session's record too.
 
 ## [0.4.0] - 2026-11-17
 
