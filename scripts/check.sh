@@ -3,7 +3,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-step() { printf '\n==> %s\n' "$*"; }
+# Each step opens with its start time and closes with its wall time (WS-K22, C5), so that a log
+# says where a check spends its minutes.
+step_name=
+step_started=$SECONDS
+step() {
+    if [[ -n $step_name ]]; then
+        printf '<== %s: %d s\n' "$step_name" $((SECONDS - step_started))
+    fi
+    step_name=$*
+    step_started=$SECONDS
+    printf '\n==> %s (%s)\n' "$*" "$(date +%H:%M:%S)"
+}
 
 step "cargo fmt --check"
 cargo fmt --all --check
@@ -12,7 +23,8 @@ step "cargo build"
 cargo build --workspace --quiet
 
 step "cargo test"
-cargo test --workspace --quiet
+# Not --quiet: cargo names each test binary (its Running line) and libtest each test (WS-K22, C5).
+cargo test --workspace
 
 step "cargo clippy (warnings are errors)"
 cargo clippy --workspace --all-targets --quiet -- -D warnings
@@ -36,15 +48,15 @@ cargo clippy -p mt-heap -p mt-authority -p mt-interp -p manytalk --all-targets \
     --quiet -- -D warnings
 
 step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
-cargo test -p mt-interp --lib --features mt-interp/level0-bound --quiet -- level0_bound
-cargo test -p manytalk --test level0_bound --features manytalk/level0-bound --quiet
+cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
+cargo test -p manytalk --test level0_bound --features manytalk/level0-bound
 
 step "cargo clippy --features gc-log (ADR-031 I.1's measuring build, never shipped)"
 cargo clippy -p mt-heap -p manytalk --all-targets \
     --features mt-heap/gc-log,manytalk/gc-log --quiet -- -D warnings
 
 step "cargo test --features gc-log (the per-collection record's unit test)"
-cargo test -p mt-heap --lib --features mt-heap/gc-log --quiet -- gc_log
+cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log
 
 step "cargo clippy --features gc-census (ADR-031 I.2's measuring build, never shipped)"
 cargo clippy -p mt-heap -p mt-authority -p mt-interp -p manytalk --all-targets \
@@ -52,8 +64,8 @@ cargo clippy -p mt-heap -p mt-authority -p mt-interp -p manytalk --all-targets \
     --quiet -- -D warnings
 
 step "cargo test --features gc-census (its unit test and J.3's test against the hand counts)"
-cargo test -p mt-heap --lib --features mt-heap/gc-census --quiet -- gc_census
-cargo test -p manytalk --test gc_census --features manytalk/gc-census --quiet
+cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
+cargo test -p manytalk --test gc_census --features manytalk/gc-census
 # The integration tests above leave target/debug/manytalk built with their measuring feature (cargo
 # links the binary each test runs there); the steps below run the default build, never a census.
 cargo build -p manytalk --quiet
@@ -68,7 +80,7 @@ cargo clippy -p mt-heap -p mt-interp -p manytalk -p mt-conformance --all-targets
     --quiet -- -D warnings
 
 step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
-cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log --quiet -- count_up gc_log
+cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log
 
 step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
 windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
