@@ -6,7 +6,7 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-11-XX
+## [0.4.0] - 2026-11-17
 
 ManyTalk 0.4 (ADR-032's build, the engine plan's step R1P): the parallel copying collector — one
 stop-the-world collector whose copy the stopped workers and the heap's copy threads make together,
@@ -16,7 +16,10 @@ and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout 10 
 with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
 `manytalk-0.4.0-macos-arm64.tar.gz` and `manytalk-0.4.0-windows-x86_64.zip`, which replace 0.3.0's
 as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
-`corpus/`, `spec/` and the documents, each with its SHA-256 beside it.
+`corpus/`, `spec/` and the documents, each with its SHA-256 beside it. The release gate over 1000
+seeds passed every step on the release machine, and on the owner's Windows machine every step but
+one seed of stage 8's broad soak (a test's assumption, below; WS-K19); ADR-031 and ADR-032 accepted
+as built (the owner's decision D111).
 
 ### Added
 
@@ -174,6 +177,12 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
 
 ### Known limits
 
+- **One broad Level 0 test's ordering check.** `Level0OperandTest>>testAReturnIsResolvedFirst`
+  failed one seed of 1000 in the Windows gate's stage-8 soak: under `--level0=broad` an attempt a
+  rewind abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which
+  the test's first-occurrence check does not allow. The runtime's order is correct and 0.3.0 shows
+  the same (3 failures in 20 000 seeds under a second soak session; 0.4.0 2; none alone or under
+  `--level0`); the test's fix follows the release (WS-K19; the owner's decision D111).
 - **What 0.4 leaves out** (the staged-conformance statement, `docs/conformance.md`), as 0.3, each
   refused before effect with its test: replay, public `become:`, unrestricted native integration,
   describers, persisted non-quiescent images, parcels, a debugger, platforms other than macOS on

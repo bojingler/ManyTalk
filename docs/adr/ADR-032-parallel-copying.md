@@ -1,10 +1,11 @@
 # ADR-032: Parallel copying as the one collector: the stopped workers and parked copy threads copy in the same stop, the serial copy its one-thread setting; a start-up tune-in for thread count and placement; the 5 % heap rule under a ceiling; the semispaces' spacing
 
-Status: Proposed (2026-11-11; defaults apply until the owner decides). Written by the owner's
-decision D93, which chose ADR-031 E step 2's outcome, parallel copying alone, and asked for the
-build's design before anything is built. Documents only; no code changed. Date: 2026-11-11. Spec:
-§3.2, §29, §29.1, §34.4. ADR-001, -011, -024, -025, -026, -027, -030 (off-ramp 1, WS-R1P), -030A,
--031; roadmap decisions D82, D84, D85, D92, D93; [the engine plan](../engine-plan.md).
+Status: Accepted as built (2026-11-17, the owner's decision D111, at release 0.4.0; proposed
+2026-11-11). Written by the owner's decision D93, which chose ADR-031 E step 2's outcome, parallel
+copying alone, and asked for the build's design before anything is built. Documents only; no code
+changed. Date: 2026-11-11. Spec: §3.2, §29, §29.1, §34.4. ADR-001, -011, -024, -025, -026, -027,
+-030 (off-ramp 1, WS-R1P), -030A, -031; roadmap decisions D82, D84, D85, D92, D93; [the engine
+plan](../engine-plan.md).
 
 ## Context
 
@@ -3226,3 +3227,22 @@ into.
 **Departures**: G1 not run again (the integrator's word); `scripts/check.sh` not run (documents
 only; the integrator's word; check.sh was green on 2db0c934 at 03:14–03:36); everything else as the
 first run. No process of the slice is left running and no lock of it is held.
+
+## Verification at the release (0.4.0, 2026-11-17; the owner's decision D111)
+
+The release gate, `scripts/release-gate.sh --seeds 1000`, on main 423e4ce3, whose code and corpus
+are release candidate 2db0c934's: on the release machine with `--with-benches`, 2026-11-16 19:16
+to 23:50, every step passed — the stage gates 6 to 8 over 1000 seeds, step 1d's checks of G.4 at
+1, 4, 8 and 15 copy threads, the fixpoint, the statement under each form, the baseline (the
+recorded checks 9.66×, 8.84× and 5.27×, the benches' rerun 10.39×, 8.82× and 5.21×), the
+browser checks, the quickstart, check.sh, the version and the archive. From a git clone on the
+owner's Windows machine (D52), 2026-11-16 19:49 to 2026-11-17 01:20, every step passed, step 1d
+at 1, 4, 8, 63 and 127 copy threads among them, but one seed of stage 8's broad soak:
+`Level0OperandTest>>testAReturnIsResolvedFirst` at seed 237, and with it the differential's one
+disagreement. Slice WS-K19 read it as the test's assumption, not the runtime's (ADR-022 C.7, C.8:
+an attempt a rewind abandoned passes `#level0Resolving` until its shell is back), failing at
+v0.3.0 too (3 in 20 000 seeds under load, 0.4.0 2); its test fix follows the release. Two earlier
+such tests were fixed before this gate (WS-K17, WS-K18; D110). The owner, 2026-11-17: "Accept,
+release now (Recommended)" and "ADR-031 and ADR-032 (Recommended)": this record and ADR-031 are
+accepted as built, with the departures in the slices' notes and the amendments made at the
+merges; 0.4.0 is tagged with both archives.

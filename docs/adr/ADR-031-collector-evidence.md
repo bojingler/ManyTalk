@@ -1,9 +1,10 @@
 # ADR-031: The concurrent collector's synthesis: what ADR-030 and ADR-030A have in common, which reading decides each difference, and one shared evidence round whose first code sample is the owner's buffer loop
 
-Status: Proposed (2026-11-10; defaults apply until the owner decides). Written by the owner's
-decision D85 ("Yes, have an agent make a synthesis and have it reviewed."). An independent review
-has been applied ("Review and revision", at the end). Documents only; no code changed. This record
-is not a third design: it takes [ADR-030](ADR-030-concurrent-collector.md) (parked by D84) and
+Status: Accepted as built (2026-11-17, the owner's decision D111, at release 0.4.0; proposed
+2026-11-10). Written by the owner's decision D85 ("Yes, have an agent make a synthesis and have it
+reviewed."). An independent review has been applied ("Review and revision", at the end). Documents
+only; no code changed. This record is not a third design: it takes
+[ADR-030](ADR-030-concurrent-collector.md) (parked by D84) and
 [ADR-030A](ADR-030A-concurrent-marking.md) (Proposed) as they stand on main 39442f3f, and it chooses
 no base. Date: 2026-11-10. Spec: §29, §29.1, §34.4. ADR-002, -012, -023, -026, -028, -029; roadmap
 decisions D31, D39, D75, D81 to D85; [the engine plan](../engine-plan.md).
