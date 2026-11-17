@@ -1061,6 +1061,7 @@ mod words;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::hint::black_box;
 
     #[test]
     fn a_sorted_run_merges_into_a_sorted_list_wherever_its_positions_fall() {
@@ -1201,11 +1202,14 @@ mod tests {
         assert_eq!(zeroed_words(5).len(), 5);
         // ADR-032 E.9 (the review's minor finding 9): a reservation the system refuses answers
         // `None` where `vec![0; n]` aborted — 2⁵⁸ bytes, past every address space —, and a
-        // layout past `isize` too.
-        assert!(try_zeroed_words(1 << 55).is_none());
-        assert!(try_zeroed_words(usize::MAX / 4).is_none());
-        assert!(Space::try_new(0x1000, 1 << 55).is_none());
-        assert_eq!(try_zeroed_words(0).map(|w| w.len()), Some(0));
+        // layout past `isize` too. Each answer passes through `black_box` (slice WS-K21): a
+        // reservation whose words nothing reads is one the optimiser may remove with its free,
+        // the allocation then taken as granted, so under `--release` `is_none()` read `false`
+        // without asking the system; the heap's own reservations are kept and used.
+        assert!(black_box(try_zeroed_words(1 << 55)).is_none());
+        assert!(black_box(try_zeroed_words(usize::MAX / 4)).is_none());
+        assert!(black_box(Space::try_new(0x1000, 1 << 55)).is_none());
+        assert_eq!(black_box(try_zeroed_words(0)).map(|w| w.len()), Some(0));
     }
 
     /// ADR-027 B.1 (ii), ADR-026 B.1 (d) (Windows only): the carve exists twice — the space's own
