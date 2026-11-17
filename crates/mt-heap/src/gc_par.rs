@@ -1071,7 +1071,9 @@ mod imp {
         /// To-space words for a committed object: the thread's open chunk, a fresh one — the full
         /// one's frontier becoming work —, or a chunk of its own for an object larger than the
         /// thread's chunk, which becomes work at once (it is written before the thread looks at
-        /// its work again).
+        /// its work again). Inlined into [`Job::fwd`], as it was before [`Job::claimed`] called it
+        /// too, so that the copy without labels compiles as it did (slice WS-R1P.10).
+        #[inline(always)]
         fn lane_target(&self, lane: &mut Lane, words: usize) -> usize {
             if let Some(Open { chunk, .. }) = lane.open {
                 let c = &mut lane.chunks[chunk];
@@ -1108,6 +1110,7 @@ mod imp {
         /// To-space words for an object of `words` words of label `li` (A.4): the block of one
         /// object, [`Job::label_block`]. The caller pushes the object's range as work once it is
         /// written.
+        #[inline(always)]
         fn label_target(&self, li: usize, words: usize) -> usize {
             self.label_block(li, &[words]).0
         }
