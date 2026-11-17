@@ -39,6 +39,8 @@ operation captures the test case — and adds what speculation needs:
   test asserts their order — a wrong order then holds the process for ever, a deadlock the runner
   reports —, while an order across processes holds the later one, as a hold keeps an attempt in
   flight; isProcessNamed:waitingOn: #level0 tells that a process waits on its own attempt.
+  assertResolvedIn: looks for the resolution after the region's first issue: a slot of the
+  process from before the region may still pass #level0Resolving inside it (slice WS-K19).
 - Results across boundaries: a task's result is a value or a read-only Array (asReadOnlyCopy), so
   a body answers one, and a leg whose structures must stay identity objects issues its send in the
   test process itself, a watcher task acting meanwhile.
@@ -217,10 +219,22 @@ Level0Case >> assert: firstSymbol before: thenSymbol in: passes [
 
 { #category : #notes }
 Level0Case >> assertResolvedIn: passes [
-	"Fail unless the region's passes show an attempt issued and then resolved — #level0Issued
-	before #level0Resolving — and the resolution ended in an acceptance or a drop (ADR-022 N.2)."
-	self assert: #level0Issued before: #level0Resolving in: passes.
-	self assert: ((passes includes: #level0Accepted) or: [ passes includes: #level0Dropped ])
+	"Fail unless the region's passes show an attempt issued and then resolved — a #level0Resolving
+	after the first #level0Issued — and the resolution ended in an acceptance or a drop after the
+	issue (ADR-022 N.2). The resolution is looked for after the issue, not as the region's first
+	#level0Resolving: a slot of the process from before the region can still be live inside it — a
+	later attempt that a rewind before the region abandoned while a helper ran it lives until its
+	shell is back (C.7, C.8) —, and while it lives every barrier, and every return of a frame at
+	or above its issuing frame's index, passes #level0Resolving with nothing of the region's to
+	resolve (slice WS-K19)."
+	| issued after |
+	issued := passes indexOf: #level0Issued.
+	self assert: issued > 0 description: '#level0Issued in ' , passes printString.
+	after := passes copyFrom: issued + 1 to: passes size.
+	self
+		assert: (after includes: #level0Resolving)
+		description: '#level0Resolving after #level0Issued in ' , passes printString.
+	self assert: ((after includes: #level0Accepted) or: [ after includes: #level0Dropped ])
 ]
 
 { #category : #diagnostics }
