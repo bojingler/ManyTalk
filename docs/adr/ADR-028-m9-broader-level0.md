@@ -4526,3 +4526,65 @@ Three more, all small:
 - Step 4's browser legs run in no gate before the release gate, so a slice that changes what a leg
   relies on is found only there: the integrator runs the legs on the release candidate, before the
   gates start.
+
+## Implementation notes of slice WS-K21 (ADR-028 I.1, N.3; ADR-022 C.7, C.8, E.1, N.1; 2026-11-17)
+
+On branch `ws-k21` from main 5719aea6 (the owner, 2026-11-17: 0.4.0's leftovers before
+WS-R1P.10), on the release machine. Three tests of `Conformance-LevelZero` that slices WS-K17 to
+WS-K19's read-only sweeps found exposed to the kind of assumption those slices fixed, none yet seen
+failing, hardened with their properties unchanged; corpus tests only, the runtime unchanged.
+
+- **The region's first issue** (`Level0Case>>passesAfterTheIssueIn:`, new; `assertResolvedIn:`,
+  WS-K19's, now through it): a region's passes after its first `#level0Issued`. An attempt a
+  rewind before the region abandoned while a helper ran it lives until its shell is back (ADR-022
+  C.7, C.8) and passes `#level0Resolving` at every barrier and at every return of a frame at or
+  above its issuing frame's index (WS-K19's reading). One such pass at the begin note's own
+  barrier can even show inside the region: under the parallel executor the trace merges the
+  program's passes and Level 0's by their clock readings, a program pass first on an equal one
+  (`merge_by_key` in `mt-sched`), and the note follows the barrier's pass within one tick.
+- **`seg14`** (`Level0SegmentTest>>testABlocksCreationResolvesTheChainFirst`, I.1 row 11): a
+  `#level0Resolving` after the region's first issue, where it asserted the region's first
+  `#level0Resolving` after its first `#level0Issued`. `seg13`, which asserts the same, is left
+  unchanged: its frame is materialised before `begin:` (its block is made first), so by the rule
+  it checks itself (I.1 row 10's materialised-frame store) the store of `begin:`'s answer
+  resolves the chain before a later send can be issued, and WS-K19's sequence needs a later
+  issue while `begin:`'s attempt lives; the sweeps did not name it either.
+- **Row 10 under `--level0=broad`** (`Level0BarrierTest>>testAManagedStoreResolvesFirst`, ADR-022
+  E.1 row 10, I.1): `#sharedWriteBeforeAcceptance` before `#level0Resolving` among those passes.
+  Restricted's branch (`#level0Resolving` before the write) is unchanged: a stray pass there can
+  only come first, which the order allows.
+- **`withoutLevelZeroDo:`'s test** (`Level0DiagnosticsTest`'s
+  `testWithoutLevelZeroDoTurnsCandidacyOffForItsExtent`, ADR-022 N.1, F.2): `candidates` is the
+  session's count, which another process's candidacy can move inside the window — one an earlier
+  test left running, beside the test process under the parallel executor. The window around the
+  block is taken again, up to 5 times, until one counts no candidacy, as WS-K17's busy writer runs
+  again. The property stands:
+  with candidacy on, the block's own send is a candidacy in every window, whatever the predictor
+  learnt (N.1 counts a suppressed candidacy). Between the windows the count is read with `at:`
+  alone, its index taken before the predictor's reset (WS-K17's rule).
+
+**The reruns** (the release machine; the release binary `e8ec3609…`, 0.4.0's, and the branch's
+image `e6e34639…`; main's corpus `a7148b6c…` for the comparison): the three tests over seeds
+1..20 000 each, under `--level0` and `--level0=broad`, under the reference executor and the
+parallel one, alone and beside the stage-8 soak's selection (`scripts/stage8-gate.sh`'s
+`soak_filters`, under the parallel executor and `--level0=broad`, seeds 1..1000 per test as the
+gate's soak, in a second session; at most the machine's 16 threads: alone the parallel executor's
+15 workers, beside the load 8 and 8, the reference executor's one beside 15). `seg14` skips under
+`--level0` as it should.
+
+Every run passed every seed, the branch's and, as a comparison beside the load, main's alike: the
+exposure did not show on the release machine either (failed seeds of the three tests, the run's
+time):
+
+| Seeds 1..20 000 | `--level0`, ref. | `--level0`, par. | `=broad`, ref. | `=broad`, par. |
+|---|---|---|---|---|
+| the branch, alone | 0 (127 s) | 0 (93 s) | 0 (507 s) | 0 (232 s) |
+| the branch, beside the soak's selection | 0 (132 s) | 0 (90 s) | 0 (506 s) | 0 (203 s) |
+| main 5719aea6, beside it | 0 (137 s) | 0 (93 s) | 0 (511 s) | 0 (237 s) |
+
+A first set beside a load over seeds 1..100 000 per test, which kept the load on
+`ActorCompositionTest`'s first tests, passed too and is not counted.
+
+`Conformance-LevelZero` with `Example20Level0SuffixRecovery` over seeds 1..300: under
+`--level0` 49 passed and 35 skipped under each executor, under `--level0=broad` 84 passed under
+each, no failure.
