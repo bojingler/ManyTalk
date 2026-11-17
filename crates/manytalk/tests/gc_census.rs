@@ -790,3 +790,296 @@ fn the_census_reproduces_the_hand_count_of_rung_ten() {
         per_iteration_between(&image, rung10_forked, "named-rung10-forked", true, a, b);
     expect(&forked_named, "rung 10, forked, named", named);
 }
+
+/// What the census's zoning lines of one run say (slice WS-Z1; ADR-033 D.2;
+/// `mt_heap::gc_census::zones`): the `zstore` lines' counts by their text without the count, and
+/// every `interval` and `collection` line's fields, in order (the cause of a collection under
+/// `cause`, 1 for `requested`, 0 for `threshold`; an interval's `n` under `n`, -1 for `end`).
+struct Zoning {
+    zstore: HashMap<String, i64>,
+    intervals: Vec<HashMap<String, i64>>,
+    collections: Vec<HashMap<String, i64>>,
+}
+
+/// One run of `doit` under the census with `env`, read for its zoning lines.
+fn zoning_of(image: &Path, doit: &str, tag: &str, env: &[(&str, &str)]) -> Zoning {
+    let file = image.with_file_name(format!("zoning-{tag}.txt"));
+    let _ = std::fs::remove_file(&file);
+    let mut command = common::manytalk_command();
+    command
+        .args(["run", "--image", image.to_str().unwrap(), "--eval", doit])
+        .env("MANYTALK_GC_CENSUS", &file);
+    for (k, v) in env {
+        command.env(k, v);
+    }
+    let out = command.output().expect("manytalk runs");
+    assert!(out.status.success(), "{out:?}");
+    let text = std::fs::read_to_string(&file).expect("the census's report");
+    let mut z = Zoning {
+        zstore: HashMap::new(),
+        intervals: Vec::new(),
+        collections: Vec::new(),
+    };
+    let fields_of = |fields: &[&str]| -> HashMap<String, i64> {
+        fields
+            .iter()
+            .filter_map(|f| f.split_once('='))
+            .map(|(k, v)| {
+                let v = match v {
+                    "requested" => 1,
+                    "threshold" => 0,
+                    "end" => -1,
+                    v => v.parse().unwrap(),
+                };
+                (k.to_string(), v)
+            })
+            .collect()
+    };
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        match fields.get(1) {
+            Some(&"zstore") => {
+                let (n, rest) = fields.split_last().unwrap();
+                let n: i64 = n.strip_prefix("n=").unwrap().parse().unwrap();
+                *z.zstore.entry(rest[2..].join(" ")).or_insert(0) += n;
+            }
+            Some(&"interval") => z.intervals.push(fields_of(&fields[2..])),
+            Some(&"collection") => z.collections.push(fields_of(&fields[2..])),
+            _ => {}
+        }
+    }
+    z
+}
+
+/// `b` less `a` for every key either map has, the keys that differ.
+fn difference(a: &HashMap<String, i64>, b: &HashMap<String, i64>) -> HashMap<String, i64> {
+    a.keys()
+        .chain(b.keys())
+        .filter_map(|k| {
+            let d = b.get(k).copied().unwrap_or(0) - a.get(k).copied().unwrap_or(0);
+            (d != 0).then(|| (k.clone(), d))
+        })
+        .collect()
+}
+
+/// The map of `pairs`, zeros left out.
+fn wanted(pairs: &[(&str, i64)]) -> HashMap<String, i64> {
+    pairs
+        .iter()
+        .filter(|(_, v)| *v != 0)
+        .map(|(k, v)| (k.to_string(), *v))
+        .collect()
+}
+
+/// The last interval's (`end`) fields of a run.
+fn end_interval(z: &Zoning) -> &HashMap<String, i64> {
+    let last = z.intervals.last().expect("the end interval");
+    assert_eq!(last["n"], -1);
+    last
+}
+
+/// Zoning's store lines and remembered sets on rungs 2 and 10 against the hand counts (slice
+/// WS-Z1; ADR-033 D.2, B.3, B.4; written before the census ran them): rung 2's one store an
+/// iteration goes from a young buffer (survived nothing) into the holder that the sample's
+/// requested collection tenured ("2": the integrator's ruling of 2026-11-18, stage T's age) — no
+/// image object, so stage I records nothing, and stage T's one-entry filter keeps one record of
+/// the loop's stores into one small holder. Rung 10's goes into a page of 1 000 slots, a holder
+/// over 256 slots whose every record names its slot: two words a record, 512 records a buffer of
+/// 1 024 words, and at 3 001 iterations the fourth buffer filled overflows the worker's pool of
+/// four (the integrator's ruling on question 4).
+#[test]
+fn zoning_counts_the_stores_and_records_of_rungs_two_and_ten() {
+    let image = image();
+    let (a, b) = (
+        zoning_of(&image, &rung2(1_000), "z-rung2-1000", &[]),
+        zoning_of(&image, &rung2(3_000), "z-rung2-3000", &[]),
+    );
+    let per_iteration = |d: HashMap<String, i64>| -> HashMap<String, i64> {
+        d.into_iter()
+            .map(|(k, v)| {
+                assert_eq!(v % 2_000, 0, "rung 2: {k} differs by {v}");
+                (k, v / 2_000)
+            })
+            .collect()
+    };
+    assert_eq!(
+        per_iteration(difference(&a.zstore, &b.zstore)),
+        wanted(&[("init=0 holder=2 lab=0 value=0", 1)]),
+        "rung 2: the zstore lines per iteration"
+    );
+    let interval = per_iteration(difference(end_interval(&a), end_interval(&b)));
+    assert_eq!(
+        interval,
+        wanted(&[
+            ("stores", 1),
+            ("refstores", 1),
+            ("steps", 49),
+            ("oy_t", 1),
+            ("filt_t", 1),
+        ]),
+        "rung 2: the end interval per iteration"
+    );
+    assert_eq!(
+        end_interval(&b)["nobuf_t"],
+        0,
+        "the session's thread has a buffer"
+    );
+    let (a, b) = (
+        zoning_of(&image, &rung10(1_001), "z-rung10-1001", &[]),
+        zoning_of(&image, &rung10(3_001), "z-rung10-3001", &[]),
+    );
+    assert_eq!(
+        difference(&a.zstore, &b.zstore),
+        wanted(&[("init=0 holder=2 lab=0 value=0", 2_000)]),
+        "rung 10: the zstore lines over 2 000 iterations"
+    );
+    assert_eq!(
+        difference(end_interval(&a), end_interval(&b)),
+        wanted(&[
+            ("stores", 2_000),
+            ("refstores", 2_000),
+            ("steps", 2_000 * 71),
+            ("oy_t", 2_000),
+            ("rec_t", 2_000),
+            ("words_t", 4_000),
+            ("handins_t", 4),
+            ("most_t", 4),
+            ("over_t", 1),
+            ("dist_t", 999),
+            ("slots_t", 999),
+        ]),
+        "rung 10: the end interval over 2 000 iterations"
+    );
+}
+
+/// The nursery knob and the collections' lines (slice WS-Z1; ADR-033 D.2, A.4, A.8): rung 3's
+/// window of 100 slots under `MANYTALK_GC_NURSERY=1M` collects every 131 072 words carved inside
+/// its loop, and at each such collection the first survivals are the window's 100 buffers of six
+/// words, nothing survives a second time (the window and the doit's objects were tenured by the
+/// requested collection; every earlier buffer was overwritten), the old objects are what that
+/// request copied first, the image is the request's, and no garbage floats (the old window holds
+/// exactly the buffers the collection copies). Each interval between two of them has one record
+/// of stage T (the window, the one-entry filter dropping the rest) whose minor collection would
+/// read the window's 100 slots, and none of stage I. The count was seen on the instrument's
+/// smoke run before it was written (the slice's notes).
+#[test]
+fn zoning_counts_the_collections_under_the_nursery_knob() {
+    let image = image();
+    let z = zoning_of(
+        &image,
+        &rung3(100_000),
+        "z-rung3-knob",
+        &[("MANYTALK_GC_NURSERY", "1M")],
+    );
+    let requested: Vec<&HashMap<String, i64>> =
+        z.collections.iter().filter(|c| c["cause"] == 1).collect();
+    assert_eq!(requested.len(), 1, "the sample's one requested collection");
+    let request = requested[0];
+    let knob: Vec<(usize, &HashMap<String, i64>)> = z
+        .collections
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c["cause"] == 0)
+        .collect();
+    assert!(knob.len() >= 4, "{} knob collections", knob.len());
+    for (_, c) in &knob {
+        let (image_words, old) = (request["image"], request["first"]);
+        let expected = wanted(&[
+            ("cause", 0),
+            ("first", 600),
+            ("image", image_words),
+            ("old", old),
+            ("copied", image_words + old + 600),
+            ("oldlive_t", image_words + old),
+        ]);
+        let mut got = (*c).clone();
+        for k in ["n", "objects", "walked"] {
+            got.remove(k);
+        }
+        got.retain(|_, v| *v != 0);
+        assert_eq!(got, expected, "a knob collection: {c:?}");
+    }
+    // The intervals that a knob collection opens and another ends.
+    for pair in knob.windows(2) {
+        let ((i, _), (j, _)) = (pair[0], pair[1]);
+        if j != i + 1 {
+            continue;
+        }
+        let interval = z
+            .intervals
+            .iter()
+            .find(|v| v["n"] == j as i64)
+            .expect("the interval");
+        let stores = interval["stores"];
+        assert!(stores > 20_000, "{interval:?}");
+        for (k, v) in [
+            ("oy_t", stores),
+            ("rec_t", 1),
+            ("filt_t", stores - 1),
+            ("dist_t", 1),
+            ("slots_t", 100),
+            ("oy_i", 0),
+            ("rec_i", 0),
+            ("nobuf_t", 0),
+        ] {
+            assert_eq!(interval[k], v, "{k} of {interval:?}");
+        }
+    }
+}
+
+/// Old weak objects and ephemerons with young referents, the floating garbage of the second trace
+/// and the large young survivors (slice WS-Z1; ADR-033 D.2, C.2, A.9; written before the census
+/// ran them): K holders, WeakArrays and Ephemerons tenured by a requested collection, then each
+/// holder given a young buffer of six words, each WeakArray a young Array, each Ephemeron a young
+/// value; the holders dropped and a second request. Seven against three: four more old weak
+/// objects and four more old ephemerons with a young referent, and 24 more words floating (the
+/// buffers, reached from dead old holders only; weak slots are no roots, and live ephemerons'
+/// values are copied); stage I's counts unchanged, no image object being involved. And one young
+/// Array of 80 000 slots against 70 000 surviving a request: 10 000 more words of large young
+/// survivors (A.9: over 64 Ki words), all of them first survivals.
+#[test]
+fn zoning_counts_weak_objects_ephemerons_floating_garbage_and_large_survivors() {
+    let image = image();
+    let weak = |k: u64| {
+        format!(
+            "| var holders weaks ephs keys | holders := Array new: {k}. weaks := Array new: {k}. \
+             ephs := Array new: {k}. keys := Array new: {k}. \
+             1 to: {k} do: [ :j | holders at: j put: (Array new: 1). \
+                 weaks at: j put: (WeakArray new: 1). keys at: j put: (Array new: 1). \
+                 ephs at: j put: (Ephemeron key: (keys at: j) value: nil) ]. \
+             RuntimeDiagnostics collectGarbage. \
+             1 to: {k} do: [ :j | (holders at: j) at: 1 put: (ByteBuffer new: 32). \
+                 (weaks at: j) at: 1 put: (Array new: 2). (ephs at: j) value: (Array new: 2) ]. \
+             holders := nil. RuntimeDiagnostics collectGarbage. \
+             ephs size + weaks size + keys size"
+        )
+    };
+    let last = |z: &Zoning| z.collections.last().expect("a collection").clone();
+    let (a, b) = (
+        zoning_of(&image, &weak(3), "z-weak-3", &[]),
+        zoning_of(&image, &weak(7), "z-weak-7", &[]),
+    );
+    let d = difference(&last(&a), &last(&b));
+    for (k, v) in [
+        ("weak_t", 4),
+        ("eph_t", 4),
+        ("floating_t", 24),
+        ("weak_i", 0),
+        ("eph_i", 0),
+        ("floating_i", 0),
+        ("large", 0),
+    ] {
+        assert_eq!(d.get(k).copied().unwrap_or(0), v, "{k}: {d:?}");
+    }
+    let big = |n: u64| {
+        format!("| big | big := Array new: {n}. RuntimeDiagnostics collectGarbage. big size")
+    };
+    let (a, b) = (
+        zoning_of(&image, &big(70_000), "z-big-70000", &[]),
+        zoning_of(&image, &big(80_000), "z-big-80000", &[]),
+    );
+    let d = difference(&last(&a), &last(&b));
+    for (k, v) in [("large", 10_000), ("first", 10_000), ("copied", 10_000)] {
+        assert_eq!(d.get(k).copied().unwrap_or(0), v, "{k}: {d:?}");
+    }
+}
