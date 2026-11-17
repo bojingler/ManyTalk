@@ -7,6 +7,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- The barrier spike's rows for zoning (ADR-033 D.3, slice WS-Z2; nothing of it ships): parts z and s
+  of `spikes/gc-barrier` price ADR-033 B's store site on the release machine and on x86-64 — the
+  generational filter in its states, a record through the thread-local, a hand-in, the card marks
+  and the combined site, and k threads storing into neighbouring holders — and `zcosts.tsv` gives
+  the costs ADR-033 D.1's break-evens read. On Windows the spike's loop-unrolling setting, until now
+  replaced by the repository's Windows `rustflags`, applies too.
+
 ### Changed
 
 - The documents' history moved out of the way (the owner, 2026-11-17): this file's entries before
