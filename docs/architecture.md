@@ -40,8 +40,10 @@ mt-platform            the platforms' foreign calls behind safe wrappers (ADR-02
 Dependencies point downward. Three traits break the cycles the runtime would otherwise have:
 `Quiescer` (authority asks the scheduler for a safepoint handshake), `TxPolicy` (the interpreter
 and authority ask the transaction layer how to treat a store or conflict), and `Roots` (the heap
-asks every holder of references to enumerate them for GC). Above the crates, the image carries
-the kernel written in ManyTalk, built from `corpus/` (§8): among it the in-image compiler
+asks every holder of references to enumerate them for GC, told which visit of the collection's
+stop it is: once in a copy, twice in a sliding compaction's — to mark, then to rewrite —, the
+same oops in the same order each time; ADR-034 A.5, slice WS-RC0). Above the crates, the image
+carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the in-image compiler
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
 
@@ -370,7 +372,11 @@ owner's decisions D99 and D102; the engine plan's rows RZ and RC).*
   amended on 2026-11-12). The serial copy that came before, `Copier`, stays
   in the tests as the oracle the copy is checked against and is no longer shipped: since slice
   WS-R1P.2 Windows' reservation arm runs the same parallel copy, each copying thread reading the
-  to-space through a view of its own (ADR-032 F item 4).
+  to-space through a view of its own (ADR-032 F item 4). Since slice WS-RC0 the tests and the
+  never-shipped build `heap-verify` run a heap verifier after every collection, and hold the
+  layout oracle of sliding compaction (ADR-034 E.4; `mt_heap::slide_oracle`): a serial compaction
+  in place, the roots visited twice in its stop and the two visits' records compared, the
+  survivors slid down in address order, whose heap ADR-034's parallel compaction must equal.
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
   and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
   read from its own readings, nothing counted on the allocation path: the full collections'

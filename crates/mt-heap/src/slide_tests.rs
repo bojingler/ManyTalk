@@ -358,7 +358,7 @@ fn collections_fall_at_the_same_allocations_whichever_method_runs() {
         max_words: 1 << 26,
         ..HeapConfig::default()
     };
-    let copies = workload_under(base.clone(), 1, 0);
+    let copies = workload_under(base, 1, 0);
     compact_here(true);
     let compactions = workload_under(base, 1, 0);
     compact_here(false);

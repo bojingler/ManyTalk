@@ -14,7 +14,7 @@
 //!
 //! **The check before a slide** (ADR-034 A.2: "every reference slot of every marked object refers to
 //! a marked object"), which comes with the compaction's mark (WS-RC1), is
-//! [`verify_marked`]: given the marked objects and the mark of a word, it walks their reference
+//! `verify_marked`: given the marked objects and the mark of a word, it walks their reference
 //! slots. The layout oracle calls it over its own marks before it slides.
 //!
 //! A zoned heap (ADR-033) adds the young zone's active semispace to what references may reach; a

@@ -19,7 +19,7 @@
 //!    words' bits), a heap slot into a discarded chunk cleared to `nil`; then the ephemeron roots,
 //!    the weak policy, the ephemerons' fixpoint, the symbol table settled in place and the weak
 //!    pass, as the copy runs them, "copied" read as "marked" (A.6).
-//! 2. The check before the slide ([`crate::verify::verify_marked`]): every reference of a marked
+//! 2. The check before the slide (`crate::verify::verify_marked`): every reference of a marked
 //!    object marked.
 //! 3. **Summary** (A.3): per region of [`REGION_WORDS`] its live words below its start (an
 //!    exclusive prefix sum), per block of [`BLOCK_WORDS`] — one bitmap word — the live words before

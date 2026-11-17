@@ -924,3 +924,173 @@ each checked against the code and resolved in the last eight rows, "re-check (20
 | N6, re-check (2026-11-13): released waiters and the phase's end | Confirmed: the copy's lane counts `released` as work (`gc_par.rs`) | A.2: the claiming thread stays busy until its list is empty |
 | N7, re-check (2026-11-13): a requester that did not lead | Confirmed: `reserve_after_collecting` retries and leads a round of its own (`alloc.rs`) | B.2: its switch costs a second full collection's pause |
 | N8, re-check (2026-11-13): the return's first touch | Confirmed: no touch ahead is planned while compacting (C.5) | B.2's return and C.5 state it; question 6: reported, not counted, beside the requested compaction's |
+
+## Implementation notes of slice WS-RC0 (ADR-034 A.5, E.4; 2026-11-18)
+
+On branch `ws-rc0` from main dff22c19 (the owner, 2026-11-17 23:57: "Please go on."), on the
+release machine. Sliding compaction's first slice: the roots told their visit and checked against
+A.5's contract, the roots' records, the heap verifier and the layout oracle. Nothing compacts in a
+shipped build yet (WS-RC1); nothing changes for the copy.
+
+**`Roots` told its visit.** `mt_heap::Roots::trace(&mut self, visit: Visit, visitor)`, the visit
+one of `Visit::Copy` (a copy's one visit), `Mark` and `Rewrite` (a compaction's two) and `Read`
+(the test builds' third visit, and every look at the roots outside a collection: an image save's
+enumeration of its persisted roots, the tests'); `Visit::rewrites` is true for `Copy` and
+`Rewrite`. A required parameter rather than a provided method, so that every implementor and every
+wrapper passes it on (a wrapper that dropped it would hand its holders the copy's visit). The
+contract is the trait's rustdoc: the same locations in the same order in every visit of one stop,
+nothing chosen by what an earlier visit's visitor did, a structure keyed by oops rebuilt only where
+the visit rewrites and its order kept across the rebuild, the weak policy's reports, the ephemeron
+roots' naming and the emptying of caches allowed in every visit. `WorkerSlot::trace_lent`,
+`Scheduler::trace_roots`, `SharedTables::trace_roots`, `Level0Table::trace` and `World::trace`,
+which call a holder's trace or rebuild, take the visit too.
+
+**The implementors and their verdicts.** Every implementor in `crates/*/src` and in the tests,
+read against A.5's contract; none needed A.5 changed.
+
+| Implementor | What it hands | Verdict |
+|---|---|---|
+| `Oop`, `Vec<Oop>`, `&mut T`, `RootSet` (`mt-heap`) | itself, in order; `&mut T` passes the visit on | plain |
+| `Several` (`mt-heap`'s `alloc.rs`: what a worker lends) | its holders in order | wrapper, passes the visit on |
+| the heap's own: `nil`, the image root, `ClassTable::trace` (not `Roots`) | each class's name and object, its descriptor only when set — no mapping turns a set word into 0 | plain; WS-RC0's oracle visits them in each visit, in the copy's order |
+| `Process` (`mt-process`) | the object, the stack, the frames and their native states, authorities, bindings, locals, handlers, the reserved exhaustion and failure (only when not null: stable, no mapping makes a reference null), the attempt record, the pending count, its Level 0 table, the state | plain. Effects beyond the visitor's: the report of a process inside an attempt (A.5's context, open in each visit) and the undo log's filter cleared in each visit, idempotent and no location (as the interpreter's caches) |
+| `Level0Table::trace` (through `Process`) | each slot's temporaries, method and result, and its shell's `Roots::trace` with the visit | plain |
+| `Interpreter` (`mt-interp`) | the special oops, selectors, scratch, pinned, parked processes, outcome and actor symbols; with `traces_shared` the authority tables, the `World`, the scheduler's processes and the ledger's records | plain; the method and operation caches emptied in each visit (A.5) |
+| `World::trace` (through `Interpreter`) | outcomes, pending settlements, sequential lendings, orphaned families, the weak tables' objects, the resized objects' keys | **its keyed table rebuilt**: before WS-RC0 drained and refilled at every trace, a hash table's order; now rebuilt where the visit rewrites alone, its keys in the order of their first resize, kept across the rebuild (`Resized`) |
+| `Scheduler::trace_roots` (`mt-sched`) | every slot's process, by sorted pid | plain, passes the visit on |
+| `SharedTables::trace_roots` → `AuthorityTables` (`mt-authority`) | regions' controls (a map by region id), live grants' coverage, the access queues' storages | plain: no map is keyed by an oop, none changes while the world is stopped |
+| `Ledger::trace_roots_with` (through `actors::trace_ledger`) | children, endpoints, scopes, leases, actors — an idle unheld actor named as an ephemeron root, its locations not visited | plain: the naming is A.5's context, open in each visit; `is_collectable` cannot change between them |
+| `Both` ×2, `BothRoots`, `Both` (`mt-interp`'s `lib.rs`, `actors.rs`, `numbers.rs`, `system.rs`) | their holders in order | wrappers, pass the visit on |
+| `Values`, `DeclarationRoots`, `Pair` (`mt-values`) | none; a caller's holder and locals; two holders | plain / wrappers |
+| `BuilderRoots`, `LiveRoots` (`mt-boot`) | handles, Symbols by name (a `BTreeMap`); a caller's holder and handles | plain / wrapper |
+| Tests: `Holder`, `InsideAttempt`, `StandInRoots` (`mt-heap`'s properties); `Logs`, `FnRoots`, `Frozen`, `InsideAttempt` (`mt-authority`); `ProcRoots`, `Lent`, `Kept`, `AttemptRoots` (`mt-conformance`); `Held` ×2 (`manytalk`) | their fields in order; a report or ephemeron roots named | plain |
+
+Seventeen implementors in the crates' sources and thirteen in the tests, beside the heap's own
+roots. One rebuilds a structure keyed by oops, `World`; the effects beyond the visitor's are the
+caches emptied, the undo filter cleared and the two contexts A.5 opens in each visit.
+
+**`World`, and what A.5 did not say.** A.5 moves an oop-keyed rebuild to the rewrite visit. The
+third visit asks more: the rebuilt structure must hand its keys in the first visit's order, and a
+hash table refilled from the moved keys does not (`slide_tests`'
+`a_table_refilled_in_every_visit_as_world_did_is_caught_by_the_third_visit`). So `World`'s table keeps a hash map by the raw oop for the indexed-size reads — one lookup, as
+before — and beside it the keys in the order of their first resize, which every visit walks and a
+rewriting visit maps in place. Two keys a rebuild maps to one oop (two objects of a discarded chunk
+to `nil`) stay two entries of the order; `basicResize:` is forbidden in a transaction, so no
+resized object should lie in a discarded chunk. A finding: before this slice the copy visited the
+resized objects in the hash table's order, which its random seed changed from run to run; it now
+visits them in a fixed order.
+
+**The contexts** (A.5). Each visit opens `weak::begin_reports` and `ephemeron::begin_naming` on
+the leader and closes them; the first visit's reports go to the weak policy and its namings to the
+fixpoint, the second's and the third's are dropped, and the named pairs are mapped after the
+summary and settled after the slide (`EphemeronRootTable::settle`).
+
+**The roots' records** (A.5, A.9; `mt_heap::roots`). `RootRecord` notes each oop a visit is
+handed: a count and an order-sensitive digest (`mix64` of the digest rotated and the oop), and in
+the test builds the oops themselves (`TEST_BUILD`: the unit tests and `heap-verify`).
+`RootRecord::compare` names the first difference — the position and both oops, or the counts, or
+the digests where nothing more is kept. The rewrite visit records each oop before it maps it, and
+records what it wrote back; the read-only third visit is compared with that, element by element. A
+difference panics, naming it; WS-RC1's compaction runs inside `or_abort`, where a panic is the
+abort A.9 asks for. `mt_heap::check_visits` runs the three visits over one holder outside any heap,
+the contexts open, for the holder's own crate's tests: `World` and `Process` are checked so
+(`mt-interp`'s `world_tests`, `mt-process`'s
+`a_process_hands_the_same_oops_in_every_visit_of_a_compaction`). The type is compiled in every
+build, for WS-RC1's compaction; today only the test builds compact.
+
+**The heap verifier** (E.4; ADR-033 D.4; `mt_heap::verify`, the feature `heap-verify`, never
+shipped, and the unit tests). After every collection — the copy's in `collect_world` and the
+oracle's —, the world still stopped: the chunk table a sorted partition of the carved words with no
+discarded chunk left; every header of an assigned format kind, neither GC bit set, its object
+within its chunk's top; every reference slot at an object's first word below the active
+semispace's top, which also catches a reference into the idle semispace; the heap's own roots so
+too; the `IdTable` naming exactly the objects whose header has the ID bit. A fault panics, naming
+it. The hook for the check before a slide is `verify::verify_marked` (every reference of a marked
+object marked); the oracle calls it over its own marks, WS-RC1's mark will. Its cost in the tests:
+`cargo test -p mt-heap`'s unit tests 4.2 s before, 5.1 s with it (and the new tests); the property
+tests with `--features heap-verify` 23.8 s against 16.6 s, which `scripts/check.sh` now runs.
+
+**The layout oracle** (E.4; `mt_heap::slide_oracle`, the tests and `heap-verify`). A serial
+sliding compaction in the copy's round (`collect_world` hands it the collection when asked:
+`Heap::collect_by_slide_oracle`, `slide_oracle::set_slide_oracle_always`, and in the unit tests a
+switch per thread): the mark into a bitmap of every live word (A.2: the claim sets the first word's
+bit and settles a deferred key's header in place, its GC mark cleared and its true H1 written back;
+the scan sets the other words' bits), the roots' first visit, the ephemeron roots, the weak policy,
+the fixpoint, the symbol table settled in place and the weak pass as the copy runs them; the check
+before the slide; A.3's summary — per region of 2 048 words the live words below it, per block of
+64 the live words before it in its region, new(A) from three loads and a popcount —; the roots'
+second visit and the records' comparison; the named pairs mapped; the `IdTable` rekeyed; the chunk
+table rebuilt (each chunk's live words [new(start), new(top)), empty and discarded chunks dropped,
+neighbours of one label merged: A.7); the slide in address order, each object moved down and its
+reference slots rewritten from the tables alone, each destination checked against the running sum
+of the sizes before it; the install without a flip, the top lowered to the live words; the third
+visit, each reference it is handed also checked to be a live object's first word; the verifier.
+Its threshold is the rule's over the live words with no pages planned (WS-RC2's).
+
+Its tests (`mt-heap`'s `slide_tests`, 17): new(A) against a naive count over random bitmaps of up
+to ten regions; the copy's test heap with a symbol table and a chain of fifty ephemerons, each
+deferred and released in turn, compacted twice beside `Copier`'s two copies of the same heap —
+the same objects, words, weak referents, values, ephemerons and discarded references cleared, the
+same Symbols dropped and the next threshold, the graph equal up to isomorphism with every H1 word
+for word, every ID, the survivors from the base with no gap and in their old address order, the
+kept label's objects within its ranges, fewer of them —; copies and compactions alternating over
+one heap with allocation between; a workload whose collections fall at the same allocations, with
+the same counts, whether every one copies or compacts (A.8); a parked and an idle worker's lent
+roots visited twice and rewritten once; a sound holder of an oop-keyed table; a root into a
+discarded chunk cleared in the rewrite visit and counted.
+
+**The seeded defects of E.4 this slice catches**, each a test that expects its check's panic:
+
+| Defect | Test | Caught by |
+|---|---|---|
+| A root rewritten twice | `a_root_rewritten_twice_is_caught_by_new_s_guard`; where nothing moves, `…where_nothing_moves_is_caught_by_the_records` | new()'s guard (its second mapping finds new(x) unmarked); the records where new(x) is x |
+| A root skipped in the second visit | `a_root_skipped_in_the_rewrite_visit_is_caught_by_the_records` | the records |
+| A holder rebuilding its oop-keyed table in the mark visit | `…in_the_mark_visit_is_caught_by_the_records` (a fresh hash table each visit); `…refilled_in_every_visit_as_world_did…` | the records; the third visit where the mark visit's refill kept the order |
+| `World`'s rebuild skipped in the rewrite visit | `mt-interp`'s `a_world_that_skips_its_rebuild…`; `mt-heap`'s `a_rebuild_skipped_in_the_rewrite_visit_is_caught_by_the_third_visit` | the third visit |
+| A root into a discarded chunk cleared in the mark visit | `a_discarded_root_cleared_in_the_mark_visit_is_caught_by_the_records` | the records |
+| A root into a discarded chunk left as it was | `a_discarded_root_left_as_it_was_is_caught_by_the_third_visit` | the third visit's check that a root is a live object's first word (E.4 names the records and the oracle's discarded references; the records cannot see it, the rewrite visit having handed the oop it kept) |
+| A reference slot not rewritten | `a_reference_slot_not_rewritten_is_caught_by_the_verifier` | the verifier |
+
+The roots.rs unit tests seed the same defects into a holder under `check_visits`, and
+`the_verifier_names_a_reference_into_an_object_and_a_header_with_a_gc_bit` makes the verifier's
+faults by hand.
+
+**Nothing changes for the copy.** The copy's text changed in two places, each passing
+`Visit::Copy` to the roots' trace (`gc_par.rs`, `copier.rs`), and in `collect_world` the oracle's
+dispatch and the verifier's call, both compiled into the test builds alone; the image save
+enumerates its persisted roots as `Visit::Read`. The per-object paths — the claim, `fwd`, the scan,
+the carves, the join — are the same text, so no reading of G.2's `heap` row was taken: the change on
+the copy's path is one more argument to each holder's trace, a few dozen calls a collection on the
+leader, and `World`'s table walked in a vector's order instead of a hash table's. Shown: `cargo test
+-p mt-heap` in debug and `--release` (the copy against `Copier` at 1, 4, 8 and 15 threads), the
+image suite under both executors (`scripts/check.sh`), and `tools/gc_checks.py aligned` and
+`determinism` on this Mac as the release gate's step 1d runs them — RESULTS-PENDING.
+
+**The image suite under the oracle** (`manytalk --features heap-verify`, `MANYTALK_SLIDE_ORACLE=1`,
+`MANYTALK_GC_STRESS=10000`; under the measuring lock, so that the runs disturbed no other slice's
+checks): every full and requested collection compacted by the layout oracle — the runtime's
+holders as they are, the interpreters, processes, scheduler, ledger with its actors named as
+ephemeron roots, authority tables, `World` and the stopped workers' lent roots — the records
+compared, the third visit and the verifier after each. Under the reference executor 1 728 tests
+passed, none failed, 130 skipped, in 60 s; under the parallel executor at 15 workers the same in
+47 s. The same binary copying, the verifier after every copy: the same counts in 58 and 39 s. An
+allocation loop of 200 000 Strings under the same stress collected 169 times either way, at the
+same live words after the last (2 490 086, A.8's collection points), the serial oracle's longest
+pause 207 ms against the copy's 79 ms (a test's tool, no reading).
+
+**Departures.**
+- The third visit also checks that each reference it is handed is a live object's first word, so
+  that a discarded root the rewrite visit kept is found in the visits themselves (above).
+- The oracle takes the fixpoint's leftovers by the index's H0 marks (`EphemeronIndex::drain`), not
+  by the bitmap (A.2): it clears a key's mark at the key's claim, so the two are the same keys.
+- `World`'s table keeps the order of the first resize (above), beyond A.5's "rebuilds it in the
+  rewrite visit alone".
+- `Visit::Read` serves the image save's enumeration and the tests' looks as well as the third visit.
+- No CHANGELOG line: nothing a user of ManyTalk sees changes (a test build and an internal trait).
+
+**Findings.**
+- A.5's third visit needs every rebuild keyed by oops to keep its order (`World`, above); a hash
+  table's own iteration does not.
+- The copy's order over the resized objects was random from run to run (above); it is fixed now.
+- Before the oracle's checks, a dense heap hides a root rewritten twice from new()'s guard, since
+  new(x) is x; the records find it there.
