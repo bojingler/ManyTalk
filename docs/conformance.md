@@ -3582,6 +3582,22 @@ test against at most 0.32 s a seed, the budget of 1000 s against 316 s), and a t
 under the load is a finding, not a reason to run alone. The browser legs, which the integrator ran
 before the gate since ADR-029 K row 8, now run in phase A.
 
+**Slice WS-K22's rehearsals** (2026-11-17, the release machine, `--seeds 20`, each under the
+measuring lock and `HOLD` with no quiet start — Spotlight indexed after a reboot —, the
+background, the processes outside the gate's tree, sampled once a minute). One after another, as
+before the slice: 3 551 s, every step passed but step 5 (the baseline's commit, "re-measure"), the
+stage gates 643, 255 and 447 s, step 1d's parts 667 s, step 7 1 401 s; background 3.4 cores on
+average, 5.0 at most. In phases: 1 319 s with the same verdicts, step 5 alone failing for the same
+reason, the stage gates' runs 650, 667 and 635 s side by side (the stage-7 and stage-8 gates' exit
+tests waiting 396 and 155 s for the memory token, which the stage-6 model check held), their
+judging 1 to 2 s, step 7 436 s; background 2.8 cores on average, 4.4 at most. Every stage gate ran
+the same steps with the same verdicts (18, 23 and 26), and 28 of the 29 results files hold the same
+tests, outcomes and seeds and, under the reference executor, the same orders and checkpoints; the
+29th's one difference, the checkpoints of
+`PackageManagerTest>>testTwoProcessesClassDefinitionsNeverInterleaveInTheManager` in the stage-6
+reference run, differs between serial gates as well (55 against 56 at 0.4.0's), and the test
+passed in all.
+
 **The browser legs come first** (ADR-029 K row 8; ADR-028 "Verification at the release"): step 4's
 legs run in no gate before the release gate, so a slice that changes what a leg relies on is found
 only there, hours into a gate. The integrator runs step 4's legs, its command below, on the release

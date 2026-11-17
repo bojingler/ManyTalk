@@ -329,8 +329,9 @@ exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 
 # record NUMBER NAME VERDICT SECONDS RSS: one summary line, printed and kept — in the summary's
 # directory too, where the lanes' subshells leave theirs (slice WS-K22): a file per line, named by
-# the step's place in J.1's order (STEP_ORDER) and the second it started, so that the summary lists
-# the steps in J.1's order whatever order the phases and lanes ran them in.
+# the step's place in J.1's order (STEP_ORDER) and the time it started (run_step's step_started_at,
+# to the millisecond), so that the summary lists the steps in J.1's order, each number's in the
+# order they started, whatever order the phases and lanes ran them in.
 record() {
     local line
     line=$(printf '%-2s %-26s %-36s %6d s  %s' "$1" "$2" "$3" "$4" "$5")
@@ -342,7 +343,8 @@ record() {
             [[ $number == "$1" ]] && break
             rank=$((rank + 1))
         done
-        printf '%s\n' "$line" > "$summary_dir/$(printf '%02d-%012d' "$rank" $(( $(date +%s) - $4 )))-$2"
+        local at=${step_started_at:-$(( $(date +%s) - $4 ))}
+        printf '%s\n' "$line" > "$summary_dir/$(printf '%02d-%016.3f' "$rank" "$at")-$2"
         if [[ $3 == FAILED* ]]; then
             : > "$summary_dir/FAILED"
         fi
@@ -383,7 +385,8 @@ run_step() {
         return 0
     fi
     local log=$out/$number-$name.log
-    local started=$SECONDS status rss=""
+    local started=$SECONDS status rss="" step_started_at
+    step_started_at=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
     printf '==> step %s %s: %s\n' "$number" "$name" "$shown"
     case $platform in
         Darwin) /usr/bin/time -l perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1

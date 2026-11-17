@@ -143,6 +143,11 @@ and pass criteria as when they ran one after another.
   (`--part judge`: the differential checks, the stage plans, the matrix's checks, the ingestion)
   follows in the stage gates' order, so the matrix is written as before; a judge whose runs failed
   writes no matrix. Each stage gate run whole (`--part all`, its default) is unchanged.
+- **What it gives** (slice WS-K22, the release machine, under the measuring lock and `HOLD`, about
+  3.3 to 3.7 cores of background each time): `scripts/check.sh` 1 401 s before (its `cargo test`
+  1 235 s), 481 and 466 s after (lane T 225 s, the binaries run alone 160 s), the largest process
+  66, 64 and 65 GiB; the release gate over 20 seeds 3 551 s before, 1 319 s after
+  (`docs/conformance.md`, "The release gate").
 
 ## Repository map
 
