@@ -50,6 +50,10 @@ FLAGS = ["", "--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit",
          "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"]
 # The steps in their order: J.1's ten with K.4's 1b, N.4's 1c and ADR-032 G.4's 1d.
 STEPS = ["0", "1", "1b", "1c", "1d", "2", "3", "4", "5", "6", "7", "8", "9"]
+# The order the phases first run a step of each number in (slice WS-K22): A the short steps (0, 8,
+# 3, 5, 2, 6, 4), B the stage gates' runs and 1d side by side, C the judging (1, 1b, 1c, then 3's
+# matrix), D 7 and 9; with --with-benches step 5's rerun is phase E, last.
+RUN_ORDER = ["0", "8", "3", "5", "2", "6", "4", "1", "1b", "1c", "1d", "7", "9"]
 RELEASE_VERSION = "0.4.0"
 STAGE6 = REPO / "scripts" / "stage6-gate.sh"
 
@@ -145,13 +149,15 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertFalse(created, "a dry run creates no output directory")
         self.assertEqual(result.stderr, "")
         steps = listed_steps(result.stdout)
-        self.assertEqual(list(steps), STEPS, result.stdout)
+        self.assertEqual(list(steps), RUN_ORDER, result.stdout)
         counts = gc_checks.counts_of(machine.facts())
         # Step 1d's parts: the heap's tests, a suite per executor and count, GC stress under both,
-        # the two aligned comparisons, the two determinism tests and the soak.
+        # the two aligned comparisons, the two determinism tests and the soak; steps 1, 1b and 1c
+        # each their runs and their judging (slice WS-K22).
         self.assertEqual(len(steps["1d"]), 8 + 2 * len(counts.copies))
-        self.assertEqual(sum(len(v) for v in steps.values()), 22 + 8 + 2 * len(counts.copies))
+        self.assertEqual(sum(len(v) for v in steps.values()), 25 + 8 + 2 * len(counts.copies))
         image = f"{out}/kernel.mtimage"
+        token = f"{out}/memory-token"
         threads = threads_passed()
         expected = {
             ("0", "build-release"): (3600, "cargo build --release -p manytalk"),
@@ -160,13 +166,21 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("0", "build-oracle"): (3600, "cargo build --release --features copier-oracle,gc-log -p manytalk "
                                           "--target-dir target/oracle"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
-            ("1", "stage6-gate"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
-                                                  f"{threads} --dry-run"),
-            ("1b", "stage7-gate"): (3600 + 18 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
-                                                   f"--skip-stage6 --stage6-out {out}/stage6{threads} --dry-run"),
-            ("1c", "stage8-gate"): (3600 + 18 * 7, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
+            ("1", "stage6-runs"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
+                                                  f"{threads} --dry-run --part runs --memory-token {token}"),
+            ("1b", "stage7-runs"): (3600 + 18 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
+                                                   f"--skip-stage6 --stage6-out {out}/stage6{threads} --dry-run "
+                                                   f"--part runs --memory-token {token}"),
+            ("1c", "stage8-runs"): (3600 + 18 * 7, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
                                                    f"--skip-stage7 --stage7-out {out}/stage7 --stage6-out {out}/stage6"
-                                                   f"{threads} --dry-run"),
+                                                   f"{threads} --dry-run --part runs --memory-token {token}"),
+            ("1", "stage6-judge"): (600, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
+                                         f"{threads} --dry-run --part judge"),
+            ("1b", "stage7-judge"): (600, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
+                                          f"--skip-stage6 --stage6-out {out}/stage6{threads} --dry-run --part judge"),
+            ("1c", "stage8-judge"): (600, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
+                                          f"--skip-stage7 --stage7-out {out}/stage7 --stage6-out {out}/stage6"
+                                          f"{threads} --dry-run --part judge"),
             ("2", "fixpoint"): (1800, f"./target/release/manytalk verify corpus {image} --fixpoint --parallel"),
             ("3", "statement-reference"): (600, f"./target/release/manytalk test --image {image} --filter Conformance-Statement "
                                                 f"--coverage -o {out}/statement.json"),
@@ -207,7 +221,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
     def test_the_test_threads_reach_every_stage_gate(self):
         # ADR-024 G.3 (D52): --test-threads N, or the machine's choice, passed to steps 1, 1b and 1c.
         steps = listed_steps(dry_run("--seeds", "3", "--test-threads", "5")[0].stdout)
-        for number, name in (("1", "stage6-gate"), ("1b", "stage7-gate"), ("1c", "stage8-gate")):
+        for number, name in (("1", "stage6-runs"), ("1b", "stage7-runs"), ("1c", "stage8-runs"),
+                             ("1", "stage6-judge"), ("1b", "stage7-judge"), ("1c", "stage8-judge")):
             with self.subTest(step=number):
                 self.assertIn(" --test-threads 5 ", command_of(steps, number, name)[1] + " ")
         for bad in ("0", "x", "-3"):
@@ -260,34 +275,41 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for script in ("stage6-gate.sh", "stage7-gate.sh", "stage8-gate.sh"):
             with self.subTest(script=script):
-                line = next(line for line in result.stdout.splitlines() if script in line)
-                self.assertNotIn("--dry-run", line)
+                lines = [line for line in result.stdout.splitlines() if script in line]
+                self.assertEqual(len(lines), 2, "the runs and the judging")
+                for line in lines:
+                    self.assertNotIn("--dry-run", line)
         self.assertNotIn("build-release", result.stdout)
         self.assertNotIn("build-fi", result.stdout)
         self.assertNotIn("build-trace", result.stdout)
         self.assertNotIn("build-oracle", result.stdout)
 
     def test_step_1b_runs_the_stage7_gate_on_step_1s_results(self):
-        # ADR-022 K.4: step 1b after step 1, without its own stage-6 gate, reading step 1's directory.
+        # ADR-022 K.4: step 1b without its own stage-6 gate, reading step 1's directory; its runs
+        # beside step 1's (they read nothing of stage 6's), its judging after step 1's (slice WS-K22).
         text = script_text()
-        self.assertLess(text.index("run_step 1 stage6-gate"), text.index("run_step 1b stage7-gate"))
-        self.assertLess(text.index("run_step 1b stage7-gate"), text.index("run_step 2 fixpoint"))
-        _, command = command_of(listed_steps(dry_run("--seeds", "3")[0].stdout), "1b", "stage7-gate")
-        self.assertIn("--skip-stage6 --stage6-out", command)
-        self.assertRegex(command, r"--out (\S+)/stage7 .*--stage6-out \1/stage6")
+        self.assertLess(text.index("run_step 1 stage6-runs"), text.index("run_step 1b stage7-runs"))
+        self.assertLess(text.index("run_step 1 stage6-judge"), text.index("run_step 1b stage7-judge"))
+        steps = listed_steps(dry_run("--seeds", "3")[0].stdout)
+        for name in ("stage7-runs", "stage7-judge"):
+            _, command = command_of(steps, "1b", name)
+            self.assertIn("--skip-stage6 --stage6-out", command)
+            self.assertRegex(command, r"--out (\S+)/stage7 .*--stage6-out \1/stage6")
 
     def test_step_1c_runs_the_stage8_gate_on_the_results_of_steps_1_and_1b(self):
         # ADR-028 N.4 (slice WS-D9.3): step 1c after steps 1 and 1b, without its own stage-7 gate,
         # reading step 1b's directory and the oracle from step 1's.
         text = script_text()
-        self.assertLess(text.index("run_step 1b stage7-gate"), text.index("run_step 1c stage8-gate"))
-        self.assertLess(text.index("run_step 1c stage8-gate"), text.index("run_step 2 fixpoint"))
+        self.assertLess(text.index("run_step 1b stage7-runs"), text.index("run_step 1c stage8-runs"))
+        self.assertLess(text.index("run_step 1b stage7-judge"), text.index("run_step 1c stage8-judge"))
         # Step 0 builds the recorder the stage-8 gate's trace check runs (K.2), which --no-build
         # passes over.
         self.assertLess(text.index("run_step 0 build-trace"), text.index("run_step 0 image"))
-        _, command = command_of(listed_steps(dry_run("--seeds", "3")[0].stdout), "1c", "stage8-gate")
-        self.assertIn("--no-build --skip-stage7 --stage7-out", command)
-        self.assertRegex(command, r"--out (\S+)/stage8 .*--stage7-out \1/stage7 --stage6-out \1/stage6")
+        steps = listed_steps(dry_run("--seeds", "3")[0].stdout)
+        for name in ("stage8-runs", "stage8-judge"):
+            _, command = command_of(steps, "1c", name)
+            self.assertIn("--no-build --skip-stage7 --stage7-out", command)
+            self.assertRegex(command, r"--out (\S+)/stage8 .*--stage7-out \1/stage7 --stage6-out \1/stage6")
 
     def test_step_1d_runs_g4s_checks_at_the_machines_counts(self):
         # ADR-032 G.4 (slice WS-H6.2): after steps 1 to 1c and before step 2, at the machine's
@@ -295,8 +317,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
         # with its limit; the oracle build of step 0 for the comparisons, the soak's seeds the
         # stage gates' N up to 100.
         text = script_text()
-        self.assertLess(text.index("run_step 1c stage8-gate"), text.index("run_step 1d gc-heap-tests"))
-        self.assertLess(text.index("run_step 1d gc-oversubscribed"), text.index("run_step 2 fixpoint"))
+        self.assertLess(text.index("run_step 1c stage8-runs"), text.index("run_step 1d gc-heap-tests"))
+        self.assertLess(text.index("run_step 1d gc-oversubscribed"), text.index("run_step 1 stage6-judge"))
         self.assertLess(text.index("run_step 0 build-oracle"), text.index("run_step 0 image"))
         result, out, _ = dry_run("--seeds", "7")
         steps = listed_steps(result.stdout)
@@ -345,6 +367,53 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertTrue(command.endswith(" --test-threads 5"), command)
         # Should the counts not be read, the step fails with the tool's own answer.
         self.assertIn('run_step 1d gc-counts 60 bash -c "$gc_counts_sh"', text)
+
+    def test_the_phases_run_the_short_steps_first_and_the_runs_side_by_side(self):
+        # Slice WS-K22 (the review's R1 and R2): phase A's short steps, B's four lanes, C's judging
+        # in order, D's check and archive, E's quiet rerun; every step listed as J.1 numbers it.
+        text = script_text()
+        order = ["start_lane build_release", "wait_lanes\nfi", "run_step 0 image", "run_step 8 version",
+                 "run_step 3 statement-reference ", "run_step 5 baseline 120", "run_step 2 fixpoint",
+                 "run_step 6 quickstart", "run_step 4 browser-checks", "start_lane lane_stage6",
+                 "start_lane lane_stage7", "start_lane lane_stage8", "start_lane lane_gc", "wait_lanes\n\n",
+                 "run_step 1 stage6-judge", "run_step 1b stage7-judge", "run_step 1c stage8-judge",
+                 "run_step 3 statement-matrix", "run_step 7 check", "run_step 9 package",
+                 "run_step 5 baseline 3600"]
+        positions = [text.index(part) for part in order]
+        self.assertEqual(positions, sorted(positions), order)
+        for build in ("build_release", "build_fi", "build_trace", "build_oracle"):
+            self.assertIn(f"start_lane {build}\n", text)
+        # The memory token: the three runs pass it, step 1d's heap tests take it, the judges don't.
+        result, out, _ = dry_run("--seeds", "3")
+        steps = listed_steps(result.stdout)
+        for number, name in (("1", "stage6-runs"), ("1b", "stage7-runs"), ("1c", "stage8-runs")):
+            self.assertTrue(command_of(steps, number, name)[1].endswith(f" --part runs --memory-token {out}/memory-token"),
+                            name)
+        for number, name in (("1", "stage6-judge"), ("1b", "stage7-judge"), ("1c", "stage8-judge")):
+            self.assertNotIn("--memory-token", command_of(steps, number, name)[1])
+            self.assertTrue(command_of(steps, number, name)[1].endswith(" --part judge"), name)
+        uses = re.search(r"^uses_token\(\) \{\n(.*?)^\}$", text, re.MULTILINE | re.DOTALL).group(1)
+        self.assertIn("gc-heap-tests) return 0", uses)
+        self.assertIn("local memory_token=$memory_token_dir", text[text.index("lane_gc() {"):])
+        # The summary in J.1's order whatever order the phases ran the steps in.
+        self.assertEqual(re.search(r"^STEP_ORDER=\((.*)\)$", text, re.MULTILINE).group(1).split(), STEPS)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "summary").mkdir()
+            result = run_step_harness(SCRIPT, "\n".join([
+                "run_step 9 last 60 python3 -c \"print(9)\"",
+                "run_step 1b middle 60 python3 -c \"import sys; sys.exit(2)\"",
+                "run_step 0 first 60 python3 -c \"print(0)\"",
+            ]), out, preamble=f"STEP_ORDER=({' '.join(STEPS)})\nsummary_dir={(out / 'summary').as_posix()}")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = [(out / "summary" / name).read_text(encoding="utf-8").split()[:2]
+                     for name in sorted(p.name for p in (out / "summary").iterdir() if p.name[0].isdigit())]
+            self.assertEqual(lines, [["0", "first"], ["1b", "middle"], ["9", "last"]])
+            self.assertTrue((out / "summary" / "FAILED").exists(), "a lane's failure reaches the verdict")
+        # With --with-benches step 5 is the last step listed, alone.
+        listed = [line for line in dry_run("--with-benches")[0].stdout.splitlines() if line.startswith("step ")]
+        self.assertRegex(listed[-1], r"^step 5 +baseline +limit +3600 s ")
+        self.assertEqual(sum(1 for line in listed if re.match(r"^step 5 ", line)), 1)
 
     def test_step_1ds_selections_are_the_stage6_gates(self):
         # The determinism test's interleaving rows and the soak's selection, verbatim.

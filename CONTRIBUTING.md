@@ -107,8 +107,13 @@ decisions D74, item 9, and D76 took it; the sixth at the end of the collector's 
    `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on a quiet
    machine, step 5's rerun since M9 unbracketed (`--brackets off`; ADR-028 M row 4d); a rehearsal
    runs `--seeds 100`, and `--dry-run` lists the thirteen steps with their commands and limits
-   (`docs/conformance.md`, "The release gate"). Between releases `scripts/check.sh` and the stage
-   gates are what every merge keeps green.
+   (`docs/conformance.md`, "The release gate"). Since slice WS-K22 the gate runs the same steps in
+   phases — the short ones first, then the three stage gates' runs and step 1d side by side (one
+   step that runs cargo at a time), their judging in order, `scripts/check.sh` and the archive, and
+   last the baseline's rerun —, and `scripts/check.sh` runs its test binaries side by side within
+   three quarters of the memory, beside the clippy runs, the Python checks and the reference legs
+   (`docs/development.md`, "How the checks run side by side"). Between releases `scripts/check.sh`
+   and the stage gates are what every merge keeps green.
 
    **Measuring** (ADR-021 E.2, ADR-022 G.2). A number the release states is measured on a quiet
    machine — total CPU usage below 5 % in the second sample of `top -l 2 -n 0 -s 2` — under the

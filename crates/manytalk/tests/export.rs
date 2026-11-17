@@ -117,41 +117,74 @@ fn assert_same_class(exported: &ClassDef, file: &ClassDef) {
     );
 }
 
-/// An identity class with instance variables, a value class, an exception class with an escape
-/// schema, and the largest class of the web tools (strings with brackets and quotes in its
-/// sources): each export reads back as the corpus file was read.
-#[test]
-fn an_exported_class_reads_back_as_its_corpus_file() {
-    let Some(image) = kernel("class") else {
+/// Exports `class` of `package` and reads it back as the corpus file was read: each export reads
+/// back as the corpus file, and ends with its last method.
+fn assert_exported_class_reads_back(name: &str, package: &str, class: &str) {
+    let Some(image) = kernel(name) else {
         return;
     };
-    for (package, class) in [
-        ("Kernel-Collections", "OrderedCollection"),
-        ("Web-Server", "SessionToken"),
-        ("Kernel-Exceptions", "ZeroDivide"),
-        ("Web-Tools", "ToolSession"),
-        ("Web-Tools", "ToolSessionValueFixture"),
-    ] {
-        let path = repo_root()
-            .join("corpus")
-            .join(package)
-            .join(format!("{class}.class.st"));
-        let file_text = std::fs::read_to_string(&path).unwrap();
-        let file = parse_class(&path, &file_text).unwrap();
-        let exported_text = evaluated_string(
-            &image,
-            &format!("(ToolSession on: nil) tonelOfClassNamed: '{class}'"),
-        );
-        let exported = parse_class(&path, &exported_text).unwrap_or_else(|error| {
-            panic!("{class}: the export does not read as a class file: {error}\n{exported_text}")
-        });
-        assert_same_class(&exported, &file);
-        assert!(
-            exported_text.ends_with("]\n"),
-            "{class}: the export ends with its last method"
-        );
-    }
+    let path = repo_root()
+        .join("corpus")
+        .join(package)
+        .join(format!("{class}.class.st"));
+    let file_text = std::fs::read_to_string(&path).unwrap();
+    let file = parse_class(&path, &file_text).unwrap();
+    let exported_text = evaluated_string(
+        &image,
+        &format!("(ToolSession on: nil) tonelOfClassNamed: '{class}'"),
+    );
+    let exported = parse_class(&path, &exported_text).unwrap_or_else(|error| {
+        panic!("{class}: the export does not read as a class file: {error}\n{exported_text}")
+    });
+    assert_same_class(&exported, &file);
+    assert!(
+        exported_text.ends_with("]\n"),
+        "{class}: the export ends with its last method"
+    );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+// An identity class with instance variables, a value class, an exception class with an escape
+// schema, and the largest class of the web tools (strings with brackets and quotes in its
+// sources): each export reads back as the corpus file was read. One test per class (slice WS-K22,
+// the review of the checks, C2), so that the five exports run side by side.
+
+/// An identity class with instance variables.
+#[test]
+fn an_exported_class_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back("class", "Kernel-Collections", "OrderedCollection");
+}
+
+/// A value class.
+#[test]
+fn an_exported_value_class_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back("value-class", "Web-Server", "SessionToken");
+}
+
+/// An exception class with an escape schema.
+#[test]
+fn an_exported_exception_class_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back("exception-class", "Kernel-Exceptions", "ZeroDivide");
+}
+
+/// The largest class of the web tools, strings with brackets and quotes in its sources. Its export
+/// takes 461 s on the debug binary on the release machine, against seconds on the release binary,
+/// so the test profile without debug assertions runs it: `scripts/check.sh` runs `cargo test --release -p
+/// manytalk --test export` (slice WS-K22, C2; `tools/tests/test_check_script.py` pins the line),
+/// and a debug `cargo test` lists it ignored.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "slow on the debug binary: scripts/check.sh runs it in --release"
+)]
+fn the_largest_exported_class_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back("largest-class", "Web-Tools", "ToolSession");
+}
+
+/// A test fixture of the web tools.
+#[test]
+fn an_exported_fixture_class_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back("fixture-class", "Web-Tools", "ToolSessionValueFixture");
 }
 
 /// A package's extension methods on a class of another package (`System`'s `Behavior`, filed

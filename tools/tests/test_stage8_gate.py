@@ -18,7 +18,7 @@ import re
 import subprocess
 import unittest
 
-from helpers import BASH, REPO, check_stage_gate_windows_branch
+from helpers import BASH, REPO, check_stage_gate_parts, check_stage_gate_windows_branch
 
 import matrixlib
 import stage_plan
@@ -134,7 +134,7 @@ class Stage8GateScriptTests(unittest.TestCase):
         # The stage-7 gate clears its results files by name before it runs; the stage-8 gate
         # ingests every one of them (and checks them with --skip-stage7), and no other.
         stage7 = STAGE7.read_text(encoding="utf-8")
-        match = re.search(r"^for name in (results-level0 .*?); do$", stage7, re.MULTILINE | re.DOTALL)
+        match = re.search(r"^\s*for name in (results-level0 .*?); do$", stage7, re.MULTILINE | re.DOTALL)
         written = match.group(1).replace("\\\n", " ").split()
         self.assertEqual(len(written), 8)
         read = re.findall(r'"\$stage7_out/([^"]+)\.json"', self.results())
@@ -241,6 +241,11 @@ class Stage8GateScriptTests(unittest.TestCase):
         for name in ("out", "stage7_out", "stage6_out"):
             self.assertIn(f'{name}=$(cygpath -m "${name}")', text)
 
+
+    def test_the_parts_and_the_memory_token(self):
+        # Slice WS-K22 (R1): the release gate runs the runs side by side and the judging after.
+        check_stage_gate_parts(self, SCRIPT, "stage8-gate",
+                               ("--skip-stage7", "--stage7-out", "{out}/stage7", "--stage6-out", "{out}/stage6"))
 
 if __name__ == "__main__":
     unittest.main()

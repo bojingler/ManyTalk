@@ -8558,3 +8558,16 @@ mechanical part, as slice M8.0 made 0.2's — `--level0=broad` accepted and answ
 (--level0=broad)"), `tools/spec_matrix.py`'s `FLAG_STAGES = (7, 8)` and `STATEMENT_STAGE = 9` with
 the lists split, "The rows of stages 7 and 8, passing behind the flag" and "The rows of stage 9" —;
 the statement's text is WS-D9.1's.
+
+## Amendment (WS-K22: the release gate's steps in phases, 2026-11-17)
+
+J.1's steps keep their numbers, commands, limits and files; since slice WS-K22 (the review of the
+checks, proposals R1 and R2, which the owner chose to apply on 2026-11-17) they run in five phases
+rather than in their numbers' order: the short steps first (step 0's builds side by side, the
+image, 8, 3's runs, 5, 2, 6, 4), then the stage gates' runs and step 1d side by side with one cargo
+step at a time (the memory token), then the stage gates' judging in order and 3's matrix, then 7
+and 9, and last 5's rerun with `--with-benches`. The summary still lists the steps in J.1's order.
+ADR-022 K.4's step 1b and ADR-028 N.4's step 1c run the same way: their runs beside step 1's, which
+they read nothing of, their judging after step 1's, which they read. `docs/conformance.md`, "The
+release gate", says how; `scripts/check.sh` (step 7) runs its own steps side by side as well
+(`docs/development.md`, "How the checks run side by side").

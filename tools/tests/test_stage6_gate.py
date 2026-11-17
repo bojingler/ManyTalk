@@ -14,7 +14,7 @@ import shlex
 import subprocess
 import unittest
 
-from helpers import BASH, REPO, check_stage_gate_windows_branch
+from helpers import BASH, REPO, check_stage_gate_parts, check_stage_gate_windows_branch
 
 import conformance_sync
 import matrixlib
@@ -180,6 +180,10 @@ class Stage6GateScriptTests(unittest.TestCase):
         check_stage_gate_windows_branch(self, SCRIPT, "stage6-gate", ("rust-rows", "soak-rust", "exit-tests"),
                                         ("model-check",))
 
+
+    def test_the_parts_and_the_memory_token(self):
+        # Slice WS-K22 (R1): the release gate runs the runs side by side and the judging after.
+        check_stage_gate_parts(self, SCRIPT, "stage6-gate")
 
 if __name__ == "__main__":
     unittest.main()

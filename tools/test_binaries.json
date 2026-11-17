@@ -1,0 +1,311 @@
+{
+ "about": "tools/test_binaries.py's estimates where a checkout has no record: one measured pass on the release machine, each binary's wall time and peak (slice WS-K22)",
+ "machine": "Apple M4 Max (macOS, Mac16,6): 16 cores (12 performance, 4 efficiency), 16 logical processors (available_parallelism 16)",
+ "threads": 16,
+ "binaries": {
+  "manytalk/bin/manytalk": {
+   "seconds": 0.04,
+   "peak_bytes": 7421952
+  },
+  "manytalk/test/cli": {
+   "seconds": 19.3,
+   "peak_bytes": 169426944
+  },
+  "manytalk/test/compile": {
+   "seconds": 3.64,
+   "peak_bytes": 168542208
+  },
+  "manytalk/test/convert": {
+   "seconds": 1.12,
+   "peak_bytes": 73728000
+  },
+  "manytalk/test/export": {
+   "seconds": 64.27,
+   "peak_bytes": 168525824
+  },
+  "manytalk/test/export@release": {
+   "seconds": 19.02,
+   "peak_bytes": 163987456
+  },
+  "manytalk/test/fixpoint": {
+   "seconds": 15.08,
+   "peak_bytes": 194691072
+  },
+  "manytalk/test/gc_census": {
+   "seconds": 0.01,
+   "peak_bytes": 2473984
+  },
+  "manytalk/test/heap_limit": {
+   "seconds": 13.19,
+   "peak_bytes": 167444480
+  },
+  "manytalk/test/level0": {
+   "seconds": 7.98,
+   "peak_bytes": 169213952
+  },
+  "manytalk/test/level0_bound": {
+   "seconds": 0.01,
+   "peak_bytes": 2473984
+  },
+  "manytalk/test/lookup": {
+   "seconds": 3.48,
+   "peak_bytes": 235274240
+  },
+  "manytalk/test/object_id": {
+   "seconds": 3.03,
+   "peak_bytes": 167739392
+  },
+  "manytalk/test/run": {
+   "seconds": 8.45,
+   "peak_bytes": 169312256
+  },
+  "manytalk/test/serve": {
+   "seconds": 18.58,
+   "peak_bytes": 170278912
+  },
+  "manytalk/test/statement": {
+   "seconds": 18.02,
+   "peak_bytes": 167411712
+  },
+  "manytalk/test/test_cmd": {
+   "seconds": 8.2,
+   "peak_bytes": 169508864
+  },
+  "mt-authority/lib/mt_authority": {
+   "seconds": 0.5,
+   "peak_bytes": 661192704
+  },
+  "mt-boot/lib/mt_boot": {
+   "seconds": 0.28,
+   "peak_bytes": 8682078208
+  },
+  "mt-boot/test/corpus": {
+   "seconds": 17.31,
+   "peak_bytes": 4590239744
+  },
+  "mt-boot/test/image_round_trip": {
+   "seconds": 0.88,
+   "peak_bytes": 32725336064
+  },
+  "mt-boot/test/temporaries": {
+   "seconds": 4.71,
+   "peak_bytes": 200884224
+  },
+  "mt-bytecode/lib/mt_bytecode": {
+   "seconds": 0.04,
+   "peak_bytes": 3915776
+  },
+  "mt-compiler/lib/mt_compiler": {
+   "seconds": 0.01,
+   "peak_bytes": 6045696
+  },
+  "mt-compiler/test/forms": {
+   "seconds": 0.01,
+   "peak_bytes": 4145152
+  },
+  "mt-compiler/test/golden": {
+   "seconds": 0.01,
+   "peak_bytes": 4587520
+  },
+  "mt-compiler/test/pharo_sources": {
+   "seconds": 0.01,
+   "peak_bytes": 2752512
+  },
+  "mt-compiler/test/policy": {
+   "seconds": 0.22,
+   "peak_bytes": 40484864
+  },
+  "mt-compiler/test/semantics": {
+   "seconds": 0.01,
+   "peak_bytes": 5111808
+  },
+  "mt-conformance/lib/mt_conformance": {
+   "seconds": 0.01,
+   "peak_bytes": 3391488
+  },
+  "mt-conformance/test/bench_clock": {
+   "seconds": 0.01,
+   "peak_bytes": 3063808
+  },
+  "mt-conformance/test/bench_support": {
+   "seconds": 0.01,
+   "peak_bytes": 2916352
+  },
+  "mt-conformance/test/copy_model": {
+   "seconds": 0.75,
+   "peak_bytes": 16400384
+  },
+  "mt-conformance/test/family_model": {
+   "seconds": 15.79,
+   "peak_bytes": 1133330432
+  },
+  "mt-conformance/test/lease_rows": {
+   "seconds": 0.01,
+   "peak_bytes": 5619712
+  },
+  "mt-conformance/test/ledger_rows": {
+   "seconds": 0.02,
+   "peak_bytes": 3276800
+  },
+  "mt-conformance/test/level0_chain_model": {
+   "seconds": 0.06,
+   "peak_bytes": 7421952
+  },
+  "mt-conformance/test/level0_model": {
+   "seconds": 2.13,
+   "peak_bytes": 300630016
+  },
+  "mt-conformance/test/level0_rows": {
+   "seconds": 0.01,
+   "peak_bytes": 54902784
+  },
+  "mt-conformance/test/shared_cells": {
+   "seconds": 13.31,
+   "peak_bytes": 4521361408
+  },
+  "mt-conformance/test/tx_families": {
+   "seconds": 24.93,
+   "peak_bytes": 30840569856
+  },
+  "mt-conformance/test/tx_grants": {
+   "seconds": 4.68,
+   "peak_bytes": 63958269952
+  },
+  "mt-conformance/test/tx_rows": {
+   "seconds": 67.36,
+   "peak_bytes": 17714462720
+  },
+  "mt-conformance/test/tx_stress": {
+   "seconds": 27.16,
+   "peak_bytes": 70112215040
+  },
+  "mt-core/lib/mt_core": {
+   "seconds": 0.01,
+   "peak_bytes": 3735552
+  },
+  "mt-facilities/lib/mt_facilities": {
+   "seconds": 0.01,
+   "peak_bytes": 6504448
+  },
+  "mt-facilities/test/abort_export": {
+   "seconds": 2.61,
+   "peak_bytes": 8925429760
+  },
+  "mt-facilities/test/facilities": {
+   "seconds": 34.96,
+   "peak_bytes": 33249083392
+  },
+  "mt-heap/lib/mt_heap": {
+   "seconds": 4.33,
+   "peak_bytes": 18895110144
+  },
+  "mt-heap/test/ephemeron_costs": {
+   "seconds": 0.3,
+   "peak_bytes": 4340219904
+  },
+  "mt-heap/test/properties": {
+   "seconds": 21.89,
+   "peak_bytes": 80713203712
+  },
+  "mt-interp/lib/mt_interp": {
+   "seconds": 0.14,
+   "peak_bytes": 4434100224
+  },
+  "mt-interp/test/allocation_leases": {
+   "seconds": 30.07,
+   "peak_bytes": 9173352448
+  },
+  "mt-interp/test/executor": {
+   "seconds": 108.1,
+   "peak_bytes": 59483947008
+  },
+  "mt-interp/test/image": {
+   "seconds": 3.19,
+   "peak_bytes": 4518854656
+  },
+  "mt-interp/test/interp": {
+   "seconds": 0.69,
+   "peak_bytes": 3935469568
+  },
+  "mt-interp/test/level0": {
+   "seconds": 25.01,
+   "peak_bytes": 61467082752
+  },
+  "mt-interp/test/local_grants": {
+   "seconds": 2.55,
+   "peak_bytes": 8829042688
+  },
+  "mt-interp/test/slice2": {
+   "seconds": 0.19,
+   "peak_bytes": 12746752
+  },
+  "mt-interp/test/structured": {
+   "seconds": 13.7,
+   "peak_bytes": 8841396224
+  },
+  "mt-interp/test/transaction_export": {
+   "seconds": 33.45,
+   "peak_bytes": 17792122880
+  },
+  "mt-interp/test/transactions": {
+   "seconds": 127.65,
+   "peak_bytes": 72420311040
+  },
+  "mt-ledger/lib/mt_ledger": {
+   "seconds": 0.02,
+   "peak_bytes": 11845632
+  },
+  "mt-net/lib/mt_net": {
+   "seconds": 0.03,
+   "peak_bytes": 19922944
+  },
+  "mt-net/test/pool": {
+   "seconds": 2.02,
+   "peak_bytes": 20840448
+  },
+  "mt-net/test/sync_net": {
+   "seconds": 0.29,
+   "peak_bytes": 70238208
+  },
+  "mt-platform/lib/mt_platform": {
+   "seconds": 0.05,
+   "peak_bytes": 20529152
+  },
+  "mt-process/lib/mt_process": {
+   "seconds": 0.05,
+   "peak_bytes": 4718592
+  },
+  "mt-sched/lib/mt_sched": {
+   "seconds": 0.25,
+   "peak_bytes": 6258688
+  },
+  "mt-syntax/lib/mt_syntax": {
+   "seconds": 1.05,
+   "peak_bytes": 73089024
+  },
+  "mt-syntax/test/corpus_syntax": {
+   "seconds": 0.17,
+   "peak_bytes": 6602752
+  },
+  "mt-syntax/test/pharo_sources": {
+   "seconds": 0.01,
+   "peak_bytes": 2588672
+  },
+  "mt-tx/lib/mt_tx": {
+   "seconds": 0.01,
+   "peak_bytes": 6373376
+  },
+  "mt-tx/test/hooks": {
+   "seconds": 4.05,
+   "peak_bytes": 8880881664
+  },
+  "mt-values/lib/mt_values": {
+   "seconds": 0.14,
+   "peak_bytes": 3457024
+  },
+  "mt-values/test/values": {
+   "seconds": 0.22,
+   "peak_bytes": 5583667200
+  }
+ }
+}

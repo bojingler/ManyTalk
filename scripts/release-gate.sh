@@ -14,7 +14,8 @@
 #   --out DIR         where the fresh image, the stage gates' directories, the results files, the
 #                     browser checks' screenshots and summaries, the archive and one log per step go
 #                     (default build/release-gate)
-#   --dry-run         list the thirteen steps with their commands and limits; run nothing
+#   --dry-run         list the thirteen steps with their commands and limits, in the order the
+#                     phases run them; run nothing
 #   --no-build        use the binaries in target/release, target/fi/release, target/l0t/release
 #                     and target/oracle/release as they are
 #   --no-browser      skip step 4, the browser checks, and report it "skipped"
@@ -26,9 +27,23 @@
 #                     cargo's own fit in three quarters of the memory, 47 on the owner's Windows
 #                     machine —, passed to steps 1, 1b, 1c and 1d's cargo test
 #
-# The steps in the order they run, numbered as ADR-021 J.1 numbers them, each in a process group
-# of its own under a wall-clock limit so that a hang ends as a failure, with its log, wall time
-# and peak resident size in the summary:
+# The steps, numbered as ADR-021 J.1 numbers them, each in a process group of its own under a
+# wall-clock limit so that a hang ends as a failure, with its log, wall time and peak resident size
+# in the summary, which lists them in this order. Since slice WS-K22 (the review of the checks, R1
+# and R2) they run in five phases, the same commands with the same flags, seeds and files:
+#   A. the short steps first, so that a gate that fails on one says so within minutes: step 0's
+#      four builds side by side (each in a target directory of its own), the image, 8, 3's six
+#      statement runs, 5 (without --with-benches), 2, 6 and 4;
+#   B. four lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
+#      step that writes a results file or a log, each stage's in its order) and step 1d; every step
+#      among them that runs cargo — the Rust rows, the exit tests, the model checks, the heap's
+#      tests: 16 to 71 GiB resident each on the release machine — holds the memory token, a
+#      directory DIR/memory-token that one step at a time makes, so that no two run at once;
+#   C. the judging in order: the stage-6, stage-7 and stage-8 gates' differential checks, stage
+#      plans, matrix checks and ingestion over their runs' files (--part judge), then 3's matrix;
+#   D. 7, after the matrix (its tools' tests read it) and alone, then 9, whose documents a run
+#      over 1000 seeds has just brought up to date;
+#   E. with --with-benches, 5's rerun of the regression rows, alone on a quiet machine.
 #   0. the release binaries — plain, with the cargo feature fault-injection (target/fi), with
 #      the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
 #      check runs, and with the never-shipped oracle and record copier-oracle,gc-log
@@ -37,20 +52,22 @@
 #   1. the conformance gate: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build — every
 #      row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check —;
 #      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
-#      seeds, the gate's count, and runs with --dry-run below that;
+#      seeds, the gate's count, and runs with --dry-run below that; its runs (--part runs
+#      --memory-token DIR/memory-token) in phase B, its judging (--part judge) in phase C;
 #   1b. restricted Level 0 (ADR-022 K.4; slice WS-D8.2): scripts/stage7-gate.sh --seeds N --out
 #      DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6 — the suite and the stage-6
 #      soak's selection under --level0 on both executors, the two stage-7 rows, the differential
 #      check tools/level0_diff.py against step 1's runs without the flag, the exit tests and the
-#      model check of the slot protocol —, a dry run below 1000 seeds as step 1 is; should
-#      ADR-022 G.5's rule remove the flag, the step goes with it (A.4);
+#      model check of the slot protocol —, a dry run below 1000 seeds as step 1 is, in two parts
+#      as step 1; should ADR-022 G.5's rule remove the flag, the step goes with it (A.4);
 #   1c. broader Level 0 (ADR-028 N.4; slice WS-D9.3): scripts/stage8-gate.sh --seeds N --out
 #      DIR/stage8 --no-build --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6 — the
 #      suite and the stage-6 soak's selection under --level0=broad on both executors, the eight
 #      stage-8 rows, the differential check against step 1's runs without the flag, the trace
 #      check of the recorder's logs, the exit tests and the model check of the chain's protocol,
 #      every row of stages 1 to 8 over steps 1 to 1c's files —, a dry run below 1000 seeds as
-#      step 1 is; should ADR-028 L.5's rule remove broad, the step goes with it (A.5);
+#      step 1 is, in two parts as step 1; should ADR-028 L.5's rule remove broad, the step goes
+#      with it (A.5);
 #   1d. the collector's correctness checks (ADR-032 G.4; slice WS-H6.2) that steps 1 to 1c and 7
 #      do not run, at the machine's counts — tools/gc_checks.py counts: the copy threads 1, 4, 8,
 #      the cores less one and, where that is more, the logical processors less one (1, 4, 8, 15
@@ -310,12 +327,28 @@ exit 124 if $timed_out;
 exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 '
 
-# record NUMBER NAME VERDICT SECONDS RSS: one summary line, printed and kept.
+# record NUMBER NAME VERDICT SECONDS RSS: one summary line, printed and kept — in the summary's
+# directory too, where the lanes' subshells leave theirs (slice WS-K22): a file per line, named by
+# the step's place in J.1's order (STEP_ORDER) and the time it started (run_step's step_started_at,
+# to the millisecond), so that the summary lists the steps in J.1's order, each number's in the
+# order they started, whatever order the phases and lanes ran them in.
 record() {
     local line
     line=$(printf '%-2s %-26s %-36s %6d s  %s' "$1" "$2" "$3" "$4" "$5")
     summary+=("$line")
     printf '    %s\n' "$line"
+    if [[ -n ${summary_dir:-} ]]; then
+        local rank=0 number
+        for number in "${STEP_ORDER[@]}"; do
+            [[ $number == "$1" ]] && break
+            rank=$((rank + 1))
+        done
+        local at=${step_started_at:-$(( $(date +%s) - $4 ))}
+        printf '%s\n' "$line" > "$summary_dir/$(printf '%02d-%016.3f' "$rank" "$at")-$2"
+        if [[ $3 == FAILED* ]]; then
+            : > "$summary_dir/FAILED"
+        fi
+    fi
 }
 
 # run_step NUMBER NAME LIMIT COMMAND...: COMMAND's output into $out/NUMBER-NAME.log, stopped after
@@ -328,6 +361,16 @@ run_step() {
     local number=$1 name=$2 limit=$3
     shift 3
     listed=$((listed + 1))
+    # In a lane beside the stage gates' runs, a step that runs cargo takes the memory token first
+    # (slice WS-K22, R1; the stage gates' --memory-token).
+    local token_held=
+    if [[ -z $dry_run && -n ${memory_token:-} ]] && uses_token "$name"; then
+        if ! take_token "$name" "$limit"; then
+            record "$number" "$name" "FAILED (no memory token)" 0 ""
+            failed=1
+            return 0
+        fi
+    fi
     # The command as listed: an empty argument (step 4's default leg) shown as '', and an inline
     # shell (step 8) by the name it was given, not its body.
     local shown="" arg empty="''"
@@ -342,7 +385,8 @@ run_step() {
         return 0
     fi
     local log=$out/$number-$name.log
-    local started=$SECONDS status rss=""
+    local started=$SECONDS status rss="" step_started_at
+    step_started_at=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
     printf '==> step %s %s: %s\n' "$number" "$name" "$shown"
     case $platform in
         Darwin) /usr/bin/time -l perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
@@ -368,6 +412,7 @@ run_step() {
         verdict="FAILED (exit $status$([[ $status -eq 124 ]] && echo ', time limit'))"
         failed=1
     fi
+    if [[ -n $token_held ]]; then release_token; fi
     perl -pi -e "$redact_pl" "$log"
     record "$number" "$name" "$verdict" $((SECONDS - started)) "$rss"
     grep -E "$summary_re" "$log" | sed 's/^/    /'
@@ -422,39 +467,176 @@ python3 -B tools/gc_checks.py counts --explain
 exit 1
 '
 
+# The steps in J.1's order, the summary's (record above); the phases below run them in another.
+STEP_ORDER=(0 1 1b 1c 1d 2 3 4 5 6 7 8 9)
+
+# The memory token (slice WS-K22, R1): one step at a time among those that run cargo beside the
+# stage gates' runs — the stage gates' Rust rows, exit tests and model checks (their
+# --memory-token), and step 1d's heap tests. On the release machine those take 16 to 71 GiB
+# resident each (the 0.4.0 gate: the exit tests 61 to 64 GiB, the heap's tests 71 GiB), of which two
+# do not fit in three quarters of its 128 GiB; on the owner's Windows machine D52's rule gives the
+# exit tests 47 test threads of about 4 GB each, so one at a time there too. The lanes' other steps
+# take under 1.5 GiB each. The token is a directory, made by its holder and removed after.
+memory_token_dir=$out_abs/memory-token
+uses_token() {
+    case $1 in
+        gc-heap-tests) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+take_token() {
+    local name=$1 limit=$2 since=$SECONDS
+    until mkdir "$memory_token" 2> /dev/null; do
+        if (( SECONDS - since > limit )); then
+            return 1
+        fi
+        sleep 1
+    done
+    token_held=$memory_token
+    if (( SECONDS - since > 0 )); then
+        printf '    (%s waited %d s for the memory token)\n' "$name" $((SECONDS - since))
+    fi
+}
+release_token() {
+    rmdir "$token_held" 2> /dev/null || rm -rf "$token_held"
+    token_held=
+}
+
+# The lanes (slice WS-K22): each a function run in a subshell of its own, side by side; in a dry
+# run each runs here in turn, so that the listing names every step in the order the phases take.
+lane_pids=()
+start_lane() {
+    if [[ -n $dry_run ]]; then
+        "$1"
+        return 0
+    fi
+    "$1" &
+    lane_pids+=("$!")
+}
+wait_lanes() {
+    local pid
+    for pid in ${lane_pids[@]+"${lane_pids[@]}"}; do
+        wait "$pid" || true
+    done
+    lane_pids=()
+}
+if [[ -z $dry_run ]]; then
+    summary_dir=$out/summary
+    rm -rf "$summary_dir" "$memory_token_dir"
+    mkdir -p "$summary_dir"
+fi
+
+# Phase A, the short steps first, so that a gate that is going to fail on one of them says so
+# within minutes (the review's R2; 0.3.0's step 4 failed 4 h 20 min into its gate): step 0's four
+# builds side by side, each in a target directory of its own, then the image, the version, the
+# statement, the baseline (with --with-benches its rerun waits for phase E's quiet machine), the
+# fixpoint, the quickstart and the browser checks.
+
 # 0. The release binaries and a fresh image.
-if [[ -n $build ]]; then
+build_release() {
     run_step 0 build-release 3600 cargo build --release -p manytalk
+}
+build_fi() {
     run_step 0 build-fi 3600 cargo build --release --features fault-injection -p manytalk --target-dir target/fi
+}
+build_trace() {
     run_step 0 build-trace 3600 cargo build --release --features level0-trace -p manytalk --target-dir target/l0t
-    run_step 0 build-oracle 3600 cargo build --release --features copier-oracle,gc-log -p manytalk --target-dir target/oracle
+}
+build_oracle() {
+    run_step 0 build-oracle 3600 cargo build --release --features copier-oracle,gc-log -p manytalk \
+        --target-dir target/oracle
+}
+if [[ -n $build ]]; then
+    start_lane build_release
+    start_lane build_fi
+    start_lane build_trace
+    start_lane build_oracle
+    wait_lanes
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 1. The conformance gate: the stage-6 gate as it is, with the binaries built above (and the test
+# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (D94).
+run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
+
+# 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,
+#    K.4; ADR-028 N.4); the matrix with the statement's check follows the stage gates' judging
+#    (phase C), which writes the matrix in a run over 1000 seeds.
+run_step 3 statement-reference 600 "$release" test --image "$image" --filter Conformance-Statement \
+    --coverage -o "$out_abs/statement.json"
+run_step 3 statement-parallel 600 "$release" test --image "$image" --parallel --filter Conformance-Statement \
+    --coverage -o "$out_abs/statement-parallel.json"
+run_step 3 statement-reference-level0 600 "$release" test --image "$image" --level0 --filter Conformance-Statement \
+    --coverage -o "$out_abs/statement-level0.json"
+run_step 3 statement-parallel-level0 600 "$release" test --image "$image" --parallel --level0 \
+    --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-level0.json"
+run_step 3 statement-reference-broad 600 "$release" test --image "$image" --level0=broad \
+    --filter Conformance-Statement --coverage -o "$out_abs/statement-broad.json"
+run_step 3 statement-parallel-broad 600 "$release" test --image "$image" --parallel --level0=broad \
+    --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-broad.json"
+
+# 5. The baseline present and measured on this tree (its rerun with --with-benches in phase E).
+if [[ -z $benches ]]; then
+    run_step 5 baseline 120 python3 -B tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
+fi
+
+# 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
+run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
+
+# 6. The clean-machine quickstart: README.md's block on a fresh clone at HEAD.
+run_step 6 quickstart 1800 scripts/quickstart-check.sh
+
+# 4. The browser checks, each leg against a throw-away server of its own (skipped with
+#    --no-browser): each leg under 600 s, the servers' starts and stops beside them.
+if [[ -z $browser ]]; then
+    skip_step 4 browser-checks "--no-browser"
+else
+    run_step 4 browser-checks $((600 + 600 * ${#browser_flags[@]})) python3 -B tools/browser_legs.py \
+        --manytalk "$release" --image "$image" --out "$out_abs/browser" --leg-limit 600 -- "${browser_flags[@]}"
+    if [[ -n $dry_run ]]; then
+        for flag in "${browser_flags[@]}"; do
+            if [[ -n $flag ]] && ! python3 -B tools/browser_legs.py --offered | grep -qx -- "$flag"; then
+                echo "         ($flag: not built yet in tools/browser_check.py, reported with a failure until its slice lands)"
+            fi
+        done
+    fi
+fi
+
+# Phase B, the runs side by side (the review's R1): four lanes — the stage-6, stage-7 and stage-8
+# gates' runs (--part runs: every step that writes a results file or a log), each with its stage's
+# steps in their order, and step 1d —, every step that runs cargo holding the memory token. Each
+# stage gate writes the same files and logs into its directory as when it runs whole; the stage-7
+# and stage-8 gates' runs read nothing of stage 6's (their differential checks are the judges').
+
+# 1. The conformance gate's runs: the stage-6 gate with the binaries built above (and the test
 #    threads chosen above, where the machine's memory bounds them).
-run_step 1 stage6-gate $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
-    --no-build ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
-
-# 1b. Restricted Level 0 (ADR-022 K.4): the stage-7 gate without its own stage-6 gate, which step 1
-#     ran, its results files read from step 1's directory.
-run_step 1b stage7-gate $((3600 + 18 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
-    --no-build --skip-stage6 --stage6-out "$out_abs/stage6" ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
-
-# 1c. Broader Level 0 (ADR-028 N.4): the stage-8 gate without its own stage-7 gate, which steps 1
-#     and 1b ran, their results files read from their directories.
-run_step 1c stage8-gate $((3600 + 18 * seeds)) scripts/stage8-gate.sh --seeds "$seeds" --out "$out_abs/stage8" \
-    --no-build --skip-stage7 --stage7-out "$out_abs/stage7" --stage6-out "$out_abs/stage6" \
-    ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
-
+lane_stage6() {
+    run_step 1 stage6-runs $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
+        --no-build ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run --part runs \
+        --memory-token "$memory_token_dir"
+}
+# 1b. Restricted Level 0's runs (ADR-022 K.4): the stage-7 gate without its own stage-6 gate.
+lane_stage7() {
+    run_step 1b stage7-runs $((3600 + 18 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
+        --no-build --skip-stage6 --stage6-out "$out_abs/stage6" ${stage_threads[@]+"${stage_threads[@]}"} \
+        $gate_dry_run --part runs --memory-token "$memory_token_dir"
+}
+# 1c. Broader Level 0's runs (ADR-028 N.4): the stage-8 gate without its own stage-7 gate.
+lane_stage8() {
+    run_step 1c stage8-runs $((3600 + 18 * seeds)) scripts/stage8-gate.sh --seeds "$seeds" --out "$out_abs/stage8" \
+        --no-build --skip-stage7 --stage7-out "$out_abs/stage7" --stage6-out "$out_abs/stage6" \
+        ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run --part runs --memory-token "$memory_token_dir"
+}
 # 1d. The collector's correctness checks (ADR-032 G.4; slice WS-H6.2) at the machine's counts, each
 #     part under a limit of its own: 13 minutes on the release machine and 25 on the owner's Windows
 #     machine in the slice's rehearsals. Should the counts not be read, the step fails with
 #     tools/gc_checks.py's own answer.
-gc_out=$out_abs/gc
-if [[ ${#gc_count_list[@]} -eq 0 ]]; then
-    run_step 1d gc-counts 60 bash -c "$gc_counts_sh" release-gate-gc-counts
-else
+lane_gc() {
+    local memory_token=$memory_token_dir
+    gc_out=$out_abs/gc
+    if [[ ${#gc_count_list[@]} -eq 0 ]]; then
+        run_step 1d gc-counts 60 bash -c "$gc_counts_sh" release-gate-gc-counts
+        return 0
+    fi
     # cargo test -p mt-heap at every count (MT_COPY_COUNTS), on the stage gates' test threads.
     run_step 1d gc-heap-tests 1800 python3 -B tools/gc_checks.py heap-tests --counts "$gc_counts" \
         ${stage_threads[@]+"${stage_threads[@]}"}
@@ -488,69 +670,53 @@ else
     run_step 1d gc-oversubscribed $((1800 + 12 * gc_soak_seeds)) env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 \
         "$release" test --image "$image" --parallel --gc-threads "$gc_oversubscribed" --seeds "1..$gc_soak_seeds" \
         --test-budget 100 "${gc_soak_filters[@]}"
-fi
+}
+start_lane lane_stage6
+start_lane lane_stage7
+start_lane lane_stage8
+start_lane lane_gc
+wait_lanes
 
-# 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
-run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
-
-# 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,
-#    K.4; ADR-028 N.4), and the matrix with the statement's check.
-run_step 3 statement-reference 600 "$release" test --image "$image" --filter Conformance-Statement \
-    --coverage -o "$out_abs/statement.json"
-run_step 3 statement-parallel 600 "$release" test --image "$image" --parallel --filter Conformance-Statement \
-    --coverage -o "$out_abs/statement-parallel.json"
-run_step 3 statement-reference-level0 600 "$release" test --image "$image" --level0 --filter Conformance-Statement \
-    --coverage -o "$out_abs/statement-level0.json"
-run_step 3 statement-parallel-level0 600 "$release" test --image "$image" --parallel --level0 \
-    --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-level0.json"
-run_step 3 statement-reference-broad 600 "$release" test --image "$image" --level0=broad \
-    --filter Conformance-Statement --coverage -o "$out_abs/statement-broad.json"
-run_step 3 statement-parallel-broad 600 "$release" test --image "$image" --parallel --level0=broad \
-    --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-broad.json"
+# Phase C, the judging in order: each stage gate's differential check, stage plans, matrix checks
+# and ingestion over its runs' files (--part judge), the stage-6 gate first — which writes the
+# matrix in a run over 1000 seeds whose runs all passed —, then the stage-7 and the stage-8 gate,
+# as when they ran one after another; then the matrix with the statement's check (step 3).
+run_step 1 stage6-judge 600 scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
+    --no-build ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run --part judge
+run_step 1b stage7-judge 600 scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
+    --no-build --skip-stage6 --stage6-out "$out_abs/stage6" ${stage_threads[@]+"${stage_threads[@]}"} \
+    $gate_dry_run --part judge
+run_step 1c stage8-judge 600 scripts/stage8-gate.sh --seeds "$seeds" --out "$out_abs/stage8" \
+    --no-build --skip-stage7 --stage7-out "$out_abs/stage7" --stage6-out "$out_abs/stage6" \
+    ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run --part judge
 run_step 3 statement-matrix 600 python3 tools/spec_matrix.py --check
 
-# 4. The browser checks, each leg against a throw-away server of its own (skipped with
-#    --no-browser): each leg under 600 s, the servers' starts and stops beside them.
-if [[ -z $browser ]]; then
-    skip_step 4 browser-checks "--no-browser"
-else
-    run_step 4 browser-checks $((600 + 600 * ${#browser_flags[@]})) python3 -B tools/browser_legs.py \
-        --manytalk "$release" --image "$image" --out "$out_abs/browser" --leg-limit 600 -- "${browser_flags[@]}"
-    if [[ -n $dry_run ]]; then
-        for flag in "${browser_flags[@]}"; do
-            if [[ -n $flag ]] && ! python3 -B tools/browser_legs.py --offered | grep -qx -- "$flag"; then
-                echo "         ($flag: not built yet in tools/browser_check.py, reported with a failure until its slice lands)"
-            fi
-        done
-    fi
-fi
+# Phase D: every gate of a slice, after the matrix (its tools' tests read it), alone (its test
+# binaries take what memory the lanes leave), then the archive of step 0's binary and its smoke
+# test (WS-H1.1: the smoke test is the script's), whose documents a run over 1000 seeds has just
+# brought up to date.
+run_step 7 check 3600 scripts/check.sh
+run_step 9 package 1800 scripts/package.sh --out "$out_abs/package" --no-build
 
-# 5. The baseline present and measured on this tree; with --with-benches the regression rows rerun.
+# Phase E: with --with-benches, the baseline's rerun of the regression rows, alone on a quiet
+# machine under the measuring lock.
 if [[ -n $benches ]]; then
     run_step 5 baseline 3600 python3 -B tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md --with-benches
-else
-    run_step 5 baseline 120 python3 -B tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 fi
-
-# 6. The clean-machine quickstart: README.md's block on a fresh clone at HEAD.
-run_step 6 quickstart 1800 scripts/quickstart-check.sh
-
-# 7. Every gate of a slice.
-run_step 7 check 3600 scripts/check.sh
-
-# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (D94).
-run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
-
-# 9. The archive of step 0's binary and its smoke test (WS-H1.1: the smoke test is the script's).
-run_step 9 package 1800 scripts/package.sh --out "$out_abs/package" --no-build
 
 if [[ -n $dry_run ]]; then
     printf '\nrelease-gate: dry run over %s seed(s), %d steps listed, nothing run (output would go to %s)\n' \
         "$seeds" "$listed" "$out"
     exit 0
 fi
+# The summary in J.1's order, from the lines the steps left (the lanes' among them).
+if [[ -f $summary_dir/FAILED ]]; then
+    failed=1
+fi
 printf '\nrelease gate over %s seed(s), results and logs in %s:\n' "$seeds" "$out"
-printf '  %s\n' "${summary[@]}"
+for line_file in "$summary_dir"/[0-9]*; do
+    [[ -f $line_file ]] && printf '  %s\n' "$(cat "$line_file")"
+done
 # The toolchain the steps built with (ADR-024 C.2, item 7, D.2: the Windows machine pins the Mac's)
 # and the stage gates' test threads.
 printf '  toolchain: %s; test threads of the Rust rows and the exit tests: %s\n' \
