@@ -98,4 +98,5 @@ ExampleSavings >> interestsFor: someYears under: aPlan
 ```
 
 **Transfer the inputs** — moving owned storage into an independent future — needs an input-transfer
-facility, which §6.8.7 allows but ManyTalk does not have yet; it is deferred (roadmap D27).
+facility, which §6.8.7 allows but ManyTalk does not have yet; it is deferred (decision D27,
+[decisions.md](../decisions.md)).

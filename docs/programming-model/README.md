@@ -50,7 +50,8 @@ or `futureSnapshotting:`, the narratives say so and show the corpus form — and
 structured operations' illustrative forms (`fork:snapshotting:borrowing:allocating:`,
 `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:`), which
 `manytalk lint --fix` rewrites into the one `under:` plan (compatibility row 31).
-They arrive with the milestone that brings their facilities (see [../roadmap.md](../roadmap.md)).
+They arrived with the milestones that brought their facilities, M1 to M9 (the roadmap's
+[Done](../roadmap.md#done) table).
 
 Beside the numbered examples, [Work over a receiver in another process](work-over-a-receiver.md)
 documents a corpus idiom (slice A13, `ExampleWorkOverAReceiver`): why `[ self compute ] future`

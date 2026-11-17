@@ -1,6 +1,7 @@
 # Conformance
 
-The specification is turned into tests through a matrix of stable requirement identifiers.
+The specification is turned into tests through a matrix of stable requirement identifiers. The
+owner's decisions this document cites by number (D32, D74) are in [decisions.md](decisions.md).
 
 ## Identifiers
 
@@ -253,7 +254,7 @@ form, below), no check elision, and a single-worker deterministic seedable sched
 checkpoints (`Checkpoint reach: #beforeClaim`). Race requirements are written as scripted
 interleavings against those checkpoints. The parallel scheduler then runs the suite as an N-seed
 soak; both modes must agree. Both run the same transactional memory (ADR-019 E.1, decided 2026-10-20
-as roadmap D32): the reference executor runs it deterministically, its conflicts arising from seeded
+as decision D32): the reference executor runs it deterministically, its conflicts arising from seeded
 preemption inside attempts and from scripts, instead of the global mutex the first plan named. From
 stage 7 reference mode without `--level0` is the differential oracle for Level 0 (§21.4), §34.2's
 reference executor with Level 0 disabled.
@@ -381,7 +382,7 @@ region).
 
 ## Stage 2 plan
 
-Milestone M2 (`docs/roadmap.md`) turns the 59 stage-2 rows green. This section assigns every row
+Milestone M2 (ADR-011) turns the 59 stage-2 rows green. This section assigns every row
 its facility, test form, package and blocker, lists the rows that are ambiguous as written, and
 specifies what the scripted-interleaving harness must provide. The machine-readable companion is
 `conformance/stage2-plan.toml` (one `[[row]]` per matrix row with the same fields plus the full
@@ -943,7 +944,7 @@ The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
 
 ## Stage 3 plan
 
-Milestone M3 (`docs/roadmap.md`) turns the 11 stage-3 rows green: F-34.3-007 ("actor waits with
+Milestone M3 (ADR-017) turns the 11 stage-3 rows green: F-34.3-007 ("actor waits with
 active-turn exclusion"), the six "Actors" bullets of §34.3 (F-34.3-113 to F-34.3-118), the three
 mailbox bullets of Companion §6 (C-6-007 to C-6-009) and example 6 of §33.6 (E-33.6-06), every
 stage-1 and stage-2 row staying green, under both executors and over the 1000-seed soak (ADR-017
@@ -1179,7 +1180,7 @@ testServesScriptsAndStylesWithoutAToken` had spent their time indexing long stri
 
 ## Stage 4 plan
 
-Milestone M4 (`docs/roadmap.md`) turns the 75 stage-4 rows green (ADR-018 M.1; 77 since the
+Milestone M4 turns the 75 stage-4 rows green (ADR-018 M.1; 77 since the
 specification's revision of 2026-10-19 added F-34.3-193 and F-34.3-197, 86 since its
 default-allocation revision of the same day, below, and 89 since the revision observing scoped
 results per child): the borrow
@@ -1628,9 +1629,9 @@ unchanged).
 
 ## Stage 5 plan
 
-Milestone M5 (`docs/roadmap.md`) turns the 39 stage-5 rows green (ADR-019 Q.1): the 37 that stayed
+Milestone M5 turns the 39 stage-5 rows green (ADR-019 Q.1): the 37 that stayed
 at stage 5 when the owner re-staged the twelve transaction-local-grant rows to stage 6 (F's option
-(a), roadmap D32) and the two that the revision of §18.1 added (F-34.3-229, F-34.3-230; D33) — the
+(a), decision D32) and the two that the revision of §18.1 added (F-34.3-229, F-34.3-230; D33) — the
 transactional-state bullets of §34.3 (F-34.3-002, F-34.3-008 to F-34.3-010, F-34.3-014,
 F-34.3-195, F-34.3-196, F-34.3-198, F-34.3-229, F-34.3-230), internal conflict recovery
 (F-34.3-090), D23's suspended and waiting access (F-34.3-215 to F-34.3-218), D25's shared regions
@@ -2094,7 +2095,7 @@ single, `--two-tabs` (the second tab answered in 5 ms while the first evaluated 
 
 ## Stage 6 plan
 
-Milestone M6 (`docs/roadmap.md`) turns the 50 live stage-6 rows green (ADR-020 R.1), every row of
+Milestone M6 turns the 50 live stage-6 rows green (ADR-020 R.1), every row of
 stages 1 to 5 staying green, under both executors and over the 1000-seed soak (R.6): the general
 §34.3 bullets of closed children (F-34.3-003, 004, 025, 043, 078, 102, 103, 105, 135, 138, 139,
 168, 169, 194), the witness-model group (F-34.3-058 to F-34.3-066), `atomicNested:` (D24;
@@ -2673,7 +2674,7 @@ classes reads the smallest population the change it checks could reach.
 
 ## Stage 7 plan
 
-Milestone M8 (`docs/roadmap.md`; ADR-022) builds restricted Level 0, specification stage 7, as a
+Milestone M8 (ADR-022) builds restricted Level 0, specification stage 7, as a
 flagged experiment: its two rows, F-34.3-191 and F-34.3-192, run only under the session flag
 `--level0`, under both executors, and turn `passing` in the stage-7 gate (ADR-022 K.4, WS-D8.2's),
 every row of stages 1 to 6 staying green with the flag off (A.4). `conformance/stage7-plan.toml` is
@@ -3064,7 +3065,7 @@ outcomes and 65 traces the oracle's (ADR-022's notes of slice D8.2).
 
 ## Stage 8 plan
 
-Milestone M9 (`docs/roadmap.md`; ADR-028) builds broader Level 0, specification stage 8, as a
+Milestone M9 (ADR-028) builds broader Level 0, specification stage 8, as a
 flagged experiment beside restricted Level 0: its eight rows run only under `--level0=broad`, under
 both executors, and turn `passing` in the stage-8 gate (ADR-028 N.4, WS-D9.3's), every row of
 stages 1 to 6 staying green with the flag off and the stage-7 rows behind `--level0` (A.5).

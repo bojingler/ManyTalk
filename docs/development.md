@@ -102,9 +102,10 @@
 
 ```
 spec/            normative documents: mission, Foundation Specification, Companion
-docs/            development, getting started, web tools, architecture, roadmap, conformance (with
-                 the staged-conformance statement and the release gate), glossary, compatibility
-                 plan, programming-model narratives, ADRs, generated coverage
+docs/            development, getting started, web tools, architecture, roadmap, decisions (the
+                 owner's), conformance (with the staged-conformance statement and the release
+                 gate), glossary, compatibility plan, engine plan, programming-model narratives,
+                 ADRs, generated coverage
 tools/           Python, standard library only: spec_matrix.py (the specification's bullets), the
                  conformance tools (conformance_sync.py, conformance_results.py, stage_plan.py,
                  level0_diff.py, restricted Level 0's differential check), docs_check.py,

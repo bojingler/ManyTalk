@@ -57,8 +57,8 @@ flags' numbers are in sibling sections whose headings do not name the baseline, 
 restricted's and broad's idle rows on the release candidate (d8c09b63)", "ManyTalk 0.3: the go/no-go
 rows on the release candidate" and those of restricted Level 0 kept from 0.2 (ADR-022 G.1; ADR-028
 L.1), and the collector's in "The collector's build on the release machine" and its two siblings for
-the owner's Windows and Linux machines. See [docs/roadmap.md](docs/roadmap.md) for scope and exit
-criteria of every milestone.
+the owner's Windows and Linux machines. See [docs/roadmap.md](docs/roadmap.md) for what comes next
+and what is done, and [docs/decisions.md](docs/decisions.md) for the owner's decisions.
 
 ## What is different
 
@@ -193,7 +193,9 @@ directory you do not trust.
 - [Development guide](docs/development.md) — build, test, repository map, work streams
 - [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs
 - [Architecture decision records](docs/adr/README.md)
-- [Roadmap](docs/roadmap.md)
+- [Roadmap](docs/roadmap.md) — where things stand, what comes next and in which order, what is
+  done
+- [Decisions](docs/decisions.md) — the owner's decisions, which the records cite by number
 - [Conformance](docs/conformance.md) — how the specification is turned into tests; the
   staged-conformance statement of ManyTalk 0.4, the stage-7 and stage-8 gates and the release
   gate with the collector's checks
