@@ -3557,6 +3557,31 @@ the quickstart's lines, the archive's size and digest); the exit status is 1 whe
 skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage gates then run
 with `--dry-run` and write no matrix (D7.1's departure 6); everything else runs as at the gate.
 
+**The phases** (slice WS-K22, the review of the checks, R1 and R2; the owner, 2026-11-17). The
+thirteen steps keep J.1's numbers, commands, limits and files, and the summary lists them in that
+order, but they run in five phases: **A** the short steps first, so that a gate failing on one says
+so within minutes (0.3.0's gate met its step-4 failure 4 h 20 min in) — step 0's four builds side
+by side, each in a target directory of its own, the image, 8, 3's six runs, 5 without
+`--with-benches`, 2, 6 and 4; **B** four lanes side by side: the stage-6, stage-7 and stage-8
+gates' runs (`--part runs`: every step that writes a results file or a log of its own, each stage's
+in its order) and step 1d; **C** the judging in the stage gates' order (`--part judge`: each one's
+differential check, stage plans, matrix checks and ingestion over its runs' files), then 3's
+matrix check; **D** step 7, after the matrix (its tools' tests read it) and alone, then step 9,
+whose documents a run over 1000 seeds has just brought up to date; **E** with `--with-benches`, step
+5's rerun, alone on a quiet machine. Each step's log carries the stage gate's name as before:
+`DIR/1-stage6-runs.log` and `DIR/1-stage6-judge.log` beside the stage directories, whose files and
+logs are what a whole stage gate writes. **The memory token**: every step of phase B that runs
+cargo — the Rust rows, the exit tests and the model checks of the stage gates, step 1d's heap
+tests: 16 to 73 GiB resident each on the release machine, where two do not fit in three quarters
+of its memory — makes the directory `DIR/memory-token` before it starts and removes it when it ends,
+waiting while another holds it; the lanes' other steps take under 1.5 GiB each. A judge whose runs
+failed, or left no status (`runs.status` in the stage's directory), counts it as an earlier failed
+step, as the whole gate does: it fails and writes no matrix. The soaks under each other's load see
+other interleavings and longer per-test times than alone; the limits keep their headroom (10 s per
+test against at most 0.32 s a seed, the budget of 1000 s against 316 s), and a test that fails only
+under the load is a finding, not a reason to run alone. The browser legs, which the integrator ran
+before the gate since ADR-029 K row 8, now run in phase A.
+
 **The browser legs come first** (ADR-029 K row 8; ADR-028 "Verification at the release"): step 4's
 legs run in no gate before the release gate, so a slice that changes what a leg relies on is found
 only there, hours into a gate. The integrator runs step 4's legs, its command below, on the release
@@ -3858,7 +3883,10 @@ step's log turns every `token=` value into `…` —; that `--test-threads` reac
 as the machine's choice does, and a count that is not positive is refused; that the Windows step runner
 — the script's own `record` and `run_step`, run through the branch `MT_PLATFORM=windows` takes —
 reports a step's status, the limit's 124 and the tree's peak and redacts the step's log (slice
-WS-N1.2); and the driver's verdicts over the summaries' shapes.
+WS-N1.2); that the phases run in their order, step 0's builds and phase B's four lanes side by side,
+the stage gates' runs with the memory token and their judging without it, step 1d's heap tests
+taking it, and the summary in J.1's order whatever order the lanes ran (slice WS-K22); and the
+driver's verdicts over the summaries' shapes.
 
 **Slice D7.1's rehearsal** (2026-10-23; base main 86f2c41 with the slice, on a quiet machine):
 `scripts/release-gate.sh --seeds 1 --no-browser --no-build --out <scratch>` took 551 s and exited 1,
