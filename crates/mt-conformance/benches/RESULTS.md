@@ -38242,14 +38242,15 @@ reshuffle 9.99×, 8.63× and 4.93× beside them, reported and never checked. Wit
 the release machine after the holds, under the lock: the same verdict, the gate's rerun of
 `family_costs --runs 3 --only scaling` reading 9.85×, 8.71×, 5.54×, each passing.
 
-## One attempt's large graph: batch claims on the release machine (ADR-032 A.4, G.2, G.3; WS-R1P.10)
+## One attempt's large graph: batch claims on arm64 and x86-64 (ADR-032 A.4, G.2, G.3; WS-R1P.10)
 
 0.4.0's known limit, G.2's `shapes` row (WS-P9.1 above): one attempt's graph of 128 MiB (933 pages
 of 1 000 16-slot Arrays, about 148 MiB live with the image) collected while its attempt is open
 paused 65 ms at one copy thread and 381 ms at 15. Slice WS-R1P.10 found the cause, every labelled
 object placed by a compare-and-swap of its label's one shared chunk word, and fixed it with batch
 claims (ADR-032 A.4 as amended; its notes of WS-R1P.10). This section reads the build before and
-after the fix, in the same holds, at one layout (L0), and G.3's attempt rows at two (ADR-028 L.3).
+after the fix, in the same holds, at one layout (L0), and G.3's attempt rows at two (ADR-028 L.3);
+the owner's Windows machine's reading of the graph closes it.
 
 **The builds**, each from a `git archive` of its commit in a target directory of its own, with its
 own bench and image:
@@ -38392,6 +38393,40 @@ range, ADR-026 B.6; the ns-per-operation rows repeat the ms rows' ratios):
 No row reads above 1 + σ at either layout: the attempts' mutator time has not moved, as expected of
 a change in the copy alone. The G.3 bench binaries' SHA-256: before 4024acc2… (L0) and fdff327f…
 (L1), after 9d70ea3b… (L0) and 785e7e55… (L1).
+
+**x86-64: the owner's Windows machine** (added by the integrator, 2026-11-17 21:53 to 22:17; the
+slice's prepared job, `git archive`s of 163d7565 and 078330a2 built there with Rust 1.99.1). Two
+holds under WS-P9.2's driver (ProBalance off; 60 s below 1 %, D55): H1 before then after, with the
+gc-log runs, from 21:59:17, floor 0.045 %; H2 after then before from 22:09:37, floor 0.055 %. Every
+timed run's bracket read 0.1 to 0.3 %; no run was marked or repeated, and neither hold was void.
+G.2's `shapes` row "one attempt", the medians of each invocation's timed runs (three runs of five
+requested collections), H1's then H2's, and the after build's mean of the two over the before
+build's:
+
+| shape | copy threads | before, ms (H1, H2) | after, ms (H1, H2) | after over before |
+|---|---|---:|---:|---:|
+| one attempt's graph, inside | the count-up's choice | 21.48, 21.14 | 4.74, 4.86 | 0.225 |
+| one attempt's graph, inside | 1 | 55.28, 55.61 | 56.81, 56.79 | 1.024 |
+| one attempt's graph, inside | 4 | 113.70, 113.09 | 16.91, 17.31 | 0.151 |
+| one attempt's graph, inside | 8 | 108.53, 109.71 | 10.13, 10.07 | 0.093 |
+| one attempt's graph, inside | 16 | 77.83, 79.60 | 5.95, 5.91 | 0.075 |
+| one attempt's graph, inside | 32 | 59.52, 59.04 | 4.27, 4.07 | 0.070 |
+| one attempt's graph, inside | 63 | 52.66, 53.27 | 4.47, 4.81 | 0.088 |
+| one attempt's graph, committed | the count-up's choice | 6.86, 5.17 | 6.79, 5.28 | 1.003 |
+| one attempt's graph, committed | 1 | 39.54, 40.19 | 39.47, 39.83 | 0.995 |
+| one attempt's graph, committed | 4 | 15.25, 15.24 | 14.41, 14.53 | 0.949 |
+| one attempt's graph, committed | 8 | 10.03, 10.11 | 10.08, 10.08 | 1.001 |
+| one attempt's graph, committed | 16 | 6.95, 6.84 | 6.89, 6.88 | 0.999 |
+| one attempt's graph, committed | 32 | 6.07, 6.14 | 6.11, 6.03 | 0.994 |
+| one attempt's graph, committed | 63 | 8.34, 8.12 | 7.94, 7.89 | 0.962 |
+
+Before the fix the graph inside its attempt paused twice one thread's at 4 and 8 threads, as WS-P9.1
+read it; after, it pauses 17 ms at 4 and 4.2 to 5.9 ms from 16 threads on, less than the same graph
+committed there. One thread inside an open attempt reads 2.4 % longer, as on the release machine
+(the finding above); the committed graph moved by −5.1 to +0.3 %, the largest at 4 threads in both
+holds. Read, not looked into (D75). SHA-256: before `manytalk.exe` 2dced588…, its gc-log build
+3815c87d…, the bench d9bd446a…; after 6c74eba3…, ec8e68f0…, e454d2bd…; the image e6e34639… for
+both, as on the release machine.
 
 ## Commands
 

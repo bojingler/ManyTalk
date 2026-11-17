@@ -3448,17 +3448,17 @@ idled at 3 to 7 %, `fileproviderd` at about one core.
   look (the machine code compared) it is reported as measured, not hunted further: the owner's rule
   of 2026-11-08 on transient layout costs.
 
-**Left for x86-64.** Nothing of the fix has been read there. WS-P9.1 read the limit on the owner's
-x86-64 machines at 1.5 to 2 times one thread's pause at 4 and 8 threads; the question is whether
-the batch claims bring that graph down to the committed graph's pauses there too, and how they
-hold above 15 threads, where the claims spread over L3 slices and both processor groups. A job for
-the owner's Windows machine is prepared and not run. From a `git archive` of 163d7565 and of
-078330a2 it builds, for each, the shipped `manytalk`, the gc-log build, the bench and the image,
-each binary's SHA-256 recorded. It then reads G.2's `shapes` row "one attempt" at the count-up's
-choice and at 1, 4, 8, 16, 32 and 63 copy threads in two holds under WS-P9.2's driver: before then
-after, with the gc-log runs, then after then before. Runs are marked at 1 % (D55), and a void hold
-is restarted once. A run on the owner's Linux machine would need the same two archives and runs,
-the job's paths without `.exe`, a detached start over the remote link in place of Windows' process
-creation, and a window on that machine; it is not prepared. One thread inside an open attempt
-reads about 2 % slower after the fix on the release machine (the readings above); x86-64 shows
-whether it does there.
+**The x86-64 readings** (added by the integrator, 2026-11-17). The prepared job ran on the owner's
+Windows machine from 21:53 to 22:17, on the two archives with Rust 1.99.1. Both holds started at
+once under WS-P9.2's driver: ProBalance off, floors 0.045 and 0.055 %, every run's bracket 0.1 to
+0.3 %, none marked, neither void. Inside its attempt the graph paused 55, 113, 109, 79, 59 and 53 ms
+at 1, 4, 8, 16, 32 and 63 copy threads before the fix, and 57, 17, 10.1, 5.9, 4.2 and 4.6 ms after
+(the means of the two holds' medians; at the count-up's choice 21.3 and 4.8 ms). So the limit is
+gone there too. From 16 threads on, the graph inside its attempt pauses less than the same graph
+committed (6.9, 6.1 and 7.9 ms at 16, 32 and 63). The committed graph moved by −5.1 to +0.3 %, the
+largest at 4 threads (15.2 to 14.5 ms) in both holds. One thread inside an open attempt reads 2.4 %
+slower after the fix, as on the release machine, while the committed graph at one thread reads
+0.995. All of it is read, not looked into (D75). The table and every binary's SHA-256 are in
+RESULTS.md. A run on the owner's Linux machine would need the same two archives and runs, the job's
+paths without `.exe`, a detached start over the remote link in place of Windows' process creation,
+and a window on that machine; it is not prepared.
