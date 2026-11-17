@@ -1,5 +1,5 @@
 "I am the facade of a SharedQueue whose storage records many producers, many consumers or both
-(ADR-019 H.3; the roadmap's corpus row M5–M6): SharedQueue new: n producers: #many consumers:
+(ADR-019 H.3; corpus/README.md's row M5–M6): SharedQueue new: n producers: #many consumers:
 #one answers me, and so does SharedQueue on: for every process that builds its own facade over the
 same reference, because the mode lives in the storage — a cell after the two counters holding
 #manyProducers, #manyConsumers or #manyProducersAndConsumers — not in a facade. AtomicSharedQueue

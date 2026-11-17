@@ -1,4 +1,4 @@
-"Freeing actor records (ADR-017 amendment 'M4 slice 0', roadmap D17; spec §15.7–15.8): a
+"Freeing actor records (ADR-017 amendment 'M4 slice 0', decision D17; spec §15.7–15.8): a
 terminated actor's record is reclaimed once nothing in the runtime refers to it any more — no
 turn, no queued or unsettled message, no waiting sender — and the actor table reuses its slot for
 a later actor under a new generation. These tests check what a program can observe: far more

@@ -8,7 +8,7 @@ linearizable read of its bucket, and a reader never sees a half-updated bucket, 
 is one value. Chains grow with collisions instead of probing across cells; choose the bucket
 count (new:) near the expected number of entries.
 
-Writers (M5; the roadmap's corpus row M5–M6): an update reads its bucket and the count and writes
+Writers (M5; corpus/README.md's row M5–M6): an update reads its bucket and the count and writes
 a new chain and a new count — a compound operation over two cells, which is atomic only in a
 transaction (§3.2, §4.14.2) — so at:put:, removeKey:ifAbsent: and the store of at:ifAbsentPut:
 each run inside Transaction atomic:, whose commit publishes the chain and the count as one event

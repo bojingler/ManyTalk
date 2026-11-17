@@ -33,7 +33,7 @@
 //! as well (§27.6.8).
 //!
 //! **Slice WS-A9.3: transaction-local grants** (ADR-019 F.3, A.5; §4.16.5–4.16.7). Their rows are
-//! stage 6 (F.2(a), roadmap D32): no corpus path establishes such a grant before M6's closed
+//! stage 6 (F.2(a), decision D32): no corpus path establishes such a grant before M6's closed
 //! children, so these tests link no row. A live attempt — a process waiting inside `Transaction
 //! atomic:` at `Checkpoint await:` — receives `TransactionLocal` grants through the grant API
 //! (`Interpreter::establish_local_grant`), the harness taking the process out of its slot and

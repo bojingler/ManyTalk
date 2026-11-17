@@ -3,7 +3,7 @@ protocol under the familiar names (at:, at:put:, at:ifAbsent:, at:ifAbsentPut:, 
 size, includesKey:), collisions inside one bucket (a dictionary of one bucket chains every entry),
 the boundary rule on keys and values, readers in other processes through the read-only reference
 (reads work, a write fails with OwnershipError), the Iterable protocol over the values and the
-owned results of select: and collect:. Since M5 (WS-C6.1, the roadmap's corpus row M5–M6) every
+owned results of select: and collect:. Since M5 (WS-C6.1, corpus/README.md's row M5–M6) every
 update is a transaction: several writers in futures, colliding in the same buckets, lose no write
 and keep the count exact; readers comparing the count with the chains inside a transaction never
 find them apart; racing at:ifAbsentPut: binds one value; updates inside the caller's transaction

@@ -2159,7 +2159,7 @@ impl Scheduler {
         // primitive tolerates (ADR-011 B.2, A.2). Reference mode clears the flag of its worker's
         // own wakes, as it always has: that worker alone parks there, so no park comes between
         // its check and its clear. A completion's wake from the blocking-service pool leaves the
-        // flag in either mode (WS-K5; roadmap D34): it can read the slot `Waiting` between a
+        // flag in either mode (WS-K5; decision D34): it can read the slot `Waiting` between a
         // park's publication and the park's look at the flag, and its clear would then take the
         // wake it had just remembered — the process waiting for ever on a completed operation.
         if by == WokenBy::Executor && self.is_reference() && slot.state() != SlotState::Running {
@@ -5003,14 +5003,15 @@ mod tests {
 
     #[test]
     fn a_completion_that_meets_its_process_running_is_kept_for_its_park() {
-        // WS-K5 (§27.1; ADR-011 B.2–B.3; roadmap D34): the blocking-service pool's thread completes
-        // an operation while its process still runs, between the registration and the park. The
-        // completion's wake finds the slot `Running`, so its transition fails, and it is held
-        // there until the park has published `Waiting`; the park is held in turn, before it looks
-        // at the flag, until the wake has ended. Before the fix the wake then read `Waiting`, took
-        // itself for a moot wake and cleared the flag: the park found no wake remembered and the
-        // process waited for ever on a completed operation — a hang, not a deadlock report, its
-        // wait edge being a service. The completion's wake now leaves the flag for the park.
+        // WS-K5 (§27.1; ADR-011 B.2–B.3; decision D34): the blocking-service pool's thread
+        // completes an operation while its process still runs, between the registration and the
+        // park. The completion's wake finds the slot `Running`, so its transition fails, and it is
+        // held there until the park has published `Waiting`; the park is held in turn, before it
+        // looks at the flag, until the wake has ended. Before the fix the wake then read
+        // `Waiting`, took itself for a moot wake and cleared the flag: the park found no wake
+        // remembered and the process waited for ever on a completed operation — a hang, not a
+        // deadlock report, its wait edge being a service. The completion's wake now leaves the
+        // flag for the park.
         let sched = Arc::new(reference(1));
         let pid = spawn_n(&sched, 1, 1)[0];
         assert_eq!(sched.pick(WorkerId(0)), Some(pid));

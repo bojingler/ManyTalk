@@ -94,7 +94,7 @@
 //!   execution's state for another receiver — `processName`, `processPriority`,
 //!   `processIsTerminated` — refuse such a receiver in their `fun_in_attempt` arms, and
 //!   `exceptionOuter`'s refuses an exception whose active handler lies below the boundary (L.1).
-//! - **The boundary's rule for exceptions** (L.1; §18.1 as revised, roadmap D33): the handler
+//! - **The boundary's rule for exceptions** (L.1; §18.1 as revised, decision D33): the handler
 //!   search ends at the boundary for a `Warning` or `Notification` that no handler inside is
 //!   handling (`Interpreter::stays_inside_attempt`) — its default action runs at the signal
 //!   point inside the attempt —, and every other exception, a forwarded `Warning` or
@@ -2425,7 +2425,7 @@ impl Interpreter {
         false
     }
 
-    /// L.1's rule at the abort boundary (§18.1 as revised on 2026-10-20, roadmap D33; WS-T1.3):
+    /// L.1's rule at the abort boundary (§18.1 as revised on 2026-10-20, decision D33; WS-T1.3):
     /// whether `exception`, whose handler search inside the attempt reached the boundary frame at
     /// `boundary` with no handler inside accepting it, stays inside the attempt. It does when it
     /// is a `Warning` or a `Notification` — an instance of either or of a subclass, by the class
