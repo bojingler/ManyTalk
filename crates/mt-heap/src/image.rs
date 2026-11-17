@@ -588,6 +588,10 @@ impl Heap {
         // relocation settles any it took, as every collection does.
         collected.ephemeron_roots.settle();
         let top = shared.active_space().top();
+        // ADR-033 B.5, B.8: the load's range form over the loaded words, which records nothing (no
+        // young object exists at load); in the test build `barrier-verify` the first interval's
+        // snapshot.
+        shared.loaded_range(0, top);
         // ADR-032 C.3: the image's live words, exactly, and the copy's chunk tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         // ADR-032 E.5, E.8: today's threshold after the load, at most the bound; a fixed heap is

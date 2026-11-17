@@ -108,6 +108,10 @@
 
 mod alloc;
 mod background;
+// ADR-033 B.8 (slice WS-Z0): the test that no store bypasses the store site, a never-shipped
+// feature.
+#[cfg(feature = "barrier-verify")]
+pub mod barrier_verify;
 pub mod census;
 mod classes;
 pub mod count_up;
@@ -494,6 +498,10 @@ pub struct SharedHeap {
     /// field.
     #[cfg(feature = "count-up-knobs")]
     probe: Box<Mutex<count_up::GcProbe>>,
+    /// The bypass test's verifier (ADR-033 B.8; the test build `barrier-verify`, never shipped),
+    /// boxed as `rule` and `copiers` are; the shipped build has no such field.
+    #[cfg(feature = "barrier-verify")]
+    verify: Box<barrier_verify::Verifier>,
 }
 
 impl SharedHeap {
@@ -651,6 +659,8 @@ impl SharedHeap {
             config,
             #[cfg(feature = "count-up-knobs")]
             probe: Box::new(Mutex::new(count_up::GcProbe::new(count_up::probe_on()))),
+            #[cfg(feature = "barrier-verify")]
+            verify: Box::new(barrier_verify::Verifier::new()),
         };
         heap.warm_locks();
         // ADR-032 B.4: the tests' heaps that read the copy at N threads from the start.
@@ -801,6 +811,10 @@ impl SharedHeap {
         // ADR-032 A.1: the attaching thread waits in the handle's managed waits until the handle
         // moves (`Heap::register_idle_thread`).
         slot.register_thread();
+        // ADR-033 B.8 (test build `barrier-verify`): the worker's log, allocated at attach; the
+        // thread-local that reaches it is set in `register_idle_thread`, never here (B.4).
+        #[cfg(feature = "barrier-verify")]
+        barrier_verify::attached(&slot);
         // A slot that was attached before (in this run or in the saved image) continues its
         // hash stream where it stopped; a fresh slot starts a stream seeded from the image key.
         let state = match slot.published_hash_state() {
@@ -1682,6 +1696,10 @@ impl Deref for Heap {
 impl Drop for Heap {
     fn drop(&mut self) {
         self.publish_tlab();
+        // ADR-033 B.4, B.8 (test build `barrier-verify`): the slot's log has no registered thread
+        // any more, and this thread's thread-local no longer names it.
+        #[cfg(feature = "barrier-verify")]
+        barrier_verify::detached(&self.shared, &self.slot);
         self.slot.detach(self.state.hash_state());
     }
 }
@@ -1998,6 +2016,10 @@ impl Heap {
     /// session on its own thread. Nothing is stored per idle entry.
     pub fn register_idle_thread(&self) {
         self.slot.register_thread();
+        // ADR-033 B.4, B.8 (test build `barrier-verify`): this thread's stores go to the slot's
+        // log through the thread-local set here, and nowhere else.
+        #[cfg(feature = "barrier-verify")]
+        barrier_verify::register(&self.shared, &self.slot);
     }
 }
 

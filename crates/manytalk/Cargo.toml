@@ -44,6 +44,12 @@ gc-log = ["mt-heap/gc-log"]
 # `MANYTALK_GC_THREADS=0`) runs it for every copy of the session's heap, for the aligned comparison
 # of the copied words.
 copier-oracle = ["mt-heap/copier-oracle"]
+# A test binary (ADR-033 B.8; slice WS-Z0; never shipped): the test that no store bypasses the store
+# site (`mt_heap::barrier_verify`): each collection compares the oop slots the last one left with
+# its snapshot and aborts on a change the site did not record (unless both words are no
+# reference) or an overflowed log; `main` reports what it verified on standard error as the
+# command returns. `scripts/check.sh` runs the image suite under it.
+barrier-verify = ["mt-heap/barrier-verify"]
 # A measuring binary (ADR-031 I.2, J.1, J.3; slice WS-P8.1a; never shipped): the census's first
 # part (`mt_heap::gc_census`), interpreter steps, the stores and loads a barrier would see by kind
 # and the objects and words allocated, written as the command returns under `MANYTALK_GC_CENSUS`
