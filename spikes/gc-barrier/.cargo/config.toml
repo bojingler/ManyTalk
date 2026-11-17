@@ -2,3 +2,12 @@
 # (LLVM unrolls only the loops whose body has no call, which would bias the baseline).
 [build]
 rustflags = ["-C", "llvm-args=-unroll-count=1"]
+
+# The repository's `.cargo/config.toml` sets `rustflags` for the Windows targets, and a target's
+# table takes precedence over `[build]`: without these the setting above would be dropped there
+# (slice WS-Z2). Arrays of the two files are joined, so both settings apply.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "llvm-args=-unroll-count=1"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "llvm-args=-unroll-count=1"]

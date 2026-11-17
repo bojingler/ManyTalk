@@ -96,7 +96,7 @@ pub struct Stack {
 }
 
 impl Stack {
-    fn new(cap: usize) -> Self {
+    pub fn new(cap: usize) -> Self {
         Stack { head: AtomicU64::new(0), next: (0..cap).map(|_| AtomicU32::new(0)).collect() }
     }
     pub fn push(&self, i: u32) {
@@ -391,6 +391,7 @@ pub const DEFS: &[Def] = &[
 ];
 
 impl Lane {
+    #[allow(clippy::needless_range_loop)] // `s` indexes two bodies at once
     pub fn new(d: &Def) -> Self {
         // A region of 2 MiB aligned on 2 MiB: its low half has bit 20 clear, its high half set,
         // so `VALBIT` tests a real address with no extra arithmetic.
@@ -885,7 +886,7 @@ pub fn generate(words: usize, seed: u64, period: Option<usize>) -> Program {
 
 // ---------------------------------------------------------------- the harness of part A
 
-fn median_of(xs: &[f64], p: usize) -> f64 {
+pub fn median_of(xs: &[f64], p: usize) -> f64 {
     let mut s = xs.to_vec();
     s.sort_by(f64::total_cmp);
     s[(s.len() - 1) * p / 100]
