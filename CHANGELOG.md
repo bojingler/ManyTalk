@@ -294,11 +294,12 @@ bytecode 2 and runtime layout 10 as in 0.2. The archives `manytalk-0.3.0-macos-a
 
 ### Added
 
-- **Broader Level 0**: past its stores a method runs on as a chain of at most eight segments,
-  validated whole, then released in issue order, or a segment that can no longer be justified
+- **Broader Level 0**: while a method's pure sends run ahead on helper workers, the method runs on
+  past its stores as a chain of at most eight segments, validated whole at an observation or a
+  barrier, then released in issue order, or the first segment that can no longer be justified
   recovered and run again inline (§23.7, §24, §26); on 15 workers 3.05× for four and 4.84× for
-  eight independent pure sends of 100 µs separated by stores; a predictor for segments by site
-  (ADR-028 J.4).
+  eight independent pure sends of 100 µs separated by stores. A predictor for segments learns by
+  site (ADR-028 J.4).
 - The stage-8 gate, `scripts/stage8-gate.sh`, the release gate's step 1c; the §34.4 baseline of
   0.3.0 over two code layouts, D39's checks 9.40×, 8.43× and 5.35× cold.
 
