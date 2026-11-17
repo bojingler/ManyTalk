@@ -2,7 +2,8 @@
 
 This document narrates the load-bearing layouts of the ManyTalk VM. The architecture decision
 records in [adr/](adr/README.md) are authoritative; when this document and an accepted ADR
-disagree, the ADR wins and this document is corrected.
+disagree, the ADR wins and this document is corrected. The owner's decisions it cites by number
+(D37, D94) are in [decisions.md](decisions.md).
 
 ManyTalk is specified by `spec/foundation_specification.md` (§ references below) and
 `spec/companion.md`. The implementation principle is the specification's own foundational
@@ -997,8 +998,8 @@ only to spin or park. Those levers are M8's (ADR-021's notes of slice A11.4).
 ## 5. Transactions (ADR-006)
 
 *M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the owner
-decided all nine of its questions the same day, roadmap D32 and D33) proposes how to complete this
-design and M5's runtime interfaces — `Transaction atomic:`, the attempt record and its abort
+decided all nine of its questions the same day, decisions D32 and D33) proposes how to complete
+this design and M5's runtime interfaces — `Transaction atomic:`, the attempt record and its abort
 boundary, mode-specialised dispatch (`Plain` and `InAttempt`) instead of the `TxPolicy` trait named
 in §1, which was never built, an undo log for owner-only storage and TL2 for shared storage, the
 effect gate, failure export with `TransactionFailure`, `AccessSuspended` and `awaitAt:`, shared
@@ -1009,7 +1010,7 @@ Foundation's §18.1 (D33), which exceptions cross the abort boundary: every exce
 inside accepts but a `Warning` or `Notification`, which stays inside unless a handler there forwards
 it. Where the paragraphs below differ from it, ADR-019 is the newer proposal. M5's streams built it,
 and M5 closed on 2026-10-21 with every stage-5 row passing under both executors (ADR-019
-"Verification at M5's close"), and ADR-019 was accepted as built the same day (roadmap D34).
+"Verification at M5's close"), and ADR-019 was accepted as built the same day (decision D34).
 
 **Slice M5.0 (ADR-019 A, built 2026-10-20; "Implementation notes (M5.0)").** The vocabulary every
 M5 stream compiles against, behaviour unchanged: the attempt ids, runtime layout version 7 with
@@ -1307,7 +1308,7 @@ before the attempt keeps its identity. `ExportProjectionTest`, `TransactionFailu
 retry, units) and `transaction_export.rs` (the retry under both executors and collector stress, an
 exception object of a shared region) exercise it.
 
-Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
+Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; decision
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict
 detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt, and
@@ -1343,7 +1344,7 @@ the closed-children paragraph below; the paragraph above's `Granted(lease)` for 
 grants, which ADR-020 I.3 drops for shared storage, follows it since WS-A10.1 — ADR-020 is the
 newer proposal. M6's streams built it, and M6 closed on 2026-10-23 with every stage-6 row passing
 under both executors (ADR-020 "Verification at M6's close"); ADR-020 was accepted as built the same
-day (roadmap D36).
+day (decision D36).
 
 *Slice M6.0 (2026-10-22)* put ADR-020 A's vocabulary in the tree, and nothing behaves differently:
 the attempt record's layers, member link, operation, root and witness log (`mt_process::attempt`);
@@ -1997,10 +1998,10 @@ time and the §28.6.1 classifier; the editing web tools and an inspector; the §
 decisions it makes by rule; the class-side forms of §4.9.1 (runtime layout version 8); the
 staged-conformance statement; packaging and the release gate. Where this document and ADR-021
 differ, ADR-021 is the newer record; it is folded in here as its slices landed — every slice of
-its three rounds by 2026-10-28. The owner decided its sixteen questions the same day (roadmap
-decision D37). M7's streams built it, M7 closed on 2026-10-28 with the release gate passing
-(ADR-021 "Verification at M7's close"), and ADR-021 was accepted as built the same day (roadmap
-decision D39).
+its three rounds by 2026-10-28. The owner decided its sixteen questions the same day
+(decision D37). M7's streams built it, M7 closed on 2026-10-28 with the release gate passing
+(ADR-021 "Verification at M7's close"), and ADR-021 was accepted as built the same day
+(decision D39).
 
 *Slice M7.0 (2026-10-23)* put ADR-021's vocabulary in the tree, with nothing that behaves
 differently: the workspace is version 0.1.0 and `manytalk version` prints the image format, bytecode
@@ -2095,8 +2096,8 @@ the baseline, which step 5 reads.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
-milestones deliver them (the per-milestone table is in `docs/roadmap.md`); methods are written to be
-Level 0-friendly (pure or immutable-read wherever possible, barrier-free hot paths, stated
+milestones deliver them (the per-milestone table is in `corpus/README.md`); methods are written to
+be Level 0-friendly (pure or immutable-read wherever possible, barrier-free hot paths, stated
 effects); class concepts are reconsidered under the well-known class and method names so existing
 application code keeps working; and classic behaviour the kernel deliberately lacks is logged in
 `docs/compatibility-plan.md` for a deferred compatibility parcel rather than built into the kernel.

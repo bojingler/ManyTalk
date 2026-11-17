@@ -1,7 +1,8 @@
 # corpus
 
 ManyTalk sources in Tonel format, one package per directory, one class per file (ADR-004).
-The stage-1 kernel packages arrive with milestone M1d; see `docs/roadmap.md`.
+The stage-1 kernel packages arrived with milestone M1d; the facilities the corpus adopted
+milestone by milestone are listed at the end, under "ManyTalk-native corpus (ADR-009)".
 
 Packages are the source of truth; `manytalk build corpus/ -o build/kernel.mtimage` compiles them
 into an image and `manytalk verify` proves the image matches them.
@@ -165,3 +166,27 @@ into an image and `manytalk verify` proves the image matches them.
   lifecycle protocol, never because it became unreachable. ADR-023 E.1's survey found no corpus
   structure of 0.1 that needs one (slice WS-W1.1); the classes' comments state the contract, and
   `WeakArray` and `Ephemeron` take no subclass in M8 (A.6).
+
+## ManyTalk-native corpus (ADR-009)
+
+Until 2026-11-17 this table was a section of `docs/roadmap.md`, which now looks forward: the
+records that cite "the roadmap's corpus row" (M5–M6, for instance) mean the rows below, moved
+here word for word.
+
+Kernel protocols that adopt ManyTalk's own facilities, by milestone; work stream C delivers them
+with the facilities of work streams A and F in the same milestone.
+
+| Milestone | The corpus starts to use |
+|---|---|
+| M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
+| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s — delivered 2026-10-17: `SharedQueue`/`SharedDictionary` (façades owned, only the `SharedReference` crosses; waits are `Processor yield` polling until a shared-cell wait primitive), `Generator` over a producer `Task`, `TestRunner isolated` (the CLI keeps its host driver), `TransferResult build:`; the web session table stayed process-owned (a `Task` is owner-bound and cannot enter shared storage) — the per-connection shared state is one `SharedQueue` and two control cells, fed by `transcriptTake` |
+| M3 | `Transcript` as an actor (`show:` asynchronous, `flush` a request; subscribers are actors or `SharedQueue`s, `addListener:` stays a synchronous registry of `SafeCallable`s); `SystemChangeNotifier` announcing code modifications; the web server's listener as an actor (sessions stay tasks: a connection's work is not a mailbox's) — delivered 2026-10-18 by WS-E4; wait-chain diagnostics in `RuntimeDiagnostics` and the actor inspector of the processes tool |
+| M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:` — withdrawn in slice A12, D26 —, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` — delivered 2026-10-18 by WS-C5 but the last (moved to M7, ADR-018 F.7, owner's question 5): `parallelSort:` over read-only slices (`Array >> asReadOnlyCopy`) sorted in `parallelCollect:` callbacks under the sort block as a safe callable, merged in the invoker, creating no region; `TestRunner isolated` runs each test as the single fork of a `TaskScope` a `Task` owns; `TreeBuilder` and the partitioned initialization of §4.23.9 in `Examples-ProgrammingModel`; plans of every kind composed under a selected lease, their facets read-only |
+| M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples — in progress since WS-C6.1 (2026-10-21; ADR-019 H.3): every `SharedDictionary` update is a transaction that publishes its bucket's chain and the count together (any number of writers; the enumerations read one snapshot; the actor stays the pattern for writers that must not retry), `SharedQueue new:producers:consumers:` answers an `AtomicSharedQueue` whose sides of many run their operations inside `Transaction atomic:` (one producer and one consumer keep the plain protocol and its cost), and the examples 16–19 and the two classes' tests compose collection operations inside transactions; data globals since WS-T2.2 (2026-10-21), which lifted round 1's refusal of region-0 writes inside attempts: the corpus declares no `var` class variable outside its tests and fixtures, so their adoption is the compound update of `var` bindings inside `Transaction atomic:` in `TransactionTest` and `TransactionLitmusTest` and in the `var` paragraph of `Class`'s comment; transaction-compatible collections in the examples since WS-C7.1 (2026-10-22; ADR-020 H): examples 4, 15 and 26 run `parallelCollect:` inside `Transaction atomic:`, with plans that lend slots and issue allocation leases, `TreeBuilder`'s recursive construction and §20.13's counterexample, and `Collection`'s class comment states the latency a transaction-compatible collection costs (§20.12.3); since WS-C7.2 (2026-10-22; ADR-020 J.2) examples 24 and 25 show that latency and the schedule-dependent failure sets of collections whose invocations run ahead as candidates (§20.12) |
+| M7 | Tools classify class-header edits through the §28.6 value-evolution workflow; `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint) |
+| M10 | Parcels loaded as transfer units (§4.17–4.20); the compatibility parcel (`docs/compatibility-plan.md`) |
+
+Corpus rules from ADR-009 Decision 3: Level 0-friendly methods (pure or immutable-read wherever
+possible, barrier-free hot paths, precise effect summaries), reconsidered class concepts under the
+well-known names, modernisations recorded per protocol, and compatibility bridges deferred to the
+parcel — `docs/compatibility-plan.md` is the running list.

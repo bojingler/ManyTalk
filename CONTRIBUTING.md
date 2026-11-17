@@ -13,8 +13,10 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 
 ## How work is organised
 
-- **Milestones** follow the specification's own implementation sequence (§34). Scope and exit
-  criteria live in [docs/roadmap.md](docs/roadmap.md).
+- **Milestones and rounds** follow the specification's own implementation sequence (§34) and
+  [the engine plan](docs/engine-plan.md); what comes next, in order, is in
+  [docs/roadmap.md](docs/roadmap.md), each one's scope and exit criteria in its ADR, and the
+  owner's decisions, cited by number (D45), in [docs/decisions.md](docs/decisions.md).
 - **Work streams** own crates and corpus packages; see
   [docs/development.md](docs/development.md). Cross-stream interfaces are fixed by ADRs first.
 - **Architecture decision records** in `docs/adr/` record every load-bearing decision with
@@ -22,7 +24,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   [docs/architecture.md](docs/architecture.md) requires a new or amended ADR.
 - **Documentation is part of done.** A change that adds behaviour updates the relevant
   documents in the same change: `README.md` status, `CHANGELOG.md`, `docs/roadmap.md`,
-  `docs/architecture.md`, rustdoc, corpus class comments. Generated documents
+  `docs/decisions.md` for an owner's decision, `docs/architecture.md`, rustdoc, corpus class
+  comments. Generated documents
   (`docs/coverage.md`) are never hand-edited.
 
 ## Gates
