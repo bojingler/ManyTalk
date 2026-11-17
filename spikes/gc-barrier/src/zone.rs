@@ -800,8 +800,10 @@ pub fn part_share(k: usize, rounds: usize, warmup: usize, n: usize, qos: Qos) {
             gate.done.store(0, Relaxed);
             generation += 1;
             gate.go.store(generation << 8 | u64::from(*form), Release);
+            // The main thread yields while the k threads run, so that at k = the machine's
+            // processors less one the system keeps a processor.
             while gate.done.load(Acquire) != k {
-                std::hint::spin_loop();
+                std::thread::yield_now();
             }
             if round >= warmup {
                 let mut per: Vec<f64> = res.iter().map(|r| r.ns.load(Relaxed) as f64 / n as f64).collect();
