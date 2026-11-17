@@ -38,6 +38,20 @@
 //! (A.1 item 4). At the end the threads' and the labels' chunks, each list ascending, are merged
 //! into the chunk table (`merge_chunks`), so the to-space stays a partition of chunks.
 //!
+//! **Batch claims** (A.4 as amended by slice WS-R1P.10). One compare-and-swap of a label's word per
+//! object made that word the copy's bottleneck once a label is large: with one attempt's graph of
+//! 128 MiB open at the collection, the threads tried it 1.0, 2.9, 4.5 and 9.3 times per object at
+//! 1, 4, 8 and 15 threads, and the claims took 94 % of the scan's thread time at 15 (the slice's
+//! counting build). So with helpers the scan claims a label's objects in batches: the objects an
+//! item's slots reference are claimed one by one (`BUSY`) and held, then placed back to back in
+//! blocks, one compare-and-swap of the word for as many as fit in the open chunk
+//! (`Job::label_block`), the block's range pushed once as scan work. A chunk's words below its top
+//! stay whole objects, and a refill comes only where one object would have needed it, so the
+//! label's chunks, ranges and tails are what they were. A thread that holds claims never waits for
+//! one: a slot whose object is claimed waits until the batch is placed (`Job::flush`). One thread
+//! places each object by itself, as the serial copy does, so its layout is unchanged, and a copy
+//! without labels scans as before. `tests/copy_model.rs` model-checks the claims (G.4).
+//!
 //! **Work and termination** (A.3). Each thread keeps scan ranges — whole objects copied and not yet
 //! scanned, or a piece of `PIECE` slots of a larger pointer object — on a private stack that
 //! takes no lock, and the unscanned part of its open chunk (its frontier, Cheney's scan pointer).
