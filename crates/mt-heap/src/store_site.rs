@@ -103,7 +103,7 @@ impl SharedHeap {
                 ),
                 Overwritten::Exchanged(old) => (old, crate::gc_census::Path::Cas),
             };
-            crate::gc_census::store(self, holder, old, value, path);
+            crate::gc_census::store(self, holder, index, old, value, path);
         }
     }
 }

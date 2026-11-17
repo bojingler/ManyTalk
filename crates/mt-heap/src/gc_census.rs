@@ -700,9 +700,18 @@ pub fn versioned_load(heap: &SharedHeap, holder: Oop, value: Oop) {
     load(heap, holder, value, Path::Versioned);
 }
 
-/// A store of `value` over `old` into an oop slot of `holder` (the rule's stores).
+/// A store of `value` over `old` into oop slot `_slot` of `holder` (the rule's stores). The slot's
+/// index is the store site's (ADR-033 B.2), for a record that names the slot of a holder of more
+/// than 256 slots (B.4; slice WS-Z1).
 #[inline(never)]
-pub(crate) fn store(heap: &SharedHeap, holder: Oop, old: Oop, value: Oop, path: Path) {
+pub(crate) fn store(
+    heap: &SharedHeap,
+    holder: Oop,
+    _slot: usize,
+    old: Oop,
+    value: Oop,
+    path: Path,
+) {
     let ctx = CTX.with(Cell::get);
     if ctx.in_gc {
         return;
