@@ -123,9 +123,7 @@ Recorded in the documents, each for the stream that next works there:
 - under `--release` two of `mt-heap`'s unit tests fail on the release machine,
   `space::tests::spaces_hand_out_chunks_below_the_limit` and the timing-dependent
   `count_up::tests::a_malformed_cache_runs_the_sweep_alone`, and the heap's tests peak at 73 GB
-  resident there (ADR-032's notes of WS-H6.2);
-- the checks' time: whether `scripts/check.sh` and the release gate can run their steps in
-  parallel (the owner's request of 2026-11-11), and the gates' seed count, 1000 or 500.
+  resident there (ADR-032's notes of WS-H6.2).
 
 ## Open owner questions
 
@@ -159,3 +157,4 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | M9 Broader Level 0 (stage 8) | 0.3.0 | 2026-11-10 | ADR-028 | `--level0=broad` |
 | The Level 0 levers | — | 2026-11-10 | ADR-029 | a study, closed and nothing built (D81) |
 | The collector's evidence round and build (steps R0, R1P) | 0.4.0 | 2026-11-17 | ADR-030 and ADR-030A (both parked), ADR-031, ADR-032 | parallel copying alone (D93): the count-up, the heap rule and its ceiling |
+| The checks side by side (WS-K22) | unreleased | 2026-11-17 | ADR-021's WS-K22 amendment | `scripts/check.sh` in lanes, the release gate in phases, the same coverage; 1000 seeds kept (D112) |

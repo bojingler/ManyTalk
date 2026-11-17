@@ -3556,6 +3556,9 @@ lines of its log that say why (the test counts, the gates, the browser legs, the
 the quickstart's lines, the archive's size and digest); the exit status is 1 when any step failed, a
 skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage gates then run
 with `--dry-run` and write no matrix (D7.1's departure 6); everything else runs as at the gate.
+The gate's count stays 1000 seeds (the owner's decision D112, 2026-11-17): with the phases,
+500 would save about 36 min of a gate on the release machine and 45 min on the owner's
+Windows machine, and would halve the chance that a gate catches a rare flake.
 
 **The phases** (slice WS-K22, the review of the checks, R1 and R2; the owner, 2026-11-17). The
 thirteen steps keep J.1's numbers, commands, limits and files, and the summary lists them in that
