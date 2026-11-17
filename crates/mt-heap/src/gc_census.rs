@@ -88,6 +88,10 @@ use mt_core::{Format, Oop, OopKind};
 
 use crate::SharedHeap;
 
+pub mod zones;
+
+pub use zones::{GcKind, detach_worker, register_worker};
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -414,6 +418,16 @@ enum Key {
         class: u32,
         words: bool,
     },
+    /// A store by the holder's survival count and the value's (slice WS-Z1; ADR-033 D.2;
+    /// [`zones`]): initialising or not, the holder's class (`0`, `1`, `2`, `image`), whether an
+    /// open attempt labelled it at its last collection, the value's class (`imm`, `nil`, `null`,
+    /// a survival count, `image`, `ref`).
+    ZStore {
+        init: bool,
+        holder: &'static str,
+        labelled: bool,
+        value: &'static str,
+    },
 }
 
 /// What the thread is doing: the step it runs, if any.
@@ -526,11 +540,17 @@ struct Birth {
     op: u64,
     /// Allocated since the last collection.
     young: bool,
+    /// The collections it survived, at most 2 for "two or more", as stage T ages it (slice WS-Z1;
+    /// ADR-033 D.2, A.4; [`zones`]): a collection the threshold or the nursery knob placed adds
+    /// one, a requested one tenures an unlabelled survivor (2).
+    survivals: u8,
+    /// An open attempt labelled it at its last collection (ADR-033 A.4: never tenured).
+    labelled: bool,
 }
 
 /// Every object allocated in this run and still known to be live, by its address: allocations
 /// enter it, and each collection keeps exactly what it copied, at its new address, aged.
-static BIRTHS: Mutex<Option<HashMap<u64, Birth>>> = Mutex::new(None);
+static BIRTHS: Mutex<Option<HashMap<u64, Birth, zones::Mix>>> = Mutex::new(None);
 
 /// A tag classifier the authority's owner registers (`mt_interp`'s interpreter).
 type Classifier = Box<dyn Fn(u32) -> TagDomain + Send + Sync>;
@@ -598,6 +618,12 @@ fn region_of(ctx: &Ctx, tag: u32) -> Region {
 /// The kind of the heap object `oop` (a reference into the active space), and whether the
 /// running step created it.
 fn kind_of(heap: &SharedHeap, ctx: &Ctx, oop: Oop) -> (Kind, bool) {
+    let (kind, init, _) = kind_and_birth(heap, ctx, oop);
+    (kind, init)
+}
+
+/// [`kind_of`], and the object's birth record (`None`: the image's).
+fn kind_and_birth(heap: &SharedHeap, ctx: &Ctx, oop: Oop) -> (Kind, bool, Option<Birth>) {
     let region = region_of(ctx, heap.tag(oop).0);
     let birth = lock(&BIRTHS)
         .as_ref()
@@ -625,12 +651,21 @@ fn kind_of(heap: &SharedHeap, ctx: &Ctx, oop: Oop) -> (Kind, bool) {
             class,
         },
         init,
+        birth,
     )
 }
 
-/// The value's kind, for a reference other than `nil` the active space holds.
-fn value_kind(heap: &SharedHeap, ctx: &Ctx, value: Oop, class: Word) -> Option<Kind> {
-    (class == Word::Reference && heap.contains(value)).then(|| kind_of(heap, ctx, value).0)
+/// The value's kind and birth record, for a reference other than `nil` the active space holds.
+fn value_kind(
+    heap: &SharedHeap,
+    ctx: &Ctx,
+    value: Oop,
+    class: Word,
+) -> Option<(Kind, Option<Birth>)> {
+    (class == Word::Reference && heap.contains(value)).then(|| {
+        let (kind, _, birth) = kind_and_birth(heap, ctx, value);
+        (kind, birth)
+    })
 }
 
 /// A load of `value` from an oop slot of `holder` (the rule's loads).
@@ -700,27 +735,34 @@ pub fn versioned_load(heap: &SharedHeap, holder: Oop, value: Oop) {
     load(heap, holder, value, Path::Versioned);
 }
 
-/// A store of `value` over `old` into oop slot `_slot` of `holder` (the rule's stores). The slot's
+/// A store of `value` over `old` into oop slot `slot` of `holder` (the rule's stores). The slot's
 /// index is the store site's (ADR-033 B.2), for a record that names the slot of a holder of more
 /// than 256 slots (B.4; slice WS-Z1).
 #[inline(never)]
-pub(crate) fn store(
-    heap: &SharedHeap,
-    holder: Oop,
-    _slot: usize,
-    old: Oop,
-    value: Oop,
-    path: Path,
-) {
+pub(crate) fn store(heap: &SharedHeap, holder: Oop, slot: usize, old: Oop, value: Oop, path: Path) {
     let ctx = CTX.with(Cell::get);
     if ctx.in_gc {
         return;
     }
+    let holder_oop = holder;
     let holder_index = heap.class_index_of(holder).map_or(NO_CLASS, |c| c.get());
-    let (holder, init) = kind_of(heap, &ctx, holder);
+    let (holder, init, holder_birth) = kind_and_birth(heap, &ctx, holder);
     let class = Word::of(heap, value);
     let value_kind = value_kind(heap, &ctx, value, class);
+    let value_birth = value_kind.and_then(|(_, birth)| birth);
+    let value_kind = value_kind.map(|(kind, _)| kind);
     let old = Word::of(heap, old);
+    // Slice WS-Z1 (ADR-033 D.2): the store by survivals, and the records B.4 would make.
+    zones::store(
+        heap,
+        holder_oop,
+        slot,
+        init,
+        holder_birth,
+        class,
+        value_kind.is_some(),
+        value_birth,
+    );
     bump(
         Key::Store {
             path,
@@ -813,14 +855,18 @@ pub(crate) fn allocated(heap: &SharedHeap, oop: Oop, words: usize, class: mt_cor
         1,
     );
     bump(Key::Alloc { class, words: true }, words as u64);
-    lock(&BIRTHS).get_or_insert_with(HashMap::new).insert(
-        oop.raw(),
-        Birth {
-            pid: ctx.pid,
-            op: ctx.op,
-            young: true,
-        },
-    );
+    lock(&BIRTHS)
+        .get_or_insert_with(|| HashMap::with_hasher(zones::Mix::default()))
+        .insert(
+            oop.raw(),
+            Birth {
+                pid: ctx.pid,
+                op: ctx.op,
+                young: true,
+                survivals: 0,
+                labelled: false,
+            },
+        );
     bump_op(&ctx, What::Objects, 1);
     bump_op(&ctx, What::Words, words as u64);
 }
@@ -834,22 +880,18 @@ pub(crate) fn collection_begins() {
     });
 }
 
-/// The collection ends: `moves` names every object it copied, from its old address to its new.
-/// The records of the copied objects follow them, aged; every other record is dropped (its object
-/// is dead). The tags' answers are asked again.
-pub(crate) fn collection_ends(moves: &[(u64, u64)]) {
-    {
-        let mut births = lock(&BIRTHS);
-        if let Some(old) = births.take() {
-            let mut next = HashMap::with_capacity(moves.len().min(old.len()));
-            for &(from, to) in moves {
-                if let Some(b) = old.get(&from) {
-                    next.insert(to, Birth { young: false, ..*b });
-                }
-            }
-            *births = Some(next);
-        }
-    }
+/// The collection ends: `moves` names every object it copied, from its old address to its new,
+/// with its words (since slice WS-Z1); `to_base` is the to-space's base and `labelled` the word
+/// ranges of its chunks an open attempt labels. The records of the copied objects follow them,
+/// aged ([`zones`]: their survivals counted, the collection's line written); every other record is
+/// dropped (its object is dead). A copy of the count-up's scratch heap leaves them as they are
+/// ([`zones::collection_starts`]). The tags' answers are asked again.
+pub(crate) fn collection_ends(
+    moves: &[(u64, u64, u64)],
+    to_base: u64,
+    labelled: &[(usize, usize)],
+) {
+    zones::collection_ends(&mut lock(&BIRTHS), moves, to_base, labelled);
     *lock(&TAG_CACHE) = None;
     CTX.with(|c| {
         let mut ctx = c.get();
@@ -884,6 +926,7 @@ pub fn step_begins(mode: &'static str, pid: u64, own: Own) -> StepGuard {
     CTX.with(|c| c.set(ctx));
     bump(Key::Steps(mode), 1);
     bump_op(&ctx, What::Steps, 1);
+    zones::step(1);
     StepGuard(())
 }
 
@@ -909,6 +952,7 @@ pub fn step_undone() {
     }
     bump(Key::Steps(ctx.mode), u64::MAX);
     bump_op(&ctx, What::Steps, u64::MAX);
+    zones::step(-1);
 }
 
 /// Ends a step ([`step_begins`]): what the thread does next is outside any step.
@@ -1033,12 +1077,24 @@ pub fn report(label: &str) -> String {
                 name_text(&names, *class),
                 if *words { "words" } else { "objects" }
             ),
+            Key::ZStore {
+                init,
+                holder,
+                labelled,
+                value,
+            } => format!(
+                "zstore init={} holder={holder} lab={} value={value} n={n}",
+                u8::from(*init),
+                u8::from(*labelled)
+            ),
             Key::Steps(_) | Key::Op(..) => continue,
         };
         text.push_str("gc-census: ");
         text.push_str(&line);
         text.push('\n');
     }
+    // Slice WS-Z1 (ADR-033 D.2): the collections' and the intervals' lines.
+    zones::report_lines(&mut text);
     let fields: Vec<String> = What::ALL
         .iter()
         .zip(&total)

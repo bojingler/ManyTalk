@@ -600,6 +600,12 @@ impl Heap {
             Some(fixed) => fixed,
             None => shared.capacity_words().max(live * 2).min(bound),
         };
+        // ADR-033 D.2 (measuring builds `gc-log` and `gc-census`; slice WS-Z1): with the nursery
+        // knob the first collection falls B_Y words above the load's top as every later one does.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let capacity = crate::nursery::budget(0).map_or(capacity, |budget| {
+            live.saturating_add(budget.min(bound.saturating_sub(live)))
+        });
         shared.place_threshold(capacity, top.saturating_sub(live));
         shared.live.store(live, Ordering::Release);
         shared.rule.loaded(
