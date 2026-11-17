@@ -914,6 +914,9 @@ fn zoning_counts_the_stores_and_records_of_rungs_two_and_ten() {
             ("stores", 1),
             ("refstores", 1),
             ("steps", 49),
+            ("yv_i", 1),
+            ("yy_i", 1),
+            ("yv_t", 1),
             ("oy_t", 1),
             ("filt_t", 1),
         ]),
@@ -939,6 +942,9 @@ fn zoning_counts_the_stores_and_records_of_rungs_two_and_ten() {
             ("stores", 2_000),
             ("refstores", 2_000),
             ("steps", 2_000 * 71),
+            ("yv_i", 2_000),
+            ("yy_i", 2_000),
+            ("yv_t", 2_000),
             ("oy_t", 2_000),
             ("rec_t", 2_000),
             ("words_t", 4_000),
@@ -1013,6 +1019,10 @@ fn zoning_counts_the_collections_under_the_nursery_knob() {
         let stores = interval["stores"];
         assert!(stores > 20_000, "{interval:?}");
         for (k, v) in [
+            ("yv_t", stores),
+            ("yy_t", 0),
+            ("yv_i", stores),
+            ("yy_i", stores),
             ("oy_t", stores),
             ("rec_t", 1),
             ("filt_t", stores - 1),

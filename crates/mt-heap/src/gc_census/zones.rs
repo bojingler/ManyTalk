@@ -33,7 +33,10 @@
 //!   another thread since (B.4) — appends nothing and sets the overflow flag: counted apart.
 //! - **Per interval** (between two collections; an `interval` line, its `n` the collection that
 //!   ends it, `end` the last): the stores through the accessors, the initialising ones, those of a
-//!   reference, the interpreter steps; per meaning the stores of a young value into an old holder,
+//!   reference, the interpreter steps; per meaning the stores of a young reference (`yv_`) and those
+//!   of them into a young holder (`yy_`), so that with the stores B.3's three states are counted
+//!   (the value not young, the holder young, recorded); per meaning the stores of a young value
+//!   into an old holder,
 //!   the records appended and those the filter dropped, the distinct records (the remembered set's
 //!   size: holders, or holder and slot), the distinct holders, the slots a minor collection would
 //!   read (a recorded holder's slots, one for a named slot), the words appended, the buffers handed
@@ -183,6 +186,12 @@ static INIT_STORES: AtomicU64 = AtomicU64::new(0);
 static REF_STORES: AtomicU64 = AtomicU64::new(0);
 static STEPS: AtomicU64 = AtomicU64::new(0);
 
+/// Per meaning, the current interval's stores of a young reference (initialising ones among
+/// them) and, of those, the stores into a young holder: with the stores and the records, B.3's
+/// three states — the value not young, the holder young, recorded — whose costs WS-Z2 reads.
+static YOUNG_VALUE: [AtomicU64; MEANINGS] = [AtomicU64::new(0), AtomicU64::new(0)];
+static YOUNG_INTO_YOUNG: [AtomicU64; MEANINGS] = [AtomicU64::new(0), AtomicU64::new(0)];
+
 /// The intervals so far: a collection of the program's heap ends one.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
@@ -311,13 +320,18 @@ pub(super) fn store(
         },
         1,
     );
-    // An initialising store's holder was allocated in the same step: young, never recorded.
-    if init || value != Word::Reference || !contained || value_birth.is_none() {
+    if value != Word::Reference || !contained || value_birth.is_none() {
         return;
     }
     let mut slots = None;
     for m in 0..MEANINGS {
-        if !is_old(m, holder_birth) || is_old(m, value_birth) {
+        if is_old(m, value_birth) {
+            continue;
+        }
+        YOUNG_VALUE[m].fetch_add(1, Ordering::Relaxed);
+        // An initialising store's holder was allocated in the same step: young, never recorded.
+        if init || !is_old(m, holder_birth) {
+            YOUNG_INTO_YOUNG[m].fetch_add(1, Ordering::Relaxed);
             continue;
         }
         let len = *slots.get_or_insert_with(|| heap.len(holder));
@@ -405,6 +419,13 @@ fn interval_line(n: &str, reset: bool) -> String {
         take(&REF_STORES),
         take(&STEPS),
     );
+    let states = format!(
+        "yv_i={} yy_i={} yv_t={} yy_t={}",
+        take(&YOUNG_VALUE[0]),
+        take(&YOUNG_INTO_YOUNG[0]),
+        take(&YOUNG_VALUE[1]),
+        take(&YOUNG_INTO_YOUNG[1])
+    );
     let mut sets = lock(&SETS);
     let fresh = || [RemSet::fresh(), RemSet::fresh()];
     let fields = {
@@ -416,7 +437,7 @@ fn interval_line(n: &str, reset: bool) -> String {
     }
     format!(
         "gc-census: interval n={n} stores={stores} initstores={init} refstores={refs} \
-         steps={steps} {fields}"
+         steps={steps} {states} {fields}"
     )
 }
 
