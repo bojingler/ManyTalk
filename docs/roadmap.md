@@ -119,11 +119,8 @@ Recorded in the documents, each for the stream that next works there:
   selector's address (ADR-032's notes of WS-R1P.1; ADR-026 B.5's simulations compared address- and
   hash-indexed caches);
 - on macOS `calloc` zeroes a freed block it reuses in full, so a second default heap made after one
-  is dropped costs 4.1 GiB (ADR-032's notes of WS-R1P.4);
-- under `--release` two of `mt-heap`'s unit tests fail on the release machine,
-  `space::tests::spaces_hand_out_chunks_below_the_limit` and the timing-dependent
-  `count_up::tests::a_malformed_cache_runs_the_sweep_alone`, and the heap's tests peak at 73 GB
-  resident there (ADR-032's notes of WS-H6.2).
+  is dropped costs 4.1 GiB (ADR-032's notes of WS-R1P.4; WS-K21 found it behind the heap
+  tests' 73 GB, now 19 GB with the property suite's smaller heaps).
 
 ## Open owner questions
 
@@ -158,3 +155,4 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | The Level 0 levers | — | 2026-11-10 | ADR-029 | a study, closed and nothing built (D81) |
 | The collector's evidence round and build (steps R0, R1P) | 0.4.0 | 2026-11-17 | ADR-030 and ADR-030A (both parked), ADR-031, ADR-032 | parallel copying alone (D93): the count-up, the heap rule and its ceiling |
 | The checks side by side (WS-K22) | unreleased | 2026-11-17 | ADR-021's WS-K22 amendment | `scripts/check.sh` in lanes, the release gate in phases, the same coverage; 1000 seeds kept (D112) |
+| 0.4.0's leftovers in tests and comments (WS-K21) | unreleased | 2026-11-17 | ADR-028's and ADR-032's WS-K21 notes | three mt-heap tests robust under `--release`; three Level 0 tests hardened; comments cite decisions by number |
