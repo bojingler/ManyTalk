@@ -1081,3 +1081,136 @@ What this record was amended to, 2026-11-13:
 - **D.5's memory clause** (D103): a reported metric, no criterion: the integrator's reading of the
   owner's "Understood and agreed", answering the integrator's question whether D102's principle
   applies to the clause too.
+
+## Implementation notes of slice WS-Z0 (2026-11-18)
+
+**What was built** (B.8; main dff22c19, the branch `ws-z0`).
+
+- *The site*: `SharedHeap::store_site` (`mt-heap`'s `store_site.rs`), one `#[inline(always)]`
+  function whose arguments the accessors already hold in registers — the holder, its space (on
+  Windows' reservation arm the accessor's `View`), its body's word index, the slot's index, the new
+  value — and how the old word is read (`Overwritten`: a plain store's relaxed, a SeqCst store's
+  SeqCst, an exchange's the word it found), loaded only inside a body that needs it. `set_slot` and
+  `set_slot_seqcst` call it before their store, `compare_exchange_slot` after an exchange that took;
+  a failed exchange stores nothing and stays counted apart at the accessor. Its body is two blocks
+  behind features no shipped build enables: the census's store hook, moved in unchanged as a
+  commit of its own (f4f176d3, which WS-Z1 builds on; the census's unit tests and J.3's hand counts
+  pass unchanged), and `barrier-verify`'s recorder. Its rustdoc states B.1 to B.8 and what J0
+  takes (B.9).
+- *Every path* (B.1, read again on dff22c19): every mutator store into an oop slot goes through the
+  three accessors — `tm.rs`'s `write_back` (`set_slot_seqcst`) and `write_in_place` (`set_slot`)
+  among them, and `replay_undo` —; outside them the workspace writes object words only as B.1 lists:
+  the orecs through `PointerBody::slots` (`OrecAt::Inline`'s store and exchange,
+  `release_range_unchanged`), SmallIntegers; and in `mt-heap` itself an allocation's fills, headers
+  (`set_tag`, `complete_value`, `object_id`'s HAS_ID), the byte and word units, the collector's
+  stores inside a stop and the loader's relocation. **No store path outside the three accessors
+  was found**, and the test below finds none over the image suite.
+- *The range form* (B.5) as B.8 needs it now: `SharedHeap::loaded_range(first, count)`, B.5's one
+  range over the loaded words, called by the loader after its relocation; `#[inline(always)]`, a
+  no-op in every shipped build, the first interval's snapshot under `barrier-verify`. No per-holder
+  range form is built: no bulk oop store exists (the copying primitives and `replay_undo` store slot
+  by slot, which B.5 accepts), so it comes with its first user.
+- *`barrier-verify`* (`mt_heap::barrier_verify`, `manytalk`'s feature of the name), never shipped:
+  the site records every store's slot — its word in the active space, which names the holder and
+  the slot at once — into its worker's log of 2²⁰ records, a `WorkerSlot`'s, allocated at attach and
+  never grown, with B.4's one-entry filter. The log is reached through a thread-local that names the
+  heap (a number never reused) and the slot, set only in `Heap::register_idle_thread` and cleared at
+  detach; the slot records the thread that registered last, and a mismatch means no buffer. At each
+  collection the leader, before the copy, marks every record and compares every oop slot of every
+  object in the last copy's chunks (`start..top`, below its top) with the snapshot that collection
+  took at its end, the world still stopped; a slot changed without a record fails unless both words
+  are no reference; a log that lost a record fails the interval before anything is compared. A
+  failure names the interval ("the interval after collection n", "… after the image's load"), each
+  slot (up to 20: the holder's address, class index and length, the slot, both words) and their
+  number on standard error, and aborts the process, since the leader holds the world stopped; the
+  tests record failures instead. `manytalk` writes one line as the command returns: the intervals
+  verified, the slots compared, the changed ones with a record and between two non-references, the
+  largest worker log's fill, the stores with no buffer.
+- *Its unit tests* (`cargo test -p mt-heap --lib --features mt-heap/barrier-verify --
+  barrier_verify`): B.8's two seeded defects caught — a reference written straight into the word
+  and one stored through `PointerBody::slots`, each named by its slot —; an immediate over an
+  immediate through `PointerBody::slots` exempt and an immediate over a reference not; the three
+  accessors and a restoring store pass; an interval of 2²⁰ + 1 records fails and names itself, and
+  the next starts empty; B.4's test of the re-check's N1 — two handles attached on one thread, one
+  moved to another: each thread appends to its own slot's log only, a store before registration
+  and a store on a thread whose slot another thread registered since have no buffer —; a bypass
+  after an image's load caught by the loaded heap's first collection.
+- *`scripts/check.sh`*: clippy over the feature (lane L); the binary built under `nice` into
+  `target/barrier-verify` (lane I, beside lane T); in the quiet tail, after the image suite and the
+  legs under the parallel executor, the whole image suite under it with `MANYTALK_GC_STRESS=10000`,
+  under the reference executor and at 15 workers (`--workers 15`); its unit tests with the other
+  measuring builds' tests. `docs/development.md` lists it with the measuring builds and the lanes.
+
+**The text check** (B.8). The base dff22c19, f4f176d3 (the site with the census's hook) and
+3744ba8f (`barrier-verify` added; this slice's code, unchanged since), each built in `--release`
+from a `git archive` at a path of the same length in a target directory of its own: SHA-256 of
+`otool -t`'s dump, its first line (the path) left out, **985e75a7…** for all three,
+`__TEXT,__text` 3 405 756 bytes at 0x1000008c0 in each; the whole files differ (e24e1f77…,
+fcb158f2…, d798d68a…) outside the text section. So the
+default build compiles the site and the range form to nothing; G.3's guard rows were not needed.
+*Windows*: clippy for `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` with the default
+features, with `--all-features` and with `barrier-verify` alone, green. From the source, the
+reservation arm's site is empty under every shipped feature: its body is the two blocks above,
+`#[cfg(feature = "gc-census")]` and `#[cfg(feature = "barrier-verify")]`, neither a shipped feature
+on any platform, no `cfg(windows)` inside it; the arm's `View` is passed by value to an
+`#[inline(always)]` function that never reads it, as `loaded_range` takes two `usize`s it never
+reads. The first Windows gate after the merge reads its rows.
+
+**The test's minutes** (the release machine, outside a hold: untimed readings). The feature's
+binary builds in 28 s cold in its own target directory (lane I, beside lane T's about 200 s). The image suite under it,
+`MANYTALK_GC_STRESS=10000`, 1 858 tests, 1 728 passed and 130 skipped as by the default binary:
+31 s under the reference executor and 31 s at 15 workers, against 28 and 30 s for the default
+binary under the same stress (28 and 29 s without it): the suite's own time, which its tests that
+wait and time themselves set, plus about 3 s of verification a run. In `scripts/check.sh` on this
+slice's tree, under the measuring lock: the build 24 s in lane I, which ended at 66 s of the
+lanes' 268 s, so it adds nothing; the two runs 36 s and 36 s in the quiet tail, where the default
+binary's image suite took 33 and 30 s; check.sh 661 s in all. So the test adds about 72 s to
+`scripts/check.sh`'s wall time, under the 2 minutes the brief set, and stays there (D102, question
+12); B.8's estimate was one to two minutes a run. What each run verified:
+
+| Run | Intervals verified | Oop slots compared | Changed with a record | Changed, both no reference | Largest worker log | Stores with no buffer |
+|---|---|---|---|---|---|---|
+| Reference executor | 1 166 (1 without a snapshot) | 619 376 108 | 1 114 941 | 33 | 685 131 of 2²⁰ | 85 224 |
+| 15 workers | 1 142 (1 without a snapshot) | 610 362 010 | 990 682 | 36 | 469 908 of 2²⁰ | 85 224 |
+| Reference, `--gc-threads 1` (no count-up) | 1 158 (0) | 616 278 706 | 1 117 103 | 32 | 684 531 of 2²⁰ | 0 |
+| `scripts/check.sh`, reference executor | 1 167 (1) | 616 748 861 | 1 120 559 | 32 | 683 169 of 2²⁰ | 85 224 |
+| `scripts/check.sh`, 15 workers | 1 139 (1) | 604 920 769 | 1 053 795 | 25 | 675 516 of 2²⁰ | 85 224 |
+
+**Departures.**
+
+1. *A store with no buffer is recorded, not only flagged.* B.4 sets the heap's overflow flag, which
+   makes a zone's next collection full; the bypass test still has to see the store, so here it is
+   counted and recorded into the heap's own log of 2²⁰ records, appended lock-free, which the leader
+   reads with the workers' (an overflow of it fails the interval as a worker's does). Without it
+   every interval of the count-up's scratch heap, which stores through `set_slot` on a thread that
+   never registers, would be unverifiable.
+2. *A record is the slot's word in its space*, one word naming the holder and the slot; B.4's
+   zoning record (the holder, and the slot for a holder of more than 256 slots) is the zone's.
+3. *A failure aborts the process*: a panic in the leader would leave the other workers parked in the
+   stop. The tests record failures (`SharedHeap::barrier_verify_records_failures`).
+4. *Where the site runs inside an accessor*: before a plain or SeqCst store, while the old word is
+   in place (the pre-write half's, and the census's, point), after an exchange that took. B.3's
+   "after the store" is the compiled sequence's; for the interpreter the store and its records
+   complete before the worker's next safepoint, all a stop-the-world reader needs (B.4).
+5. *A heap made empty* (`Heap::new`, the count-up's scratch heap) has no snapshot before its first
+   collection, which compares nothing (the "without a snapshot" column); a session's heap starts
+   from the load's.
+
+**Findings.**
+
+1. *B.4's premise holds over the image suite*: every store of the session's heap comes from a thread
+   registered for its slot. The 85 224 stores with no buffer a run are the count-up's scratch
+   heap's (none with `--gc-threads 1`, where no count-up runs; the same number at both executors).
+   Under a zone the count-up's stores would set the overflow flag at each of its copies, which are
+   full collections anyway; Z3 should know it.
+2. *B.8's exemption is exercised*: 25 to 36 slots a run changed between two non-references without
+   passing the site, the orecs of the versioned protocol; nothing else changed unrecorded.
+3. *The log's margin is about 1.5×*: the largest interval held 685 131 records at the reference
+   executor, and at 15 workers one worker's log 469 908 in one run and 675 516 in another (the
+   stores of an interval fall to whichever worker runs them). A test that stores into more slots
+   between two collections without allocating would overflow it, and the interval would fail and
+   name itself.
+4. The census's store hook moved without a change of count (J.3's hand counts pass), and WS-Z1
+   extends its store lines on its own branch.
+5. Not in this slice (B.8's last item): `PointerBody::slots`' hardening.
+
