@@ -26,6 +26,16 @@ const BASE_B: u64 = 0x0000_7F00_0000_0000;
 const W0: WorkerId = WorkerId(0);
 const W1: WorkerId = WorkerId(1);
 
+/// The semispace reservation of the suite's own heaps — [`heap`]'s, the chunk table's test's, and
+/// the fuzz's and the restore test's loads — in words: 128 MiB, about nine times the largest
+/// graph's live words (the fuzz's million objects under `--release`, 1.8 million words at its
+/// end), where it was the default's 2 GiB (slice WS-K21). On macOS a heap made after another was
+/// dropped reuses the freed blocks, whose zeroed allocation the allocator clears in full, so every
+/// such heap of the default's made its 4 GiB resident — [`at_every_count`] makes four in turn —,
+/// and the suite peaked at 76.6 GB under cargo's 16 test threads, 9.0 GB at one. The chunk sizes
+/// are the same at either reservation (`max_words / 64` is past `CHUNK_WORDS` at both).
+const MAX_WORDS: usize = 1 << 24;
+
 fn class(i: u32) -> ClassIndex {
     ClassIndex::new(i).unwrap()
 }
@@ -78,7 +88,7 @@ fn heap(seed: u64, workers: u32) -> Heap {
     Heap::new(HeapConfig {
         base: BASE_A,
         initial_words: 1 << 16,
-        max_words: 1 << 28,
+        max_words: MAX_WORDS,
         workers,
         id_key: mix64(seed),
         copy_threads: copies(),
@@ -375,7 +385,9 @@ fn fuzz(seed: u64, total: usize, rounds: usize, gc_stress: bool) -> Fuzz {
             let image = heap
                 .save(&mut fz.roots_dyn(), &ImageMeta::default())
                 .unwrap();
-            let loaded = Heap::load(&image, BASE_B + round as u64 * 2 * SPACE_STRIDE).unwrap();
+            let loaded =
+                Heap::load_with(&image, BASE_B + round as u64 * 2 * SPACE_STRIDE, MAX_WORDS)
+                    .unwrap();
             let restored = loaded.heap;
             restored.set_gc_stress(gc_stress);
             assert_ne!(restored.base(), heap.base());
@@ -634,7 +646,7 @@ fn restore_at_a_different_base_is_identical_up_to_relocation() {
             .save(&mut fz.roots_dyn(), &ImageMeta::default())
             .unwrap();
         let with_id = fz.check(&heap);
-        let loaded = Heap::load(&image, BASE_B).unwrap();
+        let loaded = Heap::load_with(&image, BASE_B, MAX_WORDS).unwrap();
         let mut restored = loaded.heap;
         let saved_roots = std::mem::replace(&mut fz.roots, RootSet { oops: loaded.roots });
         assert_eq!(fz.check(&restored), with_id);
@@ -1182,7 +1194,7 @@ fn workers_opening_chunks_at_once_keep_the_chunk_table_sorted() {
         let mut heap = Heap::new(HeapConfig {
             base: BASE_A,
             initial_words: 1 << 22,
-            max_words: 1 << 28,
+            max_words: MAX_WORDS,
             workers: 4,
             copy_threads: copies(),
             copy_threads_at_live_words: 0,
