@@ -1161,15 +1161,20 @@ binary builds in 28 s cold in its own target directory (lane I, beside lane T's 
 `MANYTALK_GC_STRESS=10000`, 1 858 tests, 1 728 passed and 130 skipped as by the default binary:
 31 s under the reference executor and 31 s at 15 workers, against 28 and 30 s for the default
 binary under the same stress (28 and 29 s without it): the suite's own time, which its tests that
-wait and time themselves set, plus about 3 s of verification a run. So the test adds about one
-minute to `scripts/check.sh`'s wall time, the two runs in the quiet tail; B.8's estimate was one to
-two minutes a run. What each run verified:
+wait and time themselves set, plus about 3 s of verification a run. In `scripts/check.sh` on this
+slice's tree, under the measuring lock: the build 24 s in lane I, which ended at 66 s of the
+lanes' 268 s, so it adds nothing; the two runs 36 s and 36 s in the quiet tail, where the default
+binary's image suite took 33 and 30 s; check.sh 661 s in all. So the test adds about 72 s to
+`scripts/check.sh`'s wall time, under the 2 minutes the brief set, and stays there (D102, question
+12); B.8's estimate was one to two minutes a run. What each run verified:
 
 | Run | Intervals verified | Oop slots compared | Changed with a record | Changed, both no reference | Largest worker log | Stores with no buffer |
 |---|---|---|---|---|---|---|
 | Reference executor | 1 166 (1 without a snapshot) | 619 376 108 | 1 114 941 | 33 | 685 131 of 2²⁰ | 85 224 |
 | 15 workers | 1 142 (1 without a snapshot) | 610 362 010 | 990 682 | 36 | 469 908 of 2²⁰ | 85 224 |
 | Reference, `--gc-threads 1` (no count-up) | 1 158 (0) | 616 278 706 | 1 117 103 | 32 | 684 531 of 2²⁰ | 0 |
+| `scripts/check.sh`, reference executor | 1 167 (1) | 616 748 861 | 1 120 559 | 32 | 683 169 of 2²⁰ | 85 224 |
+| `scripts/check.sh`, 15 workers | 1 139 (1) | 604 920 769 | 1 053 795 | 25 | 675 516 of 2²⁰ | 85 224 |
 
 **Departures.**
 
@@ -1198,11 +1203,13 @@ two minutes a run. What each run verified:
    heap's (none with `--gc-threads 1`, where no count-up runs; the same number at both executors).
    Under a zone the count-up's stores would set the overflow flag at each of its copies, which are
    full collections anyway; Z3 should know it.
-2. *B.8's exemption is exercised*: 32 to 36 slots a run changed between two non-references without
+2. *B.8's exemption is exercised*: 25 to 36 slots a run changed between two non-references without
    passing the site, the orecs of the versioned protocol; nothing else changed unrecorded.
-3. *The log's margin is 1.5×*: the largest interval held 685 131 records at the reference executor
-   (469 908 at 15 workers, spread over the workers). A test that stores into more slots between two
-   collections without allocating would overflow it, and the interval would fail and name itself.
+3. *The log's margin is about 1.5×*: the largest interval held 685 131 records at the reference
+   executor, and at 15 workers one worker's log 469 908 in one run and 675 516 in another (the
+   stores of an interval fall to whichever worker runs them). A test that stores into more slots
+   between two collections without allocating would overflow it, and the interval would fail and
+   name itself.
 4. The census's store hook moved without a change of count (J.3's hand counts pass), and WS-Z1
    extends its store lines on its own branch.
 5. Not in this slice (B.8's last item): `PointerBody::slots`' hardening.
