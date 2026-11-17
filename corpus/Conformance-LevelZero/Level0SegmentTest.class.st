@@ -35,7 +35,8 @@ skeletons (ADR-028 N.3); WS-D9.2 filled them against the mechanism as built and 
 (N.2): the drop legs' callee (Level0Fixture's sumTo:thenDatumOf: is no candidate under ADR-022
 H.2's cost hint), a ByteBuffer for the byte leg, the lender as the storage's principal, the full
 log's counts read inside its region, and the torn-view leg's assertion (second >= first: two reads
-outside a transaction are two ordinary events)."
+outside a transaction are two ordinary events). Slice WS-K21 looks for the block creation's
+resolution after the region's first issue (Level0Case >> passesAfterTheIssueIn:)."
 Class {
 	#name : #Level0SegmentTest,
 	#superclass : #Level0Case,
@@ -619,11 +620,14 @@ Level0SegmentTest >> testABlocksCreationResolvesTheChainFirst [
 	| records passes |
 	"I.1 row 11 under broad (C.1): every CreateBlock in a segment is a barrier — creating a block
 	materialises the frame, whose temporaries a recovery could not restore —, so the chain is
-	resolved before the block exists and no frame is materialised while a chain is open."
+	resolved before the block exists and no frame is materialised while a chain is open. The
+	resolution is looked for after the region's first issue, where an abandoned slot from before
+	the region may pass #level0Resolving first (Level0Case >> passesAfterTheIssueIn:, ADR-022
+	C.7, C.8; slice WS-K21)."
 	self requireBroadLevelZero.
 	records := self deltasOf: #blockCreationAs: as: 'seg14' answering: 2.
 	passes := self passesOf: 'seg14'.
-	self assert: #level0Issued before: #level0Resolving in: passes.
+	self assert: ((self passesAfterTheIssueIn: passes) includes: #level0Resolving).
 	self assert: (self delta: #released from: (records at: 1) to: (records at: 2)) >= 1
 ]
 

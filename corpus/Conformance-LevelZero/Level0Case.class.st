@@ -40,7 +40,9 @@ operation captures the test case — and adds what speculation needs:
   reports —, while an order across processes holds the later one, as a hold keeps an attempt in
   flight; isProcessNamed:waitingOn: #level0 tells that a process waits on its own attempt.
   assertResolvedIn: looks for the resolution after the region's first issue: a slot of the
-  process from before the region may still pass #level0Resolving inside it (slice WS-K19).
+  process from before the region may still pass #level0Resolving inside it (slice WS-K19), and
+  under the parallel executor one passed just before the begin note may show just after it;
+  passesAfterTheIssueIn: answers those passes for a test's own orders (slice WS-K21).
 - Results across boundaries: a task's result is a value or a read-only Array (asReadOnlyCopy), so
   a body answers one, and a leg whose structures must stay identity objects issues its send in the
   test process itself, a watcher task acting meanwhile.
@@ -218,19 +220,30 @@ Level0Case >> assert: firstSymbol before: thenSymbol in: passes [
 ]
 
 { #category : #notes }
+Level0Case >> passesAfterTheIssueIn: passes [
+	"The region's passes after its first #level0Issued, failing unless it has one: where a test
+	looks for its attempt's resolution, never at the region's first #level0Resolving. A slot of
+	the process from before the region can still be live inside it — a later attempt that a rewind
+	before the region abandoned while a helper ran it lives until its shell is back (ADR-022 C.7,
+	C.8) —, and while it lives every barrier, and every return of a frame at or above its issuing
+	frame's index, passes #level0Resolving with nothing of the region's to resolve (slice WS-K19).
+	One passed by the begin note's own barrier can even show inside the region: under the
+	parallel executor the trace merges the passes by their clock readings, a note first on an
+	equal reading (slice WS-K21)."
+	| issued |
+	issued := passes indexOf: #level0Issued.
+	self assert: issued > 0 description: '#level0Issued in ' , passes printString.
+	^ passes copyFrom: issued + 1 to: passes size
+]
+
+{ #category : #notes }
 Level0Case >> assertResolvedIn: passes [
 	"Fail unless the region's passes show an attempt issued and then resolved — a #level0Resolving
 	after the first #level0Issued — and the resolution ended in an acceptance or a drop after the
 	issue (ADR-022 N.2). The resolution is looked for after the issue, not as the region's first
-	#level0Resolving: a slot of the process from before the region can still be live inside it — a
-	later attempt that a rewind before the region abandoned while a helper ran it lives until its
-	shell is back (C.7, C.8) —, and while it lives every barrier, and every return of a frame at
-	or above its issuing frame's index, passes #level0Resolving with nothing of the region's to
-	resolve (slice WS-K19)."
-	| issued after |
-	issued := passes indexOf: #level0Issued.
-	self assert: issued > 0 description: '#level0Issued in ' , passes printString.
-	after := passes copyFrom: issued + 1 to: passes size.
+	#level0Resolving (passesAfterTheIssueIn:, slices WS-K19 and WS-K21)."
+	| after |
+	after := self passesAfterTheIssueIn: passes.
 	self
 		assert: (after includes: #level0Resolving)
 		description: '#level0Resolving after #level0Issued in ' , passes printString.
