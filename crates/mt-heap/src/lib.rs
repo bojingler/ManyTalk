@@ -133,6 +133,9 @@ mod ids;
 mod image;
 pub mod rule;
 mod space;
+// ADR-033 B (the owner's decision D101; slice WS-Z0): the store site, a no-op in every shipped
+// build.
+mod store_site;
 pub mod weak;
 
 use std::collections::HashMap;
@@ -171,6 +174,7 @@ use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
 use crate::space::{ChunkTable, SPACE_SHIFT, Shape, Space, View};
+use crate::store_site::Overwritten;
 
 /// Whether this build compiles the serial copy as the collector's oracle (ADR-032 A.2): the
 /// measuring feature `copier-oracle` (never shipped), where `HeapConfig::copy_threads` 0 selects it
@@ -1339,16 +1343,8 @@ impl SharedHeap {
              space (stale across a collection?)"
         );
         let (space, b) = self.oop_body(oop, index);
-        // ADR-031 I.2 (measuring build `gc-census`): a store a barrier would see, with the word it
-        // overwrites.
-        #[cfg(feature = "gc-census")]
-        gc_census::store(
-            self,
-            oop,
-            Oop::from_raw(space.load(b + index)),
-            value,
-            gc_census::Path::Plain,
-        );
+        // ADR-033 B.1, B.8: the store site, a no-op in every shipped build.
+        self.store_site(oop, space, b, index, value, Overwritten::Relaxed);
         space.store(b + index, value.raw());
     }
 
@@ -1369,15 +1365,8 @@ impl SharedHeap {
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
         debug_assert!(!value.is_deferred());
         let (space, b) = self.oop_body(oop, index);
-        // ADR-031 I.2 (measuring build `gc-census`).
-        #[cfg(feature = "gc-census")]
-        gc_census::store(
-            self,
-            oop,
-            Oop::from_raw(space.words[b + index].load(Ordering::SeqCst)),
-            value,
-            gc_census::Path::SeqCst,
-        );
+        // ADR-033 B.1, B.8: the store site, a no-op in every shipped build.
+        self.store_site(oop, space, b, index, value, Overwritten::SeqCst);
         space.words[b + index].store(value.raw(), Ordering::SeqCst);
     }
 
@@ -1402,11 +1391,16 @@ impl SharedHeap {
             )
             .map(Oop::from_raw)
             .map_err(Oop::from_raw);
-        // ADR-031 I.2 (measuring build `gc-census`): a store when it took, apart when it did not.
+        // ADR-033 B.1, B.8: an exchange that took is a store, and passes the store site with the
+        // word it found.
+        if let Ok(old) = exchanged {
+            self.store_site(oop, space, b, index, new, Overwritten::Exchanged(old));
+        }
+        // ADR-031 I.2 (measuring build `gc-census`): a failed exchange stores nothing, and is
+        // counted apart.
         #[cfg(feature = "gc-census")]
-        match exchanged {
-            Ok(old) => gc_census::store(self, oop, old, new, gc_census::Path::Cas),
-            Err(_) => gc_census::cas_failed(),
+        if exchanged.is_err() {
+            gc_census::cas_failed();
         }
         exchanged
     }
