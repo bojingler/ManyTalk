@@ -2245,3 +2245,85 @@ impl Roots for Interpreter {
         self.operations.clear();
     }
 }
+
+#[cfg(test)]
+mod world_tests {
+    use super::*;
+
+    /// The world as a root holder, as `Interpreter`'s trace presents it to a collection.
+    struct Shared<'a>(&'a World);
+
+    impl Roots for Shared<'_> {
+        fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+            self.0.trace(visit, visitor);
+        }
+    }
+
+    /// A world with 64 resized objects, recorded in an order that is not their addresses'.
+    fn world() -> (World, Vec<(Oop, u32)>) {
+        let world = World::new();
+        let resized: Vec<(Oop, u32)> = (0..64u64)
+            .map(|k| {
+                (
+                    Oop::from_address(0x10_0000 + 8 * ((k * 37) % 64 + 1)),
+                    k as u32,
+                )
+            })
+            .collect();
+        {
+            let mut table = world.resized.write().unwrap();
+            for &(oop, len) in &resized {
+                table.insert(oop.raw(), len);
+            }
+        }
+        (world, resized)
+    }
+
+    fn moved(o: Oop) -> Oop {
+        if o.is_reference() {
+            Oop::from_address(o.raw() + 0x1000)
+        } else {
+            o
+        }
+    }
+
+    #[test]
+    fn the_worlds_resized_table_keeps_its_order_and_is_rebuilt_where_the_visit_rewrites() {
+        // ADR-034 A.5 (slice WS-RC0): `World` rebuilds its table keyed by oops in the rewrite visit
+        // alone, in the order it hands its keys, so the third visit hands the rewrite's mapping of
+        // the first visit's oops; the lengths follow their objects.
+        let (world, resized) = world();
+        let records = mt_heap::check_visits(&mut Shared(&world), &mut moved)
+            .expect("World keeps ADR-034 A.5's contract");
+        assert_eq!(records.mark.count(), 64);
+        assert_eq!(
+            records.mark.oops().unwrap(),
+            resized.iter().map(|&(o, _)| o).collect::<Vec<_>>(),
+            "the order of the first resize"
+        );
+        let table = world.resized.read().unwrap();
+        for &(oop, len) in &resized {
+            assert_eq!(table.get(moved(oop).raw()), Some(len));
+            assert_eq!(table.get(oop.raw()), None);
+        }
+        // A copy's one visit rebuilds as well.
+        drop(table);
+        let mut shared = Shared(&world);
+        shared.trace(Visit::Copy, &mut |o| *o = moved(*o));
+        let table = world.resized.read().unwrap();
+        assert_eq!(table.get(moved(moved(resized[0].0)).raw()), Some(0));
+    }
+
+    #[test]
+    fn a_world_that_skips_its_rebuild_in_the_rewrite_visit_is_found_by_the_third_visit() {
+        // ADR-034 E.4's seeded defect: `World`'s rebuild skipped in the rewrite visit.
+        let (world, _) = world();
+        SKIP_RESIZED_REBUILD.with(|skip| skip.set(true));
+        let found = mt_heap::check_visits(&mut Shared(&world), &mut moved);
+        SKIP_RESIZED_REBUILD.with(|skip| skip.set(false));
+        assert!(
+            matches!(found, Err(mt_heap::VisitsDiffer::Read(_))),
+            "{found:?}"
+        );
+    }
+}

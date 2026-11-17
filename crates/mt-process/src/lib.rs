@@ -1231,6 +1231,38 @@ mod tests {
     }
 
     #[test]
+    fn a_process_hands_the_same_oops_in_every_visit_of_a_compaction() {
+        // ADR-034 A.5 (slice WS-RC0): a process's roots checked against the contract by the
+        // heap's harness — the same oops in the same order in the mark and the rewrite visit, the
+        // rewrite's mapping of them in the third — and written back once; a process inside an
+        // attempt reports itself in every visit, which changes no location.
+        let r = |k: u64| Oop::from_address(0x1_0000 + 8 * k);
+        let bump = |o: Oop| {
+            if o.is_reference() {
+                Oop::from_address(o.raw() + 8)
+            } else {
+                o
+            }
+        };
+        let mut p = process();
+        p.object = r(20);
+        p.stack.extend([r(1), int(2), r(3)]);
+        method_frame(&mut p, 1, 3);
+        p.set_local(r(4), r(5));
+        p.dyn_bindings.push((r(6), int(7)));
+        p.reserved_failure = r(8);
+        p.txn = Some(AttemptId(3));
+        let records = mt_heap::check_visits(&mut p, &mut |o| bump(o))
+            .expect("a process keeps ADR-034 A.5's contract");
+        assert_eq!(records.mark, records.rewrite);
+        assert!(records.mark.count() >= 12, "{}", records.mark.count());
+        assert_eq!(p.object, r(21), "mapped once");
+        assert_eq!(&p.stack[..3], &[r(2), int(2), r(4)]);
+        assert_eq!(p.local(r(5)), Some(r(6)));
+        assert_eq!(p.reserved_failure, r(9));
+    }
+
+    #[test]
     fn frames_follow_the_receiver_slot_convention_and_generations() {
         let mut p = process();
         p.stack.extend([int(10), int(1), int(2)]);

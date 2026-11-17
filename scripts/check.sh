@@ -113,6 +113,10 @@ lane_l() {
         --features mt-heap/count-up-knobs,mt-interp/count-up-knobs,manytalk/count-up-knobs,mt-conformance/count-up-knobs \
         --quiet -- -D warnings
 
+    step "cargo clippy --features heap-verify (ADR-034 E.4's test build, never shipped; slice WS-RC0)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
+        --features mt-heap/heap-verify,manytalk/heap-verify --quiet -- -D warnings
+
     step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
     windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
     sysroot="$(rustc --print sysroot)"
@@ -230,6 +234,9 @@ cargo test -p manytalk --test gc_census --features manytalk/gc-census
 
 step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
 cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log
+
+step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
+cargo test -p mt-heap --test properties --features mt-heap/heap-verify
 
 # The integration tests above leave target/debug/manytalk built with their measuring feature (cargo
 # links the binary each test runs there); the default build again, never a census.

@@ -534,12 +534,28 @@ impl Roots for Keyed {
     }
 }
 
-/// A holder of a hash table keyed by oops rebuilt in every visit, the mark visit included — as
-/// `World` rebuilt its resized objects' table before slice WS-RC0 —: drained in the table's order
-/// and refilled, so that the order it hands its keys in need not survive a visit.
-struct Rehashed(HashMap<u64, u32, BuildHasherDefault<std::collections::hash_map::DefaultHasher>>);
+/// A holder of a hash table keyed by oops rebuilt in every visit, the mark visit included, into a
+/// fresh table of its own random seed: the order it hands its keys in does not survive a visit.
+struct Rehashed(HashMap<u64, u32>);
 
 impl Roots for Rehashed {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        let mut rebuilt = HashMap::new();
+        for (raw, len) in self.0.drain() {
+            let mut o = Oop::from_raw(raw);
+            visitor(&mut o);
+            rebuilt.insert(o.raw(), len);
+        }
+        self.0 = rebuilt;
+    }
+}
+
+/// A holder of a hash table keyed by oops rebuilt in every visit by draining and refilling the same
+/// table — as `World` rebuilt its resized objects' table before slice WS-RC0 —: the mark visit's
+/// rebuild, from the same keys, may keep the order, the rewrite's, from the moved keys, does not.
+struct Refilled(HashMap<u64, u32, BuildHasherDefault<std::collections::hash_map::DefaultHasher>>);
+
+impl Roots for Refilled {
     fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         let moved: Vec<(u64, u32)> = self
             .0
@@ -575,12 +591,44 @@ fn a_sound_holder_of_an_oop_keyed_table_rebuilds_it_in_the_rewrite_visit_alone()
 }
 
 #[test]
-#[should_panic(expected = "ADR-034 A.5")]
-fn a_root_rewritten_twice_is_caught() {
-    // E.4: the roots' records or new()'s assertion, whichever sees it first.
+#[should_panic(expected = "new()'s guard")]
+fn a_root_rewritten_twice_is_caught_by_new_s_guard() {
+    // E.4: its second mapping finds new(x) unmarked, before the records are compared.
     let (mut heap, survivors) = moving_heap(32);
     let mut holder = Faulty {
         oops: vec![survivors[0], survivors[20], survivors[31]],
+        fault: Fault::TwiceInRewrite,
+    };
+    heap.collect_by_slide_oracle(&mut [&mut holder]);
+}
+
+/// A heap of `live` surviving pairs and no garbage: nothing moves (A.4's dense prefix is the whole
+/// heap), so new(x) is x for every root.
+fn dense_heap(live: usize) -> (Heap, Vec<Oop>) {
+    let mut heap = Heap::new(HeapConfig {
+        initial_words: 1 << 16,
+        max_words: 1 << 18,
+        ..HeapConfig::default()
+    });
+    let pointers = classes(&heap).pointers;
+    let w = heap.worker();
+    let mut roots = Plain(Vec::new());
+    for _ in 0..live {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(pointers, 2))
+            .unwrap();
+        roots.0.push(o);
+    }
+    (heap, roots.0)
+}
+
+#[test]
+#[should_panic(expected = "the roots' records differ between the mark and the rewrite visit")]
+fn a_root_rewritten_twice_where_nothing_moves_is_caught_by_the_records() {
+    // E.4: where new()'s guard cannot see it — new(x) is x — the records do.
+    let (mut heap, survivors) = dense_heap(8);
+    let mut holder = Faulty {
+        oops: survivors,
         fault: Fault::TwiceInRewrite,
     };
     heap.collect_by_slide_oracle(&mut [&mut holder]);
@@ -598,12 +646,27 @@ fn a_root_skipped_in_the_rewrite_visit_is_caught_by_the_records() {
 }
 
 #[test]
-#[should_panic(expected = "ADR-034 A.5")]
-fn a_holder_rebuilding_its_oop_keyed_table_in_the_mark_visit_is_caught() {
-    // E.4: the roots' records — or, where the mark visit's rebuild kept the table's order, the
-    // third visit, since the rewrite's rebuild from the moved keys does not.
+#[should_panic(expected = "the roots' records differ between the mark and the rewrite visit")]
+fn a_holder_rebuilding_its_oop_keyed_table_in_the_mark_visit_is_caught_by_the_records() {
+    // E.4: the mark visit's rebuild hands the rewrite visit the keys in another order.
     let (mut heap, survivors) = moving_heap(64);
     let mut holder = Rehashed(
+        survivors
+            .iter()
+            .enumerate()
+            .map(|(k, o)| (o.raw(), k as u32))
+            .collect(),
+    );
+    heap.collect_by_slide_oracle(&mut [&mut holder]);
+}
+
+#[test]
+#[should_panic(expected = "the third visit differs from the rewrite's mapping of the first")]
+fn a_table_refilled_in_every_visit_as_world_did_is_caught_by_the_third_visit() {
+    // `World` before slice WS-RC0: the mark visit's refill from the same keys kept the order, so
+    // the records agree; the rewrite's refill from the moved keys changes it.
+    let (mut heap, survivors) = moving_heap(64);
+    let mut holder = Refilled(
         survivors
             .iter()
             .enumerate()
