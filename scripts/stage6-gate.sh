@@ -3,6 +3,7 @@
 # command, derived from scripts/stage5-gate.sh:
 #
 #   scripts/stage6-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--test-threads N]
+#                          [--part all|runs|judge] [--memory-token DIR]
 #
 #   --seeds N         the soaks' seeds, 1..N (default 1000, the gate and M6's exit; WS-D6.2 ran 100)
 #   --out DIR         where the image, the results files and one log per step go
@@ -14,6 +15,19 @@
 #                     by default cargo's own, unless they would ask more than three quarters of the
 #                     machine's memory (tools/machine.py test-threads: 47 on the owner's Windows
 #                     machine, whose 64 hardware threads a process sees would ask 256 of its 255 GB)
+#   --part P          all (the default): every step in the order below; runs: every step that writes
+#                     a results file or a log of its own — the builds, the image, the runs and soaks,
+#                     the Rust rows, the exit tests, the model check —; judge: the steps that read
+#                     them — the differential check, the stage plans, the matrix's sync and check,
+#                     the ingestion —, after the runs. The release gate runs the three stage gates'
+#                     runs side by side and their judging after, in order (slice WS-K22, R1); a
+#                     judge whose runs failed, or whose runs left no status (DIR/runs.status),
+#                     counts it as an earlier failed step: it fails and writes no matrix
+#   --memory-token D  a directory every step that runs cargo — the Rust rows, the exit tests, the
+#                     model check, 16 to 65 GiB resident each on the release machine — makes before
+#                     it starts and removes when it ends, waiting while another holds it (polled
+#                     every second, at most the step's limit), so that the release gate's lanes run
+#                     one such step at a time (slice WS-K22, R1)
 #
 # The steps in the order they run, numbered as ADR-020 R.6 numbers them, each under a wall-clock
 # limit so that a hang ends as a failure, with its wall time and peak resident size in the summary:
@@ -48,6 +62,8 @@ out=build/stage6-gate
 dry_run=
 build=1
 test_threads=
+part=all
+memory_token=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --seeds) seeds=${2:?--seeds needs a count}; shift 2 ;;
@@ -55,6 +71,8 @@ while [[ $# -gt 0 ]]; do
         --dry-run) dry_run=--dry-run; shift ;;
         --no-build) build=; shift ;;
         --test-threads) test_threads=${2:?--test-threads needs a count}; shift 2 ;;
+        --part) part=${2:?--part needs all, runs or judge}; shift 2 ;;
+        --memory-token) memory_token=${2:?--memory-token needs a directory}; shift 2 ;;
         -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
         *) echo "stage6-gate: unknown argument $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -67,6 +85,11 @@ if [[ -n $test_threads ]] && ! [[ $test_threads =~ ^[1-9][0-9]*$ ]]; then
     echo "stage6-gate: --test-threads needs a positive count, not $test_threads" >&2
     exit 2
 fi
+case $part in
+    all|runs|judge) ;;
+    *) echo "stage6-gate: --part takes all, runs or judge, not $part" >&2
+       exit 2 ;;
+esac
 # The platform's branches (ADR-024 C.2): uname -s, or MT_PLATFORM=windows to take the Windows
 # branch anywhere (tools/tests check its command lines on the Mac). On Windows an absolute DIR is
 # written C:/…, which MSYS hands to a native program unchanged (it rewrites /c/… only at an
@@ -91,10 +114,14 @@ if [[ -n $test_threads ]]; then
     rust_threads=(-- --test-threads "$test_threads")
 fi
 mkdir -p "$out"
-# The files of an earlier run: the Rust adapter merges into an existing results file.
-for name in results results-fi rust results-soak results-fi-soak results-interleavings; do
-    rm -f "$out/$name.json"
-done
+# The files of an earlier run: the Rust adapter merges into an existing results file. The judge
+# reads the runs' files and clears none.
+if [[ $part != judge ]]; then
+    for name in results results-fi rust results-soak results-fi-soak results-interleavings; do
+        rm -f "$out/$name.json"
+    done
+    rm -f "$out/runs.status"
+fi
 image=$out/kernel.mtimage
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
@@ -176,6 +203,50 @@ exit 124 if $timed_out;
 exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 '
 
+# record NAME VERDICT SECONDS RSS: one summary line, printed and kept.
+record() {
+    local line
+    line=$(printf '%-22s %-28s %6d s  %s' "$1" "$2" "$3" "$4")
+    summary+=("$line")
+    printf '    %s\n' "$line"
+}
+
+# The parts (--part): the judge's steps read the runs' files; every other step is the runs'.
+part_of() {
+    case $1 in
+        differential|plan-stage*|conformance-sync|statement-matrix|gate-stage*) echo judge ;;
+        *) echo runs ;;
+    esac
+}
+
+# The memory token (--memory-token): every step that runs cargo takes it (slice WS-K22, R1).
+token_held=
+uses_token() {
+    case $1 in
+        build-*|rust-rows|soak-rust|exit-tests|model-check) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+take_token() {
+    local name=$1 limit=$2 since=$SECONDS
+    until mkdir "$memory_token" 2> /dev/null; do
+        if (( SECONDS - since > limit )); then
+            return 1
+        fi
+        sleep 1
+    done
+    token_held=$memory_token
+    if (( SECONDS - since > 0 )); then
+        printf '    (%s waited %d s for the memory token)\n' "$name" $((SECONDS - since))
+    fi
+}
+release_token() {
+    if [[ -n $token_held ]]; then
+        rmdir "$token_held" 2> /dev/null || rm -rf "$token_held"
+        token_held=
+    fi
+}
+
 # run_step NAME LIMIT COMMAND...: COMMAND's output into $out/NAME.log, stopped after LIMIT seconds;
 # its wall time and, where /usr/bin/time reports it, its peak resident size go to the summary. On
 # Windows (Git Bash) tools/proctree.py runs the step as a Job Object, which holds every descendant —
@@ -184,6 +255,18 @@ exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 run_step() {
     local name=$1 limit=$2
     shift 2
+    # Another part's step runs in that part (--part); a step that runs cargo takes the memory token
+    # first, where one is given (slice WS-K22, R1).
+    if [[ ${part:-all} != all && $(part_of "$name") != "${part:-all}" ]]; then
+        return 0
+    fi
+    if [[ -n ${memory_token:-} ]] && uses_token "$name"; then
+        if ! take_token "$name" "$limit"; then
+            record "$name" "FAILED (no memory token)" 0 ""
+            failed=1
+            return 0
+        fi
+    fi
     local log=$out/$name.log
     local started=$SECONDS status rss=""
     printf '==> %s: %s\n' "$name" "$*"
@@ -211,14 +294,27 @@ run_step() {
         verdict="FAILED (exit $status$([[ $status -eq 124 ]] && echo ', time limit'))"
         failed=1
     fi
-    local line
-    line=$(printf '%-22s %-28s %6d s  %s' "$name" "$verdict" $((SECONDS - started)) "$rss")
-    summary+=("$line")
-    printf '    %s\n' "$line"
+    record "$name" "$verdict" $((SECONDS - started)) "$rss"
+    if [[ -n ${token_held:-} ]]; then release_token; fi
     grep -E '^[0-9]+ tests: |^leftover turns: |test result: |stage gate|soak gate|mode gate|plan entries match|matrix and corpus agree' "$log" \
         | sed 's/^/    /'
     return 0
 }
+
+# A part's memory token is released on every exit; the judge after the runs (--part judge) counts
+# runs that failed, or that left no status, as an earlier failed step, as a whole run would (slice
+# WS-K22, R1).
+if [[ -n $memory_token ]]; then
+    trap 'if [[ -n $token_held ]]; then release_token; fi' EXIT
+    trap 'exit 143' TERM INT
+fi
+if [[ $part == judge ]]; then
+    runs_status=$(cat "$out/runs.status" 2> /dev/null) || runs_status=
+    if [[ $runs_status != 0 ]]; then
+        printf '    (the runs failed, or left no status in %s: an earlier step failed)\n' "$out/runs.status"
+        failed=1
+    fi
+fi
 
 if [[ -n $build ]]; then
     run_step build-release 3600 cargo build --release -p manytalk
@@ -281,13 +377,21 @@ fi
 run_step gate-stage6 600 python3 tools/conformance_results.py "${results[@]}" --stage 6 \
     --require-mode reference,parallel --require-soak "$seeds" $dry_run
 
-printf '\nstage-6 gate over %s seed(s), results and logs in %s:\n' "$seeds" "$out"
+# The part's name in the summary and its verdict; the runs leave their status for the judge.
+what=
+verdict_of=
+case $part in
+    runs) what=" (the runs, --part runs)"; verdict_of="'s runs"
+          echo "$failed" > "$out/runs.status" ;;
+    judge) what=" (the judging, --part judge)" ;;
+esac
+printf '\nstage-6 gate over %s seed(s)%s, results and logs in %s:\n' "$seeds" "$what" "$out"
 printf '  %s\n' "${summary[@]}"
 # The toolchain the steps built with (ADR-024 C.2, item 7) and the Rust rows' test threads.
 printf '  toolchain: %s; test threads of the Rust rows and the exit tests: %s\n' \
     "$(rustc --version 2> /dev/null || echo 'rustc --version failed')" "$threads_shown"
 if [[ $failed -ne 0 ]]; then
-    echo "stage-6 gate FAILED"
+    echo "stage-6 gate$verdict_of FAILED"
     exit 1
 fi
-echo "stage-6 gate passed"
+echo "stage-6 gate$verdict_of passed"

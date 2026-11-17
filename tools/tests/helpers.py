@@ -38,24 +38,28 @@ GATE_STATUSES = ("planned", "passing")
 BASH = proctree.which("bash")
 
 
-def run_step_harness(script: Path, calls: str, out: Path, platform: str = "windows") -> subprocess.CompletedProcess:
+def run_step_harness(script: Path, calls: str, out: Path, platform: str = "windows",
+                     preamble: str = "") -> subprocess.CompletedProcess:
     """Runs ``calls`` — ``run_step …`` lines — against a gate script's own step runner, taken from
-    its text (its ``limit_pl``, ``redact_pl`` and ``summary_re`` strings and its ``record`` and
-    ``run_step`` functions), with ``platform`` as the script's ``$platform`` (``windows``: the
-    Windows branch on any machine, ADR-024 C.2) and ``out`` as its ``$out``, in the repository's root
-    as the scripts run; answers the run, whose standard output ends with ``failed=<0|1>``."""
+    its text (its ``limit_pl``, ``redact_pl`` and ``summary_re`` strings, its ``record`` and
+    ``run_step`` functions, and since slice WS-K22 its parts' and memory token's functions,
+    ``part_of``, ``uses_token``, ``take_token`` and ``release_token``, where it has them), with
+    ``platform`` as the script's ``$platform`` (``windows``: the Windows branch on any machine,
+    ADR-024 C.2), ``out`` as its ``$out`` and ``preamble`` before the calls (``part=runs``,
+    ``memory_token=…``), in the repository's root as the scripts run; answers the run, whose standard
+    output ends with ``failed=<0|1>``."""
     text = script.read_text(encoding="utf-8")
     parts = []
     for name in ("limit_pl", "redact_pl", "summary_re"):
         match = re.search(rf"^{name}='.*?'$", text, re.MULTILINE | re.DOTALL)
         if match:
             parts.append(match.group(0))
-    for function in ("record", "run_step"):
+    for function in ("record", "part_of", "uses_token", "take_token", "release_token", "run_step"):
         match = re.search(rf"^{function}\(\) \{{\n.*?^\}}$", text, re.MULTILINE | re.DOTALL)
         if match:
             parts.append(match.group(0))
     program = "\n".join(["set -uo pipefail", f"platform={platform}", 'out="$1"', "dry_run=", "summary=()", "failed=0",
-                         "listed=0", *parts, calls, 'printf "failed=%s\\n" "$failed"'])
+                         "listed=0", "token_held=", *parts, preamble, calls, 'printf "failed=%s\\n" "$failed"'])
     # On Windows the program travels in MSYS's quoting (proctree.args): it holds regular expressions
     # that MSYS would glob in an unquoted argument.
     return subprocess.run(proctree.args([BASH, "-c", program, "harness", out.as_posix()]), capture_output=True,
@@ -187,3 +191,70 @@ class ToolCase(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = main(argv)
         return code, out.getvalue(), err.getvalue()
+
+
+def check_stage_gate_parts(case: unittest.TestCase, script: Path, gate: str, judge_args: tuple[str, ...] = ()) -> None:
+    """The parts and the memory token of a stage gate (slice WS-K22, R1; ``judge_args`` the judge's
+    further arguments, ``{out}`` the scratch directory): ``--part`` takes ``all``,
+    ``runs`` or ``judge`` and refuses anything else, both options are documented; the judge's steps
+    are exactly the ones that read the runs' files — the differential check, the stage plans, the
+    matrix's sync and check, the ingestion —, and the steps that take the memory token exactly the
+    ones that run cargo; through the script's own step runner a step of the other part does not run,
+    a step that runs cargo waits for a held token and fails at its limit, and one that finds the
+    token free takes it and leaves it free; and a judge whose runs left no status (here: none ran)
+    counts that as an earlier failure, fails, writes no matrix and removes no results file."""
+    result = subprocess.run([BASH, str(script), "--part", "both"], capture_output=True, text=True)
+    case.assertEqual(result.returncode, 2, result.stderr)
+    case.assertIn("--part takes all, runs or judge, not both", result.stderr)
+    shown = subprocess.run([BASH, str(script), "--help"], capture_output=True, text=True).stdout
+    for flag in ("--part P", "--memory-token D", "[--part all|runs|judge] [--memory-token DIR]"):
+        case.assertIn(flag, shown)
+    text = script.read_text(encoding="utf-8")
+    steps = gate_steps(text)
+    judged = {"differential", "conformance-sync", "statement-matrix"}
+    for name, command in steps.items():
+        with case.subTest(step=name):
+            program = subprocess.run([BASH, "-c", re.search(r"^part_of\(\) \{\n.*?^\}$", text,
+                                                            re.MULTILINE | re.DOTALL).group(0)
+                                      + f'\npart_of "{name}"'], capture_output=True, text=True)
+            expected = ("judge" if name in judged or name.startswith("plan-stage") or name.startswith("gate-stage")
+                        else "runs")
+            case.assertEqual(program.stdout.strip(), expected)
+            uses = subprocess.run([BASH, "-c", re.search(r"^uses_token\(\) \{\n.*?^\}$", text,
+                                                         re.MULTILINE | re.DOTALL).group(0)
+                                   + f'\nuses_token "{name}"'], capture_output=True, text=True)
+            case.assertEqual(uses.returncode == 0, bool(re.search(r"(^|\s)cargo\s", command)), command)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        token = out / "token"
+        result = run_step_harness(script, "\n".join([
+            "run_step plan-stage9 60 python3 -c \"print('judged')\"",
+            "run_step reference 60 python3 -c \"print('ran')\"",
+            f"mkdir {token.as_posix()}",
+            "run_step rust-rows 2 python3 -c \"print('held')\"",
+            f"rmdir {token.as_posix()}",
+            "run_step exit-tests 60 python3 -c \"print('free')\"",
+        ]), out, preamble=f"part=runs\nmemory_token={token.as_posix()}")
+        case.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        case.assertFalse((out / "plan-stage9.log").exists(), "a judge's step does not run in the runs")
+        case.assertIn("ran", (out / "reference.log").read_text(encoding="utf-8"))
+        case.assertRegex(result.stdout, r"rust-rows +FAILED \(no memory token\)")
+        case.assertFalse((out / "rust-rows.log").exists())
+        case.assertIn("free", (out / "exit-tests.log").read_text(encoding="utf-8"))
+        case.assertFalse(token.exists(), "the step that took the token left it free")
+        # A judge with no runs before it.
+        before = (REPO / "conformance" / "matrix.toml").read_bytes()
+        keep = out / "judge" / "results.json"
+        keep.parent.mkdir()
+        keep.write_text("{}", encoding="utf-8")
+        result = subprocess.run(proctree.args([BASH, str(script), "--seeds", "3", "--out", (out / "judge").as_posix(),
+                                               "--no-build", "--part", "judge",
+                                               *(a.format(out=out.as_posix()) for a in judge_args)]),
+                                capture_output=True, text=True, cwd=REPO, timeout=300)
+        case.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        case.assertIn("(the runs failed, or left no status in", result.stdout)
+        case.assertIn("(the judging, --part judge)", result.stdout)
+        case.assertTrue(result.stdout.rstrip().endswith(f"{gate.replace('-gate', '').replace('stage', 'stage-')} gate FAILED"),
+                        result.stdout[-400:])
+        case.assertTrue(keep.exists(), "the judge removes no results file")
+        case.assertEqual((REPO / "conformance" / "matrix.toml").read_bytes(), before, "the judge wrote no matrix")

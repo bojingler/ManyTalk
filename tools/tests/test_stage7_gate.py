@@ -16,7 +16,7 @@ import shlex
 import subprocess
 import unittest
 
-from helpers import BASH, REPO, check_stage_gate_windows_branch
+from helpers import BASH, REPO, check_stage_gate_parts, check_stage_gate_windows_branch
 
 import matrixlib
 import stage_plan
@@ -193,6 +193,10 @@ class Stage7GateScriptTests(unittest.TestCase):
         self.assertIn('stage6_out=$(cygpath -m "$stage6_out")', text)
         self.assertIn('out=$(cygpath -m "$out")', text)
 
+
+    def test_the_parts_and_the_memory_token(self):
+        # Slice WS-K22 (R1): the release gate runs the runs side by side and the judging after.
+        check_stage_gate_parts(self, SCRIPT, "stage7-gate", ("--skip-stage6", "--stage6-out", "{out}/stage6"))
 
 if __name__ == "__main__":
     unittest.main()
