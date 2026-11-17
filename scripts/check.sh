@@ -46,8 +46,9 @@ cargo test --workspace --no-run --message-format=json-render-diagnostics > "$che
 
 step "cargo build --release -p manytalk (the image suite's binary, WS-K14), export.rs's test in release (C2)"
 cargo build --release -p manytalk
-# export.rs's export of ToolSession takes about 460 s on the debug binary and seconds on this one;
-# its test is ignored under debug assertions and runs here, with the file's other tests again.
+# export.rs's export of ToolSession takes about 460 s on the debug binary and seconds on this one:
+# its test, ignored under debug assertions, is compiled here in --release with the file's other
+# tests and runs in lane T beside the debug binaries.
 cargo test --release -p manytalk --test export --no-run --message-format=json-render-diagnostics \
     >> "$check_dir/test-messages.json"
 
