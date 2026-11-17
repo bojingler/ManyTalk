@@ -7,6 +7,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- The documents' history moved out of the way (the owner, 2026-11-17): this file's entries before
+  0.4.0 are compressed, each release's tag holding its full entry; `docs/roadmap.md` now states
+  where things stand and what comes next, the decision log D1 onward is `docs/decisions.md`, and
+  the ManyTalk-native corpus table is in `corpus/README.md` (slice WS-K20).
+
 ### Fixed
 
 - `Level0Case>>assertResolvedIn:`, the check of `Level0OperandTest`'s and the barrier rows' order,
