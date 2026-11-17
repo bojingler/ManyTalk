@@ -16,7 +16,7 @@
 #                     machine's memory (tools/machine.py test-threads: 47 on the owner's Windows
 #                     machine, whose 64 hardware threads a process sees would ask 256 of its 255 GB)
 #   --part P          all (the default): every step in the order below; runs: every step that writes
-#                     a results file or a log of its own — the builds, the image, the runs and soaks,
+#                     a results file or a log of its own — the builds, the image, the runs, soaks,
 #                     the Rust rows, the exit tests, the model check —; judge: the steps that read
 #                     them — the differential check, the stage plans, the matrix's sync and check,
 #                     the ingestion —, after the runs. The release gate runs the three stage gates'
@@ -24,7 +24,7 @@
 #                     judge whose runs failed, or whose runs left no status (DIR/runs.status),
 #                     counts it as an earlier failed step: it fails and writes no matrix
 #   --memory-token D  a directory every step that runs cargo — the Rust rows, the exit tests, the
-#                     model check, 16 to 65 GiB resident each on the release machine — makes before
+#                     model check, 16 to 64 GiB resident each on the release machine — makes before
 #                     it starts and removes when it ends, waiting while another holds it (polled
 #                     every second, at most the step's limit), so that the release gate's lanes run
 #                     one such step at a time (slice WS-K22, R1)

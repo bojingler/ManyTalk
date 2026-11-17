@@ -37,7 +37,7 @@
 #   B. four lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
 #      step that writes a results file or a log, each stage's in its order) and step 1d; every step
 #      among them that runs cargo — the Rust rows, the exit tests, the model checks, the heap's
-#      tests: 16 to 73 GiB resident each on the release machine — holds the memory token, a
+#      tests: 16 to 71 GiB resident each on the release machine — holds the memory token, a
 #      directory DIR/memory-token that one step at a time makes, so that no two run at once;
 #   C. the judging in order: the stage-6, stage-7 and stage-8 gates' differential checks, stage
 #      plans, matrix checks and ingestion over their runs' files (--part judge), then 3's matrix;
@@ -469,8 +469,8 @@ STEP_ORDER=(0 1 1b 1c 1d 2 3 4 5 6 7 8 9)
 
 # The memory token (slice WS-K22, R1): one step at a time among those that run cargo beside the
 # stage gates' runs — the stage gates' Rust rows, exit tests and model checks (their
-# --memory-token), and step 1d's heap tests. On the release machine those take 16 to 73 GiB
-# resident each (the 0.4.0 gate: the exit tests 63 to 65 GiB, the heap's tests 73 GiB), of which two
+# --memory-token), and step 1d's heap tests. On the release machine those take 16 to 71 GiB
+# resident each (the 0.4.0 gate: the exit tests 61 to 64 GiB, the heap's tests 71 GiB), of which two
 # do not fit in three quarters of its 128 GiB; on the owner's Windows machine D52's rule gives the
 # exit tests 47 test threads of about 4 GB each, so one at a time there too. The lanes' other steps
 # take under 1.5 GiB each. The token is a directory, made by its holder and removed after.

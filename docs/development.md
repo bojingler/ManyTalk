@@ -138,7 +138,7 @@ and pass criteria as when they ran one after another.
   assertions and runs in the release test profile; its other exports run in both.
 - **The release gate's lanes**: the three stage gates' runs (`--part runs`) and step 1d side by
   side; every step among them that runs cargo — the Rust rows, the exit tests, the model checks, the
-  heap's tests, 16 to 73 GiB each on the release machine — holds the memory token
+  heap's tests, 16 to 71 GiB each on the release machine — holds the memory token
   `DIR/memory-token`, a directory one step at a time makes and removes. The judging
   (`--part judge`: the differential checks, the stage plans, the matrix's checks, the ingestion)
   follows in the stage gates' order, so the matrix is written as before; a judge whose runs failed

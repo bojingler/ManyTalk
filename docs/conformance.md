@@ -3572,7 +3572,7 @@ whose documents a run over 1000 seeds has just brought up to date; **E** with `-
 `DIR/1-stage6-runs.log` and `DIR/1-stage6-judge.log` beside the stage directories, whose files and
 logs are what a whole stage gate writes. **The memory token**: every step of phase B that runs
 cargo — the Rust rows, the exit tests and the model checks of the stage gates, step 1d's heap
-tests: 16 to 73 GiB resident each on the release machine, where two do not fit in three quarters
+tests: 16 to 71 GiB resident each on the release machine, where two do not fit in three quarters
 of its memory — makes the directory `DIR/memory-token` before it starts and removes it when it ends,
 waiting while another holds it; the lanes' other steps take under 1.5 GiB each. A judge whose runs
 failed, or left no status (`runs.status` in the stage's directory), counts it as an earlier failed
