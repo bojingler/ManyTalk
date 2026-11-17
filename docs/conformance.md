@@ -3601,6 +3601,22 @@ tests, outcomes and seeds and, under the reference executor, the same orders and
 reference run, differs between serial gates as well (55 against 56 at 0.4.0's), and the test
 passed in all.
 
+**The rehearsal on the owner's Windows machine** (the integrator, 2026-11-17, 22:18 to 23:51, the
+same two commits, `--seeds 20`, each gate in a fresh clone, one after the other; the background not
+sampled). One after another: 3 797 s, every step passed but step 5 (the baseline's commit,
+"re-measure"), the stage gates 609, 276 and 480 s, step 7 1 223 s. In phases: 1 695 s with the same
+verdicts, the stage gates' runs 734, 707 and 738 s side by side (the stage-7 and stage-8 gates'
+exit tests waiting 393 and 191 s for the memory token), their judging 3 to 4 s, step 7 491 s. Every
+stage gate ran the same steps with the same verdicts (18, 23 and 26), and 26 of the 29 results files
+hold the same tests, outcomes, seeds, orders and checkpoints. In the other three, the reference
+runs of the stage-6 gate, the stage-7 gate's Level 0 and the stage-8 gate's broad Level 0, every
+test passed with the same seeds, and the checkpoints of four tests differ: `PackageManagerTest`'s
+two `testTwoProcesses…NeverInterleaveInTheManager`,
+`TransactionTest>>testACodeChangeRetriesTheTransactionAtItsNextSend` and
+`TransactionTest>>testTheTranscriptDefersToTheCommit`. The first three's checkpoints differ between
+0.4.0's serial gates on that machine as well; the fourth's had not differed before (104 in the four
+serial gates, 102 in the phased one, under broad Level 0), and it passed.
+
 **The browser legs come first** (ADR-029 K row 8; ADR-028 "Verification at the release"): step 4's
 legs run in no gate before the release gate, so a slice that changes what a leg relies on is found
 only there, hours into a gate. The integrator runs step 4's legs, its command below, on the release
