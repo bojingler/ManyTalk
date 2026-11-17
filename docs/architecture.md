@@ -334,6 +334,14 @@ owner's decisions D99 and D102; the engine plan's rows RZ and RC).*
   region 0).
 - *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
   identity-hash stream and ID block.
+- *The store site* (ADR-033 B; the owner's decision D101; slice WS-Z0). Every store of an oop slot
+  passes one function, `SharedHeap::store_site`, which the three physical stores call — `set_slot`,
+  `set_slot_seqcst` and a `compare_exchange_slot` that takes —, and through them the interpreter's,
+  the primitives', the shared protocol's, a commit's and a rollback's stores. It is the contract
+  a young zone's check and a concurrent marker's half would fill and the JIT takes (B.9), shipped
+  as a no-op: its body is behind features no shipped build enables (the census's store hook, and
+  `barrier-verify`, the test in `scripts/check.sh` that no store bypasses it), so the shipped
+  machine code is the same as before it.
 - *Rounds.* An allocation that finds the space above the threshold leads a round of the
   safepoint handshake (`mt_heap::handshake`). The leader sets every other worker's attention
   word and waits until each slot is `PARKED` (or takes an `IDLE` slot to `HELD`). It then copies

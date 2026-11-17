@@ -10,11 +10,13 @@
 #      T, the test binaries through tools/test_binaries.py, as many at once as three quarters of
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
 #      under nice; P, the Python checks; I, `lint corpus` and Conformance-LevelZero under the
-#      reference executor, deterministic per seed whatever runs beside them;
+#      reference executor, deterministic per seed whatever runs beside them, then the barrier-verify
+#      binary built under nice into target/barrier-verify (slice WS-Z0);
 #   3. the quiet tail, one after another: the test binaries whose tests time themselves, each
-#      alone, the image suite and the legs under the parallel executor, then the measuring builds'
-#      tests, which relink target/debug/manytalk (the lanes' integration tests and legs run that
-#      binary, so nothing relinks it before they end), and the default build again;
+#      alone, the image suite and the legs under the parallel executor, the image suite under
+#      barrier-verify (ADR-033 B.8), then the measuring builds' tests, which relink
+#      target/debug/manytalk (the lanes' integration tests and legs run that binary, so nothing
+#      relinks it before they end), and the default build again;
 #   4. the verdict: every lane's and step's outcome; `all gates passed` only when every one passed.
 # Each step opens with its start time and closes with its wall time (C5).
 set -euo pipefail
@@ -113,6 +115,10 @@ lane_l() {
         --features mt-heap/count-up-knobs,mt-interp/count-up-knobs,manytalk/count-up-knobs,mt-conformance/count-up-knobs \
         --quiet -- -D warnings
 
+    step "cargo clippy --features barrier-verify (ADR-033 B.8's test build, never shipped)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
+        --features mt-heap/barrier-verify,manytalk/barrier-verify --quiet -- -D warnings
+
     step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
     windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
     sysroot="$(rustc --print sysroot)"
@@ -162,6 +168,16 @@ lane_i() {
     step "Conformance-LevelZero under --level0=broad, the reference executor (ADR-028 N.5; slice WS-D9.1)"
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad \
         --filter Conformance-LevelZero
+
+    # The quiet tail's barrier-verify binary, in a target directory of its own (no lock shared
+    # with the lanes' cargo runs), under nice as lane L's builds are.
+    local low=()
+    if command -v nice > /dev/null 2>&1; then
+        low=(nice)
+    fi
+    step "cargo build --release --features barrier-verify into target/barrier-verify (ADR-033 B.8's test build, never shipped)"
+    CARGO_TARGET_DIR=target/barrier-verify ${low[@]+"${low[@]}"} cargo build --release -p manytalk \
+        --features manytalk/barrier-verify --quiet
 
     step "lane I done"
 }
@@ -217,6 +233,17 @@ step "Conformance-LevelZero under --level0=broad, the parallel executor (ADR-028
 step "the whole image suite, the parallel executor, on the release binary (WS-K14)"
 ./target/release/manytalk test --image target/check-level0/kernel.mtimage --parallel
 
+# ADR-033 B.8 (slice WS-Z0; the owner's decisions D101, D102 question 12): no store bypasses the
+# store site. Every collection compares the oop slots the last one left with its snapshot and
+# aborts on a change the site did not record; the binary reports what it verified as it returns.
+step "the image suite under barrier-verify, the reference executor, MANYTALK_GC_STRESS=10000 (ADR-033 B.8)"
+MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+    --image target/check-level0/kernel.mtimage
+
+step "the image suite under barrier-verify, 15 workers, MANYTALK_GC_STRESS=10000 (ADR-033 B.8)"
+MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+    --image target/check-level0/kernel.mtimage --workers 15
+
 step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
 cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
 cargo test -p manytalk --test level0_bound --features manytalk/level0-bound
@@ -230,6 +257,9 @@ cargo test -p manytalk --test gc_census --features manytalk/gc-census
 
 step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
 cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log
+
+step "cargo test --features barrier-verify (B.8's seeded defects, the overflow, B.4's thread test)"
+cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrier_verify
 
 # The integration tests above leave target/debug/manytalk built with their measuring feature (cargo
 # links the binary each test runs there); the default build again, never a census.
