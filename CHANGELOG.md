@@ -6,6 +6,14 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Level0Case>>assertResolvedIn:`, the check of `Level0OperandTest`'s and the barrier rows' order,
+  looks for the resolution after the region's first issue: under `--level0=broad` an attempt a rewind
+  abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which
+  failed `testAReturnIsResolvedFirst` one seed in 1000 in 0.4.0's Windows gate (2 in 20 000 under
+  load; 3 at 0.3.0). The runtime is unchanged (slice WS-K19; the owner's decision D111).
+
 ## [0.4.0] - 2026-11-17
 
 ManyTalk 0.4 (ADR-032's build, the engine plan's step R1P): the parallel copying collector — one
