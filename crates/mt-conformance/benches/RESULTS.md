@@ -38242,6 +38242,157 @@ reshuffle 9.99×, 8.63× and 4.93× beside them, reported and never checked. Wit
 the release machine after the holds, under the lock: the same verdict, the gate's rerun of
 `family_costs --runs 3 --only scaling` reading 9.85×, 8.71×, 5.54×, each passing.
 
+## One attempt's large graph: batch claims on the release machine (ADR-032 A.4, G.2, G.3; WS-R1P.10)
+
+0.4.0's known limit, G.2's `shapes` row (WS-P9.1 above): one attempt's graph of 128 MiB (933 pages
+of 1 000 16-slot Arrays, about 148 MiB live with the image) collected while its attempt is open
+paused 65 ms at one copy thread and 381 ms at 15. Slice WS-R1P.10 found the cause, every labelled
+object placed by a compare-and-swap of its label's one shared chunk word, and fixed it with batch
+claims (ADR-032 A.4 as amended; its notes of WS-R1P.10). This section reads the build before and
+after the fix, in the same holds, at one layout (L0), and G.3's attempt rows at two (ADR-028 L.3).
+
+**The builds**, each from a `git archive` of its commit in a target directory of its own, with its
+own bench and image:
+
+| | before: main 163d7565 (0.4.0's code) | after: 078330a2 (batch claims) |
+|---|---|---|
+| `manytalk` | e8ec3609… (0.4.0's) | e24e1f77… |
+| `manytalk --features gc-log` | 1be5f7a9… | 5d427d94… |
+| `gc_costs` | 50c5f416… | 132696b8… |
+| `kernel.mtimage` (each binary's own) | e6e34639… | e6e34639…, byte for byte the same |
+| G.3 at L0 / L1 (`-C metadata=placement-1`) | e8ec3609… / c6b24a36… | e24e1f77… / e4f7792a… |
+
+Seed 1 moves `step::<Plain>` from page offset 14 628 to 14 632 in both commits
+(`tools/platform_study.py seed`), and the after build keeps it where the before build has it.
+
+**The holds** (the quiet-window protocol, WS-P9.2's driver `xhold.py` inside the slice's wrapper:
+the lock and `HOLD` for the whole hold, 60 s of readings below the start's limit before the lock and
+again under it, the floor of ten readings with its median below that limit, a settle guard before
+each run, every run's background recorded; the benches' runs read at 5 % or more marked and kept):
+
+| hold | what | lock | quiet start | runs; marked |
+|---|---|---|---|---|
+| H1 (void) | the four "one attempt" invocations | 16:19:58 to 16:32:45 | 8 % (relaxed) | 2 of 4 run, then two settle guards at 10.2 and 19.5 %: void, set aside |
+| H1 | the same, ABBA: before (gc-log), after (gc-log), after, before | 16:56:49 to 17:15:25 | 8 % (relaxed) | 4 of 4; 81 of 120 runs read at 5 % or more, marked, kept |
+| H2 (no start) | heap rows, the attempts shape, G.3 | none | 5 % | none: no 60 s below 5 % in 45 minutes |
+| H2 | ten `heap` invocations (B, A, A, B, B, A, A, B, B, A), the attempts shape before and after, G.3 | 19:32:34 to 19:58:06 | 8 % (relaxed) | 13 of 13, floor 3.78 %; inside the benches 1 of 10 heap invocations, 20 of 60 attempts runs and 4 of 12 G.3 runs read at 5 % or more, marked, kept |
+
+**The owner's rule for this slice's holds** (2026-11-17): a hold starts after 60 s below 8 %, every
+run's background is recorded, and a run read at 5 % or more is marked with its reading and kept, not
+repeated (`gc_costs --tries 1`; G.3's `platform_study.py` with `--quiet-limit 8 --tries 1`). H1
+started so ("Split: relax H1 only") after two pre-waits of 45 and 7 minutes found no 60 s below 5 %
+(Spotlight's indexing, at about one core). H2 kept 5 % at first; its pre-wait found no start in 45
+minutes (18:31 to 19:16, 13 spans begun at 2.7 to 4.4 %, each broken at its next reading, 5.2 to
+9.3 %), and the owner relaxed H2's start as H1's ("Relax like H1"): after its restart the machine
+idled at 3 to 7 %, `fileproviderd` at about one core. In the kept H1 `mediaanalysisd` took about
+three cores (24 %) for the whole of the first after invocation; its numbers agree with the second
+after invocation's (read at 5.5 % or less) within 2 %. In H2 the driver read 5.1 to 10.1 % between
+runs, the `heap` bench 2.8 to 6.8 % at its section's start and end.
+
+**The commands** (each binary with its own bench, image and gc-log build):
+
+```
+<gc_costs> --only shapes --shapes "one attempt" --manytalk <manytalk> --image <image> \
+    --tries 1 [--manytalk-log <gc-log>]           # H1: before, after (with gc-log), after, before
+<gc_costs> --only heap --sizes 128,512,1024 --runs 1 --manytalk <manytalk> --image <image> \
+    --tries 1                                     # H2: ten runs, before and after alternating
+<gc_costs> --only shapes --shapes attempts --manytalk <manytalk> --image <image> \
+    --manytalk-log <gc-log> --tries 1             # H2: before, after
+tools/platform_study.py run lever-heap --seed 1 --build base=163d7565 --build heap=078330a2 \
+    --only G.tx_costs --no-build --quiet-limit 8 --tries 1
+                                                  # H2: G.3's attempt rows at L0 and L1
+```
+
+**`shapes`: one attempt's graph** (H1; the timed runs' requested collections, five a run, three
+runs an invocation, two invocations a build: 30 pauses a cell; ms):
+
+| shape | copy threads | before, ms | after, ms | after over before |
+|---|---|---|---|---:|
+| one attempt's graph, committed | 1 threads | 50.07 (48.82 to 52.86; 5 % and 95 % 49.20, 51.21; n 30) | 50.73 (49.59 to 52.43; 5 % and 95 % 49.74, 52.08; n 30) | 1.013 |
+| one attempt's graph, committed | 4 threads | 12.91 (12.66 to 16.00; 5 % and 95 % 12.68, 13.11; n 30) | 13.02 (12.82 to 13.37; 5 % and 95 % 12.84, 13.31; n 30) | 1.008 |
+| one attempt's graph, committed | 8 threads | 6.94 (6.84 to 7.50; 5 % and 95 % 6.85, 7.19; n 30) | 7.02 (6.86 to 7.47; 5 % and 95 % 6.90, 7.13; n 30) | 1.011 |
+| one attempt's graph, committed | 15 threads | 5.48 (4.95 to 18.43; 5 % and 95 % 5.08, 10.05; n 30) | 5.21 (4.93 to 5.70; 5 % and 95 % 4.98, 5.42; n 30) | 0.952 |
+| one attempt's graph, committed | the count-up's choice | 6.19 (5.08 to 13.00; 5 % and 95 % 5.14, 12.91; n 30) | 6.57 (5.14 to 7.20; 5 % and 95 % 5.22, 7.05; n 30) | 1.061 |
+| one attempt's graph, inside | 1 threads | 64.72 (63.33 to 65.72; 5 % and 95 % 63.49, 65.59; n 30) | 65.91 (64.48 to 66.71; 5 % and 95 % 64.89, 66.58; n 30) | 1.018 |
+| one attempt's graph, inside | 4 threads | 85.81 (82.00 to 92.44; 5 % and 95 % 82.94, 89.49; n 30) | 13.61 (13.45 to 13.96; 5 % and 95 % 13.47, 13.93; n 30) | 0.159 |
+| one attempt's graph, inside | 8 threads | 156.88 (149.68 to 165.72; 5 % and 95 % 152.00, 163.60; n 30) | 7.37 (7.18 to 7.71; 5 % and 95 % 7.23, 7.67; n 30) | 0.047 |
+| one attempt's graph, inside | 15 threads | 375.03 (361.46 to 384.56; 5 % and 95 % 365.53, 382.71; n 30) | 5.19 (5.04 to 7.71; 5 % and 95 % 5.07, 6.81; n 30) | 0.014 |
+| one attempt's graph, inside | the count-up's choice | 266.36 (154.30 to 392.46; 5 % and 95 % 154.95, 384.56; n 30) | 7.21 (5.06 to 7.56; 5 % and 95 % 5.08, 7.51; n 30) | 0.027 |
+
+Inside its attempt the graph now pauses less the more threads copy it, as the committed graph
+does: 13.6 ms at 4 threads, 7.4 at 8 and 5.2 at 15, where 0.4.0 took 85.8, 156.9 and 375.0 ms. The
+committed graph moved by −4.8 to +6.1 % (the count-up's choice, whose spread is wide in both
+builds), at fixed counts by −4.8 to +1.3 %.
+
+**`heap`: the committed path** (H2; G.2's `heap` row at rung 10's sizes; each invocation's runtime's
+pause per collection, ten invocations, five a build; ms):
+
+| graph, MB | workers | before: pause per collection, ms | after | after over before |
+|---:|---|---|---|---:|
+| 128.1 | 1 worker | 6.92 (6.88 to 7.05; 5 % and 95 % 6.88, 7.03; n 5) | 7.01 (6.91 to 7.06; 5 % and 95 % 6.92, 7.05; n 5) | 1.013 |
+| 128.1 | 4 workers | 6.92 (6.90 to 7.01; 5 % and 95 % 6.90, 7.01; n 5) | 7.00 (6.98 to 7.05; 5 % and 95 % 6.98, 7.04; n 5) | 1.012 |
+| 128.1 | 15 workers | 7.12 (7.10 to 7.21; 5 % and 95 % 7.10, 7.20; n 5) | 7.10 (5.30 to 7.22; 5 % and 95 % 5.65, 7.22; n 5) | 0.997 |
+| 512.1 | 1 worker | 25.32 (25.23 to 25.43; 5 % and 95 % 25.24, 25.42; n 5) | 25.60 (25.46 to 25.66; 5 % and 95 % 25.47, 25.65; n 5) | 1.011 |
+| 512.1 | 4 workers | 25.42 (25.20 to 25.84; 5 % and 95 % 25.23, 25.76; n 5) | 25.48 (25.44 to 25.66; 5 % and 95 % 25.44, 25.64; n 5) | 1.002 |
+| 512.1 | 15 workers | 25.72 (18.56 to 26.39; 5 % and 95 % 19.97, 26.30; n 5) | 25.92 (18.35 to 26.30; 5 % and 95 % 19.83, 26.23; n 5) | 1.008 |
+| 1024.1 | 1 worker | 49.97 (49.60 to 50.59; 5 % and 95 % 49.66, 50.47; n 5) | 50.02 (49.75 to 50.49; 5 % and 95 % 49.76, 50.47; n 5) | 1.001 |
+| 1024.1 | 4 workers | 50.02 (49.59 to 50.96; 5 % and 95 % 49.62, 50.90; n 5) | 50.41 (50.15 to 50.62; 5 % and 95 % 50.19, 50.58; n 5) | 1.008 |
+| 1024.1 | 15 workers | 50.41 (50.15 to 51.19; 5 % and 95 % 50.16, 51.05; n 5) | 50.37 (33.48 to 51.75; 5 % and 95 % 36.80, 51.53; n 5) | 0.999 |
+
+The committed path has not moved: after over before 0.997 to 1.013 in every cell. The low ends at
+15 workers are single invocations in both builds.
+
+**`shapes`: a thousand open attempts** (H2; each a hundred 16-slot Arrays, against the same
+committed; three runs of five requested collections an invocation, one invocation a build: 15
+pauses a cell; ms):
+
+| shape | copy threads | before, ms | after, ms | after over before |
+|---|---|---|---|---:|
+| attempts open | 1 threads | 13.54 (13.11 to 15.64; 5 % and 95 % 13.16, 15.37; n 15) | 13.82 (13.53 to 17.16; 5 % and 95 % 13.59, 16.94; n 15) | 1.020 |
+| attempts open | 4 threads | 4.25 (4.17 to 5.00; 5 % and 95 % 4.18, 4.96; n 15) | 3.59 (3.44 to 4.25; 5 % and 95 % 3.47, 4.23; n 15) | 0.845 |
+| attempts open | 8 threads | 2.78 (2.70 to 3.50; 5 % and 95 % 2.70, 3.48; n 15) | 2.37 (2.25 to 3.17; 5 % and 95 % 2.25, 3.14; n 15) | 0.852 |
+| attempts open | 15 threads | 2.48 (2.32 to 3.63; 5 % and 95 % 2.35, 3.44; n 15) | 2.27 (2.12 to 3.38; 5 % and 95 % 2.14, 3.37; n 15) | 0.915 |
+| attempts open | the count-up's choice | 2.85 (2.65 to 3.60; 5 % and 95 % 2.68, 3.47; n 15) | 2.41 (2.22 to 4.46; 5 % and 95 % 2.24, 4.00; n 15) | 0.843 |
+| attempts' control: committed | 1 threads | 8.89 (8.77 to 10.24; 5 % and 95 % 8.77, 9.93; n 15) | 9.02 (8.79 to 9.98; 5 % and 95 % 8.86, 9.93; n 15) | 1.014 |
+| attempts' control: committed | 4 threads | 2.61 (2.52 to 3.09; 5 % and 95 % 2.53, 3.08; n 15) | 2.65 (2.53 to 3.31; 5 % and 95 % 2.53, 3.21; n 15) | 1.013 |
+| attempts' control: committed | 8 threads | 1.62 (1.50 to 2.27; 5 % and 95 % 1.51, 2.21; n 15) | 1.58 (1.52 to 2.53; 5 % and 95 % 1.53, 2.41; n 15) | 0.974 |
+| attempts' control: committed | 15 threads | 1.41 (1.24 to 2.53; 5 % and 95 % 1.29, 2.52; n 15) | 1.46 (1.35 to 2.52; 5 % and 95 % 1.35, 2.42; n 15) | 1.035 |
+| attempts' control: committed | the count-up's choice | 1.57 (1.33 to 2.41; 5 % and 95 % 1.35, 2.40; n 15) | 1.52 (1.33 to 2.44; 5 % and 95 % 1.34, 2.40; n 15) | 0.970 |
+
+With helpers the open attempts now pause 8 to 16 % less (4.25 to 3.59 ms at 4 threads, 2.48 to
+2.27 at 15): each of their objects, too, took a compare-and-swap of its label's word before the
+fix. Their committed control moved by −3.0 to +3.5 %.
+
+**A finding: one thread inside an open attempt, about 2 % longer.** At one copy thread the
+attempts read 2.0 % longer after the fix (13.54 against 13.82 ms), as one attempt's graph does in
+H1 (1.8 %: 64.72 against 65.91 ms, in both rounds: 64.37 and 65.70, 64.74 and 66.01). The committed
+rows at one copy thread read 1.3 and 1.4 % longer. One thread places each object by itself as
+before; `fwd`'s machine code is not 0.4.0's even with 0.4.0's `label_target` restored (883
+normalized lines against 876, 321 of them different), since `Lane` and `Job` gained fields. After
+that one bounded look, as in D75, it is reported as measured and not hunted further (the owner's
+rule of 2026-11-08 on transient layout costs).
+
+**G.3: the attempts' mutator time** (H2; `tx_costs --only plain,rollback` through
+`platform_study.py`, three rounds of each build at L0 and L1; ρ₀ and ρ₁ the after build's median
+over the before build's at L0 and at L1, σ the larger of the layouts' swing and the runs' relative
+range, ADR-026 B.6; the ns-per-operation rows repeat the ms rows' ratios):
+
+| row | ρ₀ | ρ₁ | σ |
+|---|---:|---:|---:|
+| an empty transaction (entry checkpoint, mode switches, read-only commit), inside | 1.013 | 0.987 | 0.049 |
+| the same, outside | 1.000 | 1.021 | 0.043 |
+| owned read (no instrumentation), inside | 1.007 | 1.002 | 0.044 |
+| the same, outside | 0.981 | 0.998 | 0.031 |
+| owned write, first in the attempt (undo-logged), inside | 1.000 | 1.005 | 0.020 |
+| the same, outside | 0.984 | 1.019 | 0.032 |
+| owned write, repeated (the undo filter's hit), inside | 1.006 | 1.000 | 0.028 |
+| the same, outside | 0.991 | 1.002 | 0.044 |
+| the Plain path, median | 0.996 | 0.992 | 0.011 |
+
+No row reads above 1 + σ at either layout: the attempts' mutator time has not moved, as expected of
+a change in the copy alone. The G.3 bench binaries' SHA-256: before 4024acc2… (L0) and fdff327f…
+(L1), after 9d70ea3b… (L0) and 785e7e55… (L1).
+
 ## Commands
 
 ```

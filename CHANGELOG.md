@@ -40,6 +40,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the resolution after the region's first issue (`Level0Case>>passesAfterTheIssueIn:`; ADR-022
   C.7, C.8), and `withoutLevelZeroDo:`'s test takes its window again, up to five times, until one
   counts no candidacy, since another process's candidacy counts in the session's record too.
+- One attempt's large graph no longer pauses longer the more copy threads collect it (ADR-032 A.4
+  as amended; slice WS-R1P.10). Every labelled object took its words by a compare-and-swap of its
+  label's one shared chunk word, and at 15 threads the threads tried that word 9.3 times per
+  object. With helpers the copy now claims a scan item's labelled objects in a batch and places
+  them in blocks, one compare-and-swap for as many as fit. A label's chunks, ranges and tails are
+  as before, `copy_bound` too, and one thread's layout is byte for byte 0.4.0's. On the release
+  machine G.2's single-attempt graph of 128 MiB, inside its attempt, pauses 65.9 ms at one copy
+  thread and 5.19 ms at 15, where 0.4.0 paused 64.7 and 375.0 ms.
 
 ## [0.4.0] - 2026-11-17
 
