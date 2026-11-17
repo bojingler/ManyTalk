@@ -1006,9 +1006,10 @@ within its chunk's top; every reference slot at an object's first word below the
 semispace's top, which also catches a reference into the idle semispace; the heap's own roots so
 too; the `IdTable` naming exactly the objects whose header has the ID bit. A fault panics, naming
 it. The hook for the check before a slide is `verify::verify_marked` (every reference of a marked
-object marked); the oracle calls it over its own marks, WS-RC1's mark will. Its cost in the tests:
-`cargo test -p mt-heap`'s unit tests 4.2 s before, 5.1 s with it (and the new tests); the property
-tests with `--features heap-verify` 23.8 s against 16.6 s, which `scripts/check.sh` now runs.
+object marked); the oracle calls it over its own marks, WS-RC1's mark will. Its cost in the tests,
+read once each on a machine other slices were using (indicative, no timing): `cargo test -p
+mt-heap`'s unit tests 4.2 s before, 5.1 s with it and the new tests; the property tests with
+`--features heap-verify` 23.8 s against 16.6 s, which `scripts/check.sh` now runs.
 
 **The layout oracle** (E.4; `mt_heap::slide_oracle`, the tests and `heap-verify`). A serial
 sliding compaction in the copy's round (`collect_world` hands it the collection when asked:

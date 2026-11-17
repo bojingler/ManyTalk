@@ -34,13 +34,13 @@
 //!    [new(start), new(top)), empty chunks dropped, neighbours of one label merged; A.7).
 //! 5. **Slide** (A.4): the marked objects in address order, each moved to new(A) — its destination
 //!    never above it, so one thread in ascending order needs no waits —, each of its reference slots
-//!    rewritten to new(target) from the tables alone. The test builds check each destination against
-//!    a running sum of the sizes moved before it.
+//!    rewritten to new(target) from the tables alone; each destination is checked against the
+//!    running sum of the sizes moved before it (A.3's tables against a plain count).
 //! 6. **Install**: the top lowered to the live words, the chunk table and the `IdTable` installed,
 //!    the named ephemeron roots settled with their rewritten oops, the census's hooks, the rule's
-//!    threshold over the live words (no pages planned: WS-RC2's), the statistics; then the test
-//!    builds' **third visit** ([`Visit::Read`]), whose oops must equal the rewrite's mapping of the
-//!    first visit's, each a live object's first word, and the heap verifier.
+//!    threshold over the live words (no pages planned: WS-RC2's), the statistics; then the **third
+//!    visit** ([`Visit::Read`]), whose oops must equal the rewrite's mapping of the first visit's,
+//!    each a live object's first word, and the heap verifier.
 //!
 //! **How it runs**: [`Heap::collect_by_slide_oracle`] leads one such collection; under
 //! [`set_slide_oracle_always`] every full and requested collection of the process compacts so —
