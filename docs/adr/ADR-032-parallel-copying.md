@@ -182,7 +182,16 @@ end the threads' chunks, sorted, are the chunk table.
   label's tails stay one chunk's, its ranges as few as the serial copy's (A.1 item 4), and
   Windows' commit before a copy counts per-thread tails once and per-label tails once a label
   (`copy_bound`, F item 4). Without it, 127 threads could leave about 127 × 512 KiB, 63.5 MiB, of
-  tails per live label (derived from A.4's chunk size below).
+  tails per live label (derived from A.4's chunk size below). *(Amended by slice WS-R1P.10,
+  2026-11-17: the shared top did not cost little for one large label. One attempt's graph of
+  128 MiB open at the collection paused 65 ms at one copy thread and 381 ms at 15, the threads
+  trying the word 9.3 times per object at 15. So with helpers a thread claims the unclaimed
+  labelled objects a scan item references, holds them in a batch of at most 256 objects or 8 192
+  words, and places them in blocks: one compare-and-swap of the top for as many as fit in the
+  open chunk, a refill only when a block's first object does not fit, the block's range pushed
+  once as scan work. A thread that holds claims never waits for one. The chunks, ranges and tails
+  are what one object at a time would make, and `copy_bound` is unchanged. One thread places each
+  object as before. Its notes at the end.)*
 - *The join grows with the heap.* Merging and sorting the chunks (`join`) was the largest serial
   step on rung 10: 0.16 to 0.98 ms at 15 threads, about 33 000 chunks at 1 GiB. Its count grows with
   the live words over the chunk size, so at the 16 GiB a default ceiling allows on the release
@@ -1142,7 +1151,7 @@ replaced.
 | The owner's 23:51 (the overhead break-even) | applied: a doubling sweep finds V₀ within the same budget; each collection copies with min(knee, ⌊L ÷ V₀⌋) threads, one below V₀; the cache question answered for small copies, the knee for large ones still a judgement; determinism checked against C.3 (a); V₀ placed on the release machine from WS-P8.5's anchors, labelled | D.4, questions 4 and 5 |
 | The owner's 23:47 (the prelude a count-up) | applied: a count-up of cores at every start, slice by slice on the Threadripper machines, within 5 ms on a 4 MiB scratch heap that reads cached copying (the caches named or said absent); no cache, back-off or busy check; the grid sets its bounds | D.4 to D.7, questions 4 to 6, D.8 |
 | N1 the pause reading of a cell without a loop collection | fixed before any reading: a collection the sample requests after its loop; the setup's first-touch collection beside it, marked; pre-touch in force in the build read | G.1, E.6, question 14 |
-| N2 the shared label chunk's design and cost | fixed: scan work pushed per copied object, a refill under the label's mutex, its contention read as pause in `shapes` | A.4, G.2 |
+| N2 the shared label chunk's design and cost | fixed: scan work pushed per copied object, a refill under the label's mutex, its contention read as pause in `shapes`; the contention found and fixed by slice WS-R1P.10, batch claims with helpers, one push a block | A.4, G.2 |
 | N3 `--zeroed-semispaces`' ceiling | fixed: a 2 GiB ceiling, a 1 GiB threshold, `--heap-limit` above 2G refused | E.8 |
 | N4 "a tenth or more" | fixed: 1.2 % for the release machine's 15, 9 to 14 % for 127; ADR-025 S4 | B.4 |
 | N5 F's survivors | fixed: 22.5 and 22.8 MiB from WS-P8.0d's grid A11 | E.6 |
@@ -1259,7 +1268,11 @@ Untimed throughout: no hold, no timed table (WS-P9.1 reads).
   fixes the old chunk's top (only claims race it); an object larger than the chunk, or whose tail
   the budget under a heap limit cannot pay, gets a chunk of its own, as in the serial copy. A
   labelled object's range is pushed as scan work once it is written. The oracle test reads the
-  kept label's ranges at most one more than the oracle's at every thread count.
+  kept label's ranges at most one more than the oracle's at every thread count. *Since slice
+  WS-R1P.10* (A.4's amendment) a copy with helpers claims a scan item's labelled objects in a
+  batch and takes their words in blocks, `Job::label_block`: one compare-and-swap of `used` for
+  the leading objects that fit, the refill installing the new chunk with as many as fit in it;
+  one push of scan work a block. `label_target`, the one-thread path, is the block of one object.
 - *The join and the chunk size* (A.4). A thread's committed chunk is
   `min(serial, max(serial ÷ k, L ÷ 16 384))`, at least 64 words, L the last copy's live words (the
   image's after the load); the threads' and the labels' ascending lists are merged k ways.
@@ -3297,3 +3310,155 @@ past `CHUNK_WORDS`). The suite now peaks at 5.5 GB (18.2 s against 22.4 s), and 
 as a whole at the unit tests' 19.0 GB: two of G.4's copy tests read 4.4 GB each alone through
 `copy_tests::config()`'s 2 GiB semispaces and 512 MiB initial threshold, left as they are, since
 they are G.4's checks and the reading is the same allocator's, not a defect.
+
+## Implementation notes of slice WS-R1P.10 (ADR-032 A.4, G.2, G.3, G.4; 2026-11-17)
+
+On branch `ws-r1p.10` from main 163d7565 (the owner, 2026-11-17: "So WS-R1P.10 is next."), on the
+release machine. The limit was 0.4.0's, read by WS-P9.1 (G.2's `shapes` row): one attempt's graph
+of 128 MiB, collected while the attempt was open, paused 65 ms at one copy thread and 381 ms at 15.
+The same graph committed paused 49 ms down to 5 ms.
+
+**The cause: the label word's compare-and-swap.** It was found with a counting build that is never
+committed (its diff against 163d7565 is the scratch's `probe/counting-163d7565.patch`). The counts
+are per collection of the graph, 933 939 labelled objects, the median of the five timed
+collections. They need no quiet machine; the times in this paragraph are the counting build's own
+and indicate only.
+
+| copy threads | 1 | 4 | 8 | 15 |
+|---|---:|---:|---:|---:|
+| tries of the label word per labelled object | 1.00 | 2.94 | 4.54 | 9.34 |
+| failed tries per labelled object | 0.00 | 1.94 | 3.54 | 8.34 |
+| the claim's share of the scan's thread time (timers on) | 10 % | 45 % | 86 % | 94 % |
+| the label's mutex, ms of thread time (timers on) | 0 | 3.3 | 18.0 | 83.9 |
+
+The other candidates were weighed by two variants of the counting build:
+- **Private label chunks** (ranges and tails not kept), each object's range still pushed as scan
+  work: 68, 16.6, 9.1 and 6.1 ms at 1, 4, 8 and 15. That is the committed graph's scaling, so the
+  push per object (N2) and the deques' traffic are not the cause.
+- **The same, plus one compare-and-swap per object** on the label's word: 68, 50, 163 and 369 ms,
+  the limit itself. So the cause is the word's contention, not false sharing in the to-space (the
+  objects went to private chunks) and not the mutex (1.8 % at 15).
+- Busy waits for another thread's claim: none to speak of (0 to 3 a collection).
+
+**The fix: batch claims** (A.4 as amended above; `gc_par`'s module notes). With helpers a thread
+scanning an item claims each unclaimed labelled object its slots reference (its H0 `BUSY`) and holds
+it in a batch of at most 256 objects or 8 192 words. When the batch is full, the label changes or
+the item ends, it places the batch in blocks: `Job::label_block` takes as many of the leading
+objects as fit in the open chunk by one compare-and-swap of its word. A refill happens only when a
+block's first object does not fit; it installs the new chunk with as many as fit in it. Each block's
+range is pushed once as scan work after its objects are written. One thread keeps placing each
+object by itself (`label_target`, the block of one object), and a copy without labels scans as
+before; `lane_target` and `label_target` are inlined into `fwd` as they were. `LabelSlot` has a
+cache line of its own (128 bytes), so threads placing different labels do not share one. After the
+fix (the scratch's `probe/counting-078330a2.patch`): 0.0048 tries per labelled object at 15 threads,
+226 objects a block.
+
+**A.4's invariants, kept.**
+- *Ranges.* A label gets a new chunk only where one object at a time would get one, so its chunks
+  and ranges are what the per-object claim made: 271 label chunks a collection at 1, 4, 8 and 15
+  threads, as before. The oracle test and a new test of a large label graph
+  (`a_labels_large_graph_is_copied_in_batches_as_the_oracle_copies_it`) read the label's ranges at
+  most one more than the oracle's at every count.
+- *Holes.* A chunk's words below its top stay whole objects back to back; both tests walk every
+  chunk.
+- *Tails.* A refill leaves the old chunk's tail smaller than the object that did not fit, paid from
+  K15's budget as before (`chunk_for`).
+- *Windows' bound.* `copy_bound` is unchanged and still counts one label chunk's tail a label.
+- *Determinism* (below).
+
+**Deadlock freedom** (the integrator's question). A thread that holds claims never waits for a
+claim. In `Job::gather` a slot whose object is `BUSY` — claimed by another thread, or by this one
+earlier in its batch — goes into the lane's `waiting` list, and the thread goes on to the next slot.
+It waits only in `Job::flush`, after its batch is placed, through `fwd`'s wait for the forwarding
+header, and then it holds no claim. While a thread holds claims it does only things that do not
+wait for a claim:
+- compare-and-swaps of headers;
+- copying a committed object it claims into its own chunk at once;
+- the ephemeron index's mutex, which nobody holds while waiting;
+- the label word's compare-and-swap, which fails only when another thread's succeeded;
+- the label's mutex, whose holder carves and installs a chunk without waiting.
+
+So the waits form no cycle. A waiting thread waits at most for the rest of one scan item of the
+holder's copy: at most 256 labelled objects, or 8 192 words plus the one object that passed the cap,
+and the committed objects that item's slots reference, each copied at once. Before the fix it
+waited for one object. At 15 threads the graph's collections left 0 to 5 slots waiting. A holder the
+system deschedules delays its waiters, as one claim's holder did before; the oversubscription soak
+(32 copy threads) passes. `tests/copy_model.rs`'s new claims model checks this. It has two threads,
+five objects (one larger than a chunk), a chunk of three words and a cap of two, and 1 615 states.
+- (K): no state is stuck.
+- (H): a chunk holds whole objects back to back.
+- (R): a new chunk comes only when an object does not fit.
+- The seeded defects: a wait for a claim while holding one breaks (K) in four steps; a block taken
+  without the fit breaks (H); a refill without its second reading of the word breaks (R).
+
+**Determinism (C.3)** (the integrator's question). At one thread nothing changes: the save's and the
+load's layout is byte for byte main's (the kernel image's SHA-256 e6e34639… from both builds). With
+helpers, batch claims change only where an object lands. C.3's test reads, per collection:
+- its cause;
+- the words carved before it;
+- the words copied, each object's own words summed by the lanes;
+- the weak slots, ephemerons and Symbols cleared, which reachability and tags decide in the serial
+  steps.
+
+It also reads the results and the checkpoint traces. None of these reads a layout. The next
+collection is placed a budget above the copy's top, whatever the tails. `tools/gc_checks.py
+determinism` runs each of seeds 1..300 twice at one copy thread, then at the cores less one (15 on
+the release machine) and under the count-up's choice, and all 300 agree in every run: under the
+heap rule (13 973 collections, 18 900 traces; the count-up chose 4, 8 or 2 threads for 11 968 of
+them) and under `--heap-fixed 16M` (600 collections).
+
+**The checks** (G.4; the brief's step 3):
+- `copy_model.rs` with the claims model;
+- `cargo test -p mt-heap` in debug and `--release`;
+- `tools/gc_checks.py heap-tests --counts 1,4,8,15`: 134 passed;
+- `aligned`, the suite less its five time-dependent tests: 947 collections, 1 557 758 372 words,
+  equal to the oracle at 1, 4, 8 and 15;
+- `aligned`, the fixpoint: 2 904 collections, 5 831 037 114 words, 0 differences;
+- `determinism` (above);
+- GC stress at 15 under both executors: 1 728 passed;
+- an oversubscription soak at 32 copy threads, seeds 1..20: 901 passed;
+- clippy `-D warnings` on macOS and both Windows targets, default and all features.
+
+**The readings** (`benches/RESULTS.md`, "One attempt's large graph: batch claims on the release
+machine"). Before is 163d7565 (0.4.0's code) and after is 078330a2, each built from a `git archive`,
+every binary's SHA-256 recorded there. Both are read at L0 and G.3 also at L1, in two holds under
+the lock. They follow the owner's rule for this slice's holds (2026-11-17): a start after 60 s
+below 8 %, every run's background recorded, a run read at 5 % or more marked and kept, never
+repeated. H1 started so after two pre-waits found no 60 s below 5 %. H2 kept 5 % at first; its
+pre-wait found no start in 45 minutes (13 spans begun at 2.7 to 4.4 %, each broken at its next
+reading, 5.2 to 9.3 %). The owner then relaxed H2's start as H1's: after its restart the machine
+idled at 3 to 7 %, `fileproviderd` at about one core.
+
+| G.2 `shapes`, one attempt's graph (H1), ms | 1 | 4 | 8 | 15 | the count-up |
+|---|---:|---:|---:|---:|---:|
+| inside the attempt, before | 64.7 | 85.8 | 156.9 | 375.0 | 266.4 |
+| inside the attempt, after | 65.9 | 13.6 | 7.37 | 5.19 | 7.21 |
+| committed, after over before | 1.013 | 1.008 | 1.011 | 0.952 | 1.061 |
+
+- G.2's `heap` row at 128 MiB, 512 MiB and 1 GiB (H2, ten invocations alternating): after over
+  before 0.997 to 1.013 in every cell, so the committed path has not moved.
+- G.2's `shapes` row, a thousand open attempts (H2): 8 to 16 % shorter with helpers; their
+  committed control moved by −3.0 to +3.5 %.
+- G.3's attempt rows (H2, L0 and L1): ρ₀ 0.981 to 1.013 and ρ₁ 0.987 to 1.021, no row above 1 + σ
+  (σ 0.011 to 0.049). The mutator's time in attempts has not moved.
+- **A finding**: one copy thread inside an open attempt reads about 2 % longer after the fix (65.91
+  against 64.72 ms for the graph, in both of H1's rounds; 13.82 against 13.54 for the open
+  attempts), the committed rows at one thread 1.3 and 1.4 %. One thread places each object as
+  before, but `fwd`'s code is not 0.4.0's, since `Lane` and `Job` gained fields. After one bounded
+  look (the machine code compared) it is reported as measured, not hunted further: the owner's rule
+  of 2026-11-08 on transient layout costs.
+
+**Left for x86-64.** Nothing of the fix has been read there. WS-P9.1 read the limit on the owner's
+x86-64 machines at 1.5 to 2 times one thread's pause at 4 and 8 threads; the question is whether
+the batch claims bring that graph down to the committed graph's pauses there too, and how they
+hold above 15 threads, where the claims spread over L3 slices and both processor groups. A job for
+the owner's Windows machine is prepared and not run. From a `git archive` of 163d7565 and of
+078330a2 it builds, for each, the shipped `manytalk`, the gc-log build, the bench and the image,
+each binary's SHA-256 recorded. It then reads G.2's `shapes` row "one attempt" at the count-up's
+choice and at 1, 4, 8, 16, 32 and 63 copy threads in two holds under WS-P9.2's driver: before then
+after, with the gc-log runs, then after then before. Runs are marked at 1 % (D55), and a void hold
+is restarted once. A run on the owner's Linux machine would need the same two archives and runs,
+the job's paths without `.exe`, a detached start over the remote link in place of Windows' process
+creation, and a window on that machine; it is not prepared. One thread inside an open attempt
+reads about 2 % slower after the fix on the release machine (the readings above); x86-64 shows
+whether it does there.

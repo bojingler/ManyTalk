@@ -303,6 +303,22 @@ fn assert_partition(heap: &Heap, what: &str) {
     assert!(chunks.iter().all(|c| c.start <= c.top && c.top <= c.end));
 }
 
+/// Every chunk's words below its top are whole objects back to back (ADR-032 A.4: a label's chunk
+/// shared by the threads, placed in blocks since slice WS-R1P.10, leaves no hole).
+fn assert_walkable(heap: &Heap, what: &str) {
+    let space = heap.shared.active_space();
+    for c in heap.chunks() {
+        let mut i = c.start;
+        while i < c.top {
+            let shape = space
+                .shape_at(i)
+                .unwrap_or_else(|| panic!("{what}: no object at word {i} of {c:?}"));
+            i += shape.total_words();
+        }
+        assert_eq!(i, c.top, "{what}: the objects of {c:?} end at its top");
+    }
+}
+
 /// Two collections of one heap, the second copying a heap the first laid out: what each did, the
 /// graph after each, and the kept label's ranges after each.
 fn collect_twice(threads: u32) -> (Vec<Collection>, Vec<Vec<u64>>, Vec<usize>) {
@@ -316,6 +332,7 @@ fn collect_twice(threads: u32) -> (Vec<Collection>, Vec<Vec<u64>>, Vec<usize>) {
         graphs.push(fingerprint(&heap, &roots));
         let what = format!("{threads} threads, round {round}");
         assert_partition(&heap, &what);
+        assert_walkable(&heap, &what);
         let root = roots[0];
         let w = heap.worker();
         for &(i, id) in &ids {
@@ -360,6 +377,167 @@ fn the_parallel_copy_copies_what_the_oracle_copies_at_every_thread_count() {
             assert!(
                 par <= serial + 1,
                 "{threads} threads, round {}: the kept label has {par} ranges, the oracle {serial}",
+                round + 1
+            );
+        }
+    }
+}
+
+/// One label's large graph (ADR-032 A.4, G.2's `shapes` row in small; slice WS-R1P.10): pages of
+/// objects of varied size inside the kept label — pointer objects, bytes, words, weak objects,
+/// objects past a scan piece and one past the label's chunk —, a share of each page's slots
+/// referencing other pages' objects (so that claims contend and a batch's slot waits for another
+/// thread's claim), labelled objects referencing committed ones and committed ones referencing
+/// labelled ones, IDs on a share of them. Answers the heap's roots and the IDs asked for, by the
+/// object's position in the first root.
+fn build_label_graph(heap: &mut Heap) -> (RootSet, Vec<(usize, mt_core::ObjectId)>) {
+    const PAGES: usize = 96;
+    const PER_PAGE: usize = 500;
+    let c = classes(heap);
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut alloc = |heap: &mut Heap, request: AllocRequest| {
+        let o = heap.alloc(w, &mut roots, request).unwrap();
+        roots.push(o);
+        o
+    };
+    let committed: Vec<Oop> = (0..2000)
+        .map(|_| alloc(heap, AllocRequest::pointers(c.pointers, 4)))
+        .collect();
+    heap.begin_attempt(w, KEPT);
+    let mut pages = Vec::with_capacity(PAGES);
+    let mut leaves = Vec::with_capacity(PAGES * PER_PAGE);
+    for p in 0..PAGES {
+        pages.push(alloc(heap, AllocRequest::pointers(c.pointers, PER_PAGE)));
+        for j in 0..PER_PAGE {
+            let request = match (p * PER_PAGE + j, rng.next(16)) {
+                (7_777, _) => AllocRequest::pointers(c.pointers, 70_000),
+                (_, 0) => AllocRequest::bytes(c.bytes, rng.next(300) as usize),
+                (_, 1) => AllocRequest::words(c.words, rng.next(40) as usize),
+                (_, 2) => AllocRequest::new(c.weak, Format::Weak, 3)
+                    .with_tag(Tag([0, 5, 2][rng.next(3) as usize])),
+                (k, 3) if k % 7 == 0 => AllocRequest::pointers(c.pointers, 600),
+                _ => AllocRequest::pointers(c.pointers, 1 + rng.next(24) as usize),
+            };
+            leaves.push(alloc(heap, request));
+        }
+    }
+    let top = alloc(heap, AllocRequest::pointers(c.pointers, PAGES));
+    heap.end_attempt(w, KEPT).unwrap();
+    let holder = alloc(
+        heap,
+        AllocRequest::pointers(c.pointers, 2 + committed.len()),
+    );
+    // No allocation from here on: the oops stay where they are.
+    let any_leaf = |rng: &mut Rng| leaves[rng.next(leaves.len() as u64) as usize];
+    for (p, &page) in pages.iter().enumerate() {
+        heap.set_slot(top, p, page);
+        for j in 0..PER_PAGE {
+            let v = match rng.next(16) {
+                0 | 1 => any_leaf(&mut rng),
+                2 => committed[rng.next(committed.len() as u64) as usize],
+                _ => leaves[p * PER_PAGE + j],
+            };
+            heap.set_slot(page, j, v);
+        }
+    }
+    for &o in &leaves {
+        match heap.format(o) {
+            Format::Bytes => {
+                for i in 0..heap.len(o) {
+                    heap.set_byte(o, i, rng.next(256) as u8);
+                }
+            }
+            Format::Words => {
+                for i in 0..heap.len(o) {
+                    heap.set_word(o, i, rng.next(u64::MAX));
+                }
+            }
+            Format::Pointers | Format::Weak => {
+                for i in 0..heap.len(o) {
+                    let v = match rng.next(8) {
+                        0 => Oop::small_integer(rng.next(1000) as i64).unwrap(),
+                        1 => heap.nil(),
+                        2 => committed[rng.next(committed.len() as u64) as usize],
+                        3 | 4 => any_leaf(&mut rng),
+                        _ => heap.slot(o, i),
+                    };
+                    heap.set_slot(o, i, v);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (k, &o) in committed.iter().enumerate() {
+        heap.set_slot(holder, 2 + k, o);
+        if k % 3 == 0 {
+            heap.set_slot(o, 0, any_leaf(&mut rng));
+        }
+    }
+    heap.set_slot(holder, 0, top);
+    heap.set_slot(holder, 1, leaves[7_777]);
+    let mut ids = Vec::new();
+    for k in (0..committed.len()).step_by(41) {
+        let o = heap.slot(committed[k], 0);
+        if o.is_reference() && heap.branch(o) == Branch::Identity {
+            ids.push((2 + k, heap.object_id(w, committed[k]).unwrap()));
+            heap.object_id(w, o).unwrap();
+        }
+    }
+    roots.clear();
+    roots.push(holder);
+    (roots, ids)
+}
+
+/// ADR-032 A.4 as amended by slice WS-R1P.10 (batch claims), G.4: one label's large graph
+/// ([`build_label_graph`]) collected twice by the oracle and by the parallel copy at every count
+/// copies the same objects and words, keeps the graph up to isomorphism with every ID, leaves every
+/// chunk whole objects below its top, and gives the label at most one range more than the
+/// oracle's.
+#[test]
+fn a_labels_large_graph_is_copied_in_batches_as_the_oracle_copies_it() {
+    let run = |threads: u32| {
+        let mut heap = Heap::new(config(threads));
+        let (mut roots, ids) = build_label_graph(&mut heap);
+        let (mut done, mut graphs, mut ranges) = (Vec::new(), Vec::new(), Vec::new());
+        for round in 1..=2 {
+            let before = heap.stats();
+            heap.collect(&mut [&mut roots]);
+            let after = heap.stats();
+            done.push(delta(&before, &after, heap.capacity_words()));
+            graphs.push(fingerprint(&heap, &roots));
+            let what = format!("{threads} threads, round {round}");
+            assert_partition(&heap, &what);
+            assert_walkable(&heap, &what);
+            let w = heap.worker();
+            for &(i, id) in &ids {
+                assert_eq!(
+                    heap.object_id(w, heap.slot(roots[0], i)).unwrap(),
+                    id,
+                    "{what}"
+                );
+            }
+            let mut out = Vec::new();
+            heap.attempt_chunk_ranges(KEPT, &mut out);
+            ranges.push(out.len());
+        }
+        (done, graphs, ranges)
+    };
+    let (oracle, graphs, ranges) = run(ORACLE);
+    assert!(ranges[0] > 4, "the label holds several chunks: {ranges:?}");
+    assert_eq!(graphs[0], graphs[1], "the oracle's copy is stable");
+    for threads in counts() {
+        let (done, par_graphs, par_ranges) = run(threads);
+        assert_eq!(done, oracle, "{threads} threads: what the collections did");
+        assert!(
+            par_graphs == graphs,
+            "{threads} threads: the graph differs from the oracle's"
+        );
+        for (round, (&par, &serial)) in par_ranges.iter().zip(&ranges).enumerate() {
+            assert!(
+                par <= serial + 1,
+                "{threads} threads, round {}: the label has {par} ranges, the oracle {serial}",
                 round + 1
             );
         }

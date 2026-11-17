@@ -38,6 +38,20 @@
 //! (A.1 item 4). At the end the threads' and the labels' chunks, each list ascending, are merged
 //! into the chunk table (`merge_chunks`), so the to-space stays a partition of chunks.
 //!
+//! **Batch claims** (A.4 as amended by slice WS-R1P.10). One compare-and-swap of a label's word per
+//! object made that word the copy's bottleneck once a label is large: with one attempt's graph of
+//! 128 MiB open at the collection, the threads tried it 1.0, 2.9, 4.5 and 9.3 times per object at
+//! 1, 4, 8 and 15 threads, and the claims took 94 % of the scan's thread time at 15 (the slice's
+//! counting build). So with helpers the scan claims a label's objects in batches: the objects an
+//! item's slots reference are claimed one by one (`BUSY`) and held, then placed back to back in
+//! blocks, one compare-and-swap of the word for as many as fit in the open chunk
+//! (`Job::label_block`), the block's range pushed once as scan work. A chunk's words below its top
+//! stay whole objects, and a refill comes only where one object would have needed it, so the
+//! label's chunks, ranges and tails are what they were. A thread that holds claims never waits for
+//! one: a slot whose object is claimed waits until the batch is placed (`Job::flush`). One thread
+//! places each object by itself, as the serial copy does, so its layout is unchanged, and a copy
+//! without labels scans as before. `tests/copy_model.rs` model-checks the claims (G.4).
+//!
 //! **Work and termination** (A.3). Each thread keeps scan ranges — whole objects copied and not yet
 //! scanned, or a piece of `PIECE` slots of a larger pointer object — on a private stack that
 //! takes no lock, and the unscanned part of its open chunk (its frontier, Cheney's scan pointer).
@@ -685,7 +699,35 @@ mod imp {
         discarded_cleared: u64,
         #[cfg(feature = "gc-census")]
         census_moves: Vec<(u64, u64)>,
+        /// The labelled objects this thread claimed in a scan item and has not placed yet, all of
+        /// label `batch_label` (A.4's batch claims, slice WS-R1P.10; [`Job::gather`]).
+        batch: Vec<Pending>,
+        batch_label: u32,
+        batch_words: usize,
+        /// The batch's sizes, for [`Job::label_block`] (a buffer kept for reuse).
+        batch_sizes: Vec<usize>,
+        /// Slots of the scan item whose object another thread — or this one, in its batch — had
+        /// claimed: forwarded once the batch is placed, when this thread holds no claim.
+        waiting: Vec<usize>,
     }
+
+    /// A labelled object a thread claimed (its from-space H0 `BUSY`) and holds in its batch: the
+    /// to-space slot that referenced it, its from-space reference and index, and its shape.
+    #[derive(Clone, Copy, Debug)]
+    struct Pending {
+        slot: usize,
+        w: Oop,
+        i: usize,
+        shape: Shape,
+    }
+
+    /// At most this many objects, or [`BATCH_WORDS`] words, are held in a batch before it is
+    /// placed (A.4's batch claims): a scan piece's objects at most, so that a thread that meets
+    /// one of them waits for no more than one piece's copy.
+    const BATCH_OBJECTS: usize = PIECE;
+    /// See [`BATCH_OBJECTS`]: an eighth of the serial copy chunk, so that a block takes at most
+    /// that much of a label's open chunk at once.
+    const BATCH_WORDS: usize = 8192;
 
     /// What the next step of a thread's scan is.
     enum Item {
@@ -718,6 +760,11 @@ mod imp {
                 discarded_cleared: 0,
                 #[cfg(feature = "gc-census")]
                 census_moves: Vec::new(),
+                batch: Vec::new(),
+                batch_label: u32::MAX,
+                batch_words: 0,
+                batch_sizes: Vec::new(),
+                waiting: Vec::new(),
             }
         }
 
@@ -817,8 +864,12 @@ mod imp {
 
     /// An attempt label's chunks in one copy (A.4): its open chunk, shared by the threads, as one
     /// word — `(start + 1) << 20 | used`, 0 before the label's first object —, whose `used` a
-    /// thread raises by a compare-and-swap to take an object's words, and every chunk the label
-    /// got, in carve order, under the label's mutex, which only a refill takes.
+    /// thread raises by a compare-and-swap to take the words of a block of objects (one object
+    /// at one thread, a batch with helpers: [`Job::label_block`]), and every chunk the label got,
+    /// in carve order, under the label's mutex, which only a refill takes. A cache line of its
+    /// own (128 bytes, the release machine's line), so that threads placing objects of different
+    /// labels do not share one (slice WS-R1P.10).
+    #[repr(align(128))]
     struct LabelSlot {
         attempt: AttemptId,
         open: AtomicU64,
@@ -867,6 +918,10 @@ mod imp {
         /// object's slots in place, in copy order — and lays the heap out as it did (the image's
         /// save and load; the reference executor below the copy threads' mark).
         piece: usize,
+        /// Whether the scan claims labelled objects in batches ([`Job::gather`]): with helpers
+        /// and a label (A.4 as amended by slice WS-R1P.10). Off at one thread, which places each
+        /// object as the serial copy does, and in a copy without labels, whose scan is as it was.
+        batched: bool,
         /// The chunk tails the copy may still leave (`Copier::chunk_for`), shared by the threads
         /// (A.4): under a heap limit as the serial copy's (ADR-031 J.2), and since the review's
         /// finding m3 in every copy, so that the to-space's reservation bounds every interleaving.
@@ -1016,7 +1071,9 @@ mod imp {
         /// To-space words for a committed object: the thread's open chunk, a fresh one — the full
         /// one's frontier becoming work —, or a chunk of its own for an object larger than the
         /// thread's chunk, which becomes work at once (it is written before the thread looks at
-        /// its work again).
+        /// its work again). Inlined into [`Job::fwd`], as it was before [`Job::claimed`] called it
+        /// too, so that the copy without labels compiles as it did (slice WS-R1P.10).
+        #[inline(always)]
         fn lane_target(&self, lane: &mut Lane, words: usize) -> usize {
             if let Some(Open { chunk, .. }) = lane.open {
                 let c = &mut lane.chunks[chunk];
@@ -1050,28 +1107,55 @@ mod imp {
             start
         }
 
-        /// To-space words for an object of label `li` (A.4): taken from the label's open chunk by
-        /// a compare-and-swap of its top; when they do not fit, the first thread at the label's
-        /// mutex carves a new chunk, sized as the serial copy sizes a label's, records it and
-        /// installs it in place of the full one — whose top the replacing compare-and-swap fixes —
-        /// taking the object's words at once. An object larger than the chunk, or one whose tail
-        /// the budget cannot pay, gets a chunk of its own, as in the serial copy. The caller pushes
-        /// the object's range as work once it is written.
+        /// To-space words for an object of `words` words of label `li` (A.4): the block of one
+        /// object, [`Job::label_block`]. The caller pushes the object's range as work once it is
+        /// written.
+        #[inline(always)]
         fn label_target(&self, li: usize, words: usize) -> usize {
+            self.label_block(li, &[words]).0
+        }
+
+        /// To-space words for a block of objects of label `li`, `sizes` their words in order
+        /// (A.4; batch claims since slice WS-R1P.10): its first word and how many of the objects,
+        /// at least one, it holds back to back. As many as fit in the label's open chunk are taken
+        /// by one compare-and-swap of its top; when not even the first fits, the first thread at
+        /// the label's mutex carves a new chunk, sized as the serial copy sizes a label's, records
+        /// it and installs it in place of the full one — whose top the replacing compare-and-swap
+        /// fixes —, taking as many of the objects as fit in it at once. So a chunk's words below
+        /// its top are objects back to back, and a label gets a new chunk only where the serial
+        /// copy would, when an object does not fit: its ranges stay as few, its tails one chunk's
+        /// (A.1 item 4). An object larger than the chunk, or one whose tail the budget cannot
+        /// pay, gets a chunk of its own, as in the serial copy, and is the block alone. The caller
+        /// pushes the block's range as work once its objects are written.
+        fn label_block(&self, li: usize, sizes: &[usize]) -> (usize, usize) {
+            debug_assert!(!sizes.is_empty());
             let slot = &self.labels[li];
             let size = self.label_chunk_words;
+            // The leading objects that fit in `room` words: their number and words.
+            let fit = |room: usize| {
+                let (mut k, mut total) = (0, 0);
+                for &n in sizes {
+                    if total + n > room {
+                        break;
+                    }
+                    total += n;
+                    k += 1;
+                }
+                (k, total)
+            };
             let mut seen = slot.open.load(Ordering::Acquire);
             loop {
                 if seen != 0 {
                     let (start, used) = unpack(seen);
-                    if used + words <= size {
+                    let (k, total) = fit(size - used);
+                    if k > 0 {
                         match slot.open.compare_exchange_weak(
                             seen,
-                            seen + words as u64,
+                            seen + total as u64,
                             Ordering::AcqRel,
                             Ordering::Acquire,
                         ) {
-                            Ok(_) => return start + used,
+                            Ok(_) => return (start + used, k),
                             Err(now) => {
                                 seen = now;
                                 continue;
@@ -1085,6 +1169,7 @@ mod imp {
                     seen = now;
                     continue;
                 }
+                let words = sizes[0];
                 let chunk = if words > size {
                     words
                 } else {
@@ -1101,15 +1186,16 @@ mod imp {
                 if chunk != size || words == size {
                     // A chunk of its own; the open chunk stays as it is.
                     chunks.list.push(record);
-                    return start;
+                    return (start, 1);
                 }
                 // Replace the open chunk: only claims race this (they raise `used`, never past
                 // the chunk), so the compare-and-swap that wins fixes the old chunk's top.
+                let (k, total) = fit(size);
                 let mut old = now;
                 loop {
                     match slot.open.compare_exchange(
                         old,
-                        pack(start, words),
+                        pack(start, total),
                         Ordering::AcqRel,
                         Ordering::Acquire,
                     ) {
@@ -1126,10 +1212,10 @@ mod imp {
                 }
                 chunks.open_at = Some(chunks.list.len());
                 chunks.list.push(Chunk {
-                    top: start + words,
+                    top: start + total,
                     ..record
                 });
-                return start;
+                return (start, k);
             }
         }
 
@@ -1236,6 +1322,17 @@ mod imp {
             }
         }
 
+        /// The slots `start..end` of a scan item: forwarded one by one ([`Job::forward`]), or
+        /// gathered for a batch ([`Job::gather`]) when the copy claims in batches.
+        #[inline(always)]
+        fn forward_item(&self, lane: &mut Lane<'a>, start: usize, end: usize) {
+            if self.batched {
+                self.gather(lane, start, end);
+            } else {
+                self.forward(lane, start, end);
+            }
+        }
+
         fn process(&self, lane: &mut Lane<'a>, work: Work) {
             match work {
                 Work::Objects(mut at, end) => {
@@ -1250,7 +1347,7 @@ mod imp {
                             if e - b > self.piece {
                                 lane.work.push(Work::Slots(b, e));
                             } else {
-                                self.forward(lane, b, e);
+                                self.forward_item(lane, b, e);
                             }
                         }
                         at += total;
@@ -1259,12 +1356,186 @@ mod imp {
                 Work::Slots(b, e) => {
                     if e - b > self.piece {
                         lane.work.push(Work::Slots(b + self.piece, e));
-                        self.forward(lane, b, b + self.piece);
+                        self.forward_item(lane, b, b + self.piece);
                     } else {
-                        self.forward(lane, b, e);
+                        self.forward_item(lane, b, e);
                     }
                 }
             }
+            if self.batched {
+                self.flush(lane);
+            }
+        }
+
+        /// Batch claims (A.4 as amended by slice WS-R1P.10): the oop slots `start..end` of a scan
+        /// item, each reference forwarded at once where it can be — copied already, in a discarded
+        /// chunk, or a committed object, which this thread claims and copies into its own chunk as
+        /// [`Job::fwd`] does —, an unclaimed object of a label claimed (its H0 `BUSY`) and held in
+        /// the lane's batch for [`Job::place_batch`], which places the batch with one
+        /// compare-and-swap of the label's open word for many objects. A slot whose object is
+        /// claimed already — by another thread, or by this one earlier in its batch — is left in
+        /// `waiting` for [`Job::flush`]: a thread that holds claims never waits for one, so no
+        /// two threads can wait for each other's (each claim's holder copies and forwards it
+        /// without waiting for any claim; `tests/copy_model.rs`'s claims model).
+        fn gather(&self, lane: &mut Lane<'a>, start: usize, end: usize) {
+            for s in start..end {
+                let w = Oop::from_raw(self.view(lane).load(s));
+                if !w.is_reference() {
+                    continue;
+                }
+                let i = self.from.index(w);
+                let cell = &self.from.words[i];
+                let mut raw = cell.load(Ordering::Acquire);
+                loop {
+                    if raw == BUSY {
+                        lane.waiting.push(s);
+                        break;
+                    }
+                    if let Some(addr) = Header0::from_raw(raw).forwarding_address() {
+                        let f = if addr == 0 {
+                            lane.discarded_cleared += 1;
+                            self.nil()
+                        } else {
+                            Oop::from_address(addr)
+                        };
+                        self.view(lane).store(s, f.raw());
+                        break;
+                    }
+                    match cell.compare_exchange_weak(
+                        raw,
+                        BUSY,
+                        Ordering::Acquire,
+                        Ordering::Relaxed,
+                    ) {
+                        Ok(_) => {
+                            self.claimed(lane, s, w, i, Header0::from_raw(raw));
+                            break;
+                        }
+                        Err(seen) => raw = seen,
+                    }
+                }
+            }
+        }
+
+        /// An object this thread claimed in [`Job::gather`], referenced by to-space slot `s`: a
+        /// committed one copied into the thread's own chunk at once, a labelled one added to the
+        /// batch, which is placed first when it holds another label's objects and afterwards when
+        /// it is full.
+        fn claimed(&self, lane: &mut Lane<'a>, s: usize, w: Oop, i: usize, h0: Header0) {
+            let shape = shape_of(self.from, i, h0);
+            let n = shape.total_words();
+            let label = self.chunk_labels
+                [chunk_of(self.from_chunks, i).expect("every object lies in a chunk")];
+            if label == u32::MAX {
+                let dst = self.lane_target(lane, n);
+                let f = self.place(lane, w, i, &shape, dst);
+                self.view(lane).store(s, f.raw());
+                return;
+            }
+            if !lane.batch.is_empty() && lane.batch_label != label {
+                self.place_batch(lane);
+            }
+            lane.batch_label = label;
+            lane.batch.push(Pending {
+                slot: s,
+                w,
+                i,
+                shape,
+            });
+            lane.batch_words += n;
+            if lane.batch.len() >= BATCH_OBJECTS || lane.batch_words >= BATCH_WORDS {
+                self.place_batch(lane);
+            }
+        }
+
+        /// Places the lane's batch (A.4's batch claims): blocks of its objects back to back in its
+        /// label's chunks ([`Job::label_block`], one compare-and-swap a block), each object copied
+        /// as [`Job::fwd`] copies it and its slot set, each block's range pushed as scan work once
+        /// its objects are written.
+        fn place_batch(&self, lane: &mut Lane<'a>) {
+            if lane.batch.is_empty() {
+                return;
+            }
+            let batch = std::mem::take(&mut lane.batch);
+            let mut sizes = std::mem::take(&mut lane.batch_sizes);
+            sizes.clear();
+            sizes.extend(batch.iter().map(|p| p.shape.total_words()));
+            let li = lane.batch_label as usize;
+            let mut j = 0;
+            while j < batch.len() {
+                let (start, k) = self.label_block(li, &sizes[j..]);
+                let mut dst = start;
+                for p in &batch[j..j + k] {
+                    let f = self.place(lane, p.w, p.i, &p.shape, dst);
+                    self.view(lane).store(p.slot, f.raw());
+                    dst += p.shape.total_words();
+                }
+                lane.work.push(Work::Objects(start, dst));
+                j += k;
+            }
+            lane.batch = batch;
+            lane.batch.clear();
+            lane.batch_sizes = sizes;
+            lane.batch_words = 0;
+        }
+
+        /// The end of a scan item under batch claims: the batch placed, then the slots left
+        /// waiting forwarded by [`Job::fwd`], which waits for a claimed object's forwarding header
+        /// — this thread now holds no claim.
+        fn flush(&self, lane: &mut Lane<'a>) {
+            self.place_batch(lane);
+            while let Some(s) = lane.waiting.pop() {
+                let f = self.fwd(lane, Oop::from_raw(self.view(lane).load(s)));
+                self.view(lane).store(s, f.raw());
+            }
+        }
+
+        /// The steps of [`Job::fwd`] after its claim and its target, for the object at from-space
+        /// index `i` (reference `w`) that this thread claimed, of shape `shape`, copied to `dst`:
+        /// its words, the ephemerons waiting on it released, its forwarding header stored
+        /// (release), and what the serial steps collect noted. Answers its to-space reference.
+        /// `fwd` keeps its own text of these steps, so that the copy without labels compiles as
+        /// it did.
+        #[inline]
+        fn place(&self, lane: &mut Lane<'a>, w: Oop, i: usize, shape: &Shape, dst: usize) -> Oop {
+            let n = shape.total_words();
+            let h0 = shape.header;
+            // ADR-032 F item 4: the words just taken under the lane's view.
+            self.cover(lane, dst + n);
+            // ADR-023 D.1: only the claim's winner releases the ephemerons waiting on a key.
+            let h1 = if h0.gc_mark() {
+                lock(&self.deferred).release(self.from.load(i + 1), &mut lane.released)
+            } else {
+                self.from.load(i + 1)
+            };
+            self.view(lane).store(dst + 1, h1);
+            lane.note((h1 >> 32) as u32, self.census_span);
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            for k in 2..n {
+                self.view(lane).store(dst + k, self.from.load(i + k));
+            }
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            for (t, f) in self.view(lane).words[dst + 2..dst + n]
+                .iter()
+                .zip(&self.from.words[i + 2..i + n])
+            {
+                t.store(f.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+            self.view(lane).store(dst, h0.without_gc_bits().raw());
+            let nref = self.view(lane).address(dst);
+            self.from.words[i].store(Header0::forwarding(nref.raw()).raw(), Ordering::Release);
+            lane.objects += 1;
+            lane.words += n as u64;
+            #[cfg(feature = "gc-census")]
+            lane.census_moves.push((w.raw(), nref.raw()));
+            if h0.has_id() {
+                lane.ids
+                    .push((nref, ObjectId::from_raw(self.old_ids.raw(w))));
+            }
+            if matches!(shape.format, Format::Weak | Format::Ephemeron) {
+                lane.weak.push(dst);
+            }
+            nref
         }
 
         /// A deferred ephemeron or ephemeron root whose key this thread copied (ADR-023 D.1, D.4).
@@ -1929,6 +2200,7 @@ mod imp {
                 lane_chunk_words,
                 label_chunk_words: serial_chunk,
                 piece: if threads > 1 { PIECE } else { usize::MAX },
+                batched: threads > 1 && !label_ids.is_empty(),
                 tail_budget,
                 old_ids,
                 nil: AtomicU64::new(0),

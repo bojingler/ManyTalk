@@ -51,11 +51,35 @@
 //! - **(D2)** the leader goes on from a phase only once every helper registered in it handed in;
 //! - **(J2)** no state is stuck: every terminal state has the leader done and every helper out.
 //!
+//! # Batch claims (`Job::gather`, `Job::place_batch`, `Job::label_block`; slice WS-R1P.10)
+//!
+//! With helpers, a thread scanning an item claims the unclaimed objects of a label its slots
+//! reference (each claim a compare-and-swap of the object's header to `BUSY`), holds them in a
+//! batch of at most a cap, and places the batch in blocks: it reads the label's open word and
+//! takes as many of the batch's leading objects as fit in the open chunk by one compare-and-swap
+//! of the word (a failure re-reads it); when not even the first fits, it takes the label's mutex,
+//! reads the word again — another thread's refill or claims since its reading send it back to the
+//! compare-and-swap — and carves a new chunk, installing it with as many objects as fit (the old
+//! chunk's top fixed at the word's use), or a chunk of its own for an object larger than a chunk;
+//! then it copies the block's objects one by one, each forwarded. A slot whose object is claimed
+//! already (by another thread, or by itself in its batch) waits until the batch is placed; then
+//! the thread waits for each such object's forwarding, holding no claim. Two threads, five
+//! objects (one larger than a chunk), a chunk of three words, a cap of two.
+//!
+//! - **(K)** no state is stuck: every terminal state has every thread done and every object
+//!   forwarded (no thread waits for a claim while it holds one);
+//! - **(H)** a chunk holds whole objects back to back: none crosses its chunk's end or another
+//!   object, and in a terminal state every chunk's objects fill it up to its top;
+//! - **(R)** a label gets a new chunk only when an object does not fit its open one, so its
+//!   ranges are as few as one thread's placing would make and its tails one chunk's.
+//!
 //! # Seeded defects
 //!
 //! Each [`Defect`] switches one step to a plausible wrong form, and `every_seeded_defect_is_found`
-//! finds the counterexample to the property it breaks: twelve, four of them the consecutive
-//! phases' (`left` never reset, a hand-in after the count, no exit on finishing, a stale join).
+//! finds the counterexample to the property it breaks: fifteen, four of them the consecutive
+//! phases' (`left` never reset, a hand-in after the count, no exit on finishing, a stale join) and
+//! three the batch claims' (a wait for a claim while holding one, a block taken without the fit,
+//! a refill that does not read the word again).
 
 use std::fmt;
 
@@ -90,6 +114,12 @@ enum Defect {
     /// A helper registers by an add on a stale reading of the phase word, not by a
     /// compare-and-swap of the word it read.
     StaleJoin,
+    /// A thread that holds claims waits for another claim instead of leaving its slot waiting.
+    WaitWhileHolding,
+    /// A block takes the whole batch's words whether or not they fit in the open chunk.
+    TakeWithoutFit,
+    /// A refill does not read the label's word again under the mutex.
+    RefillWithoutRecheck,
 }
 
 const PROPERTY_U: &str = "(U) no helper takes part in a freed job";
@@ -101,6 +131,9 @@ const PROPERTY_W: &str = "(W) no work is lost and no phase state is stuck";
 const PROPERTY_E2: &str = "(E2) no thread registers in a phase that ended";
 const PROPERTY_D2: &str = "(D2) the leader goes on after every helper of the phase handed in";
 const PROPERTY_J2: &str = "(J2) no state of consecutive phases is stuck";
+const PROPERTY_K: &str = "(K) no state of batch claims is stuck";
+const PROPERTY_H: &str = "(H) a chunk holds whole objects back to back";
+const PROPERTY_R: &str = "(R) a label gets a new chunk only when an object does not fit";
 
 // ---------------------------------------------------------------------------------------------
 // The job slot.
@@ -946,6 +979,324 @@ impl Model for RoundsModel {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Batch claims (A.4 as amended by slice WS-R1P.10).
+
+/// The threads of the batch claims' model.
+const CLAIMERS: usize = 2;
+/// The objects of the label, each one's words: the last is larger than a chunk.
+const SIZES: [u8; 5] = [2, 1, 1, 2, 4];
+/// A label chunk's words.
+const CHUNK: u8 = 3;
+/// The objects a batch holds before it is placed.
+const CAP: usize = 2;
+/// Each thread's scan item: the objects its slots reference, in order (shared, so that claims
+/// contend and a slot waits for another thread's claim; the first thread's second slot repeats
+/// the object it holds).
+const SCANS: [[u8; 4]; CLAIMERS] = [[0, 0, 2, 4], [2, 0, 3, 1]];
+
+/// An object of the label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Obj {
+    Unclaimed,
+    /// Claimed by a thread (its header `BUSY`).
+    Busy(u8),
+    /// Copied and forwarded.
+    Forwarded,
+}
+
+/// The label's open word: its open chunk, if any, and the words used in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Word {
+    chunk: Option<u8>,
+    used: u8,
+}
+
+/// A chunk of the label: its words, its top once it is no longer open (or a chunk of its own),
+/// and the words its objects occupy, as a mask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LabelChunk {
+    words: u8,
+    top: Option<u8>,
+    occupied: u32,
+}
+
+/// Where a thread of the batch claims stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ClaimPc {
+    /// Gathering: the next slot of its scan item.
+    Gather,
+    /// `WaitWhileHolding`: waiting for this object's forwarding while it holds claims.
+    WaitHere(u8),
+    /// About to read the label's word for the batch's next block.
+    Read,
+    /// About to take the block's words by a compare-and-swap of the word it read.
+    Cas,
+    /// Taking the label's mutex.
+    Lock,
+    /// Holding the mutex: reading the word again, then refilling.
+    Recheck,
+    /// Copying the block's objects: chunk, offset, objects left.
+    Copy(u8, u8, u8),
+    /// Waiting for the slots left waiting, holding no claim.
+    Wait,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Claimer {
+    pc: ClaimPc,
+    next: u8,
+    batch: Vec<u8>,
+    waiting: Vec<u8>,
+    seen: Word,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ClaimsState {
+    objects: [Obj; SIZES.len()],
+    word: Word,
+    chunks: Vec<LabelChunk>,
+    mutex: Option<u8>,
+    threads: [Claimer; CLAIMERS],
+    broke: u8,
+}
+
+const BROKE_H: u8 = 1;
+const BROKE_R: u8 = 2;
+
+struct ClaimsModel {
+    defect: Option<Defect>,
+}
+
+impl ClaimsModel {
+    fn has(&self, d: Defect) -> bool {
+        self.defect == Some(d)
+    }
+
+    /// The batch's leading objects that fit in `room` words: their number and words.
+    fn fit(&self, batch: &[u8], room: u8) -> (u8, u8) {
+        let (mut k, mut total) = (0, 0);
+        for &o in batch {
+            let n = SIZES[o as usize];
+            if total + n > room && !self.has(Defect::TakeWithoutFit) {
+                break;
+            }
+            total += n;
+            k += 1;
+        }
+        (k, total)
+    }
+
+    /// Where a thread goes once a block is placed or a slot is done.
+    fn route(t: &Claimer) -> ClaimPc {
+        if !t.batch.is_empty() && (t.batch.len() >= CAP || t.next as usize == SCANS[0].len()) {
+            ClaimPc::Read
+        } else if (t.next as usize) < SCANS[0].len() {
+            ClaimPc::Gather
+        } else if !t.waiting.is_empty() {
+            ClaimPc::Wait
+        } else {
+            ClaimPc::Done
+        }
+    }
+
+    fn whole(s: &ClaimsState) -> bool {
+        s.chunks.iter().enumerate().all(|(c, chunk)| {
+            let top = match chunk.top {
+                Some(top) => top,
+                None if s.word.chunk == Some(c as u8) => s.word.used,
+                None => return false,
+            };
+            chunk.occupied == (1u32 << top) - 1
+        })
+    }
+}
+
+impl Model for ClaimsModel {
+    type State = ClaimsState;
+    type Action = usize;
+
+    fn init_states(&self) -> Vec<ClaimsState> {
+        let thread = Claimer {
+            pc: ClaimPc::Gather,
+            next: 0,
+            batch: Vec::new(),
+            waiting: Vec::new(),
+            seen: Word {
+                chunk: None,
+                used: 0,
+            },
+        };
+        vec![ClaimsState {
+            objects: [Obj::Unclaimed; SIZES.len()],
+            word: Word {
+                chunk: None,
+                used: 0,
+            },
+            chunks: Vec::new(),
+            mutex: None,
+            threads: [thread.clone(), thread],
+            broke: 0,
+        }]
+    }
+
+    fn actions(&self, s: &ClaimsState, out: &mut Vec<usize>) {
+        for (t, me) in s.threads.iter().enumerate() {
+            let enabled = match me.pc {
+                ClaimPc::WaitHere(o) => s.objects[o as usize] == Obj::Forwarded,
+                ClaimPc::Lock => s.mutex.is_none(),
+                ClaimPc::Wait => me
+                    .waiting
+                    .last()
+                    .is_some_and(|&o| s.objects[o as usize] == Obj::Forwarded),
+                ClaimPc::Done => false,
+                _ => true,
+            };
+            if enabled {
+                out.push(t);
+            }
+        }
+    }
+
+    fn next_state(&self, last: &ClaimsState, t: usize) -> Option<ClaimsState> {
+        let mut s = last.clone();
+        let me = t as u8;
+        let mut th = s.threads[t].clone();
+        match th.pc {
+            ClaimPc::Gather => {
+                let o = SCANS[t][th.next as usize];
+                match s.objects[o as usize] {
+                    Obj::Forwarded => th.next += 1,
+                    Obj::Busy(_) if self.has(Defect::WaitWhileHolding) && !th.batch.is_empty() => {
+                        th.pc = ClaimPc::WaitHere(o);
+                    }
+                    Obj::Busy(_) => {
+                        th.waiting.push(o);
+                        th.next += 1;
+                    }
+                    Obj::Unclaimed => {
+                        s.objects[o as usize] = Obj::Busy(me);
+                        th.batch.push(o);
+                        th.next += 1;
+                    }
+                }
+                if th.pc == ClaimPc::Gather {
+                    th.pc = Self::route(&th);
+                }
+            }
+            ClaimPc::WaitHere(_) => {
+                th.next += 1;
+                th.pc = Self::route(&th);
+            }
+            ClaimPc::Read => {
+                th.seen = s.word;
+                th.pc = ClaimPc::Cas;
+            }
+            ClaimPc::Cas => {
+                let fits = th
+                    .seen
+                    .chunk
+                    .map(|c| (c, self.fit(&th.batch, CHUNK.saturating_sub(th.seen.used))));
+                match fits {
+                    Some((c, (k, total))) if k > 0 => {
+                        if s.word == th.seen {
+                            s.word.used += total;
+                            th.pc = ClaimPc::Copy(c, th.seen.used, k);
+                        } else {
+                            // The compare-and-swap failed: it read the word as it is.
+                            th.seen = s.word;
+                        }
+                    }
+                    _ => th.pc = ClaimPc::Lock,
+                }
+            }
+            ClaimPc::Lock => {
+                s.mutex = Some(me);
+                th.pc = ClaimPc::Recheck;
+            }
+            ClaimPc::Recheck => {
+                let now = s.word;
+                if now != th.seen && !self.has(Defect::RefillWithoutRecheck) {
+                    s.mutex = None;
+                    th.seen = now;
+                    th.pc = ClaimPc::Cas;
+                } else {
+                    let first = SIZES[th.batch[0] as usize];
+                    let c = s.chunks.len() as u8;
+                    if first > CHUNK {
+                        s.chunks.push(LabelChunk {
+                            words: first,
+                            top: Some(first),
+                            occupied: 0,
+                        });
+                        th.pc = ClaimPc::Copy(c, 0, 1);
+                    } else {
+                        if now.chunk.is_some() && first <= CHUNK.saturating_sub(now.used) {
+                            s.broke |= BROKE_R;
+                        }
+                        let (k, total) = self.fit(&th.batch, CHUNK);
+                        s.chunks.push(LabelChunk {
+                            words: CHUNK,
+                            top: None,
+                            occupied: 0,
+                        });
+                        if let Some(old) = now.chunk {
+                            s.chunks[old as usize].top = Some(now.used);
+                        }
+                        s.word = Word {
+                            chunk: Some(c),
+                            used: total,
+                        };
+                        th.pc = ClaimPc::Copy(c, 0, k);
+                    }
+                    s.mutex = None;
+                }
+            }
+            ClaimPc::Copy(c, at, left) => {
+                let o = th.batch.remove(0);
+                let n = SIZES[o as usize];
+                let chunk = &mut s.chunks[c as usize];
+                let mask = ((1u32 << n) - 1) << at;
+                if at + n > chunk.words || chunk.occupied & mask != 0 {
+                    s.broke |= BROKE_H;
+                }
+                chunk.occupied |= mask;
+                s.objects[o as usize] = Obj::Forwarded;
+                th.pc = if left > 1 {
+                    ClaimPc::Copy(c, at + n, left - 1)
+                } else {
+                    Self::route(&th)
+                };
+            }
+            ClaimPc::Wait => {
+                th.waiting.pop();
+                th.pc = Self::route(&th);
+            }
+            ClaimPc::Done => return None,
+        }
+        s.threads[t] = th;
+        Some(s)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        vec![
+            Property::always(PROPERTY_K, |m: &ClaimsModel, s: &ClaimsState| {
+                let mut out = Vec::new();
+                m.actions(s, &mut out);
+                !out.is_empty()
+                    || (s.threads.iter().all(|t| t.pc == ClaimPc::Done)
+                        && s.objects.iter().all(|&o| o == Obj::Forwarded))
+            }),
+            Property::always(PROPERTY_H, |_, s: &ClaimsState| {
+                s.broke & BROKE_H == 0
+                    && (!s.threads.iter().all(|t| t.pc == ClaimPc::Done) || Self::whole(s))
+            }),
+            Property::always(PROPERTY_R, |_, s: &ClaimsState| s.broke & BROKE_R == 0),
+        ]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The checks.
 
 /// What a search found: the properties broken, with their counterexamples' lengths.
@@ -1006,6 +1357,30 @@ fn rounds(defect: Option<Defect>) -> Found {
     }
 }
 
+fn claims(defect: Option<Defect>) -> Found {
+    let checker = ClaimsModel { defect }.checker().spawn_bfs().join();
+    let broken = checker
+        .discoveries()
+        .into_iter()
+        .map(|(name, path)| (name, path.into_actions().len()))
+        .collect();
+    Found {
+        states: checker.unique_state_count(),
+        broken,
+    }
+}
+
+#[test]
+fn batch_claims_hold() {
+    let found = claims(None);
+    eprintln!("copy_model, batch claims: {found}");
+    assert!(found.broken.is_empty(), "{found}");
+    assert!(
+        found.states > 100,
+        "the search explored the claims: {found}"
+    );
+}
+
 #[test]
 fn consecutive_phases_hold() {
     let found = rounds(None);
@@ -1048,6 +1423,10 @@ const SEEDED: &[(Defect, &str)] = &[
     (Defect::HandInAfterLeft, PROPERTY_D2),
     (Defect::NoExitOnFinished, PROPERTY_J2),
     (Defect::StaleJoin, PROPERTY_E2),
+    // Batch claims (slice WS-R1P.10): the wait, the fit and the refill's second reading.
+    (Defect::WaitWhileHolding, PROPERTY_K),
+    (Defect::TakeWithoutFit, PROPERTY_H),
+    (Defect::RefillWithoutRecheck, PROPERTY_R),
 ];
 
 #[test]
@@ -1062,6 +1441,9 @@ fn every_seeded_defect_is_found() {
             | Defect::HandInAfterLeft
             | Defect::NoExitOnFinished
             | Defect::StaleJoin => rounds(Some(defect)),
+            Defect::WaitWhileHolding | Defect::TakeWithoutFit | Defect::RefillWithoutRecheck => {
+                claims(Some(defect))
+            }
             _ => phase(Some(defect)),
         };
         eprintln!("seeded {defect:?}: {found}");
