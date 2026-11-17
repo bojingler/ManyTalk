@@ -31,26 +31,20 @@ section 5; D82, D99).
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | One attempt's large graph (slice WS-R1P.10) | ADR-032 A.4 | not started; a known limit of 0.4.0 | the owner's word |
-| 2 | Zoning's evidence round (the engine plan's step RZ), then its build (RZB) if decided | [ADR-033](adr/ADR-033-zoning.md), Proposed, its questions decided (D102, D103) | not started; WS-Z0's no-op store site in the first release after 0.4.0 (D101) | the owner, twice: after WS-Z1 and WS-Z2 whether the prototypes are built, after WS-Z4 whether zoning is |
-| 3 | Sliding compaction (step RC), beside the zoning round | [ADR-034](adr/ADR-034-sliding-compaction.md), Proposed, its questions decided (D104) | not started | built whatever zoning's outcome (D102); its release by the gates on both machines |
-| 4 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines, not looked into; nothing built | the owner's word, any look bounded (D75) |
-| 5 | The JIT compiler, steps J0 to J5 (stream J) | [the engine plan](engine-plan.md), section 6; J0 writes its ADR | not started; after RZ, RZB if built, and RC | J0's questions to the owner and its go/no-go; J5's go/no-go for the default |
-| 6 | The tuning after both | the engine plan, section 4 | not started | readings after the collector and the JIT (D82) |
-| 7 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | not started; after the JIT's first release | whether it pays, which depends on the floor |
-| 8 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81); after the JIT's first release | a larger corpus, the calibration fixed first |
-| 9 | M10 Extensions (stage 9) | none yet | not started; after the JIT's first release | its design round |
+| 1 | Zoning's evidence round (the engine plan's step RZ), then its build (RZB) if decided | [ADR-033](adr/ADR-033-zoning.md), Proposed, its questions decided (D102, D103) | not started; WS-Z0's no-op store site in the first release after 0.4.0 (D101) | the owner, twice: after WS-Z1 and WS-Z2 whether the prototypes are built, after WS-Z4 whether zoning is |
+| 2 | Sliding compaction (step RC), beside the zoning round | [ADR-034](adr/ADR-034-sliding-compaction.md), Proposed, its questions decided (D104) | not started | built whatever zoning's outcome (D102); its release by the gates on both machines |
+| 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines, not looked into; nothing built | the owner's word, any look bounded (D75) |
+| 4 | The JIT compiler, steps J0 to J5 (stream J) | [the engine plan](engine-plan.md), section 6; J0 writes its ADR | not started; after RZ, RZB if built, and RC | J0's questions to the owner and its go/no-go; J5's go/no-go for the default |
+| 5 | The tuning after both | the engine plan, section 4 | not started | readings after the collector and the JIT (D82) |
+| 6 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | not started; after the JIT's first release | whether it pays, which depends on the floor |
+| 7 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81); after the JIT's first release | a larger corpus, the calibration fixed first |
+| 8 | M10 Extensions (stage 9) | none yet | not started; after the JIT's first release | its design round |
 | any time | Windows' processor groups | ADR-028 M row 3b | not started | the owner's Windows machine |
 
-### Stream R's remainder (items 1 to 4)
+### Stream R's remainder (items 1 to 3)
 
 Zoning and sliding compaction come before the JIT's design round J0 (D99; ADR-034 F.2).
 
-- **One attempt's large graph.** Collected while its attempt is open, a graph of about 148 MiB
-  live paused 65 ms at one copy thread, 153 ms at 8 and 381 ms at 15 on the release machine, where
-  the same graph committed takes 49 ms down to 5 ms; on the x86-64 machines 1.5 to 2 times one
-  thread's at 4 and 8 threads. The suspected cause is the copy threads' contention on the attempt's
-  shared copy chunk (ADR-032 A.4).
 - **Zoning** ([ADR-033](adr/ADR-033-zoning.md) F): a young zone with tenuring and an old zone the
   image seeds, measured before the JIT because any decision on the collector affects it (D99).
   WS-Z0 ships the store site as a no-op with a test in `scripts/check.sh` that no store bypasses
@@ -78,7 +72,7 @@ in the measuring build `count-up-knobs`); the concurrent collector (ADR-030, ADR
 plan's steps R1 to R4) is parked, to be reopened if heaps grow well beyond the counted ones or the
 numbers tighten (D93).
 
-### The JIT compiler (item 5)
+### The JIT compiler (item 4)
 
 J0, the design round, measures where the time goes (WS-P7.4's samples put the average plain step
 at about 23 ns on the release machine, its division among dispatch, sends, barriers, primitives
@@ -91,7 +85,7 @@ inside transactions; J4 the Level 0 modes, or the decision to leave attempts int
 default's go/no-go, §34.4's baseline re-read, and the release. Its constraints are the engine
 plan's section 3.
 
-### The tuning and the rounds after the JIT (items 6 to 9)
+### The tuning and the rounds after the JIT (items 5 to 8)
 
 - **The tuning** reads once both exist (D82): the idle costs (`--level0`'s +3.29 % in 0.4.0
   against ADR-022 G.5's 2 %, no longer a condition of a release), WS-P7.2's reverted fix, D60's
@@ -156,3 +150,4 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | The collector's evidence round and build (steps R0, R1P) | 0.4.0 | 2026-11-17 | ADR-030 and ADR-030A (both parked), ADR-031, ADR-032 | parallel copying alone (D93): the count-up, the heap rule and its ceiling |
 | The checks side by side (WS-K22) | unreleased | 2026-11-17 | ADR-021's WS-K22 amendment | `scripts/check.sh` in lanes, the release gate in phases, the same coverage; 1000 seeds kept (D112) |
 | 0.4.0's leftovers in tests and comments (WS-K21) | unreleased | 2026-11-17 | ADR-028's and ADR-032's WS-K21 notes | three mt-heap tests robust under `--release`; three Level 0 tests hardened; comments cite decisions by number |
+| One attempt's large graph (WS-R1P.10) | unreleased | 2026-11-17 | ADR-032 A.4's WS-R1P.10 amendment and notes | batch claims of a label's objects: inside its attempt the 128 MiB graph pauses 5.19 ms at 15 copy threads, where 0.4.0 paused 375 ms; the x86-64 readings in the owner's next Windows window |
