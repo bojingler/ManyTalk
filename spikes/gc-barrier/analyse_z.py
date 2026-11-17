@@ -143,6 +143,16 @@ def share(runs, k, lane):
     return (med(m), med(x), med(d)) if m else None
 
 
+def share_diff(runs, k, x, y):
+    """Per run (x − y) of the threads' median ns per store at k: (median, min, max)."""
+    ds = []
+    for one in runs.values():
+        a, b = one["S"].get((k, x)), one["S"].get((k, y))
+        if a is not None and b is not None:
+            ds.append(a[0] - b[0])
+    return (med(ds), min(ds), max(ds)) if ds else None
+
+
 def fmt(v, sign=True):
     if v is None or v != v:
         return ""
@@ -244,6 +254,8 @@ def costs(all_runs, machine):
                 if s:
                     out.append((machine, lay, f"share.k{k}.{lane}", f"{s[0]:.3f}", "ns/store", "",
                                 f"median thread; slowest {s[1]:.3f}; vs none at k {s[2]:+.3f}"))
+            row(f"share.k{k}.shared_stack", share_diff(runs, k, "g-rec", "g-rec-own"), "ns/store",
+                "g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread")
     return out
 
 
