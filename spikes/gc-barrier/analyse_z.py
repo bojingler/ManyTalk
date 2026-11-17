@@ -48,7 +48,7 @@ NOTES = {
     "gf-rec": "combined site: recorded",
 }
 ORDER = list(NOTES)
-SHARE = ["none", "g-rec", "cc-mark", "ck-mark", "cu"]
+SHARE = ["none", "g-rec", "g-rec-own", "cc-mark", "ck-mark", "cu"]
 # Records a buffer of 1 024 words holds before its hand-in (`idx + 2 > 1024`): 1 023 one-word
 # records, 512 two-word ones.
 PER_BUFFER = {1: 1023, 2: 512}

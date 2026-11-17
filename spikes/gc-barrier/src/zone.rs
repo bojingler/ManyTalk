@@ -702,9 +702,18 @@ pub fn z_handin(k: usize, batches: usize) {
 /// card table, and no two threads share a line of holders.
 pub const HPT: usize = 4;
 
-/// The forms of the sharing shape, each on old holders and young values (every store records or
-/// marks): the baseline, the record through the thread-local, the three card marks.
-pub const SHARE: &[(&str, u8)] = &[("none", Z_NONE), ("g-rec", Z_G), ("cc-mark", Z_CC), ("ck-mark", Z_CK), ("cu", Z_CU)];
+/// The lanes of the sharing shape, each on old holders and young values (every store records or
+/// marks): the baseline, the record through the thread-local with B.4's one stack of full buffers
+/// for the heap (`g-rec`) and, the same code, with a stack of the thread's own (`g-rec-own`: what
+/// sharing the stack costs), the three card marks. (id, form, the thread's own stack.)
+pub const SHARE: &[(&str, u8, bool)] = &[
+    ("none", Z_NONE, false),
+    ("g-rec", Z_G, false),
+    ("g-rec-own", Z_G, true),
+    ("cc-mark", Z_CC, false),
+    ("ck-mark", Z_CK, false),
+    ("cu", Z_CU, false),
+];
 
 struct Gate {
     go: AtomicU64,
@@ -739,9 +748,13 @@ pub fn part_share(k: usize, rounds: usize, warmup: usize, n: usize, qos: Qos) {
             let heap = heap_a as *const ZHeap;
             // SAFETY: the heap lives for the run; buffers 5t to 5t + 4 are this thread's.
             let slot: *mut ZSlot = Box::leak(Box::new(ZSlot::new(unsafe { &*heap }, (t * (1 + POOL_B4)) as u32, POOL_B4)));
+            // `g-rec-own`'s heap: the thread's own stack and five buffers.
+            let own: *const ZHeap = Box::leak(Box::new(ZHeap::new(1 + POOL_B4)));
+            // SAFETY: as above.
+            let own_slot: *mut ZSlot = Box::leak(Box::new(ZSlot::new(unsafe { &*own }, 0, POOL_B4)));
             let s = zstreams_turn(16, HPT as u64, 0x5EED + t as u64);
             // The thread's holders' offsets are its address less `zb`, the same base for all.
-            let l = ZLane {
+            let lane = |heap: *const ZHeap, slot: *mut ZSlot| ZLane {
                 objs: my as *const Obj,
                 zb: zb_t,
                 vbase: VBASE,
@@ -757,8 +770,7 @@ pub fn part_share(k: usize, rounds: usize, warmup: usize, n: usize, qos: Qos) {
                 flag: AtomicU8::new(0),
                 rc: RegCtx { heap, slot, me: 0 },
             };
-            // SAFETY: the slot belongs to the heap.
-            unsafe { register(heap, slot) };
+            let (l, lo) = (lane(heap, slot), lane(own, own_slot));
             let mut seen = 0u64;
             loop {
                 let g = loop {
@@ -768,16 +780,19 @@ pub fn part_share(k: usize, rounds: usize, warmup: usize, n: usize, qos: Qos) {
                     }
                     if gate.stop.load(Relaxed) {
                         // SAFETY: no lane runs any more.
-                        let sl = unsafe { &*slot };
-                        return (sl.handins, sl.drains);
+                        let (a, b) = unsafe { (&*slot, &*own_slot) };
+                        return (a.handins + b.handins, a.drains + b.drains);
                     }
                     std::hint::spin_loop();
                 };
                 seen = g;
-                let form = (g & 0xff) as u8;
+                let (_, form, mine) = SHARE[(g & 0xff) as usize];
+                let l = if mine { &lo } else { &l };
+                // SAFETY: the lane's slot belongs to its heap (B.4's registration, untimed).
+                unsafe { register(l.heap, l.slot) };
                 let t0 = Instant::now();
                 // SAFETY: as in `part_z`.
-                let sum = unsafe { by_zform!(form, &l, n) };
+                let sum = unsafe { by_zform!(form, l, n) };
                 let dt = t0.elapsed().as_nanos() as u64;
                 black_box(sum);
                 res[t].ns.store(dt, Relaxed);
@@ -792,14 +807,14 @@ pub fn part_share(k: usize, rounds: usize, warmup: usize, n: usize, qos: Qos) {
     let mut cores = clock::Cores::default();
     let mut generation = 0u64;
     for round in 0..warmup + rounds {
-        for (f, (_, form)) in SHARE.iter().enumerate() {
+        for f in 0..SHARE.len() {
             for i in 0..card_len {
                 // SAFETY: `card_mem` holds `card_len` bytes; no thread runs now.
                 unsafe { (*card_mem.add(i)).store(0, Relaxed) };
             }
             gate.done.store(0, Relaxed);
             generation += 1;
-            gate.go.store(generation << 8 | u64::from(*form), Release);
+            gate.go.store(generation << 8 | f as u64, Release);
             // The main thread yields while the k threads run, so that at k = the machine's
             // processors less one the system keeps a processor.
             while gate.done.load(Acquire) != k {
@@ -821,7 +836,7 @@ pub fn part_share(k: usize, rounds: usize, warmup: usize, n: usize, qos: Qos) {
         let (a, b) = h.join().unwrap();
         counts = (counts.0 + a, counts.1 + b);
     }
-    for (f, (id, form)) in SHARE.iter().enumerate() {
+    for (f, (id, form, _)) in SHARE.iter().enumerate() {
         println!(
             "S\t{k}\t{id}\t{form}\t{:.4}\t{:.4}\t{:.4}\t{n}\t{}",
             median_of(&med[f], 50),
