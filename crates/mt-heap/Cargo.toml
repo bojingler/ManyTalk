@@ -33,6 +33,13 @@ gc-log = []
 # allocated, reported as the command returns under `MANYTALK_GC_CENSUS`. Timing is never read from
 # it; the default build compiles none of it.
 gc-census = []
+# A test build (ADR-033 B.8; slice WS-Z0; never shipped): the test that no store bypasses the store
+# site (`mt_heap::barrier_verify`). The site records every store's slot into its worker's log of
+# 2^20 records, allocated at attach; each collection's leader compares, before it copies, every
+# oop slot of the objects the last collection left with that collection's snapshot and fails on a
+# change without a record (unless both words are no reference) and on an overflowed log. The
+# default build compiles none of it.
+barrier-verify = []
 # A test build (ADR-032 A.2, G.4; slice WS-R1P.1; never shipped): the serial copy `Copier`, the
 # collector's oracle, compiled beside the parallel copy, `HeapConfig::copy_threads` 0 selecting it
 # for every copy of a heap, so that `manytalk --features mt-heap/copier-oracle --gc-threads 0` runs

@@ -31,10 +31,10 @@
 //!   each slot. No bulk oop store exists in the runtime today (the copying primitives and a
 //!   rollback store slot by slot through this site, which meets the contract); the image's load is
 //!   one range over the loaded words, which records nothing because no young object exists at
-//!   load.
+//!   load ([`SharedHeap::loaded_range`], where the bypass test's first interval begins).
 //! - **The no-op** (B.8): an `#[inline(always)]` function whose whole body is behind features no
 //!   shipped build enables — the census's store hook (`gc-census`, ADR-031 I.2, moved here
-//!   unchanged) and the bypass test's recorder (`barrier-verify`).
+//!   unchanged) and the bypass test's recorder (`barrier-verify`, `crate::barrier_verify`).
 //!   Default builds compile it to nothing: their `__TEXT,__text` is the base's byte for byte
 //!   (ADR-033's notes of slice WS-Z0).
 //!
@@ -49,7 +49,7 @@
 //! helper, which compiles to nothing while this site is a no-op. The elisions allowed: a store
 //! into a holder the same compiled region allocated with no GC point between, while every
 //! allocation is young; a store of an immediate known as such; no other without §4.10's verified
-//! construction. The bypass test runs with compiled code too.
+//! construction. The bypass test (`barrier-verify`) runs with compiled code too.
 
 use mt_core::Oop;
 
@@ -105,5 +105,21 @@ impl SharedHeap {
             };
             crate::gc_census::store(self, holder, index, old, value, path);
         }
+        // ADR-033 B.8 (test build `barrier-verify`): the bypass test's recorder, the slot's word
+        // in its space.
+        #[cfg(feature = "barrier-verify")]
+        crate::barrier_verify::record(self, body + index);
+    }
+
+    /// The range form of the store site for the image's load (ADR-033 B.5): the loaded words
+    /// `first..first + count` of the active space, stored by the loader's relocation, which records
+    /// nothing because no young object exists at load. Its whole body is behind a feature no
+    /// shipped build enables: in the test build `barrier-verify` the snapshot the first interval
+    /// is compared with.
+    #[inline(always)]
+    #[cfg_attr(not(feature = "barrier-verify"), allow(unused_variables))]
+    pub(crate) fn loaded_range(&self, first: usize, count: usize) {
+        #[cfg(feature = "barrier-verify")]
+        self.barrier_verify_snapshot(first + count, 0);
     }
 }

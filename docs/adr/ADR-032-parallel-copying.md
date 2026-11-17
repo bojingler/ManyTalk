@@ -74,7 +74,7 @@ weak policy, ephemeron fixpoint, symbol table and chunk partition. Every change 
 | Path | In the prototype | What the running mutator pays | In the build |
 |---|---|---|---|
 | Allocation (`alloc_with`, the TLAB refill, `reserve_after_collecting`) | unchanged | nothing | unchanged; the threshold it compares with is set otherwise (E.6), read as before |
-| Stores and loads (the physical accessors under ADR-002's barrier) | unchanged; no collector barrier | nothing | unchanged |
+| Stores and loads (the physical accessors under ADR-002's barrier) | unchanged; no collector barrier | nothing | the store site, a no-op (ADR-033 B.8; slice WS-Z0): the three physical stores of an oop slot call it, its body behind features no shipped build enables, the shipped text unchanged |
 | The safepoint poll (the attention word) | unchanged | nothing | unchanged |
 | A parked worker's wait (`Heap::park_if_requested`) | each look also reads the job slot: two relaxed loads (`JobSlot::help`) | nothing: the loop runs only inside a stop | kept |
 | An idle worker's entry (`WorkerSlot::go_idle`) | a mutex taken and `thread::current()` stored at **every** idle entry | a lock and two reference-count updates per idle entry, not measured | the handle registered on the thread that uses the `Heap`, once: at `run_worker`'s start and on the session's own thread, again only when a `Heap` moves to another thread (`attach` runs on worker 0's thread before the handle moves into `mt-worker-i`, `session.rs`, so it cannot register there): nothing per entry |

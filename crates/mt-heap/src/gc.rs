@@ -1048,6 +1048,10 @@ impl SharedHeap {
         // ADR-023 B.2: the hooks also answer the weak policy, inside the copy once the roots are
         // traced.
         let policy = WeakPolicySource::Collection(hooks.map(|hooks| &**hooks));
+        // ADR-033 B.8 (test build `barrier-verify`): the interval that ends here, compared with its
+        // snapshot before anything is copied.
+        #[cfg(feature = "barrier-verify")]
+        self.barrier_verify_check(from);
         let collected = self.copy(
             from,
             to,
@@ -1204,6 +1208,10 @@ impl SharedHeap {
             });
         }
         self.collections.fetch_add(1, Ordering::Release);
+        // ADR-033 B.8 (test build `barrier-verify`): the next interval's snapshot, the world still
+        // stopped and every store of this collection made.
+        #[cfg(feature = "barrier-verify")]
+        self.barrier_verify_snapshot(top, self.collections());
         // ADR-031 I.2 (measuring build `gc-census`): the census's records follow the copy.
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_ends(&collected.census_moves, to.base, &labelled_ranges);

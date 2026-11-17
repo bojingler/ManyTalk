@@ -177,6 +177,14 @@ would write ourselves.
   note's "Windows' answer … is not among the functions approved" no longer holds. Without the
   function the order would be the plain one (ADR-032 D.8's row). No other function, no slice, no
   `Send` or `Sync` and no dependency is added.*
+  *Note 2026-11-18 (ADR-033 B.4, B.8, the owner's decision D101; slice WS-Z0):* one `unsafe`
+  block joins `mt-heap`'s list, in the never-shipped test build `barrier-verify` alone
+  (`barrier_verify::record`): the store site's recorder dereferences the `*const WorkerSlot` its
+  thread-local holds beside the heap's number (a raw pointer and a number, so that the site's
+  access neither allocates nor registers a destructor; B.4: the out-of-line path may not
+  allocate), and only when that number is the storing heap's: numbers are never reused and a heap
+  keeps every slot it made until it drops, so the slot is alive while the heap is borrowed. The
+  shipped build compiles none of it; no function, no `Send` or `Sync` and no dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 
