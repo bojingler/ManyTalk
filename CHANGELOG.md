@@ -15,10 +15,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the ManyTalk-native corpus table is in `corpus/README.md` (slice WS-K20).
 - The checks run side by side, the same checks with the same flags (the owner, 2026-11-17; slice
   WS-K22): `scripts/check.sh` runs its test binaries through `tools/test_binaries.py` within three
-  quarters of the memory, beside its clippy runs, Python checks and reference legs, `export.rs`'s
-  `ToolSession` export in `--release`, every step timed and every test named; the release gate
-  runs its short steps first, the three stage gates' runs (`--part runs`) and step 1d side by side,
-  one cargo step at a time, then their judging (`--part judge`) in order.
+  quarters of the memory, beside its clippy runs, Python checks and reference legs, those that time
+  themselves alone after them, `export.rs`'s `ToolSession` export in `--release`, every step timed
+  and every test named; the release gate runs its short steps first, the three stage gates' runs
+  (`--part runs`) and step 1d side by side, one cargo step at a time, then their judging
+  (`--part judge`) in order.
 
 ### Fixed
 

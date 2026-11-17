@@ -29,8 +29,15 @@ This tool runs **the same executables with the same arguments**, several at once
   budget runs alone).
 - **Order**: the longest first, by the record's wall times, else the table's (a binary in neither
   first of all); at most ``--jobs`` at once (``MT_TEST_JOBS``, default 4: the review's three to
-  four, so that the timing assertions of the executor, the pool and the server tests keep cores
-  to spare).
+  four).
+- **Alone** (``SOLO``): the binaries whose tests time themselves by the wall clock against an upper
+  bound — the executor's windows (200 to 390 ms, under 2 s, under 3 s), the pool's and the
+  synchronous network's under 2 s, the heap's best of runs under 2 s and its collections under 10 s,
+  the scheduler's limits, the count-up's 100 ms budget that ``run.rs`` reads the reason of (it read
+  ``#budget`` for ``#memory`` beside the others in this slice's second check), the server's waits,
+  the Windows timer's under 5 s — run one at a time with nothing else beside them, as ``cargo test``
+  ran every binary: ``--select solo`` (check.sh's quiet tail, after its lanes), ``--select shared``
+  every other (lane T), ``all`` (the default) the shared first, then the solo ones alone.
 - **Output**: each binary's standard output and error into a log of its own (``--logs``), printed
   whole when the binary ends, under cargo's own ``Running`` line, so that the check's log names
   every binary and every test and no two binaries' lines interleave; then a summary in cargo's
@@ -75,6 +82,12 @@ import proctree  # noqa: E402
 
 GIB = 2 ** 30
 DEFAULT_JOBS = 4
+# The binaries run alone (module documentation, "Alone"), by key.
+SOLO = frozenset({
+    "manytalk/test/run", "manytalk/test/serve", "mt-interp/test/executor", "mt-net/test/pool",
+    "mt-net/test/sync_net", "mt-heap/test/properties", "mt-heap/lib/mt_heap", "mt-sched/lib/mt_sched",
+    "mt-platform/lib/mt_platform",
+})
 # The order cargo runs its binaries in: the libraries' unit tests, the binaries', the integration
 # tests, then any other test target (cargo sorts its units by package, then target kind and name).
 KIND_ORDER = {"lib": 0, "proc-macro": 0, "bin": 1, "test": 2, "bench": 3, "example": 4}
@@ -354,15 +367,31 @@ def show(path: str, root: Path) -> str:
         return Path(path).as_posix()
 
 
+def selected(binaries: list[Binary], select: str) -> list[Binary]:
+    """``all``, ``shared`` (every binary not in ``SOLO``) or ``solo`` (those in it)."""
+    if select == "shared":
+        return [b for b in binaries if b.key not in SOLO]
+    if select == "solo":
+        return [b for b in binaries if b.key in SOLO]
+    return list(binaries)
+
+
 def run(binaries: list[Binary], args: list[str], *, budget: float, jobs: int, unknown: float, record_path: Path,
         logs: Path, out=sys.stdout, known: dict | None = None) -> int:
+    """Runs ``binaries``: those not in ``SOLO`` side by side, then those in it one at a time, alone."""
     record = load_record(record_path)
-    order = plan(binaries, record if known is None else known, budget=budget, jobs=jobs, unknown=unknown)
+    shared = [b for b in binaries if b.key not in SOLO]
+    solo = [b for b in binaries if b.key in SOLO]
+    order = plan(shared, record if known is None else known, budget=budget, jobs=jobs, unknown=unknown)
+    alone = plan(solo, record if known is None else known, budget=budget, jobs=1, unknown=unknown)
+    order.binaries.extend(alone.binaries)
+    order.estimate.update(alone.estimate)
+    order.seconds.update(alone.seconds)
     logs.mkdir(parents=True, exist_ok=True)
     root = Path.cwd()
     print(f"test_binaries: {len(binaries)} test binaries, at most {jobs} at once within {gib(budget)} "
-          f"(three quarters of the memory, tools/machine.py); a binary without a record here is estimated at "
-          f"{gib(unknown)}", file=out, flush=True)
+          f"(three quarters of the memory, tools/machine.py), {len(solo)} of them alone after the others; a binary "
+          f"without a record here is estimated at {gib(unknown)}", file=out, flush=True)
     runner = Runner()
     waiting = list(order.binaries)
     running: list[Binary] = []
@@ -383,6 +412,10 @@ def run(binaries: list[Binary], args: list[str], *, budget: float, jobs: int, un
                     outcomes[outcome.binary.key] = outcome
                     report(outcome, root, out)
             for b in list(waiting):
+                if b.key in SOLO and (running or any(w.key not in SOLO for w in waiting)):
+                    break
+                if running and any(r.key in SOLO for r in running):
+                    break
                 if fits(order, running, b):
                     waiting.remove(b)
                     running.append(b)
@@ -468,6 +501,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="this checkout's record of each binary's wall time and peak (default %(default)s)")
         p.add_argument("--logs", default="target/test-binaries", metavar="DIR",
                        help="one log per binary (default %(default)s)")
+        p.add_argument("--select", choices=("all", "shared", "solo"), default="all",
+                       help="all (the default), the binaries not run alone (shared), or those run alone (solo)")
         p.add_argument("--save-table", action="store_true",
                        help="after the run, write its wall times and peaks into tools/test_binaries.json (the "
                             "release machine's measured pass)")
@@ -497,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     if not binaries:
         print(f"test_binaries: {options.messages} names no test executable", file=sys.stderr)
         return 2
+    binaries = selected(binaries, options.select)
     args = options.args[1:] if options.args[:1] == ["--"] else options.args
     if options.what == "list":
         order = plan(binaries, known, budget=budget, jobs=jobs, unknown=unknown)
@@ -509,11 +545,13 @@ def main(argv: list[str] | None = None) -> int:
                  logs=Path(options.logs), known=known)
     if options.save_table:
         entries = load_record(Path(options.record))
+        table = load_table()[0]
+        table.update({b.key: entries[b.key] for b in binaries if b.key in entries})
         TABLE.write_text(json.dumps({
             "about": "tools/test_binaries.py's estimates where a checkout has no record: one measured pass on the "
                      "release machine, each binary's wall time and peak (slice WS-K22)",
             "machine": facts.describe().split(";")[0], "threads": threads,
-            "binaries": {b.key: entries[b.key] for b in binaries if b.key in entries}}, indent=1) + "\n",
+            "binaries": dict(sorted(table.items()))}, indent=1) + "\n",
             encoding="utf-8")
     return status
 

@@ -235,12 +235,32 @@ class RunTests(unittest.TestCase):
         self.assertLess(l1[0], h1[1], "a light binary runs beside a heavy one")
 
 
+    def test_the_binaries_that_time_themselves_run_last_and_alone(self):
+        names = {"pool": "mt-net", "alpha": "mt-a", "beta": "mt-a", "sync_net": "mt-net"}
+        light = {name: {"seconds": 1.0, "peak_bytes": 2 ** 20} for name in names}
+        status, text, marks, _ = self.run_binaries(names, light, budget=96 * GIB)
+        self.assertEqual(status, 0, text)
+        self.assertIn("2 of them alone after the others", text)
+        shared_end = max(self.interval(marks, n)[1] for n in ("alpha", "beta"))
+        pool, sync = self.interval(marks, "pool"), self.interval(marks, "sync_net")
+        self.assertGreaterEqual(min(pool[0], sync[0]), shared_end, "after every other binary")
+        self.assertTrue(pool[1] <= sync[0] or sync[1] <= pool[0], f"one at a time: {pool} {sync}")
+        found = tb.binaries_of("\n".join(message(p, "test", n, f"tests/{n}.rs", f"/w/{n}") for n, p in names.items()))
+        self.assertEqual({b.name for b in tb.selected(found, "solo")}, {"pool", "sync_net"})
+        self.assertEqual({b.name for b in tb.selected(found, "shared")}, {"alpha", "beta"})
+        self.assertEqual(len(tb.selected(found, "all")), 4)
+
+
 class CheckScriptTests(unittest.TestCase):
     def test_check_sh_runs_every_test_binary_through_the_runner_and_the_export_test_in_release(self):
         text = (REPO / "scripts" / "check.sh").read_text(encoding="utf-8")
+        # The shared binaries in lane T, the ones run alone in the quiet tail, after the lanes.
+        self.assertLess(text.index("--select shared"), text.index("wait \"${pids[$i]}\""))
+        self.assertGreater(text.index("--select solo"), text.index("wait \"${pids[$i]}\""))
         for part in ("cargo test --workspace --no-run --message-format=json-render-diagnostics",
                      "cargo test --release -p manytalk --test export --no-run --message-format=json-render-diagnostics",
-                     "python3 -B tools/test_binaries.py run --messages", "cargo test --workspace --doc"):
+                     "python3 -B tools/test_binaries.py run --messages", "--select shared", "--select solo",
+                     "cargo test --workspace --doc"):
             self.assertTrue(part in text, part)
         export = (REPO / "crates" / "manytalk" / "tests" / "export.rs").read_text(encoding="utf-8")
         # Only ToolSession's export is the release run's alone; every other runs in both.

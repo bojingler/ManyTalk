@@ -9,11 +9,12 @@
 #   2. four lanes side by side, each into a log of its own printed whole when it ends —
 #      T, the test binaries through tools/test_binaries.py, as many at once as three quarters of
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
-#      under nice; P, the Python checks; I, `lint corpus` and the legs under the reference executor,
-#      deterministic per seed whatever runs beside them;
-#   3. the quiet tail, one after another: the legs under the parallel executor, then the measuring
-#      builds' tests, which relink target/debug/manytalk (the lanes' integration tests and legs run
-#      that binary, so nothing relinks it before they end), and the default build again;
+#      under nice; P, the Python checks; I, `lint corpus` and Conformance-LevelZero under the
+#      reference executor, deterministic per seed whatever runs beside them;
+#   3. the quiet tail, one after another: the test binaries whose tests time themselves, each
+#      alone, the image suite and the legs under the parallel executor, then the measuring builds'
+#      tests, which relink target/debug/manytalk (the lanes' integration tests and legs run that
+#      binary, so nothing relinks it before they end), and the default build again;
 #   4. the verdict: every lane's and step's outcome; `all gates passed` only when every one passed.
 # Each step opens with its start time and closes with its wall time (C5).
 set -euo pipefail
@@ -59,7 +60,7 @@ step "a fresh image for the legs (ADR-022 K.5)"
 
 lane_t() {
     step "cargo test: the test binaries side by side (tools/test_binaries.py; WS-K22, C1)"
-    python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" \
+    python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" --select shared \
         --record target/test-binaries.json --logs "$check_dir/test-binaries"
     step "cargo test --doc"
     cargo test --workspace --doc
@@ -162,8 +163,6 @@ lane_i() {
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad \
         --filter Conformance-LevelZero
 
-    step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
-    ./target/release/manytalk test --image target/check-level0/kernel.mtimage
     step "lane I done"
 }
 
@@ -195,6 +194,17 @@ if [[ ${#lane_failed[@]} -gt 0 ]]; then
 fi
 
 # --- 3. The quiet tail ---------------------------------------------------------------------------
+
+# The test binaries whose tests time themselves against an upper bound, one at a time with nothing
+# beside them (tools/test_binaries.py's SOLO; this slice's second check read the count-up's
+# budget spent beside the others), and the image suite under the reference executor, whose three
+# tests that time themselves and two classes that serve in real time want the machine as alone.
+step "cargo test: the test binaries that time themselves, each alone (tools/test_binaries.py --select solo)"
+python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" --select solo \
+    --record target/test-binaries.json --logs "$check_dir/test-binaries"
+
+step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
+./target/release/manytalk test --image target/check-level0/kernel.mtimage
 
 step "Conformance-LevelZero under --level0, the parallel executor (ADR-022 K.5)"
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
