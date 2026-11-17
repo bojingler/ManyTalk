@@ -223,8 +223,10 @@ def darwin_facts() -> Facts:
 
 
 def top_usage(text: str) -> float | None:
-    """User + sys of the last ``CPU usage`` line of ``top -l 2``'s output; 100 − idle where user,
-    sys and idle disagree by more than a point (a formatting quirk); ``None`` without the line."""
+    """User + sys of the last ``CPU usage`` line of ``top -l 2``'s output, at most 100 (on a machine
+    busy on every core top's two rounded shares can sum to 100.4: slice WS-K22's check.sh, its tool
+    tests beside the test binaries); 100 − idle where user, sys and idle disagree by more than a
+    point (a formatting quirk); ``None`` without the line."""
     lines = [line for line in text.splitlines() if "CPU usage" in line]
     if not lines:
         return None
@@ -234,7 +236,7 @@ def top_usage(text: str) -> float | None:
         share[what] = float(found.group(1)) if found else None
     user, sys_, idle = share["user"], share["sys"], share["idle"]
     if user is not None and sys_ is not None and (idle is None or abs(user + sys_ + idle - 100.0) <= 1.0):
-        return user + sys_
+        return min(100.0, user + sys_)
     return 100.0 - idle if idle is not None else None
 
 

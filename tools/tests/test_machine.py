@@ -37,6 +37,8 @@ class ReadingTests(unittest.TestCase):
         # User and sys that disagree with idle by more than a point: 100 − idle.
         self.assertAlmostEqual(machine.top_usage("CPU usage: 2.0% user, 1.0% sys, 90.0% idle\n"), 10.0)
         self.assertIsNone(machine.top_usage("no such line\n"))
+        # Every core busy: top's rounded shares may sum above 100 (slice WS-K22).
+        self.assertEqual(machine.top_usage("CPU usage: 60.21% user, 40.19% sys, 0.0% idle\n"), 100.0)
 
     def test_proc_stat(self):
         self.assertEqual(machine.proc_stat_times("cpu  10 0 5 80 5 0 0 0 0 0\ncpu0 1 2 3 4\n"), (15, 100))
