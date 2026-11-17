@@ -3246,3 +3246,54 @@ such tests were fixed before this gate (WS-K17, WS-K18; D110). The owner, 2026-1
 release now (Recommended)" and "ADR-031 and ADR-032 (Recommended)": this record and ADR-031 are
 accepted as built, with the departures in the slices' notes and the amendments made at the
 merges; 0.4.0 is tagged with both archives.
+
+## Implementation notes of slice WS-K21 (ADR-032 D.4, D.6, E.9, G.4; 2026-11-17)
+
+On branch `ws-k21` from main 5719aea6 (the owner, 2026-11-17: this cleanup before WS-R1P.10), on
+the release machine. Tests and comments only: no shipped code path changed, and the release
+binary built from the branch is byte for byte 0.4.0's (`manytalk` `e8ec3609…`). WS-H6.2's
+departure 3 and finding 2 answered:
+
+**The three tests under `--release`.** Run whole, `cargo test -p mt-heap --release` failed three
+of the unit tests on the release machine, the third not named before; none is the collector's.
+
+1. `space::tests::spaces_hand_out_chunks_below_the_limit`: `try_zeroed_words(1 << 55)`'s answer
+   was dropped unread, so the optimiser removed the zeroed allocation with its free and took it
+   as granted — LLVM's rule for an allocation nothing observes —, and `is_none()` read `false`
+   without asking the system; alone it fails too. Each answer now passes through
+   `std::hint::black_box`, so the system is asked in both profiles (E.9's refusal). The heap's
+   own reservations are kept and used, so no shipped path is exposed.
+2. `count_up::tests::a_malformed_cache_runs_the_sweep_alone`: beside the other tests a second
+   thread joins late, and the sweep found no size where two threads beat one by
+   `BREAK_EVEN_GAIN` — `NoBreakEven`, the knee 1 (D.4) —, an end the test refused, where it
+   accepted `Memory` (V₀ found, the copy beyond the cache too large, D.6's count) and `Budget` (a
+   debug build's). It now accepts the third with its own knee and V₀ and still asserts what the
+   malformed report must leave: no step read, no copy thread kept. The decision stays covered on
+   synthetic timings (`a_copy_past_256_mib_counts_no_knee`). Alone it passes.
+3. `count_up::tests::the_count_up_runs_on_a_scratch_heap`: a V₀ found at the sweep's last size is
+   the copy as copied (`count`: the graph grows by whole trees, a little past the size asked),
+   527 208 words against `SWEEP_LAST_WORDS`' 524 288, which the test's bound refused. The bound
+   is now the sweep's largest copy.
+
+After the change: the whole unit suite under `--release` 300 times in a row, and 150 times in each
+of two instances at once, no failure; under the test profile 40 times, none; `cargo test -p
+mt-heap` and `cargo test -p mt-heap --release` green (97 and 94 unit tests, the doc test, the 35
+properties, `ephemeron_costs`).
+
+**The 73 GB.** `/usr/bin/time -l` on the test binaries (the test profile): the property suite
+peaked at **76.6 GB resident under cargo's 16 test threads**, 9.0 GB at one; the unit tests at
+18.9 and 6.5 GB; `ephemeron_costs` at 4.3 GB. Each property test alone on the suite's `heap()` —
+semispaces of `1 << 28` words, the default's 2 GiB — read 4.34 GB, and 8.7 GB where two heaps
+live at once (the fuzz, the restore test); with `MT_COPY_COUNTS=1`, one heap, the same test read
+next to nothing, and with `1,4` 4.34 GB again. So the cause is WS-R1P.4's macOS finding:
+`at_every_count` builds the heap four times in turn, a heap made after one was dropped reuses its
+freed blocks, and the allocator clears a reused block of a zeroed allocation in full, where a fresh
+one is zero without a touch; 16 threads holding one or two such heaps make the peak. It is the
+suite's own oversized setup (its largest graph, the fuzz's million objects under `--release`, is
+1.8 million words at its end), so it is fixed in the test: the suite's heaps reserve `MAX_WORDS`,
+`1 << 24` words (128 MiB), for `heap()`, the chunk table's test and the two loads that took the
+default (`Heap::load_with`). The chunk sizes are the same at either reservation (`max_words / 64`
+past `CHUNK_WORDS`). The suite now peaks at 5.5 GB (18.2 s against 22.4 s), and the heap's tests
+as a whole at the unit tests' 19.0 GB: two of G.4's copy tests read 4.4 GB each alone through
+`copy_tests::config()`'s 2 GiB semispaces and 512 MiB initial threshold, left as they are, since
+they are G.4's checks and the reading is the same allocator's, not a defect.

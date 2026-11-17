@@ -749,7 +749,7 @@ source = "spec/foundation_specification.md:8382"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnAbortedTransactionPrintsNoWarning", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnUnhandledWarningOrNotificationStaysInside"]
 status = "passing"
-notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (roadmap D33)."
+notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (decision D33)."
 
 [[requirement]]
 id = "F-34.3-230"
@@ -759,7 +759,7 @@ source = "spec/foundation_specification.md:8383"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithOuterCrossesTheBoundary", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithPassCrossesTheBoundary", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithSignalCrossesTheBoundary"]
 status = "passing"
-notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (roadmap D33)."
+notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (decision D33)."
 
 [[requirement]]
 id = "F-34.3-197"

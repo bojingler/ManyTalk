@@ -2138,22 +2138,28 @@ mod tests {
             mt_platform::Placement::Compact,
         )));
         let result = count_up(&pool, &plan);
+        // The sweep's sizes as copied (slice WS-K21): V₀ is the copy two threads beat one on, and
+        // the graph grows by whole trees, a little past the size asked (`count`), so a V₀ found at
+        // the sweep's last size lies past `SWEEP_LAST_WORDS` (527 208 words under `--release`
+        // beside the other tests, where two threads won only there).
+        let largest = result
+            .sweep
+            .iter()
+            .map(|(one, _)| usize::try_from(one.words).unwrap_or(usize::MAX))
+            .fold(SWEEP_LAST_WORDS, usize::max);
+        let in_the_sweep = |words: usize| (SWEEP_FIRST_WORDS..=largest).contains(&words);
         let kept = if result.falls_back() {
             assert_eq!(result.ended, Ended::Budget, "{result:?}");
             assert!(result.steps.is_empty(), "{result:?}");
             assert_eq!(result.knee, plan.fallback.max(1), "{result:?}");
             assert!(
-                result.break_even_words == 0
-                    || (SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS).contains(&result.break_even_words),
+                result.break_even_words == 0 || in_the_sweep(result.break_even_words),
                 "{result:?}"
             );
             0
         } else {
             assert!((1..=cap).contains(&result.knee), "{result:?}");
-            assert!(
-                (SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS).contains(&result.break_even_words),
-                "{result:?}"
-            );
+            assert!(in_the_sweep(result.break_even_words), "{result:?}");
             result.knee - 1
         };
         assert_eq!(pool.threads(), kept, "{result:?}");
@@ -2958,7 +2964,13 @@ mod tests {
     }
 
     /// A malformed cache report on a real scratch heap: the scratch is made for the sweep alone,
-    /// no semispace nears `SPACE_STRIDE`, and the knee is D.6's count with no copy thread kept.
+    /// no semispace nears `SPACE_STRIDE`, no step is read and no copy thread is kept. How the
+    /// sweep ends is the machine's timing (slice WS-K21; ADR-032 D.4, D.6): it finds V₀ and stops
+    /// at the copy that does not fit (`Memory`), or its budget ends first (`Budget`, a debug
+    /// build's), both D.6's count; or two threads never beat one by `BREAK_EVEN_GAIN` up to 4 MiB
+    /// (`NoBreakEven`, the knee 1), as under `--release` beside the other tests, where a second
+    /// thread joins late. The decision itself is covered on synthetic timings above
+    /// (`a_copy_past_256_mib_counts_no_knee`).
     #[test]
     fn a_malformed_cache_runs_the_sweep_alone() {
         let plan = CountUpPlan {
@@ -2967,12 +2979,20 @@ mod tests {
         };
         let pool = CopyPool::new(None);
         let result = count_up(&pool, &plan);
-        assert!(
-            matches!(result.ended, Ended::Memory | Ended::Budget),
+        let knee = match result.ended {
+            Ended::Memory | Ended::Budget => 4,
+            Ended::NoBreakEven => {
+                assert_eq!(result.break_even_words, SWEEP_LAST_WORDS, "{result:?}");
+                1
+            }
+            _ => panic!("the sweep alone ends so: {result:?}"),
+        };
+        assert_eq!(
+            (result.knee, result.threads, pool.threads()),
+            (knee, 0, 0),
             "{result:?}"
         );
-        assert_eq!((result.knee, result.threads, pool.threads()), (4, 0, 0));
-        assert!(result.steps.is_empty());
+        assert!(result.steps.is_empty(), "{result:?}");
         assert_eq!(pool.count_up(), Some(&result));
         // One core: nothing runs, no scratch heap made.
         let pool = CopyPool::new(None);

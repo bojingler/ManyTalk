@@ -19,7 +19,8 @@ every worker's predictor records and the shared table, so that a method a lesson
 candidate again — a diagnostic that changes no reference semantics, candidacy being no part of
 the reference language (R.3). Written by WS-D9.1 as skeletons, each skipping until the slices it
 names have merged — WS-L2.1 and WS-D9.2 for the counts, WS-L2.3 for the reset, which runs since
-WS-L2.3."
+WS-L2.3. Since slice WS-K21 withoutLevelZeroDo:'s test takes its window again, up to 5 times,
+until one counts no candidacy: another process's candidacy may fall inside one."
 Class {
 	#name : #Level0DiagnosticsTest,
 	#superclass : #Level0Case,
@@ -100,17 +101,28 @@ Level0DiagnosticsTest >> testAHeldAttemptIsListedByAttempts [
 
 { #category : #tests }
 Level0DiagnosticsTest >> testWithoutLevelZeroDoTurnsCandidacyOffForItsExtent [
-	| before answer after |
+	| candidatesAt var runs var before var answer var after |
 	"ADR-022 N.1, F.2: RuntimeDiagnostics withoutLevelZeroDo: aBlock answers the block's value with
 	candidacy off for its extent in this process — no candidate send is considered inside it, both
 	runs being reference executions — and refuses a block that takes an argument with
 	InvalidArgument before effect. The counts are the session's: the test reads them once the
-	turns its code change started are over (forgetPredictions waits for them, slice WS-L1.2)."
+	turns its code change started are over (forgetPredictions waits for them, slice WS-L1.2).
+	Another process's candidacy can still fall inside the window (slice WS-K21): one an earlier
+	test left running, beside this one under the parallel executor, counts in the session's
+	candidates as this process's would. So the window around the block is taken again, up to 5
+	times, until one counts no candidacy; with candidacy on, the block's own send would count in
+	every window, whatever the predictor had learnt (N.1: a suppressed candidacy counts too).
+	Between the windows the count is read with at: alone, its index taken before the predictor's
+	reset."
 	self requireLevelZero.
+	candidatesAt := self class fields indexOf: #candidates.
 	self forgetPredictions.
-	before := RuntimeDiagnostics levelZero.
-	answer := RuntimeDiagnostics withoutLevelZeroDo: [ Level0Fixture sumTo: 1000 ].
-	after := RuntimeDiagnostics levelZero.
+	runs := 0.
+	[ before := RuntimeDiagnostics levelZero.
+	  answer := RuntimeDiagnostics withoutLevelZeroDo: [ Level0Fixture sumTo: 1000 ].
+	  after := RuntimeDiagnostics levelZero.
+	  runs := runs + 1.
+	  runs < 5 and: [ (after at: candidatesAt) > (before at: candidatesAt) ] ] whileTrue.
 	self assert: 500500 equals: answer.
 	self assert: 0 equals: (self delta: #candidates from: before to: after).
 	self should: [ RuntimeDiagnostics withoutLevelZeroDo: [ :x | x ] ] raise: InvalidArgument

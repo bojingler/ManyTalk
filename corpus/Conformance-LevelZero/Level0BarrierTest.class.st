@@ -12,7 +12,8 @@ drop, the rewind, the delivery: C.8), row 14 resolves at an actor turn's end (#a
 the turn running under its actor's name). These are the stage-7 gate's checks beside the matrix
 (K.3), no rows. Written by WS-D8.1 as skeletons with their assertions sketched; each skips until
 WS-L1.1 has merged (the barriers' enforcement points, E.1), row 13 until WS-L1.2 too (a hold on a
-helper's checkpoint), and WS-D8.2 completes them."
+helper's checkpoint), and WS-D8.2 completes them. Since slice WS-K21 row 10's order under
+--level0=broad is read after the region's first issue (Level0Case >> passesAfterTheIssueIn:)."
 Class {
 	#name : #Level0BarrierTest,
 	#superclass : #Level0Case,
@@ -265,13 +266,18 @@ Level0BarrierTest >> testAManagedStoreResolvesFirst [
 	"E.1 row 10, managed stores (C.7's soundness): a shared cell's write resolves before its
 	acceptance — #level0Resolving before #sharedWriteBeforeAcceptance. Under --level0=broad
 	(ADR-028 C.2, I.1; slice WS-L2.1) the write is no barrier: it is buffered in the chain's
-	segment — #sharedWriteBeforeAcceptance before the resolution — and published at the segment's
-	release after the attempt's acceptance, #level0Accepted before #level0Published."
+	segment — #sharedWriteBeforeAcceptance before the resolution, looked for after the region's
+	first issue, where an abandoned slot from before the region may pass #level0Resolving first
+	(Level0Case >> passesAfterTheIssueIn:, ADR-022 C.7, C.8; slice WS-K21) — and published at the
+	segment's release after the attempt's acceptance, #level0Accepted before #level0Published."
 	| passes |
 	passes := self passesOfBody: #managedStoreAs: as: 'barrier10' answering: 500510.
 	RuntimeDiagnostics levelZeroMode = #broad
 		ifTrue: [
-			self assert: #sharedWriteBeforeAcceptance before: #level0Resolving in: passes.
+			self
+				assert: #sharedWriteBeforeAcceptance
+				before: #level0Resolving
+				in: (self passesAfterTheIssueIn: passes).
 			self assert: #level0Accepted before: #level0Published in: passes ]
 		ifFalse: [ self assert: #level0Resolving before: #sharedWriteBeforeAcceptance in: passes ]
 ]
