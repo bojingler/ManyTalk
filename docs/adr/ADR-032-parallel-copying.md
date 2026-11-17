@@ -182,7 +182,16 @@ end the threads' chunks, sorted, are the chunk table.
   label's tails stay one chunk's, its ranges as few as the serial copy's (A.1 item 4), and
   Windows' commit before a copy counts per-thread tails once and per-label tails once a label
   (`copy_bound`, F item 4). Without it, 127 threads could leave about 127 × 512 KiB, 63.5 MiB, of
-  tails per live label (derived from A.4's chunk size below).
+  tails per live label (derived from A.4's chunk size below). *(Amended by slice WS-R1P.10,
+  2026-11-17: the shared top did not cost little for one large label. One attempt's graph of
+  128 MiB open at the collection paused 65 ms at one copy thread and 381 ms at 15, the threads
+  trying the word 9.3 times per object at 15. So with helpers a thread claims the unclaimed
+  labelled objects a scan item references, holds them in a batch of at most 256 objects or 8 192
+  words, and places them in blocks: one compare-and-swap of the top for as many as fit in the
+  open chunk, a refill only when a block's first object does not fit, the block's range pushed
+  once as scan work. A thread that holds claims never waits for one. The chunks, ranges and tails
+  are what one object at a time would make, and `copy_bound` is unchanged. One thread places each
+  object as before. Its notes at the end.)*
 - *The join grows with the heap.* Merging and sorting the chunks (`join`) was the largest serial
   step on rung 10: 0.16 to 0.98 ms at 15 threads, about 33 000 chunks at 1 GiB. Its count grows with
   the live words over the chunk size, so at the 16 GiB a default ceiling allows on the release
@@ -1142,7 +1151,7 @@ replaced.
 | The owner's 23:51 (the overhead break-even) | applied: a doubling sweep finds V₀ within the same budget; each collection copies with min(knee, ⌊L ÷ V₀⌋) threads, one below V₀; the cache question answered for small copies, the knee for large ones still a judgement; determinism checked against C.3 (a); V₀ placed on the release machine from WS-P8.5's anchors, labelled | D.4, questions 4 and 5 |
 | The owner's 23:47 (the prelude a count-up) | applied: a count-up of cores at every start, slice by slice on the Threadripper machines, within 5 ms on a 4 MiB scratch heap that reads cached copying (the caches named or said absent); no cache, back-off or busy check; the grid sets its bounds | D.4 to D.7, questions 4 to 6, D.8 |
 | N1 the pause reading of a cell without a loop collection | fixed before any reading: a collection the sample requests after its loop; the setup's first-touch collection beside it, marked; pre-touch in force in the build read | G.1, E.6, question 14 |
-| N2 the shared label chunk's design and cost | fixed: scan work pushed per copied object, a refill under the label's mutex, its contention read as pause in `shapes` | A.4, G.2 |
+| N2 the shared label chunk's design and cost | fixed: scan work pushed per copied object, a refill under the label's mutex, its contention read as pause in `shapes`; the contention found and fixed by slice WS-R1P.10, batch claims with helpers, one push a block | A.4, G.2 |
 | N3 `--zeroed-semispaces`' ceiling | fixed: a 2 GiB ceiling, a 1 GiB threshold, `--heap-limit` above 2G refused | E.8 |
 | N4 "a tenth or more" | fixed: 1.2 % for the release machine's 15, 9 to 14 % for 127; ADR-025 S4 | B.4 |
 | N5 F's survivors | fixed: 22.5 and 22.8 MiB from WS-P8.0d's grid A11 | E.6 |
@@ -1259,7 +1268,11 @@ Untimed throughout: no hold, no timed table (WS-P9.1 reads).
   fixes the old chunk's top (only claims race it); an object larger than the chunk, or whose tail
   the budget under a heap limit cannot pay, gets a chunk of its own, as in the serial copy. A
   labelled object's range is pushed as scan work once it is written. The oracle test reads the
-  kept label's ranges at most one more than the oracle's at every thread count.
+  kept label's ranges at most one more than the oracle's at every thread count. *Since slice
+  WS-R1P.10* (A.4's amendment) a copy with helpers claims a scan item's labelled objects in a
+  batch and takes their words in blocks, `Job::label_block`: one compare-and-swap of `used` for
+  the leading objects that fit, the refill installing the new chunk with as many as fit in it;
+  one push of scan work a block. `label_target`, the one-thread path, is the block of one object.
 - *The join and the chunk size* (A.4). A thread's committed chunk is
   `min(serial, max(serial ÷ k, L ÷ 16 384))`, at least 64 words, L the last copy's live words (the
   image's after the load); the threads' and the labels' ascending lists are merged k ways.
