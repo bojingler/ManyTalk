@@ -49,7 +49,7 @@ use mt_core::layout::{IMAGE_SHARED_TAG, global_binding, well_known_classes};
 use mt_core::layout::{shared_reference as sr, shared_storage_object as so};
 use mt_core::{AttemptId, Oop, WorkerId};
 use mt_heap::AllocRequest;
-use mt_heap::{Heap, HeapConfig, RootSet, Roots};
+use mt_heap::{Heap, HeapConfig, RootSet, Roots, Visit};
 use mt_interp::{
     CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, ValueSemantics, World,
 };
@@ -289,7 +289,7 @@ pub fn tx(a: &mut Attempt) -> Tx<'_> {
 pub struct AttemptRoots<'a>(pub &'a mut Attempt);
 
 impl Roots for AttemptRoots<'_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.0.trace(visitor);
     }
 }

@@ -12,13 +12,13 @@ use std::path::PathBuf;
 
 use mt_boot::{ImageView, open_image_bytes};
 use mt_core::Oop;
-use mt_heap::{HeapConfig, Roots};
+use mt_heap::{HeapConfig, Roots, Visit};
 
 /// Oops a test holds across allocations and the save.
 struct Held(Vec<Oop>);
 
 impl Roots for Held {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.0.iter_mut().for_each(visitor);
     }
 }

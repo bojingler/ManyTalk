@@ -14,7 +14,7 @@ use mt_core::layout::{
     method_dictionary, special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Pid, Tag};
-use mt_heap::{AllocRequest, Heap, Roots, WorldStop};
+use mt_heap::{AllocRequest, Heap, Roots, Visit, WorldStop};
 use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
 use super::{PrimCall, PrimResult, fault, int_arg};
@@ -578,9 +578,9 @@ pub(super) fn with_host<T>(
 struct Both<'a>(&'a mut [&'a mut dyn Roots; 2]);
 
 impl Roots for Both<'_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for r in self.0.iter_mut() {
-            r.trace(visitor);
+            r.trace(visit, visitor);
         }
     }
 }

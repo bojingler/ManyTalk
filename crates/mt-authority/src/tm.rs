@@ -4401,7 +4401,7 @@ mod tests {
     struct Logs<'a>(&'a mut ReadSet, &'a mut RedoBuffer);
 
     impl Roots for Logs<'_> {
-        fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        fn trace(&mut self, _visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
             self.0.trace(visitor);
             self.1.trace(visitor);
         }
@@ -6062,7 +6062,7 @@ mod tests {
     struct FnRoots<F: FnMut(&mut dyn FnMut(&mut Oop))>(F);
 
     impl<F: FnMut(&mut dyn FnMut(&mut Oop))> Roots for FnRoots<F> {
-        fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        fn trace(&mut self, _visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
             (self.0)(visitor)
         }
     }
@@ -6071,7 +6071,7 @@ mod tests {
     struct Frozen<'a>(&'a FrozenRedo, &'a FrozenReads);
 
     impl Roots for Frozen<'_> {
-        fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        fn trace(&mut self, _visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
             self.0.trace(visitor);
             self.1.trace(visitor);
         }

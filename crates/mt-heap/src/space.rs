@@ -955,6 +955,19 @@ impl Space {
         words::reset(&self.words, &self.bump);
     }
 
+    /// Lowers the bump pointer to `top`, at most the words carved: a compaction's install, whose
+    /// survivors lie below `top` in place (ADR-034 A.1; the layout oracle of the test builds). The
+    /// words below it stay committed on the reservation's arm, which a reset keeps.
+    #[cfg(any(test, feature = "heap-verify"))]
+    pub(crate) fn lower_top(&self, top: usize) {
+        assert!(top <= self.top(), "a compaction never raises the top");
+        self.reset();
+        if top > 0 {
+            self.acquire(top, usize::MAX)
+                .expect("the words below the old top are carved and committed");
+        }
+    }
+
     /// Reads the shape of the object whose H0 is at `index` (inlined across crates: every slot
     /// accessor of `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c). The format
     /// is the runtime's decode of a header the heap holds, `Header0::live_format` — the ASCII

@@ -20,7 +20,7 @@ use mt_boot::{ImageView, compile_method_into_image, open_image_bytes};
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{class_object, special_objects};
 use mt_core::{Format, Oop};
-use mt_heap::{HeapConfig, Roots};
+use mt_heap::{HeapConfig, Roots, Visit};
 use mt_interp::PrimitiveRegistry;
 
 fn manytalk(args: &[&str]) -> Output {
@@ -104,7 +104,7 @@ const METHODS: &[(&str, bool, &str)] = &[
 struct Held(Vec<Oop>);
 
 impl Roots for Held {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.0.iter_mut().for_each(visitor);
     }
 }

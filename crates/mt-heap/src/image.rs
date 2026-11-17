@@ -13,7 +13,7 @@ use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, OopKind, Work
 
 use crate::alloc::WorkerState;
 use crate::classes::{ClassRecord, ClassTable, ImmediateClasses};
-use crate::gc::Cause;
+use crate::gc::{Cause, Visit};
 use crate::handshake::RoundKind;
 use crate::ids::{IdGenerator, IdTable};
 use crate::space::{CHUNK_WORDS, Chunk, SPACE_STRIDE, Space, shape_at};
@@ -224,7 +224,7 @@ impl Heap {
         let shared: &SharedHeap = &self.shared;
         let mut persisted = Vec::new();
         for r in roots.iter_mut() {
-            r.trace(&mut |o| persisted.push(*o));
+            r.trace(Visit::Read, &mut |o| persisted.push(*o));
         }
         let space = shared.active_space();
 

@@ -200,7 +200,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use mt_authority::SharedTables;
 use mt_core::layout::special_objects;
 use mt_core::{ClassIndex, Oop, WorkerId};
-use mt_heap::{AllocError, Heap, Roots};
+use mt_heap::{AllocError, Heap, Roots, Visit};
 use mt_ledger::{Capacities, CountingGovernor, Ledger};
 use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Mode, Scheduler};
@@ -484,9 +484,11 @@ pub struct World {
     /// cannot shrink an object in place), so the keys are traced and consulted by every
     /// primitive that reads an indexed size. `resized_count` is the lock-free "nothing resized"
     /// fast path.
-    /// Keyed by the raw oop and rebuilt at every collection (`trace`), so the probe of every
-    /// indexed-size read stays one hash lookup however many objects a long run resized.
-    resized: RwLock<HashMap<u64, u32>>,
+    /// Keyed by the raw oop and rebuilt where a collection's visit rewrites (`trace`), so the
+    /// probe of every indexed-size read stays one hash lookup however many objects a long run
+    /// resized; its keys are handed in the order of their first resize, kept across the rebuild
+    /// ([`Resized`]; ADR-034 A.5).
+    resized: RwLock<Resized>,
     resized_count: AtomicUsize,
     /// The governor `faultInject` installed for the running block.
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
@@ -703,7 +705,7 @@ impl World {
             pending_count: AtomicUsize::new(0),
             non_resumable: Mutex::new(WeakTable::default()),
             boundary_non_resumable: Mutex::new(WeakTable::default()),
-            resized: RwLock::new(HashMap::new()),
+            resized: RwLock::new(Resized::default()),
             resized_count: AtomicUsize::new(0),
             fault_scope: Mutex::new(None),
             retirement: retirement::RetirementState::default(),
@@ -932,8 +934,10 @@ impl World {
         taken
     }
 
-    /// Visits every oop the world holds (run while the world is stopped).
-    pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+    /// Visits every oop the world holds (run while the world is stopped) as `visit`: the keyed
+    /// table of resized objects is rebuilt only where the visit rewrites, in the order it hands its
+    /// keys (ADR-034 A.5).
+    pub fn trace(&self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for step in lock(&self.outcomes).values_mut() {
             match step {
                 Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
@@ -955,18 +959,76 @@ impl World {
         // The weak tables themselves, not their entries (`WeakTable`).
         lock(&self.non_resumable).trace(visitor);
         lock(&self.boundary_non_resumable).trace(visitor);
-        // The keyed table is rebuilt with the moved oops.
-        let mut resized = self.resized.write().unwrap_or_else(PoisonError::into_inner);
-        let moved: Vec<(u64, u32)> = resized
-            .drain()
-            .map(|(raw, len)| {
-                let mut oop = Oop::from_raw(raw);
-                visitor(&mut oop);
-                (oop.raw(), len)
-            })
-            .collect();
-        resized.extend(moved);
+        // The keyed table, rebuilt with the moved oops where the visit rewrites them (ADR-034
+        // A.5): a compaction's mark visit hands the keys and rebuilds nothing.
+        self.resized
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .trace(visit, visitor);
     }
+}
+
+/// The logical sizes of the objects `basicResize:` shrank ([`World`]'s `resized`): a hash table by
+/// the raw oop for the indexed-size reads, and its keys in the order of their first resize, the
+/// order a collection's visits hand them in (ADR-034 A.5; slice WS-RC0). A rebuild keyed by oops
+/// keeps that order: refilled from a hash table's own iteration, as the table was before slice
+/// WS-RC0, the keys of a compaction's third visit would come in another order than its first
+/// visit's, and the order of a copy's root visits varied from one run to the next with the table's
+/// random seed.
+#[derive(Default)]
+struct Resized {
+    /// The logical size by the raw oop.
+    lens: HashMap<u64, u32>,
+    /// The keys, in the order of their first resize; one entry per key of `lens`, two keys a
+    /// rebuild mapped to one oop — two objects of a discarded chunk mapped to `nil` — kept apart.
+    order: Vec<u64>,
+}
+
+impl Resized {
+    /// The logical size of the object `raw`, if it was shrunk.
+    fn get(&self, raw: u64) -> Option<u32> {
+        self.lens.get(&raw).copied()
+    }
+
+    /// Records `len` as the logical size of the object `raw`; answers how many are recorded.
+    fn insert(&mut self, raw: u64, len: u32) -> usize {
+        if self.lens.insert(raw, len).is_none() {
+            self.order.push(raw);
+        }
+        self.lens.len()
+    }
+
+    /// Hands every key to `visitor` in the table's order, as `visit` (ADR-034 A.5): where the
+    /// visit rewrites, the table is rebuilt from the oops the visitor left, in the same order.
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        #[cfg(test)]
+        let visit = if visit == Visit::Rewrite && SKIP_RESIZED_REBUILD.with(std::cell::Cell::get) {
+            Visit::Read
+        } else {
+            visit
+        };
+        if !visit.rewrites() {
+            for &raw in &self.order {
+                visitor(&mut Oop::from_raw(raw));
+            }
+            return;
+        }
+        let mut lens = HashMap::with_capacity(self.lens.len());
+        for raw in &mut self.order {
+            let len = self.lens[raw];
+            let mut oop = Oop::from_raw(*raw);
+            visitor(&mut oop);
+            *raw = oop.raw();
+            lens.insert(*raw, len);
+        }
+        self.lens = lens;
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// ADR-034 E.4's seeded defect: `World` skips its rebuild in the rewrite visit (the tests).
+    static SKIP_RESIZED_REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The interpreter of one worker: the authority tables, the pluggable semantics
@@ -1813,11 +1875,11 @@ impl Interpreter {
         let worker = self.worker;
         struct Both<'a, 'b>(&'a mut [&'b mut dyn Roots], &'a mut Interpreter);
         impl Roots for Both<'_, '_> {
-            fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+            fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
                 for r in self.0.iter_mut() {
-                    r.trace(visitor);
+                    r.trace(visit, visitor);
                 }
-                self.1.trace(visitor);
+                self.1.trace(visit, visitor);
             }
         }
         let mut both = Both(roots, self);
@@ -1969,9 +2031,9 @@ impl Interpreter {
                 .resized
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
-                .get(&oop.raw())
+                .get(oop.raw())
         {
-            return *len as usize;
+            return len as usize;
         }
         heap.len(oop)
     }
@@ -1983,10 +2045,8 @@ impl Interpreter {
             .resized
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        resized.insert(oop.raw(), len as u32);
-        self.world
-            .resized_count
-            .store(resized.len(), Ordering::Release);
+        let count = resized.insert(oop.raw(), len as u32);
+        self.world.resized_count.store(count, Ordering::Release);
     }
 
     /// `(hits, misses)` of the method cache since creation.
@@ -2154,7 +2214,7 @@ impl Interpreter {
 }
 
 impl Roots for Interpreter {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.nil);
         visitor(&mut self.true_object);
         visitor(&mut self.false_object);
@@ -2162,7 +2222,7 @@ impl Roots for Interpreter {
         self.selectors.trace(visitor);
         self.scratch.iter_mut().for_each(&mut *visitor);
         self.pinned.iter_mut().for_each(&mut *visitor);
-        self.parked.iter_mut().for_each(|p| p.trace(visitor));
+        self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;
         for slot in symbols.slots() {
             visitor(slot);
@@ -2173,9 +2233,9 @@ impl Roots for Interpreter {
         // collection, by the host's interpreter (see `traces_shared`). An idle, unheld actor's
         // record is named to the collection as an ephemeron root (ADR-023 D.4; slice WS-W2.3).
         if self.traces_shared {
-            self.authority.trace_roots(visitor);
-            self.world.trace(visitor);
-            self.sched.trace_roots(visitor);
+            self.authority.trace_roots(visit, visitor);
+            self.world.trace(visit, visitor);
+            self.sched.trace_roots(visit, visitor);
             actors::trace_ledger(&self.ledger, visitor);
         }
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to

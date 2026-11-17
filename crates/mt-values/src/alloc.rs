@@ -2,7 +2,7 @@
 //! `integerArithmetic`, `floatArithmetic`, `stringAsSymbol`, `stringEncodeUtf8` and friends.
 
 use mt_core::{AllocationClass, Branch, ClassIndex, Oop, WorkerId};
-use mt_heap::{AllocError, AllocRequest, Heap, Roots};
+use mt_heap::{AllocError, AllocRequest, Heap, Roots, Visit};
 
 use crate::bigint::Integer;
 use crate::descriptor::CONSTRUCTION_TAG;
@@ -14,9 +14,9 @@ use crate::{PrivilegedDomain, Values};
 struct Pair<'a>(&'a mut dyn Roots, &'a mut Vec<Oop>);
 
 impl Roots for Pair<'_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        self.0.trace(visitor);
-        self.1.trace(visitor);
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.0.trace(visit, visitor);
+        self.1.trace(visit, visitor);
     }
 }
 

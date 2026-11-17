@@ -82,7 +82,7 @@ pub use numeric::{
 };
 
 use mt_core::{ClassIndex, Format, Oop, OopKind};
-use mt_heap::{Heap, Roots};
+use mt_heap::{Heap, Roots, Visit};
 
 /// The class indices the privileged domains and the descriptor objects are made of. The image
 /// builder fills it from `mt_core::layout::well_known_classes`; tests from the classes they
@@ -287,7 +287,7 @@ impl Values {
 /// the heap traces itself. Registering it as a root is therefore harmless and keeps the
 /// registration protocol uniform for every runtime structure (ADR-006 hook 11).
 impl Roots for Values {
-    fn trace(&mut self, _visitor: &mut dyn FnMut(&mut Oop)) {}
+    fn trace(&mut self, _visit: Visit, _visitor: &mut dyn FnMut(&mut Oop)) {}
 }
 
 #[cfg(test)]

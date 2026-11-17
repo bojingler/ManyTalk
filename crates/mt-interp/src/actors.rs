@@ -75,7 +75,7 @@ use mt_core::{
     ActorId, AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
 };
 use mt_heap::{
-    AllocRequest, EphemeronRootHolder, EphemeronRoots, Heap, Roots, SettledEphemeronRoot,
+    AllocRequest, EphemeronRootHolder, EphemeronRoots, Heap, Roots, SettledEphemeronRoot, Visit,
 };
 use mt_ledger::{
     ACTOR_VALUE_PART, Accepted, ActorEphemeron, ActorEphemerons, ActorInit, ActorState, Admission,
@@ -689,11 +689,11 @@ impl Interpreter {
             let object = {
                 struct Both<'a, 'b>(&'a mut [&'b mut dyn Roots], &'a mut Process);
                 impl Roots for Both<'_, '_> {
-                    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+                    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
                         for r in self.0.iter_mut() {
-                            r.trace(visitor);
+                            r.trace(visit, visitor);
                         }
-                        self.1.trace(visitor);
+                        self.1.trace(visit, visitor);
                     }
                 }
                 let mut both = Both(roots, &mut process);

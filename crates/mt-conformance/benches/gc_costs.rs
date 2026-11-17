@@ -190,6 +190,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use mt_core::Oop;
+use mt_heap::Visit;
 use support::image::{
     Cli, Doit, SoakRun, executor, flags, integers, rounds, selection_statements, soak_filters,
     soak_pass, worker_counts,
@@ -374,10 +375,11 @@ fn root_state(session: &mut ExecSession, runs: usize, collections: u32) -> RootS
             };
             let interp = &session.interp;
             let started = Instant::now();
+            // As a copy visits them (ADR-034 A.5: `World` rebuilds its keyed table there).
             match k {
-                0 => interp.authority.trace_roots(&mut visit),
-                1 => interp.world.trace(&mut visit),
-                2 => interp.sched.trace_roots(&mut visit),
+                0 => interp.authority.trace_roots(Visit::Copy, &mut visit),
+                1 => interp.world.trace(Visit::Copy, &mut visit),
+                2 => interp.sched.trace_roots(Visit::Copy, &mut visit),
                 _ => interp.ledger.trace_roots(&mut visit),
             }
             samples.push(started.elapsed().as_secs_f64() * 1e6);

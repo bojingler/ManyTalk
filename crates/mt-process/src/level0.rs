@@ -1011,7 +1011,7 @@ impl Level0Table {
     /// frames and stack. Traced with the owner (`Process`'s `Roots`); once the owner has ended no
     /// slot of its table is claimable (C.8: it drops them), so a running helper's shell is the
     /// only root left, its worker's.
-    pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+    pub fn trace(&self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for s in &self.slots {
             {
                 let mut issue = lock(&s.issue);
@@ -1027,7 +1027,7 @@ impl Level0Table {
                 s.result.store(result.raw(), Ordering::Release);
             }
             if let Some(shell) = lock(&s.shell).as_mut() {
-                mt_heap::Roots::trace(&mut **shell, visitor);
+                mt_heap::Roots::trace(&mut **shell, visit, visitor);
             }
         }
     }
@@ -1396,7 +1396,7 @@ mod tests {
         // A shell's `Process` roots visit its `object` slot whatever it holds (`Oop::NULL` for a
         // shell, C.2); the collector passes a null word through, and so do these visitors.
         let mut visited = Vec::new();
-        table.trace(&mut |oop: &mut Oop| {
+        table.trace(mt_heap::Visit::Copy, &mut |oop: &mut Oop| {
             if oop.is_null() {
                 return;
             }
@@ -1423,7 +1423,7 @@ mod tests {
         table.hand_back(running, out_shell, Level0State::Preempted);
         let count = |table: &Level0Table| {
             let mut n = 0;
-            table.trace(&mut |oop: &mut Oop| {
+            table.trace(mt_heap::Visit::Read, &mut |oop: &mut Oop| {
                 if !oop.is_null() {
                     n += 1;
                 }
