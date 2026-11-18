@@ -496,8 +496,9 @@ struct Lane {
     slid: usize,
     moved: u64,
     busy: bool,
+    /// Every slid object's old and new address and its words (measuring build `gc-census`).
     #[cfg(feature = "gc-census")]
-    census_moves: Vec<(u64, u64)>,
+    census_moves: Vec<(u64, u64, u64)>,
 }
 
 impl Lane {
@@ -965,8 +966,11 @@ impl<'a> Job<'a> {
                 lane.moved += n as u64;
             }
             #[cfg(feature = "gc-census")]
-            lane.census_moves
-                .push((self.space.address(at).raw(), self.space.address(dst).raw()));
+            lane.census_moves.push((
+                self.space.address(at).raw(),
+                self.space.address(dst).raw(),
+                n as u64,
+            ));
             if shape.format.holds_oops() {
                 let (b, e) = (dst + shape.body_offset, dst + n);
                 if e - b > PIECE {
@@ -1909,6 +1913,19 @@ impl SharedHeap {
         let space = view(active);
         let switches = Switches::here();
         let from_chunks = lock(&self.chunks).take_chunks();
+        // ADR-033 D.2 (measuring build `gc-census`; slice WS-Z1's hook): the interval ends, its
+        // old weak objects and second trace read from the heap before anything moves. Its
+        // `copied`, which reads a copy's forwarding headers, has nothing to read in a compaction.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::zones::collection_starts(
+            active,
+            &from_chunks,
+            match cause {
+                Cause::Full => crate::gc_census::GcKind::Threshold,
+                Cause::Requested | Cause::Save => crate::gc_census::GcKind::Requested,
+                Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
+            },
+        );
         let old_ids = std::mem::take(&mut *lock(&self.ids));
         let hooks = self.hooks.get();
         let limit = hooks.and_then(|hooks| hooks.census_limit());
@@ -2212,6 +2229,16 @@ impl SharedHeap {
             "the bitmap counts the live words the scans counted"
         );
         let used = lanes.iter().filter(|l| l.busy).count().max(1);
+        // The labelled chunks' ranges after the slide, U their words (the measuring builds' records;
+        // ADR-033 A.8, slice WS-Z1's).
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let labelled_ranges: Vec<(usize, usize)> = chunks
+            .iter()
+            .filter(|c| c.attempt.is_some())
+            .map(|c| (c.start, c.top))
+            .collect();
+        #[cfg(feature = "gc-log")]
+        let labelled_words: usize = labelled_ranges.iter().map(|&(s, t)| t - s).sum();
         active.lower_top(live);
         lock(&self.chunks).replace(chunks);
         *lock(&self.ids) = new_ids;
@@ -2271,6 +2298,9 @@ impl SharedHeap {
                 symbols_dropped,
                 par: None,
                 planned_threads: u32::try_from(threads).unwrap_or(u32::MAX),
+                // The nursery knob (slice WS-Z1's, ADR-033 D.2) spaces copies alone.
+                nursery_words: None,
+                labelled_words: labelled_words as u64,
                 slowdown_permille: None,
                 mismatch: false,
                 #[cfg(feature = "count-up-knobs")]
@@ -2308,11 +2338,11 @@ impl SharedHeap {
         }
         #[cfg(feature = "gc-census")]
         {
-            let moves: Vec<(u64, u64)> = lanes
+            let moves: Vec<(u64, u64, u64)> = lanes
                 .iter_mut()
                 .flat_map(|l| std::mem::take(&mut l.census_moves))
                 .collect();
-            crate::gc_census::collection_ends(&moves);
+            crate::gc_census::collection_ends(&moves, active.base, &labelled_ranges);
         }
     }
 

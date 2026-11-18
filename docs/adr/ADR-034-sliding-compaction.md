@@ -1288,6 +1288,12 @@ minutes; in phase B it runs in its own lane beside the stage gates' runs.
 - *The protocol of the job is repeated* in `compact` rather than shared with `gc_par`, so that the
   copy's text, and its compiled code, stay as they were.
 - *Three allocations* for the side tables, not one (C.4); the same bytes.
+- *The measuring builds* (after main's WS-Z1 merged into this branch): under `gc-census` a
+  compaction calls WS-Z1's interval hooks — its start before anything moves, its end with every
+  slid object's old and new address and words, the space's base and the labelled ranges after the
+  slide —, but not `zones::copied`, which reads a copy's forwarding headers: the second trace's
+  floating words are not counted for compactions. Under `gc-log` a compaction's record carries U
+  (`labelled_words`) and no nursery budget: WS-Z1's nursery knob spaces copies alone.
 - *A large object's slots are rewritten in pieces at every thread count*, one included (A.4 says
   so of the parallel slide): the layout does not depend on it.
 - *The compactor's state lives in the heap rule's boxed cell* (`RuleCell::compactor`) and
