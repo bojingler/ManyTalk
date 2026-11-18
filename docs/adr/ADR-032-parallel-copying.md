@@ -221,6 +221,14 @@ collection).
 The serial share was 0.0 to 6.5 % of the pause on rung 10 and 15 to 36 % on rung 11, where pauses
 are about 1 ms and every counted program is already within both numbers.
 
+*Amended 2026-11-18 (ADR-034 A.6; slice WS-RC1):* a sliding compaction runs in the same round on the
+same job, its serial steps on the leader: the roots twice (to mark, then to rewrite, before any
+slide), the discarded chunks forwarded to 0, the symbol table settled in place, the weak policy and
+the weak pass over the marked weak objects in place, the ephemerons' fixpoint by the bitmap, the
+`IdTable` rekeyed from the old table (new(k) for every marked key) and the chunk table rebuilt from
+the old one, the stripes' totals scanned and the regions' two sweeps of waits (A.4); its marking,
+summary, slides and the clearing of its bitmap are phases of the job.
+
 **A.6 Where the prototype and the earlier records disagree.**
 
 - ADR-030's sketch of P8.5 parallelised "only `scan_all`'s copy ... over the parked workers". The
@@ -329,6 +337,10 @@ the tails, and today's rule, reading the top, moves collections ("the first one 
 - **(c) A deterministic parallel layout**, for instance survivors placed in from-space order after a
   parallel mark and a prefix sum. *Cost*: a second pass over the live heap and a different locality
   (layout alone moved one cell's mutator by 25 to 30 %, A.1); no reading. Not recommended.
+  *Amended 2026-11-18 (ADR-034; slice WS-RC1):* built beside the copy, for memory, not in its
+  place: the sliding compaction (`--gc-compact always`) is this layout in place — a parallel mark,
+  prefix sums over regions and blocks, the survivors slid down in address order —, the same at any
+  thread count, so its collection points follow the program and the seed as the copy's do.
 
 **C.4 The image's save and load** run the one-thread setting (A.2): only `manytalk build` saves, so
 its pause is on no program's path.
@@ -945,7 +957,11 @@ restore test with the job at one thread doing the save and the relocation; a bou
 the job slot, the seats and the phases' end with seeded defects (`stateright`, as `family_model`);
 an oversubscription soak with more copy threads than cores; the stage gates 6 to 8 at 1 000 seeds on
 both machines at the release; and an independent review of the copy and its termination before
-WS-R1P.1 merges (ADR-031 B row 13's form). **A prerequisite**:
+WS-R1P.1 merges (ADR-031 B row 13's form). *Amended 2026-11-18 (ADR-034 E.4; slice WS-RC1):* the
+gate also checks the sliding compaction: `cargo test -p mt-heap` runs it against the layout oracle
+and `Copier` at the counts with E.4's seeded defects, `compact_model.rs` model-checks its waits, and
+step 1d runs GC stress, the aligned comparison and C.3's determinism test under `--gc-compact
+always`, a seed's copy at one thread compared with its compactions. **A prerequisite**:
 `ToolSessionTest>>testClosesABusyActorWhoseTurnThenSettles` fails on main under `--parallel` at
 15 workers (first failing seeds 714, 115 and 11 over 3 000; WS-P8.5's notes), a race of main's
 that the integrator gave a slice of its own; it is fixed before G.4's suites can read the build.

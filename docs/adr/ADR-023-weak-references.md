@@ -2040,3 +2040,26 @@ the chain —; C.4 is unchanged.
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; no chain
 exists before WS-L2.1.
+
+## Amendment (ADR-034 slice WS-RC1: D.1, D.3 and D.4 in a sliding compaction, 2026-11-18)
+
+A sliding compaction (ADR-034 A.2, A.5, A.6; `--gc-compact always`) runs D.1, D.3 and D.4 in place,
+"copied" read as "marked":
+
+- *D.1.* The index is the copy's (`EphemeronIndex`, by word index; nothing moves while marking), a
+  key's state read from its bit in the bitmap of live words. The index's marks are undone at the
+  claim: the thread that claims an object whose H0 carries the GC mark releases its waiters under
+  the index's mutex, writes the key's true H1 back in place and clears the mark before anything
+  scans the object or reads its tag. What is still deferred when the fixpoint ends is taken by the
+  keys whose bit is clear (`EphemeronIndex::drain_unmarked`), never by the H0 mark; an unreached
+  key keeps its mark and threaded H1 among the dead words the slide overwrites or leaves above
+  the top.
+- *D.3.* The symbol table's array is marked with its slots untraced and settled in place after the
+  fixpoint: a Symbol survives when its bit is set, the survivors move down the array in byte order,
+  the slots after them `nil` and `SIZE` lowered; the slide then rewrites their addresses.
+- *D.4.* The roots are visited twice in a compacting stop, and the naming of ephemeron roots is open
+  in both visits: the first visit's pairs join the fixpoint, the second's are dropped, and the named
+  pairs' oops are mapped after the summary and settled with their holders after the slide.
+
+Nothing changes for the copy; the weak policy (B.2) and the weak pass decide and clear as before,
+over the marked weak objects in place.

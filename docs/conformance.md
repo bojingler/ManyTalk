@@ -3533,7 +3533,8 @@ build, step 3's legs under `--level0=broad` and step 5's unbracketed rerun, and 
 step 8 expected 0.3.0 (ADR-028 P.1, D76); for the collector's release, 0.4.0, slice WS-H6.2 added
 ADR-032 G.4's step 1d (the collector's correctness checks at the machine's counts, "The collector's
 checks" below) and step 0's oracle build, and step 8 expects 0.4.0 (ADR-032 H, the owner's decision
-D94, question 11) — thirteen steps:
+D94, question 11); since slice WS-RC1 step 1d also runs the sliding compaction's checks under
+`--gc-compact always` (ADR-034 E.4) — thirteen steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
@@ -3746,6 +3747,17 @@ itself at one thread, and give at the cores less one and under the count-up the 
 (cause, carved, copied, weak, ephemerons, Symbols) and the same results, checkpoint traces included.
 It runs under the heap rule with `MANYTALK_GC_STRESS=1000` (at the default ceiling no collection
 falls in those runs, slice WS-R1P.3) and under `--heap-fixed 16M`.
+
+**The sliding compaction's checks** (ADR-034 E.4; slice WS-RC1): step 1d runs the parts above once
+more with every collection compacting (`--gc-compact always`) — `gc-stress-reference-compact` and
+`gc-stress-parallel-compact`; `gc-aligned-suite-compact` and `gc-aligned-fixpoint-compact`, the
+counts' runs compacting while the oracle's `Copier` copies, each record a compaction (its to-space
+top its live words); `gc-determinism-rule-compact` and `gc-determinism-fixed-compact`, a fifth run
+of each seed copying at one thread that must fall at the compactions' collection points with
+their results and traces (A.8); and `gc-determinism-restricted-compact` and
+`gc-determinism-broad-compact`, `Conformance-LevelZero` under each Level 0 form, whose compactions
+take the cores less one while its copies keep one thread (question 7) —, while `gc-heap-tests`
+runs the compaction against the layout oracle at every count and step 7 `compact_model.rs`.
 
 **Slice WS-H6.2's rehearsals** (2026-11-15, untimed: data; the step alone, through the gate's own
 step runner with step 0's release and oracle builds and image, `--seeds 100`). Every part passed on
