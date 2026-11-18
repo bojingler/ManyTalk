@@ -86,6 +86,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   machine G.2's single-attempt graph of 128 MiB, inside its attempt, pauses 65.9 ms at one copy
   thread and 5.19 ms at 15, where 0.4.0 paused 64.7 and 375.0 ms; on the owner's x86-64 Windows
   machine 17 ms at 4 threads and 4.6 ms at 63, where 0.4.0 paused 113 and 53 ms.
+- A request that fitted after the collection its worker led could be out of memory —
+  `ResourceExhausted` under a lease, the fatal error in plain code — under several workers near a
+  bound, the released workers' TLAB refills taking the room before the request was carved: the
+  request is now carved inside the round it led, before the workers are released (ADR-032 E.8 as
+  amended; slice WS-RC2, found by the review of ADR-034's build). At one worker nothing changes.
 
 ## [0.4.0] - 2026-11-17
 

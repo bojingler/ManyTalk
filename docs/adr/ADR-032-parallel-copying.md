@@ -857,7 +857,13 @@ ceiling, while it compacts, so that `--heap-limit` holds a live set up to about 
 a ceiling is refused only below the image and its side tables (about 1.02 times the image), a
 ceiling below twice the image loading already switched; `--heap-fixed` copies under `auto` and,
 under `always`, compacts at the same collection points, holding about 1.02 times SIZE instead of
-twice it, its reservation still twice SIZE.
+twice it, its reservation still twice SIZE. *Amended 2026-11-18 (slice WS-RC2; the review's re-check
+of ADR-034's build):* "a request that does not fit after a collection" is the request of the worker
+that led that collection, and it is carved inside that round, after the collection and before the
+other workers are released (`reserve_after_collecting`), so that their TLAB refills cannot take
+the room first; out of memory falls where C.3 counts it, the bound less the live words, whatever
+the workers do once released. Before, the request was carved after the release and could be out
+of memory, `ResourceExhausted` under a lease, though it fitted: a bug, fixed under every setting.
 
 **E.9 The address space** (a load-bearing layout constant; the amendments below).
 

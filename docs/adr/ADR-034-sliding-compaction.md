@@ -1434,6 +1434,15 @@ Untimed throughout: no hold was taken (WS-P10.1 reads).
   the tables again (`SharedHeap::side_tables_refused`, `RuleCell::refuse`; the tests' hook
   `compact::refuse_side_tables_here`).
 - *A load already switched* counts in `compaction_switches` (the review's n1).
+- *The leader's request* (the review's re-check; ADR-032 C.3 and E.8 amended):
+  `reserve_after_collecting` carves the request of the worker that led a collection inside that
+  round, after the collection and before the other workers are released, under every setting,
+  `never`'s copy included; before, it carved after the release, and the released workers' TLAB
+  refills could take the room first, an out of memory (`ResourceExhausted` under a lease) though the
+  collection left the request room — a bug of the copy before ADR-034, which contradicted the
+  function's own contract and B.2's out of memory only past C′.
+  `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`: 392 of 400
+  requests refused before the fix, none after. At one worker nothing changes.
 
 **At the default nothing changes for a run within the copying bound** (B.2, the brief's demand). The
 code shows it: at the default ceiling, a quarter of the memory (32 GiB here), B.2's test passes for
@@ -1529,24 +1538,37 @@ collection by collection.
   where the test counted the carved words and half a MiB. The copy never fails for it, the
   to-space's reservation and the tail budget holding it (ADR-032 A.4); only the ceiling is passed,
   by those fragments, during and after that copy.
-- *Near a tight ceiling at more than one copying thread the collection points can vary between
-  runs of one seed* (the review's m4; for the owner): the copying bound subtracts the last copy's
-  actual tails, as B.2 says and D104 accepted, and those tails follow the copy's interleaving, so
-  where the copying bound binds, the budget and the switch follow them; at one thread everything
-  is deterministic. B.2's test no longer reads how far the work between rounds' touch got (above);
-  a give-back between rounds that the next round cancels still lowers the mark by what it did,
-  after E.3's shrinks alone.
+- *Near a tight ceiling at more than one copying thread the collection points can vary between runs
+  of one seed* (the review's m4; for the owner): the copying bound subtracts the last copy's actual
+  tails, as B.2 says and D104 accepted, and those tails follow the copy's interleaving, so where the
+  copying bound binds, the budget and the switch follow them; at one thread everything is
+  deterministic. B.2's test no longer reads how far the work between rounds' touch got (above). The
+  residual (the re-check's): a give-back chore between rounds, after an E.3 shrink alone, still
+  lowers both marks by how far it got before the next round cancelled it, so near the test's edge
+  its answer can follow that timing.
 - *Just below the copying bound the heap can collect hundreds of times before it switches* (found
   after the review's fixes; for the owner, B.3's question): where the live words stay a few hundred
   thousand words below the copying bound, E's budget is what is left below it, the workers' TLABs
   fill it at once, and every request fits, so no switch comes until one does not. In the suite under
   `--heap-limit 48M` at 15 workers two runs of twenty-one met it, 557 copies in a row at the copying
   bound, and in both `ActorReclamationTest>>testATableFullOfBusyActorsRefusesASpawn` counted two
-  busy actors fewer than it spawned, the actor tests after it failing on a full table — every
-  collection before the failure a copy, the first compaction after it, so the copy's timing, not the
-  compaction; the other runs, the default ceiling and check.sh's legs never met it. `never` meets
-  the same regime below half the ceiling (B.3: "collecting more often as L grows until out of
-  memory"); `budget` is B.3's answer, decided on E.1's tight grid.
+  busy actors fewer than it spawned, the actor tests after it failing on a full table; every
+  collection before the failure copied. Its cause is not shown. The re-check read a path that fits
+  (ADR-023 D.4 never reclaims a busy actor, so two turns must have ended early): the leader's
+  request carved after the round's release, the released workers' TLAB refills taking the room first
+  in the storm, where the threshold is the allocation bound, an out of memory — `ResourceExhausted`
+  inside a recorder's turn, which ends it, the actor then idle and reclaimed. That race is real,
+  demonstrated and fixed (*the leader's request*, above); whether it was these two failures was not
+  reproduced. `never` meets the same regime below half the ceiling (B.3: "collecting more often as L
+  grows until out of memory"); `budget` is B.3's answer, decided on E.1's tight grid.
+- *Many open attempts drive the copying bound down* (the re-check's m6; for the owner): the copying
+  bound reserves half a copy chunk for each label open at the collection, B.2's test counting a
+  chunk's tail for each though a label's tail is untouched address space; under `--heap-limit 64M`
+  at 15 workers about 100 open attempts bring the copying bound to 0, the heap then switching at any
+  live size and unable to return while they stay open. The heap's memory stays within the ceiling;
+  only the method changes, the heap compacting where the copy would fit. Counting a label's tail by
+  the pages its objects touch would be the refinement. At the default ceiling nothing changes below
+  about 15 labels.
 - *`heap_limit.rs`' closures at the limit*: under C′ the 64 MiB ceiling holds about twice the
   closures, and the presized list of 1.5 million slots filled first, its growth then the request
   out of memory; the list is 3 million slots under the ceiling now.
@@ -1572,3 +1594,7 @@ integrator's rulings of 05:17).
 | n5, `heap_limit.rs` compared counts, not points | Confirmed | The iterations at which the count moved compared one by one, `auto` (copies) against `always` |
 | n6, the oracle's path ignores `drop_side` and the requested compaction's give-back | Confirmed | Both done there |
 | n7, the cli's `budget` branch never run | Confirmed | check.sh's `gc-census` step builds with `compact-budget` too and runs the cli's test: about a second more |
+| m5 (the re-check, 4118a0f2), a refusal while switched leaves the old active semispace held (1.46 C read) | Confirmed: `compacting_mode` excluded the refused round, so nothing was given back | The refused round gives its copy's from-space back in its pause. `a_refused_round_gives_its_from_space_back`: the idle semispace 0 after the refused copy, the heap within the ceiling and two copy chunks at every later collection, which copy — passes |
+| m6 (the re-check), many open attempts drive the copying bound to 0 | Confirmed (argued) | Recorded as a finding for the owner: memory within the ceiling, only the method changes; counting a label's tail by its touched pages the refinement. No code change (the integrator's ruling) |
+| The residual (the re-check), a background give-back still lowers the marks by its progress | Confirmed | One sentence in m4's finding |
+| The leader's race (the re-check's reading of the actor failure), the request carved after the round's release | Confirmed and demonstrated: `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers` refused 392 of 400 before the fix | The request is carved inside the round it led, under every setting (`reserve_after_collecting`); the test refuses none — passes; ADR-032 C.3 and E.8 amended; the storm note rewritten, the actor failure's cause not shown |
