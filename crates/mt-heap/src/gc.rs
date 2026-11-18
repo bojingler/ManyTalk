@@ -1251,7 +1251,10 @@ impl SharedHeap {
         // — given back inside the pause of the switch, of a copy that leaves the bound at C′ (its
         // from-space: B.2's test passed while switched, `budget`'s copies, a save's under
         // `always`), so that the bound C′ and its side tables stay within the ceiling.
-        if compacting_mode {
+        // And in a round whose side tables were refused (C.4; the re-check's m5): its copy's
+        // from-space, the old active semispace, touched up to C′ when the heap was switched, is
+        // given back in the same pause, the copy past the ceiling for that pause alone.
+        if compacting_mode || refused {
             self.give_back_now(&mut state, idle, 0);
         }
         // The side tables are held while the heap compacts alone (C.5; the review's M4): given

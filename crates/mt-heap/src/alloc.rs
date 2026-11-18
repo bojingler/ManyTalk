@@ -615,6 +615,13 @@ impl Heap {
     /// reservation, or under a heap limit everything up to the limit, ADR-031 J.2) or park through
     /// the round another requester leads and retry; out of memory only when a collection led here
     /// leaves no room.
+    ///
+    /// **The request is carved inside the round it led** (ADR-032 C.3, E.8 as amended; ADR-034
+    /// B.2; slice WS-RC2, the review's re-check): after the collection and before the other
+    /// workers are released, so that their TLAB refills cannot take the room the collection left
+    /// it — before the fix a request that fitted after the collection its worker led could be out
+    /// of memory, `ResourceExhausted` under a lease, whenever the workers' refills came first, the
+    /// room being the bound less the live words. At one worker nothing changes.
     #[cold]
     fn reserve_after_collecting(
         &mut self,
@@ -623,15 +630,19 @@ impl Heap {
         fi: usize,
     ) -> Result<usize, AllocError> {
         loop {
-            // ADR-034 B.2: the request carried into the round, for `auto`'s switch.
-            if self.lead(roots, RoundKind::Collect, Cause::Full, total, |_, _| ()) {
-                let limit = self.shared.allocation_bound();
-                return self
-                    .reserve(total, limit, fi)
-                    .ok_or(AllocError::OutOfMemory {
-                        requested_words: total,
-                        capacity_words: self.shared.capacity_words(),
-                    });
+            // ADR-034 B.2: the request carried into the round, for `auto`'s switch; and carved in
+            // it, the world still stopped, its TLABs forgotten first (`refresh`), so that the round's
+            // own `refresh` keeps the chunk it opens.
+            let mut carved = None;
+            if self.lead(roots, RoundKind::Collect, Cause::Full, total, |heap, _| {
+                heap.refresh();
+                let limit = heap.shared.allocation_bound();
+                carved = heap.reserve(total, limit, fi);
+            }) {
+                return carved.ok_or(AllocError::OutOfMemory {
+                    requested_words: total,
+                    capacity_words: self.shared.capacity_words(),
+                });
             }
             // Another requester led a round meanwhile (this worker parked through it).
             if let Some(start) = self.reserve(total, self.shared.threshold_words(), fi) {

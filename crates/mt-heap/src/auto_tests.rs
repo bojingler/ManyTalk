@@ -627,3 +627,141 @@ fn refused_side_tables_copy_under_the_copying_bound_and_are_asked_for_again() {
         }
     }
 }
+
+/// The re-check's race (`reserve_after_collecting`; ADR-032 C.3, E.8; ADR-034 B.2): a worker whose
+/// request fits after the collection it leads gets it, whatever the other workers do once they are
+/// released. A fixed heap holds about 300 Ki words live; worker 0 asks again and again for an
+/// object that fits after a collection with 2 Ki words to spare, while four workers allocate small
+/// garbage, their TLAB refills (about 13 Ki words) taking whatever room they find. Before the fix
+/// the leader carved its request after the round's release and a refill could take the room
+/// first: out of memory though the collection left it room.
+#[test]
+fn a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    let fixed = 1 << 20;
+    let mut heap = Heap::new(HeapConfig {
+        workers: 5,
+        ..HeapConfig::fixed(fixed)
+    });
+    let class = heap.classes_mut().define(record()).unwrap();
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    for _ in 0..300 {
+        alloc(&mut heap, class, &mut roots, 1000, true);
+    }
+    let live = roots.len() * 1002;
+    let request = fixed - live - 2048 - 2;
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_errors = Arc::new(AtomicU64::new(0));
+    let workers: Vec<_> = (1..5u32)
+        .map(|i| {
+            let mut other = Arc::clone(heap.shared()).attach(mt_core::WorkerId(i));
+            let stop = Arc::clone(&stop);
+            let errors = Arc::clone(&worker_errors);
+            std::thread::spawn(move || {
+                let mut garbage = RootSet::new();
+                let w = other.worker();
+                while !stop.load(Ordering::Acquire) {
+                    other.safepoint(&mut [&mut garbage]);
+                    if other
+                        .alloc(w, &mut garbage, AllocRequest::pointers(class, 50))
+                        .is_err()
+                    {
+                        errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                other
+            })
+        })
+        .collect();
+    let (mut served, mut refused) = (0, 0);
+    let started = std::time::Instant::now();
+    while served + refused < 150 && started.elapsed().as_secs() < 20 {
+        heap.safepoint(&mut [&mut roots]);
+        match heap.alloc(w, &mut roots, AllocRequest::pointers(class, request)) {
+            Ok(_) => served += 1,
+            Err(AllocError::OutOfMemory { .. }) => refused += 1,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    stop.store(true, Ordering::Release);
+    let others = heap.idle(&mut [&mut roots], || {
+        workers
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    drop(others);
+    assert!(
+        heap.stats().collections > 20 && served > 0,
+        "{:?}",
+        heap.stats()
+    );
+    assert_eq!(
+        (refused, worker_errors.load(Ordering::Relaxed)),
+        (0, 0),
+        "requests refused after the collection their worker led ({served} served)"
+    );
+}
+
+/// The re-check's m5 (C.4 as ruled): a refusal of the side tables while the heap is switched
+/// copies within the reservation; the old active semispace, touched near C′, is the idle one
+/// after that copy and is given back in the refused round's pause, so that the heap's memory is
+/// within the ceiling after the copy and at every collection after it, which copy again. The
+/// re-check read 1.46 C, every collection after the refusal compacting.
+#[test]
+fn a_refused_round_gives_its_from_space_back() {
+    use crate::compact::refuse_side_tables_here;
+    let ceiling = 1 << 22;
+    let limit = ceiling + 2 * crate::space::copy_chunk_words_for(ceiling);
+    let (mut heap, class) = review_heap(ceiling);
+    let copying = heap.shared.copying_bound(0, 0);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 <= copying + (1 << 16) {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    assert!(heap.shared.rule.switched());
+    // The active semispace filled towards C′ with garbage, compacting.
+    let c0 = heap.stats().compactions;
+    while heap.stats().compactions < c0 + 2 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(10);
+    }
+    roots.truncate(16);
+    refuse_side_tables_here(true);
+    heap.collect(&mut [&mut roots]);
+    refuse_side_tables_here(false);
+    let refused = heap.stats();
+    let (idle, active, side) = memory(&heap);
+    assert_eq!(
+        idle, 0,
+        "the from-space given back in the refused round's pause"
+    );
+    assert!(
+        idle + active + side <= limit,
+        "{} words after the refused copy",
+        active + side
+    );
+    let mut last = refused.collections;
+    while heap.stats().collections < refused.collections + 6 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(10);
+        let st = heap.stats();
+        if st.collections != last {
+            last = st.collections;
+            let (idle, active, side) = memory(&heap);
+            assert!(
+                idle + active + side <= limit,
+                "collection {last}: {} words (idle {idle}, active {active}, side {side})",
+                idle + active + side
+            );
+        }
+    }
+    assert_eq!(
+        heap.stats().compactions,
+        refused.compactions,
+        "copies after it"
+    );
+}
