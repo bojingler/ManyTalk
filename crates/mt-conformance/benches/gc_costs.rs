@@ -6295,6 +6295,53 @@ fn g1_doit_status(
     (values, exit)
 }
 
+/// `--tight-timeout S` (slice WS-P10.1): the longest a tight condition's rung 11 run may take, 900 s
+/// by default.
+static TIGHT_TIMEOUT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+fn tight_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(TIGHT_TIMEOUT.get().copied().unwrap_or(900))
+}
+
+/// Runs `c` with its output captured, stopping its process group when it passes `limit`: the output
+/// and whether it was stopped. The group is the command's own (on Unix a new group, so that
+/// `/usr/bin/time`'s child goes with it).
+fn output_within(
+    c: &mut std::process::Command,
+    limit: std::time::Duration,
+) -> (std::process::Output, bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    c.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let child = c.spawn().expect("manytalk starts");
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let (out, stopped) = match rx.recv_timeout(limit) {
+        Ok(out) => (out, false),
+        Err(_) => {
+            // Our own child's group, by the pid we hold.
+            #[cfg(unix)]
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &format!("-{pid}")])
+                .status();
+            #[cfg(not(unix))]
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .status();
+            (rx.recv().expect("the run's output"), true)
+        }
+    };
+    let _ = handle.join();
+    (out.expect("the run's output"), stopped)
+}
+
 /// The timed rounds of grids G10 and G11: `--runs`, or none with `--timed off` (slice WS-P10.1:
 /// a cell read from its `gc-log` runs alone).
 fn g1_timed_rounds(args: &Args) -> usize {
@@ -6354,6 +6401,9 @@ fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
     std::fs::create_dir_all(scratch).expect("the scratch directory");
     // Slice WS-P10.1: every run's peak memory footprint (E.1's memory) with `--footprint on`.
     let _ = FOOTPRINT.set(args.option("footprint") == Some("on"));
+    if let Some(t) = args.option("tight-timeout").and_then(|v| v.parse().ok()) {
+        let _ = TIGHT_TIMEOUT.set(t);
+    }
     if let Some(peaks) = args.option("peaks") {
         println!("\nPeaks (live words, E.1 (d)'s ceilings' unit): {peaks}.");
     }
@@ -6683,10 +6733,22 @@ fn g11_run(
         c.env("MANYTALK_GC_LOG", file);
     }
     let started = Instant::now();
-    let out = c.output().expect("manytalk runs");
+    // A tight condition's run is stopped at `--tight-timeout` (slice WS-P10.1): the base's out of
+    // memory inside a lease fails test after test and may collect for many minutes.
+    let (out, stopped) = if cond.factor.is_some() {
+        output_within(&mut c, tight_timeout())
+    } else {
+        (c.output().expect("manytalk runs"), false)
+    };
     let elapsed = started.elapsed().as_secs_f64() * 1e3;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    let mut err = String::from_utf8_lossy(&out.stderr).into_owned();
+    if stopped {
+        err.push_str(&format!(
+            "\nstopped at the tight timeout, {} s\n",
+            tight_timeout().as_secs()
+        ));
+    }
     text.push_str(&err);
     let status = out.status.code().unwrap_or(-1);
     let (footprint, rss) = if timed {
@@ -8944,8 +9006,16 @@ fn compact_row(cli: &Cli, args: &Args) {
         args.option("manytalk-log")
             .expect("the `compact` row runs the measuring build `gc-log` (--manytalk-log)"),
     );
-    let mut binaries: Vec<(u64, PathBuf, Vec<u64>, Vec<u32>)> =
-        vec![(2048, main_log, mibs.clone(), grid.clone())];
+    // (the regions' label, its words, the binary, the sizes, the threads): `2048` the measuring build
+    // `gc-log` itself; `--region-logs` names each region build by its words, a suffix telling a
+    // second build of the same size apart (`2048r`, the region builds' own 2 048).
+    let mut binaries: Vec<(String, u64, PathBuf, Vec<u64>, Vec<u32>)> = vec![(
+        "2048".to_string(),
+        2048,
+        main_log,
+        mibs.clone(),
+        grid.clone(),
+    )];
     let region_mibs = {
         let mut v = numbers("region-mibs", "100,1024");
         v.sort_unstable_by(|a, b| b.cmp(a));
@@ -8955,11 +9025,18 @@ fn compact_row(cli: &Cli, args: &Args) {
         .iter()
         .map(|&n| u32::try_from(n).expect("a thread count"))
         .collect();
-    for (words, path) in list("region-logs", "").iter().filter_map(|kv| {
+    for (name, words, path) in list("region-logs", "").iter().filter_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        Some((k.parse::<u64>().ok()?, PathBuf::from(v)))
+        let digits: String = k.chars().take_while(char::is_ascii_digit).collect();
+        Some((k.to_string(), digits.parse::<u64>().ok()?, PathBuf::from(v)))
     }) {
-        binaries.push((words, path, region_mibs.clone(), region_threads.clone()));
+        binaries.push((
+            name,
+            words,
+            path,
+            region_mibs.clone(),
+            region_threads.clone(),
+        ));
     }
     println!(
         "\nThe sample: per process {reps} repetitions; graphs {mibs:?} MiB; live fractions {} of the graph's words; placements {}; `--gc-compact always`, the reference executor, `--gc-threads N` with the copy threads made with the heap; regions {}.",
@@ -8971,7 +9048,10 @@ fn compact_row(cli: &Cli, args: &Args) {
         list("placements", "top,scattered").join(", "),
         binaries
             .iter()
-            .map(|(w, p, m, t)| format!("{w} words ({}; {m:?} MiB at {t:?} threads)", p.display()))
+            .map(|(name, w, p, m, t)| format!(
+                "{name}: {w} words ({}; {m:?} MiB at {t:?} threads)",
+                p.display()
+            ))
             .collect::<Vec<_>>()
             .join("; ")
     );
@@ -8982,9 +9062,9 @@ fn compact_row(cli: &Cli, args: &Args) {
     let mut brackets: LadderBrackets = Vec::new();
     // (regions, MiB, permille, top, threads) -> per repetition (pause ms, ms per live MiB, mark,
     // summary, slide, clear, install ms, dense prefix share, chain, threads, live fraction).
-    type Key = (u64, u64, u64, bool, u32);
+    type Key = (String, u64, u64, bool, u32);
     let mut table: Vec<(Key, Vec<[f64; 11]>)> = Vec::new();
-    for (words, binary, sizes, threads) in &binaries {
+    for (words, _, binary, sizes, threads) in &binaries {
         for &mib in sizes {
             let pages = args
                 .scaled((mib * (1 << 20) / OBJECT_BYTES).div_ceil(1_000))
@@ -9066,7 +9146,7 @@ fn compact_row(cli: &Cli, args: &Args) {
                             );
                             cells.push(cell);
                         }
-                        table.push(((*words, mib, permille, top, n), cells));
+                        table.push(((words.clone(), mib, permille, top, n), cells));
                     }
                     brackets.push((
                         format!(
