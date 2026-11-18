@@ -6295,6 +6295,16 @@ fn g1_doit_status(
     (values, exit)
 }
 
+/// The timed rounds of grids G10 and G11: `--runs`, or none with `--timed off` (slice WS-P10.1:
+/// a cell read from its `gc-log` runs alone).
+fn g1_timed_rounds(args: &Args) -> usize {
+    if args.option("timed") == Some("off") {
+        0
+    } else {
+        args.runs
+    }
+}
+
 /// E.1 (d)'s ceiling in KiB (slice WS-P10.1): `factor` times `peak_words` words of 8 bytes,
 /// rounded up to a KiB, the unit `--heap-limit` takes.
 fn tight_limit_kib(factor: f64, peak_words: u64) -> u64 {
@@ -6525,8 +6535,11 @@ fn g10(
         );
         (v, exit)
     };
+    // Slice WS-P10.1: `--timed off` reads the cells from their `gc-log` runs alone (no warm-up,
+    // no timed round).
+    let rounds = g1_timed_rounds(args);
     for &cell in &cells {
-        for cond in conds.iter().filter(|c| applies(&cell, c)) {
+        for cond in conds.iter().filter(|c| applies(&cell, c) && rounds > 0) {
             let _ = run(cell, cond, None);
         }
     }
@@ -6535,7 +6548,7 @@ fn g10(
     for cell in &cells {
         brackets.push((format!("{} | G10", cell.label()), Vec::new()));
     }
-    for round in 0..args.runs {
+    for round in 0..rounds {
         for (c, &cell) in cells.iter().enumerate() {
             let mut order: Vec<usize> = (0..conds.len())
                 .filter(|&i| applies(&cell, &conds[i]))
@@ -6729,11 +6742,14 @@ fn g11(
         .and_then(|v| v.parse().ok())
         .unwrap_or(3);
     let key = |p: &Program, c: &G1Cond| format!("{}/{}", p.label(), c.key);
+    let timed = g1_timed_rounds(args);
     let runs_of = |p: &Program, c: &G1Cond| {
-        if long.iter().any(|l| key(p, c).starts_with(l.as_str())) {
+        if timed == 0 {
+            0
+        } else if long.iter().any(|l| key(p, c).starts_with(l.as_str())) {
             runs_long
         } else {
-            args.runs
+            timed
         }
     };
     println!(
