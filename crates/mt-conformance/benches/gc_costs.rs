@@ -9185,15 +9185,19 @@ fn switch_row(cli: &Cli, args: &Args) {
         )
     };
     let workers = g1_workers(args);
+    // The live set grows to iteration `--switch-grow` (2 000 000: about 512 MiB) and is dropped at
+    // `--switch-drop` (4 000 000), the `rule` row's; a larger ceiling's switch needs a larger set.
+    let grow = iterations("switch-grow", 2_000_000);
+    let drop = iterations("switch-drop", 4_000_000);
     let executors: [(String, Vec<String>, String); 2] = [
         (
             "reference".to_string(),
             Vec::new(),
             rule_doit(
                 iterations("rule-ref-iterations", 30_000_000),
-                scale(2_000_000),
+                grow,
                 536,
-                scale(4_000_000),
+                drop,
             ),
         ),
         (
@@ -9205,9 +9209,9 @@ fn switch_row(cli: &Cli, args: &Args) {
             ],
             rule_doit(
                 iterations("rule-par-iterations", 12_000_000),
-                scale(2_000_000),
+                grow,
                 536,
-                scale(4_000_000),
+                drop,
             ),
         ),
     ];
