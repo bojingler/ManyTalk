@@ -66,6 +66,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- A heap that `--gc-compact auto` switched to compaction now returns to the copy after its live
+  words drop, where under `--heap-limit 768M` (and any ceiling below about 256 MiB) it compacted to
+  the end: while the heap compacts, every pause whose threshold lies within the copying bound gives
+  the pages above it back, so that the return's test can pass (ADR-034 B.2, C.5; the owner's
+  decision D113; slice WS-RC2b). Under 1G the return comes at the collection after the drop instead
+  of four after it.
 - `Level0Case>>assertResolvedIn:`, the check of `Level0OperandTest`'s and the barrier rows' order,
   looks for the resolution after the region's first issue: under `--level0=broad` an attempt a rewind
   abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which

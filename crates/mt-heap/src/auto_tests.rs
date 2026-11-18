@@ -765,3 +765,193 @@ fn a_refused_round_gives_its_from_space_back() {
         "copies after it"
     );
 }
+
+// ---- D113 (slice WS-RC2b): the return no longer waits for a shrink of E's budget ----
+
+/// Grows a live set of `slots`-slot objects past `words` words, all kept.
+fn grow_to(heap: &mut Heap, class: ClassIndex, roots: &mut RootSet, slots: usize, words: usize) {
+    while roots.len() * (slots + 2) <= words {
+        alloc(heap, class, roots, slots, true);
+    }
+}
+
+/// Allocates garbage until the heap returns to the copying bound, at most `collections`
+/// collections; answers the collections it took.
+fn garbage_until_return(
+    heap: &mut Heap,
+    class: ClassIndex,
+    roots: &mut RootSet,
+    collections: u64,
+) -> u64 {
+    let from = heap.stats().collections;
+    while heap.shared.rule.switched() {
+        alloc(heap, class, roots, 10_000, false);
+        assert!(
+            heap.stats().collections < from + collections,
+            "no return after the drop: {:?}, marks {:?}",
+            heap.stats(),
+            heap.shared.rule.touched()
+        );
+    }
+    heap.stats().collections - from
+}
+
+/// D113 (WS-P10.1's smoke at `--heap-limit 768M`, at its proportions under a 384 MiB ceiling, every
+/// shipped number as shipped): a live set of about 0.72 of the ceiling, grown past the copying
+/// bound, switches; dropped to four objects, E's budget held at C′ less the held live words never
+/// shrinks (the library's clock reads no time; at 768M none was due, the held budget already E's
+/// target), yet the threshold it places lies within the copying bound, so that pause gives the
+/// pages above it back, B.2's test passes, the next collection copies and the heap returns —
+/// before D113 it compacted to its end. Then ten copies, no second switch.
+#[test]
+fn after_a_drop_at_768ms_proportions_the_heap_returns() {
+    let ceiling = 384 << 17;
+    let (mut heap, class) = heap_of(HeapConfig::with_ceiling(ceiling));
+    let mut roots = RootSet::new();
+    grow_to(&mut heap, class, &mut roots, 10_000, ceiling * 72 / 100);
+    heap.collect(&mut [&mut roots]);
+    let held = heap.stats();
+    assert_eq!(held.compaction_switches, 1, "{held:?}");
+    assert!(heap.shared.rule.switched());
+    roots.truncate(4);
+    let took = garbage_until_return(&mut heap, class, &mut roots, 6);
+    let returned = heap.stats();
+    assert_eq!(returned.compaction_returns, 1, "{returned:?}");
+    assert_eq!(returned.side_table_words, 0);
+    // The drop's collection compacts and gives back, the next copies and returns.
+    assert_eq!(took, 2, "collections to the return");
+    while heap.stats().collections < returned.collections + 10 {
+        alloc(&mut heap, class, &mut roots, 10_000, false);
+    }
+    let after = heap.stats();
+    assert_eq!(
+        after.compactions, returned.compactions,
+        "copies after the return"
+    );
+    assert_eq!(
+        (after.compaction_switches, after.compaction_returns),
+        (1, 1)
+    );
+    let (idle, active, side) = memory(&heap);
+    assert!(
+        idle + active + side <= ceiling,
+        "{idle} + {active} + {side}"
+    );
+}
+
+/// D113 under a small ceiling, 48 MiB, where the threshold can never fall by E.3's 64 MiB (WS-RC2's
+/// finding: below about 256 MiB a switched heap never returned): after the drop the threshold lies
+/// within the copying bound and the heap returns.
+#[test]
+fn under_a_small_ceiling_the_heap_returns_after_a_drop() {
+    let ceiling = 48 << 17;
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let mut roots = RootSet::new();
+    grow_to(&mut heap, class, &mut roots, 1_000, ceiling * 72 / 100);
+    heap.collect(&mut [&mut roots]);
+    assert!(heap.shared.rule.switched(), "{:?}", heap.stats());
+    roots.truncate(4);
+    let took = garbage_until_return(&mut heap, class, &mut roots, 6);
+    let returned = heap.stats();
+    assert_eq!(
+        (returned.compaction_switches, returned.compaction_returns),
+        (1, 1)
+    );
+    // The drop's collection compacts and gives back, the next copies and returns.
+    assert_eq!(took, 2, "collections to the return");
+    let (idle, active, side) = memory(&heap);
+    assert!(
+        idle + active + side <= ceiling,
+        "{idle} + {active} + {side}"
+    );
+}
+
+/// D113, no oscillation: a live set held near the copying bound less E's budget and wiggled by 2 %
+/// at every collection, up at one and down at the next, E's rule on counts. Phase one, 0.495 to
+/// 0.505 of the copying bound: E's threshold, at its floor of twice the live words once the held
+/// budget shrank, straddles the bound — the pauses within it give back, yet B.2's test, which
+/// counts the side tables a compacting heap holds (about 2 % of C′) beside a copy's worst case of
+/// the threshold's carved words, still fails, so the heap stays compacting: no switch, no return.
+/// Phase two, 0.45: the threshold lies within the bound by more than that, the pause gives back,
+/// the heap returns once, then copies. Phase three, wiggled across the copying bound itself: one
+/// switch more, no return. Bounded by the rule's own hysteresis, no number of D113's: a switch
+/// needs the live words and a request past the copying bound, a return a threshold — at least twice
+/// the live words — within it and B.2's test passing, so between a return and the next switch the
+/// live words must about double, and between a switch and the next return halve, which a wiggle of
+/// 2 % never does: at most one switch and one return a phase, exactly as asserted. Every give-back
+/// stayed above the bump pointer — `give_back_now`'s own assertion, live in the test builds, on
+/// each of them; the pauses gave pages back — and at every collection the heap stayed within the
+/// ceiling and two copy chunks.
+#[test]
+fn near_the_copying_bound_the_switch_and_the_return_do_not_oscillate() {
+    let ceiling = 64 << 17;
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        clock: RuleClock::Steps,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let copying = heap.shared.copying_bound(0, 0);
+    let limit = ceiling + 2 * crate::space::copy_chunk_words_for(ceiling);
+    let mut roots = RootSet::new();
+    while roots.len() * 1_002 <= copying + 200_000 {
+        alloc(&mut heap, class, &mut roots, 1_000, true);
+        heap.add_steps(1_000);
+    }
+    heap.collect(&mut [&mut roots]);
+    assert!(heap.shared.rule.switched());
+    let wiggle = |heap: &mut Heap, roots: &mut RootSet, share: usize, collections: u64| {
+        let base = copying * share / 1_000 / 1_002;
+        let from = heap.stats().collections;
+        let mut last = from;
+        while heap.stats().collections < from + collections {
+            alloc(heap, class, roots, 1_000, false);
+            heap.add_steps(100_000);
+            if heap.stats().collections != last {
+                last = heap.stats().collections;
+                let target = if last % 2 == 0 {
+                    base + base / 50
+                } else {
+                    base
+                };
+                while roots.len() < target {
+                    alloc(heap, class, roots, 1_000, true);
+                }
+                roots.truncate(target);
+                let (idle, active, side) = memory(heap);
+                assert!(idle + active + side <= limit, "collection {last}");
+            }
+        }
+        let st = heap.stats();
+        (st.compaction_switches, st.compaction_returns)
+    };
+    let before = heap_given(&heap);
+    assert_eq!(
+        wiggle(&mut heap, &mut roots, 495, 60),
+        (1, 0),
+        "at the edge"
+    );
+    assert!(heap.shared.rule.switched());
+    assert!(heap_given(&heap) > before, "no give-back at the edge");
+    assert_eq!(wiggle(&mut heap, &mut roots, 450, 30), (1, 1), "within");
+    assert!(!heap.shared.rule.switched());
+    let copied = heap.stats().compactions;
+    assert_eq!(
+        wiggle(&mut heap, &mut roots, 450, 10),
+        (1, 1),
+        "after the return"
+    );
+    assert_eq!(heap.stats().compactions, copied, "copies after the return");
+    assert_eq!(
+        wiggle(&mut heap, &mut roots, 990, 40),
+        (2, 1),
+        "across the bound"
+    );
+}
+
+/// The words given back so far, inside the pauses and between rounds.
+fn heap_given(heap: &Heap) -> u64 {
+    heap.shared.copiers.background().counts().2
+}

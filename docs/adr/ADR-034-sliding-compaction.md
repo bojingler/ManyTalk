@@ -434,10 +434,17 @@ what it measures (ADR-032 D.4).
   it, since a request served after a collection may carve up to the bound
   (`SharedHeap::allocation_bound`). So the method stays B.2's test at every full collection, and the
   heap takes the copying bound again once a full collection copied, its test passed, with E's
-  threshold within that bound (E's shrink after four quiet intervals brings it there, D94). Since
-  the test counts touched pages, the return also waits for E.3's give-back after a shrink, inside
-  the pause while the heap compacts (C.5), to bring the active semispace's pages within it. The
-  copy never runs where its worst case would pass the ceiling. *The return's price* (the re-check's
+  threshold within that bound (E's shrink after four quiet intervals brings it there, D94, or the
+  live words' fall alone). Since the test counts touched pages, every pause that places E's
+  threshold within the copying bound while the heap compacts gives the semispaces' pages above the
+  threshold and its tails back (C.5), so that the test can pass and the heap return; no number of
+  its own. *Amended 2026-11-18 (the owner's decision D113; slice WS-RC2b):* the return waited for
+  E.3's give-back after a shrink, which never came where the budget held at C′ less the live words
+  already was E's target for the dropped live set — `--heap-limit 768M` in WS-P10.1's smoke, any
+  ceiling below about 256 MiB. Near the bound the test's own counts are the hysteresis: a threshold
+  within the copying bound by less than the side tables a compacting heap holds and the copy's
+  chunks still fails it, and the heap stays compacting. The copy never runs where its worst case
+  would pass the ceiling. *The return's price* (the re-check's
   N8): that first copy writes the live set into the idle semispace given back at the switch, paying
   first touch over it, B.4's rates (about 52 ms per GiB on the release machine); question 6 treats
   it as the requested compaction's.
@@ -564,10 +571,14 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   the new threshold and its tails, inside the pause that shrank it: mutators carve that semispace
   between rounds, so E.3's background give-back, whose argument needs a semispace no view lends,
   does not apply to it (on Windows' arm `decommit_from` lowers the committed prefix that carves
-  read). The side tables stay touched; their first touch is paid in the first compaction (for a
-  1 GiB heap 22.5 MiB, about 1.1 ms at the release machine's 50.5 µs per MiB, 4.0 ms at the Linux
-  machine's 178.2; derived); after it the work between rounds touches them ahead as the carved
-  range grows.
+  read). *And in every pause whose E threshold lies within the copying bound* (D113; slice WS-RC2b),
+  shrink or none, the same give-back of both semispaces above the threshold and its tails, for B.2's
+  return; E.3's numbers do not gate it, the copying bound does. Once given back the mutators carve
+  below the threshold's index, so a later pause finds nothing more to give back until the threshold
+  rises past it, whose pages the work between rounds takes back first. The side tables stay touched;
+  their first touch is paid in the first compaction (for a 1 GiB heap 22.5 MiB, about 1.1 ms at the
+  release machine's 50.5 µs per MiB, 4.0 ms at the Linux machine's 178.2; derived); after it the
+  work between rounds touches them ahead as the carved range grows.
 - *On the return to the copy* the first copy pays first touch over the live set (B.2), then the side
   tables' pages are given back and the idle semispace touched ahead (F item 3). After a requested
   compaction both are given back (B.4).
@@ -805,7 +816,8 @@ round's first release (WS-Z0).
   (WS-RC1).
 - **ADR-032**: A.5 (the compaction's steps, A.6), C.3 (c) (built beside the copy, for memory),
   G.4 (E.4's checks) by WS-RC1; E.2 and E.8 (the bound C′, ĉ per method), E.3 and F item 3 (the
-  switch's give-back, the side tables' pages) by WS-RC2.
+  switch's give-back, the side tables' pages) by WS-RC2; E.3 (D113's give-back while compacting)
+  by WS-RC2b.
 - **ADR-024** B.6 and **ADR-027** B.2: the side tables' reservation on the arm, the bound under the
   switch (WS-RC3).
 - **ADR-019** and **ADR-020**: a note that labelled objects slide within their chunks (A.7;
@@ -1598,3 +1610,59 @@ integrator's rulings of 05:17).
 | m6 (the re-check), many open attempts drive the copying bound to 0 | Confirmed (argued) | Recorded as a finding for the owner: memory within the ceiling, only the method changes; counting a label's tail by its touched pages the refinement. No code change (the integrator's ruling) |
 | The residual (the re-check), a background give-back still lowers the marks by its progress | Confirmed | One sentence in m4's finding |
 | The leader's race (the re-check's reading of the actor failure), the request carved after the round's release | Confirmed and demonstrated: `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers` refused 392 of 400 before the fix | The request is carved inside the round it led, under every setting (`reserve_after_collecting`); the test refuses none — passes; ADR-032 C.3 and E.8 amended; the storm note rewritten, the actor failure's cause not shown |
+
+## Implementation notes of slice WS-RC2b (ADR-034 B.2, C.5; the owner's decision D113; 2026-11-18)
+
+On branch `ws-rc2b` from main 3d3d80f2, main bf6b512b (D113) merged, on the release machine.
+Untimed: no hold was taken.
+
+**The cause.** WS-P10.1's smoke at `--heap-limit 768M` switched and never returned after its live
+words dropped (189 records, 160 compactions, 1 switch, 0 returns). B.2's test reads the active
+semispace's touched pages, still those of the carved range at C′; only C.5's give-back after a
+shrink of E's budget lowered them, and at 768M the budget held at C′ less the held live words
+(about 26 M words) already was E's target for the dropped live set: no shrink, no give-back, no
+return. At 1G the held budget was above the target, so E's quiet intervals shrank it and the heap
+returned four collections after the drop; below about 256 MiB the threshold can never fall by
+E.3's 64 MiB. A first fix (a give-back wherever the threshold fell a quarter and 64 MiB) was a new
+trigger strictly read; the owner chose option (b) instead (D113), and it was reverted.
+
+**What was built** (`SharedHeap::plan_compacting_pages`, gc.rs). While the heap compacts, a pause
+whose E threshold lies within the copying bound (`capacity <= copying`, the bound the return reads)
+gives both semispaces' pages above the threshold's index and its tails back, inside the pause, as
+E.3's give-back after a shrink does there (`give_back_now`, its argument unchanged: the words lie
+above the bump pointer, the compaction's top its live words and a copy's its live words and tails,
+both within the index; asserted in the debug builds). No number was added; E.3's trigger stays as
+it was beside it, and the copy's own page plan (`plan_pages`) is untouched. B.2 and C.5 are
+amended above, ADR-032 E.3 by a sentence.
+
+**Tests** (`auto_tests.rs`, every shipped number as shipped; each fails without the change):
+
+- `after_a_drop_at_768ms_proportions_the_heap_returns`: 384 MiB, about 0.72 of it live in
+  10 000-slot Arrays, switched, dropped to four objects under the library's clock (no shrink ever):
+  the drop's collection compacts and gives back, the next copies and returns; ten copies follow, no
+  second switch, memory within the ceiling.
+- `under_a_small_ceiling_the_heap_returns_after_a_drop`: the same at 48 MiB, return the collection
+  after the drop.
+- `near_the_copying_bound_the_switch_and_the_return_do_not_oscillate`: 64 MiB, E on counts, a live
+  set wiggled by 2 % at every collection. At 0.495 to 0.505 of the copying bound the threshold, at
+  E's floor of twice the live words, straddles the bound: the pauses within it give back, but B.2's
+  test still fails by the side tables (about 2 % of C′) and the copy's chunks, so 60 collections
+  compact with no switch and no return; at 0.45 the heap returns once and then copies; wiggled
+  across the copying bound, one switch more and no return. The bound is the rule's hysteresis: a
+  switch needs the live words past the copying bound, a return a threshold of at least twice them
+  within it, so a switch after a return needs the live words to about double and a return after a
+  switch to about halve.
+- The earlier `auto_tests` and `heap_limit.rs` stay green unchanged.
+
+**WS-P10.1's reproduction** (`rule_doit`, reference executor, `--gc-threads 8`, a `gc-log` build of
+this branch beside one with the change disabled, untimed). 768M: the switch at n = 45 as before; the
+drop's collection n = 58 places the threshold at 27 617 469 words, within the copying bound of
+49 971 200, and gives 70 279 168 words back in 2.2 ms of its pause; n = 59 copies and returns; 30
+compactions of 189 records where there were 160 and no return. 1G: the return comes at the
+collection after the drop instead of four after it (the drop's threshold 60 450 472 within the
+bound, 70 279 168 words given back in 2.2 ms), three compactions of 2.7 to 5.8 ms fewer; the
+threshold then stays 60.45 M words for two copies until E's shrink brings it to 31.05 M as before,
+the copy's give-back after that shrink running between rounds. (The switch's own collection varies
+between runs at 1G, n = 40 to 52: B.2's test reads touched pages, which the work between rounds
+moves; the paths are compared from the drop. WS-RC2b's first estimate, one collection earlier,
+misread the smoke's table.)
