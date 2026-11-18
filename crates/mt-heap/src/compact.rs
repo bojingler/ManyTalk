@@ -2508,6 +2508,9 @@ impl SharedHeap {
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);
         self.live.store(live, Ordering::Release);
+        // The stop's pause: the compaction's and the pages given back in it (B.2's switch, B.4's
+        // requested compaction, C.5's shrink); the rule read the compaction's alone.
+        let pause = pause + std::time::Duration::from_nanos(placed.given_back.1);
         {
             let mut stats = lock(&self.stats);
             stats.collections += 1;

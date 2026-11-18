@@ -818,8 +818,7 @@ pub(crate) struct Placed {
     /// The side tables' touched words after it (B.4's `sideTableWords`).
     pub(crate) side_words: usize,
     /// The pages given back inside the pause: words and nanoseconds (E.2's `switch` row; the
-    /// measuring build `gc-log` records them).
-    #[cfg(feature = "gc-log")]
+    /// measuring build `gc-log` records them), the nanoseconds part of the pause (B.4's readings).
     pub(crate) given_back: (usize, u64),
 }
 
@@ -1217,8 +1216,6 @@ impl SharedHeap {
         state.last_live = r.live;
         state.last_end = Instant::now();
         let given_back = std::mem::take(&mut state.given_now);
-        #[cfg(not(feature = "gc-log"))]
-        let _ = given_back;
         Placed {
             capacity,
             bound,
@@ -1226,7 +1223,6 @@ impl SharedHeap {
             returned,
             drop_side,
             side_words: side_table_words(state.side_touched),
-            #[cfg(feature = "gc-log")]
             given_back,
         }
     }
@@ -1716,6 +1712,9 @@ impl SharedHeap {
         if placed.drop_side {
             self.drop_side_tables();
         }
+        // The stop's pause: the copy's and the pages given back in it (ADR-034 B.2's switch); the
+        // rule and the observer read the copy's alone.
+        let stop = pause + Duration::from_nanos(placed.given_back.1);
         let mut stats = lock(&self.stats);
         stats.compaction_switches += u64::from(placed.switched);
         stats.compaction_returns += u64::from(placed.returned);
@@ -1730,9 +1729,9 @@ impl SharedHeap {
         stats.ephemerons_deferred += collected.ephemerons_deferred;
         stats.discarded_refs_cleared += collected.discarded_cleared;
         stats.symbols_dropped += collected.symbols_dropped;
-        stats.last_pause = pause;
-        stats.total_pause += pause;
-        stats.max_pause = stats.max_pause.max(pause);
+        stats.last_pause = stop;
+        stats.total_pause += stop;
+        stats.max_pause = stats.max_pause.max(stop);
         stats.last_live_words = collected.live_words;
         stats.last_roots = collected.roots;
         stats.last_copy_threads = u32::try_from(collected.threads).unwrap_or(u32::MAX);
@@ -1793,7 +1792,7 @@ impl SharedHeap {
                 returned: placed.returned,
                 given_back_words: placed.given_back.0 as u64,
                 give_back_ns: placed.given_back.1,
-                pause,
+                pause: stop,
                 used_words_before,
                 copied_words: collected.live_words,
                 to_top_words: top,

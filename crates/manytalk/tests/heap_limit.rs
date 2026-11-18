@@ -314,13 +314,14 @@ fn capacity_words(output: &Output) -> usize {
 
 /// ADR-034 E.4 (`heap_limit.rs`' first check; slice WS-RC2): under a 64 MiB ceiling a live set of
 /// about 50 MiB — 5 000 Arrays of 1 000 slots beside the image —, above the 32 MiB half a copy
-/// holds, runs under `auto`, the default, which switched once and compacted (B.2), and is out of
-/// memory under `--gc-compact never`, the copy alone; under both executors.
+/// holds, runs under `auto`, the default, which switched once (B.2) and compacts the collection
+/// requested after it, whose copy would not fit, and is out of memory under `--gc-compact never`,
+/// the copy alone; under both executors.
 #[test]
 fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_never() {
     let Some(image) = kernel() else { return };
     let keep = "| keep c | keep := (1 to: 5000) collect: [ :i | Array new: 1000 ]. \
-                c := RuntimeDiagnostics compactions. \
+                RuntimeDiagnostics collectGarbage. c := RuntimeDiagnostics compactions. \
                 (keep size = 5000) & ((c at: 1) > 0) & ((c at: 8) = #auto) & ((c at: 9) = 1)";
     for executor in EXECUTORS {
         let output = limited(image, ["--heap-limit", "64M"], keep, executor);

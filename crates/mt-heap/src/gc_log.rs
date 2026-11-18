@@ -105,7 +105,9 @@ pub struct GcRecord {
 /// fixpoint, the symbol table and the weak pass), `summary` (the counts, the prefix sums, the
 /// dense prefix, the plan of the waits), `slide` (the roots' second visit, the `IdTable` rekeyed,
 /// the chunk table rebuilt, the slides), `clear` (the bitmap and the first objects cleared) and
-/// `install` (the top, the tables, the ephemeron roots, the census, the rule and the statistics).
+/// `install` (the top, the tables, the ephemeron roots, the census, the rule and the statistics,
+/// and the pages given back in the pause, which `give_back_ns` reads apart); they sum to the
+/// record's pause.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompactLog {
     /// The threads that did any of its work, the leader included.

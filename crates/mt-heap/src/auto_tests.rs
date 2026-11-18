@@ -236,6 +236,10 @@ fn a_fixed_heap_under_always_holds_about_1_02_times_its_size() {
         copy_held > 1.5,
         "{copy_held} times the fixed heap under the copy"
     );
+    println!(
+        "--heap-fixed of {size} words: always holds {held:.4} times it (active {active}, side \
+         tables {side} words), the copy {copy_held:.4} times"
+    );
     // Out of memory at SIZE either way.
     for compaction in [Compaction::Auto, Compaction::Always] {
         let (mut heap, class) = heap_of(HeapConfig {
