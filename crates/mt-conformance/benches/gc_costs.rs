@@ -9287,6 +9287,7 @@ fn switch_row(cli: &Cli, args: &Args) {
         .option("switch-limits")
         .unwrap_or("768M")
         .split(',')
+        .filter(|l| !l.trim().is_empty())
         .map(str::to_string)
         .collect();
     let scale = |x: u64| args.scaled(x);
