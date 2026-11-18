@@ -674,8 +674,8 @@ impl SharedTables {
 
     /// Visits every oop the tables hold (the region controls); the collector's root
     /// enumeration, run while the world is stopped.
-    pub fn trace_roots(&self, visitor: &mut dyn FnMut(&mut Oop)) {
-        mt_heap::Roots::trace(&mut *self.write(), visitor);
+    pub fn trace_roots(&self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        mt_heap::Roots::trace(&mut *self.write(), visit, visitor);
     }
 }
 
@@ -884,7 +884,7 @@ mod tests {
         assert_eq!(t.check(&ctx, t.root_tag(a), Access::Write), Ok(()));
         t.set_region_control(a, Oop::small_integer(5).unwrap());
         let mut visited = Vec::new();
-        t.trace_roots(&mut |o| visited.push(*o));
+        t.trace_roots(mt_heap::Visit::Read, &mut |o| visited.push(*o));
         assert!(visited.contains(&Oop::small_integer(5).unwrap()));
         assert_eq!(t.footprint(FootprintId(99)), None);
         assert!(format!("{t:?}").contains("SharedTables"));
@@ -1107,12 +1107,12 @@ mod tests {
     }
 
     impl mt_heap::Roots for InsideAttempt {
-        fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        fn trace(&mut self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
             mt_heap::note_inside_attempt(mt_heap::AttemptOwner {
                 pid: self.pid,
                 actor: None,
             });
-            self.roots.trace(visitor);
+            self.roots.trace(visit, visitor);
         }
     }
 

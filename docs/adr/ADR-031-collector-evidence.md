@@ -1448,3 +1448,18 @@ on a branch (E step 2)"):
 - **Every collection of the holds had its full thread count** (3 851 records of the prototype's
   `gc-log`); the busiest thread copied up to three times the idlest's words at 128 MiB with 15
   threads, 1.5 times at 1 GiB.
+
+## Note of slice WS-Z1 (ADR-033 D.2; 2026-11-18): K row 2's census gains zoning's lines
+
+The census of K row 2 (`mt_heap::gc_census`) gains zoning's counts, ADR-033 D.2's, in its own
+module (`gc_census::zones`), with the nursery knob of ADR-033 A.8 in `gc-log` and `gc-census`
+(`MANYTALK_GC_NURSERY`, `mt_heap::nursery`): each birth record keeps its object's survivals as
+ADR-033's stage T ages them and whether an open attempt labelled it; the lines `zstore` (the stores
+by the holder's and the value's survivals), `interval` (per interval between two collections the
+stores, B.3's three states and, under both meanings of old, the records ADR-033 B.4 would make, the
+remembered set's size, the slots a minor collection would read, buffers, pools and stores without a
+buffer) and `collection` (the words copied, the image's, the first and second survivals, U, L_O,
+the large young survivors, old weak objects and ephemerons with young referents, floating garbage).
+The kind lines and the named lines are unchanged, and J.3's earlier hand counts hold; J.3's test
+gains three tests of the new lines, counted by hand first. The readings are in ADR-033's notes of
+slice WS-Z1 and in `crates/mt-conformance/benches/RESULTS.md`, "Zoning's counts".

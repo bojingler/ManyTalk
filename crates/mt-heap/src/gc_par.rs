@@ -620,7 +620,7 @@ mod imp {
     use crate::census::{FIRST_CENSUSED_TAG, TagCensus};
     use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
     use crate::gc::{
-        Collected, KeyState, Roots, SymbolTable, WeakPolicySource, key_state, process_weak,
+        Collected, KeyState, Roots, SymbolTable, Visit, WeakPolicySource, key_state, process_weak,
         settle_symbols,
     };
     use crate::handshake::{Backoff, WorkerSlot};
@@ -698,7 +698,7 @@ mod imp {
         words: u64,
         discarded_cleared: u64,
         #[cfg(feature = "gc-census")]
-        census_moves: Vec<(u64, u64)>,
+        census_moves: Vec<(u64, u64, u64)>,
         /// The labelled objects this thread claimed in a scan item and has not placed yet, all of
         /// label `batch_label` (A.4's batch claims, slice WS-R1P.10; [`Job::gather`]).
         batch: Vec<Pending>,
@@ -1302,7 +1302,7 @@ mod imp {
             lane.objects += 1;
             lane.words += n as u64;
             #[cfg(feature = "gc-census")]
-            lane.census_moves.push((w.raw(), nref.raw()));
+            lane.census_moves.push((w.raw(), nref.raw(), n as u64));
             if h0.has_id() {
                 lane.ids
                     .push((nref, ObjectId::from_raw(self.old_ids.raw(w))));
@@ -1527,7 +1527,7 @@ mod imp {
             lane.objects += 1;
             lane.words += n as u64;
             #[cfg(feature = "gc-census")]
-            lane.census_moves.push((w.raw(), nref.raw()));
+            lane.census_moves.push((w.raw(), nref.raw(), n as u64));
             if h0.has_id() {
                 lane.ids
                     .push((nref, ObjectId::from_raw(self.old_ids.raw(w))));
@@ -2256,13 +2256,13 @@ mod imp {
                     *o = leader.fwd(*o);
                 });
                 for r in roots.iter_mut() {
-                    r.trace(&mut |o| {
+                    r.trace(Visit::Copy, &mut |o| {
                         visited += 1;
                         *o = leader.fwd(*o);
                     });
                 }
                 for slot in lent {
-                    slot.trace_lent(&mut |o| {
+                    slot.trace_lent(Visit::Copy, &mut |o| {
                         visited += 1;
                         *o = leader.fwd(*o);
                     });

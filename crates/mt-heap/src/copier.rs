@@ -27,7 +27,7 @@ use crate::SharedHeap;
 use crate::census::TagCensus;
 use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
 use crate::gc::{
-    Collected, KeyState, Roots, SymbolTable, WeakPolicySource, key_state, process_weak,
+    Collected, KeyState, Roots, SymbolTable, Visit, WeakPolicySource, key_state, process_weak,
     settle_symbols,
 };
 use crate::handshake::WorkerSlot;
@@ -79,10 +79,10 @@ pub(crate) struct Copier<'a> {
     /// The words of the copied objects, exactly (ADR-031 I.1; since slice WS-R1P.1 in every
     /// build: the live words the threshold, the TLAB size and the diagnostics read, ADR-032 C.3).
     live_words: u64,
-    /// Every copied object's old and new address (measuring build `gc-census`, ADR-031 I.2): the
-    /// census's records follow their objects.
+    /// Every copied object's old and new address and, since slice WS-Z1, its words (measuring
+    /// build `gc-census`, ADR-031 I.2, ADR-033 D.2): the census's records follow their objects.
     #[cfg(feature = "gc-census")]
-    census_moves: Vec<(u64, u64)>,
+    census_moves: Vec<(u64, u64, u64)>,
     weak_cleared: u64,
     weak_strong: u64,
     weak_values: u64,
@@ -263,7 +263,7 @@ impl Copier<'_> {
         self.objects += 1;
         self.live_words += n as u64;
         #[cfg(feature = "gc-census")]
-        self.census_moves.push((w.raw(), nref.raw()));
+        self.census_moves.push((w.raw(), nref.raw(), n as u64));
         if h0.has_id() {
             self.new_ids
                 .insert(nref, ObjectId::from_raw(self.old_ids.raw(w)));
@@ -656,13 +656,13 @@ impl SharedHeap {
             *o = cp.fwd(*o);
         });
         for r in roots.iter_mut() {
-            r.trace(&mut |o| {
+            r.trace(Visit::Copy, &mut |o| {
                 visited += 1;
                 *o = cp.fwd(*o);
             });
         }
         for slot in lent {
-            slot.trace_lent(&mut |o| {
+            slot.trace_lent(Visit::Copy, &mut |o| {
                 visited += 1;
                 *o = cp.fwd(*o);
             });

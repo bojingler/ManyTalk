@@ -108,6 +108,10 @@
 
 mod alloc;
 mod background;
+// ADR-033 B.8 (slice WS-Z0): the test that no store bypasses the store site, a never-shipped
+// feature.
+#[cfg(feature = "barrier-verify")]
+pub mod barrier_verify;
 pub mod census;
 mod classes;
 pub mod count_up;
@@ -131,8 +135,25 @@ pub mod guard;
 mod handshake;
 mod ids;
 mod image;
+#[cfg(any(feature = "gc-log", feature = "gc-census"))]
+pub mod nursery;
+pub mod roots;
 pub mod rule;
+// ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
+#[cfg(test)]
+mod slide_tests;
+// ADR-034 E.4 (slice WS-RC0): the layout oracle, a serial sliding compaction, for the tests and
+// the never-shipped feature `heap-verify` alone.
+#[cfg(any(test, feature = "heap-verify"))]
+pub mod slide_oracle;
 mod space;
+// ADR-033 B (the owner's decision D101; slice WS-Z0): the store site, a no-op in every shipped
+// build.
+mod store_site;
+// ADR-034 E.4, ADR-033 D.4 (slice WS-RC0): the heap verifier, for the tests and the never-shipped
+// feature `heap-verify` alone.
+#[cfg(any(test, feature = "heap-verify"))]
+pub mod verify;
 pub mod weak;
 
 use std::collections::HashMap;
@@ -148,11 +169,14 @@ pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, Imme
 pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 #[cfg(feature = "level0-bound")]
 pub use gc::LEVEL0_BOUND_IN_GC;
-pub use gc::{GcStats, RootSet, Roots};
+pub use gc::{GcStats, RootSet, Roots, Visit};
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
+pub use roots::{
+    RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
+};
 pub use rule::RuleClock;
 pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
@@ -171,6 +195,7 @@ use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
 use crate::space::{ChunkTable, SPACE_SHIFT, Shape, Space, View};
+use crate::store_site::Overwritten;
 
 /// Whether this build compiles the serial copy as the collector's oracle (ADR-032 A.2): the
 /// measuring feature `copier-oracle` (never shipped), where `HeapConfig::copy_threads` 0 selects it
@@ -490,6 +515,10 @@ pub struct SharedHeap {
     /// field.
     #[cfg(feature = "count-up-knobs")]
     probe: Box<Mutex<count_up::GcProbe>>,
+    /// The bypass test's verifier (ADR-033 B.8; the test build `barrier-verify`, never shipped),
+    /// boxed as `rule` and `copiers` are; the shipped build has no such field.
+    #[cfg(feature = "barrier-verify")]
+    verify: Box<barrier_verify::Verifier>,
 }
 
 impl SharedHeap {
@@ -613,6 +642,10 @@ impl SharedHeap {
         let first = space(config.base).ok_or(refused)?;
         let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
         let initial = config.initial_words.min(config.bound_words());
+        // ADR-033 D.2 (measuring builds; slice WS-Z1): the nursery knob read at the heap's
+        // creation, so that a malformed value stops the start.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let _ = nursery::words();
         let heap = SharedHeap {
             spaces: [first, second],
             active: AtomicUsize::new(0),
@@ -647,6 +680,8 @@ impl SharedHeap {
             config,
             #[cfg(feature = "count-up-knobs")]
             probe: Box::new(Mutex::new(count_up::GcProbe::new(count_up::probe_on()))),
+            #[cfg(feature = "barrier-verify")]
+            verify: Box::new(barrier_verify::Verifier::new()),
         };
         heap.warm_locks();
         // ADR-032 B.4: the tests' heaps that read the copy at N threads from the start.
@@ -797,6 +832,10 @@ impl SharedHeap {
         // ADR-032 A.1: the attaching thread waits in the handle's managed waits until the handle
         // moves (`Heap::register_idle_thread`).
         slot.register_thread();
+        // ADR-033 B.8 (test build `barrier-verify`): the worker's log, allocated at attach; the
+        // thread-local that reaches it is set in `register_idle_thread`, never here (B.4).
+        #[cfg(feature = "barrier-verify")]
+        barrier_verify::attached(&slot);
         // A slot that was attached before (in this run or in the saved image) continues its
         // hash stream where it stopped; a fresh slot starts a stream seeded from the image key.
         let state = match slot.published_hash_state() {
@@ -1339,16 +1378,8 @@ impl SharedHeap {
              space (stale across a collection?)"
         );
         let (space, b) = self.oop_body(oop, index);
-        // ADR-031 I.2 (measuring build `gc-census`): a store a barrier would see, with the word it
-        // overwrites.
-        #[cfg(feature = "gc-census")]
-        gc_census::store(
-            self,
-            oop,
-            Oop::from_raw(space.load(b + index)),
-            value,
-            gc_census::Path::Plain,
-        );
+        // ADR-033 B.1, B.8: the store site, a no-op in every shipped build.
+        self.store_site(oop, space, b, index, value, Overwritten::Relaxed);
         space.store(b + index, value.raw());
     }
 
@@ -1369,15 +1400,8 @@ impl SharedHeap {
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
         debug_assert!(!value.is_deferred());
         let (space, b) = self.oop_body(oop, index);
-        // ADR-031 I.2 (measuring build `gc-census`).
-        #[cfg(feature = "gc-census")]
-        gc_census::store(
-            self,
-            oop,
-            Oop::from_raw(space.words[b + index].load(Ordering::SeqCst)),
-            value,
-            gc_census::Path::SeqCst,
-        );
+        // ADR-033 B.1, B.8: the store site, a no-op in every shipped build.
+        self.store_site(oop, space, b, index, value, Overwritten::SeqCst);
         space.words[b + index].store(value.raw(), Ordering::SeqCst);
     }
 
@@ -1402,11 +1426,16 @@ impl SharedHeap {
             )
             .map(Oop::from_raw)
             .map_err(Oop::from_raw);
-        // ADR-031 I.2 (measuring build `gc-census`): a store when it took, apart when it did not.
+        // ADR-033 B.1, B.8: an exchange that took is a store, and passes the store site with the
+        // word it found.
+        if let Ok(old) = exchanged {
+            self.store_site(oop, space, b, index, new, Overwritten::Exchanged(old));
+        }
+        // ADR-031 I.2 (measuring build `gc-census`): a failed exchange stores nothing, and is
+        // counted apart.
         #[cfg(feature = "gc-census")]
-        match exchanged {
-            Ok(old) => gc_census::store(self, oop, old, new, gc_census::Path::Cas),
-            Err(_) => gc_census::cas_failed(),
+        if exchanged.is_err() {
+            gc_census::cas_failed();
         }
         exchanged
     }
@@ -1688,7 +1717,15 @@ impl Deref for Heap {
 impl Drop for Heap {
     fn drop(&mut self) {
         self.publish_tlab();
+        // ADR-033 B.4, B.8 (test build `barrier-verify`): the slot's log has no registered thread
+        // any more, and this thread's thread-local no longer names it.
+        #[cfg(feature = "barrier-verify")]
+        barrier_verify::detached(&self.shared, &self.slot);
         self.slot.detach(self.state.hash_state());
+        // ADR-033 B.4 (measuring build `gc-census`; slice WS-Z1): the thread-local cleared at
+        // detach.
+        #[cfg(feature = "gc-census")]
+        gc_census::detach_worker(self.worker.0);
     }
 }
 
@@ -2004,6 +2041,14 @@ impl Heap {
     /// session on its own thread. Nothing is stored per idle entry.
     pub fn register_idle_thread(&self) {
         self.slot.register_thread();
+        // ADR-033 B.4, B.8 (test build `barrier-verify`): this thread's stores go to the slot's
+        // log through the thread-local set here, and nowhere else.
+        #[cfg(feature = "barrier-verify")]
+        barrier_verify::register(&self.shared, &self.slot);
+        // ADR-033 B.4, D.2 (measuring build `gc-census`; slice WS-Z1): the thread-local that names
+        // the worker whose record buffer this thread appends to, set here and nowhere else.
+        #[cfg(feature = "gc-census")]
+        gc_census::register_worker(self.worker.0);
     }
 }
 

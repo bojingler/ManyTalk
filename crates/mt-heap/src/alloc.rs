@@ -25,6 +25,7 @@ use mt_core::{
 };
 
 use crate::gc::Cause;
+use crate::gc::Visit;
 use crate::handshake::RoundKind;
 use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
@@ -312,9 +313,9 @@ impl WorkerState {
 pub(crate) struct Several<'a, 'b>(pub(crate) &'a mut [&'b mut dyn Roots]);
 
 impl Roots for Several<'_, '_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for r in self.0.iter_mut() {
-            r.trace(visitor);
+            r.trace(visit, visitor);
         }
     }
 }

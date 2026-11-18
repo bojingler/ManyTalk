@@ -1,7 +1,7 @@
 //! Value declarations (§1.7.1) and descriptor reflection (§1.10, corpus `ValueDescriptor`).
 
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
-use mt_heap::{AllocRequest, Heap, Roots};
+use mt_heap::{AllocRequest, Heap, Roots, Visit};
 
 use crate::domain::{Constraint, DomainId, PrivilegedDomain};
 use crate::error::{DeclarationError, DeclarationPart};
@@ -183,9 +183,9 @@ struct DeclarationRoots<'a> {
 }
 
 impl Roots for DeclarationRoots<'_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        self.caller.trace(visitor);
-        self.locals.trace(visitor);
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.caller.trace(visit, visitor);
+        self.locals.trace(visit, visitor);
     }
 }
 

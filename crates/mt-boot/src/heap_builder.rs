@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::{
     AllocError, AllocRequest, ClassRecord, ClassTableError, Heap, HeapConfig, ImageError,
-    ImageMeta, ImmediateClasses, RootSet, Roots,
+    ImageMeta, ImmediateClasses, RootSet, Roots, Visit,
 };
 
 use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, image_meta};
@@ -143,7 +143,7 @@ struct BuilderRoots {
 }
 
 impl Roots for BuilderRoots {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.handles.iter_mut().for_each(&mut *visitor);
         self.symbols.values_mut().for_each(visitor);
     }

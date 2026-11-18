@@ -706,7 +706,12 @@ the readings WS-Z3r, size M; release machine; Windows compiles with zoning off).
   zone with no record (B.4's postcondition); a **heap verifier** after each minor collection, every
   reference in both zones' active semispaces pointing at an object's header and none into a
   from-space (*amended 2026-11-13 by ADR-034 F.2*: built once, by whichever of WS-Z3a and ADR-034's
-  WS-RC0 runs first, and shared); **ADR-032 G.4's oracle extended to minor collections** (`Copier`
+  WS-RC0 runs first, and shared; *note 2026-11-18*: built by WS-RC0 as `mt-heap`'s never-shipped
+  test feature `heap-verify`, `mt_heap::verify`, run after every collection in the unit tests and
+  that build, a reference anywhere but at an object's first word below the active semispace's top
+  — the idle semispace included — a fault; WS-Z3a adds the young zone's active semispace to what a
+  reference may reach; ADR-034's notes of WS-RC0);
+  **ADR-032 G.4's oracle extended to minor collections** (`Copier`
   run on a copy of the
   same heap at the same point: every young object its whole trace reaches is one the minor
   collection kept) and kept for full collections; **seeded defects**, one for each writer of B.4's
@@ -1081,3 +1086,354 @@ What this record was amended to, 2026-11-13:
 - **D.5's memory clause** (D103): a reported metric, no criterion: the integrator's reading of the
   owner's "Understood and agreed", answering the integrator's question whether D102's principle
   applies to the clause too.
+
+## Implementation notes of slice WS-Z0 (2026-11-18)
+
+**What was built** (B.8; main dff22c19, the branch `ws-z0`).
+
+- *The site*: `SharedHeap::store_site` (`mt-heap`'s `store_site.rs`), one `#[inline(always)]`
+  function whose arguments the accessors already hold in registers — the holder, its space (on
+  Windows' reservation arm the accessor's `View`), its body's word index, the slot's index, the new
+  value — and how the old word is read (`Overwritten`: a plain store's relaxed, a SeqCst store's
+  SeqCst, an exchange's the word it found), loaded only inside a body that needs it. `set_slot` and
+  `set_slot_seqcst` call it before their store, `compare_exchange_slot` after an exchange that took;
+  a failed exchange stores nothing and stays counted apart at the accessor. Its body is two blocks
+  behind features no shipped build enables: the census's store hook, moved in unchanged as a
+  commit of its own (f4f176d3, which WS-Z1 builds on; the census's unit tests and J.3's hand counts
+  pass unchanged), and `barrier-verify`'s recorder. Its rustdoc states B.1 to B.8 and what J0
+  takes (B.9).
+- *Every path* (B.1, read again on dff22c19): every mutator store into an oop slot goes through the
+  three accessors — `tm.rs`'s `write_back` (`set_slot_seqcst`) and `write_in_place` (`set_slot`)
+  among them, and `replay_undo` —; outside them the workspace writes object words only as B.1 lists:
+  the orecs through `PointerBody::slots` (`OrecAt::Inline`'s store and exchange,
+  `release_range_unchanged`), SmallIntegers; and in `mt-heap` itself an allocation's fills, headers
+  (`set_tag`, `complete_value`, `object_id`'s HAS_ID), the byte and word units, the collector's
+  stores inside a stop and the loader's relocation. **No store path outside the three accessors
+  was found**, and the test below finds none over the image suite.
+- *The range form* (B.5) as B.8 needs it now: `SharedHeap::loaded_range(first, count)`, B.5's one
+  range over the loaded words, called by the loader after its relocation; `#[inline(always)]`, a
+  no-op in every shipped build, the first interval's snapshot under `barrier-verify`. No per-holder
+  range form is built: no bulk oop store exists (the copying primitives and `replay_undo` store slot
+  by slot, which B.5 accepts), so it comes with its first user.
+- *`barrier-verify`* (`mt_heap::barrier_verify`, `manytalk`'s feature of the name), never shipped:
+  the site records every store's slot — its word in the active space, which names the holder and
+  the slot at once — into its worker's log of 2²⁰ records, a `WorkerSlot`'s, allocated at attach and
+  never grown, with B.4's one-entry filter. The log is reached through a thread-local that names the
+  heap (a number never reused) and the slot, set only in `Heap::register_idle_thread` and cleared at
+  detach; the slot records the thread that registered last, and a mismatch means no buffer. At each
+  collection the leader, before the copy, marks every record and compares every oop slot of every
+  object in the last copy's chunks (`start..top`, below its top) with the snapshot that collection
+  took at its end, the world still stopped; a slot changed without a record fails unless both words
+  are no reference; a log that lost a record fails the interval before anything is compared. A
+  failure names the interval ("the interval after collection n", "… after the image's load"), each
+  slot (up to 20: the holder's address, class index and length, the slot, both words) and their
+  number on standard error, and aborts the process, since the leader holds the world stopped; the
+  tests record failures instead. `manytalk` writes one line as the command returns: the intervals
+  verified, the slots compared, the changed ones with a record and between two non-references, the
+  largest worker log's fill, the stores with no buffer.
+- *Its unit tests* (`cargo test -p mt-heap --lib --features mt-heap/barrier-verify --
+  barrier_verify`): B.8's two seeded defects caught — a reference written straight into the word
+  and one stored through `PointerBody::slots`, each named by its slot —; an immediate over an
+  immediate through `PointerBody::slots` exempt and an immediate over a reference not; the three
+  accessors and a restoring store pass; an interval of 2²⁰ + 1 records fails and names itself, and
+  the next starts empty; B.4's test of the re-check's N1 — two handles attached on one thread, one
+  moved to another: each thread appends to its own slot's log only, a store before registration
+  and a store on a thread whose slot another thread registered since have no buffer —; a bypass
+  after an image's load caught by the loaded heap's first collection.
+- *`scripts/check.sh`*: clippy over the feature (lane L); the binary built under `nice` into
+  `target/barrier-verify` (lane I, beside lane T); in the quiet tail, after the image suite and the
+  legs under the parallel executor, the whole image suite under it with `MANYTALK_GC_STRESS=10000`,
+  under the reference executor and at 15 workers (`--workers 15`); its unit tests with the other
+  measuring builds' tests. `docs/development.md` lists it with the measuring builds and the lanes.
+
+**The text check** (B.8). The base dff22c19, f4f176d3 (the site with the census's hook) and
+3744ba8f (`barrier-verify` added; this slice's code, unchanged since), each built in `--release`
+from a `git archive` at a path of the same length in a target directory of its own: SHA-256 of
+`otool -t`'s dump, its first line (the path) left out, **985e75a7…** for all three,
+`__TEXT,__text` 3 405 756 bytes at 0x1000008c0 in each; the whole files differ (e24e1f77…,
+fcb158f2…, d798d68a…) outside the text section. So the
+default build compiles the site and the range form to nothing; G.3's guard rows were not needed.
+*Windows*: clippy for `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` with the default
+features, with `--all-features` and with `barrier-verify` alone, green. From the source, the
+reservation arm's site is empty under every shipped feature: its body is the two blocks above,
+`#[cfg(feature = "gc-census")]` and `#[cfg(feature = "barrier-verify")]`, neither a shipped feature
+on any platform, no `cfg(windows)` inside it; the arm's `View` is passed by value to an
+`#[inline(always)]` function that never reads it, as `loaded_range` takes two `usize`s it never
+reads. The first Windows gate after the merge reads its rows.
+
+**The test's minutes** (the release machine, outside a hold: untimed readings). The feature's
+binary builds in 28 s cold in its own target directory (lane I, beside lane T's about 200 s). The image suite under it,
+`MANYTALK_GC_STRESS=10000`, 1 858 tests, 1 728 passed and 130 skipped as by the default binary:
+31 s under the reference executor and 31 s at 15 workers, against 28 and 30 s for the default
+binary under the same stress (28 and 29 s without it): the suite's own time, which its tests that
+wait and time themselves set, plus about 3 s of verification a run. In `scripts/check.sh` on this
+slice's tree, under the measuring lock: the build 24 s in lane I, which ended at 66 s of the
+lanes' 268 s, so it adds nothing; the two runs 36 s and 36 s in the quiet tail, where the default
+binary's image suite took 33 and 30 s; check.sh 661 s in all. So the test adds about 72 s to
+`scripts/check.sh`'s wall time, under the 2 minutes the brief set, and stays there (D102, question
+12); B.8's estimate was one to two minutes a run. What each run verified:
+
+| Run | Intervals verified | Oop slots compared | Changed with a record | Changed, both no reference | Largest worker log | Stores with no buffer |
+|---|---|---|---|---|---|---|
+| Reference executor | 1 166 (1 without a snapshot) | 619 376 108 | 1 114 941 | 33 | 685 131 of 2²⁰ | 85 224 |
+| 15 workers | 1 142 (1 without a snapshot) | 610 362 010 | 990 682 | 36 | 469 908 of 2²⁰ | 85 224 |
+| Reference, `--gc-threads 1` (no count-up) | 1 158 (0) | 616 278 706 | 1 117 103 | 32 | 684 531 of 2²⁰ | 0 |
+| `scripts/check.sh`, reference executor | 1 167 (1) | 616 748 861 | 1 120 559 | 32 | 683 169 of 2²⁰ | 85 224 |
+| `scripts/check.sh`, 15 workers | 1 139 (1) | 604 920 769 | 1 053 795 | 25 | 675 516 of 2²⁰ | 85 224 |
+
+**Departures.**
+
+1. *A store with no buffer is recorded, not only flagged.* B.4 sets the heap's overflow flag, which
+   makes a zone's next collection full; the bypass test still has to see the store, so here it is
+   counted and recorded into the heap's own log of 2²⁰ records, appended lock-free, which the leader
+   reads with the workers' (an overflow of it fails the interval as a worker's does). Without it
+   every interval of the count-up's scratch heap, which stores through `set_slot` on a thread that
+   never registers, would be unverifiable.
+2. *A record is the slot's word in its space*, one word naming the holder and the slot; B.4's
+   zoning record (the holder, and the slot for a holder of more than 256 slots) is the zone's.
+3. *A failure aborts the process*: a panic in the leader would leave the other workers parked in the
+   stop. The tests record failures (`SharedHeap::barrier_verify_records_failures`).
+4. *Where the site runs inside an accessor*: before a plain or SeqCst store, while the old word is
+   in place (the pre-write half's, and the census's, point), after an exchange that took. B.3's
+   "after the store" is the compiled sequence's; for the interpreter the store and its records
+   complete before the worker's next safepoint, all a stop-the-world reader needs (B.4).
+5. *A heap made empty* (`Heap::new`, the count-up's scratch heap) has no snapshot before its first
+   collection, which compares nothing (the "without a snapshot" column); a session's heap starts
+   from the load's.
+
+**Findings.**
+
+1. *B.4's premise holds over the image suite*: every store of the session's heap comes from a thread
+   registered for its slot. The 85 224 stores with no buffer a run are the count-up's scratch
+   heap's (none with `--gc-threads 1`, where no count-up runs; the same number at both executors).
+   Under a zone the count-up's stores would set the overflow flag at each of its copies, which are
+   full collections anyway; Z3 should know it.
+2. *B.8's exemption is exercised*: 25 to 36 slots a run changed between two non-references without
+   passing the site, the orecs of the versioned protocol; nothing else changed unrecorded.
+3. *The log's margin is about 1.5×*: the largest interval held 685 131 records at the reference
+   executor, and at 15 workers one worker's log 469 908 in one run and 675 516 in another (the
+   stores of an interval fall to whichever worker runs them). A test that stores into more slots
+   between two collections without allocating would overflow it, and the interval would fail and
+   name itself.
+4. The census's store hook moved without a change of count (J.3's hand counts pass), and WS-Z1
+   extends its store lines on its own branch.
+5. Not in this slice (B.8's last item): `PointerBody::slots`' hardening.
+
+## Implementation notes of slice WS-Z1 (ADR-033 D.1, D.2; 2026-11-18)
+
+**What was built** (measuring builds only; the default build compiles none of it). *The nursery
+knob* (`mt_heap::nursery`, in `gc-log` and `gc-census`): `MANYTALK_GC_NURSERY=<size>` places every
+collection B_Y = max(N_Y, U) words above the last copy's top (A.8), whatever the heap rule or a
+fixed heap says, the ceiling's bound last, the first one B_Y above the load's top; `gc-log` records
+B_Y and U. *Zoning's counts in the census* (`mt_heap::gc_census::zones`): each birth record keeps
+the collections its object survived and whether an open attempt labelled it; per store a `zstore`
+line by the holder's and the value's survivals; per interval between two collections the stores,
+B.3's three states and, under each meaning of old, the records B.4 would make (one-entry filter,
+buffers of 1 024 words, two words for a holder over 256 slots, a pool of four buffers a worker, a
+thread with no worker's buffer apart), the remembered set's distinct records and the slots a minor
+collection would read; per collection the words copied, the image's, F, the second survivals, U
+(copied again and in all), L_O, the young survivors over 64 Ki words, the old weak objects and
+ephemerons with a young referent, and the floating garbage of a second trace from every old
+object. The census's store hook takes the slot's index from WS-Z0's store site (its one argument,
+a commit of its own, 7a0199e2; the integrator's ruling on question 7). *The soak driver*
+(`tools/serve_soak.py`) and its tests. J.3's test (`crates/manytalk/tests/gc_census.rs`) gains
+three tests of the new lines. `scripts/check.sh` runs the knob's unit test beside the record's;
+`docs/development.md` lists the knob, the lines and the driver.
+
+**The integrator's rulings, 2026-11-18** (questions sent before any count; each a reading of this
+record, the alternative beside):
+
+1. *Survivals at a requested collection*: stage T's age — a collection the threshold or the knob
+   placed adds one, a requested one (full under zoning, C.3) sets every unlabelled survivor to "2
+   or more" (A.4) and adds one to a labelled one; F and the second survivals are counted at the
+   non-requested collections only, and the MiB whose first survival was at a requested collection
+   is reported. *Alternative*: one survival at every collection, requested ones too (then q could
+   pass 1: a first survival at a request was never in F).
+2. *The medium-lifetime sample* is rung 3's sliding window (D.2's "On:" names it). *Alternative*:
+   a further sample.
+3. *Stage I's "added" for an overflow-forced full collection*: its image MiB, which cancels the
+   saving counted at it; the whole MiB beside as the upper bound. *Alternative*: the whole MiB.
+4. *The pool of four*: four buffers a worker in all, the one in use among them, so the pool
+   overflows at the fourth full buffer of one worker in one interval; each interval's most buffers
+   one worker filled is reported, and a record by a thread with no worker's buffer counts as an
+   overflow, in its own column. *Alternative*: four spares beside the one in use.
+5. *Per second of the mutator's own time*: WS-P9.1's counted readings (rung 11 elapsed less base
+   less pauses, rung 10 the loop's elapsed less pauses), WS-P8.0b's grid A3 for rung 3 (an older
+   build), the soak's wall seconds. *Alternative*: a timed hold.
+6. *R*: WS-P9.1's counted reading (Σ copied ÷ Σ pauses over its three gc-log runs); rung 11 every
+   collection, rung 10 the loop's collections and the request after the loop (the setup's left
+   out), at `default` for the reference executor and `par` for 15 workers; rung 3 and the soak take
+   the counted samples' range at the same executor, both ends shown. *Alternative*: R symbolic.
+7. *The slot's index*: one argument added to the census's call inside the store site's `gc-census`
+   body, a commit of its own.
+8. *The knob's spacing*: B_Y = max(N_Y, U), U reported and where it differed from N_Y.
+
+**The runs.** Every count is in words, stated in MiB. The census runs fix the copy threads at 8
+(`MANYTALK_GC_THREADS=8`, as J.3's harness does), so no count-up ran and no scratch heap existed:
+every store, record and record without a buffer counted is the session's heap's (a scratch heap's:
+none, by construction; WS-Z0 found the count-up's scratch stores, 85 224 a run, all without a
+buffer, which these counts leave out), and the break-evens include the session's heap alone. Under
+the knob, and under the reference executor's counts (ADR-032 E.7), where collections fall does not
+depend on the copy threads, so the counts do not either; at 15 workers under the build's default
+the heap rule reads the wall clock, and a census build's slower mutator moves its collections, so
+C, today's MiB copied outside requested collections, comes from the gc-log build's runs of the same
+commit at the build's default (the count-up's threads), at both executors, the census's own beside.
+
+Readings accepted with them: the floating garbage's trace takes no weak object's or ephemeron's
+slot as a root (C.2) and leaves discarded chunks out; stage T's "old" excludes an object an open
+attempt labelled at its last collection (A.4); C at 15 workers comes from the gc-log build's runs.
+
+**L_O ÷ B_O, replayed** (D.1; the integrator's word: the exact form): over each knob run's measured
+sequence, at each non-requested collection the words that survived a second time are tenured into
+the old zone; the old zone's budget is B_O = min(max(B\*, floor), bound − L_O), floor = max(L_O,
+initial − L_O) (initial 1 Mi words, the session's), bound half the release machine's default
+ceiling; under the reference executor B\* = r̂ κ L_O 39, r̂ the mean over the last three full
+intervals of the words tenured per interpreter step (E.7, κ = 0.11); at 15 workers a census build
+reads no time, so B\* = 0 and the floor governs. When the tenured words since the last full
+collection reach B_O a full collection copies L_O (the image's and the unlabelled twice-survived
+words after that collection) and the budget is read again; a requested collection is a full one
+(C.3) and restarts it. ρ = the full collections' MiB over the MiB tenured. The floor is B\*'s lower
+bound, so ρ is an upper bound on the full copies at the measured q.
+
+**The break-evens' form, as computed** (D.1, every term a count of this slice, a cost of WS-Z2, R,
+or arithmetic): s_I\* = (forced full collections' image MiB + the slots the records make minor
+collections read, as MiB + the barrier's ns × R) ÷ C, C the MiB the non-requested collections
+copied; s_I = the image's MiB at them ÷ C. q\* = (C_today − F − U − X_T) ÷ (F (1 + ρ)), X_T the
+barrier's ns × R plus the slots read, C_today the default build's MiB outside requested
+collections; q = the second survivals' MiB ÷ F. The barrier's ns: every store at its B.3 state's
+cost (the value not young; the holder young), a store into an old holder at the filter's cost when
+the one-entry filter dropped it and at a record's (one word or two) otherwise, every hand-in.
+
+**J.3, answered: every hand count held on its first run.** Written at 00:24:23 (the B.3 states'
+addition at 00:36:55), before the census ran their samples, except rung 3's knob collections, which
+the instrument's smoke run (00:23, 100 000 iterations under 1M) had shown before they were written,
+said so in the test: rung 2's store one `zstore` line a holder tenured by the request ("2") and a
+young value, stage T's one-entry filter keeping one record of the loop's stores, none of stage I;
+rung 10's 2 000 records of two words over 2 000 iterations, four more hand-ins, the pool of four
+overflowed at the fourth buffer, 999 more distinct page-slot pairs; rung 3 under
+`MANYTALK_GC_NURSERY=1M` 600 words of first survivals and none surviving twice at every knob
+collection, one record and 100 slots to read an interval; four more old WeakArrays and Ephemerons
+with a young referent and 24 more words floating for four more dead tenured holders; 10 000 more
+words of large young survivors for 10 000 more slots. Rung 10's doits are WS-P8.0e's printed texts
+byte for byte (the slice's driver compared them), with G.1's request after the loop inserted as
+`g10_doit` inserts it.
+
+**Stage T against stage I, q\*_I (the integrator's addition, 2026-11-18, beside D.1's figures and
+replacing none).** Today's C copies the image at every collection, so q\* against today mixes stage
+I's saving into stage T's. q\*_I solves F + q · F · (1 + ρ) + U + X_T = C_I, with C_I stage I's
+copies on the same knob run, at the same N_Y spacing: every survivor that is no image object, at
+each non-requested collection (the run's words copied less the image's), plus its overflow-forced
+full collections' image MiB, plus X_I (stage I's barrier in MiB at R and the slots its records make
+a minor collection read); X_T is stage T's. So q\*_I = (C_I − F − U − X_T) ÷ (F (1 + ρ)), every
+input the measured one D.1's q\* takes. A q\*_I above 1 says that stage T copies less than stage I
+however many first survivors survive a second time; below 0, that stage T copies more than stage I
+even if none does.
+
+**The break-evens beside their measured values** (x86-64 costs, provisional: WS-Z2's figures of the
+owner's Windows machine, bf8e1062, at layouts L0 and L1, the spread shown lowest–highest over both
+layouts and, for rung 3 and the soak, over R's two ends; D.1's figures take the release machine's
+arm64 costs, which follow WS-Z2's hold, filled by the same script from WS-Z2's table). Stage I at
+today's spacing: s_I against s_I\*; stage T at each N_Y: q against D.1's q\* and the integrator's
+q\*_I. Stage I saves more MiB than it adds where s_I lies above s_I\*, stage T copies fewer than its
+comparison where q lies below q\* or q\*_I; "—" where the sample has no collection that would be
+minor (T4, T5 and F1 allocate less than 64 MiB; rung 10's 1 GiB has none at the reference executor
+at today's spacing).
+
+| sample | executor | stage I, today's spacing: s_I / s_I\* | stage T, 4M: q / q\* / q\*_I | stage T, 16M: q / q\* / q\*_I | stage T, 64M: q / q\* / q\*_I |
+|---|---|---|---|---|---|
+| S | reference | 0.99 / 0.40–0.44 | 0.28 / 42.42–44.83 / 9.49–9.70 | 0.40 / 188.09–199.41 / 32.24–32.37 | 0.00 / 934.75–991.07 / 32.51–32.82 |
+| S | 15 workers | 0.99 / 0.28–0.31 | 0.26 / 48.87–51.18 / 5.80–6.01 | 0.23 / 133.83–140.59 / 9.18–9.26 | 0.00 / 1198.57–1259.16 / 3.22–3.56 |
+| T1 | reference | 1.00 / 0.23–0.26 | 0.07 / 308.36–319.47 / 0.90–1.91 | 0.00 / 1507.18–1566.56 / 0.00 | 0.00 / 9837.01–10224.39 / 0.00 |
+| T1 | 15 workers | 1.00 / 0.20–0.22 | 0.07 / 312.91–322.24 / 0.81–1.70 | 0.00 / 979.43–1011.51 / 0.00 | 0.00 / 10694.20–11044.16 / 0.00 |
+| T2 | reference | 0.97 / 0.19–0.23 | 0.51 / 33.14–34.37 / 2.49–2.62 | 0.53 / 66.41–69.11 / 0.65–0.67 | 0.00 / 248.08–258.11 / 0.00 |
+| T2 | 15 workers | 0.97 / 0.20–0.24 | 0.50 / 30.48–31.82 / 2.70–2.87 | 0.69 / 79.62–83.50 / 0.85–0.88 | 0.00 / 214.12–224.56 / 0.00 |
+| T3 | reference | 1.00 / 0.24–0.29 | 0.16 / 86.91–92.73 / 0.54–1.02 | 0.03 / 1871.64–2003.49 / 2.56–5.78 | 0.00 / 24917.46–26720.33 / 0.00 |
+| T3 | 15 workers | 0.99 / 0.14–0.17 | 0.16 / 97.82–101.12 / 0.39–0.68 | 0.04 / 2934.83–3039.16 / 2.33–5.26 | 0.00 / 9330.27–9671.79 / 0.00 |
+| T4 | reference | 0.99 / 0.61–0.64 | 0.45 / 146.90–153.63 / 4.27–4.31 | 0.91 / 328.71–343.75 / 160.25–160.29 | 0.00 / — / — |
+| T4 | 15 workers | 0.99 / 0.27–0.30 | 0.59 / 156.03–162.86 / 5.38–5.42 | 0.58 / 211.16–220.43 / 1.68–1.71 | 0.00 / — / — |
+| T5 | reference | 1.00 / 0.28–0.31 | 0.02 / 326.14–343.37 / 0.37–0.79 | 0.00 / 1082.88–1141.46 / 0.00 | 0.00 / — / — |
+| T5 | 15 workers | 1.00 / 0.24–0.27 | 0.05 / 331.16–345.22 / 0.39–0.79 | 0.00 / 914.88–954.86 / 0.00 | 0.00 / — / — |
+| F | reference | 0.84 / 0.19–0.22 | 0.58 / 4.59–4.74 / 4.19–4.23 | 0.50 / 8.65–8.94 / 1.59–1.64 | 0.34 / 14.23–14.74 / 0.41–0.44 |
+| F | 15 workers | 0.84 / 0.13–0.15 | 0.56 / 2.78–2.88 / 4.86–4.90 | 0.49 / 5.59–5.79 / 1.75–1.79 | 0.34 / 9.22–9.56 / 0.43–0.46 |
+| F1 | reference | 0.97 / 0.18–0.21 | 0.16 / 17.27–18.04 / 0.21–0.22 | 0.00 / 129.21–134.83 / 0.00 | 0.00 / — / — |
+| F1 | 15 workers | 0.96 / 0.17–0.20 | 0.11 / 15.34–15.98 / 0.16–0.17 | 0.00 / 130.62–135.95 / 0.00 | 0.00 / — / — |
+| r10-128 | reference | 0.08 / 0.01–0.02 | 1.00 / 0.21 / 179.98–179.99 | 0.99 / 0.22 / 44.49–44.50 | 0.97 / 0.22 / 10.55–10.56 |
+| r10-128 | 15 workers | 0.08 / 0.01 | 1.00 / 2.59 / 179.92–179.93 | 0.99 / 2.61 / 44.43–44.44 | 0.97 / 2.64 / 10.49–10.50 |
+| r10-512 | reference | 0.02 / 0.01–0.02 | 1.00 / 0.69 / 1109.79–1109.80 | 0.99 / 0.70 / 276.90–276.91 | 0.97 / 0.71 / 68.28 |
+| r10-512 | 15 workers | 0.02 / 0.00–0.01 | 1.00 / 4.67 / 1109.74–1109.75 | 0.99 / 4.68–4.69 / 276.85–276.86 | 0.97 / 4.73 / 68.23–68.24 |
+| r10-1024 | reference | 0.00 / — | 1.00 / -1.31 / 2220.57–2220.58 | 0.99 / -1.32–-1.31 / 555.02–555.03 | 0.97 / -1.32 / 137.84–137.85 |
+| r10-1024 | 15 workers | 0.01 / 0.00 | 1.00 / 6.58–6.59 / 2220.83–2220.84 | 0.99 / 6.61 / 555.08–555.09 | 0.97 / 6.66–6.67 / 137.78–137.80 |
+| r3-1 | reference | 0.92 / 0.02–0.05 | 0.00 / -0.80–-0.72 / -0.15–-0.08 | 0.00 / -0.19–0.13 / -0.65–-0.34 | 0.00 / 2.22–3.52 / -2.62–-1.39 |
+| r3-1 | 15 workers | 0.92 / 0.00–0.01 | 0.00 / 0.30–0.43 / -0.19–-0.07 | 0.00 / 4.22–4.73 / -0.78–-0.30 | 0.00 / 19.88–21.91 / -3.15–-1.24 |
+| r3-8 | reference | 0.61 / 0.02–0.05 | 1.00 / -0.86–-0.85 / 0.88–0.90 | 0.00 / -0.90–-0.86 / -0.07–-0.04 | 0.00 / -0.61–-0.45 / -0.32–-0.17 |
+| r3-8 | 15 workers | 0.61 / 0.00–0.01 | 1.00 / -0.37–-0.35 / 0.54–0.55 | 0.00 / -0.34–-0.28 / -0.09–-0.03 | 0.00 / 1.72–1.98 / -0.40–-0.15 |
+| r3-32 | reference | 0.30 / 0.02–0.05 | 1.00 / -0.84–-0.82 / 6.24–6.25 | 0.99 / -0.84–-0.83 / 0.87–0.88 | 0.00 / -0.88–-0.84 / -0.07–-0.04 |
+| r3-32 | 15 workers | 0.28 / 0.00–0.01 | 1.00 / -0.27–-0.25 / 3.60–3.61 | 0.99 / -0.27–-0.26 / 0.51–0.52 | 0.00 / -0.05–0.02 / -0.09–-0.03 |
+| soak | reference | 1.00 / 0.17–0.35 | 0.17 / 713.69–766.78 / 4.27–6.50 | 0.21 / 605.83–755.35 / 4.10–9.90 | 0.15 / 1766.04–2210.86 / 6.07–21.29 |
+| soak | 15 workers | 1.00 / 0.14–0.39 | 0.13 / 528.15–584.30 / 3.45–5.66 | 0.18 / 515.73–706.32 / 3.44–9.87 | 0.15 / 1760.27–2378.01 / 5.23–23.53 |
+
+**What the counts say** (`crates/mt-conformance/benches/RESULTS.md`, "Zoning's counts", has every
+table, the terms of each break-even and the soak's runs):
+
+- *Stage I*: on every counted sample with a collection that would be minor, the image's share s_I
+  (0.84 to 1.00 on rung 11; 0.08, 0.02 and 0.01 on rung 10) lies above s_I\* (0.13 to 0.64 on rung
+  11; 0.003 to 0.019 on rung 10). The barrier's time dominates s_I\* (S at the reference executor:
+  188 MiB of its 250, its pool overflows 62 MiB, the records' slots 0.007 MiB); the records of stage
+  I overflow a worker's pool of four only in S (1 to 5 intervals) and T4 (1 of 2 or 3).
+- *Stage T against today*: q\* lies above 1 on every rung-11 program and N_Y (2.8 to 26 720), since
+  today copies the image at every collection; on rung 10, where an Array that survives once survives
+  twice (q 0.97 to 1.00), q\* is 0.21 to 0.71 at the reference executor's 128 and 512 MiB, −1.3 at
+  its 1 GiB (no collection in today's loop) and 2.6 to 6.7 at 15 workers.
+- *Stage T against stage I*: q lies below q\*_I wherever something survives twice on rung 11 (F at
+  64M the closest: q 0.34 against 0.41–0.46), and q = q\*_I = 0.00 where nothing does (T1 at 16M and
+  64M, T5 and F1 at 16M, T2 and T3 at 64M); on rung 10 q\*_I is 10 to 2 221 (stage I copies the
+  retained heap at every minor collection).
+- *The pool of four on rung 10 and rung 3*: a holder over 256 slots updated slot by slot (a page of
+  1 000 slots; the window of 1 008 to 32 264) takes a two-word record a store, past what four
+  buffers of 1 024 words hold in every interval at every N_Y and at today's spacing, so stage T's
+  every minor collection there would be a full one (A.3). D.1's q\* does not count it; the interval
+  table counts those collections beside it.
+- *Small counts*: no record anywhere came from a thread without a worker's buffer; U at most 613
+  words at one collection, all at requested ones, so B_Y never passed N_Y; large young survivors
+  1.00 and 1.07 MiB in S at 4M only; old weak objects and ephemerons with a young referent in S
+  only (at most two and one at a collection, stage T's); floating garbage at most 5.9 MiB on F,
+  1.23 on S, 8.0 on rung 3's 8 MiB window at 15 workers and 64M.
+- *The soak*: s_I 1.00 against 0.14–0.39, q 0.13–0.21 against q\*_I 3.4–23.5; it served 1 087 to
+  3 133 requests a run in ten minutes under the census build, against 17 287 and 17 538 under the
+  gc-log build.
+
+**Departures and choices.**
+
+- *The runs' pause*: at the integrator's word (WS-Z2's hold, which then could not start for the
+  owner's system processes) the slice's driver started no run from 01:01 to 01:23; the five runs in
+  flight finished, and the seconds its record gives them include the pause (no count depends on
+  time but at 15 workers under the default, whose C comes from the gc-log runs).
+- *A first start* of the census runs (00:39 on a6e1cf97) was stopped by the slice two minutes in, by
+  its exact pids, to add B.3's state counters (299b484a), and its records discarded; the hand count
+  of the counters was written before they ran.
+- *The soak is bound by time*: its workload follows the build's speed (above), so its C today is the
+  census build's own default run's; its shares compare across runs, its totals do not.
+- *Rung 3's doits* are `gc_costs`' `ladder_doit` text as its source writes it, replicated by the
+  slice's driver; rung 10's were compared with WS-P8.0e's printed doits, byte for byte.
+- *C at the reference executor*: the gc-log build's equals the census's own to the word on every
+  sample but S (579.5 against 566.5 MiB) and T2 (127.8 against 115.4), whose tests read the clock;
+  D.1's q\* takes the gc-log build's.
+- *The default build*: `__TEXT,__text` of 299b484a's shipped `manytalk` is the base's (main
+  4d9b863b, WS-Z0's store site) byte for byte, f79079db… for both, built from archives at paths of
+  the same length.
+
+**Findings.**
+
+- *The measured q splits by lifetime, not by sample*: wherever an object outlives two intervals
+  (rung 10's churned Arrays; rung 3's window longer than two N_Y) q is 0.97 to 1.00; where nothing
+  does (rung 11's tests at 16M and 64M, the soak) q is 0.00 to 0.21, F's compiler output in between
+  (0.34 to 0.58).
+- *B.4's pool of four does not hold a large old array updated slot by slot*: the counted rung 10
+  and rung 3 overflow it in every interval. A per-slot record of a large holder is ADR-033's choice
+  for the minor collection's reading (B.4); the count says what it costs in buffers.
+- *Requested collections tenure most of S's survivors*: at 64M S's knob collections find nothing
+  surviving a second time (q 0.00), since its 128 requested collections between them tenure every
+  survivor (ruling 1); 0.6 to 2.1 MiB first survived at a request.
+- *The census's rustdoc under `gc-census`* fails on an intra-doc link of WS-P8.1a's
+  (`versioned_load` names the private `load`); no gate builds that documentation, and it is left as
+  it is.

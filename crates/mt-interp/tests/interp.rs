@@ -1178,7 +1178,9 @@ fn materialising_a_frame_clears_the_stack_slots_its_temporaries_leave() {
         .write_temp(&mut w.heap, &mut process, frame, 1, nil)
         .unwrap();
     let mut reached = false;
-    mt_heap::Roots::trace(&mut process, &mut |oop| reached |= *oop == held);
+    mt_heap::Roots::trace(&mut process, mt_heap::Visit::Read, &mut |oop| {
+        reached |= *oop == held
+    });
     assert!(!reached, "a stale stack slot keeps the object alive");
     assert_eq!(&process.stack[base..base + 2], &[nil, nil]);
 }

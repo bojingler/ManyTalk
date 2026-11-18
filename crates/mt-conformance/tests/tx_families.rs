@@ -92,7 +92,7 @@ use mt_authority::tm::{
 use mt_authority::{AccessFault, ModeFault, SharedTables};
 use mt_conformance::Xorshift64Star;
 use mt_core::{Oop, Pid, ScopeIdx, Tag, WorkerId};
-use mt_heap::{AllocRequest, Heap, RootSet, Roots};
+use mt_heap::{AllocRequest, Heap, RootSet, Roots, Visit};
 use mt_interp::World;
 use mt_process::FrameRef;
 use mt_process::attempt::{Attempt, EntryCheckpoint, MemberLink, MemberMode};
@@ -1331,7 +1331,7 @@ impl Proc {
 struct ProcRoots<'a>(&'a mut Proc);
 
 impl Roots for ProcRoots<'_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.0.trace(visitor);
     }
 }

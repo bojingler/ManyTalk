@@ -43,6 +43,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::Roots;
+use crate::gc::Visit;
 
 /// Attention bit: a world stop is requested; the worker must reach a safepoint.
 pub const ATTN_SAFEPOINT: u32 = 1;
@@ -135,6 +136,10 @@ pub struct WorkerSlot {
     /// handle attaches and again when it moves to another thread ([`WorkerSlot::register_thread`]),
     /// never per idle entry; a collection's leader unparks it while it holds the slot.
     idle_thread: Mutex<Option<std::thread::Thread>>,
+    /// The bypass test's log of this worker (ADR-033 B.4, B.8; the test build `barrier-verify`,
+    /// never shipped): allocated at attach, appended by the slot's registered thread alone.
+    #[cfg(feature = "barrier-verify")]
+    pub(crate) verify: std::sync::OnceLock<crate::barrier_verify::Log>,
 }
 
 impl std::fmt::Debug for WorkerSlot {
@@ -157,6 +162,8 @@ impl WorkerSlot {
             hash_state: AtomicU64::new(0),
             attached: AtomicBool::new(false),
             idle_thread: Mutex::new(None),
+            #[cfg(feature = "barrier-verify")]
+            verify: std::sync::OnceLock::new(),
         };
         // A std mutex initialises lazily on first use; the first lock must not be inside a
         // settlement (which allocates nothing) or a world stop.
@@ -299,15 +306,16 @@ impl WorkerSlot {
         lock(&self.lent).0 = None;
     }
 
-    /// The leader traces the lent roots of a `PARKED` or `HELD` slot.
-    pub(crate) fn trace_lent(&self, visitor: &mut dyn FnMut(&mut mt_core::Oop)) {
+    /// The leader traces the lent roots of a `PARKED` or `HELD` slot as `visit` (ADR-034 A.5: a
+    /// compaction traces them twice in its stop, and its test builds a third time).
+    pub(crate) fn trace_lent(&self, visit: Visit, visitor: &mut dyn FnMut(&mut mt_core::Oop)) {
         let guard = lock(&self.lent);
         if let Some(ptr) = guard.0 {
             // SAFETY: the slot is `PARKED` or `HELD`, so the lending thread is blocked inside the
             // call that published `ptr` and the referent is reachable from no other thread;
             // the leader is the only one dereferencing it, and it does so while holding the
             // slot's lock, which `unlend` also takes.
-            unsafe { (*ptr).trace(visitor) };
+            unsafe { (*ptr).trace(visit, visitor) };
         }
     }
 }
@@ -434,12 +442,12 @@ mod tests {
         assert_eq!(slot.state(), PARKED);
         assert_eq!(slot.published_hash_state(), 7);
         let mut seen = Vec::new();
-        slot.trace_lent(&mut |o| seen.push(*o));
+        slot.trace_lent(Visit::Copy, &mut |o| seen.push(*o));
         assert_eq!(seen, vec![Oop::from_raw(0x1000)]);
         slot.unpark();
         assert_eq!(slot.state(), RUNNING);
         seen.clear();
-        slot.trace_lent(&mut |o| seen.push(*o));
+        slot.trace_lent(Visit::Copy, &mut |o| seen.push(*o));
         assert!(seen.is_empty(), "nothing lent after unpark");
         slot.go_idle(&mut roots, 8);
         assert_eq!(slot.state(), IDLE);

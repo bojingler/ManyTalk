@@ -1516,7 +1516,7 @@ fn a_retry_drops_the_open_layers_and_keeps_the_outer_reservation() {
         assert_eq!(s.chunks_of(label).0, 0, "no undecided chunk of {label:?}");
     }
     let mut roots = Vec::new();
-    Roots::trace(&mut process, &mut |o| roots.push(*o));
+    Roots::trace(&mut process, mt_heap::Visit::Read, &mut |o| roots.push(*o));
     assert!(
         layer_reservations.iter().all(|r| !roots.contains(r)),
         "no root keeps a dropped layer's reservation"

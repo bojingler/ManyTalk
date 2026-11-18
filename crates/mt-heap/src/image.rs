@@ -13,7 +13,7 @@ use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, OopKind, Work
 
 use crate::alloc::WorkerState;
 use crate::classes::{ClassRecord, ClassTable, ImmediateClasses};
-use crate::gc::Cause;
+use crate::gc::{Cause, Visit};
 use crate::handshake::RoundKind;
 use crate::ids::{IdGenerator, IdTable};
 use crate::space::{CHUNK_WORDS, Chunk, SPACE_STRIDE, Space, shape_at};
@@ -224,7 +224,7 @@ impl Heap {
         let shared: &SharedHeap = &self.shared;
         let mut persisted = Vec::new();
         for r in roots.iter_mut() {
-            r.trace(&mut |o| persisted.push(*o));
+            r.trace(Visit::Read, &mut |o| persisted.push(*o));
         }
         let space = shared.active_space();
 
@@ -588,6 +588,10 @@ impl Heap {
         // relocation settles any it took, as every collection does.
         collected.ephemeron_roots.settle();
         let top = shared.active_space().top();
+        // ADR-033 B.5, B.8: the load's range form over the loaded words, which records nothing (no
+        // young object exists at load); in the test build `barrier-verify` the first interval's
+        // snapshot.
+        shared.loaded_range(0, top);
         // ADR-032 C.3: the image's live words, exactly, and the copy's chunk tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         // ADR-032 E.5, E.8: today's threshold after the load, at most the bound; a fixed heap is
@@ -600,6 +604,12 @@ impl Heap {
             Some(fixed) => fixed,
             None => shared.capacity_words().max(live * 2).min(bound),
         };
+        // ADR-033 D.2 (measuring builds `gc-log` and `gc-census`; slice WS-Z1): with the nursery
+        // knob the first collection falls B_Y words above the load's top as every later one does.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let capacity = crate::nursery::budget(0).map_or(capacity, |budget| {
+            live.saturating_add(budget.min(bound.saturating_sub(live)))
+        });
         shared.place_threshold(capacity, top.saturating_sub(live));
         shared.live.store(live, Ordering::Release);
         shared.rule.loaded(

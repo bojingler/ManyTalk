@@ -581,7 +581,7 @@ fn descriptor_layout_and_reflection() {
         Some(DomainId::NUMERIC)
     );
     let mut visited = 0;
-    fx.values.trace(&mut |_| visited += 1);
+    fx.values.trace(mt_heap::Visit::Read, &mut |_| visited += 1);
     assert_eq!(visited, 0, "Values holds no heap reference");
     for d in [
         fx.known.string,

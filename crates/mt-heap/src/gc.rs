@@ -47,29 +47,94 @@ use crate::rule::{Decision, Kind, Reading, Rule, RuleClock};
 use crate::space::{Chunk, Space, View};
 use crate::{HeapConfig, SharedHeap, lock};
 
+/// Which visit of a collection's stop a holder's [`Roots::trace`] is (ADR-034 A.5; ADR-011 A.2 as
+/// amended by slice WS-RC0): what the visitor does with the oops it is handed, and so whether the
+/// holder rebuilds what it keys by oops.
+///
+/// A copy (ADR-032) visits every root once, [`Visit::Copy`]. A sliding compaction (ADR-034)
+/// visits every root twice in its stop — [`Visit::Mark`], then [`Visit::Rewrite`] — and its test
+/// builds a third time, [`Visit::Read`]. A holder hands the same locations in the same order in
+/// every visit of one stop; only where [`Visit::rewrites`] does it rebuild a structure keyed by
+/// oops, as `mt_interp`'s `World` rebuilds its table of resized objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Visit {
+    /// A copy's one visit (ADR-032): the visitor replaces every oop by its object's new address
+    /// (`nil` for an object of a discarded chunk). A holder rebuilds what it keys by oops.
+    Copy,
+    /// A compaction's first visit (ADR-034 A.5): the visitor marks the oops it is handed and
+    /// writes nothing back. A holder rebuilds nothing.
+    Mark,
+    /// A compaction's second visit (ADR-034 A.5), on the leader before the slides start: the
+    /// visitor maps each oop once — to its new address, `nil` for an object of a discarded
+    /// chunk —, as a copy's does. A holder rebuilds what it keys by oops, here alone.
+    Rewrite,
+    /// A read-only visit: the visitor writes nothing back, and a holder rebuilds nothing. The test
+    /// builds' third visit of a compaction (ADR-034 A.5, E.4), after the rewrite, whose oops must
+    /// be the rewrite's mapping of the first visit's, element by element; and every look at the
+    /// roots outside a collection (an image save's enumeration of its persisted roots, a test's).
+    Read,
+}
+
+impl Visit {
+    /// Whether the visitor may replace the oops it is handed ([`Visit::Copy`],
+    /// [`Visit::Rewrite`]): exactly the visits in which a holder rebuilds a structure keyed by oops.
+    #[inline]
+    pub const fn rewrites(self) -> bool {
+        matches!(self, Visit::Copy | Visit::Rewrite)
+    }
+}
+
 /// Something outside the heap that holds references: process stacks, ledgers, caches, and later
 /// transaction logs, witnesses and checkpoints (ADR-006 hook 11). The collector calls
-/// [`Roots::trace`] and rewrites every visited oop in place.
+/// [`Roots::trace`] on the leader of its stop, and the visitor may rewrite every visited oop in
+/// place.
+///
+/// **The contract of the visits** (ADR-034 A.5; ADR-011 A.2 as amended by slice WS-RC0). A copy
+/// visits each root once ([`Visit::Copy`]); a holder whose location is visited twice in one copy is
+/// a bug (`SharedHeap::copy`'s from-space check). A sliding compaction visits every root twice in
+/// its stop — to mark ([`Visit::Mark`]: the visitor writes nothing back) and to rewrite
+/// ([`Visit::Rewrite`]: the visitor maps each oop once) — and its test builds once more, read-only
+/// ([`Visit::Read`]). So every implementor:
+///
+/// - hands **the same locations in the same order** in every visit of one stop: nothing it traces
+///   changes between them (the world is stopped), a location is handed once per visit, and no
+///   choice of what to hand depends on what an earlier visit's visitor did. A location is known by
+///   its place in that order, not by its address: a holder may hand a temporary, as long as it
+///   writes back what the visitor left;
+/// - **rebuilds a structure keyed by oops only where [`Visit::rewrites`]**, and keeps the order in
+///   which it hands the keys across the rebuild, so that the third visit hands the rewrite's
+///   mapping of the first visit's oops in the first visit's order;
+/// - may report the owners inside attempts (`crate::weak::note_inside_attempt`) and name ephemeron
+///   roots (`crate::EphemeronRoots::open`) in every visit: those contexts are open in each, and a
+///   compaction uses the first visit's and drops the others';
+/// - may empty caches that a collection would leave stale (`mt_interp`'s method cache) in every
+///   visit, which changes no location.
+///
+/// Each visit records the oops it is handed, in order; a compaction compares the records (a count
+/// and an order-sensitive digest in every build, the whole lists in the test builds) and aborts on
+/// a difference ([`crate::RootRecord`]; ADR-034 A.9). [`crate::check_visits`] runs the three visits
+/// over one holder for its own crate's tests.
 pub trait Roots {
-    /// Visits every oop the holder owns; the visitor may replace it.
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop));
+    /// Visits every oop the holder owns as `visit` (see the trait's contract); the visitor may
+    /// replace it where [`Visit::rewrites`].
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop));
 }
 
 impl Roots for Oop {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(self);
     }
 }
 
 impl Roots for Vec<Oop> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.iter_mut().for_each(visitor);
     }
 }
 
 impl<T: Roots + ?Sized> Roots for &mut T {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        (**self).trace(visitor);
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        (**self).trace(visit, visitor);
     }
 }
 
@@ -102,8 +167,8 @@ impl std::ops::DerefMut for RootSet {
 }
 
 impl Roots for RootSet {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        self.oops.trace(visitor);
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.oops.trace(visit, visitor);
     }
 }
 
@@ -429,9 +494,10 @@ pub(crate) struct Collected {
     pub(crate) live_words: u64,
     /// The threads that copied, the leader included (ADR-032 B; 1 for the serial copy).
     pub(crate) threads: usize,
-    /// Every copied object's old and new address (measuring build `gc-census`, ADR-031 I.2).
+    /// Every copied object's old and new address and, since slice WS-Z1, its words (measuring
+    /// build `gc-census`, ADR-031 I.2, ADR-033 D.2).
     #[cfg(feature = "gc-census")]
-    pub(crate) census_moves: Vec<(u64, u64)>,
+    pub(crate) census_moves: Vec<(u64, u64, u64)>,
     pub(crate) weak_cleared: u64,
     /// The weak objects the policy held strongly (ADR-023 B.2; slice WS-W2.1).
     pub(crate) weak_strong: u64,
@@ -654,6 +720,11 @@ impl SharedHeap {
     /// logical threshold L + B; under a fixed heap B is the fixed heap less L (E.8). With
     /// [`HeapConfig::pages`](crate::HeapConfig::pages) it also leaves the round's work between
     /// rounds for the leader to post ([`SharedHeap::post_pages`]).
+    ///
+    /// **The nursery knob** (measuring builds `gc-log` and `gc-census`; ADR-033 D.2, A.8; slice
+    /// WS-Z1; `crate::nursery`): with `MANYTALK_GC_NURSERY` set, B is B_Y = max(N_Y, U) whatever
+    /// the rule or a fixed heap says, `labelled` being U, the words of labelled objects this
+    /// collection copied; the ceiling's bound still last.
     #[allow(clippy::too_many_arguments)]
     fn rule_after(
         &self,
@@ -664,6 +735,7 @@ impl SharedHeap {
         top: usize,
         started: Instant,
         pause: Duration,
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))] labelled: usize,
     ) -> usize {
         let mut state = lock(&self.rule.state);
         let carved = carved_to.saturating_sub(state.last_top);
@@ -693,6 +765,16 @@ impl SharedHeap {
             },
             None => state.rule.after(reading, self.config.bound_words()),
         };
+        // ADR-033 D.2 (measuring builds): the nursery knob's spacing replaces the budget.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let decision = match crate::nursery::budget(labelled) {
+            Some(budget) => Decision {
+                budget: budget.min(self.config.bound_words().saturating_sub(live)),
+                grew: false,
+                shrank: false,
+            },
+            None => decision,
+        };
         let capacity = live.saturating_add(decision.budget);
         if self.config.pages {
             self.plan_pages(
@@ -709,6 +791,47 @@ impl SharedHeap {
         state.last_live = live;
         state.last_end = Instant::now();
         capacity
+    }
+
+    /// [`rule_after`](Self::rule_after) for the layout oracle's compaction (ADR-034 E.4; the test
+    /// builds): the same readings and decision over the compacted live words `live`, the top after
+    /// it, and no work between rounds planned (the compaction's pages are WS-RC2's).
+    #[cfg(any(test, feature = "heap-verify"))]
+    pub(crate) fn rule_after_compaction(
+        &self,
+        cause: Cause,
+        carved_to: usize,
+        live: usize,
+        started: Instant,
+        pause: Duration,
+    ) -> usize {
+        let mut state = lock(&self.rule.state);
+        let carved = carved_to.saturating_sub(state.last_top);
+        let mutator = match self.config.clock {
+            RuleClock::Off => 0.0,
+            RuleClock::Wall => started
+                .saturating_duration_since(state.last_end)
+                .as_secs_f64(),
+            RuleClock::Steps => self.rule.steps.swap(0, Ordering::Relaxed) as f64,
+        };
+        let reading = Reading {
+            kind: match cause {
+                Cause::Full => Kind::Full,
+                Cause::Requested | Cause::Save | Cause::CountUp(_) => Kind::Requested,
+            },
+            live,
+            carved,
+            pause: pause.as_secs_f64(),
+            mutator,
+        };
+        let budget = match self.config.fixed_words {
+            Some(fixed) => fixed.saturating_sub(live),
+            None => state.rule.after(reading, self.config.bound_words()).budget,
+        };
+        state.last_top = live;
+        state.last_live = live;
+        state.last_end = Instant::now();
+        live.saturating_add(budget)
     }
 
     /// The copy's chunk tails a collection may leave, as the work between rounds estimates them: a
@@ -982,6 +1105,21 @@ impl SharedHeap {
         cause: Cause,
         threads: usize,
     ) {
+        // ADR-034 E.4 (the test builds): the layout oracle's compaction in place of the copy, when
+        // asked for (`crate::slide_oracle`), the heap verifier after it.
+        #[cfg(any(test, feature = "heap-verify"))]
+        if crate::slide_oracle::compacts(cause) {
+            // ADR-033 B.8 (with the test build `barrier-verify`, both verifiers in one build): the
+            // interval that ends here compared before anything moves, the next one's snapshot
+            // taken over the compacted space.
+            #[cfg(feature = "barrier-verify")]
+            self.barrier_verify_check(&self.spaces[self.active.load(Ordering::Acquire)]);
+            self.collect_world_by_slide_oracle(roots, lent, cause);
+            #[cfg(feature = "barrier-verify")]
+            self.barrier_verify_snapshot(self.active_space().top(), self.collections());
+            self.verify_after_collection("the layout oracle's compaction");
+            return;
+        }
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(true, Ordering::Relaxed);
         // ADR-031 I.2 (measuring build `gc-census`): the collector's own work counts nothing.
@@ -996,6 +1134,18 @@ impl SharedHeap {
         // ADR-032 E.1 (and ADR-031 I.1's `gc-log`): the words carved when the collection starts.
         let used_words_before = from.top();
         let from_chunks = lock(&self.chunks).take_chunks();
+        // ADR-033 D.2 (measuring build `gc-census`; slice WS-Z1): the interval ends, and the old
+        // weak objects and the second trace are read from the intact from-space.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::zones::collection_starts(
+            from,
+            &from_chunks,
+            match cause {
+                Cause::Full => crate::gc_census::GcKind::Threshold,
+                Cause::Requested | Cause::Save => crate::gc_census::GcKind::Requested,
+                Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
+            },
+        );
         // D108 (measuring build; the integrator's addition): an open attempt's chunk in from-space,
         // as the copy routes its objects (ADR-032 A.4).
         #[cfg(feature = "count-up-knobs")]
@@ -1019,6 +1169,10 @@ impl SharedHeap {
         // ADR-023 B.2: the hooks also answer the weak policy, inside the copy once the roots are
         // traced.
         let policy = WeakPolicySource::Collection(hooks.map(|hooks| &**hooks));
+        // ADR-033 B.8 (test build `barrier-verify`): the interval that ends here, compared with its
+        // snapshot before anything is copied.
+        #[cfg(feature = "barrier-verify")]
+        self.barrier_verify_check(from);
         let collected = self.copy(
             from,
             to,
@@ -1032,6 +1186,21 @@ impl SharedHeap {
             #[cfg(feature = "gc-log")]
             started,
         );
+        // ADR-033 D.2 (measuring build `gc-census`): the second trace's objects left uncopied,
+        // read before from-space is reset.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::zones::copied(from);
+        // ADR-033 A.8, D.2 (measuring builds; slice WS-Z1): U, the words of labelled objects the
+        // copy placed, its label chunks holding them back to back, and those chunks' ranges.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let labelled_ranges: Vec<(usize, usize)> = collected
+            .chunks
+            .iter()
+            .filter(|c| c.attempt.is_some() && !c.discarded)
+            .map(|c| (c.start, c.top))
+            .collect();
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let labelled_words: usize = labelled_ranges.iter().map(|&(s, t)| t - s).sum();
         // The chunk lists per label are rebuilt from the new table (ADR-020 A.5).
         lock(&self.chunks).replace(collected.chunks);
         *lock(&self.ids) = collected.ids;
@@ -1054,7 +1223,17 @@ impl SharedHeap {
         #[cfg(feature = "gc-log")]
         let workers = self.worker_count() as usize;
         // ADR-032 E: the rule's logical threshold, L + B, and the work between rounds.
-        let target = self.rule_after(cause, from_i, used_words_before, live, top, started, pause);
+        let target = self.rule_after(
+            cause,
+            from_i,
+            used_words_before,
+            live,
+            top,
+            started,
+            pause,
+            #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+            labelled_words,
+        );
         self.place_threshold(target, top.saturating_sub(live));
         self.live.store(live, Ordering::Release);
         let mut stats = lock(&self.stats);
@@ -1139,6 +1318,8 @@ impl SharedHeap {
                 symbols_dropped: collected.symbols_dropped,
                 par,
                 planned_threads: u32::try_from(threads).unwrap_or(u32::MAX),
+                nursery_words: crate::nursery::budget(labelled_words),
+                labelled_words: labelled_words as u64,
                 slowdown_permille: observed.map(|o| o.slowdown_permille),
                 mismatch: observed.is_some_and(|o| o.mismatch),
                 #[cfg(feature = "count-up-knobs")]
@@ -1148,9 +1329,16 @@ impl SharedHeap {
             });
         }
         self.collections.fetch_add(1, Ordering::Release);
+        // ADR-033 B.8 (test build `barrier-verify`): the next interval's snapshot, the world still
+        // stopped and every store of this collection made.
+        #[cfg(feature = "barrier-verify")]
+        self.barrier_verify_snapshot(top, self.collections());
+        // ADR-034 E.4, ADR-033 D.4 (the test builds): the heap verifier after every collection.
+        #[cfg(any(test, feature = "heap-verify"))]
+        self.verify_after_collection("a copy");
         // ADR-031 I.2 (measuring build `gc-census`): the census's records follow the copy.
         #[cfg(feature = "gc-census")]
-        crate::gc_census::collection_ends(&collected.census_moves);
+        crate::gc_census::collection_ends(&collected.census_moves, to.base, &labelled_ranges);
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
     }
