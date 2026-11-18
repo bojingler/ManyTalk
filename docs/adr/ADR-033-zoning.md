@@ -1214,3 +1214,221 @@ binary's image suite took 33 and 30 s; check.sh 661 s in all. So the test adds a
    extends its store lines on its own branch.
 5. Not in this slice (B.8's last item): `PointerBody::slots`' hardening.
 
+## Implementation notes of slice WS-Z1 (ADR-033 D.1, D.2; 2026-11-18)
+
+**What was built** (measuring builds only; the default build compiles none of it). *The nursery
+knob* (`mt_heap::nursery`, in `gc-log` and `gc-census`): `MANYTALK_GC_NURSERY=<size>` places every
+collection B_Y = max(N_Y, U) words above the last copy's top (A.8), whatever the heap rule or a
+fixed heap says, the ceiling's bound last, the first one B_Y above the load's top; `gc-log` records
+B_Y and U. *Zoning's counts in the census* (`mt_heap::gc_census::zones`): each birth record keeps
+the collections its object survived and whether an open attempt labelled it; per store a `zstore`
+line by the holder's and the value's survivals; per interval between two collections the stores,
+B.3's three states and, under each meaning of old, the records B.4 would make (one-entry filter,
+buffers of 1 024 words, two words for a holder over 256 slots, a pool of four buffers a worker, a
+thread with no worker's buffer apart), the remembered set's distinct records and the slots a minor
+collection would read; per collection the words copied, the image's, F, the second survivals, U
+(copied again and in all), L_O, the young survivors over 64 Ki words, the old weak objects and
+ephemerons with a young referent, and the floating garbage of a second trace from every old
+object. The census's store hook takes the slot's index from WS-Z0's store site (its one argument,
+a commit of its own, 7a0199e2; the integrator's ruling on question 7). *The soak driver*
+(`tools/serve_soak.py`) and its tests. J.3's test (`crates/manytalk/tests/gc_census.rs`) gains
+three tests of the new lines. `scripts/check.sh` runs the knob's unit test beside the record's;
+`docs/development.md` lists the knob, the lines and the driver.
+
+**The integrator's rulings, 2026-11-18** (questions sent before any count; each a reading of this
+record, the alternative beside):
+
+1. *Survivals at a requested collection*: stage T's age — a collection the threshold or the knob
+   placed adds one, a requested one (full under zoning, C.3) sets every unlabelled survivor to "2
+   or more" (A.4) and adds one to a labelled one; F and the second survivals are counted at the
+   non-requested collections only, and the MiB whose first survival was at a requested collection
+   is reported. *Alternative*: one survival at every collection, requested ones too (then q could
+   pass 1: a first survival at a request was never in F).
+2. *The medium-lifetime sample* is rung 3's sliding window (D.2's "On:" names it). *Alternative*:
+   a further sample.
+3. *Stage I's "added" for an overflow-forced full collection*: its image MiB, which cancels the
+   saving counted at it; the whole MiB beside as the upper bound. *Alternative*: the whole MiB.
+4. *The pool of four*: four buffers a worker in all, the one in use among them, so the pool
+   overflows at the fourth full buffer of one worker in one interval; each interval's most buffers
+   one worker filled is reported, and a record by a thread with no worker's buffer counts as an
+   overflow, in its own column. *Alternative*: four spares beside the one in use.
+5. *Per second of the mutator's own time*: WS-P9.1's counted readings (rung 11 elapsed less base
+   less pauses, rung 10 the loop's elapsed less pauses), WS-P8.0b's grid A3 for rung 3 (an older
+   build), the soak's wall seconds. *Alternative*: a timed hold.
+6. *R*: WS-P9.1's counted reading (Σ copied ÷ Σ pauses over its three gc-log runs); rung 11 every
+   collection, rung 10 the loop's collections and the request after the loop (the setup's left
+   out), at `default` for the reference executor and `par` for 15 workers; rung 3 and the soak take
+   the counted samples' range at the same executor, both ends shown. *Alternative*: R symbolic.
+7. *The slot's index*: one argument added to the census's call inside the store site's `gc-census`
+   body, a commit of its own.
+8. *The knob's spacing*: B_Y = max(N_Y, U), U reported and where it differed from N_Y.
+
+**The runs.** Every count is in words, stated in MiB. The census runs fix the copy threads at 8
+(`MANYTALK_GC_THREADS=8`, as J.3's harness does), so no count-up ran and no scratch heap existed:
+every store, record and record without a buffer counted is the session's heap's (a scratch heap's:
+none, by construction; WS-Z0 found the count-up's scratch stores, 85 224 a run, all without a
+buffer, which these counts leave out), and the break-evens include the session's heap alone. Under
+the knob, and under the reference executor's counts (ADR-032 E.7), where collections fall does not
+depend on the copy threads, so the counts do not either; at 15 workers under the build's default
+the heap rule reads the wall clock, and a census build's slower mutator moves its collections, so
+C, today's MiB copied outside requested collections, comes from the gc-log build's runs of the same
+commit at the build's default (the count-up's threads), at both executors, the census's own beside.
+
+Readings accepted with them: the floating garbage's trace takes no weak object's or ephemeron's
+slot as a root (C.2) and leaves discarded chunks out; stage T's "old" excludes an object an open
+attempt labelled at its last collection (A.4); C at 15 workers comes from the gc-log build's runs.
+
+**L_O ÷ B_O, replayed** (D.1; the integrator's word: the exact form): over each knob run's measured
+sequence, at each non-requested collection the words that survived a second time are tenured into
+the old zone; the old zone's budget is B_O = min(max(B\*, floor), bound − L_O), floor = max(L_O,
+initial − L_O) (initial 1 Mi words, the session's), bound half the release machine's default
+ceiling; under the reference executor B\* = r̂ κ L_O 39, r̂ the mean over the last three full
+intervals of the words tenured per interpreter step (E.7, κ = 0.11); at 15 workers a census build
+reads no time, so B\* = 0 and the floor governs. When the tenured words since the last full
+collection reach B_O a full collection copies L_O (the image's and the unlabelled twice-survived
+words after that collection) and the budget is read again; a requested collection is a full one
+(C.3) and restarts it. ρ = the full collections' MiB over the MiB tenured. The floor is B\*'s lower
+bound, so ρ is an upper bound on the full copies at the measured q.
+
+**The break-evens' form, as computed** (D.1, every term a count of this slice, a cost of WS-Z2, R,
+or arithmetic): s_I\* = (forced full collections' image MiB + the slots the records make minor
+collections read, as MiB + the barrier's ns × R) ÷ C, C the MiB the non-requested collections
+copied; s_I = the image's MiB at them ÷ C. q\* = (C_today − F − U − X_T) ÷ (F (1 + ρ)), X_T the
+barrier's ns × R plus the slots read, C_today the default build's MiB outside requested
+collections; q = the second survivals' MiB ÷ F. The barrier's ns: every store at its B.3 state's
+cost (the value not young; the holder young), a store into an old holder at the filter's cost when
+the one-entry filter dropped it and at a record's (one word or two) otherwise, every hand-in.
+
+**J.3, answered: every hand count held on its first run.** Written at 00:24:23 (the B.3 states'
+addition at 00:36:55), before the census ran their samples, except rung 3's knob collections, which
+the instrument's smoke run (00:23, 100 000 iterations under 1M) had shown before they were written,
+said so in the test: rung 2's store one `zstore` line a holder tenured by the request ("2") and a
+young value, stage T's one-entry filter keeping one record of the loop's stores, none of stage I;
+rung 10's 2 000 records of two words over 2 000 iterations, four more hand-ins, the pool of four
+overflowed at the fourth buffer, 999 more distinct page-slot pairs; rung 3 under
+`MANYTALK_GC_NURSERY=1M` 600 words of first survivals and none surviving twice at every knob
+collection, one record and 100 slots to read an interval; four more old WeakArrays and Ephemerons
+with a young referent and 24 more words floating for four more dead tenured holders; 10 000 more
+words of large young survivors for 10 000 more slots. Rung 10's doits are WS-P8.0e's printed texts
+byte for byte (the slice's driver compared them), with G.1's request after the loop inserted as
+`g10_doit` inserts it.
+
+**Stage T against stage I, q\*_I (the integrator's addition, 2026-11-18, beside D.1's figures and
+replacing none).** Today's C copies the image at every collection, so q\* against today mixes stage
+I's saving into stage T's. q\*_I solves F + q · F · (1 + ρ) + U + X_T = C_I, with C_I stage I's
+copies on the same knob run, at the same N_Y spacing: every survivor that is no image object, at
+each non-requested collection (the run's words copied less the image's), plus its overflow-forced
+full collections' image MiB, plus X_I (stage I's barrier in MiB at R and the slots its records make
+a minor collection read); X_T is stage T's. So q\*_I = (C_I − F − U − X_T) ÷ (F (1 + ρ)), every
+input the measured one D.1's q\* takes. A q\*_I above 1 says that stage T copies less than stage I
+however many first survivors survive a second time; below 0, that stage T copies more than stage I
+even if none does.
+
+**The break-evens beside their measured values** (x86-64 costs, provisional: WS-Z2's figures of the
+owner's Windows machine, bf8e1062, at layouts L0 and L1, the spread shown lowest–highest over both
+layouts and, for rung 3 and the soak, over R's two ends; D.1's figures take the release machine's
+arm64 costs, which follow WS-Z2's hold, filled by the same script from WS-Z2's table). Stage I at
+today's spacing: s_I against s_I\*; stage T at each N_Y: q against D.1's q\* and the integrator's
+q\*_I. Stage I saves more MiB than it adds where s_I lies above s_I\*, stage T copies fewer than its
+comparison where q lies below q\* or q\*_I; "—" where the sample has no collection that would be
+minor (T4, T5 and F1 allocate less than 64 MiB; rung 10's 1 GiB has none at the reference executor
+at today's spacing).
+
+| sample | executor | stage I, today's spacing: s_I / s_I\* | stage T, 4M: q / q\* / q\*_I | stage T, 16M: q / q\* / q\*_I | stage T, 64M: q / q\* / q\*_I |
+|---|---|---|---|---|---|
+| S | reference | 0.99 / 0.40–0.44 | 0.28 / 42.42–44.83 / 9.49–9.70 | 0.40 / 188.09–199.41 / 32.24–32.37 | 0.00 / 934.75–991.07 / 32.51–32.82 |
+| S | 15 workers | 0.99 / 0.28–0.31 | 0.26 / 48.87–51.18 / 5.80–6.01 | 0.23 / 133.83–140.59 / 9.18–9.26 | 0.00 / 1198.57–1259.16 / 3.22–3.56 |
+| T1 | reference | 1.00 / 0.23–0.26 | 0.07 / 308.36–319.47 / 0.90–1.91 | 0.00 / 1507.18–1566.56 / 0.00 | 0.00 / 9837.01–10224.39 / 0.00 |
+| T1 | 15 workers | 1.00 / 0.20–0.22 | 0.07 / 312.91–322.24 / 0.81–1.70 | 0.00 / 979.43–1011.51 / 0.00 | 0.00 / 10694.20–11044.16 / 0.00 |
+| T2 | reference | 0.97 / 0.19–0.23 | 0.51 / 33.14–34.37 / 2.49–2.62 | 0.53 / 66.41–69.11 / 0.65–0.67 | 0.00 / 248.08–258.11 / 0.00 |
+| T2 | 15 workers | 0.97 / 0.20–0.24 | 0.50 / 30.48–31.82 / 2.70–2.87 | 0.69 / 79.62–83.50 / 0.85–0.88 | 0.00 / 214.12–224.56 / 0.00 |
+| T3 | reference | 1.00 / 0.24–0.29 | 0.16 / 86.91–92.73 / 0.54–1.02 | 0.03 / 1871.64–2003.49 / 2.56–5.78 | 0.00 / 24917.46–26720.33 / 0.00 |
+| T3 | 15 workers | 0.99 / 0.14–0.17 | 0.16 / 97.82–101.12 / 0.39–0.68 | 0.04 / 2934.83–3039.16 / 2.33–5.26 | 0.00 / 9330.27–9671.79 / 0.00 |
+| T4 | reference | 0.99 / 0.61–0.64 | 0.45 / 146.90–153.63 / 4.27–4.31 | 0.91 / 328.71–343.75 / 160.25–160.29 | 0.00 / — / — |
+| T4 | 15 workers | 0.99 / 0.27–0.30 | 0.59 / 156.03–162.86 / 5.38–5.42 | 0.58 / 211.16–220.43 / 1.68–1.71 | 0.00 / — / — |
+| T5 | reference | 1.00 / 0.28–0.31 | 0.02 / 326.14–343.37 / 0.37–0.79 | 0.00 / 1082.88–1141.46 / 0.00 | 0.00 / — / — |
+| T5 | 15 workers | 1.00 / 0.24–0.27 | 0.05 / 331.16–345.22 / 0.39–0.79 | 0.00 / 914.88–954.86 / 0.00 | 0.00 / — / — |
+| F | reference | 0.84 / 0.19–0.22 | 0.58 / 4.59–4.74 / 4.19–4.23 | 0.50 / 8.65–8.94 / 1.59–1.64 | 0.34 / 14.23–14.74 / 0.41–0.44 |
+| F | 15 workers | 0.84 / 0.13–0.15 | 0.56 / 2.78–2.88 / 4.86–4.90 | 0.49 / 5.59–5.79 / 1.75–1.79 | 0.34 / 9.22–9.56 / 0.43–0.46 |
+| F1 | reference | 0.97 / 0.18–0.21 | 0.16 / 17.27–18.04 / 0.21–0.22 | 0.00 / 129.21–134.83 / 0.00 | 0.00 / — / — |
+| F1 | 15 workers | 0.96 / 0.17–0.20 | 0.11 / 15.34–15.98 / 0.16–0.17 | 0.00 / 130.62–135.95 / 0.00 | 0.00 / — / — |
+| r10-128 | reference | 0.08 / 0.01–0.02 | 1.00 / 0.21 / 179.98–179.99 | 0.99 / 0.22 / 44.49–44.50 | 0.97 / 0.22 / 10.55–10.56 |
+| r10-128 | 15 workers | 0.08 / 0.01 | 1.00 / 2.59 / 179.92–179.93 | 0.99 / 2.61 / 44.43–44.44 | 0.97 / 2.64 / 10.49–10.50 |
+| r10-512 | reference | 0.02 / 0.01–0.02 | 1.00 / 0.69 / 1109.79–1109.80 | 0.99 / 0.70 / 276.90–276.91 | 0.97 / 0.71 / 68.28 |
+| r10-512 | 15 workers | 0.02 / 0.00–0.01 | 1.00 / 4.67 / 1109.74–1109.75 | 0.99 / 4.68–4.69 / 276.85–276.86 | 0.97 / 4.73 / 68.23–68.24 |
+| r10-1024 | reference | 0.00 / — | 1.00 / -1.31 / 2220.57–2220.58 | 0.99 / -1.32–-1.31 / 555.02–555.03 | 0.97 / -1.32 / 137.84–137.85 |
+| r10-1024 | 15 workers | 0.01 / 0.00 | 1.00 / 6.58–6.59 / 2220.83–2220.84 | 0.99 / 6.61 / 555.08–555.09 | 0.97 / 6.66–6.67 / 137.78–137.80 |
+| r3-1 | reference | 0.92 / 0.02–0.05 | 0.00 / -0.80–-0.72 / -0.15–-0.08 | 0.00 / -0.19–0.13 / -0.65–-0.34 | 0.00 / 2.22–3.52 / -2.62–-1.39 |
+| r3-1 | 15 workers | 0.92 / 0.00–0.01 | 0.00 / 0.30–0.43 / -0.19–-0.07 | 0.00 / 4.22–4.73 / -0.78–-0.30 | 0.00 / 19.88–21.91 / -3.15–-1.24 |
+| r3-8 | reference | 0.61 / 0.02–0.05 | 1.00 / -0.86–-0.85 / 0.88–0.90 | 0.00 / -0.90–-0.86 / -0.07–-0.04 | 0.00 / -0.61–-0.45 / -0.32–-0.17 |
+| r3-8 | 15 workers | 0.61 / 0.00–0.01 | 1.00 / -0.37–-0.35 / 0.54–0.55 | 0.00 / -0.34–-0.28 / -0.09–-0.03 | 0.00 / 1.72–1.98 / -0.40–-0.15 |
+| r3-32 | reference | 0.30 / 0.02–0.05 | 1.00 / -0.84–-0.82 / 6.24–6.25 | 0.99 / -0.84–-0.83 / 0.87–0.88 | 0.00 / -0.88–-0.84 / -0.07–-0.04 |
+| r3-32 | 15 workers | 0.28 / 0.00–0.01 | 1.00 / -0.27–-0.25 / 3.60–3.61 | 0.99 / -0.27–-0.26 / 0.51–0.52 | 0.00 / -0.05–0.02 / -0.09–-0.03 |
+| soak | reference | 1.00 / 0.17–0.35 | 0.17 / 713.69–766.78 / 4.27–6.50 | 0.21 / 605.83–755.35 / 4.10–9.90 | 0.15 / 1766.04–2210.86 / 6.07–21.29 |
+| soak | 15 workers | 1.00 / 0.14–0.39 | 0.13 / 528.15–584.30 / 3.45–5.66 | 0.18 / 515.73–706.32 / 3.44–9.87 | 0.15 / 1760.27–2378.01 / 5.23–23.53 |
+
+**What the counts say** (`crates/mt-conformance/benches/RESULTS.md`, "Zoning's counts", has every
+table, the terms of each break-even and the soak's runs):
+
+- *Stage I*: on every counted sample with a collection that would be minor, the image's share s_I
+  (0.84 to 1.00 on rung 11; 0.08, 0.02 and 0.01 on rung 10) lies above s_I\* (0.13 to 0.64 on rung
+  11; 0.003 to 0.019 on rung 10). The barrier's time dominates s_I\* (S at the reference executor:
+  188 MiB of its 250, its pool overflows 62 MiB, the records' slots 0.007 MiB); the records of stage
+  I overflow a worker's pool of four only in S (1 to 5 intervals) and T4 (1 of 2 or 3).
+- *Stage T against today*: q\* lies above 1 on every rung-11 program and N_Y (2.8 to 26 720), since
+  today copies the image at every collection; on rung 10, where an Array that survives once survives
+  twice (q 0.97 to 1.00), q\* is 0.21 to 0.71 at the reference executor's 128 and 512 MiB, −1.3 at
+  its 1 GiB (no collection in today's loop) and 2.6 to 6.7 at 15 workers.
+- *Stage T against stage I*: q lies below q\*_I wherever something survives twice on rung 11 (F at
+  64M the closest: q 0.34 against 0.41–0.46), and q = q\*_I = 0.00 where nothing does (T1 at 16M and
+  64M, T5 and F1 at 16M, T2 and T3 at 64M); on rung 10 q\*_I is 10 to 2 221 (stage I copies the
+  retained heap at every minor collection).
+- *The pool of four on rung 10 and rung 3*: a holder over 256 slots updated slot by slot (a page of
+  1 000 slots; the window of 1 008 to 32 264) takes a two-word record a store, past what four
+  buffers of 1 024 words hold in every interval at every N_Y and at today's spacing, so stage T's
+  every minor collection there would be a full one (A.3). D.1's q\* does not count it; the interval
+  table counts those collections beside it.
+- *Small counts*: no record anywhere came from a thread without a worker's buffer; U at most 613
+  words at one collection, all at requested ones, so B_Y never passed N_Y; large young survivors
+  1.00 and 1.07 MiB in S at 4M only; old weak objects and ephemerons with a young referent in S
+  only (at most two and one at a collection, stage T's); floating garbage at most 5.9 MiB on F,
+  1.23 on S, 8.0 on rung 3's 8 MiB window at 15 workers and 64M.
+- *The soak*: s_I 1.00 against 0.14–0.39, q 0.13–0.21 against q\*_I 3.4–23.5; it served 1 087 to
+  3 133 requests a run in ten minutes under the census build, against 17 287 and 17 538 under the
+  gc-log build.
+
+**Departures and choices.**
+
+- *The runs' pause*: at the integrator's word (WS-Z2's hold, which then could not start for the
+  owner's system processes) the slice's driver started no run from 01:01 to 01:23; the five runs in
+  flight finished, and the seconds its record gives them include the pause (no count depends on
+  time but at 15 workers under the default, whose C comes from the gc-log runs).
+- *A first start* of the census runs (00:39 on a6e1cf97) was stopped by the slice two minutes in, by
+  its exact pids, to add B.3's state counters (299b484a), and its records discarded; the hand count
+  of the counters was written before they ran.
+- *The soak is bound by time*: its workload follows the build's speed (above), so its C today is the
+  census build's own default run's; its shares compare across runs, its totals do not.
+- *Rung 3's doits* are `gc_costs`' `ladder_doit` text as its source writes it, replicated by the
+  slice's driver; rung 10's were compared with WS-P8.0e's printed doits, byte for byte.
+- *C at the reference executor*: the gc-log build's equals the census's own to the word on every
+  sample but S (579.5 against 566.5 MiB) and T2 (127.8 against 115.4), whose tests read the clock;
+  D.1's q\* takes the gc-log build's.
+- *The default build*: `__TEXT,__text` of 299b484a's shipped `manytalk` is the base's (main
+  4d9b863b, WS-Z0's store site) byte for byte, f79079db… for both, built from archives at paths of
+  the same length.
+
+**Findings.**
+
+- *The measured q splits by lifetime, not by sample*: wherever an object outlives two intervals
+  (rung 10's churned Arrays; rung 3's window longer than two N_Y) q is 0.97 to 1.00; where nothing
+  does (rung 11's tests at 16M and 64M, the soak) q is 0.00 to 0.21, F's compiler output in between
+  (0.34 to 0.58).
+- *B.4's pool of four does not hold a large old array updated slot by slot*: the counted rung 10
+  and rung 3 overflow it in every interval. A per-slot record of a large holder is ADR-033's choice
+  for the minor collection's reading (B.4); the count says what it costs in buffers.
+- *Requested collections tenure most of S's survivors*: at 64M S's knob collections find nothing
+  surviving a second time (q 0.00), since its 128 requested collections between them tenure every
+  survivor (ruling 1); 0.6 to 2.1 MiB first survived at a request.
+- *The census's rustdoc under `gc-census`* fails on an intra-doc link of WS-P8.1a's
+  (`versioned_load` names the private `load`); no gate builds that documentation, and it is left as
+  it is.
