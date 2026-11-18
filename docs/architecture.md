@@ -436,9 +436,9 @@ the engine plan's rows RZ and RC).*
   (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
   opens the round. While the heap compacts nothing is touched ahead of the idle semispace, the
   side tables are touched ahead instead, and a shrink's give-back runs inside the pause, as it does
-  in every pause whose threshold lies within the copying bound, for the return (ADR-034 C.5;
-  D113). The rule replaced the threshold's doubling when the survivors filled half of it, and its
-  doubling by time under several workers.
+  in every pause of a switched heap whose threshold lies within the copying bound, for the return
+  (ADR-034 C.5; D113). The rule replaced the threshold's doubling when the survivors filled half of
+  it, and its doubling by time under several workers.
 - *The count-up* (ADR-032 D.3 to D.6; the owner's decision D95; slice WS-R1P.4). At every start of
   `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the session counts its
   copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the shipped copy:

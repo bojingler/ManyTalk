@@ -571,14 +571,15 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   the new threshold and its tails, inside the pause that shrank it: mutators carve that semispace
   between rounds, so E.3's background give-back, whose argument needs a semispace no view lends,
   does not apply to it (on Windows' arm `decommit_from` lowers the committed prefix that carves
-  read). *And in every pause whose E threshold lies within the copying bound* (D113; slice WS-RC2b),
-  shrink or none, the same give-back of both semispaces above the threshold and its tails, for B.2's
-  return; E.3's numbers do not gate it, the copying bound does. Once given back the mutators carve
-  below the threshold's index, so a later pause finds nothing more to give back until the threshold
-  rises past it, whose pages the work between rounds takes back first. The side tables stay touched;
-  their first touch is paid in the first compaction (for a 1 GiB heap 22.5 MiB, about 1.1 ms at the
-  release machine's 50.5 µs per MiB, 4.0 ms at the Linux machine's 178.2; derived); after it the
-  work between rounds touches them ahead as the carved range grows.
+  read). *And, while `auto` has switched the heap, in every pause whose E threshold lies within the
+  copying bound* (D113; slice WS-RC2b), shrink or none, the same give-back of both semispaces above
+  the threshold and its tails, for B.2's return; E.3's numbers do not gate it, the copying bound
+  does; `always` and `budget`, at C′ from the start with no return, keep E.3's trigger alone. Once
+  given back the mutators carve below the threshold's index, so a later pause finds nothing more to
+  give back until the threshold rises past it, whose pages the work between rounds takes back first.
+  The side tables stay touched; their first touch is paid in the first compaction (for a 1 GiB heap
+  22.5 MiB, about 1.1 ms at the release machine's 50.5 µs per MiB, 4.0 ms at the Linux machine's
+  178.2; derived); after it the work between rounds touches them ahead as the carved range grows.
 - *On the return to the copy* the first copy pays first touch over the live set (B.2), then the side
   tables' pages are given back and the idle semispace touched ahead (F item 3). After a requested
   compaction both are given back (B.4).
@@ -1626,14 +1627,15 @@ returned four collections after the drop; below about 256 MiB the threshold can 
 E.3's 64 MiB. A first fix (a give-back wherever the threshold fell a quarter and 64 MiB) was a new
 trigger strictly read; the owner chose option (b) instead (D113), and it was reverted.
 
-**What was built** (`SharedHeap::plan_compacting_pages`, gc.rs). While the heap compacts, a pause
-whose E threshold lies within the copying bound (`capacity <= copying`, the bound the return reads)
-gives both semispaces' pages above the threshold's index and its tails back, inside the pause, as
-E.3's give-back after a shrink does there (`give_back_now`, its argument unchanged: the words lie
-above the bump pointer, the compaction's top its live words and a copy's its live words and tails,
-both within the index; asserted in the debug builds). No number was added; E.3's trigger stays as
-it was beside it, and the copy's own page plan (`plan_pages`) is untouched. B.2 and C.5 are
-amended above, ADR-032 E.3 by a sentence.
+**What was built** (`SharedHeap::plan_compacting_pages`, gc.rs). While `auto` has switched the heap
+— the one state with a return; `always` and `budget` hold C′ from the start, their pages as WS-RC2
+built them — a pause whose E threshold lies within the copying bound (`capacity <= copying`, the
+bound the return reads) gives both semispaces' pages above the threshold's index and its tails back,
+inside the pause, as E.3's give-back after a shrink does there (`give_back_now`, its argument
+unchanged: the words lie above the bump pointer, the compaction's top its live words and a copy's
+its live words and tails, both within the index; asserted in the debug builds). No number was added;
+E.3's trigger stays as it was beside it, and the copy's own page plan (`plan_pages`) is untouched.
+B.2 and C.5 are amended above, ADR-032 E.3 by a sentence.
 
 **Tests** (`auto_tests.rs`, every shipped number as shipped; each fails without the change):
 
