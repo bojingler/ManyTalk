@@ -563,6 +563,418 @@ time per step ≈ stores × (the row's Δ per store) + loads × (the row's Δ pe
 state by state, with the state's own shares (off, engaged-no-record, recording, translating). This
 spike supplies the ns per operation; it does not do that multiplication.
 
+## 12. Zoning's rows (slice WS-Z2, ADR-033 D.3)
+
+Measured 2026-11-18 on the release machine (arm64) and on the owner's Windows machine (x86-64);
+slice WS-Z2 (ADR-033 D.3, B.3 to B.7, B.10, D.1, question 14; ADR-031 K row 4). Code:
+`src/zone.rs` (parts z and s), `analyse_z.py`; the costs ADR-033 D.1 reads are in `zcosts.tsv`, one
+row a cost, machine and layout. Run: `gc-barrier --part zs --threads K,K,..`. **Numbers, nothing
+else**: no form is chosen here, no limit set (ADR-033 D.1: the break-evens are the owner's to read).
+
+### 12.1 What was measured
+
+**The site** (ADR-033 B): the physical store, then B.3's **generational filter**, then B.4's
+out-of-line path. The filter records when the new value is a reference into the young zone and the
+holder is not young: `(value − base) >> 43` and `(holder − base) >> 43`, `base` 2⁴⁴, the young
+zone below `base + 2⁴³` (A.2). The out-of-line path tests `is_reference`, reaches the worker's slot
+**through a thread-local** naming the heap and the slot (Rust's `thread_local!`, constant
+initialiser, no destructor), compares the heap and the slot's registered thread with its own (a
+mismatch sets the heap's overflow flag), loads the holder's first word for its slot count, and
+appends one word (the holder) or two (holder and slot, for a holder of more than 256 slots) unless
+the record equals the last one (the one-entry filter); a buffer of 1 024 words without room for two
+more is handed in: pushed onto the heap's lock-free stack (ADR-030A F.5's form), an empty one taken
+from the slot's pool of four.
+
+| Form (lane prefix) | What it adds to the store |
+|---|---|
+| `g` | the filter, the value's test first, then the record through the thread-local (B.4 as chosen) |
+| `gh` | the same, the holder's test first |
+| `g1` | the same predicate as one comparison, `value zone < holder zone`, one branch |
+| `gn` | `g` without the one-entry filter |
+| `gr` | `g` with the context passed as an argument (B.7's register), no thread-local |
+| `cc` | the filter, then a card byte stored (cards of 512 bytes; D.3's conditional card mark) |
+| `ck` | the filter, then the card byte loaded and stored only when clean (not in D.3; see 12.7) |
+| `cu` | a card byte stored at every store, for scale |
+| `gf` | the combined site: the marking flag's byte tested before the store (clear), `g` after it (B.6) |
+| `f-off` | the marking flag's test alone (ADR-030A F.6 (a); this loop, not part A's) |
+
+| State | The data |
+|---|---|
+| `old` | the value an old reference: the value's test returns (the holder's in `gh`) |
+| `yh` | a young value into a young holder: the holder's test returns |
+| `rec` | a young value into an old holder of 14 slots: one-word records, 1 023 a buffer |
+| `rec2` | the same into a holder whose header says 300 slots: two-word records, 512 a buffer |
+| `rep` | young values into one old slot, repeatedly: the one-entry filter hits after the first |
+| `mark` | a young value into an old holder: the card byte stored |
+
+Every state of a form is the same machine code; only the data differ (the holders' zone is the
+lane's offset constant, the values' zone the bits or'ed into the stream's payloads). The tight loop
+is part A's: holder and value from streams of 64 Ki entries over 512 holders of 16 words, 2²⁰ stores
+a lane-run, 5 warm-up and 61 timed rounds, the lanes round-robin, the median round a run.
+
+**The hand-in alone** (`z.handin.k64`): 64 hand-ins a reading (the record's fullness test led
+there), the slot's pool holding 64 for these readings; between readings, untimed, the stop's drain
+puts the buffers back. A reading is the batch's time divided by 64 (section 4.3's caveat applies).
+
+**The sharing shape** (part s, D.3): k threads, each storing into four holders of its own (512
+bytes, one card) next to the next thread's four, so that all k card bytes lie in one or two lines
+of the card table and no two threads share a line of holders; each thread's stores visit its four
+holders in turn (the one-entry filter never hits) with random fields, old holders and young values
+(every store records or marks). Each lane-run starts the k threads together on a spinning gate and
+each thread times its own 2¹⁸ stores; 3 warm-up and 21 timed rounds; the columns are the median
+over rounds of the threads' median (and of the slowest thread). The main thread yields while they
+run. The card table is cleaned before each lane-run. Its lanes: `none`, `g-rec` (B.4's record, every
+thread handing in to the heap's one stack of full buffers), `g-rec-own` (the same code, each thread
+handing in to a stack of its own, added after the first x86-64 job to read what sharing the stack
+costs), `cc-mark`, `ck-mark` and `cu`.
+
+**The spike's stand-ins**, each said here:
+
+- *The holder's offset*: the real accessor holds `off = oop − base` already (B.2); the spike
+  computes it from the holder's address (one `sub` on the hot path that the accessor would not
+  pay).
+- *The stop's drain*: in the design the pool is refilled only by a collection; the spike's
+  record lanes run millions of records, so when the pool is empty the slot takes back the four
+  buffers it handed in (`drains` in the `ZC` lines), without touching the stack. The stack then
+  sees only the mutators' pushes, as between two stops (its list is stale and never popped in
+  these lanes).
+- *The slot count* sits in bits 32 to 47 of the spike's H0 (the real header's size field is
+  elsewhere); the `rec2` holders are 16 words whose header says 300 slots.
+- *The stack's links* are an array beside the buffers (P8.3's `Stack`), so the k threads' links
+  share lines at a hand-in; linking through the buffer's first word would not.
+
+Not modelled: the pre-write half's body (the flag is clear in every lane), the overflow flag's
+mismatch path (never taken), a collection's reading of the records, a card table's scan.
+
+### 12.2 Machines, binaries and holds
+
+| | The release machine (arm64) | The owner's Windows machine (x86-64) |
+|---|---|---|
+| Processor | Apple M4 Max, 12 performance and 4 efficiency cores | 64 logical processors, one kind of core |
+| OS, toolchain | macOS 27.2, rustc 1.99.1 | Windows, rustc 1.99.1, the repository's Windows `rustflags` (`+crt-static`, 8 MiB main stack) |
+| Commit, build | bf8e1062, from a `git archive`, each layout in a target directory of its own | the same |
+| L0 SHA-256 | `272135f10a9769ae4eecd6d8d40ab2fa2eae084c7ae939a37c3cabf4eb31ec2f` | `1d9107c12e63455cd4ad5e04000f8b42e1b162a2ab4b4a6ea4ebe3518971ec55` |
+| L1 (`-C metadata=placement-1`) SHA-256 | `138a199460126896de50b378ee5bdc9e6a144f072bc122231a1d6cb7a664722a` | `da990275d826de5241936222810d4c18cf7aec5737e3aac039352d1cea5d85ce` |
+| L1's move | 11 of 11 store loops at another offset within their 16 KiB page (`nm`) | 11 of 11 within their 4 KiB page (the linker's map files of twin builds with `/MAP`) |
+| Hold | WS-P8.3's driver: below 5 % for 60 s (found at 06:52:12 after 6.5 h of waiting in three starts of the driver, the owner's system processes and other slices' work keeping the Mac above it), floor median 3.65 %; 10 runs, each marked by its reading after (5.9 to 9.9 %, before it below 5 %), repeated once, the second try kept and marked too; 06:52:12 to 06:56:25 | WS-P9.2's driver (`xhold.py`): ProBalance off, below 1 % for 60 s, floor median 0.08 %; 10 runs, none marked; 00:33:35 to 00:35:13 |
+| Runs | `--part zs --threads 1,4,8,15`, L0 and L1 alternating, five each | `--part zs --threads 1,4,8,15,32,63`, the same |
+| Clock (`META`) | `cntvct_el0`, 1.00000 ns a unit, 41.67 ns a step | `rdtsc`, 0.31297 ns a tick, its value moving in steps of 32 (10.0 ns, section 13) |
+
+Every try on the release machine was marked by its reading after it, none by the one before, as in
+WS-P8.3's hold (section 4.5): reported, not cleared. The rows of k = 4 and 15 on x86-64 and of k = 8
+on the release machine are beside D.3's k, so that both machines have k in common. **A repeat on
+x86-64**: the same rows were read first on commit 157ba876 (00:22:24 to 00:24:01, floor 0.065 %,
+none marked), the same code without the `g-rec-own` lane: every tight-loop Δ of the two jobs agrees
+within 0.07 ns but `gr-rec` at L1 (+1.677 against +1.309), and the sharing rows at 32 and 63 threads
+vary between the runs of one job as much as between the jobs (`g-rec` at 63 threads 13 to 38 ns a
+store over the runs), at 15 threads and fewer they agree within 0.42 ns a store (the card rows at 8
+and 15 threads). Section 12 uses the second job throughout.
+
+### 12.3 The costs ADR-033 D.1 reads
+
+Medians of five runs; every Δ per run first, then the median (`zcosts.tsv` has the range of the
+runs beside each, and the sharing shape's rows). A store's figures are against the same loop
+without a barrier; a record's are the increment over the store the filter lets pass in the young
+holder's state (`g-rec` less `g-yh`), its hand-in amortised in it (1 of 1 023 one-word records, 1 of
+512 two-word ones); the hand-in's is the batch's p50 over 64. WS-Z1's script reads the TSV's rows
+by name and prices a recorded store whole: `site.recorded` less its amortised hand-in, and a
+hand-in apart.
+
+| Cost (ADR-033 D.1's terms) | arm64 L0 | arm64 L1 | x86-64 L0 | x86-64 L1 | unit |
+|---|---:|---:|---:|---:|---|
+| the loop's own store, no barrier (for scale) | 0.341 | 0.342 | 0.457 | 0.457 | ns/store |
+| a store through the site, the value not young | +0.317 | +0.326 | +0.130 | +0.131 | ns/store |
+| a store through the site, a young value into a young holder | +0.316 | +0.318 | +0.289 | +0.201 | ns/store |
+| a store through the site, recorded (one word, hand-in amortised) | +1.627 | +1.844 | +1.293 | +1.322 | ns/store |
+| a record: recorded less holder young | +1.316 | +1.522 | +1.004 | +1.121 | ns/record |
+| a record of two words (holder of more than 256 slots) | +1.548 | +1.759 | +2.448 | +2.373 | ns/record |
+| a record less its amortised hand-in (1/1 023) | +1.312 | +1.518 | +0.999 | +1.116 | ns/record |
+| a hand-in (batch p50 / 64) | 3.906 | 3.906 | 5.477 | 5.477 | ns/hand-in |
+| the thread-local's lookup: through it less context in a register | +0.107 | +0.283 | -0.015 | +0.010 | ns/record |
+| repeated stores into one old slot, one-entry filter (a store) | +1.568 | +1.783 | +0.951 | +1.041 | ns/store |
+| the same without the filter, each appends (a record) | +1.502 | +1.291 | +0.908 | +0.978 | ns/record |
+| the marking flag's test alone, clear | +0.144 | +0.019 | +0.045 | +0.044 | ns/store |
+| the combined site, flag clear, holder young | +0.350 | +0.349 | +0.255 | +0.471 | ns/store |
+| the combined site, recorded | +1.856 | +1.853 | +1.446 | +1.514 | ns/store |
+| conditional card mark, a card stored | +0.328 | +0.332 | +0.268 | +0.266 | ns/store |
+| checked card mark | +0.400 | +0.396 | +0.274 | +0.273 | ns/store |
+| unconditional card mark | +0.087 | +0.083 | +0.106 | +0.101 | ns/store |
+
+### 12.4 The tight loop
+
+#### The release machine
+
+| lane: what it is | L0 ns/store | L0 Δ | range L0 | L1 Δ | range L1 |
+|---|---:|---:|---|---:|---|
+| none: no barrier: the loop's own cost | 0.341 | +0.000 | +0.000 to +0.000 | +0.000 | +0.000 to +0.000 |
+| f-off: the marking flag's test alone, clear (B.6's pre-write half) | 0.485 | +0.144 | +0.143 to +0.146 | +0.019 | +0.015 to +0.021 |
+| g-old: filter, value first: the value not young (an old reference) | 0.657 | +0.317 | +0.305 to +0.329 | +0.326 | +0.319 to +0.332 |
+| g-yh: filter, value first: a young value into a young holder | 0.659 | +0.316 | +0.312 to +0.319 | +0.318 | +0.308 to +0.322 |
+| g-rec: filter, value first: recorded, one word, through the thread-local, one-entry filter | 1.967 | +1.627 | +1.601 to +1.636 | +1.844 | +1.817 to +1.859 |
+| g-rec2: the same, a holder of more than 256 slots: two words | 2.199 | +1.860 | +1.832 to +1.872 | +2.076 | +2.048 to +2.091 |
+| g-rep: the same, repeated stores into one old slot: the one-entry filter hits | 1.908 | +1.568 | +1.529 to +1.588 | +1.783 | +1.753 to +1.804 |
+| gh-old: filter, holder first: the value not young | 0.660 | +0.320 | +0.317 to +0.324 | +0.319 | +0.305 to +0.322 |
+| gh-yh: filter, holder first: a young holder | 0.666 | +0.327 | +0.317 to +0.337 | +0.320 | +0.318 to +0.332 |
+| gh-rec: filter, holder first: recorded | 1.969 | +1.629 | +1.606 to +1.639 | +1.847 | +1.817 to +1.857 |
+| g1-old: filter as one comparison: the value not young | 0.627 | +0.287 | +0.277 to +0.288 | +0.285 | +0.273 to +0.288 |
+| g1-yh: filter as one comparison: a young holder | 0.633 | +0.291 | +0.288 to +0.296 | +0.289 | +0.286 to +0.292 |
+| g1-rec: filter as one comparison: recorded | 1.969 | +1.629 | +1.604 to +1.638 | +1.627 | +1.611 to +1.635 |
+| gn-rec: no one-entry filter: recorded, one word | 2.159 | +1.819 | +1.781 to +1.837 | +1.615 | +1.608 to +1.828 |
+| gn-rec2: no one-entry filter: two words | 2.398 | +2.059 | +2.016 to +2.077 | +2.093 | +2.083 to +2.278 |
+| gn-rep: no one-entry filter: repeated stores into one old slot (each appends) | 2.154 | +1.814 | +1.776 to +1.830 | +1.612 | +1.599 to +1.818 |
+| gr-rec: context in a register (B.7): recorded, one word | 1.859 | +1.519 | +1.497 to +1.529 | +1.553 | +1.537 to +1.569 |
+| gr-rec2: context in a register: two words | 1.908 | +1.568 | +1.551 to +1.574 | +1.572 | +1.561 to +1.587 |
+| gr-rep: context in a register: repeated stores, the filter hits | 1.637 | +1.297 | +1.276 to +1.320 | +1.347 | +1.310 to +1.438 |
+| cc-old: conditional card mark: the value not young | 0.643 | +0.303 | +0.295 to +0.319 | +0.303 | +0.293 to +0.310 |
+| cc-yh: conditional card mark: a young holder | 0.657 | +0.317 | +0.302 to +0.320 | +0.313 | +0.309 to +0.321 |
+| cc-mark: conditional card mark: a card byte stored | 0.668 | +0.328 | +0.325 to +0.335 | +0.332 | +0.328 to +0.334 |
+| ck-mark: checked card mark: the card tested, stored only when clean | 0.740 | +0.400 | +0.394 to +0.401 | +0.396 | +0.395 to +0.399 |
+| cu: unconditional card mark, for scale | 0.428 | +0.087 | +0.085 to +0.088 | +0.083 | +0.082 to +0.086 |
+| gf-old: combined site (flag clear, filter): the value not young | 0.691 | +0.350 | +0.347 to +0.353 | +0.345 | +0.341 to +0.353 |
+| gf-yh: combined site: a young holder | 0.690 | +0.350 | +0.342 to +0.353 | +0.349 | +0.342 to +0.350 |
+| gf-rec: combined site: recorded | 2.196 | +1.856 | +1.818 to +1.870 | +1.853 | +1.831 to +1.869 |
+
+#### x86-64
+
+| lane: what it is | L0 ns/store | L0 Δ | range L0 | L1 Δ | range L1 |
+|---|---:|---:|---|---:|---|
+| none: no barrier: the loop's own cost | 0.457 | +0.000 | +0.000 to +0.000 | +0.000 | +0.000 to +0.000 |
+| f-off: the marking flag's test alone, clear (B.6's pre-write half) | 0.500 | +0.045 | +0.033 to +0.049 | +0.044 | +0.043 to +0.051 |
+| g-old: filter, value first: the value not young (an old reference) | 0.588 | +0.130 | +0.121 to +0.133 | +0.131 | +0.123 to +0.142 |
+| g-yh: filter, value first: a young value into a young holder | 0.746 | +0.289 | +0.280 to +0.290 | +0.201 | +0.188 to +0.375 |
+| g-rec: filter, value first: recorded, one word, through the thread-local, one-entry filter | 1.750 | +1.293 | +1.288 to +1.295 | +1.322 | +1.313 to +1.354 |
+| g-rec2: the same, a holder of more than 256 slots: two words | 3.194 | +2.737 | +2.444 to +2.742 | +2.727 | +1.814 to +2.760 |
+| g-rep: the same, repeated stores into one old slot: the one-entry filter hits | 1.408 | +0.951 | +0.942 to +0.968 | +1.041 | +1.032 to +1.048 |
+| gh-old: filter, holder first: the value not young | 0.583 | +0.126 | +0.115 to +0.127 | +0.128 | +0.121 to +0.130 |
+| gh-yh: filter, holder first: a young holder | 0.660 | +0.200 | +0.196 to +0.205 | +0.289 | +0.281 to +0.290 |
+| gh-rec: filter, holder first: recorded | 1.841 | +1.385 | +1.299 to +1.465 | +1.326 | +1.306 to +1.383 |
+| g1-old: filter as one comparison: the value not young | 0.711 | +0.255 | +0.238 to +0.258 | +0.255 | +0.250 to +0.256 |
+| g1-yh: filter as one comparison: a young holder | 0.712 | +0.255 | +0.242 to +0.258 | +0.255 | +0.247 to +0.262 |
+| g1-rec: filter as one comparison: recorded | 2.814 | +2.352 | +2.350 to +2.358 | +2.345 | +2.341 to +2.359 |
+| gn-rec: no one-entry filter: recorded, one word | 1.696 | +1.235 | +1.230 to +1.284 | +1.245 | +1.229 to +1.248 |
+| gn-rec2: no one-entry filter: two words | 1.945 | +1.485 | +1.477 to +1.491 | +1.483 | +1.474 to +1.492 |
+| gn-rep: no one-entry filter: repeated stores into one old slot (each appends) | 1.654 | +1.188 | +1.174 to +1.257 | +1.181 | +1.175 to +1.185 |
+| gr-rec: context in a register (B.7): recorded, one word | 1.766 | +1.309 | +1.296 to +1.331 | +1.309 | +1.294 to +1.401 |
+| gr-rec2: context in a register: two words | 2.018 | +1.554 | +1.549 to +1.568 | +1.556 | +1.541 to +1.562 |
+| gr-rep: context in a register: repeated stores, the filter hits | 1.458 | +0.995 | +0.969 to +1.031 | +0.971 | +0.951 to +0.980 |
+| cc-old: conditional card mark: the value not young | 0.598 | +0.142 | +0.139 to +0.278 | +0.138 | +0.129 to +0.139 |
+| cc-yh: conditional card mark: a young holder | 0.644 | +0.187 | +0.186 to +0.466 | +0.179 | +0.165 to +0.179 |
+| cc-mark: conditional card mark: a card byte stored | 0.723 | +0.268 | +0.262 to +0.445 | +0.266 | +0.259 to +0.275 |
+| ck-mark: checked card mark: the card tested, stored only when clean | 0.730 | +0.274 | +0.263 to +0.274 | +0.273 | +0.270 to +0.278 |
+| cu: unconditional card mark, for scale | 0.565 | +0.106 | +0.099 to +0.113 | +0.101 | +0.089 to +0.102 |
+| gf-old: combined site (flag clear, filter): the value not young | 0.642 | +0.184 | +0.172 to +0.191 | +0.289 | +0.277 to +0.296 |
+| gf-yh: combined site: a young holder | 0.714 | +0.255 | +0.248 to +0.262 | +0.471 | +0.462 to +0.473 |
+| gf-rec: combined site: recorded | 1.912 | +1.446 | +1.402 to +1.481 | +1.514 | +1.426 to +1.793 |
+
+### 12.5 The hand-in alone (ns per hand-in; batches of 64)
+
+| machine | layout | p50 | p90 | p99 | mean |
+|---|---|---:|---:|---:|---:|
+| arm64 | L0 | 3.91 | 3.91 | 5.20 | 3.88 |
+| arm64 | L1 | 3.91 | 3.91 | 4.55 | 3.80 |
+| x86-64 | L0 | 5.48 | 5.48 | 6.10 | 5.45 |
+| x86-64 | L1 | 5.48 | 5.48 | 5.48 | 5.47 |
+
+### 12.6 The sharing shape (ns per store, per thread)
+
+#### The release machine
+
+| k | form | L0 median thread | L0 Δ against `none` at k | L0 slowest thread | L1 median thread | L1 Δ |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | none | 0.353 |  | 0.353 | 0.351 |  |
+| 1 | g-rec | 1.979 | +1.627 | 1.979 | 2.216 | +1.865 |
+| 1 | g-rec-own | 1.970 | +1.618 | 1.970 | 2.191 | +1.842 |
+| 1 | cc-mark | 0.699 | +0.347 | 0.699 | 0.699 | +0.348 |
+| 1 | ck-mark | 0.737 | +0.385 | 0.737 | 0.733 | +0.382 |
+| 1 | cu | 0.435 | +0.083 | 0.435 | 0.434 | +0.084 |
+| 4 | none | 0.362 |  | 0.363 | 0.362 |  |
+| 4 | g-rec | 2.125 | +1.763 | 2.131 | 2.389 | +2.027 |
+| 4 | g-rec-own | 2.070 | +1.708 | 2.088 | 2.326 | +1.964 |
+| 4 | cc-mark | 1.051 | +0.689 | 1.105 | 1.046 | +0.684 |
+| 4 | ck-mark | 0.769 | +0.407 | 0.793 | 0.769 | +0.407 |
+| 4 | cu | 1.137 | +0.776 | 1.176 | 1.119 | +0.757 |
+| 8 | none | 0.361 |  | 0.363 | 0.362 |  |
+| 8 | g-rec | 2.255 | +1.893 | 2.359 | 2.509 | +2.147 |
+| 8 | g-rec-own | 2.092 | +1.731 | 2.229 | 2.438 | +2.077 |
+| 8 | cc-mark | 0.768 | +0.407 | 0.798 | 0.770 | +0.409 |
+| 8 | ck-mark | 0.767 | +0.406 | 0.800 | 0.767 | +0.405 |
+| 8 | cu | 0.730 | +0.369 | 0.855 | 0.717 | +0.355 |
+| 15 | none | 0.362 |  | 1.216 | 0.362 |  |
+| 15 | g-rec | 2.716 | +2.354 | 5.704 | 2.775 | +2.413 |
+| 15 | g-rec-own | 2.222 | +1.860 | 5.455 | 2.449 | +2.087 |
+| 15 | cc-mark | 0.761 | +0.399 | 2.422 | 0.761 | +0.399 |
+| 15 | ck-mark | 0.778 | +0.416 | 2.588 | 0.780 | +0.418 |
+| 15 | cu | 0.634 | +0.272 | 1.874 | 0.638 | +0.276 |
+
+#### x86-64
+
+| k | form | L0 median thread | L0 Δ against `none` at k | L0 slowest thread | L1 median thread | L1 Δ |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | none | 0.436 |  | 0.436 | 0.436 |  |
+| 1 | g-rec | 1.656 | +1.220 | 1.656 | 1.657 | +1.222 |
+| 1 | g-rec-own | 1.660 | +1.223 | 1.660 | 1.657 | +1.222 |
+| 1 | cc-mark | 0.692 | +0.255 | 0.692 | 0.691 | +0.255 |
+| 1 | ck-mark | 0.700 | +0.264 | 0.700 | 0.700 | +0.264 |
+| 1 | cu | 0.556 | +0.120 | 0.556 | 0.534 | +0.098 |
+| 4 | none | 0.438 |  | 0.444 | 0.439 |  |
+| 4 | g-rec | 1.703 | +1.265 | 1.713 | 1.703 | +1.264 |
+| 4 | g-rec-own | 1.677 | +1.238 | 1.691 | 1.677 | +1.239 |
+| 4 | cc-mark | 1.454 | +1.015 | 1.516 | 1.459 | +1.020 |
+| 4 | ck-mark | 0.711 | +0.272 | 0.746 | 0.705 | +0.266 |
+| 4 | cu | 1.459 | +1.021 | 1.492 | 1.466 | +1.028 |
+| 8 | none | 0.442 |  | 0.468 | 0.443 |  |
+| 8 | g-rec | 1.871 | +1.429 | 2.113 | 1.802 | +1.359 |
+| 8 | g-rec-own | 1.699 | +1.257 | 1.802 | 1.713 | +1.272 |
+| 8 | cc-mark | 3.788 | +3.346 | 3.873 | 3.778 | +3.335 |
+| 8 | ck-mark | 0.996 | +0.554 | 1.085 | 1.077 | +0.635 |
+| 8 | cu | 3.651 | +3.210 | 3.724 | 3.623 | +3.181 |
+| 15 | none | 0.467 |  | 0.477 | 0.472 |  |
+| 15 | g-rec | 2.246 | +1.782 | 2.594 | 2.335 | +1.829 |
+| 15 | g-rec-own | 1.810 | +1.346 | 2.104 | 1.806 | +1.333 |
+| 15 | cc-mark | 7.200 | +6.733 | 7.731 | 7.223 | +6.757 |
+| 15 | ck-mark | 1.565 | +1.100 | 1.759 | 1.272 | +0.806 |
+| 15 | cu | 7.077 | +6.601 | 7.500 | 7.052 | +6.586 |
+| 32 | none | 0.510 |  | 0.525 | 0.511 |  |
+| 32 | g-rec | 10.167 | +9.656 | 11.945 | 10.652 | +10.141 |
+| 32 | g-rec-own | 2.141 | +1.630 | 2.537 | 2.128 | +1.617 |
+| 32 | cc-mark | 16.846 | +16.336 | 17.593 | 8.726 | +8.215 |
+| 32 | ck-mark | 2.030 | +1.520 | 2.219 | 1.550 | +1.039 |
+| 32 | cu | 16.645 | +16.135 | 17.400 | 8.554 | +8.042 |
+| 63 | none | 0.521 |  | 0.984 | 0.522 |  |
+| 63 | g-rec | 29.324 | +28.802 | 35.031 | 28.581 | +28.059 |
+| 63 | g-rec-own | 2.678 | +2.156 | 4.958 | 2.548 | +2.026 |
+| 63 | cc-mark | 22.387 | +21.865 | 25.368 | 23.501 | +22.978 |
+| 63 | ck-mark | 2.809 | +2.287 | 3.451 | 3.075 | +2.553 |
+| 63 | cu | 22.174 | +21.653 | 25.241 | 23.550 | +23.027 |
+
+**What one stack of full buffers for the heap costs** (`g-rec` less `g-rec-own`, the
+same code, per run, then the median; ns per store, every store a record):
+
+| k | arm64 L0 | arm64 L1 | x86-64 L0 (runs) | x86-64 L1 (runs) |
+|---:|---:|---:|---|---|
+| 1 | +0.012 | +0.025 | +0.000 (-0.009..+0.008) | -0.002 (-0.222..+0.004) |
+| 4 | +0.054 | +0.063 | +0.027 (+0.009..+0.029) | +0.028 (+0.000..+0.034) |
+| 8 | +0.162 | +0.170 | +0.172 (+0.074..+0.215) | +0.105 (+0.046..+0.221) |
+| 15 | +0.489 | +0.356 | +0.436 (+0.150..+0.932) | +0.355 (+0.205..+0.553) |
+| 32 |  |  | +8.026 (+4.028..+9.517) | +8.496 (+3.909..+9.161) |
+| 63 |  |  | +26.579 (+11.093..+33.377) | +25.979 (+24.237..+34.365) |
+
+### 12.7 The compiled code
+
+On arm64 (`otool -tv`, L0) the store loop's 11 instructions (section 8) gain, on the hot path:
+
+| Form | Added on the hot path (arm64) |
+|---|---|
+| `g`, and `gf` after the flag's two | `sub x2,x8,x24 ; sub x9,x4,x26 ; lsr x9,x9,#43 ; cmp x9,#0 ; lsr x9,x2,#43 ; ccmp x9,#0,#4,eq ; b.ne slow` |
+| `gh` | the same seven, the holder's shift tested first: `ccmp x9,#0,#0,ne ; b.eq slow` |
+| `g1` | `sub ; sub ; lsr x9,x9,#43 ; cmp x9,x2,lsr #43 ; b.lo slow` |
+| `cc` | `g`'s seven, then on the marked path `lsr x17,x17,#9 ; strb w14,[x16,x17]` |
+| `ck` | `cc`'s, with `ldrb ; cmp ; b.eq` before the `strb` |
+| `cu` | `sub ; lsr x16,x16,#9 ; strb w14,[x15,x16]` |
+| `f-off` | `ldrb ; tbnz` |
+
+On x86-64 (`--emit asm` of the same commit for `x86_64-pc-windows-msvc`):
+
+| Form | Added on the hot path (x86-64) |
+|---|---|
+| `g` | `mov ; sub ; cmp $2^43-1 ; ja done ; mov ; sub ; cmp $2^43 ; jb done` and the call |
+| `g1` | `mov ; sub ; mov ; sub ; shr $43 ; mov ; shr $43 ; cmp ; jb slow` |
+| `cu` | `sub ; shr $9 ; movb $1,(card,off)` |
+
+**B.3's two tests compile to one branch on arm64** (LLVM joins them with `ccmp`, in the order
+written), **and to two on x86-64** (each a `cmp` against a constant and a jump, the value's first in
+`gh` too: the compiler chose the order); `g1` is one branch on both. The out-of-line path's
+thread-local is a call through the thread-local descriptor on macOS (`adrp ; add ; ldr ; blr`) and
+three loads on Windows (`_tls_index`, `%gs:88`, the module's slot), the context's fields then loaded
+from the result. In each loop the first `sub` computes the holder's offset from its address, which
+the real accessor holds already (12.1). On x86-64 the call passes its fifth argument on the stack
+and keeps two registers there across the call (the Windows ABI's four argument registers); on arm64
+all stay in registers.
+
+### 12.8 As read (no verdict)
+
+- **The filter, on a store it lets pass**: on the release machine +0.32 ns a store in both states,
+  either order, and +0.29 as one comparison (`g1`). On x86-64 +0.13 ns a store when the value is not
+  young and +0.20 to +0.29 when the holder is young; `g` and `gh` swap those two values between the
+  layouts (+0.289 and +0.200 at L0, +0.201 and +0.289 at L1), a layout effect of 0.09 ns on
+  identical code. The one comparison (`g1`) reads +0.255 in both states and layouts: on x86-64 not
+  below the two-branch form's cheaper state.
+- **A record** over the store the filter lets pass: on the release machine +1.32 (L0) and +1.52 (L1)
+  ns, of which its amortised hand-in is 0.004; without the one-entry filter +1.51 and +1.30, the
+  layouts disagreeing on which is cheaper; on x86-64 +1.00 (L0) and +1.12 (L1) ns, of which its
+  amortised hand-in is 0.005. Without the one-entry filter +0.95 and +1.04: the filter's compare
+  costs about 0.05 ns a record when it misses. On repeated stores into one old slot it saves 0.25 ns
+  a store at L0 on the release machine and costs 0.17 at L1 (`g-rep` against `gn-rep`), and on
+  x86-64 0.24 ns a store (`g-rep` +0.95 against `gn-rep` +1.19) and every buffer word but the first.
+- **Two words** (a holder of more than 256 slots): on the release machine +0.23 ns over one word at
+  either layout (`g-rec2` +1.86 and +2.08 a store), its twins +2.06 and +2.09 without the filter and
+  +1.57 with the context in a register, none scattering over its runs; on x86-64 the B.4 lane
+  `g-rec2` reads +2.74 a store (L0), its twins without the filter (`gn-rec2`) and with the context
+  in a register (`gr-rec2`) +1.49 and +1.55, the same out-of-line code but for the filter or the
+  lookup. Its runs scatter from 2.0 to 3.2 ns a store in all over both x86-64 jobs, its twins' from
+  1.94 to 2.05. Likewise `g1-rec`, the very out-of-line function of `g-rec`, reads 2.80 to 2.82 ns a
+  store in every run but the first job's first run of each layout, where it read 1.75, as `g-rec`
+  does. A placement effect of that machine is the likely reading; the cause is not established.
+- **The thread-local's lookup** (`g-rec` less `gr-rec`): on the release machine +0.11 (L0) and +0.28
+  (L1) ns a record, the call through macOS's thread-local descriptor (12.7); on x86-64 −0.015 and
+  +0.010 ns a record, nothing measurable: Windows' thread-local is three loads (12.7).
+- **A hand-in** alone, into an uncontended stack: 3.91 ns on the release machine, 5.48 ns on x86-64.
+- **The combined site** (B.6), the flag clear: on the release machine the flag alone adds +0.14 (L0)
+  and +0.02 (L1), and the combined site reads +0.35 a store passed and +1.85 to +1.86 recorded,
+  about the filter's and the flag's sum; on x86-64 the flag adds +0.04 alone and the combined site
+  reads +0.18 to +0.47 a store passed, +1.45 to +1.51 recorded; the layouts differ by up to 0.2 ns
+  on the passed states.
+- **Card marks, one thread**: on the release machine the conditional mark +0.33 ns a store marked
+  (+0.30 to +0.32 passed), the checked one +0.40, the unconditional one +0.09; on x86-64 the
+  conditional mark +0.27 ns a store marked (the filter and a byte store), the checked one +0.27, the
+  unconditional one +0.10.
+- **Card bytes on shared lines** (the sharing shape, every store marks): on the release machine the
+  conditional and unconditional marks rise from +0.35 and +0.08 at k = 1 to +0.69 and +0.78 at k = 4
+  (one cluster's cores), and read +0.41 and +0.37 at 8 and +0.40 and +0.27 at 15 (both clusters),
+  the checked mark +0.39 to +0.42 at every k; on x86-64 the conditional and unconditional marks rise
+  from +0.26 and +0.12 at k = 1 to about +1.0 at 4, +3.3 at 8, +6.7 at 15, +16 at 32 (+8 at L1) and
+  +22 at 63 ns a store; the checked mark, which stores a card once and then only loads it, from
+  +0.26 to +0.27, +0.55, +1.1, +1.5 and +2.3.
+- **Per-worker records under k threads**: on the release machine `g-rec-own` reads +1.62, +1.71,
+  +1.73 and +1.86 ns a store at k = 1, 4, 8 and 15 and `g-rec` +1.63, +1.76, +1.89 and +2.35, the
+  stack's difference +0.01, +0.05, +0.16 and +0.49 (L0); on x86-64, with a stack of each thread's
+  own (`g-rec-own`), +1.22 at k = 1 to +1.24, +1.26, +1.35, +1.63 and +2.16 ns a store at 4, 8, 15,
+  32 and 63: the records share no line. With B.4's one stack for the heap (`g-rec`) the same code
+  reads +1.27, +1.43, +1.78, +9.7 and +28.8: **the stack's difference is +0.03, +0.17, +0.44, +8.0
+  and +26.6 ns a store (L0; L1 the same within the spread)**, about 27 µs a hand-in at 63 threads.
+  Here every store records and the k threads fill their buffers in lockstep, so their hand-ins meet
+  at the stack's head; a program's records are a share of its stores (WS-Z1 counts them). This is a
+  reading of the spike's shape; whether B.4's design changes is the record's and the owner's.
+
+### 12.9 What this does and does not say
+
+**It says**, for these machines and builds: what each state of the site costs a store in a tight
+loop, against the same loop without a barrier; what a record costs over a store the filter lets
+pass, through the thread-local and with the context in a register; what a hand-in costs alone; what
+card marks cost alone and when k threads mark cards that share lines, against records that do not.
+
+**It does not say:**
+
+- **No verdict and no limit.** ADR-033 D.1 turns these costs and WS-Z1's counts into two
+  break-evens per sample; the owner decides on them (D102). Nothing here weighs a form.
+- **The interpreter is not this loop** (section 10 holds as written): its store path runs the
+  access check, the mode dispatch and `slot_ok` first, holds `off` already (this spike pays one
+  `sub` for it), and its own layout moves with every instruction; ADR-033 G.3's guard rows (Z3) read
+  what the site costs there. A Δ of a few hundredths of a nanosecond is within the layouts' reach
+  (section 5's `fi-off`; L0 against L1 here).
+- **A record's cost is the tight loop's**: the buffer and the slot stay in the first-level cache,
+  the out-of-line call's branch is always taken in `rec` and never in `yh`; a program whose records
+  are rare pays a mispredicted branch and a colder buffer on top.
+- **The hand-in is a batch's mean** (section 4.3): 64 hand-ins into an uncontended stack; under k
+  threads the stack's head and links are shared, which the `g-rec` rows of the sharing shape carry,
+  amortised over 1 023 records.
+- **The sharing shape is a worst case for cards by construction**: every store marks, and every
+  thread's card shares a line with its neighbours'. A program's stores into old holders are a share
+  of its stores (WS-Z1 counts it), and its threads' holders are rarely within a card line of each
+  other's.
+- **The release machine's k = 15 runs on both kinds of core** (12 performance, 4 efficiency): the
+  slowest thread there is an efficiency core's, so the median thread is the column to compare.
+
 ## 13. Parts A and B on x86-64 (slice WS-Z2's hold H2, 2026-11-18)
 
 WS-P8.3 left its x86-64 rows as a later step (section 9; ADR-031 O). Slice WS-Z2's job on the
