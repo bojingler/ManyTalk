@@ -2,11 +2,14 @@
 
 Status: measured 2026-11-10 on the release machine; slice WS-P8.3 (ADR-031 K row 4, E step 3, L;
 ADR-030A F.5, F.6, I.3, I.5, I.6, I.11, E.3; ADR-030 J.3, P8.3). Code: `src/` (std only);
-`analyse.py` builds the tables from the runs' output.
+`analyse.py` builds the tables from the runs' output. Extended 2026-11-18 by slice WS-Z2 (ADR-033
+D.3): zoning's rows on both machines (section 12, `analyse_z.py`, `zcosts.tsv`) and parts A and B
+on x86-64 (section 13).
 
 **This spike produces numbers and nothing else.** It sets no limit, gives no verdict and does not
 weigh a barrier against a pause; those are the owner's (ADR-031 L.2). No model: real time on a
-compiled spike. Run: `cargo run --release -- [--part a|b|all] [--qos p|e] [--rounds N] [--quick]`.
+compiled spike. Run: `cargo run --release -- [--part a|b|all|z|s|zs] [--qos p|e] [--rounds N]
+[--quick] [--threads K,K,..] [--share-rounds N]`.
 
 ## 1. Summary as read
 
@@ -524,6 +527,7 @@ QoS.
   will need, at L0 against `none`: K +0.155 ns, H +0.167 ns per store.
 - **Arm64 only.** The x86-64 rows are a later step on the owner's Windows machine (ADR-031 O), told
   a day ahead. Fence and CAS cost differently on x86-64 (general knowledge, not read here).
+  *Since 2026-11-18*: section 13 has them, read by slice WS-Z2.
 - **The marks.** 19 of the 25 kept runs are marked by the after-run reading (4.5). No run was
   dropped for it. The marked and unmarked runs were compared only on the few rows 4.5 names.
 
@@ -558,3 +562,189 @@ For a sample, the census (K row 2) will give the stores and loads per step by ho
 time per step ≈ stores × (the row's Δ per store) + loads × (the row's Δ per load), for each form,
 state by state, with the state's own shares (off, engaged-no-record, recording, translating). This
 spike supplies the ns per operation; it does not do that multiplication.
+
+## 13. Parts A and B on x86-64 (slice WS-Z2's hold H2, 2026-11-18)
+
+WS-P8.3 left its x86-64 rows as a later step (section 9; ADR-031 O). Slice WS-Z2's job on the
+owner's Windows machine read them in a second hold, H2, beside its own rows (section 12), at the
+integrator's choice. The code of parts A and B is WS-P8.3's; what changed for x86-64 is the clock
+(the time-stamp counter, section 12.2) and the unroll setting, which now reaches the Windows build.
+
+| | |
+|---|---|
+| Machine | The owner's Windows machine: x86-64, 64 logical processors, Windows; one kind of core, so no QoS rows (the `E` columns of sections 5 to 7 have no counterpart) |
+| Toolchain | rustc 1.99.1, `opt-level = 3`, `codegen-units = 1`, the repository's Windows `rustflags` (`+crt-static`, an 8 MiB main stack) and the spike's unroll setting |
+| Build | From a `git archive` of commit 157ba876 on the machine, each layout in a target directory of its own |
+| L0 | SHA-256 `3d705c0c5a2d7b57c13d599003495783bf66a5c22bf0a4f5626d53bb7bb8f8de` |
+| L1 (`-C metadata=placement-1`; the linker's map files show the 11 store loops of section 12 moved within their 4 KiB page) | SHA-256 `ffff938e88fde350ebb1cd179ca3c994bf0dc2b1a3ad1fe6c30ecdcb76b9a631` |
+| Hold | WS-P9.2's driver (`xhold.py`): ProBalance off, every reading below 1 % for 60 s, floor median 0.05 %, a settle guard a run; 10 runs (`--part all`), L0 and L1 alternating, five each, about 18.4 s a run, none marked; 00:25:05 to 00:29:09 |
+| Clock | `rdtsc`, 0.31297 ns a tick, but its value moves in steps of 32 ticks here: `timer.floor` reads 32 or 64 ticks (10.0 or 20.0 ns) in all but a few of 2 million readings a run, so a single reading resolves 10.0 ns, not 0.31 |
+
+The tables put the release machine's L0 Δ (P cores, section 5) beside x86-64's. The same caveats
+hold (section 9): the interpreter shapes do not resolve the cheap forms (on x86-64 too, `f-off`
+reads +0.663 at L0 and +0.227 at L1 in `interp-tiled`), a batch percentile is not an event's, the
+maxima are not attributed.
+
+### 13.1 tight-store
+
+| form and state | x86-64 L0 ns/op | L0 Δ | range L0 | L1 Δ | arm64 L0 Δ (5.x) | unit |
+|---|---:|---:|---|---:|---:|---|
+| none: no barrier | 0.454 | +0.000 | +0.000 to +0.000 | +0.000 | +0.000 | op |
+| h0-load: H0 loaded, no test (the interpreter's already-loaded word) | 0.462 | +0.009 | +0.008 to +0.016 | +0.010 | +0.020 | store |
+| k-l1: K: kind byte, holder L1, test passes | 0.554 | +0.101 | +0.100 to +0.111 | +0.101 | +0.155 | store |
+| k-global: K: holder global, slow path, no cycle | 1.115 | +0.661 | +0.659 to +0.678 | +0.705 | +0.863 | store |
+| k-cycle: K: holder global, cycle on, record old+new | 1.438 | +0.984 | +0.982 to +0.990 | +0.984 | +1.913 | store |
+| h-clear (vs h0-load): H: H0 bit 6 clear (loads H0) | 0.557 | +0.093 | +0.088 to +0.099 | +0.136 | +0.147 | store |
+| h-set (vs h0-load): H: bit set, slow path, no cycle | 1.226 | +0.764 | +0.748 to +0.772 | +0.762 | +0.845 | store |
+| h-cycle (vs h0-load): H: bit set, cycle on, record | 1.450 | +0.988 | +0.978 to +0.991 | +0.983 | +1.900 | store |
+| f-off: F: flag clear | 0.578 | +0.125 | +0.123 to +0.126 | +0.056 | +0.037 | store |
+| f-imm: F: flag set, slow path, old immediate (early exit) | 1.251 | +0.798 | +0.793 to +0.799 | +0.791 | +0.874 | store |
+| f-new: F: flag set, old ref, line New (filtered) | 1.381 | +0.928 | +0.877 to +0.999 | +1.012 | +0.873 | store |
+| f-rec: F: flag set, old ref, recorded | 1.525 | +1.072 | +1.069 to +1.082 | +1.118 | +3.165 | store |
+| fi-off: FI: flag clear | 0.510 | +0.055 | +0.054 to +0.057 | +0.055 | +0.027 | store |
+| fi-imm: FI: flag set, old immediate | 0.812 | +0.358 | +0.356 to +0.359 | +0.356 | +0.304 | store |
+| fi-new: FI: flag set, old ref, New line | 1.228 | +0.775 | +0.769 to +0.862 | +0.762 | +0.881 | store |
+| fi-rec: FI: flag set, recorded | 1.419 | +0.965 | +0.960 to +0.982 | +0.989 | +3.225 | store |
+| c-off: C: RELOC clear | 0.509 | +0.055 | +0.050 to +0.064 | +0.045 | +0.147 | access |
+| c-on: C: RELOC set, target not selected | 0.770 | +0.317 | +0.311 to +0.320 | +0.174 | +0.155 | access |
+| c-hit: C: selected, translated | 5.170 | +4.716 | +4.695 to +4.738 | +4.992 | +4.898 | access |
+| v-no: V: value bit, not stale | 0.539 | +0.086 | +0.085 to +0.086 | +0.086 | +0.130 | access |
+| v-hit: V: stale, translated | 4.959 | +4.505 | +4.500 to +4.705 | +4.512 | +4.771 | access |
+| auth: ADR-002 check (hit) | 0.759 | +0.306 | +0.305 to +0.306 | +0.306 | +0.294 | access |
+| fence: fence(SeqCst) per store | 3.699 | +3.245 | +3.244 to +3.246 | +3.246 | +0.323 | store |
+| cas-ar: CAS AcqRel per store | 3.884 | +3.430 | +3.429 to +3.431 | +3.431 | +1.283 | store |
+| cas-rlx: CAS Relaxed per store | 3.884 | +3.430 | +3.428 to +3.431 | +3.431 | +1.252 | store |
+
+### 13.2 tight-load
+
+| form and state | x86-64 L0 ns/op | L0 Δ | range L0 | L1 Δ | arm64 L0 Δ (5.x) | unit |
+|---|---:|---:|---|---:|---:|---|
+| none: no barrier | 0.409 | +0.000 | +0.000 to +0.000 | +0.000 | +0.000 | op |
+| c-off: C: RELOC clear | 0.440 | +0.031 | +0.018 to +0.034 | +0.032 | +0.069 | access |
+| c-on: C: RELOC set, target not selected | 0.571 | +0.162 | +0.148 to +0.172 | +0.163 | +0.139 | access |
+| c-hit: C: selected, translated | 5.517 | +5.107 | +5.094 to +6.519 | +5.206 | +4.954 | access |
+| v-no: V: value bit, not stale | 0.527 | +0.118 | +0.104 to +0.129 | +0.129 | +0.102 | access |
+| v-hit: V: stale, translated | 1.600 | +1.191 | +1.171 to +1.205 | +1.185 | +1.085 | access |
+| auth: ADR-002 check (hit) | 0.794 | +0.385 | +0.381 to +0.405 | +0.386 | +0.374 | access |
+
+### 13.3 interp-tiled
+
+| form and state | x86-64 L0 ns/op | L0 Δ | range L0 | L1 Δ | arm64 L0 Δ (5.x) | unit |
+|---|---:|---:|---|---:|---:|---|
+| none: no barrier | 0.755 | +0.000 | +0.000 to +0.000 | +0.000 | +0.000 | op |
+| h0-load: H0 loaded, no test (the interpreter's already-loaded word) | 0.737 | -0.115 | -0.195 to -0.056 | +0.028 | -0.444 | store |
+| k-l1: K: kind byte, holder L1, test passes | 0.785 | +0.188 | +0.163 to +0.196 | +0.247 | -0.417 | store |
+| k-global: K: holder global, slow path, no cycle | 0.910 | +0.954 | +0.924 to +0.987 | +0.985 | +1.158 | store |
+| k-cycle: K: holder global, cycle on, record old+new | 0.946 | +1.190 | +1.171 to +1.204 | +1.214 | +1.063 | store |
+| h-clear (vs h0-load): H: H0 bit 6 clear (loads H0) | 0.867 | +0.822 | +0.600 to +0.976 | +0.030 | +0.341 | store |
+| h-set (vs h0-load): H: bit set, slow path, no cycle | 1.045 | +1.958 | +1.730 to +2.065 | +0.900 | +2.075 | store |
+| h-cycle (vs h0-load): H: bit set, cycle on, record | 1.080 | +2.169 | +1.931 to +2.229 | +1.103 | +1.589 | store |
+| f-off: F: flag clear | 0.863 | +0.663 | +0.525 to +0.883 | +0.227 | -0.172 | store |
+| f-imm: F: flag set, slow path, old immediate (early exit) | 1.003 | +1.533 | +1.497 to +1.822 | +1.052 | +1.237 | store |
+| f-new: F: flag set, old ref, line New (filtered) | 1.035 | +1.746 | +1.697 to +2.030 | +1.252 | +1.327 | store |
+| f-rec: F: flag set, old ref, recorded | 1.082 | +2.028 | +1.969 to +2.315 | +1.325 | +0.963 | store |
+| fi-off: FI: flag clear | 0.805 | +0.304 | +0.256 to +0.368 | +0.066 | -0.199 | store |
+| fi-imm: FI: flag set, old immediate | 0.827 | +0.427 | +0.187 to +0.510 | +0.212 | -0.220 | store |
+| fi-new: FI: flag set, old ref, New line | 0.961 | +1.274 | +1.150 to +1.362 | +1.153 | +1.893 | store |
+| fi-rec: FI: flag set, recorded | 0.996 | +1.492 | +1.334 to +1.544 | +1.356 | +1.098 | store |
+| c-off: C: RELOC clear | 0.870 | +0.209 | +0.172 to +0.235 | -0.003 | +0.573 | access |
+| c-on: C: RELOC set, target not selected | 0.871 | +0.211 | +0.176 to +0.225 | +0.178 | +0.227 | access |
+| c-hit: C: selected, translated | 1.564 | +1.469 | +1.427 to +1.572 | +1.404 | +1.972 | access |
+| v-no: V: value bit, not stale | 0.768 | +0.009 | -0.066 to +0.084 | +0.139 | +0.293 | access |
+| v-hit: V: stale, translated | 1.474 | +1.300 | +1.238 to +1.337 | +1.430 | +1.965 | access |
+| auth: ADR-002 check (hit) | 0.782 | +0.049 | +0.024 to +0.068 | +0.061 | +0.163 | access |
+| fence: fence(SeqCst) per store | 0.880 | +0.780 | +0.728 to +0.788 | +0.811 | -0.536 | store |
+| cas-ar: CAS AcqRel per store | 0.902 | +0.926 | +0.868 to +0.946 | +0.957 | -0.195 | store |
+| cas-rlx: CAS Relaxed per store | 0.901 | +0.914 | +0.860 to +0.953 | +0.952 | -0.381 | store |
+
+### 13.4 interp-random
+
+| form and state | x86-64 L0 ns/op | L0 Δ | range L0 | L1 Δ | arm64 L0 Δ (5.x) | unit |
+|---|---:|---:|---|---:|---:|---|
+| none: no barrier | 5.960 | +0.000 | +0.000 to +0.000 | +0.000 | +0.000 | op |
+| h0-load: H0 loaded, no test (the interpreter's already-loaded word) | 5.981 | +0.161 | +0.072 to +0.169 | -0.317 | +0.159 | store |
+| k-l1: K: kind byte, holder L1, test passes | 6.003 | +0.273 | +0.166 to +0.327 | +0.013 | +0.257 | store |
+| k-global: K: holder global, slow path, no cycle | 6.249 | +1.747 | +1.679 to +1.924 | +1.471 | +1.245 | store |
+| k-cycle: K: holder global, cycle on, record old+new | 6.272 | +1.897 | +1.831 to +1.956 | +1.672 | +2.476 | store |
+| h-clear (vs h0-load): H: H0 bit 6 clear (loads H0) | 6.025 | +0.258 | +0.184 to +0.289 | +0.236 | +0.161 | store |
+| h-set (vs h0-load): H: bit set, slow path, no cycle | 6.223 | +1.485 | +1.437 to +1.514 | +1.847 | +0.945 | store |
+| h-cycle (vs h0-load): H: bit set, cycle on, record | 6.300 | +1.912 | +1.897 to +1.991 | +2.180 | +1.904 | store |
+| f-off: F: flag clear | 6.032 | +0.439 | +0.407 to +0.472 | -0.038 | +0.294 | store |
+| f-imm: F: flag set, slow path, old immediate (early exit) | 6.226 | +1.621 | +1.590 to +1.661 | +1.515 | +1.218 | store |
+| f-new: F: flag set, old ref, line New (filtered) | 6.238 | +1.684 | +1.644 to +1.709 | +1.561 | +1.301 | store |
+| f-rec: F: flag set, old ref, recorded | 6.316 | +2.149 | +2.145 to +2.182 | +2.041 | +1.492 | store |
+| fi-off: FI: flag clear | 6.004 | +0.256 | +0.219 to +0.344 | +0.064 | +0.189 | store |
+| fi-imm: FI: flag set, old immediate | 6.026 | +0.395 | +0.370 to +0.510 | +0.104 | -0.125 | store |
+| fi-new: FI: flag set, old ref, New line | 6.282 | +1.961 | +1.912 to +1.990 | +1.462 | +1.084 | store |
+| fi-rec: FI: flag set, recorded | 6.333 | +2.272 | +2.226 to +2.285 | +2.011 | +1.158 | store |
+| c-off: C: RELOC clear | 6.019 | +0.114 | +0.094 to +0.133 | +0.095 | +0.152 | access |
+| c-on: C: RELOC set, target not selected | 6.112 | +0.291 | +0.252 to +0.313 | +0.183 | +0.072 | access |
+| c-hit: C: selected, translated | 7.362 | +2.672 | +2.647 to +2.688 | +2.947 | +2.937 | access |
+| v-no: V: value bit, not stale | 6.023 | +0.114 | +0.098 to +0.131 | +0.092 | +0.082 | access |
+| v-hit: V: stale, translated | 7.280 | +2.523 | +2.454 to +2.667 | +2.345 | +2.359 | access |
+| auth: ADR-002 check (hit) | 6.068 | +0.204 | +0.195 to +0.216 | +0.311 | +0.358 | access |
+| fence: fence(SeqCst) per store | 6.030 | +0.426 | +0.360 to +0.811 | -0.095 | +0.103 | store |
+| cas-ar: CAS AcqRel per store | 6.232 | +1.656 | +1.609 to +1.685 | +1.297 | +0.502 | store |
+| cas-rlx: CAS Relaxed per store | 6.215 | +1.545 | +1.509 to +1.584 | +1.774 | +0.446 | store |
+
+### 13.5 Part B (ns per event; a batch row is the batch's time divided by k)
+
+| distribution | k | L0 p50 | p90 | p99 | p99.9 | max | L1 p50 | p99 | max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| timer.floor | 1 | 10.0 | 20.0 | 20.0 | 20.0 | 40931.5 | 10.0 | 20.0 | 115223.0 |
+| b1.control.k64 | 64 | 0.8 | 0.9 | 0.9 | 1.3 | 38.3 | 0.8 | 0.9 | 44.9 |
+| b1.record.k64 | 64 | 2.0 | 2.2 | 2.3 | 3.0 | 1829.9 | 2.0 | 2.3 | 1076.3 |
+| b1.record.k64.handin | 64 | 3.0 | 3.1 | 3.4 | 4.1 | 29.9 | 3.0 | 3.3 | 651.3 |
+| b1.control.k256 | 256 | 0.7 | 0.7 | 0.7 | 0.9 | 278.3 | 0.7 | 0.7 | 238.2 |
+| b1.record.k256 | 256 | 1.8 | 1.8 | 2.0 | 2.4 | 468.0 | 1.8 | 2.0 | 284.6 |
+| b1.record.k256.handin | 256 | 2.0 | 2.1 | 2.3 | 2.7 | 159.7 | 2.0 | 2.3 | 169.8 |
+| b1.handin.single | 1 | 80.1 | 80.1 | 80.1 | 90.1 | 38157.3 | 80.1 | 90.1 | 5794.0 |
+| b2.warm.e1.k32 | 32 | 1.6 | 1.6 | 1.6 | 1.9 | 264.3 | 1.6 | 1.6 | 126.1 |
+| b2.warm.e1.k1 | 1 | 20.0 | 20.0 | 20.0 | 30.0 | 1642.5 | 20.0 | 20.0 | 2593.9 |
+| b2.warm.e16.k32 | 32 | 11.0 | 11.6 | 12.2 | 13.1 | 3267.7 | 11.0 | 11.9 | 3356.0 |
+| b2.warm.e16.k1 | 1 | 30.0 | 30.0 | 30.0 | 40.1 | 44687.1 | 30.0 | 30.0 | 82564.0 |
+| b2.warm.e16.last.k32 | 32 | 4.7 | 5.0 | 5.6 | 5.9 | 2067.2 | 4.7 | 5.0 | 2058.1 |
+| b2.warm.e16.last.k1 | 1 | 20.0 | 30.0 | 30.0 | 30.0 | 17181.1 | 20.0 | 30.0 | 40050.1 |
+| b2.big.e16.k32 | 32 | 15.6 | 16.3 | 18.2 | 25.7 | 3461.1 | 15.6 | 17.8 | 3866.1 |
+| b2.big.e16.k1 | 1 | 40.1 | 50.1 | 130.2 | 200.3 | 166209.6 | 40.1 | 130.2 | 5798.7 |
+| b2.cold.e16.k32 | 32 | 26.6 | 30.4 | 41.9 | 63.5 | 5073.6 | 26.6 | 43.2 | 4563.7 |
+| b2.cold.e16.k1 | 1 | 140.2 | 240.4 | 330.5 | 420.6 | 160901.6 | 140.2 | 330.5 | 152038.3 |
+| b2.cold.e16.last.k32 | 32 | 24.1 | 28.2 | 36.9 | 64.8 | 4197.6 | 22.2 | 33.8 | 6101.7 |
+| b2.cold.e16.last.k1 | 1 | 130.2 | 210.3 | 270.4 | 370.6 | 189594.7 | 120.2 | 260.4 | 159699.8 |
+| b3.at-claim.0B | 1 | 80.1 | 90.1 | 110.2 | 110.2 | 5408.1 | 80.1 | 110.2 | 10075.1 |
+| b3.at-claim.16B | 1 | 90.1 | 90.1 | 90.1 | 100.2 | 39148.8 | 90.1 | 100.2 | 161051.9 |
+| b3.partway.16B | 1 | few |  |  |  |  | few |  |  |
+| b3.at-claim.64B | 1 | 90.1 | 90.1 | 90.1 | 100.2 | 10766.2 | 90.1 | 100.2 | 11607.4 |
+| b3.partway.64B | 1 | few |  |  |  |  | few |  |  |
+| b3.at-claim.256B | 1 | 90.1 | 100.2 | 100.2 | 120.2 | 8753.1 | 100.2 | 130.2 | 10776.2 |
+| b3.partway.256B | 1 | few |  |  |  |  | few |  |  |
+| b3.at-claim.1024B | 1 | 120.2 | 130.2 | 130.2 | 130.2 | 10706.1 | 120.2 | 190.3 | 10676.0 |
+| b3.partway.1024B | 1 | 60.1 | 70.1 | 100.2 | 140.2 | 11066.6 | few |  |  |
+| b3.at-claim.4096B | 1 | 250.4 | 250.4 | 430.6 | 440.7 | 15112.7 | 250.4 | 430.6 | 45197.9 |
+| b3.partway.4096B | 1 | 120.2 | 170.3 | 190.3 | 260.4 | 10545.8 | 130.2 | 330.5 | 232539.2 |
+| b3.at-claim.16384B | 1 | 701.1 | 711.1 | 1101.7 | 1352.0 | 206480.1 | 731.1 | 1211.8 | 203235.2 |
+| b3.partway.16384B | 1 | 550.8 | 711.1 | 791.2 | 881.3 | 56274.5 | 560.8 | 861.3 | 35934.0 |
+| b3.at-claim.65536B | 1 | 2784.2 | 2834.3 | 2864.3 | 3895.9 | 118227.5 | 2774.2 | 3174.8 | 150876.6 |
+| b3.partway.65536B | 1 | 2283.4 | 2894.3 | 3134.7 | 4827.2 | 126960.7 | 2293.4 | 3084.6 | 133580.6 |
+
+Readings per run as in section 6. F.5's empty pool on x86-64, per run: `b1.record.k64` 0 to 48,
+`b1.record.k256` 0 to 35, `b1.handin.single` 1 to 99 of 200 000 (so that row mixes at most 0.05 %
+of such events). A `partway` arrival at 1 KiB found the object copied in 34 854 to 39 981 of 40 000
+waits.
+
+**As read on x86-64, against the release machine's L0** (no verdict):
+
+- The cheap tests cost about what they cost on arm64: the kind test +0.101 (arm64 +0.155), the
+  header bit +0.102 against `none` (`h0-load` +0.009 and `h-clear` +0.093; arm64 +0.167), the
+  value bit +0.086 on stores and +0.118 on loads, the compactor's flag +0.055 and +0.031, the
+  ADR-002 check +0.306 and +0.385. The flag test reads +0.125 at L0 and +0.056 at L1, the
+  layouts' reach.
+- The recorded states cost about a third of arm64's: `f-rec` +1.072 (+3.165), `fi-rec` +0.965
+  (+3.225), `k-cycle` +0.984 (+1.913); the record's batch row reads 2.0 ns on both.
+- `fence(SeqCst)` and a compare-and-swap cost +3.2 to +3.4 ns a store, against +0.3 and +1.3 on
+  arm64 (locked instructions on x86-64).
+- The wait on a copier: 80 ns for the protocol alone (83 on arm64), 2.8 µs for 64 KiB at the claim
+  (3.5 µs on arm64).
+- ADR-030 J.3's rule between K and H (section 9) now has its figures on both machines, at L0
+  against `none`: arm64 K +0.155 and H +0.167, x86-64 K +0.101 and H +0.102 ns a store. The rule is
+  ADR-030's, parked with it (D93); it is not applied here.
