@@ -971,7 +971,8 @@ impl SharedHeap {
 
     /// The copying threads of a collection for `cause` (ADR-032 A.2, D.4, D.6): one for an image's
     /// save, whose layout the loader's relocation reproduces; the count-up's own for its scratch
-    /// copies; otherwise the heap's `HeapConfig::copy_threads` k, at least one and at most
+    /// copies; one for a copy under `HeapConfig::serial_copies` (a compaction takes the count
+    /// below, ADR-034 question 7); otherwise the heap's `HeapConfig::copy_threads` k, at least one and at most
     /// [`MAX_COPY_THREADS`], and with a break-even volume V₀
     /// (`HeapConfig::copy_break_even_words`; slice WS-R1P.4) one thread while the last copy's
     /// live words L lie below V₀ and min(k, ⌊L ÷ V₀⌋) above it — L the image's at the first
@@ -981,6 +982,12 @@ impl SharedHeap {
             Cause::Save => 1,
             Cause::CountUp(threads) => threads.clamp(1, MAX_COPY_THREADS as usize),
             Cause::Full | Cause::Requested => {
+                // ADR-034 A.8, question 7 (slice WS-RC1): where every copy runs at one thread (the
+                // reference executor with a Level 0 form), a compaction still takes the
+                // collection's threads, its layout the same at any count.
+                if self.config.serial_copies && !self.compacts(cause) {
+                    return 1;
+                }
                 let k = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
                 // D108 (measuring build `count-up-knobs`, `count_up::GcProbe`): the count in use,
                 // or the probe's step for the full collection that probes it, V₀'s rule after.
@@ -1142,6 +1149,13 @@ impl SharedHeap {
                 return;
             }
         }
+        // A copy in a compaction's place (its side tables refused, C.4) keeps one thread where
+        // copies do (ADR-034 question 7).
+        let threads = if self.config.serial_copies {
+            1
+        } else {
+            threads
+        };
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(true, Ordering::Relaxed);
         // ADR-031 I.2 (measuring build `gc-census`): the collector's own work counts nothing.

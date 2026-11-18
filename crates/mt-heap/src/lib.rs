@@ -324,6 +324,12 @@ pub struct HeapConfig {
     /// image's save and the count-up's scratch heap still copying (A.8). The threshold's bound is
     /// unchanged (C′ is WS-RC2's).
     pub compaction: Compaction,
+    /// Every copy at one thread whatever [`copy_threads`](Self::copy_threads) says, while a
+    /// compaction takes the collection's threads (ADR-034 A.8, question 7; slice WS-RC1): the
+    /// session sets it under the reference executor with a Level 0 form, where a copy's layout
+    /// reaches Level 0's decisions (ADR-032 question 2's scope as amended) and a compaction's
+    /// layout is its one-thread layout at any count. `false` by default.
+    pub serial_copies: bool,
 }
 
 impl HeapConfig {
@@ -396,6 +402,7 @@ impl Default for HeapConfig {
             copy_threads_at_live_words: COPY_THREADS_AT_LIVE_WORDS,
             copy_break_even_words: 0,
             compaction: Compaction::Never,
+            serial_copies: false,
         }
     }
 }
