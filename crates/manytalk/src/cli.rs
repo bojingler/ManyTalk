@@ -137,9 +137,10 @@ Runtime options (before or after the command; ADR-011 A):
                             macOS compact and spread set their QoS class; default
                             MANYTALK_GC_PLACEMENT, else compact with the count-up, else spread
   --gc-compact <when>       which full collections compact the heap in place instead of copying
-                            it (ADR-034 B.1; the same commands): never, or always (every full
-                            and requested one; an image's save still copies); default
-                            MANYTALK_GC_COMPACT, else never
+                            it (ADR-034 B.1; the same commands): auto, those whose copy would not
+                            fit under the ceiling, so that a live set up to about 0.98 of
+                            --heap-limit runs; never; or always (every full and requested one;
+                            an image's save still copies); default MANYTALK_GC_COMPACT, else auto
 "
 );
 
@@ -224,8 +225,8 @@ Options:
                              on a busy machine give <n>, which skips the count-up (D107);
                              from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: never (the default) or always
-                             (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-compact <when>        compact collections in place: auto (the default), never or
+                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
 ";
 
 /// Help of `manytalk run`.
@@ -257,8 +258,8 @@ Options:
                              on a busy machine give <n>, which skips the count-up (D107);
                              from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: never (the default) or always
-                             (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-compact <when>        compact collections in place: auto (the default), never or
+                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
 ";
 
 /// Help of `manytalk test`.
@@ -307,8 +308,8 @@ Options:
                              on a busy machine give <n>, which skips the count-up (D107);
                              from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: never (the default) or always
-                             (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-compact <when>        compact collections in place: auto (the default), never or
+                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -372,8 +373,8 @@ Options:
                              on a busy machine give <n>, which skips the count-up (D107);
                              from about half a GiB live, give the cores less one (D109)
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: never (the default) or always
-                             (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-compact <when>        compact collections in place: auto (the default), never or
+                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
 "
         )
     };
@@ -2184,11 +2185,14 @@ mod tests {
         );
     }
 
-    /// ADR-034 B.1 (slice WS-RC1): `--gc-compact never|always` for `run`, `test`, `serve` and
-    /// `verify --fixpoint`, before the command and after it, carried into the session's heap as
-    /// `HeapConfig::compaction`; another word, a missing value and `build` are usage errors. Under
-    /// the reference executor with a Level 0 form `always` gives a compaction the collection's
-    /// threads and keeps every copy at one thread (A.8, question 7: `HeapConfig::serial_copies`).
+    /// ADR-034 B.1 (slices WS-RC1, WS-RC2): `--gc-compact never|auto|always` for `run`, `test`,
+    /// `serve` and `verify --fixpoint`, before the command and after it, carried into the
+    /// session's heap as `HeapConfig::compaction`, `auto` without it; another word (`budget` but
+    /// in the measuring build `compact-budget`), a missing value and `build` are usage errors.
+    /// Under the reference executor with a Level 0 form `always` gives a compaction the
+    /// collection's threads and keeps every copy at one thread (A.8, question 7:
+    /// `HeapConfig::serial_copies`); `auto`, the default, keeps the start as it was there, one
+    /// thread and no count-up, its rare compactions at one thread too (WS-RC2's departure).
     #[test]
     fn the_gc_compact_setting_is_parsed_for_run_test_serve_and_verify() {
         use mt_heap::Compaction;
@@ -2215,10 +2219,25 @@ mod tests {
             }
             let never = runtime_of(&[command, &["--gc-compact", "never"]].concat());
             assert_eq!(never.heap_config().compaction, Compaction::Never);
+            let auto = runtime_of(&[command, &["--gc-compact", "auto"]].concat());
+            assert_eq!(auto.gc_compact, Some(Compaction::Auto));
             assert_eq!(runtime_of(command).gc_compact, None, "{command:?}");
+            if std::env::var_os("MANYTALK_GC_COMPACT").is_none() {
+                assert_eq!(
+                    runtime_of(command).heap_config().compaction,
+                    Compaction::Auto,
+                    "the default"
+                );
+            }
         }
-        let error = parse(&args(&["run", "--eval", "3", "--gc-compact", "auto"])).unwrap_err();
-        assert!(error.contains("never or always"), "{error}");
+        let error = parse(&args(&["run", "--eval", "3", "--gc-compact", "sometimes"])).unwrap_err();
+        assert!(error.contains("never, auto or always"), "{error}");
+        let budget = parse(&args(&["run", "--eval", "3", "--gc-compact", "budget"]));
+        assert_eq!(
+            budget.is_ok(),
+            cfg!(feature = "compact-budget"),
+            "{budget:?}"
+        );
         assert_eq!(
             parse(&args(&["run", "--eval", "3", "--gc-compact"])).unwrap_err(),
             "--gc-compact needs a value"
@@ -2248,6 +2267,9 @@ mod tests {
         );
         let parallel = config(&[&level0[..], always, &["--workers", "4"]].concat());
         assert_eq!((parallel.copy_threads, parallel.serial_copies), (8, false));
+        // `auto` (WS-RC2): the Level 0 reference start as before, every collection at one thread.
+        let auto = config(&[&level0[..], &["--gc-compact", "auto"]].concat());
+        assert_eq!((auto.copy_threads, auto.serial_copies), (1, true));
     }
 
     /// ADR-032 D.4: a count of 0 (but in the oracle's build), past the limit or no number is a

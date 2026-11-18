@@ -454,4 +454,101 @@ mod tests {
             "the runner's record"
         );
     }
+
+    /// ADR-034 B.4 (slice WS-RC2): a copy's record says `method=copy`; a compaction's says
+    /// `method=compact` with its threads, the words moved, the dense prefix, the longest chain of
+    /// waits, the rescans and its phases' times, which sum to no more than its pause; a requested
+    /// compaction's names the pages it gave back.
+    #[test]
+    fn a_compaction_is_recorded_with_its_method_moves_chain_and_phases() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 64 * 1024,
+            max_words: 1024 * 1024,
+            compaction: crate::Compaction::Always,
+            ..HeapConfig::default()
+        });
+        let class = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Pointers,
+                branch: Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let mut roots = RootSet::new();
+        let worker = heap.worker();
+        for i in 0..4000 {
+            let o = heap
+                .alloc(worker, &mut roots, AllocRequest::pointers(class, 20))
+                .unwrap();
+            if i % 3 == 0 {
+                roots.push(o);
+            }
+        }
+        let before = records().len();
+        heap.collect(&mut [&mut roots]);
+        heap.collect_compacting(&mut [&mut roots]);
+        // The log is global to the process: this heap's compactions are those whose live words
+        // are this heap's.
+        let live = (4000usize.div_ceil(3) * 22) as u64;
+        let mine: Vec<GcRecord> = records()
+            .split_off(before)
+            .into_iter()
+            .filter(|r| r.method == "compact" && r.copied_words == live)
+            .collect();
+        assert!(mine.len() >= 2, "{mine:?}");
+        for r in &mine {
+            let c = r.compact.expect("a compaction's fields");
+            assert!(c.threads >= 1);
+            assert!(c.moved_words <= r.copied_words);
+            assert!(c.dense_prefix_words <= r.copied_words);
+            assert!(c.chain >= 1);
+            let phases = c.mark_ns + c.summary_ns + c.slide_ns + c.clear_ns + c.install_ns;
+            assert!(
+                phases <= r.pause.as_nanos() as u64 + 1,
+                "{c:?} against {:?}",
+                r.pause
+            );
+            let text = line(0, r);
+            for field in [
+                " method=compact",
+                " moved_words=",
+                " dense_prefix_words=",
+                " chain=",
+                " rescans=",
+                " mark_ns=",
+                " summary_ns=",
+                " slide_ns=",
+                " clear_ns=",
+                " install_ns=",
+            ] {
+                assert!(text.contains(field), "{field}: {text}");
+            }
+        }
+        assert!(
+            mine[0].compact.is_some_and(|c| c.moved_words > 0),
+            "the first compaction moved words"
+        );
+        for r in &mine {
+            assert_eq!(
+                line(0, r).contains(" given_back_words="),
+                r.given_back_words > 0
+            );
+        }
+        let mut copy = Heap::new(HeapConfig::default());
+        let mut empty = RootSet::new();
+        let before = records().len();
+        copy.collect(&mut [&mut empty]);
+        let copies = records().split_off(before);
+        assert!(
+            copies
+                .iter()
+                .any(|r| r.method == "copy" && r.compact.is_none())
+        );
+        assert!(line(0, &copies[0]).contains(" method="));
+    }
 }

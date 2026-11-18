@@ -742,6 +742,31 @@ impl RuleCell {
     }
 }
 
+/// E.3's least lowering of the threshold's high-water mark for a give-back, 64 MiB
+/// ([`MIN_GIVE_BACK_WORDS`]); while the heap compacts, a test's heap sets its own
+/// ([`give_back_min_here`]), so that a heap of a few MiB shows C.5's give-back and B.2's return.
+fn min_give_back_words() -> usize {
+    #[cfg(test)]
+    if let Some(words) = GIVE_BACK_MIN.with(std::cell::Cell::get) {
+        return words;
+    }
+    MIN_GIVE_BACK_WORDS
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The least lowering of the high-water mark the collections this thread leads give pages
+    /// back at while the heap compacts (the tests).
+    static GIVE_BACK_MIN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets the least lowering of the threshold's high-water mark at which the compacting
+/// collections this thread leads give pages back (ADR-034 C.5; the tests), or E.3's 64 MiB.
+#[cfg(test)]
+pub(crate) fn give_back_min_here(words: Option<usize>) {
+    GIVE_BACK_MIN.with(|m| m.set(words));
+}
+
 /// The words of the side tables' pages touched over `words` heap words (ADR-034 A.3: 360 bytes
 /// per region of 16 KiB), 0 for none.
 pub(crate) fn side_table_words(words: usize) -> usize {
@@ -1315,7 +1340,7 @@ impl SharedHeap {
         shrank: bool,
     ) {
         let lowered = state.hwm.saturating_sub(index);
-        if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(MIN_GIVE_BACK_WORDS) {
+        if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(min_give_back_words()) {
             self.give_back_now(state, active, keep);
             self.give_back_now(state, idle, keep);
             state.hwm = index;

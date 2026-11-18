@@ -107,6 +107,10 @@
 #![allow(unsafe_code)]
 
 mod alloc;
+// ADR-034 B, C (slice WS-RC2): `auto`'s test, switch and return, the requested compaction, the
+// fixed heap under `always`, `budget`.
+#[cfg(test)]
+mod auto_tests;
 mod background;
 // ADR-033 B.8 (slice WS-Z0): the test that no store bypasses the store site, a never-shipped
 // feature.
@@ -699,11 +703,13 @@ impl SharedHeap {
         let first = space(config.base).ok_or(refused)?;
         let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
         // ADR-034 B.2 (slice WS-RC2): under `auto` within the copying bound, so that a heap
-        // whose threshold stays within it copies from its first collection on.
+        // whose threshold stays within it copies from its first collection on; counted with a
+        // copy's tails as the last ones, so that the floor's second term (E.2: the initial
+        // threshold) stays within the copying bound after any copy.
         let next_tails = (config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize + 1)
             .saturating_mul(space::copy_chunk_words_for(config.max_words));
         let initial = config.initial_words.min(config.copying_bound_words(
-            0,
+            next_tails,
             config.workers as usize,
             next_tails,
         ));

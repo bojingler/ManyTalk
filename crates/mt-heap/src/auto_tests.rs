@@ -1,0 +1,348 @@
+//! When the compaction runs and its memory (ADR-034 B, C; slice WS-RC2): `auto`'s test, switch
+//! and return, the requested compaction and what it gives back, `--heap-fixed` under `always`,
+//! `budget` (the measuring build `compact-budget`), ĉ per method's effect on the bound, and the
+//! longest chain of waits. `auto`'s run past half the ceiling and its load already switched are
+//! `lib.rs`' tests (`under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime`,
+//! `a_loaded_heap_takes_its_ceiling_or_fixed_heap_and_is_refused_below_its_image`).
+
+use std::sync::atomic::Ordering;
+
+use mt_core::{Branch, ClassIndex, Format, Oop};
+
+use crate::compact::longest_chain;
+use crate::gc::{give_back_min_here, side_table_words};
+use crate::rule::Method;
+use crate::{
+    AllocError, AllocRequest, ClassRecord, Compaction, Heap, HeapConfig, RootSet, RuleClock,
+};
+
+fn record() -> ClassRecord {
+    ClassRecord {
+        name_symbol: Oop::NULL,
+        class_object: Oop::NULL,
+        format: Format::Pointers,
+        branch: Branch::Identity,
+        instance_size: 0,
+        superclass: None,
+        descriptor: None,
+    }
+}
+
+fn heap_of(config: HeapConfig) -> (Heap, ClassIndex) {
+    let mut heap = Heap::new(config);
+    let class = heap.classes_mut().define(record()).unwrap();
+    (heap, class)
+}
+
+/// Allocates an object of `slots` slots, kept in `roots` when `keep`.
+fn alloc(heap: &mut Heap, class: ClassIndex, roots: &mut RootSet, slots: usize, keep: bool) {
+    let w = heap.worker();
+    let o = heap
+        .alloc(w, roots, AllocRequest::pointers(class, slots))
+        .unwrap();
+    if keep {
+        roots.push(o);
+    }
+}
+
+/// The idle semispace's and the active one's touched words, and the side tables' touched words.
+fn memory(heap: &Heap) -> (usize, usize, usize) {
+    let ([a, b], side) = heap.shared.rule.touched();
+    let active = heap.shared.active.load(Ordering::Acquire);
+    let (active, idle) = if active == 0 { (a, b) } else { (b, a) };
+    (idle, active, side_table_words(side))
+}
+
+/// ADR-034 B.2 (the switch and the return, each tested; E.2's `switch` row's shape): a heap
+/// under a 32 MiB ceiling and `auto` grows past the copying bound and **switches** once — the
+/// idle semispace given back in that pause, the bound C′, its collections compacting by the
+/// test —; its live set then drops, quiet intervals shrink E's budget (counts, E.7), the shrink
+/// gives both semispaces' pages above the new threshold and its tails back inside the pause
+/// (C.5; the test's least lowering in place of E.3's 64 MiB, which a 32 MiB heap cannot reach),
+/// the test passes, a full collection copies with E's threshold within the copying bound and the
+/// heap **returns**: the side tables given back, the copies from then on.
+#[test]
+fn auto_switches_past_the_copying_bound_and_returns_after_the_shrink() {
+    let ceiling = 1 << 22;
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        clock: RuleClock::Steps,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    give_back_min_here(Some(0));
+    let copying = heap.shared.copying_bound(0);
+    // C/2 less a TLAB's tail and half the next copy's tails: two copy chunks of 64 Ki words here.
+    assert_eq!(copying, ceiling / 2 - 2 * (1 << 16));
+    let mut roots = RootSet::new();
+    // The growth: retained objects past the copying bound.
+    while roots.len() * 102 <= copying + (1 << 16) {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    let grown = heap.stats();
+    assert_eq!(grown.compaction_switches, 1, "{grown:?}");
+    assert!(heap.shared.rule.switched());
+    assert!(
+        grown.collections > grown.compactions,
+        "it copied before the switch"
+    );
+    let (idle, _, _) = memory(&heap);
+    assert_eq!(idle, 0, "the idle semispace given back at the switch");
+    // The drop: a few survivors, then garbage over quiet intervals until the heap returns.
+    roots.truncate(16);
+    let mut garbage = 0;
+    while heap.shared.rule.switched() {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(100_000);
+        garbage += 1;
+        assert!(garbage < 2_000_000, "no return: {:?}", heap.stats());
+    }
+    let returned = heap.stats();
+    assert_eq!(returned.compaction_returns, 1, "{returned:?}");
+    assert!(
+        returned.compactions > grown.compactions,
+        "it compacted while switched"
+    );
+    assert_eq!(returned.side_table_words, 0, "the side tables given back");
+    assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
+    assert!(heap.capacity_words() <= heap.shared.copying_bound(0));
+    // From the return on the heap copies.
+    for _ in 0..200_000 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(100_000);
+    }
+    let after = heap.stats();
+    assert!(after.collections > returned.collections);
+    assert_eq!(
+        after.compactions, returned.compactions,
+        "copies after the return"
+    );
+    assert_eq!(after.compaction_switches, 1);
+    give_back_min_here(None);
+    for (i, &o) in roots.iter().enumerate() {
+        assert_eq!(heap.len(o), 100, "survivor {i}");
+    }
+}
+
+/// ADR-034 B.4, C.5 (`RuntimeDiagnostics collectGarbageCompacting`): a requested compaction
+/// under `auto` compacts whatever B.2's test says, gives the idle semispace's pages back before
+/// the side tables are touched, the active one's above the threshold and its tails and the side
+/// tables' after it, and plans no touch ahead; the next collection copies. Under `never` it is a
+/// requested copy. A heap without a ceiling compacts on request too: its reservation is its
+/// bound.
+#[test]
+fn a_requested_compaction_gives_memory_back() {
+    for compaction in [Compaction::Auto, Compaction::Always, Compaction::Never] {
+        let (mut heap, class) = heap_of(HeapConfig {
+            initial_words: 1 << 14,
+            compaction,
+            pages: true,
+            ..HeapConfig::with_ceiling(1 << 22)
+        });
+        let mut roots = RootSet::new();
+        for i in 0..40_000 {
+            alloc(&mut heap, class, &mut roots, 30, i % 8 == 0);
+        }
+        heap.collect(&mut [&mut roots]);
+        let before = heap.stats();
+        assert!(before.collections > 2);
+        heap.collect_compacting(&mut [&mut roots]);
+        let after = heap.stats();
+        assert_eq!(after.collections, before.collections + 1);
+        if compaction == Compaction::Never {
+            assert_eq!(after.compactions, before.compactions, "a copy under never");
+            continue;
+        }
+        assert_eq!(after.compactions, before.compactions + 1, "{compaction:?}");
+        let (idle, active, side) = memory(&heap);
+        assert_eq!(idle, 0, "{compaction:?}: the idle semispace given back");
+        assert_eq!(side, 0, "{compaction:?}: the side tables given back");
+        assert_eq!(after.side_table_words, 0);
+        assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
+        let keep = heap.shared.threshold_words() + 2 * crate::space::copy_chunk_words_for(1 << 22);
+        assert!(
+            active <= keep,
+            "{compaction:?}: {active} touched above {keep}"
+        );
+        // The next collection: a copy under `auto` (B.2's test passes), a compaction under
+        // `always`, which makes its side tables again.
+        heap.collect(&mut [&mut roots]);
+        let next = heap.stats();
+        match compaction {
+            Compaction::Auto => assert_eq!(next.compactions, after.compactions),
+            _ => {
+                assert_eq!(next.compactions, after.compactions + 1);
+                assert!(next.side_table_words > 0);
+            }
+        }
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.len(o), 30, "{compaction:?}: survivor {i}");
+        }
+    }
+    // No ceiling: `auto` never compacts on its own, but a request does.
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        ..HeapConfig::default()
+    });
+    let mut roots = RootSet::new();
+    for i in 0..40_000 {
+        alloc(&mut heap, class, &mut roots, 30, i % 8 == 0);
+    }
+    assert_eq!(heap.stats().compactions, 0, "auto without a ceiling copies");
+    assert_eq!(
+        heap.shared.method_for(crate::gc::Cause::Full, 1),
+        Method::Copy
+    );
+    heap.collect_compacting(&mut [&mut roots]);
+    assert_eq!(heap.stats().compactions, 1);
+}
+
+/// ADR-034 C.3 (E.1's check of `--heap-fixed` under `always`): a fixed heap of SIZE words under
+/// `always` holds SIZE and its side tables, about 1.02 SIZE — the idle semispace never touched,
+/// the side tables over the carved words alone —, where a copy holds about twice SIZE, at the same
+/// collection points; out of memory still falls at SIZE. Under `auto` the fixed heap copies (B.2:
+/// its out of memory at SIZE is the hold's meaning).
+#[test]
+fn a_fixed_heap_under_always_holds_about_1_02_times_its_size() {
+    let size = 1 << 20;
+    let run = |compaction| {
+        let (mut heap, class) = heap_of(HeapConfig {
+            compaction,
+            ..HeapConfig::fixed(size)
+        });
+        let mut roots = RootSet::new();
+        for i in 0..200_000 {
+            alloc(&mut heap, class, &mut roots, 30, i % 16 == 0);
+        }
+        let stats = heap.stats();
+        let (idle, active, side) = memory(&heap);
+        (stats, idle, active, side)
+    };
+    let (copied, copy_idle, copy_active, _) = run(Compaction::Auto);
+    let (compacted, idle, active, side) = run(Compaction::Always);
+    assert_eq!(copied.compactions, 0, "auto copies a fixed heap");
+    assert_eq!(compacted.compactions, compacted.collections);
+    assert_eq!(
+        compacted.collections, copied.collections,
+        "the same collection points"
+    );
+    assert_eq!(idle, 0, "the idle semispace never touched");
+    let chunk = crate::space::copy_chunk_words_for(2 * size);
+    assert!(active <= size + chunk, "{active} against {size}");
+    let held = (active + side) as f64 / size as f64;
+    assert!(held <= 1.03, "{held} times the fixed heap under always");
+    let copy_held = (copy_idle + copy_active) as f64 / size as f64;
+    assert!(
+        copy_held > 1.5,
+        "{copy_held} times the fixed heap under the copy"
+    );
+    // Out of memory at SIZE either way.
+    for compaction in [Compaction::Auto, Compaction::Always] {
+        let (mut heap, class) = heap_of(HeapConfig {
+            compaction,
+            ..HeapConfig::fixed(1 << 16)
+        });
+        let mut roots = RootSet::new();
+        let w = heap.worker();
+        let error = loop {
+            match heap.alloc(w, &mut roots, AllocRequest::pointers(class, 100)) {
+                Ok(o) => roots.push(o),
+                Err(e) => break e,
+            }
+        };
+        assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
+        let live = roots.len() * 102;
+        assert!(
+            live <= 1 << 16 && live + 102 > 1 << 16,
+            "{compaction:?}: {live}"
+        );
+    }
+}
+
+/// ADR-034 B.3 (the measuring build `compact-budget`): `budget`'s bound is C′ from the start and
+/// its method B.2's test: a live set past C/2 runs to C′ with no switch, the heap copying while
+/// the copy fits.
+#[cfg(feature = "compact-budget")]
+#[test]
+fn budget_is_bounded_by_c_prime_from_the_start() {
+    let ceiling = 1 << 16;
+    let (mut heap, class) = heap_of(HeapConfig {
+        compaction: Compaction::Budget,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let c_prime = heap.config().compacting_bound_words();
+    let mut roots = RootSet::new();
+    let w = heap.worker();
+    let error = loop {
+        match heap.alloc(w, &mut roots, AllocRequest::pointers(class, 100)) {
+            Ok(o) => roots.push(o),
+            Err(e) => break e,
+        }
+    };
+    assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
+    let live = roots.len() * 102;
+    assert!(
+        live <= c_prime && live + 102 > c_prime,
+        "{live} against {c_prime}"
+    );
+    let stats = heap.stats();
+    assert_eq!(stats.compaction_switches, 0, "no switch: C′ from the start");
+    assert!(
+        stats.compactions >= 1 && stats.compactions < stats.collections,
+        "{stats:?}"
+    );
+}
+
+/// ADR-034 C.2: ĉ is read per method and the rule takes the method the heap is in — a heap in
+/// the copy reads the copies' pauses even after a slow compaction, and without a reading of its
+/// method the other's.
+#[test]
+fn the_rule_reads_the_pause_per_method() {
+    use crate::rule::{Kind, Reading, Rule};
+    let live = 1 << 20;
+    let reading = |method, pause| Reading {
+        kind: Kind::Full,
+        method,
+        live,
+        carved: 100_000_000,
+        pause,
+        mutator: 1.0,
+    };
+    let mut copy_only = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
+    let mut mixed = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
+    for _ in 0..3 {
+        copy_only.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
+        mixed.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
+    }
+    // A compaction ten times slower: a heap still in the copy keeps the copies' ĉ.
+    let a = copy_only.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
+    let b = mixed.after_in(reading(Method::Compact, 1e-2), usize::MAX, Method::Copy);
+    assert_eq!(a.budget, b.budget, "the copies' ĉ");
+    // In the compaction, the compaction's ĉ: a larger budget at once.
+    let c = mixed.after_in(reading(Method::Compact, 1e-2), usize::MAX, Method::Compact);
+    assert!(c.grew && c.budget > b.budget, "{c:?} against {b:?}");
+    // No compaction read yet: the copies' ĉ stands in.
+    let mut fresh = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
+    let d = fresh.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Compact);
+    let mut copy = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
+    let e = copy.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
+    assert_eq!(d, e);
+    assert_eq!(Method::Compact.name(), "compact");
+}
+
+/// B.4's longest chain of waits (`gc-log`): one more than the longest of the regions waited for,
+/// over windows whose bounds rise.
+#[test]
+fn the_longest_chain_of_waits() {
+    let ne = [0u32; 6];
+    // None waits: chains of one.
+    assert_eq!(longest_chain(&ne, |_| (0, 0)), 1);
+    // Each waits for the one before it: a chain through all six.
+    assert_eq!(longest_chain(&ne, |j| (j.saturating_sub(1), j)), 6);
+    // Each waits for the two before it.
+    assert_eq!(longest_chain(&ne, |j| (j.saturating_sub(2), j)), 6);
+    // Two independent runs of three: 0←1←2, 3←4←5.
+    let waits = [(0, 0), (0, 1), (1, 2), (3, 3), (3, 4), (4, 5)];
+    assert_eq!(longest_chain(&ne, |j| waits[j]), 3);
+    assert_eq!(longest_chain(&[], |_| (0, 0)), 0);
+}
