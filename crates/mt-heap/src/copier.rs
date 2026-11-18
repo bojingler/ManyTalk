@@ -27,7 +27,7 @@ use crate::SharedHeap;
 use crate::census::TagCensus;
 use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
 use crate::gc::{
-    Collected, KeyState, Roots, SymbolTable, WeakPolicySource, key_state, process_weak,
+    Collected, KeyState, Roots, SymbolTable, Visit, WeakPolicySource, key_state, process_weak,
     settle_symbols,
 };
 use crate::handshake::WorkerSlot;
@@ -656,13 +656,13 @@ impl SharedHeap {
             *o = cp.fwd(*o);
         });
         for r in roots.iter_mut() {
-            r.trace(&mut |o| {
+            r.trace(Visit::Copy, &mut |o| {
                 visited += 1;
                 *o = cp.fwd(*o);
             });
         }
         for slot in lent {
-            slot.trace_lent(&mut |o| {
+            slot.trace_lent(Visit::Copy, &mut |o| {
                 visited += 1;
                 *o = cp.fwd(*o);
             });

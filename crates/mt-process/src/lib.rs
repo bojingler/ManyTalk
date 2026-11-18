@@ -108,7 +108,7 @@ use mt_core::{
     AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx,
     Oop, Pid, ScopeIdx, ServiceId,
 };
-use mt_heap::Roots;
+use mt_heap::{Roots, Visit};
 
 pub use attempt::{
     Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait,
@@ -1135,7 +1135,7 @@ impl Process {
 }
 
 impl Roots for Process {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.object);
         // The whole value stack: the slots a materialised frame's temporaries left hold `nil`,
         // which the interpreter's materialisation stores there (ADR-032 F item 1).
@@ -1187,7 +1187,7 @@ impl Roots for Process {
         if let Some(table) = &self.level0
             && !self.kind.is_shell()
         {
-            table.trace(visitor);
+            table.trace(visit, visitor);
         }
         if let ProcessState::Finished(v) = &mut self.state {
             visitor(v);
@@ -1228,6 +1228,38 @@ mod tests {
 
     fn int(v: i64) -> Oop {
         Oop::small_integer(v).unwrap()
+    }
+
+    #[test]
+    fn a_process_hands_the_same_oops_in_every_visit_of_a_compaction() {
+        // ADR-034 A.5 (slice WS-RC0): a process's roots checked against the contract by the
+        // heap's harness — the same oops in the same order in the mark and the rewrite visit, the
+        // rewrite's mapping of them in the third — and written back once; a process inside an
+        // attempt reports itself in every visit, which changes no location.
+        let r = |k: u64| Oop::from_address(0x1_0000 + 8 * k);
+        let bump = |o: Oop| {
+            if o.is_reference() {
+                Oop::from_address(o.raw() + 8)
+            } else {
+                o
+            }
+        };
+        let mut p = process();
+        p.object = r(20);
+        p.stack.extend([r(1), int(2), r(3)]);
+        method_frame(&mut p, 1, 3);
+        p.set_local(r(4), r(5));
+        p.dyn_bindings.push((r(6), int(7)));
+        p.reserved_failure = r(8);
+        p.txn = Some(AttemptId(3));
+        let records = mt_heap::check_visits(&mut p, &mut |o| bump(o))
+            .expect("a process keeps ADR-034 A.5's contract");
+        assert_eq!(records.mark, records.rewrite);
+        assert!(records.mark.count() >= 12, "{}", records.mark.count());
+        assert_eq!(p.object, r(21), "mapped once");
+        assert_eq!(&p.stack[..3], &[r(2), int(2), r(4)]);
+        assert_eq!(p.local(r(5)), Some(r(6)));
+        assert_eq!(p.reserved_failure, r(9));
     }
 
     #[test]
@@ -1292,7 +1324,7 @@ mod tests {
             AuthorityContext::new(77, RegionId(1), SubdivisionId(3)),
         );
         let mut oops = 0;
-        p.trace(&mut |_| oops += 1);
+        p.trace(Visit::Read, &mut |_| oops += 1);
         assert_eq!(oops, 1, "the Process object slot alone");
         assert_eq!((p.pid, p.steps, p.child, p.invocation), (77, 0, None, None));
         assert!(matches!(p.state, ProcessState::Runnable));
@@ -1444,7 +1476,7 @@ mod tests {
         assert_eq!(waiters.drain().count(), 1);
         // No oop lives in a wait reason, so the roots are unchanged by parking.
         let mut visited = 0;
-        p.trace(&mut |_| visited += 1);
+        p.trace(Visit::Read, &mut |_| visited += 1);
         assert_eq!(visited, 1, "the Process object only");
     }
 
@@ -1483,7 +1515,7 @@ mod tests {
         p.alloc_authorities.push(int(8));
         p.state = ProcessState::Terminated(Termination::Unhandled(int(9)));
         let mut visited = 0;
-        p.trace(&mut |_| visited += 1);
+        p.trace(Visit::Read, &mut |_| visited += 1);
         // object + 1 stack slot + 7 frame fields + 1 authority + 1 binding pair (2) + 1 local
         // pair (2) + the terminating exception.
         assert_eq!(visited, 1 + 1 + 7 + 1 + 2 + 2 + 1);
@@ -1528,11 +1560,11 @@ mod tests {
         // with the process while it is held, and nothing is visited for it otherwise.
         let mut p = process();
         let mut seen = Vec::new();
-        p.trace(&mut |o| seen.push(*o));
+        p.trace(Visit::Read, &mut |o| seen.push(*o));
         let without = seen.len();
         p.reserved_exhaustion = Oop::small_integer(42).unwrap();
         seen.clear();
-        p.trace(&mut |o| seen.push(*o));
+        p.trace(Visit::Read, &mut |o| seen.push(*o));
         assert_eq!(seen.len(), without + 1);
         assert!(seen.contains(&Oop::small_integer(42).unwrap()));
     }
@@ -1543,7 +1575,7 @@ mod tests {
         // TransactionFailure; a re-armed or emptied process holds neither.
         let mut p = process();
         let mut before = 0;
-        p.trace(&mut |_| before += 1);
+        p.trace(Visit::Read, &mut |_| before += 1);
         let checkpoint = attempt::EntryCheckpoint {
             name: int(30),
             ..Default::default()
@@ -1564,7 +1596,7 @@ mod tests {
         p.txn = Some(AttemptId(1));
         p.reserved_failure = int(32);
         let mut seen = Vec::new();
-        p.trace(&mut |o| seen.push(*o));
+        p.trace(Visit::Read, &mut |o| seen.push(*o));
         assert_eq!(seen.len(), before + 3);
         assert!([int(30), int(31), int(32)].iter().all(|o| seen.contains(o)));
         p.empty();
@@ -2106,15 +2138,15 @@ mod tests {
         // storage as a root; a footprint's key holds none; a re-armed process holds none.
         let mut p = process();
         let mut before = 0;
-        p.trace(&mut |_| before += 1);
+        p.trace(Visit::Read, &mut |_| before += 1);
         p.pending = Some(PendingKey::Storage(int(44)));
         let mut seen = Vec::new();
-        p.trace(&mut |o| seen.push(*o));
+        p.trace(Visit::Read, &mut |o| seen.push(*o));
         assert_eq!(seen.len(), before + 1);
         assert!(seen.contains(&int(44)));
         p.pending = Some(PendingKey::Footprint(mt_authority::FootprintId(2)));
         let mut count = 0;
-        p.trace(&mut |_| count += 1);
+        p.trace(Visit::Read, &mut |_| count += 1);
         assert_eq!(count, before);
         p.rearm(
             6,
@@ -2141,7 +2173,7 @@ mod tests {
         assert_eq!(ProcessKind::Logical.shell_slot(), None);
         assert_eq!(WaitReason::Level0(3).kind(), "level0");
         let mut before = 0;
-        p.trace(&mut |_| before += 1);
+        p.trace(Visit::Read, &mut |_| before += 1);
         let table = Arc::new(Level0Table::new(p.pid));
         let mut shell = Process::new(
             p.pid,
@@ -2156,7 +2188,7 @@ mod tests {
         let r = table.issue(0, Box::new(shell), |issue| issue.temps.push(int(32)));
         p.level0 = Some(Arc::clone(&table));
         let mut seen = Vec::new();
-        p.trace(&mut |o| seen.push(*o));
+        p.trace(Visit::Read, &mut |o| seen.push(*o));
         assert!(seen.contains(&int(31)) && seen.contains(&int(32)));
         // The rooted shell's own object slot (`Oop::NULL`) is visited too.
         assert_eq!(seen.len(), before + 3);

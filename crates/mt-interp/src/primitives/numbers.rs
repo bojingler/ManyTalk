@@ -3,7 +3,7 @@
 
 use mt_core::Oop;
 use mt_core::layout::well_known_classes;
-use mt_heap::{Heap, Roots};
+use mt_heap::{Heap, Roots, Visit};
 use mt_process::Process;
 
 use super::{PrimCall, PrimResult};
@@ -135,9 +135,9 @@ pub fn integer_arithmetic(
 struct BothRoots<'a>(&'a mut [&'a mut dyn Roots; 2]);
 
 impl Roots for BothRoots<'_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for r in self.0.iter_mut() {
-            r.trace(visitor);
+            r.trace(visit, visitor);
         }
     }
 }

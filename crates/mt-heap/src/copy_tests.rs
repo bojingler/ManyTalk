@@ -23,7 +23,7 @@ const COUNTS_KNOB: &str = "MT_COPY_COUNTS";
 
 /// The thread counts the tests copy at: G.4's for the release machine, 1, 4, 8 and 15, or the
 /// counts [`COUNTS_KNOB`] lists (slice WS-R1P.2: 63 and 127 on the owner's machines, G.4).
-fn counts() -> Vec<u32> {
+pub(crate) fn counts() -> Vec<u32> {
     let Ok(list) = std::env::var(COUNTS_KNOB) else {
         return vec![1, 4, 8, 15];
     };
@@ -39,9 +39,9 @@ fn counts() -> Vec<u32> {
 }
 
 /// The oracle's setting: the serial copy for every copy of the heap.
-const ORACLE: u32 = 0;
+pub(crate) const ORACLE: u32 = 0;
 
-fn config(threads: u32) -> HeapConfig {
+pub(crate) fn config(threads: u32) -> HeapConfig {
     HeapConfig {
         initial_words: 64 << 20,
         max_words: 256 << 20,
@@ -52,10 +52,10 @@ fn config(threads: u32) -> HeapConfig {
 }
 
 /// A small deterministic generator.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn next(&mut self, n: u64) -> u64 {
+    pub(crate) fn next(&mut self, n: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -63,15 +63,15 @@ impl Rng {
     }
 }
 
-struct Classes {
-    pointers: ClassIndex,
-    bytes: ClassIndex,
-    words: ClassIndex,
-    weak: ClassIndex,
-    ephemeron: ClassIndex,
+pub(crate) struct Classes {
+    pub(crate) pointers: ClassIndex,
+    pub(crate) bytes: ClassIndex,
+    pub(crate) words: ClassIndex,
+    pub(crate) weak: ClassIndex,
+    pub(crate) ephemeron: ClassIndex,
 }
 
-fn classes(heap: &Heap) -> Classes {
+pub(crate) fn classes(heap: &Heap) -> Classes {
     let define = |format, branch| {
         heap.classes_mut()
             .define(ClassRecord {
@@ -96,8 +96,8 @@ fn classes(heap: &Heap) -> Classes {
 
 /// The attempt whose chunks keep their label through the collections (closed, neither committed
 /// nor discarded), and the one discarded before the first collection.
-const KEPT: AttemptId = AttemptId(7);
-const DISCARDED: AttemptId = AttemptId(9);
+pub(crate) const KEPT: AttemptId = AttemptId(7);
+pub(crate) const DISCARDED: AttemptId = AttemptId(9);
 
 /// A wide heap: sharing (many references to a few objects, so that claims contend), cycles, wide
 /// objects (past a scan piece, past a thread's chunk at 15 threads, past the serial copy chunk),
@@ -107,14 +107,20 @@ const DISCARDED: AttemptId = AttemptId(9);
 /// referents, IDs, objects of an attempt label kept through the collections and of one discarded
 /// (references into it cleared), and garbage. Answers the heap, its roots and the IDs asked for,
 /// by the object's position in the first root.
-fn build(threads: u32, objects: usize) -> (Heap, RootSet, Vec<(usize, mt_core::ObjectId)>) {
+pub(crate) fn build(
+    threads: u32,
+    objects: usize,
+) -> (Heap, RootSet, Vec<(usize, mt_core::ObjectId)>) {
     let mut heap = Heap::new(config(threads));
     let (roots, ids) = build_into(&mut heap, objects);
     (heap, roots, ids)
 }
 
 /// [`build`] on a fresh `heap` of any configuration.
-fn build_into(heap: &mut Heap, objects: usize) -> (RootSet, Vec<(usize, mt_core::ObjectId)>) {
+pub(crate) fn build_into(
+    heap: &mut Heap,
+    objects: usize,
+) -> (RootSet, Vec<(usize, mt_core::ObjectId)>) {
     let c = classes(heap);
     let w = heap.worker();
     let mut roots = RootSet::new();
@@ -214,7 +220,7 @@ fn build_into(heap: &mut Heap, objects: usize) -> (RootSet, Vec<(usize, mt_core:
 /// The reachable graph up to isomorphism: the objects numbered by their first visit in a
 /// depth-first walk from the roots, each as its format, class, branch, length, H1 (hash and tag),
 /// contents and its slots' targets by number.
-fn fingerprint(heap: &Heap, roots: &RootSet) -> Vec<u64> {
+pub(crate) fn fingerprint(heap: &Heap, roots: &RootSet) -> Vec<u64> {
     let mut number: HashMap<u64, u64> = HashMap::new();
     let mut order = Vec::new();
     let mut stack: Vec<Oop> = roots.iter().rev().copied().collect();
@@ -261,19 +267,19 @@ fn fingerprint(heap: &Heap, roots: &RootSet) -> Vec<u64> {
 
 /// What one collection did, as the statistics count it, and where it placed the next one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Collection {
-    objects: u64,
-    words: u64,
-    weak_cleared: u64,
-    weak_strong: u64,
-    weak_values: u64,
-    ephemerons_cleared: u64,
-    discarded_cleared: u64,
-    live: u64,
-    capacity: usize,
+pub(crate) struct Collection {
+    pub(crate) objects: u64,
+    pub(crate) words: u64,
+    pub(crate) weak_cleared: u64,
+    pub(crate) weak_strong: u64,
+    pub(crate) weak_values: u64,
+    pub(crate) ephemerons_cleared: u64,
+    pub(crate) discarded_cleared: u64,
+    pub(crate) live: u64,
+    pub(crate) capacity: usize,
 }
 
-fn delta(before: &GcStats, after: &GcStats, capacity: usize) -> Collection {
+pub(crate) fn delta(before: &GcStats, after: &GcStats, capacity: usize) -> Collection {
     Collection {
         objects: after.objects_copied - before.objects_copied,
         words: after.words_copied - before.words_copied,
@@ -288,7 +294,7 @@ fn delta(before: &GcStats, after: &GcStats, capacity: usize) -> Collection {
 }
 
 /// The chunk table is a partition of the active space's carved words, sorted by start.
-fn assert_partition(heap: &Heap, what: &str) {
+pub(crate) fn assert_partition(heap: &Heap, what: &str) {
     let chunks = heap.chunks();
     assert_eq!(chunks.first().map(|c| c.start), Some(0), "{what}");
     assert!(
@@ -305,7 +311,7 @@ fn assert_partition(heap: &Heap, what: &str) {
 
 /// Every chunk's words below its top are whole objects back to back (ADR-032 A.4: a label's chunk
 /// shared by the threads, placed in blocks since slice WS-R1P.10, leaves no hole).
-fn assert_walkable(heap: &Heap, what: &str) {
+pub(crate) fn assert_walkable(heap: &Heap, what: &str) {
     let space = heap.shared.active_space();
     for c in heap.chunks() {
         let mut i = c.start;
@@ -562,7 +568,11 @@ fn workload(threads: u32) -> Vec<(usize, Collection)> {
 /// [`workload`] on a heap made as `base` says, copied by `threads` threads, `steps` interpreter
 /// steps added to the rule's clock before each allocation (ADR-032 E.7: what the reference
 /// executor adds at its quanta's ends).
-fn workload_under(base: HeapConfig, threads: u32, steps: u64) -> Vec<(usize, Collection)> {
+pub(crate) fn workload_under(
+    base: HeapConfig,
+    threads: u32,
+    steps: u64,
+) -> Vec<(usize, Collection)> {
     let mut heap = Heap::new(HeapConfig {
         copy_threads: threads,
         copy_threads_at_live_words: 0,

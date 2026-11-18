@@ -67,7 +67,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{ActorId, ErrorCategory, LeaseIdx, Oop, Tag};
-use mt_heap::Roots;
+use mt_heap::{Roots, Visit};
 pub use mt_ledger::LeaseKind;
 
 use crate::barrier::AccessFault;
@@ -2636,7 +2636,7 @@ impl AuthorityTables {
 }
 
 impl Roots for AuthorityTables {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for entry in self.regions.values_mut() {
             visitor(&mut entry.control);
         }
@@ -2833,7 +2833,7 @@ mod tests {
         t.set_region_control(b, control);
         assert_eq!(t.region_control(b), control);
         let mut visited = 0;
-        t.trace(&mut |_| visited += 1);
+        t.trace(Visit::Read, &mut |_| visited += 1);
         assert_eq!(visited, 3, "one control slot per region");
     }
 

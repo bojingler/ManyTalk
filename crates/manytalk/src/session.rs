@@ -938,6 +938,13 @@ impl Session {
         {
             heap.set_gc_stress_every(every);
         }
+        // ADR-034 E.4 (the test binary `heap-verify`; slice WS-RC0): `MANYTALK_SLIDE_ORACLE=1` has
+        // every full and requested collection compact by the layout oracle, the roots visited
+        // twice and their records compared, a third visit and the heap verifier after each.
+        #[cfg(feature = "heap-verify")]
+        if std::env::var_os("MANYTALK_SLIDE_ORACLE").is_some_and(|v| v == "1") {
+            mt_heap::slide_oracle::set_slide_oracle_always(true);
+        }
         let net = Arc::new(NetPool::default());
         let host = |values: &Arc<Values>| {
             CliHost::with_pool(

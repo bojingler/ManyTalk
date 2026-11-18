@@ -4026,12 +4026,12 @@ impl Scheduler {
 
     /// Visits every oop of every process the scheduler holds (the running one is the
     /// worker's root).
-    pub fn trace_roots(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+    pub fn trace_roots(&self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for pid in self.pids() {
             if let Some(slot) = self.slot(pid)
                 && let Some(process) = lock(&slot.process).as_deref_mut()
             {
-                mt_heap::Roots::trace(process, visitor);
+                mt_heap::Roots::trace(process, visit, visitor);
             }
         }
     }
@@ -5219,7 +5219,7 @@ mod tests {
             Some(false)
         );
         let mut visited = 0;
-        sched.trace_roots(&mut |_| visited += 1);
+        sched.trace_roots(mt_heap::Visit::Read, &mut |_| visited += 1);
         assert_eq!(visited, 2, "the Process object of each parked process");
         assert!(format!("{sched:?}").contains("Reference"));
     }
