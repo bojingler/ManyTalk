@@ -765,3 +765,65 @@ fn a_refused_round_gives_its_from_space_back() {
         "copies after it"
     );
 }
+
+/// WS-RC2b (WS-P10.1's smoke of the switch row: switched once, then compacting to the end, never
+/// returning): at a realistic ceiling, 384 MiB, with E.3's 64 MiB as shipped, a live set grown past
+/// the copying bound switches; after it drops, the threshold falls by far more than a quarter of
+/// its high-water mark and 64 MiB — the live words fell, the budget did not shrink (the library's
+/// clock reads none) —, the pause that placed it gives the active semispace's pages above the new
+/// threshold and its tails back (C.5, E.3's trigger read on the threshold), B.2's test passes, a
+/// full collection copies within the copying bound and the heap returns; then it copies on, no
+/// second switch and no compaction (no oscillation).
+#[test]
+fn after_a_realistic_drop_the_heap_returns_with_e3s_64_mib() {
+    let ceiling = 384 << 17;
+    let (mut heap, class) = heap_of(HeapConfig::with_ceiling(ceiling));
+    let copying = heap.shared.copying_bound(0, 0);
+    let mut roots = RootSet::new();
+    while roots.len() * 10_002 <= copying + (1 << 20) {
+        alloc(&mut heap, class, &mut roots, 10_000, true);
+    }
+    // The collection after the growth compacts (B.2's test fails at the switched heap's carve).
+    heap.collect(&mut [&mut roots]);
+    let grown = heap.stats();
+    assert_eq!(grown.compaction_switches, 1, "{grown:?}");
+    assert!(grown.compactions >= 1);
+    assert!(heap.shared.rule.switched());
+    // The drop: the live set to four objects, then garbage until the heap returns.
+    roots.truncate(4);
+    let dropped = heap.stats().collections;
+    while heap.shared.rule.switched() {
+        alloc(&mut heap, class, &mut roots, 10_000, false);
+        assert!(
+            heap.stats().collections < dropped + 12,
+            "no return after the drop: {:?}, marks {:?}",
+            heap.stats(),
+            heap.shared.rule.touched()
+        );
+    }
+    let returned = heap.stats();
+    assert_eq!(returned.compaction_returns, 1, "{returned:?}");
+    assert_eq!(returned.side_table_words, 0, "the side tables given back");
+    // No oscillation: ten collections more, every one a copy, no second switch.
+    while heap.stats().collections < returned.collections + 10 {
+        alloc(&mut heap, class, &mut roots, 10_000, false);
+    }
+    let after = heap.stats();
+    assert_eq!(
+        after.compactions, returned.compactions,
+        "copies after the return"
+    );
+    assert_eq!(
+        (after.compaction_switches, after.compaction_returns),
+        (1, 1)
+    );
+    assert!(!heap.shared.rule.switched());
+    let (idle, active, side) = memory(&heap);
+    assert!(
+        idle + active + side <= ceiling,
+        "{idle} + {active} + {side} against {ceiling}"
+    );
+    for (i, &o) in roots.iter().enumerate() {
+        assert_eq!(heap.len(o), 10_000, "survivor {i}");
+    }
+}

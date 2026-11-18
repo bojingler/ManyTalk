@@ -97,6 +97,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   bound, the released workers' TLAB refills taking the room before the request was carved: the
   request is now carved inside the round it led, before the workers are released (ADR-032 E.8 as
   amended; slice WS-RC2, found by the review of ADR-034's build). At one worker nothing changes.
+- Under `--gc-compact auto` a heap whose live set dropped after it had switched to compacting could
+  compact to its end, never returning to the copy: the give-back that lets B.2's test pass again
+  waited for E's budget to shrink, which a budget at E's 2.5 % never does while the live words alone
+  fell. The give-back inside the pause now follows the threshold's fall by a quarter and 64 MiB,
+  whatever lowered it, and the heap returns (ADR-034 C.5, ADR-032 E.3 as amended; slice WS-RC2b,
+  found by WS-P10.1's smoke of the switch row).
 
 ## [0.4.0] - 2026-11-17
 

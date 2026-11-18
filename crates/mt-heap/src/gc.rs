@@ -1271,7 +1271,7 @@ impl SharedHeap {
         } else if refused {
             state.hwm = state.hwm.max(index);
         } else if compacting_mode {
-            self.plan_compacting_pages(&mut state, &r, active, idle, index, keep, decision.shrank);
+            self.plan_compacting_pages(&mut state, &r, active, idle, index, keep);
         } else if self.config.pages {
             self.plan_pages(
                 &mut state,
@@ -1395,14 +1395,21 @@ impl SharedHeap {
     }
 
     /// The pages of a collection while the heap compacts (ADR-034 C.5; slice WS-RC2): no touch
-    /// ahead of the idle semispace; after a shrink that lowers the threshold's high-water mark by
-    /// a quarter and 64 MiB (E.3's trigger) both semispaces' pages above the new threshold and its
-    /// tails given back inside the pause — mutators carve the active semispace between rounds, so
-    /// E.3's background give-back, whose argument needs a semispace no view lends, does not apply
-    /// to it —; the active semispace's given-back pages below them taken back between rounds; and
-    /// after a compaction the side tables touched ahead between rounds up to the threshold's
-    /// index, their first touch paid in the first compaction.
-    #[allow(clippy::too_many_arguments)]
+    /// ahead of the idle semispace; where the threshold's index falls below its high-water mark
+    /// by a quarter of it and 64 MiB (E.3's trigger), both semispaces' pages above the new
+    /// threshold and its tails given back inside the pause — mutators carve the active semispace
+    /// between rounds, so E.3's background give-back, whose argument needs a semispace no view
+    /// lends, does not apply to it —; the active semispace's given-back pages below them taken
+    /// back between rounds; and after a compaction the side tables touched ahead between rounds up
+    /// to the threshold's index, their first touch paid in the first compaction.
+    ///
+    /// **The trigger reads the threshold's fall, whatever lowered it** (slice WS-RC2b): the
+    /// budget's shrink after E.3's quiet intervals, or the live words' fall under a budget that
+    /// did not shrink — the case of WS-P10.1's smoke, the live set dropped under a budget at E's
+    /// 2.5 % that never reads quiet. Keyed on the budget's shrink, as WS-RC2 built it, the trigger
+    /// never fired there, the active semispace's touched mark stayed at C′, B.2's test, which reads
+    /// it, failed at every collection, and the heap never returned. E.3's numbers are unchanged;
+    /// while the heap copies, ADR-032's plan keeps its trigger on the budget's shrink.
     fn plan_compacting_pages(
         &self,
         state: &mut RuleState,
@@ -1411,10 +1418,9 @@ impl SharedHeap {
         idle: usize,
         index: usize,
         keep: usize,
-        shrank: bool,
     ) {
         let lowered = state.hwm.saturating_sub(index);
-        if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(min_give_back_words()) {
+        if lowered >= (state.hwm / GIVE_BACK_SHARE).max(min_give_back_words()) {
             self.give_back_now(state, active, keep);
             self.give_back_now(state, idle, keep);
             state.hwm = index;
