@@ -101,7 +101,8 @@ pub fn set_slide_oracle_always(on: bool) {
 /// [`set_slide_oracle_always`]; never a save's or the count-up's.
 pub(crate) fn compacts(cause: Cause) -> bool {
     let asked = NEXT.with(|next| next.replace(false)) || HERE.with(Cell::get);
-    matches!(cause, Cause::Full | Cause::Requested) && (asked || ALWAYS.load(Ordering::Acquire))
+    matches!(cause, Cause::Full | Cause::Requested | Cause::Compacting)
+        && (asked || ALWAYS.load(Ordering::Acquire))
 }
 
 /// A seeded defect of the oracle's own visitors and slide (ADR-034 E.4; the tests), each of which a
@@ -906,8 +907,22 @@ impl SharedHeap {
         }
         census.end();
         let pause = started.elapsed();
-        let target = self.rule_after_compaction(cause, top, live, started, pause);
-        self.place_threshold(target, 0);
+        let placed = self.rule_after(crate::gc::Readings {
+            cause,
+            method: crate::rule::Method::Compact,
+            request: 0,
+            from_i: self.active.load(Ordering::Acquire),
+            carved_to: top,
+            live,
+            top: live,
+            started,
+            pause,
+            #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+            labelled: 0,
+            side: None,
+        });
+        let target = placed.capacity;
+        self.place_threshold(target, 0, placed.bound);
         self.live.store(live, Ordering::Release);
         {
             let mut stats = lock(&self.stats);

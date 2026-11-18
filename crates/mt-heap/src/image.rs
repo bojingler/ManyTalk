@@ -211,7 +211,7 @@ impl Heap {
         }
         let mut out = None;
         let mut target = Some(&mut out);
-        while !self.lead(roots, RoundKind::Collect, Cause::Save, |heap, roots| {
+        while !self.lead(roots, RoundKind::Collect, Cause::Save, 0, |heap, roots| {
             if let Some(slot) = target.take() {
                 *slot = Some(heap.write_image(roots, meta));
             }
@@ -595,8 +595,29 @@ impl Heap {
         // ADR-032 C.3: the image's live words, exactly, and the copy's chunk tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         // ADR-032 E.5, E.8: today's threshold after the load, at most the bound; a fixed heap is
-        // the logical threshold from the start. The bound must leave the image room.
-        let bound = shared.config.bound_words();
+        // the logical threshold from the start. The bound must leave the image room. ADR-034 B.1,
+        // B.2, C.3 (the review's m6; slice WS-RC2): under a ceiling the bound is `never`'s C/2,
+        // C′ under `always` and `budget`, and under `auto` the copying bound — or C′ already
+        // switched, for an image at or past the copying bound, whose first full collection then
+        // compacts by B.2's test —, so that a ceiling under a compacting setting is refused only
+        // below the image and its side tables, about 1.02 times the image.
+        let config = &shared.config;
+        let compacting = shared.compacting_bound();
+        let (bound, switched) = if config.fixed_words.is_some()
+            || config.ceiling_words.is_none()
+            || config.compaction == crate::Compaction::Never
+        {
+            (config.bound_words(), false)
+        } else if config.compaction.bound_is_compacting() {
+            (compacting, false)
+        } else {
+            let copying = shared.copying_bound(top.saturating_sub(live));
+            if top >= copying {
+                (compacting, true)
+            } else {
+                (copying, false)
+            }
+        };
         if shared.config.held() && top >= bound {
             return Err(below(&shared.config, top).expect("a held heap"));
         }
@@ -610,7 +631,7 @@ impl Heap {
         let capacity = crate::nursery::budget(0).map_or(capacity, |budget| {
             live.saturating_add(budget.min(bound.saturating_sub(live)))
         });
-        shared.place_threshold(capacity, top.saturating_sub(live));
+        shared.place_threshold(capacity, top.saturating_sub(live), bound);
         shared.live.store(live, Ordering::Release);
         shared.rule.loaded(
             &shared.config,
@@ -618,6 +639,7 @@ impl Heap {
             live,
             top,
             shared.active.load(Ordering::Acquire),
+            switched,
         );
         let mut heap = shared.attach(WorkerId(0));
         heap.state = WorkerState::restore(streams[0]);
@@ -631,7 +653,8 @@ impl Heap {
 
 /// The usage error of a ceiling or a fixed heap that leaves an image of `words` words no room
 /// (ADR-031 J.2, ADR-032 E.8), in the option's unit: a ceiling counts both semispaces, so the image
-/// needs twice its words there; `None` for a heap with neither.
+/// needs twice its words there under `never`, and under every other setting its words and their
+/// side tables (ADR-034 C.3: about 1.02 times them); `None` for a heap with neither.
 fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
     let bytes = |words: usize| (words as u64).saturating_mul(8);
     match (config.fixed_words, config.ceiling_words) {
@@ -642,7 +665,11 @@ fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
         }),
         (None, Some(ceiling)) => Some(ImageError::BelowHeapLimit {
             limit_bytes: bytes(ceiling),
-            image_bytes: bytes(words).saturating_mul(2),
+            image_bytes: if config.compaction == crate::Compaction::Never {
+                bytes(words).saturating_mul(2)
+            } else {
+                bytes(words.saturating_add(crate::gc::side_table_words(words)))
+            },
             fixed: false,
         }),
         (None, None) => None,

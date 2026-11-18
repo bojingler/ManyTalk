@@ -78,10 +78,11 @@ use mt_core::{Branch, Format, Header0, Oop};
 use crate::SharedHeap;
 use crate::census::{FIRST_CENSUSED_TAG, TagCensus};
 use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
-use crate::gc::{Cause, KeyState, Roots, SymbolTable, Visit, WeakPolicySource};
+use crate::gc::{Cause, KeyState, Readings, Roots, SymbolTable, Visit, WeakPolicySource};
 use crate::gc_par::Helpable;
 use crate::handshake::{Backoff, WorkerSlot};
 use crate::roots::{RootRecord, TEST_BUILD};
+use crate::rule::Method;
 use crate::space::{Chunk, Space, View};
 use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
@@ -124,26 +125,40 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Which full collections compact (ADR-034 B.1; `--gc-compact`, `MANYTALK_GC_COMPACT`): the
-/// heap's [`crate::HeapConfig::compaction`].
+/// heap's [`crate::HeapConfig::compaction`]. C is the ceiling, C′ the ceiling less the side tables
+/// ([`compacting_bound_words`], C.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Compaction {
-    /// None: every collection copies (today's heap, the threshold's bound C/2). The default until
-    /// slice WS-RC2 brings `auto`.
-    #[default]
+    /// None: every collection copies (the heap before ADR-034, the threshold's bound C/2);
+    /// `RuntimeDiagnostics collectGarbageCompacting` copies too (B.4).
     Never,
-    /// Every full collection compacts, requested ones included; an image's save and the
-    /// count-up's scratch heap copy (A.8), and where the side tables are refused the collection
-    /// copies (C.4).
+    /// Those whose copy fails B.2's test, at each full collection's start in touched pages (the
+    /// default since slice WS-RC2): the threshold's bound the copying bound while the heap copies,
+    /// C′ from a switch until a full collection copies with E's threshold within the copying bound
+    /// (B.2). A heap without a ceiling, or held by `--heap-fixed`, always copies.
+    #[default]
+    Auto,
+    /// Every full collection, requested ones included; an image's save and the count-up's scratch
+    /// heap copy (A.8), and where the side tables are refused the collection copies where B.2's
+    /// test passes (C.4). The bound C′.
     Always,
+    /// Those whose copy fails B.2's test, under the bound C′ from the start (B.3: fewer and longer
+    /// pauses where `auto` collects more often below C/2, decided on E.1's tight grid). The
+    /// measuring build `compact-budget` alone (never shipped).
+    #[cfg(feature = "compact-budget")]
+    Budget,
 }
 
 impl Compaction {
-    /// The setting a word names (`never`, `always`), as `--gc-compact` and `MANYTALK_GC_COMPACT`
-    /// spell it.
+    /// The setting a word names (`never`, `auto`, `always`, and `budget` in the measuring build
+    /// `compact-budget`), as `--gc-compact` and `MANYTALK_GC_COMPACT` spell it.
     pub fn parse(word: &str) -> Option<Compaction> {
         match word.trim() {
             "never" => Some(Compaction::Never),
+            "auto" => Some(Compaction::Auto),
             "always" => Some(Compaction::Always),
+            #[cfg(feature = "compact-budget")]
+            "budget" => Some(Compaction::Budget),
             _ => None,
         }
     }
@@ -152,9 +167,41 @@ impl Compaction {
     pub fn name(self) -> &'static str {
         match self {
             Compaction::Never => "never",
+            Compaction::Auto => "auto",
             Compaction::Always => "always",
+            #[cfg(feature = "compact-budget")]
+            Compaction::Budget => "budget",
         }
     }
+
+    /// Whether the threshold's bound is C′ from the start (`always`, `budget`; B.1's table).
+    pub(crate) fn bound_is_compacting(self) -> bool {
+        match self {
+            Compaction::Never | Compaction::Auto => false,
+            Compaction::Always => true,
+            #[cfg(feature = "compact-budget")]
+            Compaction::Budget => true,
+        }
+    }
+
+    /// Whether B.2's test chooses the method at each full collection's start (`auto`, `budget`).
+    pub(crate) fn tests_the_copy(self) -> bool {
+        match self {
+            Compaction::Never | Compaction::Always => false,
+            Compaction::Auto => true,
+            #[cfg(feature = "compact-budget")]
+            Compaction::Budget => true,
+        }
+    }
+}
+
+/// C′ in words for a ceiling of `ceiling` words (ADR-034 C.1): C × 16 384 ÷ 16 744, about 0.978 C
+/// — the threshold and its side tables (A.3's 360 bytes per region of 16 KiB) within the ceiling,
+/// counted in the ceiling's unit, the heap's memory.
+pub fn compacting_bound_words(ceiling: usize) -> usize {
+    let per_region = (REGION_WORDS * 8) as u128;
+    let with_tables = per_region + (REGION_BLOCKS * 10 + size_of::<Region>()) as u128;
+    usize::try_from(ceiling as u128 * per_region / with_tables).unwrap_or(usize::MAX)
 }
 
 /// Runs `f`, the part of a compaction that `who` runs, and **aborts the process when it panics**
@@ -387,6 +434,52 @@ impl SideTables {
             regions: try_zeroed(regions)?,
             words,
         })
+    }
+
+    /// The heap words the tables cover.
+    pub(crate) fn words(&self) -> usize {
+        self.words
+    }
+
+    /// Touches the pages of the tables' share of the heap words `from..to` for writing without
+    /// changing a value (ADR-034 C.5: the work between rounds touches them ahead as the carved
+    /// range grows; ADR-032 F item 3's compare-and-swap of a word with its own value, a word a
+    /// 4 KiB page of each table). Between compactions every value here is zero but the block
+    /// offsets' and the records' sums, which a compare-and-swap with its own value keeps.
+    pub(crate) fn touch(&self, from: usize, to: usize) {
+        const PAGE: usize = 4096;
+        let to = to.min(self.words);
+        if from >= to {
+            return;
+        }
+        let (b0, b1) = (
+            from / BLOCK_WORDS,
+            to.div_ceil(BLOCK_WORDS).min(self.bits.len()),
+        );
+        for word in self.bits[b0..b1].iter().step_by(PAGE / 8) {
+            let v = word.load(Ordering::Relaxed);
+            let _ = word.compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
+        }
+        for word in self.offsets[b0..b1.min(self.offsets.len())]
+            .iter()
+            .step_by(PAGE / 2)
+        {
+            let v = word.load(Ordering::Relaxed);
+            let _ = word.compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
+        }
+        let (r0, r1) = (
+            from / REGION_WORDS,
+            to.div_ceil(REGION_WORDS).min(self.regions.len()),
+        );
+        for region in self.regions[r0..r1]
+            .iter()
+            .step_by(PAGE / size_of::<Region>())
+        {
+            let v = region.dest.load(Ordering::Relaxed);
+            let _ = region
+                .dest
+                .compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
+        }
     }
 
     /// The bytes the tables reserve (A.3: about 2.2 % of the covered words; the tests).
@@ -1381,6 +1474,9 @@ struct Leader<'j, 'a> {
     symbols_dropped: u64,
     weak_cleared: u64,
     rescans: u64,
+    /// The longest chain of waits among the slides, in regions (measuring build `gc-log`; B.4).
+    #[cfg(feature = "gc-log")]
+    chain: usize,
 }
 
 impl Leader<'_, '_> {
@@ -1734,9 +1830,53 @@ impl Leader<'_, '_> {
         } else {
             self.lane.work.extend(ready.into_iter().rev());
         }
+        // B.4 (measuring build `gc-log`): the longest chain of waits, read from the plan.
+        #[cfg(feature = "gc-log")]
+        {
+            self.chain = longest_chain(&ne, |j| {
+                let region = &side.regions[ne[j] as usize];
+                (
+                    region.wait_from.load(Ordering::Relaxed) as usize,
+                    region.wait_to.load(Ordering::Relaxed) as usize,
+                )
+            });
+        }
         let _ = job.ne.set(ne.into_boxed_slice());
         live
     }
+}
+
+/// The longest chain of waits among the slides of the regions `ne` (ADR-034 A.4, B.4's `gc-log`
+/// field, E.2's `compact` row), in regions: a region's chain is one more than the longest of the
+/// regions it waits for, `waits(j)` the range `from..to` of positions it waits for. Both bounds
+/// rise with `j` (A.4's two pointers), so a window's maximum by a monotone deque, in linear time.
+#[cfg(any(test, feature = "gc-log"))]
+pub(crate) fn longest_chain(ne: &[u32], waits: impl Fn(usize) -> (usize, usize)) -> usize {
+    let mut chain = vec![0usize; ne.len()];
+    let mut window: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut pushed = 0;
+    let mut longest = 0;
+    for j in 0..ne.len() {
+        let (from, to) = waits(j);
+        while pushed < to {
+            while window.back().is_some_and(|&k| chain[k] <= chain[pushed]) {
+                window.pop_back();
+            }
+            window.push_back(pushed);
+            pushed += 1;
+        }
+        while window.front().is_some_and(|&k| k < from) {
+            window.pop_front();
+        }
+        let before = if from < to {
+            window.front().map_or(0, |&k| chain[k])
+        } else {
+            0
+        };
+        chain[j] = before + 1;
+        longest = longest.max(chain[j]);
+    }
+    longest
 }
 
 /// The regions that hold an object, ascending, as A.4's two sweeps read and write them
@@ -1868,15 +2008,41 @@ struct Slid {
     dense_prefix_words: usize,
     /// The regions that held an object, every one of which slid.
     holding: usize,
+    /// The ends of the mark, the summary, the slide and the clear (measuring build `gc-log`).
+    #[cfg(feature = "gc-log")]
+    phases: [Instant; 4],
 }
 
 impl SharedHeap {
-    /// Whether a collection for `cause` compacts (ADR-034 B.1; [`crate::HeapConfig::compaction`]): every
-    /// full and requested one under `always`; an image's save and the count-up's copies never
-    /// (A.8).
+    /// Whether a collection for `cause` compacts whatever B.2's test finds (ADR-034 B.1, B.4;
+    /// [`crate::HeapConfig::compaction`]): every full and requested one under `always`, a requested
+    /// compaction under every setting but `never`; an image's save and the count-up's copies never
+    /// (A.8). The thread count reads it before the round opens (question 7): under `auto` a
+    /// collection the test sends to the compaction takes the copy's count.
     pub(crate) fn compacts(&self, cause: Cause) -> bool {
-        self.config.compaction == Compaction::Always
-            && matches!(cause, Cause::Full | Cause::Requested)
+        match cause {
+            Cause::Full | Cause::Requested => self.config.compaction == Compaction::Always,
+            Cause::Compacting => self.config.compaction != Compaction::Never,
+            Cause::Save | Cause::CountUp(_) => false,
+        }
+    }
+
+    /// Gives the side tables' pages back (ADR-034 C.5: on `auto`'s return to the copy, B.4: after
+    /// a requested compaction): the tables freed — their allocations are the reservation's share
+    /// of zeroed words, which the next compaction makes again, paying their first touch once
+    /// more. Inside a collection's pause, the work between rounds cancelled and joined, so that no
+    /// step holds them.
+    pub(crate) fn drop_side_tables(&self) {
+        *lock(&self.rule.compactor.side) = None;
+        lock(&self.stats).side_table_words = 0;
+    }
+
+    /// The side tables refused at a compaction's start (C.4): the collection copies — under
+    /// `always` where B.2's test passes, otherwise within its reservation — and under `auto` the
+    /// bound goes back to the copying bound, so that a request past it is out of memory as it
+    /// was before the compaction (B.2).
+    pub(crate) fn side_tables_refused(&self) {
+        self.rule.unswitch();
     }
 
     /// One compacting collection with `threads` threads, the leader included (see the module
@@ -1889,6 +2055,7 @@ impl SharedHeap {
         lent: &[&WorkerSlot],
         cause: Cause,
         threads: usize,
+        request: usize,
     ) -> bool {
         let started = Instant::now();
         let active = &self.spaces[self.active.load(Ordering::Acquire)];
@@ -1914,13 +2081,21 @@ impl SharedHeap {
         let side = held.as_ref().expect("the side tables were made");
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_begins();
-        or_abort("leader", || {
-            self.compact(active, top, side, roots, lent, cause, threads, started);
+        let drop_side = or_abort("leader", || {
+            self.compact(
+                active, top, side, roots, lent, cause, threads, request, started,
+            )
         });
+        drop(held);
+        // C.5, B.4: the side tables given back after a requested compaction.
+        if drop_side {
+            self.drop_side_tables();
+        }
         true
     }
 
-    /// [`SharedHeap::collect_world_by_compaction`]'s body, under [`or_abort`].
+    /// [`SharedHeap::collect_world_by_compaction`]'s body, under [`or_abort`]; `true` when the
+    /// side tables are to be given back after it (a requested compaction, B.4).
     #[allow(clippy::too_many_arguments)]
     fn compact(
         &self,
@@ -1931,8 +2106,9 @@ impl SharedHeap {
         lent: &[&WorkerSlot],
         cause: Cause,
         threads: usize,
+        request: usize,
         started: Instant,
-    ) {
+    ) -> bool {
         let threads = threads.clamp(1, crate::MAX_COPY_THREADS as usize);
         // The review's n2: a compaction unwinds instead of aborting only at one thread (the tests'
         // seeded defects); with helpers an unwinding leader would leave the frame that owns the job.
@@ -1948,15 +2124,7 @@ impl SharedHeap {
         // old weak objects and second trace read from the heap before anything moves. Its
         // `copied`, which reads a copy's forwarding headers, has nothing to read in a compaction.
         #[cfg(feature = "gc-census")]
-        crate::gc_census::zones::collection_starts(
-            active,
-            &from_chunks,
-            match cause {
-                Cause::Full => crate::gc_census::GcKind::Threshold,
-                Cause::Requested | Cause::Save => crate::gc_census::GcKind::Requested,
-                Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
-            },
-        );
+        crate::gc_census::zones::collection_starts(active, &from_chunks, cause.census_kind());
         let old_ids = std::mem::take(&mut *lock(&self.ids));
         let hooks = self.hooks.get();
         let limit = hooks.and_then(|hooks| hooks.census_limit());
@@ -2032,6 +2200,8 @@ impl SharedHeap {
             symbols_dropped: 0,
             weak_cleared: 0,
             rescans: 0,
+            #[cfg(feature = "gc-log")]
+            chain: 0,
         };
         let erased: &dyn Helpable = &job;
         // SAFETY: only the trait object's lifetime bound changes (the layout is the same); the
@@ -2061,6 +2231,8 @@ impl SharedHeap {
             chunks,
             dense_prefix_words,
             holding,
+            #[cfg(feature = "gc-log")]
+            phases,
         } = or_abort("leader", || {
             // Step 1, the mark (A.2): the symbol table's array first, its slots never traced.
             if let Some(table) = symbols {
@@ -2113,8 +2285,12 @@ impl SharedHeap {
             {
                 panic!("heap-verify (ADR-034 A.2, E.4) before the slide: {fault}");
             }
+            #[cfg(feature = "gc-log")]
+            let mark_end = Instant::now();
             // Step 2, the summary (A.3, A.4).
             let live = leader.summarize();
+            #[cfg(feature = "gc-log")]
+            let summary_end = Instant::now();
             // ADR-034 A.2, E.4 (the test builds; the review's m1): every region's first-object
             // record, which its slide starts from, is the first marked object that a walk by
             // headers finds in it.
@@ -2227,6 +2403,8 @@ impl SharedHeap {
             }
             // The slides (A.4), in the order their waits allow.
             job.lead_phase(&mut leader.lane, &mut leader.weak);
+            #[cfg(feature = "gc-log")]
+            let slide_end = Instant::now();
             let ne_len = job.ne.get().map_or(0, |ne| ne.len());
             let dense_prefix_words = job.dense_regions.load(Ordering::Relaxed) * REGION_WORDS;
             // The side tables cleared for the next compaction (see the module documentation).
@@ -2246,6 +2424,8 @@ impl SharedHeap {
                 chunks,
                 dense_prefix_words,
                 holding: ne_len,
+                #[cfg(feature = "gc-log")]
+                phases: [mark_end, summary_end, slide_end, Instant::now()],
             }
         });
         finish.end();
@@ -2260,6 +2440,8 @@ impl SharedHeap {
             symbols_dropped,
             weak_cleared,
             rescans,
+            #[cfg(feature = "gc-log")]
+            chain,
             ..
         } = leader;
         lanes.push(lane);
@@ -2306,8 +2488,25 @@ impl SharedHeap {
         census.end();
         drop(census_bits);
         let pause = started.elapsed();
-        let target = self.rule_after_compaction(cause, top, live, started, pause);
-        self.place_threshold(target, 0);
+        // ADR-032 E, ADR-034 B.2, C (slice WS-RC2): the rule over the compacted live words, the
+        // bound in force, `auto`'s switch, and the pages (C.5).
+        let placed = self.rule_after(Readings {
+            cause,
+            method: Method::Compact,
+            request,
+            from_i: self.active.load(Ordering::Acquire),
+            carved_to: top,
+            live,
+            top: live,
+            started,
+            pause,
+            // The nursery knob spaces copies alone (WS-RC1's departure).
+            #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+            labelled: 0,
+            side: Some(side),
+        });
+        let target = placed.capacity;
+        self.place_threshold(target, 0, placed.bound);
         self.live.store(live, Ordering::Release);
         {
             let mut stats = lock(&self.stats);
@@ -2333,14 +2532,42 @@ impl SharedHeap {
             stats.last_planned_threads = u32::try_from(threads).unwrap_or(u32::MAX);
             stats.last_dense_prefix_words = dense_prefix_words.min(live) as u64;
             stats.censuses += u64::from(censused);
+            // B.4 (slice WS-RC2): `RuntimeDiagnostics compactions`' readings.
+            stats.last_compaction_pause = pause;
+            stats.max_compaction_pause = stats.max_compaction_pause.max(pause);
+            stats.last_compaction_live_words = words;
+            stats.last_words_moved = moved;
+            stats.last_compaction_threads = u32::try_from(used).unwrap_or(u32::MAX);
+            stats.compaction_switches += u64::from(placed.switched);
+            stats.compaction_returns += u64::from(placed.returned);
+            stats.side_table_words = placed.side_words as u64;
         }
         #[cfg(feature = "gc-log")]
         if !matches!(cause, Cause::CountUp(_)) {
+            let ns =
+                |from: Instant, to: Instant| to.saturating_duration_since(from).as_nanos() as u64;
+            let [mark_end, summary_end, slide_end, clear_end] = phases;
             crate::gc_log::record(crate::gc_log::GcRecord {
-                cause: crate::gc_log::cause(match cause {
-                    Cause::Full => "full",
-                    Cause::Requested | Cause::Save | Cause::CountUp(_) => "requested",
+                cause: cause.logged(),
+                method: Method::Compact.name(),
+                compact: Some(crate::gc_log::CompactLog {
+                    threads: u32::try_from(used).unwrap_or(u32::MAX),
+                    moved_words: moved,
+                    dense_prefix_words: dense_prefix_words.min(live) as u64,
+                    chain: chain as u64,
+                    rescans,
+                    mark_ns: ns(started, mark_end),
+                    summary_ns: ns(mark_end, summary_end),
+                    slide_ns: ns(summary_end, slide_end),
+                    clear_ns: ns(slide_end, clear_end),
+                    install_ns: started
+                        .checked_add(pause)
+                        .map_or(0, |end| ns(clear_end, end)),
                 }),
+                switched: placed.switched,
+                returned: placed.returned,
+                given_back_words: placed.given_back.0 as u64,
+                give_back_ns: placed.given_back.1,
                 pause,
                 used_words_before: top,
                 copied_words: words,
@@ -2402,6 +2629,7 @@ impl SharedHeap {
                 .collect();
             crate::gc_census::collection_ends(&moves, active.base, &labelled_ranges);
         }
+        placed.drop_side
     }
 
     /// The first words of the objects of `chunks` below `top`, a bit each, from one walk by the

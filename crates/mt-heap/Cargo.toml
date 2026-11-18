@@ -52,6 +52,11 @@ copier-oracle = []
 # the roots' whole records, and the layout oracle (`mt_heap::slide_oracle`), a serial sliding
 # compaction with the roots' three visits. The unit tests compile all of it without the feature.
 heap-verify = []
+# A measuring build (ADR-034 B.3; slice WS-RC2; never shipped): `Compaction::Budget`, `--gc-compact
+# budget`, whose threshold's bound is C′ from the start and whose method is B.2's test, for E.1's
+# tight grid; the owner decides on its readings whether `auto` takes its meaning. The default build
+# compiles none of it.
+compact-budget = []
 # A measuring build (ADR-025 V4, slice WS-P3.1; never shipped): on Windows the semispaces are the
 # zeroed allocation of macOS and Linux instead of the reservation committed ahead of use, so the
 # platform study prices the committed prefix read at every word access (`space.rs`, `Words`). For

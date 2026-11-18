@@ -39,11 +39,12 @@ use mt_core::{Branch, Format, Header0, Oop};
 
 use crate::background::{Chore, GIVE_BACK_SHARE, MIN_GIVE_BACK_WORDS, MIN_TOUCH_WORDS, Step, Task};
 use crate::census::{CollectionHooks, TagCensus};
+use crate::compact::{Compaction, SideTables, side_table_bytes};
 use crate::ephemeron::EphemeronRootTable;
 use crate::gc_par::MAX_COPY_THREADS;
 use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
-use crate::rule::{Decision, Kind, Reading, Rule, RuleClock};
+use crate::rule::{Decision, Kind, Method, Reading, Rule, RuleClock};
 use crate::space::{Chunk, Space, View};
 use crate::{HeapConfig, SharedHeap, lock};
 
@@ -189,6 +190,45 @@ pub(crate) enum Cause {
     /// requested, and never recorded by the measuring build `gc-log`, the scratch heap being no
     /// program's.
     CountUp(usize),
+    /// `RuntimeDiagnostics collectGarbageCompacting` (ADR-034 B.4; slice WS-RC2;
+    /// [`crate::Heap::collect_compacting`]): requested, and compacting whatever the setting but
+    /// `never`, where it copies; the idle semispace's pages given back before the side tables are
+    /// touched, the active one's above the threshold and the side tables' after it.
+    Compacting,
+}
+
+impl Cause {
+    /// Whether the rule reads it as requested (ADR-032 E.4): every cause but a full space.
+    pub(crate) fn kind(self) -> Kind {
+        match self {
+            Cause::Full => Kind::Full,
+            Cause::Requested | Cause::Save | Cause::CountUp(_) | Cause::Compacting => {
+                Kind::Requested
+            }
+        }
+    }
+
+    /// The cause `gc-log` records (ADR-031 I.1): `full`, or `requested` (a label's in its place,
+    /// `gc_log::cause`).
+    #[cfg(feature = "gc-log")]
+    pub(crate) fn logged(self) -> &'static str {
+        crate::gc_log::cause(match self {
+            Cause::Full => "full",
+            Cause::Requested | Cause::Save | Cause::CountUp(_) | Cause::Compacting => "requested",
+        })
+    }
+
+    /// The census's kind of collection (measuring build `gc-census`; ADR-033 D.2).
+    #[cfg(feature = "gc-census")]
+    pub(crate) fn census_kind(self) -> crate::gc_census::GcKind {
+        match self {
+            Cause::Full => crate::gc_census::GcKind::Threshold,
+            Cause::Requested | Cause::Save | Cause::Compacting => {
+                crate::gc_census::GcKind::Requested
+            }
+            Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
+        }
+    }
 }
 
 /// Whether a collection is running (ADR-029 A.3, `level0-bound` only): the timed run's sampler
@@ -268,6 +308,29 @@ pub struct GcStats {
     /// The last compaction's dense prefix in words: the regions below its first dead word, whose
     /// objects it did not move (ADR-034 A.4, question 5).
     pub last_dense_prefix_words: u64,
+    /// The last compaction's pause (ADR-034 B.4; slice WS-RC2: `RuntimeDiagnostics compactions`'
+    /// `lastMillis`); zero before the first.
+    pub last_compaction_pause: Duration,
+    /// The longest compaction's pause (B.4's `maxMillis`), counted in
+    /// [`max_pause`](Self::max_pause) too.
+    pub max_compaction_pause: Duration,
+    /// The last compaction's live words (B.4's `lastLiveWords`).
+    pub last_compaction_live_words: u64,
+    /// The words the last compaction moved (B.4's `lastMovedWords`).
+    pub last_words_moved: u64,
+    /// The threads that did any of the last compaction's work, the leader included (B.4's
+    /// `lastThreads`).
+    pub last_compaction_threads: u32,
+    /// The switches of `auto` so far (ADR-034 B.2, B.4's `switches`): the collections after which
+    /// the threshold's bound rose to C′ because the live words and the request that led the round
+    /// did not fit under the copying bound.
+    pub compaction_switches: u64,
+    /// `auto`'s returns to the copying bound so far (B.2).
+    pub compaction_returns: u64,
+    /// The words of the side tables' pages touched and held now (ADR-034 A.3, C.5; B.4's
+    /// `sideTableWords`): their share of the highest carved range a compaction covered since they
+    /// were made, 0 before the first compaction and after they were given back.
+    pub side_table_words: u64,
     /// The threads that copied in the last collection, the leader included (ADR-032 B, D.5; slice
     /// WS-R1P.1): the stopped workers and copy threads that took a seat and copied an object (a
     /// seat taken too late copies nothing), 1 for a serial copy; for a compaction (ADR-034; slice
@@ -570,6 +633,18 @@ pub(crate) struct RuleState {
     given: [Option<(usize, usize)>; 2],
     /// The work the last collection planned, for its leader to post.
     pending: Option<Task>,
+    /// ADR-034 B.2 (slice WS-RC2): whether `auto` has switched — the threshold's bound C′ since a
+    /// collection whose live words and request did not fit under the copying bound, until a full
+    /// collection copies with E's threshold within it (the return).
+    switched: bool,
+    /// The heap words whose share of the side tables is touched (ADR-034 A.3, C.5): the highest
+    /// carved range a compaction covered or the work between rounds touched ahead since the
+    /// tables were made; 0 before and after they are given back.
+    side_touched: usize,
+    /// The pages given back inside this collection's pause (the switch's, a requested
+    /// compaction's, a shrink's while the heap compacts; C.5), words and nanoseconds, for its
+    /// `gc-log` record (E.2's `switch` row).
+    given_now: (usize, u64),
 }
 
 impl RuleCell {
@@ -593,13 +668,17 @@ impl RuleCell {
                 due: [false; 2],
                 given: [None; 2],
                 pending: None,
+                switched: false,
+                side_touched: 0,
+                given_now: (0, 0),
             }),
             compactor: crate::compact::Compactor::default(),
         }
     }
 
     /// The rule after an image's load (E.5): the logical threshold `capacity` over `live` words,
-    /// the copy's top `top` in the active semispace `active`, the clock started.
+    /// the copy's top `top` in the active semispace `active`, the clock started; `switched` when
+    /// `auto` starts with the bound C′ (ADR-034 B.2, the review's m6).
     pub(crate) fn loaded(
         &self,
         config: &HeapConfig,
@@ -607,8 +686,10 @@ impl RuleCell {
         live: usize,
         top: usize,
         active: usize,
+        switched: bool,
     ) {
         let mut state = lock(&self.state);
+        state.switched = switched;
         state.rule = Rule::new(config.clock, config.initial_words, capacity, live);
         state.last_end = Instant::now();
         state.last_top = top;
@@ -616,6 +697,24 @@ impl RuleCell {
         state.touched[active] = state.touched[active].max(top);
         state.hwm = capacity.saturating_add(top.saturating_sub(live));
         self.steps.store(0, Ordering::Relaxed);
+    }
+
+    /// Back at the copying bound (ADR-034 C.4: the side tables refused under `auto`).
+    pub(crate) fn unswitch(&self) {
+        lock(&self.state).switched = false;
+    }
+
+    /// Whether `auto` has switched (the tests).
+    #[cfg(test)]
+    pub(crate) fn switched(&self) -> bool {
+        lock(&self.state).switched
+    }
+
+    /// What each semispace has had touched, and the side tables' touched heap words (the tests).
+    #[cfg(test)]
+    pub(crate) fn touched(&self) -> ([usize; 2], usize) {
+        let state = lock(&self.state);
+        (state.touched, state.side_touched)
     }
 
     /// Touches the lock once (`SharedHeap::warm_locks`).
@@ -641,6 +740,62 @@ impl RuleCell {
         let state = lock(&self.state);
         (state.rule.budget(), state.rule.clock())
     }
+}
+
+/// The words of the side tables' pages touched over `words` heap words (ADR-034 A.3: 360 bytes
+/// per region of 16 KiB), 0 for none.
+pub(crate) fn side_table_words(words: usize) -> usize {
+    if words == 0 {
+        0
+    } else {
+        side_table_bytes(words) / 8
+    }
+}
+
+/// One collection's readings for the rule step ([`SharedHeap::rule_after`]; ADR-032 E.1, ADR-034
+/// B.2).
+pub(crate) struct Readings<'a> {
+    pub(crate) cause: Cause,
+    /// How it ran.
+    pub(crate) method: Method,
+    /// The words of the request that led the round (ADR-034 B.2: carried into it by
+    /// `reserve_after_collecting`), 0 for a requested collection.
+    pub(crate) request: usize,
+    /// The semispace it read: a copy's from-space, a compaction's active semispace.
+    pub(crate) from_i: usize,
+    /// That semispace's top at its start: the words carved.
+    pub(crate) carved_to: usize,
+    /// L, exactly.
+    pub(crate) live: usize,
+    /// The top after it: the copy's to-space top, a compaction's live words.
+    pub(crate) top: usize,
+    pub(crate) started: Instant,
+    pub(crate) pause: Duration,
+    /// U, the labelled words it placed (the nursery knob's; ADR-033 D.2).
+    #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+    pub(crate) labelled: usize,
+    /// A compaction's side tables, which the work between rounds touches ahead (ADR-034 C.5).
+    pub(crate) side: Option<&'a SideTables>,
+}
+
+/// What the rule step placed ([`SharedHeap::rule_after`]).
+pub(crate) struct Placed {
+    /// The logical threshold L + B.
+    pub(crate) capacity: usize,
+    /// The threshold's bound in force after it (ADR-034 B.1).
+    pub(crate) bound: usize,
+    /// `auto` switched in this pause (B.2).
+    pub(crate) switched: bool,
+    /// `auto` returned to the copying bound in this pause (B.2).
+    pub(crate) returned: bool,
+    /// The side tables are to be given back, once the caller holds no lock of theirs (C.5, B.4).
+    pub(crate) drop_side: bool,
+    /// The side tables' touched words after it (B.4's `sideTableWords`).
+    pub(crate) side_words: usize,
+    /// The pages given back inside the pause: words and nanoseconds (E.2's `switch` row; the
+    /// measuring build `gc-log` records them).
+    #[cfg(feature = "gc-log")]
+    pub(crate) given_back: (usize, u64),
 }
 
 impl SharedHeap {
@@ -719,13 +874,14 @@ impl SharedHeap {
     /// budget, `capacity` plus the chunks' `tails`, so the tails neither add nor take allocation
     /// and a collection falls at the same word whatever the copy's interleaving. The reservation
     /// bounds it. With it the index allocation may reach after a collection: under a ceiling or a
-    /// fixed heap the bound plus the tails (the bound less the live words above the copy's top,
-    /// E.8: `--heap-fixed` counted from the copy's top, M3), otherwise the reservation.
-    pub(crate) fn place_threshold(&self, capacity: usize, tails: usize) {
+    /// fixed heap `bound`, the threshold's bound in force (C/2, since ADR-034 B.1 the copying bound
+    /// or C′, or the fixed heap), plus the tails (the bound less the live words above the copy's
+    /// top, E.8: `--heap-fixed` counted from the copy's top, M3), otherwise the reservation.
+    pub(crate) fn place_threshold(&self, capacity: usize, tails: usize, bound: usize) {
         let max = self.config.max_words;
         let threshold = capacity.saturating_add(tails).min(max);
         let bound = if self.config.held() {
-            self.config.bound_words().saturating_add(tails).min(max)
+            bound.saturating_add(tails).min(max)
         } else {
             max
         };
@@ -734,170 +890,145 @@ impl SharedHeap {
         self.rule.bound.store(bound, Ordering::Release);
     }
 
-    /// The heap rule after a collection (ADR-032 E; `crate::rule`): its readings — the cause, the
-    /// live words `live`, the words carved since the last copy (the from-space's top `carved_to`
-    /// at the start less the last copy's top), the pause `pause` and the mutators' time since the
-    /// last collection's end on the heap's clock — give the budget B, and the answer is the
-    /// logical threshold L + B; under a fixed heap B is the fixed heap less L (E.8). With
-    /// [`HeapConfig::pages`](crate::HeapConfig::pages) it also leaves the round's work between
-    /// rounds for the leader to post ([`SharedHeap::post_pages`]).
-    ///
-    /// **The nursery knob** (measuring builds `gc-log` and `gc-census`; ADR-033 D.2, A.8; slice
-    /// WS-Z1; `crate::nursery`): with `MANYTALK_GC_NURSERY` set, B is B_Y = max(N_Y, U) whatever
-    /// the rule or a fixed heap says, `labelled` being U, the words of labelled objects this
-    /// collection copied; the ceiling's bound still last.
-    #[allow(clippy::too_many_arguments)]
-    fn rule_after(
-        &self,
-        cause: Cause,
-        from_i: usize,
-        carved_to: usize,
-        live: usize,
-        top: usize,
-        started: Instant,
-        pause: Duration,
-        #[cfg(any(feature = "gc-log", feature = "gc-census"))] labelled: usize,
-    ) -> usize {
-        let mut state = lock(&self.rule.state);
-        let carved = carved_to.saturating_sub(state.last_top);
-        let mutator = match self.config.clock {
-            RuleClock::Off => 0.0,
-            RuleClock::Wall => started
-                .saturating_duration_since(state.last_end)
-                .as_secs_f64(),
-            // E.7: the steps the executor added at its quanta's ends since the last collection.
-            RuleClock::Steps => self.rule.steps.swap(0, Ordering::Relaxed) as f64,
-        };
-        let reading = Reading {
-            kind: match cause {
-                Cause::Full => Kind::Full,
-                Cause::Requested | Cause::Save | Cause::CountUp(_) => Kind::Requested,
-            },
-            live,
-            carved,
-            pause: pause.as_secs_f64(),
-            mutator,
-        };
-        let decision = match self.config.fixed_words {
-            Some(fixed) => Decision {
-                budget: fixed.saturating_sub(live),
-                grew: false,
-                shrank: false,
-            },
-            None => state.rule.after(reading, self.config.bound_words()),
-        };
-        // ADR-033 D.2 (measuring builds): the nursery knob's spacing replaces the budget.
-        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
-        let decision = match crate::nursery::budget(labelled) {
-            Some(budget) => Decision {
-                budget: budget.min(self.config.bound_words().saturating_sub(live)),
-                grew: false,
-                shrank: false,
-            },
-            None => decision,
-        };
-        let capacity = live.saturating_add(decision.budget);
-        if self.config.pages {
-            self.plan_pages(
-                &mut state,
-                from_i,
-                carved_to,
-                live,
-                top,
-                capacity,
-                decision.shrank,
-            );
+    /// The threshold's bound while the heap copies (ADR-034 B.1, B.2; slice WS-RC2), after a
+    /// collection that left `tails` words of chunk tails above its live words: under a ceiling C
+    /// and `auto`, `always` or `budget` **the copying bound**, C/2 less those tails, the workers'
+    /// TLAB tails (a mutator chunk a worker) and half the next copy's tails
+    /// ([`copy_tails`](Self::copy_tails)), so that a heap whose threshold stays within it passes
+    /// B.2's test (the re-check's N4); under `never` C/2, as before (ADR-032 E.8); the fixed heap,
+    /// or the reservation without either.
+    pub(crate) fn copying_bound(&self, tails: usize) -> usize {
+        let config = &self.config;
+        match (config.fixed_words, config.ceiling_words) {
+            (None, Some(ceiling)) if config.compaction != Compaction::Never => {
+                let tlab = (self.worker_count() as usize)
+                    .saturating_mul((config.max_words / 64).clamp(64, crate::space::CHUNK_WORDS));
+                (ceiling / 2)
+                    .saturating_sub(tails)
+                    .saturating_sub(tlab)
+                    .saturating_sub(self.copy_tails() / 2)
+                    .min(config.max_words)
+            }
+            _ => config.bound_words(),
         }
-        state.last_top = top;
-        state.last_live = live;
-        state.last_end = Instant::now();
-        capacity
     }
 
-    /// [`rule_after`](Self::rule_after) for a compaction (ADR-034 A.8, C.2; slice WS-RC1) and for
-    /// the layout oracle's (E.4; the test builds): the same readings and decision over the
-    /// compacted live words `live`, the top after it, and no work between rounds planned (C.5: no
-    /// touch ahead of the idle semispace while the heap compacts; the compaction's pages are
-    /// WS-RC2's).
-    pub(crate) fn rule_after_compaction(
-        &self,
-        cause: Cause,
-        carved_to: usize,
-        live: usize,
-        started: Instant,
-        pause: Duration,
-    ) -> usize {
-        let mut state = lock(&self.rule.state);
-        let carved = carved_to.saturating_sub(state.last_top);
-        let mutator = match self.config.clock {
-            RuleClock::Off => 0.0,
-            RuleClock::Wall => started
-                .saturating_duration_since(state.last_end)
-                .as_secs_f64(),
-            RuleClock::Steps => self.rule.steps.swap(0, Ordering::Relaxed) as f64,
-        };
-        let reading = Reading {
-            kind: match cause {
-                Cause::Full => Kind::Full,
-                Cause::Requested | Cause::Save | Cause::CountUp(_) => Kind::Requested,
+    /// The threshold's bound while the heap compacts (ADR-034 B.1, C.1): C′ under a ceiling
+    /// ([`compacting_bound_words`]); the fixed heap, which a compaction holds as a copy does
+    /// (C.3), or the reservation without either.
+    pub(crate) fn compacting_bound(&self) -> usize {
+        self.config.compacting_bound_words()
+    }
+
+    /// Whether B.2's test chooses the method of this heap's full collections: `auto` or `budget`
+    /// under a ceiling and not a fixed heap (B.2: under `--heap-fixed` `auto` copies, its out of
+    /// memory at SIZE being the hold's meaning; without a ceiling the reservation bounds both
+    /// methods alike, so `auto` never compacts).
+    fn tests_the_copy(&self) -> bool {
+        self.config.compaction.tests_the_copy()
+            && self.config.ceiling_words.is_some()
+            && self.config.fixed_words.is_none()
+    }
+
+    /// How the collection for `cause`, copied by `threads` threads if it copies, runs (ADR-034 B.1,
+    /// B.2, B.4), decided by its leader at its start, the world stopped, before anything moves: an
+    /// image's save and the count-up's scratch heap copy (A.8); a requested compaction compacts but
+    /// under `never`; a full or requested collection compacts under `always`, copies under `never`,
+    /// and under `auto` and `budget` copies where B.2's test passes ([`copy_fits`](Self::copy_fits)).
+    pub(crate) fn method_for(&self, cause: Cause, threads: usize) -> Method {
+        match cause {
+            Cause::Save | Cause::CountUp(_) => Method::Copy,
+            Cause::Compacting if self.config.compaction == Compaction::Never => Method::Copy,
+            Cause::Compacting => Method::Compact,
+            Cause::Full | Cause::Requested => match self.config.compaction {
+                Compaction::Never => Method::Copy,
+                Compaction::Always => Method::Compact,
+                _ if !self.tests_the_copy() || self.copy_fits(threads) => Method::Copy,
+                _ => Method::Compact,
             },
-            live,
-            carved,
-            pause: pause.as_secs_f64(),
-            mutator,
-        };
-        let budget = match self.config.fixed_words {
-            Some(fixed) => fixed.saturating_sub(live),
-            None => state.rule.after(reading, self.config.bound_words()).budget,
-        };
-        state.last_top = live;
-        state.last_live = live;
-        state.last_end = Instant::now();
-        live.saturating_add(budget)
+        }
     }
 
-    /// The copy's chunk tails a collection may leave, as the work between rounds estimates them: a
-    /// copy chunk for each copying thread and one more for the labels (ADR-032 A.4).
-    fn copy_tails(&self) -> usize {
-        (self.collection_threads(Cause::Full) + 1)
-            .saturating_mul(crate::space::copy_chunk_words_for(self.config.max_words))
+    /// **B.2's test** (ADR-034 B.2, the re-check's N3; slice WS-RC2), at a full collection's start
+    /// in the ceiling's unit, touched pages (ADR-032 E.8; [`RuleState`]'s marks): the copy runs
+    /// where the active semispace's touched pages, the larger of the idle semispace's touched pages
+    /// and the active one's carved words with the copy's tails — a chunk for each of the `threads`
+    /// copying threads and one for each label, ADR-032 A.4 —, and the side tables' touched pages
+    /// fit under the ceiling: the worst case, every carved word surviving while the from-space's
+    /// pages are held. A physical test from counts, not a threshold fixed before a reading. On
+    /// Windows' reservation arm the copy's commit ahead granted belongs to it too: slice WS-RC3's
+    /// (F.1), not built here.
+    pub(crate) fn copy_fits(&self, threads: usize) -> bool {
+        let Some(ceiling) = self.config.ceiling_words else {
+            return true;
+        };
+        let mut state = lock(&self.rule.state);
+        self.fold_done(&mut state);
+        let a = self.active.load(Ordering::Acquire);
+        let carved = self.spaces[a].top();
+        let active = state.touched[a].max(carved);
+        let idle = state.touched[1 - a];
+        let serial = crate::space::copy_chunk_words_for(self.config.max_words);
+        let threads = threads.clamp(1, MAX_COPY_THREADS as usize);
+        let lane =
+            crate::gc_par::lane_chunk_words(serial, threads, self.live.load(Ordering::Acquire));
+        let labels = lock(&self.chunks).label_count();
+        let worst = carved
+            .saturating_add(threads.saturating_mul(lane))
+            .saturating_add(labels.saturating_mul(serial));
+        let side = side_table_words(state.side_touched);
+        active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
 
-    /// Plans the collection's work between rounds (ADR-032 E.3, F item 3; `crate::background`),
-    /// the semispace `from_i` — reset, the idle one until the next collection — its object:
-    ///
-    /// - after a shrink (`shrank`) that lowers the threshold's high-water mark by a quarter and
-    ///   64 MiB, its pages above the threshold and the copy's tails are given back, and the other
-    ///   semispace's after the next flip;
-    /// - otherwise, when the next copy is expected to reach 1 MiB or more past what the semispace
-    ///   has had touched — the live words grown as the last two collections read them grow, and
-    ///   the tails, at most the threshold —, it is touched up to there, its given-back pages there
-    ///   taken back first.
-    ///
-    /// The active semispace's given-back pages below the threshold and its tails — which this copy
-    /// may have written, and its mutators will carve — are taken back first.
-    ///
-    /// What a semispace has had touched, and what of it is given back, are marks per semispace,
-    /// kept by what was done, not by what was planned (the review's m2): the highest top a copy or
-    /// the mutators reached and how far a touch got, lowered by how far a give-back got; a
-    /// take-back clears what it reached. The steps' records are read at the next collection, after
-    /// its leader cancelled and joined the task.
-    #[allow(clippy::too_many_arguments)]
-    fn plan_pages(
-        &self,
-        state: &mut RuleState,
-        from_i: usize,
-        carved_to: usize,
-        live: usize,
-        top: usize,
-        capacity: usize,
-        shrank: bool,
-    ) {
-        let (idle, active) = (from_i, 1 - from_i);
-        let max = self.config.max_words;
-        // The review's m2 of slice WS-R1P.3: the marks follow what the last task did — its steps'
-        // records, final since this round's leader cancelled and joined it —, then what this
-        // collection's copy and the mutators reached.
+    /// Gives back, inside a collection's pause, the touched pages of semispace `i` from word `from`
+    /// on (ADR-034 B.2's switch, B.4's requested compaction, C.5's shrink while the heap compacts):
+    /// its mark lowered to `from`, the words noted as given back (taken back before a carve or a
+    /// copy uses them again, by the work between rounds) and in the pause's note for `gc-log`.
+    /// `from` lies at or above the semispace's bump pointer — the idle semispace's is 0, reset
+    /// after a copy or never carved; the active one's is the compaction's or the copy's top, which
+    /// the threshold and its tails lie above —, and the round's leader cancelled and joined the
+    /// work between rounds before the round opened.
+    fn give_back_now(&self, state: &mut RuleState, i: usize, from: usize) {
+        let touched = state.touched[i];
+        if touched <= from {
+            return;
+        }
+        let started = Instant::now();
+        let space = &self.spaces[i];
+        debug_assert!(
+            from >= space.top(),
+            "a give-back above the bump pointer alone"
+        );
+        // SAFETY: the words `from..` of semispace `i` lie above its bump pointer (the caller's
+        // contract, asserted above in the debug builds): inside the pause no mutator runs, the
+        // round's leader cancelled and joined the work between rounds before it opened the round
+        // (`Heap::lead`), no view of these words outlives the collection's own operations, which
+        // have ended, and nothing stores into, carves or commits them until a carve or a copy
+        // takes them again after the round (on the reservation's arm, which commits first). The
+        // heap's drop cannot run while its leader holds a handle.
+        let words = unsafe { space.give_back(from, touched) };
+        self.copiers.background().note_given_back(words);
+        state.touched[i] = from;
+        state.given[i] = Some(match state.given[i] {
+            Some((lo, hi)) => (lo.min(from), hi.max(touched)),
+            None => (from, touched),
+        });
+        state.given_now.0 += words;
+        state.given_now.1 += started.elapsed().as_nanos() as u64;
+    }
+
+    /// B.4: a requested compaction gives the idle semispace's pages back in its pause before the
+    /// side tables are touched, so that the heap stays within its ceiling.
+    pub(crate) fn give_back_idle(&self) {
+        let mut state = lock(&self.rule.state);
+        self.fold_done(&mut state);
+        let idle = 1 - self.active.load(Ordering::Acquire);
+        self.give_back_now(&mut state, idle, 0);
+    }
+
+    /// Folds what the last task between rounds did into the marks (the review's m2 of slice
+    /// WS-R1P.3): its steps' records, final since this round's leader cancelled and joined it.
+    fn fold_done(&self, state: &mut RuleState) {
         for done in self.copiers.background().take_done() {
             let i = done.index;
             match done.chore {
@@ -917,14 +1048,213 @@ impl SharedHeap {
                         given => given,
                     };
                 }
+                Chore::TouchSide => state.side_touched = state.side_touched.max(done.reached),
                 _ => {}
             }
         }
-        state.touched[active] = state.touched[active].max(top);
-        state.touched[idle] = state.touched[idle].max(carved_to);
-        let tails = self.copy_tails();
-        let index = capacity.saturating_add(top.saturating_sub(live)).min(max);
-        let keep = index.saturating_add(tails).min(max);
+    }
+
+    /// The heap rule after a collection (ADR-032 E; `crate::rule`; ADR-034 B, C): its readings —
+    /// the cause, the method, the live words, the words carved since the last collection (the
+    /// from-space's top at the start less the last collection's top), the pause and the mutators'
+    /// time since the last collection's end on the heap's clock — give the budget B, and the
+    /// answer places the logical threshold L + B under the bound in force; under a fixed heap B is
+    /// the fixed heap less L (E.8). With [`HeapConfig::pages`](crate::HeapConfig::pages) it also
+    /// leaves the round's work between rounds for the leader to post
+    /// ([`SharedHeap::post_pages`]).
+    ///
+    /// **The bound and the method the heap is in** (ADR-034 B.1, B.2, C.2; slice WS-RC2): `never`
+    /// C/2; `always` and `budget` C′; `auto` the copying bound ([`copying_bound`](Self::copying_bound))
+    /// until **the switch** — where the live words and `request`, the words of the request that
+    /// led the round (0 for a requested collection), do not fit under the copying bound but fit
+    /// under C′, the idle semispace's pages are given back in this pause and the bound becomes
+    /// C′ — and C′ after it until **the return**: a collection that copied, B.2's test passed,
+    /// with E's threshold within the copying bound, after which the side tables are given back and
+    /// the idle semispace touched ahead again (C.5). Where the request fits under neither, the
+    /// heap stays as it is and the request is out of memory. ĉ is the method's the bound belongs
+    /// to (C.2).
+    ///
+    /// **Pages** (C.5): while the heap copies, ADR-032's work between rounds ([`plan_pages`](Self::plan_pages));
+    /// while it compacts, no touch ahead of the idle semispace, E.3's give-back after a shrink
+    /// applied inside the pause to both semispaces above the new threshold and its tails, and the
+    /// side tables touched ahead between rounds as the threshold grows; after a requested
+    /// compaction the active semispace's pages above the threshold and its tails given back in the
+    /// pause and the side tables after it (B.4), nothing planned.
+    ///
+    /// **The nursery knob** (measuring builds `gc-log` and `gc-census`; ADR-033 D.2, A.8; slice
+    /// WS-Z1; `crate::nursery`): with `MANYTALK_GC_NURSERY` set, B is B_Y = max(N_Y, U) whatever
+    /// the rule or a fixed heap says, `labelled` being U, the words of labelled objects this
+    /// collection copied; the bound still last.
+    pub(crate) fn rule_after(&self, r: Readings<'_>) -> Placed {
+        let mut state = lock(&self.rule.state);
+        self.fold_done(&mut state);
+        let carved = r.carved_to.saturating_sub(state.last_top);
+        let mutator = match self.config.clock {
+            RuleClock::Off => 0.0,
+            RuleClock::Wall => r
+                .started
+                .saturating_duration_since(state.last_end)
+                .as_secs_f64(),
+            // E.7: the steps the executor added at its quanta's ends since the last collection.
+            RuleClock::Steps => self.rule.steps.swap(0, Ordering::Relaxed) as f64,
+        };
+        let reading = Reading {
+            kind: r.cause.kind(),
+            method: r.method,
+            live: r.live,
+            carved,
+            pause: r.pause.as_secs_f64(),
+            mutator,
+        };
+        // The semispaces after it: a copy flips, a compaction does not.
+        let (active, idle) = match r.method {
+            Method::Copy => (1 - r.from_i, r.from_i),
+            Method::Compact => (r.from_i, 1 - r.from_i),
+        };
+        // What each semispace has had touched (ADR-032 E.8's unit; B.2's test reads it): the
+        // collection's top and the words carved in the semispace it read.
+        state.touched[active] = state.touched[active].max(r.top);
+        state.touched[r.from_i] = state.touched[r.from_i].max(r.carved_to);
+        if r.side.is_some() {
+            state.side_touched = state.side_touched.max(r.carved_to);
+        }
+        let setting = self.config.compaction;
+        let tails = r.top.saturating_sub(r.live);
+        let copying = self.copying_bound(tails);
+        let compacting = self.compacting_bound();
+        // B.2's switch, in this pause: the live words and the request past the copying bound,
+        // within C′ (`auto` alone: `budget` and `always` are at C′ from the start).
+        let needed = r.live.saturating_add(r.request);
+        let switched_now = setting == Compaction::Auto
+            && self.tests_the_copy()
+            && !state.switched
+            && needed > copying
+            && needed <= compacting;
+        if switched_now {
+            state.switched = true;
+            // C.5: the idle semispace's touched pages given back before the bound rises.
+            self.give_back_now(&mut state, idle, 0);
+        }
+        let compacting_mode = setting.bound_is_compacting() || state.switched;
+        let (bound, mode) = if compacting_mode {
+            (compacting, Method::Compact)
+        } else {
+            (copying, Method::Copy)
+        };
+        let decision = match self.config.fixed_words {
+            Some(fixed) => Decision {
+                budget: fixed.saturating_sub(r.live),
+                grew: false,
+                shrank: false,
+            },
+            None => state.rule.after_in(reading, bound, mode),
+        };
+        // ADR-033 D.2 (measuring builds): the nursery knob's spacing replaces the budget.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let decision = match crate::nursery::budget(r.labelled).filter(|_| r.method == Method::Copy)
+        {
+            Some(budget) => Decision {
+                budget: budget.min(bound.saturating_sub(r.live)),
+                grew: false,
+                shrank: false,
+            },
+            None => decision,
+        };
+        let capacity = r.live.saturating_add(decision.budget);
+        // B.2's return: a collection that copied, its test passed, with E's threshold within the
+        // copying bound (E's shrink brings it there, D94); the rule's ĉ is the copy's from here.
+        let returned =
+            state.switched && !switched_now && r.method == Method::Copy && capacity <= copying;
+        if returned {
+            state.switched = false;
+        }
+        let compacting_mode = setting.bound_is_compacting() || state.switched;
+        let bound = if compacting_mode { compacting } else { copying };
+        let max = self.config.max_words;
+        let index = capacity.saturating_add(tails).min(max);
+        let keep = index.saturating_add(self.copy_tails()).min(max);
+        let mut drop_side = returned;
+        if r.cause == Cause::Compacting && r.method == Method::Compact {
+            // B.4: the active semispace's pages above the threshold and its tails given back in
+            // the pause, the side tables' after it; no touch ahead until the next collection.
+            self.give_back_now(&mut state, active, keep);
+            state.hwm = index;
+            drop_side = true;
+        } else if compacting_mode {
+            self.plan_compacting_pages(&mut state, &r, active, idle, index, keep, decision.shrank);
+        } else if self.config.pages {
+            self.plan_pages(
+                &mut state,
+                active,
+                idle,
+                r.live,
+                index,
+                keep,
+                decision.shrank,
+            );
+        } else {
+            state.hwm = state.hwm.max(index);
+        }
+        if drop_side {
+            state.side_touched = 0;
+        }
+        state.last_top = r.top;
+        state.last_live = r.live;
+        state.last_end = Instant::now();
+        let given_back = std::mem::take(&mut state.given_now);
+        #[cfg(not(feature = "gc-log"))]
+        let _ = given_back;
+        Placed {
+            capacity,
+            bound,
+            switched: switched_now,
+            returned,
+            drop_side,
+            side_words: side_table_words(state.side_touched),
+            #[cfg(feature = "gc-log")]
+            given_back,
+        }
+    }
+
+    /// The copy's chunk tails a collection may leave, as the work between rounds estimates them: a
+    /// copy chunk for each copying thread and one more for the labels (ADR-032 A.4).
+    fn copy_tails(&self) -> usize {
+        (self.collection_threads(Cause::Full) + 1)
+            .saturating_mul(crate::space::copy_chunk_words_for(self.config.max_words))
+    }
+
+    /// Plans the collection's work between rounds while the heap copies (ADR-032 E.3, F item 3;
+    /// `crate::background`), the semispace `idle` — reset, the idle one until the next collection —
+    /// its object, `index` the threshold's index and `keep` it with the copy's tails:
+    ///
+    /// - after a shrink (`shrank`) that lowers the threshold's high-water mark by a quarter and
+    ///   64 MiB, its pages above the threshold and the copy's tails are given back, and the other
+    ///   semispace's after the next flip;
+    /// - otherwise, when the next copy is expected to reach 1 MiB or more past what the semispace
+    ///   has had touched — the live words grown as the last two collections read them grow, and
+    ///   the tails, at most the threshold —, it is touched up to there, its given-back pages there
+    ///   taken back first.
+    ///
+    /// The active semispace's given-back pages below the threshold and its tails — which this copy
+    /// may have written, and its mutators will carve — are taken back first.
+    ///
+    /// What a semispace has had touched, and what of it is given back, are marks per semispace,
+    /// kept by what was done, not by what was planned (the review's m2): the highest top a copy or
+    /// the mutators reached and how far a touch got, lowered by how far a give-back got; a
+    /// take-back clears what it reached. The steps' records are read at the next collection, after
+    /// its leader cancelled and joined the task ([`fold_done`](Self::fold_done)).
+    #[allow(clippy::too_many_arguments)]
+    fn plan_pages(
+        &self,
+        state: &mut RuleState,
+        active: usize,
+        idle: usize,
+        live: usize,
+        index: usize,
+        keep: usize,
+        shrank: bool,
+    ) {
+        let tails = keep.saturating_sub(index);
         let lowered = state.hwm.saturating_sub(index);
         if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(MIN_GIVE_BACK_WORDS) {
             state.due = [true, true];
@@ -976,6 +1306,57 @@ impl SharedHeap {
         state.pending = (!task.is_empty()).then_some(task);
     }
 
+    /// The pages of a collection while the heap compacts (ADR-034 C.5; slice WS-RC2): no touch
+    /// ahead of the idle semispace; after a shrink that lowers the threshold's high-water mark by
+    /// a quarter and 64 MiB (E.3's trigger) both semispaces' pages above the new threshold and its
+    /// tails given back inside the pause — mutators carve the active semispace between rounds, so
+    /// E.3's background give-back, whose argument needs a semispace no view lends, does not apply
+    /// to it —; the active semispace's given-back pages below them taken back between rounds; and
+    /// after a compaction the side tables touched ahead between rounds up to the threshold's
+    /// index, their first touch paid in the first compaction.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_compacting_pages(
+        &self,
+        state: &mut RuleState,
+        r: &Readings<'_>,
+        active: usize,
+        idle: usize,
+        index: usize,
+        keep: usize,
+        shrank: bool,
+    ) {
+        let lowered = state.hwm.saturating_sub(index);
+        if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(MIN_GIVE_BACK_WORDS) {
+            self.give_back_now(state, active, keep);
+            self.give_back_now(state, idle, keep);
+            state.hwm = index;
+        } else {
+            state.hwm = state.hwm.max(index);
+        }
+        let mut task = Task::new();
+        if self.config.pages {
+            if let Some((lo, hi)) = state.given[active]
+                && lo < keep
+            {
+                task.push(Step::new(
+                    Chore::TakeBack,
+                    &self.spaces[active],
+                    active,
+                    lo,
+                    hi.min(keep),
+                ));
+            }
+            if let Some(side) = r.side {
+                let expected = index.min(side.words());
+                let from = state.side_touched;
+                if expected >= from.saturating_add(MIN_TOUCH_WORDS) {
+                    task.push(Step::side(side, from, expected));
+                }
+            }
+        }
+        state.pending = (!task.is_empty()).then_some(task);
+    }
+
     /// Posts the work between rounds the last collection planned (`Heap::lead`, before the round
     /// closes); `true` when there was some.
     pub(crate) fn post_pages(&self) -> bool {
@@ -998,7 +1379,7 @@ impl SharedHeap {
         match cause {
             Cause::Save => 1,
             Cause::CountUp(threads) => threads.clamp(1, MAX_COPY_THREADS as usize),
-            Cause::Full | Cause::Requested => {
+            Cause::Full | Cause::Requested | Cause::Compacting => {
                 // ADR-034 A.8, question 7 (slice WS-RC1): where every copy runs at one thread (the
                 // reference executor with a Level 0 form), a compaction still takes the
                 // collection's threads, its layout the same at any count.
@@ -1133,12 +1514,19 @@ impl SharedHeap {
     /// ephemeron roots the holders named while they were traced join the fixpoint, and once the
     /// new space is installed — the world still stopped, before the census's hooks — each holder
     /// is told its pairs' fates ([`crate::EphemeronRootHolder::settle`]).
+    ///
+    /// **Copy or compaction** (ADR-034 B.1, B.2; slices WS-RC1, WS-RC2): the leader decides at the
+    /// start, before anything moves ([`method_for`](Self::method_for)) — under `auto`, the default,
+    /// B.2's test in touched pages —, and a compaction runs in the copy's place
+    /// (`crate::compact`), the copy only where its side tables are refused (C.4). `request` is the
+    /// words of the allocation that led the round (B.2's switch; 0 for a requested collection).
     pub(crate) fn collect_world(
         &self,
         roots: &mut [&mut dyn Roots],
         lent: &[&WorkerSlot],
         cause: Cause,
         threads: usize,
+        request: usize,
     ) {
         // ADR-034 E.4 (the test builds): the layout oracle's compaction in place of the copy, when
         // asked for (`crate::slide_oracle`), the heap verifier after it.
@@ -1155,10 +1543,15 @@ impl SharedHeap {
             self.verify_after_collection("the layout oracle's compaction");
             return;
         }
-        // ADR-034 B.1 (slice WS-RC1): under `--gc-compact always` every full and requested
-        // collection compacts the active semispace in place (`crate::compact`), the copy only
-        // where its side tables are refused (C.4); the heap verifier after it in the test builds.
-        if self.compacts(cause) {
+        // ADR-034 B.1, B.2 (slices WS-RC1, WS-RC2): the method, decided before anything moves;
+        // a compaction in place (`crate::compact`), the copy only where its side tables are
+        // refused (C.4); the heap verifier after it in the test builds.
+        if self.method_for(cause, threads) == Method::Compact {
+            // B.4: a requested compaction gives the idle semispace's pages back before the side
+            // tables are touched.
+            if cause == Cause::Compacting {
+                self.give_back_idle();
+            }
             // ADR-029 A.3 (measuring build `level0-bound`; the review's n3): a compaction's time is
             // the collections', as a copy's is.
             #[cfg(feature = "level0-bound")]
@@ -1168,7 +1561,7 @@ impl SharedHeap {
             // space.
             #[cfg(feature = "barrier-verify")]
             self.barrier_verify_check(&self.spaces[self.active.load(Ordering::Acquire)]);
-            if self.collect_world_by_compaction(roots, lent, cause, threads) {
+            if self.collect_world_by_compaction(roots, lent, cause, threads, request) {
                 #[cfg(feature = "barrier-verify")]
                 self.barrier_verify_snapshot(self.active_space().top(), self.collections());
                 #[cfg(any(test, feature = "heap-verify"))]
@@ -1179,6 +1572,10 @@ impl SharedHeap {
                 LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
                 return;
             }
+            // C.4: the side tables refused. Under `always` the copy where it fits; under `auto`
+            // and `budget` the copy within its reservation, the bound back at the copying bound
+            // (out of memory past it, as before the compaction).
+            self.side_tables_refused();
         }
         // A copy in a compaction's place (its side tables refused, C.4) keeps one thread where
         // copies do (ADR-034 question 7).
@@ -1204,15 +1601,7 @@ impl SharedHeap {
         // ADR-033 D.2 (measuring build `gc-census`; slice WS-Z1): the interval ends, and the old
         // weak objects and the second trace are read from the intact from-space.
         #[cfg(feature = "gc-census")]
-        crate::gc_census::zones::collection_starts(
-            from,
-            &from_chunks,
-            match cause {
-                Cause::Full => crate::gc_census::GcKind::Threshold,
-                Cause::Requested | Cause::Save => crate::gc_census::GcKind::Requested,
-                Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
-            },
-        );
+        crate::gc_census::zones::collection_starts(from, &from_chunks, cause.census_kind());
         // D108 (measuring build; the integrator's addition): an open attempt's chunk in from-space,
         // as the copy routes its objects (ADR-032 A.4).
         #[cfg(feature = "count-up-knobs")]
@@ -1289,21 +1678,33 @@ impl SharedHeap {
         let pause = started.elapsed();
         #[cfg(feature = "gc-log")]
         let workers = self.worker_count() as usize;
-        // ADR-032 E: the rule's logical threshold, L + B, and the work between rounds.
-        let target = self.rule_after(
+        // ADR-032 E: the rule's logical threshold, L + B, and the work between rounds; ADR-034
+        // B.2: the bound in force, `auto`'s switch and return.
+        let placed = self.rule_after(Readings {
             cause,
+            method: Method::Copy,
+            request,
             from_i,
-            used_words_before,
+            carved_to: used_words_before,
             live,
             top,
             started,
             pause,
             #[cfg(any(feature = "gc-log", feature = "gc-census"))]
-            labelled_words,
-        );
-        self.place_threshold(target, top.saturating_sub(live));
+            labelled: labelled_words,
+            side: None,
+        });
+        let target = placed.capacity;
+        self.place_threshold(target, top.saturating_sub(live), placed.bound);
         self.live.store(live, Ordering::Release);
+        // C.5: on the return the side tables' pages are given back.
+        if placed.drop_side {
+            self.drop_side_tables();
+        }
         let mut stats = lock(&self.stats);
+        stats.compaction_switches += u64::from(placed.switched);
+        stats.compaction_returns += u64::from(placed.returned);
+        stats.side_table_words = placed.side_words as u64;
         stats.collections += 1;
         stats.objects_copied += collected.objects;
         stats.words_copied += collected.live_words;
@@ -1370,10 +1771,13 @@ impl SharedHeap {
             crate::gc_log::record(crate::gc_log::GcRecord {
                 // Slice WS-P8.0d: a requested collection under a `gc_log::Label` takes its
                 // cause; an image's save is a requested one.
-                cause: crate::gc_log::cause(match cause {
-                    Cause::Full => "full",
-                    Cause::Requested | Cause::Save | Cause::CountUp(_) => "requested",
-                }),
+                cause: cause.logged(),
+                method: Method::Copy.name(),
+                compact: None,
+                switched: placed.switched,
+                returned: placed.returned,
+                given_back_words: placed.given_back.0 as u64,
+                give_back_ns: placed.given_back.1,
                 pause,
                 used_words_before,
                 copied_words: collected.live_words,

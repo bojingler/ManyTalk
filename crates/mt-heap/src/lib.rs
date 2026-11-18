@@ -320,11 +320,14 @@ pub struct HeapConfig {
     /// default, and `--gc-threads`) copies every collection with `copy_threads`.
     pub copy_break_even_words: usize,
     /// Which full collections compact the active semispace in place instead of copying it
-    /// (ADR-034 B.1; slice WS-RC1; `manytalk --gc-compact WHEN`, `MANYTALK_GC_COMPACT`):
-    /// [`Compaction::Never`] by default — every collection copies, today's heap — until slice
-    /// WS-RC2 brings `auto`; [`Compaction::Always`], every full and requested collection, an
-    /// image's save and the count-up's scratch heap still copying (A.8). The threshold's bound is
-    /// unchanged (C′ is WS-RC2's).
+    /// (ADR-034 B.1; slices WS-RC1, WS-RC2; `manytalk --gc-compact WHEN`, `MANYTALK_GC_COMPACT`):
+    /// [`Compaction::Auto`] by default — those whose copy fails B.2's test in touched pages, under
+    /// a ceiling alone, the threshold's bound the copying bound until `auto`'s switch and C′
+    /// after it until its return (`SharedHeap::rule_after`) —; [`Compaction::Never`], every
+    /// collection copying under C/2, the heap before ADR-034; [`Compaction::Always`], every full
+    /// and requested collection under C′; an image's save and the count-up's scratch heap copy
+    /// under each (A.8). A heap without a ceiling, the library's default, never compacts under
+    /// `auto`: its reservation bounds both methods alike.
     pub compaction: Compaction,
     /// Every copy at one thread whatever [`copy_threads`](Self::copy_threads) says, while a
     /// compaction takes the collection's threads (ADR-034 A.8, question 7; slice WS-RC1): the
@@ -363,8 +366,10 @@ impl HeapConfig {
         }
     }
 
-    /// The threshold's bound in words (ADR-032 E.8): the fixed heap, half the ceiling, or the
-    /// reservation.
+    /// The threshold's bound in words while the heap copies under `never` (ADR-032 E.8): the fixed
+    /// heap, half the ceiling, or the reservation. Under `auto` the copying bound lies a few MiB
+    /// below half the ceiling, and C′ ([`compacting_bound_words`](Self::compacting_bound_words))
+    /// bounds the threshold while the heap compacts (ADR-034 B.1, B.2, C.1).
     pub fn bound_words(&self) -> usize {
         match (self.fixed_words, self.ceiling_words) {
             (Some(fixed), _) => fixed,
@@ -372,6 +377,16 @@ impl HeapConfig {
             (None, None) => self.max_words,
         }
         .min(self.max_words)
+    }
+
+    /// C′, the threshold's bound in words while the heap compacts (ADR-034 B.1, C.1): the ceiling
+    /// less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it; the fixed heap
+    /// (C.3: a compaction holds it as a copy does), or the reservation without either.
+    pub fn compacting_bound_words(&self) -> usize {
+        match (self.fixed_words, self.ceiling_words) {
+            (None, Some(ceiling)) => compact::compacting_bound_words(ceiling).min(self.max_words),
+            _ => self.bound_words(),
+        }
     }
 
     /// Whether a fixed heap or a ceiling bounds allocation below the reservation (the copy's tails
@@ -403,7 +418,7 @@ impl Default for HeapConfig {
             copy_threads: 1,
             copy_threads_at_live_words: COPY_THREADS_AT_LIVE_WORDS,
             copy_break_even_words: 0,
-            compaction: Compaction::Never,
+            compaction: Compaction::Auto,
             serial_copies: false,
         }
     }
@@ -1877,14 +1892,16 @@ impl Heap {
     /// Leads a round of `kind` with the world stopped: takes leadership (parking through the
     /// rounds of other requesters meanwhile), waits until every other worker is parked or held,
     /// collects when `kind` is a collection (tracing `roots`, the lent roots and the heap's own;
-    /// `cause` says why, for the threshold), runs `f`, releases everyone. Answers `true` when
-    /// this call led a collection and `false` when it parked through another requester's round
-    /// instead (the caller re-evaluates).
+    /// `cause` says why, for the threshold; `request` the words of the allocation that found the
+    /// space full, carried into the round for ADR-034 B.2's switch, 0 for a requested collection),
+    /// runs `f`, releases everyone. Answers `true` when this call led a collection and `false` when
+    /// it parked through another requester's round instead (the caller re-evaluates).
     pub(crate) fn lead(
         &mut self,
         roots: &mut [&mut dyn Roots],
         kind: RoundKind,
         cause: Cause,
+        request: usize,
         f: impl FnOnce(&mut Heap, &mut [&mut dyn Roots]),
     ) -> bool {
         debug_assert!(
@@ -1927,7 +1944,8 @@ impl Heap {
                 .shared
                 .collection_threads(cause)
                 .min(1 + others.len() + round.woken);
-            self.shared.collect_world(roots, &others, cause, threads);
+            self.shared
+                .collect_world(roots, &others, cause, threads, request);
         }
         // The copy threads woken for the round park again (also on a panic's unwinding).
         drop(round);
@@ -1973,6 +1991,7 @@ impl Heap {
             roots,
             RoundKind::Quiesce,
             Cause::Requested,
+            0,
             |heap, roots| f.take().expect("led once")(heap, roots),
         ) {}
     }
@@ -1984,6 +2003,7 @@ impl Heap {
             &mut [&mut *roots],
             RoundKind::Collect,
             Cause::CountUp(threads),
+            0,
             |_, _| (),
         ) {}
     }
@@ -1995,7 +2015,21 @@ impl Heap {
     /// cleared to `nil`, and a weak object's slots as the weak policy treats its tag (ADR-023
     /// B.2; [`weak`]); every worker's TLAB is gone afterwards.
     pub fn collect(&mut self, roots: &mut [&mut dyn Roots]) {
-        while !self.lead(roots, RoundKind::Collect, Cause::Requested, |_, _| ()) {}
+        while !self.lead(roots, RoundKind::Collect, Cause::Requested, 0, |_, _| ()) {}
+    }
+
+    /// A requested collection that compacts the heap in place and gives memory back
+    /// (`RuntimeDiagnostics collectGarbageCompacting`; ADR-034 B.4; slice WS-RC2), led by this
+    /// worker as [`Heap::collect`] is: under every setting of [`HeapConfig::compaction`] but
+    /// [`Compaction::Never`], where it copies, the idle semispace's pages are given back in its
+    /// pause before the side tables are touched, then the active semispace is compacted
+    /// (`crate::compact`), and after it the active one's pages above the threshold and its tails
+    /// and the side tables' pages are given back; no touch ahead is planned until the next
+    /// collection, so that an application about to go idle returns memory. Its price is the next
+    /// copy's first touch of the pages given back (B.4). Where the side tables are refused it
+    /// copies (C.4).
+    pub fn collect_compacting(&mut self, roots: &mut [&mut dyn Roots]) {
+        while !self.lead(roots, RoundKind::Collect, Cause::Compacting, 0, |_, _| ()) {}
     }
 
     /// The safepoint of the dispatch loop (ADR-011 A.2): when [`Heap::attention`] has

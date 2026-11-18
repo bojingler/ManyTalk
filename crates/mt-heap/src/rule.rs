@@ -20,6 +20,11 @@
 //! - *Requested collections* (E.4) are kept out of the rate: their pauses count in ĉ and in the
 //!   interval's share, their intervals do not cut r̂, and they change B only through L (the floor
 //!   and the bound).
+//! - *ĉ per method* (ADR-034 C.2; slice WS-RC2): a copy's and a compaction's pauses are read
+//!   apart, each the median of the last three collections of its method (of those so far before
+//!   three exist), and the rule takes the one of the method the heap is in ([`Method`]: the method
+//!   of the threshold's bound, the copying bound or C′); with no reading of that method yet, the
+//!   other's (a choice of the slice, said in ADR-034's notes). Under counts κ is both's (A.8).
 //! - *The clock* ([`RuleClock`]): the wall clock under the parallel executor (E.2); under the
 //!   reference executor counts for time (E.7), M the interpreter steps the executor added at each
 //!   quantum's end and P = κL, κ = [`KAPPA`] steps per copied word, so that collections fall
@@ -62,6 +67,36 @@ pub enum RuleClock {
     Steps,
 }
 
+/// How a collection ran, or which method the heap is in (ADR-034 B.1, C.2): its pause per live
+/// word ĉ is read per method.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Method {
+    /// The copy into the idle semispace (ADR-032).
+    #[default]
+    Copy,
+    /// The sliding compaction in place (ADR-034 A).
+    Compact,
+}
+
+impl Method {
+    /// The method's place in the rule's tables.
+    fn at(self) -> usize {
+        match self {
+            Method::Copy => 0,
+            Method::Compact => 1,
+        }
+    }
+
+    /// The method's word (`gc-log`'s `method=`).
+    #[cfg(any(test, feature = "gc-log"))]
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Method::Copy => "copy",
+            Method::Compact => "compact",
+        }
+    }
+}
+
 /// Why a collection ran, as the rule reads it (E.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -77,6 +112,8 @@ pub(crate) enum Kind {
 pub(crate) struct Reading {
     /// Full or requested.
     pub(crate) kind: Kind,
+    /// The collection's method, whose ĉ its pause adds to (ADR-034 C.2).
+    pub(crate) method: Method,
     /// L: the live words the copy copied.
     pub(crate) live: usize,
     /// A: the words carved since the last collection.
@@ -139,8 +176,9 @@ pub(crate) struct Rule {
     initial: usize,
     /// r̂ of the last three full intervals, words per second or per step.
     rates: Last3,
-    /// ĉ of the last three collections, seconds per live word (the wall clock's alone).
-    costs: Last3,
+    /// ĉ of the last three collections of each method, seconds per live word (the wall clock's
+    /// alone; ADR-034 C.2: a copy's at [`Method::Copy`], a compaction's at [`Method::Compact`]).
+    costs: [Last3; 2],
     /// The open interval since the last full collection: words carved, mutator time, pauses.
     carved: f64,
     mutator: f64,
@@ -160,7 +198,7 @@ impl Rule {
             clock,
             initial,
             rates: Last3::default(),
-            costs: Last3::default(),
+            costs: [Last3::default(); 2],
             carved: 0.0,
             mutator: 0.0,
             pauses: 0.0,
@@ -187,19 +225,23 @@ impl Rule {
         live.max(self.initial.saturating_sub(live))
     }
 
-    /// The pause per live word ĉ the rule reads: κ under counts, the median of the last three
-    /// readings under the wall clock, none without a clock or before a reading.
-    fn cost(&self) -> Option<f64> {
+    /// The pause per live word ĉ the rule reads for a heap in `method` (ADR-034 C.2): κ under
+    /// counts, both methods' (A.8); under the wall clock the median of the last three readings of
+    /// that method, or of the other's while it has none; none without a clock or before a reading.
+    fn cost(&self, method: Method) -> Option<f64> {
         match self.clock {
             RuleClock::Off => None,
-            RuleClock::Wall => self.costs.median(),
+            RuleClock::Wall => self.costs[method.at()]
+                .median()
+                .or_else(|| self.costs[1 - method.at()].median()),
             RuleClock::Steps => Some(KAPPA),
         }
     }
 
-    /// B* for `live` words (E.2): r̂ × ĉL × (1 − s*) ÷ s*, 0 without a rate or a cost.
-    fn wanted(&self, live: usize) -> usize {
-        match (self.rates.mean(), self.cost()) {
+    /// B* for `live` words (E.2) in a heap in `method`: r̂ × ĉL × (1 − s*) ÷ s*, 0 without a rate
+    /// or a cost.
+    fn wanted(&self, live: usize, method: Method) -> usize {
+        match (self.rates.mean(), self.cost(method)) {
             (Some(rate), Some(cost)) => {
                 // Saturating: a float past `usize::MAX` (or NaN, never produced) converts to
                 // the bound (or 0); the bound caps it below anyway.
@@ -209,9 +251,16 @@ impl Rule {
         }
     }
 
-    /// The budget after a collection that read `reading`, at most `bound` less the live words
-    /// (E.2 to E.4; `bound` the threshold's bound, half the ceiling, E.8).
+    /// [`after_in`](Self::after_in) for a heap in the method its collection ran (the tests).
+    #[cfg(test)]
     pub(crate) fn after(&mut self, reading: Reading, bound: usize) -> Decision {
+        self.after_in(reading, bound, reading.method)
+    }
+
+    /// The budget after a collection that read `reading`, at most `bound` less the live words
+    /// (E.2 to E.4; `bound` the threshold's bound: half the ceiling, E.8, or since ADR-034 B.1
+    /// the copying bound or C′), for a heap in `method` (ADR-034 C.2: whose ĉ B* reads).
+    pub(crate) fn after_in(&mut self, reading: Reading, bound: usize, method: Method) -> Decision {
         let live = reading.live;
         let floor = self.floor(live);
         // E.7: under counts the pause is κL, a count of steps.
@@ -221,7 +270,7 @@ impl Rule {
         };
         // E.2, E.4: every collection's ĉ, a requested one's too (the wall clock's alone).
         if self.clock == RuleClock::Wall && live > 0 {
-            self.costs.push(reading.pause / live as f64);
+            self.costs[reading.method.at()].push(reading.pause / live as f64);
         }
         self.carved += reading.carved as f64;
         self.mutator += reading.mutator;
@@ -241,7 +290,7 @@ impl Rule {
                 } else {
                     false
                 };
-                let target = self.wanted(live).max(floor);
+                let target = self.wanted(live, method).max(floor);
                 if target >= self.budget {
                     let grew = target > self.budget;
                     // E.3: quiet intervals in a row, no growth among them.
@@ -278,6 +327,7 @@ mod tests {
     fn full(live: usize, carved: usize, pause: f64, mutator: f64) -> Reading {
         Reading {
             kind: Kind::Full,
+            method: Method::Copy,
             live,
             carved,
             pause,
@@ -288,6 +338,7 @@ mod tests {
     fn requested(live: usize, pause: f64, mutator: f64) -> Reading {
         Reading {
             kind: Kind::Requested,
+            method: Method::Copy,
             live,
             carved: 0,
             pause,
@@ -454,6 +505,7 @@ mod tests {
         split.after(
             Reading {
                 kind: Kind::Requested,
+                method: Method::Copy,
                 live,
                 carved: 500_000_000,
                 pause: 1e-3,

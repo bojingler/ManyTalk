@@ -623,7 +623,8 @@ impl Heap {
         fi: usize,
     ) -> Result<usize, AllocError> {
         loop {
-            if self.lead(roots, RoundKind::Collect, Cause::Full, |_, _| ()) {
+            // ADR-034 B.2: the request carried into the round, for `auto`'s switch.
+            if self.lead(roots, RoundKind::Collect, Cause::Full, total, |_, _| ()) {
                 let limit = self.shared.allocation_bound();
                 return self
                     .reserve(total, limit, fi)
