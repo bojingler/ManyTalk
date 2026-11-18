@@ -911,7 +911,7 @@ fn near_the_copying_bound_the_switch_and_the_return_do_not_oscillate() {
             heap.add_steps(100_000);
             if heap.stats().collections != last {
                 last = heap.stats().collections;
-                let target = if last % 2 == 0 {
+                let target = if last.is_multiple_of(2) {
                     base + base / 50
                 } else {
                     base
