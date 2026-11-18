@@ -22,7 +22,7 @@
 //!   and the bound).
 //! - *ĉ per method* (ADR-034 C.2; slice WS-RC2): a copy's and a compaction's pauses are read
 //!   apart, each the median of the last three collections of its method (of those so far before
-//!   three exist), and the rule takes the one of the method the heap is in ([`Method`]: the method
+//!   three exist), and the rule takes the one of the method the heap is in (`Method`: the method
 //!   of the threshold's bound, the copying bound or C′); with no reading of that method yet, the
 //!   other's (a choice of the slice, said in ADR-034's notes). Under counts κ is both's (A.8).
 //! - *The clock* ([`RuleClock`]): the wall clock under the parallel executor (E.2); under the
