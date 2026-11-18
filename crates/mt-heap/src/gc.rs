@@ -1013,16 +1013,22 @@ impl SharedHeap {
                 // is stopped, as the leader's second call reads it.
                 #[cfg(feature = "count-up-knobs")]
                 let labelled = cause == Cause::Full && lock(&self.chunks).has_labels();
+                // A compaction takes no probe's count (the review's n4): the probe compares copies,
+                // and its reading runs on the copy's path alone.
                 #[cfg(feature = "count-up-knobs")]
-                let k = lock(&self.probe)
-                    .count_for(
-                        cause,
-                        k,
-                        self.config.copy_break_even_words,
-                        self.live.load(Ordering::Acquire),
-                        labelled,
-                    )
-                    .clamp(1, MAX_COPY_THREADS as usize);
+                let k = if self.compacts(cause) {
+                    k
+                } else {
+                    lock(&self.probe)
+                        .count_for(
+                            cause,
+                            k,
+                            self.config.copy_break_even_words,
+                            self.live.load(Ordering::Acquire),
+                            labelled,
+                        )
+                        .clamp(1, MAX_COPY_THREADS as usize)
+                };
                 crate::count_up::per_collection_threads(
                     k,
                     self.config.copy_break_even_words,
@@ -1153,6 +1159,10 @@ impl SharedHeap {
         // collection compacts the active semispace in place (`crate::compact`), the copy only
         // where its side tables are refused (C.4); the heap verifier after it in the test builds.
         if self.compacts(cause) {
+            // ADR-029 A.3 (measuring build `level0-bound`; the review's n3): a compaction's time is
+            // the collections', as a copy's is.
+            #[cfg(feature = "level0-bound")]
+            LEVEL0_BOUND_IN_GC.store(true, Ordering::Relaxed);
             // ADR-033 B.8 (with the test build `barrier-verify`): the interval that ends here
             // compared before anything moves, the next one's snapshot taken over the compacted
             // space.
@@ -1162,7 +1172,11 @@ impl SharedHeap {
                 #[cfg(feature = "barrier-verify")]
                 self.barrier_verify_snapshot(self.active_space().top(), self.collections());
                 #[cfg(any(test, feature = "heap-verify"))]
-                self.verify_after_collection("a compaction");
+                if !crate::compact::checks_quiet() {
+                    self.verify_after_collection("a compaction");
+                }
+                #[cfg(feature = "level0-bound")]
+                LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
                 return;
             }
         }

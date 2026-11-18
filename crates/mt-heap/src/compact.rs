@@ -197,6 +197,30 @@ thread_local! {
     static ADVERSARIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The marking stack's bound of the compactions this thread leads (a tiny one in the tests).
     static STACK_BOUND: std::cell::Cell<usize> = const { std::cell::Cell::new(MARK_STACK_ITEMS) };
+    /// The test build's own checks after the compactions this thread leads are quiet — the third
+    /// visit's walk of the compacted chunks and the heap verifier —, so that a seeded defect's heap
+    /// reaches the layout oracle's comparison ([`quiet_here`]).
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Quiets the test build's own checks after the compactions this thread leads (the third visit's
+/// walk of the compacted chunks, the heap verifier), so that a seeded defect is shown to the layout
+/// oracle (the review's m1); the roots' records are still compared.
+#[cfg(test)]
+pub(crate) fn quiet_here(on: bool) {
+    QUIET.with(|q| q.set(on));
+}
+
+/// Whether the test build's own checks after a compaction are quiet ([`quiet_here`]; never outside
+/// the unit tests).
+#[cfg(any(test, feature = "heap-verify"))]
+pub(crate) fn checks_quiet() -> bool {
+    #[cfg(test)]
+    {
+        QUIET.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    false
 }
 
 /// Has the one-thread compactions this thread leads unwind on a panic instead of aborting (the
@@ -1910,6 +1934,13 @@ impl SharedHeap {
         started: Instant,
     ) {
         let threads = threads.clamp(1, crate::MAX_COPY_THREADS as usize);
+        // The review's n2: a compaction unwinds instead of aborting only at one thread (the tests'
+        // seeded defects); with helpers an unwinding leader would leave the frame that owns the job.
+        #[cfg(test)]
+        debug_assert!(
+            threads == 1 || !UNWIND.with(std::cell::Cell::get),
+            "a compaction with helpers never unwinds (ADR-034 A.9)"
+        );
         let space = view(active);
         let switches = Switches::here();
         let from_chunks = lock(&self.chunks).take_chunks();
@@ -2073,16 +2104,39 @@ impl SharedHeap {
             leader.process_weak();
             // ADR-034 A.2, E.4 (the test builds): the check before the slide.
             #[cfg(any(test, feature = "heap-verify"))]
+            let marked = leader.marked_objects();
+            #[cfg(any(test, feature = "heap-verify"))]
+            if let Err(fault) =
+                crate::verify::verify_marked(space, top, marked.iter().copied(), &|i| {
+                    side.marked(i)
+                })
             {
-                let objects = leader.marked_objects();
-                if let Err(fault) =
-                    crate::verify::verify_marked(space, top, objects, &|i| side.marked(i))
-                {
-                    panic!("heap-verify (ADR-034 A.2, E.4) before the slide: {fault}");
-                }
+                panic!("heap-verify (ADR-034 A.2, E.4) before the slide: {fault}");
             }
             // Step 2, the summary (A.3, A.4).
             let live = leader.summarize();
+            // ADR-034 A.2, E.4 (the test builds; the review's m1): every region's first-object
+            // record, which its slide starts from, is the first marked object that a walk by
+            // headers finds in it.
+            #[cfg(any(test, feature = "heap-verify"))]
+            {
+                let mut k = 0;
+                for r in 0..job.regions {
+                    let (base, end) = (r * REGION_WORDS, ((r + 1) * REGION_WORDS).min(top));
+                    while k < marked.len() && marked[k] < base {
+                        k += 1;
+                    }
+                    let walked = (k < marked.len() && marked[k] < end).then(|| marked[k]);
+                    let recorded = side.first(r);
+                    if recorded != walked {
+                        panic!(
+                            "heap-verify (ADR-034 A.2, E.4) before the slide: region {r}'s first \
+                             object is recorded at {recorded:?}, the marked objects' walk finds \
+                             {walked:?}"
+                        );
+                    }
+                }
+            }
             let old_nil = job.nil;
             let new_nil = if old_nil.is_reference() {
                 space.address(side.new_index(space.index(old_nil)))
@@ -2312,7 +2366,11 @@ impl SharedHeap {
         self.collections.fetch_add(1, Ordering::Release);
         // The test builds' third visit (A.5): read-only, the rewrite's mapping of the first
         // visit's oops, element by element, each reference a live object's first word.
-        if TEST_BUILD {
+        #[cfg(any(test, feature = "heap-verify"))]
+        let quiet = checks_quiet();
+        #[cfg(not(any(test, feature = "heap-verify")))]
+        let quiet = false;
+        if TEST_BUILD && !quiet {
             let space = view(active);
             let starts = Self::object_starts(space, &lock(&self.chunks).chunks, live);
             let mut read_record = RootRecord::new(true);

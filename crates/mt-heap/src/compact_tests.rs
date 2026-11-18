@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_core::{Oop, WorkerId};
 
 use crate::compact::{
-    Defect, adversarial_here, seed_defect, side_table_bytes, stack_bound_here, unwind_here,
+    Defect, adversarial_here, quiet_here, seed_defect, side_table_bytes, stack_bound_here,
+    unwind_here,
 };
 use crate::copy_tests::{
     Collection, KEPT, ORACLE, classes, config, counts, delta, fingerprint, workload_under,
@@ -251,11 +252,11 @@ fn a_tiny_marking_stack_overflows_into_rescans_that_mark_everything() {
     stack_bound_here(crate::compact::MARK_STACK_ITEMS);
 }
 
-/// A heap made as `config` says: three regions of survivors from the base, one garbage object, a
-/// large survivor over five regions whose slots refer to the others, small survivors after it.
-/// Answers the heap, its roots, the survivors before the garbage and the garbage's first word, the
-/// first dead word.
-fn dense_then_garbage(config: HeapConfig) -> (Heap, RootSet, Vec<Oop>, usize) {
+/// A heap made as `config` says: three regions of survivors from the base, one garbage object,
+/// with `large` a large survivor over five regions whose slots refer to the others, small survivors
+/// after it. Answers the heap, its roots, the survivors before the garbage and the garbage's first
+/// word, the first dead word.
+fn dense_then_garbage(config: HeapConfig, large: bool) -> (Heap, RootSet, Vec<Oop>, usize) {
     let mut heap = Heap::new(config);
     let c = classes(&heap);
     let w = heap.worker();
@@ -278,10 +279,13 @@ fn dense_then_garbage(config: HeapConfig) -> (Heap, RootSet, Vec<Oop>, usize) {
             .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 300))
             .unwrap();
         let dead_at = index(&heap, garbage);
-        let large = heap
-            .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 10_000))
-            .unwrap();
-        roots.push(large);
+        let large = large.then(|| {
+            let o = heap
+                .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 10_000))
+                .unwrap();
+            roots.push(o);
+            o
+        });
         for k in 0..40 {
             let o = heap
                 .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 2))
@@ -290,9 +294,11 @@ fn dense_then_garbage(config: HeapConfig) -> (Heap, RootSet, Vec<Oop>, usize) {
             roots.push(o);
         }
         let n = roots.len();
-        for i in 0..10_000 {
-            let target = roots[(i * 7) % n];
-            heap.set_slot(large, i, target);
+        if let Some(large) = large {
+            for i in 0..10_000 {
+                let target = roots[(i * 7) % n];
+                heap.set_slot(large, i, target);
+            }
         }
         (heap, roots, survivors, dead_at)
     }
@@ -304,7 +310,8 @@ fn dense_then_garbage(config: HeapConfig) -> (Heap, RootSet, Vec<Oop>, usize) {
 #[test]
 fn the_dense_prefix_is_exact_and_a_large_object_slides_whole() {
     for threads in counts() {
-        let (mut heap, mut roots, survivors, dead_at) = dense_then_garbage(compacting(threads));
+        let (mut heap, mut roots, survivors, dead_at) =
+            dense_then_garbage(compacting(threads), true);
         let before = heap.stats();
         let graph = fingerprint(&heap, &roots);
         heap.collect(&mut [&mut roots]);
@@ -327,6 +334,26 @@ fn the_dense_prefix_is_exact_and_a_large_object_slides_whole() {
             roots[..survivors.len()],
             survivors[..],
             "the dense prefix stays"
+        );
+    }
+}
+
+/// ADR-034 A.1 (the review's m2): a compaction at 4 and at 15 threads, its copy threads with the
+/// heap, is shared: over a few compactions of the fixture at least two threads did its work, as
+/// the copy's stopped workers are shown to take its seats.
+#[test]
+fn a_compaction_at_4_and_15_threads_is_shared_by_its_helpers() {
+    for threads in [4u32, 15] {
+        let (mut heap, mut roots, _) = fixture_with(compacting(threads));
+        let mut most = 0;
+        for _ in 0..8 {
+            heap.collect(&mut [&mut roots]);
+            most = most.max(heap.stats().last_copy_threads);
+        }
+        assert_eq!(heap.stats().compactions, 8);
+        assert!(
+            most >= 2,
+            "{threads} threads: a helper joined a compaction ({most} at most)"
         );
     }
 }
@@ -676,26 +703,40 @@ fn a_large_objects_piece_dropped_by_a_full_stack_is_caught() {
 
 #[test]
 fn the_dense_prefix_one_region_too_high_is_caught_by_the_layout_oracle() {
-    // The region of the first dead word holds the large object after it: it must move.
-    let (mut oracle, mut oroots, _, _) = dense_then_garbage(config(1));
-    let before = oracle.stats();
-    oracle.collect_by_slide_oracle(&mut [&mut oroots]);
-    let expected = Snapshot::of(&oracle, &oroots, &before);
-    let (mut heap, mut roots, _, _) = dense_then_garbage(compacting(1));
-    let before = heap.stats();
-    let what = seeded(Defect::DensePrefixTooHigh, || {
-        heap.collect(&mut [&mut roots])
-    })
-    .or_else(|| Snapshot::of(&heap, &roots, &before).difference(&expected))
-    .expect("caught");
+    // E.4's named check (the review's m1): small survivors after the first dead word in its
+    // region, which must move and do not; the test build's own checks after the compaction quiet,
+    // so that the heap reaches the layout oracle's comparison.
+    let caught = |large: bool, quiet: bool| {
+        let (mut oracle, mut oroots, _, _) = dense_then_garbage(config(1), large);
+        let before = oracle.stats();
+        oracle.collect_by_slide_oracle(&mut [&mut oroots]);
+        let expected = Snapshot::of(&oracle, &oroots, &before);
+        let (mut heap, mut roots, _, _) = dense_then_garbage(compacting(1), large);
+        let before = heap.stats();
+        quiet_here(quiet);
+        let what = seeded(Defect::DensePrefixTooHigh, || {
+            heap.collect(&mut [&mut roots])
+        })
+        .or_else(|| Snapshot::of(&heap, &roots, &before).difference(&expected));
+        quiet_here(false);
+        what.expect("caught")
+    };
+    let what = caught(false, true);
+    assert!(what.contains(LAYOUT_ORACLE), "{what}");
+    // Beside it, the incidental catch: with a large object after the dead word, its rewrite
+    // pieces read words a later region's slide overwrote, inside the slide.
+    let what = caught(true, false);
     assert!(by_one_of(&what, OVERWRITTEN), "{what}");
 }
 
 #[test]
 fn a_regions_first_object_missed_is_caught() {
+    // E.4's named check (the review's m1): the verifier before the slide compares every region's
+    // first-object record with a walk of the marked objects, before the slide could read a header
+    // inside the large object (the incidental catch the notes report).
     let what = caught_against_the_oracle(Defect::FirstObjectMissed, 2);
     assert!(
-        by_one_of(&what, &[VERIFIER, LAYOUT_ORACLE, "valid header"]),
+        what.contains("heap-verify (ADR-034 A.2, E.4) before the slide: region"),
         "{what}"
     );
 }

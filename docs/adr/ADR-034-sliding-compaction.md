@@ -1214,6 +1214,7 @@ branch (below).
 | The roots' records and the third visit | every compaction; the third visit in the test builds | (the seeded defects below) |
 | The model check | `mt-conformance`'s `compact_model.rs` | 100 layouts, five by hand (objects crossing regions, a large object over three regions and one over four, garbage first, a dense prefix) and 95 generated, two threads over every one and three over the hand-written ones, 9 947 states: no slide writes a word before it is read, no state stuck; its two seeded defects found (waits one short: 75 layouts; an unblocked range one short: 100) |
 | The adversarial order | `the_adversarial_order_lays_the_heap_out_as_the_oracle` | equal to the layout oracle |
+| Helpers take part | `a_compaction_at_4_and_15_threads_is_shared_by_its_helpers` (the review's m2): eight compactions of the fixture at 4 and at 15 threads, the copy threads with the heap | at least two threads did a compaction's work at each count |
 | The overflow and its rescans | `a_tiny_marking_stack_overflows_into_rescans_that_mark_everything`: a stack of four items at every count | rescans in every compaction, equal to the layout oracle |
 | The image suite and GC stress under `always` | the release binary: the reference executor at 1, 4, 8 and 15 copy threads, 15 workers, `MANYTALK_GC_STRESS=10000` at 1 and 15 threads and 15 workers; step 1d's GC stress (`MANYTALK_GC_STRESS=2000`) under both executors | 1 728 passed, 0 failed, 130 skipped each, as under `never` |
 | Repetition | `compact_tests` 20 times in `--release` | all passed |
@@ -1234,8 +1235,8 @@ branch (below).
 | A deferred key's H1 not restored at its claim | `a_deferred_keys_h1_not_restored_is_caught_by_the_oracle` (the fixture's chain) | the layout oracle, word for word |
 | A deferred key's GC mark not cleared | `a_deferred_keys_gc_mark_not_cleared_is_caught_by_the_verifier` | the verifier (a GC bit after the collection), before any next collection |
 | A large object's piece dropped by a full stack | `a_large_objects_piece_dropped_by_a_full_stack_is_caught` (a stack of four; objects of 600, 9 000 and 70 000 slots) | the check before the slide |
-| The dense prefix one region too high | `the_dense_prefix_one_region_too_high_is_caught_by_the_layout_oracle` (a large object after the first dead word in its region) | the overwritten words read again inside the slide (`Space::index`) |
-| A region's first object missed (an object over three or more regions) | `a_regions_first_object_missed_is_caught` (records past the second region left unwritten) | the slide's header read inside the large object (the shape's `expect`) |
+| The dense prefix one region too high | `the_dense_prefix_one_region_too_high_is_caught_by_the_layout_oracle`: small survivors after the first dead word in its region, the test build's own checks after the compaction quiet (`compact::quiet_here`) | the layout oracle; beside it, with a large object after the dead word, the overwritten words read again inside the slide (`Space::index`) |
+| A region's first object missed (an object over three or more regions) | `a_regions_first_object_missed_is_caught` (records past the second region left unwritten) | the verifier before the slide (each region's first-object record against a walk of the marked objects, since the review's m1); before that check, the slide's header read inside the large object (the shape's `expect`) |
 | A discarded chunk's object marked | `a_discarded_chunks_object_marked_is_caught_by_the_oracle` | the verifier (the chunk table), before the oracle's counts |
 | A dead weak referent kept | `a_dead_weak_referent_kept_and_an_ephemeron_not_released_are_caught` | the check before the slide |
 | An ephemeron not released | the same test | the check before the slide |
@@ -1314,8 +1315,20 @@ minutes; in phase B it runs in its own lane beside the stage gates' runs.
   order, and the dense prefix one region too high, overwrite words another slide has not read; a
   large object's pending rewrite piece then reads a word that is no reference, and
   `Space::index`'s assertion stops the compaction before the layout oracle can compare. Where the
-  heap comes out whole, the layout oracle and the verifier catch them; the model check catches the
-  first.
+  heap comes out whole — the dense prefix's test with small survivors alone, since the review —,
+  the layout oracle catches it; the model check catches the first.
 - *A stale bitmap* (the bitmap not cleared) is caught at the next compaction, in a debug test build
   first by the symbol array's claim, whose bit is already set.
 - *A save under `always`* copies at one thread as before (`a_save_copies_under_always`).
+
+**Review findings and their resolution** (the independent review of 4e6669bc, 2026-11-18: 0
+blocking, 0 major, 2 minor, 4 nits; each checked against the code before it was acted on).
+
+| Finding | Checked | What was done |
+|---|---|---|
+| m1, two seeded defects never shown caught by E.4's named check | Confirmed: the dense prefix's test and the first object's accepted incidental panics, which fired first | The verifier before the slide compares every region's first-object record with a walk of the marked objects: the first object missed is caught there, before the slide reads a header. The dense prefix's test adds small survivors after the dead word, the test build's own checks after the compaction quiet (`compact::quiet_here`), and the layout oracle catches it; the incidental catch is kept beside, with a large object |
+| m2, no test shows a compaction ran on more than one thread | Confirmed: the tests asserted `last_copy_threads <= threads` alone, and a compaction's `gc-log` record names no thread | `a_compaction_at_4_and_15_threads_is_shared_by_its_helpers`: at least two threads did the work at 4 and at 15. The record's threads would need `gc-log`'s compaction records (the method, the words moved, the dense prefix, the chain, the phases' times), WS-RC2's (F.1): left to it |
+| n1, each overflow round walks every object of every chunk, and a rescan item can overflow again | Confirmed; correct, a cost | No change. E.2's `shapes` row (a long chain, the stack's bound and its rescans) reads it: a rescan walks the whole heap by headers, live and dead, once per round, so a heap whose marking overflows again and again pays a heap walk each time |
+| n2, the tests' unwinding is not tied to one thread | Confirmed | A debug assertion: a compaction with helpers never unwinds |
+| n3, `LEVEL0_BOUND_IN_GC` is not set around a compaction | Confirmed (measuring build `level0-bound`) | Set before a compaction and cleared after it, as around a copy |
+| n4, a compaction can take the `count-up-knobs` probe's count, which is read on the copy's path alone | Confirmed (measuring build `count-up-knobs`) | The smaller change: a compaction takes no probe's count, so an armed probe waits for a copy; reading the probe on the compaction's path would compare a compaction with the count-up's copies |
