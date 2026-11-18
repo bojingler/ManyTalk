@@ -1465,7 +1465,7 @@ collection by collection.
 | The selectors | `InspectorPrimitivesTest>>testCollectGarbageCompactingCompactsAndCompactionsReportIt`; the primitive tables' pins (`mt-interp`, `mt-tx`) | in the image suite under every leg below |
 | The image suite | the release binary: `--gc-compact always` at the reference executor; check.sh's legs at the default under both executors | 1 729 passed, 0 failed, 130 skipped |
 | GC stress | the `barrier-verify,heap-verify` build, `MANYTALK_GC_STRESS=10000`, the heap verifier after every collection: `always` at the reference executor (and check.sh's at 15 workers); the default under both (check.sh) | 1 729 passed; 1 162 intervals verified, no store bypassed the site |
-| A tight ceiling, every path of `auto` in the suite | `--heap-limit 48M`, the `gc-log` build without and with `MANYTALK_GC_STRESS=10000`, and the verify build with it, both executors | 1 729 passed in every leg; at 15 workers without stress 91 of 179 collections compacted after a switch, with it one switch; at the reference executor no switch, the suite's live words within the copying bound |
+| A tight ceiling, every path of `auto` in the suite | `--heap-limit 48M`, the `gc-log` build without and with `MANYTALK_GC_STRESS=10000`, and the verify build with it, both executors | 1 729 passed in every leg; at 15 workers without stress 91 of 179 collections compacted after a switch, with it one switch; at the reference executor no switch, the suite's live words within the copying bound. After the review's fixes: 19 of 21 runs at 15 workers passed (`auto`, `always`, `never`, the release and `gc-log` builds), two met the storm of the findings below |
 | E.5 (ii)'s premise: the counted samples compact nothing at the default (untimed) | `counted_samples.py` in this slice's scratch: rung 11's eight programs and rung 10's three heaps at the reference executor and 15 workers, the `gc-log` build at the default | **no compaction and no switch** in any of the 22 runs but S's one requested compaction (InspectorPrimitivesTest's, `cause=compacting`); the largest threshold 776.6 M words (5.8 GiB, rung 10's 1 GiB heap at the reference executor) against a copying bound of about 16 GiB |
 | At the default the copy's collections (the brief's "show it") | the same runs, at the reference executor under the default and under `--gc-compact never`, the exact counts compared collection by collection (cause, words carved, live words, logical threshold, weak, ephemeron and Symbol counts) | alike for T1, T3, T4, T5, F (123 collections), F1 and rung 10's three heaps; S and T2 do not repeat themselves under `never` (two runs of `never` differ from collection 49 and from the first), so they read nothing |
 | clippy, `-D warnings` | the workspace; `gc-log` with `compact-budget`, `compact-budget`, `gc-census`, `count-up-knobs`, `barrier-verify` with `heap-verify`, `heap-verify`, `level0-bound`, `placement`; both Windows targets, default and all features | clean |
@@ -1536,6 +1536,17 @@ collection by collection.
   is deterministic. B.2's test no longer reads how far the work between rounds' touch got (above);
   a give-back between rounds that the next round cancels still lowers the mark by what it did,
   after E.3's shrinks alone.
+- *Just below the copying bound the heap can collect hundreds of times before it switches* (found
+  after the review's fixes; for the owner, B.3's question): where the live words stay a few hundred
+  thousand words below the copying bound, E's budget is what is left below it, the workers' TLABs
+  fill it at once, and every request fits, so no switch comes until one does not. In the suite under
+  `--heap-limit 48M` at 15 workers two runs of twenty-one met it, 557 copies in a row at the copying
+  bound, and in both `ActorReclamationTest>>testATableFullOfBusyActorsRefusesASpawn` counted two
+  busy actors fewer than it spawned, the actor tests after it failing on a full table — every
+  collection before the failure a copy, the first compaction after it, so the copy's timing, not the
+  compaction; the other runs, the default ceiling and check.sh's legs never met it. `never` meets
+  the same regime below half the ceiling (B.3: "collecting more often as L grows until out of
+  memory"); `budget` is B.3's answer, decided on E.1's tight grid.
 - *`heap_limit.rs`' closures at the limit*: under C′ the 64 MiB ceiling holds about twice the
   closures, and the presized list of 1.5 million slots filled first, its growth then the request
   out of memory; the list is 3 million slots under the ceiling now.
