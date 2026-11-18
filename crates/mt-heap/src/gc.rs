@@ -898,19 +898,8 @@ impl SharedHeap {
     /// B.2's test (the re-check's N4); under `never` C/2, as before (ADR-032 E.8); the fixed heap,
     /// or the reservation without either.
     pub(crate) fn copying_bound(&self, tails: usize) -> usize {
-        let config = &self.config;
-        match (config.fixed_words, config.ceiling_words) {
-            (None, Some(ceiling)) if config.compaction != Compaction::Never => {
-                let tlab = (self.worker_count() as usize)
-                    .saturating_mul((config.max_words / 64).clamp(64, crate::space::CHUNK_WORDS));
-                (ceiling / 2)
-                    .saturating_sub(tails)
-                    .saturating_sub(tlab)
-                    .saturating_sub(self.copy_tails() / 2)
-                    .min(config.max_words)
-            }
-            _ => config.bound_words(),
-        }
+        self.config
+            .copying_bound_words(tails, self.worker_count() as usize, self.copy_tails())
     }
 
     /// The threshold's bound while the heap compacts (ADR-034 B.1, C.1): C′ under a ceiling

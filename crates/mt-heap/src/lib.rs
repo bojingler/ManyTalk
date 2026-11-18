@@ -379,6 +379,26 @@ impl HeapConfig {
         .min(self.max_words)
     }
 
+    /// The copying bound in words (ADR-034 B.2; slice WS-RC2) for `workers` allocating workers,
+    /// after a collection that left `tails` words of chunk tails and before one whose copy may
+    /// leave `next_tails`: under a ceiling C and `auto`, `always` or `budget`, C/2 less the tails,
+    /// the workers' TLAB tails (a mutator chunk each, at most [`CHUNK_WORDS`]) and half the next
+    /// copy's tails (the re-check's N4), so that a heap whose threshold stays within it passes
+    /// B.2's test; otherwise [`bound_words`](Self::bound_words).
+    pub fn copying_bound_words(&self, tails: usize, workers: usize, next_tails: usize) -> usize {
+        match (self.fixed_words, self.ceiling_words) {
+            (None, Some(ceiling)) if self.compaction != Compaction::Never => {
+                let tlab = workers.saturating_mul((self.max_words / 64).clamp(64, CHUNK_WORDS));
+                (ceiling / 2)
+                    .saturating_sub(tails)
+                    .saturating_sub(tlab)
+                    .saturating_sub(next_tails / 2)
+                    .min(self.max_words)
+            }
+            _ => self.bound_words(),
+        }
+    }
+
     /// C′, the threshold's bound in words while the heap compacts (ADR-034 B.1, C.1): the ceiling
     /// less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it; the fixed heap
     /// (C.3: a compaction holds it as a copy does), or the reservation without either.
@@ -678,7 +698,15 @@ impl SharedHeap {
         let space = |base| Space::try_new(base, config.max_words);
         let first = space(config.base).ok_or(refused)?;
         let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
-        let initial = config.initial_words.min(config.bound_words());
+        // ADR-034 B.2 (slice WS-RC2): under `auto` within the copying bound, so that a heap
+        // whose threshold stays within it copies from its first collection on.
+        let next_tails = (config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize + 1)
+            .saturating_mul(space::copy_chunk_words_for(config.max_words));
+        let initial = config.initial_words.min(config.copying_bound_words(
+            0,
+            config.workers as usize,
+            next_tails,
+        ));
         // ADR-033 D.2 (measuring builds; slice WS-Z1): the nursery knob read at the heap's
         // creation, so that a malformed value stops the start.
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]
@@ -2397,10 +2425,16 @@ mod tests {
     /// work: the rule grows the threshold with the live words (the floor) up to the bound, and a
     /// request that does not fit below it after a collection is `OutOfMemory`, counted from the
     /// copy's top.
+    ///
+    /// Under `--gc-compact never` since slice WS-RC2: `auto`, the default, runs on past half the
+    /// ceiling ([`under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime`]).
     #[test]
     fn a_ceiling_bounds_the_threshold_at_half_of_it() {
         let ceiling = 1 << 16;
-        let config = HeapConfig::with_ceiling(ceiling);
+        let config = HeapConfig {
+            compaction: Compaction::Never,
+            ..HeapConfig::with_ceiling(ceiling)
+        };
         assert_eq!(config.max_words, ceiling, "the reservation is the ceiling");
         assert_eq!(config.bound_words(), ceiling / 2);
         assert_eq!(
@@ -2436,6 +2470,70 @@ mod tests {
         );
         assert!(heap.capacity_words() <= ceiling / 2);
         assert!(heap.used_words() <= heap.config().max_words);
+    }
+
+    /// ADR-034 B.2, C.1, C.5, E.4 (slice WS-RC2): under `auto`, the default, the same live set
+    /// grows past half the ceiling. The heap copies while B.2's test passes, under the copying
+    /// bound — C/2 less the last copy's tails, the TLAB tails and half the next copy's tails —;
+    /// the collection whose live words and request pass it **switches** in its pause: the idle
+    /// semispace's pages given back, the bound C′; every full collection after it compacts by the
+    /// test, and out of memory falls at C′, where `never` reports it at C/2. The heap's memory —
+    /// both semispaces' touched pages and the side tables' — stays within the ceiling and the
+    /// switching copy's tails.
+    #[test]
+    fn under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime() {
+        let ceiling = 1 << 16;
+        let config = HeapConfig::with_ceiling(ceiling);
+        assert_eq!(config.compaction, Compaction::Auto, "the default");
+        let c_prime = config.compacting_bound_words();
+        assert_eq!(c_prime, compact::compacting_bound_words(ceiling));
+        let mut heap = Heap::new(config);
+        let w = heap.worker();
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let error = loop {
+            match heap.alloc(w, &mut roots, AllocRequest::pointers(class, 100)) {
+                Ok(o) => roots.push(o),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
+        let live = roots.len() * 102;
+        assert!(
+            live > ceiling / 2,
+            "{live} live words: past half the ceiling"
+        );
+        assert!(
+            live <= c_prime && live + 102 > c_prime,
+            "{live} live words: out of memory at C' {c_prime}"
+        );
+        assert!(heap.capacity_words() <= c_prime);
+        let stats = heap.stats();
+        assert_eq!(stats.compaction_switches, 1, "{stats:?}");
+        assert!(
+            stats.compactions >= 1 && stats.compactions < stats.collections,
+            "{stats:?}"
+        );
+        assert!(heap.shared.rule.switched());
+        // The memory: the idle semispace given back at the switch and never touched again, the
+        // active one and the side tables within the ceiling and the switching copy's tails.
+        let ([a, b], side) = heap.shared.rule.touched();
+        let active = heap.shared.active.load(Ordering::Acquire);
+        let (active_touched, idle_touched) = if active == 0 { (a, b) } else { (b, a) };
+        assert_eq!(
+            idle_touched, 0,
+            "the idle semispace given back at the switch"
+        );
+        let chunk = space::copy_chunk_words_for(ceiling);
+        let memory = active_touched + gc::side_table_words(side);
+        assert!(
+            memory <= ceiling + 2 * chunk,
+            "{memory} words against {ceiling}"
+        );
+        assert_eq!(stats.side_table_words as usize, gc::side_table_words(side));
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.len(o), 100, "survivor {i}");
+        }
     }
 
     /// ADR-031 J.2 (slice WS-K15's tail budget), under a fixed heap (ADR-032 E.8): live data near
@@ -2568,12 +2666,16 @@ mod tests {
         let above = loaded.heap.used_words() + 8;
         let loaded = Heap::load_configured(&image, HeapConfig::fixed(above)).unwrap();
         assert_eq!(loaded.heap.capacity_words(), above);
-        // A ceiling: the logical threshold at most half of it; below twice the image refused, in
-        // the ceiling's unit (both semispaces).
-        let ceiling = Heap::load_configured(&image, HeapConfig::with_ceiling(1 << 16)).unwrap();
+        // A ceiling under `never`: the logical threshold at most half of it; below twice the
+        // image refused, in the ceiling's unit (both semispaces).
+        let never = |ceiling| HeapConfig {
+            compaction: Compaction::Never,
+            ..HeapConfig::with_ceiling(ceiling)
+        };
+        let ceiling = Heap::load_configured(&image, never(1 << 16)).unwrap();
         // The initial threshold at the bound (2¹⁵ words), above twice the 4 500 live words.
         assert_eq!(ceiling.heap.capacity_words(), 1 << 15);
-        match Heap::load_configured(&image, HeapConfig::with_ceiling(8000)) {
+        match Heap::load_configured(&image, never(8000)) {
             Err(ImageError::BelowHeapLimit {
                 limit_bytes,
                 image_bytes,
@@ -2585,6 +2687,42 @@ mod tests {
             }
             Err(other) => panic!("ceiling: {other}"),
             Ok(_) => panic!("a ceiling below twice the image opened"),
+        }
+        // ADR-034 B.2, C.3 (the review's m6; slice WS-RC2): under `auto` the same ceiling, between
+        // about 1.02 times the image and twice it, opens already switched — the bound C′ — and
+        // its first full collection compacts by B.2's test; refused only below the image and its
+        // side tables, named so.
+        let auto = Heap::load_configured(&image, HeapConfig::with_ceiling(8000)).unwrap();
+        assert!(auto.heap.shared.rule.switched(), "loaded switched");
+        let c_prime = compact::compacting_bound_words(8000);
+        assert!(auto.heap.capacity_words() <= c_prime);
+        assert!(auto.heap.capacity_words() > 4000, "past half the ceiling");
+        let mut auto = auto;
+        let mut roots = RootSet::new();
+        roots.extend(auto.roots.iter().copied());
+        auto.heap.collect(&mut [&mut roots]);
+        assert_eq!(
+            auto.heap.stats().compactions,
+            1,
+            "the first collection compacts"
+        );
+        let used = 4500;
+        let below = used / 2 + used / 4;
+        match Heap::load_configured(&image, HeapConfig::with_ceiling(below)) {
+            Err(ImageError::BelowHeapLimit {
+                limit_bytes,
+                image_bytes,
+                fixed,
+            }) => {
+                assert!(!fixed);
+                assert_eq!(limit_bytes, below as u64 * 8);
+                assert!(
+                    image_bytes < 2 * 4500 * 8,
+                    "{image_bytes}: its side tables, not twice"
+                );
+            }
+            Err(other) => panic!("ceiling: {other}"),
+            Ok(_) => panic!("a ceiling below the image opened"),
         }
         // ADR-032 E.9 (minor finding 9): a reservation past what the system grants is answered,
         // never an abort — 2 TiB per semispace, past this process's address space on the test
