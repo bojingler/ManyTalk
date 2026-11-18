@@ -972,9 +972,10 @@ caches emptied, the undo filter cleared and the two contexts A.5 opens in each v
 **`World`, and what A.5 did not say.** A.5 moves an oop-keyed rebuild to the rewrite visit. The
 third visit asks more: the rebuilt structure must hand its keys in the first visit's order, and a
 hash table refilled from the moved keys does not (`slide_tests`'
-`a_table_refilled_in_every_visit_as_world_did_is_caught_by_the_third_visit`). So `World`'s table keeps a hash map by the raw oop for the indexed-size reads — one lookup, as
-before — and beside it the keys in the order of their first resize, which every visit walks and a
-rewriting visit maps in place. Two keys a rebuild maps to one oop (two objects of a discarded chunk
+`a_table_refilled_in_every_visit_as_world_did_is_caught_by_the_third_visit`). So `World`'s table
+keeps a hash map by the raw oop for the indexed-size reads — one lookup, as before — and beside it
+the keys in the order of their first resize, which every visit walks and a rewriting visit maps in
+place. Two keys a rebuild maps to one oop (two objects of a discarded chunk
 to `nil`) stay two entries of the order; `basicResize:` is forbidden in a transaction, so no
 resized object should lie in a discarded chunk. A finding: before this slice the copy visited the
 resized objects in the hash table's order, which its random seed changed from run to run; it now
@@ -1010,6 +1011,15 @@ object marked); the oracle calls it over its own marks, WS-RC1's mark will. Its 
 read once each on a machine other slices were using (indicative, no timing): `cargo test -p
 mt-heap`'s unit tests 4.2 s before, 5.1 s with it and the new tests; the property tests with
 `--features heap-verify` 23.8 s against 16.6 s, which `scripts/check.sh` now runs.
+
+**Beside WS-Z0's `barrier-verify`** (ADR-033 B.8; main merged at 6a4a6e31). The two test
+builds run in one build: after a copy the heap verifier follows barrier-verify's snapshot, and the
+layout oracle's path runs barrier-verify's check before its compaction and its snapshot over the
+compacted space after it, so that an interval's slots are compared across a compaction too;
+`scripts/check.sh` lints the two features together. Read with `manytalk --features
+barrier-verify,heap-verify` under `MANYTALK_SLIDE_ORACLE=1` and `MANYTALK_GC_STRESS=10000`, every
+collection compacting: the image suite passed under the reference executor (1 728 tests, 1 163
+intervals verified, no store bypassed the site) and at 15 workers (1 728, 1 166 intervals).
 
 **The layout oracle** (E.4; `mt_heap::slide_oracle`, the tests and `heap-verify`). A serial
 sliding compaction in the copy's round (`collect_world` hands it the collection when asked:
@@ -1062,10 +1072,17 @@ dispatch and the verifier's call, both compiled into the test builds alone; the 
 enumerates its persisted roots as `Visit::Read`. The per-object paths — the claim, `fwd`, the scan,
 the carves, the join — are the same text, so no reading of G.2's `heap` row was taken: the change on
 the copy's path is one more argument to each holder's trace, a few dozen calls a collection on the
-leader, and `World`'s table walked in a vector's order instead of a hash table's. Shown: `cargo test
--p mt-heap` in debug and `--release` (the copy against `Copier` at 1, 4, 8 and 15 threads), the
-image suite under both executors (`scripts/check.sh`), and `tools/gc_checks.py aligned` and
-`determinism` on this Mac as the release gate's step 1d runs them — RESULTS-PENDING.
+leader, and `World`'s table walked in a vector's order instead of a hash table's. Shown:
+`cargo test -p mt-heap` in debug and `--release` (the copy against `Copier` at 1, 4, 8 and 15
+threads; green), the image suite under both executors (`scripts/check.sh`), and on this Mac, under
+the measuring lock, the release gate's step 1d's comparisons with an oracle build of this branch
+(`--features copier-oracle,gc-log`): `tools/gc_checks.py aligned` over the suite (`Copier` twice
+repeating all 947 collections, each of 1, 4, 8 and 15 threads equal to it over all 947,
+1 557 758 372 words copied) and over the fixpoint (2 904 collections, 5 831 037 114 words, 0
+differences, at every count), and `determinism` over the interleaving rows' seeds 1..300 at 15
+threads, under the heap rule with `MANYTALK_GC_STRESS=1000` (13 973 collections) and under
+`--heap-fixed 16M` (600): every seed repeated at one thread and alike at 15 threads and under the
+count-up. All passed.
 
 **The image suite under the oracle** (`manytalk --features heap-verify`, `MANYTALK_SLIDE_ORACLE=1`,
 `MANYTALK_GC_STRESS=10000`; under the measuring lock, so that the runs disturbed no other slice's
