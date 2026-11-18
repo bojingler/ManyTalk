@@ -1352,12 +1352,18 @@ Untimed throughout: no hold was taken (WS-P10.1 reads).
   words with a lane chunk for each of the collection's copying threads and a copy chunk for each
   label (`ChunkTable::label_count`), and the side tables' touched words, against the ceiling. The
   marks are now kept for every heap, not only those that plan pages, and the records of the work
-  between rounds are folded into them at the test as well as after the collection.
+  between rounds are folded into them at the test as well as after the collection; a semispace's
+  mark is read as the larger of what was touched and what the work between rounds was planned to
+  touch ahead, so that the answer does not depend on how far a touch got before the round
+  cancelled it (the review's m4).
 - *The copying bound* (`HeapConfig::copying_bound_words`): half the ceiling less the last
   collection's tails, a mutator chunk a worker (at most `CHUNK_WORDS`) and half the next copy's
-  tails (`copy_tails`, a copy chunk a copying thread and one more); `never` keeps half the
-  ceiling. A heap made under a ceiling starts within it, counted with a copy's tails as the last
-  ones, so that the floor's second term (E.2: the initial threshold) stays within it after any copy.
+  tails as B.2's test counts them (`next_copy_tails`: a lane chunk for each of the heap's copying
+  threads over the live words and a copy chunk for each attempt label open at the collection, at
+  least `copy_tails`, a copy chunk a copying thread and one more, up to which the idle semispace is
+  touched ahead; the review's M3); `never` keeps half the ceiling. A heap made under a ceiling
+  starts within it, counted with a copy's tails as the last ones, so that the floor's second term
+  (E.2: the initial threshold) stays within it after any copy.
 - *C′* (`compacting_bound_words`, `HeapConfig::compacting_bound_words`): the ceiling × 16 384 ÷
   16 744, the bound under `always` and `budget` and under `auto` from the switch.
 - *The rule step, one for both methods* (`SharedHeap::rule_after`, replacing WS-RC1's
@@ -1365,10 +1371,16 @@ Untimed throughout: no hold was taken (WS-P10.1 reads).
   the return and the pages, answering the threshold and the bound that `place_threshold` installs.
   **The switch**: where the live words and the request that led the round — carried into it by
   `reserve_after_collecting` through `Heap::lead`, 0 for a requested collection — pass the copying
-  bound and fit under C′, under `auto` alone; the idle semispace's touched pages are given back in
-  that pause before the bound rises. **The return**: a collection that copied (its test passed)
-  with E's threshold within the copying bound; the side tables are then given back and the heap
-  plans ADR-032's work between rounds again, the idle semispace touched ahead.
+  bound and fit under C′, under `auto` alone. **While the heap compacts** (after a switch, and
+  under `always` and `budget`) its idle semispace holds no touched page: the pause of the switch
+  and of every copy that leaves the bound at C′ — B.2's test passed while switched, `budget`'s
+  copies, a save's under `always` — gives it back (the review's M1). **The return**: a collection
+  that copied (its test passed) with E's threshold and the round's request with the live words
+  within the copying bound, so that the round ends with room for its request (the review's M2); the
+  heap then plans ADR-032's work between rounds again, the idle semispace touched ahead. **The side
+  tables are held while the heap compacts alone**: given back on the return, after a requested
+  compaction, and after any collection that leaves the heap at the copying bound — a compaction
+  B.2's test chose with no switch, a round whose tables were refused (the review's M4).
 - *ĉ per method* (C.2; `Rule::after_in`, `rule::Method`): the last three pauses per live word of
   each method; B* reads the one of the method the bound belongs to — the copy's under the copying
   bound and `never`, the compaction's under C′ —, and while that method has no reading, the
@@ -1410,19 +1422,32 @@ Untimed throughout: no hold was taken (WS-P10.1 reads).
 - *The session*: `--gc-compact auto` the default and its help; `budget`'s word refused but in the
   measuring build. *Windows* (ADR-024 B.6, ADR-027 B.2): the arm compiles with the slice's code and
   is unmeasured (WS-RC3): its give-backs are `Reservation::decommit_from` above the bump pointer,
-  its side tables still zeroed allocations, and B.2's commit ahead granted is not in the test.
+  its side tables still zeroed allocations, and B.2's commit ahead granted is not in the test. For
+  WS-RC3 (the review's n2): a re-grow of the tables that the system refuses leaves the round at the
+  copying bound and gives the old tables back, `side_touched` and `side_table_words` reset with
+  them.
+- *A refusal of the side tables* (C.4, as the integrator ruled on the review's m1, C.4's "out of
+  memory" read as the request's): under every setting the collection copies within its
+  reservation, which always holds it — the ceiling may be passed during that one copy, C.4's case
+  —; for that round the bound is the copying bound and no switch is made in its pause, so that a
+  request that led it past the copying bound is out of memory; the next full collection asks for
+  the tables again (`SharedHeap::side_tables_refused`, `RuleCell::refuse`; the tests' hook
+  `compact::refuse_side_tables_here`).
+- *A load already switched* counts in `compaction_switches` (the review's n1).
 
-**At the default nothing changes for a run within the copying bound** (B.2, the brief's demand).
-The code shows it: at the default ceiling, a quarter of the memory (32 GiB here), B.2's test
-passes for every heap whose threshold stays within the copying bound — the worst case of the copy
-fits —, so every collection copies, through the copy's unchanged text; the rule's bound differs
-from half the ceiling by the copying bound's few MiB alone (here 16 GiB less about 20 MiB at 15
-workers), so its decisions, and the load's threshold, are those of `never` wherever the threshold
-stays below it; the marks the test reads are bookkeeping under the rule's lock after each
+**At the default nothing changes for a run within the copying bound** (B.2, the brief's demand). The
+code shows it: at the default ceiling, a quarter of the memory (32 GiB here), B.2's test passes for
+every heap whose threshold stays within the copying bound — the worst case of the copy fits, the
+bound reserving the tails the test counts —, unless attempt labels opened since the last collection
+add copy chunks the bound did not reserve (then that collection compacts, and its side tables are
+given back after it), so every collection copies, through the copy's unchanged text; the rule's
+bound differs from half the ceiling by the copying bound's few MiB alone (here 16 GiB less about 20
+MiB at 15 workers), so its decisions, and the load's threshold, are those of `never` wherever the
+threshold stays below it; the marks the test reads are bookkeeping under the rule's lock after each
 collection, as the work between rounds kept them; under the reference executor with a Level 0 form
-the start is as it was. The runs show it below: the counted samples at the default compact
-nothing of their own, and under the reference executor each that repeats itself repeats
-`--gc-compact never` collection by collection.
+the start is as it was. The runs show it below: the counted samples at the default compact nothing
+of their own, and under the reference executor each that repeats itself repeats `--gc-compact never`
+collection by collection.
 
 **The checks** (E.4's of this slice; the integrator's list in the brief).
 
@@ -1452,10 +1477,11 @@ nothing of their own, and under the reference executor each that repeats itself 
   bitmap is cleared by stores, not when; A.6's "cleared between rounds by copy thread 0" would move
   the clear's share of the pause out of it at the price of a cancellable task over the tables and a
   finish in the next pause. Left to E.2's `compact` row, whose `clear_ns` reads it.
-- *The side tables are given back by freeing them* — on the return and after a requested
-  compaction —, the next compaction making them again (C.4's allocation, its refusal C.4's case):
-  the same pages back as a give-back over the three allocations, and their address space with
-  them, with no foreign function beside `alloc_zeroed`'s and no `unsafe`.
+- *The side tables are given back by freeing them* — on the return, after a requested compaction and
+  after a collection that leaves the heap at the copying bound —, the next compaction making them
+  again (C.4's allocation, its refusal C.4's case): the same pages back as a give-back over the
+  three allocations, and their address space with them, with no foreign function beside
+  `alloc_zeroed`'s and no `unsafe`.
 - *ĉ without a reading of its method* is the other method's, not none: a heap that just switched
   keeps its rule's budget, the copy's smaller ĉ erring on the side of more collections (E.5's).
 - *Under the reference executor with a Level 0 form `auto` keeps the start as it was*: one thread
@@ -1464,18 +1490,24 @@ nothing of their own, and under the reference executor each that repeats itself 
   the count-up runs for them as WS-RC1 built it.
 - *The allocation bound while the heap compacts is C′ plus the tails of the collection that
   placed it*, as a copy's bound is (ADR-032 C.3: out of memory at the same logical word whatever the
-  tails): after a copy that switched, the heap's memory may pass the ceiling by about that copy's
-  tails (at most 16 copy chunks of 512 KiB on the release machine) until the next compaction, which
-  leaves none.
+  tails): after a copy that leaves the bound at C′, the mutators may carve C′ and that copy's tails,
+  and the heap's memory pass the ceiling by about those tails and their side tables' share. The
+  tails are the copy's top less its live words — a lane chunk's tail for each copying thread, a
+  copy chunk's for each open label, and the lanes' fragments of the review's m2 —, not only "16 copy
+  chunks"; and the excess does not end at the next compaction (the review's m3): the active
+  semispace's touched mark and the side tables' stay at C′ and those tails until a shrink's
+  give-back lowers them. The review's check reads the heap within the ceiling and two copy chunks
+  at one thread.
 - *The copying bound counts a mutator chunk a worker* as B.2 says, though a carve never passes the
   threshold's index, so that term is a margin: up to 7.5 MiB at 15 workers.
 - *The initial threshold under a ceiling* lies within the copying bound (above), where `never`'s
   is at most half the ceiling: for ceilings whose half is below the default 8 MiB alone.
-- *The side tables refused under `auto` or `budget`* (C.4): the collection copies within its
-  reservation, which always holds it, and `auto`'s bound goes back to the copying bound, so that a
-  request past it is out of memory, as before the compaction; C.4 says "the collection is out of
-  memory", which a collection cannot be.
 - *`budget` under `--heap-fixed`* copies, as `auto` does.
+- *The initial threshold under `always` and `budget`* lies within C′, their bound from the start, as
+  the load's does (the review's n4).
+- *The side tables' touch ahead* steps at the system's page — 16 KiB on macOS on Apple silicon,
+  4 KiB elsewhere —, aligned to the address space, so that every page of each table's range is
+  touched once (the review's n3).
 
 **Findings.**
 
@@ -1490,6 +1522,42 @@ nothing of their own, and under the reference executor each that repeats itself 
 - *Under a ceiling a few times the image the initial threshold is the copying bound's*, so a run
   near such a ceiling collects a little more often than under `never`; at the default ceiling
   nothing moves.
+- *B.2's worst case does not bound the copy's tails* (the review's m2, inherited from B.2's text):
+  a lane leaves a fragment at every chunk it ends, not one tail a thread — its chunks are the serial
+  chunk over the threads, 4 369 words at 15 threads below about 573 MB live, against objects of up
+  to a few thousand words —, so a copy of large objects can reach about 1.46 times its live words
+  where the test counted the carved words and half a MiB. The copy never fails for it, the
+  to-space's reservation and the tail budget holding it (ADR-032 A.4); only the ceiling is passed,
+  by those fragments, during and after that copy.
+- *Near a tight ceiling at more than one copying thread the collection points can vary between
+  runs of one seed* (the review's m4; for the owner): the copying bound subtracts the last copy's
+  actual tails, as B.2 says and D104 accepted, and those tails follow the copy's interleaving, so
+  where the copying bound binds, the budget and the switch follow them; at one thread everything
+  is deterministic. B.2's test no longer reads how far the work between rounds' touch got (above);
+  a give-back between rounds that the next round cancels still lowers the mark by what it did,
+  after E.3's shrinks alone.
 - *`heap_limit.rs`' closures at the limit*: under C′ the 64 MiB ceiling holds about twice the
   closures, and the presized list of 1.5 million slots filled first, its growth then the request
   out of memory; the list is 3 million slots under the ceiling now.
+
+**Review findings and their resolution** (the independent review of c2885214, 2026-11-18: 0
+blocking, 4 major, 4 minor, 7 nits; each checked against the code before it was acted on; the
+integrator's rulings of 05:17).
+
+| Finding | Checked | What was done |
+|---|---|---|
+| M1, a copy while switched keeps its from-space past the ceiling (1.50 C read) | Confirmed: no give-back of the from-space where no return follows the copy | While the heap compacts its idle semispace is given back in every pause that leaves the bound at C′ (the switch, a copy while switched, `budget`'s, a save's under `always`). `auto_tests`' `a_copy_that_leaves_the_bound_at_c_prime_gives_its_from_space_back`: the idle semispace held 0 at every switched collection, the heap within the ceiling and two copy chunks — passes |
+| M2, a return in the pause of a request past the copying bound makes it out of memory | Confirmed: the return read E's threshold alone | The return also needs the live words and the round's request within the copying bound. `a_request_within_c_prime_is_served_in_the_pause_that_could_return`: served, no return in that pause — passes |
+| M3, open labels make `auto` compact within the copying bound | Confirmed: the bound reserved (k + 1) copy chunks, the test counted k lanes and a chunk a label | The copying bound reserves the next copy's tails as the test counts them, the labels open at the collection (`next_copy_tails`). `open_labels_within_the_copying_bound_leave_the_heap_copying`: 0 compactions with six labels as with none — passes; a label opened after the bound was placed can still send one collection to the compaction (M4's case) |
+| M4, side tables kept after an unswitched compaction, a compaction every collection | Confirmed | The tables are given back after any collection that leaves the heap at the copying bound. `an_unswitched_compaction_gives_its_side_tables_back`: tables 0 after the compaction 64 labels caused, copies only once they were committed; the control `without_labels_the_heap_copies_at_the_copying_bound`: no compaction — both pass |
+| m1, the C.4 refusal path | Confirmed | The integrator's ruling: under every setting the copy within the reservation, the round at the copying bound with no switch, the tables asked for again; the ceiling passed during that copy recorded as C.4's case. `refused_side_tables_copy_under_the_copying_bound_and_are_asked_for_again` (a refusal hook), `auto` and `always` — passes |
+| m2, B.2's worst case does not bound the lanes' fragments | Confirmed (inherited from B.2's text) | Recorded as a finding with its bound: the reservation holds the copy, only the ceiling is passed; the test unchanged, a sound bound of the fragments costing a copy's chunk count |
+| m3, the switching copy's excess understated | Confirmed | The departure corrected after M1: the tails named, the excess kept until a shrink's give-back |
+| m4, collection points near a tight ceiling at more than one thread | Confirmed | B.2's formula kept (D104), recorded as a finding for the owner; B.2's test reads the planned touch ahead, not its progress |
+| n1, a load already switched not counted | Confirmed | Counted in `compaction_switches` |
+| n2, a refused re-grow on Windows' arm leaves stale marks | Confirmed | The refused round now gives the tables' marks back (M4's rule); a note for WS-RC3 |
+| n3, the side tables' touch steps 4 KiB from an unaligned start | Confirmed | Page-aligned steps at the system's page size (`compact::touch_pages`) |
+| n4, the initial threshold under `always` and `budget` clamped to the copying bound | Confirmed | Within C′ there, as at the load |
+| n5, `heap_limit.rs` compared counts, not points | Confirmed | The iterations at which the count moved compared one by one, `auto` (copies) against `always` |
+| n6, the oracle's path ignores `drop_side` and the requested compaction's give-back | Confirmed | Both done there |
+| n7, the cli's `budget` branch never run | Confirmed | check.sh's `gc-census` step builds with `compact-budget` too and runs the cli's test: about a second more |

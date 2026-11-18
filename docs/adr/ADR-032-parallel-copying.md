@@ -711,8 +711,9 @@ lower end.
 
 *Amended 2026-11-18 (ADR-034 B.1, C.2; slice WS-RC2):* the bound is the threshold's bound in
 force — half the ceiling under `--gc-compact never`; under `auto`, the default, the copying bound
-(half the ceiling less the last copy's tails, a TLAB tail a worker and half the next copy's tails)
-while the heap copies, and C′ (the ceiling × 16 384 ÷ 16 744) from a switch to its return; C′ under
+(half the ceiling less the last copy's tails, a TLAB tail a worker and half the next copy's tails
+as ADR-034 B.2's test counts them, an open label's chunk among them) while the heap copies, and C′
+(the ceiling × 16 384 ÷ 16 744) from a switch to its return; C′ under
 `always` —, and ĉ is read per method, the median of the last three of each, the rule taking the one
 of the method the heap is in (the other's while that one has none); κ is both's.
 
@@ -735,8 +736,9 @@ note are amended (WS-R1P.3).
 *Amended 2026-11-18 (ADR-034 B.2, B.4, C.5; slice WS-RC2):* while the heap compacts the give-back
 after a shrink applies to both semispaces above the new threshold and its tails, inside the pause
 that shrank it (mutators carve the active semispace between rounds, so the background give-back's
-argument does not hold for it); `auto`'s switch gives the idle semispace's touched pages back
-inside its pause, and a requested compaction the idle one's before it and the active one's above
+argument does not hold for it); the idle semispace holds no touched page while the heap compacts,
+its pages given back inside every pause that leaves the bound at C′ (`auto`'s switch, a copy while
+switched), and a requested compaction gives the idle one's back before it and the active one's above
 the threshold after it, by the same argument: in the pause, the work between rounds cancelled and
 joined, the words above the semispace's bump pointer.
 

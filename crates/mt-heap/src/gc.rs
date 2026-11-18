@@ -1130,19 +1130,23 @@ impl SharedHeap {
     /// C/2; `always` and `budget` C′; `auto` the copying bound
     /// ([`copying_bound`](Self::copying_bound)) until **the switch** — where the live words and
     /// `request`, the words of the request that led the round (0 for a requested collection), do
-    /// not fit under the copying bound but fit under C′, the idle semispace's pages are given back
-    /// in this pause and the bound becomes C′ — and C′ after it until **the return**: a collection
-    /// that copied, B.2's test passed, with E's threshold within the copying bound, after which the
-    /// side tables are given back and the idle semispace touched ahead again (C.5). Where the
-    /// request fits under neither, the heap stays as it is and the request is out of memory. ĉ is
-    /// the method's the bound belongs to (C.2).
+    /// not fit under the copying bound but fit under C′, the bound becomes C′ — and C′ after it
+    /// until **the return**: a collection that copied, B.2's test passed, with E's threshold and
+    /// the round's request within the copying bound (the review's M2), after which the idle
+    /// semispace is touched ahead again. Where the request fits under neither, the heap stays as
+    /// it is and the request is out of memory. After a refusal of the side tables the round keeps
+    /// the copying bound and makes no switch (C.4, the integrator's ruling on the review's m1). ĉ
+    /// is the method's the bound belongs to (C.2).
     ///
     /// **Pages** (C.5): while the heap copies, ADR-032's work between rounds
-    /// ([`plan_pages`](Self::plan_pages)); while it compacts, no touch ahead of the idle semispace,
-    /// E.3's give-back after a shrink applied inside the pause to both semispaces above the new
-    /// threshold and its tails, and the side tables touched ahead between rounds as the threshold
-    /// grows; after a requested compaction the active semispace's pages above the threshold and its
-    /// tails given back in the pause and the side tables after it (B.4), nothing planned.
+    /// ([`plan_pages`](Self::plan_pages)); while it compacts, its idle semispace given back in
+    /// every pause (the switch's, a copy's that leaves the bound at C′; the review's M1), no touch
+    /// ahead of it, E.3's give-back after a shrink applied inside the pause to both semispaces
+    /// above the new threshold and its tails, and the side tables touched ahead between rounds as
+    /// the threshold grows; the side tables held while the heap compacts alone, given back by the
+    /// caller (`drop_side`) after any collection that leaves it at the copying bound (the
+    /// review's M4); after a requested compaction the active semispace's pages above the threshold
+    /// and its tails given back in the pause and the side tables after it (B.4), nothing planned.
     ///
     /// **The nursery knob** (measuring builds `gc-log` and `gc-census`; ADR-033 D.2, A.8; slice
     /// WS-Z1; `crate::nursery`): with `MANYTALK_GC_NURSERY` set, B is B_Y = max(N_Y, U) whatever

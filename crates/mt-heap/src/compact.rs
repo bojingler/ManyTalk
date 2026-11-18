@@ -60,8 +60,11 @@
 //! of 16 KiB, three zeroed allocations made at the heap's first compaction and backed as touched.
 //! Off Windows' reservation arm they cover the semispace's reservation; on the arm, until WS-RC3
 //! gives them a reservation of their own committed ahead (A.9, C.4), they cover the carved words
-//! and grow with them. A refusal leaves the compaction impossible: the collection copies (C.4's
-//! `always`; B.2's test is WS-RC2's).
+//! and grow with them. A refusal leaves the compaction impossible: the collection copies within
+//! its reservation, the round at the copying bound (C.4; slice WS-RC2,
+//! `SharedHeap::side_tables_refused`). Since slice WS-RC2 they are held while the heap compacts
+//! alone, and freed on `auto`'s return, after a requested compaction and after any collection that
+//! leaves the heap at the copying bound.
 //!
 //! **A departure, said here** (A.6's last row): the bitmap and the first-object records are
 //! cleared by the job's threads at the compaction's end, inside its pause, not between rounds by

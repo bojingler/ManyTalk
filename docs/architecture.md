@@ -399,17 +399,20 @@ the engine plan's rows RZ and RC).*
   lie from the base in address order with no gap, the layout oracle's at any thread count, and the
   collections fall where the copy's fall; the side tables, 2.2 % of the semispace, are made at the
   first compaction. An image's save copies. **When it runs** (ADR-034 B, C; slice WS-RC2):
-  `--gc-compact auto`, the default, compacts the full collections whose copy would not fit under
-  the ceiling — B.2's test at the collection's start in touched pages: the active semispace's, the
+  `--gc-compact auto`, the default, compacts the full collections whose copy would not fit under the
+  ceiling — B.2's test at the collection's start in touched pages: the active semispace's, the
   larger of the idle one's and the carved words with the copy's tails, and the side tables' —, so
   that a heap copies while its threshold stays within the copying bound (half the ceiling less the
-  chunks' tails) and compacts past it; the collection whose live words and leading request pass the
-  copying bound **switches** the heap in its pause — the idle semispace's pages given back, the
-  threshold's bound C′, the ceiling less the side tables, about 0.978 of it — and a full collection
-  that copies with E's threshold back within the copying bound **returns**, the side tables given
-  back. `never` keeps the copy under half the ceiling, `always` compacts every full collection under
-  C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives the idle
-  semispace's pages, the active one's above the threshold and the side tables' back, and
+  chunks' tails, an open label's chunk among them) and compacts past it; the collection whose live
+  words and leading request pass the copying bound **switches** the heap in its pause — the
+  threshold's bound C′, the ceiling less the side tables, about 0.978 of it, the idle semispace's
+  pages given back in every pause while the heap compacts — and a full collection that copies with
+  E's threshold and its request back within the copying bound **returns**; the side tables are held
+  only while the heap compacts, given back on the return and whenever a collection leaves it at the
+  copying bound, and where they are refused the collection copies within its reservation, its round
+  at the copying bound. `never` keeps the copy under half the ceiling, `always` compacts every full
+  collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives
+  the idle semispace's pages, the active one's above the threshold and the side tables' back, and
   `RuntimeDiagnostics compactions` reports the compactions (B.4).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
   and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
