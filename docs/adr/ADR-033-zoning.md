@@ -1445,3 +1445,125 @@ table, the terms of each break-even and the soak's runs):
 - *The census's rustdoc under `gc-census`* fails on an intra-doc link of WS-P8.1a's
   (`versioned_load` names the private `load`); no gate builds that documentation, and it is left as
   it is.
+
+## Implementation notes of slice WS-Z2 (ADR-033 D.3, 2026-11-18)
+
+**Built:** parts z and s of `spikes/gc-barrier` (`src/zone.rs`, `analyse_z.py`), in part A's form:
+tight loops, `black_box`, every state of a form the same machine code, layouts L0 and L1, medians of
+five runs, each binary from a `git archive` with its SHA-256. The site of B: the store, B.3's
+filter, B.4's out-of-line path through the thread-local (one word, or two for a holder of more than
+256 slots; the one-entry filter; the hand-in to the heap's lock-free stack and the slot's pool of
+four); the filter's two orders and one comparison; without the one-entry filter; the context in a
+register (B.7); a conditional card mark (512-byte cards), a checked one and an unconditional one;
+the combined site (B.6); the hand-in alone; k threads storing into neighbouring holders. Nothing of
+it ships. Read on the release machine (hold H1, 2026-11-18 06:52 to 06:56, its quiet start found
+after 6.5 h of waiting) and on the owner's Windows machine (x86-64, two jobs of the integrator's,
+2026-11-18 00:21 and 00:32, every run unmarked at 1 %); the first also read WS-P8.3's parts A and B,
+never read on x86-64 before. The rows are in the spike's `RESULTS.md` sections 12 and 13, the costs
+D.1 reads in its `zcosts.tsv` (a row per cost, machine and layout, with the range of the runs).
+
+**The costs D.1 reads** (ns; a store's against the loop without a barrier, a record's over the store
+the filter lets pass, its hand-in amortised in it; medians of five runs):
+
+| Cost (ADR-033 D.1's terms) | arm64 L0 | arm64 L1 | x86-64 L0 | x86-64 L1 | unit |
+|---|---:|---:|---:|---:|---|
+| the loop's own store, no barrier (for scale) | 0.341 | 0.342 | 0.457 | 0.457 | ns/store |
+| a store through the site, the value not young | +0.317 | +0.326 | +0.130 | +0.131 | ns/store |
+| a store through the site, a young value into a young holder | +0.316 | +0.318 | +0.289 | +0.201 | ns/store |
+| a store through the site, recorded (one word, hand-in amortised) | +1.627 | +1.844 | +1.293 | +1.322 | ns/store |
+| a record: recorded less holder young | +1.316 | +1.522 | +1.004 | +1.121 | ns/record |
+| a record of two words (holder of more than 256 slots) | +1.548 | +1.759 | +2.448 | +2.373 | ns/record |
+| a record less its amortised hand-in (1/1 023) | +1.312 | +1.518 | +0.999 | +1.116 | ns/record |
+| a hand-in (batch p50 / 64) | 3.906 | 3.906 | 5.477 | 5.477 | ns/hand-in |
+| the thread-local's lookup: through it less context in a register | +0.107 | +0.283 | -0.015 | +0.010 | ns/record |
+| repeated stores into one old slot, one-entry filter (a store) | +1.568 | +1.783 | +0.951 | +1.041 | ns/store |
+| the same without the filter, each appends (a record) | +1.502 | +1.291 | +0.908 | +0.978 | ns/record |
+| the marking flag's test alone, clear | +0.144 | +0.019 | +0.045 | +0.044 | ns/store |
+| the combined site, flag clear, holder young | +0.350 | +0.349 | +0.255 | +0.471 | ns/store |
+| the combined site, recorded | +1.856 | +1.853 | +1.446 | +1.514 | ns/store |
+| conditional card mark, a card stored | +0.328 | +0.332 | +0.268 | +0.266 | ns/store |
+| checked card mark | +0.400 | +0.396 | +0.274 | +0.273 | ns/store |
+| unconditional card mark | +0.087 | +0.083 | +0.106 | +0.101 | ns/store |
+
+**Answered here.**
+
+- *B.3, "which instruction sequence prices lowest"*: on the release machine the two tests compile to
+  one branch (`ccmp`) in either order and price alike, +0.32 ns a store in both states that return
+  inline; the predicate as one comparison (`value zone < holder zone`, exact while offsets stay
+  below four strides, A.2) +0.29. On x86-64 they compile to two branches, the value's test first in
+  either order (the compiler's choice): +0.13 when the value is not young, +0.20 to +0.29 when the
+  holder is young (the layouts swap the two orders' figures on identical code); the one comparison
+  +0.255 in both states. So on the release machine the one comparison prices lowest by 0.03 ns; on
+  x86-64 the two-branch form does for a value that is not young, and neither clearly for a young
+  holder.
+- *Question 14 and B.4, the record with the thread-local's lookup*: a store that records costs +1.63
+  (L0) and +1.84 (L1) ns on the release machine and +1.29 and +1.32 on x86-64; over the store the
+  filter lets pass, a record +1.32 and +1.52, and +1.00 and +1.12. The thread-local's lookup, the
+  record through it less the same record with the context passed in a register (B.7), is +0.11 and
+  +0.28 ns on the release machine, a call through macOS's thread-local descriptor, and nothing
+  measurable on x86-64 (−0.015 and +0.010), three loads. A two-word record costs +0.23 ns more than
+  a one-word one on the release machine; on x86-64 the B.4 lane reads +1.45 more but its twins
+  +0.25, the scatter of a placement effect whose cause is not established. A hand-in costs 3.9 ns
+  and 5.5 ns alone, into an uncontended stack. The one-entry filter's compare is within the layouts'
+  reach on a miss; on repeated stores into one old slot it saves the appends (x86-64: 0.24 ns a
+  store; on the release machine the layouts disagree, −0.25 and +0.17).
+- *D.3, card bytes against per-worker records when cores share lines*: card bytes cost as their
+  lines are shared. On x86-64 the conditional and unconditional marks rise from +0.26 and +0.12 ns a
+  store at one thread to +3.3 at 8 threads, +7 at 15, +16 at 32 and +22 at 63; on the release
+  machine to +0.7 and +0.8 at 4 threads on one cluster's cores, +0.3 to +0.4 at 8 and 15 over both
+  clusters. A checked mark, which stores a card once, stays at +0.3 to +2.6 (x86-64) and +0.4 (the
+  release machine). Per-worker records share no line but the heap's one stack of full buffers: with
+  a stack of each thread's own (`g-rec-own`) a store that records reads +1.2 to +2.2 ns at 1 to 63
+  threads on x86-64 and +1.6 to +2.1 at 1 to 15 on the release machine; B.4's one stack adds +0.36
+  to +0.49 at 15 threads on both machines and +8 and +27 at 32 and 63 on x86-64, where every store
+  records and the threads fill their buffers in lockstep, so that their hand-ins meet at the stack's
+  head. That is a reading of the spike's shape; any change to B.4 is this record's and the owner's.
+
+**Departures and choices.**
+
+1. *The holder's offset* is computed from the holder's address, one `sub` the real accessor, which
+   holds `off` already (B.2), does not pay; the value's is the contract's.
+2. *A stand-in for the stop's drain*: the record lanes run millions of records, so a slot whose pool
+   is empty takes back the buffers it handed in, without popping the stack: the stack sees only the
+   mutators' pushes, as between two stops. The hand-in alone is read in batches of 64 from a pool of
+   64, the drain between batches untimed.
+3. *Beside D.3*: a checked card mark (`ck`: the card loaded, stored only when clean, the usual
+   answer to shared card lines), records with a stack of each thread's own (`g-rec-own`, added after
+   the first x86-64 job to test whether the heap's one stack explained the records' cost at 32 and
+   63 threads; the integrator ran a second job for it), k = 4 and 15 on x86-64 and k = 8 on the
+   release machine beside D.3's, so that both machines share k.
+4. *The spike's Windows build*: the repository's `.cargo/config.toml` sets `rustflags` for the
+   Windows targets, which take precedence over the spike's `[build]` table, so its loop-unrolling
+   setting was dropped on Windows; the spike's config now repeats it in both Windows targets' tables
+   (cargo joins the arrays). Three lints of WS-P8.3's measured code are allowed rather than the code
+   changed, so that `cargo clippy -D warnings` passes for macOS and both Windows targets.
+5. *x86-64's clock* is the time-stamp counter between `lfence`s, its unit calibrated as on arm64; on
+   the owner's Windows machine its value moves in steps of 32 ticks (10.0 ns), which sets the
+   resolution of a single reading there. Windows reports the core number
+   (`GetCurrentProcessorNumber`).
+6. *L1 on x86-64* is `-C metadata=placement-1`, checked to move the store loops within their 4 KiB
+   page in the linker's map files of twin builds with `/MAP` (11 of 11, both jobs); on the release
+   machine with `nm` (11 of 11 within their 16 KiB page).
+
+**Findings.**
+
+- *The quiet start on the release machine* took 6.5 h: the owner's system processes and the other
+  slices' work kept the Mac above 5 % from 00:21 to 06:52, through three starts of the driver (the
+  first stopped by the slice in its wait to rebuild for `g-rec-own`, the second ended by its
+  wrapper's own two-hour limit, the third with the integrator's leave until 07:00). WS-Z1 paused its
+  runs for it. Every try of the hold was marked by its reading after it (5.9 to 9.9 %), none by the
+  one before, as in WS-P8.3's hold: reported, not cleared.
+- *B.10's derived inline cost* (+0.13 to +0.17 ns a store, two tests at most, from WS-P8.3's
+  single-test forms) reads +0.32 on the release machine for the two tests with the holder's offset
+  and +0.13 to +0.29 on x86-64; a record +1.3 to +1.5 and +1.0 to +1.1 ns over the passed store, not
+  B.10's 2.0 (WS-P8.3's batch figure of another record).
+- *WS-Z1's break-evens* now carry the release machine's costs, the x86-64 ones beside them
+  (`crates/mt-conformance/benches/RESULTS.md`, "Zoning's counts", and WS-Z1's notes above; a commit
+  of its own, at the integrator's word). At those costs s_I\* is 0.28 to 0.95 on rung 11 (0.13 to
+  0.64 at x86-64's), T4 at the reference executor the closest to its s_I (0.94–0.95 against 0.99).
+- *x86-64's single readings* resolve 10.0 ns: the owner's Windows machine's time-stamp counter moves
+  in steps of 32 ticks of 0.313 ns.
+- *WS-P8.3's parts A and B on x86-64* (the spike's `RESULTS.md` section 13): the cheap tests cost
+  about what they cost on arm64 (ADR-030 J.3's figures K +0.101 and H +0.102 ns a store against
+  arm64's +0.155 and +0.167), the recorded states a third of arm64's, a fence or a compare-and-swap
+  +3.2 to +3.4 ns.
