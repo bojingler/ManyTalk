@@ -18,7 +18,7 @@ use mt_core::{
 use mt_heap::{
     AllocError, AllocRequest, AttemptError, AttemptOwner, ClassRecord, CollectionHooks, Heap,
     HeapConfig, ImageError, ImageMeta, ImmediateClasses, RootSet, Roots, SPACE_STRIDE, TagCensus,
-    WeakPolicy, WeakTreatment, feistel48, feistel48_inverse, mix64, reserved_treatment,
+    Visit, WeakPolicy, WeakTreatment, feistel48, feistel48_inverse, mix64, reserved_treatment,
 };
 
 const BASE_A: u64 = 0x0000_1000_0000_0000;
@@ -1256,7 +1256,7 @@ struct Holder {
 }
 
 impl Roots for Holder {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.a);
         visitor(&mut self.b);
         self.table.values_mut().for_each(visitor);
@@ -1382,12 +1382,12 @@ struct InsideAttempt {
 }
 
 impl Roots for InsideAttempt {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         mt_heap::note_inside_attempt(AttemptOwner {
             pid: self.pid,
             actor: None,
         });
-        self.roots.trace(visitor);
+        self.roots.trace(visit, visitor);
     }
 }
 
@@ -2246,8 +2246,8 @@ struct StandInRoots {
 }
 
 impl Roots for StandInRoots {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        self.strong.trace(visitor);
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.strong.trace(visit, visitor);
         let holder: std::sync::Arc<dyn mt_heap::EphemeronRootHolder> = self.holder.clone();
         let mut pairs = self.holder.pairs.lock().unwrap();
         match mt_heap::EphemeronRoots::open(&holder) {

@@ -46,6 +46,12 @@ barrier-verify = []
 # the oracle for the aligned comparison of the copied words (`MANYTALK_GC_STRESS`). The unit tests
 # compile it without the feature.
 copier-oracle = []
+# A test build (ADR-034 E.4, ADR-033 D.4; slice WS-RC0; never shipped): the heap verifier after
+# every collection (`mt_heap::verify`: every header valid, every reference slot at an object's first
+# word below the active semispace's top, the chunk table covering the carved words, the IdTable),
+# the roots' whole records, and the layout oracle (`mt_heap::slide_oracle`), a serial sliding
+# compaction with the roots' three visits. The unit tests compile all of it without the feature.
+heap-verify = []
 # A measuring build (ADR-025 V4, slice WS-P3.1; never shipped): on Windows the semispaces are the
 # zeroed allocation of macOS and Linux instead of the reservation committed ahead of use, so the
 # platform study prices the committed prefix read at every word access (`space.rs`, `Words`). For

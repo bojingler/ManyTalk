@@ -3796,7 +3796,7 @@ mod tests {
             },
         );
         let mut seen = 0;
-        mt_heap::Roots::trace(&mut t, &mut |oop| {
+        mt_heap::Roots::trace(&mut t, mt_heap::Visit::Read, &mut |oop| {
             if *oop == target {
                 seen += 1;
             }
@@ -4149,7 +4149,7 @@ mod tests {
                 .is_empty()
         );
         let mut seen = 0;
-        mt_heap::Roots::trace(&mut w.t, &mut |oop| {
+        mt_heap::Roots::trace(&mut w.t, mt_heap::Visit::Read, &mut |oop| {
             if *oop == storage {
                 seen += 1;
             }

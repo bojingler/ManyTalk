@@ -245,6 +245,16 @@ returns `AllocError::CollectFirst`; the interpreter's `alloc` then runs the hand
 set, becomes the collector, traces `WorldRoots` (every `ProcessSlot`, run queues hold pids only,
 the `Ledger`, `AuthorityTables`, each worker's `Interpreter` roots and the CLI's pinned oops),
 releases, and retries the allocation once. Collection never happens outside the handshake.
+*Amended 2026-11-18 (ADR-034 A.5; slice WS-RC0):* the collector traces the roots once in a copy
+and twice in one stop in a sliding compaction (ADR-034, WS-RC1): first to mark, its visitor
+writing nothing back, then to rewrite, its visitor mapping each oop once; the test builds trace
+them a third time, read-only, after the rewrite. `mt_heap::Roots::trace` is told its visit
+(`mt_heap::Visit`): every holder hands the same oops in the same order in each visit of one stop,
+rebuilds a structure keyed by oops only in a visit that rewrites (a copy's, a compaction's
+second), keeping the order it hands the keys in, and may empty caches and report to the weak
+policy and the ephemeron roots' naming in every visit. Each visit's record of the oops it was
+handed — a count and an order-sensitive digest, the whole list in the test builds — is compared,
+and a difference aborts the compaction (ADR-034 A.9).
 
 **What `Heap` must become.** The list WS-A2 executes, in order (each step keeps M1 behaviour
 with one worker):

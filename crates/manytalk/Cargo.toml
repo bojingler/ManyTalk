@@ -50,6 +50,12 @@ copier-oracle = ["mt-heap/copier-oracle"]
 # reference) or an overflowed log; `main` reports what it verified on standard error as the
 # command returns. `scripts/check.sh` runs the image suite under it.
 barrier-verify = ["mt-heap/barrier-verify"]
+# A test binary (ADR-034 E.4, ADR-033 D.4; slice WS-RC0; never shipped): `mt-heap`'s heap verifier
+# after every collection, its fault a panic that names it; and `MANYTALK_SLIDE_ORACLE=1` has every
+# full and requested collection of the session compact by the layout oracle (`mt_heap::slide_oracle`:
+# the roots visited twice, their records compared, a third, read-only visit), an image's save and
+# the count-up's copies still copying. For GC-stress runs of the image suite (`MANYTALK_GC_STRESS`).
+heap-verify = ["mt-heap/heap-verify"]
 # A measuring binary (ADR-031 I.2, J.1, J.3; slice WS-P8.1a; never shipped): the census's first
 # part (`mt_heap::gc_census`), interpreter steps, the stores and loads a barrier would see by kind
 # and the objects and words allocated, written as the command returns under `MANYTALK_GC_CENSUS`

@@ -23,7 +23,7 @@ use mt_authority::{
 };
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{AttemptId, ClassIndex, Format, Oop, Tag, WorkerId};
-use mt_heap::{ATTN_SAFEPOINT, AllocRequest, Heap, HeapConfig, Roots, SharedHeap};
+use mt_heap::{ATTN_SAFEPOINT, AllocRequest, Heap, HeapConfig, Roots, SharedHeap, Visit};
 use mt_interp::transactions::{AttemptAccess, Level0Chain, Mode, replay_undo};
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Undone};
 use mt_process::{Attempt, AttemptKind, FrameRef, Layer};
@@ -62,9 +62,9 @@ fn shell(owner: u64, slot: u8) -> Box<Process> {
 struct Lent<'a, 'b>(&'a mut [&'b mut dyn Roots]);
 
 impl Roots for Lent<'_, '_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for r in self.0.iter_mut() {
-            r.trace(visitor);
+            r.trace(visit, visitor);
         }
     }
 }
@@ -197,7 +197,7 @@ fn shells_in_their_slots_are_traced_with_their_owner_and_a_running_one_with_its_
         assert!(table.free(slot), "slot {slot}");
     }
     let mut oops = 0;
-    table.trace(&mut |oop: &mut Oop| {
+    table.trace(Visit::Read, &mut |oop: &mut Oop| {
         if oop.is_reference() {
             oops += 1;
         }
@@ -957,7 +957,7 @@ fn a_stale_read_after_the_first_buffered_write_fails_the_release() {
 struct Kept(Oop);
 
 impl Roots for Kept {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.0);
     }
 }

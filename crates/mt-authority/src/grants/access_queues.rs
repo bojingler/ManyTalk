@@ -1366,7 +1366,7 @@ mod tests {
         tables.enqueue_access(a, Pid(10), Access::Read, false);
         // A queue that only retry waiters hold (I.3) is a root as well.
         tables.register_retry_wait(c, Pid(11), Access::Write);
-        mt_heap::Roots::trace(&mut tables, &mut |oop| {
+        mt_heap::Roots::trace(&mut tables, mt_heap::Visit::Copy, &mut |oop| {
             if *oop == a {
                 *oop = moved;
             } else if *oop == c {

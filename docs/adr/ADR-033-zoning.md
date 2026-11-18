@@ -706,7 +706,12 @@ the readings WS-Z3r, size M; release machine; Windows compiles with zoning off).
   zone with no record (B.4's postcondition); a **heap verifier** after each minor collection, every
   reference in both zones' active semispaces pointing at an object's header and none into a
   from-space (*amended 2026-11-13 by ADR-034 F.2*: built once, by whichever of WS-Z3a and ADR-034's
-  WS-RC0 runs first, and shared); **ADR-032 G.4's oracle extended to minor collections** (`Copier`
+  WS-RC0 runs first, and shared; *note 2026-11-18*: built by WS-RC0 as `mt-heap`'s never-shipped
+  test feature `heap-verify`, `mt_heap::verify`, run after every collection in the unit tests and
+  that build, a reference anywhere but at an object's first word below the active semispace's top
+  — the idle semispace included — a fault; WS-Z3a adds the young zone's active semispace to what a
+  reference may reach; ADR-034's notes of WS-RC0);
+  **ADR-032 G.4's oracle extended to minor collections** (`Copier`
   run on a copy of the
   same heap at the same point: every young object its whole trace reaches is one the minor
   collection kept) and kept for full collections; **seeded defects**, one for each writer of B.4's

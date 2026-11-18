@@ -42,7 +42,7 @@ use mt_core::layout::{
     symbol_table,
 };
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
-use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots};
+use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots, Visit};
 use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 use mt_syntax::{ClassSideForm, DeclaredRule, TemporariesPolicy};
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
@@ -68,8 +68,8 @@ struct LiveRoots<'r> {
 }
 
 impl Roots for LiveRoots<'_> {
-    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        self.caller.trace(visitor);
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.caller.trace(visit, visitor);
         self.handles.iter_mut().for_each(visitor);
     }
 }

@@ -1895,7 +1895,9 @@ mod tests {
         )
         .unwrap();
         let mut seen = Vec::new();
-        mt_heap::Roots::trace(&mut w.t, &mut |oop: &mut Oop| seen.push(*oop));
+        mt_heap::Roots::trace(&mut w.t, mt_heap::Visit::Read, &mut |oop: &mut Oop| {
+            seen.push(*oop)
+        });
         assert!(seen.iter().all(|o| o.is_null()), "{seen:?}");
     }
 

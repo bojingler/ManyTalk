@@ -135,11 +135,23 @@ pub mod guard;
 mod handshake;
 mod ids;
 mod image;
+pub mod roots;
 pub mod rule;
+// ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
+#[cfg(test)]
+mod slide_tests;
+// ADR-034 E.4 (slice WS-RC0): the layout oracle, a serial sliding compaction, for the tests and
+// the never-shipped feature `heap-verify` alone.
+#[cfg(any(test, feature = "heap-verify"))]
+pub mod slide_oracle;
 mod space;
 // ADR-033 B (the owner's decision D101; slice WS-Z0): the store site, a no-op in every shipped
 // build.
 mod store_site;
+// ADR-034 E.4, ADR-033 D.4 (slice WS-RC0): the heap verifier, for the tests and the never-shipped
+// feature `heap-verify` alone.
+#[cfg(any(test, feature = "heap-verify"))]
+pub mod verify;
 pub mod weak;
 
 use std::collections::HashMap;
@@ -155,11 +167,14 @@ pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, Imme
 pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 #[cfg(feature = "level0-bound")]
 pub use gc::LEVEL0_BOUND_IN_GC;
-pub use gc::{GcStats, RootSet, Roots};
+pub use gc::{GcStats, RootSet, Roots, Visit};
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
+pub use roots::{
+    RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
+};
 pub use rule::RuleClock;
 pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
