@@ -34,14 +34,13 @@
 //! - **Per interval** (between two collections; an `interval` line, its `n` the collection that
 //!   ends it, `end` the last): the stores through the accessors, the initialising ones, those of a
 //!   reference, the interpreter steps; per meaning the stores of a young reference (`yv_`) and those
-//!   of them into a young holder (`yy_`), so that with the stores B.3's three states are counted
-//!   (the value not young, the holder young, recorded); per meaning the stores of a young value
-//!   into an old holder,
-//!   the records appended and those the filter dropped, the distinct records (the remembered set's
-//!   size: holders, or holder and slot), the distinct holders, the slots a minor collection would
-//!   read (a recorded holder's slots, one for a named slot), the words appended, the buffers handed
-//!   in, the most one worker filled, the workers that filled four (the pool overflowed), the records
-//!   by a thread with no buffer.
+//!   of them into a young holder (`yy_`), so that with the stores B.3's three states are counted (the
+//!   value not young, the holder young, recorded); per meaning the stores of a young value into an
+//!   old holder, the records appended and those the filter dropped, the distinct records (the
+//!   remembered set's size: holders, or holder and slot), the distinct holders, the slots a minor
+//!   collection would read (a recorded holder's slots, one for a named slot), the words appended, the
+//!   buffers handed in, the most one worker filled, the workers that filled four (the pool
+//!   overflowed), the records by a thread with no buffer.
 //! - **Per collection** (a `collection` line): the words copied and the objects; the image's words
 //!   (no birth record); the first survivals (allocated since the last collection, F); the second
 //!   (survival count 1, unlabelled: stage T would tenure them); the labelled objects copied again
