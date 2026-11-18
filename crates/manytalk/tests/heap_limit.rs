@@ -324,7 +324,12 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
                 (keep size = 5000) & ((c at: 1) > 0) & ((c at: 8) = #auto) & ((c at: 9) = 1)";
     for executor in EXECUTORS {
         let output = limited(image, ["--heap-limit", "64M"], keep, executor);
-        assert_eq!(output.status.code(), Some(0), "{executor:?}: {}", stderr(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{executor:?}: {}",
+            stderr(&output)
+        );
         assert_eq!(stdout(&output).trim(), "true", "{executor:?}");
         let never = [executor, &["--gc-compact", "never"]].concat();
         assert_fatal_out_of_memory(
@@ -382,7 +387,12 @@ fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
             "--eval",
             doit,
         ]);
-        assert_eq!(output.status.code(), Some(0), "{setting}: {}", stderr(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{setting}: {}",
+            stderr(&output)
+        );
         stdout(&output)
             .split(|c: char| !c.is_ascii_digit())
             .filter(|w| !w.is_empty())
@@ -394,8 +404,14 @@ fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
     assert_eq!(copied.len(), 3, "{copied:?}");
     assert!(copied[0] >= 2, "{copied:?}");
     assert_eq!(copied[1], 0, "auto copies a fixed heap: {copied:?}");
-    assert_eq!(compacted[0], copied[0], "the same collection points: {compacted:?}");
-    assert_eq!(compacted[1], compacted[0], "every collection compacted: {compacted:?}");
+    assert_eq!(
+        compacted[0], copied[0],
+        "the same collection points: {compacted:?}"
+    );
+    assert_eq!(
+        compacted[1], compacted[0],
+        "every collection compacted: {compacted:?}"
+    );
     let side_words = compacted[2];
     assert!(
         side_words > 0 && side_words <= (32 << 17) * 23 / 1000,
