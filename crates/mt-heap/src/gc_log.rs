@@ -232,8 +232,9 @@ pub fn records() -> Vec<GcRecord> {
 /// symbols_dropped=<z> planned=<k> method=<copy|compact>` (`method` since slice WS-RC2), for a
 /// collection whose pause switched or returned `switched=1` or `returned=1` and with pages given
 /// back in it `given_back_words=<w> give_back_ns=<n>` (ADR-034 B.2, C.5), with the nursery knob
-/// set (slice WS-Z1; ADR-033 D.2) `nursery_words=<b> labelled_words=<u>`, for a collection the count-up's observer compared
-/// `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice WS-R1P.4), for a probe of the
+/// set (slice WS-Z1; ADR-033 D.2) `nursery_words=<b> labelled_words=<u>`, for a collection the
+/// count-up's observer compared `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice
+/// WS-R1P.4), for a probe of the
 /// measuring build `count-up-knobs` `probe=<threads> probe_joined=<j> base_n=<n>
 /// base_threads=<k> base_live_words=<w> base_pause_ns=<p> gain_permille=<g>
 /// outcome=<kept|back|void>` and for an observed collection it passed over for an open attempt's

@@ -709,6 +709,13 @@ once the top passes half of it (`threshold_after`), so it holds anywhere from tw
 live words (at 20 MiB live a 25 MiB threshold becomes 50; the floor gives 40); the floor is its
 lower end.
 
+*Amended 2026-11-18 (ADR-034 B.1, C.2; slice WS-RC2):* the bound is the threshold's bound in
+force — half the ceiling under `--gc-compact never`; under `auto`, the default, the copying bound
+(half the ceiling less the last copy's tails, a TLAB tail a worker and half the next copy's tails)
+while the heap copies, and C′ (the ceiling × 16 384 ÷ 16 744) from a switch to its return; C′ under
+`always` —, and ĉ is read per method, the median of the last three of each, the rule taking the one
+of the method the heap is in (the other's while that one has none); κ is both's.
+
 **E.3 Shrinking and hysteresis.** A larger budget is taken at once. A smaller one only after four
 full intervals in a row read below 1 % in pauses with no growth among them, and then by at most
 half per collection, never below the floor. When a shrink lowers the threshold's high-water mark by
@@ -724,6 +731,14 @@ breaks the `Reservation`'s lent slice's argument ("nothing is decommitted before
 the bump pointer of a space that was reset, after its committed mark is lowered by a release
 store, while no view of it exists (the idle semispace between rounds); the comment and ADR-007's
 note are amended (WS-R1P.3).
+
+*Amended 2026-11-18 (ADR-034 B.2, B.4, C.5; slice WS-RC2):* while the heap compacts the give-back
+after a shrink applies to both semispaces above the new threshold and its tails, inside the pause
+that shrank it (mutators carve the active semispace between rounds, so the background give-back's
+argument does not hold for it); `auto`'s switch gives the idle semispace's touched pages back
+inside its pause, and a requested compaction the idle one's before it and the active one's above
+the threshold after it, by the same argument: in the pause, the work between rounds cancelled and
+joined, the words above the semispace's bump pointer.
 
 **E.4 Requested collections are kept out of the rate.** Their pauses count in D92's time in pauses
 and in ĉ; their intervals do not cut r̂; they change B only through L (the floor and the ceiling).
@@ -831,6 +846,17 @@ alone, with no time at all (question 8).
   of at most 1 GiB; a `--heap-limit` above 2G with it is a usage error. The option still commits
   its 4 GiB at the heap's creation, whatever the ceiling: ADR-027 B.2's price, unchanged.
 
+*Amended 2026-11-18 (ADR-034 B.1, B.2, C.1, C.3; slice WS-RC2):* the ceiling keeps its unit and
+counts the compaction's side tables' touched pages in it. Under `--gc-compact never` the bound stays
+half the ceiling and a ceiling below twice the image is refused; under `auto`, the default, a
+collection's copy runs only where it fits under the ceiling in touched pages (ADR-034 B.2's test),
+the threshold's bound is the copying bound while the heap copies and C′, about 0.978 of the
+ceiling, while it compacts, so that `--heap-limit` holds a live set up to about 0.98 of itself, and
+a ceiling is refused only below the image and its side tables (about 1.02 times the image), a
+ceiling below twice the image loading already switched; `--heap-fixed` copies under `auto` and,
+under `always`, compacts at the same collection points, holding about 1.02 times SIZE instead of
+twice it, its reservation still twice SIZE.
+
 **E.9 The address space** (a load-bearing layout constant; the amendments below).
 
 - *`SPACE_STRIDE`*, the distance between the two semispaces' virtual bases, rises from 2³⁶ (64 GiB,
@@ -892,6 +918,10 @@ alone, with no time at all (question 8).
    and before it opens a round: so it never runs across a copy, and one longer than an interval
    (8 GiB at Linux's 178 µs per MiB, about 1.4 s) stops partway, the copy faulting in the rest. It
    costs that background time once per growth and no memory the next copy would not take.
+   *Amended 2026-11-18 (ADR-034 C.5; slice WS-RC2):* nothing is touched ahead of the idle
+   semispace while the heap compacts; the compaction's side tables are touched ahead between rounds
+   instead as the threshold grows, by the same thread in the same slices, and given back on
+   `auto`'s return to the copy and after a requested compaction.
 4. **The Windows path.** The prototype kept the serial copy on the reservation arm, whose views are
    one thread's, taken again after every carve. *Recommendation: carry it.* On the arm each copying
    thread views the to-space again after each of its carves and after taking each work item: an item

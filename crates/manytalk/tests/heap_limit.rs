@@ -5,8 +5,11 @@
 //! ends as heap exhaustion always does — under a lease `ResourceExhausted`, in plain code the
 //! existing fatal error — and never in a panic, with a settlement inside the bound still
 //! progressing (§27.6.8). Each case of slice WS-K15's runs under both: `--heap-fixed 32M` (its
-//! old `--heap-limit 32M`) and `--heap-limit 64M`, twice the size, whose bound is the same 32 MiB
-//! (the review's minor finding 8).
+//! old `--heap-limit 32M`) and `--heap-limit 64M`, twice the size, whose bound was the same 32 MiB
+//! (the review's minor finding 8) and is, since slice WS-RC2 and `--gc-compact auto`, C′, about
+//! 62.6 MiB (ADR-034 C.1): its cases end at that bound as they did at 32 MiB. ADR-034 E.4's checks
+//! of this file (slice WS-RC2): a live set above half the ceiling runs under `auto` and is out of
+//! memory under `never`; out of memory falls at C′; `--heap-fixed` under `always`.
 
 mod common;
 
@@ -283,17 +286,121 @@ fn in_plain_code_a_limit_reached_is_the_existing_fatal_error() {
 }
 
 /// ADR-031 J.2 as amended: an allocation made by a bytecode, a block closure, ends the same way.
-/// The presized list leaves `add:` nothing to allocate, so the small request is the closure's.
+/// The presized list leaves `add:` nothing to allocate, so the small request is the closure's:
+/// 1.5 million slots under the fixed heap, 3 million under the ceiling, whose bound C′ holds about
+/// twice as many closures under `auto` (ADR-034 C.1; slice WS-RC2).
 #[test]
 fn a_bytecode_allocation_at_the_limit_is_the_existing_fatal_error() {
     let Some(image) = kernel() else { return };
-    let closures = "| list | list := OrderedCollection new: 1500000. \
-                    [ true ] whileTrue: [ list add: [ list size ] ]. 1";
-    for bound in BOUNDS {
-        let output = limited(image, bound, closures, &[]);
+    for (bound, presized) in BOUNDS.into_iter().zip([1_500_000, 3_000_000]) {
+        let closures = format!(
+            "| list | list := OrderedCollection new: {presized}. \
+             [ true ] whileTrue: [ list add: [ list size ] ]. 1"
+        );
+        let output = limited(image, bound, &closures, &[]);
         assert_fatal_out_of_memory(&output, "closures");
         assert!(requested_words(&output) < 32, "{}", stderr(&output));
     }
+}
+
+/// The semispace capacity an out-of-memory report names: the logical threshold after the last
+/// collection, the bound in force at out of memory.
+fn capacity_words(output: &Output) -> usize {
+    let text = stderr(output);
+    let (_, rest) = text.split_once("semispace capacity ").expect("the report");
+    let (words, _) = rest.split_once(" words").expect("the report");
+    words.parse().expect("a word count")
+}
+
+/// ADR-034 E.4 (`heap_limit.rs`' first check; slice WS-RC2): under a 64 MiB ceiling a live set of
+/// about 50 MiB — 5 000 Arrays of 1 000 slots beside the image —, above the 32 MiB half a copy
+/// holds, runs under `auto`, the default, which switched once and compacted (B.2), and is out of
+/// memory under `--gc-compact never`, the copy alone; under both executors.
+#[test]
+fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_never() {
+    let Some(image) = kernel() else { return };
+    let keep = "| keep c | keep := (1 to: 5000) collect: [ :i | Array new: 1000 ]. \
+                c := RuntimeDiagnostics compactions. \
+                (keep size = 5000) & ((c at: 1) > 0) & ((c at: 8) = #auto) & ((c at: 9) = 1)";
+    for executor in EXECUTORS {
+        let output = limited(image, ["--heap-limit", "64M"], keep, executor);
+        assert_eq!(output.status.code(), Some(0), "{executor:?}: {}", stderr(&output));
+        assert_eq!(stdout(&output).trim(), "true", "{executor:?}");
+        let never = [executor, &["--gc-compact", "never"]].concat();
+        assert_fatal_out_of_memory(
+            &limited(image, ["--heap-limit", "64M"], keep, &never),
+            "never",
+        );
+    }
+}
+
+/// ADR-034 E.4, C.1 (`heap_limit.rs`' second check; slice WS-RC2): out of memory falls at C′ — a
+/// heap filled under a 64 MiB ceiling reports its capacity at C′, 8 208 250 words, where
+/// `--gc-compact never` reports it at half the ceiling, 4 194 304 words —, the request that does
+/// not fit the fill's; and the heap's switch is said by `compactions`, read under a lease that
+/// catches the exhaustion.
+#[test]
+fn out_of_memory_falls_at_c_prime() {
+    let Some(image) = kernel() else { return };
+    let ceiling = 64 << 17;
+    let c_prime = mt_heap::compact::compacting_bound_words(ceiling);
+    assert_eq!(c_prime, 8_208_250);
+    let fill = "| list | list := OrderedCollection new: 100000. \
+                [ true ] whileTrue: [ list add: (Array new: 1000) ]. 1";
+    for executor in EXECUTORS {
+        let output = limited(image, ["--heap-limit", "64M"], fill, executor);
+        assert_fatal_out_of_memory(&output, "auto");
+        assert_eq!(requested_words(&output), 1002);
+        assert_eq!(capacity_words(&output), c_prime, "{executor:?}: at C'");
+        let never = [executor, &["--gc-compact", "never"]].concat();
+        let output = limited(image, ["--heap-limit", "64M"], fill, &never);
+        assert_fatal_out_of_memory(&output, "never");
+        assert_eq!(capacity_words(&output), ceiling / 2, "{executor:?}: at C/2");
+    }
+}
+
+/// ADR-034 C.3, E.1 (`--heap-fixed` under `always`; slice WS-RC2): the fixed heap's loop collects
+/// at the same collection points whether it copies (`auto`, which copies a fixed heap) or compacts
+/// (`always`), and under `always` every collection compacted, its side tables held over the carved
+/// words alone — at most about 2.2 % of the fixed heap's words —, the idle semispace never touched
+/// (`mt-heap`'s `a_fixed_heap_under_always_holds_about_1_02_times_its_size` reads the pages).
+#[test]
+fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
+    let Some(image) = kernel() else { return };
+    let doit = "1 to: 8000 do: [ :i | Array new: 1000 ]. \
+                { RuntimeDiagnostics collections first. RuntimeDiagnostics compactions first. \
+                  RuntimeDiagnostics compactions last }";
+    let run = |setting: &str| {
+        let output = manytalk(&[
+            "--heap-fixed",
+            "32M",
+            "--gc-compact",
+            setting,
+            "run",
+            "--image",
+            image,
+            "--eval",
+            doit,
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{setting}: {}", stderr(&output));
+        stdout(&output)
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|w| !w.is_empty())
+            .map(|w| w.parse::<u64>().unwrap())
+            .collect::<Vec<u64>>()
+    };
+    let copied = run("auto");
+    let compacted = run("always");
+    assert_eq!(copied.len(), 3, "{copied:?}");
+    assert!(copied[0] >= 2, "{copied:?}");
+    assert_eq!(copied[1], 0, "auto copies a fixed heap: {copied:?}");
+    assert_eq!(compacted[0], copied[0], "the same collection points: {compacted:?}");
+    assert_eq!(compacted[1], compacted[0], "every collection compacted: {compacted:?}");
+    let side_words = compacted[2];
+    assert!(
+        side_words > 0 && side_words <= (32 << 17) * 23 / 1000,
+        "{side_words} words of side tables"
+    );
 }
 
 /// ADR-031 J.2 as amended: under a lease the heap's refusal is the existing path to

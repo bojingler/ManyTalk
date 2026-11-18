@@ -25,6 +25,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `run`, `test`, `serve` and `verify --fixpoint`. The shipped default stays `never`, today's copy,
   until `auto` comes (WS-RC2); an image's save still copies. The release gate's step 1d and
   `scripts/check.sh` run its checks.
+- `RuntimeDiagnostics collectGarbageCompacting` and `RuntimeDiagnostics compactions` (ADR-034 B.4;
+  slice WS-RC2): a requested collection that compacts the heap in place and gives memory back — the
+  idle semispace's pages, the active one's above the threshold and the side tables' — whatever
+  `--gc-compact` says but `never`, where it copies, answering the collection count; and the
+  compactions' record `{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords.
+  densePrefixWords. lastThreads. setting. switches. sideTableWords }`. `collections` is unchanged.
+  The measuring build `gc-log` records each collection's method and a compaction's words moved,
+  dense prefix, longest chain of waits, threads and phases; the measuring build `compact-budget`
+  adds `--gc-compact budget` (B.3), C′ from the start, for the readings that decide it.
 
 ### Changed
 
@@ -39,6 +48,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   and every test named; the release gate runs its short steps first, the three stage gates' runs
   (`--part runs`) and step 1d side by side, one cargo step at a time, then their judging
   (`--part judge`) in order.
+- `--gc-compact auto` is the default (ADR-034 B, C; the owner's decision D104; slice WS-RC2): a
+  full collection compacts the heap in place where its copy would not fit under the ceiling in
+  touched pages, so that `--heap-limit` holds a live set up to about 0.98 of itself (the ceiling
+  less the compaction's side tables) where the copy held half; while the threshold stays within the
+  copying bound, half the ceiling less a few MiB, the heap copies as before, and it returns to the
+  copy once E's rule brings its threshold back there. A ceiling is refused only below the image and
+  its side tables, about 1.02 times the image, where twice the image was needed; `--heap-fixed`
+  copies under `auto`, and under `always` holds about 1.02 times its size instead of twice.
+  `--gc-compact never` keeps the copy alone.
 
 ### Fixed
 

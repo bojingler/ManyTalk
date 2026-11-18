@@ -44,10 +44,11 @@ Commands::
         under that Level 0 form (``--level0``, ``--level0=broad``), whose copies keep one thread
         while a compaction takes the collection's (ADR-034 question 7)
 
-**A compaction** (ADR-034; ``--gc-compact always``): its gc-log record is a copy's, its to-space top
-the live words — a compaction leaves no chunk tails —, so a record whose ``to_top_words`` is not
-its ``copied_words`` is a collection that copied (``Log.compacted``); a copy that left no tail would
-pass for one, never the other way round.
+**A compaction** (ADR-034; ``--gc-compact always``): since slice WS-RC2 its gc-log record says
+``method=compact`` (a copy's ``method=copy``), which ``Log.compacted`` reads; a record without the
+field, an earlier build's, is read as before: its to-space top the live words — a compaction leaves
+no chunk tails —, so a record whose ``to_top_words`` is not its ``copied_words`` copied, and a copy
+that left no tail would pass for a compaction, never the other way round.
 
 **A collection compared** (``gc-log``'s record, ``mt_heap::gc_log::line``): its cause, the words
 the mutators carved since the last collection (``used_words`` less the last record's
@@ -258,7 +259,9 @@ def read_log(path: Path, *, first_carved: bool = True) -> Log:
         except (KeyError, ValueError) as exc:
             raise InputError(f"{path}: not a gc-log record: {line[:200]!r}") from exc
         log.threads.append(int(fields.get("threads", "1")))
-        log.compacted.append(fields["to_top_words"] == fields["copied_words"])
+        method = fields.get("method")
+        log.compacted.append(method == "compact" if method is not None
+                             else fields["to_top_words"] == fields["copied_words"])
     return log
 
 

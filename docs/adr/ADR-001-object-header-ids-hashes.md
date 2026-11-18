@@ -439,3 +439,13 @@ bit, kind or tag changes; H0's GC mark keeps its one user, the ephemeron index, 
 compaction clears at each key's claim (ADR-023's amendment of 2026-11-18), so no compacted object
 keeps a GC bit; the runtime layout version stays 10 and the image format 1. The side tables'
 pages between rounds are slice WS-RC2's.
+
+## Amendment (ADR-034 slice WS-RC2: the side tables' pages, 2026-11-18)
+
+Under `--gc-compact auto`, the default, and `always` the ceiling counts the side tables' touched
+pages beside both semispaces' (ADR-034 C.1): the threshold's bound while the heap compacts is C′,
+the ceiling less the side tables, about 0.978 of it. The tables are touched as a compaction covers
+the carved words and ahead of the next one between rounds as the threshold grows (C.5), and freed —
+their pages given back — on `auto`'s return to the copy and after `RuntimeDiagnostics
+collectGarbageCompacting` (B.4), the next compaction making them again. No header word, bit, kind
+or tag changes; the runtime layout version stays 10 and the image format 1.

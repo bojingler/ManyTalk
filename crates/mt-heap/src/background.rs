@@ -105,9 +105,9 @@ pub(crate) struct Step {
 }
 
 // SAFETY: a step names a semispace of a `SharedHeap`, which lives behind an `Arc` and never moves,
-// or its side tables, which live in the heap's boxed rule cell and are replaced or freed only inside
-// a compaction's pause or by the heap's drop; it is read on the copy thread through `&Space` or
-// `&SideTables` alone (atomics and the platform's calls), and the heap's drop and every
+// or its side tables, which live in the heap's boxed rule cell and are replaced or freed only
+// inside a compaction's pause or by the heap's drop; it is read on the copy thread through `&Space`
+// or `&SideTables` alone (atomics and the platform's calls), and the heap's drop and every
 // collection's leader cancel and join the task before the semispace or the tables can go
 // (`SharedHeap`'s `Drop`, `Heap::lead`).
 unsafe impl Send for Step {}
