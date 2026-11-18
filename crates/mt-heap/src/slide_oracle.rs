@@ -924,6 +924,11 @@ impl SharedHeap {
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);
         self.live.store(live, Ordering::Release);
+        // ADR-034 C.5, B.4 (the review's n6): the compactor's side tables given back where the
+        // rule step says so, as after a compaction's.
+        if placed.drop_side {
+            self.drop_side_tables();
+        }
         {
             let mut stats = lock(&self.stats);
             stats.collections += 1;

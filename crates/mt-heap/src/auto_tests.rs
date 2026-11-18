@@ -70,7 +70,7 @@ fn auto_switches_past_the_copying_bound_and_returns_after_the_shrink() {
         ..HeapConfig::with_ceiling(ceiling)
     });
     give_back_min_here(Some(0));
-    let copying = heap.shared.copying_bound(0);
+    let copying = heap.shared.copying_bound(0, 0);
     // C/2 less a TLAB's tail and half the next copy's tails: two copy chunks of 64 Ki words here.
     assert_eq!(copying, ceiling / 2 - 2 * (1 << 16));
     let mut roots = RootSet::new();
@@ -105,7 +105,7 @@ fn auto_switches_past_the_copying_bound_and_returns_after_the_shrink() {
     );
     assert_eq!(returned.side_table_words, 0, "the side tables given back");
     assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
-    assert!(heap.capacity_words() <= heap.shared.copying_bound(0));
+    assert!(heap.capacity_words() <= heap.shared.copying_bound(0, 0));
     // From the return on the heap copies.
     for _ in 0..200_000 {
         alloc(&mut heap, class, &mut roots, 100, false);
@@ -270,8 +270,11 @@ fn a_fixed_heap_under_always_holds_about_1_02_times_its_size() {
 #[test]
 fn budget_is_bounded_by_c_prime_from_the_start() {
     let ceiling = 1 << 16;
+    // A small initial threshold: the heap's first collections copy (the initial threshold under
+    // `budget` is at most C′, the review's n4).
     let (mut heap, class) = heap_of(HeapConfig {
         compaction: Compaction::Budget,
+        initial_words: 1 << 12,
         ..HeapConfig::with_ceiling(ceiling)
     });
     let c_prime = heap.config().compacting_bound_words();
@@ -349,4 +352,278 @@ fn the_longest_chain_of_waits() {
     let waits = [(0, 0), (0, 1), (1, 2), (3, 3), (3, 4), (4, 5)];
     assert_eq!(longest_chain(&ne, |j| waits[j]), 3);
     assert_eq!(longest_chain(&[], |_| (0, 0)), 0);
+}
+
+// ---- The independent review's findings (2026-11-18), their demonstrations as checks ----
+
+/// A heap under a 32 MiB ceiling, `auto`, counts for time, the initial threshold small.
+fn review_heap(ceiling: usize) -> (Heap, ClassIndex) {
+    heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        clock: RuleClock::Steps,
+        ..HeapConfig::with_ceiling(ceiling)
+    })
+}
+
+/// The review's M1 (ADR-034 B.2, C.5): while the heap is switched, a collection whose copy B.2's
+/// test let run but whose threshold stays above the copying bound (no return) leaves the bound
+/// at C′: its from-space, the idle semispace now, is given back in that pause, so that the heap's
+/// memory — both semispaces' touched words and the side tables' — stays within the ceiling and
+/// the tails of the copy that placed the bound (two copy chunks here). The review read 1.50 C.
+#[test]
+fn a_copy_that_leaves_the_bound_at_c_prime_gives_its_from_space_back() {
+    let ceiling = 1 << 22;
+    let (mut heap, class) = review_heap(ceiling);
+    let copying = heap.shared.copying_bound(0, 0);
+    let chunk = crate::space::copy_chunk_words_for(ceiling);
+    let mut roots = RootSet::new();
+    for _ in 0..16 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    // One retained request past the copying bound: the round it leads switches (B.2).
+    alloc(&mut heap, class, &mut roots, copying + 4096, true);
+    heap.add_steps(10);
+    let switched = heap.stats();
+    assert_eq!(switched.compaction_switches, 1, "{switched:?}");
+    let mut last = switched.collections;
+    let mut seen = 0;
+    for _ in 0..400_000 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(10);
+        let st = heap.stats();
+        if st.collections != last {
+            last = st.collections;
+            seen += 1;
+            let (idle, active, side) = memory(&heap);
+            if heap.shared.rule.switched() {
+                assert_eq!(idle, 0, "collection {last}: the idle semispace held at C'");
+            }
+            assert!(
+                idle + active + side <= ceiling + 2 * chunk,
+                "collection {last}: {} words (idle {idle}, active {active}, side {side}) against \
+                 the ceiling {ceiling}",
+                idle + active + side
+            );
+        }
+        if seen >= 4 {
+            break;
+        }
+    }
+    assert!(seen >= 3, "{:?}", heap.stats());
+    for (i, &o) in roots.iter().enumerate().take(16) {
+        assert_eq!(heap.len(o), 100, "survivor {i}");
+    }
+}
+
+/// The review's M3 (B.2): open attempt labels add a copy chunk each to the tails B.2's test counts;
+/// the copying bound reserves them as the test counts them, so that a heap whose threshold stays
+/// within it copies — six labels as none —, and never switches.
+#[test]
+fn open_labels_within_the_copying_bound_leave_the_heap_copying() {
+    use mt_core::AttemptId;
+    for labels in [0u64, 6] {
+        let (mut heap, class) = review_heap(1 << 22);
+        let w = heap.worker();
+        let mut roots = RootSet::new();
+        for i in 0..labels {
+            heap.begin_attempt(w, AttemptId(100 + i));
+            alloc(&mut heap, class, &mut roots, 4, true);
+            heap.end_attempt(w, AttemptId(100 + i)).unwrap();
+        }
+        // About 0.29 C live: between C/4 and the copying bound, the floor holding the threshold
+        // at the copying bound.
+        while roots.len() * 102 < 1_200_000 {
+            alloc(&mut heap, class, &mut roots, 100, true);
+            heap.add_steps(10);
+        }
+        for _ in 0..100_000 {
+            alloc(&mut heap, class, &mut roots, 100, false);
+            heap.add_steps(10);
+        }
+        let open = heap.stats();
+        assert!(open.collections > 10, "labels {labels}: {open:?}");
+        assert_eq!(
+            open.compaction_switches, 0,
+            "labels {labels}: never past the bound"
+        );
+        assert_eq!(
+            open.compactions, 0,
+            "labels {labels}: compacted within the bound"
+        );
+        for i in 0..labels {
+            heap.commit_attempt(AttemptId(100 + i), None).unwrap();
+        }
+    }
+}
+
+/// The review's M4 (C.5): a compaction B.2's test chose with no switch — 64 labels opened after
+/// the bound was placed, their chunks more than it reserved — leaves the heap at the copying
+/// bound and gives its side tables back; once the labels are committed the heap copies at every
+/// collection again, nothing held. The review read a compaction at every collection after it.
+#[test]
+fn an_unswitched_compaction_gives_its_side_tables_back() {
+    use mt_core::AttemptId;
+    let (mut heap, class) = review_heap(1 << 25);
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    // About 0.28 C live.
+    while roots.len() * 102 < 9_500_000 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    let grown = heap.stats();
+    assert_eq!(grown.compactions, 0);
+    for i in 0..64u64 {
+        heap.begin_attempt(w, AttemptId(100 + i));
+        alloc(&mut heap, class, &mut roots, 4, true);
+        heap.end_attempt(w, AttemptId(100 + i)).unwrap();
+    }
+    let collections = heap.stats().collections;
+    while heap.stats().compactions == grown.compactions {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(10);
+        assert!(heap.stats().collections < collections + 5, "no compaction");
+    }
+    let compacted = heap.stats();
+    assert_eq!(compacted.compaction_switches, 0);
+    assert_eq!(compacted.side_table_words, 0, "the side tables given back");
+    assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
+    for i in 0..64u64 {
+        heap.commit_attempt(AttemptId(100 + i), None).unwrap();
+    }
+    let labelled = heap.stats();
+    while heap.stats().collections < labelled.collections + 4 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(10);
+    }
+    let after = heap.stats();
+    assert_eq!(after.compaction_switches, 0);
+    assert_eq!(
+        after.compactions, labelled.compactions,
+        "copies once the labels closed"
+    );
+    assert_eq!(after.side_table_words, 0);
+}
+
+/// The review's control of M4: the same heap without labels copies at every collection.
+#[test]
+fn without_labels_the_heap_copies_at_the_copying_bound() {
+    let (mut heap, class) = review_heap(1 << 25);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 < 9_500_000 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    let collections = heap.stats().collections;
+    while heap.stats().collections < collections + 5 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(10);
+    }
+    let after = heap.stats();
+    assert_eq!(after.compactions, 0, "{after:?}");
+    assert!(heap.capacity_words() <= heap.shared.copying_bound(0, 0));
+}
+
+/// The review's M2 (B.2): while switched, the collection led by a request past the copying bound
+/// that fits under C′ may copy with E's threshold within the copying bound; the return then waits
+/// — the round ends with room for its request, the bound C′ — and the request is served. The
+/// review read `OutOfMemory` for a request of 1 974 274 words with 1 632 live under C′ 4 104 125.
+#[test]
+fn a_request_within_c_prime_is_served_in_the_pause_that_could_return() {
+    let ceiling = 1 << 22;
+    let (mut heap, class) = review_heap(ceiling);
+    give_back_min_here(Some(0));
+    let copying = heap.shared.copying_bound(0, 0);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 <= copying + (1 << 16) {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    assert!(heap.shared.rule.switched());
+    roots.truncate(16);
+    let big = copying + 8192;
+    let w = heap.worker();
+    let mut tries = 0;
+    loop {
+        assert!(heap.shared.rule.switched(), "returned before the probe");
+        if heap.capacity_words() + (1 << 17) <= copying && heap.shared.copy_fits(1) {
+            let before = heap.stats();
+            let result = heap.alloc(w, &mut roots, AllocRequest::pointers(class, big));
+            let after = heap.stats();
+            assert!(
+                result.is_ok(),
+                "{result:?}: a request within C' out of memory"
+            );
+            assert!(after.collections > before.collections);
+            assert_eq!(
+                after.compaction_returns, before.compaction_returns,
+                "no return"
+            );
+            assert!(heap.shared.rule.switched());
+            break;
+        }
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(100_000);
+        tries += 1;
+        assert!(tries < 2_000_000, "no probe: {:?}", heap.stats());
+    }
+    give_back_min_here(None);
+}
+
+/// C.4 (the integrator's ruling on the review's m1): side tables the system refuses leave a
+/// collection to copy within its reservation under every setting; for that round the bound is the
+/// copying bound and no switch is made, so that a request that leads it past the copying bound is
+/// out of memory; the next full collection asks for the tables again, compacts, and serves it.
+#[test]
+fn refused_side_tables_copy_under_the_copying_bound_and_are_asked_for_again() {
+    use crate::compact::refuse_side_tables_here;
+    for compaction in [Compaction::Auto, Compaction::Always] {
+        let (mut heap, class) = heap_of(HeapConfig {
+            initial_words: 1 << 14,
+            clock: RuleClock::Steps,
+            compaction,
+            ..HeapConfig::with_ceiling(1 << 22)
+        });
+        let copying = heap.shared.copying_bound(0, 0);
+        let mut roots = RootSet::new();
+        while roots.len() * 102 <= copying + (1 << 16) {
+            alloc(&mut heap, class, &mut roots, 100, true);
+            heap.add_steps(10);
+        }
+        // Past the copying bound: `auto` switched, `always` compacting; the next collection
+        // compacts by B.2's test or the setting.
+        let grown = heap.stats();
+        assert!(compaction == Compaction::Always || heap.shared.rule.switched());
+        assert!(heap.shared.method_for(crate::gc::Cause::Requested, 1) == Method::Compact);
+        refuse_side_tables_here(true);
+        heap.collect(&mut [&mut roots]);
+        let refused = heap.stats();
+        assert_eq!(refused.collections, grown.collections + 1);
+        assert_eq!(
+            refused.compactions, grown.compactions,
+            "{compaction:?}: a copy"
+        );
+        assert!(!heap.shared.rule.switched());
+        assert_eq!(refused.side_table_words, 0);
+        assert!(heap.capacity_words() <= copying + (1 << 17));
+        let w = heap.worker();
+        let error = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(class, 100))
+            .unwrap_err();
+        assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
+        refuse_side_tables_here(false);
+        alloc(&mut heap, class, &mut roots, 100, true);
+        let again = heap.stats();
+        assert!(
+            again.compactions > refused.compactions,
+            "{compaction:?}: {again:?}"
+        );
+        if compaction == Compaction::Auto {
+            assert!(heap.shared.rule.switched(), "switched again");
+        }
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.len(o), 100, "{compaction:?}: survivor {i}");
+        }
+    }
 }

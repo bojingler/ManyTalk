@@ -244,6 +244,8 @@ thread_local! {
     static ADVERSARIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The marking stack's bound of the compactions this thread leads (a tiny one in the tests).
     static STACK_BOUND: std::cell::Cell<usize> = const { std::cell::Cell::new(MARK_STACK_ITEMS) };
+    /// The side tables of the compactions this thread leads are refused (the tests of C.4).
+    static REFUSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The test build's own checks after the compactions this thread leads are quiet — the third
     /// visit's walk of the compacted chunks and the heap verifier —, so that a seeded defect's heap
     /// reaches the layout oracle's comparison ([`quiet_here`]).
@@ -268,6 +270,13 @@ pub(crate) fn checks_quiet() -> bool {
     }
     #[cfg(not(test))]
     false
+}
+
+/// Has the system refuse the side tables of the compactions this thread leads, or not (the tests of
+/// C.4's refusal; the integrator's ruling on the review's m1).
+#[cfg(test)]
+pub(crate) fn refuse_side_tables_here(on: bool) {
+    REFUSE.with(|r| r.set(on));
 }
 
 /// Has the one-thread compactions this thread leads unwind on a panic instead of aborting (the
@@ -383,6 +392,35 @@ fn try_zeroed<T: Zeroed>(n: usize) -> Option<Box<[T]>> {
     Some(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(raw, n)) })
 }
 
+/// The system's page in bytes as the side tables' touch ahead steps by it (C.5; the review's n3):
+/// 16 KiB on macOS on Apple silicon, 4 KiB elsewhere (x86-64, Windows' ARM64, and the smallest of
+/// Linux's on ARM64), a touch at every such page touching a larger page more than once.
+const PAGE_BYTES: usize = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    16 << 10
+} else {
+    4 << 10
+};
+
+/// Calls `touch` on the first element of `slice` and on the first element at or after every page
+/// boundary inside it (`PAGE_BYTES`, aligned to the address space, not to the slice), so that every
+/// page the slice's elements lie on is touched once.
+fn touch_pages<T>(slice: &[T], touch: impl Fn(&T)) {
+    let size = size_of::<T>().max(1);
+    let Some(first) = slice.first() else {
+        return;
+    };
+    touch(first);
+    let start = slice.as_ptr() as usize;
+    let mut page = (start / PAGE_BYTES + 1) * PAGE_BYTES;
+    let end = start + slice.len() * size;
+    while page < end {
+        if let Some(element) = slice.get((page - start).div_ceil(size)) {
+            touch(element);
+        }
+        page += PAGE_BYTES;
+    }
+}
+
 /// One region's record (A.3, A.4): 40 bytes.
 #[derive(Debug)]
 #[repr(C)]
@@ -447,7 +485,6 @@ impl SideTables {
     /// 4 KiB page of each table). Between compactions every value here is zero but the block
     /// offsets' and the records' sums, which a compare-and-swap with its own value keeps.
     pub(crate) fn touch(&self, from: usize, to: usize) {
-        const PAGE: usize = 4096;
         let to = to.min(self.words);
         if from >= to {
             return;
@@ -456,30 +493,24 @@ impl SideTables {
             from / BLOCK_WORDS,
             to.div_ceil(BLOCK_WORDS).min(self.bits.len()),
         );
-        for word in self.bits[b0..b1].iter().step_by(PAGE / 8) {
+        touch_pages(&self.bits[b0..b1], |word| {
             let v = word.load(Ordering::Relaxed);
             let _ = word.compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
-        }
-        for word in self.offsets[b0..b1.min(self.offsets.len())]
-            .iter()
-            .step_by(PAGE / 2)
-        {
+        });
+        touch_pages(&self.offsets[b0..b1.min(self.offsets.len())], |word| {
             let v = word.load(Ordering::Relaxed);
             let _ = word.compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
-        }
+        });
         let (r0, r1) = (
             from / REGION_WORDS,
             to.div_ceil(REGION_WORDS).min(self.regions.len()),
         );
-        for region in self.regions[r0..r1]
-            .iter()
-            .step_by(PAGE / size_of::<Region>())
-        {
+        touch_pages(&self.regions[r0..r1], |region| {
             let v = region.dest.load(Ordering::Relaxed);
             let _ = region
                 .dest
                 .compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
-        }
+        });
     }
 
     /// The bytes the tables reserve (A.3: about 2.2 % of the covered words; the tests).
@@ -2037,12 +2068,14 @@ impl SharedHeap {
         lock(&self.stats).side_table_words = 0;
     }
 
-    /// The side tables refused at a compaction's start (C.4): the collection copies — under
-    /// `always` where B.2's test passes, otherwise within its reservation — and under `auto` the
-    /// bound goes back to the copying bound, so that a request past it is out of memory as it
-    /// was before the compaction (B.2).
+    /// The side tables refused at a compaction's start (C.4, as the integrator ruled on the
+    /// review's m1): under every setting the collection copies within its reservation, which
+    /// always holds it — the ceiling may be passed during that one copy, C.4's case —; for that
+    /// round the bound is the copying bound and no switch is made in its pause, so that a request
+    /// that led it past the copying bound is out of memory (C.4's "out of memory" read as the
+    /// request's); the next full collection asks for the tables again.
     pub(crate) fn side_tables_refused(&self) {
-        self.rule.unswitch();
+        self.rule.refuse();
     }
 
     /// One compacting collection with `threads` threads, the leader included (see the module
@@ -2064,6 +2097,12 @@ impl SharedHeap {
         // over the reservation, on the arm over the carved words, grown with them —, a refusal
         // leaving the collection to the copy.
         let mut held = lock(&self.rule.compactor.side);
+        // The tests' refusal (C.4; [`refuse_side_tables_here`]).
+        #[cfg(test)]
+        if REFUSE.with(std::cell::Cell::get) {
+            *held = None;
+            return false;
+        }
         if held.as_ref().is_none_or(|side| side.words < top) {
             *held = None;
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]

@@ -276,9 +276,13 @@ step "cargo test --features gc-log,compact-budget (the record's, the knob's, bud
 cargo test -p mt-heap --lib --features mt-heap/gc-log,mt-heap/compact-budget \
     -- gc_log nursery budget
 
-step "cargo test --features gc-census (its unit test and J.3's test against the hand counts)"
+# Since slice WS-RC2 with compact-budget, whose cli branch the same build runs (the review's n7:
+# about a second more).
+step "cargo test --features gc-census (its unit test, J.3's test; with compact-budget the cli's)"
 cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
-cargo test -p manytalk --test gc_census --features manytalk/gc-census
+cargo test -p manytalk --test gc_census --features manytalk/gc-census,manytalk/compact-budget
+cargo test -p manytalk --bin manytalk --features manytalk/gc-census,manytalk/compact-budget \
+    -- gc_compact
 
 step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
 cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log

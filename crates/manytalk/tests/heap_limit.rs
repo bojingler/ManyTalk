@@ -367,15 +367,21 @@ fn out_of_memory_falls_at_c_prime() {
 
 /// ADR-034 C.3, E.1 (`--heap-fixed` under `always`; slice WS-RC2): the fixed heap's loop collects
 /// at the same collection points whether it copies (`auto`, which copies a fixed heap) or compacts
-/// (`always`), and under `always` every collection compacted, its side tables held over the carved
-/// words alone — at most about 2.2 % of the fixed heap's words —, the idle semispace never touched
-/// (`mt-heap`'s `a_fixed_heap_under_always_holds_about_1_02_times_its_size` reads the pages).
+/// (`always`) — the iterations at which the collection count moved, compared one by one (the
+/// review's n5) —, and under `always` every collection compacted, its side tables held over the
+/// carved words alone — at most about 2.2 % of the fixed heap's words —, the idle semispace never
+/// touched (`mt-heap`'s `a_fixed_heap_under_always_holds_about_1_02_times_its_size` reads the
+/// pages).
 #[test]
 fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
     let Some(image) = kernel() else { return };
-    let doit = "1 to: 8000 do: [ :i | Array new: 1000 ]. \
-                { RuntimeDiagnostics collections first. RuntimeDiagnostics compactions first. \
-                  RuntimeDiagnostics compactions last }";
+    let doit = "| points var last c | points := OrderedCollection new. \
+                last := RuntimeDiagnostics collections first. \
+                1 to: 8000 do: [ :i | | now | Array new: 1000. \
+                    now := RuntimeDiagnostics collections first. \
+                    now = last ifFalse: [ points add: i. last := now ] ]. \
+                c := RuntimeDiagnostics compactions. \
+                { c first. c last. points size. points asArray }";
     let run = |setting: &str| {
         let output = manytalk(&[
             "--heap-fixed",
@@ -402,18 +408,21 @@ fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
     };
     let copied = run("auto");
     let compacted = run("always");
-    assert_eq!(copied.len(), 3, "{copied:?}");
-    assert!(copied[0] >= 2, "{copied:?}");
-    assert_eq!(copied[1], 0, "auto copies a fixed heap: {copied:?}");
+    // { compactions. side table words. the points' count. the points ... }
+    let points = |v: &[u64]| v[3..].to_vec();
+    assert_eq!(copied.len(), 3 + copied[2] as usize, "{copied:?}");
+    assert!(copied[2] >= 2, "{copied:?}");
+    assert_eq!(copied[0], 0, "auto copies a fixed heap: {copied:?}");
     assert_eq!(
-        compacted[0], copied[0],
-        "the same collection points: {compacted:?}"
+        points(&compacted),
+        points(&copied),
+        "the same collection points"
     );
-    assert_eq!(
-        compacted[1], compacted[0],
+    assert!(
+        compacted[0] >= compacted[2],
         "every collection compacted: {compacted:?}"
     );
-    let side_words = compacted[2];
+    let side_words = compacted[1];
     assert!(
         side_words > 0 && side_words <= (32 << 17) * 23 / 1000,
         "{side_words} words of side tables"

@@ -611,7 +611,7 @@ impl Heap {
         } else if config.compaction.bound_is_compacting() {
             (compacting, false)
         } else {
-            let copying = shared.copying_bound(top.saturating_sub(live));
+            let copying = shared.copying_bound(top.saturating_sub(live), live);
             if top >= copying {
                 (compacting, true)
             } else {
@@ -641,6 +641,10 @@ impl Heap {
             shared.active.load(Ordering::Acquire),
             switched,
         );
+        // B.2 (the review's n1): a heap loaded switched counts the switch.
+        if switched {
+            lock(&shared.stats).compaction_switches += 1;
+        }
         let mut heap = shared.attach(WorkerId(0));
         heap.state = WorkerState::restore(streams[0]);
         Ok(LoadedImage {

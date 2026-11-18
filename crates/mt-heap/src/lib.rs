@@ -708,11 +708,15 @@ impl SharedHeap {
         // threshold) stays within the copying bound after any copy.
         let next_tails = (config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize + 1)
             .saturating_mul(space::copy_chunk_words_for(config.max_words));
-        let initial = config.initial_words.min(config.copying_bound_words(
-            next_tails,
-            config.workers as usize,
-            next_tails,
-        ));
+        // Under `always` and `budget` within C′, their bound from the start, as at the load (the
+        // review's n4).
+        let initial = config
+            .initial_words
+            .min(if config.compaction.bound_is_compacting() {
+                config.compacting_bound_words()
+            } else {
+                config.copying_bound_words(next_tails, config.workers as usize, next_tails)
+            });
         // ADR-033 D.2 (measuring builds; slice WS-Z1): the nursery knob read at the heap's
         // creation, so that a malformed value stops the start.
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]
