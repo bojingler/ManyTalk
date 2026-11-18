@@ -31,14 +31,18 @@ Commands::
         while the oracle still copies: the same collections, live words and weak, ephemeron and
         Symbol counts (A.8), and every collection of a count's run a compaction
     tools/gc_checks.py determinism --manytalk BIN --image IMAGE --out DIR --threads N
-        [--seeds A..B] [--stress N | --heap-fixed SIZE] [--gc-compact never|always] [--jobs N]
-        [--limit S] -- FILTER...
+        [--seeds A..B] [--stress N | --heap-fixed SIZE] [--gc-compact never|always]
+        [--level0 restricted|broad] [--jobs N] [--limit S] -- FILTER...
         C.3's determinism test: the selection (the stage gates' interleaving rows) under the
         reference executor, each seed in a process of its own with a gc-log and a results file,
         at one copy thread twice, at N threads and under the count-up, the copy threads with the
         heap; every seed must repeat itself at one thread and give the same collections, results
         and checkpoint traces at N threads and under the count-up; with ``--gc-compact always``
-        (ADR-034 E.4) every run compacting every collection
+        (ADR-034 E.4) every run compacting every collection and, flag off, a fifth run of each seed
+        copying at one thread whose collections, results and traces must be the compactions' (A.8:
+        the same collection points with the copy and with ``always``); with ``--level0`` every run
+        under that Level 0 form (``--level0``, ``--level0=broad``), whose copies keep one thread
+        while a compaction takes the collection's (ADR-034 question 7)
 
 **A compaction** (ADR-034; ``--gc-compact always``): its gc-log record is a copy's, its to-space top
 the live words — a compaction leaves no chunk tails —, so a record whose ``to_top_words`` is not
@@ -427,8 +431,11 @@ def aligned_runs(args: argparse.Namespace) -> list[Run]:
     stress = {GC_STRESS: str(args.stress)}
     argv = program_argv(args)
     runs = []
-    compact = {GC_COMPACT: args.gc_compact} if args.gc_compact == "always" else {}
-    for name, threads, extra in ([("oracle-a", 0, {}), ("oracle-b", 0, {})]
+    # The setting stated on every run, so that none inherits another from the environment: the
+    # oracle copies.
+    compact = {GC_COMPACT: args.gc_compact}
+    copying = {GC_COMPACT: "never"}
+    for name, threads, extra in ([("oracle-a", 0, copying), ("oracle-b", 0, copying)]
                                  + [(f"threads-{n}", n, {**EAGER, **compact}) for n in args.counts]):
         runs.append(Run(f"{args.program}-{name}", argv, {**stress, **extra, GC_THREADS: str(threads)},
                         out / f"{args.program}-{name}.gclog", out / f"{args.program}-{name}.out"))
@@ -514,6 +521,14 @@ def verdict(what: str, problems: list[str]) -> int:
 
 # The determinism test's runs of each seed: name, MANYTALK_GC_THREADS (None: the count-up's).
 DETERMINISM_RUNS = (("one-a", "1"), ("one-b", "1"), ("threads", None), ("count-up", None))
+# The run added under --gc-compact always, flag off (ADR-034 A.8, E.4): the copy at one thread.
+COPY_RUN = ("copy", "1")
+
+
+def determinism_kinds(compact: bool, level0: str | None) -> tuple[tuple[str, str | None], ...]:
+    """The runs of each seed: DETERMINISM_RUNS, and the copy beside compactions flag off (under a
+    Level 0 form a copy's layout reaches Level 0's decisions, so it is no oracle there)."""
+    return DETERMINISM_RUNS + ((COPY_RUN,) if compact and level0 is None else ())
 
 
 def seed_range(text: str) -> tuple[int, int]:
@@ -528,11 +543,12 @@ def determinism_runs(args: argparse.Namespace) -> list[Run]:
     setting = ["--heap-fixed", args.heap_fixed] if args.heap_fixed else []
     stress = {GC_STRESS: str(args.stress)} if args.stress else {}
     filters = [part for text in args.filters for part in ("--filter", text)]
-    compact = {GC_COMPACT: args.gc_compact} if args.gc_compact == "always" else {}
+    level0 = {None: [], "restricted": ["--level0"], "broad": ["--level0=broad"]}[args.level0]
     runs = []
     for seed in range(args.seeds[0], args.seeds[1] + 1):
-        for name, threads in DETERMINISM_RUNS:
-            env = {**stress, **EAGER, **compact}
+        for name, threads in determinism_kinds(args.gc_compact == "always", args.level0):
+            # The setting stated on every run, so that none inherits another from the environment.
+            env = {**stress, **EAGER, GC_COMPACT: "never" if name == "copy" else args.gc_compact}
             if name == "threads":
                 env[GC_THREADS] = str(args.threads)
             elif threads is not None:
@@ -540,19 +556,22 @@ def determinism_runs(args: argparse.Namespace) -> list[Run]:
             prefix = out / f"seed-{seed}-{name}"
             results = prefix.with_suffix(".json")
             argv = [str(args.manytalk), "test", "--image", str(args.image), "--seed", str(seed), *setting,
-                    *filters, "--coverage", "-o", str(results)]
+                    *level0, *filters, "--coverage", "-o", str(results)]
             runs.append(Run(f"seed {seed} {name}", argv, env, prefix.with_suffix(".gclog"),
                             prefix.with_suffix(".out"), results))
     return runs
 
 
 def compare_determinism(runs: list[Run], threads: int, compact: bool = False) -> tuple[list[str], dict]:
-    """Seed by seed (four runs each, DETERMINISM_RUNS' order): every run passed, one-a and one-b
-    alike, and threads and count-up alike to one-a; with ``compact`` every collection of every run
-    a compaction. Answers the problems and the tallies."""
+    """Seed by seed (its runs in determinism_kinds' order, the seed's runs together): every run
+    passed, one-a and one-b alike, and threads, count-up and the copy alike to one-a; with
+    ``compact`` every collection of every run but the copy a compaction. Answers the problems and
+    the tallies."""
     problems = []
     tally = Counter()
     per_seed = len(DETERMINISM_RUNS)
+    while per_seed < len(runs) and runs[per_seed].name.split()[1] == runs[0].name.split()[1]:
+        per_seed += 1
     copied_with = {"threads": Counter(), "count-up": Counter()}
     for start in range(0, len(runs), per_seed):
         group = runs[start:start + per_seed]
@@ -570,6 +589,8 @@ def compare_determinism(runs: list[Run], threads: int, compact: bool = False) ->
         base_log, base_results = seen[0]
         if compact:
             for run, (log, _) in zip(group, seen):
+                if run.name.endswith(" copy"):
+                    continue
                 copied = log.compacted.count(False)
                 if copied:
                     problems.append(f"{run.name}: {copied} of its {len(log.collections)} collections copied under "
@@ -583,7 +604,8 @@ def compare_determinism(runs: list[Run], threads: int, compact: bool = False) ->
                 copied_with[kind].update(log.threads)
             what = {"one-b": "does not repeat itself at one copy thread",
                     "threads": f"differs at {threads} copy threads from one",
-                    "count-up": "differs under the count-up from one copy thread"}[kind]
+                    "count-up": "differs under the count-up from one copy thread",
+                    "copy": "differs between the copy at one thread and the compaction"}[kind]
             k = common_prefix(base_log.collections, log.collections)
             if k < max(len(base_log.collections), len(log.collections)):
                 problems.append(f"seed {seed} {what}: collection {k} of {len(base_log.collections)} and "
@@ -613,9 +635,12 @@ def cmd_determinism(args: argparse.Namespace) -> int:
         setting += f", MANYTALK_GC_STRESS={args.stress}"
     if compact:
         setting += ", --gc-compact always"
+    if args.level0:
+        setting += f", --level0={args.level0}"
+    copy = f", {tally['copy']} alike to the copy" if any(r.name.endswith(" copy") for r in runs) else ""
     say(f"seeds {first}..{last} under {setting}: {tally['seeds']} ran, {tally['one-b']} repeated at one copy "
-        f"thread, {tally['threads']} alike at {args.threads} threads, {tally['count-up']} alike under the count-up; "
-        f"{tally['collections']} collections and {tally['traces']} checkpoint traces at one thread each time")
+        f"thread, {tally['threads']} alike at {args.threads} threads, {tally['count-up']} alike under the count-up"
+        f"{copy}; {tally['collections']} collections and {tally['traces']} checkpoint traces at one thread each time")
     say(f"copied at {args.threads} threads by {describe_threads(list(copied_with['threads'].elements()))}; "
         f"under the count-up by {describe_threads(list(copied_with['count-up'].elements()))}")
     if tally["collections"] == 0:
@@ -667,7 +692,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     setting.add_argument("--stress", type=positive)
     setting.add_argument("--heap-fixed")
     det.add_argument("--gc-compact", choices=("never", "always"), default="never",
-                     help="always: every run compacts every collection (ADR-034 E.4)")
+                     help="always: every run compacts every collection (ADR-034 E.4) and, flag off, a copy at "
+                          "one thread is compared with them")
+    det.add_argument("--level0", choices=("restricted", "broad"),
+                     help="every run under this Level 0 form (--level0, --level0=broad)")
     det.add_argument("--jobs", type=positive, help="processes at once (default: half the logical processors, "
                                                    "from 2 to 16)")
     det.add_argument("filters", nargs="*", help="the selection, each a --filter text (after --)")
