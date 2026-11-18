@@ -740,10 +740,7 @@ argument does not hold for it); the idle semispace holds no touched page while t
 its pages given back inside every pause that leaves the bound at C′ (`auto`'s switch, a copy while
 switched), and a requested compaction gives the idle one's back before it and the active one's above
 the threshold after it, by the same argument: in the pause, the work between rounds cancelled and
-joined, the words above the semispace's bump pointer. *Amended 2026-11-18 (slice WS-RC2b):* while
-the heap compacts, "a shrink" is read as the threshold's fall below its high-water mark, whatever
-lowered it — the budget's shrink, or the live words' fall under a budget that did not shrink —,
-the numbers unchanged; while it copies, the plan keeps the trigger on the budget's shrink.
+joined, the words above the semispace's bump pointer.
 
 **E.4 Requested collections are kept out of the rate.** Their pauses count in D92's time in pauses
 and in ĉ; their intervals do not cut r̂; they change B only through L (the floor and the ceiling).
