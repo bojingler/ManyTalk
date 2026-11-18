@@ -29,7 +29,7 @@ fn record() -> ClassRecord {
 }
 
 fn heap_of(config: HeapConfig) -> (Heap, ClassIndex) {
-    let mut heap = Heap::new(config);
+    let heap = Heap::new(config);
     let class = heap.classes_mut().define(record()).unwrap();
     (heap, class)
 }

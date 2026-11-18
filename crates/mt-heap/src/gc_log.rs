@@ -26,7 +26,8 @@ pub struct GcRecord {
     /// `full`: an allocation found the active space above the threshold; `requested`:
     /// `RuntimeDiagnostics collectGarbage`, the stress mode, an image save, a full actor table;
     /// since slice WS-P8.0d `runner`: a requested collection the test runner leads between two
-    /// tests (`Session::collect`, under a [`Label`]).
+    /// tests (`Session::collect`, under a [`Label`]); since slice WS-RC2 `compacting`:
+    /// `RuntimeDiagnostics collectGarbageCompacting` (ADR-034 B.4), whatever the label.
     pub cause: &'static str,
     /// The collection's pause, as `GcStats::last_pause`.
     pub pause: Duration,

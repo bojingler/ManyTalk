@@ -208,14 +208,17 @@ impl Cause {
         }
     }
 
-    /// The cause `gc-log` records (ADR-031 I.1): `full`, or `requested` (a label's in its place,
-    /// `gc_log::cause`).
+    /// The cause `gc-log` records (ADR-031 I.1): `full`, `requested` (a label's in its place,
+    /// `gc_log::cause`), or since slice WS-RC2 `compacting`, `RuntimeDiagnostics
+    /// collectGarbageCompacting`'s, never labelled, so that a compaction it asked for is told from
+    /// one `auto`'s test chose (ADR-034 B.4, E.5 (ii)).
     #[cfg(feature = "gc-log")]
     pub(crate) fn logged(self) -> &'static str {
-        crate::gc_log::cause(match self {
+        match self {
             Cause::Full => "full",
-            Cause::Requested | Cause::Save | Cause::CountUp(_) | Cause::Compacting => "requested",
-        })
+            Cause::Compacting => "compacting",
+            Cause::Requested | Cause::Save | Cause::CountUp(_) => crate::gc_log::cause("requested"),
+        }
     }
 
     /// The census's kind of collection (measuring build `gc-census`; ADR-033 D.2).
