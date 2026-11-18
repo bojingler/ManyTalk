@@ -21,7 +21,7 @@ Two 64-bit header words precede every heap object.
 
 | Word, bits | Field | Notes |
 |---|---|---|
-| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0 during compaction; reserved bits are for transaction and Level 0 barriers (ADR-006) |
+| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); reserved bits are for transaction and Level 0 barriers (ADR-006) |
 | H0 3 | BRANCH | 0 identity, 1 value |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | an object ID exists in the side table |
@@ -425,3 +425,17 @@ header change: H0's bits 6–7 stay reserved and unused, and runtime layout 10 i
 P.2).
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.
+
+## Amendment (ADR-034 slice WS-RC1: a sliding compaction forwards from side tables, 2026-11-18)
+
+A sliding compaction (ADR-034, `--gc-compact always`; `mt_heap::compact`) moves objects within the
+active semispace, so it cannot overlay a forwarding address on H0, which it reads until it moves
+the object: its forwarding lives in **side tables beside the semispaces** — a bitmap of live words
+(one bit a word), a 16-bit offset per block of 64 words and a record of 40 bytes per region of
+2 048 words, 360 bytes per 16 KiB, 2.2 % of the words they cover —, made at the heap's first
+compaction and covering the semispace's reservation (on Windows' reservation arm the carved words,
+until slice WS-RC3). The new address of a word is three loads and a popcount (A.3). No header word,
+bit, kind or tag changes; H0's GC mark keeps its one user, the ephemeron index, whose marks a
+compaction clears at each key's claim (ADR-023's amendment of 2026-11-18), so no compacted object
+keeps a GC bit; the runtime layout version stays 10 and the image format 1. The side tables'
+pages between rounds are slice WS-RC2's.

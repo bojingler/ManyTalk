@@ -1,0 +1,2429 @@
+//! **The sliding compaction** (ADR-034 A; slice WS-RC1; spec §28.4, §28.5, §29, §29.1): a full
+//! collection that compacts the active semispace in place instead of copying it into the other
+//! one, so that a heap needs its live words and its side tables (2.2 % of the carved words, A.3)
+//! where a copy needs twice the live words. Run where [`crate::HeapConfig::compaction`] says so —
+//! `--gc-compact always` (B.1), every full and requested collection; an image's save and the
+//! count-up's scratch heap still copy (A.8) — in the copy's round (`Heap::lead`), the world
+//! stopped, by the leader and the helpers that take the seats of its job through the heap's
+//! `JobSlot`: the stopped workers first, then the copy threads (ADR-032 B; A.1).
+//!
+//! **Four phases** (A.1), each a run of ADR-032's job — private stacks, donation deques, a
+//! phase's end by the busy word (A.3) —, the serial steps between them on the leader (A.6):
+//!
+//! 1. **Mark** (A.2). Discarded chunks' objects get a forwarding header with address 0, as the
+//!    copy gives them; the symbol table's array is marked with its slots untraced. The roots'
+//!    **first visit** ([`Visit::Mark`]) marks every oop it is handed and writes nothing back. A
+//!    thread claims an object by an atomic or of the bit of its first word in a **bitmap of live
+//!    words**; the claimer **settles its header** — a deferred key's waiters released under the
+//!    index's mutex, its true H1 written back, its GC mark cleared (the review's B1) — and pushes
+//!    it, or leaves it claimed when its stack is full (**64 Ki items**, a judgement). A thread
+//!    scans an object once, its claim of the H1 word's bit decides who; the scanner sets the bits
+//!    of the object's other words, writes the object's end into the record of every region whose
+//!    start lies inside it (A.2's first objects, the review's m1), notes its H1 tag for the census
+//!    and visits its slots — a large pointer object's in pieces of 256, a piece that finds the
+//!    stack full visited at once (the review's M2) —, a slot into a discarded chunk cleared to
+//!    `nil` (§28.4). A phase that left claimed objects unpushed is followed by **a rescan** that
+//!    walks the chunks' objects by their headers and scans every claimed, unscanned one, until none
+//!    overflows. Then the ephemeron roots, the weak policy, the ephemerons' fixpoint by the bitmap
+//!    (A.2: a key's state its bit, the leftovers the keys whose bit is clear), the symbol table
+//!    settled in place and the weak pass in place, as the copy runs them (A.6).
+//! 2. **Summary** (A.3). Per region of [`REGION_WORDS`] its live words (popcounts) and per block of
+//!    [`BLOCK_WORDS`] the live words before it in its region, by stripes of regions in parallel;
+//!    each region's destination D(r) by an exclusive prefix sum (the stripes' totals scanned on the
+//!    leader, the regions filled in parallel), so that **new(A) = D(r) + offset(b) + popcount(bits
+//!    of b below A)**, with no forwarding word. Then on the leader, two sweeps over the regions'
+//!    records give each region the regions it waits for and the range it unblocks (A.4), and the
+//!    dense prefix, the regions below the first dead word, exact (question 5).
+//! 3. **Slide** (A.4). The roots' **second visit** ([`Visit::Rewrite`]) on the leader before any
+//!    slide starts — each oop mapped once, a discarded chunk's object to `nil`, an oop of the
+//!    semispace to new(oop), its bit asserted in every build (A.3's guard) —, the two visits'
+//!    records compared in every build (A.5, A.9), the named ephemeron roots' oops mapped, the
+//!    `IdTable` rekeyed and the chunk table rebuilt (A.6, A.7). Then the regions slide in the order
+//!    their waits allow: a region's objects in address order, each moved down to new(A) and each
+//!    of its reference slots rewritten from the tables alone; a large object moved whole, its slots
+//!    rewritten in pieces pushed as work; a region that finishes lowers the counts of those it
+//!    unblocks and pushes those that reach zero. The dense prefix's regions move nothing.
+//! 4. **Install**. No flip: the top lowered to the live words, the chunk table and the `IdTable`
+//!    installed, the ephemeron roots settled, the census's hooks, the rule's threshold, the
+//!    statistics; the bitmap and the regions' first-object records cleared by the job (see the
+//!    departure below); in the test builds the roots' **third visit** ([`Visit::Read`]).
+//!
+//! **One layout at any thread count** (A.8): every survivor in address order from the base, chunk
+//! by chunk, with no gap — a function of the heap before the collection and of reachability.
+//! `crate::slide_oracle`, the serial compaction of the tests, gives the same heap word for word.
+//!
+//! **A panic aborts** (A.9; `or_abort`): from the first cleared slot on the heap is neither the
+//! old one nor the new, at any thread count.
+//!
+//! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
+//! the block offsets (16 bits per block) and the region records (40 bytes), 360 bytes per region
+//! of 16 KiB, three zeroed allocations made at the heap's first compaction and backed as touched.
+//! Off Windows' reservation arm they cover the semispace's reservation; on the arm, until WS-RC3
+//! gives them a reservation of their own committed ahead (A.9, C.4), they cover the carved words
+//! and grow with them. A refusal leaves the compaction impossible: the collection copies (C.4's
+//! `always`; B.2's test is WS-RC2's).
+//!
+//! **A departure, said here** (A.6's last row): the bitmap and the first-object records are
+//! cleared by the job's threads at the compaction's end, inside its pause, not between rounds by
+//! copy thread 0; the side tables' pages between rounds are WS-RC2's (F.1).
+
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use mt_core::layout::symbol_table;
+use mt_core::{Branch, Format, Header0, Oop};
+
+use crate::SharedHeap;
+use crate::census::{FIRST_CENSUSED_TAG, TagCensus};
+use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
+use crate::gc::{Cause, KeyState, Roots, SymbolTable, Visit, WeakPolicySource};
+use crate::gc_par::Helpable;
+use crate::handshake::{Backoff, WorkerSlot};
+use crate::roots::{RootRecord, TEST_BUILD};
+use crate::space::{Chunk, Space, View};
+use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
+
+/// A.3's region: 2 048 words, 16 KiB (a judgement E.2 reads at 512 and 8 192).
+pub const REGION_WORDS: usize = 2048;
+
+/// A.3's block: 64 words, one bitmap word.
+pub const BLOCK_WORDS: usize = 64;
+
+/// The blocks of a region.
+const REGION_BLOCKS: usize = REGION_WORDS / BLOCK_WORDS;
+
+/// A.2's bound of a thread's marking stack: 64 Ki items, 1 MiB (a judgement, E.2's `shapes`).
+pub const MARK_STACK_ITEMS: usize = 64 << 10;
+
+/// Slots of a pointer object visited, or rewritten, as one piece (ADR-032 A.3's, A.2's and
+/// A.4's): a larger body is cut into such pieces, so that a wide object's slots spread over the
+/// threads.
+const PIECE: usize = 256;
+
+/// Slots below which a range is not split in two for an idle thread.
+const SPLIT_MIN: usize = 128;
+
+/// The regions of one stripe of the summary and the clear (1 MiB of heap, 16 KiB of bitmap).
+const STRIPE_REGIONS: usize = 64;
+
+/// The words of chunks one item of a rescan walks, at least (128 Ki words, 1 MiB).
+const RESCAN_WORDS: usize = 128 << 10;
+
+/// A region record's first object when no marked object starts in it.
+const NO_FIRST: u16 = u16::MAX;
+
+/// A phase word's busy count, its low 16 bits (ADR-032 A.3, `gc_par`'s).
+const BUSY_MASK: u64 = 0xFFFF;
+/// One more registered thread in a phase word (bits 16 to 31).
+const REGISTERED_ONE: u64 = 1 << 16;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Which full collections compact (ADR-034 B.1; `--gc-compact`, `MANYTALK_GC_COMPACT`): the
+/// heap's [`crate::HeapConfig::compaction`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Compaction {
+    /// None: every collection copies (today's heap, the threshold's bound C/2). The default until
+    /// slice WS-RC2 brings `auto`.
+    #[default]
+    Never,
+    /// Every full collection compacts, requested ones included; an image's save and the
+    /// count-up's scratch heap copy (A.8), and where the side tables are refused the collection
+    /// copies (C.4).
+    Always,
+}
+
+impl Compaction {
+    /// The setting a word names (`never`, `always`), as `--gc-compact` and `MANYTALK_GC_COMPACT`
+    /// spell it.
+    pub fn parse(word: &str) -> Option<Compaction> {
+        match word.trim() {
+            "never" => Some(Compaction::Never),
+            "always" => Some(Compaction::Always),
+            _ => None,
+        }
+    }
+
+    /// The setting's word.
+    pub fn name(self) -> &'static str {
+        match self {
+            Compaction::Never => "never",
+            Compaction::Always => "always",
+        }
+    }
+}
+
+/// Runs `f`, the part of a compaction that `who` runs, and **aborts the process when it panics**
+/// (ADR-034 A.9, ADR-032 A.3's policy): from the first cleared slot on, the heap is neither the old
+/// one nor the new, and every other thread of the job waits for a phase's end that the unwinding
+/// thread would never give. The message names the panic, written by a write that cannot panic (as
+/// `gc_par::or_abort`'s, whose message speaks of a copy). In the unit tests a seeded defect's
+/// one-thread compaction may unwind instead ([`unwind_here`]), so that its check's panic is read.
+pub(crate) fn or_abort<R>(who: &str, f: impl FnOnce() -> R) -> R {
+    #[cfg(test)]
+    if UNWIND.with(std::cell::Cell::get) {
+        return f();
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a panic without a message");
+            let _ = writeln!(
+                std::io::stderr(),
+                "mt-heap: a compaction's {who} panicked: {message}; from its first cleared slot on \
+                 the heap is neither the old one nor the new, so the process aborts (ADR-034 A.9)"
+            );
+            std::process::abort();
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A one-thread compaction this thread leads unwinds on a panic instead of aborting (the
+    /// seeded defects' tests; [`unwind_here`]).
+    static UNWIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The seeded defect of the compactions this thread leads.
+    static DEFECT: std::cell::Cell<Option<Defect>> = const { std::cell::Cell::new(None) };
+    /// The ready regions this thread's compactions slide highest first (the adversarial order).
+    static ADVERSARIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The marking stack's bound of the compactions this thread leads (a tiny one in the tests).
+    static STACK_BOUND: std::cell::Cell<usize> = const { std::cell::Cell::new(MARK_STACK_ITEMS) };
+    /// The test build's own checks after the compactions this thread leads are quiet — the third
+    /// visit's walk of the compacted chunks and the heap verifier —, so that a seeded defect's heap
+    /// reaches the layout oracle's comparison ([`quiet_here`]).
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Quiets the test build's own checks after the compactions this thread leads (the third visit's
+/// walk of the compacted chunks, the heap verifier), so that a seeded defect is shown to the layout
+/// oracle (the review's m1); the roots' records are still compared.
+#[cfg(test)]
+pub(crate) fn quiet_here(on: bool) {
+    QUIET.with(|q| q.set(on));
+}
+
+/// Whether the test build's own checks after a compaction are quiet ([`quiet_here`]; never outside
+/// the unit tests).
+#[cfg(any(test, feature = "heap-verify"))]
+pub(crate) fn checks_quiet() -> bool {
+    #[cfg(test)]
+    {
+        QUIET.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    false
+}
+
+/// Has the one-thread compactions this thread leads unwind on a panic instead of aborting (the
+/// tests of the seeded defects, whose checks panic inside the compaction).
+#[cfg(test)]
+pub(crate) fn unwind_here(on: bool) {
+    UNWIND.with(|u| u.set(on));
+}
+
+/// A seeded defect of the compaction (ADR-034 E.4's table; the tests), each of which a named check
+/// must catch.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Defect {
+    /// Every region that waits for others counts one wait short: it may slide before them.
+    WaitsOneShort,
+    /// The slide leaves the first reference slot whose target moved as it was.
+    SlotNotRewritten,
+    /// The mark visit's visitor clears a root into a discarded chunk to `nil`.
+    MarkClearsDiscardedRoot,
+    /// The rewrite visit's visitor leaves a root into a discarded chunk as it was.
+    RewriteKeepsDiscardedRoot,
+    /// A deferred key's claim leaves its threaded H1 in place.
+    KeyH1NotRestored,
+    /// A deferred key's claim leaves its GC mark set.
+    KeyMarkNotCleared,
+    /// A piece of a large object that finds the stack full is dropped.
+    PieceDropped,
+    /// The dense prefix is one region too high.
+    DensePrefixTooHigh,
+    /// The scanner of an object over three or more regions writes its end into the first two
+    /// regions' records only.
+    FirstObjectMissed,
+    /// Discarded chunks' objects are not forwarded to address 0 first, so they are marked.
+    DiscardedMarked,
+    /// The weak pass keeps dead referents.
+    DeadWeakKept,
+    /// A deferred key's claim releases none of its waiters.
+    EphemeronNotReleased,
+    /// The bitmap is not cleared after the compaction.
+    BitmapNotCleared,
+    /// A phase that overflowed is not followed by a rescan.
+    RescanSkipped,
+    /// The `IdTable`'s rekeying drops its first entry.
+    IdDropped,
+    /// The chunk table's rebuild drops every label.
+    LabelLost,
+    /// The pieces of a large object's slots after the first are not rewritten.
+    PiecesNotRewritten,
+}
+
+/// Seeds `defect` into the compactions this thread leads, or none (the tests).
+#[cfg(test)]
+pub(crate) fn seed_defect(defect: Option<Defect>) {
+    DEFECT.with(|d| d.set(defect));
+}
+
+/// Has the compactions this thread leads slide the ready region highest first (the adversarial
+/// order of E.4: a missing wait then overwrites deterministically).
+#[cfg(test)]
+pub(crate) fn adversarial_here(on: bool) {
+    ADVERSARIAL.with(|a| a.set(on));
+}
+
+/// Sets the marking stack's bound of the compactions this thread leads (the tests' tiny stack).
+#[cfg(test)]
+pub(crate) fn stack_bound_here(items: usize) {
+    STACK_BOUND.with(|b| b.set(items.max(1)));
+}
+
+/// The words of `space` one operation borrows (ADR-027 B.1 (ii)): nothing is carved during a
+/// compaction, so one view serves its whole stop (A.9).
+fn view(space: &Space) -> View<'_> {
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    {
+        space
+    }
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    {
+        space.view()
+    }
+}
+
+/// Values of which every bit zero is a valid one: the side tables' elements, allocated zeroed.
+///
+/// # Safety
+///
+/// An implementor is valid when all its bytes are zero.
+unsafe trait Zeroed {}
+// SAFETY: an atomic integer's zero is a valid value.
+unsafe impl Zeroed for AtomicU64 {}
+// SAFETY: as above.
+unsafe impl Zeroed for AtomicU16 {}
+// SAFETY: a region record holds atomic integers alone.
+unsafe impl Zeroed for Region {}
+
+/// `n` zeroed elements, or `None` when the system refuses them (ADR-032 E.9's form, as
+/// `space::try_zeroed_words`): the allocator's zeroed path, which the operating system backs as
+/// the pages are touched off Windows.
+fn try_zeroed<T: Zeroed>(n: usize) -> Option<Box<[T]>> {
+    if n == 0 {
+        return Some(Vec::new().into_boxed_slice());
+    }
+    let layout = std::alloc::Layout::array::<T>(n).ok()?;
+    // SAFETY: the layout's size is not zero (`n > 0`, and no element type here is zero-sized).
+    let raw = unsafe { std::alloc::alloc_zeroed(layout) }.cast::<T>();
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: `raw` is a fresh allocation of the global allocator for `Layout::array` of `n`
+    // elements, zeroed — a valid value of every `Zeroed` type —, and the box takes it once with
+    // that length, so that its drop frees it with the same layout.
+    Some(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(raw, n)) })
+}
+
+/// One region's record (A.3, A.4): 40 bytes.
+#[derive(Debug)]
+#[repr(C)]
+pub(crate) struct Region {
+    /// D(r): the live words below the region's start (in the summary first the region's live
+    /// words, then their prefix sum).
+    dest: AtomicUsize,
+    /// While marking, the end of the marked object whose words cover the region's start (0 when
+    /// none does: A.2's first objects); from the summary on, where the objects that start at or
+    /// after the region's start begin: the larger of the region's start and that end. Zero again
+    /// after the compaction.
+    start: AtomicUsize,
+    /// The regions it waits for (A.4), lowered as they finish.
+    waits: AtomicU32,
+    /// The regions it unblocks, `from..to` in the list of the regions that hold an object.
+    unblock_from: AtomicU32,
+    unblock_to: AtomicU32,
+    /// The regions it waits for, `from..to` in the same list (the first sweep's, for the second).
+    wait_from: AtomicU32,
+    wait_to: AtomicU32,
+    /// The first word of the first marked object that starts in the region, less the region's
+    /// start; [`NO_FIRST`] when none does.
+    first: AtomicU16,
+}
+
+/// The side tables of a compaction (A.3; see the module documentation): the bitmap of live words,
+/// the block offsets and the region records, beside the heap and kept from one compaction to the
+/// next, all zero between them but the block offsets and the records' sums, which every summary
+/// writes before it reads them.
+pub(crate) struct SideTables {
+    /// One bit per word of the covered words and one word more (A.2).
+    bits: Box<[AtomicU64]>,
+    /// Per block, the live words before it within its region (A.3).
+    offsets: Box<[AtomicU16]>,
+    /// Per region, its record.
+    regions: Box<[Region]>,
+    /// The words the tables cover: a semispace's carved words up to it.
+    words: usize,
+}
+
+impl SideTables {
+    /// Tables over `words` words, or `None` when the system refuses them (C.4).
+    pub(crate) fn try_new(words: usize) -> Option<SideTables> {
+        let blocks = words / BLOCK_WORDS + 1;
+        let regions = words / REGION_WORDS + 1;
+        Some(SideTables {
+            bits: try_zeroed(blocks)?,
+            offsets: try_zeroed(blocks)?,
+            regions: try_zeroed(regions)?,
+            words,
+        })
+    }
+
+    /// The bytes the tables reserve (A.3: about 2.2 % of the covered words; the tests).
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
+        self.bits.len() * 8 + self.offsets.len() * 2 + self.regions.len() * size_of::<Region>()
+    }
+
+    /// Whether the word `i` is marked.
+    #[inline(always)]
+    fn marked(&self, i: usize) -> bool {
+        self.bits[i / BLOCK_WORDS].load(Ordering::Relaxed) & (1 << (i % BLOCK_WORDS)) != 0
+    }
+
+    /// Sets word `i`'s bit; `true` when this call set it (a claim, A.2).
+    #[inline(always)]
+    fn claim(&self, i: usize) -> bool {
+        let bit = 1u64 << (i % BLOCK_WORDS);
+        self.bits[i / BLOCK_WORDS].fetch_or(bit, Ordering::AcqRel) & bit == 0
+    }
+
+    /// Sets the bits of the words `from..to` (A.2: an atomic or on each bitmap word an object
+    /// shares with a neighbour, a store on the words wholly inside it).
+    fn set_range(&self, from: usize, to: usize) {
+        if from >= to {
+            return;
+        }
+        let (first, last) = (from / BLOCK_WORDS, (to - 1) / BLOCK_WORDS);
+        let low = !0u64 << (from % BLOCK_WORDS);
+        let high = !0u64 >> (BLOCK_WORDS - 1 - (to - 1) % BLOCK_WORDS);
+        if first == last {
+            self.bits[first].fetch_or(low & high, Ordering::Relaxed);
+            return;
+        }
+        self.bits[first].fetch_or(low, Ordering::Relaxed);
+        for word in &self.bits[first + 1..last] {
+            word.store(!0, Ordering::Relaxed);
+        }
+        self.bits[last].fetch_or(high, Ordering::Relaxed);
+    }
+
+    /// The first set bit at or after `from`, below `to`.
+    fn next_set(&self, from: usize, to: usize) -> Option<usize> {
+        if from >= to {
+            return None;
+        }
+        let mut w = from / BLOCK_WORDS;
+        let mut bits = self.bits[w].load(Ordering::Relaxed) & (!0u64 << (from % BLOCK_WORDS));
+        loop {
+            if bits != 0 {
+                let i = w * BLOCK_WORDS + bits.trailing_zeros() as usize;
+                return (i < to).then_some(i);
+            }
+            w += 1;
+            if w * BLOCK_WORDS >= to {
+                return None;
+            }
+            bits = self.bits[w].load(Ordering::Relaxed);
+        }
+    }
+
+    /// new(A) (A.3): the live words below word `a`, its new index when it is an object's first
+    /// word; three loads and a popcount, defined for every word up to the carved top.
+    #[inline(always)]
+    fn new_index(&self, a: usize) -> usize {
+        let b = a / BLOCK_WORDS;
+        let below = self.bits[b].load(Ordering::Relaxed) & ((1u64 << (a % BLOCK_WORDS)) - 1);
+        self.regions[a / REGION_WORDS].dest.load(Ordering::Relaxed)
+            + usize::from(self.offsets[b].load(Ordering::Relaxed))
+            + below.count_ones() as usize
+    }
+
+    /// The first word of the first marked object starting in region `r`, if one does.
+    #[inline]
+    fn first(&self, r: usize) -> Option<usize> {
+        let f = self.regions[r].first.load(Ordering::Relaxed);
+        (f != NO_FIRST).then(|| r * REGION_WORDS + usize::from(f))
+    }
+}
+
+/// The compaction's own place in the heap (in the heap rule's boxed cell, so that the allocation
+/// path's fields keep their offsets in [`SharedHeap`]): the side tables, made at the first
+/// compaction.
+#[derive(Default)]
+pub(crate) struct Compactor {
+    side: Mutex<Option<SideTables>>,
+}
+
+impl Compactor {
+    /// The bytes of the side tables made so far (0 before the first compaction; the tests).
+    #[cfg(test)]
+    pub(crate) fn side_table_bytes(&self) -> usize {
+        lock(&self.side).as_ref().map_or(0, SideTables::bytes)
+    }
+}
+
+/// One step of work of a compaction's phase (A.2 to A.4), on a thread's private stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+    /// A claimed object to scan, by its first word.
+    Object(usize),
+    /// The slots `start..end` of a scanned pointer object, to visit.
+    Slots(usize, usize),
+    /// The chunks `from..to` of the collection's table, walked for claimed, unscanned objects.
+    Rescan(usize, usize),
+    /// Stripe `k` of the summary's count: live words, block offsets, first objects.
+    Count(usize),
+    /// Stripe `k` of the summary's fill: the regions' destinations.
+    Fill(usize),
+    /// The region at position `j` of the list of regions that hold an object, to slide.
+    Slide(usize),
+    /// The slots `start..end` of a moved large object, at its destination, to rewrite.
+    Rewrite(usize, usize),
+    /// Stripe `k` of the side tables, cleared after the slide.
+    Clear(usize),
+}
+
+/// One thread's own state in a compaction: its private stack — no lock —, the waiters its claims
+/// released, and what it collects for the leader's steps.
+struct Lane {
+    /// Its donation deque's index in the job.
+    me: usize,
+    work: Vec<Work>,
+    released: Vec<Waiter>,
+    weak: Vec<usize>,
+    tags: Vec<u32>,
+    last_tag: u32,
+    objects: u64,
+    words: u64,
+    discarded_cleared: u64,
+    slid: usize,
+    moved: u64,
+    busy: bool,
+    /// Every slid object's old and new address and its words (measuring build `gc-census`).
+    #[cfg(feature = "gc-census")]
+    census_moves: Vec<(u64, u64, u64)>,
+}
+
+impl Lane {
+    fn new(me: usize) -> Lane {
+        Lane {
+            me,
+            work: Vec::new(),
+            released: Vec::new(),
+            weak: Vec::new(),
+            tags: Vec::new(),
+            last_tag: 0,
+            objects: 0,
+            words: 0,
+            discarded_cleared: 0,
+            slid: 0,
+            moved: 0,
+            busy: false,
+            #[cfg(feature = "gc-census")]
+            census_moves: Vec::new(),
+        }
+    }
+
+    fn has_work(&self) -> bool {
+        !self.released.is_empty() || !self.work.is_empty()
+    }
+
+    /// Notes a scanned object's tag for the census, as `TagCensus::note` filters it.
+    #[inline]
+    fn note(&mut self, tag: u32, span: u32) {
+        if tag.wrapping_sub(FIRST_CENSUSED_TAG) < span && tag != self.last_tag {
+            self.last_tag = tag;
+            self.tags.push(tag);
+        }
+    }
+}
+
+/// A thread's donation deque (ADR-032 A.3, `gc_par`'s): the older half of its stack, moved there
+/// while another thread is idle, behind its own mutex; `len` a hint the idle threads read without
+/// it.
+#[repr(align(128))]
+struct Donation {
+    work: Mutex<Vec<Work>>,
+    len: AtomicUsize,
+}
+
+impl Donation {
+    fn new() -> Donation {
+        Donation {
+            work: Mutex::new(Vec::new()),
+            len: AtomicUsize::new(0),
+        }
+    }
+
+    fn pop(&self) -> Option<Work> {
+        if self.len.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let mut work = lock(&self.work);
+        let w = work.pop();
+        self.len.store(work.len(), Ordering::Relaxed);
+        w
+    }
+
+    fn take(&self, into: &mut Vec<Work>) -> bool {
+        if self.len.load(Ordering::Relaxed) == 0 {
+            return false;
+        }
+        let mut work = lock(&self.work);
+        let any = !work.is_empty();
+        into.append(&mut work);
+        self.len.store(0, Ordering::Relaxed);
+        any
+    }
+
+    fn give(&self, give: impl IntoIterator<Item = Work>) {
+        let mut work = lock(&self.work);
+        work.extend(give);
+        self.len.store(work.len(), Ordering::Relaxed);
+    }
+}
+
+/// What the seeded defects and the tests' switches set for one compaction (the leader's thread's,
+/// copied into the job so that every thread sees them).
+#[derive(Clone, Copy, Debug, Default)]
+struct Switches {
+    #[cfg(test)]
+    defect: Option<Defect>,
+    #[cfg(test)]
+    adversarial: bool,
+}
+
+impl Switches {
+    fn here() -> Switches {
+        Switches {
+            #[cfg(test)]
+            defect: DEFECT.with(std::cell::Cell::get),
+            #[cfg(test)]
+            adversarial: ADVERSARIAL.with(std::cell::Cell::get),
+        }
+    }
+
+    #[cfg(test)]
+    fn seeded(&self, defect: Defect) -> bool {
+        self.defect == Some(defect)
+    }
+}
+
+/// Whether `defect` is seeded in `switches` (always `false` outside the tests).
+macro_rules! seeded {
+    ($switches:expr, $defect:ident) => {{
+        #[cfg(test)]
+        let seeded = $switches.seeded(Defect::$defect);
+        #[cfg(not(test))]
+        let seeded = {
+            let _ = &$switches;
+            false
+        };
+        seeded
+    }};
+}
+
+/// One compaction, shared by its threads.
+pub(crate) struct Job<'a> {
+    /// The active semispace, one view for the whole stop (A.9).
+    space: View<'a>,
+    /// Its carved words when the collection started.
+    top: usize,
+    side: &'a SideTables,
+    /// The chunk table when the collection started, for the rescan's walk.
+    chunks: &'a [Chunk],
+    /// The `nil` before the compaction: slots cleared while marking hold it until the slide
+    /// rewrites them.
+    nil: Oop,
+    census_span: u32,
+    /// The marking stack's bound.
+    bound: usize,
+    switches: Switches,
+    deferred: Mutex<EphemeronIndex>,
+    roots: Mutex<EphemeronRootTable>,
+    /// A claimed object was left unpushed in the current marking phase.
+    overflowed: AtomicBool,
+    /// The summary: per stripe its live words, then their exclusive prefix sum.
+    stripes: Box<[AtomicUsize]>,
+    /// Per stripe the first region whose words are not all live, `usize::MAX` when none.
+    not_full: Box<[AtomicUsize]>,
+    /// The regions of the summary (the carved words and one word more).
+    regions: usize,
+    /// The regions below the first dead word: their slides move nothing (A.4).
+    dense_regions: AtomicUsize,
+    /// The same list for the slides to read, set before the slide phase.
+    ne: std::sync::OnceLock<Box<[u32]>>,
+    deques: Box<[Donation]>,
+    next_seat: AtomicUsize,
+    /// The phase: `generation << 32 | registered << 16 | busy` (ADR-032 A.3).
+    phase: AtomicU64,
+    /// The helpers that left the current phase.
+    left: AtomicUsize,
+    /// The threads idle in the current phase (a hint the busy ones donate on).
+    idle: AtomicUsize,
+    /// The weak objects the helpers scanned in a phase.
+    weak_in: Mutex<Vec<usize>>,
+    finished: AtomicBool,
+    lanes: Mutex<Vec<Lane>>,
+}
+
+impl<'a> Job<'a> {
+    // ---------------------------------------------------------------------------------------
+    // Marking (A.2).
+
+    /// A reference's visit (A.2): its target's bit set, nothing more; clear, the target's H0 read
+    /// — a discarded chunk's object answers `true`, for the caller to clear a heap slot —, any
+    /// other claimed.
+    #[inline]
+    fn visit(&self, lane: &mut Lane, w: Oop) -> bool {
+        if !w.is_reference() {
+            return false;
+        }
+        let i = self.space.index(w);
+        if self.side.marked(i) {
+            return false;
+        }
+        let h0 = Header0::from_raw(self.space.load(i));
+        match h0.forwarding_address() {
+            Some(0) => true,
+            Some(_) => panic!("a forwarding header in a compaction's semispace at word {i}"),
+            None => {
+                self.claim(lane, i);
+                false
+            }
+        }
+    }
+
+    /// Claims the object at `i` (A.2) unless another thread did: its first word's bit; its header
+    /// settled — a deferred key's waiters released, its true H1 written back and its GC mark
+    /// cleared (the review's B1) —; pushed for its scan, or left claimed for the rescan when the
+    /// stack is full.
+    fn claim(&self, lane: &mut Lane, i: usize) {
+        if !self.side.claim(i) {
+            return;
+        }
+        let h0 = Header0::from_raw(self.space.load(i));
+        if h0.gc_mark() {
+            let threaded = self.space.load(i + 1);
+            let h1 = {
+                let mut index = lock(&self.deferred);
+                if seeded!(self.switches, EphemeronNotReleased) {
+                    index.release(threaded, &mut Vec::new())
+                } else {
+                    index.release(threaded, &mut lane.released)
+                }
+            };
+            if !seeded!(self.switches, KeyH1NotRestored) {
+                self.space.store(i + 1, h1);
+            }
+            if !seeded!(self.switches, KeyMarkNotCleared) {
+                // Release: a rescan that reads the settled H0 with acquire reads the settled H1.
+                self.space.words[i].store(h0.with_gc_mark(false).raw(), Ordering::Release);
+            }
+        }
+        if lane.work.len() < self.bound {
+            lane.work.push(Work::Object(i));
+        } else {
+            self.overflowed.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Scans the claimed object at `i` unless another thread does (its H1 word's bit decides).
+    fn scan(&self, lane: &mut Lane, i: usize) {
+        if self.side.claim(i + 1) {
+            self.scan_claimed(lane, i);
+        }
+    }
+
+    /// Scans the object at `i`, whose H1 word's bit this thread set (A.2): the bits of its other
+    /// words, its end into the record of every region whose start lies inside it, its tag into the
+    /// census, its slots visited — a weak object's and an ephemeron's left to the policy.
+    fn scan_claimed(&self, lane: &mut Lane, i: usize) {
+        let shape = self
+            .space
+            .shape_at(i)
+            .expect("marked objects have valid headers");
+        let n = shape.total_words();
+        let end = i + n;
+        self.side.set_range(i + 2, end);
+        // A.2's first objects (the review's m1): every region whose start lies inside the object.
+        let mut r = i / REGION_WORDS + 1;
+        let mut spanned = 0;
+        while r * REGION_WORDS < end {
+            spanned += 1;
+            if !(spanned > 2 && seeded!(self.switches, FirstObjectMissed)) {
+                self.side.regions[r].start.store(end, Ordering::Relaxed);
+            }
+            r += 1;
+        }
+        lane.objects += 1;
+        lane.words += n as u64;
+        lane.note((self.space.load(i + 1) >> 32) as u32, self.census_span);
+        match shape.format {
+            Format::Pointers | Format::CompiledCode => {
+                self.slots(lane, i + shape.body_offset, end);
+            }
+            Format::Weak | Format::Ephemeron => lane.weak.push(i),
+            Format::Bytes | Format::Words => {}
+        }
+    }
+
+    /// Visits the slots `start..end` a piece at a time, the rest pushed as one item; when the
+    /// stack is full the rest is visited here, never left (the review's M2).
+    fn slots(&self, lane: &mut Lane, mut start: usize, end: usize) {
+        loop {
+            let piece = (start + PIECE).min(end);
+            if piece < end {
+                if lane.work.len() < self.bound {
+                    lane.work.push(Work::Slots(piece, end));
+                    self.visit_range(lane, start, piece);
+                    return;
+                }
+                if seeded!(self.switches, PieceDropped) {
+                    self.visit_range(lane, start, piece);
+                    return;
+                }
+            }
+            self.visit_range(lane, start, piece);
+            if piece == end {
+                return;
+            }
+            start = piece;
+        }
+    }
+
+    /// Visits the slots `start..end`, a slot into a discarded chunk cleared to `nil` (§28.4).
+    fn visit_range(&self, lane: &mut Lane, start: usize, end: usize) {
+        for s in start..end {
+            if self.visit(lane, Oop::from_raw(self.space.load(s))) {
+                self.space.store(s, self.nil.raw());
+                lane.discarded_cleared += 1;
+            }
+        }
+    }
+
+    /// A released waiter (ADR-023 D.1, D.4): an ephemeron's slots visited, or an ephemeron root's
+    /// key and value part marked.
+    fn release(&self, lane: &mut Lane, waiter: Waiter) {
+        match waiter {
+            Waiter::Heap(at) => {
+                let shape = self
+                    .space
+                    .shape_at(at)
+                    .expect("marked objects have valid headers");
+                self.visit_range(lane, at + shape.body_offset, at + shape.total_words());
+            }
+            Waiter::Root(k) => self.reach_root(lane, k as usize),
+        }
+    }
+
+    /// Ephemeron root `k`'s key is reached: its key and value part are marked; their oops are
+    /// mapped after the summary (a value in a discarded chunk to `nil` there).
+    fn reach_root(&self, lane: &mut Lane, k: usize) {
+        let (key, values) = {
+            let mut t = lock(&self.roots);
+            t.reached[k] = true;
+            let values: Vec<Oop> = t.value_range(k).map(|v| t.values[v]).collect();
+            (t.keys[k], values)
+        };
+        self.visit(lane, key);
+        for value in values {
+            self.visit(lane, value);
+        }
+    }
+
+    /// One item of a rescan (A.2): the objects of the chunks `from..to`, walked by their headers —
+    /// which no thread changes but in their GC mark and H1 while marking —, every claimed object
+    /// whose H1 word's bit is clear scanned, unless its H0 still carries a deferred key's mark: its
+    /// claimer is settling it, and pushes it or leaves it for the next rescan.
+    fn rescan(&self, lane: &mut Lane, from: usize, to: usize) {
+        for c in &self.chunks[from..to] {
+            if c.discarded {
+                continue;
+            }
+            let mut i = c.start;
+            while i < c.top {
+                let shape = self
+                    .space
+                    .shape_at(i)
+                    .expect("heap invariant: valid header");
+                if self.side.marked(i) && !self.side.marked(i + 1) {
+                    let h0 = Header0::from_raw(self.space.words[i].load(Ordering::Acquire));
+                    if !h0.gc_mark() && self.side.claim(i + 1) {
+                        self.scan_claimed(lane, i);
+                    }
+                }
+                i += shape.total_words();
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The summary (A.3).
+
+    /// The regions of stripe `k`.
+    fn stripe(&self, k: usize) -> std::ops::Range<usize> {
+        k * STRIPE_REGIONS..((k + 1) * STRIPE_REGIONS).min(self.regions)
+    }
+
+    /// The words of region `r` below the carved top.
+    fn region_words(&self, r: usize) -> usize {
+        self.top.saturating_sub(r * REGION_WORDS).min(REGION_WORDS)
+    }
+
+    /// Stripe `k`'s count: each region's live words (left in its `dest`) and its blocks' offsets,
+    /// where its objects begin and its first object (A.2's records read and replaced); the
+    /// stripe's live words and its first region whose words are not all live.
+    fn count(&self, k: usize) {
+        let side = self.side;
+        let blocks = side.bits.len();
+        let mut total = 0;
+        let mut not_full = usize::MAX;
+        for r in self.stripe(k) {
+            let mut within = 0u16;
+            for b in r * REGION_BLOCKS..((r + 1) * REGION_BLOCKS).min(blocks) {
+                side.offsets[b].store(within, Ordering::Relaxed);
+                within += side.bits[b].load(Ordering::Relaxed).count_ones() as u16;
+            }
+            let live = usize::from(within);
+            let region = &side.regions[r];
+            region.dest.store(live, Ordering::Relaxed);
+            total += live;
+            if not_full == usize::MAX && live < self.region_words(r) {
+                not_full = r;
+            }
+            let base = r * REGION_WORDS;
+            let start = region.start.load(Ordering::Relaxed).max(base).min(self.top);
+            region.start.store(start, Ordering::Relaxed);
+            let first = side
+                .next_set(start, (base + REGION_WORDS).min(self.top))
+                .map_or(NO_FIRST, |f| (f - base) as u16);
+            region.first.store(first, Ordering::Relaxed);
+        }
+        self.stripes[k].store(total, Ordering::Relaxed);
+        self.not_full[k].store(not_full, Ordering::Relaxed);
+    }
+
+    /// Stripe `k`'s fill: each region's destination, the live words below it (its stripe's base
+    /// from the leader's scan, then the regions' live words before it).
+    fn fill(&self, k: usize) {
+        let mut below = self.stripes[k].load(Ordering::Relaxed);
+        for r in self.stripe(k) {
+            let dest = &self.side.regions[r].dest;
+            let live = dest.load(Ordering::Relaxed);
+            dest.store(below, Ordering::Relaxed);
+            below += live;
+        }
+    }
+
+    /// Stripe `k` of the side tables cleared (the bitmap and the regions' first-object records),
+    /// so that the next compaction finds them zero.
+    fn clear(&self, k: usize) {
+        let side = self.side;
+        let regions = self.stripe(k);
+        let blocks =
+            regions.start * REGION_BLOCKS..(regions.end * REGION_BLOCKS).min(side.bits.len());
+        for word in &side.bits[blocks] {
+            word.store(0, Ordering::Relaxed);
+        }
+        for region in &side.regions[regions] {
+            region.start.store(0, Ordering::Relaxed);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The slide (A.4).
+
+    /// The region at position `j` of the list of regions that hold an object.
+    fn holding(&self, j: usize) -> usize {
+        self.ne.get().expect("the slide's list is set")[j] as usize
+    }
+
+    /// Slides region `ne[j]` (A.4): its objects in address order, each read where it lies, moved
+    /// down to new(A) (an overlapping move, its destination never above its source) unless the
+    /// region lies in the dense prefix, and its reference slots rewritten to new(target) — a large
+    /// object's in pieces pushed as work —; then the regions it unblocks whose count reaches zero
+    /// are pushed.
+    fn slide(&self, lane: &mut Lane, j: usize) {
+        let side = self.side;
+        let s = self.holding(j);
+        let base = s * REGION_WORDS;
+        let end = (base + REGION_WORDS).min(self.top);
+        let moves = s >= self.dense_regions.load(Ordering::Relaxed);
+        let mut at = side.first(s).expect("a region in the list holds an object");
+        loop {
+            let shape = self
+                .space
+                .shape_at(at)
+                .expect("marked objects have valid headers");
+            let n = shape.total_words();
+            let new = side.new_index(at);
+            debug_assert!(new <= at, "a destination never above its source (A.4)");
+            // The dense prefix's objects stay (there new(A) is A): their slots are rewritten where
+            // they lie.
+            let dst = if moves { new } else { at };
+            if dst != at {
+                for k in 0..n {
+                    self.space.store(dst + k, self.space.load(at + k));
+                }
+                lane.moved += n as u64;
+            }
+            #[cfg(feature = "gc-census")]
+            lane.census_moves.push((
+                self.space.address(at).raw(),
+                self.space.address(dst).raw(),
+                n as u64,
+            ));
+            if shape.format.holds_oops() {
+                let (b, e) = (dst + shape.body_offset, dst + n);
+                if e - b > PIECE {
+                    lane.work.push(Work::Rewrite(b, e));
+                } else {
+                    self.rewrite_range(b, e);
+                }
+            }
+            match side.next_set(at + n, end) {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        lane.slid += 1;
+        let region = &side.regions[s];
+        let (from, to) = (
+            region.unblock_from.load(Ordering::Relaxed) as usize,
+            region.unblock_to.load(Ordering::Relaxed) as usize,
+        );
+        // The regions it unblocks, pushed so that the lowest is taken first (the highest under
+        // the tests' adversarial order).
+        let mut unblock = |d: usize| {
+            if side.regions[self.holding(d)]
+                .waits
+                .fetch_sub(1, Ordering::AcqRel)
+                == 1
+            {
+                lane.work.push(Work::Slide(d));
+            }
+        };
+        if self.adversarial() {
+            (from..to).for_each(&mut unblock);
+        } else {
+            (from..to).rev().for_each(&mut unblock);
+        }
+    }
+
+    /// Whether the ready regions are taken highest first (the tests' adversarial order).
+    fn adversarial(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.switches.adversarial
+        }
+        #[cfg(not(test))]
+        false
+    }
+
+    /// Rewrites the slots `start..end` a piece at a time, the rest pushed as one item.
+    fn rewrite(&self, lane: &mut Lane, start: usize, end: usize) {
+        let piece = (start + PIECE).min(end);
+        if piece < end && !seeded!(self.switches, PiecesNotRewritten) {
+            lane.work.push(Work::Rewrite(piece, end));
+        }
+        self.rewrite_range(start, piece);
+    }
+
+    /// Rewrites each reference slot of `start..end` to new(target), from the tables alone.
+    fn rewrite_range(&self, start: usize, end: usize) {
+        for s in start..end {
+            let w = Oop::from_raw(self.space.load(s));
+            if !w.is_reference() {
+                continue;
+            }
+            let j = self.space.index(w);
+            debug_assert!(
+                self.side.marked(j),
+                "ADR-034 A.2: a marked object's reference {w:?} to an unmarked word"
+            );
+            if seeded!(self.switches, SlotNotRewritten) && j != self.side.new_index(j) {
+                continue;
+            }
+            self.space
+                .store(s, self.space.address(self.side.new_index(j)).raw());
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The phases (ADR-032 A.3: `gc_par`'s protocol, the same steps, checked by `copy_model.rs`).
+
+    fn process(&self, lane: &mut Lane, work: Work) {
+        match work {
+            Work::Object(i) => self.scan(lane, i),
+            Work::Slots(b, e) => self.slots(lane, b, e),
+            Work::Rescan(from, to) => self.rescan(lane, from, to),
+            Work::Count(k) => self.count(k),
+            Work::Fill(k) => self.fill(k),
+            Work::Slide(j) => self.slide(lane, j),
+            Work::Rewrite(b, e) => self.rewrite(lane, b, e),
+            Work::Clear(k) => self.clear(k),
+        }
+    }
+
+    /// Half of `w`, for an idle thread, at a slot.
+    fn split(w: Work) -> Option<(Work, Work)> {
+        match w {
+            Work::Slots(b, e) if e - b >= SPLIT_MIN => {
+                let mid = b + (e - b) / 2;
+                Some((Work::Slots(b, mid), Work::Slots(mid, e)))
+            }
+            Work::Rewrite(b, e) if e - b >= SPLIT_MIN => {
+                let mid = b + (e - b) / 2;
+                Some((Work::Rewrite(b, mid), Work::Rewrite(mid, e)))
+            }
+            _ => None,
+        }
+    }
+
+    /// While another thread is idle and this thread's deque is empty: the older half of its stack,
+    /// or half of its one item, into its deque.
+    fn donate(&self, lane: &mut Lane) {
+        let deque = &self.deques[lane.me];
+        if deque.len.load(Ordering::Relaxed) > 0 {
+            return;
+        }
+        if lane.work.len() >= 2 {
+            let n = lane.work.len() / 2;
+            deque.give(lane.work.drain(..n));
+        } else if let Some(w) = lane.work.pop() {
+            match Self::split(w) {
+                Some((keep, give)) => {
+                    lane.work.push(keep);
+                    deque.give([give]);
+                }
+                None => lane.work.push(w),
+            }
+        }
+    }
+
+    fn steal(&self, lane: &mut Lane) -> bool {
+        let n = self.deques.len();
+        for k in 1..n {
+            if let Some(w) = self.deques[(lane.me + k) % n].pop() {
+                lane.work.push(w);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn busy_up(&self) -> bool {
+        self.phase
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |w| {
+                (w & BUSY_MASK != 0).then_some(w + 1)
+            })
+            .is_ok()
+    }
+
+    fn busy_down(&self) -> bool {
+        self.phase.fetch_sub(1, Ordering::AcqRel) & BUSY_MASK == 1
+    }
+
+    fn idle_wait(&self, lane: &mut Lane) -> bool {
+        self.idle.fetch_add(1, Ordering::Relaxed);
+        let found = 'wait: {
+            if self.busy_down() {
+                break 'wait false;
+            }
+            let n = self.deques.len();
+            let mut backoff = Backoff::new();
+            loop {
+                if self.phase.load(Ordering::Acquire) & BUSY_MASK == 0 {
+                    break 'wait false;
+                }
+                for k in 1..n {
+                    let d = &self.deques[(lane.me + k) % n];
+                    if d.len.load(Ordering::Relaxed) == 0 {
+                        continue;
+                    }
+                    if !self.busy_up() {
+                        break 'wait false;
+                    }
+                    if let Some(w) = d.pop() {
+                        lane.work.push(w);
+                        break 'wait true;
+                    }
+                    if self.busy_down() {
+                        break 'wait false;
+                    }
+                }
+                backoff.snooze();
+            }
+        };
+        self.idle.fetch_sub(1, Ordering::Relaxed);
+        found
+    }
+
+    /// One thread's part of a phase: its released waiters and its own work, its donations back, a
+    /// steal, and the idle wait, until no thread is busy.
+    fn run_phase(&self, lane: &mut Lane) {
+        loop {
+            loop {
+                if let Some(waiter) = lane.released.pop() {
+                    self.release(lane, waiter);
+                } else if let Some(w) = lane.work.pop() {
+                    self.process(lane, w);
+                } else {
+                    break;
+                }
+                lane.busy = true;
+                if self.idle.load(Ordering::Relaxed) > 0 {
+                    self.donate(lane);
+                }
+            }
+            if self.deques[lane.me].take(&mut lane.work) || self.steal(lane) {
+                continue;
+            }
+            if !self.idle_wait(lane) {
+                return;
+            }
+        }
+    }
+
+    /// The leader's phase (`gc_par`'s `Job::scan`): one every thread of the job may join, once the
+    /// leader has work; it returns when no thread is busy and every helper that joined has left,
+    /// the weak objects they scanned added to `weak`.
+    fn lead_phase(&self, lane: &mut Lane, weak: &mut Vec<usize>) {
+        weak.append(&mut lane.weak);
+        if !lane.has_work() {
+            return;
+        }
+        self.left.store(0, Ordering::Relaxed);
+        let generation = (self.phase.load(Ordering::Relaxed) >> 32) + 1;
+        self.phase
+            .store(generation << 32 | REGISTERED_ONE | 1, Ordering::Release);
+        if self.deques.len() > 1 && lane.work.len() >= 2 {
+            let n = lane.work.len() / 2;
+            self.deques[lane.me].give(lane.work.drain(..n));
+        }
+        self.run_phase(lane);
+        let registered = ((self.phase.load(Ordering::Acquire) >> 16) & BUSY_MASK) as usize;
+        let mut backoff = Backoff::new();
+        while self.left.load(Ordering::Acquire) + 1 < registered {
+            backoff.snooze();
+        }
+        weak.append(&mut lock(&self.weak_in));
+        weak.append(&mut lane.weak);
+    }
+}
+
+/// Ends the job when the leader's part ends and withdraws it from the heap's job slot
+/// ([`Finish::end`]). Deliberately no drop guard: a panic of the leader must reach [`or_abort`]
+/// before anything waits for the helpers, which spin in a phase the leader will never end — a
+/// retraction run by an unwinding would wait for them for ever (the copy's review finding M1,
+/// ADR-032's notes of slice WS-R1P.1; the copy keeps its guard outside its `or_abort`).
+struct Finish<'j, 'a> {
+    job: &'j Job<'a>,
+    slot: Option<&'j crate::gc_par::JobSlot>,
+}
+
+impl Finish<'_, '_> {
+    /// No phase opens any more, the helpers leave, and the job is withdrawn once none is inside.
+    fn end(self) {
+        self.job.finished.store(true, Ordering::Release);
+        if let Some(slot) = self.slot {
+            slot.retract();
+        }
+    }
+}
+
+impl Helpable for Job<'_> {
+    fn participate(&self) -> bool {
+        or_abort("helper", || {
+            if self.finished.load(Ordering::Acquire) {
+                return false;
+            }
+            let me = self.next_seat.fetch_add(1, Ordering::Relaxed);
+            if me >= self.deques.len() {
+                return false;
+            }
+            let mut lane = Lane::new(me);
+            let mut seen = 0;
+            loop {
+                let mut backoff = Backoff::new();
+                loop {
+                    if self.finished.load(Ordering::Acquire) {
+                        if lane.busy {
+                            lock(&self.lanes).push(lane);
+                        }
+                        return true;
+                    }
+                    let w = self.phase.load(Ordering::Acquire);
+                    let generation = w >> 32;
+                    if generation != seen {
+                        if w & BUSY_MASK == 0 {
+                            seen = generation;
+                        } else if self
+                            .phase
+                            .compare_exchange_weak(
+                                w,
+                                w + REGISTERED_ONE + 1,
+                                Ordering::AcqRel,
+                                Ordering::Acquire,
+                            )
+                            .is_ok()
+                        {
+                            seen = generation;
+                            break;
+                        } else {
+                            continue;
+                        }
+                    }
+                    backoff.snooze();
+                }
+                self.run_phase(&mut lane);
+                lock(&self.weak_in).append(&mut lane.weak);
+                self.left.fetch_add(1, Ordering::Release);
+            }
+        })
+    }
+}
+
+/// The roots of a collection's stop visited once as `visit` (ADR-034 A.5), in the copy's order —
+/// `nil`, the image root, the class table, the leader's holders `roots`, the lent roots —, the
+/// weak policy's reports and the ephemeron roots' naming open on this thread; answers what they
+/// collected.
+fn visit_roots(
+    heap: &SharedHeap,
+    roots: &mut [&mut dyn Roots],
+    lent: &[&WorkerSlot],
+    visit: Visit,
+    visitor: &mut dyn FnMut(&mut Oop),
+) -> (Vec<weak::AttemptOwner>, Vec<ephemeron::NamedGroup>) {
+    weak::begin_reports();
+    ephemeron::begin_naming();
+    let mut nil = heap.nil();
+    visitor(&mut nil);
+    let mut root = heap.image_root();
+    visitor(&mut root);
+    if visit.rewrites() {
+        heap.nil.store(nil.raw(), Ordering::Relaxed);
+        heap.image_root.store(root.raw(), Ordering::Relaxed);
+    }
+    heap.classes.trace(visitor);
+    for r in roots.iter_mut() {
+        r.trace(visit, visitor);
+    }
+    for slot in lent {
+        slot.trace_lent(visit, visitor);
+    }
+    (weak::end_reports(), ephemeron::end_naming())
+}
+
+/// What a compaction does to one root it is handed in its rewrite visit (A.5): a discarded chunk's
+/// object becomes `new_nil` (counted), an oop of the semispace new(oop) — its bit asserted in every
+/// build (A.3's guard) —, anything else stays.
+struct Mapping<'a> {
+    space: View<'a>,
+    side: &'a SideTables,
+    new_nil: Oop,
+    discarded: u64,
+}
+
+impl Mapping<'_> {
+    fn map(&mut self, o: Oop) -> Oop {
+        if !o.is_reference() || !self.space.covers(o.raw()) {
+            return o;
+        }
+        let i = self.space.index(o);
+        if Header0::from_raw(self.space.load(i)).forwarding_address() == Some(0) {
+            self.discarded += 1;
+            return self.new_nil;
+        }
+        assert!(
+            self.side.marked(i),
+            "ADR-034 A.5: a root's target {o:?} is unmarked in the rewrite visit (new()'s guard, \
+             A.3): a root rewritten twice, or one the mark visit was not handed"
+        );
+        self.space.address(self.side.new_index(i))
+    }
+}
+
+/// The leader's side of a compaction: its own lane and the serial steps.
+struct Leader<'j, 'a> {
+    job: &'j Job<'a>,
+    lane: Lane,
+    weak: Vec<usize>,
+    settled: usize,
+    weak_pass: Vec<usize>,
+    ephemerons_strong: bool,
+    weak_strong: u64,
+    weak_values: u64,
+    ephemerons_cleared: u64,
+    ephemerons_deferred: u64,
+    symbols_dropped: u64,
+    weak_cleared: u64,
+    rescans: u64,
+}
+
+impl Leader<'_, '_> {
+    /// A marking phase, then a rescan after each one that overflowed, until none does (A.2).
+    fn mark(&mut self) {
+        let job = self.job;
+        job.lead_phase(&mut self.lane, &mut self.weak);
+        while job.overflowed.swap(false, Ordering::AcqRel) {
+            if seeded!(job.switches, RescanSkipped) {
+                break;
+            }
+            self.rescans += 1;
+            let mut from = 0;
+            let mut words = 0;
+            let mut items = Vec::new();
+            for (k, c) in job.chunks.iter().enumerate() {
+                words += c.end - c.start;
+                if words >= RESCAN_WORDS {
+                    items.push(Work::Rescan(from, k + 1));
+                    from = k + 1;
+                    words = 0;
+                }
+            }
+            if from < job.chunks.len() {
+                items.push(Work::Rescan(from, job.chunks.len()));
+            }
+            self.lane.work.extend(items.into_iter().rev());
+            job.lead_phase(&mut self.lane, &mut self.weak);
+        }
+    }
+
+    fn visit_slots(&mut self, at: usize) {
+        let shape = self
+            .job
+            .space
+            .shape_at(at)
+            .expect("marked objects have valid headers");
+        self.job.visit_range(
+            &mut self.lane,
+            at + shape.body_offset,
+            at + shape.total_words(),
+        );
+    }
+
+    /// Marks the symbol table's array (ADR-023 D.3) as the first object, its slots never traced.
+    fn mark_unscanned(&mut self, w: Oop) {
+        let job = self.job;
+        let i = job.space.index(w);
+        let claimed = job.side.claim(i) && job.side.claim(i + 1);
+        debug_assert!(claimed, "the symbol array is the first object marked");
+        let shape = job
+            .space
+            .shape_at(i)
+            .expect("marked objects have valid headers");
+        let n = shape.total_words();
+        job.side.set_range(i + 2, i + n);
+        let mut r = i / REGION_WORDS + 1;
+        while r * REGION_WORDS < i + n {
+            job.side.regions[r].start.store(i + n, Ordering::Relaxed);
+            r += 1;
+        }
+        self.lane.objects += 1;
+        self.lane.words += n as u64;
+        self.lane
+            .note((job.space.load(i + 1) >> 32) as u32, job.census_span);
+    }
+
+    /// Where the fixpoint stands with an ephemeron's key (ADR-023 D.1), its state read from its bit
+    /// (A.2): reached when set or a value, discarded, pending.
+    fn key_state(&self, key: Oop) -> KeyState {
+        if !key.is_reference() {
+            return KeyState::Reached;
+        }
+        let job = self.job;
+        let ki = job.space.index(key);
+        if job.side.marked(ki) {
+            return KeyState::Reached;
+        }
+        let h0 = Header0::from_raw(job.space.load(ki));
+        match h0.forwarding_address() {
+            Some(0) => KeyState::Discarded,
+            Some(_) => panic!("a forwarding header in a compaction's semispace at word {ki}"),
+            None if h0.branch() == Branch::Value => KeyState::Reached,
+            None => KeyState::Pending(ki),
+        }
+    }
+
+    fn defer(&mut self, ki: usize, waiter: Waiter) {
+        lock(&self.job.deferred).defer(self.job.space, ki, waiter);
+        self.ephemerons_deferred += 1;
+    }
+
+    fn clear_ephemeron(&mut self, at: usize) {
+        let job = self.job;
+        let shape = job
+            .space
+            .shape_at(at)
+            .expect("marked objects have valid headers");
+        for s in at + shape.body_offset..at + shape.total_words() {
+            job.space.store(s, job.nil.raw());
+        }
+        self.ephemerons_cleared += 1;
+    }
+
+    fn decide_ephemeron(&mut self, at: usize) {
+        let job = self.job;
+        let shape = job
+            .space
+            .shape_at(at)
+            .expect("marked objects have valid headers");
+        if shape.len == 0 {
+            return;
+        }
+        let key = Oop::from_raw(job.space.load(at + shape.body_offset));
+        match self.key_state(key) {
+            KeyState::Reached => self.visit_slots(at),
+            KeyState::Discarded => self.clear_ephemeron(at),
+            KeyState::Pending(ki) => self.defer(ki, Waiter::Heap(at)),
+        }
+    }
+
+    /// The ephemeron roots the holders named in the first visit (ADR-023 D.4): reached, discarded
+    /// or deferred by their key, as the copy takes them.
+    fn take_roots(&mut self, roots: EphemeronRootTable) {
+        let keys: Vec<Oop> = roots.keys[..roots.len()].to_vec();
+        *lock(&self.job.roots) = roots;
+        for (k, key) in keys.into_iter().enumerate() {
+            match self.key_state(key) {
+                KeyState::Reached => self.job.reach_root(&mut self.lane, k),
+                KeyState::Discarded => {}
+                KeyState::Pending(ki) => self.defer(ki, Waiter::Root(k as u32)),
+            }
+        }
+    }
+
+    /// The weak policy's decisions (ADR-023 B.2), as the copy's `settle_weak`, "copied" read as
+    /// "marked"; a marking phase after each round of them.
+    fn settle_weak(&mut self, policy: &mut dyn WeakPolicy) {
+        let job = self.job;
+        let mut last: Option<(u32, WeakTreatment)> = None;
+        while self.settled < self.weak.len() {
+            while self.settled < self.weak.len() {
+                let at = self.weak[self.settled];
+                self.settled += 1;
+                let tag = (job.space.load(at + 1) >> 32) as u32;
+                let treatment = match last {
+                    Some((seen, treatment)) if seen == tag => treatment,
+                    _ => {
+                        let treatment = policy.treatment(tag);
+                        last = Some((tag, treatment));
+                        treatment
+                    }
+                };
+                let shape = job
+                    .space
+                    .shape_at(at)
+                    .expect("marked objects have valid headers");
+                if shape.format == Format::Ephemeron {
+                    if self.ephemerons_strong || treatment == WeakTreatment::Strong {
+                        self.weak_strong += 1;
+                        self.visit_slots(at);
+                    } else {
+                        self.decide_ephemeron(at);
+                    }
+                    continue;
+                }
+                match treatment {
+                    WeakTreatment::Strong => {
+                        self.weak_strong += 1;
+                        self.visit_slots(at);
+                    }
+                    WeakTreatment::Application => {
+                        for s in at + shape.body_offset..at + shape.total_words() {
+                            let w = Oop::from_raw(job.space.load(s));
+                            if !w.is_reference() {
+                                continue;
+                            }
+                            // A referent marked already, or in a discarded chunk, is the weak
+                            // pass's; an unmarked value is kept here.
+                            let i = job.space.index(w);
+                            let h0 = Header0::from_raw(job.space.load(i));
+                            if !job.side.marked(i)
+                                && h0.forwarding_address().is_none()
+                                && h0.branch() == Branch::Value
+                            {
+                                self.weak_values += 1;
+                                job.visit(&mut self.lane, w);
+                            }
+                        }
+                        self.weak_pass.push(at);
+                    }
+                    WeakTreatment::Allocation => self.weak_pass.push(at),
+                }
+            }
+            self.mark();
+        }
+    }
+
+    /// The end of the fixpoint (ADR-023 D.1, A.2): the ephemerons whose key's bit is still clear
+    /// are cleared; the roots still deferred stay unreached.
+    fn finish_ephemerons(&mut self) {
+        let job = self.job;
+        let left = {
+            let mut deferred = lock(&job.deferred);
+            if deferred.is_empty() {
+                return;
+            }
+            deferred.drain_unmarked(job.space, |key| job.side.marked(key))
+        };
+        for waiter in left {
+            if let Waiter::Heap(at) = waiter {
+                self.clear_ephemeron(at);
+            }
+        }
+    }
+
+    /// The symbol table settled in place (A.6; ADR-023 D.3): the marked Symbols move down in their
+    /// order, the slots after them `nil`, `SIZE` their count; the old addresses kept for the
+    /// slide.
+    fn settle_symbols(&mut self, table: SymbolTable) {
+        let job = self.job;
+        let at = job.space.index(table.array);
+        let shape = job
+            .space
+            .shape_at(at)
+            .expect("marked objects have valid headers");
+        let body = at + shape.body_offset;
+        let mut kept = 0;
+        for i in 0..table.size {
+            let w = Oop::from_raw(job.space.load(body + i));
+            if !w.is_reference() || job.side.marked(job.space.index(w)) {
+                job.space.store(body + kept, w.raw());
+                kept += 1;
+            } else {
+                self.symbols_dropped += 1;
+            }
+        }
+        for i in kept..shape.len {
+            job.space.store(body + i, job.nil.raw());
+        }
+        let t = job.space.index(table.table);
+        if job.side.marked(t) {
+            let t_shape = job
+                .space
+                .shape_at(t)
+                .expect("marked objects have valid headers");
+            let size = Oop::small_integer(kept as i64).expect("a table size fits a SmallInteger");
+            job.space
+                .store(t + t_shape.body_offset + symbol_table::SIZE, size.raw());
+        }
+    }
+
+    /// The weak pass in place (ADR-023 B.2): an unmarked referent — dead, or in a discarded chunk —
+    /// cleared to `nil`.
+    fn process_weak(&mut self) {
+        let job = self.job;
+        if seeded!(job.switches, DeadWeakKept) {
+            return;
+        }
+        for &at in &self.weak_pass {
+            let shape = job
+                .space
+                .shape_at(at)
+                .expect("marked objects have valid headers");
+            for s in at + shape.body_offset..at + shape.total_words() {
+                let w = Oop::from_raw(job.space.load(s));
+                if w.is_reference() && !job.side.marked(job.space.index(w)) {
+                    job.space.store(s, job.nil.raw());
+                    self.weak_cleared += 1;
+                }
+            }
+        }
+    }
+
+    /// The marked objects' first words, in address order (the check before the slide).
+    #[cfg(any(test, feature = "heap-verify"))]
+    fn marked_objects(&self) -> Vec<usize> {
+        let job = self.job;
+        let mut out = Vec::new();
+        let mut i = 0;
+        while let Some(at) = job.side.next_set(i, job.top) {
+            out.push(at);
+            i = at
+                + job
+                    .space
+                    .shape_at(at)
+                    .expect("marked objects have valid headers")
+                    .total_words();
+        }
+        out
+    }
+
+    /// The summary (A.3, A.4): the stripes counted and filled in parallel, the stripes' totals
+    /// scanned on the leader; then on the leader the dense prefix and the two sweeps over the
+    /// regions that hold an object — the regions each waits for, then the range each unblocks —,
+    /// and the slide's first work, the regions that wait for none. Answers the live words.
+    fn summarize(&mut self) -> usize {
+        let job = self.job;
+        let side = job.side;
+        let stripes = job.stripes.len();
+        self.lane.work.extend((0..stripes).rev().map(Work::Count));
+        job.lead_phase(&mut self.lane, &mut self.weak);
+        let mut live = 0;
+        for total in job.stripes.iter() {
+            let t = total.load(Ordering::Relaxed);
+            total.store(live, Ordering::Relaxed);
+            live += t;
+        }
+        // The dense prefix (A.4; exact, question 5): the regions below the first dead word.
+        let dense_end = job
+            .not_full
+            .iter()
+            .map(|r| r.load(Ordering::Relaxed))
+            .find(|&r| r != usize::MAX)
+            .map_or(job.top, |r| {
+                let base = r * REGION_WORDS;
+                (base..(base + REGION_WORDS).min(job.top))
+                    .find(|&i| !side.marked(i))
+                    .unwrap_or(job.top)
+            });
+        let mut dense = dense_end / REGION_WORDS;
+        if seeded!(job.switches, DensePrefixTooHigh) {
+            dense += 1;
+        }
+        job.dense_regions.store(dense, Ordering::Relaxed);
+        self.lane.work.extend((0..stripes).rev().map(Work::Fill));
+        job.lead_phase(&mut self.lane, &mut self.weak);
+        // The regions that hold an object, ascending.
+        let mut ne: Vec<u32> = Vec::new();
+        ne.extend(
+            (0..job.regions)
+                .filter(|&r| side.first(r).is_some())
+                .map(|r| r as u32),
+        );
+        // A.4's two sweeps over them: the regions each waits for, the range each unblocks.
+        plan_slides(
+            &mut Plan {
+                side,
+                ne: &ne,
+                short: seeded!(job.switches, WaitsOneShort),
+            },
+            live,
+        );
+        // The slide's first work: the regions that wait for none, the lowest taken first (the
+        // highest under the tests' adversarial order).
+        let ready = (0..ne.len())
+            .filter(|&j| side.regions[ne[j] as usize].waits.load(Ordering::Relaxed) == 0);
+        let ready: Vec<Work> = ready.map(Work::Slide).collect();
+        if job.adversarial() {
+            self.lane.work.extend(ready);
+        } else {
+            self.lane.work.extend(ready.into_iter().rev());
+        }
+        let _ = job.ne.set(ne.into_boxed_slice());
+        live
+    }
+}
+
+/// The regions that hold an object, ascending, as A.4's two sweeps read and write them
+/// ([`plan_slides`]): the compaction's region records, and the bounded model check's layouts
+/// (`mt-conformance`'s `tests/compact_model.rs`, E.4).
+pub trait SlidePlan {
+    /// How many regions hold an object.
+    fn regions(&self) -> usize;
+    /// first(j): the first word of the first object of the `j`-th region that holds one.
+    fn first(&self, j: usize) -> usize;
+    /// new(first(j)): where that object goes, the start of the region's write range W.
+    fn new_first(&self, j: usize) -> usize;
+    /// Records the `j`-th region's waits: the regions `from..to` (positions in the same list), and
+    /// their count `waits` to lower as they finish.
+    fn set_waits(&mut self, j: usize, waits: u32, from: u32, to: u32);
+    /// The `j`-th region's waits as [`set_waits`](Self::set_waits) recorded them.
+    fn waits(&self, j: usize) -> (u32, u32);
+    /// Records the regions the `j`-th one unblocks: `from..to`, positions in the same list.
+    fn set_unblock(&mut self, j: usize, from: u32, to: u32);
+}
+
+/// A.4's two sweeps over the regions that hold an object (`plan` ascending, `live` the live words):
+/// the first gives each region s the regions s' below it whose read range R(s') = [first(s'),
+/// first(next)) meets its write range W(s) = [new(first(s)), new(first(next))) — a range of the
+/// list, both of whose bounds rise with s, found by two pointers —; the second gives each region
+/// the range of those that wait for it, again two pointers. No slide then writes a word another
+/// region has not read: W(s) lies below first(next) ≤ the read ranges above s, and s waits for
+/// every region below it whose read range W(s) meets. The dense prefix's regions, whose W(s) is
+/// R(s), wait for none.
+pub fn plan_slides(plan: &mut impl SlidePlan, live: usize) {
+    let n = plan.regions();
+    let (mut cp, mut cq) = (0, 0);
+    for j in 0..n {
+        let w_start = plan.new_first(j);
+        let w_end = if j + 1 < n {
+            plan.new_first(j + 1)
+        } else {
+            live
+        };
+        // cp: the regions whose first object starts at or below W's start, the last of them the
+        // one whose read range holds it; cq: those whose first object starts below W's end.
+        while cp < n && plan.first(cp) <= w_start {
+            cp += 1;
+        }
+        while cq < n && plan.first(cq) < w_end {
+            cq += 1;
+        }
+        let from = cp.saturating_sub(1);
+        let to = cq.min(j).max(from);
+        plan.set_waits(j, (to - from) as u32, from as u32, to as u32);
+    }
+    let (mut a, mut b) = (0, 0);
+    for i in 0..n {
+        // The regions whose waits hold i: those from the first whose range ends past i, up to the
+        // first whose range starts past i.
+        while a < n && plan.waits(a).1 as usize <= i {
+            a += 1;
+        }
+        while b < n && plan.waits(b).0 as usize <= i {
+            b += 1;
+        }
+        plan.set_unblock(i, a as u32, b.max(a) as u32);
+    }
+}
+
+/// The compaction's [`SlidePlan`]: the region records of the regions in `ne`.
+struct Plan<'a> {
+    side: &'a SideTables,
+    ne: &'a [u32],
+    /// The seeded defect `WaitsOneShort` (the tests): every region that waits counts one short.
+    short: bool,
+}
+
+impl SlidePlan for Plan<'_> {
+    fn regions(&self) -> usize {
+        self.ne.len()
+    }
+
+    fn first(&self, j: usize) -> usize {
+        self.side
+            .first(self.ne[j] as usize)
+            .expect("a region in the list holds an object")
+    }
+
+    fn new_first(&self, j: usize) -> usize {
+        // new(first(s)) = D(s) and the words of the object that covers the region's start, the
+        // words between its end and first(s) being dead (A.2's first objects, A.3).
+        let s = self.ne[j] as usize;
+        let region = &self.side.regions[s];
+        region.dest.load(Ordering::Relaxed) + region.start.load(Ordering::Relaxed)
+            - s * REGION_WORDS
+    }
+
+    fn set_waits(&mut self, j: usize, waits: u32, from: u32, to: u32) {
+        let region = &self.side.regions[self.ne[j] as usize];
+        let waits = if self.short {
+            waits.saturating_sub(1)
+        } else {
+            waits
+        };
+        region.waits.store(waits, Ordering::Relaxed);
+        region.wait_from.store(from, Ordering::Relaxed);
+        region.wait_to.store(to, Ordering::Relaxed);
+    }
+
+    fn waits(&self, j: usize) -> (u32, u32) {
+        let region = &self.side.regions[self.ne[j] as usize];
+        (
+            region.wait_from.load(Ordering::Relaxed),
+            region.wait_to.load(Ordering::Relaxed),
+        )
+    }
+
+    fn set_unblock(&mut self, j: usize, from: u32, to: u32) {
+        let region = &self.side.regions[self.ne[j] as usize];
+        region.unblock_from.store(from, Ordering::Relaxed);
+        region.unblock_to.store(to, Ordering::Relaxed);
+    }
+}
+
+/// What the leader's steps under the job leave for the install.
+struct Slid {
+    mark_record: RootRecord,
+    mapped_record: RootRecord,
+    discarded_roots: u64,
+    live: usize,
+    new_ids: crate::IdTable,
+    chunks: Vec<Chunk>,
+    dense_prefix_words: usize,
+    /// The regions that held an object, every one of which slid.
+    holding: usize,
+}
+
+impl SharedHeap {
+    /// Whether a collection for `cause` compacts (ADR-034 B.1; [`crate::HeapConfig::compaction`]): every
+    /// full and requested one under `always`; an image's save and the count-up's copies never
+    /// (A.8).
+    pub(crate) fn compacts(&self, cause: Cause) -> bool {
+        self.config.compaction == Compaction::Always
+            && matches!(cause, Cause::Full | Cause::Requested)
+    }
+
+    /// One compacting collection with `threads` threads, the leader included (see the module
+    /// documentation), in place of the copy inside `collect_world`'s round: `roots` the leader's
+    /// holders, `lent` the stopped workers' slots. `false` when the side tables are refused, for
+    /// the caller to copy instead (C.4); nothing was done then.
+    pub(crate) fn collect_world_by_compaction(
+        &self,
+        roots: &mut [&mut dyn Roots],
+        lent: &[&WorkerSlot],
+        cause: Cause,
+        threads: usize,
+    ) -> bool {
+        let started = Instant::now();
+        let active = &self.spaces[self.active.load(Ordering::Acquire)];
+        let top = active.top();
+        // The side tables (A.3, C.4): made at the first compaction — off Windows' reservation arm
+        // over the reservation, on the arm over the carved words, grown with them —, a refusal
+        // leaving the collection to the copy.
+        let mut held = lock(&self.rule.compactor.side);
+        if held.as_ref().is_none_or(|side| side.words < top) {
+            *held = None;
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let words = active.max_words().max(top);
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            let words = top
+                .saturating_mul(2)
+                .max(1 << 20)
+                .min(active.max_words().max(top));
+            match SideTables::try_new(words) {
+                Some(side) => *held = Some(side),
+                None => return false,
+            }
+        }
+        let side = held.as_ref().expect("the side tables were made");
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::collection_begins();
+        or_abort("leader", || {
+            self.compact(active, top, side, roots, lent, cause, threads, started);
+        });
+        true
+    }
+
+    /// [`SharedHeap::collect_world_by_compaction`]'s body, under [`or_abort`].
+    #[allow(clippy::too_many_arguments)]
+    fn compact(
+        &self,
+        active: &Space,
+        top: usize,
+        side: &SideTables,
+        roots: &mut [&mut dyn Roots],
+        lent: &[&WorkerSlot],
+        cause: Cause,
+        threads: usize,
+        started: Instant,
+    ) {
+        let threads = threads.clamp(1, crate::MAX_COPY_THREADS as usize);
+        // The review's n2: a compaction unwinds instead of aborting only at one thread (the tests'
+        // seeded defects); with helpers an unwinding leader would leave the frame that owns the job.
+        #[cfg(test)]
+        debug_assert!(
+            threads == 1 || !UNWIND.with(std::cell::Cell::get),
+            "a compaction with helpers never unwinds (ADR-034 A.9)"
+        );
+        let space = view(active);
+        let switches = Switches::here();
+        let from_chunks = lock(&self.chunks).take_chunks();
+        // ADR-033 D.2 (measuring build `gc-census`; slice WS-Z1's hook): the interval ends, its
+        // old weak objects and second trace read from the heap before anything moves. Its
+        // `copied`, which reads a copy's forwarding headers, has nothing to read in a compaction.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::zones::collection_starts(
+            active,
+            &from_chunks,
+            match cause {
+                Cause::Full => crate::gc_census::GcKind::Threshold,
+                Cause::Requested | Cause::Save => crate::gc_census::GcKind::Requested,
+                Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
+            },
+        );
+        let old_ids = std::mem::take(&mut *lock(&self.ids));
+        let hooks = self.hooks.get();
+        let limit = hooks.and_then(|hooks| hooks.census_limit());
+        let mut census_bits = limit.map(|_| lock(&self.census));
+        let mut empty = TagCensus::new();
+        let census: &mut TagCensus = match census_bits.as_deref_mut() {
+            Some(bits) => bits,
+            None => &mut empty,
+        };
+        if let Some(limit) = limit {
+            census.begin(limit);
+        }
+        let policy = WeakPolicySource::Collection(hooks.map(|hooks| &**hooks));
+        // Discarded chunks' objects forwarded to address 0 first, as the copy does, so that every
+        // visit reads them as discarded (§28.4).
+        if !seeded!(switches, DiscardedMarked) {
+            for c in from_chunks.iter().filter(|c| c.discarded) {
+                let mut i = c.start;
+                while i < c.top {
+                    let n = space
+                        .shape_at(i)
+                        .expect("heap invariant: valid header")
+                        .total_words();
+                    space.store(i, Header0::FORWARDED);
+                    i += n;
+                }
+            }
+        }
+        let symbols = SymbolTable::find(space, self.image_root());
+        let regions = top / REGION_WORDS + 1;
+        let stripes = regions.div_ceil(STRIPE_REGIONS);
+        #[cfg(test)]
+        let bound = STACK_BOUND.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let bound = MARK_STACK_ITEMS;
+        let job = Job {
+            space,
+            top,
+            side,
+            chunks: &from_chunks,
+            nil: self.nil(),
+            census_span: census.span(),
+            bound,
+            switches,
+            deferred: Mutex::new(EphemeronIndex::default()),
+            roots: Mutex::new(EphemeronRootTable::default()),
+            overflowed: AtomicBool::new(false),
+            stripes: (0..stripes).map(|_| AtomicUsize::new(0)).collect(),
+            not_full: (0..stripes).map(|_| AtomicUsize::new(usize::MAX)).collect(),
+            regions,
+            dense_regions: AtomicUsize::new(0),
+            ne: std::sync::OnceLock::new(),
+            deques: (0..threads).map(|_| Donation::new()).collect(),
+            next_seat: AtomicUsize::new(1),
+            phase: AtomicU64::new(0),
+            left: AtomicUsize::new(0),
+            idle: AtomicUsize::new(0),
+            weak_in: Mutex::new(Vec::new()),
+            finished: AtomicBool::new(false),
+            lanes: Mutex::new(Vec::new()),
+        };
+        let mut leader = Leader {
+            job: &job,
+            lane: Lane::new(0),
+            weak: Vec::new(),
+            settled: 0,
+            weak_pass: Vec::new(),
+            ephemerons_strong: matches!(policy, WeakPolicySource::Load),
+            weak_strong: 0,
+            weak_values: 0,
+            ephemerons_cleared: 0,
+            ephemerons_deferred: 0,
+            symbols_dropped: 0,
+            weak_cleared: 0,
+            rescans: 0,
+        };
+        let erased: &dyn Helpable = &job;
+        // SAFETY: only the trait object's lifetime bound changes (the layout is the same); the
+        // reference is published to the heap's job slot and withdrawn by `retract` (`Finish`'s
+        // drop) below, which waits until no helper is inside the job, before `job` goes out of
+        // scope.
+        let erased: &'static dyn Helpable = unsafe { std::mem::transmute(erased) };
+        let slot = (threads > 1).then(|| self.copiers.slot());
+        if let Some(slot) = slot {
+            // SAFETY: `erased` lives on this frame until `retract` returns below
+            // (`Finish::end`), or until the process aborts on a panic ([`or_abort`]).
+            unsafe { slot.publish(&erased, threads - 1) };
+            for slot in lent {
+                slot.unpark_if_held();
+            }
+        }
+        let finish = Finish { job: &job, slot };
+        // The leader's steps while helpers may be inside the job, under `or_abort` in the frame
+        // that owns `job`, so that a panic aborts before the frame could be left (A.9; the copy's
+        // review finding M1).
+        let Slid {
+            mark_record,
+            mapped_record,
+            discarded_roots,
+            live,
+            new_ids,
+            chunks,
+            dense_prefix_words,
+            holding,
+        } = or_abort("leader", || {
+            // Step 1, the mark (A.2): the symbol table's array first, its slots never traced.
+            if let Some(table) = symbols {
+                leader.mark_unscanned(table.array);
+            }
+            // The roots' first visit: marks, writes nothing back (A.5).
+            let mut mark_record = RootRecord::new(TEST_BUILD);
+            let (inside_attempts, named) = visit_roots(self, roots, lent, Visit::Mark, &mut |o| {
+                mark_record.note(*o);
+                if seeded!(switches, MarkClearsDiscardedRoot)
+                    && o.is_reference()
+                    && Header0::from_raw(space.load(space.index(*o))).forwarding_address()
+                        == Some(0)
+                {
+                    *o = job.nil;
+                    return;
+                }
+                job.visit(&mut leader.lane, *o);
+            });
+            leader.mark();
+            if !named.is_empty() {
+                leader.take_roots(EphemeronRootTable::from_groups(named));
+                leader.mark();
+            }
+            if !leader.weak.is_empty() {
+                match policy {
+                    WeakPolicySource::Collection(Some(hooks)) => {
+                        let mut policy = hooks.weak_policy(&inside_attempts);
+                        leader.settle_weak(&mut *policy);
+                    }
+                    WeakPolicySource::Collection(None) => {
+                        leader.settle_weak(&mut DefaultWeakPolicy)
+                    }
+                    WeakPolicySource::Load => leader.settle_weak(&mut LoadPolicy),
+                }
+            }
+            leader.finish_ephemerons();
+            if let Some(table) = symbols {
+                leader.settle_symbols(table);
+            }
+            leader.process_weak();
+            // ADR-034 A.2, E.4 (the test builds): the check before the slide.
+            #[cfg(any(test, feature = "heap-verify"))]
+            let marked = leader.marked_objects();
+            #[cfg(any(test, feature = "heap-verify"))]
+            if let Err(fault) =
+                crate::verify::verify_marked(space, top, marked.iter().copied(), &|i| {
+                    side.marked(i)
+                })
+            {
+                panic!("heap-verify (ADR-034 A.2, E.4) before the slide: {fault}");
+            }
+            // Step 2, the summary (A.3, A.4).
+            let live = leader.summarize();
+            // ADR-034 A.2, E.4 (the test builds; the review's m1): every region's first-object
+            // record, which its slide starts from, is the first marked object that a walk by
+            // headers finds in it.
+            #[cfg(any(test, feature = "heap-verify"))]
+            {
+                let mut k = 0;
+                for r in 0..job.regions {
+                    let (base, end) = (r * REGION_WORDS, ((r + 1) * REGION_WORDS).min(top));
+                    while k < marked.len() && marked[k] < base {
+                        k += 1;
+                    }
+                    let walked = (k < marked.len() && marked[k] < end).then(|| marked[k]);
+                    let recorded = side.first(r);
+                    if recorded != walked {
+                        panic!(
+                            "heap-verify (ADR-034 A.2, E.4) before the slide: region {r}'s first \
+                             object is recorded at {recorded:?}, the marked objects' walk finds \
+                             {walked:?}"
+                        );
+                    }
+                }
+            }
+            let old_nil = job.nil;
+            let new_nil = if old_nil.is_reference() {
+                space.address(side.new_index(space.index(old_nil)))
+            } else {
+                old_nil
+            };
+            // Step 3, the roots' second visit (A.5), before any slide starts: each oop mapped once.
+            let mut mapping = Mapping {
+                space,
+                side,
+                new_nil,
+                discarded: 0,
+            };
+            let mut rewrite_record = RootRecord::new(TEST_BUILD);
+            let mut mapped_record = RootRecord::new(TEST_BUILD);
+            let _ = visit_roots(self, roots, lent, Visit::Rewrite, &mut |o| {
+                rewrite_record.note(*o);
+                if seeded!(switches, RewriteKeepsDiscardedRoot)
+                    && o.is_reference()
+                    && Header0::from_raw(space.load(space.index(*o))).forwarding_address()
+                        == Some(0)
+                {
+                    mapped_record.note(*o);
+                    return;
+                }
+                *o = mapping.map(*o);
+                mapped_record.note(*o);
+            });
+            if let Some(d) = mark_record.compare(&rewrite_record) {
+                panic!(
+                    "ADR-034 A.5, A.9: the roots' records differ between the mark and the rewrite \
+                     visit: {d}"
+                );
+            }
+            // The named ephemeron roots' oops, mapped for their holders.
+            {
+                let mut table = lock(&job.roots);
+                for k in 0..table.len() {
+                    if table.reached[k] {
+                        table.keys[k] = mapping.map(table.keys[k]);
+                        for v in table.value_range(k) {
+                            table.values[v] = mapping.map(table.values[v]);
+                        }
+                    }
+                }
+            }
+            let discarded_roots = mapping.discarded;
+            // The `IdTable` rekeyed (A.6): new(k) for every marked key.
+            let mut new_ids = std::mem::take(&mut *lock(&self.spare_ids));
+            new_ids.clear_for(old_ids.len());
+            let mut drop_id = seeded!(switches, IdDropped);
+            for (oop, id) in old_ids.iter() {
+                let i = space.index(oop);
+                if side.marked(i) {
+                    if drop_id {
+                        drop_id = false;
+                        continue;
+                    }
+                    new_ids.insert(space.address(side.new_index(i)), id);
+                }
+            }
+            // The chunk table rebuilt (A.6, A.7): [new(start), new(top)), empty ones dropped,
+            // neighbours of one label merged.
+            let mut chunks: Vec<Chunk> = Vec::new();
+            for c in from_chunks.iter().filter(|c| !c.discarded) {
+                let (start, end) = (side.new_index(c.start), side.new_index(c.top));
+                if end == start {
+                    continue;
+                }
+                let attempt = if seeded!(switches, LabelLost) {
+                    None
+                } else {
+                    c.attempt
+                };
+                match chunks.last_mut() {
+                    Some(last) if last.attempt == attempt && last.end == start => {
+                        last.end = end;
+                        last.top = end;
+                    }
+                    _ => chunks.push(Chunk {
+                        start,
+                        end,
+                        top: end,
+                        attempt,
+                        discarded: false,
+                    }),
+                }
+            }
+            // The slides (A.4), in the order their waits allow.
+            job.lead_phase(&mut leader.lane, &mut leader.weak);
+            let ne_len = job.ne.get().map_or(0, |ne| ne.len());
+            let dense_prefix_words = job.dense_regions.load(Ordering::Relaxed) * REGION_WORDS;
+            // The side tables cleared for the next compaction (see the module documentation).
+            if !seeded!(switches, BitmapNotCleared) {
+                leader
+                    .lane
+                    .work
+                    .extend((0..job.stripes.len()).rev().map(Work::Clear));
+                job.lead_phase(&mut leader.lane, &mut leader.weak);
+            }
+            Slid {
+                mark_record,
+                mapped_record,
+                discarded_roots,
+                live,
+                new_ids,
+                chunks,
+                dense_prefix_words,
+                holding: ne_len,
+            }
+        });
+        finish.end();
+        // Step 4, the install: no flip; the top lowered to the live words.
+        let mut lanes = std::mem::take(&mut *lock(&job.lanes));
+        let Leader {
+            lane,
+            weak_strong,
+            weak_values,
+            ephemerons_cleared,
+            ephemerons_deferred,
+            symbols_dropped,
+            weak_cleared,
+            rescans,
+            ..
+        } = leader;
+        lanes.push(lane);
+        let slid: usize = lanes.iter().map(|l| l.slid).sum();
+        assert_eq!(
+            slid, holding,
+            "ADR-034 A.4: every region that holds an object slid"
+        );
+        let (mut objects, mut words, mut moved, mut discarded_cleared) = (0, 0, 0, 0);
+        for lane in &lanes {
+            objects += lane.objects;
+            words += lane.words;
+            moved += lane.moved;
+            discarded_cleared += lane.discarded_cleared;
+            for &tag in &lane.tags {
+                census.note(tag);
+            }
+        }
+        assert_eq!(
+            words, live as u64,
+            "the bitmap counts the live words the scans counted"
+        );
+        let used = lanes.iter().filter(|l| l.busy).count().max(1);
+        // The labelled chunks' ranges after the slide, U their words (the measuring builds' records;
+        // ADR-033 A.8, slice WS-Z1's).
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let labelled_ranges: Vec<(usize, usize)> = chunks
+            .iter()
+            .filter(|c| c.attempt.is_some())
+            .map(|c| (c.start, c.top))
+            .collect();
+        #[cfg(feature = "gc-log")]
+        let labelled_words: usize = labelled_ranges.iter().map(|&(s, t)| t - s).sum();
+        active.lower_top(live);
+        lock(&self.chunks).replace(chunks);
+        *lock(&self.ids) = new_ids;
+        *lock(&self.spare_ids) = old_ids;
+        // ADR-023 D.4: the holders of ephemeron roots learn their pairs' fates.
+        std::mem::take(&mut *lock(&job.roots)).settle();
+        let censused = census.is_taken();
+        if censused && let Some(hooks) = hooks {
+            hooks.census_taken(census);
+        }
+        census.end();
+        drop(census_bits);
+        let pause = started.elapsed();
+        let target = self.rule_after_compaction(cause, top, live, started, pause);
+        self.place_threshold(target, 0);
+        self.live.store(live, Ordering::Release);
+        {
+            let mut stats = lock(&self.stats);
+            stats.collections += 1;
+            stats.compactions += 1;
+            stats.objects_copied += objects;
+            stats.words_copied += words;
+            stats.words_moved += moved;
+            stats.weak_refs_cleared += weak_cleared;
+            stats.weak_held_strongly += weak_strong;
+            stats.weak_values_kept += weak_values;
+            stats.ephemerons_cleared += ephemerons_cleared;
+            stats.ephemerons_deferred += ephemerons_deferred;
+            stats.discarded_refs_cleared += discarded_cleared + discarded_roots;
+            stats.symbols_dropped += symbols_dropped;
+            stats.mark_rescans += rescans;
+            stats.last_pause = pause;
+            stats.total_pause += pause;
+            stats.max_pause = stats.max_pause.max(pause);
+            stats.last_live_words = words;
+            stats.last_roots = mark_record.count();
+            stats.last_copy_threads = u32::try_from(used).unwrap_or(u32::MAX);
+            stats.last_planned_threads = u32::try_from(threads).unwrap_or(u32::MAX);
+            stats.last_dense_prefix_words = dense_prefix_words.min(live) as u64;
+            stats.censuses += u64::from(censused);
+        }
+        #[cfg(feature = "gc-log")]
+        if !matches!(cause, Cause::CountUp(_)) {
+            crate::gc_log::record(crate::gc_log::GcRecord {
+                cause: crate::gc_log::cause(match cause {
+                    Cause::Full => "full",
+                    Cause::Requested | Cause::Save | Cause::CountUp(_) => "requested",
+                }),
+                pause,
+                used_words_before: top,
+                copied_words: words,
+                to_top_words: live,
+                threshold_after_words: target,
+                workers: self.worker_count(),
+                weak_cleared,
+                ephemerons_cleared,
+                symbols_dropped,
+                par: None,
+                planned_threads: u32::try_from(threads).unwrap_or(u32::MAX),
+                // The nursery knob (slice WS-Z1's, ADR-033 D.2) spaces copies alone.
+                nursery_words: None,
+                labelled_words: labelled_words as u64,
+                slowdown_permille: None,
+                mismatch: false,
+                #[cfg(feature = "count-up-knobs")]
+                probe: None,
+                #[cfg(feature = "count-up-knobs")]
+                probe_passed: false,
+            });
+        }
+        self.collections.fetch_add(1, Ordering::Release);
+        // The test builds' third visit (A.5): read-only, the rewrite's mapping of the first
+        // visit's oops, element by element, each reference a live object's first word.
+        #[cfg(any(test, feature = "heap-verify"))]
+        let quiet = checks_quiet();
+        #[cfg(not(any(test, feature = "heap-verify")))]
+        let quiet = false;
+        if TEST_BUILD && !quiet {
+            let space = view(active);
+            let starts = Self::object_starts(space, &lock(&self.chunks).chunks, live);
+            let mut read_record = RootRecord::new(true);
+            let mut stray = None;
+            let _ = visit_roots(self, roots, lent, Visit::Read, &mut |o| {
+                read_record.note(*o);
+                if stray.is_none() && o.is_reference() && space.covers(o.raw()) {
+                    let i = ((o.raw() - space.base) >> 3) as usize;
+                    if i >= live || starts[i / 64] & (1 << (i % 64)) == 0 {
+                        stray = Some(*o);
+                    }
+                }
+            });
+            if let Some(d) = mapped_record.compare(&read_record) {
+                panic!(
+                    "ADR-034 A.5: the third visit differs from the rewrite's mapping of the first: \
+                     {d}"
+                );
+            }
+            if let Some(o) = stray {
+                panic!("ADR-034 A.5: the third visit is handed {o:?}, no live object's first word");
+            }
+        }
+        #[cfg(feature = "gc-census")]
+        {
+            let moves: Vec<(u64, u64, u64)> = lanes
+                .iter_mut()
+                .flat_map(|l| std::mem::take(&mut l.census_moves))
+                .collect();
+            crate::gc_census::collection_ends(&moves, active.base, &labelled_ranges);
+        }
+    }
+
+    /// The first words of the objects of `chunks` below `top`, a bit each, from one walk by the
+    /// headers (the third visit's check, the test builds).
+    fn object_starts(space: View<'_>, chunks: &[Chunk], top: usize) -> Vec<u64> {
+        let mut starts = vec![0u64; top / 64 + 1];
+        for c in chunks {
+            let mut at = c.start;
+            while at < c.top {
+                starts[at / 64] |= 1 << (at % 64);
+                at += space
+                    .shape_at(at)
+                    .expect("a compacted chunk holds whole objects")
+                    .total_words();
+            }
+        }
+        starts
+    }
+}
+
+/// The side tables' share of `words` carved words, in bytes (A.3: 360 bytes per region of 16 KiB,
+/// about 2.2 %).
+pub fn side_table_bytes(words: usize) -> usize {
+    (words / BLOCK_WORDS + 1) * 10 + (words / REGION_WORDS + 1) * size_of::<Region>()
+}

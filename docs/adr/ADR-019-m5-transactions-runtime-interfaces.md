@@ -4265,3 +4265,15 @@ segment; the checkpoints of P gain R.2's three. `TxClass` is unchanged.
 `AttemptKind::Level0Chain`, of which no record is made; `Mode::CHAIN`, false on `Plain`,
 `InAttempt`, `Level0` and `Speculative`; the three checkpoint names `#level0Validated`,
 `#level0Published` and `#level0Recovered`. The mode and `Tx::release_level0` are slice WS-L2.1's.
+
+## Note (ADR-034 slice WS-RC1: labelled objects slide within their chunks, 2026-11-18)
+
+A sliding compaction (ADR-034 A.7; `--gc-compact always`) slides labelled objects like any other,
+within their chunk: a slide keeps address order and a chunk's objects lie back to back, so each
+chunk's survivors stay one run with its label; the chunk table is rebuilt from the old one, each
+chunk's live words becoming [new(start), new(top)), empty and discarded chunks dropped and
+neighbours of one label merged, so a label's ranges are at most as many as before and its tails are
+gone. B.3's attempt record, whose `chunks` the collector keeps current (C.2), needs nothing more:
+`Attempt::owns` reads its ranges again when the attempt stamp changes, a collection among the
+causes. A discarded chunk's objects are never marked and a reference to one is cleared, as the copy
+clears it.

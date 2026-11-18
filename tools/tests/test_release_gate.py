@@ -152,10 +152,11 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(list(steps), RUN_ORDER, result.stdout)
         counts = gc_checks.counts_of(machine.facts())
         # Step 1d's parts: the heap's tests, a suite per executor and count, GC stress under both,
-        # the two aligned comparisons, the two determinism tests and the soak; steps 1, 1b and 1c
-        # each their runs and their judging (slice WS-K22).
-        self.assertEqual(len(steps["1d"]), 8 + 2 * len(counts.copies))
-        self.assertEqual(sum(len(v) for v in steps.values()), 25 + 8 + 2 * len(counts.copies))
+        # the two aligned comparisons, the two determinism tests and the soak, and since slice
+        # WS-RC1 the compaction's eight (ADR-034 E.4); steps 1, 1b and 1c each their runs and their
+        # judging (slice WS-K22).
+        self.assertEqual(len(steps["1d"]), 16 + 2 * len(counts.copies))
+        self.assertEqual(sum(len(v) for v in steps.values()), 25 + 16 + 2 * len(counts.copies))
         image = f"{out}/kernel.mtimage"
         token = f"{out}/memory-token"
         threads = threads_passed()
@@ -352,6 +353,28 @@ class ReleaseGateScriptTests(unittest.TestCase):
                              (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image {image} "
                                     f"--out {out}/gc/determinism-{setting} --threads {counts.cores_less_one} "
                                     f"--seeds 1..300 {option} -- {interleavings}"))
+        # ADR-034 E.4 (slice WS-RC1): the compaction's checks, every collection compacting.
+        for executor, flag in (("reference", ""), ("parallel", " --parallel")):
+            self.assertEqual(command_of(steps, "1d", f"gc-stress-{executor}-compact"),
+                             (1200, f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image {image}"
+                                    f"{flag} --gc-threads {counts.cores_less_one} --gc-compact always"))
+        for program in ("suite", "fixpoint"):
+            limit, command = command_of(steps, "1d", f"gc-aligned-{program}-compact")
+            self.assertEqual(limit, 1800)
+            self.assertTrue(command.startswith(f"python3 -B tools/gc_checks.py aligned --manytalk {oracle} --image "
+                                               f"{image} --out {out}/gc/aligned-compact --counts {listed} --program "
+                                               f"{program} --gc-compact always"), command)
+        for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 16M")):
+            self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}-compact"),
+                             (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image {image} "
+                                    f"--out {out}/gc/determinism-{setting}-compact --threads {counts.cores_less_one} "
+                                    f"--seeds 1..300 {option} --gc-compact always -- {interleavings}"))
+        for form in ("restricted", "broad"):
+            self.assertEqual(command_of(steps, "1d", f"gc-determinism-{form}-compact"),
+                             (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image {image} "
+                                    f"--out {out}/gc/determinism-{form}-compact --threads {counts.cores_less_one} "
+                                    f"--seeds 1..300 --stress 1000 --gc-compact always --level0 {form} -- "
+                                    f"--filter Conformance-LevelZero"))
         limit, command = command_of(steps, "1d", "gc-oversubscribed")
         self.assertEqual(limit, 1800 + 12 * 7)
         self.assertTrue(command.startswith(f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image "

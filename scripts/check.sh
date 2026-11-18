@@ -11,12 +11,14 @@
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
 #      under nice; P, the Python checks; I, `lint corpus` and Conformance-LevelZero under the
 #      reference executor, deterministic per seed whatever runs beside them, then the barrier-verify
-#      binary built under nice into target/barrier-verify (slice WS-Z0);
+#      binary built under nice into target/barrier-verify (slice WS-Z0), since slice WS-RC1 with
+#      heap-verify as well (ADR-034 E.4);
 #   3. the quiet tail, one after another: the test binaries whose tests time themselves, each
 #      alone, the image suite and the legs under the parallel executor, the image suite under
-#      barrier-verify (ADR-033 B.8), then the measuring builds' tests, which relink
-#      target/debug/manytalk (the lanes' integration tests and legs run that binary, so nothing
-#      relinks it before they end), and the default build again;
+#      barrier-verify (ADR-033 B.8) and, since slice WS-RC1, under --gc-compact always with the
+#      heap verifier after every compaction (ADR-034 E.4), then the measuring builds' tests, which
+#      relink target/debug/manytalk (the lanes' integration tests and legs run that binary, so
+#      nothing relinks it before they end), and the default build again;
 #   4. the verdict: every lane's and step's outcome; `all gates passed` only when every one passed.
 # Each step opens with its start time and closes with its wall time (C5).
 set -euo pipefail
@@ -184,9 +186,11 @@ lane_i() {
     if command -v nice > /dev/null 2>&1; then
         low=(nice)
     fi
-    step "cargo build --release --features barrier-verify into target/barrier-verify (ADR-033 B.8's test build, never shipped)"
+    # Since slice WS-RC1 with heap-verify as well (ADR-034 E.4): the heap verifier after every
+    # collection, and the roots' third visit of every compaction, in the quiet tail's runs.
+    step "cargo build --release --features barrier-verify,heap-verify into target/barrier-verify (ADR-033 B.8's and ADR-034 E.4's test builds, never shipped)"
     CARGO_TARGET_DIR=target/barrier-verify ${low[@]+"${low[@]}"} cargo build --release -p manytalk \
-        --features manytalk/barrier-verify --quiet
+        --features manytalk/barrier-verify,manytalk/heap-verify --quiet
 
     step "lane I done"
 }
@@ -252,6 +256,14 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 step "the image suite under barrier-verify, 15 workers, MANYTALK_GC_STRESS=10000 (ADR-033 B.8)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
     --image target/check-level0/kernel.mtimage --workers 15
+
+# ADR-034 E.4 (slice WS-RC1): the sliding compaction under stress, every collection compacting at
+# 15 workers, whose stopped workers take its seats: the check before each slide, the roots'
+# records and third visit, the heap verifier after each compaction, and barrier-verify's
+# comparison across it.
+step "the image suite under --gc-compact always, 15 workers, MANYTALK_GC_STRESS=10000, the heap verifier after every compaction (ADR-034 E.4)"
+MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always
 
 step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
 cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound

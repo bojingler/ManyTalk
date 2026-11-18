@@ -19,20 +19,35 @@ Commands::
         debug assertions on): the copy against its oracle (copy_tests) and tests/properties.rs'
         at_every_count — the restore test among them — at every count, every other test once
     tools/gc_checks.py aligned --manytalk ORACLE --image IMAGE --out DIR --counts LIST
-        --program suite|fixpoint [--corpus DIR] [--stress N] [--jobs N] [--limit S]
+        --program suite|fixpoint [--corpus DIR] [--stress N] [--gc-compact never|always]
+        [--jobs N] [--limit S]
         the aligned comparison against the oracle (A.2): the oracle build (copier-oracle and
         gc-log) running Copier twice (MANYTALK_GC_THREADS=0) and the parallel copy at each count,
         its copy threads with the heap (MANYTALK_GC_EAGER=1), the reference executor, under
         MANYTALK_GC_STRESS (10000 by default); the program is the image suite at seed 1 or the
         fixpoint over the corpus; every run must pass, and over the collections the oracle repeats
-        every count's collections must be the oracle's
+        every count's collections must be the oracle's. With ``--gc-compact always`` (ADR-034
+        E.4; slice WS-RC1) each count's run compacts every collection (MANYTALK_GC_COMPACT=always)
+        while the oracle still copies: the same collections, live words and weak, ephemeron and
+        Symbol counts (A.8), and every collection of a count's run a compaction
     tools/gc_checks.py determinism --manytalk BIN --image IMAGE --out DIR --threads N
-        [--seeds A..B] [--stress N | --heap-fixed SIZE] [--jobs N] [--limit S] -- FILTER...
+        [--seeds A..B] [--stress N | --heap-fixed SIZE] [--gc-compact never|always]
+        [--level0 restricted|broad] [--jobs N] [--limit S] -- FILTER...
         C.3's determinism test: the selection (the stage gates' interleaving rows) under the
         reference executor, each seed in a process of its own with a gc-log and a results file,
         at one copy thread twice, at N threads and under the count-up, the copy threads with the
         heap; every seed must repeat itself at one thread and give the same collections, results
-        and checkpoint traces at N threads and under the count-up
+        and checkpoint traces at N threads and under the count-up; with ``--gc-compact always``
+        (ADR-034 E.4) every run compacting every collection and, flag off, a fifth run of each seed
+        copying at one thread whose collections, results and traces must be the compactions' (A.8:
+        the same collection points with the copy and with ``always``); with ``--level0`` every run
+        under that Level 0 form (``--level0``, ``--level0=broad``), whose copies keep one thread
+        while a compaction takes the collection's (ADR-034 question 7)
+
+**A compaction** (ADR-034; ``--gc-compact always``): its gc-log record is a copy's, its to-space top
+the live words — a compaction leaves no chunk tails —, so a record whose ``to_top_words`` is not
+its ``copied_words`` is a collection that copied (``Log.compacted``); a copy that left no tail would
+pass for one, never the other way round.
 
 **A collection compared** (``gc-log``'s record, ``mt_heap::gc_log::line``): its cause, the words
 the mutators carved since the last collection (``used_words`` less the last record's
@@ -83,6 +98,8 @@ EAGER = {"MANYTALK_GC_EAGER": "1"}
 GC_LOG = "MANYTALK_GC_LOG"
 GC_THREADS = "MANYTALK_GC_THREADS"
 GC_STRESS = "MANYTALK_GC_STRESS"
+# The session's setting of the compaction (ADR-034 B.1; slice WS-RC1).
+GC_COMPACT = "MANYTALK_GC_COMPACT"
 # The aligned comparison's stress (WS-R1P.1 and WS-R1P.2) and the determinism test's (C.3's runs
 # of WS-R1P.1, WS-R1P.3 and WS-R1P.4).
 ALIGNED_STRESS = 10000
@@ -214,6 +231,8 @@ class Log:
     copy, which writes no ``threads=``)."""
     collections: list[Collection] = field(default_factory=list)
     threads: list[int] = field(default_factory=list)
+    # Per collection, whether it left its to-space top at its live words: a compaction's mark.
+    compacted: list[bool] = field(default_factory=list)
 
 
 def read_log(path: Path, *, first_carved: bool = True) -> Log:
@@ -239,6 +258,7 @@ def read_log(path: Path, *, first_carved: bool = True) -> Log:
         except (KeyError, ValueError) as exc:
             raise InputError(f"{path}: not a gc-log record: {line[:200]!r}") from exc
         log.threads.append(int(fields.get("threads", "1")))
+        log.compacted.append(fields["to_top_words"] == fields["copied_words"])
     return log
 
 
@@ -411,17 +431,22 @@ def aligned_runs(args: argparse.Namespace) -> list[Run]:
     stress = {GC_STRESS: str(args.stress)}
     argv = program_argv(args)
     runs = []
-    for name, threads, extra in ([("oracle-a", 0, {}), ("oracle-b", 0, {})]
-                                 + [(f"threads-{n}", n, EAGER) for n in args.counts]):
+    # The setting stated on every run, so that none inherits another from the environment: the
+    # oracle copies.
+    compact = {GC_COMPACT: args.gc_compact}
+    copying = {GC_COMPACT: "never"}
+    for name, threads, extra in ([("oracle-a", 0, copying), ("oracle-b", 0, copying)]
+                                 + [(f"threads-{n}", n, {**EAGER, **compact}) for n in args.counts]):
         runs.append(Run(f"{args.program}-{name}", argv, {**stress, **extra, GC_THREADS: str(threads)},
                         out / f"{args.program}-{name}.gclog", out / f"{args.program}-{name}.out"))
     return runs
 
 
-def compare_aligned(program: str, runs: list[Run]) -> list[str]:
+def compare_aligned(program: str, runs: list[Run], compact: bool = False) -> list[str]:
     """The aligned comparison over finished runs (oracle-a, oracle-b, then one per count): every run
     passed, the oracle repeats every collection, and every count's collections are the oracle's,
-    their number included. Prints a line per run; answers the problems."""
+    their number included; with ``compact`` every collection of a count's run a compaction. Prints a
+    line per run; answers the problems."""
     problems = []
     for run in runs:
         if run.status != 0:
@@ -455,6 +480,15 @@ def compare_aligned(program: str, runs: list[Run]) -> list[str]:
             theirs = a.collections[k] if k < len(a.collections) else "none"
             problems.append(f"{run.name}: collection {k} of {len(log.collections)} is {ours}, the oracle's of "
                             f"{len(a.collections)} {theirs} (cause, carved, copied, weak, ephemerons, Symbols)")
+        if compact:
+            copied = log.compacted.count(False)
+            if copied:
+                problems.append(f"{run.name}: {copied} of its {len(log.collections)} collections copied under "
+                                f"--gc-compact always (a to-space top past the live words)")
+            say(f"{run.name}: {'equal' if equal else 'DIFFERS'} to the oracle over {k} collections ({words} live "
+                f"words) of its {len(log.collections)}, {len(log.collections) - copied} of them compacted; "
+                f"{run.count_line}")
+            continue
         say(f"{run.name}: {'equal' if equal else 'DIFFERS'} to the oracle over {k} collections ({words} words "
             f"copied) of its {len(log.collections)}, copied by {describe_threads(log.threads)}; {run.count_line}")
     return problems
@@ -463,10 +497,12 @@ def compare_aligned(program: str, runs: list[Run]) -> list[str]:
 def cmd_aligned(args: argparse.Namespace) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     runs = execute_all(aligned_runs(args), args.jobs or len(args.counts) + 2, args.limit)
-    problems = compare_aligned(args.program, runs)
+    compact = args.gc_compact == "always"
+    problems = compare_aligned(args.program, runs, compact)
+    setting = ", --gc-compact always" if compact else ""
     return verdict(f"the aligned comparison of the {args.program} against the oracle at "
-                   f"{','.join(str(n) for n in args.counts)} copy threads (MANYTALK_GC_STRESS={args.stress})",
-                   problems)
+                   f"{','.join(str(n) for n in args.counts)} copy threads (MANYTALK_GC_STRESS={args.stress}"
+                   f"{setting})", problems)
 
 
 def verdict(what: str, problems: list[str]) -> int:
@@ -485,6 +521,14 @@ def verdict(what: str, problems: list[str]) -> int:
 
 # The determinism test's runs of each seed: name, MANYTALK_GC_THREADS (None: the count-up's).
 DETERMINISM_RUNS = (("one-a", "1"), ("one-b", "1"), ("threads", None), ("count-up", None))
+# The run added under --gc-compact always, flag off (ADR-034 A.8, E.4): the copy at one thread.
+COPY_RUN = ("copy", "1")
+
+
+def determinism_kinds(compact: bool, level0: str | None) -> tuple[tuple[str, str | None], ...]:
+    """The runs of each seed: DETERMINISM_RUNS, and the copy beside compactions flag off (under a
+    Level 0 form a copy's layout reaches Level 0's decisions, so it is no oracle there)."""
+    return DETERMINISM_RUNS + ((COPY_RUN,) if compact and level0 is None else ())
 
 
 def seed_range(text: str) -> tuple[int, int]:
@@ -499,10 +543,12 @@ def determinism_runs(args: argparse.Namespace) -> list[Run]:
     setting = ["--heap-fixed", args.heap_fixed] if args.heap_fixed else []
     stress = {GC_STRESS: str(args.stress)} if args.stress else {}
     filters = [part for text in args.filters for part in ("--filter", text)]
+    level0 = {None: [], "restricted": ["--level0"], "broad": ["--level0=broad"]}[args.level0]
     runs = []
     for seed in range(args.seeds[0], args.seeds[1] + 1):
-        for name, threads in DETERMINISM_RUNS:
-            env = {**stress, **EAGER}
+        for name, threads in determinism_kinds(args.gc_compact == "always", args.level0):
+            # The setting stated on every run, so that none inherits another from the environment.
+            env = {**stress, **EAGER, GC_COMPACT: "never" if name == "copy" else args.gc_compact}
             if name == "threads":
                 env[GC_THREADS] = str(args.threads)
             elif threads is not None:
@@ -510,18 +556,22 @@ def determinism_runs(args: argparse.Namespace) -> list[Run]:
             prefix = out / f"seed-{seed}-{name}"
             results = prefix.with_suffix(".json")
             argv = [str(args.manytalk), "test", "--image", str(args.image), "--seed", str(seed), *setting,
-                    *filters, "--coverage", "-o", str(results)]
+                    *level0, *filters, "--coverage", "-o", str(results)]
             runs.append(Run(f"seed {seed} {name}", argv, env, prefix.with_suffix(".gclog"),
                             prefix.with_suffix(".out"), results))
     return runs
 
 
-def compare_determinism(runs: list[Run], threads: int) -> tuple[list[str], dict]:
-    """Seed by seed (four runs each, DETERMINISM_RUNS' order): every run passed, one-a and one-b
-    alike, and threads and count-up alike to one-a. Answers the problems and the tallies."""
+def compare_determinism(runs: list[Run], threads: int, compact: bool = False) -> tuple[list[str], dict]:
+    """Seed by seed (its runs in determinism_kinds' order, the seed's runs together): every run
+    passed, one-a and one-b alike, and threads, count-up and the copy alike to one-a; with
+    ``compact`` every collection of every run but the copy a compaction. Answers the problems and
+    the tallies."""
     problems = []
     tally = Counter()
     per_seed = len(DETERMINISM_RUNS)
+    while per_seed < len(runs) and runs[per_seed].name.split()[1] == runs[0].name.split()[1]:
+        per_seed += 1
     copied_with = {"threads": Counter(), "count-up": Counter()}
     for start in range(0, len(runs), per_seed):
         group = runs[start:start + per_seed]
@@ -537,6 +587,14 @@ def compare_determinism(runs: list[Run], threads: int) -> tuple[list[str], dict]
             problems.append(f"seed {seed}: a run wrote no gc-log: is the binary built with --features gc-log?")
             continue
         base_log, base_results = seen[0]
+        if compact:
+            for run, (log, _) in zip(group, seen):
+                if run.name.endswith(" copy"):
+                    continue
+                copied = log.compacted.count(False)
+                if copied:
+                    problems.append(f"{run.name}: {copied} of its {len(log.collections)} collections copied under "
+                                    f"--gc-compact always (a to-space top past the live words)")
         tally["seeds"] += 1
         tally["collections"] += len(base_log.collections)
         tally["traces"] += sum(1 for entry in base_results if "checkpoints" in entry)
@@ -546,7 +604,8 @@ def compare_determinism(runs: list[Run], threads: int) -> tuple[list[str], dict]
                 copied_with[kind].update(log.threads)
             what = {"one-b": "does not repeat itself at one copy thread",
                     "threads": f"differs at {threads} copy threads from one",
-                    "count-up": "differs under the count-up from one copy thread"}[kind]
+                    "count-up": "differs under the count-up from one copy thread",
+                    "copy": "differs between the copy at one thread and the compaction"}[kind]
             k = common_prefix(base_log.collections, log.collections)
             if k < max(len(base_log.collections), len(log.collections)):
                 problems.append(f"seed {seed} {what}: collection {k} of {len(base_log.collections)} and "
@@ -567,17 +626,26 @@ def cmd_determinism(args: argparse.Namespace) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     jobs = args.jobs or max(2, min(16, (os.cpu_count() or 4) // 2))
     runs = execute_all(determinism_runs(args), jobs, args.limit)
-    problems, found = compare_determinism(runs, args.threads)
+    compact = args.gc_compact == "always"
+    problems, found = compare_determinism(runs, args.threads, compact)
     tally, copied_with = found["tally"], found["copied_with"]
     first, last = args.seeds
     setting = f"--heap-fixed {args.heap_fixed}" if args.heap_fixed else "the heap rule"
     if args.stress:
         setting += f", MANYTALK_GC_STRESS={args.stress}"
+    if compact:
+        setting += ", --gc-compact always"
+    if args.level0:
+        setting += f", --level0={args.level0}"
+    copy = f", {tally['copy']} alike to the copy" if any(r.name.endswith(" copy") for r in runs) else ""
     say(f"seeds {first}..{last} under {setting}: {tally['seeds']} ran, {tally['one-b']} repeated at one copy "
-        f"thread, {tally['threads']} alike at {args.threads} threads, {tally['count-up']} alike under the count-up; "
-        f"{tally['collections']} collections and {tally['traces']} checkpoint traces at one thread each time")
-    say(f"copied at {args.threads} threads by {describe_threads(list(copied_with['threads'].elements()))}; "
-        f"under the count-up by {describe_threads(list(copied_with['count-up'].elements()))}")
+        f"thread, {tally['threads']} alike at {args.threads} threads, {tally['count-up']} alike under the count-up"
+        f"{copy}; {tally['collections']} collections and {tally['traces']} checkpoint traces at one thread each time")
+    if compact:
+        say("the compactions' records name no thread count (their gc-log records are WS-RC2's)")
+    else:
+        say(f"copied at {args.threads} threads by {describe_threads(list(copied_with['threads'].elements()))}; "
+            f"under the count-up by {describe_threads(list(copied_with['count-up'].elements()))}")
     if tally["collections"] == 0:
         problems.append("no collection fell in any seed: the comparison of the collections is empty")
     return verdict(f"C.3's determinism test over seeds {first}..{last} under {setting}", problems)
@@ -613,6 +681,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     aligned.add_argument("--program", choices=("suite", "fixpoint"), required=True)
     aligned.add_argument("--corpus", type=Path, default=Path("corpus"))
     aligned.add_argument("--stress", type=positive, default=ALIGNED_STRESS)
+    aligned.add_argument("--gc-compact", choices=("never", "always"), default="never",
+                         help="always: every count's run compacts every collection (ADR-034 E.4), the oracle "
+                              "copying")
     aligned.add_argument("--exclude", action="append", default=[], metavar="PACKAGE.CLASS[>>SELECTOR]",
                          help="a test class or test the suite leaves out (repeatable): one whose allocation "
                               "depends on time")
@@ -623,6 +694,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     setting = det.add_mutually_exclusive_group()
     setting.add_argument("--stress", type=positive)
     setting.add_argument("--heap-fixed")
+    det.add_argument("--gc-compact", choices=("never", "always"), default="never",
+                     help="always: every run compacts every collection (ADR-034 E.4) and, flag off, a copy at "
+                          "one thread is compared with them")
+    det.add_argument("--level0", choices=("restricted", "broad"),
+                     help="every run under this Level 0 form (--level0, --level0=broad)")
     det.add_argument("--jobs", type=positive, help="processes at once (default: half the logical processors, "
                                                    "from 2 to 16)")
     det.add_argument("filters", nargs="*", help="the selection, each a --filter text (after --)")

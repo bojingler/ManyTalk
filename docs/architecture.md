@@ -385,6 +385,20 @@ owner's decisions D99 and D102; the engine plan's rows RZ and RC).*
   layout oracle of sliding compaction (ADR-034 E.4; `mt_heap::slide_oracle`): a serial compaction
   in place, the roots visited twice in its stop and the two visits' records compared, the
   survivors slid down in address order, whose heap ADR-034's parallel compaction must equal.
+- *Sliding compaction* (ADR-034 A, B.1; slice WS-RC1; `mt_heap::compact`). Under `--gc-compact
+  always` every full and requested collection compacts the active semispace in place, in the
+  copy's round and on its job, its stopped workers and copy threads helping: a parallel mark into a
+  bitmap of live words (an object claimed by an atomic or of its first word's bit, a deferred
+  ephemeron key's header settled at its claim, bounded marking stacks with a rescan after an
+  overflow), a summary that gives each region of 2 048 words its destination by a prefix sum and
+  each block of 64 its offset, so that new(A) is three loads and a popcount with no forwarding
+  word, the roots visited twice in the stop — to mark, then to rewrite, their records compared in
+  every build —, and the regions slid in the order their waits allow, each object's references
+  rewritten as it moves; the dense prefix below the first dead word moves nothing. The survivors
+  lie from the base in address order with no gap, the layout oracle's at any thread count, and the
+  collections fall where the copy's fall; the side tables, 2.2 % of the semispace, are made at the
+  first compaction. The shipped default stays `never`, the copy, until `auto` (WS-RC2); an image's
+  save copies.
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
   and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
   read from its own readings, nothing counted on the allocation path: the full collections'

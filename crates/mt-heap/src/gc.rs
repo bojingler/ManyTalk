@@ -253,9 +253,25 @@ pub struct GcStats {
     /// Symbols dropped from the symbol table because nothing else reached them (ADR-023 D.3,
     /// D.5; slice WS-W2.3: `RuntimeDiagnostics weakReferences`' `symbolsDropped`).
     pub symbols_dropped: u64,
+    /// The collections that compacted the active semispace in place instead of copying it
+    /// (ADR-034; slice WS-RC1: `--gc-compact always`), counted among
+    /// [`collections`](Self::collections); their live words are counted in
+    /// [`words_copied`](Self::words_copied) and [`last_live_words`](Self::last_live_words) as a
+    /// copy's are (A.8: the same live words).
+    pub compactions: u64,
+    /// The words the compactions moved: the live words above each one's dense prefix that lay
+    /// above their destination (ADR-034 A.4).
+    pub words_moved: u64,
+    /// The rescans of the compactions' marking after a thread's stack overflowed (ADR-034 A.2, E.2's
+    /// `shapes`).
+    pub mark_rescans: u64,
+    /// The last compaction's dense prefix in words: the regions below its first dead word, whose
+    /// objects it did not move (ADR-034 A.4, question 5).
+    pub last_dense_prefix_words: u64,
     /// The threads that copied in the last collection, the leader included (ADR-032 B, D.5; slice
     /// WS-R1P.1): the stopped workers and copy threads that took a seat and copied an object (a
-    /// seat taken too late copies nothing), 1 for a serial copy.
+    /// seat taken too late copies nothing), 1 for a serial copy; for a compaction (ADR-034; slice
+    /// WS-RC1) the threads that did any of its work.
     pub last_copy_threads: u32,
     /// The threads the last collection was offered, the leader included (ADR-032 D.4; slice
     /// WS-R1P.4): the knee, one below the break-even volume, min(knee, ⌊L ÷ V₀⌋) above it, and at
@@ -529,6 +545,10 @@ pub(crate) struct RuleCell {
     /// [`SharedHeap::allocation_bound`]'s index.
     pub(crate) bound: AtomicUsize,
     state: Mutex<RuleState>,
+    /// The sliding compaction's place (ADR-034; slice WS-RC1): its side tables, made at the
+    /// heap's first compaction. Here, boxed with the rule, so that the fields the allocation path
+    /// loads keep their offsets in [`SharedHeap`] (ADR-032's notes of slice WS-R1P.1).
+    pub(crate) compactor: crate::compact::Compactor,
 }
 
 /// The rule's state between collections, under [`RuleCell`]'s lock (the leader's alone).
@@ -574,6 +594,7 @@ impl RuleCell {
                 given: [None; 2],
                 pending: None,
             }),
+            compactor: crate::compact::Compactor::default(),
         }
     }
 
@@ -793,10 +814,11 @@ impl SharedHeap {
         capacity
     }
 
-    /// [`rule_after`](Self::rule_after) for the layout oracle's compaction (ADR-034 E.4; the test
-    /// builds): the same readings and decision over the compacted live words `live`, the top after
-    /// it, and no work between rounds planned (the compaction's pages are WS-RC2's).
-    #[cfg(any(test, feature = "heap-verify"))]
+    /// [`rule_after`](Self::rule_after) for a compaction (ADR-034 A.8, C.2; slice WS-RC1) and for
+    /// the layout oracle's (E.4; the test builds): the same readings and decision over the
+    /// compacted live words `live`, the top after it, and no work between rounds planned (C.5: no
+    /// touch ahead of the idle semispace while the heap compacts; the compaction's pages are
+    /// WS-RC2's).
     pub(crate) fn rule_after_compaction(
         &self,
         cause: Cause,
@@ -966,7 +988,8 @@ impl SharedHeap {
 
     /// The copying threads of a collection for `cause` (ADR-032 A.2, D.4, D.6): one for an image's
     /// save, whose layout the loader's relocation reproduces; the count-up's own for its scratch
-    /// copies; otherwise the heap's `HeapConfig::copy_threads` k, at least one and at most
+    /// copies; one for a copy under `HeapConfig::serial_copies` (a compaction takes the count
+    /// below, ADR-034 question 7); otherwise the heap's `HeapConfig::copy_threads` k, at least one and at most
     /// [`MAX_COPY_THREADS`], and with a break-even volume V₀
     /// (`HeapConfig::copy_break_even_words`; slice WS-R1P.4) one thread while the last copy's
     /// live words L lie below V₀ and min(k, ⌊L ÷ V₀⌋) above it — L the image's at the first
@@ -976,6 +999,12 @@ impl SharedHeap {
             Cause::Save => 1,
             Cause::CountUp(threads) => threads.clamp(1, MAX_COPY_THREADS as usize),
             Cause::Full | Cause::Requested => {
+                // ADR-034 A.8, question 7 (slice WS-RC1): where every copy runs at one thread (the
+                // reference executor with a Level 0 form), a compaction still takes the
+                // collection's threads, its layout the same at any count.
+                if self.config.serial_copies && !self.compacts(cause) {
+                    return 1;
+                }
                 let k = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
                 // D108 (measuring build `count-up-knobs`, `count_up::GcProbe`): the count in use,
                 // or the probe's step for the full collection that probes it, V₀'s rule after.
@@ -984,16 +1013,22 @@ impl SharedHeap {
                 // is stopped, as the leader's second call reads it.
                 #[cfg(feature = "count-up-knobs")]
                 let labelled = cause == Cause::Full && lock(&self.chunks).has_labels();
+                // A compaction takes no probe's count (the review's n4): the probe compares copies,
+                // and its reading runs on the copy's path alone.
                 #[cfg(feature = "count-up-knobs")]
-                let k = lock(&self.probe)
-                    .count_for(
-                        cause,
-                        k,
-                        self.config.copy_break_even_words,
-                        self.live.load(Ordering::Acquire),
-                        labelled,
-                    )
-                    .clamp(1, MAX_COPY_THREADS as usize);
+                let k = if self.compacts(cause) {
+                    k
+                } else {
+                    lock(&self.probe)
+                        .count_for(
+                            cause,
+                            k,
+                            self.config.copy_break_even_words,
+                            self.live.load(Ordering::Acquire),
+                            labelled,
+                        )
+                        .clamp(1, MAX_COPY_THREADS as usize)
+                };
                 crate::count_up::per_collection_threads(
                     k,
                     self.config.copy_break_even_words,
@@ -1120,6 +1155,38 @@ impl SharedHeap {
             self.verify_after_collection("the layout oracle's compaction");
             return;
         }
+        // ADR-034 B.1 (slice WS-RC1): under `--gc-compact always` every full and requested
+        // collection compacts the active semispace in place (`crate::compact`), the copy only
+        // where its side tables are refused (C.4); the heap verifier after it in the test builds.
+        if self.compacts(cause) {
+            // ADR-029 A.3 (measuring build `level0-bound`; the review's n3): a compaction's time is
+            // the collections', as a copy's is.
+            #[cfg(feature = "level0-bound")]
+            LEVEL0_BOUND_IN_GC.store(true, Ordering::Relaxed);
+            // ADR-033 B.8 (with the test build `barrier-verify`): the interval that ends here
+            // compared before anything moves, the next one's snapshot taken over the compacted
+            // space.
+            #[cfg(feature = "barrier-verify")]
+            self.barrier_verify_check(&self.spaces[self.active.load(Ordering::Acquire)]);
+            if self.collect_world_by_compaction(roots, lent, cause, threads) {
+                #[cfg(feature = "barrier-verify")]
+                self.barrier_verify_snapshot(self.active_space().top(), self.collections());
+                #[cfg(any(test, feature = "heap-verify"))]
+                if !crate::compact::checks_quiet() {
+                    self.verify_after_collection("a compaction");
+                }
+                #[cfg(feature = "level0-bound")]
+                LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
+                return;
+            }
+        }
+        // A copy in a compaction's place (its side tables refused, C.4) keeps one thread where
+        // copies do (ADR-034 question 7).
+        let threads = if self.config.serial_copies {
+            1
+        } else {
+            threads
+        };
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(true, Ordering::Relaxed);
         // ADR-031 I.2 (measuring build `gc-census`): the collector's own work counts nothing.

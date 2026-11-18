@@ -114,6 +114,12 @@ mod background;
 pub mod barrier_verify;
 pub mod census;
 mod classes;
+// ADR-034 A (slice WS-RC1): the sliding compaction, `--gc-compact always`.
+pub mod compact;
+// ADR-034 E.4 (slice WS-RC1): the compaction against the layout oracle and `Copier`, its seeded
+// defects.
+#[cfg(test)]
+mod compact_tests;
 pub mod count_up;
 // ADR-032 A.2 (slices WS-R1P.1, WS-R1P.2): the serial copy, the tests' oracle, compiled for the
 // tests and the never-shipped feature `copier-oracle` alone: since slice WS-R1P.2 no shipped
@@ -166,6 +172,7 @@ pub use alloc::{
 };
 pub use census::{CollectionHooks, FIRST_CENSUSED_TAG, TagCensus};
 pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
+pub use compact::Compaction;
 pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 #[cfg(feature = "level0-bound")]
 pub use gc::LEVEL0_BOUND_IN_GC;
@@ -312,6 +319,19 @@ pub struct HeapConfig {
     /// copying; L is an exact count (C.3), so the count follows the program, not the layout. 0 (the
     /// default, and `--gc-threads`) copies every collection with `copy_threads`.
     pub copy_break_even_words: usize,
+    /// Which full collections compact the active semispace in place instead of copying it
+    /// (ADR-034 B.1; slice WS-RC1; `manytalk --gc-compact WHEN`, `MANYTALK_GC_COMPACT`):
+    /// [`Compaction::Never`] by default — every collection copies, today's heap — until slice
+    /// WS-RC2 brings `auto`; [`Compaction::Always`], every full and requested collection, an
+    /// image's save and the count-up's scratch heap still copying (A.8). The threshold's bound is
+    /// unchanged (C′ is WS-RC2's).
+    pub compaction: Compaction,
+    /// Every copy at one thread whatever [`copy_threads`](Self::copy_threads) says, while a
+    /// compaction takes the collection's threads (ADR-034 A.8, question 7; slice WS-RC1): the
+    /// session sets it under the reference executor with a Level 0 form, where a copy's layout
+    /// reaches Level 0's decisions (ADR-032 question 2's scope as amended) and a compaction's
+    /// layout is its one-thread layout at any count. `false` by default.
+    pub serial_copies: bool,
 }
 
 impl HeapConfig {
@@ -383,6 +403,8 @@ impl Default for HeapConfig {
             copy_threads: 1,
             copy_threads_at_live_words: COPY_THREADS_AT_LIVE_WORDS,
             copy_break_even_words: 0,
+            compaction: Compaction::Never,
+            serial_copies: false,
         }
     }
 }

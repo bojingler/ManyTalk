@@ -233,6 +233,23 @@ class AlignedTests(unittest.TestCase):
         self.assertIn("the oracle does not repeat itself (collection 1)", problems[0])
         self.assertIn("repeats its first 1 of 2 and 2 collections", out)
 
+    def test_compactions_equal_to_the_oracle_and_a_collection_that_copied(self):
+        # ADR-034 E.4 (slice WS-RC1): under --gc-compact always a count's collections are the
+        # oracle's copies' — their carved words, live words and counts —, each with its top at its
+        # live words; one whose top lies past them copied.
+        with tempfile.TemporaryDirectory() as tmp:
+            compacted = gc_log(record(0, used=1200, top=500), record(1, used=1500, copied=550, top=550, weak=2))
+            copied = gc_log(record(0, used=1200, top=500), record(1, used=1500, copied=550, top=551, weak=2))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                problems = gc_checks.compare_aligned(
+                    "suite", self.runs(Path(tmp), ("suite-threads-4", compacted, 0),
+                                       ("suite-threads-8", copied, 0)), compact=True)
+        self.assertIn("suite-threads-4: equal to the oracle over 2 collections (1050 live words) of its 2, "
+                      "2 of them compacted", out.getvalue())
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("suite-threads-8: 1 of its 2 collections copied under --gc-compact always", problems[0])
+
     def test_a_missing_log_and_no_collection(self):
         with tempfile.TemporaryDirectory() as tmp:
             runs = self.runs(Path(tmp), ("suite-threads-1", self.ORACLE, 0))
@@ -293,14 +310,24 @@ STANDIN = textwrap.dedent('''\
     args = sys.argv[1:]
     seed = int(args[args.index("--seed") + 1]) if "--seed" in args else 1
     threads = int(os.environ.get("MANYTALK_GC_THREADS", "8"))
-    extra = 1 if os.environ.get("STANDIN_DIFFER") == str(threads) else 0
+    compact = os.environ.get("MANYTALK_GC_COMPACT") == "always" and os.environ.get("STANDIN_COPY") != str(threads)
+    # STANDIN_DIFFER=N: the run at N threads copies a word more; STANDIN_DIFFER=copy: every run
+    # that does not compact.
+    differ = os.environ.get("STANDIN_DIFFER")
+    extra = 1 if differ == str(threads) or (differ == "copy" and not compact) else 0
     log = os.environ.get("MANYTALK_GC_LOG")
     if log:
         with open(log, "a") as f:
             f.write("gc-log: command " + " ".join(args) + "\\n")
+            previous = None
             for n in range(3):
-                line = (f"gc-log: n={n} cause=requested pause_ns=1 used_words={1000 + 100 * n + seed} "
-                        f"copied_words={500 + n + seed + (extra if n == 2 else 0)} to_top_words={600 + 100 * n} "
+                copied = 500 + n + seed + (extra if n == 2 else 0)
+                # A compaction's top is its live words; the words carved since are the same.
+                top = copied if compact else 600 + 100 * n
+                used = 1000 + seed if previous is None else previous + 500 + seed
+                previous = top
+                line = (f"gc-log: n={n} cause=requested pause_ns=1 used_words={used} "
+                        f"copied_words={copied} to_top_words={top} "
                         f"threshold_after_words=2000 workers=1 weak_cleared=0 ephemerons_cleared=0 symbols_dropped=0 planned=1")
                 if threads:
                     line += f" threads={threads}"
@@ -358,6 +385,37 @@ class CommandLineTests(unittest.TestCase):
         status, _ = self.run_main("aligned", *self.common("al"), "--counts", "1", "--program", "suite",
                                   "--corpus", str(self.root / "corpus"), "--exclude", "P.Missing")
         self.assertEqual(status, 2)
+
+    def test_aligned_under_always_end_to_end(self):
+        # ADR-034 E.4: the counts' runs compact (MANYTALK_GC_COMPACT=always), the oracle copies.
+        status, out = self.run_main("aligned", *self.common("alc"), "--counts", "1,4", "--program", "suite",
+                                    "--corpus", str(self.root / "corpus"), "--gc-compact", "always")
+        self.assertEqual(status, 0, out)
+        self.assertIn("suite-threads-4: equal to the oracle over 3 collections", out)
+        self.assertIn("3 of them compacted", out)
+        self.assertIn("(MANYTALK_GC_STRESS=10000, --gc-compact always)", out)
+        status, out = self.run_main("aligned", *self.common("alc"), "--counts", "1,4", "--program", "suite",
+                                    "--corpus", str(self.root / "corpus"), "--gc-compact", "always",
+                                    env={"STANDIN_COPY": "4"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("suite-threads-4: 3 of its 3 collections copied under --gc-compact always", out)
+        # E.4's determinism under always, flag off: a fifth run copies at one thread, its collection
+        # points the compactions' (the stand-in's carved and live words do not depend on the method).
+        status, out = self.run_main("determinism", *self.common("detc"), "--threads", "15", "--seeds", "1..2",
+                                    "--heap-fixed", "16M", "--gc-compact", "always", "--", "--filter", "P.C")
+        self.assertEqual(status, 0, out)
+        self.assertIn("under --heap-fixed 16M, --gc-compact always: 2 ran, 2 repeated at one copy thread, 2 alike "
+                      "at 15 threads, 2 alike under the count-up, 2 alike to the copy", out)
+        status, out = self.run_main("determinism", *self.common("detc"), "--threads", "15", "--seeds", "1..2",
+                                    "--gc-compact", "always", "--", "--filter", "P.C", env={"STANDIN_DIFFER": "copy"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("seed 1 differs between the copy at one thread and the compaction", out)
+        # Under a Level 0 form no copy run: a copy's layout reaches Level 0's decisions.
+        status, out = self.run_main("determinism", *self.common("detl"), "--threads", "15", "--seeds", "1..2",
+                                    "--gc-compact", "always", "--level0", "broad", "--", "--filter", "P.C")
+        self.assertEqual(status, 0, out)
+        self.assertIn("--gc-compact always, --level0=broad: 2 ran", out)
+        self.assertNotIn("alike to the copy", out)
 
     def test_determinism_end_to_end(self):
         status, out = self.run_main("determinism", *self.common("det"), "--threads", "15", "--seeds", "1..3",

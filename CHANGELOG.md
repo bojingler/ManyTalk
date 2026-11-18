@@ -16,6 +16,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   hook moved into it. The test build `barrier-verify` checks at every collection that no oop slot
   changed without passing the site (B.8), and `scripts/check.sh` runs the image suite under it
   with `MANYTALK_GC_STRESS=10000`, under the reference executor and at 15 workers.
+- Sliding compaction behind `--gc-compact always` (ADR-034 A, B.1; the owner's decisions D102 and
+  D104; slice WS-RC1): every full and requested collection compacts the heap in place instead of
+  copying it — a parallel mark into a bitmap of live words on the copy's job, new addresses from
+  prefix sums over regions and blocks (side tables of 2.2 % of the carved words, no forwarding
+  word), the regions slid in the order their waits allow, the roots visited twice and their records
+  compared —, one layout at any thread count; `MANYTALK_GC_COMPACT` when the option is absent, for
+  `run`, `test`, `serve` and `verify --fixpoint`. The shipped default stays `never`, today's copy,
+  until `auto` comes (WS-RC2); an image's save still copies. The release gate's step 1d and
+  `scripts/check.sh` run its checks.
 
 ### Changed
 

@@ -231,6 +231,31 @@ fn env_gc_placement() -> Option<mt_platform::Placement> {
     })
 }
 
+/// `--gc-compact WHEN`'s and `MANYTALK_GC_COMPACT`'s value (ADR-034 B.1; slice WS-RC1): `never`
+/// or `always` (`auto` and `budget` are slice WS-RC2's).
+pub fn parse_gc_compact(text: &str) -> Result<mt_heap::Compaction, String> {
+    mt_heap::Compaction::parse(text).ok_or_else(|| {
+        format!("`{text}` is not when collections compact: never or always (ADR-034 B.1)")
+    })
+}
+
+/// The environment's setting of the compaction (ADR-034 B.1: the option first), read by the session
+/// alone, never by `mt-heap`: `MANYTALK_GC_COMPACT=WHEN`. A value that is no setting is reported on
+/// standard error and ignored. Read once a process, so the report is made once.
+fn env_gc_compact() -> Option<mt_heap::Compaction> {
+    static READ: std::sync::OnceLock<Option<mt_heap::Compaction>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_COMPACT").ok()?;
+        match parse_gc_compact(&text) {
+            Ok(setting) => Some(setting),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_COMPACT ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
 /// The copy threads a session's start chose (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the pool
 /// whose threads the session's heap takes over — holding the count-up's result when one ran —,
 /// its collections' thread count — the count-up's knee, `--gc-threads`' count or D.6's fallback
@@ -337,6 +362,11 @@ pub struct RuntimeOptions {
     /// `MANYTALK_GC_PLACEMENT`, then `compact` where the count-up runs (D.4, its order) and
     /// `spread` where it does not (D.6) ([`RuntimeOptions::gc_placement`]).
     pub gc_placement: Option<mt_platform::Placement>,
+    /// `--gc-compact WHEN` (ADR-034 B.1; slice WS-RC1; `None` by default): which full collections
+    /// compact the heap in place instead of copying it — `never`, or `always`, every full and
+    /// requested one —; without it `MANYTALK_GC_COMPACT`, then `never` until slice WS-RC2 brings
+    /// `auto` ([`RuntimeOptions::gc_compact`]; `HeapConfig::compaction`).
+    pub gc_compact: Option<mt_heap::Compaction>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -366,6 +396,7 @@ impl Default for RuntimeOptions {
             heap_fixed_words: None,
             gc_threads: None,
             gc_placement: None,
+            gc_compact: None,
             clock: Clock::Virtual,
         }
     }
@@ -421,6 +452,11 @@ impl RuntimeOptions {
             } else {
                 config.copy_threads_at_live_words
             },
+            // ADR-034 B.1, A.8, question 7 (slice WS-RC1): when collections compact; under the
+            // reference executor with a Level 0 form every copy at one thread, a compaction with
+            // the collection's threads.
+            compaction: self.gc_compact(),
+            serial_copies: !self.is_parallel() && self.level0.is_on(),
             ..config
         };
         // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is
@@ -445,7 +481,10 @@ impl RuntimeOptions {
     }
 
     /// The threads the session's collections copy with (`HeapConfig::copy_threads`): one under
-    /// the reference executor with a Level 0 form, [`gc_threads`](Self::gc_threads) otherwise.
+    /// the reference executor with a Level 0 form — unless collections compact (ADR-034 A.8,
+    /// question 7: a compaction's layout is its one-thread layout at any count, and the heap keeps
+    /// every copy at one thread there, `HeapConfig::serial_copies`) —,
+    /// [`gc_threads`](Self::gc_threads) otherwise.
     /// ADR-032 question 2's scope, amended on 2026-11-12 (slice WS-R1P.1's notes): Level 0's
     /// summary byte and candidacy live at the method cache's entry, direct-mapped by the
     /// selector's address, so a heap's layout reaches restricted and broader Level 0's
@@ -455,11 +494,20 @@ impl RuntimeOptions {
     /// independent of addresses would lift the restriction (an interpreter change, the owner's
     /// to decide later).
     pub fn copy_threads(&self) -> u32 {
-        if !self.is_parallel() && self.level0.is_on() {
+        if !self.is_parallel()
+            && self.level0.is_on()
+            && self.gc_compact() == mt_heap::Compaction::Never
+        {
             1
         } else {
             self.gc_threads()
         }
+    }
+
+    /// Which full collections compact (ADR-034 B.1: the option first): `--gc-compact`, else
+    /// `MANYTALK_GC_COMPACT`, else `never` (the shipped default until slice WS-RC2's `auto`).
+    pub fn gc_compact(&self) -> mt_heap::Compaction {
+        self.gc_compact.or_else(env_gc_compact).unwrap_or_default()
     }
 
     /// The threads a collection copies with (ADR-032 D.4: the option first): `--gc-threads`, else
