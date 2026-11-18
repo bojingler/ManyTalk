@@ -85,7 +85,13 @@
 #      stage-6 soak's selection under the parallel executor and GC stress at twice the logical
 #      processors' copy threads over seeds 1..min(N, 100). Every copy count of 1d has its copy
 #      threads with the heap (MANYTALK_GC_EAGER=1). The model check of the copy (copy_model.rs)
-#      runs whole in step 7's cargo test, the stage gates at 1000 seeds in steps 1 to 1c;
+#      runs whole in step 7's cargo test, the stage gates at 1000 seeds in steps 1 to 1c. Since
+#      slice WS-RC1 (ADR-034 E.4) also the sliding compaction's, every collection compacting
+#      (--gc-compact always): GC stress under both executors; tools/gc_checks.py aligned against
+#      the same oracle's copy over the suite and the fixpoint; determinism under the heap rule
+#      and under --heap-fixed 16M, each seed also copied at one thread (the same collection
+#      points, A.8), and under both Level 0 forms over Conformance-LevelZero, whose compactions
+#      take the cores less one (question 7); compact_model.rs runs in step 7's cargo test;
 #   2. the fixpoint (ADR-021 B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel,
 #      the whole corpus recompiled in the image, 0 differences;
 #   3. the statement (A.2; ADR-022 A.3, K.4; ADR-028 N.4): manytalk test --filter
@@ -666,6 +672,34 @@ lane_gc() {
     run_step 1d gc-determinism-fixed 1800 python3 -B tools/gc_checks.py determinism --manytalk "$oracle_release" \
         --image "$image" --out "$gc_out/determinism-fixed" --threads "$gc_cores_less_one" --seeds 1..300 \
         --heap-fixed 16M -- "${gc_interleaving_filters[@]}"
+    # ADR-034 E.4 (slice WS-RC1): the sliding compaction's checks, every collection compacting
+    # (--gc-compact always): GC stress under both executors, the aligned comparison against the
+    # oracle's copy, and C.3's determinism under the rule and a fixed heap — each seed also copied
+    # at one thread, the same collection points (A.8) — and under both Level 0 forms.
+    run_step 1d gc-stress-reference-compact 1200 env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 "$release" \
+        test --image "$image" --gc-threads "$gc_cores_less_one" --gc-compact always
+    run_step 1d gc-stress-parallel-compact 1200 env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 "$release" \
+        test --image "$image" --parallel --gc-threads "$gc_cores_less_one" --gc-compact always
+    run_step 1d gc-aligned-suite-compact 1800 python3 -B tools/gc_checks.py aligned --manytalk "$oracle_release" \
+        --image "$image" --out "$gc_out/aligned-compact" --counts "$gc_counts" --program suite --gc-compact always \
+        "${gc_aligned_excluded[@]}"
+    run_step 1d gc-aligned-fixpoint-compact 1800 python3 -B tools/gc_checks.py aligned \
+        --manytalk "$oracle_release" --image "$image" --out "$gc_out/aligned-compact" --counts "$gc_counts" \
+        --program fixpoint --gc-compact always
+    run_step 1d gc-determinism-rule-compact 1800 python3 -B tools/gc_checks.py determinism \
+        --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-rule-compact" \
+        --threads "$gc_cores_less_one" --seeds 1..300 --stress 1000 --gc-compact always \
+        -- "${gc_interleaving_filters[@]}"
+    run_step 1d gc-determinism-fixed-compact 1800 python3 -B tools/gc_checks.py determinism \
+        --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed-compact" \
+        --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-compact always \
+        -- "${gc_interleaving_filters[@]}"
+    for form in restricted broad; do
+        run_step 1d "gc-determinism-$form-compact" 1800 python3 -B tools/gc_checks.py determinism \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-$form-compact" \
+            --threads "$gc_cores_less_one" --seeds 1..300 --stress 1000 --gc-compact always --level0 "$form" \
+            -- --filter Conformance-LevelZero
+    done
     # The oversubscription soak: more copy threads than the machine has logical processors.
     run_step 1d gc-oversubscribed $((1800 + 12 * gc_soak_seeds)) env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 \
         "$release" test --image "$image" --parallel --gc-threads "$gc_oversubscribed" --seeds "1..$gc_soak_seeds" \
