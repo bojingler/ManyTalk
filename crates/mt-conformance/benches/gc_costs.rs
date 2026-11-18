@@ -148,7 +148,16 @@
 //!   one), and the default conditions follow both; `--conds` names any condition by its key —
 //!   `default`, `ref-<n>`, `par`, `par-<n>`, `held`, `held-<n>`, `parw<w>` and `parw<w>-<n>` at w
 //!   workers, `base-ref`, `base-par`, `base-held`, a count `<n>` or `cap` —; and `--mibs` takes any
-//!   retained size, E.5's ladder of the largest live heap copied under 50 ms.
+//!   retained size, E.5's ladder of the largest live heap copied under 50 ms. Since slice WS-P10.1
+//!   (ADR-034 E.1, E.2's `counted` and `tight` rows) a key takes `+always`, `+budget` (the
+//!   measuring build `compact-budget`) or `+never`, run under `--gc-compact`; `@F`, run under
+//!   `--heap-limit` at F times the sample's peak live words (`--peaks S=W,…,R10-128=W,…`, rounded
+//!   up to a KiB; such a run may end out of memory or refused, which its lines record, a rung 11
+//!   run stopped at `--tight-timeout S`, 900 by default); `base-KEY` any key of the build on the
+//!   base (`base-ref-1`); and `refheld`/`refheld-<n>` the reference executor held at WS-P8.5's heap.
+//!   `--footprint on` runs every command under `/usr/bin/time -l` (macOS) and prints its peak
+//!   memory footprint and maximum resident set (`footprint_b`, `rss_b`; E.1's memory); `--timed
+//!   off` reads the cells from their `gc-log` runs alone (no warm-up, no timed round).
 //! - `prelude` (slice WS-P9.1; ADR-032 G.2, D.4, D96, D97, question 5): over `--starts N` starts,
 //!   the session's count-up as `RuntimeDiagnostics copyThreads` reports it (its time, knee, V₀,
 //!   why it ended, its steps and a collection's threads), `run --eval nil` with the count-up and
@@ -175,6 +184,18 @@
 //! - `oversubscribed` (ADR-032 G.2, B.3, B.4): the `heap` doit's five collections over 256 MB at
 //!   the grid's largest count (15 by default), 8 and the count-up's copy threads, with and without
 //!   as many busy threads of the bench.
+//! - `compact` (ADR-034 E.2's `compact` row, A.1 to A.4; slice WS-P10.1): the sliding compaction's
+//!   pause per live MiB over graphs of `--compact-mibs` (10, 100, 1 024 MiB) at live fractions
+//!   `--fractions` of the graph's words (0.5, 0.9, 0.99, 0.999), the garbage at the top or scattered
+//!   (`--placements`), at the grid's copy threads, under `--gc-compact always` and the measuring
+//!   build `gc-log` (`--manytalk-log`), whose records give the phases, the dense prefix, the words
+//!   moved and the longest chain of waits; `--compact-reps` (`--compact-reps-large` from 512 MiB)
+//!   measured compactions a process; with `--region-logs NAME=PATH,…` the measuring builds
+//!   `gc-log,compact-regions` at other region sizes (`--region-mibs`, `--region-threads`).
+//! - `switch` (ADR-034 E.2's `switch` row, B.2, B.4, C.5; slice WS-P10.1): `auto`'s switch and return
+//!   over the `rule` row's sample under `--switch-limits` (768M; `--switch-grow`, `--switch-drop`
+//!   size the sample), and the first copy after a requested compaction over rung 10's retained heaps
+//!   of `--switch-mibs`, every record from `gc-log`.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -9015,7 +9036,8 @@ fn compact_row(cli: &Cli, args: &Args) {
     // (the regions' label, its words, the binary, the sizes, the threads): `2048` the measuring build
     // `gc-log` itself; `--region-logs` names each region build by its words, a suffix telling a
     // second build of the same size apart (`2048r`, the region builds' own 2 048).
-    let mut binaries: Vec<(String, u64, PathBuf, Vec<u64>, Vec<u32>)> = vec![(
+    type RegionBuild = (String, u64, PathBuf, Vec<u64>, Vec<u32>);
+    let mut binaries: Vec<RegionBuild> = vec![(
         "2048".to_string(),
         2048,
         main_log,
@@ -9361,7 +9383,8 @@ fn switch_row(cli: &Cli, args: &Args) {
     println!(
         "\n(2) The first copy after a requested compaction over rung 10's retained heaps of {mibs:?} MiB, {runs} runs each, the reference executor with the count-up and at `--gc-threads 15`."
     );
-    let counts: [(String, Vec<String>, Vec<(&str, &str)>); 2] = [
+    type Count<'a> = (String, Vec<String>, Vec<(&'a str, &'a str)>);
+    let counts: [Count; 2] = [
         ("the count-up".to_string(), Vec::new(), Vec::new()),
         (
             "15 threads".to_string(),
