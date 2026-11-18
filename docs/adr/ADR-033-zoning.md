@@ -1329,65 +1329,72 @@ input the measured one D.1's q\* takes. A q\*_I above 1 says that stage T copies
 however many first survivors survive a second time; below 0, that stage T copies more than stage I
 even if none does.
 
-**The break-evens beside their measured values** (x86-64 costs, provisional: WS-Z2's figures of the
-owner's Windows machine, bf8e1062, at layouts L0 and L1, the spread shown lowest–highest over both
-layouts and, for rung 3 and the soak, over R's two ends; D.1's figures take the release machine's
-arm64 costs, which follow WS-Z2's hold, filled by the same script from WS-Z2's table). Stage I at
-today's spacing: s_I against s_I\*; stage T at each N_Y: q against D.1's q\* and the integrator's
-q\*_I. Stage I saves more MiB than it adds where s_I lies above s_I\*, stage T copies fewer than its
-comparison where q lies below q\* or q\*_I; "—" where the sample has no collection that would be
-minor (T4, T5 and F1 allocate less than 64 MiB; rung 10's 1 GiB has none at the reference executor
-at today's spacing).
+**The break-evens beside their measured values** (D.1's figures at the release machine's arm64
+costs, WS-Z2's of bf8e1062 read in its hold of 2026-11-18 06:52 and filled by this slice's script;
+the x86-64 ones of the owner's Windows machine, the same commit, in brackets where they differ; the
+spread shown lowest–highest over layouts L0 and L1 and, for rung 3 and the soak, over R's two ends).
+Stage I at today's spacing: s_I against s_I\*; stage T at each N_Y: q against D.1's q\* and the
+integrator's q\*_I. Stage I saves more MiB than it adds where s_I lies above s_I\*, stage T copies
+fewer than its comparison where q lies below q\* or q\*_I; "—" where the sample has no collection
+that would be minor (T4, T5 and F1 allocate less than 64 MiB; rung 10's 1 GiB has none at the
+reference executor at today's spacing).
 
-| sample | executor | stage I, today's spacing: s_I / s_I\* | stage T, 4M: q / q\* / q\*_I | stage T, 16M: q / q\* / q\*_I | stage T, 64M: q / q\* / q\*_I |
+| sample | executor | stage I, today's spacing: s_I / s_I\* [x86-64] | stage T, 4M: q / q\* / q\*_I [x86-64] | stage T, 16M: q / q\* / q\*_I [x86-64] | stage T, 64M: q / q\* / q\*_I [x86-64] |
 |---|---|---|---|---|---|
-| S | reference | 0.99 / 0.40–0.44 | 0.28 / 42.42–44.83 / 9.49–9.70 | 0.40 / 188.09–199.41 / 32.24–32.37 | 0.00 / 934.75–991.07 / 32.51–32.82 |
-| S | 15 workers | 0.99 / 0.28–0.31 | 0.26 / 48.87–51.18 / 5.80–6.01 | 0.23 / 133.83–140.59 / 9.18–9.26 | 0.00 / 1198.57–1259.16 / 3.22–3.56 |
-| T1 | reference | 1.00 / 0.23–0.26 | 0.07 / 308.36–319.47 / 0.90–1.91 | 0.00 / 1507.18–1566.56 / 0.00 | 0.00 / 9837.01–10224.39 / 0.00 |
-| T1 | 15 workers | 1.00 / 0.20–0.22 | 0.07 / 312.91–322.24 / 0.81–1.70 | 0.00 / 979.43–1011.51 / 0.00 | 0.00 / 10694.20–11044.16 / 0.00 |
-| T2 | reference | 0.97 / 0.19–0.23 | 0.51 / 33.14–34.37 / 2.49–2.62 | 0.53 / 66.41–69.11 / 0.65–0.67 | 0.00 / 248.08–258.11 / 0.00 |
-| T2 | 15 workers | 0.97 / 0.20–0.24 | 0.50 / 30.48–31.82 / 2.70–2.87 | 0.69 / 79.62–83.50 / 0.85–0.88 | 0.00 / 214.12–224.56 / 0.00 |
-| T3 | reference | 1.00 / 0.24–0.29 | 0.16 / 86.91–92.73 / 0.54–1.02 | 0.03 / 1871.64–2003.49 / 2.56–5.78 | 0.00 / 24917.46–26720.33 / 0.00 |
-| T3 | 15 workers | 0.99 / 0.14–0.17 | 0.16 / 97.82–101.12 / 0.39–0.68 | 0.04 / 2934.83–3039.16 / 2.33–5.26 | 0.00 / 9330.27–9671.79 / 0.00 |
-| T4 | reference | 0.99 / 0.61–0.64 | 0.45 / 146.90–153.63 / 4.27–4.31 | 0.91 / 328.71–343.75 / 160.25–160.29 | 0.00 / — / — |
-| T4 | 15 workers | 0.99 / 0.27–0.30 | 0.59 / 156.03–162.86 / 5.38–5.42 | 0.58 / 211.16–220.43 / 1.68–1.71 | 0.00 / — / — |
-| T5 | reference | 1.00 / 0.28–0.31 | 0.02 / 326.14–343.37 / 0.37–0.79 | 0.00 / 1082.88–1141.46 / 0.00 | 0.00 / — / — |
-| T5 | 15 workers | 1.00 / 0.24–0.27 | 0.05 / 331.16–345.22 / 0.39–0.79 | 0.00 / 914.88–954.86 / 0.00 | 0.00 / — / — |
-| F | reference | 0.84 / 0.19–0.22 | 0.58 / 4.59–4.74 / 4.19–4.23 | 0.50 / 8.65–8.94 / 1.59–1.64 | 0.34 / 14.23–14.74 / 0.41–0.44 |
-| F | 15 workers | 0.84 / 0.13–0.15 | 0.56 / 2.78–2.88 / 4.86–4.90 | 0.49 / 5.59–5.79 / 1.75–1.79 | 0.34 / 9.22–9.56 / 0.43–0.46 |
-| F1 | reference | 0.97 / 0.18–0.21 | 0.16 / 17.27–18.04 / 0.21–0.22 | 0.00 / 129.21–134.83 / 0.00 | 0.00 / — / — |
-| F1 | 15 workers | 0.96 / 0.17–0.20 | 0.11 / 15.34–15.98 / 0.16–0.17 | 0.00 / 130.62–135.95 / 0.00 | 0.00 / — / — |
-| r10-128 | reference | 0.08 / 0.01–0.02 | 1.00 / 0.21 / 179.98–179.99 | 0.99 / 0.22 / 44.49–44.50 | 0.97 / 0.22 / 10.55–10.56 |
-| r10-128 | 15 workers | 0.08 / 0.01 | 1.00 / 2.59 / 179.92–179.93 | 0.99 / 2.61 / 44.43–44.44 | 0.97 / 2.64 / 10.49–10.50 |
-| r10-512 | reference | 0.02 / 0.01–0.02 | 1.00 / 0.69 / 1109.79–1109.80 | 0.99 / 0.70 / 276.90–276.91 | 0.97 / 0.71 / 68.28 |
-| r10-512 | 15 workers | 0.02 / 0.00–0.01 | 1.00 / 4.67 / 1109.74–1109.75 | 0.99 / 4.68–4.69 / 276.85–276.86 | 0.97 / 4.73 / 68.23–68.24 |
-| r10-1024 | reference | 0.00 / — | 1.00 / -1.31 / 2220.57–2220.58 | 0.99 / -1.32–-1.31 / 555.02–555.03 | 0.97 / -1.32 / 137.84–137.85 |
-| r10-1024 | 15 workers | 0.01 / 0.00 | 1.00 / 6.58–6.59 / 2220.83–2220.84 | 0.99 / 6.61 / 555.08–555.09 | 0.97 / 6.66–6.67 / 137.78–137.80 |
-| r3-1 | reference | 0.92 / 0.02–0.05 | 0.00 / -0.80–-0.72 / -0.15–-0.08 | 0.00 / -0.19–0.13 / -0.65–-0.34 | 0.00 / 2.22–3.52 / -2.62–-1.39 |
-| r3-1 | 15 workers | 0.92 / 0.00–0.01 | 0.00 / 0.30–0.43 / -0.19–-0.07 | 0.00 / 4.22–4.73 / -0.78–-0.30 | 0.00 / 19.88–21.91 / -3.15–-1.24 |
-| r3-8 | reference | 0.61 / 0.02–0.05 | 1.00 / -0.86–-0.85 / 0.88–0.90 | 0.00 / -0.90–-0.86 / -0.07–-0.04 | 0.00 / -0.61–-0.45 / -0.32–-0.17 |
-| r3-8 | 15 workers | 0.61 / 0.00–0.01 | 1.00 / -0.37–-0.35 / 0.54–0.55 | 0.00 / -0.34–-0.28 / -0.09–-0.03 | 0.00 / 1.72–1.98 / -0.40–-0.15 |
-| r3-32 | reference | 0.30 / 0.02–0.05 | 1.00 / -0.84–-0.82 / 6.24–6.25 | 0.99 / -0.84–-0.83 / 0.87–0.88 | 0.00 / -0.88–-0.84 / -0.07–-0.04 |
-| r3-32 | 15 workers | 0.28 / 0.00–0.01 | 1.00 / -0.27–-0.25 / 3.60–3.61 | 0.99 / -0.27–-0.26 / 0.51–0.52 | 0.00 / -0.05–0.02 / -0.09–-0.03 |
-| soak | reference | 1.00 / 0.17–0.35 | 0.17 / 713.69–766.78 / 4.27–6.50 | 0.21 / 605.83–755.35 / 4.10–9.90 | 0.15 / 1766.04–2210.86 / 6.07–21.29 |
-| soak | 15 workers | 1.00 / 0.14–0.39 | 0.13 / 528.15–584.30 / 3.45–5.66 | 0.18 / 515.73–706.32 / 3.44–9.87 | 0.15 / 1760.27–2378.01 / 5.23–23.53 |
+| S | reference | 0.99 / 0.72–0.74 [0.40–0.44] | 0.28 / 23.66–24.54 / 9.28–9.29 [42.42–44.83 / 9.49–9.70] | 0.40 / 107.35–111.17 / 31.97–32.00 [188.09–199.41 / 32.24–32.37] | 0.00 / 536.17–555.05 / 31.54–31.65 [934.75–991.07 / 32.51–32.82] |
+| S | 15 workers | 0.99 / 0.56–0.58 [0.28–0.31] | 0.26 / 30.74–31.60 / 5.59–5.60 [48.87–51.18 / 5.80–6.01] | 0.23 / 85.54–87.82 / 9.03–9.04 [133.83–140.59 / 9.18–9.26] | 0.00 / 769.45–789.78 / 2.17–2.29 [1198.57–1259.16 / 3.22–3.56] |
+| T1 | reference | 1.00 / 0.50–0.51 [0.23–0.26] | 0.07 / 203.33–208.24 / 0.03–0.11 [308.36–319.47 / 0.90–1.91] | 0.00 / 1001.37–1025.07 / 0.00 [1507.18–1566.56 / 0.00] | 0.00 / 6537.54–6692.14 / 0.00 [9837.01–10224.39 / 0.00] |
+| T1 | 15 workers | 1.00 / 0.43–0.44 [0.20–0.22] | 0.07 / 224.19–228.34 / 0.03–0.10 [312.91–322.24 / 0.81–1.70] | 0.00 / 706.18–718.99 / 0.00 [979.43–1011.51 / 0.00] | 0.00 / 7713.43–7853.09 / 0.00 [10694.20–11044.16 / 0.00] |
+| T2 | reference | 0.97 / 0.39–0.40 [0.19–0.23] | 0.51 / 26.14–26.47 / 2.38–2.39 [33.14–34.37 / 2.49–2.62] | 0.53 / 52.94–53.58 / 0.63 [66.41–69.11 / 0.65–0.67] | 0.00 / 198.54–200.90 / 0.00 [248.08–258.11 / 0.00] |
+| T2 | 15 workers | 0.97 / 0.41–0.42 [0.20–0.24] | 0.50 / 22.60–22.97 / 2.55–2.56 [30.48–31.82 / 2.70–2.87] | 0.69 / 60.11–61.04 / 0.81–0.82 [79.62–83.50 / 0.85–0.88] | 0.00 / 162.29–164.75 / 0.00 [214.12–224.56 / 0.00] |
+| T3 | reference | 1.00 / 0.47–0.48 [0.24–0.29] | 0.16 / 62.87–64.02 / 0.12–0.16 [86.91–92.73 / 0.54–1.02] | 0.03 / 1369.37–1393.45 / -0.26–-0.01 [1871.64–2003.49 / 2.56–5.78] | 0.00 / 18294.01–18612.08 / 0.00 [24917.46–26720.33 / 0.00] |
+| T3 | 15 workers | 0.99 / 0.28 [0.14–0.17] | 0.16 / 84.05–84.71 / 0.13–0.15 [97.82–101.12 / 0.39–0.68] | 0.04 / 2535.29–2554.44 / -0.23–-0.00 [2934.83–3039.16 / 2.33–5.26] | 0.00 / 8075.59–8135.84 / 0.00 [9330.27–9671.79 / 0.00] |
+| T4 | reference | 0.99 / 0.94–0.95 [0.61–0.64] | 0.45 / 80.13–83.30 / 4.08–4.11 [146.90–153.63 / 4.27–4.31] | 0.91 / 180.19–187.25 / 159.87–159.93 [328.71–343.75 / 160.25–160.29] | 0.00 / — / — |
+| T4 | 15 workers | 0.99 / 0.59–0.60 [0.27–0.30] | 0.59 / 87.91–91.13 / 5.15–5.18 [156.03–162.86 / 5.38–5.42] | 0.58 / 119.56–123.92 / 1.44–1.48 [211.16–220.43 / 1.68–1.71] | 0.00 / — / — |
+| T5 | reference | 1.00 / 0.60–0.61 [0.28–0.31] | 0.02 / 184.57–191.21 / 0.00–0.03 [326.14–343.37 / 0.37–0.79] | 0.00 / 617.00–638.87 / 0.00 [1082.88–1141.46 / 0.00] | 0.00 / — / — |
+| T5 | 15 workers | 1.00 / 0.51–0.52 [0.24–0.27] | 0.05 / 215.00–220.44 / 0.03–0.07 [331.16–345.22 / 0.39–0.79] | 0.00 / 595.99–610.95 / 0.00 [914.88–954.86 / 0.00] | 0.00 / — / — |
+| F | reference | 0.84 / 0.39–0.40 [0.19–0.22] | 0.58 / 3.32–3.39 / 4.15–4.16 [4.59–4.74 / 4.19–4.23] | 0.50 / 6.42–6.52 / 1.55–1.56 [8.65–8.94 / 1.59–1.64] | 0.34 / 10.73–10.89 / 0.37–0.38 [14.23–14.74 / 0.41–0.44] |
+| F | 15 workers | 0.84 / 0.28 [0.13–0.15] | 0.56 / 1.91–1.96 / 4.84 [2.78–2.88 / 4.86–4.90] | 0.49 / 4.02–4.09 / 1.72 [5.59–5.79 / 1.75–1.79] | 0.34 / 6.79–6.90 / 0.41 [9.22–9.56 / 0.43–0.46] |
+| F1 | reference | 0.97 / 0.36–0.37 [0.18–0.21] | 0.16 / 13.61–13.79 / 0.19 [17.27–18.04 / 0.21–0.22] | 0.00 / 103.39–104.62 / 0.00 [129.21–134.83 / 0.00] | 0.00 / — / — |
+| F1 | 15 workers | 0.96 / 0.34–0.35 [0.17–0.20] | 0.11 / 12.27–12.42 / 0.14–0.15 [15.34–15.98 / 0.16–0.17] | 0.00 / 106.12–107.29 / 0.00 [130.62–135.95 / 0.00] | 0.00 / — / — |
+| r10-128 | reference | 0.08 / 0.02 [0.01–0.02] | 1.00 / 0.26–0.27 / 180.04–180.05 [0.21 / 179.98–179.99] | 0.99 / 0.26–0.28 / 44.54–44.56 [0.22 / 44.49–44.50] | 0.97 / 0.27–0.28 / 10.61–10.62 [0.22 / 10.55–10.56] |
+| r10-128 | 15 workers | 0.08 / 0.01 | 1.00 / 2.65–2.67 / 179.99–180.01 [2.59 / 179.92–179.93] | 0.99 / 2.67–2.69 / 44.50–44.52 [2.61 / 44.43–44.44] | 0.97 / 2.70–2.72 / 10.56–10.58 [2.64 / 10.49–10.50] |
+| r10-512 | reference | 0.02 / 0.02 [0.01–0.02] | 1.00 / 0.77–0.79 / 1109.88–1109.90 [0.69 / 1109.79–1109.80] | 0.99 / 0.77–0.80 / 276.99–277.01 [0.70 / 276.90–276.91] | 0.97 / 0.79–0.81 / 68.37–68.39 [0.71 / 68.28] |
+| r10-512 | 15 workers | 0.02 / 0.01 [0.00–0.01] | 1.00 / 4.75–4.78 / 1109.85–1109.88 [4.67 / 1109.74–1109.75] | 0.99 / 4.77–4.80 / 276.96–276.99 [4.68–4.69 / 276.85–276.86] | 0.97 / 4.82–4.85 / 68.34–68.36 [4.73 / 68.23–68.24] |
+| r10-1024 | reference | 0.00 / — | 1.00 / -1.24–-1.21 / 2220.66–2220.69 [-1.31 / 2220.57–2220.58] | 0.99 / -1.24–-1.21 / 555.11–555.14 [-1.32–-1.31 / 555.02–555.03] | 0.97 / -1.24–-1.22 / 137.93–137.95 [-1.32 / 137.84–137.85] |
+| r10-1024 | 15 workers | 0.01 / 0.01 [0.00] | 1.00 / 6.67–6.70 / 2220.94–2220.97 [6.58–6.59 / 2220.83–2220.84] | 0.99 / 6.70–6.73 / 555.18–555.21 [6.61 / 555.08–555.09] | 0.97 / 6.76–6.79 / 137.89–137.92 [6.66–6.67 / 137.78–137.80] |
+| r3-1 | reference | 0.92 / 0.03–0.05 [0.02–0.05] | 0.00 / -0.76–-0.69 / -0.10–-0.05 [-0.80–-0.72 / -0.15–-0.08] | 0.00 / -0.02–0.25 / -0.45–-0.21 [-0.19–0.13 / -0.65–-0.34] | 0.00 / 2.91–4.01 / -1.82–-0.87 [2.22–3.52 / -2.62–-1.39] |
+| r3-1 | 15 workers | 0.92 / 0.00–0.01 | 0.00 / 0.35–0.45 / -0.13–-0.04 [0.30–0.43 / -0.19–-0.07] | 0.00 / 4.43–4.84 / -0.54–-0.19 [4.22–4.73 / -0.78–-0.30] | 0.00 / 20.71–22.36 / -2.19–-0.78 [19.88–21.91 / -3.15–-1.24] |
+| r3-8 | reference | 0.61 / 0.03–0.06 [0.02–0.05] | 1.00 / -0.86–-0.84 / 0.90–0.91 [-0.86–-0.85 / 0.88–0.90] | 0.00 / -0.88–-0.85 / -0.05–-0.02 [-0.90–-0.86 / -0.07–-0.04] | 0.00 / -0.53–-0.39 / -0.22–-0.10 [-0.61–-0.45 / -0.32–-0.17] |
+| r3-8 | 15 workers | 0.61 / 0.00–0.01 | 1.00 / -0.36–-0.34 / 0.54–0.56 [-0.37–-0.35 / 0.54–0.55] | 0.00 / -0.32–-0.26 / -0.06–-0.02 [-0.34–-0.28 / -0.09–-0.03] | 0.00 / 1.83–2.04 / -0.28–-0.09 [1.72–1.98 / -0.40–-0.15] |
+| r3-32 | reference | 0.30 / 0.03–0.05 [0.02–0.05] | 1.00 / -0.83–-0.82 / 6.25–6.26 [-0.84–-0.82 / 6.24–6.25] | 0.99 / -0.83–-0.82 / 0.88–0.89 [-0.84–-0.83 / 0.87–0.88] | 0.00 / -0.86–-0.83 / -0.05–-0.02 [-0.88–-0.84 / -0.07–-0.04] |
+| r3-32 | 15 workers | 0.28 / 0.00–0.01 | 1.00 / -0.26–-0.25 / 3.60–3.62 [-0.27–-0.25 / 3.60–3.61] | 0.99 / -0.27–-0.25 / 0.51–0.53 [-0.27–-0.26 / 0.51–0.52] | 0.00 / -0.02–0.03 / -0.06–-0.02 [-0.05–0.02 / -0.09–-0.03] |
+| soak | reference | 1.00 / 0.38–0.71 [0.17–0.35] | 0.17 / 594.60–699.69 / 3.39–3.53 [713.69–766.78 / 4.27–6.50] | 0.21 / 273.67–567.80 / 1.79–2.19 [605.83–755.35 / 4.10–9.90] | 0.15 / 786.89–1656.85 / -0.00–1.09 [1766.04–2210.86 / 6.07–21.29] |
+| soak | 15 workers | 1.00 / 0.32–0.79 [0.14–0.39] | 0.13 / 427.10–542.02 / 2.82–2.95 [528.15–584.30 / 3.45–5.66] | 0.18 / 181.22–565.48 / 1.55–1.99 [515.73–706.32 / 3.44–9.87] | 0.15 / 685.34–1924.46 / -0.18–1.11 [1760.27–2378.01 / 5.23–23.53] |
 
 **What the counts say** (`crates/mt-conformance/benches/RESULTS.md`, "Zoning's counts", has every
 table, the terms of each break-even and the soak's runs):
 
 - *Stage I*: on every counted sample with a collection that would be minor, the image's share s_I
-  (0.84 to 1.00 on rung 11; 0.08, 0.02 and 0.01 on rung 10) lies above s_I\* (0.13 to 0.64 on rung
-  11; 0.003 to 0.019 on rung 10). The barrier's time dominates s_I\* (S at the reference executor:
-  188 MiB of its 250, its pool overflows 62 MiB, the records' slots 0.007 MiB); the records of stage
-  I overflow a worker's pool of four only in S (1 to 5 intervals) and T4 (1 of 2 or 3).
-- *Stage T against today*: q\* lies above 1 on every rung-11 program and N_Y (2.8 to 26 720), since
-  today copies the image at every collection; on rung 10, where an Array that survives once survives
-  twice (q 0.97 to 1.00), q\* is 0.21 to 0.71 at the reference executor's 128 and 512 MiB, −1.3 at
-  its 1 GiB (no collection in today's loop) and 2.6 to 6.7 at 15 workers.
-- *Stage T against stage I*: q lies below q\*_I wherever something survives twice on rung 11 (F at
-  64M the closest: q 0.34 against 0.41–0.46), and q = q\*_I = 0.00 where nothing does (T1 at 16M and
-  64M, T5 and F1 at 16M, T2 and T3 at 64M); on rung 10 q\*_I is 10 to 2 221 (stage I copies the
-  retained heap at every minor collection).
+  (0.84 to 1.00 on rung 11; 0.08, 0.02 and 0.01 on rung 10) lies above s_I\* (0.28 to 0.95 [0.13 to
+  0.64] on rung 11, the closest T4 at the reference executor, s_I 0.99 against 0.94–0.95; 0.005 to
+  0.021 [0.003 to 0.019] on rung 10). The barrier's time dominates s_I\* (S at the reference
+  executor, L0: 347 MiB of its 409 [188 of 250], its pool overflows 62 MiB, the records' slots
+  0.007 MiB); the records of stage I overflow a worker's pool of four only in S (1 to 5 intervals)
+  and T4 (1 of 2 or 3).
+- *Stage T against today*: q\* lies above 1 on every rung-11 program and N_Y (1.9 to 18 612 [2.8
+  to 26 720]), since today copies the image at every collection; on rung 10, where an Array that
+  survives once survives twice (q 0.97 to 1.00), q\* is 0.26 to 0.81 [0.21 to 0.71] at the reference
+  executor's 128 and 512 MiB, −1.2 [−1.3] at its 1 GiB (no collection in today's loop) and 2.7 to
+  6.8 [2.6 to 6.7] at 15 workers.
+- *Stage T against stage I*: at the arm64 costs q lies below q\*_I on S, T2, T4 and F at every N_Y
+  (F at 64M the closest: q 0.34 against 0.38–0.41 [0.41–0.46]) and on F1 at 4M; within q\*_I's
+  spread for T1 and T5 at 4M (q 0.07 against 0.03–0.11; 0.02 and 0.05 against 0.00–0.07), at or
+  above it for T3 at 4M (q 0.16 against 0.12–0.16) and above it for T3 at 16M (q 0.03 and 0.04
+  against −0.26 to −0.00 [2.3 to 5.8]); at the x86-64 costs q lay below q\*_I wherever something
+  survives twice. q = q\*_I = 0.00 where nothing does (T1 at 16M and 64M, T5 and F1 at 16M, T2 and
+  T3 at 64M); on rung 10 q\*_I is 11 to 2 221 [10 to 2 221] (stage I copies the retained heap at
+  every minor collection).
 - *The pool of four on rung 10 and rung 3*: a holder over 256 slots updated slot by slot (a page of
   1 000 slots; the window of 1 008 to 32 264) takes a two-word record a store, past what four
   buffers of 1 024 words hold in every interval at every N_Y and at today's spacing, so stage T's
@@ -1398,7 +1405,8 @@ table, the terms of each break-even and the soak's runs):
   1.00 and 1.07 MiB in S at 4M only; old weak objects and ephemerons with a young referent in S
   only (at most two and one at a collection, stage T's); floating garbage at most 5.9 MiB on F,
   1.23 on S, 8.0 on rung 3's 8 MiB window at 15 workers and 64M.
-- *The soak*: s_I 1.00 against 0.14–0.39, q 0.13–0.21 against q\*_I 3.4–23.5; it served 1 087 to
+- *The soak*: s_I 1.00 against 0.32–0.79 [0.14–0.39], q 0.13–0.21 against q\*_I −0.18–3.53
+  [3.4–23.5], whose spread over R's two ends includes q at 64M; it served 1 087 to
   3 133 requests a run in ten minutes under the census build, against 17 287 and 17 538 under the
   gc-log build.
 
@@ -1437,3 +1445,125 @@ table, the terms of each break-even and the soak's runs):
 - *The census's rustdoc under `gc-census`* fails on an intra-doc link of WS-P8.1a's
   (`versioned_load` names the private `load`); no gate builds that documentation, and it is left as
   it is.
+
+## Implementation notes of slice WS-Z2 (ADR-033 D.3, 2026-11-18)
+
+**Built:** parts z and s of `spikes/gc-barrier` (`src/zone.rs`, `analyse_z.py`), in part A's form:
+tight loops, `black_box`, every state of a form the same machine code, layouts L0 and L1, medians of
+five runs, each binary from a `git archive` with its SHA-256. The site of B: the store, B.3's
+filter, B.4's out-of-line path through the thread-local (one word, or two for a holder of more than
+256 slots; the one-entry filter; the hand-in to the heap's lock-free stack and the slot's pool of
+four); the filter's two orders and one comparison; without the one-entry filter; the context in a
+register (B.7); a conditional card mark (512-byte cards), a checked one and an unconditional one;
+the combined site (B.6); the hand-in alone; k threads storing into neighbouring holders. Nothing of
+it ships. Read on the release machine (hold H1, 2026-11-18 06:52 to 06:56, its quiet start found
+after 6.5 h of waiting) and on the owner's Windows machine (x86-64, two jobs of the integrator's,
+2026-11-18 00:21 and 00:32, every run unmarked at 1 %); the first also read WS-P8.3's parts A and B,
+never read on x86-64 before. The rows are in the spike's `RESULTS.md` sections 12 and 13, the costs
+D.1 reads in its `zcosts.tsv` (a row per cost, machine and layout, with the range of the runs).
+
+**The costs D.1 reads** (ns; a store's against the loop without a barrier, a record's over the store
+the filter lets pass, its hand-in amortised in it; medians of five runs):
+
+| Cost (ADR-033 D.1's terms) | arm64 L0 | arm64 L1 | x86-64 L0 | x86-64 L1 | unit |
+|---|---:|---:|---:|---:|---|
+| the loop's own store, no barrier (for scale) | 0.341 | 0.342 | 0.457 | 0.457 | ns/store |
+| a store through the site, the value not young | +0.317 | +0.326 | +0.130 | +0.131 | ns/store |
+| a store through the site, a young value into a young holder | +0.316 | +0.318 | +0.289 | +0.201 | ns/store |
+| a store through the site, recorded (one word, hand-in amortised) | +1.627 | +1.844 | +1.293 | +1.322 | ns/store |
+| a record: recorded less holder young | +1.316 | +1.522 | +1.004 | +1.121 | ns/record |
+| a record of two words (holder of more than 256 slots) | +1.548 | +1.759 | +2.448 | +2.373 | ns/record |
+| a record less its amortised hand-in (1/1 023) | +1.312 | +1.518 | +0.999 | +1.116 | ns/record |
+| a hand-in (batch p50 / 64) | 3.906 | 3.906 | 5.477 | 5.477 | ns/hand-in |
+| the thread-local's lookup: through it less context in a register | +0.107 | +0.283 | -0.015 | +0.010 | ns/record |
+| repeated stores into one old slot, one-entry filter (a store) | +1.568 | +1.783 | +0.951 | +1.041 | ns/store |
+| the same without the filter, each appends (a record) | +1.502 | +1.291 | +0.908 | +0.978 | ns/record |
+| the marking flag's test alone, clear | +0.144 | +0.019 | +0.045 | +0.044 | ns/store |
+| the combined site, flag clear, holder young | +0.350 | +0.349 | +0.255 | +0.471 | ns/store |
+| the combined site, recorded | +1.856 | +1.853 | +1.446 | +1.514 | ns/store |
+| conditional card mark, a card stored | +0.328 | +0.332 | +0.268 | +0.266 | ns/store |
+| checked card mark | +0.400 | +0.396 | +0.274 | +0.273 | ns/store |
+| unconditional card mark | +0.087 | +0.083 | +0.106 | +0.101 | ns/store |
+
+**Answered here.**
+
+- *B.3, "which instruction sequence prices lowest"*: on the release machine the two tests compile to
+  one branch (`ccmp`) in either order and price alike, +0.32 ns a store in both states that return
+  inline; the predicate as one comparison (`value zone < holder zone`, exact while offsets stay
+  below four strides, A.2) +0.29. On x86-64 they compile to two branches, the value's test first in
+  either order (the compiler's choice): +0.13 when the value is not young, +0.20 to +0.29 when the
+  holder is young (the layouts swap the two orders' figures on identical code); the one comparison
+  +0.255 in both states. So on the release machine the one comparison prices lowest by 0.03 ns; on
+  x86-64 the two-branch form does for a value that is not young, and neither clearly for a young
+  holder.
+- *Question 14 and B.4, the record with the thread-local's lookup*: a store that records costs +1.63
+  (L0) and +1.84 (L1) ns on the release machine and +1.29 and +1.32 on x86-64; over the store the
+  filter lets pass, a record +1.32 and +1.52, and +1.00 and +1.12. The thread-local's lookup, the
+  record through it less the same record with the context passed in a register (B.7), is +0.11 and
+  +0.28 ns on the release machine, a call through macOS's thread-local descriptor, and nothing
+  measurable on x86-64 (−0.015 and +0.010), three loads. A two-word record costs +0.23 ns more than
+  a one-word one on the release machine; on x86-64 the B.4 lane reads +1.45 more but its twins
+  +0.25, the scatter of a placement effect whose cause is not established. A hand-in costs 3.9 ns
+  and 5.5 ns alone, into an uncontended stack. The one-entry filter's compare is within the layouts'
+  reach on a miss; on repeated stores into one old slot it saves the appends (x86-64: 0.24 ns a
+  store; on the release machine the layouts disagree, −0.25 and +0.17).
+- *D.3, card bytes against per-worker records when cores share lines*: card bytes cost as their
+  lines are shared. On x86-64 the conditional and unconditional marks rise from +0.26 and +0.12 ns a
+  store at one thread to +3.3 at 8 threads, +7 at 15, +16 at 32 and +22 at 63; on the release
+  machine to +0.7 and +0.8 at 4 threads on one cluster's cores, +0.3 to +0.4 at 8 and 15 over both
+  clusters. A checked mark, which stores a card once, stays at +0.3 to +2.6 (x86-64) and +0.4 (the
+  release machine). Per-worker records share no line but the heap's one stack of full buffers: with
+  a stack of each thread's own (`g-rec-own`) a store that records reads +1.2 to +2.2 ns at 1 to 63
+  threads on x86-64 and +1.6 to +2.1 at 1 to 15 on the release machine; B.4's one stack adds +0.36
+  to +0.49 at 15 threads on both machines and +8 and +27 at 32 and 63 on x86-64, where every store
+  records and the threads fill their buffers in lockstep, so that their hand-ins meet at the stack's
+  head. That is a reading of the spike's shape; any change to B.4 is this record's and the owner's.
+
+**Departures and choices.**
+
+1. *The holder's offset* is computed from the holder's address, one `sub` the real accessor, which
+   holds `off` already (B.2), does not pay; the value's is the contract's.
+2. *A stand-in for the stop's drain*: the record lanes run millions of records, so a slot whose pool
+   is empty takes back the buffers it handed in, without popping the stack: the stack sees only the
+   mutators' pushes, as between two stops. The hand-in alone is read in batches of 64 from a pool of
+   64, the drain between batches untimed.
+3. *Beside D.3*: a checked card mark (`ck`: the card loaded, stored only when clean, the usual
+   answer to shared card lines), records with a stack of each thread's own (`g-rec-own`, added after
+   the first x86-64 job to test whether the heap's one stack explained the records' cost at 32 and
+   63 threads; the integrator ran a second job for it), k = 4 and 15 on x86-64 and k = 8 on the
+   release machine beside D.3's, so that both machines share k.
+4. *The spike's Windows build*: the repository's `.cargo/config.toml` sets `rustflags` for the
+   Windows targets, which take precedence over the spike's `[build]` table, so its loop-unrolling
+   setting was dropped on Windows; the spike's config now repeats it in both Windows targets' tables
+   (cargo joins the arrays). Three lints of WS-P8.3's measured code are allowed rather than the code
+   changed, so that `cargo clippy -D warnings` passes for macOS and both Windows targets.
+5. *x86-64's clock* is the time-stamp counter between `lfence`s, its unit calibrated as on arm64; on
+   the owner's Windows machine its value moves in steps of 32 ticks (10.0 ns), which sets the
+   resolution of a single reading there. Windows reports the core number
+   (`GetCurrentProcessorNumber`).
+6. *L1 on x86-64* is `-C metadata=placement-1`, checked to move the store loops within their 4 KiB
+   page in the linker's map files of twin builds with `/MAP` (11 of 11, both jobs); on the release
+   machine with `nm` (11 of 11 within their 16 KiB page).
+
+**Findings.**
+
+- *The quiet start on the release machine* took 6.5 h: the owner's system processes and the other
+  slices' work kept the Mac above 5 % from 00:21 to 06:52, through three starts of the driver (the
+  first stopped by the slice in its wait to rebuild for `g-rec-own`, the second ended by its
+  wrapper's own two-hour limit, the third with the integrator's leave until 07:00). WS-Z1 paused its
+  runs for it. Every try of the hold was marked by its reading after it (5.9 to 9.9 %), none by the
+  one before, as in WS-P8.3's hold: reported, not cleared.
+- *B.10's derived inline cost* (+0.13 to +0.17 ns a store, two tests at most, from WS-P8.3's
+  single-test forms) reads +0.32 on the release machine for the two tests with the holder's offset
+  and +0.13 to +0.29 on x86-64; a record +1.3 to +1.5 and +1.0 to +1.1 ns over the passed store, not
+  B.10's 2.0 (WS-P8.3's batch figure of another record).
+- *WS-Z1's break-evens* now carry the release machine's costs, the x86-64 ones beside them
+  (`crates/mt-conformance/benches/RESULTS.md`, "Zoning's counts", and WS-Z1's notes above; a commit
+  of its own, at the integrator's word). At those costs s_I\* is 0.28 to 0.95 on rung 11 (0.13 to
+  0.64 at x86-64's), T4 at the reference executor the closest to its s_I (0.94–0.95 against 0.99).
+- *x86-64's single readings* resolve 10.0 ns: the owner's Windows machine's time-stamp counter moves
+  in steps of 32 ticks of 0.313 ns.
+- *WS-P8.3's parts A and B on x86-64* (the spike's `RESULTS.md` section 13): the cheap tests cost
+  about what they cost on arm64 (ADR-030 J.3's figures K +0.101 and H +0.102 ns a store against
+  arm64's +0.155 and +0.167), the recorded states a third of arm64's, a fence or a compare-and-swap
+  +3.2 to +3.4 ns.

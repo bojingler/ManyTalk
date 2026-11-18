@@ -1,0 +1,265 @@
+machine	layout	cost	ns	unit	range_over_runs	derivation
+arm64	L0	store.baseline	0.341	ns/store		none: the loop's own cost
+arm64	L0	site.value_not_young	0.317	ns/store	+0.305..+0.329	g-old - none
+arm64	L0	site.holder_young	0.316	ns/store	+0.312..+0.319	g-yh - none
+arm64	L0	site.recorded	1.627	ns/store	+1.601..+1.636	g-rec - none
+arm64	L0	site.recorded_two_words	1.860	ns/store	+1.832..+1.872	g-rec2 - none
+arm64	L0	site.repeat_filtered	1.568	ns/store	+1.529..+1.588	g-rep - none
+arm64	L0	site.holder_first.value_not_young	0.320	ns/store	+0.317..+0.324	gh-old - none
+arm64	L0	site.holder_first.holder_young	0.327	ns/store	+0.317..+0.337	gh-yh - none
+arm64	L0	site.holder_first.recorded	1.629	ns/store	+1.606..+1.639	gh-rec - none
+arm64	L0	site.one_compare.value_not_young	0.287	ns/store	+0.277..+0.288	g1-old - none
+arm64	L0	site.one_compare.holder_young	0.291	ns/store	+0.288..+0.296	g1-yh - none
+arm64	L0	site.one_compare.recorded	1.629	ns/store	+1.604..+1.638	g1-rec - none
+arm64	L0	combined.value_not_young	0.350	ns/store	+0.347..+0.353	gf-old - none
+arm64	L0	combined.holder_young	0.350	ns/store	+0.342..+0.353	gf-yh - none
+arm64	L0	combined.recorded	1.856	ns/store	+1.818..+1.870	gf-rec - none
+arm64	L0	flag_test_alone	0.144	ns/store	+0.143..+0.146	f-off - none
+arm64	L0	card.conditional.value_not_young	0.303	ns/store	+0.295..+0.319	cc-old - none
+arm64	L0	card.conditional.holder_young	0.317	ns/store	+0.302..+0.320	cc-yh - none
+arm64	L0	card.conditional.marked	0.328	ns/store	+0.325..+0.335	cc-mark - none
+arm64	L0	card.checked.marked	0.400	ns/store	+0.394..+0.401	ck-mark - none
+arm64	L0	card.unconditional	0.087	ns/store	+0.085..+0.088	cu - none
+arm64	L0	record	1.316	ns/record	+1.288..+1.320	g-rec - g-yh (hand-in amortised, 1/1023)
+arm64	L0	record.two_words	1.548	ns/record	+1.519..+1.555	g-rec2 - g-yh (hand-in amortised, 1/512)
+arm64	L0	record.no_one_entry_filter	1.507	ns/record	+1.468..+1.520	gn-rec - g-yh
+arm64	L0	record.repeat_no_filter	1.502	ns/record	+1.463..+1.513	gn-rep - g-yh
+arm64	L0	record.repeat_filter_hit	1.256	ns/store	+1.217..+1.269	g-rep - g-yh
+arm64	L0	thread_local_lookup	0.107	ns/record	+0.103..+0.114	g-rec - gr-rec
+arm64	L0	record.context_in_register	1.203	ns/record	+1.184..+1.213	gr-rec - g-yh
+arm64	L0	handin	3.906	ns/hand-in		z.handin.k64 p50 / 64
+arm64	L0	handin.mean	3.883	ns/hand-in		z.handin.k64 mean / 64
+arm64	L0	record.without_handin	1.312	ns/record		record - handin / 1023
+arm64	L0	share.k1.none	0.353	ns/store		median thread; slowest 0.353; vs none at k +0.000
+arm64	L0	share.k1.g-rec	1.979	ns/store		median thread; slowest 1.979; vs none at k +1.627
+arm64	L0	share.k1.g-rec-own	1.970	ns/store		median thread; slowest 1.970; vs none at k +1.618
+arm64	L0	share.k1.cc-mark	0.699	ns/store		median thread; slowest 0.699; vs none at k +0.347
+arm64	L0	share.k1.ck-mark	0.737	ns/store		median thread; slowest 0.737; vs none at k +0.385
+arm64	L0	share.k1.cu	0.435	ns/store		median thread; slowest 0.435; vs none at k +0.083
+arm64	L0	share.k1.shared_stack	0.012	ns/store	-0.001..+0.079	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+arm64	L0	share.k4.none	0.362	ns/store		median thread; slowest 0.363; vs none at k +0.000
+arm64	L0	share.k4.g-rec	2.125	ns/store		median thread; slowest 2.131; vs none at k +1.763
+arm64	L0	share.k4.g-rec-own	2.070	ns/store		median thread; slowest 2.088; vs none at k +1.708
+arm64	L0	share.k4.cc-mark	1.051	ns/store		median thread; slowest 1.105; vs none at k +0.689
+arm64	L0	share.k4.ck-mark	0.769	ns/store		median thread; slowest 0.793; vs none at k +0.407
+arm64	L0	share.k4.cu	1.137	ns/store		median thread; slowest 1.176; vs none at k +0.776
+arm64	L0	share.k4.shared_stack	0.054	ns/store	+0.051..+0.056	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+arm64	L0	share.k8.none	0.361	ns/store		median thread; slowest 0.363; vs none at k +0.000
+arm64	L0	share.k8.g-rec	2.255	ns/store		median thread; slowest 2.359; vs none at k +1.893
+arm64	L0	share.k8.g-rec-own	2.092	ns/store		median thread; slowest 2.229; vs none at k +1.731
+arm64	L0	share.k8.cc-mark	0.768	ns/store		median thread; slowest 0.798; vs none at k +0.407
+arm64	L0	share.k8.ck-mark	0.767	ns/store		median thread; slowest 0.800; vs none at k +0.406
+arm64	L0	share.k8.cu	0.730	ns/store		median thread; slowest 0.855; vs none at k +0.369
+arm64	L0	share.k8.shared_stack	0.162	ns/store	+0.091..+0.258	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+arm64	L0	share.k15.none	0.362	ns/store		median thread; slowest 1.216; vs none at k +0.000
+arm64	L0	share.k15.g-rec	2.716	ns/store		median thread; slowest 5.704; vs none at k +2.354
+arm64	L0	share.k15.g-rec-own	2.222	ns/store		median thread; slowest 5.455; vs none at k +1.860
+arm64	L0	share.k15.cc-mark	0.761	ns/store		median thread; slowest 2.422; vs none at k +0.399
+arm64	L0	share.k15.ck-mark	0.778	ns/store		median thread; slowest 2.588; vs none at k +0.416
+arm64	L0	share.k15.cu	0.634	ns/store		median thread; slowest 1.874; vs none at k +0.272
+arm64	L0	share.k15.shared_stack	0.489	ns/store	+0.342..+0.538	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+arm64	L1	store.baseline	0.342	ns/store		none: the loop's own cost
+arm64	L1	site.value_not_young	0.326	ns/store	+0.319..+0.332	g-old - none
+arm64	L1	site.holder_young	0.318	ns/store	+0.308..+0.322	g-yh - none
+arm64	L1	site.recorded	1.844	ns/store	+1.817..+1.859	g-rec - none
+arm64	L1	site.recorded_two_words	2.076	ns/store	+2.048..+2.091	g-rec2 - none
+arm64	L1	site.repeat_filtered	1.783	ns/store	+1.753..+1.804	g-rep - none
+arm64	L1	site.holder_first.value_not_young	0.319	ns/store	+0.305..+0.322	gh-old - none
+arm64	L1	site.holder_first.holder_young	0.320	ns/store	+0.318..+0.332	gh-yh - none
+arm64	L1	site.holder_first.recorded	1.847	ns/store	+1.817..+1.857	gh-rec - none
+arm64	L1	site.one_compare.value_not_young	0.285	ns/store	+0.273..+0.288	g1-old - none
+arm64	L1	site.one_compare.holder_young	0.289	ns/store	+0.286..+0.292	g1-yh - none
+arm64	L1	site.one_compare.recorded	1.627	ns/store	+1.611..+1.635	g1-rec - none
+arm64	L1	combined.value_not_young	0.345	ns/store	+0.341..+0.353	gf-old - none
+arm64	L1	combined.holder_young	0.349	ns/store	+0.342..+0.350	gf-yh - none
+arm64	L1	combined.recorded	1.853	ns/store	+1.831..+1.869	gf-rec - none
+arm64	L1	flag_test_alone	0.019	ns/store	+0.015..+0.021	f-off - none
+arm64	L1	card.conditional.value_not_young	0.303	ns/store	+0.293..+0.310	cc-old - none
+arm64	L1	card.conditional.holder_young	0.313	ns/store	+0.309..+0.321	cc-yh - none
+arm64	L1	card.conditional.marked	0.332	ns/store	+0.328..+0.334	cc-mark - none
+arm64	L1	card.checked.marked	0.396	ns/store	+0.395..+0.399	ck-mark - none
+arm64	L1	card.unconditional	0.083	ns/store	+0.082..+0.086	cu - none
+arm64	L1	record	1.522	ns/record	+1.499..+1.537	g-rec - g-yh (hand-in amortised, 1/1023)
+arm64	L1	record.two_words	1.759	ns/record	+1.731..+1.770	g-rec2 - g-yh (hand-in amortised, 1/512)
+arm64	L1	record.no_one_entry_filter	1.296	ns/record	+1.292..+1.508	gn-rec - g-yh
+arm64	L1	record.repeat_no_filter	1.291	ns/record	+1.281..+1.496	gn-rep - g-yh
+arm64	L1	record.repeat_filter_hit	1.464	ns/store	+1.435..+1.483	g-rep - g-yh
+arm64	L1	thread_local_lookup	0.283	ns/record	+0.277..+0.299	g-rec - gr-rec
+arm64	L1	record.context_in_register	1.245	ns/record	+1.219..+1.248	gr-rec - g-yh
+arm64	L1	handin	3.906	ns/hand-in		z.handin.k64 p50 / 64
+arm64	L1	handin.mean	3.803	ns/hand-in		z.handin.k64 mean / 64
+arm64	L1	record.without_handin	1.518	ns/record		record - handin / 1023
+arm64	L1	share.k1.none	0.351	ns/store		median thread; slowest 0.351; vs none at k +0.000
+arm64	L1	share.k1.g-rec	2.216	ns/store		median thread; slowest 2.216; vs none at k +1.865
+arm64	L1	share.k1.g-rec-own	2.191	ns/store		median thread; slowest 2.191; vs none at k +1.842
+arm64	L1	share.k1.cc-mark	0.699	ns/store		median thread; slowest 0.699; vs none at k +0.348
+arm64	L1	share.k1.ck-mark	0.733	ns/store		median thread; slowest 0.733; vs none at k +0.382
+arm64	L1	share.k1.cu	0.434	ns/store		median thread; slowest 0.434; vs none at k +0.084
+arm64	L1	share.k1.shared_stack	0.025	ns/store	+0.001..+0.050	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+arm64	L1	share.k4.none	0.362	ns/store		median thread; slowest 0.364; vs none at k +0.000
+arm64	L1	share.k4.g-rec	2.389	ns/store		median thread; slowest 2.427; vs none at k +2.027
+arm64	L1	share.k4.g-rec-own	2.326	ns/store		median thread; slowest 2.377; vs none at k +1.964
+arm64	L1	share.k4.cc-mark	1.046	ns/store		median thread; slowest 1.097; vs none at k +0.684
+arm64	L1	share.k4.ck-mark	0.769	ns/store		median thread; slowest 0.797; vs none at k +0.407
+arm64	L1	share.k4.cu	1.119	ns/store		median thread; slowest 1.142; vs none at k +0.757
+arm64	L1	share.k4.shared_stack	0.063	ns/store	+0.045..+0.068	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+arm64	L1	share.k8.none	0.362	ns/store		median thread; slowest 0.363; vs none at k +0.000
+arm64	L1	share.k8.g-rec	2.509	ns/store		median thread; slowest 2.530; vs none at k +2.147
+arm64	L1	share.k8.g-rec-own	2.438	ns/store		median thread; slowest 2.465; vs none at k +2.077
+arm64	L1	share.k8.cc-mark	0.770	ns/store		median thread; slowest 0.837; vs none at k +0.409
+arm64	L1	share.k8.ck-mark	0.767	ns/store		median thread; slowest 0.799; vs none at k +0.405
+arm64	L1	share.k8.cu	0.717	ns/store		median thread; slowest 0.941; vs none at k +0.355
+arm64	L1	share.k8.shared_stack	0.170	ns/store	+0.044..+0.187	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+arm64	L1	share.k15.none	0.362	ns/store		median thread; slowest 1.209; vs none at k +0.000
+arm64	L1	share.k15.g-rec	2.775	ns/store		median thread; slowest 5.629; vs none at k +2.413
+arm64	L1	share.k15.g-rec-own	2.449	ns/store		median thread; slowest 5.434; vs none at k +2.087
+arm64	L1	share.k15.cc-mark	0.761	ns/store		median thread; slowest 2.422; vs none at k +0.399
+arm64	L1	share.k15.ck-mark	0.780	ns/store		median thread; slowest 2.588; vs none at k +0.418
+arm64	L1	share.k15.cu	0.638	ns/store		median thread; slowest 1.873; vs none at k +0.276
+arm64	L1	share.k15.shared_stack	0.356	ns/store	+0.260..+0.397	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L0	store.baseline	0.457	ns/store		none: the loop's own cost
+x86-64	L0	site.value_not_young	0.130	ns/store	+0.121..+0.133	g-old - none
+x86-64	L0	site.holder_young	0.289	ns/store	+0.280..+0.290	g-yh - none
+x86-64	L0	site.recorded	1.293	ns/store	+1.288..+1.295	g-rec - none
+x86-64	L0	site.recorded_two_words	2.737	ns/store	+2.444..+2.742	g-rec2 - none
+x86-64	L0	site.repeat_filtered	0.951	ns/store	+0.942..+0.968	g-rep - none
+x86-64	L0	site.holder_first.value_not_young	0.126	ns/store	+0.115..+0.127	gh-old - none
+x86-64	L0	site.holder_first.holder_young	0.200	ns/store	+0.196..+0.205	gh-yh - none
+x86-64	L0	site.holder_first.recorded	1.385	ns/store	+1.299..+1.465	gh-rec - none
+x86-64	L0	site.one_compare.value_not_young	0.255	ns/store	+0.238..+0.258	g1-old - none
+x86-64	L0	site.one_compare.holder_young	0.255	ns/store	+0.242..+0.258	g1-yh - none
+x86-64	L0	site.one_compare.recorded	2.352	ns/store	+2.350..+2.358	g1-rec - none
+x86-64	L0	combined.value_not_young	0.184	ns/store	+0.172..+0.191	gf-old - none
+x86-64	L0	combined.holder_young	0.255	ns/store	+0.248..+0.262	gf-yh - none
+x86-64	L0	combined.recorded	1.446	ns/store	+1.402..+1.481	gf-rec - none
+x86-64	L0	flag_test_alone	0.045	ns/store	+0.033..+0.049	f-off - none
+x86-64	L0	card.conditional.value_not_young	0.142	ns/store	+0.139..+0.278	cc-old - none
+x86-64	L0	card.conditional.holder_young	0.187	ns/store	+0.186..+0.466	cc-yh - none
+x86-64	L0	card.conditional.marked	0.268	ns/store	+0.262..+0.445	cc-mark - none
+x86-64	L0	card.checked.marked	0.274	ns/store	+0.263..+0.274	ck-mark - none
+x86-64	L0	card.unconditional	0.106	ns/store	+0.099..+0.113	cu - none
+x86-64	L0	record	1.004	ns/record	+0.998..+1.008	g-rec - g-yh (hand-in amortised, 1/1023)
+x86-64	L0	record.two_words	2.448	ns/record	+2.164..+2.452	g-rec2 - g-yh (hand-in amortised, 1/512)
+x86-64	L0	record.no_one_entry_filter	0.950	ns/record	+0.945..+0.994	gn-rec - g-yh
+x86-64	L0	record.repeat_no_filter	0.908	ns/record	+0.885..+0.967	gn-rep - g-yh
+x86-64	L0	record.repeat_filter_hit	0.662	ns/store	+0.659..+0.679	g-rep - g-yh
+x86-64	L0	thread_local_lookup	-0.015	ns/record	-0.036..-0.004	g-rec - gr-rec
+x86-64	L0	record.context_in_register	1.020	ns/record	+1.007..+1.042	gr-rec - g-yh
+x86-64	L0	handin	5.477	ns/hand-in		z.handin.k64 p50 / 64
+x86-64	L0	handin.mean	5.447	ns/hand-in		z.handin.k64 mean / 64
+x86-64	L0	record.without_handin	0.999	ns/record		record - handin / 1023
+x86-64	L0	share.k1.none	0.436	ns/store		median thread; slowest 0.436; vs none at k +0.000
+x86-64	L0	share.k1.g-rec	1.656	ns/store		median thread; slowest 1.656; vs none at k +1.220
+x86-64	L0	share.k1.g-rec-own	1.660	ns/store		median thread; slowest 1.660; vs none at k +1.223
+x86-64	L0	share.k1.cc-mark	0.692	ns/store		median thread; slowest 0.692; vs none at k +0.255
+x86-64	L0	share.k1.ck-mark	0.700	ns/store		median thread; slowest 0.700; vs none at k +0.264
+x86-64	L0	share.k1.cu	0.556	ns/store		median thread; slowest 0.556; vs none at k +0.120
+x86-64	L0	share.k1.shared_stack	0.000	ns/store	-0.009..+0.008	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L0	share.k4.none	0.438	ns/store		median thread; slowest 0.444; vs none at k +0.000
+x86-64	L0	share.k4.g-rec	1.703	ns/store		median thread; slowest 1.713; vs none at k +1.265
+x86-64	L0	share.k4.g-rec-own	1.677	ns/store		median thread; slowest 1.691; vs none at k +1.238
+x86-64	L0	share.k4.cc-mark	1.454	ns/store		median thread; slowest 1.516; vs none at k +1.015
+x86-64	L0	share.k4.ck-mark	0.711	ns/store		median thread; slowest 0.746; vs none at k +0.272
+x86-64	L0	share.k4.cu	1.459	ns/store		median thread; slowest 1.492; vs none at k +1.021
+x86-64	L0	share.k4.shared_stack	0.027	ns/store	+0.009..+0.029	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L0	share.k8.none	0.442	ns/store		median thread; slowest 0.468; vs none at k +0.000
+x86-64	L0	share.k8.g-rec	1.871	ns/store		median thread; slowest 2.113; vs none at k +1.429
+x86-64	L0	share.k8.g-rec-own	1.699	ns/store		median thread; slowest 1.802; vs none at k +1.257
+x86-64	L0	share.k8.cc-mark	3.788	ns/store		median thread; slowest 3.873; vs none at k +3.346
+x86-64	L0	share.k8.ck-mark	0.996	ns/store		median thread; slowest 1.085; vs none at k +0.554
+x86-64	L0	share.k8.cu	3.651	ns/store		median thread; slowest 3.724; vs none at k +3.210
+x86-64	L0	share.k8.shared_stack	0.172	ns/store	+0.074..+0.215	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L0	share.k15.none	0.467	ns/store		median thread; slowest 0.477; vs none at k +0.000
+x86-64	L0	share.k15.g-rec	2.246	ns/store		median thread; slowest 2.594; vs none at k +1.782
+x86-64	L0	share.k15.g-rec-own	1.810	ns/store		median thread; slowest 2.104; vs none at k +1.346
+x86-64	L0	share.k15.cc-mark	7.200	ns/store		median thread; slowest 7.731; vs none at k +6.733
+x86-64	L0	share.k15.ck-mark	1.565	ns/store		median thread; slowest 1.759; vs none at k +1.100
+x86-64	L0	share.k15.cu	7.077	ns/store		median thread; slowest 7.500; vs none at k +6.601
+x86-64	L0	share.k15.shared_stack	0.436	ns/store	+0.150..+0.932	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L0	share.k32.none	0.510	ns/store		median thread; slowest 0.525; vs none at k +0.000
+x86-64	L0	share.k32.g-rec	10.167	ns/store		median thread; slowest 11.945; vs none at k +9.656
+x86-64	L0	share.k32.g-rec-own	2.141	ns/store		median thread; slowest 2.537; vs none at k +1.630
+x86-64	L0	share.k32.cc-mark	16.846	ns/store		median thread; slowest 17.593; vs none at k +16.336
+x86-64	L0	share.k32.ck-mark	2.030	ns/store		median thread; slowest 2.219; vs none at k +1.520
+x86-64	L0	share.k32.cu	16.645	ns/store		median thread; slowest 17.400; vs none at k +16.135
+x86-64	L0	share.k32.shared_stack	8.026	ns/store	+4.028..+9.517	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L0	share.k63.none	0.521	ns/store		median thread; slowest 0.984; vs none at k +0.000
+x86-64	L0	share.k63.g-rec	29.324	ns/store		median thread; slowest 35.031; vs none at k +28.802
+x86-64	L0	share.k63.g-rec-own	2.678	ns/store		median thread; slowest 4.958; vs none at k +2.156
+x86-64	L0	share.k63.cc-mark	22.387	ns/store		median thread; slowest 25.368; vs none at k +21.865
+x86-64	L0	share.k63.ck-mark	2.809	ns/store		median thread; slowest 3.451; vs none at k +2.287
+x86-64	L0	share.k63.cu	22.174	ns/store		median thread; slowest 25.241; vs none at k +21.653
+x86-64	L0	share.k63.shared_stack	26.579	ns/store	+11.093..+33.377	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L1	store.baseline	0.457	ns/store		none: the loop's own cost
+x86-64	L1	site.value_not_young	0.131	ns/store	+0.123..+0.142	g-old - none
+x86-64	L1	site.holder_young	0.201	ns/store	+0.188..+0.375	g-yh - none
+x86-64	L1	site.recorded	1.322	ns/store	+1.313..+1.354	g-rec - none
+x86-64	L1	site.recorded_two_words	2.727	ns/store	+1.814..+2.760	g-rec2 - none
+x86-64	L1	site.repeat_filtered	1.041	ns/store	+1.032..+1.048	g-rep - none
+x86-64	L1	site.holder_first.value_not_young	0.128	ns/store	+0.121..+0.130	gh-old - none
+x86-64	L1	site.holder_first.holder_young	0.289	ns/store	+0.281..+0.290	gh-yh - none
+x86-64	L1	site.holder_first.recorded	1.326	ns/store	+1.306..+1.383	gh-rec - none
+x86-64	L1	site.one_compare.value_not_young	0.255	ns/store	+0.250..+0.256	g1-old - none
+x86-64	L1	site.one_compare.holder_young	0.255	ns/store	+0.247..+0.262	g1-yh - none
+x86-64	L1	site.one_compare.recorded	2.345	ns/store	+2.341..+2.359	g1-rec - none
+x86-64	L1	combined.value_not_young	0.289	ns/store	+0.277..+0.296	gf-old - none
+x86-64	L1	combined.holder_young	0.471	ns/store	+0.462..+0.473	gf-yh - none
+x86-64	L1	combined.recorded	1.514	ns/store	+1.426..+1.793	gf-rec - none
+x86-64	L1	flag_test_alone	0.044	ns/store	+0.043..+0.051	f-off - none
+x86-64	L1	card.conditional.value_not_young	0.138	ns/store	+0.129..+0.139	cc-old - none
+x86-64	L1	card.conditional.holder_young	0.179	ns/store	+0.165..+0.179	cc-yh - none
+x86-64	L1	card.conditional.marked	0.266	ns/store	+0.259..+0.275	cc-mark - none
+x86-64	L1	card.checked.marked	0.273	ns/store	+0.270..+0.278	ck-mark - none
+x86-64	L1	card.unconditional	0.101	ns/store	+0.089..+0.102	cu - none
+x86-64	L1	record	1.121	ns/record	+0.946..+1.151	g-rec - g-yh (hand-in amortised, 1/1023)
+x86-64	L1	record.two_words	2.373	ns/record	+1.613..+2.556	g-rec2 - g-yh (hand-in amortised, 1/512)
+x86-64	L1	record.no_one_entry_filter	1.041	ns/record	+0.873..+1.044	gn-rec - g-yh
+x86-64	L1	record.repeat_no_filter	0.978	ns/record	+0.810..+0.987	gn-rep - g-yh
+x86-64	L1	record.repeat_filter_hit	0.843	ns/store	+0.662..+0.847	g-rep - g-yh
+x86-64	L1	thread_local_lookup	0.010	ns/record	-0.079..+0.056	g-rec - gr-rec
+x86-64	L1	record.context_in_register	1.106	ns/record	+0.936..+1.201	gr-rec - g-yh
+x86-64	L1	handin	5.477	ns/hand-in		z.handin.k64 p50 / 64
+x86-64	L1	handin.mean	5.470	ns/hand-in		z.handin.k64 mean / 64
+x86-64	L1	record.without_handin	1.116	ns/record		record - handin / 1023
+x86-64	L1	share.k1.none	0.436	ns/store		median thread; slowest 0.436; vs none at k +0.000
+x86-64	L1	share.k1.g-rec	1.657	ns/store		median thread; slowest 1.657; vs none at k +1.222
+x86-64	L1	share.k1.g-rec-own	1.657	ns/store		median thread; slowest 1.657; vs none at k +1.222
+x86-64	L1	share.k1.cc-mark	0.691	ns/store		median thread; slowest 0.691; vs none at k +0.255
+x86-64	L1	share.k1.ck-mark	0.700	ns/store		median thread; slowest 0.700; vs none at k +0.264
+x86-64	L1	share.k1.cu	0.534	ns/store		median thread; slowest 0.534; vs none at k +0.098
+x86-64	L1	share.k1.shared_stack	-0.002	ns/store	-0.222..+0.004	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L1	share.k4.none	0.439	ns/store		median thread; slowest 0.446; vs none at k +0.000
+x86-64	L1	share.k4.g-rec	1.703	ns/store		median thread; slowest 1.721; vs none at k +1.264
+x86-64	L1	share.k4.g-rec-own	1.677	ns/store		median thread; slowest 1.714; vs none at k +1.239
+x86-64	L1	share.k4.cc-mark	1.459	ns/store		median thread; slowest 1.540; vs none at k +1.020
+x86-64	L1	share.k4.ck-mark	0.705	ns/store		median thread; slowest 0.713; vs none at k +0.266
+x86-64	L1	share.k4.cu	1.466	ns/store		median thread; slowest 1.533; vs none at k +1.028
+x86-64	L1	share.k4.shared_stack	0.028	ns/store	+0.000..+0.034	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L1	share.k8.none	0.443	ns/store		median thread; slowest 0.467; vs none at k +0.000
+x86-64	L1	share.k8.g-rec	1.802	ns/store		median thread; slowest 2.115; vs none at k +1.359
+x86-64	L1	share.k8.g-rec-own	1.713	ns/store		median thread; slowest 2.000; vs none at k +1.272
+x86-64	L1	share.k8.cc-mark	3.778	ns/store		median thread; slowest 3.885; vs none at k +3.335
+x86-64	L1	share.k8.ck-mark	1.077	ns/store		median thread; slowest 1.150; vs none at k +0.635
+x86-64	L1	share.k8.cu	3.623	ns/store		median thread; slowest 3.724; vs none at k +3.181
+x86-64	L1	share.k8.shared_stack	0.105	ns/store	+0.046..+0.221	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L1	share.k15.none	0.472	ns/store		median thread; slowest 0.481; vs none at k +0.000
+x86-64	L1	share.k15.g-rec	2.335	ns/store		median thread; slowest 2.457; vs none at k +1.829
+x86-64	L1	share.k15.g-rec-own	1.806	ns/store		median thread; slowest 2.021; vs none at k +1.333
+x86-64	L1	share.k15.cc-mark	7.223	ns/store		median thread; slowest 7.910; vs none at k +6.757
+x86-64	L1	share.k15.ck-mark	1.272	ns/store		median thread; slowest 1.421; vs none at k +0.806
+x86-64	L1	share.k15.cu	7.052	ns/store		median thread; slowest 7.859; vs none at k +6.586
+x86-64	L1	share.k15.shared_stack	0.355	ns/store	+0.205..+0.553	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L1	share.k32.none	0.511	ns/store		median thread; slowest 0.525; vs none at k +0.000
+x86-64	L1	share.k32.g-rec	10.652	ns/store		median thread; slowest 12.437; vs none at k +10.141
+x86-64	L1	share.k32.g-rec-own	2.128	ns/store		median thread; slowest 2.502; vs none at k +1.617
+x86-64	L1	share.k32.cc-mark	8.726	ns/store		median thread; slowest 9.269; vs none at k +8.215
+x86-64	L1	share.k32.ck-mark	1.550	ns/store		median thread; slowest 2.362; vs none at k +1.039
+x86-64	L1	share.k32.cu	8.554	ns/store		median thread; slowest 9.117; vs none at k +8.042
+x86-64	L1	share.k32.shared_stack	8.496	ns/store	+3.909..+9.161	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread
+x86-64	L1	share.k63.none	0.522	ns/store		median thread; slowest 0.981; vs none at k +0.000
+x86-64	L1	share.k63.g-rec	28.581	ns/store		median thread; slowest 33.974; vs none at k +28.059
+x86-64	L1	share.k63.g-rec-own	2.548	ns/store		median thread; slowest 4.716; vs none at k +2.026
+x86-64	L1	share.k63.cc-mark	23.501	ns/store		median thread; slowest 27.631; vs none at k +22.978
+x86-64	L1	share.k63.ck-mark	3.075	ns/store		median thread; slowest 4.029; vs none at k +2.553
+x86-64	L1	share.k63.cu	23.550	ns/store		median thread; slowest 27.636; vs none at k +23.027
+x86-64	L1	share.k63.shared_stack	25.979	ns/store	+24.237..+34.365	g-rec - g-rec-own at k: one stack of full buffers for the heap against one a thread

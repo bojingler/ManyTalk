@@ -34,6 +34,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   The measuring build `gc-log` records each collection's method and a compaction's words moved,
   dense prefix, longest chain of waits, threads and phases; the measuring build `compact-budget`
   adds `--gc-compact budget` (B.3), C′ from the start, for the readings that decide it.
+- The barrier spike's rows for zoning (ADR-033 D.3, slice WS-Z2; nothing of it ships): parts z and s
+  of `spikes/gc-barrier` price ADR-033 B's store site on the release machine and on x86-64 — the
+  generational filter in its states, a record through the thread-local, a hand-in, the card marks
+  and the combined site, and k threads storing into neighbouring holders — and `zcosts.tsv` gives
+  the costs ADR-033 D.1's break-evens read. On Windows the spike's loop-unrolling setting, until now
+  replaced by the repository's Windows `rustflags`, applies too.
 
 ### Changed
 

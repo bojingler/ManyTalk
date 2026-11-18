@@ -471,6 +471,14 @@ and ADR-030A's E.2 does since its amendment; row 2 takes the wider form. If a pr
 is read as one synthetic sample among several (it is nearly level one's best case), not as ADR-030
 B.3's one real-time row.
 
+*Note (slice WS-Z2, 2026-11-18; ADR-033 D.3):* row 4's spike gained zoning's rows, parts z and s
+of `spikes/gc-barrier`: the generational filter of ADR-033 B.3 in its states, the record of B.4
+through the thread-local (one word and two, with and without the one-entry filter), the context in
+a register (B.7), the conditional, checked and unconditional card marks, the combined site (B.6),
+the hand-in alone, and k threads storing into neighbouring holders; on arm64 and x86-64. The rows
+and the costs ADR-033 D.1 reads are in the spike's `RESULTS.md` section 12 and `zcosts.tsv`, the
+notes at the end of ADR-033.
+
 ### L. What each reading decides, and which numbers are fixed in advance
 
 **L.1 Fixed now, and why.**

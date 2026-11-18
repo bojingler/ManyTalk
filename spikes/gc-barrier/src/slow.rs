@@ -18,7 +18,7 @@ use crate::fast::{self, CLAIMED, COPIED, FLAG, LINE_WORDS, NOT_COPIED, Rng, SATB
 
 /// Prints one `B` line: the name, `k` (the events per reading), the readings, the percentiles,
 /// the mean and maximum in ticks, then `key=value` extras.
-fn report(name: &str, k: usize, xs: &mut [u32], extra: &str) {
+pub fn report(name: &str, k: usize, xs: &mut [u32], extra: &str) {
     assert!(!xs.is_empty(), "{name}: no samples");
     xs.sort_unstable();
     let at = |p: f64| xs[((xs.len() - 1) as f64 * p).round() as usize];
@@ -191,6 +191,7 @@ fn tables(blocks: usize, per_line: usize) -> Tables {
 /// # Safety
 /// Every pair is in range for `t` (they were built from the same `blocks`).
 #[inline(never)]
+#[allow(clippy::collapsible_if)] // the measured code as WS-P8.3 read it
 unsafe fn lookups(t: &Tables, keys: &[(u32, u32)], at: usize, k: usize) -> u64 {
     let mut acc = 0u64;
     for j in 0..k {
@@ -293,6 +294,7 @@ fn copier(c: Arc<Copy>, mode: u8, qos: Qos, words: usize) {
 /// arrives at the copy's start, so it waits the whole copy (and a coherence hop). `PARTWAY`: it
 /// arrives a random time into the copy, as a store that meets a copier in progress does; a sample
 /// that finds the object already `Copied` is counted, not timed.
+#[allow(clippy::missing_spin_loop)] // a bare load loop, as `spin_until` (ADR-030A I.6)
 fn b3_wait(bytes: usize, mode: u8, n: usize, qos: Qos, copy_ticks: u64) {
     let words = bytes / 8;
     let c = Arc::new(Copy {
