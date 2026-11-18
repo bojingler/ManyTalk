@@ -333,8 +333,31 @@ collection owes.**
   take an empty one from the slot's fixed pool of four (a judgement; Z1 counts what overflows it);
   when the pool is empty, set the heap's overflow flag, which makes the next collection a full one
   (A.3). A record names the holder; for a holder of more than 256 slots, the copy's piece size, it
-  names the slot as well, so that a minor collection reads one slot rather than a large array. Other
-  duplicates are allowed; the collection removes them.
+  names the slot as well, so that a minor collection reads one slot rather than a large array
+  (*superseded 2026-11-18 by D115*: a card and one record a card, below). Other duplicates are
+  allowed; the collection removes them.
+- *Large holders: a card, one record a card* (*amended 2026-11-18 by D115*, before WS-Z3b: WS-Z1
+  counted rung 10 and rung 3, a large old array updated slot by slot, overflowing the pool of four
+  in every interval under stage T's records, so that each of their minor collections would be a
+  full one). For a holder of more than 256 slots the out-of-line path appends no slot's record. It
+  loads the byte of the slot's card — the old zone's words in cards of 512 bytes (64 words), a byte
+  a card in a table of the heap's, reached through `&SharedHeap` as the site is, no thread-local —;
+  a dirty card returns; a clean one is marked and gets one record of two words, the holder and the
+  card, appended as above (the buffer, the one-entry filter, the hand-in, the pool and the overflow
+  flag as written; a card marked whose record finds no buffer sets the flag). Two threads that both
+  find a card clean both record it: a duplicate, which the collection removes. A minor collection
+  reads a recorded card's slots, clipped to the holder, as roots, and cleans the card unless one of
+  them still refers into the young zone (writer 2's card form: the card stays dirty and recorded);
+  writers 1, 3, 4 and 5, for a holder of more than 256 slots, mark and record its card the same
+  way; a full collection clears every card as it drops every record. Holders of 256 slots or fewer
+  keep the holder's record. *The price* (WS-Z2, ns a store against the loop without a barrier): the
+  filter and a checked mark +0.40 on the release machine and +0.27 on x86-64, at most +2.6 with 63
+  threads storing into neighbouring holders (x86-64), where the filter and a two-word record cost
+  +1.9 to +2.7; a record once a card, at most 64 slots read for it; rung 3's widest window about 505
+  records an interval, rung 10's page 16. Both stages take it, the site being one; WS-Z3b builds it
+  with stage T, D.4's remembered-set verifier checking every slot of a large holder through its
+  card, with seeded defects for a card marked without its record and a card cleaned before its
+  slots are read.
 - *May not*: allocate, on the Smalltalk heap or in Rust (a debug build's allocator panics inside a
   `NoAllocZone`, `mt-core`'s `no_alloc.rs`, and rollback runs inside one); reach a safepoint or
   poll; collect; wait for or take a lock a collection's leader can hold; call Smalltalk; unwind (a
@@ -344,7 +367,8 @@ collection owes.**
   the stack and every slot's buffer, attached, parked or idle. A record is complete before its
   worker's next safepoint, since the site runs at the store.
 - **The postcondition of every collection** (the review's B1): when the stop ends, **every slot of
-  an old-zone object that refers into the young zone has a record**. The writers that owe one, each
+  an old-zone object that refers into the young zone has a record** (a slot of a holder of more
+  than 256 slots: its card dirty and recorded, D115). The writers that owe one, each
   recording into its copying thread's own list, the lists merged at the join:
   1. the scan of a tenured object, and in a full collection of every copied old object, whose slot
      now refers to a young survivor;
