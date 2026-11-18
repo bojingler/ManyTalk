@@ -27,6 +27,11 @@
 //!   workers still run meanwhile, no pause pays it. Nothing else writes the idle semispace: the
 //!   mutators carve and store into the active one alone, and only a collection's copy fills the
 //!   idle one. The heap's drop cancels and joins it before its spaces are freed.
+//! - *The side tables touched ahead* (ADR-034 C.5; slice WS-RC2): while the heap compacts, the
+//!   compaction's side tables (`crate::compact::SideTables`) are touched ahead between rounds as
+//!   the threshold grows, their share of the heap's words, as a semispace's are; the idle
+//!   semispace is not touched ahead then. The tables change only inside a compaction's pause and
+//!   are freed only there or by the heap's drop, after the task was cancelled and joined.
 //! - *Who runs it*: copy thread 0 of the heap's `CopyThreads` (ADR-032 B.4), created after the
 //!   round when none exists — also when the collection copies at one thread (`--gc-threads 1`, or
 //!   a count-up whose knee is 1): such a thread takes no seat of a copy, since a round wakes only
@@ -37,6 +42,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::compact::SideTables;
 use crate::handshake::Backoff;
 use crate::space::Space;
 
@@ -72,23 +78,38 @@ pub(crate) enum Chore {
     /// Takes back pages given back before they are used again (`mt_platform::take_back`: macOS
     /// counts them in the footprint again; nothing elsewhere), from the bottom up.
     TakeBack,
+    /// Touches the side tables' share of the heap words ahead of the next compaction (ADR-034
+    /// C.5), from the bottom up; `index` is unused.
+    TouchSide,
     /// Panics: the abort policy's test (`run_posted`).
     #[cfg(test)]
     Panic,
 }
 
-/// One step of a task: `chore` over the words `from..to` of the semispace `index` of a heap.
+/// What a step works on.
+enum Target {
+    /// A semispace of a heap.
+    Space(NonNull<Space>),
+    /// A heap's side tables (ADR-034 C.5).
+    Side(NonNull<SideTables>),
+}
+
+/// One step of a task: `chore` over the words `from..to` of the semispace `index` of a heap, or of
+/// its side tables' share of those heap words.
 pub(crate) struct Step {
     pub(crate) chore: Chore,
-    space: NonNull<Space>,
+    target: Target,
     pub(crate) index: usize,
     pub(crate) from: usize,
     pub(crate) to: usize,
 }
 
-// SAFETY: a step names a semispace of a `SharedHeap`, which lives behind an `Arc` and never moves;
-// it is read on the copy thread through `&Space` alone (atomics and the platform's calls), and the
-// heap's drop cancels and joins the task before the semispace is freed (`SharedHeap`'s `Drop`).
+// SAFETY: a step names a semispace of a `SharedHeap`, which lives behind an `Arc` and never moves,
+// or its side tables, which live in the heap's boxed rule cell and are replaced or freed only
+// inside a compaction's pause or by the heap's drop; it is read on the copy thread through `&Space`
+// or `&SideTables` alone (atomics and the platform's calls), and the heap's drop and every
+// collection's leader cancel and join the task before the semispace or the tables can go
+// (`SharedHeap`'s `Drop`, `Heap::lead`).
 unsafe impl Send for Step {}
 
 impl Step {
@@ -99,8 +120,21 @@ impl Step {
     pub(crate) fn new(chore: Chore, space: &Space, index: usize, from: usize, to: usize) -> Step {
         Step {
             chore,
-            space: NonNull::from(space),
+            target: Target::Space(NonNull::from(space)),
             index,
+            from,
+            to,
+        }
+    }
+
+    /// A touch ahead of `side`'s share of the heap words `from..to` (ADR-034 C.5). The heap that
+    /// owns the tables cancels and joins every task before a compaction's round, the only place
+    /// they are replaced or freed, and before its drop.
+    pub(crate) fn side(side: &SideTables, from: usize, to: usize) -> Step {
+        Step {
+            chore: Chore::TouchSide,
+            target: Target::Side(NonNull::from(side)),
+            index: 0,
             from,
             to,
         }
@@ -210,16 +244,29 @@ impl Background {
                 if self.cancelled() {
                     break;
                 }
-                // SAFETY: the space outlives this run — its heap cancels and joins the task (it
-                // waits while `running`) before it frees its spaces —, and is read through
-                // `&Space` alone.
-                let space = unsafe { step.space.as_ref() };
-                let reached = match step.chore {
-                    Chore::Touch => self.touch(space, step),
-                    Chore::GiveBack => self.give_back(space, step),
-                    Chore::TakeBack => Self::take_back(space, step, || self.cancelled()),
-                    #[cfg(test)]
-                    Chore::Panic => panic!("the abort policy's test"),
+                let reached = match step.target {
+                    Target::Space(space) => {
+                        // SAFETY: the space outlives this run — its heap cancels and joins the
+                        // task (it waits while `running`) before it frees its spaces —, and is
+                        // read through `&Space` alone.
+                        let space = unsafe { space.as_ref() };
+                        match step.chore {
+                            Chore::Touch => self.touch(space, step),
+                            Chore::GiveBack => self.give_back(space, step),
+                            Chore::TakeBack => Self::take_back(space, step, || self.cancelled()),
+                            Chore::TouchSide => step.from,
+                            #[cfg(test)]
+                            Chore::Panic => panic!("the abort policy's test"),
+                        }
+                    }
+                    Target::Side(side) => {
+                        // SAFETY: the tables outlive this run — their heap replaces or frees them
+                        // only inside a compaction's pause, whose leader cancels and joins the
+                        // task first, or in its drop, which does too —, and are read through
+                        // `&SideTables` alone.
+                        let side = unsafe { side.as_ref() };
+                        self.touch_side(side, step)
+                    }
                 };
                 lock(&self.state).done.push(Done {
                     chore: step.chore,
@@ -247,6 +294,20 @@ impl Background {
                 break;
             }
             self.touched.fetch_add((end - at) as u64, Ordering::Relaxed);
+            at = end;
+        }
+        at
+    }
+
+    /// Touches `step`'s share of the side tables a slice of heap words at a time from the bottom
+    /// up (ADR-034 C.5); answers how far.
+    fn touch_side(&self, side: &SideTables, step: &Step) -> usize {
+        // A slice of the heap's words whose tables' share is about a touch slice's bytes.
+        const SLICE: usize = TOUCH_SLICE_WORDS * 45;
+        let mut at = step.from;
+        while at < step.to && !self.cancelled() {
+            let end = (at + SLICE).min(step.to);
+            side.touch(at, end);
             at = end;
         }
         at
@@ -306,6 +367,12 @@ impl Background {
     /// [`cancel_and_join`](Self::cancel_and_join)).
     pub(crate) fn take_done(&self) -> Vec<Done> {
         std::mem::take(&mut lock(&self.state).done)
+    }
+
+    /// Counts `words` given back inside a collection's pause (ADR-034 B.2's switch, B.4, C.5),
+    /// beside those the work between rounds gave back.
+    pub(crate) fn note_given_back(&self, words: usize) {
+        self.given_back.fetch_add(words as u64, Ordering::Relaxed);
     }
 
     /// Tasks begun, words touched and words given back so far.

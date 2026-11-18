@@ -1033,10 +1033,20 @@ the last five fields are 0, 0, 0, `nil` and `false`.
 left fills, and grows that space for a program that allocates fast, so that collections take about
 2.5 % of the time, keeping at least twice the data that survives and giving memory back once the
 program has been quiet for a while. Its ceiling is a quarter of the machine's memory, counted over
-the heap's two semispaces. The runtime option `--heap-limit SIZE` sets the ceiling, `64M` or `2G` (a
-positive integer with `K`, `M` or `G`, powers of 1 024, below 4096G), above the quarter or below it;
-`--heap-fixed SIZE` instead holds the heap at SIZE, collecting when it reaches SIZE and no later, to
-see how a program behaves with that much memory or to test the collector. `run`, `test`, `serve` and
+the heap's two semispaces. A copying collection needs room for a second copy of what survives, so a
+copy alone holds a live set of up to half the ceiling; where a collection's copy would not fit under
+the ceiling the heap is compacted in place instead (`--gc-compact auto`, the default; ADR-034), so
+that a live set up to about 0.98 of the ceiling runs, its pauses longer than a copy's, and a heap
+whose data stays below half the ceiling copies as before. `--gc-compact never` keeps the copy
+alone, out of memory past half the ceiling, and `--gc-compact always` compacts every collection
+(`MANYTALK_GC_COMPACT` when the option is absent). `RuntimeDiagnostics compactions` reports the
+compactions, and `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives memory
+back, for an application about to go idle. The runtime option `--heap-limit SIZE` sets the
+ceiling, `64M` or `2G` (a positive integer with `K`, `M` or `G`, powers of 1 024, below 4096G),
+above the quarter or below it; `--heap-fixed SIZE` instead holds the heap at SIZE, collecting when
+it reaches SIZE and no later, to see how a program behaves with that much memory or to test the
+collector (it copies under `auto`; under `always` it holds about 1.02 times SIZE instead of twice
+it). `run`, `test`, `serve` and
 `verify --fixpoint` take either, before the command or after it, never both; `build` takes neither.
 A size below what the image needs stops the command with the image's size. What still does not fit
 after a collection at the bound ends as heap exhaustion always does: `ResourceExhausted` under an

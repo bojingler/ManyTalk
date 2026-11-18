@@ -95,6 +95,19 @@ class ReadingTests(unittest.TestCase):
             with self.assertRaises(gc_checks.InputError):
                 gc_checks.read_log(path)
 
+    def test_a_compaction_by_its_method_field_and_by_its_top_without_it(self):
+        # Slice WS-RC2: `method=` decides where a record has it; an earlier build's record is read
+        # by its top, the live words for a compaction.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.gclog"
+            path.write_text(gc_log(record(0, copied=500, top=500) + " method=copy",
+                                   record(1, copied=500, top=520) + " method=compact threads=4",
+                                   record(2, copied=500, top=500),
+                                   record(3, copied=500, top=600)), encoding="utf-8")
+            log = gc_checks.read_log(path)
+            self.assertEqual(log.compacted, [False, True, True, False])
+            self.assertEqual(log.threads, [1, 4, 1, 1])
+
     def test_results_without_their_durations(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "r.json"

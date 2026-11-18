@@ -482,9 +482,28 @@ fn the_side_tables_are_360_bytes_a_region() {
     assert!((0.0219..0.0221).contains(&share), "{share}");
     assert_eq!(Compaction::parse("always"), Some(Compaction::Always));
     assert_eq!(Compaction::parse(" never"), Some(Compaction::Never));
-    assert_eq!(Compaction::parse("auto"), None, "WS-RC2's");
-    assert_eq!(Compaction::default(), Compaction::Never);
+    // Slice WS-RC2 (B.1): `auto`, the default; `budget` in the measuring build alone (B.3).
+    assert_eq!(Compaction::parse("auto"), Some(Compaction::Auto));
+    assert_eq!(Compaction::default(), Compaction::Auto);
+    assert_eq!(crate::HeapConfig::default().compaction, Compaction::Auto);
+    #[cfg(feature = "compact-budget")]
+    assert_eq!(Compaction::parse("budget"), Some(Compaction::Budget));
+    #[cfg(not(feature = "compact-budget"))]
+    assert_eq!(Compaction::parse("budget"), None);
     assert_eq!(Compaction::Always.name(), "always");
+    assert_eq!(Compaction::Auto.name(), "auto");
+    // C.1: C′ = C × 16 384 ÷ 16 744, the threshold and its side tables within the ceiling: the
+    // release machine's default 32 GiB ceiling bounds the threshold at about 31.3 GiB.
+    let ceiling = 32usize << 27;
+    let c_prime = crate::compact::compacting_bound_words(ceiling);
+    assert_eq!(
+        c_prime,
+        ceiling / 16_744 * 16_384 + ceiling % 16_744 * 16_384 / 16_744
+    );
+    // Within the ceiling but for the tables' one block and one region more (`side_table_bytes`).
+    assert!((c_prime + side_table_bytes(c_prime) / 8).abs_diff(ceiling) < 64);
+    let gib = c_prime as f64 * 8.0 / f64::from(1 << 30);
+    assert!((31.3..31.32).contains(&gib), "{gib} GiB");
     // Made at the first compaction over the reservation (C.4).
     let (mut heap, survivors) = moving_heap_with(8, Compaction::Always);
     assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);

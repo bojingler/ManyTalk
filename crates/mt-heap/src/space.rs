@@ -165,6 +165,12 @@ impl ChunkTable {
         self.labels.values().any(|list| !list.is_empty())
     }
 
+    /// The attempt labels that own a chunk not discarded: each a copy chunk's tail in a copy
+    /// (ADR-032 A.4; ADR-034 B.2's test counts them).
+    pub(crate) fn label_count(&self) -> usize {
+        self.labels.values().filter(|list| !list.is_empty()).count()
+    }
+
     /// Relabels every chunk of `attempt` as `into`'s (a parent label, or committed state for
     /// `None`) and answers how many there were. Into committed state allocates nothing; into a
     /// parent label the parent's list takes the positions by a merge of the two sorted lists

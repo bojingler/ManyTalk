@@ -321,9 +321,10 @@ level two, recycling garbage in place, the forced collection the only stop. The 
 parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
 ("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
-ManyTalk 0.4. Zoning by age and by provenance (ADR-033) and sliding compaction (ADR-034) are
-designed, both Proposed, and not built: they come after 0.4.0 and before the JIT's design round (the
-owner's decisions D99 and D102; the engine plan's rows RZ and RC).*
+ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, and not built;
+sliding compaction (ADR-034) is built by slices WS-RC0 to WS-RC2, `--gc-compact auto` the
+default since WS-RC2; both come before the JIT's design round (the owner's decisions D99 and D102;
+the engine plan's rows RZ and RC).*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
@@ -397,8 +398,22 @@ owner's decisions D99 and D102; the engine plan's rows RZ and RC).*
   rewritten as it moves; the dense prefix below the first dead word moves nothing. The survivors
   lie from the base in address order with no gap, the layout oracle's at any thread count, and the
   collections fall where the copy's fall; the side tables, 2.2 % of the semispace, are made at the
-  first compaction. The shipped default stays `never`, the copy, until `auto` (WS-RC2); an image's
-  save copies.
+  first compaction. An image's save copies. **When it runs** (ADR-034 B, C; slice WS-RC2):
+  `--gc-compact auto`, the default, compacts the full collections whose copy would not fit under the
+  ceiling — B.2's test at the collection's start in touched pages: the active semispace's, the
+  larger of the idle one's and the carved words with the copy's tails, and the side tables' —, so
+  that a heap copies while its threshold stays within the copying bound (half the ceiling less the
+  chunks' tails, an open label's chunk among them) and compacts past it; the collection whose live
+  words and leading request pass the copying bound **switches** the heap in its pause — the
+  threshold's bound C′, the ceiling less the side tables, about 0.978 of it, the idle semispace's
+  pages given back in every pause while the heap compacts — and a full collection that copies with
+  E's threshold and its request back within the copying bound **returns**; the side tables are held
+  only while the heap compacts, given back on the return and whenever a collection leaves it at the
+  copying bound, and where they are refused the collection copies within its reservation, its round
+  at the copying bound. `never` keeps the copy under half the ceiling, `always` compacts every full
+  collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives
+  the idle semispace's pages, the active one's above the threshold and the side tables' back, and
+  `RuntimeDiagnostics compactions` reports the compactions (B.4).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
   and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
   read from its own readings, nothing counted on the allocation path: the full collections'
@@ -411,13 +426,17 @@ owner's decisions D99 and D102; the engine plan's rows RZ and RC).*
   pause —, so its collection points repeat per seed at any copy-thread count; the parallel
   executor's rule reads the wall clock. The **ceiling** is the heap's memory over both semispaces,
   a quarter of physical memory by default (`--heap-limit` sets it, above the quarter or below):
-  each semispace reserves the ceiling, and the threshold's bound is half of it; at the bound a
-  request that still does not fit after a collection is out of memory, counted from the copy's
-  top. `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
+  each semispace reserves the ceiling, and the threshold's bound is half of it under
+  `--gc-compact never`, the copying bound a few MiB below it under `auto` while the heap copies,
+  and C′ while it compacts (ADR-034 B.1, C.1), the pause per live word read per method (C.2); at
+  the bound a request that still does not fit after a collection is out of memory, counted from
+  the copy's top. `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
   collection points must not depend on it. Between rounds copy thread 0 touches the idle
   semispace ahead of the copy that will fill it, and gives its pages back after a shrink
   (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
-  opens the round. The rule replaced the threshold's doubling when the survivors filled half of
+  opens the round. While the heap compacts nothing is touched ahead of the idle semispace, the
+  side tables are touched ahead instead, and a shrink's give-back runs inside the pause (ADR-034
+  C.5). The rule replaced the threshold's doubling when the survivors filled half of
   it, and its doubling by time under several workers.
 - *The count-up* (ADR-032 D.3 to D.6; the owner's decision D95; slice WS-R1P.4). At every start of
   `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the session counts its

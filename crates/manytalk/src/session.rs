@@ -231,11 +231,18 @@ fn env_gc_placement() -> Option<mt_platform::Placement> {
     })
 }
 
-/// `--gc-compact WHEN`'s and `MANYTALK_GC_COMPACT`'s value (ADR-034 B.1; slice WS-RC1): `never`
-/// or `always` (`auto` and `budget` are slice WS-RC2's).
+/// `--gc-compact WHEN`'s and `MANYTALK_GC_COMPACT`'s value (ADR-034 B.1; slices WS-RC1,
+/// WS-RC2): `never`, `auto` or `always`, and `budget` in the measuring build `compact-budget`
+/// (B.3).
 pub fn parse_gc_compact(text: &str) -> Result<mt_heap::Compaction, String> {
     mt_heap::Compaction::parse(text).ok_or_else(|| {
-        format!("`{text}` is not when collections compact: never or always (ADR-034 B.1)")
+        if text.trim() == "budget" {
+            "`budget` is a measuring build's setting (ADR-034 B.3: `--features compact-budget`); \
+             the shipped one takes never, auto or always"
+                .to_string()
+        } else {
+            format!("`{text}` is not when collections compact: never, auto or always (ADR-034 B.1)")
+        }
     })
 }
 
@@ -362,10 +369,11 @@ pub struct RuntimeOptions {
     /// `MANYTALK_GC_PLACEMENT`, then `compact` where the count-up runs (D.4, its order) and
     /// `spread` where it does not (D.6) ([`RuntimeOptions::gc_placement`]).
     pub gc_placement: Option<mt_platform::Placement>,
-    /// `--gc-compact WHEN` (ADR-034 B.1; slice WS-RC1; `None` by default): which full collections
-    /// compact the heap in place instead of copying it — `never`, or `always`, every full and
-    /// requested one —; without it `MANYTALK_GC_COMPACT`, then `never` until slice WS-RC2 brings
-    /// `auto` ([`RuntimeOptions::gc_compact`]; `HeapConfig::compaction`).
+    /// `--gc-compact WHEN` (ADR-034 B.1; slices WS-RC1, WS-RC2; `None` by default): which full
+    /// collections compact the heap in place instead of copying it — `auto`, those whose copy
+    /// would not fit under the ceiling; `never`; or `always`, every full and requested one —;
+    /// without it `MANYTALK_GC_COMPACT`, then `auto`, the default since slice WS-RC2
+    /// ([`RuntimeOptions::gc_compact`]; `HeapConfig::compaction`).
     pub gc_compact: Option<mt_heap::Compaction>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
@@ -481,10 +489,11 @@ impl RuntimeOptions {
     }
 
     /// The threads the session's collections copy with (`HeapConfig::copy_threads`): one under
-    /// the reference executor with a Level 0 form — unless collections compact (ADR-034 A.8,
-    /// question 7: a compaction's layout is its one-thread layout at any count, and the heap keeps
-    /// every copy at one thread there, `HeapConfig::serial_copies`) —,
-    /// [`gc_threads`](Self::gc_threads) otherwise.
+    /// the reference executor with a Level 0 form — unless every collection compacts, `always`
+    /// (ADR-034 A.8, question 7: a compaction's layout is its one-thread layout at any count, and
+    /// the heap keeps every copy at one thread there, `HeapConfig::serial_copies`); under `auto`,
+    /// the default, whose compactions are rare, the start stays as it was there, one thread and
+    /// no count-up (slice WS-RC2) —, [`gc_threads`](Self::gc_threads) otherwise.
     /// ADR-032 question 2's scope, amended on 2026-11-12 (slice WS-R1P.1's notes): Level 0's
     /// summary byte and candidacy live at the method cache's entry, direct-mapped by the
     /// selector's address, so a heap's layout reaches restricted and broader Level 0's
@@ -496,7 +505,7 @@ impl RuntimeOptions {
     pub fn copy_threads(&self) -> u32 {
         if !self.is_parallel()
             && self.level0.is_on()
-            && self.gc_compact() == mt_heap::Compaction::Never
+            && self.gc_compact() != mt_heap::Compaction::Always
         {
             1
         } else {
@@ -505,7 +514,7 @@ impl RuntimeOptions {
     }
 
     /// Which full collections compact (ADR-034 B.1: the option first): `--gc-compact`, else
-    /// `MANYTALK_GC_COMPACT`, else `never` (the shipped default until slice WS-RC2's `auto`).
+    /// `MANYTALK_GC_COMPACT`, else `auto`, the default since slice WS-RC2.
     pub fn gc_compact(&self) -> mt_heap::Compaction {
         self.gc_compact.or_else(env_gc_compact).unwrap_or_default()
     }

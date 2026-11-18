@@ -44,6 +44,10 @@ gc-log = ["mt-heap/gc-log"]
 # `MANYTALK_GC_THREADS=0`) runs it for every copy of the session's heap, for the aligned comparison
 # of the copied words.
 copier-oracle = ["mt-heap/copier-oracle"]
+# A measuring binary (ADR-034 B.3; slice WS-RC2; never shipped): `--gc-compact budget` (and
+# `MANYTALK_GC_COMPACT=budget`), the threshold's bound C′ from the start and the method B.2's test,
+# for E.1's tight grid beside `auto`; the shipped binary refuses the word.
+compact-budget = ["mt-heap/compact-budget"]
 # A test binary (ADR-033 B.8; slice WS-Z0; never shipped): the test that no store bypasses the store
 # site (`mt_heap::barrier_verify`): each collection compares the oop slots the last one left with
 # its snapshot and aborts on a change the site did not record (unless both words are no

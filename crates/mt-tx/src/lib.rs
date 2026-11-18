@@ -256,12 +256,13 @@ mod tests {
         // weakReferences`, a diagnostic. ADR-028 R.1 (slice M9.0): `level0ResetPredictor`, a
         // diagnostic of broader Level 0 and a guard, a placeholder until slice WS-L2.3 built it.
         // ADR-032 D.3 to D.5 (slice WS-R1P.4): `copyThreadStats`, the copy threads' count-up
-        // behind `RuntimeDiagnostics copyThreads`, a diagnostic.
+        // behind `RuntimeDiagnostics copyThreads`, a diagnostic. ADR-034 B.4 (slice WS-RC2):
+        // `collectGarbageCompacting` and `compactionStats`, diagnostics as `collectGarbage` is.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 256);
+        assert_eq!(entries.len(), 258);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -269,7 +270,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 32),
+                ("diagnostic", 34),
                 ("forbidden", 74),
                 ("transactional", 150),
             ])

@@ -159,7 +159,15 @@ count-up), where the copy threads go (#compact, #spread or #none), the count-up'
 microseconds and why it ended (nil without one), its steps { threads. words. nanos }, the threads
 that copied the last collection and those it was offered, and the observer's comparison of the
 full collections over 64 MiB live with the count-up. Like collections, counts of what the
-collector did, never a worker or an address."
+collector did, never a worker or an address.
+
+The sliding compaction (ADR-034 B.4; slice WS-RC2): under manytalk --gc-compact auto, the
+default, a full collection compacts the heap in place where its copy would not fit under the
+heap's ceiling (--heap-limit), so that a live set up to about 0.98 of the ceiling runs where a
+copy needs twice it. collectGarbageCompacting runs one on request and gives memory back (a copy
+under --gc-compact never), and answers the collection count as collectGarbage does; compactions
+answers the read-only { compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords.
+densePrefixWords. lastThreads. setting. switches. sideTableWords }. collections is unchanged."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -377,6 +385,22 @@ RuntimeDiagnostics class >> collectGarbage [
 	self primitiveFailed
 ]
 
+{ #category : #memory }
+RuntimeDiagnostics class >> collectGarbageCompacting [
+	"Runs a full collection led by the calling worker that compacts the heap in place and gives
+	memory back, and answers the number of collections so far (ADR-034 B.4; §29; slice WS-RC2):
+	under every setting of manytalk --gc-compact but never, where it copies, so that code that
+	sends it runs on every build. In its pause the idle semispace's pages are given back before
+	the compaction's side tables are touched, and after it the active one's above the threshold
+	and the side tables'; nothing is touched ahead until the next collection: an application about
+	to go idle returns memory. Its price is the next copy's first touch of the pages given back,
+	about 52 ms per GiB live on the release machine. It never fails; inside an open attempt it is a
+	diagnostic, not rolled back, as collectGarbage is. VisualWorks' ObjectMemory compactingGC is
+	the familiar name."
+	<primitive: #collectGarbageCompacting>
+	self primitiveFailed
+]
+
 { #category : #'code modification' }
 RuntimeDiagnostics class >> codeModificationEpoch [
 	"The code-modification epoch of §28.3 as an Integer: it advances with every method
@@ -540,6 +564,24 @@ RuntimeDiagnostics class >> copyThreads [
 	at least 4 of the last 8 past its factor of 2.5 times (the release machine's reading, WS-P9.1).
 	Counts only; nothing changes during a run on any of it."
 	<primitive: #copyThreadStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> compactions [
+	"The sliding compaction's readings, a read-only record { compactions. lastMillis. maxMillis.
+	lastLiveWords. lastMovedWords. densePrefixWords. lastThreads. setting. switches.
+	sideTableWords } (ADR-034 B.4; §29.1, §31; slice WS-RC2): the collections that compacted the
+	heap in place so far, counted in collections' count too; the last one's and the longest one's
+	pause in milliseconds (Floats, 0.0 before the first); the last one's live words, the words it
+	moved and its dense prefix, the words below its first dead word that it left in place; the
+	threads that did any of its work, the leader included (0 before the first); the session's
+	setting, #never, #auto (the default), #always, or #budget in a measuring build; auto's switches
+	so far, the collections after which the heap compacts because the live words passed what a copy
+	fits under the ceiling; and the words of the side tables' pages the heap holds now (0 before
+	the first compaction and after they are given back). collections stays as it is: its count and
+	longest pause span both methods. Counts only, never an address."
+	<primitive: #compactionStats>
 	self primitiveFailed
 ]
 

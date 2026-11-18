@@ -9,7 +9,10 @@ RuntimeDiagnostics collections counts every collection with the pauses, the live
 roots of the last one, and RuntimeDiagnostics tagBudget the subdivision tags issued and retired, the
 credits held, the remainder and, since slice WS-A12.3, the retired tags a full collection's census
 returned to the budget (ADR-018 G.3; ADR-022 J row 5): a census may raise the remainder by what it
-returned, so the tests bound the remainder by the tags reissued meanwhile."
+returned, so the tests bound the remainder by the tags reissued meanwhile. Since slice WS-RC2
+(ADR-034 B.4) RuntimeDiagnostics collectGarbageCompacting runs a collection as collectGarbage
+does, compacting under every setting but never, and RuntimeDiagnostics compactions reports the
+compactions in ten fields, the setting among them; collections keeps its five."
 Class {
 	#name : #InspectorPrimitivesTest,
 	#superclass : #TestCase,
@@ -112,6 +115,42 @@ InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserv
 			self assert: 1 equals: (record at: 1).
 			self assert: (record at: 4) isNil.
 			self assert: 1 equals: (record at: 7) ]
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testCollectGarbageCompactingCompactsAndCompactionsReportIt [
+	"ADR-034 B.4 (slice WS-RC2): collectGarbageCompacting runs a collection led here and answers
+	the collection count, as collectGarbage does; compactions answers ten fields, the setting one of
+	the four. Under every setting but never the collection compacted: the count of compactions
+	grew, its pauses are Floats of milliseconds, the longest no less than the last, the live words
+	set, the words moved and the dense prefix no more than them, at least one thread. Under never it
+	copied and the count stayed. Collections stays five fields, counting both methods."
+	| before count after |
+	before := RuntimeDiagnostics compactions.
+	self assert: 10 equals: before size.
+	count := RuntimeDiagnostics collectGarbageCompacting.
+	self assert: count isInteger.
+	self assert: count >= 1.
+	after := RuntimeDiagnostics compactions.
+	self assert: 10 equals: after size.
+	self assert: (#(#never #auto #always #budget) includes: (after at: 8)).
+	(after at: 8) = #never
+		ifTrue: [ self assert: (before at: 1) equals: (after at: 1) ]
+		ifFalse: [
+			self assert: (after at: 1) >= ((before at: 1) + 1).
+			self assert: (after at: 2) isFloat.
+			self assert: (after at: 3) isFloat.
+			self assert: (after at: 2) <= (after at: 3).
+			self assert: (after at: 4) > 0.
+			self assert: (after at: 5) <= (after at: 4).
+			self assert: (after at: 6) <= (after at: 4).
+			self assert: (after at: 7) >= 1 ].
+	self assert: (after at: 9) isInteger.
+	self assert: (after at: 9) >= 0.
+	self assert: (after at: 10) isInteger.
+	self assert: (after at: 10) >= 0.
+	self assert: 5 equals: RuntimeDiagnostics collections size.
+	self assert: (RuntimeDiagnostics collections at: 1) >= count
 ]
 
 { #category : #tests }

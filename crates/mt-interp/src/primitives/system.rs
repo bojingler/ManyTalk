@@ -2802,6 +2802,64 @@ pub fn collection_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> compactions` (ADR-034 B.4; §29.1, §31; slice WS-RC2): the sliding
+/// compaction's readings, a read-only record `{ compactions. lastMillis. maxMillis. lastLiveWords.
+/// lastMovedWords. densePrefixWords. lastThreads. setting. switches. sideTableWords }` — the
+/// collections that compacted so far (counted among `collections`' count too), the last one's and
+/// the longest one's pause in milliseconds (Floats; 0.0 before the first), the last one's live
+/// words, the words it moved and its dense prefix in words (A.4), the threads that did any of its
+/// work, the leader included (0 before the first), the session's setting (`#never`, `#auto`,
+/// `#always`, or `#budget` in the measuring build `compact-budget`), `auto`'s switches so far
+/// (B.2: the collections after which the threshold's bound rose to C′), and the words of the side
+/// tables' pages the heap holds now (A.3, C.5: 0 before the first compaction and after they are
+/// given back). Counts only, never an address. Diagnostics: runs inside a transaction unrolled
+/// back. `collections` is unchanged: its count and longest pause span both methods.
+pub fn compaction_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let stats = heap.stats();
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let last = super::numbers::alloc_float(
+        interp,
+        heap,
+        process,
+        stats.last_compaction_pause.as_secs_f64() * 1e3,
+    )?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(last);
+    let max = super::numbers::alloc_float(
+        interp,
+        heap,
+        process,
+        stats.max_compaction_pause.as_secs_f64() * 1e3,
+    )?;
+    interp.scratch.push(max);
+    let setting = interp.intern(heap, process, heap.config().compaction.name().as_bytes())?;
+    let (last, max) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    interp.scratch.truncate(mark);
+    let values = [
+        count(stats.compactions),
+        last,
+        max,
+        count(stats.last_compaction_live_words),
+        count(stats.last_words_moved),
+        count(if stats.compactions > 0 {
+            stats.last_dense_prefix_words
+        } else {
+            0
+        }),
+        count(u64::from(stats.last_compaction_threads)),
+        setting,
+        count(stats.compaction_switches),
+        count(stats.side_table_words),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> copyThreads` (ADR-032 B, D.3 to D.6; §31; slice WS-R1P.4): the
 /// copy threads as the session's start chose them and as the collections used them, a read-only
 /// record `{ knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads.

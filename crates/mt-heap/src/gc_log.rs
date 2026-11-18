@@ -26,7 +26,8 @@ pub struct GcRecord {
     /// `full`: an allocation found the active space above the threshold; `requested`:
     /// `RuntimeDiagnostics collectGarbage`, the stress mode, an image save, a full actor table;
     /// since slice WS-P8.0d `runner`: a requested collection the test runner leads between two
-    /// tests (`Session::collect`, under a [`Label`]).
+    /// tests (`Session::collect`, under a [`Label`]); since slice WS-RC2 `compacting`:
+    /// `RuntimeDiagnostics collectGarbageCompacting` (ADR-034 B.4), whatever the label.
     pub cause: &'static str,
     /// The collection's pause, as `GcStats::last_pause`.
     pub pause: Duration,
@@ -80,6 +81,57 @@ pub struct GcRecord {
     /// because its from-space held an open attempt's chunk (D108; the integrator's addition).
     #[cfg(feature = "count-up-knobs")]
     pub probe_passed: bool,
+    /// How it ran (ADR-034 B.4; slice WS-RC2): `copy` or `compact`.
+    pub method: &'static str,
+    /// A compaction's threads, words moved, dense prefix, longest chain of waits, rescans and
+    /// phases (ADR-034 B.4, E.2's `compact` and `shapes` rows): `None` for a copy.
+    pub compact: Option<CompactLog>,
+    /// `auto` switched in its pause (ADR-034 B.2): the threshold's bound rose to C′.
+    pub switched: bool,
+    /// `auto` returned to the copying bound in its pause (B.2).
+    pub returned: bool,
+    /// The words given back inside its pause — the switch's idle semispace, a requested
+    /// compaction's, a shrink's while the heap compacts (C.5) — and the nanoseconds it took (E.2's
+    /// `switch` row).
+    pub given_back_words: u64,
+    /// The nanoseconds those give-backs took.
+    pub give_back_ns: u64,
+}
+
+/// What a compaction (`crate::compact`; ADR-034) did, for its record (B.4): the threads that did
+/// any of its work, the leader included, the words it moved, its dense prefix, the longest chain
+/// of waits among its slides in regions, its marking's rescans, and the nanoseconds of its phases
+/// (A.1): `mark` from the collection's start (the discarded chunks forwarded, the roots' first
+/// visit, the marking phases and their rescans, the ephemeron roots, the weak policy, the
+/// fixpoint, the symbol table and the weak pass), `summary` (the counts, the prefix sums, the
+/// dense prefix, the plan of the waits), `slide` (the roots' second visit, the `IdTable` rekeyed,
+/// the chunk table rebuilt, the slides), `clear` (the bitmap and the first objects cleared) and
+/// `install` (the top, the tables, the ephemeron roots, the census, the rule and the statistics,
+/// and the pages given back in the pause, which `give_back_ns` reads apart); they sum to the
+/// record's pause.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompactLog {
+    /// The threads that did any of its work, the leader included.
+    pub threads: u32,
+    /// The words it moved: the live words above the dense prefix that lay above their
+    /// destination (A.4).
+    pub moved_words: u64,
+    /// Its dense prefix in words (A.4, question 5).
+    pub dense_prefix_words: u64,
+    /// The longest chain of waits among its slides, in regions (A.4).
+    pub chain: u64,
+    /// Its marking's rescans after a stack overflowed (A.2).
+    pub rescans: u64,
+    /// Nanoseconds of the mark (see the type's documentation).
+    pub mark_ns: u64,
+    /// The summary.
+    pub summary_ns: u64,
+    /// The roots' second visit, the tables rebuilt and the slides.
+    pub slide_ns: u64,
+    /// The side tables' clear.
+    pub clear_ns: u64,
+    /// The installation.
+    pub install_ns: u64,
 }
 
 /// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
@@ -180,15 +232,19 @@ pub fn records() -> Vec<GcRecord> {
 
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
 /// to_top_words=<t> threshold_after_words=<a> workers=<n> weak_cleared=<x> ephemerons_cleared=<y>
-/// symbols_dropped=<z> planned=<k>`, with the nursery knob set (slice WS-Z1; ADR-033 D.2)
-/// `nursery_words=<b> labelled_words=<u>`, for a collection the count-up's observer compared
-/// `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice WS-R1P.4), for a probe of the
+/// symbols_dropped=<z> planned=<k> method=<copy|compact>` (`method` since slice WS-RC2), for a
+/// collection whose pause switched or returned `switched=1` or `returned=1` and with pages given
+/// back in it `given_back_words=<w> give_back_ns=<n>` (ADR-034 B.2, C.5), with the nursery knob
+/// set (slice WS-Z1; ADR-033 D.2) `nursery_words=<b> labelled_words=<u>`, for a collection the
+/// count-up's observer compared `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice
+/// WS-R1P.4), for a probe of the
 /// measuring build `count-up-knobs` `probe=<threads> probe_joined=<j> base_n=<n>
 /// base_threads=<k> base_live_words=<w> base_pause_ns=<p> gain_permille=<g>
 /// outcome=<kept|back|void>` and for an observed collection it passed over for an open attempt's
-/// chunk `probe_passed=1` (D108; slice WS-R1P.9), and after them, for the parallel copy, its
-/// threads and steps (`threads=`, then each [`ParLog`] field as `<name>=`), the fields' order
-/// fixed so that a reader splits on spaces.
+/// chunk `probe_passed=1` (D108; slice WS-R1P.9), and after them, for a compaction, its threads
+/// and the rest of [`CompactLog`] (`threads=`, then each field as `<name>=`; slice WS-RC2), for
+/// the parallel copy its threads and steps (`threads=`, then each [`ParLog`] field as `<name>=`),
+/// the fields' order fixed so that a reader splits on spaces.
 pub fn line(n: usize, r: &GcRecord) -> String {
     let mut line = format!(
         "gc-log: n={n} cause={} pause_ns={} used_words={} copied_words={} to_top_words={} \
@@ -205,7 +261,23 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         r.ephemerons_cleared,
         r.symbols_dropped
     );
-    line.push_str(&format!(" planned={}", r.planned_threads));
+    line.push_str(&format!(
+        " planned={} method={}",
+        r.planned_threads, r.method
+    ));
+    // Slice WS-RC2 (ADR-034 B.2, C.5): the switch, the return and the pages given back.
+    if r.switched {
+        line.push_str(" switched=1");
+    }
+    if r.returned {
+        line.push_str(" returned=1");
+    }
+    if r.given_back_words > 0 {
+        line.push_str(&format!(
+            " given_back_words={} give_back_ns={}",
+            r.given_back_words, r.give_back_ns
+        ));
+    }
     // Slice WS-Z1 (ADR-033 D.2): the nursery knob's budget and U, when the knob is set.
     if let Some(budget) = r.nursery_words {
         line.push_str(&format!(
@@ -237,6 +309,22 @@ pub fn line(n: usize, r: &GcRecord) -> String {
     #[cfg(feature = "count-up-knobs")]
     if r.probe_passed {
         line.push_str(" probe_passed=1");
+    }
+    if let Some(c) = &r.compact {
+        line.push_str(&format!(
+            " threads={} moved_words={} dense_prefix_words={} chain={} rescans={} mark_ns={} \
+             summary_ns={} slide_ns={} clear_ns={} install_ns={}",
+            c.threads,
+            c.moved_words,
+            c.dense_prefix_words,
+            c.chain,
+            c.rescans,
+            c.mark_ns,
+            c.summary_ns,
+            c.slide_ns,
+            c.clear_ns,
+            c.install_ns
+        ));
     }
     if let Some(p) = &r.par {
         line.push_str(&format!(
@@ -369,5 +457,102 @@ mod tests {
                 .any(|r| r.cause == "runner"),
             "the runner's record"
         );
+    }
+
+    /// ADR-034 B.4 (slice WS-RC2): a copy's record says `method=copy`; a compaction's says
+    /// `method=compact` with its threads, the words moved, the dense prefix, the longest chain of
+    /// waits, the rescans and its phases' times, which sum to no more than its pause; a requested
+    /// compaction's names the pages it gave back.
+    #[test]
+    fn a_compaction_is_recorded_with_its_method_moves_chain_and_phases() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 64 * 1024,
+            max_words: 1024 * 1024,
+            compaction: crate::Compaction::Always,
+            ..HeapConfig::default()
+        });
+        let class = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Pointers,
+                branch: Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let mut roots = RootSet::new();
+        let worker = heap.worker();
+        for i in 0..4000 {
+            let o = heap
+                .alloc(worker, &mut roots, AllocRequest::pointers(class, 20))
+                .unwrap();
+            if i % 3 == 0 {
+                roots.push(o);
+            }
+        }
+        let before = records().len();
+        heap.collect(&mut [&mut roots]);
+        heap.collect_compacting(&mut [&mut roots]);
+        // The log is global to the process: this heap's compactions are those whose live words
+        // are this heap's.
+        let live = (4000usize.div_ceil(3) * 22) as u64;
+        let mine: Vec<GcRecord> = records()
+            .split_off(before)
+            .into_iter()
+            .filter(|r| r.method == "compact" && r.copied_words == live)
+            .collect();
+        assert!(mine.len() >= 2, "{mine:?}");
+        for r in &mine {
+            let c = r.compact.expect("a compaction's fields");
+            assert!(c.threads >= 1);
+            assert!(c.moved_words <= r.copied_words);
+            assert!(c.dense_prefix_words <= r.copied_words);
+            assert!(c.chain >= 1);
+            let phases = c.mark_ns + c.summary_ns + c.slide_ns + c.clear_ns + c.install_ns;
+            assert!(
+                phases <= r.pause.as_nanos() as u64 + 1,
+                "{c:?} against {:?}",
+                r.pause
+            );
+            let text = line(0, r);
+            for field in [
+                " method=compact",
+                " moved_words=",
+                " dense_prefix_words=",
+                " chain=",
+                " rescans=",
+                " mark_ns=",
+                " summary_ns=",
+                " slide_ns=",
+                " clear_ns=",
+                " install_ns=",
+            ] {
+                assert!(text.contains(field), "{field}: {text}");
+            }
+        }
+        assert!(
+            mine[0].compact.is_some_and(|c| c.moved_words > 0),
+            "the first compaction moved words"
+        );
+        for r in &mine {
+            assert_eq!(
+                line(0, r).contains(" given_back_words="),
+                r.given_back_words > 0
+            );
+        }
+        let mut copy = Heap::new(HeapConfig::default());
+        let mut empty = RootSet::new();
+        let before = records().len();
+        copy.collect(&mut [&mut empty]);
+        let copies = records().split_off(before);
+        assert!(
+            copies
+                .iter()
+                .any(|r| r.method == "copy" && r.compact.is_none())
+        );
+        assert!(line(0, &copies[0]).contains(" method="));
     }
 }

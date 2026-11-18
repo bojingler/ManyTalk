@@ -858,6 +858,28 @@ pub fn collect_garbage(
     ret(small(heap.collections() as i64))
 }
 
+/// `RuntimeDiagnostics class >> collectGarbageCompacting` (ADR-034 B.4; slice WS-RC2): a full
+/// collection led by the calling worker that compacts the heap in place whatever the setting of
+/// `--gc-compact`, but under `never`, where it copies, so that code calling it runs on every build
+/// (`mt_heap::Heap::collect_compacting`): in its pause the idle semispace's pages are given back
+/// before the side tables are touched, and after it the active one's above the threshold and the
+/// side tables'; no touch ahead is planned until the next collection, so that an application
+/// about to go idle returns memory. Answers the number of collections so far and never fails. A
+/// GC point, as `collectGarbage`: the primitive holds no oop across it. Inside an open attempt a
+/// diagnostic, never rolled back; the attempt's labelled objects slide within their chunks (A.7).
+pub fn collect_garbage_compacting(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    {
+        let mut roots: [&mut dyn Roots; 2] = [process, interp];
+        heap.collect_compacting(&mut roots);
+    }
+    ret(small(heap.collections() as i64))
+}
+
 // --- fault injection (G) ---
 
 /// `RuntimeFaultInjection class >> failAt: point class: class operation: op nth: n during:
