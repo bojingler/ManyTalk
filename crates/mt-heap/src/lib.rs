@@ -135,6 +135,8 @@ pub mod guard;
 mod handshake;
 mod ids;
 mod image;
+#[cfg(any(feature = "gc-log", feature = "gc-census"))]
+pub mod nursery;
 pub mod roots;
 pub mod rule;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
@@ -640,6 +642,10 @@ impl SharedHeap {
         let first = space(config.base).ok_or(refused)?;
         let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
         let initial = config.initial_words.min(config.bound_words());
+        // ADR-033 D.2 (measuring builds; slice WS-Z1): the nursery knob read at the heap's
+        // creation, so that a malformed value stops the start.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let _ = nursery::words();
         let heap = SharedHeap {
             spaces: [first, second],
             active: AtomicUsize::new(0),
@@ -1716,6 +1722,10 @@ impl Drop for Heap {
         #[cfg(feature = "barrier-verify")]
         barrier_verify::detached(&self.shared, &self.slot);
         self.slot.detach(self.state.hash_state());
+        // ADR-033 B.4 (measuring build `gc-census`; slice WS-Z1): the thread-local cleared at
+        // detach.
+        #[cfg(feature = "gc-census")]
+        gc_census::detach_worker(self.worker.0);
     }
 }
 
@@ -2035,6 +2045,10 @@ impl Heap {
         // log through the thread-local set here, and nowhere else.
         #[cfg(feature = "barrier-verify")]
         barrier_verify::register(&self.shared, &self.slot);
+        // ADR-033 B.4, D.2 (measuring build `gc-census`; slice WS-Z1): the thread-local that names
+        // the worker whose record buffer this thread appends to, set here and nowhere else.
+        #[cfg(feature = "gc-census")]
+        gc_census::register_worker(self.worker.0);
     }
 }
 
