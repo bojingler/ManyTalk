@@ -7,6 +7,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- The store site (ADR-033 B; the owner's decision D101; slice WS-Z0): every store of an oop slot
+  passes one function, `SharedHeap::store_site`, called by `set_slot`, `set_slot_seqcst` and a
+  `compare_exchange_slot` that takes — the contract a young zone or a concurrent marker would fill
+  and the JIT takes —, shipped as a no-op, the shipped machine code unchanged; the census's store
+  hook moved into it. The test build `barrier-verify` checks at every collection that no oop slot
+  changed without passing the site (B.8), and `scripts/check.sh` runs the image suite under it
+  with `MANYTALK_GC_STRESS=10000`, under the reference executor and at 15 workers.
+
 ### Changed
 
 - The documents' history moved out of the way (the owner, 2026-11-17): this file's entries before

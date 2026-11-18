@@ -1467,3 +1467,12 @@ be taken up: level one's unit is the process or actor (question 1, "Process or a
 come
 after level one on the worker (question 2, "Worker first, twin later"). Question 3, the per-worker
 handshakes, was not answered; the others wait.
+
+## Note (ADR-033, slice WS-Z0, 2026-11-18): the store site
+
+S item 2 (the store test) is superseded for stores by ADR-033 B (the owner's decision D101): every
+store of an oop slot passes one site, `SharedHeap::store_site`, called by the three physical stores
+(B.1), shipped as a no-op (B.8, slice WS-Z0) and checked by the test build `barrier-verify` in
+`scripts/check.sh`; compiled code emits it through one helper with the elisions B.9 allows. Its
+item 6 (references embedded in code are roots) is taken by ADR-033 B.9, as roots of every minor
+collection. The record stays parked (D84, D93).

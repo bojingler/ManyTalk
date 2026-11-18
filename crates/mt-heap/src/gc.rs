@@ -1092,7 +1092,14 @@ impl SharedHeap {
         // asked for (`crate::slide_oracle`), the heap verifier after it.
         #[cfg(any(test, feature = "heap-verify"))]
         if crate::slide_oracle::compacts(cause) {
+            // ADR-033 B.8 (with the test build `barrier-verify`, both verifiers in one build): the
+            // interval that ends here compared before anything moves, the next one's snapshot
+            // taken over the compacted space.
+            #[cfg(feature = "barrier-verify")]
+            self.barrier_verify_check(&self.spaces[self.active.load(Ordering::Acquire)]);
             self.collect_world_by_slide_oracle(roots, lent, cause);
+            #[cfg(feature = "barrier-verify")]
+            self.barrier_verify_snapshot(self.active_space().top(), self.collections());
             self.verify_after_collection("the layout oracle's compaction");
             return;
         }
@@ -1133,6 +1140,10 @@ impl SharedHeap {
         // ADR-023 B.2: the hooks also answer the weak policy, inside the copy once the roots are
         // traced.
         let policy = WeakPolicySource::Collection(hooks.map(|hooks| &**hooks));
+        // ADR-033 B.8 (test build `barrier-verify`): the interval that ends here, compared with its
+        // snapshot before anything is copied.
+        #[cfg(feature = "barrier-verify")]
+        self.barrier_verify_check(from);
         let collected = self.copy(
             from,
             to,
@@ -1262,6 +1273,10 @@ impl SharedHeap {
             });
         }
         self.collections.fetch_add(1, Ordering::Release);
+        // ADR-033 B.8 (test build `barrier-verify`): the next interval's snapshot, the world still
+        // stopped and every store of this collection made.
+        #[cfg(feature = "barrier-verify")]
+        self.barrier_verify_snapshot(top, self.collections());
         // ADR-034 E.4, ADR-033 D.4 (the test builds): the heap verifier after every collection.
         #[cfg(any(test, feature = "heap-verify"))]
         self.verify_after_collection("a copy");

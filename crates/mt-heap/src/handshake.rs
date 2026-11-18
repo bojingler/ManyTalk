@@ -136,6 +136,10 @@ pub struct WorkerSlot {
     /// handle attaches and again when it moves to another thread ([`WorkerSlot::register_thread`]),
     /// never per idle entry; a collection's leader unparks it while it holds the slot.
     idle_thread: Mutex<Option<std::thread::Thread>>,
+    /// The bypass test's log of this worker (ADR-033 B.4, B.8; the test build `barrier-verify`,
+    /// never shipped): allocated at attach, appended by the slot's registered thread alone.
+    #[cfg(feature = "barrier-verify")]
+    pub(crate) verify: std::sync::OnceLock<crate::barrier_verify::Log>,
 }
 
 impl std::fmt::Debug for WorkerSlot {
@@ -158,6 +162,8 @@ impl WorkerSlot {
             hash_state: AtomicU64::new(0),
             attached: AtomicBool::new(false),
             idle_thread: Mutex::new(None),
+            #[cfg(feature = "barrier-verify")]
+            verify: std::sync::OnceLock::new(),
         };
         // A std mutex initialises lazily on first use; the first lock must not be inside a
         // settlement (which allocates nothing) or a world stop.

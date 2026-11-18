@@ -1183,3 +1183,20 @@ Open question 1 is answered: per-worker handshakes and captures are compatible w
 the world" as D.3 reads the owner's words of 12:58, a context never interrupted and captured at its
 next park (the owner, asked whether that reading is right: "yes, that is true."). The base design is
 not chosen: a synthesis of this record and ADR-030 plans one shared evidence round (ADR-031).
+
+## Note (ADR-033, slice WS-Z0, 2026-11-18): the store site
+
+ADR-033 B (the owner's decision D101) fixes the store barrier's contract and ships its site as a
+no-op. F.1's physical layer is where the site sits: the three `SharedHeap` accessors
+`set_slot`, `set_slot_seqcst` and a `compare_exchange_slot` that takes call
+`SharedHeap::store_site` (`mt-heap`'s `store_site.rs`). F.1's shadowing `Heap::set_slot` is not
+taken: the paths that hold only `&SharedHeap` would need a thread-local anyway, and shadowing
+changes the method resolution at every call site, which a no-op could not show text-identical; an
+out-of-line path reaches its worker's buffer through a thread-local set in
+`Heap::register_idle_thread` (ADR-033 B.4). F.1's construction argument — no reference store
+outside the accessors compiles — waits for `PointerBody::slots`' hardening (ADR-033 B.8's last
+item, not in WS-Z0); until then the test build `barrier-verify` finds a store that bypasses the
+site, `PointerBody::slots` among them, at the next collection (B.8; `scripts/check.sh`). T's
+reference store is ADR-033 B.9's: one code-generation helper, compiled to nothing while the site is
+a no-op, with both halves — the pre-write one this record's SATB needs, for every holder (B.6). The
+record's status is unchanged: parked (D93).
