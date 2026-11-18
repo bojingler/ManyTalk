@@ -1141,12 +1141,14 @@ impl SharedHeap {
     /// **Pages** (C.5): while the heap copies, ADR-032's work between rounds
     /// ([`plan_pages`](Self::plan_pages)); while it compacts, its idle semispace given back in
     /// every pause (the switch's, a copy's that leaves the bound at C′; the review's M1), no touch
-    /// ahead of it, E.3's give-back after a shrink applied inside the pause to both semispaces
-    /// above the new threshold and its tails, and the side tables touched ahead between rounds as
-    /// the threshold grows; the side tables held while the heap compacts alone, given back by the
-    /// caller (`drop_side`) after any collection that leaves it at the copying bound (the
-    /// review's M4); after a requested compaction the active semispace's pages above the threshold
-    /// and its tails given back in the pause and the side tables after it (B.4), nothing planned.
+    /// ahead of it, E.3's give-back after a shrink — and since D113, while `auto` has switched the
+    /// heap, in every pause whose threshold lies within the copying bound — applied inside the
+    /// pause to both semispaces above the new threshold and its tails, and the side tables touched
+    /// ahead between rounds as the threshold grows; the side tables held while the heap compacts
+    /// alone, given back by the caller (`drop_side`) after any collection that leaves it at the
+    /// copying bound (the review's M4); after a requested compaction the active semispace's pages
+    /// above the threshold and its tails given back in the pause and the side tables after it
+    /// (B.4), nothing planned.
     ///
     /// **The nursery knob** (measuring builds `gc-log` and `gc-census`; ADR-033 D.2, A.8; slice
     /// WS-Z1; `crate::nursery`): with `MANYTALK_GC_NURSERY` set, B is B_Y = max(N_Y, U) whatever
@@ -1271,7 +1273,19 @@ impl SharedHeap {
         } else if refused {
             state.hwm = state.hwm.max(index);
         } else if compacting_mode {
-            self.plan_compacting_pages(&mut state, &r, active, idle, index, keep, decision.shrank);
+            // D113: `auto`'s switched heap alone, the one that returns; `always` and `budget`
+            // hold C′ from the start and never return.
+            let within = state.switched && capacity <= copying;
+            self.plan_compacting_pages(
+                &mut state,
+                &r,
+                active,
+                idle,
+                index,
+                keep,
+                decision.shrank,
+                within,
+            );
         } else if self.config.pages {
             self.plan_pages(
                 &mut state,
@@ -1402,6 +1416,20 @@ impl SharedHeap {
     /// to it —; the active semispace's given-back pages below them taken back between rounds; and
     /// after a compaction the side tables touched ahead between rounds up to the threshold's
     /// index, their first touch paid in the first compaction.
+    ///
+    /// **And, while `auto` has switched the heap, in every pause whose E threshold lies within the
+    /// copying bound** (`within`; the owner's decision D113, slice WS-RC2b): the same give-back,
+    /// with no number of its own, so that B.2's test, which reads the active semispace's touched
+    /// pages, can pass and the heap return without waiting for E's budget to shrink — a budget held
+    /// at C′ less the held live words, already E's target once they drop, never shrinks (WS-P10.1's
+    /// smoke at `--heap-limit 768M`), nor can a threshold under a ceiling below about 256 MiB fall
+    /// by E.3's 64 MiB. Above the threshold and its tails the active semispace is above its bump
+    /// pointer (the compaction's top is its live words, a copy's its live words and tails, both
+    /// within the threshold's index). Either give-back keeps the words of the request that led the
+    /// round, which its leader carves from the bump pointer in the same round, before the workers'
+    /// release, up to C′ and its tails (the review's n8): from the larger of the threshold's index
+    /// with its tails and the top with that request. Once given back, the mutators carve below the
+    /// index, so a later pause finds nothing more to give back until the threshold rises.
     #[allow(clippy::too_many_arguments)]
     fn plan_compacting_pages(
         &self,
@@ -1412,10 +1440,14 @@ impl SharedHeap {
         index: usize,
         keep: usize,
         shrank: bool,
+        within: bool,
     ) {
         let lowered = state.hwm.saturating_sub(index);
-        if shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(min_give_back_words()) {
-            self.give_back_now(state, active, keep);
+        let shrunk = shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(min_give_back_words());
+        if shrunk || within {
+            // The review's n8: never the words the round's leading request is carved onto next, in
+            // this same round, from the bump pointer (`reserve_after_collecting`).
+            self.give_back_now(state, active, keep.max(r.top.saturating_add(r.request)));
             self.give_back_now(state, idle, keep);
             state.hwm = index;
         } else {

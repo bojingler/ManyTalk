@@ -742,6 +742,12 @@ switched), and a requested compaction gives the idle one's back before it and th
 the threshold after it, by the same argument: in the pause, the work between rounds cancelled and
 joined, the words above the semispace's bump pointer.
 
+*Amended 2026-11-18 (the owner's decision D113; ADR-034 B.2, C.5; slice WS-RC2b):* a shrink is not
+the only trigger while the heap compacts: while `auto` has switched it, every pause whose threshold
+lies within the copying bound gives the same pages of both semispaces back, shrink or none, so that
+ADR-034 B.2's test can pass and the heap return; E.3's numbers are unchanged and gate only the
+shrink's give-back.
+
 **E.4 Requested collections are kept out of the rate.** Their pauses count in D92's time in pauses
 and in ĉ; their intervals do not cut r̂; they change B only through L (the floor and the ceiling).
 `collectGarbage` in a loop (S's 128 such collections) cannot grow the heap, as today ("A requested
