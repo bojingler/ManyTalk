@@ -1425,8 +1425,11 @@ impl SharedHeap {
     /// smoke at `--heap-limit 768M`), nor can a threshold under a ceiling below about 256 MiB fall
     /// by E.3's 64 MiB. Above the threshold and its tails the active semispace is above its bump
     /// pointer (the compaction's top is its live words, a copy's its live words and tails, both
-    /// within the threshold's index); once given back, mutators carve below the index, so a later
-    /// pause finds nothing more to give back until the threshold rises.
+    /// within the threshold's index). Either give-back keeps the words of the request that led the
+    /// round, which its leader carves from the bump pointer in the same round, before the workers'
+    /// release, up to C′ and its tails (the review's n8): from the larger of the threshold's index
+    /// with its tails and the top with that request. Once given back, the mutators carve below the
+    /// index, so a later pause finds nothing more to give back until the threshold rises.
     #[allow(clippy::too_many_arguments)]
     fn plan_compacting_pages(
         &self,
@@ -1442,7 +1445,9 @@ impl SharedHeap {
         let lowered = state.hwm.saturating_sub(index);
         let shrunk = shrank && lowered >= (state.hwm / GIVE_BACK_SHARE).max(min_give_back_words());
         if shrunk || within {
-            self.give_back_now(state, active, keep);
+            // The review's n8: never the words the round's leading request is carved onto next, in
+            // this same round, from the bump pointer (`reserve_after_collecting`).
+            self.give_back_now(state, active, keep.max(r.top.saturating_add(r.request)));
             self.give_back_now(state, idle, keep);
             state.hwm = index;
         } else {

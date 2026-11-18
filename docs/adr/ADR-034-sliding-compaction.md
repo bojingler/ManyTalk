@@ -443,8 +443,10 @@ what it measures (ADR-032 D.4).
   already was E's target for the dropped live set — `--heap-limit 768M` in WS-P10.1's smoke, any
   ceiling below about 256 MiB. Near the bound the test's own counts are the hysteresis: a threshold
   within the copying bound by less than the side tables a compacting heap holds and the copy's
-  chunks still fails it, and the heap stays compacting. The copy never runs where its worst case
-  would pass the ceiling. *The return's price* (the re-check's
+  chunks still fails it, and the heap stays compacting. A switch needs the live words plus the
+  round's leading request past the copying bound, so a large request switches the heap from any live
+  set and the next collection returns it (the review's m7, recorded in the notes of WS-RC2b). The
+  copy never runs where its worst case would pass the ceiling. *The return's price* (the re-check's
   N8): that first copy writes the live set into the idle semispace given back at the switch, paying
   first touch over it, B.4's rates (about 52 ms per GiB on the release machine); question 6 treats
   it as the requested compaction's.
@@ -574,12 +576,15 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   read). *And, while `auto` has switched the heap, in every pause whose E threshold lies within the
   copying bound* (D113; slice WS-RC2b), shrink or none, the same give-back of both semispaces above
   the threshold and its tails, for B.2's return; E.3's numbers do not gate it, the copying bound
-  does; `always` and `budget`, at C′ from the start with no return, keep E.3's trigger alone. Once
-  given back the mutators carve below the threshold's index, so a later pause finds nothing more to
-  give back until the threshold rises past it, whose pages the work between rounds takes back first.
-  The side tables stay touched; their first touch is paid in the first compaction (for a 1 GiB heap
-  22.5 MiB, about 1.1 ms at the release machine's 50.5 µs per MiB, 4.0 ms at the Linux machine's
-  178.2; derived); after it the work between rounds touches them ahead as the carved range grows.
+  does; `always` and `budget`, at C′ from the start with no return, keep E.3's trigger alone. Either
+  give-back keeps the words of the round's leading request, which its leader carves from the bump
+  pointer in the same round, up to C′ and its tails: it starts at the larger of the threshold's
+  index with its tails and the top with that request (the review's n8). Once given back the mutators
+  carve below the threshold's index, so a later pause finds nothing more to give back until the
+  threshold rises past it, whose pages the work between rounds takes back first. The side tables
+  stay touched; their first touch is paid in the first compaction (for a 1 GiB heap 22.5 MiB, about
+  1.1 ms at the release machine's 50.5 µs per MiB, 4.0 ms at the Linux machine's 178.2; derived);
+  after it the work between rounds touches them ahead as the carved range grows.
 - *On the return to the copy* the first copy pays first touch over the live set (B.2), then the side
   tables' pages are given back and the idle semispace touched ahead (F item 3). After a requested
   compaction both are given back (B.4).
@@ -1651,9 +1656,13 @@ B.2 and C.5 are amended above, ADR-032 E.3 by a sentence.
   test still fails by the side tables (about 2 % of C′) and the copy's chunks, so 60 collections
   compact with no switch and no return; at 0.45 the heap returns once and then copies; wiggled
   across the copying bound, one switch more and no return. The bound is the rule's hysteresis: a
-  switch needs the live words past the copying bound, a return a threshold of at least twice them
-  within it, so a switch after a return needs the live words to about double and a return after a
-  switch to about halve.
+  switch needs the live words plus the round's leading request past the copying bound, a return a
+  threshold of at least twice the live words within it, so with small requests a switch after a
+  return needs the live words to about double and a return after a switch to about halve; a large
+  request needs neither (m7 below).
+- `a_recurring_large_temporary_switches_and_returns_each_time` (the review's m7 and n8): six
+  temporaries, six switches, six returns, no compaction, the heap within the ceiling; from the
+  second cycle on the switching pause keeps the request's words (n8).
 - The earlier `auto_tests` and `heap_limit.rs` stay green unchanged.
 
 **WS-P10.1's reproduction** (`rule_doit`, reference executor, `--gc-threads 8`, a `gc-log` build of
@@ -1668,3 +1677,28 @@ the copy's give-back after that shrink running between rounds. (The switch's own
 between runs at 1G, n = 40 to 52: B.2's test reads touched pages, which the work between rounds
 moves; the paths are compared from the drop. WS-RC2b's first estimate, one collection earlier,
 misread the smoke's table.)
+
+**Review of ccf3b6c3** (the integrator, 2026-11-18 10:05: the give-back correct, the three tests
+sound, the restriction to `auto`'s switched heap kept).
+
+- *m7, a finding for the owner* (demonstrated by the reviewer; pre-existing since WS-RC2, B.2
+  working as designed; no behaviour change by the integrator's ruling): with the live words steady
+  at about 0.35 of the copying bound, each large temporary takes the live words and its request past
+  the copying bound, so its pause switches the heap — the request cannot be copied — and the next
+  collection, the temporary dead, copies and returns. Six temporaries made six switches and six
+  returns with no compaction (`a_recurring_large_temporary_switches_and_returns_each_time`, 32 MiB,
+  688 194 words live, a copying bound of 1 966 080). The cost of a cycle: 1 409 024 words given back
+  (the idle semispace at the switch and the active one above the request; 1 859 584 before n8's fix,
+  712 704 in the first cycle), about 0.72 of the copying bound, and the same pages touched again
+  within the cycle — the live set's 688 194 words first-touched by the return's copy among them.
+  bf6b512b made the same six switches and returns. Hysteresis on the request, or a request past the
+  copying bound served without the switch where it alone fits C′, would be the owner's to weigh;
+  nothing was changed.
+- *n8* (fixed): the switching pause led by a large request gave the active semispace back above the
+  threshold's index and tails, and the leader then carved its request onto those pages in the same
+  round, re-touching them at once. Both give-backs while compacting now start at the larger of that
+  and the top with the request (one expression in `plan_compacting_pages`); the test above asserts
+  the active semispace's touched mark at the request's end, and fails without it (C.5 and the
+  rustdoc say so).
+- The oscillation test's doc comment, the bullet above and B.2's hysteresis sentence now name the
+  request: a switch needs the live words plus the leading request past the copying bound.

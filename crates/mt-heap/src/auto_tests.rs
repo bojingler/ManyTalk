@@ -878,13 +878,16 @@ fn under_a_small_ceiling_the_heap_returns_after_a_drop() {
 /// Phase two, 0.45: the threshold lies within the bound by more than that, the pause gives back,
 /// the heap returns once, then copies. Phase three, wiggled across the copying bound itself: one
 /// switch more, no return. Bounded by the rule's own hysteresis, no number of D113's: a switch
-/// needs the live words and a request past the copying bound, a return a threshold — at least twice
-/// the live words — within it and B.2's test passing, so between a return and the next switch the
-/// live words must about double, and between a switch and the next return halve, which a wiggle of
-/// 2 % never does: at most one switch and one return a phase, exactly as asserted. Every give-back
-/// stayed above the bump pointer — `give_back_now`'s own assertion, live in the test builds, on
-/// each of them; the pauses gave pages back — and at every collection the heap stayed within the
-/// ceiling and two copy chunks.
+/// needs the live words plus the round's leading request past the copying bound, a return a
+/// threshold — at least twice the live words — within it and B.2's test passing. With requests of a
+/// few slots, as here, between a return and the next switch the live words must about double, and
+/// between a switch and the next return halve, which a wiggle of 2 % never does: at most one switch
+/// and one return a phase, exactly as asserted. A large request switches the heap from any live
+/// set, and the next collection returns it (the review's m7,
+/// `a_recurring_large_temporary_switches_and_returns_each_time`). Every give-back stayed above the
+/// bump pointer — `give_back_now`'s own assertion, live in the test builds, on each of them; the
+/// pauses gave pages back — and at every collection the heap stayed within the ceiling and two copy
+/// chunks.
 #[test]
 fn near_the_copying_bound_the_switch_and_the_return_do_not_oscillate() {
     let ceiling = 64 << 17;
@@ -954,4 +957,87 @@ fn near_the_copying_bound_the_switch_and_the_return_do_not_oscillate() {
 /// The words given back so far, inside the pauses and between rounds.
 fn heap_given(heap: &Heap) -> u64 {
     heap.shared.copiers.background().counts().2
+}
+
+/// The active semispace's touched words and its bump pointer.
+fn active_touched_and_top(heap: &Heap) -> (usize, usize) {
+    let ([a, b], _) = heap.shared.rule.touched();
+    let touched = if heap.shared.active.load(Ordering::Acquire) == 0 {
+        a
+    } else {
+        b
+    };
+    (touched, heap.shared.active_space().top())
+}
+
+/// The review's m7, a documented behaviour (pre-existing since WS-RC2; the integrator: no change):
+/// a live set steady at about 0.35 of the copying bound and, now and then, one large temporary that
+/// takes the live words and the request past the copying bound. The request cannot be copied, so
+/// each temporary switches the heap in the pause its request leads, and the next collection, the
+/// temporary dead, copies and returns: as many switches and returns as temporaries, no compaction
+/// (the switch's collection itself copies), the heap within the ceiling. Each cycle gives a
+/// semispace back at the switch and first-touches the live set again at the return: 1 409 024 words
+/// given back a cycle here, the live set 688 194 (ADR-034's notes of WS-RC2b, m7). And the review's
+/// n8: the switching pause keeps the words its request is carved onto in the same round (1 859 584
+/// words given back a cycle before, the request's re-touched at once).
+#[test]
+fn a_recurring_large_temporary_switches_and_returns_each_time() {
+    let ceiling = 1 << 22;
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        clock: RuleClock::Steps,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let copying = heap.shared.copying_bound(0, 0);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 < copying * 35 / 100 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(100_000);
+    }
+    let live = roots.len() * 102;
+    let w = heap.worker();
+    let start = heap.stats();
+    for cycle in 0..6 {
+        heap.add_steps(100_000_000);
+        let before = heap_given(&heap);
+        heap.alloc(
+            w,
+            &mut roots,
+            AllocRequest::pointers(class, copying - live + 4096),
+        )
+        .unwrap();
+        let (touched, top) = active_touched_and_top(&heap);
+        let switched = heap_given(&heap);
+        assert!(heap.shared.rule.switched(), "cycle {cycle}: no switch");
+        assert!(
+            switched > before,
+            "cycle {cycle}: nothing given back at the switch"
+        );
+        // n8: from the second cycle on the switching pause gives the active semispace back above
+        // the threshold and its tails, and keeps the request's words, its touched mark lowered to
+        // the request's end — before the fix to the threshold's tails, below it. In the first the
+        // active semispace, the copy's to-space touched ahead to its extent alone, gives nothing
+        // back, and the request's carve is recorded at the next collection.
+        if cycle > 0 {
+            assert!(
+                touched >= top,
+                "cycle {cycle}: the request's words given back ({touched} < {top})"
+            );
+        }
+        let c = heap.stats().collections;
+        while heap.stats().collections < c + 3 {
+            alloc(&mut heap, class, &mut roots, 100, false);
+            heap.add_steps(100_000);
+        }
+        assert!(!heap.shared.rule.switched(), "cycle {cycle}: no return");
+        let (idle, active, side) = memory(&heap);
+        assert!(
+            idle + active + side <= ceiling,
+            "cycle {cycle}: {idle} + {active} + {side}"
+        );
+    }
+    let end = heap.stats();
+    assert_eq!(end.compaction_switches - start.compaction_switches, 6);
+    assert_eq!(end.compaction_returns - start.compaction_returns, 6);
+    assert_eq!(end.compactions, start.compactions, "a compaction");
 }
