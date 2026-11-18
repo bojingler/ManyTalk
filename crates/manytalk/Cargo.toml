@@ -48,6 +48,11 @@ copier-oracle = ["mt-heap/copier-oracle"]
 # `MANYTALK_GC_COMPACT=budget`), the threshold's bound C′ from the start and the method B.2's test,
 # for E.1's tight grid beside `auto`; the shipped binary refuses the word.
 compact-budget = ["mt-heap/compact-budget"]
+# A measuring binary (ADR-034 E.2's `compact` row; slice WS-P10.1; never shipped): the sliding
+# compaction's region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time (512 to 8 192
+# words, a power of two; 2 048 when unset), so that the row reads regions of 512 and 8 192 words
+# beside A.3's 2 048; built with `gc-log`.
+compact-regions = ["mt-heap/compact-regions"]
 # A test binary (ADR-033 B.8; slice WS-Z0; never shipped): the test that no store bypasses the store
 # site (`mt_heap::barrier_verify`): each collection compares the oop slots the last one left with
 # its snapshot and aborts on a change the site did not record (unless both words are no

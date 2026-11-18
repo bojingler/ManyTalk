@@ -90,7 +90,38 @@ use crate::space::{Chunk, Space, View};
 use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
 /// A.3's region: 2 048 words, 16 KiB (a judgement E.2 reads at 512 and 8 192).
+#[cfg(not(feature = "compact-regions"))]
 pub const REGION_WORDS: usize = 2048;
+
+/// A.3's region in the measuring build `compact-regions` (ADR-034 E.2's `compact` row; slice
+/// WS-P10.1; never shipped): `MANYTALK_COMPACT_REGION_WORDS` as the build was compiled, a power of
+/// two from 512 to 8 192 words, 2 048 when it was unset (so that `--all-features` builds the
+/// shipped size). The shipped build has no such knob: its region is a constant.
+#[cfg(feature = "compact-regions")]
+pub const REGION_WORDS: usize = region_words(option_env!("MANYTALK_COMPACT_REGION_WORDS"));
+
+/// [`REGION_WORDS`] from the measuring build's variable, checked at compile time: 512 to 8 192
+/// words keep a region's offsets within the records' 16 bits.
+#[cfg(feature = "compact-regions")]
+const fn region_words(text: Option<&str>) -> usize {
+    let Some(text) = text else { return 2048 };
+    let bytes = text.as_bytes();
+    let mut words = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        assert!(
+            bytes[i].is_ascii_digit(),
+            "MANYTALK_COMPACT_REGION_WORDS is a whole number of words"
+        );
+        words = words * 10 + (bytes[i] - b'0') as usize;
+        i += 1;
+    }
+    assert!(
+        words.is_power_of_two() && words >= 512 && words <= 8192,
+        "MANYTALK_COMPACT_REGION_WORDS is a power of two from 512 to 8 192"
+    );
+    words
+}
 
 /// A.3's block: 64 words, one bitmap word.
 pub const BLOCK_WORDS: usize = 64;

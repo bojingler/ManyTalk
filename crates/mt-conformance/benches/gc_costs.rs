@@ -4075,6 +4075,8 @@ fn main() {
         "shapes",
         "idle",
         "oversubscribed",
+        "compact",
+        "switch",
     ]
     .iter()
     .any(|s| args.wants(s));
@@ -4139,6 +4141,13 @@ fn main() {
         }
         if args.wants("oversubscribed") {
             oversubscribed(cli, &args);
+        }
+        // ADR-034 E.2's rows (slice WS-P10.1).
+        if args.wants("compact") {
+            compact_row(cli, &args);
+        }
+        if args.wants("switch") {
+            switch_row(cli, &args);
         }
     }
 }
@@ -5575,11 +5584,21 @@ struct G1Cond {
     /// and WS-R1P.8: the salt's share, the knee copy's multiple, the pages' reference stride);
     /// `None` the build's own. `--salts`, `--knees` and `--knobs` set them.
     knobs: Option<KnobSetting>,
+    /// `--gc-compact WHEN` (ADR-034 B.1; slice WS-P10.1, E.1 (b) to (d)): a key's `+always`,
+    /// `+budget` (the measuring build `compact-budget`) or `+never`; `None` the build's default,
+    /// `auto`. The base, 0.4.0, has no such option.
+    compact: Option<&'static str>,
+    /// E.1 (d)'s tight grid (slice WS-P10.1): a key's `@F`, `--heap-limit` at F times the sample's
+    /// peak live words (`--peaks`), rounded up to a KiB; `None` the default ceiling. A run under it
+    /// may end out of memory or refused, which the lines record instead of failing the bench.
+    factor: Option<f64>,
 }
 
 impl G1Cond {
-    /// The options after the command's own.
-    fn flags(&self, limit_mib: Option<u64>) -> Vec<String> {
+    /// The options after the command's own: `held_mib` the sample's held heap (WS-P8.5's, rung 10),
+    /// `peak_words` its peak live words for a tight condition's ceiling (`None` leaves the ceiling
+    /// at its default: the base `run --eval nil`).
+    fn flags(&self, held_mib: Option<u64>, peak_words: Option<u64>) -> Vec<String> {
         let mut f = Vec::new();
         if self.parallel {
             f.extend([
@@ -5591,13 +5610,22 @@ impl G1Cond {
         if let Some(n) = self.gc_threads {
             f.extend(["--gc-threads".to_string(), n.to_string()]);
         }
-        if let (true, Some(l)) = (self.held, limit_mib) {
+        if let (true, Some(l)) = (self.held, held_mib) {
             let hold = if self.build == 0 {
                 "--heap-fixed"
             } else {
                 "--heap-limit"
             };
             f.extend([hold.to_string(), format!("{l}M")]);
+        }
+        if let Some(c) = self.compact {
+            f.extend(["--gc-compact".to_string(), c.to_string()]);
+        }
+        if let (Some(factor), Some(peak)) = (self.factor, peak_words) {
+            f.extend([
+                "--heap-limit".to_string(),
+                format!("{}K", tight_limit_kib(factor, peak)),
+            ]);
         }
         f
     }
@@ -5629,6 +5657,63 @@ impl G1Cond {
 /// held at WS-P8.5's heap); `base-ref`, `base-par` and `base-held` (the base's binary). A count
 /// may be `cap` ([`g1_count`]), the key naming the number. `None` for a key it does not know.
 fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
+    // Slice WS-P10.1 (ADR-034 E.1): `KEY+SETTING` runs under `--gc-compact SETTING`, `KEY@F` under
+    // a ceiling of F times the sample's peak live words, and `base-KEY` reads any key of the build
+    // on the base (`base-ref-1`, `base-par-1`; the base's `--gc-threads`, 0.4.0's), the three
+    // forms WS-P9.1 fixed keeping their meanings.
+    let (rest, factor) = match key.split_once('@') {
+        Some((k, f)) => (
+            k,
+            Some(
+                f.parse::<f64>()
+                    .ok()
+                    .filter(|f| f.is_finite() && *f > 0.0)
+                    .unwrap_or_else(|| panic!("--conds: {key:?}: `@F` takes a positive factor")),
+            ),
+        ),
+        None => (key, None),
+    };
+    let (rest, compact) = match rest.split_once('+') {
+        Some((k, c)) => (
+            k,
+            Some(match c {
+                "always" => "always",
+                "budget" => "budget",
+                "never" => "never",
+                "auto" => "auto",
+                _ => panic!("--conds: {key:?}: `+` takes always, budget, never or auto"),
+            }),
+        ),
+        None => (rest, None),
+    };
+    if compact.is_some()
+        || factor.is_some()
+        || !["base-ref", "base-par", "base-held"].contains(&rest)
+    {
+        let mut cond = match rest.strip_prefix("base-") {
+            Some(inner) if !["ref", "par", "held"].contains(&inner) => {
+                let mut c = g1_condition_plain(inner, workers, cap)?;
+                c.build = 1;
+                c
+            }
+            _ => g1_condition_plain(rest, workers, cap)?,
+        };
+        assert!(
+            !(cond.build == 1 && compact.is_some()),
+            "--conds: {key:?}: the base has no --gc-compact"
+        );
+        cond.key = leak(key.to_string());
+        cond.compact = compact;
+        cond.factor = factor;
+        return Some(cond);
+    }
+    g1_condition_plain(key, workers, cap)
+}
+
+/// A key of [`g1_condition`] without its `+`, `@` and generalized `base-` forms: WS-P9.1's and
+/// WS-P9.2's keys, and since slice WS-P10.1 `refheld` and `refheld-<n>`, the reference executor held
+/// at WS-P8.5's heap (E.1 (c): the copy against `always` at the same collection points).
+fn g1_condition_plain(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
     let c = |key: String,
              build: usize,
              parallel: bool,
@@ -5645,6 +5730,8 @@ fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
         eager: !parallel && gc_threads.is_some_and(|n| n > 1),
         held,
         knobs: None,
+        compact: None,
+        factor: None,
     };
     // `<head>` or `<head>-<n>`: the head and the copy threads, `None` the count-up.
     let (head, threads) = match key.split_once('-') {
@@ -5660,6 +5747,7 @@ fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
         "ref" if threads.is_some() => c(named(head), 0, false, workers, threads, false),
         "par" => c(named(head), 0, true, workers, threads, false),
         "held" => c(named(head), 0, true, workers, threads, true),
+        "refheld" => c(named(head), 0, false, workers, threads, true),
         "base-ref" => c(named(head), 1, false, workers, None, false),
         "base-par" => c(named(head), 1, true, workers, None, false),
         "base-held" => c(named(head), 1, true, workers, None, true),
@@ -6087,7 +6175,94 @@ fn g1_doit_run(
     doit: &str,
     log: Option<&Path>,
 ) -> Vec<f64> {
-    let (mut run, warmed) = Doit::new(manytalk, doit);
+    let (values, exit) = g1_doit_status(manytalk, image, flags, env, doit, log);
+    assert!(
+        exit.status == 0 && !values.is_empty(),
+        "{flags:?} {env:?} {doit}\nanswered: {}",
+        exit.text
+    );
+    values
+}
+
+/// What a run of grids G10 and G11 left besides its answer (slice WS-P10.1; ADR-034 E.1, E.5
+/// (iii)): its exit status, the peak memory footprint and the maximum resident set that
+/// `/usr/bin/time -l` reported (bytes; NaN where not read, without `--footprint on` or off macOS),
+/// and its standard output's last line and standard error's last lines (a refusal's or an out of
+/// memory's report).
+#[derive(Clone, Debug)]
+struct G1Exit {
+    status: i32,
+    footprint: f64,
+    rss: f64,
+    text: String,
+}
+
+impl G1Exit {
+    /// `status S footprint_b F rss_b R`, and the last line of standard error when it failed.
+    fn shown(&self) -> String {
+        let mut s = format!(
+            "status {} footprint_b {} rss_b {}",
+            self.status, self.footprint, self.rss
+        );
+        if self.status != 0 {
+            let tail = self
+                .text
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty() && !l.starts_with(' '))
+                .unwrap_or("")
+                .chars()
+                .take(160)
+                .collect::<String>();
+            s.push_str(&format!(" tail {tail:?}"));
+        }
+        s
+    }
+}
+
+/// Whether `--footprint on` asked every run of grids G10 and G11 for its peak memory footprint
+/// (macOS's `/usr/bin/time -l`; slice WS-P10.1, E.1's memory).
+static FOOTPRINT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn footprint_on() -> bool {
+    cfg!(target_os = "macos") && FOOTPRINT.get().copied().unwrap_or(false)
+}
+
+/// `/usr/bin/time -l`'s peak memory footprint and maximum resident set size (bytes) in `text`;
+/// NaN for either not there.
+fn time_l(text: &str) -> (f64, f64) {
+    let read = |name: &str| {
+        text.lines()
+            .find(|l| l.trim_end().ends_with(name))
+            .and_then(|l| l.split_whitespace().next())
+            .and_then(|n| n.parse::<f64>().ok())
+            .unwrap_or(f64::NAN)
+    };
+    (
+        read("peak memory footprint"),
+        read("maximum resident set size"),
+    )
+}
+
+/// [`g1_doit_run`] without its assertion (slice WS-P10.1): the integers of the answer's last line
+/// and the run's [`G1Exit`], under `/usr/bin/time -l` with `--footprint on`. A tight condition's
+/// run may end out of memory or refused (E.1 (d)).
+fn g1_doit_status(
+    manytalk: &Path,
+    image: &Path,
+    flags: &[String],
+    env: &[(&str, &str)],
+    doit: &str,
+    log: Option<&Path>,
+) -> (Vec<f64>, G1Exit) {
+    let timed = footprint_on();
+    let (mut run, warmed) = if timed {
+        let (mut r, w) = Doit::new(Path::new("/usr/bin/time"), doit);
+        r.command().arg("-l").arg(manytalk);
+        (r, w)
+    } else {
+        Doit::new(manytalk, doit)
+    };
     run.command()
         .arg("run")
         .arg("--image")
@@ -6105,12 +6280,35 @@ fn g1_doit_run(
     let out = run.output().expect("manytalk runs");
     let text = String::from_utf8_lossy(&out.stdout);
     let values = integers(text.lines().last().unwrap_or(""));
-    assert!(
-        out.status.success() && !values.is_empty(),
-        "{flags:?} {env:?} {doit}\nanswered: {text}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    values
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    let (footprint, rss) = if timed {
+        time_l(&err)
+    } else {
+        (f64::NAN, f64::NAN)
+    };
+    let exit = G1Exit {
+        status: out.status.code().unwrap_or(-1),
+        footprint,
+        rss,
+        text: format!("{}\n{err}", text.lines().last().unwrap_or("")),
+    };
+    (values, exit)
+}
+
+/// E.1 (d)'s ceiling in KiB (slice WS-P10.1): `factor` times `peak_words` words of 8 bytes,
+/// rounded up to a KiB, the unit `--heap-limit` takes.
+fn tight_limit_kib(factor: f64, peak_words: u64) -> u64 {
+    (factor * peak_words as f64 * 8.0 / 1024.0).ceil() as u64
+}
+
+/// `--peaks S=W,T1=W,…,F=W,F1=W,R10-128=W,…` (slice WS-P10.1, E.1 (d)): each counted sample's peak
+/// live words, by rung 11's program label and rung 10's `R10-<MiB>`, read before any timed reading
+/// from untimed `gc-log` runs at the default (the largest `copied_words` of either executor).
+fn g1_peak(args: &Args, label: &str) -> Option<u64> {
+    args.option("peaks")?.split(',').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k.trim() == label).then(|| v.trim().parse().ok()).flatten()
+    })
 }
 
 /// `name value` pairs of a doit's answer for the lines.
@@ -6144,6 +6342,11 @@ fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
     }
     let mut br = Bracketer::from_args(args);
     std::fs::create_dir_all(scratch).expect("the scratch directory");
+    // Slice WS-P10.1: every run's peak memory footprint (E.1's memory) with `--footprint on`.
+    let _ = FOOTPRINT.set(args.option("footprint") == Some("on"));
+    if let Some(peaks) = args.option("peaks") {
+        println!("\nPeaks (live words, E.1 (d)'s ceilings' unit): {peaks}.");
+    }
     println!(
         "\nBuilds: {}. Conditions: {}. {} timed runs (`--runs-long` for the cells `--long` names), {log_runs} `gc-log` runs a cell and condition; the conditions' order reversed every other round.",
         builds
@@ -6166,7 +6369,7 @@ fn g1_grids(cli: &Cli, args: &Args, scratch: &Path) {
                 "{} = {} {:?}{}",
                 c.key,
                 builds[c.build].name,
-                c.flags(Some(0)),
+                c.flags(Some(0), None),
                 c.env()
                     .iter()
                     .map(|(k, v)| format!(" {k}={v}"))
@@ -6288,20 +6491,39 @@ fn g10(
             format!(" Left out, no held heap: {}.", left_out.join("; "))
         }
     );
-    let run = |cell: LadderCell, cond: &G1Cond, log: Option<&Path>| -> Vec<f64> {
+    // Slice WS-P10.1: a tight condition's sample by its peak (`--peaks`, `R10-<MiB>`).
+    let peak_of = |cell: &LadderCell| -> Option<u64> {
+        let LadderForm::Rung10 { mib, .. } = cell.form else {
+            return None;
+        };
+        g1_peak(args, &format!("R10-{mib}"))
+    };
+    for cell in &cells {
+        for cond in conds.iter().filter(|c| c.factor.is_some()) {
+            assert!(
+                peak_of(cell).is_some(),
+                "{}: `--peaks` names no R10 peak for {}",
+                cond.key,
+                cell.label()
+            );
+        }
+    }
+    let run = |cell: LadderCell, cond: &G1Cond, log: Option<&Path>| -> (Vec<f64>, G1Exit) {
         let b = &builds[cond.build];
         let binary = match log {
             Some(_) => b.log.as_ref().expect("a gc-log binary"),
             None => &b.manytalk,
         };
-        g1_doit_run(
-            binary,
-            &b.image,
-            &cond.flags(held_at(&cell)),
-            &cond.env(),
-            &g10_doit(cell, cond.counts_up()),
-            log,
-        )
+        let flags = cond.flags(held_at(&cell), peak_of(&cell));
+        let doit = g10_doit(cell, cond.counts_up());
+        let (v, exit) = g1_doit_status(binary, &b.image, &flags, &cond.env(), &doit, log);
+        // A tight condition may end out of memory or refused (E.1 (d)); any other must answer.
+        assert!(
+            cond.factor.is_some() || (exit.status == 0 && v.len() >= 6),
+            "{flags:?} {doit}\nanswered: {}",
+            exit.text
+        );
+        (v, exit)
     };
     for &cell in &cells {
         for cond in conds.iter().filter(|c| applies(&cell, c)) {
@@ -6332,11 +6554,22 @@ fn g10(
                     .collect::<Vec<_>>()
             });
             brackets[first + c].1.push(bracket);
-            for (i, v, wall) in values {
-                let run = LadderRun::from_values(&v);
+            for (i, (v, exit), wall) in values {
                 let cond = &conds[i];
+                if exit.status != 0 || v.len() < 6 {
+                    println!(
+                        "rawg10: {} | {} | {} | round {round} | failed {} wall_ms {wall:.0} | bracket {}",
+                        cell.label(),
+                        cond.key,
+                        builds[cond.build].name,
+                        exit.shown(),
+                        bracket.shown()
+                    );
+                    continue;
+                }
+                let run = LadderRun::from_values(&v);
                 println!(
-                    "rawg10: {} | {} | {} | round {round} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} roots {} {} wall_ms {wall:.0} | bracket {}",
+                    "rawg10: {} | {} | {} | round {round} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} roots {} {} wall_ms {wall:.0} {} | bracket {}",
                     cell.label(),
                     cond.key,
                     builds[cond.build].name,
@@ -6347,6 +6580,7 @@ fn g10(
                     run.live_words,
                     run.roots,
                     g1_values(&G1_COPY_THREADS_FIELDS, v.get(6..).unwrap_or(&[])),
+                    exit.shown(),
                     bracket.shown()
                 );
             }
@@ -6360,7 +6594,9 @@ fn g10(
             }
             for r in 0..log_runs {
                 let _ = std::fs::remove_file(&file);
-                let v = run(cell, cond, Some(&file));
+                let started = Instant::now();
+                let (v, exit) = run(cell, cond, Some(&file));
+                let wall = started.elapsed().as_secs_f64() * 1e3;
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
                 let _ = std::fs::remove_file(&file);
                 println!(
@@ -6369,6 +6605,19 @@ fn g10(
                     cond.key,
                     builds[cond.build].name,
                     g1_values(&G1_COPY_THREADS_FIELDS, v.get(6..).unwrap_or(&[]))
+                );
+                // Slice WS-P10.1: the log run's own answer and exit (a tight cell's outcome).
+                println!(
+                    "exitg10: {} | {} | {} | run {r} | values {} wall_ms {wall:.0} {}",
+                    cell.label(),
+                    cond.key,
+                    builds[cond.build].name,
+                    v.iter()
+                        .take(6)
+                        .map(|x| format!("{x}"))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    exit.shown()
                 );
                 for line in par_log_lines(&text) {
                     println!(
@@ -6400,10 +6649,20 @@ fn g11_run(
     program: &Program,
     cond: &G1Cond,
     log: Option<&Path>,
-) -> (f64, Outcome11) {
-    let mut c = std::process::Command::new(binary);
+    peak: Option<u64>,
+) -> (f64, Outcome11, G1Exit) {
+    // Slice WS-P10.1: under `/usr/bin/time -l` with `--footprint on` (E.1's memory), and a tight
+    // condition's ceiling from the program's peak (`peak`; none for the base `run --eval nil`).
+    let timed = footprint_on();
+    let mut c = if timed {
+        let mut c = std::process::Command::new("/usr/bin/time");
+        c.arg("-l").arg(binary);
+        c
+    } else {
+        std::process::Command::new(binary)
+    };
     c.args(program.argv(&b.image, &b.corpus))
-        .args(cond.flags(None));
+        .args(cond.flags(None, peak));
     for (k, v) in cond.env() {
         c.env(k, v);
     }
@@ -6414,8 +6673,21 @@ fn g11_run(
     let out = c.output().expect("manytalk runs");
     let elapsed = started.elapsed().as_secs_f64() * 1e3;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    (elapsed, outcome11(out.status.code().unwrap_or(-1), &text))
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    text.push_str(&err);
+    let status = out.status.code().unwrap_or(-1);
+    let (footprint, rss) = if timed {
+        time_l(&err)
+    } else {
+        (f64::NAN, f64::NAN)
+    };
+    let exit = G1Exit {
+        status,
+        footprint,
+        rss,
+        text: err,
+    };
+    (elapsed, outcome11(status, &text), exit)
 }
 
 /// Grid G11: rung 11's eight programs (S, T1 to T5 by `--classes`, F, F1; `--programs` narrows
@@ -6473,9 +6745,23 @@ fn g11(
             .join("; "),
         conds.iter().map(|c| c.key).collect::<Vec<_>>().join(", ")
     );
+    // Slice WS-P10.1: a tight condition's ceiling from the program's peak (`--peaks`).
+    let peak = |p: &Program, c: &G1Cond| -> Option<u64> {
+        if *p == Program::Base || c.factor.is_none() {
+            return None;
+        }
+        let v = g1_peak(args, &p.label());
+        assert!(
+            v.is_some(),
+            "{}: `--peaks` names no peak for {}",
+            c.key,
+            p.label()
+        );
+        v
+    };
     for cond in conds {
         let b = &builds[cond.build];
-        let _ = g11_run(b, &b.manytalk, &Program::Base, cond, None);
+        let _ = g11_run(b, &b.manytalk, &Program::Base, cond, None, None);
     }
     br.forget();
     let first = brackets.len();
@@ -6502,17 +6788,21 @@ fn g11(
                 .iter()
                 .map(|&i| {
                     let b = &builds[conds[i].build];
-                    (i, g11_run(b, &b.manytalk, &Program::Base, &conds[i], None))
+                    (
+                        i,
+                        g11_run(b, &b.manytalk, &Program::Base, &conds[i], None, None),
+                    )
                 })
                 .collect::<Vec<_>>()
         });
         brackets[first].1.push(bracket);
-        for (i, (ms, o)) in values {
+        for (i, (ms, o, exit)) in values {
             println!(
-                "rawg11: base | {} | {} | round {round} | elapsed_ms {ms:.3} status {} | bracket {}",
+                "rawg11: base | {} | {} | round {round} | elapsed_ms {ms:.3} status {} footprint_b {} | bracket {}",
                 conds[i].key,
                 builds[conds[i].build].name,
                 o.status,
+                exit.footprint,
                 bracket.shown()
             );
         }
@@ -6523,14 +6813,15 @@ fn g11(
                     continue;
                 }
                 let b = &builds[cond.build];
-                let ((ms, o), bracket) = br.run(|| g11_run(b, &b.manytalk, p, cond, None));
+                let ((ms, o, exit), bracket) =
+                    br.run(|| g11_run(b, &b.manytalk, p, cond, None, peak(p, cond)));
                 let at = cells
                     .iter()
                     .position(|(q, j)| q == p && *j == i)
                     .expect("the cell");
                 brackets[first + 1 + at].1.push(bracket);
                 println!(
-                    "rawg11: {} | {} | {} | round {round} | elapsed_ms {ms:.3} status {} counts {} {} {} {} own_s {} | bracket {}",
+                    "rawg11: {} | {} | {} | round {round} | elapsed_ms {ms:.3} status {} counts {} {} {} {} own_s {} {} | bracket {}",
                     p.label(),
                     cond.key,
                     b.name,
@@ -6540,6 +6831,7 @@ fn g11(
                     o.counts[2],
                     o.counts[3],
                     o.own_s,
+                    exit.shown(),
                     bracket.shown()
                 );
                 for name in &o.failing {
@@ -6560,11 +6852,11 @@ fn g11(
             let Some(log) = &b.log else { continue };
             for r in 0..log_runs {
                 let _ = std::fs::remove_file(&file);
-                let (ms, o) = g11_run(b, log, p, cond, Some(&file));
+                let (ms, o, exit) = g11_run(b, log, p, cond, Some(&file), peak(p, cond));
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
                 let lines = par_log_lines(&text);
                 println!(
-                    "logrung11: {} | {} | {} | run {r} | elapsed_ms {ms:.3} status {} collections {} counts {} {} {} {}",
+                    "logrung11: {} | {} | {} | run {r} | elapsed_ms {ms:.3} status {} collections {} counts {} {} {} {} {}",
                     p.label(),
                     cond.key,
                     b.name,
@@ -6573,7 +6865,8 @@ fn g11(
                     o.counts[0],
                     o.counts[1],
                     o.counts[2],
-                    o.counts[3]
+                    o.counts[3],
+                    exit.shown()
                 );
                 for line in lines {
                     println!(
@@ -8487,6 +8780,517 @@ fn oversubscribed(cli: &Cli, args: &Args) {
     for (shown, busy, means) in &table {
         println!("| {shown} | {busy} | {} |", g2_spread(means, 2));
     }
+    print_brackets(&brackets, &br);
+    section.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// ADR-034 E.2's `compact` and `switch` rows (slice WS-P10.1): the sliding compaction's pause per
+// live MiB, its phases, dense prefix and chains; `auto`'s switch and return, and the first copy
+// after a requested compaction
+// ------------------------------------------------------------------------------------------
+
+/// The words of one page of the `compact` row's graph: an `Array` of 1 000 slots and its 1 000
+/// 16-slot `Array`s, each with its two header words.
+const COMPACT_PAGE_WORDS: u64 = 1_000 + 2 + 1_000 * (LEAF_SLOTS + 2);
+
+/// The `compact` row's sample (ADR-034 E.2; slice WS-P10.1, fixed before any reading): `reps`
+/// times, a graph of `pages` pages of 1 000 16-slot `Array`s (WS-P1.1's `heap` graph) built over
+/// the image and compacted once whole (every word live, the layout in allocation order, no chunk
+/// tails), then words dropped so that `permille` of the graph's words stay live — `top`: the last
+/// pages, the garbage at the top of the heap above a dense prefix; scattered: every k-th leaf over
+/// all pages by an error accumulator, the garbage spread evenly above the image —, then the
+/// measured compaction, requested; then the graph dropped whole and the heap compacted back to the
+/// image, so that each repetition lays the graph out alike. Run under `--gc-compact always`, so
+/// that every collection, the rule's during the build too, keeps allocation order. Forked, as rung
+/// 10 is, so that `run`'s budget does not count its steps. Answers, per repetition, the live words
+/// before the graph and with it, the words dropped, the collection count before the measured
+/// compaction (its `gc-log` record's `n`) and `RuntimeDiagnostics compactions`' count, last pause
+/// (µs), live words, moved words, dense prefix and threads after it.
+fn compact_doit(pages: u64, permille: u64, top: bool, reps: u64) -> String {
+    let leaves: String = (1..=8)
+        .map(|k| format!("page at: b + {k} put: (Array basicNew: {LEAF_SLOTS})."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    // Plain temporaries are assign-once (ADR-012 §2): the accumulator is a `var` cell.
+    let (acc, drop) = if top {
+        (
+            "",
+            format!(
+                "n := (dead + {half}) // {COMPACT_PAGE_WORDS} min: {pages}. \
+                 dropped := n * {COMPACT_PAGE_WORDS}. \
+                 {pages} - n + 1 to: {pages} do: [ :p | pages at: p put: nil ].",
+                half = COMPACT_PAGE_WORDS / 2
+            ),
+        )
+    } else {
+        (
+            "var acc",
+            format!(
+                "n := dead // {w} min: {pages} * 1000. dropped := n * {w}. acc := 0. \
+             1 to: {pages} do: [ :p | | page | page := pages at: p. \
+                 1 to: 1000 do: [ :j | acc := acc + n. \
+                     acc >= ({pages} * 1000) ifTrue: [ acc := acc - ({pages} * 1000). page at: j put: nil ] ] ].",
+                w = LEAF_SLOTS + 2
+            ),
+        )
+    };
+    format!(
+        "(Task execute: [ | out | out := OrderedCollection new. \
+         1 to: {reps} do: [ :rep | | var pages live0 live1 dead n dropped {acc} c0 c | \
+             RuntimeDiagnostics collectGarbage. live0 := (RuntimeDiagnostics collections) at: 4. \
+             pages := Array new: {pages}. \
+             1 to: {pages} do: [ :p | | page | page := Array new: 1000. \
+                 0 to: 124 do: [ :j | | b | b := j * 8. {leaves} ]. pages at: p put: page ]. \
+             RuntimeDiagnostics collectGarbage. live1 := (RuntimeDiagnostics collections) at: 4. \
+             dead := (live1 - live0) * (1000 - {permille}) // 1000. \
+             {drop} \
+             c0 := (RuntimeDiagnostics collections) at: 1. \
+             RuntimeDiagnostics collectGarbage. \
+             c := RuntimeDiagnostics compactions. \
+             out add: {{ live0. live1. dropped. c0. c at: 1. ((c at: 2) * 1000) rounded. c at: 4. c at: 5. c at: 6. c at: 7 }}. \
+             pages := nil. RuntimeDiagnostics collectGarbage ]. \
+         out asArray printString ]) value"
+    )
+}
+
+/// The fields of one `gc-log` record line (`n=… cause=… pause_ns=…`) as `(name, value)` pairs.
+fn log_fields(line: &str) -> Vec<(&str, &str)> {
+    line.split_whitespace()
+        .filter_map(|p| p.split_once('='))
+        .collect()
+}
+
+/// A `gc-log` record's field `name` as a number (NaN when absent).
+fn log_number(fields: &[(&str, &str)], name: &str) -> f64 {
+    fields
+        .iter()
+        .find(|(k, _)| *k == name)
+        .and_then(|(_, v)| v.parse().ok())
+        .unwrap_or(f64::NAN)
+}
+
+/// ADR-034 E.2's `compact` row (slice WS-P10.1, fixed before any reading): the sliding compaction's
+/// pause per live MiB over heaps of `--compact-mibs` (10, 100 and 1 024 MiB of graph; the largest
+/// first) at live fractions `--fractions` (0.5, 0.9, 0.99, 0.999 of the graph's words) with the
+/// garbage at the top and scattered ([`compact_doit`]), at the copy threads of `--gc-grid` (1, 4,
+/// 8 and 15; `--gc-threads N`, the copy threads made with the heap, `MANYTALK_GC_EAGER=1`) under
+/// the reference executor and `--gc-compact always`, each process `--compact-reps` repetitions (5)
+/// of the measured compaction, bracketed as one. The binary is the measuring build `gc-log`
+/// (`--manytalk-log`), whose records give each phase (mark, summary, slide, clear, install), the
+/// dense prefix, the words moved, the longest chain of waits and the threads; regions of 2 048
+/// words. With `--region-logs 512=PATH,8192=PATH` — the measuring builds `gc-log,compact-regions`
+/// built with `MANYTALK_COMPACT_REGION_WORDS` (the region size is no knob in the shipped build) —
+/// the same at `--region-mibs` (100 and 1 024) and `--region-threads` (1 and 15). Prints
+/// `rawcompact:` lines, one per measured compaction, and a table of medians.
+fn compact_row(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "the sliding compaction's pause per live MiB (ADR-034 E.2 `compact`, A.1 to A.4): heaps of 10 MiB to 1 GiB at live fractions 0.5 to 0.999, the garbage at the top and scattered, at 1 to 15 threads and regions of 512, 2 048 and 8 192 words",
+    );
+    let list = |key: &str, default: &str| -> Vec<String> {
+        args.option(key)
+            .unwrap_or(default)
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let numbers = |key: &str, default: &str| -> Vec<u64> {
+        list(key, default)
+            .iter()
+            .map(|s| s.parse().unwrap_or_else(|_| panic!("--{key}: {s:?}")))
+            .collect()
+    };
+    let mut mibs = numbers("compact-mibs", "10,100,1024");
+    mibs.sort_unstable_by(|a, b| b.cmp(a));
+    let fractions: Vec<u64> = list("fractions", "0.5,0.9,0.99,0.999")
+        .iter()
+        .map(|f| {
+            let v: f64 = f.parse().unwrap_or_else(|_| panic!("--fractions: {f:?}"));
+            assert!(v > 0.0 && v < 1.0, "--fractions: {f:?}");
+            (v * 1000.0).round() as u64
+        })
+        .collect();
+    let placements: Vec<bool> = list("placements", "top,scattered")
+        .iter()
+        .map(|p| match p.as_str() {
+            "top" => true,
+            "scattered" => false,
+            _ => panic!("--placements takes top and scattered, not {p:?}"),
+        })
+        .collect();
+    let reps: u64 = args
+        .option("compact-reps")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if args.quick { 1 } else { 5 });
+    let grid = g1_grid(args);
+    let main_log = PathBuf::from(
+        args.option("manytalk-log")
+            .expect("the `compact` row runs the measuring build `gc-log` (--manytalk-log)"),
+    );
+    let mut binaries: Vec<(u64, PathBuf, Vec<u64>, Vec<u32>)> =
+        vec![(2048, main_log, mibs.clone(), grid.clone())];
+    let region_mibs = {
+        let mut v = numbers("region-mibs", "100,1024");
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        v
+    };
+    let region_threads: Vec<u32> = numbers("region-threads", "1,15")
+        .iter()
+        .map(|&n| u32::try_from(n).expect("a thread count"))
+        .collect();
+    for (words, path) in list("region-logs", "").iter().filter_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        Some((k.parse::<u64>().ok()?, PathBuf::from(v)))
+    }) {
+        binaries.push((words, path, region_mibs.clone(), region_threads.clone()));
+    }
+    println!(
+        "\nThe sample: per process {reps} repetitions; graphs {mibs:?} MiB; live fractions {} of the graph's words; placements {}; `--gc-compact always`, the reference executor, `--gc-threads N` with the copy threads made with the heap; regions {}.",
+        fractions
+            .iter()
+            .map(|f| format!("{:.3}", *f as f64 / 1000.0))
+            .collect::<Vec<_>>()
+            .join(", "),
+        list("placements", "top,scattered").join(", "),
+        binaries
+            .iter()
+            .map(|(w, p, m, t)| format!("{w} words ({}; {m:?} MiB at {t:?} threads)", p.display()))
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
+    let scratch = std::env::temp_dir().join(format!("mt-compact-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("the scratch directory");
+    let file = scratch.join("compact.gclog");
+    let mut br = Bracketer::from_args(args);
+    let mut brackets: LadderBrackets = Vec::new();
+    // (regions, MiB, permille, top, threads) -> per repetition (pause ms, ms per live MiB, mark,
+    // summary, slide, clear, install ms, dense prefix share, chain, threads, live fraction).
+    type Key = (u64, u64, u64, bool, u32);
+    let mut table: Vec<(Key, Vec<[f64; 11]>)> = Vec::new();
+    for (words, binary, sizes, threads) in &binaries {
+        for &mib in sizes {
+            let pages = args
+                .scaled((mib * (1 << 20) / OBJECT_BYTES).div_ceil(1_000))
+                .max(1);
+            for &permille in &fractions {
+                for &top in &placements {
+                    let doit = compact_doit(pages, permille, top, reps);
+                    let place = if top { "top" } else { "scattered" };
+                    let mut row = Vec::new();
+                    for &n in threads {
+                        let flags = vec![
+                            "--gc-compact".to_string(),
+                            "always".to_string(),
+                            "--gc-threads".to_string(),
+                            n.to_string(),
+                        ];
+                        let env = [("MANYTALK_GC_EAGER", "1")];
+                        let ((values, text), bracket) = br.run(|| {
+                            let _ = std::fs::remove_file(&file);
+                            let v =
+                                g1_doit_run(binary, &cli.image, &flags, &env, &doit, Some(&file));
+                            (v, std::fs::read_to_string(&file).unwrap_or_default())
+                        });
+                        row.push(bracket);
+                        let records: Vec<Vec<(&str, &str)>> =
+                            par_log_lines(&text).into_iter().map(log_fields).collect();
+                        let mut cells = Vec::new();
+                        for (r, v) in values.chunks(10).enumerate() {
+                            if v.len() < 10 {
+                                break;
+                            }
+                            let (live0, live1, dropped, c0) = (v[0], v[1], v[2], v[3]);
+                            let rec = records
+                                .iter()
+                                .find(|f| log_number(f, "n") == c0)
+                                .unwrap_or_else(|| panic!("no gc-log record n={c0}"));
+                            let get = |k: &str| log_number(rec, k);
+                            assert_eq!(
+                                rec.iter().find(|(k, _)| *k == "method").map(|(_, v)| *v),
+                                Some("compact"),
+                                "the measured collection compacts"
+                            );
+                            let live = get("copied_words");
+                            let carved = get("used_words");
+                            let pause_ms = get("pause_ns") / 1e6;
+                            let per_mib = pause_ms / (live * 8.0 / f64::from(1u32 << 20));
+                            let ms = |k: &str| get(k) / 1e6;
+                            let cell = [
+                                pause_ms,
+                                per_mib,
+                                ms("mark_ns"),
+                                ms("summary_ns"),
+                                ms("slide_ns"),
+                                ms("clear_ns"),
+                                ms("install_ns"),
+                                get("dense_prefix_words") / live,
+                                get("chain"),
+                                get("threads"),
+                                live / carved,
+                            ];
+                            println!(
+                                "rawcompact: regions {words} | {mib} MiB | f {:.3} | {place} | {n} threads | rep {r} | live0 {live0} live1 {live1} dropped {dropped} carved_words {carved} live_words {live} f_heap {:.4} pause_ns {} per_live_mib_ms {per_mib:.4} mark_ns {} summary_ns {} slide_ns {} clear_ns {} install_ns {} dense_prefix_words {} moved_words {} chain {} rescans {} threads {} planned {} doit_pause_us {} | bracket {}",
+                                permille as f64 / 1000.0,
+                                live / carved,
+                                get("pause_ns"),
+                                get("mark_ns"),
+                                get("summary_ns"),
+                                get("slide_ns"),
+                                get("clear_ns"),
+                                get("install_ns"),
+                                get("dense_prefix_words"),
+                                get("moved_words"),
+                                get("chain"),
+                                get("rescans"),
+                                get("threads"),
+                                get("planned"),
+                                v[5],
+                                bracket.shown()
+                            );
+                            cells.push(cell);
+                        }
+                        table.push(((*words, mib, permille, top, n), cells));
+                    }
+                    brackets.push((
+                        format!(
+                            "regions {words} | {mib} MiB | f {:.3} | {place}",
+                            permille as f64 / 1000.0
+                        ),
+                        row,
+                    ));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!(
+        "\n**The compactions** (medians over the repetitions; ms; the dense prefix a share of the live words; f_heap the live words over the carved words, the image's included):\n"
+    );
+    println!(
+        "| regions | graph MiB | f | garbage | threads | pause | ms per live MiB | mark | summary | slide | clear | install | dense prefix | longest chain | threads that worked | f_heap |"
+    );
+    println!("|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for ((words, mib, permille, top, n), cells) in &table {
+        let med = |i: usize| -> f64 {
+            let mut v: Vec<f64> = cells.iter().map(|c| c[i]).collect();
+            if v.is_empty() {
+                f64::NAN
+            } else {
+                median(&mut v)
+            }
+        };
+        println!(
+            "| {words} | {mib} | {:.3} | {} | {n} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {} |",
+            *permille as f64 / 1000.0,
+            if *top { "top" } else { "scattered" },
+            f2(med(0)),
+            f3(med(1)),
+            f2(med(2)),
+            f2(med(3)),
+            f2(med(4)),
+            f2(med(5)),
+            f2(med(6)),
+            f3(med(7)),
+            med(8),
+            med(9),
+            f3(med(10))
+        );
+    }
+    print_brackets(&brackets, &br);
+    section.end();
+}
+
+/// The `switch` row's second sample (ADR-034 B.4, E.2 `switch`; slice WS-P10.1, fixed before any
+/// reading): rung 10's retained heap of `pages` pages built and held, three requested
+/// collections (both semispaces touched), `RuntimeDiagnostics collectGarbageCompacting` (the idle
+/// semispace's pages and the side tables given back, nothing touched ahead), then three requested
+/// collections again: the first of them copies into pages none has touched. Forked. Answers the
+/// collection count before the requested compaction (its `gc-log` record's `n`).
+fn requested_compaction_doit(pages: u64) -> String {
+    let leaves: String = (1..=8)
+        .map(|k| format!("page at: b + {k} put: (Array basicNew: {LEAF_SLOTS})."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "(Task execute: [ | pages c0 | pages := Array new: {pages}. \
+         1 to: {pages} do: [ :p | | page | page := Array new: 1000. \
+             0 to: 124 do: [ :j | | b | b := j * 8. {leaves} ]. pages at: p put: page ]. \
+         1 to: 3 do: [ :k | RuntimeDiagnostics collectGarbage ]. \
+         c0 := (RuntimeDiagnostics collections) at: 1. \
+         RuntimeDiagnostics collectGarbageCompacting. \
+         1 to: 3 do: [ :k | RuntimeDiagnostics collectGarbage ]. \
+         ((pages at: {pages}) at: 1000) size = {LEAF_SLOTS} ifFalse: [ Error signal: 'switch check' ]. \
+         {{ c0 }} printString ]) value"
+    )
+}
+
+/// ADR-034 E.2's `switch` row (B.2, B.4, C.5; slice WS-P10.1, fixed before any reading), under the
+/// measuring build `gc-log` (`--manytalk-log`), `--switch-runs` runs each (3):
+///
+/// 1. `auto`'s switch and return: the `rule` row's sample ([`rule_doit`]: a live set grown to
+///    about 512 MiB, held, dropped) under `--heap-limit` at `--switch-limits` (768M: half of it
+///    below the live set, so that the heap switches, and above about 256 MiB, the smallest ceiling
+///    whose give-back after a shrink can bring the return, WS-RC2's finding), at the reference
+///    executor and at the default workers: every collection's record, the switch's pause and the
+///    pages it gave back with their time, the return's pause (its first copy writes the live set
+///    into the semispace given back at the switch: first touch) and the copies after it;
+/// 2. the first copy after a requested compaction ([`requested_compaction_doit`]) over rung 10's
+///    retained heaps of `--switch-mibs` (128, 512 and 1 024 MiB) at the default, the reference
+///    executor with the count-up and at `--gc-threads 15` (made with the heap): the requested
+///    compaction's pause and give-back, the next copy's pause (first touch) and the steady copies
+///    around them.
+///
+/// Prints `rawswitch:` and `logswitch:` lines (every record) and `rawfirst:` and `logfirst:` lines.
+fn switch_row(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "auto's switch and return, and the first copy after a requested compaction (ADR-034 E.2 `switch`, B.2, B.4, C.5)",
+    );
+    let log = PathBuf::from(
+        args.option("manytalk-log")
+            .expect("the `switch` row runs the measuring build `gc-log` (--manytalk-log)"),
+    );
+    let runs: usize = args
+        .option("switch-runs")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if args.quick { 1 } else { 3 });
+    let limits: Vec<String> = args
+        .option("switch-limits")
+        .unwrap_or("768M")
+        .split(',')
+        .map(str::to_string)
+        .collect();
+    let scale = |x: u64| args.scaled(x);
+    let iterations = |key: &str, default: u64| -> u64 {
+        scale(
+            args.option(key)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default),
+        )
+    };
+    let workers = g1_workers(args);
+    let executors: [(String, Vec<String>, String); 2] = [
+        (
+            "reference".to_string(),
+            Vec::new(),
+            rule_doit(
+                iterations("rule-ref-iterations", 30_000_000),
+                scale(2_000_000),
+                536,
+                scale(4_000_000),
+            ),
+        ),
+        (
+            format!("{workers} workers"),
+            vec![
+                "--parallel".to_string(),
+                "--workers".to_string(),
+                workers.to_string(),
+            ],
+            rule_doit(
+                iterations("rule-par-iterations", 12_000_000),
+                scale(2_000_000),
+                536,
+                scale(4_000_000),
+            ),
+        ),
+    ];
+    let scratch = std::env::temp_dir().join(format!("mt-switch-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("the scratch directory");
+    let file = scratch.join("switch.gclog");
+    let mut br = Bracketer::from_args(args);
+    let mut brackets: LadderBrackets = Vec::new();
+    println!(
+        "\n(1) `auto`'s switch and return: the `rule` row's sample under `--heap-limit` {}, {runs} runs per executor.",
+        limits.join(", ")
+    );
+    for limit in &limits {
+        for (exe, flags, doit) in &executors {
+            let mut row = Vec::new();
+            for r in 0..runs {
+                let mut f = flags.clone();
+                f.extend(["--heap-limit".to_string(), limit.clone()]);
+                let mut argv = vec![
+                    "run".to_string(),
+                    "--image".to_string(),
+                    cli.image.display().to_string(),
+                ];
+                argv.extend(f);
+                argv.extend(["--eval".to_string(), doit.clone()]);
+                let _ = std::fs::remove_file(&file);
+                let env = [("MANYTALK_GC_LOG", file.to_str().expect("a path"))];
+                let ((ms, text, ok), bracket) = br.run(|| g2_command(&log, &argv, &env));
+                row.push(bracket);
+                let values = integers(text.lines().next().unwrap_or(""));
+                let log_text = std::fs::read_to_string(&file).unwrap_or_default();
+                let lines = par_log_lines(&log_text);
+                let count = |k: &str| lines.iter().filter(|l| l.contains(k)).count();
+                println!(
+                    "rawswitch: {limit} | {exe} | run {r} | ok {ok} wall_ms {ms:.0} collections {} compactions {} switches {} returns {} values {:?} | bracket {}",
+                    lines.len(),
+                    count("method=compact"),
+                    count(" switched=1"),
+                    count(" returned=1"),
+                    values.get(..2).unwrap_or(&[]),
+                    bracket.shown()
+                );
+                for line in lines {
+                    println!("logswitch: {limit} | {exe} | run {r} | {line}");
+                }
+            }
+            brackets.push((format!("switch | {limit} | {exe}"), row));
+        }
+    }
+    let mibs: Vec<u64> = args
+        .option("switch-mibs")
+        .unwrap_or("128,512,1024")
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+    println!(
+        "\n(2) The first copy after a requested compaction over rung 10's retained heaps of {mibs:?} MiB, {runs} runs each, the reference executor with the count-up and at `--gc-threads 15`."
+    );
+    let counts: [(String, Vec<String>, Vec<(&str, &str)>); 2] = [
+        ("the count-up".to_string(), Vec::new(), Vec::new()),
+        (
+            "15 threads".to_string(),
+            vec!["--gc-threads".to_string(), "15".to_string()],
+            vec![("MANYTALK_GC_EAGER", "1")],
+        ),
+    ];
+    for &mib in &mibs {
+        let pages = scale(
+            LADDER_RUNG10_HEAPS
+                .iter()
+                .find(|(m, _)| *m == mib)
+                .map_or_else(
+                    || (mib * (1 << 20) / OBJECT_BYTES).div_ceil(1_000),
+                    |(_, p)| *p,
+                ),
+        )
+        .max(1);
+        let doit = requested_compaction_doit(pages);
+        for (shown, flags, env) in &counts {
+            let mut row = Vec::new();
+            for r in 0..runs {
+                let _ = std::fs::remove_file(&file);
+                let (v, bracket) =
+                    br.run(|| g1_doit_run(&log, &cli.image, flags, env, &doit, Some(&file)));
+                row.push(bracket);
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let c0 = v.first().copied().unwrap_or(f64::NAN);
+                println!(
+                    "rawfirst: {mib} MiB | {shown} | run {r} | compaction_n {c0} | bracket {}",
+                    bracket.shown()
+                );
+                for line in par_log_lines(&text) {
+                    println!("logfirst: {mib} MiB | {shown} | run {r} | {line}");
+                }
+            }
+            brackets.push((format!("first copy | {mib} MiB | {shown}"), row));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
     print_brackets(&brackets, &br);
     section.end();
 }
