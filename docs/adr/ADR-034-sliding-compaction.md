@@ -1112,3 +1112,203 @@ pause 207 ms against the copy's 79 ms (a test's tool, no reading).
 - The copy's order over the resized objects was random from run to run (above); it is fixed now.
 - Before the oracle's checks, a dense heap hides a root rewritten twice from new()'s guard, since
   new(x) is x; the records find it there.
+
+## Implementation notes of slice WS-RC1 (ADR-034 A, B.1, E.4; 2026-11-18)
+
+On branch `ws-rc1` from main 9645458c (the owner, 2026-11-17 23:57: "Please go on."; D102, D104),
+on the release machine. The compaction itself, at one thread and in parallel, behind
+`--gc-compact always`; the shipped default stays `never`, today's copy, until WS-RC2's `auto`.
+
+**What was built** (`mt_heap::compact`; `HeapConfig::compaction`, `serial_copies`).
+
+- *One stop, four phases* (A.1). Under `Compaction::Always` every full and requested collection
+  compacts in the copy's round (`collect_world`), an image's save and the count-up's copies still
+  copying (A.8). The job is ADR-032's — the heap's `JobSlot` and `Helpable`, the stopped workers
+  first, then the copy threads, private stacks, donation deques, the phase word
+  `generation << 32 | registered << 16 | busy` and `left` —, its protocol's text repeated in
+  `compact` so that the copy's code is untouched; `copy_model.rs` checks that protocol. Its work
+  items: an object to scan, a slice of slots to visit, a range of chunks to rescan, a stripe of the
+  summary's count or fill, a region to slide, a slice of a moved object's slots to rewrite, a
+  stripe of the side tables to clear. The thread count is ADR-032 D.4's per collection.
+- *Marking* (A.2). A claim is an atomic or of the object's first-word bit; its winner settles a
+  deferred key's header (its waiters released under the index's mutex onto a list of its own, its
+  true H1 written back, its GC mark cleared by a release store) and pushes the object, or, its
+  stack at 64 Ki items, leaves it claimed and sets the phase's overflow flag. Who scans is decided
+  by a second atomic or, of the H1 word's bit, so that a rescan and a pop never scan one object
+  twice; the scanner sets the other words' bits (an or on the bitmap words it shares, a store on
+  those wholly inside), writes the object's end into the record of every region whose start lies
+  inside it, notes its tag and visits its slots a piece of 256 at a time, the rest pushed as one
+  item and visited at once when the stack is full (M2). After a phase that overflowed, a rescan
+  phase walks the collection's chunk table by headers, a stripe of about 1 MiB of chunks an item,
+  and scans every object whose H0 bit is set and H1 bit clear — one whose H0 still carries a
+  deferred key's mark is being settled by its claimer, which pushes it or overflows again —,
+  repeated until no phase overflows (`GcStats::mark_rescans`). The ephemeron roots, the weak policy,
+  the fixpoint (a key's state its bit; the leftovers the keys whose bit is clear,
+  `EphemeronIndex::drain_unmarked`), the symbol table settled in place and the weak pass in place
+  follow as the copy runs them (A.6). In the test builds `verify::verify_marked` runs before the
+  summary.
+- *The summary* (A.3). Stripes of 64 regions, in parallel: each region's live words (popcounts),
+  its blocks' offsets, where its objects begin (the larger of its start and the end its record
+  holds, the record then replaced) and its first object (the next set bit from there within the
+  region), and each stripe's total; the leader scans the totals; stripes fill each region's D(r).
+  The dense prefix is exact: the regions below the first dead word (the first region whose words
+  are not all live, then its first clear bit). Then on the leader the two sweeps of A.4 over the
+  regions that hold an object, `compact::plan_slides`: W(s) = [new(first(s)), new(first(next))),
+  where new(first(s)) is D(s) and the words of the object over the region's start — no popcount —;
+  the regions s waits for are a range of the list, found by two pointers since both bounds rise
+  with s, and the range each region unblocks by two more. The side tables are A.3's: one bit a
+  word and one word more, 16 bits a block, a record of 40 bytes a region (destination, where its
+  objects begin, its first object's offset, its count, the range it waits for and the range it
+  unblocks) — 360 bytes per 16 KiB, three zeroed allocations made at the first compaction over the
+  semispace's reservation (C.4) —; the sweeps add a transient list of 4 bytes per region that holds
+  an object.
+- *The slide* (A.4, A.5). The roots' second visit on the leader before any slide, each oop mapped
+  once (a discarded chunk's object to the new `nil`, counted; an oop of the semispace to new(oop),
+  its bit asserted in every build), the records compared in every build — count and
+  order-sensitive digest, the whole lists in the test builds —, the named ephemeron roots' oops
+  mapped, the `IdTable` rekeyed and the chunk table rebuilt (A.6, A.7). The regions that wait for
+  none are the first work, the lowest taken first; a region's objects are read where they lie in
+  address order, each moved down to new(A) unless the region lies in the dense prefix, and its
+  reference slots rewritten from the tables alone — a body over 256 slots moved whole and its
+  slots rewritten in pieces pushed as work, at every thread count —; a region that finishes lowers
+  the counts of the regions it unblocks (`fetch_sub` with acquire and release) and pushes those
+  that reach zero. Every region that holds an object slid (asserted).
+- *The install*. No flip: the top lowered to the live words, the chunk table and the `IdTable`
+  installed, the ephemeron roots settled, the census's hooks, the rule's threshold
+  (`rule_after_compaction`, no pages planned, C.5) with no tails, the statistics (`GcStats`'
+  `compactions`, `words_moved`, `mark_rescans`, `last_dense_prefix_words` beside the copy's
+  counts), a `gc-log` record of the copy's form whose to-space top is the live words. In the test
+  builds the roots' third visit, its oops each a live object's first word, and the heap verifier.
+- *A panic aborts* (A.9) at any thread count: the leader's steps run under `compact::or_abort` in
+  the frame that owns the job, every helper's part under it too, with a message of the
+  compaction's own.
+- *The settings* (B.1): `--gc-compact never|always` and `MANYTALK_GC_COMPACT`, the option first,
+  for `run`, `test`, `serve` and `verify --fixpoint`, read by `manytalk`'s session alone; not a
+  build option; another word a usage error. Question 7: under the reference executor with a Level 0
+  form every copy stays at one thread (`HeapConfig::serial_copies`) while a compaction takes the
+  collection's threads, the count-up running for them under `always`.
+- *Windows' reservation arm* (A.9, C.4): one view of the active semispace for the whole stop; the
+  side tables are zeroed allocations over the carved words (twice them, at least 1 Mi words,
+  grown when a later top passes them), committed when made — compiling and correct, unmeasured;
+  their reservation committed ahead is WS-RC3's. A refusal on any platform leaves the collection to
+  the copy (C.4's `always`; B.2's test is WS-RC2's), at one thread under `serial_copies`.
+
+**Nothing changes for the copy, or for the mutator, under `never`.** The copy's text is untouched
+but for two lines in `collect_world` — a branch on `HeapConfig::compaction`, and the copy that
+stands in for a refused compaction keeping one thread under `serial_copies` — and one in
+`collection_threads` (`serial_copies`); the allocation path, the store site and the safepoint are
+as they were, and `SharedHeap`'s fields keep their offsets (the departures below). The image suite
+under `never` passed as before, and the release gate's step 1d's copy parts all passed on this
+branch (below).
+
+**The checks of E.4 that are this slice's.**
+
+| Check | Where | Result |
+|---|---|---|
+| The oracle, `Copier` collecting the same heap | `compact_tests`' `the_compaction_keeps_what_the_copy_keeps_at_every_thread_count`: the fixture of `slide_tests` (40 000 objects, a symbol table, a chain of fifty ephemerons, a kept and a discarded label) collected twice at 1, 4, 8 and 15 threads | the same counts, live words, IDs, weak referents, ephemerons, Symbols and discarded references cleared, the graph up to isomorphism with every H1, the kept label's contents |
+| The layout oracle, word for word | `the_compaction_equals_the_layout_oracle_word_for_word_at_every_thread_count`, the same fixture | equal at every count, both rounds: every word below the top, the chunk table, the `IdTable`, the roots, the counts |
+| Collection points (A.8) | `compactions_fall_where_copies_fall_at_every_thread_count`: under the floor, the rule on counts and `--heap-fixed` | the copy's allocations and counts at every count |
+| The aligned comparison, S and F | `tools/gc_checks.py aligned --gc-compact always`: the oracle build, `Copier` twice against the compaction at 1, 4, 8 and 15 threads, `MANYTALK_GC_STRESS=10000` | equal over all 947 collections of the suite (1 557 758 372 live words) and all 2 904 of the fixpoint (5 831 037 114 words, 0 differences) at every count, every collection compacted |
+| Determinism under `always` at 1 and 15 threads | `tools/gc_checks.py determinism --gc-compact always`: the interleaving rows' seeds 1..300 at one thread twice, at 15 and under the count-up, and each seed once more copying at one thread | under the rule (`MANYTALK_GC_STRESS=1000`) 13 973 collections and 18 900 traces, under `--heap-fixed 16M` 600 collections: every seed repeated, alike at 15 and under the count-up, and alike to its copy |
+| The heap verifier after every compaction | the unit tests (every compaction of `mt-heap`'s tests); `scripts/check.sh`'s suite under `--gc-compact always`, stress and 15 workers with the `heap-verify` build | no fault |
+| The roots' records and the third visit | every compaction; the third visit in the test builds | (the seeded defects below) |
+| The model check | `mt-conformance`'s `compact_model.rs` | 100 layouts, five by hand (objects crossing regions, a large object over three regions and one over four, garbage first, a dense prefix) and 95 generated, two threads over every one and three over the hand-written ones, 9 947 states: no slide writes a word before it is read, no state stuck; its two seeded defects found (waits one short: 75 layouts; an unblocked range one short: 100) |
+| The adversarial order | `the_adversarial_order_lays_the_heap_out_as_the_oracle` | equal to the layout oracle |
+| The overflow and its rescans | `a_tiny_marking_stack_overflows_into_rescans_that_mark_everything`: a stack of four items at every count | rescans in every compaction, equal to the layout oracle |
+| The image suite and GC stress under `always` | the release binary: the reference executor at 1, 4, 8 and 15 copy threads, 15 workers, `MANYTALK_GC_STRESS=10000` at 1 and 15 threads and 15 workers | 1 728 passed, 0 failed, 130 skipped each, as under `never` |
+| A panic aborts | `a_panic_inside_a_compaction_aborts_the_process`: a corrupt slot, a child process at 1 and 4 threads | `SIGABRT` with the compaction's message |
+
+**The seeded defects of E.4's table**, each a test of `compact_tests` with a switch of its own
+(`compact::seed_defect`, a one-thread compaction that unwinds instead of aborting):
+
+| Defect | Test | Caught here by |
+|---|---|---|
+| A region's count one short | `a_regions_count_one_short_…_under_the_adversarial_order`: every waiting region one short, the ready region taken highest first | the overwritten words read again inside the slide (`Space::index`'s assertion); `compact_model.rs`' (W) |
+| A reference slot not rewritten | `a_reference_slot_not_rewritten_is_caught_by_the_verifier` | the verifier |
+| A root rewritten twice | `a_root_rewritten_twice_is_caught_by_new_s_guard_and_by_the_records` | new()'s guard; where nothing moves, the records |
+| A root skipped in the second visit | `a_root_skipped_and_a_rebuild_in_the_mark_visit_are_caught_by_the_records` | the records |
+| A holder that rebuilds its oop-keyed table in the mark visit | the same test (a fresh hash table each visit) | the records |
+| `World`'s rebuild skipped in the rewrite visit | `a_rebuild_skipped_in_the_rewrite_visit_is_caught_by_the_third_visit` (a holder of its form) | the third visit |
+| A root into a discarded chunk cleared in the mark visit, or left as it was | `a_discarded_root_cleared_in_the_mark_visit_or_left_is_caught` | the records; the third visit (no live object's first word) |
+| A deferred key's H1 not restored at its claim | `a_deferred_keys_h1_not_restored_is_caught_by_the_oracle` (the fixture's chain) | the layout oracle, word for word |
+| A deferred key's GC mark not cleared | `a_deferred_keys_gc_mark_not_cleared_is_caught_by_the_verifier` | the verifier (a GC bit after the collection), before any next collection |
+| A large object's piece dropped by a full stack | `a_large_objects_piece_dropped_by_a_full_stack_is_caught` (a stack of four; objects of 600, 9 000 and 70 000 slots) | the check before the slide |
+| The dense prefix one region too high | `the_dense_prefix_one_region_too_high_is_caught_by_the_layout_oracle` (a large object after the first dead word in its region) | the overwritten words read again inside the slide (`Space::index`) |
+| A region's first object missed (an object over three or more regions) | `a_regions_first_object_missed_is_caught` (records past the second region left unwritten) | the slide's header read inside the large object (the shape's `expect`) |
+| A discarded chunk's object marked | `a_discarded_chunks_object_marked_is_caught_by_the_oracle` | the verifier (the chunk table), before the oracle's counts |
+| A dead weak referent kept | `a_dead_weak_referent_kept_and_an_ephemeron_not_released_are_caught` | the check before the slide |
+| An ephemeron not released | the same test | the check before the slide |
+| The bitmap not cleared between compactions | `the_bitmap_not_cleared_is_caught_at_the_next_compaction` | the next compaction: in a debug test build the symbol array's claim, its bit stale |
+| An overflow's rescan skipped | `an_overflows_rescan_skipped_is_caught` (a stack of four) | the check before the slide |
+| An `IdTable` entry dropped | `an_id_table_entry_dropped_is_caught` | the verifier (the `IdTable` against the ID bits) |
+| A label lost in the chunk table's rebuild | `a_label_lost_in_the_chunk_tables_rebuild_is_caught_by_the_oracle_and_the_attempt_ranges` | the layout oracle (the chunk table); the kept label's ranges gone |
+| A large object's pieces not all rewritten | `a_large_objects_pieces_not_all_rewritten_are_caught_by_the_verifier` | the verifier |
+
+The check before the slide (`verify::verify_marked`, E.4's "before the slide, every reference of a
+marked object marked") is the first to meet four defects E.4 gives to the oracle; it is a test
+build's check, and in a release build the oracle and the verifier would see them.
+
+A zoned heap's young root (E.4's row) has no zone to seed: nothing zoned is built (D).
+
+**E.4's determinism as written** (the integrator's condition of 2026-11-18). Under `always` with the
+rule and with `--heap-fixed`: the test of C.3, each seed also run as a copy at one thread whose
+collection points, results and traces must be the compactions' (A.8). Level 0's forms with
+compactions at 15 threads: `Conformance-LevelZero` under each form over seeds 1..300 with
+`MANYTALK_GC_STRESS=1000`, its copies at one thread and its compactions at the cores less one
+(question 7): restricted 19 216 collections and 2 400 traces, broad 30 825 and 4 800, every seed
+repeated at one thread and alike at 15 threads — every compaction of the 15-thread runs planned
+at 15 — and under the count-up. **The tight grid cannot be read yet**: under
+`always` this slice keeps the threshold's bound at half the ceiling, so the grid's limits below
+twice the live words are out of memory for both methods alike; the bound C′ is WS-RC2's, and with
+it the grid.
+
+**Step 1d on the release machine** (the integrator's question; 2026-11-18, 02:12 to 02:30, the parts
+one after another as `lane_gc` runs them, this branch's binaries and image, the counts 1, 4, 8 and
+15; under the measuring lock, the machine not checked quiet: indicative). Every part passed. The
+parts 1d ran before took 510 s — the heap's tests 25 s (183 passed, the compaction's among them),
+the eight suites 27 to 29 s each, GC stress 32 and 33 s, the aligned comparisons 27 and 94 s,
+determinism 49 and 24 s —, the oversubscription soak not run here (255 s over 100 seeds in WS-H6.2's
+rehearsal), so about 765 s, as that rehearsal's 775 s. The compaction's eight parts took 589 s more:
+GC stress 41 and 41 s, the aligned comparisons 27 and 102 s, determinism 73 s under the rule, 30 s
+under the fixed heap, 97 s restricted and 178 s broad. Step 1d alone goes from about 13 to about 23
+minutes; in phase B it runs in its own lane beside the stage gates' runs.
+
+**Departures.**
+- *The rescan walks the chunk table by headers*, not "each run of set bits by its headers": while
+  other threads mark, a walker can read an object's body bits before the bit of its first word (the
+  scanner's or follows the claim, but a walker reading forward meets them in the other order), take
+  a body word for a header and misread the heap. Headers' sizes never change while marking, so a
+  walk from each chunk's start is safe; the bitmap still says which objects are claimed (H0's bit)
+  and scanned (H1's).
+- *The bitmap and the first-object records are cleared at the compaction's end*, in its pause, by
+  the job's threads (a stripe an item), not between rounds by copy thread 0 (A.6's last row): the
+  side tables' pages between rounds are WS-RC2's (F.1). The region records' other fields are
+  written by every summary before they are read.
+- *The protocol of the job is repeated* in `compact` rather than shared with `gc_par`, so that the
+  copy's text, and its compiled code, stay as they were.
+- *Three allocations* for the side tables, not one (C.4); the same bytes.
+- *A large object's slots are rewritten in pieces at every thread count*, one included (A.4 says
+  so of the parallel slide): the layout does not depend on it.
+- *The compactor's state lives in the heap rule's boxed cell* (`RuleCell::compactor`) and
+  `HeapConfig`'s two new one-byte fields fit its padding, so that the fields the allocation path
+  loads keep their offsets in `SharedHeap` (ADR-032's notes of WS-R1P.1); `lib.rs`' offset test
+  passes.
+
+**Findings.**
+- *The abort, twice* (A.9). The first build ran the leader's steps under `or_abort` one frame above
+  the job and ended the job by a drop guard. A probe loop (a corrupt slot, a child process each)
+  found 8 hangs in 40 runs at 4 threads — the leader's unwinding ran the guard, whose retraction
+  waits for helpers that spin in a phase the leader will never end: the copy's review finding M1
+  again — and, with the guard gone, one segmentation fault in 30 at 15 threads — the unwinding left
+  the frame that owns the job while helpers still read it. The leader's steps now run under
+  `or_abort` in that frame and the job ends explicitly: 60 of 60 at 15 threads, 40 of 40 at 4 and
+  10 of 10 at 1 abort with the message.
+- *Two seeded defects are caught first inside the slide*: a count one short under the adversarial
+  order, and the dense prefix one region too high, overwrite words another slide has not read; a
+  large object's pending rewrite piece then reads a word that is no reference, and
+  `Space::index`'s assertion stops the compaction before the layout oracle can compare. Where the
+  heap comes out whole, the layout oracle and the verifier catch them; the model check catches the
+  first.
+- *A stale bitmap* (the bitmap not cleared) is caught at the next compaction, in a debug test build
+  first by the symbol array's claim, whose bit is already set.
+- *A save under `always`* copies at one thread as before (`a_save_copies_under_always`).

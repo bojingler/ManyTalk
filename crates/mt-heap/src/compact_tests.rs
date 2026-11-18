@@ -508,11 +508,11 @@ fn caught_against_the_oracle(defect: Defect, rounds_seeded: usize) -> String {
             unwind_here(false);
             outcome.err().map(message)
         };
-        if let Some(panic) = panic {
-            return format!("round {}: {panic}", round + 1);
-        }
-        if let Some(d) = Snapshot::of(&heap, &roots, &before).difference(expected) {
-            return format!("round {}: {d}", round + 1);
+        let found = panic.or_else(|| Snapshot::of(&heap, &roots, &before).difference(expected));
+        if let Some(found) = found {
+            let what = format!("round {}: {found}", round + 1);
+            eprintln!("seeded {defect:?}: caught in {what}");
+            return what;
         }
     }
     panic!("{defect:?} was not caught")
