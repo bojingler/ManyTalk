@@ -641,8 +641,11 @@ def cmd_determinism(args: argparse.Namespace) -> int:
     say(f"seeds {first}..{last} under {setting}: {tally['seeds']} ran, {tally['one-b']} repeated at one copy "
         f"thread, {tally['threads']} alike at {args.threads} threads, {tally['count-up']} alike under the count-up"
         f"{copy}; {tally['collections']} collections and {tally['traces']} checkpoint traces at one thread each time")
-    say(f"copied at {args.threads} threads by {describe_threads(list(copied_with['threads'].elements()))}; "
-        f"under the count-up by {describe_threads(list(copied_with['count-up'].elements()))}")
+    if compact:
+        say("the compactions' records name no thread count (their gc-log records are WS-RC2's)")
+    else:
+        say(f"copied at {args.threads} threads by {describe_threads(list(copied_with['threads'].elements()))}; "
+            f"under the count-up by {describe_threads(list(copied_with['count-up'].elements()))}")
     if tally["collections"] == 0:
         problems.append("no collection fell in any seed: the comparison of the collections is empty")
     return verdict(f"C.3's determinism test over seeds {first}..{last} under {setting}", problems)
