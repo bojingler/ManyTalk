@@ -9001,6 +9001,12 @@ fn compact_row(cli: &Cli, args: &Args) {
         .option("compact-reps")
         .and_then(|v| v.parse().ok())
         .unwrap_or(if args.quick { 1 } else { 5 });
+    // Graphs of 512 MiB and more: `--compact-reps-large` repetitions (as `--compact-reps` by
+    // default), each rebuilding the graph (about 7 s at 1 GiB).
+    let reps_large: u64 = args
+        .option("compact-reps-large")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(reps);
     let grid = g1_grid(args);
     let main_log = PathBuf::from(
         args.option("manytalk-log")
@@ -9039,7 +9045,7 @@ fn compact_row(cli: &Cli, args: &Args) {
         ));
     }
     println!(
-        "\nThe sample: per process {reps} repetitions; graphs {mibs:?} MiB; live fractions {} of the graph's words; placements {}; `--gc-compact always`, the reference executor, `--gc-threads N` with the copy threads made with the heap; regions {}.",
+        "\nThe sample: per process {reps} repetitions ({reps_large} from 512 MiB); graphs {mibs:?} MiB; live fractions {} of the graph's words; placements {}; `--gc-compact always`, the reference executor, `--gc-threads N` with the copy threads made with the heap; regions {}.",
         fractions
             .iter()
             .map(|f| format!("{:.3}", *f as f64 / 1000.0))
@@ -9071,7 +9077,12 @@ fn compact_row(cli: &Cli, args: &Args) {
                 .max(1);
             for &permille in &fractions {
                 for &top in &placements {
-                    let doit = compact_doit(pages, permille, top, reps);
+                    let doit = compact_doit(
+                        pages,
+                        permille,
+                        top,
+                        if mib >= 512 { reps_large } else { reps },
+                    );
                     let place = if top { "top" } else { "scattered" };
                     let mut row = Vec::new();
                     for &n in threads {
