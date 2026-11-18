@@ -17,7 +17,7 @@ use mt_core::layout::{special_objects, symbol_table};
 use mt_core::{AttemptId, Branch, ClassIndex, ObjectId, Oop, WorkerId};
 
 use crate::copy_tests::{
-    Collection, KEPT, ORACLE, Rng, assert_partition, assert_walkable, build, classes, delta,
+    Collection, KEPT, ORACLE, Rng, assert_partition, assert_walkable, build_into, classes, delta,
     fingerprint, workload_under,
 };
 use crate::slide_oracle::{
@@ -84,8 +84,14 @@ fn the_summary_answers_every_words_new_index_by_regions_and_blocks() {
 /// released when the one before it reaches its key (ADR-023 D.1; the claim's settlement, ADR-034
 /// A.2). The roots: the
 /// heap's root array, the image root, the chain's array, two Symbols.
-fn fixture(threads: u32) -> (Heap, RootSet, Vec<(usize, ObjectId)>) {
-    let (mut heap, mut roots, ids) = build(threads, 40_000);
+pub(crate) fn fixture(threads: u32) -> (Heap, RootSet, Vec<(usize, ObjectId)>) {
+    fixture_with(crate::copy_tests::config(threads))
+}
+
+/// [`fixture`] on a heap made as `config` says (the compaction's tests: `--gc-compact always`).
+pub(crate) fn fixture_with(config: HeapConfig) -> (Heap, RootSet, Vec<(usize, ObjectId)>) {
+    let mut heap = Heap::new(config);
+    let (mut roots, ids) = build_into(&mut heap, 40_000);
     let w = heap.worker();
     let small = |n: i64| Oop::small_integer(n).unwrap();
     let symbol_class = heap
@@ -183,7 +189,7 @@ fn fixture(threads: u32) -> (Heap, RootSet, Vec<(usize, ObjectId)>) {
 }
 
 /// The spellings of the image's symbol table, in table order, and its `SIZE`.
-fn symbols_of(heap: &Heap) -> (Vec<String>, i64) {
+pub(crate) fn symbols_of(heap: &Heap) -> (Vec<String>, i64) {
     let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
     let array = heap.slot(table, symbol_table::SYMBOLS);
     let size = heap
@@ -201,7 +207,7 @@ fn symbols_of(heap: &Heap) -> (Vec<String>, i64) {
 
 /// The kept label's ranges, and whether every object of the label the root array holds lies in
 /// them and no other object of it does (A.7: labelled objects slide within their chunks).
-fn label_ranges(heap: &Heap, roots: &RootSet) -> (usize, bool) {
+pub(crate) fn label_ranges(heap: &Heap, roots: &RootSet) -> (usize, bool) {
     let mut ranges = Vec::new();
     heap.attempt_chunk_ranges(KEPT, &mut ranges);
     let root = roots[0];
@@ -367,7 +373,7 @@ fn collections_fall_at_the_same_allocations_whichever_method_runs() {
 }
 
 /// A holder of plain roots, handed in order (the tests' holders below vary it).
-struct Plain(Vec<Oop>);
+pub(crate) struct Plain(pub(crate) Vec<Oop>);
 
 impl Roots for Plain {
     fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
@@ -379,9 +385,15 @@ impl Roots for Plain {
 /// referencing the next, the last a large garbage object's neighbour. Answers the heap and the
 /// survivors, the first of which reaches the others.
 fn moving_heap(live: usize) -> (Heap, Vec<Oop>) {
+    moving_heap_with(live, crate::Compaction::Never)
+}
+
+/// [`moving_heap`] whose collections compact as `compaction` says.
+pub(crate) fn moving_heap_with(live: usize, compaction: crate::Compaction) -> (Heap, Vec<Oop>) {
     let mut heap = Heap::new(HeapConfig {
         initial_words: 1 << 16,
         max_words: 1 << 18,
+        compaction,
         ..HeapConfig::default()
     });
     let pointers = classes(&heap).pointers;
@@ -408,7 +420,7 @@ fn moving_heap(live: usize) -> (Heap, Vec<Oop>) {
 }
 
 /// The chain's markers from `first`, which it reaches through slot 0.
-fn chain(heap: &Heap, first: Oop) -> Vec<i64> {
+pub(crate) fn chain(heap: &Heap, first: Oop) -> Vec<i64> {
     let mut out = Vec::new();
     let mut o = first;
     while o != heap.nil() {
@@ -479,13 +491,13 @@ fn a_stopped_workers_lent_roots_are_visited_twice_and_rewritten_once() {
 }
 
 /// A holder that breaks A.5's contract in a chosen way.
-struct Faulty {
-    oops: Vec<Oop>,
-    fault: Fault,
+pub(crate) struct Faulty {
+    pub(crate) oops: Vec<Oop>,
+    pub(crate) fault: Fault,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Fault {
+pub(crate) enum Fault {
     /// Visits its second root twice in the rewrite visit.
     TwiceInRewrite,
     /// Skips its second root in the rewrite visit.
@@ -509,11 +521,11 @@ impl Roots for Faulty {
 
 /// A holder of a table keyed by oops — the sizes of `World`'s resized objects, say — handed in an
 /// order it keeps across its rebuild: the keys and, beside them, a length per key.
-struct Keyed {
-    order: Vec<u64>,
-    lens: HashMap<u64, u32>,
+pub(crate) struct Keyed {
+    pub(crate) order: Vec<u64>,
+    pub(crate) lens: HashMap<u64, u32>,
     /// Skips the rebuild in the rewrite visit (`World`'s seeded defect).
-    skip_rebuild: bool,
+    pub(crate) skip_rebuild: bool,
 }
 
 impl Roots for Keyed {
@@ -536,7 +548,7 @@ impl Roots for Keyed {
 
 /// A holder of a hash table keyed by oops rebuilt in every visit, the mark visit included, into a
 /// fresh table of its own random seed: the order it hands its keys in does not survive a visit.
-struct Rehashed(HashMap<u64, u32>);
+pub(crate) struct Rehashed(pub(crate) HashMap<u64, u32>);
 
 impl Roots for Rehashed {
     fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
@@ -553,7 +565,9 @@ impl Roots for Rehashed {
 /// A holder of a hash table keyed by oops rebuilt in every visit by draining and refilling the same
 /// table — as `World` rebuilt its resized objects' table before slice WS-RC0 —: the mark visit's
 /// rebuild, from the same keys, may keep the order, the rewrite's, from the moved keys, does not.
-struct Refilled(HashMap<u64, u32, BuildHasherDefault<std::collections::hash_map::DefaultHasher>>);
+pub(crate) struct Refilled(
+    pub(crate) HashMap<u64, u32, BuildHasherDefault<std::collections::hash_map::DefaultHasher>>,
+);
 
 impl Roots for Refilled {
     fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
@@ -605,9 +619,15 @@ fn a_root_rewritten_twice_is_caught_by_new_s_guard() {
 /// A heap of `live` surviving pairs and no garbage: nothing moves (A.4's dense prefix is the whole
 /// heap), so new(x) is x for every root.
 fn dense_heap(live: usize) -> (Heap, Vec<Oop>) {
+    dense_heap_with(live, crate::Compaction::Never)
+}
+
+/// [`dense_heap`] whose collections compact as `compaction` says.
+pub(crate) fn dense_heap_with(live: usize, compaction: crate::Compaction) -> (Heap, Vec<Oop>) {
     let mut heap = Heap::new(HeapConfig {
         initial_words: 1 << 16,
         max_words: 1 << 18,
+        compaction,
         ..HeapConfig::default()
     });
     let pointers = classes(&heap).pointers;
@@ -692,7 +712,12 @@ fn a_rebuild_skipped_in_the_rewrite_visit_is_caught_by_the_third_visit() {
 /// A heap of `live` surviving pairs and, allocated after them in an attempt that is then discarded,
 /// one object a root still refers to: the root into a discarded chunk (§28.4).
 fn heap_with_a_discarded_root() -> (Heap, Plain) {
-    let (mut heap, survivors) = moving_heap(16);
+    heap_with_a_discarded_root_with(crate::Compaction::Never)
+}
+
+/// [`heap_with_a_discarded_root`] whose collections compact as `compaction` says.
+pub(crate) fn heap_with_a_discarded_root_with(compaction: crate::Compaction) -> (Heap, Plain) {
+    let (mut heap, survivors) = moving_heap_with(16, compaction);
     let pointers = classes(&heap).pointers;
     let w = heap.worker();
     let attempt = AttemptId(77);

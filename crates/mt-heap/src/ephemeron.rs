@@ -352,6 +352,34 @@ impl EphemeronIndex {
         self.pending == 0
     }
 
+    /// Takes every waiter still deferred whose key `marked` says is unmarked — a compaction's
+    /// leftovers, taken by the bitmap and never by the H0 mark (ADR-034 A.2; slice WS-RC1): a key
+    /// the marking reached was released at its claim, its H1 written back —, keys in the order of
+    /// their first deferral, each unmarked key's list read from its H1 in `from`, still threaded;
+    /// empties the index.
+    pub(crate) fn drain_unmarked(
+        &mut self,
+        from: View<'_>,
+        marked: impl Fn(usize) -> bool,
+    ) -> Vec<Waiter> {
+        let mut left = Vec::new();
+        for &(key, _) in &self.keys {
+            if marked(key) {
+                continue;
+            }
+            let mut k = from.load(key + 1) as u32;
+            while k != NONE {
+                let (waiter, next) = self.waiters[k as usize];
+                left.push(waiter);
+                k = next;
+            }
+        }
+        self.keys.clear();
+        self.waiters.clear();
+        self.pending = 0;
+        left
+    }
+
     /// Takes every waiter still deferred — those whose key nothing else reached, its H0 in `from`
     /// still marked rather than forwarded —, keys in the order of their first deferral; empties the
     /// index.

@@ -956,9 +956,9 @@ impl Space {
     }
 
     /// Lowers the bump pointer to `top`, at most the words carved: a compaction's install, whose
-    /// survivors lie below `top` in place (ADR-034 A.1; the layout oracle of the test builds). The
-    /// words below it stay committed on the reservation's arm, which a reset keeps.
-    #[cfg(any(test, feature = "heap-verify"))]
+    /// survivors lie below `top` in place (ADR-034 A.1; `crate::compact`, and the layout oracle of
+    /// the test builds). The words below it stay committed on the reservation's arm, which a reset
+    /// keeps.
     pub(crate) fn lower_top(&self, top: usize) {
         assert!(top <= self.top(), "a compaction never raises the top");
         self.reset();
