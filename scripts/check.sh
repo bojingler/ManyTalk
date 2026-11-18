@@ -17,8 +17,8 @@
 #      alone, the image suite and the legs under the parallel executor, the image suite under
 #      barrier-verify (ADR-033 B.8) and, since slice WS-RC1, under --gc-compact always with the
 #      heap verifier after every compaction (ADR-034 E.4), then the measuring builds' tests, which
-#      relink target/debug/manytalk (the lanes' integration tests and legs run that binary, so nothing
-#      relinks it before they end), and the default build again;
+#      relink target/debug/manytalk (the lanes' integration tests and legs run that binary, so
+#      nothing relinks it before they end), and the default build again;
 #   4. the verdict: every lane's and step's outcome; `all gates passed` only when every one passed.
 # Each step opens with its start time and closes with its wall time (C5).
 set -euo pipefail
