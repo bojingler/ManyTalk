@@ -358,6 +358,17 @@ collection owes.**
   with stage T, D.4's remembered-set verifier checking every slot of a large holder through its
   card, with seeded defects for a card marked without its record and a card cleaned before its
   slots are read.
+  *The integrator's ruling, 2026-11-18, within D115* (WS-Z3b's question): cards are not aligned to
+  objects, so a large holder's last card may be the next large holder's first, and one dirty mark
+  would let a store into the second find the card dirty with only the first's record. A card's byte
+  therefore holds two marks: the *head* mark, for the large holder whose header lies in the card,
+  and the *body* mark, for the large holder that covers the card without starting in it; a holder of
+  more than 256 slots spans more than four cards, so each mark has at most one owner. A store tests
+  and sets its holder's mark, the record (holder, card) names which, and a minor collection cleans
+  the mark it read. A mark lost when two threads set a card's two marks at once costs a duplicate
+  record, never a missing one. Not taken: the boundary cards recorded at every store (the filter
+  lost on up to 128 slots a holder), a crossing map (a second table every copy into the old zone
+  keeps), large holders aligned to cards (up to 512 bytes each, the copy's carving changed).
 - *May not*: allocate, on the Smalltalk heap or in Rust (a debug build's allocator panics inside a
   `NoAllocZone`, `mt-core`'s `no_alloc.rs`, and rollback runs inside one); reach a safepoint or
   poll; collect; wait for or take a lock a collection's leader can hold; call Smalltalk; unwind (a
