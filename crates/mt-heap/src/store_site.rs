@@ -103,7 +103,7 @@ impl SharedHeap {
                 ),
                 Overwritten::Exchanged(old) => (old, crate::gc_census::Path::Cas),
             };
-            crate::gc_census::store(self, holder, old, value, path);
+            crate::gc_census::store(self, holder, index, old, value, path);
         }
         // ADR-033 B.8 (test build `barrier-verify`): the bypass test's recorder, the slot's word
         // in its space.

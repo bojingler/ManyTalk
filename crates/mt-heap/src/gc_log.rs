@@ -59,6 +59,11 @@ pub struct GcRecord {
     /// The threads the collection was offered, the leader included (ADR-032 D.4; slice
     /// WS-R1P.4): the rule's count per collection, at most the threads available in the round.
     pub planned_threads: u32,
+    /// The nursery knob's budget after it, B_Y = max(N_Y, U) in words, when the knob is set
+    /// (`MANYTALK_GC_NURSERY`; ADR-033 D.2, A.8; slice WS-Z1; `crate::nursery`).
+    pub nursery_words: Option<usize>,
+    /// U: the words of objects an open attempt labels that it copied (ADR-033 A.8; slice WS-Z1).
+    pub labelled_words: u64,
     /// The observer's slowdown for this collection, per mille of the count-up's time per live word
     /// (ADR-032 D.5): `None` for a collection it does not observe (not full, under 64 MiB live,
     /// or no count-up ran).
@@ -175,7 +180,8 @@ pub fn records() -> Vec<GcRecord> {
 
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
 /// to_top_words=<t> threshold_after_words=<a> workers=<n> weak_cleared=<x> ephemerons_cleared=<y>
-/// symbols_dropped=<z> planned=<k>`, for a collection the count-up's observer compared
+/// symbols_dropped=<z> planned=<k>`, with the nursery knob set (slice WS-Z1; ADR-033 D.2)
+/// `nursery_words=<b> labelled_words=<u>`, for a collection the count-up's observer compared
 /// `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice WS-R1P.4), for a probe of the
 /// measuring build `count-up-knobs` `probe=<threads> probe_joined=<j> base_n=<n>
 /// base_threads=<k> base_live_words=<w> base_pause_ns=<p> gain_permille=<g>
@@ -200,6 +206,13 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         r.symbols_dropped
     );
     line.push_str(&format!(" planned={}", r.planned_threads));
+    // Slice WS-Z1 (ADR-033 D.2): the nursery knob's budget and U, when the knob is set.
+    if let Some(budget) = r.nursery_words {
+        line.push_str(&format!(
+            " nursery_words={budget} labelled_words={}",
+            r.labelled_words
+        ));
+    }
     if let Some(slowdown) = r.slowdown_permille {
         line.push_str(&format!(
             " slowdown_permille={slowdown} mismatch={}",

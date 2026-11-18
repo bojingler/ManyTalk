@@ -698,7 +698,7 @@ mod imp {
         words: u64,
         discarded_cleared: u64,
         #[cfg(feature = "gc-census")]
-        census_moves: Vec<(u64, u64)>,
+        census_moves: Vec<(u64, u64, u64)>,
         /// The labelled objects this thread claimed in a scan item and has not placed yet, all of
         /// label `batch_label` (A.4's batch claims, slice WS-R1P.10; [`Job::gather`]).
         batch: Vec<Pending>,
@@ -1302,7 +1302,7 @@ mod imp {
             lane.objects += 1;
             lane.words += n as u64;
             #[cfg(feature = "gc-census")]
-            lane.census_moves.push((w.raw(), nref.raw()));
+            lane.census_moves.push((w.raw(), nref.raw(), n as u64));
             if h0.has_id() {
                 lane.ids
                     .push((nref, ObjectId::from_raw(self.old_ids.raw(w))));
@@ -1527,7 +1527,7 @@ mod imp {
             lane.objects += 1;
             lane.words += n as u64;
             #[cfg(feature = "gc-census")]
-            lane.census_moves.push((w.raw(), nref.raw()));
+            lane.census_moves.push((w.raw(), nref.raw(), n as u64));
             if h0.has_id() {
                 lane.ids
                     .push((nref, ObjectId::from_raw(self.old_ids.raw(w))));

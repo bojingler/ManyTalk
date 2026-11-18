@@ -510,9 +510,10 @@ pub(crate) struct Collected {
     pub(crate) live_words: u64,
     /// The threads that copied, the leader included (ADR-032 B; 1 for the serial copy).
     pub(crate) threads: usize,
-    /// Every copied object's old and new address (measuring build `gc-census`, ADR-031 I.2).
+    /// Every copied object's old and new address and, since slice WS-Z1, its words (measuring
+    /// build `gc-census`, ADR-031 I.2, ADR-033 D.2).
     #[cfg(feature = "gc-census")]
-    pub(crate) census_moves: Vec<(u64, u64)>,
+    pub(crate) census_moves: Vec<(u64, u64, u64)>,
     pub(crate) weak_cleared: u64,
     /// The weak objects the policy held strongly (ADR-023 B.2; slice WS-W2.1).
     pub(crate) weak_strong: u64,
@@ -740,6 +741,11 @@ impl SharedHeap {
     /// logical threshold L + B; under a fixed heap B is the fixed heap less L (E.8). With
     /// [`HeapConfig::pages`](crate::HeapConfig::pages) it also leaves the round's work between
     /// rounds for the leader to post ([`SharedHeap::post_pages`]).
+    ///
+    /// **The nursery knob** (measuring builds `gc-log` and `gc-census`; ADR-033 D.2, A.8; slice
+    /// WS-Z1; `crate::nursery`): with `MANYTALK_GC_NURSERY` set, B is B_Y = max(N_Y, U) whatever
+    /// the rule or a fixed heap says, `labelled` being U, the words of labelled objects this
+    /// collection copied; the ceiling's bound still last.
     #[allow(clippy::too_many_arguments)]
     fn rule_after(
         &self,
@@ -750,6 +756,7 @@ impl SharedHeap {
         top: usize,
         started: Instant,
         pause: Duration,
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))] labelled: usize,
     ) -> usize {
         let mut state = lock(&self.rule.state);
         let carved = carved_to.saturating_sub(state.last_top);
@@ -778,6 +785,16 @@ impl SharedHeap {
                 shrank: false,
             },
             None => state.rule.after(reading, self.config.bound_words()),
+        };
+        // ADR-033 D.2 (measuring builds): the nursery knob's spacing replaces the budget.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let decision = match crate::nursery::budget(labelled) {
+            Some(budget) => Decision {
+                budget: budget.min(self.config.bound_words().saturating_sub(live)),
+                grew: false,
+                shrank: false,
+            },
+            None => decision,
         };
         let capacity = live.saturating_add(decision.budget);
         if self.config.pages {
@@ -1170,6 +1187,18 @@ impl SharedHeap {
         // ADR-032 E.1 (and ADR-031 I.1's `gc-log`): the words carved when the collection starts.
         let used_words_before = from.top();
         let from_chunks = lock(&self.chunks).take_chunks();
+        // ADR-033 D.2 (measuring build `gc-census`; slice WS-Z1): the interval ends, and the old
+        // weak objects and the second trace are read from the intact from-space.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::zones::collection_starts(
+            from,
+            &from_chunks,
+            match cause {
+                Cause::Full => crate::gc_census::GcKind::Threshold,
+                Cause::Requested | Cause::Save => crate::gc_census::GcKind::Requested,
+                Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
+            },
+        );
         // D108 (measuring build; the integrator's addition): an open attempt's chunk in from-space,
         // as the copy routes its objects (ADR-032 A.4).
         #[cfg(feature = "count-up-knobs")]
@@ -1210,6 +1239,21 @@ impl SharedHeap {
             #[cfg(feature = "gc-log")]
             started,
         );
+        // ADR-033 D.2 (measuring build `gc-census`): the second trace's objects left uncopied,
+        // read before from-space is reset.
+        #[cfg(feature = "gc-census")]
+        crate::gc_census::zones::copied(from);
+        // ADR-033 A.8, D.2 (measuring builds; slice WS-Z1): U, the words of labelled objects the
+        // copy placed, its label chunks holding them back to back, and those chunks' ranges.
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let labelled_ranges: Vec<(usize, usize)> = collected
+            .chunks
+            .iter()
+            .filter(|c| c.attempt.is_some() && !c.discarded)
+            .map(|c| (c.start, c.top))
+            .collect();
+        #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+        let labelled_words: usize = labelled_ranges.iter().map(|&(s, t)| t - s).sum();
         // The chunk lists per label are rebuilt from the new table (ADR-020 A.5).
         lock(&self.chunks).replace(collected.chunks);
         *lock(&self.ids) = collected.ids;
@@ -1232,7 +1276,17 @@ impl SharedHeap {
         #[cfg(feature = "gc-log")]
         let workers = self.worker_count() as usize;
         // ADR-032 E: the rule's logical threshold, L + B, and the work between rounds.
-        let target = self.rule_after(cause, from_i, used_words_before, live, top, started, pause);
+        let target = self.rule_after(
+            cause,
+            from_i,
+            used_words_before,
+            live,
+            top,
+            started,
+            pause,
+            #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+            labelled_words,
+        );
         self.place_threshold(target, top.saturating_sub(live));
         self.live.store(live, Ordering::Release);
         let mut stats = lock(&self.stats);
@@ -1317,6 +1371,8 @@ impl SharedHeap {
                 symbols_dropped: collected.symbols_dropped,
                 par,
                 planned_threads: u32::try_from(threads).unwrap_or(u32::MAX),
+                nursery_words: crate::nursery::budget(labelled_words),
+                labelled_words: labelled_words as u64,
                 slowdown_permille: observed.map(|o| o.slowdown_permille),
                 mismatch: observed.is_some_and(|o| o.mismatch),
                 #[cfg(feature = "count-up-knobs")]
@@ -1335,7 +1391,7 @@ impl SharedHeap {
         self.verify_after_collection("a copy");
         // ADR-031 I.2 (measuring build `gc-census`): the census's records follow the copy.
         #[cfg(feature = "gc-census")]
-        crate::gc_census::collection_ends(&collected.census_moves);
+        crate::gc_census::collection_ends(&collected.census_moves, to.base, &labelled_ranges);
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
     }

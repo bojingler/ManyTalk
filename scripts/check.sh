@@ -269,8 +269,8 @@ step "cargo test --features level0-bound (the census: its unit tests and the fre
 cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
 cargo test -p manytalk --test level0_bound --features manytalk/level0-bound
 
-step "cargo test --features gc-log (the per-collection record's unit test)"
-cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log
+step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
+cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
 
 step "cargo test --features gc-census (its unit test and J.3's test against the hand counts)"
 cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
