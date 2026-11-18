@@ -82,6 +82,9 @@ impl Fx {
             copy_threads_at_live_words: mt_heap::COPY_THREADS_AT_LIVE_WORDS,
             // ADR-032 D.4 (slice WS-R1P.4): no break-even, every collection at `copy_threads`.
             copy_break_even_words: 0,
+            // ADR-034 B.1 (slice WS-RC1): every collection copies, the library's default.
+            compaction: mt_heap::Compaction::Never,
+            serial_copies: false,
         });
         let define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
         let object = define(Format::Pointers, Branch::Identity, 1);

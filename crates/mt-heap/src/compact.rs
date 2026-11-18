@@ -52,10 +52,10 @@
 //! by chunk, with no gap — a function of the heap before the collection and of reachability.
 //! `crate::slide_oracle`, the serial compaction of the tests, gives the same heap word for word.
 //!
-//! **A panic aborts** (A.9; [`or_abort`]): from the first cleared slot on the heap is neither the
+//! **A panic aborts** (A.9; `or_abort`): from the first cleared slot on the heap is neither the
 //! old one nor the new, at any thread count.
 //!
-//! **The side tables** ([`SideTables`]; A.3, C.4): the bitmap (one bit per word and one word more),
+//! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
 //! the block offsets (16 bits per block) and the region records (40 bytes), 360 bytes per region
 //! of 16 KiB, three zeroed allocations made at the heap's first compaction and backed as touched.
 //! Off Windows' reservation arm they cover the semispace's reservation; on the arm, until WS-RC3
