@@ -2129,3 +2129,178 @@ integrator's dispositions).
 | n5, the split is `cfg(not(windows))`, but pages go back on macOS and Linux only; elsewhere, or on a failed `madvise`, kept tables keep their pages while the ceiling counts none | Confirmed | Kept on macOS and Linux alone, freed elsewhere; a give-back the system refuses frees them too (`SideTables::give_back` answers `None`, `SharedHeap::free_side_tables`), stated in the rustdoc |
 | n6, stale docs: `Step::side`, `background.rs`' module doc, `architecture.md` | Confirmed | Corrected, with every "off Windows" the slice wrote |
 | n7, the `StartNotCleared` test catches any record that is not zero, here region 1's, not the harmful case its text describes | Confirmed: region 1's record, 2 050 | The test's text says what it shows — the check, not the harm — and when such a record would mislead the count |
+
+## Implementation notes of slice WS-RC2d (ADR-034 B.1 to B.3, C.5; D116; 2026-11-19)
+
+On branch `ws-rc2d` from main 559614bd (the administrator, 2026-11-19 09:55: "Re 1: auto is
+approved."; D116), on the release machine. Untimed throughout: no hold was taken (the brief:
+WS-P10.1's `budget` readings stand for the release machine, WS-P10.2 reads x86-64). The readings are
+in `benches/RESULTS.md`, "`auto` with `budget`'s meaning (ADR-034 B.3, D116; WS-RC2d)".
+
+**What was built** (`SharedHeap::rule_after`, `Compaction`, the load, the heap's creation).
+
+- *The bound* (B.1, B.3): under `auto` with a ceiling, E's rule places the threshold under C′ from
+  the heap's first collection (`Compaction::bound_is_compacting` answers `auto` too), as the
+  measuring setting `budget` was built; the method is B.2's test, unchanged (`method_for`,
+  `copy_fits`). The index allocation may reach after a collection is C′ and the tails, as under
+  `always`; a round whose side tables were refused keeps the copying bound (C.4, as ruled).
+- *What remains of the switch and the return* (B.2's amendment). `RuleState::switched` keeps its
+  name and marks a compacting heap's pages, no longer a bound. **The switch** is the pause that
+  places E's threshold past the copying bound (`capacity > copying`), or, as before, whose live
+  words and leading request pass it within C′: the idle semispace is given back in it, nothing is
+  touched ahead of it, the side tables are kept, and the rule reads the compaction's ĉ from the next
+  pause (from this one after a switch by the request, the method's ĉ being chosen before the
+  threshold is placed). **The return** is unchanged: a full collection that copied with E's
+  threshold and the round's request within the copying bound. **D113's give-back** is unchanged:
+  while the heap is switched, every pause whose threshold lies within the copying bound gives both
+  semispaces' pages above it and its tails back. `compaction_switches`, `compaction_returns`, B.4's
+  `switches` and `gc-log`'s `switched=1` and `returned=1` count these pauses.
+- *The load* (B.2, C.3): under `auto` the bound is C′, and the heap loads switched where the load's
+  threshold, twice the image (E.5), or the image itself passes the copying bound — a ceiling between
+  about 1.02 and about four times the image, where before it was below twice the image.
+- *The heap's creation*: under `auto` the initial threshold stays within the copying bound, the heap
+  starting with a copying heap's pages, as before.
+- *Retired* (B.3): `Compaction::Budget`; the features `compact-budget` of `mt-heap` and `manytalk`;
+  the word in `--gc-compact` and `MANYTALK_GC_COMPACT`, now the usage error that names `never`,
+  `auto` and `always`; `scripts/check.sh`'s `compact-budget` steps (its `gc-log` clippy and
+  unit-test steps as before WS-RC2, its `gc-census` steps without the cli's branch); `gc_costs`'
+  `+budget` condition; `#budget` in `InspectorPrimitivesTest` and the primitive's documents; the
+  unit test `budget_is_bounded_by_c_prime_from_the_start`, whose claim, out of memory at C′ with the
+  copy while it fits, is `under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime`'s for `auto`.
+- *The command line* (development.md's rule since slice WS-D2, a CLI change updating
+  `docs/cli.md` in the same change): the page's `--gc-compact` and `MANYTALK_GC_COMPACT` rows, the
+  heap's bound under each setting, its "Compaction" section and the measuring builds' table without
+  `compact-budget`; `manytalk help`'s `--heap-limit`, which said "at most half the ceiling" and "a
+  ceiling below twice the image" for every setting, now names C′ and the image with its side
+  tables, half the ceiling and twice the image under `never` alone.
+
+**The choices**, each said in B.2's and C.5's amendments.
+
+- *The pages follow the copying bound, not `budget`'s every pause.* As built, `budget` gave its idle
+  semispace back in every pause and planned no touch ahead whatever its threshold, so every copy
+  wrote into pages given back. D116 keeps heaps below C/4 as they were, so the new `auto` does that
+  only while its threshold lies past the copying bound, where a threshold up to C′, the active
+  semispace and the side tables leave the idle semispace no room; within it ADR-032's pages stay.
+- *The switch by the threshold.* The copying bound no longer caps the threshold, so the pause that
+  places it past must give the idle semispace back there: the mutators carve up to that threshold
+  before the next collection, and the idle semispace touched ahead to the last copy's extent beside
+  it would pass the ceiling.
+- *The initial threshold within the copying bound*, not `budget`'s C′ (the review's n4): the heap
+  starts with ADR-032's pages, as `auto` did; the difference is the first collection's alone, for
+  ceilings under about 17 MiB, whose half lies below the default initial threshold.
+- *No number added*: the switch and the return read E's threshold against the copying bound, and
+  D113's give-back is as it was.
+
+**The tests** (`auto_tests`, `lib.rs`, `compact_tests`, the cli; every shipped number as shipped).
+
+| Test | What it shows | Before (main 559614bd) → after |
+|---|---|---|
+| `between_a_quarter_and_half_the_ceiling_auto_compacts_at_the_floor` (new; the brief's) | 0.35 C live under a 32 MiB ceiling, E's floor alone, then 6 Mi words of garbage: every collection compacts, the heap switched, as often as `always` | 13 copies and no compaction (`budget`, in its build, and `always` 4 compactions) → 4 compactions |
+| `a_loaded_heap_takes_its_ceiling_or_fixed_heap_and_is_refused_below_its_image` (extended) | a ceiling of three times the image loads switched, one of six times as a copying heap | at three times loaded copying, its threshold capped at the copying bound (6 210 words against 6 330) → switched |
+| `open_labels_within_the_copying_bound_leave_the_heap_copying` (M3, rewritten) | live words swept from 0.40 to 0.56 of the copying bound with 0 and 6 labels: every heap that did not switch copied at every collection; at least three switch | — (the threshold no longer sits at the copying bound by the cap); with the labels' chunks taken out of the copying bound the check fails: six labels at 0.46 compact three times unswitched |
+| `a_compaction_by_late_labels_returns_and_gives_its_side_tables_back` (M4, renamed) | 64 labels opened after the threshold was placed make B.2's test fail: that collection compacts and its pause switches; the side tables kept while it compacts, given back at the return once the labels close, copies after | an unswitched compaction, its tables given back at once → a switched one, its tables given back on the return |
+| `without_labels_the_heap_copies_at_the_copying_bound` (M4's control) | the same heap without labels copies, its threshold within the copying bound | E's floor alone now, the clock's B* passing the copying bound |
+| `refused_side_tables_copy_under_the_copying_bound_and_are_asked_for_again` (m1) | the refused round is the full collection the garbage leads at C′: a copy, the round at the copying bound, its request out of memory; the next compaction makes the tables, the heap switched again | a requested collection was refused; the next collection may now copy, B.2's test passing after the refused copy, and serve the request under C′ |
+| M1, M2, m5, D113's three, m7, the switch and the return | unchanged code, passing; the switch's and the oscillation test's documents name the new switch | — |
+| `the_gc_compact_setting_is_parsed_for_run_test_serve_and_verify`, `compact_tests` | `budget` a usage error, `Compaction::parse("budget")` none | `budget` accepted in the measuring build alone → refused everywhere |
+
+M4's case as the review stated it, a compaction that leaves the heap copying with its side tables,
+lapses for late labels: the labels that make B.2's test fail lower the copying bound below E's
+threshold in the same pause, which therefore switches (a threshold within the copying bound the
+labels lower passes B.2's test with those labels, M3's own guarantee, so where the test fails the
+threshold lies past that bound). Its concern, no compaction at every collection and no side tables
+held while the heap copies, is the renamed test's; the expression that gives the tables back after a
+collection that leaves the heap copying still serves the return and the refused round.
+
+**S's 244 MiB** (WS-P10.1's finding: `budget` at three times S's peak, 42 655 KiB, read 229 to 256
+MiB of peak footprint in H6's gc-log runs against `auto`'s 111 to 123 and the base's 113 to 114).
+Neither the threshold rising to C′ by design nor pages that C.5 would give back:
+
+- the heap's touched pages are bounded by the ceiling, 41.7 MiB, which B.2's test and C.5's
+  give-backs keep, so a rise to C′ adds at most about half the ceiling to `auto`'s; and `budget`
+  gives back more than `auto` there, not less (198 M words in 108 pauses over the suite against
+  `auto`'s 7.8 M in 156, the reference executor);
+- the excess is the process's footprint over its resident set — RSS read 118 to 120 MiB under
+  `budget`, `auto` and the base alike in H6 —, and it is intermittent: WS-P10.1's own binaries
+  (0591a8e1) read 114, 120 and 150 MiB in its harness today, 119 and 120 run alone; main 559614bd's
+  `budget` read 92 to 109 MiB in 23 of 25 runs and 131 and 152 in two, `auto` 96 to 108 in five; a
+  build of main recording the footprint in each `gc-log` record put the peak's rises at the suite's
+  first collection (55 MiB), its 27th and 59th, and the requested compaction (n = 131), to 91 to 95
+  MiB in nine runs;
+- the tight grid below reads S at three times at 119 to 120 MiB at the reference executor and 103 to
+  111 MiB at 15 workers, main's `auto` and `budget` and the new `auto` alike.
+
+What makes the footprint pass the resident set now and then is not established; the new `auto` gives
+back what `budget` gave back at three times S's peak (its threshold lies past the copying bound
+there), so it may show it too. Reported, not hunted (D75). Nothing was changed for it.
+
+**E.5 (ii) at the default** (untimed; RESULTS.md's section): every counted sample, both executors,
+each binary's `gc-log` build over main's image: **no collection that `auto`'s test chose compacted
+and no pause switched in any of the 44 runs** of the branch, as of main (S's one compaction is
+`InspectorPrimitivesTest`'s request). The collection counts are main's in all eleven samples at the
+reference executor — the runs alike collection by collection in nine; S and T2 differ as main's own
+runs of `auto` and `never` differ there, which WS-RC2 found does not repeat itself — and in nine at
+15 workers, F (44 against 52) and the 128 MiB churn (10 against 14) within the wall clock's spread
+(WS-P10.1 read 92 and 15).
+
+**The tight grid** (untimed; RESULTS.md's section and its two tables, E.1 (d)'s 44 cells at each
+executor, two `gc-log` runs a cell): the new `auto` reads as main's `budget`. At the reference
+executor its outcome is `budget`'s in all 44 cells (every one runs), its collections lie within five
+of `budget`'s in 44 (as many or fewer in 43; S at three times one more, 181 against 180), its peak
+footprint within 10 % of `budget`'s in 44. At 15 workers the same three counts read 44, 44 and 44,
+the collections at most `budget`'s in 33 and one more in eleven: in eight, the 512 MiB and 1 GiB
+churns, during the setup's growth, where the new `auto` still copies with ADR-032's pages and reads
+a shorter pause per word than `budget`, whose copies wrote into pages given back, so that its rule
+placed smaller budgets; S at three times (178 against 167 and 177), T4 at three times and F at 1.9
+within a run's spread. Against main's `auto` it removes the storm below the copying bound: at three
+times the peak F collects 54 to 55 times at 15 workers against 280 to 341, T1 16 times against 112
+and S 180 to 181 against 319 at the reference executor; and where main's `auto` held the copy's
+memory it holds `budget`'s (the 1 GiB churn at three times, 15 workers: 2 336 MiB against 3 302). It
+departs from `budget` in its compactions where its threshold falls back within the copying bound: F
+at three times at the reference executor collects 123 times as `budget` does, 19 compactions against
+49, switching and returning three times and copying between.
+
+**The suite under `--heap-limit 48M` at 15 workers, 21 times** (WS-P10.1's series, the branch's
+release binary over its image, 2026-11-19 10:47 to 10:57): **21 of 21 runs passed**, 1 729 passed, 0
+failed, 130 skipped each (main read 21 of 21, WS-P10.1). The heap loads switched there (twice the
+image's 1.63 M live words past a copying bound of about 2.9 M) and its `gc-log` run compacts 50 of
+181 collections at either executor, where main's `auto` copied 231 times and main's `budget`
+compacted 50 of 180; under `MANYTALK_GC_STRESS=10000` it copies all but the requested one of about 1
+150, giving the idle semispace back in each pause.
+
+**E.4's checks under the new `auto` at `--heap-limit 48M`** (RESULTS.md's section): the heap
+verifier after every collection (`heap-verify`) and GC stress at `MANYTALK_GC_STRESS=10000` with
+both verifiers, each at the reference executor and at 15 workers: 1 729 passed in every run, no
+store bypassed the site. The suite compacts 50 of its 181 collections there (the `gc-log` build;
+main's `auto` copies 231 times, main's `budget` compacts 50 of 180). The layout oracle's mode,
+`MANYTALK_SLIDE_ORACLE=1`, passed 1 728, its one failure a pre-existing one (below); the layout
+oracle's own check is `mt-heap`'s unit tests, 169 passed.
+
+**Findings.**
+
+- *At the copying bound's edge the switch and the return can alternate* (B.2's amendment's
+  hysteresis). With no compaction before it a switched heap holds no side tables, so B.2's margin is
+  the copy's chunks alone, and a threshold that straddles the copying bound switches and returns in
+  turn: under a 64 MiB ceiling, E on counts, a live set wiggled between 0.490 and 0.500 of the
+  copying bound switched and returned 15 times in 40 collections, none compacting, and gave back
+  60.7 M words, about seven times the ceiling; main's `budget` gave back 127.0 M words in the same
+  run (its idle semispace in every pause), main's `auto` none (its threshold capped). Wiggled from
+  0.48 to 0.52 or 0.46 to 0.54 the heap switched once and compacted 25 of 40 times, giving back 21.4
+  and 23.8 M words against `budget`'s 25.5 and 26.0 M. So the new `auto` gives back at most what
+  `budget` gave back; a hysteresis of its own (a switch only where keeping the idle semispace would
+  pass the ceiling in touched pages, B.2's own unit) would be the refinement, for the administrator
+  to weigh. (A scratch test, not kept.)
+- *The build with both verifiers aborts under a tight ceiling without GC stress*, on main as on the
+  branch: at `--heap-limit 48M` the suite's second collection comes after more than 1 Mi stores,
+  which overflow the barrier log (1 Mi records), and that build aborts on an overflow, its last line
+  `barrier-verify: the interval after collection 2 overflowed and is not verified`.
+  `scripts/check.sh` runs it under GC stress alone, where it passes; E.4's verifier runs above took
+  `heap-verify` alone.
+- *The layout oracle's mode fails one test* on main as on the branch, at 48M and at the default
+  ceiling: `InspectorPrimitivesTest>>testCollectGarbageCompactingCompactsAndCompactionsReportIt`,
+  since the oracle's compactions are not counted in `RuntimeDiagnostics compactions`. Reported.
+- *D116's "below C/4" read exactly*: a heap is unchanged where E's threshold stays within the
+  copying bound. E's floor of twice the live words keeps a heap below about C/4 there unless its B*
+  asks for more, which the copying bound capped before and C′ caps now: such a heap now compacts
+  where its budget was squeezed, as `budget` did. At the default ceiling no counted sample comes
+  near it (the largest threshold 5.8 GiB against about 16 GiB).
