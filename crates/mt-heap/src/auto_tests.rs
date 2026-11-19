@@ -54,8 +54,9 @@ fn memory(heap: &Heap) -> (usize, usize, usize) {
 }
 
 /// ADR-034 B.2 (the switch and the return, each tested; E.2's `switch` row's shape): a heap
-/// under a 32 MiB ceiling and `auto` grows past the copying bound and **switches** once — the
-/// idle semispace given back in that pause, the bound C′, its collections compacting by the
+/// under a 32 MiB ceiling and `auto` grows past the copying bound and **switches** once — since
+/// slice WS-RC2d (D116) in the pause that places E's threshold, under C′ from the start, past the
+/// copying bound: the idle semispace given back in that pause, its collections compacting by the
 /// test —; its live set then drops, quiet intervals shrink E's budget (counts, E.7), the shrink
 /// gives both semispaces' pages above the new threshold and its tails back inside the pause
 /// (C.5; the test's least lowering in place of E.3's 64 MiB, which a 32 MiB heap cannot reach),
@@ -1066,13 +1067,13 @@ fn under_a_small_ceiling_the_heap_returns_after_a_drop() {
 /// the threshold's carved words, still fails, so the heap stays compacting: no switch, no return.
 /// Phase two, 0.45: the threshold lies within the bound by more than that, the pause gives back,
 /// the heap returns once, then copies. Phase three, wiggled across the copying bound itself: one
-/// switch more, no return. Bounded by the rule's own hysteresis, no number of D113's: a switch
-/// needs the live words plus the round's leading request past the copying bound, a return a
-/// threshold — at least twice the live words — within it and B.2's test passing. With requests of a
-/// few slots, as here, between a return and the next switch the live words must about double, and
-/// between a switch and the next return halve, which a wiggle of 2 % never does: at most one switch
-/// and one return a phase, exactly as asserted. A large request switches the heap from any live
-/// set, and the next collection returns it (the review's m7,
+/// switch more, no return. Bounded by the rule's own hysteresis, no number of D113's: since slice
+/// WS-RC2d (D116) a switch needs E's threshold — at least twice the live words — past the copying
+/// bound (or the live words and the round's leading request), a return that threshold within it
+/// and B.2's test passing, whose margin is the side tables and the copy's chunks; a wiggle of 2 %
+/// around half the copying bound stays inside that margin once switched, so at most one switch and
+/// one return a phase, exactly as asserted. A large request switches the heap from any live set,
+/// and the next collection returns it (the review's m7,
 /// `a_recurring_large_temporary_switches_and_returns_each_time`). Every give-back stayed above the
 /// bump pointer — `give_back_now`'s own assertion, live in the test builds, on each of them; the
 /// pauses gave pages back — and at every collection the heap stayed within the ceiling and two copy

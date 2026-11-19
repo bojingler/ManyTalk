@@ -2720,6 +2720,26 @@ mod tests {
             1,
             "the first collection compacts"
         );
+        // Slice WS-RC2d (B.2 as D116 left it): the bound C′ from the start, so a ceiling of three
+        // times the image loads switched too — its threshold, twice the image, past the copying
+        // bound —, one of six times as a copying heap, its threshold within it.
+        for (times, switched) in [(3, true), (6, false)] {
+            let config = HeapConfig {
+                base: HeapConfig::default().base + (2 << 40),
+                ..HeapConfig::with_ceiling(times * 4500)
+            };
+            let loaded = Heap::load_configured(&image, config).unwrap();
+            let shared = &loaded.heap.shared;
+            let copying = shared.copying_bound(0, 0);
+            assert_eq!(shared.rule.switched(), switched, "{times} times the image");
+            assert_eq!(
+                loaded.heap.capacity_words() > copying,
+                switched,
+                "{times} times: threshold {} against the copying bound {copying}",
+                loaded.heap.capacity_words()
+            );
+            assert_eq!(loaded.heap.stats().compaction_switches, u64::from(switched));
+        }
         let used = 4500;
         let below = used / 2 + used / 4;
         match Heap::load_configured(&image, HeapConfig::with_ceiling(below)) {
