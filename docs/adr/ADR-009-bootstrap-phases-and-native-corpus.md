@@ -218,6 +218,33 @@ levelZero`'s counters.
 levelZero`, whose counts are 0 until WS-L1.1; the boot phase never speculates — `build` refuses
 `--level0`, given before the command as after it.
 
+## Amendment (ADR-035: an application's build over several roots, its load step, 2026-11-19)
+
+ADR-035 (Claude Code with a running image, for application development; its questions decided by
+the administrator on 2026-11-19, D119) amends Decision 1 for an application's image (B.3, B.7):
+
+- **Several roots.** `manytalk build` reads the kernel's corpus and an application's sources root
+  (`--project <dir>`, or `build <corpus-dir> <root>… -o <image>`) and orders their packages
+  together by their requirements, the kernel's first in their own order; a package name or a method
+  two roots define is an error. The kernel's own build is one root and does not change: the same
+  corpus gives the same bytes. The corpus hash is the one definition over the packages of every
+  root in their load order, so `verify` proves both roots of an application's image.
+- **The image is written atomically**: to a temporary file beside its target, flushed and renamed
+  over it, so that no reader loads half an image; one plain write before.
+- **Phase 2 boots the kernel alone, and a load step follows it** (B.7 (a), question 5): phase 1
+  lowers the plan without the application's methods; phase 2 runs `Smalltalk bootstrapExcept:`
+  with the application's class names, which initialises and seals the kernel's classes and the
+  globals and sends no message to an application class; then, in ordinary processes and from the
+  host — never in the privileged boot process —, the load step installs the application's
+  methods, builds its classes' `local`, `dynamic` and `once` facilities as `classDefine` builds a
+  run-time class's (ADR-021 C.8 (a′)), runs their class-side `initialize` in the packages' load
+  order under ADR-011 E.3 as a run-time class's, and seals their class sides; the image is saved
+  after it. The privilege Decision 1 gives the boot stays the kernel's: "Nothing of the
+  application's runs in the privileged boot", and a built application class and one defined in
+  the image follow one rule.
+
+*Implemented in slice WS-AP1 (2026-11-19; ADR-035's implementation notes of slice WS-AP1).*
+
 ## Consequences
 
 - `manytalk build` = lower → boot → save; `run` initialises nothing; `test` drives one process

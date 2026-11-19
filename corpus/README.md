@@ -148,7 +148,10 @@ into an image and `manytalk verify` proves the image matches them.
   there, never in Rust. `bootstrapSeal` then seals class-side state and every global binding
   (ADR-014): no lazy initialisation (`^ Default ifNil: [ Default := ... ]` fails after sealing),
   no assignment to a global (`Smalltalk at:put:` rebinds one, as code modification), mutable
-  class-side state only as a `var` declaration with a named writer.
+  class-side state only as a `var` declaration with a named writer. An application's build
+  (`manytalk build --project`, ADR-035 B.7) runs `Smalltalk bootstrapExcept:` instead, which boots
+  the kernel's classes alone and sends no message to an application class; the application's
+  methods and class-side `initialize` run after it in ordinary processes, never in the boot.
 - **Weak references (ADR-023).** A corpus structure holds an entry weakly — in a
   `WeakIdentitySet`, a `WeakIdentityKeyDictionary` or a `WeakArray` — when the entry is about an
   identity object whose lifetime its other holders decide (metadata attached to an object the

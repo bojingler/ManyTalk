@@ -20,7 +20,13 @@ Array of Package values, one per manifest of the corpus in load order, bound by 
 before the boot phase and sealed by bootstrapSeal like every other constant; packages answers it,
 packageNamed: finds one. The boot phase (bootstrapClasses) runs each class's generated
 initializeDeclaredBindings — the facilities of its class-side bindings declared local, dynamic or
-once (ADR-021 F.1) — before its class-side initialize."
+once (ADR-021 F.1) — before its class-side initialize.
+
+An application's build (manytalk build --project; ADR-035 B.7, the administrator's decision D119
+question 5 (a); slice WS-AP1) runs bootstrapExcept: instead of bootstrap: the same steps over the
+kernel's classes alone, found by a walk of the hierarchy that stops at the application's classes,
+compared by identity, so that no message is sent to one in the privileged boot process; the
+build's load step initialises them afterwards in ordinary processes."
 Class {
 	#name : #SystemDictionary,
 	#superclass : #IdentityObject,

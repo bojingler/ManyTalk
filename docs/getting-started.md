@@ -531,6 +531,46 @@ a failed evaluation's logical stack, a callback's unhandled errors in the Transc
 for an evaluation — and no debugger (D37, question 2). [web-tools.md](web-tools.md) has the
 details, and [SECURITY.md](../SECURITY.md) what `--sources-dir` grants.
 
+### An application project
+
+Your own code goes into a project of its own, not into `corpus/`
+([ADR-035 B](adr/ADR-035-claude-code-mcp.md)): a directory with a `project.st` naming it and its
+sources root, under which every package is a directory as in `corpus/`, its `#requires` naming the
+kernel's packages. `examples/shapes` is one —
+`Shapes`, value classes and a catalog, with `Integer >> isSquare` filed under `*Shapes`, and
+`Shapes-Tests`:
+
+```
+examples/shapes/
+  project.st                      Project { #name : 'Shapes', #sources : 'src' }
+  .gitignore                      build/
+  src/Shapes/package.st           Package { #name : #Shapes, #requires : [ … ] }
+  src/Shapes/Square.class.st      …
+  src/Shapes/Integer.extension.st the kernel's Integer extended under *Shapes
+  src/Shapes-Tests/…
+```
+
+Every command takes the project with `--project` (and the kernel's corpus with `--kernel`, by
+default the `corpus/` beside you or beside the binary):
+
+```sh
+target/release/manytalk build --project examples/shapes      # examples/shapes/build/Shapes.mtimage
+target/release/manytalk test --project examples/shapes       # its tests, from a fresh image
+target/release/manytalk run --project examples/shapes --eval '9 isSquare'
+target/release/manytalk verify --project examples/shapes     # both roots against the image
+target/release/manytalk serve --project examples/shapes --open
+```
+
+The image is built from both roots, the kernel's first; a package name or a method both define is
+an error, so the application never overrides a kernel method. The kernel boots first and alone; the
+application's classes are initialised afterwards, in ordinary processes, so a class-side
+`initialize` keeps shareable data in its class variables, as a class defined in the browser does.
+`run`, `test` and `serve` build the image afresh each time. Under `serve --project` the browser
+writes the project's `src/` alone: changes of the kernel's classes and methods are refused before
+effect, and a new method on a kernel class is saved under the application's extension category
+(`*Shapes`) into `src/Shapes/<Class>.extension.st`. [cli.md](cli.md#application-projects) has the
+details.
+
 ## 8. Futures
 
 A block becomes an independent child with `future` (milestone M2, ADR-011): the child runs in
