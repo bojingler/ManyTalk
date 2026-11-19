@@ -8071,7 +8071,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 42230 bytes, in 6 literals of at most 8192 bytes."
+	"web/mt-system.js, 42283 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -8929,7 +8929,7 @@ class MtSystem extends HTMLElement {
 
     const heap = this.#section(''heap'', ''The heap now'',
       ''diag.system (RuntimeDiagnostics heap, collections, compactions)'',
-      ''Diagnostics (§29.1, §31): the live words the last collection left, the threshold the next one falls at, the words carved and the pages touched as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches (ADR-032 E, ADR-034 B). Counts only, never an address.'');
+      ''Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches (ADR-032 E, ADR-034 B). Counts only, never an address.'');
     heap.append(this.#list(''heap''));
 
     const copy = this.#section(''copyThreads'', ''The copy threads\'' count-up'',
