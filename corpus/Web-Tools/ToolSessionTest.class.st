@@ -2237,6 +2237,7 @@ ToolSessionTest >> testUnderAProjectTheKernelsClassesAndPackagesAreRefused [
 	self assertRefusedKernel: (self ask: session op: 'code.removePackage' args: (self args: { 'name'. 'Examples-ProgrammingModel' })).
 	package := self scratchPackageIn: session.
 	self assert: (files textAt: '/sources/', package, '/package.st') notNil.
+	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys, ', #package : #''Kernel-Objects''' })).
 	self define: (self header: name keys: keys) in: package through: session.
 	self assert: (files textAt: '/sources/', package, '/', name, '.class.st') notNil.
 	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Kernel-Objects'. 'definition'. self header: name keys: keys, ', #package : #''Kernel-Objects''' })).

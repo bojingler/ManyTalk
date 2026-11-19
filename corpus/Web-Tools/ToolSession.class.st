@@ -3213,7 +3213,9 @@ ToolSession >> defineClass: args id: id [
 					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', bound name asString application: application ] ]
 			ifFalse: [
 				(bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: bound package change: 'a new version of ', bound name asString application: application ])
-					ifNil: [ self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application ] ] ])
+					ifNil: [
+						(self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application)
+							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { definition name } ].
 	(bound notNil and: [ newVersion not ]) ifTrue: [
 		^ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ].
