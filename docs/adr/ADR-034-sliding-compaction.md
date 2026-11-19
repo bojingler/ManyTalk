@@ -2353,3 +2353,63 @@ returns. At the reference executor its peak footprint read 152.2 and 152.9 MiB b
 149.0 and 150.1 MiB after, 123 collections each, 19 and 18 compactions, three switches and returns
 in one run and two in the other (WS-RC2's m4 residual); at 15 workers, where it does not return,
 177.7 and 178.6 MiB before and 173.1 and 173.2 after, 54 to 60 collections, one switch.
+
+## Implementation notes of slice WS-K24 (ADR-034 B.2, B.4, E.4; 2026-11-19)
+
+On branch `ws-k24` from main d86c47f5 (the administrator, 2026-11-19 13:37: "Yes, please still
+start what can be prepared."), on the release machine. The WS-RC2d review's n3, a defect of the
+test build `heap-verify`: under `MANYTALK_SLIDE_ORACLE=1` every full and requested collection
+compacts by the layout oracle (E.4), and its statistics never counted a compaction, so
+`RuntimeDiagnostics compactions` read none and
+`InspectorPrimitivesTest>>testCollectGarbageCompactingCompactsAndCompactionsReportIt` failed in
+that mode, on main as on `ws-rc2d`.
+
+**Counted now** (`slide_oracle.rs`' module documentation, "What it counts"): the count; the live
+words; the words moved, an object's whose destination is not its source (the compaction's count,
+new(A) being A in the dense prefix); the dense prefix as the compaction reads it (question 5),
+though the oracle uses none; the stop's pause, the pages the rule step gave back in it included,
+for the compaction's and the collections' pauses alike, the serial oracle's time; one thread;
+`auto`'s switches and returns and the side tables' words as the rule step placed them. Left as
+they are: `mark_rescans` (the oracle's marking stack never overflows) and the setting, which
+`RuntimeDiagnostics compactions` reads from the session's configuration and the oracle does not.
+
+**A second defect, which the run before the fix showed.** The oracle handed the rule step no
+request (B.2: 0, where the copy and the compaction hand it the words of the allocation that led
+the round), so under `auto` a request past the copying bound and within C′ made no switch and was
+out of memory. In oracle mode at `--heap-limit 48M` and 15 workers that came to 16 errors in one
+run and 1 in the next, in different tests; the first run's left the actor table full and attempts
+held, 82 errors and 6 failures more. Fixed by one line of `gc.rs` (`collect_world` passes the
+request on), a commit of its own.
+
+**Tests.** `slide_tests`' `the_layout_oracles_compactions_are_counted_as_the_compactions_are`: the
+fixture and a heap with a dense prefix of two regions, each compacted twice by the oracle and twice
+by the compaction at one thread, read the same count, live words, words moved and dense prefix
+each round. `under_the_oracle_a_request_past_the_copying_bound_switches_auto_and_is_served`: a
+request of the copying bound and 8 192 words, through the oracle under `auto` and a 32 MiB ceiling,
+is served and switches. On main's sources the first fails (0 compactions against 1), the second
+is out of memory.
+
+**The image suite in oracle mode** (`heap-verify`, `MANYTALK_SLIDE_ORACLE=1`, `--heap-limit 48M`,
+`--workers 15`, one image of the corpus): before, on main, 1 625 passed, 5 failed and 100 errors,
+then 1 727 passed, 1 failed (n3's test) and 1 error (out of memory); after, 1 729 passed, 0 failed,
+0 errors, twice.
+
+**The gates' exposure.** Neither gate runs the image suite in oracle mode, so neither would have
+failed on either defect. `scripts/check.sh` builds `heap-verify` with `barrier-verify` and runs the
+suite with it under `--gc-compact always` and `MANYTALK_GC_STRESS=10000`, without
+`MANYTALK_SLIDE_ORACLE`; `scripts/release-gate.sh`'s step 1d builds no `heap-verify` binary (its
+oracle build, `copier-oracle,gc-log`, is the copy's oracle) and runs its compaction checks under
+`--gc-compact always`. The layout oracle runs in them only inside `mt-heap`'s unit tests
+(`check.sh`'s `cargo test`, step 1d's at the machine's counts, step 7), which now include the two
+tests above. Nothing was added to the gates.
+
+**A finding, left to the integrator.** Under `MANYTALK_SLIDE_ORACLE=1` with `--gc-compact never`
+the oracle still compacts every full and requested collection, `collectGarbageCompacting`'s among
+them, where the shipped heap copies under `never` (B.4). n3's test passed there only because
+nothing was counted; run alone, it now fails in its `never` branch (the count unchanged: expected
+0, was 1). No gate runs that combination. Either the oracle leaves a requested compaction under
+`never` to the copy (one condition in `collect_world`), or the setting reads `#always` in oracle
+mode; neither is done here.
+
+**Not in the CHANGELOG**: the test builds are not shipped, and the shipped binary's behaviour is
+unchanged.

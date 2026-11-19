@@ -477,7 +477,11 @@ Every option and environment variable below is listed with its value, default an
   collection compact so — the roots visited twice in the stop (`mt_heap::Visit::Mark`, then
   `Rewrite`), their records compared, a third, read-only visit, the verifier after it —, which
   finds a root holder that breaks `mt_heap::Roots`' contract under `MANYTALK_GC_STRESS=N`. A
-  holder's own crate checks it with `mt_heap::check_visits`.
+  holder's own crate checks it with `mt_heap::check_visits`. Since slice WS-K24 its compactions
+  are counted as the compaction's (`RuntimeDiagnostics compactions`: one thread, its pauses the
+  serial oracle's) and its rule step reads the round's request (B.2's switch), so the image suite
+  passes in that mode at `--heap-limit 48M`; it compacts whatever `--gc-compact` says, whose
+  setting `compactions` still names (under `never` the corpus test of B.4 fails).
 - **Sliding compaction** (ADR-034 A, E.4; slice WS-RC1; `mt_heap::compact`). `--gc-compact
   always` (or `MANYTALK_GC_COMPACT=always`) has every full and requested collection compact in
   place; `GcStats::compactions` counts them, and a `gc-log` record of a compaction has its
