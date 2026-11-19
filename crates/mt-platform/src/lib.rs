@@ -92,7 +92,7 @@ mod placement;
 mod topology;
 
 pub use memory::{Memory, memory, physical_memory};
-pub use pages::{GRANULE, advise_huge_pages, give_back, take_back};
+pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
 pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};
 
