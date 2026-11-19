@@ -1,8 +1,8 @@
 # ADR-035: Claude Code with a running image, for application development: an MCP endpoint in the image over stdio (`manytalk mcp`) and Streamable HTTP (`manytalk serve --mcp`), one handler mapped onto the web tools' operations; application projects with a sources root of their own, which write-back alone reaches; a Claude Code plugin with skills, its documentation and its evals
 
-Status: Proposed (2026-11-19). Written at the administrator's request of 2026-11-19 (Context);
-documents only, no code changed. Its questions to the administrator are open (the end of the
-record).
+Status: Proposed (2026-11-19; reviewed and revised the same day, the findings and their resolution
+at the end). Written at the administrator's request of 2026-11-19 (Context); documents only, no code
+changed. Its questions to the administrator are open (the end of the record).
 Date: 2026-11-19
 Spec: §28.1, §28.2, §28.3, §28.6, §30.1, §31; §9 to §20 for the skills. ADR-005, -007, -008,
 -009, -011, -012, -013, -014, -017, -021, -024; the administrator's decisions D2, D6, D37, D42,
@@ -49,13 +49,25 @@ D43.
   `PackageManager` knows, creating a missing package directory one level deep. The image records
   no package's origin. A running image is never saved (ADR-021 A7; an M10 item).
 - *Tests*: `manytalk test` starts a fresh process per test and seed from the host
-  (`crates/manytalk/src/test.rs`); in the image, `TestRunner isolated` runs each test as the fork
-  of a `TaskScope` of its own and records its outcome as data (`corpus/SUnit`), with no selection
-  by package or selector and no time limit.
+  (`crates/manytalk/src/test.rs`) and keeps the tests apart: Level 0's predictor started afresh
+  before each, and after each a schedule script the test left installed uninstalled, the
+  fault-injection scope cleared and the `Transcript` service drained. A test that calls
+  `runSchedule:during:` installs a schedule script for the whole runtime (ADR-011 A.1). In the
+  image, `TestRunner isolated` runs each test as the fork of a `TaskScope` of its own and records
+  its outcome as data (`corpus/SUnit`), with no selection by package or selector, no time limit and
+  none of that hygiene.
+- *The boot* (ADR-009 Decision 1): `build` runs `Smalltalk bootstrap` — every class's class-side
+  `initialize` — in the privileged boot process, whose allocations land in region 0 for the image's
+  lifetime; a class defined at run time gets no such privilege (the administrator's decision D37,
+  question 16; ADR-021 C.8). The boot plan refuses a method that two files define, and `build`
+  writes the image with one plain write.
 - *Dependencies* (ADR-007): the tooling crates are std only unless a record says otherwise.
-- *Work in progress*: WS-E10.1 adds the browser's menus, `code.findClass`, `code.references` and
-  the class hierarchy; WS-E10.2 adds the System reporter, `diag.system` and
-  `system.collectGarbage` — both in `ToolSession` now.
+- *The browser's latest operations*: WS-E10.1, merged, added `code.findClass { pattern, limit? }`,
+  `code.references { name, from?, limit? }` (a class's references, paged),
+  `code.removeProtocol { class, side, protocol, selectors? }` and each class's `superclassPackage`
+  in `code.classes`, from which the page draws the hierarchy. WS-E10.2, in flight, adds the System
+  reporter's `diag.system` and `system.collectGarbage`, and later, on the administrator's word,
+  run-time setters of some parameters.
 
 **The protocol** (the Model Context Protocol, read on 2026-11-19; sources at the end).
 
@@ -202,11 +214,14 @@ working directory, else next to the executable), or the one `--kernel <dir>` nam
 
 **B.3 The build reads several roots.** `manytalk build <root>… -o <image>` reads every root's
 packages and orders them all by their requirements; a package name in two roots is an error, as a
-name defined twice is today. `--project <dir>` stands for the kernel's root, then the project's
-sources root, with the image `<dir>/build/<name>.mtimage`; `verify`, `test`, `run`, `serve`,
-`lint` and `mcp` take it too. The image's corpus hash covers both roots, so `verify --project`
-proves both. Nothing in the image format, the bytecode or the runtime layout changes, and the boot
-runs the application's class-side `initialize` methods as it runs the kernel's (ADR-009, ADR-014).
+name defined twice is today, and so is a method two files define, the boot plan's rule that B.5
+keeps an application from breaking. `--project <dir>` stands for the kernel's root, then the
+project's sources root, with the image `<dir>/build/<name>.mtimage`; `verify`, `test`, `run`,
+`serve`, `lint` and `mcp` take it too. The image's corpus hash covers both roots, so
+`verify --project` proves both. The image is written to a temporary file beside its target and
+renamed over it, so that no reader loads half an image (one plain write today). Nothing in the image
+format, the bytecode or the runtime layout changes. The application's class-side initialisation is
+B.7's.
 
 **B.4 The image knows the application's packages.** The host reads the package names under the
 project's sources root at start and hands them, with the grant, to the image
@@ -214,28 +229,62 @@ project's sources root at start and hands them, with the grant, to the image
 package defined at run time under a project joins the set, since it has no other root. No package
 record and no image changes.
 
-**B.5 Write-back reaches the application's files, never the kernel's.** Under a project the grant
-is the project's sources root, confined by the host as `--sources-dir` is today (the class,
-extension and `package.st` files of a package directory one level below; `mt_net::sources`), and
-the writer writes only packages of the application's set. A change whose file would be a kernel
-package's is **refused before effect** (ADR-021 D.2's rule), with the fix in its text:
+**B.5 Write-back reaches the application's files, never the kernel's.** Under a project the grant is
+the project's sources root, confined by the host as `--sources-dir` is today (the class, extension
+and `package.st` files of a package directory one level below; `mt_net::sources`), and the writer
+writes only packages of the application's set. A method belongs to the kernel unless it is filed
+under an extension category of an application package. Every change that would alter what the
+kernel's root defines is **refused before effect** (ADR-021 D.2's rule), with the fix in its text:
 
-- a method of a kernel class saved outside an extension category of an application package — "file
-  it under `*Shapes`", the Tonel convention by which the method lands in
-  `src/Shapes/Integer.extension.st`;
-- a class defined into, moved into or removed from a kernel package (ADR-021 C.6 refuses
-  `Kernel-*`, `System` and `SUnit` already; under a project every package of the kernel's root);
+- saving a kernel method that exists, under any category, an application's extension category
+  included: such an override would change the kernel's behaviour for every process of the image, and
+  the next `build --project` would refuse the method two files define (question 4);
+- removing a kernel method, and removing a protocol of a kernel class (`code.removeProtocol`);
+- a class defined into, moved into or removed from a kernel package (ADR-021 C.6 refuses `Kernel-*`,
+  `System` and `SUnit` already; under a project every package of the kernel's root);
 - a kernel class's header changed, or a new version of a kernel class.
 
-The rule binds every tool under `--project`, the browser's included, so that one image never has
-two rules. Without `--project` nothing changes: `--sources-dir` writes what it wrote.
+New extension methods on a kernel class — selectors it does not define — stay allowed, filed under
+an extension category of an application package (`*Shapes`), the Tonel convention by which
+`Integer >> isSquare` lands in `src/Shapes/Integer.extension.st`; one saved on a kernel class
+without such a category is refused with that fix. The rules bind every tool under `--project`, the
+browser's included, so that one image never has two rules. Without `--project` nothing changes:
+`--sources-dir` writes what it wrote.
 
-**B.6 Parcels.** This record takes from M10's parcels (the roadmap's "parcels loaded as transfer
-units", §4.17 to §4.20) a named set of packages with requirements, kept apart from the kernel, whose
-origin the image knows. It waits for them for loading an application into a running image without
-a rebuild, unloading it, versioned dependencies between applications, a binary form, and several
-applications in one image. Until then an application's image is built from both roots — and built
-afresh at every start of `manytalk mcp` (C.3).
+**B.6 Parcels.** This record takes from M10's parcels — the roadmap's "parcels loaded as transfer
+units", which would travel as the ownership facility of §4.17 to §4.20, sections about transfer
+units, not about code — a named set of packages with requirements, kept apart from the kernel, whose
+origin the image knows. It waits for them for loading an application into a running image without a
+rebuild, unloading it, versioned dependencies between applications, a binary form, a home for
+overrides of kernel methods (question 4) and several applications in one image. Until then an
+application's image is built from both roots — and built afresh at every start of `manytalk mcp`
+(C.3).
+
+**B.7 The application's class-side initialisation** (question 5). Running the application's
+class-side `initialize` methods in the boot, as the kernel's run, would put application code into
+the privileged boot process — a departure from ADR-009 Decision 1, which gives that privilege to the
+kernel's boot, and from D37's question 16 and ADR-021 C.8, which deny it to classes defined at run
+time — and would make an application class behave one way built from its files and another way
+defined by the agent in the image. The options:
+
+- (a) **After the boot, unprivileged** — the default until decided, and recommended. The boot
+  initialises the kernel's classes alone; a load step of `build --project`, after the boot and
+  before the save, runs the application's class-side initialisation in the packages' requirement
+  order in an ordinary process: the forms' facilities allocated as `classDefine` allocates them
+  (ADR-021 C.8's default a′), a hand-written `initialize` under ADR-011 E.3 as a run-time class's. A
+  built application class and one the agent defines then follow one rule, and the saved image needs
+  nothing at its start. Running the step at every start instead of in the build was weighed: it
+  repeats the work, and a failing `initialize` would fail a start late rather than the build. Cost:
+  an `initialize` that stores a fresh identity object into a class-side binding fails the build with
+  C.8's text, the refusal `define_class` gives.
+- (b) **In the boot**, with ADR-009 Decision 1 amended to admit application code: no new step, but
+  the kernel's privilege extended to every application, each `initialize`'s allocations in region 0
+  for the image's lifetime, a defect in one a shared-storage defect, and the asymmetry with classes
+  defined in the image kept.
+- (c) **An explicit entry point**: the build runs no application `initialize`; `project.st` names an
+  entry point (`#start : 'Shapes start'`) that `run`, `serve` and `mcp` send in an ordinary process
+  at start. Explicit, but code written for standard Smalltalk's class-side `initialize` (D6) runs
+  nothing until rewritten.
 
 ### C. The transports (item 3)
 
@@ -253,25 +302,34 @@ Either alone leaves a case out: stdio cannot share an image with the browser, HT
 started by hand and a token delivered. The handler is one, so the second carrier costs its carrier
 alone. stdio comes first (I).
 
-**C.2 Both eras of the protocol.** The endpoint is dual-era: it serves 2026-07-28 statelessly,
-implements `server/discover` (supported versions `2026-07-28` and `2025-11-25`, the capabilities
-`tools` and `resources`, `serverInfo` `{ name: "manytalk", version: <release> }`, the
-`instructions` of E.9), answers an unsupported version with `UnsupportedProtocolVersionError`, and
-serves a legacy client that opens with `initialize` by the revision it negotiates (2025-11-25, and
-2025-06-18 if asked), for the stdio process or, over HTTP, without minting an `Mcp-Session-Id`
-(which a legacy server MAY omit). Claude Code's v2 runtime speaks the modern revision, its v1
-runtime and most other clients the legacy one; since the endpoint keeps no per-connection state
-anyway (C.4), the legacy half is `initialize`, `notifications/initialized`, `ping` and the
-cancellation rule of C.5.
+**C.2 Both eras of the protocol.** The endpoint is dual-era. It serves 2026-07-28 statelessly:
+`server/discover` answers the supported versions — `2026-07-28`, `2025-11-25` and `2025-06-18`,
+every revision it serves —, the capabilities `tools` and `resources`, `serverInfo`
+`{ name: "manytalk", version: <release> }` and the `instructions` of E.9; an unsupported version is
+answered with `UnsupportedProtocolVersionError`; every result carries `resultType: "complete"`, and
+the cacheable ones (`tools/list`, `resources/list`, `resources/templates/list`, `resources/read`)
+carry `ttlMs` and `cacheScope` — `private`, an hour for the tool list, fixed for a release, and none
+for a resource read. A legacy client that opens with `initialize` is served by the revision it
+negotiates, for the stdio process or, over HTTP, in a legacy session: there the endpoint mints an
+`Mcp-Session-Id` per `initialize`, which scopes request ids, so that a `notifications/cancelled`
+cancels its own client's request and never another legacy client's that used the same id; the
+image's state stays the one MCP session's (C.4). Claude Code's v2 runtime speaks the modern
+revision, its v1 runtime and most other clients the legacy one; the legacy half is `initialize`,
+`notifications/initialized`, `ping`, the session id and C.5's cancellation rule.
 
 **C.3 stdio: lifecycle and process model.**
 
-- *Start.* `manytalk mcp --project <dir> [runtime options]` builds the image afresh from both roots
-  into `<dir>/build/` (B.3; the kernel's build takes under a second on the release machine, the
-  application's adds its own), loads it, grants the project's sources root (B.5) and starts the
-  endpoint. The build's messages go to standard error: standard output carries MCP messages alone,
-  one per line. Without a `project.st` the command serves the kernel image with no write grant, and
-  `image_info` says so; it never fails for want of a project.
+- *Start.* `manytalk mcp --project <dir> [runtime options]` takes the project's lock
+  (`<dir>/build/mcp.lock`, holding its pid: a second `manytalk mcp` for the same project — a second
+  Claude Code session in it — is refused at once with a message on standard error naming the holder,
+  and a lock whose holder is gone is taken over), removes the temporary files an interrupted write
+  left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on
+  standard error), builds the image afresh from both roots into `<dir>/build/` (B.3; the kernel's
+  build takes under a second on the release machine, the application's adds its own), loads it,
+  grants the project's sources root (B.5) and starts the endpoint. The build's messages go to
+  standard error: standard output carries MCP messages alone, one per line. Without a `project.st`
+  the command serves the kernel image with no write grant and takes no lock, and `image_info` says
+  so; it never fails for want of a project.
 - *The channel.* The host reads standard input in its watcher thread — the thread that watches for
   `stop` under `serve` — and hands each line, between two executor slices, to the endpoint's queue,
   as it hands the reports of unhandled errors to the `Transcript` service today; the endpoint writes
@@ -280,12 +338,16 @@ cancellation rule of C.5.
   (ADR-008's "Rust serves bytes only").
 - *Output.* Transcript output goes to the endpoint's buffer (E.5) and to standard error, never to
   standard output. The token, which stdio does not need, is printed nowhere.
-- *Stop.* The end of standard input is a clean stop: the running evaluation cancelled, the session
-  closed, the `Transcript` service drained, exit 0. A signal ends the process at once — on macOS
-  Claude Code's `SIGINT`, `SIGTERM` 100 ms later and `SIGKILL` 400 ms after that; on Windows the
-  process tree ended 300 ms after standard input closes. Nothing a clean stop keeps is lost: the
-  image is never saved (A7), and every file the writer wrote is whole, since `fileWrite` writes a
-  temporary file and renames it over the target (ADR-021 D.8): a file is old or new, never half.
+- *Stop.* The end of standard input, and `SIGINT` or `SIGTERM`, are a clean stop: the running
+  evaluation cancelled, the session closed, the `Transcript` service drained, the lock released,
+  exit 0. That matters on macOS, where Claude Code does not close standard input but sends `SIGINT`,
+  then `SIGTERM` 100 ms later and `SIGKILL` 400 ms after that; on Windows it closes standard input
+  and ends the process tree 300 ms later. A stop the kill overtakes loses nothing a clean stop would
+  keep: the image is never saved (A7), and every file is whole, since `fileWrite` writes a temporary
+  file and renames it over the target (ADR-021 D.8). A change that rewrites several files — a
+  class's file and its extension files — writes all its temporaries first and renames them one after
+  another, so that a kill can leave such a change half renamed: the next start's build or `git diff`
+  shows it (F.5).
 - *A crash* is a stop without the drain: Claude Code marks the server failed, and **Reconnect** in
   `/mcp` starts a fresh image from the files. What lived only in the image — objects, handles,
   changes made by evaluation and not written (F.3) — is gone; every written change is in the files.
@@ -311,14 +373,16 @@ process has one client.
 - *Start.* `manytalk serve --mcp [--project <dir>] [--token-file <file>]`: the listener routes
   `POST /mcp` beside the page and `/ws`, and the MCP session starts with the server.
 - *An exchange.* Each `POST` is a connection task, as every request is today (one request per
-  connection, `Connection: close`). It checks the request (D.3) and the protocol headers
-  (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` against the body: `400` and `HeaderMismatch`),
+  connection, `Connection: close`). It checks the request (D.3) and, for a modern request, the
+  protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against the body: `400` and
+  `HeaderMismatch`; a legacy client sends `MCP-Protocol-Version` alone after its `initialize`),
   hands the message to the MCP session through the listener — as `attach:` hands a socket to a
   durable session —, and waits for the reply on a queue of its own while it polls its socket. It
-  answers `application/json`, or `text/event-stream` (its progress notifications, then the
-  response; `X-Accel-Buffering: no`) when the request carried a `progressToken`. A notification is
-  answered `202`. `GET` and `DELETE` on `/mcp` are answered `405`; `subscriptions/listen` is not
-  offered in the first slices (the tool set is fixed for a release; E.7).
+  answers `application/json`, or `text/event-stream` (its progress notifications, then the response;
+  `X-Accel-Buffering: no`) when the request carried a `progressToken`. A notification is answered
+  `202`. `GET` on `/mcp` is answered `405`, and `DELETE` ends a legacy session;
+  `subscriptions/listen` is not offered in the first slices (the tool set is fixed for a release;
+  E.7).
 - *Cancellation.* Under the modern revision a response stream the client closed cancels that
   request (its socket read ends); under the legacy one only `notifications/cancelled` does, as its
   revision says a disconnect is not a cancellation.
@@ -348,13 +412,19 @@ binds no port unless `--web-port` asks.
   and `/mcp`: a second token would grant nothing the first does not, since either evaluates
   anything.
 - *Its delivery*: `--token-file <file>` writes the token, and the page's URL, to the file — created
-  afresh, readable by its user alone (mode 0600 on POSIX; on Windows a file in the project, under
-  the user's profile, inherits its owner-only ACL, which the slice verifies) — and removes it at a
-  clean stop. Claude Code's `headersHelper` runs `manytalk mcp header --token-file <file>`, which
-  prints `{"Authorization": "Bearer …"}`: the token is in no configuration file and no log, read
-  again on every connection and after a `401`, so a restarted server is reached without an edit. A
-  client without a helper expands `${MANYTALK_TOKEN}` in its configured headers, set by its user
-  from the file.
+  afresh, readable by its user alone, removed at a clean stop. Its default is
+  `~/.manytalk/tokens/<port>.token`, in the user's home and outside every project, because Claude
+  Code reads files under its working directory without asking: a token in the project would be the
+  agent's for the reading. On POSIX the file has mode 0600; on Windows the directory under the
+  user's profile inherits the profile's owner-only ACL, which the slice verifies. Claude Code's
+  `headersHelper` runs `manytalk mcp header --token-file <file>`, which prints
+  `{"Authorization": "Bearer …"}`: the token is in no configuration file, read again on every
+  connection and after a `401`, so a restarted server is reached without an edit. Whether Claude
+  Code's debug logs record a helper's headers is unconfirmed (WS-MC3 reads them, and the guide warns
+  if they do), and so is which shell runs a helper on Windows (WS-MC4). A client without a helper
+  may expand `${MANYTALK_TOKEN}` in its configured headers, set by its user from the file —
+  unconfirmed for Claude Code, which reads some credential variables as empty in remote headers
+  (WS-MC3).
 - *`Origin`* (MCP's **MUST**): a request to `/mcp` that carries `Origin` is refused `403` unless it
   is the server's own (`http://127.0.0.1:<port>` or `http://localhost:<port>`); MCP clients send
   none.
@@ -369,20 +439,24 @@ evaluator actor with that turn's authority (§28.1), never another process's obj
 code change through `PackageManager`; diagnostics labelled as observations (§31); under a project
 the write grant and the refusals of B.5, and the read grant of the same files.
 
-**D.5 A read-only profile**, `--mcp-tools read` on both transports: only the tools E.2 marks
-read-only are listed and answered — browsing, inspecting, the transcript and the diagnostics —, and
-`evaluate`, `run_tests`, every code change, the collector's request and the cancel are absent. For
-an agent attached to an image someone else works in, or exploring one, that should look and never
-change. It is a profile, not a boundary: on HTTP the same token opens `/ws`, so an agent that can
-read the token file (a shell can) can evaluate anyway; it guards against mistakes, and only an
-agent without shell or file access is held by it.
+**D.5 A read-only profile**, `--mcp-tools read` on both transports (question 9): only browsing, the
+transcript, `image_info` and the diagnostics are listed and answered; `evaluate`, `inspect` and
+`release` (whose handles come only from evaluations), `run_tests`, every code change, the
+collector's request and the cancel are absent. For an agent attached to an image someone else works
+in, or exploring one, that should look and never change. With one token it is a profile, not a
+boundary: on HTTP the same token opens `/ws`, so an agent that can read the token file can evaluate
+anyway; it guards against mistakes. A token of its own for `/mcp`, which never opens the page or
+`/ws`, would make it a boundary on HTTP for an agent that never sees the page's token — question 9's
+alternative.
 
 **D.6 Annotations and permissions.** Every tool states all four hints (E.2; `openWorldHint` false:
 the image reaches nothing beyond the host's grants). Claude Code runs read-only calls in parallel
 and repeats a read-only or idempotent call pending at a dropped HTTP connection; it asks permission
-for every MCP tool unless an allow rule says otherwise. The guide (G) gives the allow rules for
-the read-only tools (`mcp__plugin_manytalk_image__list_classes`, …), and the workflow skill lists
-them in its `allowed-tools`; `evaluate` and the changes ask unless the developer allows them.
+for every MCP tool unless an allow rule says otherwise. The guide (G) gives the allow rules for the
+read-only tools (`mcp__plugin_manytalk_image__list_classes`, …) for the application's committed
+`.claude/settings.json`, the durable place; the workflow skill's `allowed-tools` grants them only
+during the turn the skill is invoked in. `evaluate` and the changes ask unless the developer allows
+them.
 
 **D.7 Results are data.** A print string, a method's source, transcript text or a test's message may
 carry text the application took from outside. The server marks nothing in a result as an
@@ -406,64 +480,95 @@ others false):
 
 | Tool | Arguments | Maps onto | Hints | Answers |
 |---|---|---|---|---|
-| `image_info` | — | the endpoint (new) | R I | the release and format versions, executor, workers and Level 0 mode, the project, its packages, the write grant, the toolset, the protocol revision |
-| `evaluate` | `source`, `arguments`?, `timeoutSeconds`? | `eval.evaluate` (+ `arguments`, new) | D | `printString`, `className`, a `handle` for a value with state, `warnings`, the transcript written meanwhile; a failure's text, warnings and logical stack |
+| `image_info` | — | the endpoint (new) | R I | the release and format versions, executor, workers and Level 0 mode, the project, its packages, the write grant, the changes not written (F.3), the toolset, the protocol revision |
+| `evaluate` | `source`, `arguments`?, `timeoutSeconds`? | `eval.evaluate` (+ `arguments`, new) | D | `printString` (cut, E.6), `className`, a `handle` for a value with state, `warnings`, the transcript written meanwhile; a failure's text, warnings and logical stack, each frame the receiver's class, the selector and whether it is a block, with no position in the source |
 | `inspect` | `handle`, `from`?, `limit`? | `inspect.object`, `.fields`, `.elements`, `diag.owner` | R I | class, kind, hashes, descriptor, fields with handles, a page of elements, the owner (labelled diagnostic) |
 | `release` | `handles` | `inspect.release` | I | — |
 | `transcript` | `since`? | the session's buffer (new; E.5) | R I | the pieces after the cursor, the next cursor |
 | `list_packages` | — | `code.packages` | R I | names, class counts, `application` or `kernel` |
-| `list_classes` | `package`, `hierarchy`? | `code.classes` (+ WS-E10.1's hierarchy) | R I | the classes with superclass, kind, version, retired |
-| `find_class` | `pattern`, `limit`? | `code.findClass` (WS-E10.1) | R I | classes with their packages |
+| `list_classes` | `package` | `code.classes` | R I | the classes with superclass, `superclassPackage`, kind, version, retired: the hierarchy is the caller's to draw, as the page draws it |
+| `find_class` | `pattern`, `limit`? | `code.findClass` | R I | classes with their packages |
 | `describe_class` | `class`, `identityHash`? | `code.class`, `code.protocols` (both sides) | R I | the Tonel header, comment, descriptor or schema, protocols with selectors |
 | `method_source` | `class`, `side`, `selector` | `code.source` | R I | source, category, primitive, pragmas, `epoch` |
 | `implementors`, `senders` | `selector`, `from`?, `limit`? | `code.implementors`, `code.senders` | R I | methods, with the special and inlined selectors' note |
-| `class_references` | `class` | `code.references` (WS-E10.1) | R I | the methods referring to the class |
+| `class_references` | `class`, `from`?, `limit`? | `code.references` | R I | the methods referring to the class, a page at a time |
 | `export_tonel` | `class` or `package` | `code.export` | R I | the Tonel text and its files |
 | `classify_class` | `definition`, `package`?, `class`? | `code.classify` | R I | the change's kind and deciding properties (§28.6.1) |
-| `save_method` | `class`, `side`, `source`, `category`?, `epoch`? | `code.save` | D I | selector, epoch, warnings, the files `written` |
+| `save_method` | `class`, `side`, `source`, `category`?, `epoch` for a method that exists | `code.save` | D I | selector, epoch, warnings, the files `written`; `stale` when the method changed since its `epoch`, so that a browser's edit is never overwritten unseen |
 | `remove_method` | `class`, `side`, `selector` | `code.removeMethod` | D I | epoch, the files `written` |
+| `remove_protocol` | `class`, `side`, `protocol`, `selectors`? | `code.removeProtocol` | D I | the methods removed, the files `written` |
 | `define_class` | `package`, `definition`, `comment`?, `newVersion`?, `methods`? | `code.defineClass` | D | name, kind, version, the change, written |
 | `remove_class` | `class` | `code.removeClass` | D I | epoch, the file to delete by hand |
 | `define_package`, `remove_package` | `name`, `requires`?, `comment`? | `code.definePackage`, `code.removePackage` | D | name, epoch, written |
-| `run_tests` | `package`?, `class`?, `selector`?, `timeoutSeconds`? | `test.run` (new; E.3) | — | counts and each test's outcome, message and stack |
+| `run_tests` | `package`?, `class`?, `selector`?, `kernel`?, `timeoutSeconds`? | `test.run` (new; E.3) | — | counts and each test's outcome, message and stack |
 | `diagnostics` | `view`, `limit`? | `diag.processes`, `.workers`, `.actors`, `.waitChains`, `.attempts`, `.levelZero`, `.grants`, `.collections`, `.system` (WS-E10.2), `lifecycle.regions`, `lifecycle.actors`, `server.evaluations` | R I | the view's records, the diagnostic views labelled as §31 observations |
 | `cancel_evaluation` | `pid` | `server.cancelEvaluation` | I | — |
 | `collect_garbage` | `compacting`? | `system.collectGarbage` (WS-E10.2) | I | the pause, the heap before and after |
 
-Left out: `server.stop` and `server.cancelConnection` (the server is not the agent's to stop),
-`inspect.id` (an evaluation with `arguments` answers `objectId` and reserves the ID, §2.5, as the
-inspector's request does), the transcript's and the change events' subscriptions (E.5, E.7).
-`evaluate`'s `arguments` are handles whose objects are the arguments of a block the source is,
+Left out, each for a reason: `server.stop` and `server.cancelConnection` (the server is not the
+agent's to stop); `inspect.id` (an evaluation with `arguments` answers `objectId` and reserves the
+ID, §2.5, as the inspector's request does); `lifecycle.closeActor` (it closes only an actor whose
+control the asking process holds, which an MCP session's front process seldom does; an evaluation
+closes what it spawned through its own control); the transcript's and the change events'
+subscriptions (E.5, E.7); and WS-E10.2's run-time setters, until the administrator has said which
+parameters may change, then a question of their own whether an agent may change them. `evaluate`'s
+`arguments` are handles whose objects are the arguments of a block the source is,
 `[:shape | shape area]`, valued in the evaluator: the standard form (D6), no new syntax; a new
-optional argument of `eval.evaluate`.
+optional argument of `eval.evaluate`. A handle names an object of the session's table of 64
+inspected objects, the oldest released first: a released handle answers `notFound`, and the agent
+evaluates again.
 
 **E.3 Tests in the running image** — a new operation,
-`test.run { package?, class?, selector?, timeoutMillis? }`, in the evaluator's turn, so that it is
-cancelled as an evaluation is. It runs the selected `TestCase` methods with `TestRunner isolated`
-(each the fork of its own `TaskScope`, its outcome recorded as data), each under a time limit (10 s
-by default, `manytalk test`'s under `--parallel`), and answers
-`{ passed, failed, errors, skipped, tests: [{ name, outcome, message, stack, millis }] }`, at most a
-thousand tests listed. It differs from `manytalk test` on purpose: the live image with the session's
-changes, the session's executor, sleeps on the monotonic clock, no seeds; a test that leaves an
-actor or global state behind leaves it in the live image. The authority before a commit stays
-`manytalk test --project` (F.2). `TestRunner` gains the selection by package and selector and the
-limit (a parked test parks the runner today). Useful to the browser too, as a Tests view later; not
-in this record.
+`test.run { package?, class?, selector?, kernel?, timeoutMillis? }`, in the evaluator's turn, so
+that it is cancelled as an evaluation is.
+
+- *The selection*: by default every test class of the application's packages (B.4); a package, a
+  class or a selector narrows it; the kernel's tests (over 1 600) run only when one of their
+  packages is named or `kernel` is true.
+- *Each test* runs with `TestRunner isolated` — the fork of its own `TaskScope`, its outcome
+  recorded as data — under a time limit (10 s by default, `manytalk test`'s under `--parallel`); the
+  answer is
+  `{ passed, failed, errors, skipped, tests: [{ name, outcome, message, stack, millis }] }`, at most
+  a thousand tests listed.
+- *Between tests* the run keeps `test.rs`'s hygiene in the image: Level 0's predictor started afresh
+  before each test (`RuntimeDiagnostics resetLevelZeroPredictor`), and after each a schedule script
+  it left installed uninstalled, the fault-injection scope cleared and the `Transcript` service
+  drained (`Transcript flush`). A cancelled run restores the same before it answers. Where the image
+  has no way to do one of these, uninstalling a left script among them, WS-MC2 adds the smallest
+  primitive, with its line in `corpus/PRIMITIVES.md`.
+- *Schedule scripts*: a test that calls `runSchedule:during:` installs a script for the whole
+  runtime (ADR-011 A.1), which in a served image would steer the listener, every browser session and
+  the MCP session itself. In an image served by `serve` or `mcp`, `runSchedule:during:` therefore
+  signals `TestSkipped` ("schedule scripts steer every process of a served image: run this test with
+  `manytalk test --project`"), and the run reports such tests as skipped with that reason; their
+  runner is `manytalk test`, which runs each in a fresh process.
+- *What it is not*: the conformance runner. It runs in the live image with the session's changes and
+  leftovers, under the session's executor, sleeping on the monotonic clock, with no seeds, no
+  schedule scripts and no results file for `tools/conformance_results.py`; a test that leaves an
+  actor or global state behind leaves it in the live image. It is the agent's quick check. The
+  authority before a commit stays `manytalk test --project` (F.2), and conformance stays the gates'.
+  `TestRunner` gains the selection and the limit (a parked test parks the runner today); useful to
+  the browser too, as a Tests view later, not in this record.
 
 **E.4 Long evaluations, cancellation and progress.**
 
-- *A limit of its own*: `evaluate`'s `timeoutSeconds` (60 by default, 3 600 at most) cancels the
-  evaluation through the session's own request when it passes, as `run_tests`' per-test limit (E.3)
-  ends a test; the reply is a tool error naming the limit. An agent's runaway loop ends without a
-  client's help.
+- *A limit of its own*: `evaluate`'s `timeoutSeconds` (60 by default) cancels the evaluation through
+  the session's own request when it passes, as `run_tests`' per-test limit (E.3) ends a test; the
+  reply is a tool error naming the limit. An agent's runaway loop ends without a client's help.
+- *Bounded by the client*: Claude Code ends a call idle for 30 minutes on stdio and 5 on HTTP
+  (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`). Whether progress notifications keep a call from idling, and
+  whether Claude Code sends a `progressToken` at all, is unconfirmed (WS-MC1b and WS-MC3 read it).
+  Until then `timeoutSeconds` is at most 1 500 on stdio and 240 on HTTP, below those windows, and
+  the plugin's `.mcp.json` sets the server's `timeout`, a call's wall clock, to the stdio bound and
+  a margin (H.2), so that the image's limit, not the client's, ends a long call and says why.
 - *The client's cancel*: `notifications/cancelled` on stdio, a closed stream on modern HTTP — the
   session cancels that request's evaluation or test run as `server.cancelEvaluation` cancels its own
-  (the turn unwinds at its next send, backward jump or park) and sends nothing more for it. A
-  cancel of a browsing call is ignored: it has answered.
+  (the turn unwinds at its next send, backward jump or park) and sends nothing more for it. A cancel
+  of a browsing call is ignored: it has answered.
 - *Progress*, for a request that carried a `progressToken`: `run_tests` reports the tests done of
   those selected, with the running test's name; `evaluate` every 5 seconds the seconds elapsed (an
-  increasing value) and the turn's steps from `diag.processes`. On HTTP progress needs the stream
-  of C.5. Claude Code shows it in the background task's entry it makes after two minutes.
+  increasing value) and the turn's steps from `diag.processes`. On HTTP progress needs the stream of
+  C.5. Claude Code shows it in the background task's entry it makes after two minutes.
 - *One evaluator*: a second `evaluate` waits for the first; browsing and diagnostics answer
   meanwhile from the front process.
 
@@ -472,15 +577,18 @@ its queue into a buffer (64 KiB, numbered pieces); `transcript { since }` answer
 cursor, and `evaluate`'s reply carries the pieces that arrived during it — from any process, so
 labelled. Under stdio every piece also goes to standard error.
 
-**E.6 Sizes.** A print string is cut at 1 000 characters, lists come a hundred at a time, elements
-64 at a time (the `ToolSession` limits). `export_tonel` declares
+**E.6 Sizes.** The MCP layer cuts `evaluate`'s print string at 10 000 characters, with a mark saying
+how much was cut — `eval.evaluate` does not cut it today; the inspector cuts at 1 000 —; lists come
+a hundred at a time and elements 64 at a time (the `ToolSession` limits). `export_tonel` declares
 `_meta["anthropic/maxResultSizeChars"]` of 200 000 — a package's text is the one result that passes
 Claude Code's 50 000 characters —, a key other clients ignore.
 
 **E.7 Resources** (read-only, by template): `manytalk://class/{name}` (a class's Tonel text),
 `manytalk://package/{name}` (a package's), `manytalk://transcript` and `manytalk://image` (as
-`image_info`). They are for a person to pull into a conversation (`@image:manytalk://class/Shape`
-in Claude Code); agents use the tools. No subscriptions in the first slices.
+`image_info`). They are for a person to pull into a conversation with an `@` mention in Claude Code;
+agents use the tools. The plugin's server registers as `plugin:manytalk:image`, and how a mention
+names a plugin server's resource is unconfirmed (WS-CC1 reads it, and the guide shows it). No
+subscriptions in the first slices.
 
 **E.8 Prompts: none.** The workflows are the skills' (H.4); prompts would be a second set of slash
 commands saying the same.
@@ -510,7 +618,7 @@ write-back of B.5.
 2. *Change in the image* through the code tools. Each reply names the files `written` and its
    `warnings`: a write that failed never undoes the image's change (ADR-021 D.6); saving again
    closes the gap.
-3. *Try*: `evaluate` and `inspect`, `run_tests` in the image.
+3. *Try*: `evaluate` and `inspect`; `run_tests` in the image, the application's tests by default.
 4. *Review* the files: `git diff` of the sources root, from Claude Code's shell.
 5. *Prove the files*: `manytalk test --project .` builds a fresh image from both roots and runs
    every test; what the image held and the files do not is found here.
@@ -518,40 +626,45 @@ write-back of B.5.
 
 **F.3 What is not written.** `fileWrite` deletes nothing (ADR-021 D.6): a removal's reply names the
 file to delete, and the agent deletes it (`git rm`); a class moved to another package leaves its old
-file, named the same way. A change made by evaluation — `Behavior >> compile:`, `Smalltalk at:put:`
-— is the image's alone today; question 4 proposes that under a project the writer follow
-`SystemChangeNotifier` for the application's packages, so that it is written too.
+file, named the same way. A method an evaluation installs — with
+`Behavior >> addSelector:withMethod:` and a method it compiled, which bypasses `PackageManager` —,
+or a global it binds with `Smalltalk at:put:`, is the image's alone: the primitives announce such
+changes to `SystemChangeNotifier`, but the writer follows `PackageManager`'s changes only.
+Question 6 chooses among writing them too, reporting them, and leaving them as today.
 
 **F.4 Files edited on disk** while the image runs are not seen by it. The skills say: change a
 loaded package through the tools; after editing its files by hand, **Reconnect** the server (a fresh
-image from the files). A tool that takes edited files into the running image is question 5.
+image from the files). A tool that takes edited files into the running image is question 7.
 
 **F.5 A stop or a crash** loses the in-image state alone (C.3, C.5); the next start is a fresh image
-from the files.
+from the files, and its build reports a change a kill left half renamed (C.3).
 
 ### G. The documentation (item 7)
 
 A new page, `docs/claude-code.md`, **Developing applications with Claude Code**:
 
 1. *What it is and what it is not* (A).
-2. *Setup on macOS*: ManyTalk from the release archive — a build from a checkout through the archive
-   `scripts/package.sh` makes, whose layout puts the kernel's corpus beside the binary —, `manytalk`
-   on `PATH` (the README's symlink); Claude Code installed;
-   `claude plugin marketplace add <archive>/claude-code` and
-   `claude plugin install manytalk@manytalk --scope project` in the application's repository; a
-   project (`project.st`, `src/<Package>/package.st`, a test package, `.gitignore` with `build/`);
-   `claude` started in the project, `/mcp` showing the plugin's server connected; the first
-   session's walk-through.
+2. *Setup on macOS*: ManyTalk from the release archive, unpacked to a stable place
+   (`~/manytalk/current`, a link to the release's directory, swapped at an upgrade) — a build from a
+   checkout through the archive `scripts/package.sh` makes, whose layout puts the kernel's corpus
+   beside the binary —, `manytalk` on `PATH` (the README's symlink); Claude Code installed;
+   `claude plugin marketplace add ~/manytalk/current/claude-code` once and
+   `claude plugin install manytalk@manytalk --scope project` in the application's repository, with
+   the read-only tools' allow rules in its `.claude/settings.json`; a project (`project.st`,
+   `src/<Package>/package.st`, a test package, `.gitignore` with `build/`); `claude` started in the
+   project, `/mcp` showing `plugin:manytalk:image` connected; the first session's walk-through.
 3. *Setup on Windows*: the same in PowerShell with `manytalk.exe` (the README's SmartScreen and
    Smart App Control notes), and the 300 ms stop.
-4. *Attaching to a running image*: `manytalk serve --project . --mcp --token-file build/mcp.token`,
-   the project's `.mcp.json` entry with its `headersHelper`, the browser beside.
+4. *Attaching to a running image*: `manytalk serve --project . --mcp` (the token file in its default
+   place, D.3), the project's `.mcp.json` entry with its `headersHelper`, the browser beside.
 5. *The workflow* (F).
 6. *The tools and resources*: the table, generated from the image (H.5).
 7. *Security and permissions*: D, the allow rules, the read-only profile.
-8. *Troubleshooting*: a server marked failed (its standard error, `/mcp`), an image older than its
-   files (Reconnect), write warnings, a `401` after a restart, a port in use, a call moved to the
-   background, a result saved to a file, Windows' stop.
+8. *Troubleshooting*: a server marked failed (its standard error, `/mcp`), a second session refused
+   by the project's lock, leftover temporary files removed at a start, an image older than its files
+   (Reconnect), write warnings and changes not written (F.3), a `401` after a restart, a port in
+   use, a call moved to the background or ended by a limit (E.4), a result saved to a file, Windows'
+   stop.
 9. *Testing ManyTalk this way*: the administrator's use; findings reported against ManyTalk.
 
 The same change set updates the README (the documents' list, the archive's contents),
@@ -570,25 +683,30 @@ role), `SECURITY.md` (D), the glossary (application project, MCP endpoint, tools
 these paths (checked with `git check-ignore` while drafting): `.claude-plugin/` is not `.claude/`.
 The plugin holds no file or directory that a guard entry names — no `CLAUDE.md`, which Claude Code
 would not load from a plugin anyway —, and the check of H.5 refuses one. In the release archive
-`claude-code/` travels beside `corpus/` and `docs/` (`scripts/package.sh`, tracked files only); its
-`version` is the release's, which pins the plugin to it.
+`claude-code/` travels beside `corpus/` and `docs/` (`scripts/package.sh`, tracked files only), its
+`version` the release's. A plugin read in place from a local marketplace is not pinned by its
+`version` (Claude Code's manifest reference): it is whatever the path holds.
 
 **H.2 The plugin.** `plugin.json`: `name` `manytalk` (a name beginning with `claude-` is refused),
 `version`, `description`, and one `userConfig` option, `manytalk`, the binary (`manytalk` on `PATH`
-by default, else its path). `.mcp.json`:
+by default, else its path). `.mcp.json`, its `timeout` (milliseconds) a call's wall clock, E.4's
+stdio bound and a margin:
 
 ```json
 { "mcpServers": { "image": {
     "command": "${user_config.manytalk}",
-    "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"] } } }
+    "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"],
+    "timeout": 1560000 } } }
 ```
 
-**H.3 Installation**: a local marketplace from the archive —
-`claude plugin marketplace add <archive>/claude-code` once per machine, read in place, so a newer
-archive is added in its stead —, and `claude plugin install manytalk@manytalk --scope project` in
-each application's repository, so that a ManyTalk image starts only where an application is (a
-user-scope install would start one in every session). The attach configuration of C.5 is the
-project's own `.mcp.json` entry (G item 4).
+**H.3 Installation**: a local marketplace from the archive's stable place (G item 2) —
+`claude plugin marketplace add <stable path>/claude-code` once per machine, read in place, so that
+an upgrade is the link swapped and the session restarted (or `/reload-plugins`), with no marketplace
+added again and no plugin reinstalled, as an archive unpacked elsewhere for each release would need
+—, and `claude plugin install manytalk@manytalk --scope project` in each application's repository,
+so that a ManyTalk image starts only where an application is (a user-scope install would start one
+in every session). The attach configuration of C.5 is the project's own `.mcp.json` entry (G item
+4).
 
 **H.4 The skills**, each a `SKILL.md` under 500 lines with `references/` for detail, its
 `description` front-loaded (the listing cuts at 1 536 characters), invoked as `/manytalk:<name>`:
@@ -618,39 +736,49 @@ project's own `.mcp.json` entry (G item 4).
   installed, reported skipped elsewhere.
 - *The evals*, `claude-code/plugins/manytalk/evals/`: a case per skill and per rule that matters —
   the right skill fires, `save_method` comes before `run_tests` (`tool_order`), code is never
-  compiled through `evaluate`, a kernel method is filed under the application's extension category,
-  the files are proved with `manytalk test --project` —, with the tools answered from mock files
-  (`evals/mocks/image/<tool>.md`) and a few cases against a real server on a scratch project. They
-  are real model calls on the administrator's account: not in `check.sh`, but an optional step of
-  the release gate (`--with-plugin-evals`: `--threshold`, `--max-cost-usd`, `--no-publish`,
-  `--json`) and a run after a skill changes (question 10).
+  compiled through `evaluate`, a new kernel extension is filed under the application's category and
+  an existing kernel method left alone, the files are proved with `manytalk test --project` —, with
+  the tools answered from mock files (`evals/mocks/image/<tool>.md`) and a few cases against a real
+  server on a scratch project. The policy: three runs a case; the models pinned (`--model`,
+  `--judge-model`) so that scores compare over time; no no-plugin baseline in the regular run
+  (`--ablation none`: a baseline doubles the cost), one at each release; a cost ceiling
+  (`--max-cost-usd`), whose exit 2 counts as incomplete, never as passed; and a threshold, blocking
+  or advisory as question 12 decides.
+- *Credentials*: no agent ever handles the administrator's Claude credentials. Every run that calls
+  a model — an eval, the Claude Code sessions of WS-MC1b and WS-MC3 — runs where the administrator
+  runs it, on the administrator's machine and account; the slices prepare the cases, the scratch
+  project and the steps, and read the results the administrator hands them. `check.sh` runs the
+  deterministic check alone.
 
 ### I. The slices, the order and the machines (item 9)
 
 | Slice | What | Size | After | Machines |
 |---|---|---|---|---|
-| WS-AP1 | Application projects: `project.st`, `build` over several roots, `--project` and `--kernel` for `build`, `verify`, `test`, `run`, `serve`, `lint`; the application's package set; the writer's confinement and B.5's refusals; `docs/cli.md`, `SECURITY.md` | M | WS-E10.1 (it changes the `code.*` path) | Release machine |
-| WS-MC1 | The MCP endpoint and stdio: `Mcp-Server` (JSON-RPC, both eras, `server/discover`, the tool table over a durable session's in-image channel, resources, instructions, progress, cancellation, the transcript's buffer, the read-only profile); `manytalk mcp` (the host's lines, standard error, the stops), `--list-tools`, `--web-port`; `eval.evaluate`'s `arguments`; corpus tests over a recording channel and `crates/manytalk/tests/mcp.rs` over real pipes in both eras; a session with Claude Code | L | WS-AP1, WS-E10.1, WS-E10.2 | Release machine |
-| WS-MC2 | Tests in the running image: `test.run`, `TestRunner`'s selection and limit, `run_tests` with progress | S to M | WS-MC1 | Release machine |
-| WS-MC3 | Streamable HTTP: `POST /mcp`, the protocol headers, the bearer token, `Host` and `Origin` on every route, `--mcp`, `--mcp-tools`, `--token-file`, `manytalk mcp header`, SSE replies, the modern cancel; `tests/serve.rs`' legs, the browser checks green under the `Host` rule | M | WS-MC1 | Release machine |
-| WS-CC1 | The plugin: the marketplace, `plugin.json`, `.mcp.json`, the six skills with references, the evals with mocks, `tools/plugin_check.py` with its tests in `check.sh`, `scripts/package.sh` carrying `claude-code/` | M to L | WS-MC1 (drafted beside it), WS-MC2 | Release machine; Claude Code with the administrator's credentials for the eval runs |
+| WS-AP1 | Application projects: `project.st`, `build` over several roots with the atomic image write, `--project` and `--kernel` for `build`, `verify`, `test`, `run`, `serve`, `lint`; the application's package set; the writer's confinement and B.5's refusals in `ToolSession`'s `code.*` path; B.7's load step, or question 5's answer; `docs/cli.md`, `SECURITY.md` | M to L | WS-E10.2 (both change `ToolSession`) | Release machine |
+| WS-MC1a | The MCP endpoint in the corpus: `Mcp-Server` (JSON-RPC, both eras with the legacy session id, `server/discover`, cacheable results, the tool table over a durable session's in-image channel, resources, instructions, progress, cancellation, the transcript's buffer, the read-only profile); `eval.evaluate`'s `arguments` and the print string's cut; corpus tests over a recording channel in both eras | L | WS-AP1 | Release machine |
+| WS-MC1b | `manytalk mcp`: the host's lines, standard error, the project's lock, the leftover temporaries, the clean stop on the end of input, `SIGINT` and `SIGTERM`; `--list-tools`, `--web-port`; `crates/manytalk/tests/mcp.rs` over real pipes with a scripted client in both eras; the steps of a Claude Code session, which the administrator runs | M | WS-MC1a | Release machine; the administrator's Claude Code for one session |
+| WS-MC2 | Tests in the running image: `test.run` with E.3's selection, limit, hygiene and the schedule scripts' skip; `TestRunner`'s additions; `run_tests` with progress | M | WS-MC1a | Release machine |
+| WS-MC3 | Streamable HTTP: `POST /mcp`, the protocol headers, the legacy session, the bearer token, `Host` and `Origin` on every route, `--mcp`, `--mcp-tools`, `--token-file` with its default place, `manytalk mcp header`, SSE replies, the modern cancel; `tests/serve.rs`' legs, the browser checks green under the `Host` rule; D.3's and E.4's unconfirmed facts read | M | WS-MC1b | Release machine; the administrator's Claude Code for one session |
+| WS-CC1 | The plugin: the marketplace, `plugin.json`, `.mcp.json` with its `timeout`, the six skills with references, the evals with mocks, `tools/plugin_check.py` with its tests in `check.sh`, `scripts/package.sh` carrying `claude-code/`; E.7's mention read | M to L | WS-MC1b (drafted beside WS-MC1a), WS-MC2 | Release machine; the eval runs on the administrator's account, run by the administrator |
 | WS-CC2 | The documentation of G, walked through from the archive on the release machine | S to M | WS-MC3, WS-CC1 | Release machine |
-| WS-MC4 | Windows: the host's lines on Windows' pipes, the 300 ms stop, the plugin from the zip with `manytalk.exe`, the attach mode, G's Windows half walked through | S | WS-CC2 | The administrator's Windows machine, about two hours, told a day ahead |
+| WS-MC4 | Windows: the host's lines on Windows' pipes, the 300 ms stop, the token file's ACL, the helper's shell, the plugin from the zip with `manytalk.exe`, the attach mode, G's Windows half walked through | S | WS-CC2 | The administrator's Windows machine, about two hours, told a day ahead |
 
-About L to XL in all (M, L, S to M, M, M to L, S to M, S). Streams: WS-AP1 is stream B's
-(`mt-syntax`, the build) with small changes to stream E's writer and the integrator's
-`session.rs`; WS-MC1 to WS-MC4 stream E's (`corpus/Web-*`, `Mcp-Server`, `mt-net`'s host side); the
-plugin and the guide stream H's.
+About XL in all (M to L, L, M, M, M, M to L, S to M, S). Streams: WS-AP1 is stream B's (`mt-syntax`,
+the build) with small changes to stream E's writer and session and to the integrator's `session.rs`;
+WS-MC1a to WS-MC4 stream E's (`corpus/Web-*`, `Mcp-Server`, the host's side in `crates/manytalk`);
+the plugin and the guide stream H's.
 
-**The order and the current work.** WS-E10.1 changes `ToolSession`'s `code.*` part and adds
-`code.findClass`, `code.references` and the hierarchy; WS-E10.2 adds `diag.system` and
-`system.collectGarbage`. The MCP slices map onto them, so WS-MC1 starts after both have merged;
-it adds to `ToolSession` only `eval.evaluate`'s optional `arguments` and the session's `mcp` role,
-and WS-MC2 one operation, each a small change rebased on theirs. None of the slices touches `web/`
-but for the role's word in the Processes view, so `WebAssets` is regenerated at most once. Nothing
-here touches the heap, the scheduler or the formats: the slices can run beside stream R's rounds,
-and need no timing. The release is a minor version of its own, the integrator's, its gate gaining
-the plugin's check (in `check.sh`) and the optional eval step.
+**The order and the current work.** WS-E10.1 has merged: its `code.findClass`, `code.references`,
+`code.removeProtocol` and `superclassPackage` are what E.2 maps onto. WS-E10.2, in flight, adds
+`diag.system` and `system.collectGarbage` to `ToolSession`; WS-AP1 changes `ToolSession`'s `code.*`
+path, so it starts after WS-E10.2 has merged, and the MCP slices follow it. WS-MC1a adds to
+`ToolSession` only `eval.evaluate`'s optional `arguments`, the print string's cut and the session's
+`mcp` role, and WS-MC2 one operation, each a small change rebased on the others. None of the slices
+touches `web/` but for the role's word in the Processes view, so `WebAssets` is regenerated at most
+once. Nothing here touches the heap, the scheduler or the formats: the slices can run beside stream
+R's rounds and need no timing. The release is a minor version of its own, the integrator's, its gate
+gaining the plugin's check (in `check.sh`) and, if question 12 so decides, the administrator's eval
+step.
 
 ## Consequences
 
@@ -674,7 +802,9 @@ the plugin's check (in `check.sh`) and the optional eval step.
 - **ADR-008** (WS-MC1, WS-MC3): the `/mcp` route and the MCP session as a durable session with the
   role `mcp`; `Authorization: Bearer` for `/mcp`; `Host` checked on every request and `Origin` on
   `/mcp` and `/ws`; `--token-file`; the read-only profile.
-- **ADR-009** (WS-AP1): the build reads several roots, ordered together by requirements.
+- **ADR-009** (WS-AP1): the build reads several roots, ordered together by requirements, and writes
+  its image atomically; the application's class-side initialisation as question 5 decides — under
+  (a) a load step after phase 2, under (b) Decision 1 amended.
 - **ADR-021** D.6 and D.8 (WS-AP1): under a project the grant is the application's sources root,
   the writer confined to the application's packages, B.5's refusals; G.1 (WS-CC1): the archive
   carries `claude-code/`.
@@ -685,60 +815,132 @@ the plugin's check (in `check.sh`) and the optional eval step.
 ## Questions for the administrator (item 10)
 
 1. **The transports** (C.1): both, over one handler in the image, stdio first, HTTP second.
-   *Recommended: yes.* stdio alone serves the agent and leaves the shared image with the browser
-   out; HTTP alone needs a server started by hand and a token delivered for every session.
+   *Recommended: yes.* stdio alone leaves out sharing an image with the browser; HTTP alone needs a
+   server started by hand and a token delivered for every session.
 2. **Both eras of MCP** (C.2): the modern revision 2026-07-28 and, through `initialize`, the legacy
-   2025-11-25. *Recommended: yes*, the legacy half dropped once Claude Code's v1 runtime and the
-   other clients in use no longer need it. Otherwise the modern alone, which shuts out every
-   client on the v1 runtime.
-3. **Application projects** (B): `project.st` with a sources root, `build` over several roots,
-   the application's package set, write-back confined to it, and a kernel package's change refused
-   before effect under a project — a kernel class's method filed under an extension category of the
-   application instead. *Recommended: yes.* Otherwise (a) a manifest listing the application's
-   packages by name, which says what the directory already says; or (b) the kernel's corpus copied
-   beside the application's packages, which makes every application a fork of the kernel.
-4. **Changes made by evaluation** (F.3): under a project the writer follows `SystemChangeNotifier`
-   for the application's packages, so that a method compiled by `evaluate` is written too.
-   *Recommended: yes* — an agent will compile through evaluation however the skills ask, and an
-   unwritten change is found only by `manytalk test --project`. Otherwise evaluation's changes stay
-   the image's, as the browser's workspace's do today.
-5. **Files edited on disk** (F.4): a later tool, `load_sources`, that reads changed files of the
-   application into the running image through `PackageManager`. *Recommended: not now* —
+   2025-11-25 and 2025-06-18, with a legacy session id over HTTP. *Recommended: yes*, the legacy
+   half dropped once Claude Code's v1 runtime and the other clients in use no longer need it.
+   Otherwise the modern alone, which shuts out every client on the v1 runtime.
+3. **Application projects** (B.2 to B.5): `project.st` with a sources root, `build` over several
+   roots, the application's package set, and write-back confined to it. *Recommended: yes.*
+   Otherwise (a) a manifest listing the application's packages by name, which says what the
+   directory already says; or (b) the kernel's corpus copied beside the application's packages,
+   which makes every application a fork of the kernel.
+4. **Overrides of kernel methods** (B.5). Under a project, saving or removing an existing kernel
+   method and removing a kernel class's protocol are refused before effect; new extension methods
+   stay allowed. *Recommended: refuse overrides until parcels give them a home.* An override changes
+   the kernel for every process of the image — the browser's, the listener's, the kernel's own tests
+   —; two files would define one method, which the build refuses today; and `verify` would no longer
+   prove that the image's kernel is the release's. *Otherwise allow them with a marker*: an override
+   filed under a category of its own (`*Shapes-override`) or marked by a pragma, the build letting
+   an application root's method replace the kernel's and recording it, `image_info` and `verify`
+   naming every override. Classic Smalltalk patches its base this way, and some applications need it
+   — a kernel class's `printOn:`, a fix awaiting a release —, but each override is a fork of the
+   kernel that the next release may silently break.
+5. **The application's class-side initialisation** (B.7): (a) after the boot, unprivileged, in a
+   load step of `build --project`; (b) in the privileged boot, with ADR-009 Decision 1 amended; or
+   (c) an explicit entry point named in `project.st`. *Recommended: (a)*: one rule for classes built
+   from files and classes defined in the image, and no privilege for application code.
+6. **Changes made by evaluation** (F.3): (a) the writer follows `SystemChangeNotifier` for the
+   application's packages and writes them too; (b) **report them**: the session records every change
+   the notifier announces in an application package that did not come through the writer, lists them
+   in `image_info` and in the next reply's warnings, and a save through the tools writes one
+   deliberately; or (c) leave them the image's alone, as the browser's workspace does today.
+   *Recommended: (b).* (a) would also write what tests install — a test's fixture compiles methods
+   with `addSelector:withMethod:` into the classes it changes, and `run_tests` would put them on
+   disk —; (c) leaves an agent's unwritten change to be found by `manytalk test --project` alone.
+7. **Files edited on disk** (F.4): a later tool, `load_sources`, that reads changed files of the
+   application into the running image through `PackageManager`. *Recommended: not now*:
    **Reconnect** gives a fresh image from the files; decided after the first applications.
-6. **The token over HTTP** (D.3): a token file written at start, read by a `headersHelper`
+8. **The token over HTTP** (D.3): a token file outside every project, read by a `headersHelper`
    (`manytalk mcp header`), the token rotated at every start. *Recommended: yes.* Otherwise a fixed
-   token kept in the user's environment, which outlives restarts and so weakens ADR-008's rotation;
-   OAuth is out of place on a loopback server.
-7. **The read-only profile** (D.5), `--mcp-tools read`. *Recommended: yes*, as a guard against
-   mistakes, not a boundary: it is a filter on the table.
-8. **One MCP session per endpoint** (C.4), shared by the clients of one served image. *Recommended:
-   yes.* Otherwise a session per client, which modern MCP cannot name (no protocol session, the
-   client's self-reported identity unverified).
-9. **The plugin** (H.1 to H.4): `claude-code/` as a marketplace in the repository and the archive,
-   the plugin `manytalk` with the server `image`, a project-scope install, and the six skills.
-   *Recommended: yes.*
-10. **The evals** (H.5): the plugin's check in `check.sh`; `claude plugin eval` an optional step of
-    the release gate and a run after a skill changes, on the administrator's credentials, with a
-    cost ceiling the administrator sets. *Recommended: yes.* Otherwise no evals, and the skills held
-    by the check alone.
-11. **The order and the release** (I): after WS-E10.1 and WS-E10.2, beside stream R's rounds, a
-    minor release of its own; the administrator's Windows machine for about two hours for WS-MC4,
-    told a day ahead. *Recommended: yes.*
+   token kept in the user's environment and expanded into the configured headers, which outlives
+   restarts, so weakens ADR-008's rotation, and whose expansion in Claude Code is unconfirmed; OAuth
+   is out of place on a loopback server.
+9. **The read-only profile** (D.5), `--mcp-tools read`. *Recommended: yes, with the one token*, as a
+   guard against mistakes: a filter on the table, nothing more to deliver. *Otherwise a token of its
+   own for `/mcp`*, which never opens the page or `/ws`: the profile then becomes a boundary on HTTP
+   for an agent that never sees the page's token, at the cost of a second token to write, deliver
+   and rotate, and of the browser and the agent no longer sharing one credential.
+10. **One MCP session per endpoint** (C.4), shared by the clients of one served image. *Recommended:
+    yes*: one agent per image is the case this record serves, and the browser sees one session.
+    *Otherwise workspaces by handle*, MCP's own pattern for state across calls: a tool
+    `open_workspace` answers a handle, each workspace a durable session with its evaluator, and
+    every evaluating or inspecting tool takes the handle. Several agents then evaluate side by side
+    in one image, at the cost of an argument on most tools, workspaces an agent forgets until a
+    bound drops them, and as many evaluators as agents.
+11. **The plugin** (H.1 to H.4): `claude-code/` as a marketplace in the repository and the archive,
+    the plugin `manytalk` with the server `image`, a project-scope install from a stable path, and
+    the six skills. *Recommended: yes.* Otherwise (a) a user-scope install, simpler once but
+    starting an image in every Claude Code session on the machine; (b) no plugin: the skills shipped
+    as a project template's `.claude/skills/` and the server added with `claude mcp add`, which
+    every application copies and no release updates; or (c) the skills in a plugin and the server
+    configured by hand, which splits what is versioned together.
+12. **The evals** (H.5): the plugin's deterministic check in `check.sh` in every case, and
+    `claude plugin eval` (a) as a blocking step of the release gate; (b) **advisory**: run by the
+    administrator when a skill changes and before a release, its scores recorded beside the release,
+    never failing it; or (c) not at all. *Recommended: (b)*, the threshold and the cost ceiling the
+    administrator's. The runs are model calls on the administrator's account, which no agent makes
+    (H.5), so under (a) every release would wait on the administrator's run, and three runs a case
+    still leave the scores noisy; (c) leaves the skills held by the check alone.
+13. **The order and the release** (I): after WS-E10.2, beside stream R's rounds, a minor release of
+    its own; the administrator's Claude Code for two sessions (WS-MC1b, WS-MC3) and the
+    administrator's Windows machine for about two hours (WS-MC4), told a day ahead. *Recommended:
+    yes.*
 
 ## What the record does not settle
 
-- *Claude Code beyond its documents*: whether progress notifications keep a call's idle timeout
-  open, and how the v2 runtime probes a dual-era stdio server — read by WS-MC1 and WS-MC3 with a
-  real Claude Code.
+- *Facts unconfirmed in Claude Code's documents*, each read by the slice named: whether Claude Code
+  sends a `progressToken`, and whether progress keeps a call from idling (WS-MC1b, WS-MC3; E.4); how
+  the v2 runtime probes a dual-era stdio server (WS-MC1b); whether `${MANYTALK_TOKEN}` expands in
+  remote headers (WS-MC3; D.3); whether debug logs record a helper's headers (WS-MC3); which shell
+  runs a helper on Windows (WS-MC4); how an `@` mention names a plugin server's resource (WS-CC1;
+  E.7).
 - *A durable session without a listener*: whether `ToolSession`'s served mode runs over an in-image
-  channel with no listener actor (stdio), or needs a listener-less mode — WS-MC1's to verify.
-- *`TestRunner`'s deadline*: whether its await can take one, or a timer cancels the test's task.
+  channel with no listener actor (stdio), or needs a listener-less mode (WS-MC1a).
+- *`TestRunner`'s deadline and the hygiene's means*: whether its await can take a deadline, or a
+  timer cancels the test's task; which of E.3's steps between tests the image can take today
+  (WS-MC2).
 - *A project image's build time* at every start of `manytalk mcp`, for a large application: the
   kernel's is under a second; an application's is to be read.
 - *Removing files*: `fileWrite` deletes none, so a removal stays a hand step (F.3).
-- *MCP's later features*: the Tasks extension for long runs, `subscriptions/listen` for changes,
-  MCP Apps for the browser's views inline; and MCP's next revisions.
-- *Several applications in one image, loading without a rebuild*: parcels (M10; B.6).
+- *MCP's later features*: the Tasks extension for long runs, `subscriptions/listen` for changes, MCP
+  Apps for the browser's views inline; and MCP's next revisions.
+- *Several applications in one image, loading without a rebuild, a home for overrides*: parcels
+  (M10; B.6).
+
+## Review findings and their resolution (2026-11-19)
+
+An independent review found the record ready for the administrator's questions after fixes: three
+majors, eleven minors and three notes. The integrator ruled on them, and this revision answers each:
+
+- **M1, kernel methods**: saving an existing kernel method under any category, an extension category
+  included, removing a kernel method and removing a kernel class's protocol are refused before
+  effect under a project; new extension methods stay allowed (B.5). Overrides are question 4.
+- **M2, the application's class-side initialisation**: the departure from ADR-009 Decision 1, D37
+  and ADR-021 C.8 stated, the citation of ADR-009 as support removed, three options in B.7 and
+  question 5.
+- **M3, tests in a running image**: the application's packages by default, `test.rs`'s hygiene
+  between tests and after a cancel, schedule scripts skipped in a served image, and what the run is
+  not (E.3).
+- **m1**: the limits kept below Claude Code's idle windows, and the plugin's `timeout` (E.4, H.2).
+  **m2**: a local marketplace is not pinned by `version`; a stable install path (G, H.1, H.3).
+  **m3**: the print string's cut is the MCP layer's (E.6). **m4**: evaluation installs through
+  `addSelector:withMethod:`, and question 6 has a third option (F.3). **m5**: the headers checked
+  for modern requests, every served revision advertised, `resultType`, `ttlMs` and `cacheScope`, a
+  legacy session id scoping cancels (C.2, C.5). **m6**: the project's lock, the atomic image write,
+  the clean stop on `SIGINT`, the leftover temporaries (B.3, C.3). **m7**: the token file outside
+  every project, the read-only profile without `inspect`, a separate token as question 9's
+  alternative (D.3, D.5). **m8**: `class_references` paged, `remove_protocol`, `superclassPackage`,
+  the stack's frames, the handles' bound, `epoch` required, the setters left out (E.2). **m9**: the
+  eval policy and an advisory option, `allowed-tools` for the invoking turn alone (D.6, H.5,
+  question 12). **m10**: re-sized, WS-MC1 split, WS-AP1 after WS-E10.2, the Context updated,
+  credentials never an agent's (I, H.5). **m11**: alternatives for questions 9 and 11, question 10's
+  alternative restated, the old question 3 split into questions 3 to 5.
+- **Notes**: §4.17 to §4.20 cited for what they are (B.6), the plugin's server named
+  `plugin:manytalk:image` (E.7, G), the `${MANYTALK_TOKEN}` expansion marked unconfirmed (D.3).
+- **Unconfirmed facts**: each marked in the text with the slice that reads it, and listed under
+  "What the record does not settle".
 
 ## Sources (read on 2026-11-19)
 
