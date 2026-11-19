@@ -278,9 +278,12 @@ fn load_application(
     include_sources: bool,
 ) -> Result<LoadReport, String> {
     let started = Instant::now();
-    let install = session
-        .symbol("primAddSelector:withMethod:")
-        .ok_or("the kernel defines no Behavior >> primAddSelector:withMethod:")?;
+    // Every oop below is read again after an allocation, a GC point that may move it, Symbols
+    // included (`Session::boot` reads its selector again for the same reason).
+    const INSTALL: &str = "primAddSelector:withMethod:";
+    if session.symbol(INSTALL).is_none() {
+        return Err(format!("the kernel defines no Behavior >> {INSTALL}"));
+    }
     for planned in methods {
         let side = if planned.class_side { " class" } else { "" };
         let what = format!(
@@ -309,17 +312,13 @@ fn load_application(
             )
             .map_err(|e| format!("{what}: {e}"))?
         };
-        // Read afresh: the assembly allocated (a GC point); the method is rooted by the send.
-        session.interp.pinned().push(method);
+        // Read afresh: the assembly allocated (a GC point); nothing allocates between these
+        // reads and the send, which roots its receiver and arguments before it allocates.
         let owner = method_owner(session, &planned.class_name, planned.class_side);
         let selector = session.symbol(&planned.selector);
-        let method = session
-            .interp
-            .pinned()
-            .pop()
-            .expect("the method pinned above");
-        let (Some(owner), Some(selector)) = (owner, selector) else {
-            return Err(format!("{what}: the class or the selector went missing"));
+        let install = session.symbol(INSTALL);
+        let (Some(owner), Some(selector), Some(install)) = (owner, selector, install) else {
+            return Err(format!("{what}: the class or a selector went missing"));
         };
         let pid = session
             .spawn_send(owner, install, &[selector, method])
@@ -343,12 +342,8 @@ fn load_application(
         facilities += bind_facilities(heap, interp, values, oop)
             .map_err(|e| format!("the load step: the facilities of {}: {e}", class.name))?;
     }
-    let initialize = session.symbol("initialize");
     let mut initialized = Vec::new();
     for class in classes {
-        let Some(initialize) = initialize else {
-            break;
-        };
         let defines = {
             let view = ImageView::new(&session.heap).map_err(|e| e.to_string())?;
             view.class_named(&class.name)
@@ -363,6 +358,9 @@ fn load_application(
             .interp
             .global(&session.heap, &class.name)
             .ok_or_else(|| format!("{what}: the image has no class {}", class.name))?;
+        let initialize = session
+            .symbol("initialize")
+            .ok_or_else(|| format!("{what}: the image has no Symbol initialize"))?;
         let pid = session
             .spawn_send(oop, initialize, &[])
             .map_err(|e| format!("{what}: {e}"))?;
