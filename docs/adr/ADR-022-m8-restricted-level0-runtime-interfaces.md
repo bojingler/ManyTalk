@@ -1096,7 +1096,7 @@ the second sample of `top -l 2 -n 0 -s 2`, read by the bench and marked for a re
 the measuring lock, the same binary with the flag on and off **alternating run by run** (two builds
 alternate the same way where a build comparison is needed), rows that move on identical code
 measured over several environment sizes, every table naming the commit, the binary, the command and
-the conditions. A second machine when studio1 is available (the administrator's): its numbers
+the conditions. A second machine when the second Mac is available (the administrator's): its numbers
 published beside the release machine's and binding nothing (D39). The idle-wait stats of the branch
 `a11.6-idle-switches` (`MT_SCHED_STATS`) may be rebuilt as a scratch measuring aid to see where the
 helpers run; nothing of it merges.
@@ -1567,7 +1567,7 @@ wide — L1.1, A12.1, A12.2, B8.1, D8.1, P2.1 and H2.1 all start with M8.0 —, 
 fixed `sleep` waits — a long command runs in the foreground under a time limit or in the background
 until its completion is notified —; a machine is quiet for a measurement when total CPU usage (user
 plus system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average;
-measurements run under the measuring lock; the administrator's server on port 8790 is never touched;
+measurements run under the measuring lock; the administrator's own server is never touched;
 a throw-away server uses another port and is stopped by its exact pid; one worktree per slice.
 
 ### M. Versions and the release

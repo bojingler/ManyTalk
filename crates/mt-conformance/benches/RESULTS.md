@@ -3209,24 +3209,24 @@ browser session is (no collision in 13.4 million probes).
    the changes' own accesses, are the candidate's. The rows carried over stand as the candidate's
    section measured them (the categories' table says why each carries over).
 
-## ManyTalk 0.1 on a second machine: §34.4's categories on an Apple M3 Ultra (studio1, 36770fa)
+## ManyTalk 0.1 on a second machine: §34.4's categories on an Apple M3 Ultra (the second Mac, 36770fa)
 
 ADR-021 E.1, E.2 and E.6, slice WS-P1.5 (K's round 3): the administrator asked, before the tag
 `v0.1.0`, for a clean installation of ManyTalk from GitHub on a second machine with another CPU
 configuration, the full release gate and the measuring there. This section is the measuring: every
-§34.4 category of E.1 on studio1, an Apple M3 Ultra, by the six benches as the release candidate's
-section ran them, over the release tree 36770fa cloned from GitHub — its binary the release
-machine's code byte for byte, its image the same bytes —, the scaling rows and the release gate's
-three checks on 15 workers, the checks' count, beside the release machine's, and at studio1's own
-sizes, 23 and 31 workers. **It is not the baseline.** ManyTalk 0.1 publishes the release machine's
-(E.6), the section above, which the release gate's step 5 reads; this heading does not name the
-baseline, so `tools/baseline_check.py` keeps reading that one. Nothing here decides. The clean
-installation, the gate's steps on studio1 and the browser legs through a tunnel are ADR-021's
-"Implementation notes of slice P1.5".
+§34.4 category of E.1 on the second Mac, an Apple M3 Ultra, by the six benches as the release
+candidate's section ran them, over the release tree 36770fa cloned from GitHub — its binary the
+release machine's code byte for byte, its image the same bytes —, the scaling rows and the release
+gate's three checks on 15 workers, the checks' count, beside the release machine's, and at the
+second Mac's own sizes, 23 and 31 workers. **It is not the baseline.** ManyTalk 0.1 publishes the
+release machine's (E.6), the section above, which the release gate's step 5 reads; this heading does
+not name the baseline, so `tools/baseline_check.py` keeps reading that one. Nothing here decides.
+The clean installation, the gate's steps on the second Mac and the browser legs through a tunnel are
+ADR-021's "Implementation notes of slice P1.5".
 
-**Commit:** `36770fa` (the release tree, cloned from GitHub on studio1)
+**Commit:** `36770fa` (the release tree, cloned from GitHub on the second Mac)
 
-**The machine.** studio1 (`MacStudio1-C4`): an Apple M3 Ultra — two M3 Max dies joined by
+**The machine.** The second Mac: an Apple M3 Ultra — two M3 Max dies joined by
 UltraFusion —, 32 cores, 24 performance cores in four clusters of six (16 MB of L2 each) and 8
 efficiency cores in two clusters of four, 512 GB; macOS 27.0 (build 26A428, Darwin 27.0.0); the
 release's compiler, rustup's `stable`, `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1
@@ -3234,13 +3234,13 @@ release's compiler, rustup's `stable`, `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and
 The release machine (E.6): an Apple M4 Max, 16 cores, 12 performance cores in two clusters of six
 and 4 efficiency cores, 128 GB, macOS 27.2. **The worker counts**: 15 workers are the release
 machine's cores less one — its 12 performance cores and three efficiency cores, which set the span
-of a parallel operation — and fewer than studio1's performance cores; studio1's own sizes are 23,
-its performance cores less one, and 31, its cores less one, the parallel executor's default there,
-on which the gate's soak ran. Which cores macOS gives the workers is its own choice: there is no
-pinning ("Threats to validity" below).
+of a parallel operation — and fewer than the second Mac's performance cores; the second Mac's own
+sizes are 23, its performance cores less one, and 31, its cores less one, the parallel executor's
+default there, on which the gate's soak ran. Which cores macOS gives the workers is its own choice:
+there is no pinning ("Threats to validity" below).
 
 **The binaries.** Each a release build of a `git archive` of its commit in a target directory of
-its own under `~/dev/ManyTalk-release/p15` on studio1, over the image it built from its own corpus
+its own under `<work dir>/p15` on the second Mac, over the image it built from its own corpus
 (the candidate's section's form): the release tree 36770fa (`rel`), with its bench binaries, its
 fault-injection build and its measuring build (`--features barrier-stats`), and beside it where a
 table compares, the candidate's section's three: main 32e8193 (`p12`, P1.2's merge, before the
@@ -3250,20 +3250,20 @@ byte for byte: of its 5 618 640 bytes 47 differ from P1.4's build of 9b2c121 on 
 — the 16 of the Mach-O `LC_UUID` and 31 in the ad-hoc signature's hash of the page that holds it —;
 its image is the release tree's image on the release machine, byte for byte (SHA-256 `2368d4f9…`);
 the bench binaries carry the candidate's names (`tx_costs-b67d56352ab4bc3a`, …). A release build of
-`manytalk` takes 7 s on studio1.
+`manytalk` takes 7 s on the second Mac.
 
-**Method** (E.2, as the candidate's section ran it): studio1's own measuring lock
-(`~/dev/ManyTalk-release/MEASURING`, the one its gate's step 5 takes), taken first and held for a
-quiet reading on studio1 — total CPU (user + sys) of the second sample of `top -l 2 -n 0 -s 2`
-below 5 %, which on 32 cores leaves 1.6 cores to others —, at most 25 minutes' wait and 60 minutes
-a hold, ten minutes between holds, every command from a quiet reading of its own (P1.3's
+**Method** (E.2, as the candidate's section ran it): the second Mac's own measuring lock
+(`<work dir>/MEASURING`, the one its gate's step 5 takes), taken first and held for a
+quiet reading on the second Mac — total CPU (user + sys) of the second sample of `top -l 2 -n 0 -s
+2` below 5 %, which on 32 cores leaves 1.6 cores to others —, at most 25 minutes' wait and 60
+minutes a hold, ten minutes between holds, every command from a quiet reading of its own (P1.3's
 `hold2.sh`); every section brackets itself with readings and is marked at 5 % or more, and no table
 takes a row from a marked run; medians as the candidate's section took them; the builds alternating
-run by run where a row compares. Other users' processes ran on studio1 throughout — the
+run by run where a row compares. Other users' processes ran on the second Mac throughout — the
 administrator's console session and terminals, a `btop` — and nothing of theirs was stopped; the
 machine was quieter than the release machine's sessions, every section's readings between 0.4 and
-3.0 %. Measured on 2026-10-28 from 15:23 to 17:03, after studio1's release gate (13:25–15:20). Each
-hold's quiet reading and its commands' readings; **bold** marks 5 % or more:
+3.0 %. Measured on 2026-10-28 from 15:23 to 17:03, after the second Mac's release gate
+(13:25–15:20). Each hold's quiet reading and its commands' readings; **bold** marks 5 % or more:
 
 | hold | the lock | the first quiet reading | commands (each section's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|
@@ -3280,7 +3280,7 @@ One line per category of E.1 (§34.4's nine); the parts below have the tables, t
 the comparisons. The release machine's figures are the release tree's where the section above
 re-checked them and the candidate's otherwise, its binary the release tree's.
 
-| §34.4 category | program | studio1: the release tree 36770fa | the release machine (the sections above) |
+| §34.4 category | program | the second Mac: the release tree 36770fa | the release machine (the sections above) |
 |---|---|---|---|
 | explicit scheduling overhead | ADR-011's futures demo; G.5's program outside a transaction; round trips (`sched_costs`, `family_costs`) | a future 4.05 µs on one worker; 10 µs futures 2.29× on 4 workers, 1.92× on 15; G.5's 10 µs bodies **11.18×** on 15, 15.92× on 23, 17.05× on 31; a request 3.46 µs, a scope of one fork 5.68 µs | 3.22 µs; 2.48×, 2.18×; 10.26×; 3.10, 5.06 µs |
 | context establishment | `sched_costs --only contexts` | `childCreate` 1.70 µs, a future 1.95; `futureUnder: #(a1)` 30 µs, of it the plan 22; a fork under a read-only borrow 54 µs, of it the plan 36 | 1.45, 1.65; 25, 20; 44, 32 µs |
@@ -3354,12 +3354,12 @@ Hold 4 — in parentheses:
 | | 23 | 56 | 19.77× | |
 | | 31 | 48 | 22.81× | |
 
-G.5's operation outside a transaction scales further on studio1 than the release machine can: on
-15 workers 11.18× against 10.26× — room on fifteen of studio1's 24 performance cores, where three of
-the release machine's fifteen workers run on its efficiency cores — and on studio1's own sizes
-15.92× and 17.05×. An invocation costs 0.62–0.76 µs on one worker (the release machine 0.45–0.73;
-`tx_costs`' `g5`, Hold 1, 0.84 µs on the release tree and 0.75 on main 32e8193): differences of
-one-second loops, within a few tenths of a µs.
+G.5's operation outside a transaction scales further on the second Mac than the release machine can:
+on 15 workers 11.18× against 10.26× — room on fifteen of the second Mac's 24 performance cores,
+where three of the release machine's fifteen workers run on its efficiency cores — and on the second
+Mac's own sizes 15.92× and 17.05×. An invocation costs 0.62–0.76 µs on one worker (the release
+machine 0.45–0.73; `tx_costs`' `g5`, Hold 1, 0.84 µs on the release tree and 0.75 on main 32e8193):
+differences of one-second loops, within a few tenths of a µs.
 
 **The round trips one at a time** (`sched_costs --runs 5 --only futures`' `futures-loops`, Hold 2,
 16:06, 0.5 / 0.6 %): µs per round trip beyond the bare block (`[ i ] value`, 0.12 µs), medians of
@@ -3411,27 +3411,27 @@ first snapshot entry 14 µs more, each further one 28 µs, a read-only borrow 50
 alternating run by run, ms per million iterations; the release machine's from the candidate's
 section.
 
-| build | studio1: runs, ms | median, ms | against e4b4bfb | the release machine: median, ms | against e4b4bfb |
+| build | the second Mac: runs, ms | median, ms | against e4b4bfb | the release machine: median, ms | against e4b4bfb |
 |---|---|---:|---:|---:|---:|
 | the release tree | 3 540, 3 663, 3 590, 3 605, 3 613 | 3 605 | **−10.2 %** | 2 978 | −12.8 % |
 | main 32e8193 (P1.2's merge) | 3 582, 3 603, 3 630, 3 615, 3 521 | 3 603 | −10.2 % | 3 015 | −11.7 % |
 | e4b4bfb (ADR-019's base), over its own image | 4 005, 4 066, 4 049, 4 014, 3 997 | 4 014 | — | 3 414 | — |
 
-The dispatch-bound loop takes 21 % longer on studio1 (3 605 against 2 978 ms; e4b4bfb's 18 %), and
-the release tree stays below ADR-019's base, by 10.2 % where the release machine measured 12.8 %:
-`#[inline]`'s gain holds on the M3 Ultra, a few points smaller. The owned loops outside an attempt
-(the next part's `rollback` rows): `a at: i` 316 ns per iteration (the release machine 274), `a at:
-i put: k` 370.3 and 359.7 ns (313.7 and 308.7). The barrier's per-access cost on owned storage is
-`tm_costs`' heap accessors, 2.73 ns relaxed and 2.85 ns SeqCst for a read (2.35 and 2.43), the loop
-alone 2.31 (2.14).
+The dispatch-bound loop takes 21 % longer on the second Mac (3 605 against 2 978 ms; e4b4bfb's 18
+%), and the release tree stays below ADR-019's base, by 10.2 % where the release machine measured
+12.8 %: `#[inline]`'s gain holds on the M3 Ultra, a few points smaller. The owned loops outside an
+attempt (the next part's `rollback` rows): `a at: i` 316 ns per iteration (the release machine 274),
+`a at: i put: k` 370.3 and 359.7 ns (313.7 and 308.7). The barrier's per-access cost on owned
+storage is `tm_costs`' heap accessors, 2.73 ns relaxed and 2.85 ns SeqCst for a read (2.35 and
+2.43), the loop alone 2.31 (2.14).
 
-**The miss rate of the barrier's caches** (E.4 a): the release tree's measuring build on studio1,
-its report (`MANYTALK_BARRIER_STATS`) over the suite under the reference executor and under the
-parallel executor on 31 workers (studio1's default) and 15, G.5's program (10 µs bodies) outside a
-transaction on 15, 31 and one worker and inside one on 15 and 31, and the stage-6 soak's selection
-over seeds 1..20 on 31 and on 15 workers (`manytalk test --parallel --seeds 1..20` with the gate's
-40 filters, and with `--workers 15`), 15:23–15:27, before Hold 1 (counts do not depend on the
-machine's load):
+**The miss rate of the barrier's caches** (E.4 a): the release tree's measuring build on the second
+Mac, its report (`MANYTALK_BARRIER_STATS`) over the suite under the reference executor and under the
+parallel executor on 31 workers (the second Mac's default) and 15, G.5's program (10 µs bodies)
+outside a transaction on 15, 31 and one worker and inside one on 15 and 31, and the stage-6 soak's
+selection over seeds 1..20 on 31 and on 15 workers (`manytalk test --parallel --seeds 1..20` with
+the gate's 40 filters, and with `--workers 15`), 15:23–15:27, before Hold 1 (counts do not depend on
+the machine's load):
 
 | workload | accesses | decided by the tag | probes of the read and write sets | misses, % of the probes | first use | after a flush | **collisions** | third set: hits / refills | never cached | refused | flushes | **collision rate** |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -3448,8 +3448,8 @@ machine's load):
 
 No way forgot a tag (`forgotten` 0), so every collision is counted. The highest rate is the soak's
 on 15 workers, 868 collisions in 104.0 million probes — **0.000 83 %, six hundred times under E.4
-(a)'s 0.5 %**, the release tree's rate on the release machine (865, 0.000 83 %) —, and on studio1's
-31 workers 0.000 81 %: the placement stays as decided. **The reference executor's count, the
+(a)'s 0.5 %**, the release tree's rate on the release machine (865, 0.000 83 %) —, and on the second
+Mac's 31 workers 0.000 81 %: the placement stays as decided. **The reference executor's count, the
 deterministic one, is the release machine's in every slow path**: the same 47 395 misses, 9 004
 first uses, 5 016 first uses after a flush, 16 collisions, 30 167 hits and 846 refills of the third
 set, 2 231 verdicts never cached, 115 refusals and 19 955 flushes; only its hits differ, 23 021
@@ -3466,7 +3466,7 @@ transaction's share, the two builds alternating round by round; the loops in ms 
 attempt beside them (3 000 attempts × 1 000 operations; 400 000 empty attempts); the release
 machine's, the candidate's, in the last two columns.
 
-| operation | studio1, the release tree: added | ms | main 32e8193: added | the release machine: added | ms |
+| operation | the second Mac, the release tree: added | ms | main 32e8193: added | the release machine: added | ms |
 |---|---:|---:|---:|---:|---:|
 | an empty transaction, per attempt | 980.0 | 61 / 453 | 977.5 | 837.5 | 52 / 387 |
 | an owned write, first in the attempt (undo-logged) | 11.0 | 1 111 / 1 147 | 13.7 | 13.5 | 941 / 984 |
@@ -3481,7 +3481,7 @@ entry and the in-attempt iteration together 8 to 14 ns as there; inside an attem
 15:41, 0.6 % before, 0.5 % after): ns added per operation inside `Transaction atomic:` (the loop's
 own cost outside in parentheses), 2 000 attempts × 1 000 operations.
 
-| operation | studio1: the release tree | main 32e8193 | the release machine |
+| operation | the second Mac: the release tree | main 32e8193 | the release machine |
 |---|---:|---:|---:|
 | a `SharedStorage` read, `s at: i` | 22.5 (241.5) | 20.5 (241.0) | 17.7 (204.0) |
 | a `SharedStorage` write, its share of a commit of 1 000 | 22.5 (372.0) | 22.5 (373.0) | 15.2 (316.0) |
@@ -3539,7 +3539,7 @@ machine.
 recovery,acceptor,witness,heap` (Hold 1, 15:47: `acceptor` 0.6 / 0.5, `witness` 0.5 / 0.5, `heap`
 0.5 / 0.4 %), against the release machine (the candidate's section):
 
-| measurement | studio1 | the release machine |
+| measurement | the second Mac | the release machine |
 |---|---:|---:|
 | an empty `atomicNested:` layer over the block, ns | 820 | 755 |
 | a flattened `atomic:` inside the attempt over the block, ns | 560 | 515 |
@@ -3573,14 +3573,14 @@ release machine's in parentheses.
 | | 15 | 803 | 1 588 | 1 462 | 1 136 | 111.1 (89.9) | 80.3 (67.6) | 146.2 (121.4) |
 
 On one worker a member costs **0.88–0.90 µs**, 10 % above the release machine's 0.80–0.81 — what one
-core of studio1 costs any loop —, a layer 820 ns over the block; the read path's shape is the
+core of the second Mac costs any loop —, a layer 820 ns over the block; the read path's shape is the
 release machine's, a read the view answers costing no more than an ordinary read and a member's base
 read 19.5 ns more (14.5). The tm-level rows lie between 11 % under and 28 % over the release
 machine's, most 10 to 20 % over (the witness's entries as fast, the relabels the dearest, rows P1.3
 found moving with the bench binary's layout), `parks` 16 to 26 % over with the growth P1.2 located
 (a park and a denial cost time proportional to the family's size, named for M8). A member's own
-bookkeeping, then, is no dearer on studio1 than its core is slower: what bounds G.5's 10 µs bodies
-inside a transaction on many workers ("The checks" below) is not in these rows.
+bookkeeping, then, is no dearer on the second Mac than its core is slower: what bounds G.5's 10 µs
+bodies inside a transaction on many workers ("The checks" below) is not in these rows.
 
 ### Conflict recovery (ADR-019 B.6, D.8; ADR-020 E: `tx_costs`, `commit_clock`, `family_costs`)
 
@@ -3606,14 +3606,14 @@ quiet: 0.5 / 1.0, 0.4 / 0.5, 0.6 / 0.5 %), the release machine's in parentheses:
 | stripes, disjoint | 15 | 10.54 (12.91) | 35.46 (40.08) | 3.36 (3.10) | 0.003 / 0.060 |
 | stripes, 1 024 | 15 | 5.96 (7.67) | 7.69 (9.41) | 1.29 | 0.310 / 0.475 (0.306 / 0.486) |
 
-**D.8's rule reads on studio1 as on the release machine: the tick stays.** No-tick more than doubles
-the disjoint commits at 15 workers (×2.72), its first condition, but raises aborts plus extensions
-by 41 % on the 1 024-location mix, where its second allows 20 %. Single-threaded commits run 13 to
-14 % slower than on the release machine (one core); the clock-bound rate with the tick peaks at 8
-workers, 12.0 M/s, and falls to 10.8 at 15 — every writing commit ticks the one clock, whose line
-now travels between cores further apart —, 19 % under the release machine's 13.4. The wasted work
-per commit (D.9): on 1 024 locations at 15 workers 1.69 reads and 0.79 writes of aborted attempts
-with the tick (1.71, 0.81), on 64 locations 24.6 and 9.7 (24.8, 9.8).
+**D.8's rule reads on the second Mac as on the release machine: the tick stays.** No-tick more than
+doubles the disjoint commits at 15 workers (×2.72), its first condition, but raises aborts plus
+extensions by 41 % on the 1 024-location mix, where its second allows 20 %. Single-threaded commits
+run 13 to 14 % slower than on the release machine (one core); the clock-bound rate with the tick
+peaks at 8 workers, 12.0 M/s, and falls to 10.8 at 15 — every writing commit ticks the one clock,
+whose line now travels between cores further apart —, 19 % under the release machine's 13.4. The
+wasted work per commit (D.9): on 1 024 locations at 15 workers 1.69 reads and 0.79 writes of aborted
+attempts with the tick (1.71, 0.81), on 64 locations 24.6 and 9.7 (24.8, 9.8).
 
 **Closed children** (`family_costs --runs 5 --only recovery` and `--only conflict --workers
 1,2,4,8,15,23,31`, Hold 1, 15:47 and 15:46, 0.4 / 0.5 and 0.6 / 0.5 %), the release machine's in
@@ -3628,7 +3628,8 @@ candidate's datum of the counter contradicted, so that the window never beats se
 
 ### Fallback progress
 
-Not applicable: Level 0 is disabled in 0.1 (ADR-021 A.2), on studio1 as on the release machine.
+Not applicable: Level 0 is disabled in 0.1 (ADR-021 A.2), on the second Mac as on the release
+machine.
 
 ### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures; children: `sched_costs`)
 
@@ -3637,7 +3638,7 @@ checks", Hold 1, 15:42, 1.1 % before, 0.5 % after; the reserved failure with the
 fault-injection build): µs per failure, 20 000 failures per loop, the two builds alternating round
 by round; the release machine's candidate beside them.
 
-| failure | studio1: outside / inside | added beyond the empty transaction | main 32e8193: added | the release machine: added |
+| failure | the second Mac: outside / inside | added beyond the empty transaction | main 32e8193: added | the release machine: added |
 |---|---:|---:|---:|---:|
 | `Error signal: 'boundary'` (typed) | 1.85 / 19.95 | **17.12** | 17.37 | 14.11 |
 | `ConformancePayloadFailure`, 0 elements | 3.20 / 22.35 | 18.17 | 18.12 | 14.71 |
@@ -3699,10 +3700,11 @@ executor, each kind grown to a burst's peak and released; pauses the mean of 5 f
 | actors, idle, then closed (4 000) | 3.41 / 3.65 / 3.41 (3.28 / 3.47 / 3.32) | 24 064 | 0.10 (0.08) | 1.7 (1.6) | **0.050 %** |
 | regions, explicit `OwnedRegion`s (10 000) | 3.26 / 3.86 / 3.32 (3.31 / 3.87 / 3.26) | 10 023 | 0.59 (0.56) | 0.7 (0.7) | 0.021 % |
 
-The root set costs studio1's pauses what it costs the release machine's: 10 000 live obligations 0.2
-to 2.8 ms of pause, **the roots that follow a peak** at most 1.7 µs after the release (the actor
-table's walk to its high-water mark), 0.05 % of a pause, a hundred times under E.4 (g)'s 5 %; the
-base pause, a collection of the booted image's own heap, 3.26 to 3.41 ms (3.28 to 3.41).
+The root set costs the second Mac's pauses what it costs the release machine's: 10 000 live
+obligations 0.2 to 2.8 ms of pause, **the roots that follow a peak** at most 1.7 µs after the
+release (the actor table's walk to its high-water mark), 0.05 % of a pause, a hundred times under
+E.4 (g)'s 5 %; the base pause, a collection of the booted image's own heap, 3.26 to 3.41 ms (3.28 to
+3.41).
 
 **Collections against the allocation rate** (`rate`: G.5's 10 µs bodies, K = 100 000, each
 allocating 16 Arrays of 16 slots, 220 MB per operation; medians of 3):
@@ -3752,13 +3754,13 @@ build's injection tests) in 6.80 s of tests, 191 collections, 682.5 ms of pauses
 **10.0 % of the tests' time** (the release tree on the release machine: 5.89 s, 192 collections of
 3.29 ms, 10.7 %).
 
-### The checks on 15 workers and at studio1's own sizes (E.3; J.1 step 5)
+### The checks on 15 workers and at the second Mac's own sizes (E.3; J.1 step 5)
 
 ADR-018 G.5's program — K bodies of L iterations, `parallelCollect:` callbacks, the inline loop and
 the operation timed in one process —, the window 16 the default inside a transaction, as the release
-machine's sections measured it. Three programs on studio1: the release gate's own step 5
-(`baseline_check.py --with-benches`: `family_costs --runs 3 --only scaling` under studio1's lock,
-15:01–15:06, the section 0.6 % before and 0.5 % after); `family_costs --runs 3 --only scaling
+machine's sections measured it. Three programs on the second Mac: the release gate's own step 5
+(`baseline_check.py --with-benches`: `family_costs --runs 3 --only scaling` under the second Mac's
+lock, 15:01–15:06, the section 0.6 % before and 0.5 % after); `family_costs --runs 3 --only scaling
 --workers 1,2,4,8,15,23,31` (Hold 1, 15:28, 0.5 / 0.6 %); and that section's doit through `manytalk
 run --workers W`, medians of 5 — on 15 workers the release tree, main 32e8193 and b2dc524
 alternating run by run, one warm-up each, as the candidate's section ran them (Hold 1, 15:27: 0.6 /
@@ -3767,15 +3769,15 @@ and 31 workers the release tree alone (Hold 1, 15:35 and 15:36, every reading un
 release machine's columns: the release tree's section (P1.4) and the gate's rerun there the same
 afternoon (the integrator's run, a run the bench marked).
 
-| check | criterion | studio1: the gate's rerun, `scaling` | `scaling`, Hold 1 | medians of 5, Hold 1: the release tree / main 32e8193 / b2dc524 | medians of 5, Hold 4: the release tree / main 32e8193 / b2dc524 | the release machine: the section's `measured` | the gate's rerun there |
+| check | criterion | the second Mac: the gate's rerun, `scaling` | `scaling`, Hold 1 | medians of 5, Hold 1: the release tree / main 32e8193 / b2dc524 | medians of 5, Hold 4: the release tree / main 32e8193 / b2dc524 | the release machine: the section's `measured` | the gate's rerun there |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | at least 8× | **11.10×** (1 132 / 102 ms) | 11.18× | 10.83× / 11.18× / 11.43× | 10.53× / 10.75× / 10.88× | 10.26× | 9.68× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | at least 7× | **11.35×** (1 112 / 98 ms) | 11.58× | 11.64× / 11.16× / 11.04× | 11.17× / 10.91× / 10.38× | 8.81× | 8.64× |
 | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target) | at least 5× | **4.50×** (1 138 / 253 ms) | 4.32× | 4.78× / 4.57× / 5.03× | 4.27× / 4.60× / 5.16× | 5.72× | 5.41× |
 
-**On studio1 the two ratified checks hold with wider margins than on the release machine, and D38's
-check fails**: G.5's 10 µs bodies inside one transaction read 4.27 to 4.78× on 15 workers (run by
-run 4.16 to 5.04× in the two sessions), under the 5× the release gate asks, b2dc524 — D38's own
+**On the second Mac the two ratified checks hold with wider margins than on the release machine, and
+D38's check fails**: G.5's 10 µs bodies inside one transaction read 4.27 to 4.78× on 15 workers (run
+by run 4.16 to 5.04× in the two sessions), under the 5× the release gate asks, b2dc524 — D38's own
 runtime, 6.22 to 6.30× on the release machine — at 5.03× and 5.16× beside them; the ratified rows
 read 10.49 to 11.18× and 10.95 to 11.64× in every program and session, against 8× and 7×. Over three
 sizes of the process's environment (E.2; Hold 4, 16:59–17:02, `MT_PAD` of 0, 1 280 and 2 560 bytes,
@@ -3783,7 +3785,7 @@ the release tree and b2dc524 alternating run by run, medians of 5 per size; the 
 0.7 / 0.9, 1.3 / 0.5 and 0.8 / 0.8 %) the row reads 4.54× on the release tree (4.18 to 4.56× by
 size) and 4.87× on b2dc524 (4.80 to 4.88×), the ratified rows 10.49× and 10.95× on the release tree
 (10.85× and 10.39× on b2dc524): the row is under its check at every size, so no stack placement
-explains it. On studio1's own sizes:
+explains it. On the second Mac's own sizes:
 
 | row | 15 workers: `scaling` / medians of 5 | 23 workers | 31 workers |
 |---|---:|---:|---:|
@@ -3792,31 +3794,32 @@ explains it. On studio1's own sizes:
 | G.5's 10 µs bodies inside one transaction, window 16 | 4.32× / 4.78× | 4.49× / 4.54× | 4.55× / 4.17× |
 | G.5's 1 µs bodies inside one transaction, window 16 (`scaling`) | 0.66× | 0.62× | 0.58× |
 
-**Why D38's row is lower on studio1**, as far as the numbers tell. Its operation — 100 000 members
-of about 10 µs inside one transaction under the window 16 — takes 248 to 271 ms on studio1 from
-8 workers to 31 (`scaling`: 271, 261, 248 and 248 ms on 8, 15, 23 and 31), where the release
-machine's still falls from 221 ms on 8 workers to 172 on 15 (P1.4's quiet `scaling` run): on studio1
-the operation reaches its bound by 8 workers, about 2.5 µs a member, which more workers do not
-shorten. That bound is serial — a family establishes its members in their logical order, A11.4's
-bound left to M8, "the operation's supply of drivers and the members' wait for their turn" —, and
-its step is not dearer by a member's own work: on one worker a member costs 0.88–0.90 µs on studio1
-against 0.80–0.81 (`members`), and the tm-level establishment, the fold and the witness run within
-about 20 % of the release machine's ("Speculative bookkeeping"), about what one of the M3 Ultra's
-cores costs every loop. What is dearer on studio1 is what passes between cores: the commit clock's
-one line, ticked by every writing commit, carries 10.8 million commits a second at 15 workers
-against 13.4, falling from 12.0 at 8 workers; reads of shared bindings on 16 threads cost 1.4 times
-the release machine's where one thread pays 1.2 times; and studio1's 24 performance cores sit in
-four clusters on two dies joined by UltraFusion, where the release machine's 12 sit in two clusters
-on one. A member's turn in the chain is a hand-off between the workers that ran its neighbours, and
-that hand-off is what the M3 Ultra lengthens; macOS gives no way to pin the workers to one die, so
-the attribution is not taken further. To 100 µs bodies the chain's 2.5 µs a member is no bound:
-inside a transaction they reach 11.6× on 15 workers (8.8× on the release machine, three of whose
-fifteen workers run on efficiency cores) and level off at 96 ms from 15 workers on, where under the
-default window, 16 candidates past the frontier, at most 17 members run at once whatever the workers
-(ADR-020 J.2). D38 set the check at the value measured on the release machine less the margin the
-ratified checks keep (E.3); on the M3 Ultra the same binary reads the row under it.
+**Why D38's row is lower on the second Mac**, as far as the numbers tell. Its operation — 100 000
+members of about 10 µs inside one transaction under the window 16 — takes 248 to 271 ms on the
+second Mac from 8 workers to 31 (`scaling`: 271, 261, 248 and 248 ms on 8, 15, 23 and 31), where the
+release machine's still falls from 221 ms on 8 workers to 172 on 15 (P1.4's quiet `scaling` run): on
+the second Mac the operation reaches its bound by 8 workers, about 2.5 µs a member, which more
+workers do not shorten. That bound is serial — a family establishes its members in their logical
+order, A11.4's bound left to M8, "the operation's supply of drivers and the members' wait for their
+turn" —, and its step is not dearer by a member's own work: on one worker a member costs 0.88–0.90
+µs on the second Mac against 0.80–0.81 (`members`), and the tm-level establishment, the fold and the
+witness run within about 20 % of the release machine's ("Speculative bookkeeping"), about what one
+of the M3 Ultra's cores costs every loop. What is dearer on the second Mac is what passes between
+cores: the commit clock's one line, ticked by every writing commit, carries 10.8 million commits a
+second at 15 workers against 13.4, falling from 12.0 at 8 workers; reads of shared bindings on 16
+threads cost 1.4 times the release machine's where one thread pays 1.2 times; and the second Mac's
+24 performance cores sit in four clusters on two dies joined by UltraFusion, where the release
+machine's 12 sit in two clusters on one. A member's turn in the chain is a hand-off between the
+workers that ran its neighbours, and that hand-off is what the M3 Ultra lengthens; macOS gives no
+way to pin the workers to one die, so the attribution is not taken further. To 100 µs bodies the
+chain's 2.5 µs a member is no bound: inside a transaction they reach 11.6× on 15 workers (8.8× on
+the release machine, three of whose fifteen workers run on efficiency cores) and level off at 96 ms
+from 15 workers on, where under the default window, 16 candidates past the frontier, at most 17
+members run at once whatever the workers (ADR-020 J.2). D38 set the check at the value measured on
+the release machine less the margin the ratified checks keep (E.3); on the M3 Ultra the same binary
+reads the row under it.
 
-### The tag budget's horizon on studio1 (E.4 h)
+### The tag budget's horizon on the second Mac (E.4 h)
 
 **Structured operations and futures** (`sched_costs --runs 5 --only horizon`, Hold 3, 16:35, 0.7 %
 before, 0.6 % after; the budget read around the operation; medians of 5, the workloads alternating
@@ -3834,20 +3837,20 @@ the release tree's on the release machine in parentheses):
 | ADR-011's futures demo, 10 µs bodies (100 000 futures in batches of 10 000) | 1 | 1 495 (1 278) | 0 | 0 | — |
 | | 15 | 561 (455) | 0 | 0 | — |
 
-On studio1 a lineage of allocating callbacks lasts **1.5 hours** on 15 workers (the release machine
-1.3: one core is slower, the operation 125 ms against 112), 15.2 on one, and **about 1.1 hours** on
-its own sizes, where the operation takes 91 and 95 ms, 1.1 million tags a second. The stage-6 soak's
-selection, composed as the release machine's sections composed it, issues **8 432 tags per pass**,
-the release tree's count on the release machine, `TaskSchedulingTest`'s second pass again ending at
-`run`'s step budget, its 9 tests not counted. Its own wall time over 100 seeds (`manytalk test
---parallel --seeds 1..100` with the gate's filters, Hold 3, 16:41 and 16:45, the readings 0.8 / 1.0
-and 0.7 / 1.1 %; 931 tests, 887 passing and 44 skipped, each time) is **2.38 s a seed on 31
-workers** and 2.36 on 15 (the release machine 1.95): the soak runs each test's seeds one after
-another, so one core's speed sets it and the workers do not. Its tags last **337 hours** on studio1,
-fourteen days of soaking (276 on the release machine); the gate's 1 000 seeds took 3.83 s a seed
-there and spent 8.4 million tags, 0.2 % of the budget. A browser session is pass 1's.
+On the second Mac a lineage of allocating callbacks lasts **1.5 hours** on 15 workers (the release
+machine 1.3: one core is slower, the operation 125 ms against 112), 15.2 on one, and **about 1.1
+hours** on its own sizes, where the operation takes 91 and 95 ms, 1.1 million tags a second. The
+stage-6 soak's selection, composed as the release machine's sections composed it, issues **8 432
+tags per pass**, the release tree's count on the release machine, `TaskSchedulingTest`'s second pass
+again ending at `run`'s step budget, its 9 tests not counted. Its own wall time over 100 seeds
+(`manytalk test --parallel --seeds 1..100` with the gate's filters, Hold 3, 16:41 and 16:45, the
+readings 0.8 / 1.0 and 0.7 / 1.1 %; 931 tests, 887 passing and 44 skipped, each time) is **2.38 s a
+seed on 31 workers** and 2.36 on 15 (the release machine 1.95): the soak runs each test's seeds one
+after another, so one core's speed sets it and the workers do not. Its tags last **337 hours** on
+the second Mac, fourteen days of soaking (276 on the release machine); the gate's 1 000 seeds took
+3.83 s a seed there and spent 8.4 million tags, 0.2 % of the budget. A browser session is pass 1's.
 
-### What differs on studio1, and why where it can be told
+### What differs on the second Mac, and why where it can be told
 
 1. **One core**: every single-threaded loop runs 10 to 21 % slower than on the release machine — the
    interpreter's loops 12 to 18 %, C.1's dispatch-bound loop 21 %, the TM's accesses mostly 10 to
@@ -3862,10 +3865,10 @@ there and spent 8.4 million tags, 0.2 % of the budget. A browser session is pass
    reads of shared bindings on 16 threads 1.4 times the release machine's, and the closed
    children's serial establishment at about 2.5 µs a member from 8 workers on, so that **D38's row
    reads 4.2 to 4.8× from 15 to 31 workers, under its 5×**: the release gate fails its step 5 on
-   studio1 by this row alone. E.4 (f)'s batch keeps allocating callbacks at 91 % of compute-only
-   callbacks' speed-up on 15 workers (95–99 % on the release machine), still over its 90 %, and at
-   86 % on 23 and 74 % on 31 workers; without the batch (main 32e8193) they reach 55 % on 15 and
-   25 % on 31 (70 % on the release machine).
+   the second Mac by this row alone. E.4 (f)'s batch keeps allocating callbacks at 91 % of
+   compute-only callbacks' speed-up on 15 workers (95–99 % on the release machine), still over its
+   90 %, and at 86 % on 23 and 74 % on 31 workers; without the batch (main 32e8193) they reach 55 %
+   on 15 and 25 % on 31 (70 % on the release machine).
 4. **What does not differ**: the binary's code and the image, byte for byte; the reference
    executor's barrier counts in every slow path; the collisions' rate (at most 0.000 83 % of the
    probes); the soak's tags per pass (8 432); E.4's decisions as their rules read them — D.8's tick
@@ -3877,17 +3880,17 @@ there and spent 8.4 million tags, 0.2 % of the budget. A browser session is pass
 
 ADR-011 A.2's idle wait, slice WS-A11.6 (M7's round 3): an A/B experiment the administrator approved
 on 2026-10-28, to tell why D38's row — G.5's 10 µs bodies inside one transaction under the window 16
-— reads 4.27 to 4.78× on 15 workers on studio1's M3 Ultra (the section above), under its 5×, where
-the release machine reads 5.72×, and whether a change of the parallel workers' idle wait brings it
-over. The administrator had watched studio1 with btop (a 2 s rate) and rarely seen more than five
-cores above 20 %, and suspected macOS of putting several mostly idle workers — polling, waiting,
-parking — on one core or on efficiency cores; his proposal was a micro variation of the waits and
-parks, derived from random numbers drawn at start-up, one per possible worker, to disrupt virtual
-deadlocks and scheduling artefacts. **It is not the baseline and adopts nothing**: this heading does
-not name the baseline, so `tools/baseline_check.py` keeps reading P1.4's section, and the switches
-exist only on the slice's branch (commit `09d483f` over main `100b034`, kept as the local branch
-`a11.6-idle-switches`), not in the release; whether any of it is adopted is the administrator's
-decision.
+— reads 4.27 to 4.78× on 15 workers on the second Mac's M3 Ultra (the section above), under its 5×,
+where the release machine reads 5.72×, and whether a change of the parallel workers' idle wait
+brings it over. The administrator had watched the second Mac with btop (a 2 s rate) and rarely seen
+more than five cores above 20 %, and suspected macOS of putting several mostly idle workers —
+polling, waiting, parking — on one core or on efficiency cores; his proposal was a micro variation
+of the waits and parks, derived from random numbers drawn at start-up, one per possible worker, to
+disrupt virtual deadlocks and scheduling artefacts. **It is not the baseline and adopts nothing**:
+this heading does not name the baseline, so `tools/baseline_check.py` keeps reading P1.4's section,
+and the switches exist only on the slice's branch (commit `09d483f` over main `100b034`, kept as the
+local branch `a11.6-idle-switches`), not in the release; whether any of it is adopted is the
+administrator's decision.
 
 **The switches** (`crates/mt-sched/src/idle_switches.rs` on the branch): environment variables
 read once when a parallel scheduler is made, every one off by default — with none set the idle
@@ -3913,12 +3916,12 @@ and without work *dozing*, parking at once next time —, so that one binary run
   quanta started on (`pthread_cpu_number_np`) with that CPU's kind, cluster and die.
 
 **How the CPUs are named.** `sysctl hw.perflevel0` and `hw.perflevel1` count the performance and
-efficiency cores (studio1 24 and 8, this machine 12 and 4); the device tree
+efficiency cores (the second Mac 24 and 8, this machine 12 and 4); the device tree
 (`ioreg -p IODeviceTree -n cpus`) gives each CPU's `logical-cpu-id` with its `cluster-type`,
 `logical-cluster-id` and `die-id`, and `pthread_cpu_number_np` answers the `logical-cpu-id`: on this
 machine three of four spinning threads at `QOS_CLASS_BACKGROUND`, which macOS keeps to the
 efficiency cores, sampled CPUs 0 to 3 only, the device tree's efficiency cluster (the fourth stayed
-on the performance cores it had started on). **studio1**: die 0 holds CPUs 0–3 (efficiency,
+on the performance cores it had started on). **The second Mac**: die 0 holds CPUs 0–3 (efficiency,
 cluster 0), 4–9 and 10–15 (performance, clusters 1 and 2), die 1 holds 16–19 (efficiency, cluster
 3), 20–25 and 26–31 (performance, clusters 4 and 5). **This machine** (one die): 0–3 efficiency
 (cluster 0), 4–9 and 10–15 performance (clusters 1 and 2). The stats print the map they read.
@@ -3947,9 +3950,9 @@ the release machine's operation slower than the check's doit does (the last part
 
 **The method.** One binary for every arm — the branch's release build of `09d483f`, a `git archive`
 built in a target directory of its own on each machine — and beside it main 100b034's the same way
-(`rel`: on this machine `d859a574…`, P1.4's release binary, on studio1 `37a51903…`, P1.5's), both
-over the release image (`2368d4f9…`); the experiment's binaries of the two machines differ in 48
-bytes, the Mach-O `LC_UUID` and the signature's page hash. The arms alternated run by run after a
+(`rel`: on this machine `d859a574…`, P1.4's release binary, on the second Mac `37a51903…`, P1.5's),
+both over the release image (`2368d4f9…`); the experiment's binaries of the two machines differ in
+48 bytes, the Mach-O `LC_UUID` and the signature's page hash. The arms alternated run by run after a
 warm-up run of each, medians of 5; every run was bracketed by CPU readings (total CPU, user + sys,
 of the second sample of `top -l 2 -n 0 -s 2`; the reading after a run is the next one's before
 it), and a run at 5 % or more was marked and repeated after a quiet reading. Every arm's
@@ -3957,8 +3960,8 @@ environment was padded to one size (`MT_PAD`), so that the arms differ in their 
 not in where the stack lies (E.2). Two sessions: session 1 every arm, session 2 the candidates and
 E, the jitter seeded anew. Each machine's own measuring lock, taken first and held for a quiet
 reading — at most 25 minutes' wait, 60 minutes a hold, ten minutes between holds —, the two
-machines measuring at the same time. **studio1** (macOS 27.0), commands from an ssh session under
-`nohup`, every thread there at the default QoS class (`0x15`, the host's included): six holds
+machines measuring at the same time. **The second Mac** (macOS 27.0), commands from an ssh session
+under `nohup`, every thread there at the default QoS class (`0x15`, the host's included): six holds
 (18:42–19:04 session 1 and its stats, 19:13–19:27 session 2, 19:37 and 19:47–19:50 the probe, the
 scaling and the CPU time, 20:47–20:49 and 20:59–21:01 the shapes), every reading 0.3 to 4.8 % but
 two marked runs, repeated. **This machine** (macOS 27.2), commands from the slice's shell, the
@@ -3969,7 +3972,7 @@ and found no quiet reading in 25 minutes; the second ran session 1's D38 row bet
 it in the control row; the third found no quiet reading; the fourth (20:27–20:44) ran the probe, the
 CPU time, the stats, the control row of session 1 in full, the scaling and session 2; the fifth and
 sixth (20:54–20:56, 21:06–21:08) the shapes. Of this machine's runs 37 were marked and repeated, of
-studio1's 2; every row below comes from runs read at 0.3 to 4.9 %.
+the second Mac's 2; every row below comes from runs read at 0.3 to 4.9 %.
 
 ### D38's row and the control under every arm
 
@@ -3977,7 +3980,7 @@ studio1's 2; every row below comes from runs read at 0.3 to 4.9 %.
 parentheses the operation's milliseconds, medians of 5 per arm and session (`—`: the arm did not
 run in that session):
 
-| arm | studio1, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
+| arm | the second Mac, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
 |---|---|---|---|---|
 | A | 4.25× (253) / 4.55× (240) | 4.26× (254) / 4.27× (253) | 4.27× (253) / 4.33× (252) | 5.49× (176) / 5.52× (174) |
 | rel | 4.51× (236) / 4.45× (240) | 4.33× (245) / 4.18× (254) | 4.08× (263) / 4.11× (262) | 5.51× (176) / 5.47× (175) |
@@ -3991,7 +3994,7 @@ run in that session):
 
 **The control** — the same bodies outside a transaction, the first ratified row:
 
-| arm | studio1, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
+| arm | the second Mac, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
 |---|---|---|---|---|
 | A | 10.32× (104) / 10.45× (103) | 14.96× (72) / 15.24× (71) | 16.66× (65) / 16.91× (64) | 10.11× (95) / 10.08× (95) |
 | rel | 10.42× (102) / 10.13× (105) | 15.04× (71) / 15.00× (71) | 16.77× (64) / 16.75× (64) | 9.94× (97) / 9.78× (97) |
@@ -4003,24 +4006,24 @@ run in that session):
 | D | 10.36× (104) / 10.45× (103) | 15.00× (72) / 15.23× (71) | 16.92× (64) / 16.98× (64) | 10.04× (96) / 9.85× (97) |
 | E | — / 10.84× (103) | — / 15.92× (72) | — / 18.03× (65) | — / 10.31× (95) |
 
-**No arm is a candidate for 0.1**: none brings studio1's D38 row to 5× on 15 workers in either
-session — the best are B2 at 4.89× and 4.63× (228 and 241 ms), S, the stats alone, at 4.88× and
-4.64×, and D at 4.69× and 4.77× (232 and 226 ms) —, and on studio1's own sizes every arm reads 4.1
-to 4.6× but the polling ones. Read by the operation's milliseconds, every arm that does not poll
-lies within the spread of the release binary's own runs, which read 236 and 240 ms on 15 workers
-where A, the same code, read 253 and 240 (run by run every such arm spans about 215 to 270 ms); on
-this machine every such arm reads 174 to 176 ms in both sessions: the switches neither shorten nor
-lengthen the operation. **The polling arms cost**: C1 2.8 to 15.8 % and C2 9.1 to 58 % more than A
-on studio1 (C2 400 ms on 31 workers), and on this machine C1 +15 % and C2 +43 % (202 and 252 ms
-against 176). **The jitter's ratio is inflated**: B1, B2 and E run the inline loop 2.2 to 8.1 %
-slower than A in the same session, the more so the more workers idle — 2.2 to 3.7 % on 15 workers,
-3.4 to 4.3 % on 23, 4.5 to 8.1 % on 31, 2.6 to 3.1 % on this machine —, while A's inline loop stays
-at 1 075 to 1 091 ms from 15 workers to 31; the control shows it plainly, B2 at 18.38× on 31
-workers against A's 16.91× over the same 64 ms operation. Which part of a jittered idle worker's
+**No arm is a candidate for 0.1**: none brings the second Mac's D38 row to 5× on 15 workers in
+either session — the best are B2 at 4.89× and 4.63× (228 and 241 ms), S, the stats alone, at 4.88×
+and 4.64×, and D at 4.69× and 4.77× (232 and 226 ms) —, and on the second Mac's own sizes every arm
+reads 4.1 to 4.6× but the polling ones. Read by the operation's milliseconds, every arm that does
+not poll lies within the spread of the release binary's own runs, which read 236 and 240 ms on 15
+workers where A, the same code, read 253 and 240 (run by run every such arm spans about 215 to 270
+ms); on this machine every such arm reads 174 to 176 ms in both sessions: the switches neither
+shorten nor lengthen the operation. **The polling arms cost**: C1 2.8 to 15.8 % and C2 9.1 to 58 %
+more than A on the second Mac (C2 400 ms on 31 workers), and on this machine C1 +15 % and C2 +43 %
+(202 and 252 ms against 176). **The jitter's ratio is inflated**: B1, B2 and E run the inline loop
+2.2 to 8.1 % slower than A in the same session, the more so the more workers idle — 2.2 to 3.7 % on
+15 workers, 3.4 to 4.3 % on 23, 4.5 to 8.1 % on 31, 2.6 to 3.1 % on this machine —, while A's inline
+loop stays at 1 075 to 1 091 ms from 15 workers to 31; the control shows it plainly, B2 at 18.38× on
+31 workers against A's 16.91× over the same 64 ms operation. Which part of a jittered idle worker's
 wakeups slows the host's loop is not established: their deadlines no longer coincide, so what the
 kernel serves together for A it serves apart for B. The inline loop in ms, D38's row:
 
-| arm | studio1, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
+| arm | the second Mac, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
 |---|---|---|---|---|
 | A | 1 075 / 1 091 | 1 082 / 1 080 | 1 080 / 1 091 | 967 / 961 |
 | rel | 1 064 / 1 069 | 1 062 / 1 061 | 1 074 / 1 077 | 969 / 958 |
@@ -4041,17 +4044,17 @@ the parks that timed out:
 
 | machine, workers, row, arm (runs) | cores busy / parked / polling | parks a second; timed out; a timed-out park | push wakes: mean µs; under 20 µs; at 1.8 ms or later | quanta on efficiency cores | the main die's share; clusters at 10 % or more |
 |---|---|---|---|---:|---|
-| studio1, 15, D38's row, A (5) | 11.5 / 3.5 / 0.02 | 1 799; 58 %; 2.92 ms | 13.0; 89 %; 0 of 2 780 | 0.0 % | 98 %; 2 |
-| studio1, 15, D38's row, B2 (5) | 11.5 / 3.5 / 0.01 | 2 034; 59 %; 2.50 ms | 10.7; 93 %; 0 of 2 677 | 0.0 % | 98 %; 2 |
-| studio1, 15, D38's row, C1 (2) | 11.1 / 3.6 / 0.28 | 1 587; 56 %; 2.97 ms | 8.4; 99 %; 0 of 1 101 | 0.0 % | 78 %; 3 |
-| studio1, 15, D38's row, C2 (2) | 11.2 / 0.4 / 3.40 | 163; 69 %; 3.01 ms | 12.9; 90 %; 0 of 88 | 0.0 % | 88 %; 3 |
-| studio1, 15, D38's row, D (5) | 11.3 / 3.6 / 0.01 | 1 711; 58 %; 2.94 ms | 12.1; 90 %; 0 of 2 576 | 0.0 % | 98 %; 2 |
-| studio1, 15, D38's row, E (3) | 11.5 / 3.5 / 0.01 | 2 108; 64 %; 2.35 ms | 11.0; 91 %; 0 of 1 472 | 0.0 % | 97 %; 2 |
-| studio1, 15, control, A (5) | 14.7 / 0.3 / 0.00 | 365; 1 %; 2.73 ms | 11.2; 84 %; 0 of 291 | 0.0 % | 80 %; 3 |
-| studio1, 23, D38's row, A (2) | 11.9 / 11.1 / 0.02 | 4 455; 76 %; 2.92 ms | 9.8; 95 %; 0 of 1 505 | 0.0 % | 79 %; 3 |
-| studio1, 31, D38's row, A (2) | 12.1 / 18.9 / 0.02 | 7 219; 83 %; 2.94 ms | 10.8; 94 %; 0 of 1 675 | 0.0 % | 86 %; 2.5 |
-| studio1, 31, D38's row, C2 (2) | 12.0 / 0.6 / 18.35 | 237; 81 %; 3.01 ms | 15.1; 77 %; 0 of 75 | 10.1 % | 61 %; 4 |
-| studio1, 31, control, A (2) | 29.9 / 1.0 / 0.02 | 1 443; 11 %; 2.68 ms | 16.2; 78 %; 0 of 248 | 11.2 % | 51 %; 4 |
+| the second Mac, 15, D38's row, A (5) | 11.5 / 3.5 / 0.02 | 1 799; 58 %; 2.92 ms | 13.0; 89 %; 0 of 2 780 | 0.0 % | 98 %; 2 |
+| the second Mac, 15, D38's row, B2 (5) | 11.5 / 3.5 / 0.01 | 2 034; 59 %; 2.50 ms | 10.7; 93 %; 0 of 2 677 | 0.0 % | 98 %; 2 |
+| the second Mac, 15, D38's row, C1 (2) | 11.1 / 3.6 / 0.28 | 1 587; 56 %; 2.97 ms | 8.4; 99 %; 0 of 1 101 | 0.0 % | 78 %; 3 |
+| the second Mac, 15, D38's row, C2 (2) | 11.2 / 0.4 / 3.40 | 163; 69 %; 3.01 ms | 12.9; 90 %; 0 of 88 | 0.0 % | 88 %; 3 |
+| the second Mac, 15, D38's row, D (5) | 11.3 / 3.6 / 0.01 | 1 711; 58 %; 2.94 ms | 12.1; 90 %; 0 of 2 576 | 0.0 % | 98 %; 2 |
+| the second Mac, 15, D38's row, E (3) | 11.5 / 3.5 / 0.01 | 2 108; 64 %; 2.35 ms | 11.0; 91 %; 0 of 1 472 | 0.0 % | 97 %; 2 |
+| the second Mac, 15, control, A (5) | 14.7 / 0.3 / 0.00 | 365; 1 %; 2.73 ms | 11.2; 84 %; 0 of 291 | 0.0 % | 80 %; 3 |
+| the second Mac, 23, D38's row, A (2) | 11.9 / 11.1 / 0.02 | 4 455; 76 %; 2.92 ms | 9.8; 95 %; 0 of 1 505 | 0.0 % | 79 %; 3 |
+| the second Mac, 31, D38's row, A (2) | 12.1 / 18.9 / 0.02 | 7 219; 83 %; 2.94 ms | 10.8; 94 %; 0 of 1 675 | 0.0 % | 86 %; 2.5 |
+| the second Mac, 31, D38's row, C2 (2) | 12.0 / 0.6 / 18.35 | 237; 81 %; 3.01 ms | 15.1; 77 %; 0 of 75 | 10.1 % | 61 %; 4 |
+| the second Mac, 31, control, A (2) | 29.9 / 1.0 / 0.02 | 1 443; 11 %; 2.68 ms | 16.2; 78 %; 0 of 248 | 11.2 % | 51 %; 4 |
 | this machine, 15, D38's row, A (3) | 11.1 / 3.8 / 0.06 | 3 074; 22 %; 2.82 ms | 12.5; 89 %; 0 of 4 853 | 0.2 % | 100 %; 2 |
 | this machine, 15, D38's row, B2 (3) | 11.1 / 3.8 / 0.05 | 3 408; 29 %; 2.70 ms | 13.3; 90 %; 0 of 4 776 | 0.1 % | 100 %; 2 |
 | this machine, 15, D38's row, C1 (3) | 10.8 / 2.3 / 1.91 | 3 412; 8 %; 2.97 ms | 9.2; 96 %; 0 of 6 668 | 1.6 % | 100 %; 2 |
@@ -4061,36 +4064,39 @@ the parks that timed out:
 | this machine, 15, control, A (3) | 14.6 / 0.4 / 0.00 | 441; 13 %; 2.90 ms | 109.4; 84 %; 0 of 177 | 8.3 % | 100 %; 2 |
 
 1. **No wake is late, none lost.** No push wake on either machine resumed its worker at its
-   timeout: the 1.8–2.5 ms bin and the one beyond are empty. On studio1, of 39 222 stamped push
-   wakes 25 took 100 µs or more, one between 1 and 1.8 ms, 93.4 % under 20 µs, the mean 7 to 13 µs
-   (up to 21 under C2); on this machine, of 28 492, 91.7 % under 20 µs, the mean 7 to 13 µs in
+   timeout: the 1.8–2.5 ms bin and the one beyond are empty. On the second Mac, of 39 222 stamped
+   push wakes 25 took 100 µs or more, one between 1 and 1.8 ms, 93.4 % under 20 µs, the mean 7 to 13
+   µs (up to 21 under C2); on this machine, of 28 492, 91.7 % under 20 µs, the mean 7 to 13 µs in
    D38's row, and 45 between 1 and 1.8 ms, 37 of them in the control on 15 workers, where fifteen
    busy workers fill the machine's sixteen cores and a woken worker waits for one (the control's
    mean there 109 µs). ADR-011 A.2's protocol holds: no virtual deadlock in its sharp form, and
    nothing for a jitter to spread.
-2. **No efficiency core.** D38's quanta started on an efficiency core 0.0 % of the time on studio1
-   on 15 and 23 workers under every arm (on 31, 1.1 % under C1 and 10 % under C2, whose pollers fill
-   the machine) and 0.1 to 0.2 % on this machine but under the polling arms (1.6 and 3.9 %); the
-   control used them for 11 % on studio1's 31 workers and 8 % on this machine's 15.
+2. **No efficiency core.** D38's quanta started on an efficiency core 0.0 % of the time on the
+   second Mac on 15 and 23 workers under every arm (on 31, 1.1 % under C1 and 10 % under C2, whose
+   pollers fill the machine) and 0.1 to 0.2 % on this machine but under the polling arms (1.6 and
+   3.9 %); the control used them for 11 % on the second Mac's 31 workers and 8 % on this
+   machine's 15.
 3. **One die, and no core shared by idle workers.** macOS keeps D38's operation on one die's two
-   performance clusters — 97 to 99 % of the quanta in most runs on studio1, die 0 or die 1 run by
-   run, where the control spreads over all four (50 to 80 % on the busier die); this machine has one
-   die and two such clusters, and the operation uses both. That is the operation's own demand,
-   **about twelve cores**: its workers are busy (neither parked nor polling) 11.1 to 12.5 cores'
-   worth whatever the pool — 15, 23 or 31 workers, every arm —, 10.6 to 11.1 on this machine, and
-   the process's CPU time over its wall time says the same (the table after this list): the busy
+   performance clusters — 97 to 99 % of the quanta in most runs on the second Mac, die 0 or die 1
+   run by run, where the control spreads over all four (50 to 80 % on the busier die); this machine
+   has one die and two such clusters, and the operation uses both. That is the operation's own
+   demand, **about twelve cores**: its workers are busy (neither parked nor polling) 11.1 to 12.5
+   cores' worth whatever the pool — 15, 23 or 31 workers, every arm —, 10.6 to 11.1 on this machine,
+   and the process's CPU time over its wall time says the same (the table after this list): the busy
    workers are running, and the further workers park (3.5, 11.1 and 18.9 cores of them under A on
-   studio1's 15, 23 and 31 workers). The runs macOS spread over both of studio1's dies without
-   polling (D and E on 15 workers, 238 to 250 ms) were no slower than its one-die runs (241 ms).
-4. **The parks are idle workers', not lost hand-offs**: on studio1 58 % of the parks time out
+   the second Mac's 15, 23 and 31 workers). The runs macOS spread over both of the second Mac's dies
+   without polling (D and E on 15 workers, 238 to 250 ms) were no slower than its one-die runs (241
+   ms).
+4. **The parks are idle workers', not lost hand-offs**: on the second Mac 58 % of the parks time out
    unclaimed on 15 workers, 76 to 87 % on 23 and 31 — workers with nothing to do for 2 ms —; on this
    machine's 15 workers 22 %, its idle workers claimed more often (about 540 push wakes an operation
    against 185). A timed-out park of the release's 2 ms lasts 2.7 to 2.9 ms on both machines (timer
    slack; `QOS_CLASS_USER_INTERACTIVE` does not shorten it).
 5. **Hot workers spread, and cost.** C1's workers still park, half their parks timing out on
-   studio1; C2's poll through the gaps, 3.4 cores of 15 workers polling and 18.4 of 31 there, 4.0 of
-   15 here. On studio1 busy pollers make macOS spread the process over both dies; on both machines
-   they take cores the members need, the operation's busy cores staying at 11 to 12 while it slows.
+   the second Mac; C2's poll through the gaps, 3.4 cores of 15 workers polling and 18.4 of 31 there,
+   4.0 of 15 here. On the second Mac busy pollers make macOS spread the process over both dies; on
+   both machines they take cores the members need, the operation's busy cores staying at 11 to 12
+   while it slows.
 6. **QoS is granted and changes nothing measurable**: every thread moved from `0x15` to `0x21`, the
    placement stayed one die's two clusters, the wakes and the timeouts as A's.
 
@@ -4100,9 +4106,9 @@ machine's opened at 10.2 %), in cores:
 
 | machine, workers | D38's row: cores (three runs) | the control |
 |---|---|---|
-| studio1, 15 | 11.08, 11.16, 11.06 | 13.96, 13.98, 14.03 |
-| studio1, 23 | 11.51, 11.34, 11.79 | 20.72, 20.73, 20.71 |
-| studio1, 31 | 11.96, 11.87, 11.99 | 27.34, 27.44, 27.76 |
+| the second Mac, 15 | 11.08, 11.16, 11.06 | 13.96, 13.98, 14.03 |
+| the second Mac, 23 | 11.51, 11.34, 11.79 | 20.72, 20.73, 20.71 |
+| the second Mac, 31 | 11.96, 11.87, 11.99 | 27.34, 27.44, 27.76 |
 | this machine, 15 | 10.91, 10.85, 10.84 | 13.97, 13.69, 13.89 |
 
 ### What binds, and what a hand-off between cores costs
@@ -4114,7 +4120,7 @@ its neighbours, and the operation keeps about as many workers busy as its driver
 stats' shape (medians of two stats runs — on 15 workers three to five —, the mean of the last two of
 three operations; the busy cores from the stats; µs a member is the operation over K):
 
-| workers | studio1: D38's row, ms (µs a member) | busy cores | the control, ms | this machine: D38's row, ms (µs a member) | busy cores | the control, ms |
+| workers | the second Mac: D38's row, ms (µs a member) | busy cores | the control, ms | this machine: D38's row, ms (µs a member) | busy cores | the control, ms |
 |---:|---:|---:|---:|---:|---:|---:|
 | 2 | 711 (7.11) | 2.0 | 596 | 625 (6.25) | 2.0 | 528 |
 | 4 | 404 (4.04) | 4.0 | 330 | 344 (3.44) | 4.0 | 268 |
@@ -4127,7 +4133,7 @@ three operations; the busy cores from the stats; µs a member is the operation o
 
 On both machines the operation gets faster up to 12 workers, all of them busy, and from there it
 does not: its demand stays at about eleven to twelve busy workers, and the further workers park.
-On studio1 six workers sat in one or two clusters, eight and more in two of one die.
+On the second Mac six workers sat in one or two clusters, eight and more in two of one die.
 
 **A hand-off between cores** (a scratch probe, `pingpong`, never committed: P pairs of threads at
 once, in each pair one thread writes a number into a cache line of its own and waits for the other's
@@ -4135,7 +4141,7 @@ answer, 1 000 round trips a batch, 2 000 batches a pair; a batch counts only whe
 stayed on one CPU through it, by `pthread_cpu_number_np`, and is classed by the device tree's map;
 the median round trip in ns, with the pairs at once and the batches classed so):
 
-| the two threads' CPUs | studio1: median ns a round trip (pairs at once, batches) | this machine |
+| the two threads' CPUs | the second Mac: median ns a round trip (pairs at once, batches) | this machine |
 |---|---|---|
 | same cluster (PP) | 74 (1 pair, 1 760); 75 (4 pairs, 6 908); 77 (8 pairs, 15 094); 77 (12 pairs, 22 974) | 65 (1 pair, 1 999); 74 (4 pairs, 7 079); 76 (8 pairs, 10 739) |
 | other cluster, same die (PP) | 249 (4 pairs, 1 084); 366 (8 pairs, 438); 240 (12 pairs, 32) | 241 (4 pairs, 895); 284 (8 pairs, 2 043) |
@@ -4147,16 +4153,17 @@ the median round trip in ns, with the pairs at once and the batches classed so):
 | other die (PE) | 464 (1 pair, 1) | — |
 
 A cache line's round trip between the two performance clusters of a die costs three to four times
-one within a cluster on both machines — 240 to 366 ns on studio1 and 241 to 284 on this machine,
-against 65 to 77 ns —, studio1's crossing up to 30 % dearer when eight pairs bounce at once, and a
-crossing of studio1's dies 346 ns. A member's establishment reads what its member wrote on another
-core — the contribution, the slot, the frontier, the scope record, the chunk table's and the labels'
-locks —, and twelve busy workers do not fit one cluster of six, so the chain's steps pay such
-crossings on both machines. With the same eleven to twelve busy workers, studio1's operation costs
-about 25 % more CPU than this machine's (2.6 to 3.1 core-seconds an operation against 2.1 to 2.4,
-the shapes' stats below): its cores 10 to 20 % slower (the section above) and its crossings dearer
-under load. The idle wait is not on that path: its wakes take about 10 µs, the workers it parks have
-no work to take, and the arms that keep them hot take cores from the chain.
+one within a cluster on both machines — 240 to 366 ns on the second Mac and 241 to 284 on this
+machine, against 65 to 77 ns —, the second Mac's crossing up to 30 % dearer when eight pairs bounce
+at once, and a crossing of the second Mac's dies 346 ns. A member's establishment reads what its
+member wrote on another core — the contribution, the slot, the frontier, the scope record, the chunk
+table's and the labels' locks —, and twelve busy workers do not fit one cluster of six, so the
+chain's steps pay such crossings on both machines. With the same eleven to twelve busy workers, the
+second Mac's operation costs about 25 % more CPU than this machine's (2.6 to 3.1 core-seconds an
+operation against 2.1 to 2.4, the shapes' stats below): its cores 10 to 20 % slower (the section
+above) and its crossings dearer under load. The idle wait is not on that path: its wakes take about
+10 µs, the workers it parks have no work to take, and the arms that keep them hot take cores from
+the chain.
 
 **The administrator's btop reading** follows from the program's shape: each run spends 1.1 s in the
 inline loop on one core and a quarter of a second in the operation on one die's twelve cores, so a 2
@@ -4165,13 +4172,13 @@ s sample of runs back to back shows one core high, twelve at about 15 % and the 
 ### Beside the experiment: where the operation sits, and what runs before it
 
 The stats' shape — three operations inside `(1 to: 3) collect:` — ran this machine's D38 operation
-at about 211 ms where the check's doit runs it at 175, while on studio1 both read about 240. Two
-short experiments followed (scratch `shapes.py` and `shapes2.py`, never committed; arm A, 15
+at about 211 ms where the check's doit runs it at 175, while on the second Mac both read about 240.
+Two short experiments followed (scratch `shapes.py` and `shapes2.py`, never committed; arm A, 15
 workers, the shapes alternating run by run after a warm-up, four rounds, every run bracketed by
-CPU readings; studio1's holds 5 and 6, this machine's 5 and 6): the operation's milliseconds as the
-process's first operation and as its later ones, medians and ranges:
+CPU readings; the second Mac's holds 5 and 6, this machine's 5 and 6): the operation's milliseconds
+as the process's first operation and as its later ones, medians and ranges:
 
-| D38's row: what runs, and where the operation sits | studio1: the first operation, ms | its later ones | this machine: the first | its later ones |
+| D38's row: what runs, and where the operation sits | the second Mac: the first operation, ms | its later ones | this machine: the first | its later ones |
 |---|---:|---:|---:|---:|
 | the check's doit: the inline loop, then the operation at the doit's top level | 248.5 (228–277) | — | 174.5 (173–178) | — |
 | the operation once at the doit's top level | 261 (247–273) | — | 175.5 (175–178) | — |
@@ -4181,7 +4188,7 @@ process's first operation and as its later ones, medians and ranges:
 | a 1 s sleep, then three operations inside `collect:` | 293 (285–319) | 247.5 (241–261) | 241 (238–245) | 214 (211–226) |
 | three operations inside `collect:`, the stats' shape | 265.5 (234–278) | 239 (222–256) | 225.5 (224–226) | 211 (209–225) |
 
-| the control: what runs, and where the operation sits | studio1: the first operation, ms | its later ones | this machine: the first | its later ones |
+| the control: what runs, and where the operation sits | the second Mac: the first operation, ms | its later ones | this machine: the first | its later ones |
 |---|---:|---:|---:|---:|
 | the check's doit: the inline loop, then the operation at the doit's top level | 104 (102–108) | — | 96.5 (95–99) | — |
 | the inline loop, then three operations inside `(1 to: 3) collect:` | 104 (103–104) | 103.5 (103–105) | 96 (95–99) | 91.5 (90–95) |
@@ -4197,10 +4204,10 @@ an operation from inside `collect:` (2.40 against 2.10 core-seconds) with more i
 725 parks an operation against 500): the operation's own work, not the idle wait; what in the
 runtime makes it dearer there is not established.
 
-**On studio1 the place matters less** (inside `collect:` about 10 % slower; its stats there 11.0 to
-11.9 busy workers, 2.6 to 2.7 core-seconds an operation at the top level and 2.8 to 3.1 inside
-`collect:`) **and a process's first operation pays**: every shape's first operation takes 218 to
-319 ms, the later ones 202 to 261, the top level's later ones 220 ms (202–240) — the check, a
+**On the second Mac the place matters less** (inside `collect:` about 10 % slower; its stats there
+11.0 to 11.9 busy workers, 2.6 to 2.7 core-seconds an operation at the top level and 2.8 to 3.1
+inside `collect:`) **and a process's first operation pays**: every shape's first operation takes 218
+to 319 ms, the later ones 202 to 261, the top level's later ones 220 ms (202–240) — the check, a
 process's first operation at the top level, reads 228 to 277 ms there, and a top-level operation
 that is not a process's first would read about 4.9 to 5.3×. The control moves only after a 1 s
 sleep, on both machines (a first operation 119–142 ms against 90–109): a short idle second is paid
@@ -4211,14 +4218,14 @@ check's own shape.
 ### The switches' cost
 
 - **Every switch off** (A against `rel`, the same code but the new module): the operation within
-  the release binary's spread on both machines (studio1's D38 row 253 and 240 ms against 236 and
-  240, the control 104 and 103 against 102 and 105; this machine 176 and 174 against 176 and 175,
-  the control 95 and 95 against 97 and 97); studio1's inline loop 1 to 2 % slower in A than in
-  `rel` (1 075–1 091 against 1 061–1 077 ms; this machine 961–967 against 958–969), a code-layout
-  effect of the kind E.2 names: the branch's binary is 63 040 bytes larger.
-- **The stats alone** (S against A): the operation within A's spread on both machines (studio1 224
-  and 233 against 253 and 240 ms on 15 workers, 255 and 250 against 254 and 253 on 23 and 31; this
-  machine 176 and 175 against 176 and 174), the inline loop as A's: per quantum a
+  the release binary's spread on both machines (the second Mac's D38 row 253 and 240 ms against 236
+  and 240, the control 104 and 103 against 102 and 105; this machine 176 and 174 against 176 and
+  175, the control 95 and 95 against 97 and 97); the second Mac's inline loop 1 to 2 % slower in A
+  than in `rel` (1 075–1 091 against 1 061–1 077 ms; this machine 961–967 against 958–969), a
+  code-layout effect of the kind E.2 names: the branch's binary is 63 040 bytes larger.
+- **The stats alone** (S against A): the operation within A's spread on both machines (the second
+  Mac 224 and 233 against 253 and 240 ms on 15 workers, 255 and 250 against 254 and 253 on 23 and
+  31; this machine 176 and 175 against 176 and 174), the inline loop as A's: per quantum a
   `pthread_cpu_number_np` of about 1 ns and three or four counter updates, per idle wait up to five
   clock readings.
 
@@ -40537,13 +40544,13 @@ manytalk test --image <image> --parallel --seeds 1..100 <the soak's filters>   #
 CARGO_TARGET_DIR=<dir>/target-stats cargo build --release --features barrier-stats -p manytalk --manifest-path <dir>/src-9b2c121/Cargo.toml
 MANYTALK_BARRIER_STATS=<file> <dir>/target-stats/release/manytalk test --image <rel image> [--parallel] [--seeds 1..20 <the soak's filters>]
 python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
-# ManyTalk 0.1 on a second machine (slice WS-P1.5): on studio1, an Apple M3 Ultra, in
-# ~/dev/ManyTalk-release with CARGO_HOME and TMPDIR inside it; the clone from GitHub; every binary
+# ManyTalk 0.1 on a second machine (slice WS-P1.5): on the second Mac, an Apple M3 Ultra, in
+# <work dir> with CARGO_HOME and TMPDIR inside it; the clone from GitHub; every binary
 # a release build of a `git archive` of its commit (36770fa, 32e8193, b2dc524, e4b4bfb) in a target
-# directory of its own; one group per hold of studio1's measuring lock, every command from a quiet
-# reading of its own
-git clone git@github.com:bojingler/ManyTalk.git ~/dev/ManyTalk-release/ManyTalk
-MT_DEVTOOLS_PORT=9341 MT_MEASURING_LOCK=<studio1's lock> nohup scripts/release-gate.sh --seeds 1000 --with-benches
+# directory of its own; one group per hold of the second Mac's measuring lock, every command from
+# a quiet reading of its own
+git clone <repository URL> <work dir>/ManyTalk
+MT_DEVTOOLS_PORT=9341 MT_MEASURING_LOCK=<the second Mac's lock> nohup scripts/release-gate.sh --seeds 1000 --with-benches
 git -C <clone> archive --format=tar <c> | tar -xf - -C <dir>/src-<c>
 CARGO_TARGET_DIR=<dir>/target-<c> cargo build --release -p manytalk --manifest-path <dir>/src-<c>/Cargo.toml
 <family_costs> --runs 3 --only scaling --workers 1,2,4,8,15,23,31 --manytalk <rel> --image <rel image>
@@ -40555,9 +40562,10 @@ manytalk test --image <image> --parallel [--workers 15] --seeds 1..100 <the soak
 # b2dc524 alternating run by run, on 23 and 31 workers the release tree; at three environment sizes
 manytalk run --workers 15|23|31 [--speculation-window 16] --eval <G.5's doit>
 MANYTALK_BARRIER_STATS=<file> <dir>/target-stats/release/manytalk test --image <rel image> [--parallel | --workers 15] [--seeds 1..20 <the soak's filters>]
-# the browser legs from the release machine's Chrome, each throw-away server on studio1 through an
-# SSH tunnel: browser_legs.py's --manytalk a wrapper that picks a port P free on both ends and execs
-# ssh -o ExitOnForwardFailure=yes -L P:127.0.0.1:P studio1 'manytalk serve --image <gate image> --port P'
+# the browser legs from the release machine's Chrome, each throw-away server on the second Mac
+# through an SSH tunnel: browser_legs.py's --manytalk a wrapper that picks a port P free on both
+# ends and execs
+# ssh -o ExitOnForwardFailure=yes -L P:127.0.0.1:P <the second Mac> 'manytalk serve --image <gate image> --port P'
 MT_DEVTOOLS_PORT=9348 python3 tools/browser_legs.py --manytalk <the wrapper> --image <gate image> --out <dir> -- <flag>
 # the workers' idle wait, an A/B experiment (slice WS-A11.6): the slice's branch (09d483f) and main
 # 100b034, each a release build of a `git archive` in a target directory of its own on each machine,
@@ -40847,26 +40855,26 @@ the checks' doits were the scratch drivers' of pass 2, whose commands the lines 
   about every 25 minutes from 11:11 on and, with other bursts, marked twelve runs; each kind of run
   was repeated until it had a quiet one but the candidate's `soak` share, for which the candidate's
   section's quiet run stands.
-- **A second machine** (slice WS-P1.5): studio1, an Apple M3 Ultra under macOS 27.0, where the
-  release machine runs 27.2, its commands started from an ssh session under `nohup` with an
+- **A second machine** (slice WS-P1.5): the second Mac, an Apple M3 Ultra under macOS 27.0, where
+  the release machine runs 27.2, its commands started from an ssh session under `nohup` with an
   environment of its own; no table there compares builds across machines, only the two machines over
   one binary, so a difference between the machines' columns is the machine's and its environment's
   together, stack placement included (E.2's trap) — the checks were measured over three environment
-  sizes for that reason. macOS places the workers on cores it chooses, and studio1's 24 performance
-  cores sit in four clusters on two dies, so a run's placement varies more than on the release
-  machine (D38's row read 4.16 to 5.04× run by run on 15 workers); there is no pinning. Other users'
-  processes ran on studio1 throughout, the holds quieter than any on the release machine (0.4 to
-  3.0 %, 1.6 cores of 32 the 5 % limit).
+  sizes for that reason. macOS places the workers on cores it chooses, and the second Mac's 24
+  performance cores sit in four clusters on two dies, so a run's placement varies more than on the
+  release machine (D38's row read 4.16 to 5.04× run by run on 15 workers); there is no pinning.
+  Other users' processes ran on the second Mac throughout, the holds quieter than any on the release
+  machine (0.4 to 3.0 %, 1.6 cores of 32 the 5 % limit).
 - **The idle wait's experiment** (slice WS-A11.6): the arms are switches of one binary on the
   slice's branch, `rel` main's binary beside it. Which cores, cluster and die a run gets is macOS's
-  choice, run by run — studio1's D38 row on die 0 or on die 1 —, and so is the QoS class a command
-  starts with: an ssh session's threads at the default class, the slice's shell's host thread at
-  `QOS_CLASS_USER_INTERACTIVE`. The stats sample the CPU at each quantum's start and time the idle
-  waits — samples and totals, not a trace —, over the operation alone and apart from the timing
-  runs; the hand-off probe's pairs sat where macOS put them, a class counted only from the batches
-  whose two threads stayed put. This machine's holds met the administrator's video calls and macOS's
-  media analysis between quiet readings; every table's row comes from runs whose readings were below
-  5 %.
+  choice, run by run — the second Mac's D38 row on die 0 or on die 1 —, and so is the QoS class a
+  command starts with: an ssh session's threads at the default class, the slice's shell's host
+  thread at `QOS_CLASS_USER_INTERACTIVE`. The stats sample the CPU at each quantum's start and time
+  the idle waits — samples and totals, not a trace —, over the operation alone and apart from the
+  timing runs; the hand-off probe's pairs sat where macOS put them, a class counted only from the
+  batches whose two threads stayed put. This machine's holds met the administrator's video calls and
+  macOS's media analysis between quiet readings; every table's row comes from runs whose readings
+  were below 5 %.
 - **The M8.0 base's pass** (slice WS-P2.1): two days, eight holds shared with four slices measuring
   beside it, the first day's scratch directory lost to the machine's restart and its unkept rows
   measured again on the same trees built byte for byte. M8.0's binary runs G.5's inline loop 2 to
