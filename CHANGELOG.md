@@ -46,6 +46,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   that report the options in effect. `docs/development.md`'s command rows point to it, and
   `tools/cli_doc_check.py`, run by `scripts/check.sh`, fails when the page leaves out a command, an
   option, a variable or a feature the sources have, or keeps one they no longer have.
+- The browser's pane menus (the administrator, 2026-11-19; slice WS-E10.1): every list has a menu,
+  its ▾ button or its context menu, holding the tool bars' former buttons, an entry that does not
+  apply shown disabled; Find class (a dialog: prefix, capitals as `OC`, substring;
+  `code.findClass`), Class references (`code.references`), the classes' Flat/Hierarchy switch, and
+  New and Remove protocol (an empty one kept in the tab; `code.removeProtocol`); checked by
+  `tools/browser_check.py --menus`.
 
 ### Changed
 

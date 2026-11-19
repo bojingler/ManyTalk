@@ -2194,6 +2194,17 @@ methods' literal frames, a block's included; a selector the compiler inlines or 
 `sendSpecial` is named as such, since no literal records its sends. The browser's method menu pages
 both lists (100 rows a page).
 
+*The pane menus (slice WS-E10.1).* Every list of the browser has a menu; three `code.*` operations
+serve them, read in the session's own process and changing nothing but through the one writer.
+`code.findClass` walks the linked classes and reads their names in place, matching by prefix, by
+capitals and by substring. `code.references` walks the methods of the bound classes for the class's
+global binding (`Smalltalk bindingAt:`, the literal a method holds for a global), bracketed by the
+code-modification epoch as the senders' walk is; the selector index has no entry for bindings.
+`code.removeProtocol` checks every method first and then removes each through `code.removeMethod`'s
+path, one `PackageManager apply:` each, so a refusal leaves the protocol whole. An empty protocol
+exists only in the page (ADR-005: a protocol is its methods' categories, and Tonel stores none
+empty).
+
 *The Workers column and restricted Level 0 in the tools (ADR-022 J row 9, N.3; the administrator's
 decision D43; slice WS-E9.2).* Each worker publishes the pid it runs in a word of its own
 (`Scheduler.runs`, two relaxed stores per run in `run_quanta`, the parked object and steps only at a

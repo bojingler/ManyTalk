@@ -38,11 +38,31 @@
 // side, protocol and selector selected in the four lists —, and the list stays open, asked for
 // again after every method or class change, until Close.
 //
+// The pane menus (slice WS-E10.1; ADR-021 D): every list has a menu — its ▾ button in the column's
+// head (Package ▾, Class ▾, Protocol ▾, Method ▾) or its context menu (the right button on an item,
+// which selects it first; Shift+F10 or the context-menu key on the list) —, the WAI-ARIA menu button
+// as the method menu was: Up, Down, Home, End and a letter move, Enter or Space choose, Escape and a
+// click elsewhere close. An entry that does not apply to the selection is shown disabled
+// (menuEnabled). The tool bars' buttons moved into them: Package ▾ has Find class…, New package…,
+// Remove package… and Export as Tonel; Class ▾ Class references, New class…, Remove class… and
+// Export as Tonel; Protocol ▾ New protocol… and Remove protocol…; Method ▾ Implementors, Senders,
+// New method… and Remove method…. What changes the view stays in the column's head: the protocols'
+// Instance/Class side and the classes' Flat/Hierarchy switch, which shows the package's classes
+// indented under their superclasses, a superclass of another package greyed and not selectable
+// (classTree), kept with the selection. Find class… opens a dialog in the page (code.findClass:
+// prefix, capitals as OC for OrderedCollection, substring), and choosing a class selects its package
+// and class, keeping the side. Class references lists, in the list above the source pane, the methods
+// that name the class (code.references). New protocol… adds an empty protocol that this tab keeps in
+// its sessionStorage until a method is saved into it (a protocol exists through its methods'
+// categories, ADR-005, and Tonel stores none empty: mergeEmptyProtocols); Remove protocol… removes an
+// empty one at once and one with methods after a confirmation naming their count, the methods
+// removed with it (code.removeProtocol, every check before the first removal).
+//
 // The lists refresh on code.changed events — another tab's change; this tab's own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
 // text is never overwritten, only marked "changed elsewhere". Operations (docs/web-tools.md):
 //   code.packages     {}                                      → [{ name, classes }]
-//   code.classes      { package }                             → [{ name, superclass, kind, category, retired, version, identityHash? }]
+//   code.classes      { package }                             → [{ name, superclass, superclassPackage, kind, category, retired, version, identityHash? }]
 //   code.class        { name, identityHash? }                 → { definition, comment, retired, version, ... }
 //   code.protocols    { class, side, identityHash? }          → [{ name, selectors }]
 //   code.source       { class, side, selector, identityHash? } → { source, category, primitive, pragmas, epoch, generated }
@@ -61,13 +81,18 @@
 //   code.export       { name } | { package }                  → { tonel, files: [{ path, tonel }] }
 //   code.implementors { selector, from?, limit? }             → { selector, kind, note, total, from, limit,
 //   code.senders      { selector, from?, limit? }                 methods: [{ class, side, selector, package, protocol }] }
+//   code.references   { name, from?, limit? }                 → { name, total, from, limit, methods }
+//   code.findClass    { pattern, limit? }                     → { pattern, total, limit, classes: [{ name, package, match }] }
+//   code.removeProtocol { class, side, protocol, selectors? } → { protocol, removed, epoch }; errors stale { selectors }, refused
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
 // Request errors are shown in the pane; the lists reload when the connection (re)connects.
 //
 // The selection — package, class (a retired version by its identity hash), side, protocol and
 // method — is kept in the tab's sessionStorage (`manytalk.browser`) whenever it changes and
-// restored when the page loads, so a reload comes back to the method it showed (the owner's
-// decision D42, slice WS-E9.0); what no longer exists is left out as the lists reload.
+// restored when the page loads, so a reload comes back to the method it showed (the administrator's
+// decision D42, slice WS-E9.0); what no longer exists is left out as the lists reload. The classes'
+// Flat/Hierarchy choice is kept with it (hierarchy), the empty protocols beside it
+// (`manytalk.browser.protocols`).
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): the classes live
 // in style.css under .mt-browser-* and .mt-list*. No method of this class carries a DOM method
@@ -92,13 +117,34 @@ const PACKAGE_KINDS = ['packageDefined', 'packageRemoved'];
 const NEW_METHOD_TEMPLATE = 'selector\n\t"comment"\n\t^ self';
 const NEW_CLASS_NAME = 'MyClass';
 const NEW_CLASS_COMMENT = 'I am MyClass: say what I am for, what I hold and who uses me.';
-// An Implementors or Senders list's page and its largest request (ToolSession methodListLimit and
-// methodListLimitMaximum).
+// An Implementors, Senders or Class references list's page and its largest request (ToolSession
+// methodListLimit and methodListLimitMaximum).
 const REFERENCES_PAGE = 100;
 const REFERENCES_LIMIT = 1000;
-const REFERENCE_ENTRIES = [['Implementors', 'code.implementors'], ['Senders', 'code.senders']];
+// Find class's list (ToolSession findClassLimit) and the pause after a key before it asks.
+const FIND_LIMIT = 50;
+const FIND_DELAY_MS = 120;
+
+// The pane menus (slice WS-E10.1): each list's ▾ button and its entries, [label, action] or null for
+// a separator; menuEnabled says which apply to a selection.
+const MENU_BUTTONS = { packages: 'Package ▾', classes: 'Class ▾', protocols: 'Protocol ▾', selectors: 'Method ▾' };
+const MENU_ENTRIES = {
+  packages: [['Find class…', 'findClass'], null, ['New package…', 'newPackage'], ['Remove package…', 'removePackage'], null,
+    ['Export as Tonel', 'exportPackage']],
+  classes: [['Class references', 'classReferences'], null, ['New class…', 'newClass'], ['Remove class…', 'removeClass'], null,
+    ['Export as Tonel', 'exportClass']],
+  protocols: [['New protocol…', 'newProtocol'], ['Remove protocol…', 'removeProtocol']],
+  selectors: [['Implementors', 'implementors'], ['Senders', 'senders'], null, ['New method…', 'newMethod'], ['Remove method…', 'removeMethod']],
+};
+const MENU_TITLES = {
+  packages: 'The packages\' menu: Find class, New package, Remove package, Export as Tonel',
+  classes: 'The classes\' menu: Class references, New class, Remove class, Export as Tonel',
+  protocols: 'The protocols\' menu: New protocol, Remove protocol',
+  selectors: 'The selected method\'s menu: its implementors and its senders, New method, Remove method',
+};
 
 const SELECTION_KEY = 'manytalk.browser';
+const PROTOCOLS_KEY = 'manytalk.browser.protocols';
 const NO_SELECTION = { package: null, klass: null, side: 'instance', protocol: null, selector: null, classHash: null };
 
 /**
@@ -129,13 +175,55 @@ export function rememberedSelection() {
   return selection;
 }
 
-/** Keeps the selection in the tab's sessionStorage, so that a reload restores it. */
-function rememberSelection(selection) {
+/** Whether this tab's browser showed the classes as a hierarchy (slice WS-E10.1), kept with the selection. */
+export function rememberedHierarchy() {
   try {
-    sessionStorage.setItem(SELECTION_KEY, JSON.stringify(selection));
+    const kept = JSON.parse(sessionStorage.getItem(SELECTION_KEY) || 'null');
+    return kept !== null && typeof kept === 'object' && kept.hierarchy === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Keeps the selection — and the classes' Flat/Hierarchy choice — in the tab's sessionStorage, so that a reload restores it. */
+function rememberSelection(selection, hierarchy = false) {
+  try {
+    sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ ...selection, hierarchy }));
   } catch {
     // Storage unavailable: the selection lives for this page only.
   }
+}
+
+/** The empty protocols this tab keeps (slice WS-E10.1): a Map from protocolKey to protocol names. */
+function rememberedEmptyProtocols() {
+  const kept = new Map();
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(PROTOCOLS_KEY) || 'null');
+    if (stored !== null && typeof stored === 'object') {
+      for (const [key, names] of Object.entries(stored)) {
+        if (Array.isArray(names) && names.every((name) => typeof name === 'string')) {
+          kept.set(key, [...names]);
+        }
+      }
+    }
+  } catch {
+    // Nothing kept, or storage unavailable.
+  }
+  return kept;
+}
+
+/** Keeps the empty protocols in the tab's sessionStorage. */
+function rememberEmptyProtocols(protocols) {
+  try {
+    sessionStorage.setItem(PROTOCOLS_KEY, JSON.stringify(Object.fromEntries(protocols)));
+  } catch {
+    // Storage unavailable: they live for this page only.
+  }
+}
+
+/** The key of one side of a class among the empty protocols. */
+function protocolKey(klass, side) {
+  return `${klass} ${side}`;
 }
 
 /**
@@ -324,10 +412,124 @@ export function referenceLabel(row) {
  * tools/tests/test_browser_check.py.
  */
 export function referencesHeading(operation, answer, shown) {
-  const what = operation === 'code.senders' ? 'Senders' : 'Implementors';
   const total = Number.isInteger(answer.total) ? answer.total : shown;
   const count = shown >= total ? `${total} method${total === 1 ? '' : 's'}` : `${shown} of ${total} methods`;
+  if (operation === 'code.references') {
+    return `References to ${answer.name}  ·  ${count}`;
+  }
+  const what = operation === 'code.senders' ? 'Senders' : 'Implementors';
   return `${what} of #${answer.selector}  ·  ${count}`;
+}
+
+/**
+ * Whether a pane menu's entry (its action, MENU_ENTRIES) applies to the selection (slice WS-E10.1):
+ * `state` is { package, klass, classHash, protocol, selector, readOnly } — readOnly the method editor
+ * showing a derived method or a retired version's. Find class and New package always; what reads a
+ * class or a method (Export as Tonel, Class references, Implementors, Senders) the class bound to its
+ * name, or a selector, for which the reading menus serve a retired version's method too; what changes
+ * a class (New and Remove protocol, New method, Remove class) the class bound to its name — never a
+ * retired version —, and what changes a package a package of the registry, never (unpackaged). An
+ * entry that does not apply is shown disabled. Pure: mirrored and tested by
+ * tools/tests/test_browser_check.py.
+ */
+export function menuEnabled(action, state) {
+  const realPackage = state.package !== null && state.package !== UNPACKAGED;
+  const boundClass = state.klass !== null && (state.classHash ?? null) === null;
+  switch (action) {
+    case 'findClass':
+    case 'newPackage':
+      return true;
+    case 'removePackage':
+    case 'newClass':
+      return realPackage;
+    case 'exportPackage':
+      return state.package !== null;
+    case 'classReferences':
+    case 'removeClass':
+    case 'exportClass':
+    case 'newProtocol':
+    case 'newMethod':
+      return boundClass;
+    case 'removeProtocol':
+      return boundClass && state.protocol !== null;
+    case 'implementors':
+    case 'senders':
+      return state.selector !== null;
+    case 'removeMethod':
+      return boundClass && state.selector !== null && state.readOnly !== true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The classes pane's hierarchy (slice WS-E10.1): code.classes' entries (sorted by name) as rows
+ * { entry, name, depth, foreign, package } — each class indented under its superclass when the
+ * package has that class bound to its name, and the classes whose superclass is of another package
+ * under a row of that superclass (foreign, entry null, package its superclassPackage), not
+ * selectable, which places them; the superclasses in name order, a class without one first at depth
+ * 0, the subclasses in name order. A retired version is listed under its superclass and takes no
+ * subclass: the classes name their superclass by name, which finds the class bound to it. Pure:
+ * mirrored and tested by tools/tests/test_browser_check.py.
+ */
+export function classTree(entries) {
+  const bound = new Set(entries.filter((entry) => entry.retired !== true).map((entry) => entry.name));
+  const children = new Map();
+  const foreign = new Map();
+  for (const entry of entries) {
+    const parent = typeof entry.superclass === 'string' ? entry.superclass : null;
+    if (parent !== null && parent !== entry.name && bound.has(parent)) {
+      children.set(parent, [...(children.get(parent) ?? []), entry]);
+    } else {
+      const key = parent ?? '';
+      const group = foreign.get(key) ?? { package: entry.superclassPackage ?? null, entries: [] };
+      group.entries.push(entry);
+      foreign.set(key, group);
+    }
+  }
+  const rows = [];
+  const seen = new Set();
+  const visit = (entry, depth) => {
+    rows.push({ entry, name: entry.name, depth, foreign: false, package: null });
+    if (entry.retired === true || seen.has(entry.name)) {
+      return;
+    }
+    seen.add(entry.name);
+    for (const child of children.get(entry.name) ?? []) {
+      visit(child, depth + 1);
+    }
+  };
+  for (const key of [...foreign.keys()].sort()) {
+    const group = foreign.get(key);
+    if (key !== '') {
+      rows.push({ entry: null, name: key, depth: 0, foreign: true, package: group.package });
+    }
+    for (const entry of group.entries) {
+      visit(entry, key === '' ? 0 : 1);
+    }
+  }
+  return rows;
+}
+
+/**
+ * The protocols list of one side of a class with the empty protocols this tab keeps (slice
+ * WS-E10.1; ADR-005: a protocol exists through its methods' categories, and Tonel stores none
+ * empty): code.protocols' entries as they come, each name of `empty` not among them inserted where
+ * its name sorts (code-point order, as the image sorts), as { name, selectors: [], empty: true }.
+ * Pure: mirrored and tested by tools/tests/test_browser_check.py.
+ */
+export function mergeEmptyProtocols(protocols, empty) {
+  const merged = [...protocols];
+  const names = new Set(protocols.map((entry) => entry.name));
+  for (const name of [...empty].sort()) {
+    if (names.has(name)) {
+      continue;
+    }
+    const at = merged.findIndex((entry) => entry.name > name);
+    merged.splice(at === -1 ? merged.length : at, 0, { name, selectors: [], empty: true });
+    names.add(name);
+  }
+  return merged;
 }
 
 /** The offset of (line, column) in `source`, for selecting a compile error in a textarea. */
@@ -357,7 +559,6 @@ function sideArgs(klass, side, classHash, extra = {}) {
 
 class MtBrowser extends HTMLElement {
   #lists = {};
-  #tools = {};
   #sideButtons = [];
   #heading = null;
   #text = null;
@@ -386,9 +587,28 @@ class MtBrowser extends HTMLElement {
   #exportPane = null;
   #exportFiles = null;
   #exportText = null;
-  #methodMenu = null;
-  #methodMenuOpener = null;
+  #menus = {};
+  #openMenuName = null;
+  #menuOpener = null;
   #closeMenuOnPointer = null;
+  #viewButtons = [];
+  #hierarchy = rememberedHierarchy();
+  #classEntries = [];
+  #protocolEntries = [];
+  #emptyProtocols = rememberedEmptyProtocols();
+  #dialog = null;
+  #dialogTitle = null;
+  #dialogHint = null;
+  #dialogInput = null;
+  #dialogList = null;
+  #dialogStatus = null;
+  #dialogAccept = null;
+  #dialogMode = null;
+  #dialogRows = [];
+  #dialogActive = -1;
+  #dialogGeneration = 0;
+  #dialogTimer = null;
+  #dialogSearch = null;
   #referencesPane = null;
   #referencesHeading = null;
   #referencesNote = null;
@@ -470,6 +690,36 @@ class MtBrowser extends HTMLElement {
     return this.#classification === null ? null : { ...this.#classification };
   }
 
+  /** Whether the classes pane shows the hierarchy (true) or the flat list (slice WS-E10.1). */
+  get hierarchy() {
+    return this.#hierarchy;
+  }
+
+  /** The empty protocols this tab keeps for the selected class and side (slice WS-E10.1). */
+  get emptyProtocols() {
+    const { klass, side, classHash } = this.#selection;
+    return klass === null || classHash !== null ? [] : [...(this.#emptyProtocols.get(protocolKey(klass, side)) ?? [])];
+  }
+
+  /** The open pane menu: { pane, entries: [{ label, action, enabled }] }, or null (slice WS-E10.1). */
+  get openMenu() {
+    if (this.#openMenuName === null) {
+      return null;
+    }
+    const items = [...this.#menus[this.#openMenuName].menu.querySelectorAll('[role="menuitem"]')];
+    return { pane: this.#openMenuName, entries: items.map((item) => ({
+      label: item.textContent, action: item.dataset.action, enabled: item.getAttribute('aria-disabled') !== 'true' })) };
+  }
+
+  /** The dialog of Find class… or New protocol…: { mode, open, value, rows, active, status }, or null when it is closed. */
+  get dialog() {
+    if (this.#dialog === null || !this.#dialog.open) {
+      return null;
+    }
+    return { mode: this.#dialogMode, open: true, value: this.#dialogInput.value, rows: this.#dialogRows.map((row) => ({ ...row })),
+      active: this.#dialogActive, status: this.#dialogStatus.textContent };
+  }
+
   /** Reloads the package list and re-applies the current selection as far as it still exists. */
   async refresh() {
     const generation = ++this.#generation;
@@ -502,6 +752,7 @@ class MtBrowser extends HTMLElement {
   async selectPackage(name, restore = null) {
     this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
     this.#classInfo = null;
+    this.#protocolEntries = [];
     this.#markSelected('packages', name);
     this.#fillList('classes', [], null);
     this.#fillList('protocols', [], null);
@@ -533,6 +784,7 @@ class MtBrowser extends HTMLElement {
   /** Selects a class — the one bound to the name, or the retired version `classHash` names — and shows it with the protocols of the side. */
   async selectClass(name, restore = null, classHash = null) {
     this.#selection = { ...this.#selection, klass: name, protocol: null, selector: null, classHash };
+    this.#protocolEntries = [];
     this.#markSelected('classes', classKey(name, classHash));
     this.#fillList('protocols', [], null);
     this.#fillList('selectors', [], null);
@@ -548,11 +800,11 @@ class MtBrowser extends HTMLElement {
       }
       this.#classInfo = info;
       this.#showClass(info);
-      this.#fillProtocols(protocols);
+      const shown = this.#fillProtocols(protocols);
       this.#setStatus('', 'idle');
-      if (restore && protocols.some((entry) => entry.name === restore.protocol)) {
+      if (restore && shown.some((entry) => entry.name === restore.protocol)) {
         this.selectProtocol(restore.protocol);
-        const protocol = protocols.find((entry) => entry.name === restore.protocol);
+        const protocol = shown.find((entry) => entry.name === restore.protocol);
         if (restore.selector && protocol.selectors.includes(restore.selector)) {
           await this.selectSelector(restore.selector);
         }
@@ -569,6 +821,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     this.#selection = { ...this.#selection, side, protocol: null, selector: null };
+    this.#protocolEntries = [];
     for (const button of this.#sideButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.side === side));
     }
@@ -1041,35 +1294,43 @@ class MtBrowser extends HTMLElement {
     selectView('inspector');
   }
 
-  /** The open Implementors or Senders list: { operation, selector, kind, note, total, rows, selected }, or null. */
+  /** The open Implementors, Senders or Class references list: { operation, selector, name, kind, note, total, rows, selected }, or null. */
   get references() {
     const shown = this.#references;
     return shown === null ? null : {
-      operation: shown.operation, selector: shown.selector, kind: shown.answer.kind ?? null, note: shown.answer.note ?? null,
+      operation: shown.operation, selector: shown.selector, name: shown.name, kind: shown.answer.kind ?? null, note: shown.answer.note ?? null,
       total: shown.answer.total, rows: shown.rows.map((row) => ({ ...row })), selected: shown.selected,
     };
   }
 
   /**
    * The method menu's Implementors (`code.implementors`) or Senders (`code.senders`) of the
-   * selected method's selector (ADR-022 J row 7, slice WS-E9.1): the first page of the answer in
-   * the list above the source pane, which stays open while its methods are browsed; a selector the
-   * compiler inlines or sends by sendSpecial gets the answer's note.
+   * selected method's selector (ADR-022 J row 7, slice WS-E9.1), or the class menu's Class
+   * references (`code.references`) of the selected class (slice WS-E10.1) — the class's whichever
+   * side is shown: the first page of the answer in the list above the source pane, which stays
+   * open while its methods are browsed; a selector the compiler inlines or sends by sendSpecial
+   * gets the answer's note.
    */
   async openReferences(operation) {
-    const selector = this.#selection.selector;
-    if (selector === null) {
+    const classReferences = operation === 'code.references';
+    const subject = classReferences ? this.#selection.klass : this.#selection.selector;
+    if (subject === null || (classReferences && this.#selection.classHash !== null)) {
       return;
     }
-    const what = operation === 'code.senders' ? 'senders' : 'implementors';
-    this.#setStatus(`Looking for the ${what} of #${selector}`, 'busy');
+    const args = classReferences ? { name: subject } : { selector: subject };
+    const what = { 'code.senders': `the senders of #${subject}`, 'code.references': `the references to ${subject}` }[operation]
+      ?? `the implementors of #${subject}`;
+    this.#setStatus(`Looking for ${what}`, 'busy');
     const generation = ++this.#referencesGeneration;
     try {
-      const answer = await client.request(operation, { selector });
+      const answer = await client.request(operation, args);
       if (generation !== this.#referencesGeneration) {
         return;
       }
-      this.#references = { operation, selector, answer, rows: [...answer.methods], selected: null };
+      this.#references = {
+        operation, args, selector: classReferences ? null : subject, name: classReferences ? subject : null,
+        answer, rows: [...answer.methods], selected: null,
+      };
       this.#showReferences();
       this.#setStatus(referencesHeading(operation, answer, answer.methods.length), 'idle');
     } catch (error) {
@@ -1085,7 +1346,7 @@ class MtBrowser extends HTMLElement {
     }
     const generation = ++this.#referencesGeneration;
     try {
-      const answer = await client.request(shown.operation, { selector: shown.selector, from: shown.rows.length + 1 });
+      const answer = await client.request(shown.operation, { ...shown.args, from: shown.rows.length + 1 });
       if (generation !== this.#referencesGeneration || this.#references !== shown) {
         return;
       }
@@ -1097,7 +1358,7 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** Closes the Implementors or Senders list. */
+  /** Closes the Implementors, Senders or Class references list. */
   closeReferences() {
     this.#referencesGeneration += 1;
     this.#references = null;
@@ -1123,6 +1384,121 @@ class MtBrowser extends HTMLElement {
       button.setAttribute('aria-pressed', String(button.dataset.side === side));
     }
     await this.selectPackage(row.package, { package: row.package, klass: row.class, side, protocol: row.protocol, selector: row.selector, classHash: null });
+  }
+
+  /**
+   * Find class… (slice WS-E10.1): the dialog in the page that matches class names as one types
+   * (code.findClass: case-insensitive, by prefix, by capitals — OC for OrderedCollection — and by
+   * substring), each listed with its package; choosing one browses it (browseClass).
+   */
+  findClass() {
+    this.#openDialog('find');
+  }
+
+  /** Selects the class `name` of the package `pkg` — the package first, then the class —, keeping the side; the classes list gets the focus. */
+  async browseClass(name, pkg) {
+    const side = this.#selection.side;
+    await this.selectPackage(pkg, { package: pkg, klass: name, side, protocol: null, selector: null, classHash: null });
+    if (this.#selection.klass === name) {
+      this.#lists.classes.focus();
+    }
+  }
+
+  /** New protocol… (slice WS-E10.1): the dialog that asks for the name of an empty protocol of the selected class and side (addProtocol). */
+  newProtocol() {
+    const { klass, classHash } = this.#selection;
+    if (klass === null || classHash !== null) {
+      return;
+    }
+    this.#openDialog('protocol');
+  }
+
+  /**
+   * Adds the empty protocol `name` to the selected class and side and selects it: the tab keeps it
+   * (sessionStorage) until a method is saved into it — a protocol exists through its methods'
+   * categories (ADR-005) and Tonel stores no empty protocol —, and New method… opens a template in
+   * it. A name the side already has selects that protocol. Answers whether a protocol is selected.
+   */
+  addProtocol(name) {
+    const { klass, side, classHash } = this.#selection;
+    const wanted = String(name ?? '').trim();
+    if (klass === null || classHash !== null) {
+      return false;
+    }
+    if (!wanted) {
+      this.#setStatus('A protocol needs a name.', 'error');
+      return false;
+    }
+    const exists = [...this.#lists.protocols.children].some((item) => item.dataset.value === wanted);
+    if (!exists) {
+      const key = protocolKey(klass, side);
+      this.#keepEmptyProtocols(key, [...(this.#emptyProtocols.get(key) ?? []), wanted]);
+      this.#fillProtocols(this.#protocolEntries);
+    }
+    this.selectProtocol(wanted);
+    const where = `${klass}${side === 'class' ? ' class' : ''}`;
+    this.#setStatus(exists
+      ? `${where} has the protocol ${wanted} already: selected.`
+      : `New protocol ${wanted} of ${where}: this tab keeps it until a method is saved into it — New method… opens one there.`, 'idle');
+    return true;
+  }
+
+  /**
+   * Remove protocol… (slice WS-E10.1): an empty protocol this tab keeps goes at once; a protocol with
+   * methods goes after a confirmation naming how many, its methods removed from the image with it
+   * (code.removeProtocol, each through code.removeMethod's path; every check before the first
+   * removal, so that a refusal — a stale count, the generated method of a class header, a retired
+   * version — leaves every method in place and reaches the status line).
+   */
+  async removeSelectedProtocol() {
+    const { klass, side, protocol, classHash } = this.#selection;
+    if (klass === null || protocol === null || classHash !== null) {
+      return;
+    }
+    const item = this.#lists.protocols.querySelector(`[data-value="${cssEscape(protocol)}"]`);
+    if (!item) {
+      return;
+    }
+    const where = `${klass}${side === 'class' ? ' class' : ''}`;
+    if (item.dataset.empty === 'true') {
+      const key = protocolKey(klass, side);
+      this.#keepEmptyProtocols(key, (this.#emptyProtocols.get(key) ?? []).filter((name) => name !== protocol));
+      this.#selection = { ...this.#selection, protocol: null, selector: null };
+      this.#fillProtocols(this.#protocolEntries);
+      this.#fillList('selectors', [], null);
+      this.#returnToClass();
+      this.#updateTools();
+      this.#setStatus(`Removed the empty protocol ${protocol} of ${where}.`, 'result');
+      return;
+    }
+    const selectors = JSON.parse(item.dataset.selectors);
+    const count = `${selectors.length} method${selectors.length === 1 ? '' : 's'}`;
+    if (!window.confirm(`Remove the protocol ${protocol} of ${where} and its ${count} from the image?`)) {
+      return;
+    }
+    this.#setStatus(`Removing the protocol ${protocol} of ${where}`, 'busy');
+    try {
+      const result = await client.request('code.removeProtocol', { class: klass, side, protocol, selectors });
+      const removed = Array.isArray(result.removed) ? result.removed : [];
+      for (const selector of removed) {
+        this.#ownChanges.add(changeKey(klass, side, selector));
+      }
+      this.#selection = { ...this.#selection, protocol: null, selector: null };
+      await this.#reloadProtocols(null, null);
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      this.#setStatus(`Removed the protocol ${protocol} of ${where} and its ${removed.length} method${removed.length === 1 ? '' : 's'} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
+    } catch (error) {
+      const details = error && error.details ? error.details : {};
+      if (error && error.tag === 'stale' && Array.isArray(details.selectors)) {
+        await this.#reloadProtocols(protocol, null);
+        this.#setStatus(`Not removed: the protocol ${protocol} holds ${details.selectors.length} method${details.selectors.length === 1 ? '' : 's'} now — another change came between; Remove protocol… asks again. [stale]`, 'error');
+        return;
+      }
+      if (Array.isArray(details.removed) && details.removed.length > 0) {
+        await this.#reloadProtocols(protocol, null);
+      }
+      this.#setStatus(refusalText('Not removed', error), 'error');
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1201,7 +1577,7 @@ class MtBrowser extends HTMLElement {
           return;
         }
         const generation = ++this.#referencesGeneration;
-        const args = { selector: shown.selector };
+        const args = { ...shown.args };
         if (shown.rows.length > REFERENCES_PAGE) {
           args.limit = Math.min(shown.rows.length, REFERENCES_LIMIT);
         }
@@ -1299,54 +1675,80 @@ class MtBrowser extends HTMLElement {
   }
 
   /**
-   * Opens the method menu (Implementors, Senders; the WAI-ARIA menu button) under its button, or
-   * at (x, y) in the selectors column for a selector's context menu, and puts the focus on its
-   * first entry. A pointer down elsewhere, Escape and Tab close it.
+   * Opens the pane menu of `pane` (slice WS-E10.1; the WAI-ARIA menu button, as the method menu of
+   * slice WS-E9.1 was) under its ▾ button, or at (x, y) in the pane's column for a context menu, its
+   * entries enabled as menuEnabled says, and puts the focus on its first entry (its last with
+   * `last`). A pointer down elsewhere, Escape and Tab close it; one menu is open at a time.
    */
-  #openMethodMenu(opener, x = null, y = null) {
-    if (this.#selection.selector === null) {
-      return;
-    }
-    const column = this.#methodMenu.parentElement;
-    const area = column.getBoundingClientRect();
+  #openMenu(pane, opener, x = null, y = null, last = false) {
+    this.#closeMenu(false);
+    const { menu, button } = this.#menus[pane];
+    this.#refreshMenu(pane);
+    const area = menu.parentElement.getBoundingClientRect();
     if (x === null) {
-      const anchor = this.#tools.methodMenu.getBoundingClientRect();
+      const anchor = button.getBoundingClientRect();
       x = anchor.left - area.left;
       y = anchor.bottom - area.top + 2;
     }
-    this.#methodMenu.hidden = false;
-    const width = this.#methodMenu.offsetWidth;
-    this.#methodMenu.style.setProperty('--mt-browser-menu-x', `${Math.max(0, Math.min(x, area.width - width - 4))}px`);
-    this.#methodMenu.style.setProperty('--mt-browser-menu-y', `${Math.max(0, y)}px`);
-    this.#tools.methodMenu.setAttribute('aria-expanded', 'true');
-    this.#methodMenuOpener = opener;
+    menu.hidden = false;
+    const width = menu.offsetWidth;
+    menu.style.setProperty('--mt-browser-menu-x', `${Math.max(0, Math.min(x, area.width - width - 4))}px`);
+    menu.style.setProperty('--mt-browser-menu-y', `${Math.max(0, y)}px`);
+    button.setAttribute('aria-expanded', 'true');
+    this.#openMenuName = pane;
+    this.#menuOpener = opener;
     this.#closeMenuOnPointer = (event) => {
-      if (!this.#methodMenu.contains(event.target) && event.target !== this.#tools.methodMenu) {
-        this.#closeMethodMenu(false);
+      if (!menu.contains(event.target) && !button.contains(event.target)) {
+        this.#closeMenu(false);
       }
     };
     document.addEventListener('pointerdown', this.#closeMenuOnPointer, true);
-    this.#methodMenu.querySelector('[role="menuitem"]').focus();
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    items[last ? items.length - 1 : 0].focus();
   }
 
-  /** Closes the method menu; `refocus` puts the focus back where the menu was opened from. */
-  #closeMethodMenu(refocus) {
-    if (this.#methodMenu.hidden) {
+  /** Opens the pane's menu at its selected item (or the top of its list): Shift+F10, the context-menu key. */
+  #openMenuAtSelection(pane) {
+    const list = this.#lists[pane];
+    const area = this.#menus[pane].menu.parentElement.getBoundingClientRect();
+    const selected = list.querySelector('.mt-list-item[aria-selected="true"]');
+    const box = (selected ?? list).getBoundingClientRect();
+    this.#openMenu(pane, list, box.left + 16 - area.left, (selected ? box.bottom : box.top + 8) - area.top);
+  }
+
+  /** Closes the open pane menu; `refocus` puts the focus back where the menu was opened from. */
+  #closeMenu(refocus) {
+    const pane = this.#openMenuName;
+    if (pane === null) {
       return;
     }
-    this.#methodMenu.hidden = true;
-    this.#tools.methodMenu.setAttribute('aria-expanded', 'false');
+    const { menu, button } = this.#menus[pane];
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', this.#closeMenuOnPointer, true);
     this.#closeMenuOnPointer = null;
-    if (refocus && this.#methodMenuOpener) {
-      this.#methodMenuOpener.focus();
+    this.#openMenuName = null;
+    if (refocus && this.#menuOpener) {
+      this.#menuOpener.focus();
     }
-    this.#methodMenuOpener = null;
+    this.#menuOpener = null;
   }
 
-  /** The menu's keys: Up and Down move between its entries, Home and End to either, Enter and Space choose, Escape closes, Tab closes and moves on. */
-  #onMethodMenuKeyDown(event) {
-    const items = [...this.#methodMenu.querySelectorAll('[role="menuitem"]')];
+  /** The pane's entries enabled or disabled (aria-disabled) for the selection, as menuEnabled says. */
+  #refreshMenu(pane) {
+    const state = { ...this.#selection, readOnly: this.#editing !== null && this.#editing.readOnly };
+    for (const item of this.#menus[pane].menu.querySelectorAll('[role="menuitem"]')) {
+      item.setAttribute('aria-disabled', String(!menuEnabled(item.dataset.action, state)));
+    }
+  }
+
+  /**
+   * A menu's keys: Up and Down move between its entries (a disabled one is reached and not chosen),
+   * Home and End to either end, a letter to the next entry it begins, Enter and Space choose, Escape
+   * closes, Tab closes and moves on.
+   */
+  #onMenuKeyDown(pane, event) {
+    const items = [...this.#menus[pane].menu.querySelectorAll('[role="menuitem"]')];
     const current = items.indexOf(document.activeElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -1362,43 +1764,75 @@ class MtBrowser extends HTMLElement {
       }
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      this.#closeMethodMenu(true);
+      this.#closeMenu(true);
     } else if (event.key === 'Tab') {
-      this.#closeMethodMenu(false);
+      this.#closeMenu(false);
+    } else if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const letter = event.key.toLowerCase();
+      const order = [...items.slice(current + 1), ...items.slice(0, current + 1)];
+      const next = order.find((item) => item.textContent.toLowerCase().startsWith(letter));
+      if (next) {
+        event.preventDefault();
+        next.focus();
+      }
     }
   }
 
   /**
-   * A selector's context menu: the right button on a selector selects it and opens the method
-   * menu at the pointer; Shift+F10 or the context-menu key on the list opens it at the selected
-   * selector.
+   * A list's context menu: the right button on an item selects it (a greyed superclass of another
+   * package is not selected) and opens the pane's menu at the pointer; on the list itself — Shift+F10
+   * or the context-menu key where the browser makes a contextmenu event of them, or the right button
+   * below the items — at the selected item.
    */
-  #onSelectorContextMenu(event) {
-    const list = this.#lists.selectors;
-    const area = this.#methodMenu.parentElement.getBoundingClientRect();
+  #onListContextMenu(pane, event) {
+    const list = this.#lists[pane];
+    const area = this.#menus[pane].menu.parentElement.getBoundingClientRect();
+    event.preventDefault();
     const item = event.target.closest('.mt-list-item');
+    const pointer = event.clientX !== 0 || event.clientY !== 0;
     if (item && list.contains(item)) {
-      event.preventDefault();
-      if (item.dataset.value !== this.#selection.selector) {
-        this.selectSelector(item.dataset.value);
+      if (item.getAttribute('aria-selected') !== 'true' && item.getAttribute('aria-disabled') !== 'true') {
+        this.#activate(pane, item);
       }
       const box = item.getBoundingClientRect();
-      const pointer = event.clientX !== 0 || event.clientY !== 0;
-      this.#openMethodMenu(list, (pointer ? event.clientX : box.left + 16) - area.left, (pointer ? event.clientY : box.bottom) - area.top);
+      this.#openMenu(pane, list, (pointer ? event.clientX : box.left + 16) - area.left, (pointer ? event.clientY : box.bottom) - area.top);
       return;
     }
-    const selected = list.querySelector('.mt-list-item[aria-selected="true"]');
-    if (event.target === list && selected) {
-      event.preventDefault();
-      const box = selected.getBoundingClientRect();
-      this.#openMethodMenu(list, box.left + 16 - area.left, box.bottom - area.top);
+    if (pointer) {
+      this.#openMenu(pane, list, event.clientX - area.left, event.clientY - area.top);
+    } else {
+      this.#openMenuAtSelection(pane);
     }
   }
 
-  /** A method menu entry chosen: the menu closed, the focus back where it was opened from, the list asked for. */
+  /** A menu entry chosen: a disabled one does nothing; otherwise the menu closes, the focus goes back where it was opened from, and the entry's action runs. */
   #chooseMenuEntry(item) {
-    this.#closeMethodMenu(true);
-    this.openReferences(item.dataset.operation);
+    if (item.getAttribute('aria-disabled') === 'true') {
+      return;
+    }
+    this.#closeMenu(true);
+    this.#runMenuAction(item.dataset.action);
+  }
+
+  /** What a pane menu's entry does (MENU_ENTRIES). */
+  #runMenuAction(action) {
+    switch (action) {
+      case 'findClass': return this.findClass();
+      case 'newPackage': return this.newPackage();
+      case 'removePackage': return this.removeSelectedPackage();
+      case 'exportPackage': return this.exportSelected('package');
+      case 'classReferences': return this.openReferences('code.references');
+      case 'newClass': return this.newClass();
+      case 'removeClass': return this.removeSelectedClass();
+      case 'exportClass': return this.exportSelected('class');
+      case 'newProtocol': return this.newProtocol();
+      case 'removeProtocol': return this.removeSelectedProtocol();
+      case 'implementors': return this.openReferences('code.implementors');
+      case 'senders': return this.openReferences('code.senders');
+      case 'newMethod': return this.newMethod();
+      case 'removeMethod': return this.removeMethod();
+      default: return undefined;
+    }
   }
 
   /** The shown class was removed in another tab: a pane with unsaved text keeps it — Save then defines the class anew —, any other pane is cleared. */
@@ -1507,8 +1941,8 @@ class MtBrowser extends HTMLElement {
       } else if (selector === null) {
         selector = this.#selection.selector;
       }
-      this.#fillProtocols(protocols);
-      const found = protocols.find((entry) => entry.name === protocol);
+      const shown = this.#fillProtocols(protocols);
+      const found = shown.find((entry) => entry.name === protocol);
       if (found) {
         this.#selection = { ...this.#selection, protocol, selector: null };
         this.#markSelected('protocols', protocol);
@@ -1541,9 +1975,9 @@ class MtBrowser extends HTMLElement {
     if (this.#selection.klass !== klass || this.#selection.side !== side) {
       return;
     }
-    this.#fillProtocols(protocols);
-    const protocol = protocols.find((entry) => entry.selectors.includes(selector))?.name ?? category;
-    if (protocols.some((entry) => entry.name === protocol)) {
+    const shown = this.#fillProtocols(protocols);
+    const protocol = shown.find((entry) => entry.selectors.includes(selector))?.name ?? category;
+    if (shown.some((entry) => entry.name === protocol)) {
       this.selectProtocol(protocol);
     }
     const status = { text: this.#status.textContent, kind: this.#status.dataset.kind };
@@ -1669,27 +2103,79 @@ class MtBrowser extends HTMLElement {
     })), selected);
   }
 
+  /** Fills the classes list from code.classes' entries: flat, or as the hierarchy (classTree) with a superclass of another package greyed. */
   #fillClasses(classes) {
-    this.#fillList('classes', classes.map((entry) => ({
+    this.#classEntries = classes;
+    const item = (entry, depth = 0) => ({
       value: this.#keyOf(entry),
       label: entry.name,
       detail: classDetail(entry),
+      depth,
       title: entry.retired
         ? `${entry.name} version ${entry.version ?? 1}, retired: its name no longer finds it — a new version or a removal unbound it (§28.6.6)`
         : entry.superclass ? `${entry.name} inherits from ${entry.superclass}` : entry.name,
       data: entry.retired
         ? { name: entry.name, retired: 'true', version: String(entry.version ?? 1), classHash: String(entry.identityHash) }
         : { name: entry.name, retired: 'false', version: String(entry.version ?? 1) },
-    })), classKey(this.#selection.klass, this.#selection.classHash));
+    });
+    const items = !this.#hierarchy ? classes.map((entry) => item(entry)) : classTree(classes).map((row) => (row.foreign
+      ? {
+        value: `superclass:${row.name}`, label: row.name, detail: row.package ?? '', depth: 0, disabled: true,
+        title: `${row.name}${row.package ? ` (${row.package})` : ''}: a superclass of another package, shown to place its subclasses — browse it in its own package`,
+        data: { foreign: 'true' },
+      }
+      : item(row.entry, row.depth)));
+    this.#fillList('classes', items, classKey(this.#selection.klass, this.#selection.classHash));
+    this.#lists.classes.dataset.view = this.#hierarchy ? 'hierarchy' : 'flat';
   }
 
+  /** Shows the classes flat (false) or as the hierarchy (true), keeping the selection; the choice is kept for a reload. */
+  showHierarchy(hierarchy) {
+    this.#hierarchy = hierarchy === true;
+    for (const button of this.#viewButtons) {
+      button.setAttribute('aria-pressed', String((button.dataset.view === 'hierarchy') === this.#hierarchy));
+    }
+    this.#fillClasses(this.#classEntries);
+    this.#markSelected('classes', this.#selection.klass === null ? null : classKey(this.#selection.klass, this.#selection.classHash));
+    this.#updateTools();
+  }
+
+  /**
+   * Fills the protocols list from code.protocols' answer for the selected class and side, with the
+   * empty protocols this tab keeps for them (mergeEmptyProtocols) — those a method was saved into
+   * since are real now and dropped from what the tab keeps —; answers the list shown.
+   */
   #fillProtocols(protocols) {
-    this.#fillList('protocols', protocols.map((entry) => ({
+    this.#protocolEntries = protocols;
+    const { klass, side, classHash } = this.#selection;
+    let shown = protocols;
+    if (klass !== null && classHash === null) {
+      const key = protocolKey(klass, side);
+      const kept = this.#emptyProtocols.get(key) ?? [];
+      const still = kept.filter((name) => !protocols.some((entry) => entry.name === name));
+      if (still.length !== kept.length) {
+        this.#keepEmptyProtocols(key, still);
+      }
+      shown = mergeEmptyProtocols(protocols, still);
+    }
+    this.#fillList('protocols', shown.map((entry) => ({
       value: entry.name,
       label: entry.name,
       detail: String(entry.selectors.length),
-      data: { selectors: JSON.stringify(entry.selectors) },
+      title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods' categories, ADR-005)` : undefined,
+      data: entry.empty ? { selectors: '[]', empty: 'true' } : { selectors: JSON.stringify(entry.selectors) },
     })), this.#selection.protocol);
+    return shown;
+  }
+
+  /** Sets the empty protocols kept for one side of a class (none: the key goes) and keeps them in sessionStorage. */
+  #keepEmptyProtocols(key, names) {
+    if (names.length === 0) {
+      this.#emptyProtocols.delete(key);
+    } else {
+      this.#emptyProtocols.set(key, [...names]);
+    }
+    rememberEmptyProtocols(this.#emptyProtocols);
   }
 
   /** The class shown again after a protocol or side change — unless the class pane already shows it, whose unsaved text stays. */
@@ -1896,28 +2382,21 @@ class MtBrowser extends HTMLElement {
     this.#status.dataset.kind = kind;
   }
 
-  /** Enables the tool-bar buttons the selection allows. */
+  /** Keeps the selection (and the classes' view) for a reload, and every menu's entries enabled as the selection allows (menuEnabled). */
   #updateTools() {
-    rememberSelection(this.#selection);
-    const { package: pkg, klass, selector, classHash } = this.#selection;
-    const realPackage = pkg !== null && pkg !== UNPACKAGED;
-    const boundClass = klass !== null && classHash === null;
-    this.#tools.newPackage.disabled = false;
-    this.#tools.removePackage.disabled = !realPackage;
-    this.#tools.exportPackage.disabled = pkg === null;
-    this.#tools.newClass.disabled = !realPackage;
-    this.#tools.removeClass.disabled = !boundClass;
-    this.#tools.exportClass.disabled = !boundClass;
-    this.#tools.newMethod.disabled = !boundClass;
-    this.#tools.removeMethod.disabled = !boundClass || selector === null || (this.#editing !== null && this.#editing.readOnly);
-    // The method menu reads, so it serves a retired version's or a derived method as well.
-    this.#tools.methodMenu.disabled = selector === null;
-    if (selector === null) {
-      this.#closeMethodMenu(false);
+    rememberSelection(this.#selection, this.#hierarchy);
+    for (const pane of Object.keys(this.#menus)) {
+      if (this.#menus[pane].menu !== null) {
+        this.#refreshMenu(pane);
+      }
     }
   }
 
-  /** Replaces the items of a list; each item is { value, label, detail?, title?, data? }. */
+  /**
+   * Replaces the items of a list; each item is { value, label, detail?, title?, data?, depth?,
+   * disabled? } — depth indents it (the classes' hierarchy), disabled shows it greyed and not
+   * selectable (a superclass of another package there).
+   */
   #fillList(name, items, selected) {
     const list = this.#lists[name];
     list.replaceChildren();
@@ -1926,10 +2405,17 @@ class MtBrowser extends HTMLElement {
       li.className = 'mt-list-item';
       li.setAttribute('role', 'option');
       li.dataset.value = item.value;
-      li.setAttribute('aria-selected', String(item.value === selected));
+      li.setAttribute('aria-selected', String(item.value === selected && item.disabled !== true));
       li.tabIndex = -1;
       if (item.title) {
         li.title = item.title;
+      }
+      if (item.disabled === true) {
+        li.setAttribute('aria-disabled', 'true');
+      }
+      if (Number.isInteger(item.depth) && item.depth > 0) {
+        li.dataset.depth = String(item.depth);
+        li.style.setProperty('--mt-browser-depth', String(item.depth));
       }
       for (const [key, value] of Object.entries(item.data ?? {})) {
         li.dataset[key] = value;
@@ -1960,6 +2446,9 @@ class MtBrowser extends HTMLElement {
   }
 
   #activate(name, item) {
+    if (item.getAttribute('aria-disabled') === 'true') {
+      return;
+    }
     const value = item.dataset.value;
     if (name === 'packages') {
       this.selectPackage(value);
@@ -1974,8 +2463,13 @@ class MtBrowser extends HTMLElement {
   }
 
   #onListKeyDown(name, event) {
+    if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
+      event.preventDefault();
+      this.#openMenuAtSelection(name);
+      return;
+    }
     const list = this.#lists[name];
-    const items = [...list.children];
+    const items = [...list.children].filter((item) => item.getAttribute('aria-disabled') !== 'true');
     if (items.length === 0) {
       return;
     }
@@ -2170,11 +2664,10 @@ class MtBrowser extends HTMLElement {
       head.append(title);
       if (name === 'protocols') {
         head.append(this.#buildSideSwitch());
+      } else if (name === 'classes') {
+        head.append(this.#buildViewSwitch());
       }
-      const tools = this.#buildColumnTools(name);
-      if (tools) {
-        head.append(tools);
-      }
+      head.append(this.#buildColumnTools(name));
       const list = document.createElement('ul');
       list.className = 'mt-list';
       list.setAttribute('role', 'listbox');
@@ -2189,12 +2682,10 @@ class MtBrowser extends HTMLElement {
       });
       list.addEventListener('keydown', (event) => this.#onListKeyDown(name, event));
       this.#lists[name] = list;
-      column.append(head, list);
-      if (name === 'selectors') {
-        this.#methodMenu = this.#buildMethodMenu();
-        column.append(this.#methodMenu);
-        list.addEventListener('contextmenu', (event) => this.#onSelectorContextMenu(event));
-      }
+      const menu = this.#buildMenu(name);
+      this.#menus[name].menu = menu;
+      column.append(head, list, menu);
+      list.addEventListener('contextmenu', (event) => this.#onListContextMenu(name, event));
       lists.append(column);
     }
 
@@ -2275,8 +2766,238 @@ class MtBrowser extends HTMLElement {
     this.#status.setAttribute('role', 'status');
     this.#status.dataset.kind = 'idle';
 
-    this.append(lists, source, this.#status);
+    this.#dialog = this.#buildDialog();
+    this.append(lists, source, this.#status, this.#dialog);
     this.#updateTools();
+  }
+
+  /**
+   * The browser's dialog (slice WS-E10.1), a modal <dialog> in the page — never a browser prompt —
+   * in one of two modes: 'find', Find class's search field over a list of the classes found, and
+   * 'protocol', New protocol's name field with the hint that the protocol stays empty in this tab
+   * until a method is saved into it. Escape and a click outside it close it, giving the focus back.
+   */
+  #buildDialog() {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'mt-browser-dialog';
+    dialog.setAttribute('aria-labelledby', 'browser-dialog-title');
+    dialog.setAttribute('aria-describedby', 'browser-dialog-hint');
+    this.#dialogTitle = document.createElement('h3');
+    this.#dialogTitle.className = 'mt-browser-dialog-title';
+    this.#dialogTitle.id = 'browser-dialog-title';
+    this.#dialogHint = document.createElement('p');
+    this.#dialogHint.className = 'mt-browser-dialog-hint';
+    this.#dialogHint.id = 'browser-dialog-hint';
+    this.#dialogInput = document.createElement('input');
+    this.#dialogInput.type = 'text';
+    this.#dialogInput.className = 'mt-browser-dialog-input';
+    this.#dialogInput.spellcheck = false;
+    this.#dialogInput.autocomplete = 'off';
+    this.#dialogInput.addEventListener('input', () => this.#onDialogInput());
+    this.#dialogInput.addEventListener('keydown', (event) => this.#onDialogKeyDown(event));
+    this.#dialogList = document.createElement('ul');
+    this.#dialogList.className = 'mt-list mt-browser-dialog-list';
+    this.#dialogList.id = 'browser-dialog-list';
+    this.#dialogList.setAttribute('role', 'listbox');
+    this.#dialogList.setAttribute('aria-label', 'Classes found');
+    this.#dialogList.addEventListener('click', (event) => {
+      const item = event.target.closest('.mt-list-item');
+      if (item && this.#dialogList.contains(item)) {
+        this.#chooseDialogRow(Number(item.dataset.index));
+      }
+    });
+    this.#dialogStatus = document.createElement('p');
+    this.#dialogStatus.className = 'mt-browser-dialog-status';
+    this.#dialogStatus.setAttribute('role', 'status');
+    const bar = document.createElement('div');
+    bar.className = 'mt-toolbar mt-browser-dialog-bar';
+    this.#dialogAccept = this.#button('Browse', 'Browse the class chosen', () => this.#acceptDialog());
+    bar.append(this.#dialogAccept, this.#button('Cancel', 'Close without a change (Escape)', () => this.#closeDialog()));
+    dialog.append(this.#dialogTitle, this.#dialogHint, this.#dialogInput, this.#dialogList, this.#dialogStatus, bar);
+    dialog.addEventListener('close', () => {
+      this.#dialogGeneration += 1;
+      clearTimeout(this.#dialogTimer);
+      this.#dialogTimer = null;
+      this.#dialogSearch = null;
+      this.#dialogMode = null;
+    });
+    // a click on the backdrop — outside the dialog's box — closes it
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) {
+        return;
+      }
+      const box = dialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
+        this.#closeDialog();
+      }
+    });
+    return dialog;
+  }
+
+  /** Opens the dialog in `mode` ('find' or 'protocol') with an empty field, the focus in it. */
+  #openDialog(mode) {
+    this.#closeMenu(false);
+    if (this.#dialog.open) {
+      this.#dialog.close();
+    }
+    this.#dialogMode = mode;
+    this.#dialogRows = [];
+    this.#dialogActive = -1;
+    this.#dialogInput.value = '';
+    const find = mode === 'find';
+    const { klass, side } = this.#selection;
+    this.#dialogTitle.textContent = find ? 'Find class' : `New protocol of ${klass}${side === 'class' ? ' class' : ''}`;
+    this.#dialogHint.textContent = find
+      ? 'Type part of a class name: its beginning, its capitals (OC for OrderedCollection) or any part of it, in any case. Up and Down choose, Enter browses the class in its package.'
+      : 'A protocol exists through its methods\' categories (ADR-005), and Tonel stores no empty protocol: this tab keeps the new protocol, empty, until a method is saved into it.';
+    this.#dialogInput.placeholder = find ? 'OrderedCollection, OC, collection…' : 'accessing';
+    this.#dialogInput.setAttribute('aria-label', find ? 'Class name or part of it' : 'Name of the protocol');
+    if (find) {
+      this.#dialogInput.setAttribute('role', 'combobox');
+      this.#dialogInput.setAttribute('aria-autocomplete', 'list');
+      this.#dialogInput.setAttribute('aria-controls', this.#dialogList.id);
+      this.#dialogInput.setAttribute('aria-expanded', 'false');
+    } else {
+      for (const name of ['role', 'aria-autocomplete', 'aria-controls', 'aria-expanded', 'aria-activedescendant']) {
+        this.#dialogInput.removeAttribute(name);
+      }
+    }
+    this.#dialogList.hidden = !find;
+    this.#dialogList.replaceChildren();
+    this.#dialogAccept.textContent = find ? 'Browse' : 'Add';
+    this.#dialogAccept.title = find ? 'Browse the class chosen (Enter)' : 'Add the empty protocol (Enter)';
+    this.#dialogStatus.textContent = find ? 'No class yet: type part of its name.' : '';
+    this.#dialog.dataset.mode = mode;
+    this.#dialog.showModal();
+    this.#dialogInput.focus();
+  }
+
+  /** Closes the dialog; the focus goes back where it was. */
+  #closeDialog() {
+    if (this.#dialog.open) {
+      this.#dialog.close();
+    }
+  }
+
+  /** Find class's field changed: the search runs once typing pauses (FIND_DELAY_MS). */
+  #onDialogInput() {
+    if (this.#dialogMode !== 'find') {
+      return;
+    }
+    clearTimeout(this.#dialogTimer);
+    this.#dialogTimer = setTimeout(() => {
+      this.#dialogTimer = null;
+      this.#dialogSearch = this.#searchClasses();
+    }, FIND_DELAY_MS);
+  }
+
+  /** Asks code.findClass for the field's pattern and lists the classes found, the first chosen; a later search's answer wins. */
+  async #searchClasses() {
+    const pattern = this.#dialogInput.value;
+    const generation = ++this.#dialogGeneration;
+    if (!pattern.trim()) {
+      this.#dialogRows = [];
+      this.#dialogActive = -1;
+      this.#renderDialogRows();
+      this.#dialogStatus.textContent = 'No class yet: type part of its name.';
+      return;
+    }
+    this.#dialogStatus.textContent = `Looking for ${pattern.trim()}…`;
+    try {
+      const answer = await client.request('code.findClass', { pattern, limit: FIND_LIMIT });
+      if (generation !== this.#dialogGeneration || this.#dialogMode !== 'find') {
+        return;
+      }
+      this.#dialogRows = answer.classes.map((row) => ({ name: row.name, package: row.package, match: row.match }));
+      this.#dialogActive = this.#dialogRows.length > 0 ? 0 : -1;
+      this.#renderDialogRows();
+      const shown = this.#dialogRows.length;
+      this.#dialogStatus.textContent = answer.total === 0 ? `No class matches ${answer.pattern}.`
+        : shown < answer.total ? `${shown} of ${answer.total} classes — type more to narrow them.`
+          : `${answer.total} class${answer.total === 1 ? '' : 'es'}.`;
+    } catch (error) {
+      if (generation === this.#dialogGeneration) {
+        this.#dialogStatus.textContent = `${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`;
+      }
+    }
+  }
+
+  /** Lists the classes found, the chosen one selected and named by the field's aria-activedescendant. */
+  #renderDialogRows() {
+    this.#dialogList.replaceChildren(...this.#dialogRows.map((row, index) => {
+      const li = document.createElement('li');
+      li.className = 'mt-list-item';
+      li.id = `browser-dialog-option-${index}`;
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(index === this.#dialogActive));
+      li.dataset.index = String(index);
+      li.dataset.value = row.name;
+      const name = document.createElement('span');
+      name.className = 'mt-list-label';
+      name.textContent = row.name;
+      const where = document.createElement('span');
+      where.className = 'mt-list-detail';
+      where.textContent = row.package;
+      li.append(name, where);
+      return li;
+    }));
+    this.#dialogList.dataset.count = String(this.#dialogRows.length);
+    this.#dialogInput.setAttribute('aria-expanded', String(this.#dialogRows.length > 0));
+    if (this.#dialogActive >= 0) {
+      this.#dialogInput.setAttribute('aria-activedescendant', `browser-dialog-option-${this.#dialogActive}`);
+      this.#dialogList.children[this.#dialogActive].scrollIntoView({ block: 'nearest' });
+    } else {
+      this.#dialogInput.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  /** The field's keys: Up and Down choose among the classes found, Enter browses the chosen one (or adds the protocol). */
+  #onDialogKeyDown(event) {
+    if (this.#dialogMode === 'find' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      if (this.#dialogRows.length > 0) {
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        this.#dialogActive = Math.min(this.#dialogRows.length - 1, Math.max(0, this.#dialogActive + step));
+        this.#renderDialogRows();
+      }
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      this.#acceptDialog();
+    }
+  }
+
+  /** Browse (Find class: the chosen class, once a pending search has answered) or Add (New protocol). */
+  async #acceptDialog() {
+    if (this.#dialogMode === 'protocol') {
+      if (this.addProtocol(this.#dialogInput.value)) {
+        this.#closeDialog();
+        this.#lists.protocols.focus();
+      } else {
+        this.#dialogStatus.textContent = 'A protocol needs a name.';
+      }
+      return;
+    }
+    if (this.#dialogTimer !== null) {
+      clearTimeout(this.#dialogTimer);
+      this.#dialogTimer = null;
+      this.#dialogSearch = this.#searchClasses();
+    }
+    if (this.#dialogSearch !== null) {
+      await this.#dialogSearch;
+    }
+    if (this.#dialogMode === 'find' && this.#dialogActive >= 0) {
+      this.#chooseDialogRow(this.#dialogActive);
+    }
+  }
+
+  /** A class of Find class's list chosen: the dialog closes and the browser shows the class in its package, keeping the side. */
+  #chooseDialogRow(index) {
+    const row = this.#dialogRows[index];
+    if (!row) {
+      return;
+    }
+    this.#closeDialog();
+    this.browseClass(row.name, row.package);
   }
 
   /** The class pane (slice WS-E8.2): the header and the comment, a tool bar with Save, Revert and Create new version, the classification and the class's notes. */
@@ -2383,70 +3104,69 @@ class MtBrowser extends HTMLElement {
     return pane;
   }
 
-  /** The tool bar of a list's column: New package…, Remove… and Export as Tonel for packages; New class…, Remove… and Export as Tonel for classes; New and Remove method for selectors. */
+  /**
+   * The tool bar of a list's column (slice WS-E10.1): its menu's ▾ button — Package ▾, Class ▾,
+   * Protocol ▾, Method ▾ —, the WAI-ARIA menu button: a click, Enter or Space opens the menu or
+   * closes it, Down opens it on its first entry and Up on its last. Until slice WS-E10.1 the tool bars
+   * held the buttons the menus hold now (New package…, Remove…, Export as Tonel; New class…, Remove…,
+   * Export as Tonel; New method…, Remove method…).
+   */
   #buildColumnTools(name) {
-    if (name === 'protocols') {
-      return null;
-    }
     const tools = document.createElement('div');
     tools.className = 'mt-column-tools';
-    if (name === 'packages') {
-      this.#tools.newPackage = this.#button('New package…', 'Define a package in the image: its name, the packages it requires, its comment', () => this.newPackage(), true);
-      this.#tools.removePackage = this.#button('Remove…', 'Remove the selected package from the image, after a confirmation (one with classes is refused)', () => this.removeSelectedPackage(), true);
-      this.#tools.exportPackage = this.#button('Export as Tonel', 'The Tonel files of the selected package, to paste into corpus/', () => this.exportSelected('package'), true);
-      tools.append(this.#tools.newPackage, this.#tools.removePackage, this.#tools.exportPackage);
-    } else if (name === 'classes') {
-      this.#tools.newClass = this.#button('New class…', 'Open the class header template for the selected package', () => this.newClass(), true);
-      this.#tools.removeClass = this.#button('Remove…', 'Remove the selected class from the image, after a confirmation: it stays listed, retired', () => this.removeSelectedClass(), true);
-      this.#tools.exportClass = this.#button('Export as Tonel', 'The Tonel file of the selected class, to paste into corpus/', () => this.exportSelected('class'), true);
-      tools.append(this.#tools.newClass, this.#tools.removeClass, this.#tools.exportClass);
-    } else if (name === 'selectors') {
-      this.#tools.newMethod = this.#button('New method…', 'Open the editor on a method template for the selected class, side and protocol', () => this.newMethod(), true);
-      this.#tools.removeMethod = this.#button('Remove method…', 'Remove the selected method from the image, after a confirmation', () => this.removeMethod(), true);
-      this.#tools.methodMenu = this.#button('Method ▾', 'The selected method\'s menu: its implementors and its senders', () => {
-        if (this.#methodMenu.hidden) {
-          this.#openMethodMenu(this.#tools.methodMenu);
-        } else {
-          this.#closeMethodMenu(true);
-        }
-      }, true);
-      this.#tools.methodMenu.setAttribute('aria-haspopup', 'menu');
-      this.#tools.methodMenu.setAttribute('aria-expanded', 'false');
-      this.#tools.methodMenu.setAttribute('aria-controls', 'browser-method-menu');
-      this.#tools.methodMenu.addEventListener('keydown', (event) => {
-        if (event.key === 'ArrowDown') {
-          event.preventDefault();
-          this.#openMethodMenu(this.#tools.methodMenu);
-        }
-      });
-      tools.append(this.#tools.newMethod, this.#tools.removeMethod, this.#tools.methodMenu);
-    }
+    const button = this.#button(MENU_BUTTONS[name], MENU_TITLES[name], () => {
+      if (this.#openMenuName === name) {
+        this.#closeMenu(true);
+      } else {
+        this.#openMenu(name, button);
+      }
+    }, true);
+    button.classList.add('mt-browser-menu-button');
+    button.dataset.menu = name;
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', `browser-${name}-menu`);
+    button.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        this.#openMenu(name, button, null, null, event.key === 'ArrowUp');
+      }
+    });
+    this.#menus[name] = { button, menu: null };
+    tools.append(button);
     return tools;
   }
 
   /**
-   * The method menu (slice WS-E9.1; the WAI-ARIA menu button): Implementors and Senders of the
-   * selected method's selector, opened from its button in the selectors' tool bar or as a
-   * selector's context menu (the right button, Shift+F10 or the context-menu key on the list).
+   * A list's menu (slice WS-E10.1; the method menu of slice WS-E9.1 generalised): its entries as
+   * MENU_ENTRIES lists them, separators between their groups, opened from its ▾ button or as the
+   * list's context menu, placed in the column through two properties.
    */
-  #buildMethodMenu() {
+  #buildMenu(name) {
     const menu = document.createElement('ul');
-    menu.className = 'mt-browser-methodmenu';
-    menu.id = 'browser-method-menu';
+    menu.className = 'mt-browser-menu';
+    menu.id = `browser-${name}-menu`;
+    menu.dataset.menu = name;
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', 'Method');
+    menu.setAttribute('aria-label', MENU_BUTTONS[name].replace(' ▾', ''));
     menu.hidden = true;
-    for (const [label, operation] of REFERENCE_ENTRIES) {
+    for (const entry of MENU_ENTRIES[name]) {
       const item = document.createElement('li');
-      item.className = 'mt-browser-methodmenu-item';
-      item.setAttribute('role', 'menuitem');
-      item.tabIndex = -1;
-      item.textContent = label;
-      item.dataset.operation = operation;
-      item.addEventListener('click', () => this.#chooseMenuEntry(item));
+      if (entry === null) {
+        item.className = 'mt-browser-menu-separator';
+        item.setAttribute('role', 'separator');
+      } else {
+        const [label, action] = entry;
+        item.className = 'mt-browser-menu-item';
+        item.setAttribute('role', 'menuitem');
+        item.tabIndex = -1;
+        item.textContent = label;
+        item.dataset.action = action;
+        item.addEventListener('click', () => this.#chooseMenuEntry(item));
+      }
       menu.append(item);
     }
-    menu.addEventListener('keydown', (event) => this.#onMethodMenuKeyDown(event));
+    menu.addEventListener('keydown', (event) => this.#onMenuKeyDown(name, event));
     return menu;
   }
 
@@ -2484,6 +3204,28 @@ class MtBrowser extends HTMLElement {
     this.#referencesList.addEventListener('keydown', (event) => this.#onReferencesKeyDown(event));
     pane.append(bar, this.#referencesNote, this.#referencesList);
     return pane;
+  }
+
+  /** The classes pane's view switch (slice WS-E10.1): Flat or Hierarchy, as the side switch is made. */
+  #buildViewSwitch() {
+    const group = document.createElement('div');
+    group.className = 'mt-view-switch';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Classes shown');
+    for (const [view, label, title] of [['flat', 'Flat', 'The package\'s classes by name'],
+      ['hierarchy', 'Hierarchy', 'The package\'s classes under their superclasses; one of another package greyed']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mt-view-button';
+      button.dataset.view = view;
+      button.textContent = label;
+      button.title = title;
+      button.setAttribute('aria-pressed', String((view === 'hierarchy') === this.#hierarchy));
+      button.addEventListener('click', () => this.showHierarchy(view === 'hierarchy'));
+      this.#viewButtons.push(button);
+      group.append(button);
+    }
+    return group;
   }
 
   #buildSideSwitch() {
