@@ -172,6 +172,31 @@ function saveSettings(settings) {
   }
 }
 
+/** Keys in their documented order, each shown under its own name: rows for rowsOf. */
+function inOrder(keys) {
+  return keys.map((key) => [key, key, (v, r, w) => (/Words$/.test(key) && typeof v === 'number' ? formatWords(v, w) : formatGeneric(v))]);
+}
+
+// The orders of RuntimeDiagnostics' records (their class comments): a JSON object from the image
+// carries its keys in no particular order.
+const CAPACITY_ORDER = ['children', 'endpoints', 'actors', 'leases', 'aggregates'];
+const LEDGER_ROWS = inOrder(['children', 'childrenCapacity', 'endpoints', 'endpointsCapacity', 'pendingEndpoints',
+  'readyEndpoints', 'abandonedEndpoints', 'discardedUnits', 'regions', 'sharedStorages', 'leases', 'leasesCapacity',
+  'scopes', 'aggregatesCapacity', 'temporaryFootprints']);
+const ACTOR_ROWS = inOrder(['existing', 'reclaimed', 'capacity']);
+const WEAK_ROWS = inOrder(['cleared', 'ephemeronsCleared', 'symbolsDropped', 'actorsCollected']);
+const LEVEL0_ROWS = inOrder(['mode', 'candidates', 'attempts', 'accepted', 'dropped', 'droppedByGuard',
+  'droppedByException', 'droppedByEpoch', 'droppedByCancellation', 'droppedByPressure', 'helped', 'waited', 'rewinds',
+  'suppressed', 'liveAttempts', 'segments', 'released', 'recovered', 'recoveredByInterference', 'recoveredByDrop',
+  'recoveredByEpoch', 'recoveredByAuthority', 'recoveredByCancellation', 'recoveredByExhaustion', 'storesLogged',
+  'sharedReads', 'sharedWrites', 'writesReleased', 'resolvedByStepBound', 'resolvedAtPickEnd']);
+
+/** A record's entries, the keys of `order` first in that order, then the others. */
+function orderedEntries(record, order) {
+  const known = order.filter((key) => key in record).map((key) => [key, record[key]]);
+  return known.concat(Object.entries(record).filter(([key]) => !order.includes(key)));
+}
+
 /** The labels of the options' keys, each with a formatter of the value and the record. */
 const OPTION_ROWS = [
   ['executor', 'Executor', (v, r) => `${formatGeneric(v)} (${formatGeneric(r.workers)} worker${r.workers === 1 ? '' : 's'})`],
@@ -181,7 +206,7 @@ const OPTION_ROWS = [
   ['seed', 'Seed (--seed)', (v, r) => `${formatGeneric(v)}${r.executor === 'parallel' ? ' — a label of the repetition under the parallel executor' : ' — every scheduling decision of the reference executor'}`],
   ['levelZero', 'Level 0 (--level0)', (v) => ({ disabled: 'disabled', restricted: 'restricted (--level0)', broad: 'broad (--level0=broad)' }[v] ?? formatGeneric(v))],
   ['speculationWindow', 'Speculation window (--speculation-window)', (v) => `${formatGeneric(v)} positions`],
-  ['ledgerCapacities', 'Ledger capacities (--ledger-*)', (v) => (v && typeof v === 'object' ? Object.entries(v).map(([k, n]) => `${k} ${formatGeneric(n)}`).join(' · ') : formatGeneric(v))],
+  ['ledgerCapacities', 'Ledger capacities (--ledger-*)', (v) => (v && typeof v === 'object' ? orderedEntries(v, CAPACITY_ORDER).map(([k, n]) => `${k} ${formatGeneric(n)}`).join(' · ') : formatGeneric(v))],
   ['mailboxCapacity', 'Mailbox capacity (--mailbox-capacity)', (v) => `${formatGeneric(v)} messages`],
   ['ceilingWords', 'Heap ceiling (--heap-limit)', (v, r, w) => (v === null ? 'none' : formatWords(v, w))],
   ['fixedWords', 'Fixed heap (--heap-fixed)', (v, r, w) => (v === null ? 'not held' : formatWords(v, w))],
@@ -507,12 +532,12 @@ class MtSystem extends HTMLElement {
     this.#fill('heap', rowsOf(data.heap, HEAP_ROWS, wordBytes));
     this.#fill('copyThreads', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, ['steps']));
     this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
-    this.#fill('ledger', rowsOf(data.ledger, [], wordBytes));
-    this.#fill('actors', rowsOf(data.actors, [], wordBytes));
-    this.#fill('weakReferences', rowsOf(data.weakReferences, [], wordBytes));
+    this.#fill('ledger', rowsOf(data.ledger, LEDGER_ROWS, wordBytes));
+    this.#fill('actors', rowsOf(data.actors, ACTOR_ROWS, wordBytes));
+    this.#fill('weakReferences', rowsOf(data.weakReferences, WEAK_ROWS, wordBytes));
     const levelZero = data.levelZero && typeof data.levelZero === 'object' ? data.levelZero : null;
     this.#levelZeroPart.hidden = levelZero === null;
-    this.#fill('levelZero', levelZero === null ? [] : rowsOf(levelZero, [], wordBytes));
+    this.#fill('levelZero', levelZero === null ? [] : rowsOf(levelZero, LEVEL0_ROWS, wordBytes));
     this.#renderTunables(Array.isArray(data.tunables) ? data.tunables : []);
     // Sections a later runtime adds to the answer: listed generically under Counts.
     const known = new Set(['wordBytes', 'options', 'heap', 'collections', 'compactions', 'copyThreads', 'ledger',
