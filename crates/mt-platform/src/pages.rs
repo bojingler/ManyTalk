@@ -11,9 +11,31 @@
 //! Only pages wholly inside the words given are advised, counted in granules of [`GRANULE`]
 //! bytes — the largest page size of the platforms ManyTalk builds for —, so that no page another
 //! value shares is touched and no page-size query is needed.
+//!
+//! The words are a slice of any [`Atomics`] type: the semispaces' `AtomicU64` words, and since
+//! slice WS-RC2c the sliding compaction's side tables — its bitmap, its block offsets and its
+//! region records (ADR-034 C.5).
 
 use std::io;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicUsize};
+
+/// Values held in atomic integers alone (ADR-034 C.5; slice WS-RC2c): what [`give_back`] leaves
+/// in a page — each atomic its value or zero, an atomic being naturally aligned and so never
+/// split between two pages — is again a valid value, read through atomics alone.
+///
+/// # Safety
+///
+/// An implementor's every byte that is not padding belongs to an atomic integer, each valid at
+/// zero: no other field, no reference, no niche.
+pub unsafe trait Atomics: Sync {}
+// SAFETY: one atomic integer, valid at zero.
+unsafe impl Atomics for AtomicU64 {}
+// SAFETY: as above.
+unsafe impl Atomics for AtomicU32 {}
+// SAFETY: as above.
+unsafe impl Atomics for AtomicU16 {}
+// SAFETY: as above.
+unsafe impl Atomics for AtomicUsize {}
 
 /// The alignment, in bytes, of what [`give_back`] and [`take_back`] advise: 64 KiB, a multiple of
 /// every page size of the platforms ManyTalk builds for (4 KiB on x86-64, 16 KiB on Apple Silicon,
@@ -22,7 +44,7 @@ pub const GRANULE: usize = 64 << 10;
 
 /// The granule-aligned part of `words`: its first byte's address and its length in bytes, `None`
 /// when no whole granule lies inside.
-fn granules(words: &[AtomicU64]) -> Option<(usize, usize)> {
+fn granules<T>(words: &[T]) -> Option<(usize, usize)> {
     let start = words.as_ptr() as usize;
     let end = start.checked_add(size_of_val(words))?;
     let first = start.checked_next_multiple_of(GRANULE)?;
@@ -63,13 +85,14 @@ mod imp {
     ///
     /// The caller passes a range of whole granules inside one live slice of atomic words.
     pub(super) fn advise(addr: usize, len: usize, advice: c_int) -> io::Result<()> {
-        // SAFETY: the range lies inside a slice of `AtomicU64` the caller borrows for the call
-        // and starts and ends on page boundaries (whole granules), so no page outside the slice
-        // is advised. `madvise` with these advices changes no mapping: an advised page keeps
-        // its address and stays readable and writable; it reads afterwards as it did or as
-        // zero (`MADV_HUGEPAGE`: as it did, only the size of the pages backing it changing),
-        // and both are valid `AtomicU64` values, reached through the slice's atomics alone, so
-        // no Rust value is invalidated and no non-atomic access races.
+        // SAFETY: the range lies inside a slice of `Atomics` values the caller borrows for the
+        // call and starts and ends on page boundaries (whole granules), so no page outside the
+        // slice is advised. `madvise` with these advices changes no mapping: an advised page
+        // keeps its address and stays readable and writable; it reads afterwards as it did or
+        // as zero (`MADV_HUGEPAGE`: as it did, only the size of the pages backing it changing),
+        // so each atomic reads its value or zero, both valid (`Atomics`' contract), reached
+        // through the slice's atomics alone, so no Rust value is invalidated and no non-atomic
+        // access races.
         let result = unsafe { madvise(addr as *mut c_void, len, advice) };
         if result == 0 {
             Ok(())
@@ -89,8 +112,9 @@ mod imp {
 /// a caller gives back only words whose values it no longer needs and stores into none of them
 /// meanwhile (the heap's idle semispace between rounds, E.3). The words stay addressable: a page
 /// touched again is backed again, zeroed on Linux. Before it uses them again on macOS, the
-/// caller calls [`take_back`] so that the footprint counts them again.
-pub fn give_back(words: &[AtomicU64]) -> io::Result<usize> {
+/// caller calls [`take_back`] so that the footprint counts them again. The words are any
+/// [`Atomics`] values (slice WS-RC2c), each of whose atomics reads its value or zero.
+pub fn give_back<T: Atomics>(words: &[T]) -> io::Result<usize> {
     let Some((addr, len)) = granules(words) else {
         return Ok(0);
     };
@@ -108,8 +132,9 @@ pub fn give_back(words: &[AtomicU64]) -> io::Result<usize> {
 
 /// Takes back the pages of `words` [`give_back`] gave back, before they are used again:
 /// `madvise(MADV_FREE_REUSE)` on macOS, which counts them in the footprint again as they are
-/// touched; nothing elsewhere. The words' values do not change.
-pub fn take_back(words: &[AtomicU64]) -> io::Result<()> {
+/// touched; nothing elsewhere. The words' values do not change, and a page of them that was not
+/// given back is left as it was.
+pub fn take_back<T: Atomics>(words: &[T]) -> io::Result<()> {
     let Some((addr, len)) = granules(words) else {
         return Ok(());
     };
@@ -191,6 +216,24 @@ mod tests {
                 .all(|(i, w)| w.load(Ordering::Relaxed) == i as u64 * 3)
         );
         assert_eq!(give_back(&words[..1]).expect("nothing"), 0);
+    }
+
+    /// Slice WS-RC2c (ADR-034 C.5): narrower atomics, as the side tables' block offsets, read
+    /// their value or zero too.
+    #[test]
+    fn given_back_halfwords_read_their_value_or_zero() {
+        let halves: Vec<AtomicU16> = (0..(1u32 << 21))
+            .map(|i| AtomicU16::new(i as u16 | 1))
+            .collect();
+        let given = give_back(&halves).expect("madvise");
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            assert!(given >= (4 << 20) - 2 * GRANULE, "{given}");
+        }
+        for (i, half) in halves.iter().enumerate() {
+            let value = half.load(Ordering::Relaxed);
+            assert!(value == 0 || value == i as u16 | 1, "halfword {i}: {value}");
+        }
+        take_back(&halves).expect("madvise");
     }
 
     #[test]

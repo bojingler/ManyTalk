@@ -91,8 +91,10 @@ pub struct GcRecord {
     /// `auto` returned to the copying bound in its pause (B.2).
     pub returned: bool,
     /// The words given back inside its pause — the switch's idle semispace, a requested
-    /// compaction's, a shrink's while the heap compacts (C.5) — and the nanoseconds it took (E.2's
-    /// `switch` row).
+    /// compaction's, a shrink's while the heap compacts (C.5), and since slice WS-RC2c the side
+    /// tables' pages where the pause gives them back (the return, a requested compaction, a
+    /// collection that leaves the heap at the copying bound; on macOS and Linux) — and the
+    /// nanoseconds it took (E.2's `switch` row).
     pub given_back_words: u64,
     /// The nanoseconds those give-backs took.
     pub give_back_ns: u64,

@@ -774,23 +774,36 @@ fn a_dead_weak_referent_kept_and_an_ephemeron_not_released_are_caught() {
     assert!(by_one_of(&what, &[LAYOUT_ORACLE, VERIFIER]), "{what}");
 }
 
+/// What catches a stale word of the side tables before the next compaction's mark (ADR-034 C.5,
+/// slice WS-RC2c): the test builds' check that the share the mark uses reads zero in the bitmap
+/// and the regions' first-object records — whatever left the word, a missed clear or a give-back
+/// that kept it (`SideTables::verify_zero`).
+const STALE: &str = "heap-verify (ADR-034 C.5) before the mark";
+
 #[test]
 fn the_bitmap_not_cleared_is_caught_at_the_next_compaction() {
     let what = caught_against_the_oracle(Defect::BitmapNotCleared, 1);
     assert!(what.starts_with("round 2"), "{what}");
-    // In a debug build the symbol array's claim, the next compaction's first, meets a stale bit
-    // first and asserts; in a release build the oracle or the verifier see the objects untraced.
-    assert!(
-        by_one_of(
-            &what,
-            &[
-                LAYOUT_ORACLE,
-                VERIFIER,
-                "the symbol array is the first object marked"
-            ]
-        ),
-        "{what}"
-    );
+    // Since slice WS-RC2c the check before the mark meets the stale bits first (before it, in a
+    // debug build the symbol array's claim asserted, in a release build the oracle or the
+    // verifier saw the objects untraced).
+    assert!(what.contains(STALE), "{what}");
+    assert!(what.contains("the bitmap's word"), "{what}");
+}
+
+/// Slice WS-RC2c (ADR-034 C.5): first-object records the clear left as they were are caught before
+/// the next compaction's mark, which needs every record zero. The check finds any record that is
+/// not zero, whether or not its value would mislead the count: here region 1's, 2 050, the end of
+/// the object that covered the region's start, which misleads the count only where the next
+/// compaction's first object of that region starts below it and no object covers the region's
+/// start again — the harm the record's staleness can do, a slide that starts past the region's
+/// first object. The test shows the check, not that harm (the review's n7).
+#[test]
+fn a_region_start_not_cleared_is_caught_at_the_next_compaction() {
+    let what = caught_against_the_oracle(Defect::StartNotCleared, 1);
+    assert!(what.starts_with("round 2"), "{what}");
+    assert!(what.contains(STALE), "{what}");
+    assert!(what.contains("first-object record reads"), "{what}");
 }
 
 #[test]

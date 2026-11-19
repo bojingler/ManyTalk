@@ -104,7 +104,7 @@ fn auto_switches_past_the_copying_bound_and_returns_after_the_shrink() {
         "it compacted while switched"
     );
     assert_eq!(returned.side_table_words, 0, "the side tables given back");
-    assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
+    assert_eq!(heap.shared.rule.compactor.side_table_marks().0, 0);
     assert!(heap.capacity_words() <= heap.shared.copying_bound(0, 0));
     // From the return on the heap copies.
     for _ in 0..200_000 {
@@ -158,7 +158,7 @@ fn a_requested_compaction_gives_memory_back() {
         assert_eq!(idle, 0, "{compaction:?}: the idle semispace given back");
         assert_eq!(side, 0, "{compaction:?}: the side tables given back");
         assert_eq!(after.side_table_words, 0);
-        assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
+        assert_eq!(heap.shared.rule.compactor.side_table_marks().0, 0);
         let keep = heap.shared.threshold_words() + 2 * crate::space::copy_chunk_words_for(1 << 22);
         assert!(
             active <= keep,
@@ -195,6 +195,117 @@ fn a_requested_compaction_gives_memory_back() {
     );
     heap.collect_compacting(&mut [&mut roots]);
     assert_eq!(heap.stats().compactions, 1);
+}
+
+/// ADR-034 C.5, B.4 (slice WS-RC2c; WS-P10.1's finding): a give-back of the side tables keeps
+/// them, and the next compaction pays the first touch of the share it uses, not a pass over the
+/// reservation's. WS-P10.1's reproduction in a unit test, under `always` (a requested compaction,
+/// then a full collection, which compacts) and `auto` (two requested compactions), over a ceiling
+/// of 1 GiB whose tables are about 22.5 MiB, against a heap of about 12 MiB, every object kept, so
+/// that the bitmap's share of its carved words holds whole granules to give back. It checks:
+///
+/// - after the requested compaction, the tables are still the ones made at the first, over the
+///   reservation; their touched share is 0 in the rule's marks and in B.4's `sideTableWords`;
+///   they report the pages of the share the compaction used given back (`given` past its carved
+///   words, nothing in use); and on macOS and Linux the system took at least a granule of their
+///   pages back, which the heap's count of words given back shows too (the review's m2: the marks
+///   alone are bookkeeping);
+/// - the next compaction makes no tables again, takes the share of its carved words into use —
+///   the share in use is at least its carved words and at most the threshold, up to which the
+///   work between rounds touches ahead, never the reservation's —, and its touched mark is its
+///   carved words;
+/// - the survivors are whole.
+///
+/// Before the slice the give-back freed the tables and the next compaction made them again with
+/// the allocator's zeroed path, which zero-fills the freed, dirty region whole on macOS: about
+/// 30 ms more and 0.7 GiB of footprint at the default ceiling (the test failed on main 2951134e:
+/// no tables held after the give-back). Elsewhere than on macOS and Linux they are still freed
+/// (`give_back_side_tables`).
+#[test]
+fn a_give_back_keeps_the_side_tables_and_the_next_compaction_makes_none() {
+    /// Whether a give-back keeps the tables: on macOS and Linux (`give_back_side_tables`).
+    const KEPT: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+    let ceiling = 1 << 27;
+    for compaction in [Compaction::Always, Compaction::Auto] {
+        let (mut heap, class) = heap_of(HeapConfig {
+            initial_words: 1 << 14,
+            compaction,
+            pages: true,
+            ..HeapConfig::with_ceiling(ceiling)
+        });
+        let mut roots = RootSet::new();
+        for _ in 0..48_000 {
+            alloc(&mut heap, class, &mut roots, 30, true);
+        }
+        let requested_top = heap.shared.active_space().top();
+        let given_before = heap.shared.pages_counts().2;
+        heap.collect_compacting(&mut [&mut roots]);
+        let given_words = heap.shared.pages_counts().2 - given_before;
+        let compactor = &heap.shared.rule.compactor;
+        assert_eq!(compactor.side_tables_made(), 1, "{compaction:?}");
+        // B.4: given back after the requested compaction.
+        let (_, side) = heap.shared.rule.touched();
+        assert_eq!(side, 0, "{compaction:?}: the side tables' pages given back");
+        assert_eq!(heap.stats().side_table_words, 0);
+        if KEPT {
+            assert_eq!(
+                compactor.side_table_bytes(),
+                crate::compact::side_table_bytes(ceiling),
+                "{compaction:?}: the side tables kept over the reservation"
+            );
+            let (used, given, bytes) = compactor.side_table_marks();
+            assert_eq!(used, 0, "{compaction:?}: no share in use");
+            assert!(given > requested_top, "{compaction:?}: {given} given back");
+            // The review's m2: the system took the tables' pages back, a granule at least, and
+            // the heap's count of the words given back in its pauses grew by them.
+            assert!(
+                bytes >= mt_platform::GRANULE,
+                "{compaction:?}: {bytes} bytes of the tables given back, {requested_top} carved"
+            );
+            assert!(
+                given_words >= (bytes / 8) as u64,
+                "{compaction:?}: {given_words} words given back in the pause, {bytes} bytes"
+            );
+        } else {
+            assert_eq!(compactor.side_table_bytes(), 0, "{compaction:?}: freed");
+        }
+        // The next compaction: a full collection under `always`, a request under `auto`.
+        alloc(&mut heap, class, &mut roots, 30, true);
+        let carved = heap.shared.active_space().top();
+        let before = heap.stats();
+        if compaction == Compaction::Always {
+            heap.collect(&mut [&mut roots]);
+        } else {
+            heap.collect_compacting(&mut [&mut roots]);
+        }
+        let after = heap.stats();
+        assert_eq!(after.compactions, before.compactions + 1, "{compaction:?}");
+        let compactor = &heap.shared.rule.compactor;
+        if KEPT {
+            assert_eq!(
+                compactor.side_tables_made(),
+                1,
+                "{compaction:?}: the next compaction made no side tables again"
+            );
+        } else {
+            assert_eq!(compactor.side_tables_made(), 2, "{compaction:?}");
+        }
+        if compaction == Compaction::Always {
+            // C.5: the compaction's own share touched, the carved range's; the work between
+            // rounds touches ahead, up to the threshold.
+            let (_, side) = heap.shared.rule.touched();
+            assert_eq!(side, carved, "{compaction:?}");
+            let (used, _, _) = compactor.side_table_marks();
+            let threshold = heap.shared.threshold_words();
+            assert!(
+                used > carved && used <= threshold.max(carved + 1) && used < ceiling / 8,
+                "{compaction:?}: {used} in use, {carved} carved, threshold {threshold}"
+            );
+        }
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.len(o), 30, "{compaction:?}: survivor {i}");
+        }
+    }
 }
 
 /// ADR-034 C.3 (E.1's check of `--heap-fixed` under `always`): a fixed heap of SIZE words under
@@ -488,7 +599,7 @@ fn an_unswitched_compaction_gives_its_side_tables_back() {
     let compacted = heap.stats();
     assert_eq!(compacted.compaction_switches, 0);
     assert_eq!(compacted.side_table_words, 0, "the side tables given back");
-    assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
+    assert_eq!(heap.shared.rule.compactor.side_table_marks().0, 0);
     for i in 0..64u64 {
         heap.commit_attempt(AttemptId(100 + i), None).unwrap();
     }
