@@ -264,12 +264,12 @@ fn the_image_carries_the_statement_the_binary_prints() {
     );
     assert_eq!(eval(&image, "StagedConformance current replay"), "#absent");
     assert_eq!(eval(&image, "StagedConformance current isValue"), "true");
-    // ADR-022 A.1, A.3 (slice M8.0): `run`, `test`, `serve` and `verify` accept `--level0`
-    // under both executors; the session's mode is the record's one fact of the session —
+    // ADR-022 A.1, A.3 (slice M8.0): `run`, `test`, `serve` and `verify --fixpoint` accept
+    // `--level0` under both executors; the session's mode is the record's one fact of the session —
     // `#restricted` with the flag, `#disabled` without —, and nothing speculates yet, so a doit
-    // answers as without it. Since slice M9.0 (ADR-028 A.2, A.4) `--level0=broad` is accepted
-    // too and answered as `#broad`, the record's 30 fields (R.1; ADR-029 K row 10); since slice
-    // WS-D9.1 its statement legs: `test`, `serve` and `verify` accept each form under both
+    // answers as without it. Since slice M9.0 (ADR-028 A.2, A.4) `--level0=broad` is accepted too
+    // and answered as `#broad`, the record's 30 fields (R.1; ADR-029 K row 10); since slice WS-D9.1
+    // its statement legs: `test`, `serve` and `verify --fixpoint` accept each form under both
     // executors, and a session under either form that runs a doit counts nothing in the chain's
     // fifteen fields (`restricted` never opens a chain, ADR-028 C.6, K.5; `broad`'s doit makes no
     // candidate send).
@@ -364,15 +364,38 @@ fn the_image_carries_the_statement_the_binary_prints() {
             serves_and_stops(&image, executor, flag);
         }
     }
+    // `verify` takes the flag for the fixpoint's session alone (slice WS-K25): over one small
+    // package here, the whole corpus being the release gate's; without `--fixpoint` it is a usage
+    // error, exit status 2.
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     for flag in ["--level0", "--level0=restricted", "--level0=broad"] {
         let verified = manytalk(&[
             "verify",
             corpus.to_str().unwrap(),
             image.to_str().unwrap(),
+            "--fixpoint",
+            "--package",
+            "Kernel-Transfer",
             flag,
         ]);
         assert!(verified.status.success(), "{flag}: {}", stderr(&verified));
+        assert!(
+            stdout(&verified).contains(" 0 differences"),
+            "{flag}: {}",
+            stdout(&verified)
+        );
+        let refused = manytalk(&[
+            "verify",
+            corpus.to_str().unwrap(),
+            image.to_str().unwrap(),
+            flag,
+        ]);
+        assert_eq!(refused.status.code(), Some(2), "{flag}");
+        assert!(
+            stderr(&refused).contains(&format!("`{flag}` needs `--fixpoint`")),
+            "{flag}: {}",
+            stderr(&refused)
+        );
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

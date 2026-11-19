@@ -207,6 +207,16 @@ test once per seed and aggregates; every failure message names the seed. The res
 the default executor of M2 until slice 2 lands; afterwards the default is `--workers <cores − 1>`
 (the spike's number, Evidence) and `--reference` selects slice 1.
 
+*Amended 2026-11-19 (the command line's grammar; slice WS-K25, `docs/cli.md`; the administrator's
+go-ahead of 13:37):* the runtime options — these flags, the capacities and the later sessions'
+options — go before the command or after it and configure the session of `run`, `test`, `serve`
+and `verify --fixpoint` alone. A command that opens none refuses them as a usage error, exit
+status 2, naming the option as given and where it applies: before `build`, `inspect`, `convert`
+or `lint`, and given to `verify` without `--fixpoint`, before the command or after it. `--seeds`
+and `--timeout` are `test`'s alone, a usage error given to `run`, `serve` or `verify --fixpoint`;
+`test -o <file>` needs `--coverage`. Until then each of these was accepted and changed nothing.
+The help forms are unchanged, and `--parallel` keeps the count of an earlier `--workers N`.
+
 **Yield, park, unpark, cancellation points, masking, safepoint poll.** `processYield` stays
 `Step::Yield`. Parking and waking are B below. Cancellation points (§8.2) are the sends and
 backward jumps that already poll `Cancellation`, every park (B.4), and the explicit check
@@ -3736,3 +3746,40 @@ trace with the flag off among them, is the one ring's, pass for pass.
   parallel copying by the parked workers (the collection, 7 %), the ledger's child shards (3 %;
   more shards or a per-worker reservation) and the authority tables' lock taken by every
   child's region (2 %).
+
+## Implementation notes of slice WS-K25 (2026-11-19)
+
+The amendment of A ("Seeds.", 2026-11-19), as built in `crates/manytalk/src/cli.rs`; WS-D2 found
+the four acceptances while writing `docs/cli.md` from the parser, and the administrator gave the
+go-ahead on 2026-11-19 at 13:37 ("Yes, please still start what can be prepared").
+
+- **Where.** `cli::parse` keeps the first runtime option given before the command, as given.
+  `without_session` refuses it for `build`, `inspect`, `convert` and `lint` once the command's
+  own arguments are parsed, so that their help (`build --help`) is printed as before; `build`'s
+  refusals of the Level 0, heap and collector options keep their reasons (ADR-022 A.1, ADR-032
+  E.8, D.3, D.4, ADR-034 B.1) and come first. `parse_verify` refuses the first runtime option,
+  before the command or after it, without `--fixpoint`, after `--package needs --fixpoint`;
+  `refuse_test_options` refuses `--seeds` and `--timeout` for `run`, `serve` and `verify`;
+  `parse_test` refuses `-o` (or `--output`) without `--coverage`. `--coverage` without `-o` stays
+  `test::run`'s refusal (exit 2, no help).
+- **The messages.** "`--seed` is not a build option: the runtime options apply to `run`, `test`,
+  `serve` and `verify --fixpoint` (ADR-011 A)" (`inspect`, `convert`, `lint` alike); "`--seeds`
+  is not a run option: it applies to `test` alone (ADR-011 A.1)" (`serve`, `verify`, and before
+  a command without a session); "`--parallel` needs `--fixpoint`: the runtime options configure
+  the fixpoint's session, and `verify` opens none without it (ADR-021 B.4)"; "`-o` needs
+  `--coverage`: it names the results file `--coverage` writes, and `test` writes none without
+  it". Each is printed as every parser usage error is, with the general help, exit status 2.
+- **Beyond the four the brief named.** `inspect`, `convert` and `lint` refuse a runtime option
+  before them as `build` does, and `verify --fixpoint` refuses `--seeds` and `--timeout` as `run`
+  and `serve` do: the same acceptance of an option that changes nothing, found while making the
+  four. `help`, `version` and `pack` are left as they were.
+- **Callers.** No script, tool, bench, page or guide gave a refused form; one test did:
+  `statement.rs` ran `verify <corpus> <image> --level0` without `--fixpoint`, and now runs the
+  fixpoint over `Kernel-Transfer` with each form and checks the refusal without it.
+- **Tests.** `cli.rs`'s unit tests, one per refusal — before a command without a session,
+  `verify` without `--fixpoint`, `--seeds` and `--timeout` outside `test`, `-o` without
+  `--coverage` — and one that every accepted form still parses (the runtime options before and
+  after the four session commands, `--coverage` with `-o` in either order, `--parallel` after
+  `--workers N`, the help and version forms after a runtime option); `tests/cli.rs` checks six of
+  the refusals end to end: exit status 2, the message and the help on standard error, nothing on
+  standard output.

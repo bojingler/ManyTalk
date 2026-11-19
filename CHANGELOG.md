@@ -75,6 +75,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   refused only below the image and its side tables, about 1.02 times the image, where twice the
   image was needed; `--heap-fixed` copies under `auto`, and under `always` holds about 1.02 times
   its size instead of twice. `--gc-compact never` keeps the copy alone.
+- Options that changed nothing are usage errors, exit status 2 (ADR-011 A's amendment; slice
+  WS-K25): a runtime option before `build`, `inspect`, `convert` or `lint`, or given to `verify`
+  without `--fixpoint`; `--seeds` or `--timeout` given to `run`, `serve` or `verify --fixpoint`;
+  `test -o <file>` without `--coverage`. Each message names the option and where it applies.
 
 ### Fixed
 

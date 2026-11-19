@@ -26,8 +26,10 @@ manytalk --help | -h | --version | -V
 ```
 
 - **Runtime options** ([section 2](#2-the-runtime-options)) go before the command or after it,
-  among its own options (ADR-011 A). Given twice, the later one wins, except that `--parallel`
-  keeps the count an earlier `--workers N` gave.
+  among its own options (ADR-011 A), for `run`, `test`, `serve` and `verify --fixpoint`, whose
+  session they configure; given to any other command, one is a usage error (slice WS-K25). Given
+  twice, the later one wins, except that `--parallel` keeps the count an earlier `--workers N`
+  gave.
 - **Help.** Before the command, `--help` or `-h` prints the general help and `--version` or `-V`
   the version, whatever follows. After `build`, `inspect`, `verify`, `run`, `test`, `serve`,
   `convert` or `lint`, `--help` or `-h` prints that command's help, as `manytalk help <command>`
@@ -83,11 +85,25 @@ without comparing its runtime layout, so an image an older layout's binary built
 
 `run`, `test`, `serve` and `verify --fixpoint` open a **session** — a heap, a scheduler, an
 admission ledger (`session::RuntimeOptions`) — and the runtime options configure it; "all four"
-below means these four. `verify` without `--fixpoint` accepts them and runs nothing they change.
-`build` runs its boot phase with none of them: before the command `--level0` (either form),
-`--heap-limit`, `--heap-fixed`, `--gc-threads`, `--gc-placement` and `--gc-compact` are usage
-errors ("is not a build option"; the boot phase never speculates, ADR-022 A.1, I), the others are
-accepted and change nothing; after it every one is an unknown build option.
+below means these four. No other command takes one: each refusal below is a usage error, exit
+status 2 ([section 6](#6-exit-statuses)), that names the option as given (slice WS-K25; ADR-011
+A's amendment of 2026-11-19; until then they were accepted and changed nothing).
+
+- **`verify` without `--fixpoint`** opens no session: a runtime option before the command or
+  after it is refused ("`--seed` needs `--fixpoint`: …").
+- **`build`** runs its boot phase with none of them, and `inspect`, `convert` and `lint` run no
+  Smalltalk: before the command every one is refused ("`--seed` is not a build option: …"), before
+  `build` `--level0` (either form), `--heap-limit`, `--heap-fixed`, `--gc-threads`,
+  `--gc-placement` and `--gc-compact` with reasons of their own (the boot phase never speculates,
+  ADR-022 A.1, I); after the command every one is an unknown option of it (`inspect` takes its
+  path alone).
+- **`--seeds` and `--timeout`** are `test`'s alone: given to `run`, `serve` or
+  `verify --fixpoint`, before the command or after it, either is refused ("`--seeds` is not a run
+  option: it applies to `test` alone").
+
+A runtime option before the command changes no help form: `--help`, `-h` and `help` before the
+command, and `--help` and `-h` after it, print the help as without it, and `--version`, `-V` and
+`version` the version.
 
 **Meant for:** *use* — for running programs; *tune* — a capacity a large program may raise;
 *test* — for tests and for replaying a run; *measure* — for measurements and the collector's
@@ -320,7 +336,8 @@ binary's primitive table. Two builds of the same sources are byte-identical.
 Compile errors are reported as `file:line:column: message`, and no image is written (exit 1); a
 failing boot fails the build with its report, and so does an actor that is not idle or holds a
 region an image cannot carry. Boundary-capture warnings are printed and never fatal (`lint`'s
-`boundary-capture`). No runtime option applies ([section 2](#2-the-runtime-options)).
+`boundary-capture`). No runtime option applies: before the command as after it one is a usage
+error ([section 2](#2-the-runtime-options)).
 
 ### `inspect`
 
@@ -332,7 +349,7 @@ primitives its methods declare this binary implements, and how many of its metho
 [development.md](development.md#commands) lists every line. `manytalk inspect <corpus-dir>` lists
 the packages in load order with their temporaries and class-variables policies (ADR-012 §6,
 ADR-014 §6), classes, methods and requirements, and the class-side variables declared with a form.
-It takes exactly one path and no option but `--help`.
+It takes exactly one path and no option but `--help`; a runtime option before it is a usage error.
 
 ### `verify`
 
@@ -344,7 +361,7 @@ bytecode version and the runtime layout version with the image's header: exit 1 
 |---|---|
 | `--fixpoint` | After the checks, the bootstrap fixpoint over the whole corpus ([ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md)) |
 | `--package <name>` | The fixpoint over this package's classes only; needs `--fixpoint` (else a usage error) |
-| runtime options | The fixpoint's session: `--parallel`, `--workers`, `--seed`, `--level0`, the heap's and the collector's |
+| runtime options | The fixpoint's session: `--parallel`, `--workers`, `--seed`, `--level0`, the heap's and the collector's; each needs `--fixpoint`, before the command or after it (else a usage error), and `--seeds` and `--timeout`, `test`'s, are usage errors with it too |
 
 **The fixpoint** (slices WS-B6.2 and WS-B6.3): every method that has a source — of every class of
 the image, package by package in load order, or with `--package P` of the classes of P — is
@@ -371,6 +388,7 @@ fresh process and prints the result's `printString` from inside that process. `m
 |---|---|
 | `--eval <expression>`, `-e <expression>` | The expression to evaluate; its compile warnings go to standard error |
 | `--image <image>`, or the image as the one positional argument | The image to load |
+| runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
 ordered per sender. An unhandled exception prints its report on standard error and exits 1; so does
@@ -394,7 +412,7 @@ repetition, 10 s per test unless `--timeout`), once per seed.
 | `--image <image>` | The image to load |
 | `--filter <text>` | Runs only the tests whose `Package.Class>>selector` contains the text; repeatable, a test runs when it matches any |
 | `--coverage` | Writes the version-1 results file of [conformance.md](conformance.md) to the file `-o` names (without `-o`: exit 2) |
-| `-o <file>`, `--output <file>` | The results file; without `--coverage` nothing is written |
+| `-o <file>`, `--output <file>` | The results file; needs `--coverage` (without it a usage error, exit 2) |
 | `--seed <n>`, `--seeds <a>..<b>` | One seed (default 1), or every seed of the range, the worst outcome counted (a parallel soak: `--parallel --seeds 1..1000`) |
 | `--timeout <seconds>` | The wall-clock limit of one test |
 | `--test-budget <k>` | In a soak, stops a test's remaining seeds and fails it once its seeds have used k times the per-test limit: 20 by default, 0 for none; no limit, no budget (ADR-022 J row 8, slice WS-D8.1) |
@@ -431,6 +449,7 @@ is shown in the browser, not on the terminal.
 | `--assets-dir <dir>` | Serves the page, scripts and styles from the files of the directory (the repository's `web/` while developing them) instead of the copies embedded in the image; the image may then read that directory |
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
+| runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 Both directories must exist and be directories (else exit 1). Under `--sources-dir` the image may
 write, and read back, exactly the class, extension and `package.st` files of the directory's
@@ -594,11 +613,12 @@ and what it measures). The default build compiles none of them.
 |---|---|
 | 0 | Success; `help`; `serve` stopped cleanly |
 | 1 | The command ran and failed: compile errors, a mismatch, a fixpoint difference, an unreadable or missing image, an unhandled exception, a deadlock, the step budget, a failing or erroring test, lint findings, heap exhaustion |
-| 2 | A usage error; an image with no entry point (`run` without `--eval`); a command not implemented yet (`pack`); `--coverage` without `-o`; a heap size the image or the system refuses |
+| 2 | A usage error — since slice WS-K25 also an option that would change nothing: a runtime option given to a command that opens no session, `--seeds` or `--timeout` given to a command other than `test`, `-o` without `--coverage` ([section 2](#2-the-runtime-options)); an image with no entry point (`run` without `--eval`); a command not implemented yet (`pack`); `--coverage` without `-o`; a heap size the image or the system refuses |
 | 141 | The reader of standard output or standard error went away before the command finished printing (`manytalk inspect <image> \| head`; slice WS-K7): what a shell reports for a process `SIGPIPE` stopped, nothing printed, on Windows too |
 
 A **usage error** found by the parser prints `manytalk: <message>`, an empty line and the general
-help on standard error, then exits 2:
+help on standard error, then exits 2 — among them, since slice WS-K25, every option that would
+change nothing, named as given with where it applies ([section 2](#2-the-runtime-options)):
 
 ```
 $ manytalk run --workers 0 --eval '3 + 4'
