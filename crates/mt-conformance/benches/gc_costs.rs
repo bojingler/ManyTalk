@@ -149,8 +149,8 @@
 //!   `default`, `ref-<n>`, `par`, `par-<n>`, `held`, `held-<n>`, `parw<w>` and `parw<w>-<n>` at w
 //!   workers, `base-ref`, `base-par`, `base-held`, a count `<n>` or `cap` —; and `--mibs` takes any
 //!   retained size, E.5's ladder of the largest live heap copied under 50 ms. Since slice WS-P10.1
-//!   (ADR-034 E.1, E.2's `counted` and `tight` rows) a key takes `+always`, `+budget` (the
-//!   measuring build `compact-budget`) or `+never`, run under `--gc-compact`; `@F`, run under
+//!   (ADR-034 E.1, E.2's `counted` and `tight` rows) a key takes `+always` or `+never` (`+budget`
+//!   until slice WS-RC2d retired the setting: B.3, D116), run under `--gc-compact`; `@F`, run under
 //!   `--heap-limit` at F times the sample's peak live words (`--peaks S=W,…,R10-128=W,…`, rounded
 //!   up to a KiB; such a run may end out of memory or refused, which its lines record, a rung 11
 //!   run stopped at `--tight-timeout S`, 900 by default); `base-KEY` any key of the build on the
@@ -5605,9 +5605,9 @@ struct G1Cond {
     /// and WS-R1P.8: the salt's share, the knee copy's multiple, the pages' reference stride);
     /// `None` the build's own. `--salts`, `--knees` and `--knobs` set them.
     knobs: Option<KnobSetting>,
-    /// `--gc-compact WHEN` (ADR-034 B.1; slice WS-P10.1, E.1 (b) to (d)): a key's `+always`,
-    /// `+budget` (the measuring build `compact-budget`) or `+never`; `None` the build's default,
-    /// `auto`. The base, 0.4.0, has no such option.
+    /// `--gc-compact WHEN` (ADR-034 B.1; slice WS-P10.1, E.1 (b) to (d)): a key's `+always` or
+    /// `+never` (slice WS-RC2d retired `+budget`, B.3); `None` the build's default, `auto`. The
+    /// base, 0.4.0, has no such option.
     compact: Option<&'static str>,
     /// E.1 (d)'s tight grid (slice WS-P10.1): a key's `@F`, `--heap-limit` at F times the sample's
     /// peak live words (`--peaks`), rounded up to a KiB; `None` the default ceiling. A run under it
@@ -5699,10 +5699,9 @@ fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
             k,
             Some(match c {
                 "always" => "always",
-                "budget" => "budget",
                 "never" => "never",
                 "auto" => "auto",
-                _ => panic!("--conds: {key:?}: `+` takes always, budget, never or auto"),
+                _ => panic!("--conds: {key:?}: `+` takes always, never or auto"),
             }),
         ),
         None => (rest, None),

@@ -44,10 +44,6 @@ gc-log = ["mt-heap/gc-log"]
 # `MANYTALK_GC_THREADS=0`) runs it for every copy of the session's heap, for the aligned comparison
 # of the copied words.
 copier-oracle = ["mt-heap/copier-oracle"]
-# A measuring binary (ADR-034 B.3; slice WS-RC2; never shipped): `--gc-compact budget` (and
-# `MANYTALK_GC_COMPACT=budget`), the threshold's bound C′ from the start and the method B.2's test,
-# for E.1's tight grid beside `auto`; the shipped binary refuses the word.
-compact-budget = ["mt-heap/compact-budget"]
 # A measuring binary (ADR-034 E.2's `compact` row; slice WS-P10.1; never shipped): the sliding
 # compaction's region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time (512 to 8 192
 # words, a power of two; 2 048 when unset), so that the row reads regions of 512 and 8 192 words

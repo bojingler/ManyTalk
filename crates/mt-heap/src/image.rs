@@ -596,27 +596,20 @@ impl Heap {
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         // ADR-032 E.5, E.8: today's threshold after the load, at most the bound; a fixed heap is
         // the logical threshold from the start. The bound must leave the image room. ADR-034 B.1,
-        // B.2, C.3 (the review's m6; slice WS-RC2): under a ceiling the bound is `never`'s C/2,
-        // C′ under `always` and `budget`, and under `auto` the copying bound — or C′ already
-        // switched, for an image at or past the copying bound, whose first full collection then
-        // compacts by B.2's test —, so that a ceiling under a compacting setting is refused only
-        // below the image and its side tables, about 1.02 times the image.
+        // B.2, B.3, C.3 (the review's m6; slices WS-RC2, WS-RC2d): under a ceiling the bound is
+        // `never`'s C/2, and C′ under `always` and, since the administrator's decision D116, under
+        // `auto` — which loads already switched where the load's threshold or the image passes
+        // the copying bound, its pages a compacting heap's and its first full collection
+        // compacting where B.2's test fails —, so that a ceiling under a compacting setting is
+        // refused only below the image and its side tables, about 1.02 times the image.
         let config = &shared.config;
-        let compacting = shared.compacting_bound();
-        let (bound, switched) = if config.fixed_words.is_some()
+        let bound = if config.fixed_words.is_some()
             || config.ceiling_words.is_none()
-            || config.compaction == crate::Compaction::Never
+            || !config.compaction.bound_is_compacting()
         {
-            (config.bound_words(), false)
-        } else if config.compaction.bound_is_compacting() {
-            (compacting, false)
+            config.bound_words()
         } else {
-            let copying = shared.copying_bound(top.saturating_sub(live), live);
-            if top >= copying {
-                (compacting, true)
-            } else {
-                (copying, false)
-            }
+            shared.compacting_bound()
         };
         if shared.config.held() && top >= bound {
             return Err(below(&shared.config, top).expect("a held heap"));
@@ -631,6 +624,13 @@ impl Heap {
         let capacity = crate::nursery::budget(0).map_or(capacity, |budget| {
             live.saturating_add(budget.min(bound.saturating_sub(live)))
         });
+        let switched = config.compaction.tests_the_copy()
+            && config.ceiling_words.is_some()
+            && config.fixed_words.is_none()
+            && {
+                let copying = shared.copying_bound(top.saturating_sub(live), live);
+                capacity > copying || top >= copying
+            };
         shared.place_threshold(capacity, top.saturating_sub(live), bound);
         shared.live.store(live, Ordering::Release);
         shared.rule.loaded(

@@ -576,11 +576,11 @@ RuntimeDiagnostics class >> compactions [
 	pause in milliseconds (Floats, 0.0 before the first); the last one's live words, the words it
 	moved and its dense prefix, the words below its first dead word that it left in place; the
 	threads that did any of its work, the leader included (0 before the first); the session's
-	setting, #never, #auto (the default), #always, or #budget in a measuring build; auto's switches
-	so far, the collections after which the heap compacts because the live words passed what a copy
-	fits under the ceiling; and the words of the side tables' pages the heap holds now (0 before
-	the first compaction and after they are given back). collections stays as it is: its count and
-	longest pause span both methods. Counts only, never an address."
+	setting, #never, #auto (the default) or #always; auto's switches so far, the collections after
+	which the heap compacts because its next threshold, or a request, passed what a copy fits under
+	the ceiling (ADR-034 B.2, D116); and the words of the side tables' pages the heap holds now (0
+	before the first compaction and after they are given back). collections stays as it is: its
+	count and longest pause span both methods. Counts only, never an address."
 	<primitive: #compactionStats>
 	self primitiveFailed
 ]

@@ -482,13 +482,10 @@ fn the_side_tables_are_360_bytes_a_region() {
     assert!((0.0219..0.0221).contains(&share), "{share}");
     assert_eq!(Compaction::parse("always"), Some(Compaction::Always));
     assert_eq!(Compaction::parse(" never"), Some(Compaction::Never));
-    // Slice WS-RC2 (B.1): `auto`, the default; `budget` in the measuring build alone (B.3).
+    // Slice WS-RC2 (B.1): `auto`, the default; slice WS-RC2d (B.3, D116): `budget` retired.
     assert_eq!(Compaction::parse("auto"), Some(Compaction::Auto));
     assert_eq!(Compaction::default(), Compaction::Auto);
     assert_eq!(crate::HeapConfig::default().compaction, Compaction::Auto);
-    #[cfg(feature = "compact-budget")]
-    assert_eq!(Compaction::parse("budget"), Some(Compaction::Budget));
-    #[cfg(not(feature = "compact-budget"))]
     assert_eq!(Compaction::parse("budget"), None);
     assert_eq!(Compaction::Always.name(), "always");
     assert_eq!(Compaction::Auto.name(), "auto");

@@ -99,12 +99,10 @@ lane_l() {
         --features mt-heap/level0-bound,mt-authority/level0-bound,mt-interp/level0-bound,manytalk/level0-bound \
         --quiet -- -D warnings
 
-    # Since slice WS-RC2 with compact-budget (ADR-034 B.3's measuring build), which WS-P10.1 builds
-    # beside gc-log.
-    step "cargo clippy --features gc-log,compact-budget (ADR-031 I.1, ADR-034 B.3; never shipped)"
+    # Slice WS-RC2d: compact-budget retired (ADR-034 B.3, D116: `auto` took its meaning).
+    step "cargo clippy --features gc-log (ADR-031 I.1's measuring build, never shipped)"
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
-        --features mt-heap/gc-log,mt-heap/compact-budget,manytalk/gc-log,manytalk/compact-budget \
-        --quiet -- -D warnings
+        --features mt-heap/gc-log,manytalk/gc-log --quiet -- -D warnings
 
     step "cargo clippy --features gc-census (ADR-031 I.2's measuring build, never shipped)"
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p mt-authority -p mt-interp -p manytalk --all-targets \
@@ -275,17 +273,12 @@ step "cargo test --features level0-bound (the census: its unit tests and the fre
 cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
 cargo test -p manytalk --test level0_bound --features manytalk/level0-bound
 
-step "cargo test --features gc-log,compact-budget (the record's, the knob's, budget's unit tests)"
-cargo test -p mt-heap --lib --features mt-heap/gc-log,mt-heap/compact-budget \
-    -- gc_log nursery budget
+step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
+cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
 
-# Since slice WS-RC2 with compact-budget, whose cli branch the same build runs (the review's n7:
-# about a second more).
-step "cargo test --features gc-census (its unit test, J.3's test; with compact-budget the cli's)"
+step "cargo test --features gc-census (its unit test and J.3's test against the hand counts)"
 cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
-cargo test -p manytalk --test gc_census --features manytalk/gc-census,manytalk/compact-budget
-cargo test -p manytalk --bin manytalk --features manytalk/gc-census,manytalk/compact-budget \
-    -- gc_compact
+cargo test -p manytalk --test gc_census --features manytalk/gc-census
 
 step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
 cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log

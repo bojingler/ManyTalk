@@ -232,17 +232,11 @@ fn env_gc_placement() -> Option<mt_platform::Placement> {
 }
 
 /// `--gc-compact WHEN`'s and `MANYTALK_GC_COMPACT`'s value (ADR-034 B.1; slices WS-RC1,
-/// WS-RC2): `never`, `auto` or `always`, and `budget` in the measuring build `compact-budget`
-/// (B.3).
+/// WS-RC2): `never`, `auto` or `always`. The measuring word `budget` is retired (B.3, the
+/// administrator's decision D116; slice WS-RC2d): `auto` took its meaning.
 pub fn parse_gc_compact(text: &str) -> Result<mt_heap::Compaction, String> {
     mt_heap::Compaction::parse(text).ok_or_else(|| {
-        if text.trim() == "budget" {
-            "`budget` is a measuring build's setting (ADR-034 B.3: `--features compact-budget`); \
-             the shipped one takes never, auto or always"
-                .to_string()
-        } else {
-            format!("`{text}` is not when collections compact: never, auto or always (ADR-034 B.1)")
-        }
+        format!("`{text}` is not when collections compact: never, auto or always (ADR-034 B.1)")
     })
 }
 

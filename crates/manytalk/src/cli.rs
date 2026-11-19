@@ -2187,8 +2187,8 @@ mod tests {
 
     /// ADR-034 B.1 (slices WS-RC1, WS-RC2): `--gc-compact never|auto|always` for `run`, `test`,
     /// `serve` and `verify --fixpoint`, before the command and after it, carried into the
-    /// session's heap as `HeapConfig::compaction`, `auto` without it; another word (`budget` but
-    /// in the measuring build `compact-budget`), a missing value and `build` are usage errors.
+    /// session's heap as `HeapConfig::compaction`, `auto` without it; another word (`budget`
+    /// too, retired by slice WS-RC2d: B.3, D116), a missing value and `build` are usage errors.
     /// Under the reference executor with a Level 0 form `always` gives a compaction the
     /// collection's threads and keeps every copy at one thread (A.8, question 7:
     /// `HeapConfig::serial_copies`); `auto`, the default, keeps the start as it was there, one
@@ -2232,12 +2232,8 @@ mod tests {
         }
         let error = parse(&args(&["run", "--eval", "3", "--gc-compact", "sometimes"])).unwrap_err();
         assert!(error.contains("never, auto or always"), "{error}");
-        let budget = parse(&args(&["run", "--eval", "3", "--gc-compact", "budget"]));
-        assert_eq!(
-            budget.is_ok(),
-            cfg!(feature = "compact-budget"),
-            "{budget:?}"
-        );
+        let budget = parse(&args(&["run", "--eval", "3", "--gc-compact", "budget"])).unwrap_err();
+        assert!(budget.contains("never, auto or always"), "{budget}");
         assert_eq!(
             parse(&args(&["run", "--eval", "3", "--gc-compact"])).unwrap_err(),
             "--gc-compact needs a value"
