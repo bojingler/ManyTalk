@@ -73,9 +73,11 @@ pub struct BuildOutcome {
     pub booted: bool,
     /// Wall-clock time of the boot phase.
     pub boot_elapsed: Duration,
-    /// The boot process's transcript output, if any (and the load step's, in an application's
-    /// build).
+    /// The boot process's transcript output, if any.
     pub boot_transcript: String,
+    /// The selector the boot process ran: `bootstrap`, or `bootstrapExcept:` in an application's
+    /// build whose packages define classes; `None` without a boot.
+    pub boot_selector: Option<&'static str>,
     /// The load step of an application's build (ADR-035 B.7), `None` in the kernel's.
     pub load: Option<LoadReport>,
 }
@@ -85,6 +87,9 @@ pub struct BuildOutcome {
 pub struct LoadReport {
     /// The application's methods installed: its classes' and its extensions of kernel classes.
     pub methods: usize,
+    /// How many of them the step found absent from the image before it installed them, which is
+    /// every one: none was installed while the boot ran (the review's m1).
+    pub absent_before: usize,
     /// The facilities of `local`, `dynamic` and `once` bindings built (ADR-021 C.8 (a′)).
     pub facilities: usize,
     /// The classes whose class-side `initialize` ran, in that order.
@@ -93,6 +98,8 @@ pub struct LoadReport {
     pub classes: usize,
     /// Wall-clock time of the load step.
     pub elapsed: Duration,
+    /// The transcript output of the load step's processes, if any.
+    pub transcript: String,
 }
 
 /// Lowers `plan`, runs the boot phase when `boot` is set, and writes the image to `path`: the
@@ -179,23 +186,33 @@ pub fn build_application(
     let mut session = Session::over(heap, values, false, false);
     let boot_started = Instant::now();
     let mut load = None;
+    let mut boot_selector = None;
     if boot {
-        if classes.is_empty() && deferred.is_empty() {
+        if classes.is_empty() {
             session.boot()?;
+            boot_selector = Some("bootstrap");
         } else {
             let names: Vec<String> = classes.iter().map(|c| c.name.clone()).collect();
             session.boot_except(&names)?;
+            boot_selector = Some("bootstrapExcept:");
         }
         session.drain()?;
     }
     let boot_elapsed = boot_started.elapsed();
+    let boot_output = session.reports.transcript.borrow().len();
     if !deferred.is_empty() || !classes.is_empty() {
-        load = Some(load_application(
-            &mut session,
-            &deferred,
-            &classes,
-            options.include_sources,
-        )?);
+        let mut report =
+            load_application(&mut session, &deferred, &classes, options.include_sources)?;
+        report.transcript = String::from_utf8_lossy(
+            session
+                .reports
+                .transcript
+                .borrow()
+                .get(boot_output..)
+                .unwrap_or_default(),
+        )
+        .into_owned();
+        load = Some(report);
     }
     // ADR-019 J.8 (§4.14.5; open question 12): an image keeps region 0 as its only shared region
     // until a boot-time use of §4.9.2's class-side shared allocation needs it to record more. A
@@ -224,7 +241,14 @@ pub fn build_application(
         reports,
         ..
     } = session;
-    let boot_transcript = String::from_utf8_lossy(&reports.transcript.borrow()).into_owned();
+    let boot_transcript = String::from_utf8_lossy(
+        reports
+            .transcript
+            .borrow()
+            .get(..boot_output)
+            .unwrap_or_default(),
+    )
+    .into_owned();
     let mut meta = image_meta(plan, options.include_sources);
     if boot {
         meta.flags |= image_flags::IMAGE_FLAG_BOOTED;
@@ -263,6 +287,7 @@ pub fn build_application(
         booted: boot,
         boot_elapsed,
         boot_transcript,
+        boot_selector,
         load,
     })
 }
@@ -283,6 +308,21 @@ fn load_application(
     const INSTALL: &str = "primAddSelector:withMethod:";
     if session.symbol(INSTALL).is_none() {
         return Err(format!("the kernel defines no Behavior >> {INSTALL}"));
+    }
+    // ADR-035 B.7 and the slice's departure 1, pinned (the review's m1): no method of the
+    // application is in the image before this step installs it — the lowering left them out, so
+    // none could run while the boot ran.
+    let mut absent_before = 0;
+    for planned in methods {
+        let owner = method_owner(session, &planned.class_name, planned.class_side);
+        let view = ImageView::new(&session.heap).map_err(|e| e.to_string())?;
+        if owner.is_some_and(|owner| view.method_at(owner, &planned.selector).is_some()) {
+            return Err(format!(
+                "the load step: {} >> {} is in the image before the load step installed it (ADR-035 B.7)",
+                planned.class_name, planned.selector
+            ));
+        }
+        absent_before += 1;
     }
     for planned in methods {
         let side = if planned.class_side { " class" } else { "" };
@@ -382,10 +422,12 @@ fn load_application(
     }
     Ok(LoadReport {
         methods: methods.len(),
+        absent_before,
         facilities,
         initialized,
         classes: classes.len(),
         elapsed: started.elapsed(),
+        transcript: String::new(),
     })
 }
 
@@ -396,6 +438,60 @@ fn method_owner(session: &Session, class_name: &str, class_side: bool) -> Option
         return Some(class);
     }
     ImageView::new(&session.heap).ok()?.class_of(class)
+}
+
+/// How old a temporary file of an image's write must be before a later write takes it for a
+/// leftover: a build writes and renames its temporary file within seconds, so one this old was
+/// left by a write that was killed (the review's n3).
+const LEFTOVER_AGE: Duration = Duration::from_secs(600);
+
+/// Removes the temporary files beside `path` that earlier writes of it left (`.<name>.writing-*`,
+/// [`temporary_beside`]) when they are older than [`LEFTOVER_AGE`]: a killed build's. A younger one
+/// may be another build's write in progress, and stays. Failures are ignored: a leftover costs
+/// disk only.
+fn remove_leftovers(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let prefix = format!(".{}.writing-", name.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= LEFTOVER_AGE);
+        if old && entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Flushes the directory entry of a rename to the disk where the platform allows it (the review's
+/// n3): on POSIX the directory is opened and synced, so that a crash after the build cannot leave
+/// the old name; Windows' `MoveFileExW` has no such step and needs none here.
+fn sync_directory(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        if let Ok(handle) = std::fs::File::open(dir) {
+            let _ = handle.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Distinguishes the temporary files of the writes one process makes at once (the tests' builds).
@@ -416,13 +512,16 @@ fn temporary_beside(path: &Path) -> PathBuf {
 /// `MOVEFILE_REPLACE_EXISTING`) —, so that a reader finds the old image or the new one, never
 /// half of one, and a failed write leaves the old image and removes the temporary file.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    remove_leftovers(path);
     let temporary = temporary_beside(path);
-    let written = (|| {
+    let written = (|| -> std::io::Result<()> {
         let mut file = std::fs::File::create(&temporary)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&temporary, path)
+        std::fs::rename(&temporary, path)?;
+        sync_directory(path);
+        Ok(())
     })();
     written.map_err(|e| {
         let _ = std::fs::remove_file(&temporary);
@@ -487,6 +586,20 @@ mod tests {
         assert_eq!(names, ["blocked.mtimage", "kernel.mtimage"]);
         // A directory that does not exist: nothing is written.
         assert!(write_atomically(&dir.join("missing/x.mtimage"), b"image").is_err());
+        // A killed write's temporary file goes at the next write once it is old; a young one, which
+        // may be another write in progress, stays (the review's n3).
+        let old = dir.join(".kernel.mtimage.writing-1-0");
+        let young = dir.join(".kernel.mtimage.writing-2-0");
+        std::fs::write(&old, b"half").unwrap();
+        std::fs::write(&young, b"half").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - LEFTOVER_AGE * 2)
+            .unwrap();
+        write_atomically(&image, b"third").unwrap();
+        assert!(!old.exists() && young.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

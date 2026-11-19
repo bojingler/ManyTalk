@@ -109,7 +109,12 @@ fn the_example_project_builds_verifies_tests_and_runs() {
         "{out}"
     );
     assert!(
-        out.contains("load: 22 methods of the application installed, 1 facilities bound")
+        // Departure 1 pinned (the review's m1): every method of the application was found absent
+        // from the image after the boot, before the load step installed it.
+        out.contains("boot: Smalltalk bootstrapExcept: done")
+            && out.contains(
+                "load: 22 methods of the application installed after the boot (22 checked absent before), 1 facilities bound"
+            )
             && out.contains("(ShapeCatalog)"),
         "{out}"
     );
@@ -242,6 +247,45 @@ fn a_package_or_a_method_two_roots_define_is_refused() {
     assert!(
         err.contains("package Kernel-Numbers is defined twice: in two sources roots"),
         "{err}"
+    );
+    // The integrator's rulings M1 and M2 on the review: a global the kernel binds is never
+    // rebound — by a class or by a `#globals` entry —, and an extension of a kernel class whose
+    // selector a kernel superclass defines is an override in effect, on either side.
+    write(
+        &project,
+        &[
+            (
+                "src/Clash/package.st",
+                "\"Rebinds.\"\nPackage { #name : #Clash, #requires : [ #'Kernel-Numbers' ], #globals : [ #Processor ] }",
+            ),
+            (
+                "src/Clash/Integer.extension.st",
+                "Extension { #name : #Integer }\n\n{ #category : #'*Clash' }\nInteger >> squared [\n\t^ 0\n]\n\n{ #category : #'*Clash' }\nInteger class >> new [\n\t^ 0\n]\n\n{ #category : #'*Clash' }\nInteger >> isClashProbe [\n\t^ true\n]\n",
+            ),
+            (
+                "src/Clash/Transcript.class.st",
+                "\"Named like a global.\"\nClass { #name : #Transcript, #superclass : #IdentityObject, #category : #Clash }\n",
+            ),
+        ],
+    );
+    // The override of a method Number defines itself was the plan's `already defined` above.
+    std::fs::remove_file(project.join("src/Clash/Number.extension.st")).unwrap();
+    let refused = run(&["build", "--project", p, "--kernel", k]);
+    assert_eq!(refused.status.code(), Some(1));
+    let err = text(&refused.stderr);
+    for expected in [
+        "the class Transcript of the application's package Clash names the global Transcript, the kernel's package System's #globals entry",
+        "the #globals entry Processor of the application's package Clash names the global Processor",
+        "Integer >> squared would override Number >> squared, a method of the kernel's package Kernel-Numbers",
+        "Integer class >> new would override Number class >> new",
+        "4 errors; no image written",
+    ] {
+        assert!(err.contains(expected), "{expected}: {err}");
+    }
+    assert!(!err.contains("isClashProbe"), "{err}");
+    assert_eq!(
+        std::fs::read(project.join("build/Clash.mtimage")).unwrap(),
+        b"the old image"
     );
     let _ = std::fs::remove_dir_all(&project);
 }

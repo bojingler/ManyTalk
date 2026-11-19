@@ -2456,10 +2456,11 @@ const PROJECT_KEYS: [&str; 3] = ["name", "sources", "comment"];
 /// ```
 ///
 /// `#name` (required) names the project and its image, `build/<name>.mtimage`: letters, digits,
-/// `-`, `_` and `.`, beginning with a letter or a digit, so that it is a file name on every
-/// platform. `#sources` (default [`DEFAULT_PROJECT_SOURCES`]) is the sources root, a relative path
-/// below the project's directory — no `..`, no root, no drive —, under which each package is a
-/// directory as in `corpus/`. `#comment`, or the leading comment, describes the project. Unknown
+/// `-`, `_` and `.`, beginning with a letter or a digit, no Windows device name, so that it is a
+/// file name on every platform. `#sources` (default [`DEFAULT_PROJECT_SOURCES`]) is the sources
+/// root, a relative path below the project's directory — no `..`, no root, no drive, and, once
+/// [`read_project`] resolves its symbolic links, still inside the directory —, under which each
+/// package is a directory as in `corpus/`. `#comment`, or the leading comment, describes the project. Unknown
 /// keys are kept in [`ProjectHeader::extra`], as `package.st`'s are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectHeader {
@@ -2501,11 +2502,26 @@ impl Project {
     }
 }
 
-/// Whether `name` may name a project and its image file.
+/// Whether `name` may name a project and its image file: letters, digits, `-`, `_` and `.`,
+/// beginning with a letter or a digit and not ending with `.`, and no Windows device name (`CON`,
+/// `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, in any case and before any `.`), which
+/// would name a device rather than `build/<name>.mtimage` there.
 fn is_project_name(name: &str) -> bool {
     let mut chars = name.chars();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
     chars.next().is_some_and(char::is_alphanumeric)
         && chars.all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !name.ends_with('.')
+        && !device
 }
 
 /// Whether `sources` is a relative path below the project's directory: one or more plain
@@ -2596,6 +2612,21 @@ pub fn read_project(dir: &Path) -> Result<Project> {
             &file,
             format!(
                 "the sources root {} is not a directory",
+                project.header.sources
+            ),
+        ));
+    }
+    // The review's m3 (slice WS-AP1): a symbolic link may not lead the sources root — the write
+    // grant of `serve --project` — out of the project's directory.
+    let resolved = |path: &Path| {
+        path.canonicalize()
+            .map_err(|error| TonelError::file(path, format!("cannot resolve: {error}")))
+    };
+    if !resolved(&sources)?.starts_with(resolved(dir)?) {
+        return Err(TonelError::file(
+            &file,
+            format!(
+                "the sources root {} resolves to a directory outside the project's directory (a symbolic link): the sources root lies inside the project",
                 project.header.sources
             ),
         ));
@@ -4230,6 +4261,33 @@ Registry >> count [ ^ count ]
             project.image_path(),
             dir.0.join("build").join("Shapes.mtimage")
         );
+        // Windows device names and a final dot name no file there (the review's n6).
+        for name in ["CON", "lpt1.app", "Nul", "S.", "aux"] {
+            let text = format!("Project {{ #name : '{name}' }}");
+            let error = parse_project(path, &text).unwrap_err();
+            assert!(
+                error.message.contains("is not a project name"),
+                "{name}: {error}"
+            );
+        }
+        for name in ["CONSOLE", "COM0", "Com10", "Nuller"] {
+            let text = format!("Project {{ #name : '{name}' }}");
+            assert!(parse_project(path, &text).is_ok(), "{name}");
+        }
+        // A symbolic link out of the project is refused (the review's m3).
+        #[cfg(unix)]
+        {
+            let outside = TempDir::new("project-outside");
+            outside.write("Shapes/package.st", "Package { #name : #Shapes }");
+            let linked = TempDir::new("project-linked");
+            linked.write("project.st", "Project { #name : 'Shapes' }");
+            std::os::unix::fs::symlink(&outside.0, linked.0.join("src")).unwrap();
+            let error = read_project(&linked.0).unwrap_err();
+            assert!(
+                error.message.contains("outside the project's directory"),
+                "{error}"
+            );
+        }
     }
 
     /// Reads the repository corpus when it has packages; prints counts.

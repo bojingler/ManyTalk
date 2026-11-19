@@ -13,6 +13,7 @@ Shape >> area [
 
 { #category : #testing }
 Shape >> isSquare [
-	"Whether the shape is a square: its area a square number and its sides equal."
+	"Whether the shape is a square: false here; Square answers true, and Rect whether its width
+	and height are equal."
 	^ false
 ]

@@ -1416,23 +1416,21 @@ fn build(args: &BuildArgs) -> ExitCode {
                 report.objects_allocated,
                 report.stats
             );
-            if outcome.booted {
-                outln!(
-                    "boot: {} done in {:.3} s",
-                    if outcome.load.is_some() {
-                        "Smalltalk bootstrapExcept: (the kernel's classes)"
-                    } else {
-                        "Smalltalk bootstrap"
-                    },
+            match outcome.boot_selector {
+                Some(selector) => outln!(
+                    "boot: Smalltalk {selector} done in {:.3} s",
                     outcome.boot_elapsed.as_secs_f64()
-                );
-            } else {
-                outln!("boot: skipped (--no-boot); the image is pre-boot");
+                ),
+                None => outln!("boot: skipped (--no-boot); the image is pre-boot"),
+            }
+            if !outcome.boot_transcript.is_empty() {
+                outln!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
             }
             if let Some(load) = &outcome.load {
                 outln!(
-                    "load: {} methods of the application installed, {} facilities bound, class-side initialize run for {} of {} classes{}, their class sides sealed, in {:.3} s (ADR-035 B.7)",
+                    "load: {} methods of the application installed after the boot ({} checked absent before), {} facilities bound, class-side initialize run for {} of {} classes{}, their class sides sealed, in {:.3} s (ADR-035 B.7)",
                     load.methods,
+                    load.absent_before,
                     load.facilities,
                     load.initialized.len(),
                     load.classes,
@@ -1443,9 +1441,9 @@ fn build(args: &BuildArgs) -> ExitCode {
                     },
                     load.elapsed.as_secs_f64()
                 );
-            }
-            if !outcome.boot_transcript.is_empty() {
-                outln!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
+                if !load.transcript.is_empty() {
+                    outln!("load transcript:\n{}", load.transcript.trim_end());
+                }
             }
             outln!(
                 "corpus hash {}; built in {:.3} s",

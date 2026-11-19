@@ -192,7 +192,10 @@ pub fn build_for(resolved: &ResolvedProject, command: &str) -> Result<PathBuf, S
     let outcome =
         crate::build::build_application(&plan, &options, true, &resolved.application, &image)?;
     if !outcome.boot_transcript.is_empty() {
-        errln!("build transcript:\n{}", outcome.boot_transcript.trim_end());
+        errln!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
+    }
+    if let Some(load) = outcome.load.as_ref().filter(|l| !l.transcript.is_empty()) {
+        errln!("load transcript:\n{}", load.transcript.trim_end());
     }
     errln!(
         "manytalk {command}: built {} from {}",
