@@ -2329,3 +2329,25 @@ oracle's own check is `mt-heap`'s unit tests, 169 passed.
   asks for more, which the copying bound capped before and C′ caps now: such a heap now compacts
   where its budget was squeezed, as `budget` did. At the default ceiling no counted sample comes
   near it (the largest threshold 5.8 GiB against about 16 GiB).
+
+**Review findings and their resolution** (the independent review of e5b60776, 2026-11-19: merge
+after fixes; each checked against the code before it was acted on; the integrator's rulings of
+13:24).
+
+| Finding | Checked | What was done |
+|---|---|---|
+| M1, a return by an early copy keeps the old from-space touched: every later full collection fails B.2's test and compacts unswitched, the heap at 1.071 C (main 1.073 C, through a switch by a large request) | Confirmed: the reviewer's reproduction failed on e5b60776 at 32 MiB (2 600 592 + 1 890 120 words against 4 325 376) and 512 MiB, pages on and off | The pause that returns gives both semispaces' pages above the threshold and its tails back, as D113's give-back does, the leading request's words kept (`rule_after`; B.2, C.5 amended). `a_return_by_an_early_copy_gives_the_old_from_space_back` and `…_at_512_mib`, committed failing first (5fed756b), pass. The m7 test's n8 check no longer reaches a give-back, so n8 has its own test, `a_give_back_keeps_the_words_of_the_request_that_led_its_round` (fails with the give-back from the index alone) |
+| The test gap: no test covered an unswitched compaction | Confirmed: after the fix no test reaches one (late labels switch the heap in the compaction's pause; M1's state was the other way there) | `an_unswitched_compaction_gives_its_side_tables_back`, through a test-only hook that fails B.2's test once (`gc::copy_unfit_once_here`): no switch, the side tables given back, the heap within the ceiling and two copy chunks, copies after; fails without the tables' give-back |
+| m1, "at most what `budget` gave back" is not a bound | Confirmed: 45.2 M words in 60 collections at 0.490 under 64 MiB, 50 compactions and no return, against `budget`'s none | B.2's hysteresis and the finding above restated: about one idle semispace a switch and D113's give-back while switched; the review's margin recorded as open; the page rule first suggested here not safe as stated |
+| m2, C.4 still said a refusal under `auto` is out of memory | Confirmed | C.4 amended to the ruling on WS-RC2's m1 |
+| n1, compact.rs's "leaves the heap at the copying bound" | Confirmed | "leaves the heap copying" |
+| n2, `switches` docs omitted the load's switch | Confirmed | B.2's amendment, these notes, `corpus/PRIMITIVES.md`, `RuntimeDiagnostics compactions`' comment and the primitive's rustdoc (`mt-interp`, a commit of its own) |
+| n3, the layout oracle's compactions not counted | Confirmed, on main too | A small fix of its own, not this slice's (the integrator) |
+| n4, the two verifiers' build aborts on an overflow | By design | None |
+
+*The readings again* (the integrator's ruling: the tight-grid cells whose `gc-log` shows a return,
+both executors, untimed, two runs each, on 5a1552f1's `gc-log` build): only F at three times
+returns. At the reference executor its peak footprint read 152.2 and 152.9 MiB before the fix and
+149.0 and 150.1 MiB after, 123 collections each, 19 and 18 compactions, three switches and returns
+in one run and two in the other (WS-RC2's m4 residual); at 15 workers, where it does not return,
+177.7 and 178.6 MiB before and 173.1 and 173.2 after, 54 to 60 collections, one switch.

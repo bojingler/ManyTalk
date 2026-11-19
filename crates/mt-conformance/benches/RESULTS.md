@@ -40349,6 +40349,21 @@ unit tests (169 passed). The build with both verifiers aborts without GC stress,
 branch, at the suite's second collection under 48M: its barrier log (1 Mi records) overflows over a
 collection interval that long, which that build treats as a failure.
 
+### After the review's M1 fix (5a1552f1)
+
+The independent review found that a return by an early copy kept the old from-space touched, the
+heap over its ceiling (ADR-034's notes of WS-RC2d); the pause that returns now gives both
+semispaces' pages above the threshold back. The grid's cells whose `gc-log` shows a return were
+read again, untimed, two runs each at both executors, from 5a1552f1's `gc-log` build (36ecc193…,
+image b04dce45…): only F at three times returns.
+
+| F at three times | collections | compactions | switches / returns | peak footprint, MiB |
+|---|---|---|---|---|
+| the reference executor, before (75e5736c) | 123 / 123 | 19 / 19 | 3 / 3, 3 / 3 | 152.9 / 152.2 |
+| the reference executor, after | 123 / 123 | 18 / 19 | 2 / 2, 3 / 3 | 149.0 / 150.1 |
+| 15 workers, before | 55 / 54 | 44 / 44 | 1 / 0, 1 / 0 | 178.6 / 177.7 |
+| 15 workers, after | 60 / 56 | 49 / 45 | 1 / 0, 1 / 0 | 173.1 / 173.2 |
+
 ## Commands
 
 ```
