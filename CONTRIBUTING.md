@@ -25,7 +25,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - **Documentation is part of done.** A change that adds behaviour updates the relevant
   documents in the same change: `README.md` status, `CHANGELOG.md`, `docs/roadmap.md`,
   `docs/decisions.md` for an owner's decision, `docs/architecture.md`, rustdoc, corpus class
-  comments. Generated documents
+  comments, and `docs/cli.md` for a command, an option, an environment variable or a measuring
+  feature's command-line effect. Generated documents
   (`docs/coverage.md`) are never hand-edited.
 
 ## Gates
@@ -67,6 +68,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the owner's links
   that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
   begins with `>>`)
+- `tools/cli_doc_check.py` (`docs/cli.md` names every command, option, environment variable and
+  feature of the `manytalk` command line, and none it no longer has)
 - `web/embed.py --check` (the image's embedded copy of `web/` is current)
 - `python3 -B -m unittest discover -s tools/tests` (the Python tools' tests)
 

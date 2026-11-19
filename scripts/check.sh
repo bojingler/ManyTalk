@@ -163,6 +163,9 @@ lane_p() {
     step "documentation (every relative link in *.md resolves, no line begins with >>; ADR-021 H)"
     python3 tools/docs_check.py
 
+    step "the command line's page names every command, option, variable and feature (docs/cli.md)"
+    python3 -I tools/cli_doc_check.py
+
     step "embedded web assets up to date (web/embed.py --check, ADR-021 J.2)"
     python3 web/embed.py --check
 

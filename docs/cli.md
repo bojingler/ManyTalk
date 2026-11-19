@@ -1,0 +1,651 @@
+# The `manytalk` command line
+
+`manytalk` is ManyTalk's one executable: it builds an image from the Tonel corpus, runs, tests and
+serves images, and checks and converts the sources. This page lists every command, option and
+environment variable the binary reads, and what the measuring and test builds add to them, each
+with the ADR section or decision that decides it. It is written from the parser,
+`crates/manytalk/src/cli.rs` (hand-written, no dependency,
+[ADR-007](adr/ADR-007-rust-dependency-policy.md)), and the commands' modules beside it;
+`manytalk help` and `manytalk help <command>` print the same options in brief.
+`tools/cli_doc_check.py` keeps the page complete ([section 8](#8-keeping-this-page-current)).
+
+1. [Synopsis and commands](#1-synopsis-and-commands)
+2. [The runtime options](#2-the-runtime-options)
+3. [Each command's own options](#3-each-commands-own-options)
+4. [Environment variables](#4-environment-variables)
+5. [Measuring and test builds](#5-measuring-and-test-builds)
+6. [Exit statuses](#6-exit-statuses)
+7. [Diagnostics from inside the image](#7-diagnostics-from-inside-the-image)
+8. [Keeping this page current](#8-keeping-this-page-current)
+
+## 1. Synopsis and commands
+
+```
+manytalk [runtime options] <command> [arguments, options and runtime options]
+manytalk --help | -h | --version | -V
+```
+
+- **Runtime options** ([section 2](#2-the-runtime-options)) go before the command or after it,
+  among its own options (ADR-011 A). Given twice, the later one wins, except that `--parallel`
+  keeps the count an earlier `--workers N` gave.
+- **Help.** Before the command, `--help` or `-h` prints the general help and `--version` or `-V`
+  the version, whatever follows. After `build`, `inspect`, `verify`, `run`, `test`, `serve`,
+  `convert` or `lint`, `--help` or `-h` prints that command's help, as `manytalk help <command>`
+  does.
+- **Values.** An option's value is the next argument (`--seed 7`, never joined to it by `=`, which
+  makes an unknown option); `--level0=broad` is one word. Counts, seeds, `--salt` and `--id-key` are
+  decimal or `0x` hexadecimal; `--gc-threads` and `--port` decimal; `--timeout` a decimal number of
+  seconds, fractions allowed; sizes a positive integer with `K`, `M` or `G` (powers of 1 024; `64M`,
+  `2G`; upper case only).
+
+| Command | What it does | Arguments | Reference |
+|---|---|---|---|
+| `help` | Prints the general help, or with a command's name that command's (exit 0; an unknown name prints the general help, exit 2) | `[command]` | — |
+| `version` | Prints `manytalk <release> (image format F, bytecode B, runtime layout L)`: the release and the image format, bytecode and runtime layout versions this build expects — what a report of an image mismatch should quote (also `--version`, `-V`) | — | [ADR-021 G.2](adr/ADR-021-m7-first-outcome.md) |
+| `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save | `<corpus-dir> -o <image>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md) |
+| `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
+| `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> <image>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md) |
+| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result | `--eval <expression>`, `[--image] <image>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md) |
+| `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
+| `serve` | Serves the browser tools on 127.0.0.1 and prints their URL | `--port`, `--open`, `--sources-dir` | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4 |
+| `convert` | Converts Tonel sources between classic Smalltalk and ManyTalk's defaults | `<dir> [--in-place \| --out <dir>]` | [ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md), ADR-014 §6 |
+| `lint` | Reports capture-plan findings and the checks of the sources | `<corpus-dir> [--fix]` | [ADR-013](adr/ADR-013-one-plan-per-operation-under.md), ADR-021 C.2, F.6 |
+| `pack` | Known to the parser, not implemented (parcels, M10): `manytalk pack: not implemented yet; see docs/roadmap.md`, exit 2 (`help pack` says the same, exit 0) | — | [roadmap](roadmap.md) |
+
+Giving no command is a usage error (`a command is required`), and so is a word the parser does not
+know (`unknown command`).
+
+### Where the image comes from
+
+`run`, `test` and `serve` look for their image in this order (`session::ensure_image`; ADR-021
+G.1, slice WS-H1.1):
+
+1. `--image <path>` (or `run`'s positional `<image>`): a path that names no file is an error;
+2. `$MANYTALK_IMAGE`: an empty value counts as unset; a value that names no file is an error,
+   never skipped;
+3. `build/kernel.mtimage` in the working directory;
+4. `kernel.mtimage` **next to the executable** — the directory of `std::env::current_exe`,
+   canonicalised, so that a symlink into `PATH` resolves —: the release archive's layout, so that
+   `./manytalk run --eval '3 + 4'` works from the unpacked archive with no `--image` and no
+   `build/`;
+5. when none exists, the command builds `build/kernel.mtimage` in the working directory, as
+   `manytalk build` builds it, from `corpus/` in the working directory, else from `corpus/` next to
+   the executable, and says so on standard error; with neither it fails, naming every place it
+   looked, and a corpus that does not compile builds nothing (exit 1). On Windows that image is
+   built on the reservation, as `build` builds it, whatever `--zeroed-semispaces` says.
+
+`inspect` and `verify` take their image as an argument. `run`, `test` and `serve` load an image
+without comparing its runtime layout, so an image an older layout's binary built is rebuilt with
+`manytalk build`, and a server's binary is swapped only with a fresh image (ADR-023 G.8);
+`verify` reports the mismatch.
+
+## 2. The runtime options
+
+`run`, `test`, `serve` and `verify --fixpoint` open a **session** — a heap, a scheduler, an
+admission ledger (`session::RuntimeOptions`) — and the runtime options configure it; "all four"
+below means these four. `verify` without `--fixpoint` accepts them and runs nothing they change.
+`build` runs its boot phase with none of them: before the command `--level0` (either form),
+`--heap-limit`, `--heap-fixed`, `--gc-threads`, `--gc-placement` and `--gc-compact` are usage
+errors ("is not a build option"; the boot phase never speculates, ADR-022 A.1, I), the others are
+accepted and change nothing; after it every one is an unknown build option.
+
+**Meant for:** *use* — for running programs; *tune* — a capacity a large program may raise;
+*test* — for tests and for replaying a run; *measure* — for measurements and the collector's
+checks. An environment variable stands in for its option only when the option is absent; one
+whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_THREADS ignored:
+…`) and ignored.
+
+| Option | Value | Default | Environment | Commands | Meant for | What it does | Reference |
+|---|---|---|---|---|---|---|---|
+| `--reference` | — | the default | — | all four | test | The deterministic reference executor: one worker, every scheduling decision drawn from the seed | [ADR-011 A.1](adr/ADR-011-m2-runtime-interfaces.md) |
+| `--parallel` | — | off | — | all four | use | The parallel executor: cores − 1 worker threads over the shared heap, the real clock | ADR-011 A.2 |
+| `--workers N` | 1 to 4 096 | cores − 1 with `--parallel` | — | all four | use | The parallel executor with N worker threads, the calling thread one of them (1: the parallel scheduler on one thread) | ADR-011 A.2 |
+| `--seed N` | integer | 1 | — | all four | test | The seed of every scheduling decision under the reference executor; under the parallel one a label of the repetition | ADR-011 A.1 |
+| `--seeds A..B` | A ≤ B | — | — | `test` | test | Each selected test once per seed, the worst outcome counted | ADR-011 A.1, ADR-022 J row 8 |
+| `--timeout S` | seconds > 0 | none under the reference executor, 10 s under the parallel one | — | `test` | test | The wall-clock limit of one test | ADR-011 A.1, A.2 |
+| `--band-weights a,b,c` | three integers | `1,4,16` | — | all four | tune | The weighted round-robin weights of the low, normal and high band | ADR-011 A.1 |
+| `--ledger-children N` | integer | 65 536 | — | all four | tune | Admission-ledger capacity for child records | [ADR-003](adr/ADR-003-process-scheduler-ledger.md) |
+| `--ledger-endpoints N` | integer | 16 384 | — | all four | tune | Admission-ledger capacity for endpoint records | ADR-003 |
+| `--ledger-actors N` | integer | 4 096 | — | all four | tune | The actor table: the actors that exist at once | [ADR-017 A.2, F.1](adr/ADR-017-m3-actors-runtime-interfaces.md) |
+| `--ledger-leases N` | integer | 16 384 | — | all four | tune | Lease records: the borrows and allocation leases alive at once | [ADR-018 A.5](adr/ADR-018-m4-structured-execution-runtime-interfaces.md) |
+| `--ledger-aggregates N` | integer | 4 096 | — | all four | tune | Scope records with their aggregates: the task scopes, parallel collections and reductions alive at once | ADR-018 A.5 |
+| `--mailbox-capacity N` | integer ≥ 1 | 1 024 | — | all four | tune | The capacity of a mailbox spawned without one, which admits by rejecting | Foundation §15.10 |
+| `--secondary-pool N` | 1 to 4 096 | none | — | all four | use | The secondary pool of `Task execute:on: #secondary`: N worker threads of its own under the parallel executor | §6.6, ADR-011 H.1 |
+| `--orec-stripes N` | a power of two, 16 to 2²⁸ | 2¹⁸ (2 MiB) | — | all four | measure | The size of the striped orec table of the shared locations outside `SharedStorage` cells and `var` bindings | [ADR-019 D.1](adr/ADR-019-m5-transactions-runtime-interfaces.md) |
+| `--speculation-window N` | integer | 16 | — | all four | test | How many positions past a closed-child family's frontier may run ahead inside a transaction as candidates; 0 runs every member after its predecessors | [ADR-020 J.2](adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md) |
+| `--level0`, `--level0=restricted` | — | off | — | all four | use, an experiment | Restricted Level 0 (stage 7): a send of a pure method may run as a speculative attempt on a helper worker | [ADR-022 A.1](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md) |
+| `--level0=broad` | — | off | — | all four | use, an experiment | Broader Level 0 (stage 8): restricted Level 0 whose continuation runs on past stores as segments | [ADR-028 A.2](adr/ADR-028-m9-broader-level0.md) |
+| `--heap-limit SIZE` | a size below `4096G` | a quarter of physical memory | — | all four | use | The heap's ceiling, its memory over both semispaces | [ADR-032 E.8, E.9](adr/ADR-032-parallel-copying.md); D92 |
+| `--heap-fixed SIZE` | a size below `2048G` | — | — | all four | measure, test | The heap held at SIZE instead; not with `--heap-limit` | ADR-032 E.8; [ADR-031 J.2](adr/ADR-031-collector-evidence.md) |
+| `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up | ADR-032 B, D.4, D.6; D107, D109 |
+| `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
+| `--gc-compact WHEN` | `auto`, `never` or `always` (`budget` in the build `compact-budget`) | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it | [ADR-034 B.1](adr/ADR-034-sliding-compaction.md) |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, committed at once | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
+
+### Executors, seeds and the clock
+
+A command's processes run under the **reference executor** by default: one worker, every
+scheduling decision — the quantum while another process is runnable, the band, the order of
+simultaneous wakes, the yield at an unscripted checkpoint — drawn from `--seed N`, so that a run
+replays from its seed. `--parallel`, or `--workers N`, runs the **parallel executor**
+([ADR-011 A.2](adr/ADR-011-m2-runtime-interfaces.md)): N worker threads, by default the cores
+less one, over the shared heap; nothing is drawn from the seed, which labels a repetition.
+`--secondary-pool N` configures the secondary pool of `Task execute:on: #secondary` (§6.6): N
+worker threads of its own beside the default pool's under the parallel executor, while the
+reference executor's one worker serves both. Under `test` (and `build`'s boot phase) the
+reference executor sleeps on a virtual clock, so that a sleep ends as soon as nothing else can
+run and replays with the seed; `run`, `serve` and `verify --fixpoint` sleep on the monotonic
+clock, so `SystemClock sleepMillis:` lasts its duration under either executor (ADR-011 notes
+"WS-K3"). The debugging guide, [development.md](development.md#debugging-and-fault-injection),
+says more on reference mode, parallel mode and the capacities.
+
+### Level 0
+
+`--level0` (also `--level0=restricted`, slice M8.0;
+[ADR-022 A.1](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md)) runs the session under
+restricted Level 0, off by default: `RuntimeDiagnostics levelZeroMode` answers `#restricted`
+(`#disabled` without the flag), and so does `StagedConformance current levelZero`. `--level0=broad`
+([ADR-028 A.2](adr/ADR-028-m9-broader-level0.md), slice M9.0) runs broader Level 0, `levelZeroMode`
+answering `#broad`, the continuation running on past stores as a chain of segments released or
+recovered at resolution since slice WS-L2.1 (`mt_interp::level0_chain`). Bare `--level0` stays
+restricted (the administrator's decision D74, item 1). Any other value (`--level0=wide`) is a usage
+error, exit status 2, and `--level-0` is an unknown option. Under `test` and the reference executor
+either form is a deterministic test form, whose outcomes are compared with the same tests' under
+`--reference` without the flag, the oracle (ADR-022 A.2, F.2; ADR-028 A.3); under `serve` every
+connection's doit runs under it, the served image inheriting the session's form; under `verify
+--fixpoint`, the one `verify` form that runs Smalltalk, the fixpoint's process. Under the reference
+executor with either form every copy of the heap runs at one thread
+([`--gc-threads`](#the-copy-threads)).
+
+### The heap
+
+**`--heap-limit SIZE`** ([ADR-032 E.8, E.9](adr/ADR-032-parallel-copying.md); slice WS-R1P.3; the
+administrator's decisions D92 and D94) is the heap's **ceiling**, its memory over both semispaces,
+any size the address space allows below `4096G`, above or below the default: a quarter of physical
+memory (`mt_platform::physical_memory`, a cgroup's or a Job Object's limit where lower; 4 GiB where
+nothing answers; 32 GiB on the release machine). Each semispace reserves the ceiling
+(`HeapConfig::ceiling_words`), the collection threshold's bound is half of it, and the heap rule
+(E.2) adapts the threshold below it, keeping pauses near 2.5 % of the time. A ceiling below what the
+image needs is a usage error, exit status 2, naming what it needs — under `--gc-compact never` twice
+the image, under `auto` and `always` the image and its side tables, about 1.02 times it (ADR-034
+C.3) —, and so is a ceiling the system refuses to reserve; a refused default ceiling is halved, down
+to 2 GiB, and the lowering said once on standard error. At the bound, a request that still does not
+fit after a collection is what heap exhaustion is without it: `ResourceExhausted` under an
+allocation lease, in plain code the existing fatal error, exit status 1.
+
+**`--heap-fixed SIZE`** (E.8; ADR-031 J.2's hold of slice WS-K15, spelt `--heap-limit` until
+slice WS-R1P.3) holds the heap at SIZE instead, below `2048G` (`HeapConfig::fixed_words`): the rule
+inert, the logical threshold SIZE from the start, counted from the last copy's top, out of memory
+once the live words and the words carved since reach SIZE, the reservation twice SIZE — so that its
+collections fall at the same words at any copy-thread count: the study's held cells (`gc_costs`'
+grids B) and runs whose collection points must not depend on the rule. With `--heap-limit` it is a
+usage error, and so is a SIZE below the image (named in a semispace's words).
+
+**`--zeroed-semispaces`** ([ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), the administrator's
+decision D62; the Windows build's grammar and help alone, D69 question 3 (a)) takes both
+semispaces as zeroed allocations committed at once — about 4 GiB of commit per process from its
+start — where by default the heap commits its reservation as it fills (ADR-024 B.6). Its
+reservation stays 2 GiB a semispace, so a `--heap-limit` above `2G` or a `--heap-fixed` above `1G`
+beside it is a usage error (ADR-032 E.8, the review's N3; WS-R1P.3's review, m3).
+
+### The copy threads
+
+**`--gc-threads N`** ([ADR-032 B, D.4, D.6](adr/ADR-032-parallel-copying.md); slice WS-R1P.1) copies
+each collection with N threads, the leader included, under either executor: the stopped workers take
+the seats first, then copy threads of the heap's own, parked between collections and created after
+the round of the first collection past 32 MiB live (`HeapConfig::copy_threads`,
+`copy_threads_at_live_words`), so a small heap under the reference executor copies on its one
+worker. N is 1 — the copy's one-thread setting, no helper — to 4 096 (0, the serial copy as the
+collector's oracle, in the test build `copier-oracle` alone); another value is a usage error, exit
+status 2. Without it `MANYTALK_GC_THREADS=N`, and without both the count-up.
+
+**The count-up** (ADR-032 D.4 to D.6 as the administrator's decision D95 orders them; slice
+WS-R1P.4). At every start, before the image loads, the session copies a scratch heap of its own:
+first at one and at two threads over a doubling sweep from 64 KiB to 4 MiB, three runs of each
+size, which finds V₀, the smallest copy two threads do faster than one by more than 10 % (the
+medians; 72 or 143 KiB on the release machine); then a copy beyond the largest cache the machine
+reports — the larger of V₀ and that cache and a quarter more: 20 MiB on the release machine, 32 MiB
+assumed where none is reported — at 2, 4, 8 threads and on, doubling, to the cores less one (2, 4,
+8, 15 on the release machine). It stops at the first step that gains less than 5 % over the best
+and keeps the last step that gained, the **knee**, whose copy threads stay as the heap's. Its
+budget, 100 ms (D97; the start waits for it, D96), is looked at before each step, and a step
+started within it runs to its end: about 10 ms on the release machine, 32 ms on the
+administrator's 64-core Linux machine, where the scratch heap alone is advised for huge pages
+(`madvise(MADV_HUGEPAGE)`), and 25 ms on the administrator's Windows machine, its pages 4 KiB
+(slice WS-R1P.2). The scratch heap's footprint, both semispaces, stays under the session's own
+ceiling (`--heap-limit`, twice `--heap-fixed`, else the default) and its copy beyond the cache at
+most 256 MiB: a copy over either bound is not made, the sweep runs alone, and the knee is D.6's
+count (`#memory`; the integrator's ruling of 2026-11-13), as it is for one core, a refused scratch
+heap and a budget spent before the knee's first step. The count-up counts to min(the cores, the
+processors the process may use) less one. Each collection then copies with one thread below V₀ of
+the last live words L and with min(knee, ⌊L ÷ V₀⌋) above it (`HeapConfig::copy_break_even_words`).
+Nothing is kept between starts, and `RuntimeDiagnostics copyThreads` reports it. Where the
+count-up cannot run (its scratch heap refused), D.6's fallback: the processors the process may use
+less one, within 1 and 16. The count-up counts the machine as it finds it and nothing counts again:
+on a busy machine give N, which skips it (D107); from about half a GiB live give the cores less one
+(D109; [getting-started.md](getting-started.md#13-the-collector) has the readings).
+
+**`--gc-placement NAME`** (ADR-032 D.3; slice WS-R1P.4) places the copy threads, never the workers:
+`compact` (an L3 slice's cores, then the next slice's, SMT siblings last; the count-up's order and
+its default), `spread` (one core of each slice in turn, SMT siblings last; the default where no
+count-up runs, as under `--gc-threads` or `MANYTALK_GC_THREADS`) or `none` (the default of Windows'
+reservation arm while its copy was serial, until slice WS-R1P.2 ported the parallel copy there;
+since then that arm counts up and places as every platform does). The threads are pinned with
+`sched_setaffinity` on Linux and `SetThreadGroupAffinity` over both processor groups on Windows. On
+Linux the order is made around the start thread's processor, which leads the count-up's copies
+(`/proc/thread-self/stat`): its core is left out, `compact` starts at its slice and `spread` ends at
+it (D.3's amendment of 2026-11-13). On macOS `compact` and `spread` both run the copy threads at the
+QoS class `QOS_CLASS_USER_INTERACTIVE` (performance cores first), and `none` leaves them at the
+default. Without it `MANYTALK_GC_PLACEMENT=NAME`.
+
+**One thread where a seed must repeat.** An image's save and its load copy at one thread whatever N
+is, and so does every collection under the reference executor with either Level 0 form (ADR-032
+question 2's scope as amended on 2026-11-12: Level 0's candidacy reads the method cache, whose
+entries the layout decides, so a seed repeats only on one layout; `RuntimeOptions::copy_threads`).
+There the start counts nothing up, unless `--gc-compact always` (below).
+
+### Compaction
+
+**`--gc-compact WHEN`** ([ADR-034 B.1](adr/ADR-034-sliding-compaction.md); slices WS-RC1, WS-RC2)
+says which full collections compact the heap in place instead of copying it
+(`HeapConfig::compaction`; `mt_heap::compact`). Without it `MANYTALK_GC_COMPACT=WHEN`, then
+`auto`; another word is a usage error, exit status 2.
+
+- **`auto`**, the default since slice WS-RC2: the collections whose copy fails B.2's test at the
+  collection's start compact. Under a ceiling the active semispace's touched pages, the larger of
+  the idle one's and the carved words with a copy chunk's tail for each copying thread and each
+  label, and the side tables' touched pages must fit under the ceiling, else the collection
+  compacts. The threshold's bound is the copying bound while the heap copies — half the ceiling
+  less the last copy's tails, a TLAB tail a worker and half the next copy's tails as the test counts
+  them, a lane chunk a copying thread and a copy chunk an open label: a few MiB below half
+  (`HeapConfig::copying_bound_words`) — and C′ after the collection whose live words and leading
+  request pass it, the **switch**, until a full collection copies with E's threshold and its round's
+  request within the copying bound again, the **return**. While the heap compacts, its idle
+  semispace is given back in every pause that leaves the bound at C′ (the switch's, a copy's while
+  switched), and its side tables are held only then, given back on the return and after any
+  collection that leaves the heap at the copying bound (B.2; C′ = the ceiling × 16 384 ÷ 16 744,
+  about 0.978 of it: the threshold and its side tables, `HeapConfig::compacting_bound_words`). So
+  `--heap-limit` holds a live set up to about 0.98 of itself, the rule reading ĉ per method (C.2),
+  no touch ahead of the idle semispace while the heap compacts, and E.3's give-back after a shrink —
+  since the administrator's decision D113 also, while `auto` has switched the heap, in every pause
+  whose threshold lies within the copying bound, so that it returns after its live words drop —
+  applied inside the pause to both semispaces (C.5). A heap under `--heap-fixed` or without a
+  ceiling never compacts by the test, and a `--heap-limit` between about 1.02 times the image and
+  twice it loads already switched.
+- **`never`**: every collection copies under half the ceiling as above; a ceiling below twice the
+  image is refused (under the other settings, below the image and its side tables).
+- **`always`**: every full and requested collection compacts under C′ — `--heap-fixed SIZE` under
+  it holds about 1.02 SIZE where a copy holds twice SIZE, at the same collection points.
+
+A compaction falls where the copy would, under counts and `--heap-fixed`, one layout at any thread
+count: so under the reference executor with a Level 0 form a compaction under `always` takes the
+collection's threads while every copy keeps one (ADR-034 A.8, question 7;
+`HeapConfig::serial_copies`), and under `auto` the start stays at one thread with no count-up
+there. An image's save and the count-up's scratch heap still copy. Where the side tables (2.2 % of
+the reservation, made at the first compaction, touched ahead between rounds as the threshold
+grows) are refused, the collection copies within its reservation under every setting, the round's
+bound the copying bound with no switch in its pause (a request that led it past the copying bound
+is out of memory), and the next full collection asks for them again. The measuring build
+`compact-budget` adds `budget` ([section 5](#5-measuring-and-test-builds)); the shipped binary
+refuses the word, naming the feature. `RuntimeDiagnostics collectGarbageCompacting` compacts on
+request under every setting but `never` and gives the idle semispace's pages, the active one's
+above the threshold and the side tables' back; `RuntimeDiagnostics compactions` reports
+`{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords. densePrefixWords.
+lastThreads. setting. switches. sideTableWords }` (B.4).
+
+## 3. Each command's own options
+
+### `build`
+
+`manytalk build <corpus-dir> -o <image> [options]` reads the Tonel packages under the directory,
+compiles every method, lowers the result into a heap, runs the in-image boot phase (`Smalltalk
+bootstrap` in the privileged shared-region process, ADR-009) and the work it left to quiescence,
+and writes the image with its idle actors (ADR-017 H). Primitive effect categories come from this
+binary's primitive table. Two builds of the same sources are byte-identical.
+
+| Option | What it does |
+|---|---|
+| `-o <image>`, `--output <image>` | The image file to write (required) |
+| `--no-sources` | Keeps no method sources in the image (`verify --fixpoint` then refuses it) |
+| `--no-boot` | Skips the boot phase: a pre-boot image, for tests of the boot; `run` and `test` warn on one |
+| `--salt <n>` | The image's hash salt |
+| `--id-key <n>` | The object-ID bijection key |
+| `--extra-global <name>` | Declares a global defined outside the corpus (repeatable) |
+
+Compile errors are reported as `file:line:column: message`, and no image is written (exit 1); a
+failing boot fails the build with its report, and so does an actor that is not idle or holds a
+region an image cannot carry. Boundary-capture warnings are printed and never fatal (`lint`'s
+`boundary-capture`). No runtime option applies ([section 2](#2-the-runtime-options)).
+
+### `inspect`
+
+`manytalk inspect <image>` prints the header (format, bytecode and layout versions, salt, corpus
+hash, flags), the segments, the counts of classes, methods, symbols, globals, objects and
+descriptors, the value-domain state, the well-known classes the image has, how many of the
+primitives its methods declare this binary implements, and how many of its methods restricted Level
+0's static candidacy summary lets speculate (`speculable methods: N of M`, ADR-022 B.4);
+[development.md](development.md#commands) lists every line. `manytalk inspect <corpus-dir>` lists
+the packages in load order with their temporaries and class-variables policies (ADR-012 §6,
+ADR-014 §6), classes, methods and requirements, and the class-side variables declared with a form.
+It takes exactly one path and no option but `--help`.
+
+### `verify`
+
+`manytalk verify <corpus-dir> <image>` recompiles the corpus and compares its content hash, the
+bytecode version and the runtime layout version with the image's header: exit 1 on any mismatch
+(`mismatch: runtime layout version`).
+
+| Option | What it does |
+|---|---|
+| `--fixpoint` | After the checks, the bootstrap fixpoint over the whole corpus ([ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md)) |
+| `--package <name>` | The fixpoint over this package's classes only; needs `--fixpoint` (else a usage error) |
+| runtime options | The fixpoint's session: `--parallel`, `--workers`, `--seed`, `--level0`, the heap's and the collector's |
+
+**The fixpoint** (slices WS-B6.2 and WS-B6.3): every method that has a source — of every class of
+the image, package by package in load order, or with `--package P` of the classes of P — is
+recompiled in the image by the in-image compiler (`MethodCompiler`, under the package's
+temporaries policy) and compared slot by slot with the method `build` installed — header,
+bytecodes, temporaries, literals (Floats by IEEE bit pattern, bindings and classes by identity,
+blocks with their manifests), pragmas. It runs `Recompiler fixpointReport` (`fixpointReportFor:
+'P'`) in a process as `run --eval` runs an expression, but without a step budget; each package's
+methods are compiled by the callbacks of one `parallelCollect:` (B.5), which `--parallel` and
+`--workers N` spread over the parallel executor's workers; the comparison stays serial. It prints
+one line per difference, `Class>>selector: <what>: image <x>, recompiled <y>`, with both
+disassemblies, then `fixpoint: N methods, M blocks, D differences` and the wall time with the
+executor. Exit 1 on a difference, when no class of the image belongs to the package, when the report
+could not run, or for an image built with `--no-sources` ("no sources", before anything runs).
+
+### `run`
+
+`manytalk run --eval <expression> [--image <image>] [runtime options]` loads the image
+([section 1](#where-the-image-comes-from)), compiles the expression as a doit on `nil`, runs it in a
+fresh process and prints the result's `printString` from inside that process. `manytalk run
+[--image <image>] [<image>]` runs the image's entry point instead.
+
+| Option | What it does |
+|---|---|
+| `--eval <expression>`, `-e <expression>` | The expression to evaluate; its compile warnings go to standard error |
+| `--image <image>`, or the image as the one positional argument | The image to load |
+
+`Transcript` output is drained before the result is printed, so it comes first, complete and
+ordered per sender. An unhandled exception prints its report on standard error and exits 1; so does
+a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed; so
+does an expression that does not finish, `step budget exhausted` after 200 million steps of its own
+process (`session::STEP_BUDGET`) — the work its worker runs for others while it waits, a
+`parallelCollect:`'s children, counts none since slice WS-K12 (ADR-028 O.4 item 3). Without
+`--eval`, an image with no entry point prints so and exits 2. On a pre-boot image `run` warns that
+global services are uninitialised.
+
+### `test`
+
+`manytalk test [--image <image>] [options] [runtime options]` loads the image as `run` does,
+enumerates every `TestCase` subclass and runs each `test*` method as `(Class selector: #sel)
+runCase` in a fresh logical process, under the reference executor (ADR-011 A.1) or, with
+`--parallel` or `--workers N`, the parallel one (A.2: `run.mode` `parallel`, a seed is a
+repetition, 10 s per test unless `--timeout`), once per seed.
+
+| Option | What it does |
+|---|---|
+| `--image <image>` | The image to load |
+| `--filter <text>` | Runs only the tests whose `Package.Class>>selector` contains the text; repeatable, a test runs when it matches any |
+| `--coverage` | Writes the version-1 results file of [conformance.md](conformance.md) to the file `-o` names (without `-o`: exit 2) |
+| `-o <file>`, `--output <file>` | The results file; without `--coverage` nothing is written |
+| `--seed <n>`, `--seeds <a>..<b>` | One seed (default 1), or every seed of the range, the worst outcome counted (a parallel soak: `--parallel --seeds 1..1000`) |
+| `--timeout <seconds>` | The wall-clock limit of one test |
+| `--test-budget <k>` | In a soak, stops a test's remaining seeds and fails it once its seeds have used k times the per-test limit: 20 by default, 0 for none; no limit, no budget (ADR-022 J row 8, slice WS-D8.1) |
+
+It prints one line per test, `Package.Class>>selector ... ok | FAIL: message | ERROR: message`
+(under `--seeds` ending with the seeds run and the test's wall time, `ok [1000 seeds, 12.345 s]`),
+then a summary; exit 1 when a test failed or errored, or when no test matches. Every failure
+message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
+is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
+each test the `Transcript` service is drained. The runner closes no actor: a collection reclaims a
+finished test's idle actors that nothing reaches, as outside the runner, the runner collecting
+between two tests once the tests since its last collection have left sixteen of them (ADR-023 D.4;
+the administrator's decision D47, question 6; slice WS-W2.3). The actor turns that outlived a test's
+seed are reported after the summary (`leftover turns: …`), never a failure (ADR-022 J row 8).
+The results file holds `run.mode`, `run.seed` or `run.seeds`, and per test `seed` or `seeds_run` and
+`failed_seeds`, `orders`, `checkpoints` — a failing entry's trace and, since slice WS-D8.2, a
+passing single-seed scripted test's, which `tools/level0_diff.py --traces` compares —,
+`duration_ms` and `leftover_turns`; `tools/conformance_results.py` ingests it. It records the
+executor and the seeds, not the Level 0 flag, so name the file after the run.
+
+### `serve`
+
+`manytalk serve [--image <image>] [options] [runtime options]` loads the image as `run` does,
+starts the image's web server (`WebTools`, [ADR-008](adr/ADR-008-web-protocol-and-security.md)) on
+127.0.0.1 with a fresh session token, prints one line
+`serving http://127.0.0.1:<port>/?token=<token>` — the token is shown nowhere else — and serves
+the browser tools until it is stopped. The server never binds another address; Transcript output
+is shown in the browser, not on the terminal.
+
+| Option | What it does |
+|---|---|
+| `--image <image>` | The image to load |
+| `--port <n>` | The port to bind, 0 to 65535: default 8765; 0 picks a free port; a port that cannot be bound exits 1 |
+| `--assets-dir <dir>` | Serves the page, scripts and styles from the files of the directory (the repository's `web/` while developing them) instead of the copies embedded in the image; the image may then read that directory |
+| `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
+| `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
+
+Both directories must exist and be directories (else exit 1). Under `--sources-dir` the image may
+write, and read back, exactly the class, extension and `package.st` files of the directory's
+package directories (`<Package>/<Class>.class.st`, `<Class>.extension.st`, `package.st`): after
+every change — a method saved or removed, and since slice WS-E8.2 a class or package defined,
+changed or versioned — the files it touches are rewritten (`fileWrite`), so that `manytalk build`
+and `verify` from the directory see the change; a removal deletes no file but names the one to
+delete by hand. The listener is an actor (ADR-017 J) whose turns park on their socket operations;
+sleeps last their duration (the monotonic clock, ADR-011 notes "WS-K3"). **Stopping:** a line `stop`
+or the end of standard input when it is a terminal (a console on Windows), a pipe or a socket, or
+the page's Stop server button (`server.stop`), stops it cleanly, exit 0. Standard input at
+`/dev/null` (`NUL` on Windows) or a file — a script's background job — stops nothing, so `nohup
+manytalk serve … &` keeps serving; start a background job of an interactive shell with
+`< /dev/null`. Ctrl-C ends the process at once.
+
+### `convert`
+
+`manytalk convert <dir> [options]` converts the Tonel packages of a corpus or of one package
+directory between classic Smalltalk and ManyTalk's defaults, with the compiler's own analysis
+([ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md),
+[ADR-014 §6](adr/ADR-014-sealed-class-side-state-and-system-services.md)). To `#immutable`, the
+default direction, it marks `var` on every plain temporary that breaks the assign-once rule —
+reassigned, assigned inside a block or an expression, read or captured before its assignment,
+never assigned — or that a closure captures in a loop body the classic compile shares between
+iterations (a re-executed inlined block), and on every class variable or class-side instance
+variable that a method of its class, a subclass or an extension assigns outside a class-side
+`initialize`; nothing else changes. Converting converted code changes nothing; the output is
+re-read and re-analysed before it is written; package manifests are never edited.
+
+| Option | What it does |
+|---|---|
+| (none) | A dry run: the changes are listed and counted, nothing is written |
+| `--in-place` | Rewrites the changed files |
+| `--out <dir>`, `-o <dir>` | Writes a converted copy of the packages, all their files, to the directory; not with `--in-place` |
+| `--to-classic` | The inverse: drops the `var` markers (temporaries and class-side declarations) and expands `\| x := e \|` into `\| x \| x := e.`, for export; round-trips with the default direction |
+| `--initialised`, `--initialized` | Also folds a scope's first binding statement into `\| x := e \|`; not with `--to-classic` |
+| `--verbose`, `-v` | Lists every marked temporary with its reason |
+
+### `lint`
+
+`manytalk lint <corpus-dir> [--fix]` compiles the corpus as `build` does and reports, as
+`file:line:column: <check>: …`, the capture-plan findings of ADR-012 and ADR-013, and, as
+`file:line`, the checks of the sources (slice WS-C8.2); exit 1 on findings. A plan is checked when
+its block is a literal (the receiver, or the first block argument).
+
+| Check | What it reports | `--fix` |
+|---|---|---|
+| `redundant-snapshot` | A literal plan entry that names an immutable binding, or an empty literal plan | removes the names; an empty plan becomes the plain message (`futureUnder: #()` → `future`, `execute: b under: #()` → `execute: b`, `fork: b borrowing: #()` → `fork: b`, …) |
+| `unknown-snapshot` | A name the block does not capture: `InvalidCapture` at run time | none |
+| `plan-selector` | A keyword-per-facet selector such as `futureSnapshotting:`, or the specification's M4 forms `fork:borrowing:`, `fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their kin on the structured operations | rewrites into the `under:` forms (below) |
+| `boundary-capture` | A block literal sent to a boundary operation (`<boundaryBlock:kind:>`) that captures a `var` cell no literal plan names, or `self` of an identity class — the warnings `manytalk build` prints (slice A13) | none |
+| `missing-class-comment`, `missing-package-comment` | A class file or a `package.st` without a comment (ADR-021 F.6, CONTRIBUTING.md; `file:line` of the header) | none |
+| `code-modification-primitive` | A `<primitive:>` declaration of `behaviorInstallMethod`, `behaviorRemoveSelector`, `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`, `globalRemove` or `valueClassDeclare` anywhere but the class definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`, an extension method included (C.2, `file:line:column`): the change would be made without its change record | none |
+
+`--fix`'s rewrites (compatibility row 31): `futureSnapshotting: n transferTo: r` →
+`futureTransferTo: r under: n`; `on: b snapshotting: n capacity: c` → `(on: b under: n) capacity:
+c`; `fork: b borrowing: { q } allocating: { a }` → `fork: b under: q , a`; `parallelCollect: b
+allocatingFrom: g named: #growth` → `parallelCollect: b under: (AllocationRequest fromLease: g
+named: #growth)`; `parallelDo: b borrowingDisjoint: r` → `parallelDo: b under: (BorrowRequest
+exclusiveEach: r)`; a `borrowing:` or `allocating:` argument that is no brace array → `under:
+(CapturePlan snapshotting: n borrowing: q allocating: a)`. Unknown names, unknown facet keywords and
+rewrites that would reorder effects stay to the author: exit 1 while findings remain.
+`scripts/check.sh` requires no `boundary-capture` finding in the corpus; a test of the rejection
+declares `<expectsBoundaryRejection>`.
+
+## 4. Environment variables
+
+### Read by every build
+
+| Variable | Option it stands for | Read by | What an unusable value does | Reference |
+|---|---|---|---|---|
+| `MANYTALK_IMAGE` | `--image` | `run`, `test`, `serve` | A value naming no file is an error (exit 1); empty is unset | ADR-021 G.1 |
+| `MANYTALK_GC_THREADS` | `--gc-threads` | all four sessions | Reported on standard error and ignored | ADR-032 D.4 |
+| `MANYTALK_GC_PLACEMENT` | `--gc-placement` | all four sessions | Reported and ignored | ADR-032 D.3 |
+| `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored | ADR-034 B.1 |
+| `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Ignored unless a whole number | [development.md](development.md#debugging-and-fault-injection) |
+| `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
+| `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
+| `SystemRoot` | — | `serve --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |
+
+The option wins over its variable. `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER` and
+`MANYTALK_LEDGER_WATCH` are debugging aids and test knobs the shipped binary reads too:
+`MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in either executor, with a
+full world stop each time (`N=1`: at every allocation), turning a missed root into a prompt failure;
+`MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first collection
+past 32 MiB live (`HeapConfig::copy_threads_at_live_words` 0), so that a check reads the copy at N
+threads on the image's small heap; `MANYTALK_LEDGER_WATCH` prints, after each test seed that ended
+with more live endpoint records than it began with, `ledger watch: <test> [seed n] left k endpoint
+record(s) live …`, and at the end of the run the most actor records that existed at once. The
+harnesses of `crates/manytalk/tests` set `MANYTALK_GC_THREADS` to D.6's count unless the environment
+sets it, so that their many short runs pay no count-up.
+
+### Read only by measuring and test builds
+
+None of these is compiled into the shipped binary; [section 5](#5-measuring-and-test-builds) names
+the builds. "Report" variables write as the command returns: `1` or `stderr` to standard error,
+any other value names a file the lines are appended to, unset nothing.
+
+| Variable | Build | What it does |
+|---|---|---|
+| `MANYTALK_BARRIER_STATS` | `barrier-stats` | Report: one line `barrier-stats: <command line> key=value …` (`serve` reports when it stops cleanly) |
+| `MANYTALK_LEVEL0_STATS` | `level0-stats` | Report: restricted Level 0's per-method table, tab-separated, with a `# totals:` line |
+| `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |
+| `MANYTALK_LEVEL0_BOUND=FILE` | `level0-bound` | Appends the Level 0 levers' census, one JSON report; under a `--level0` form K row 6's no-record candidacies |
+| `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
+| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection |
+| `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
+| `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |
+| `MANYTALK_COUNT_UP_SALT=<per mille>` | `count-up-knobs` | The share of the count-up's scratch graph's words in salt, 0 to 700 (D105) |
+| `MANYTALK_COUNT_UP_KNEE_TIMES=<n>` | `count-up-knobs` | Counts the knee on n times its copy as built, 1 to 16 |
+| `MANYTALK_COUNT_UP_REF_STRIDE=<k>` | `count-up-knobs` | Links the scratch's pages every k-th slot, a divisor of 64; refused beside a salt above 0 |
+| `MANYTALK_COUNT_UP_NIL=1` | `count-up-knobs` | Gives the scratch heap a `nil` of its own |
+| `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
+| `MANYTALK_SLIDE_ORACLE=1` | `heap-verify` | Every full and requested collection compacts by the layout oracle (ADR-034 E.4) |
+| `MANYTALK_PLACEMENT_REPORT` | `placement` | Report: one line `placement: key=value … -- <command line>` |
+| `MT_PLACEMENT` | `placement` | `shift=00,offset=none,pad=0000`: moves the image's base, the semispaces and the executors' stacks (ADR-025 H.4, H.5); malformed options fail the run |
+| `MT_CACHE_SIMS=on` | `placement` | Feeds every method-cache lookup to simulations of ADR-026 B.5's candidate caches |
+| `MANYTALK_COMPACT_REGION_WORDS` | `compact-regions` | Read when the binary is **compiled**: the compaction's region size, a power of two from 512 to 8 192 words, 2 048 when unset |
+
+A malformed count-up knob stops the start too. The count-up knobs are read for every plan the
+count-up makes.
+
+### Read by the Rust tests, not by `manytalk`
+
+| Variable | Read by |
+|---|---|
+| `MANYTALK_PHARO_SOURCES=<file>` | `mt-syntax`'s and `mt-compiler`'s Pharo source tests (skipped without it) |
+| `MANYTALK_CONVERTED_SCRATCH=<dir>` | `mt-compiler`'s Pharo source test: where it keeps the converted methods |
+| `MANYTALK_UPDATE_GOLDEN` | `mt-compiler`'s golden test: rewrites the golden disassembly file |
+
+[development.md](development.md#commands) has their commands; the tests' own `MT_*` knobs are
+listed there too.
+
+## 5. Measuring and test builds
+
+`manytalk`'s Cargo features build binaries that are never shipped (`cargo build --release -p
+manytalk --features <name>`; [development.md](development.md#commands) has each build's command
+and what it measures). The default build compiles none of them.
+
+| Feature | Kind | What it adds to the command line | Reference |
+|---|---|---|---|
+| `fault-injection` | development | `RuntimeFaultInjection failAt:class:operation:nth:during:` installs a governor; elsewhere it answers `#notAvailable` | ADR-011 G |
+| `barrier-stats` | measuring | `MANYTALK_BARRIER_STATS` | ADR-021 E.4 a |
+| `level0-stats` | measuring | `MANYTALK_LEVEL0_STATS` | ADR-022's notes of slice L1.5 |
+| `level0-trace` | measuring | `MANYTALK_LEVEL0_TRACE`; under the parallel executor nothing is recorded | ADR-028 K.2 |
+| `level0-bound` | measuring | `MANYTALK_LEVEL0_BOUND`, `MANYTALK_LEVEL0_BOUND_TIMING` | ADR-029 A.2 to A.4, A.7 |
+| `gc-log` | measuring | `MANYTALK_GC_LOG`, `MANYTALK_GC_NURSERY` | ADR-031 I.1, J.1; ADR-033 D.2 |
+| `gc-census` | measuring | `MANYTALK_GC_CENSUS`, `MANYTALK_GC_NURSERY` | ADR-031 I.2, J.3 |
+| `compact-budget` | measuring | `--gc-compact budget` and `MANYTALK_GC_COMPACT=budget`: the threshold's bound C′ from the start and B.2's test as the method, for E.1's tight grid beside `auto` | ADR-034 B.3 |
+| `compact-regions` | measuring | The region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time | ADR-034 E.2 |
+| `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
+| `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |
+| `timer-period` | measuring, Windows | Nothing to give: a 1 ms system timer for the process's life; changes nothing elsewhere | ADR-025 V3 |
+| `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run); changes nothing elsewhere | ADR-025 V4 |
+| `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
+| `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
+| `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |
+
+## 6. Exit statuses
+
+| Status | When |
+|---|---|
+| 0 | Success; `help`; `serve` stopped cleanly |
+| 1 | The command ran and failed: compile errors, a mismatch, a fixpoint difference, an unreadable or missing image, an unhandled exception, a deadlock, the step budget, a failing or erroring test, lint findings, heap exhaustion |
+| 2 | A usage error; an image with no entry point (`run` without `--eval`); a command not implemented yet (`pack`); `--coverage` without `-o`; a heap size the image or the system refuses |
+| 141 | The reader of standard output or standard error went away before the command finished printing (`manytalk inspect <image> \| head`; slice WS-K7): what a shell reports for a process `SIGPIPE` stopped, nothing printed, on Windows too |
+
+A **usage error** found by the parser prints `manytalk: <message>`, an empty line and the general
+help on standard error, then exits 2:
+
+```
+$ manytalk run --workers 0 --eval '3 + 4'
+manytalk: `0` is not a worker count between 1 and 4096
+
+manytalk — a parallel Smalltalk (ManyTalk 0.4: …
+```
+
+Usage errors found when the image is opened (a heap size below what the image needs, or more than
+the system grants) print the message alone. A panic ends the process with Rust's status 101 — a
+measuring build's malformed knob, a fault the test builds' verifier finds —, and a fault inside a
+collection's copy, its work between rounds or a compaction aborts it (ADR-032 A.3, E.3; ADR-034
+A.9), as `barrier-verify` does on a store that bypassed the site (`SIGABRT`, 134 in a shell).
+
+## 7. Diagnostics from inside the image
+
+What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics.class.st`; §31):
+
+- `RuntimeDiagnostics workers` — the executor (`#reference` or `#parallel`), the worker threads
+  and the pools (`#secondary` under `--secondary-pool`);
+- `RuntimeDiagnostics actorCounts` — the actor table's capacity (`--ledger-actors`);
+- `RuntimeDiagnostics speculationWindow` — `--speculation-window`;
+- `RuntimeDiagnostics levelZeroMode` — `#disabled`, `#restricted` or `#broad`, and
+  `StagedConformance current levelZero` with it; `RuntimeDiagnostics levelZero` the attempts'
+  counts;
+- `RuntimeDiagnostics copyThreads` — the knee, V₀, the placement, the count-up's time, why it ended
+  (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`, `#refused`, `#memory`) and its steps,
+  the threads the last collection copied with
+  ([getting-started.md](getting-started.md#13-the-collector));
+- `RuntimeDiagnostics compactions` — the compactions and the session's `--gc-compact` setting;
+- `RuntimeDiagnostics collections` — the collections' count and pauses.
+
+These are implementation observations: no decision of an application meant to have reference
+semantics may depend on them (§21.6).
+
+## 8. Keeping this page current
+
+**The rule** (the administrator, 2026-11-19; [development.md](development.md#conventions)): a
+change that adds, removes or changes a `manytalk` command, an option, an environment variable the
+binary reads, or a measuring feature's command-line effect updates this page in the same change.
+
+**The check**, `python3 -I tools/cli_doc_check.py` (standard library only; `scripts/check.sh` runs
+it in lane P beside `docs_check.py`), reads the sources and this page:
+
+- every option literal the parser matches (`"--…"` and `"-…"` in the match arms of
+  `crates/manytalk/src/*.rs`), every command word (`COMMANDS` and the arms of `cli::parse`), every
+  `MANYTALK_*` name read through `env::var`, `env::var_os` or `option_env!` anywhere in `crates/`
+  (a constant's name resolved to its string), every name the binary's crate reads so, and every
+  feature of `crates/manytalk/Cargo.toml` must appear here in a code span;
+- every option this page names in a code span of its own or in a `manytalk …` span, and every
+  `MANYTALK_*` name it names anywhere, must still be in the sources.
+
+Its allow-list, in the tool, names the spellings this page shows as refused (`--level-0`,
+`--level0=wide`).
