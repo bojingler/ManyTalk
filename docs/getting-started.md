@@ -342,6 +342,9 @@ target/release/manytalk test --coverage -o build/results.json
 python3 tools/conformance_results.py build/results.json --stage 1    # the milestone-1 gate
 ```
 
+Every option of `test`, and the runtime options `run`, `test`, `serve` and `verify --fixpoint`
+share, is listed with its default in [the command line](cli.md).
+
 The `Examples-ProgrammingModel` package holds the executable examples the specification requires
 (§33.6); [programming-model/](programming-model/README.md) has their narratives.
 
@@ -1057,6 +1060,9 @@ target/release/manytalk run --heap-limit 128M --eval '3 + 4'
 target/release/manytalk run --heap-fixed 64M --eval '3 + 4'
 ```
 
+[The command line](cli.md) lists these options beside the collector's others, `--gc-threads`,
+`--gc-placement` and `--gc-compact`, with their environment variables.
+
 **`--gc-threads <n>`** copies every collection with n threads, the leader included, and skips the
 count-up (`--gc-threads 1` is the serial copy; one thread under the reference executor with a
 Level 0 form, so that a seed repeats); `MANYTALK_GC_THREADS=<n>` in the environment does the same
@@ -1150,6 +1156,7 @@ Beside the statement, the known limits of 0.4:
 
 ## 15. Where to look next
 
+- [cli.md](cli.md) — the `manytalk` command line: every command, option and environment variable.
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, the sources
   directory, adding a tool.

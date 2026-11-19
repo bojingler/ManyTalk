@@ -117,7 +117,7 @@ evaluation still running answers afterwards, and the workspace's text and the br
 come back. `run`, `test` and `serve` take `--level0` to run restricted Level 0 and
 `--level0=broad` to run broader Level 0, each off by default, and `--gc-threads`, `--heap-limit`
 and `--heap-fixed` for the collector ([Getting started](docs/getting-started.md), sections 11 to
-13).
+13); [the command line](docs/cli.md) lists every command, option and environment variable.
 `scripts/check.sh` runs the build, test, lint and documentation gates.
 
 ## The release archive
@@ -191,6 +191,8 @@ directory you do not trust.
   transcript, processes tool, region and lease inspector and object inspector: URL and token flow,
   protocol ops, security headers, a durable session of two processes per tab, writing the sources
   with `--sources-dir`
+- [The command line](docs/cli.md) — every `manytalk` command, option and environment variable,
+  with its default and the decision behind it
 - [Development guide](docs/development.md) — build, test, repository map, work streams
 - [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs
 - [Architecture decision records](docs/adr/README.md)

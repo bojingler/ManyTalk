@@ -119,7 +119,7 @@
 #      offline, a fresh target/, 600 s for the build and 60 s for every other line, the serve
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
-#      check, docs_check.py, web/embed.py --check, the tools' tests);
+#      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
 #   8. the version: the release's version, 0.4.0 — the collector's release (ADR-032 H, the
 #      owner's decision D94, question 11) —, is the workspace version of Cargo.toml, manytalk
 #      --version prints it with the three format versions, and CHANGELOG.md has its

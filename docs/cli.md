@@ -32,11 +32,11 @@ manytalk --help | -h | --version | -V
   the version, whatever follows. After `build`, `inspect`, `verify`, `run`, `test`, `serve`,
   `convert` or `lint`, `--help` or `-h` prints that command's help, as `manytalk help <command>`
   does.
-- **Values.** An option's value is the next argument (`--seed 7`; `--seed=7` is an unknown
-  option); `--level0=broad` is one word. Counts, seeds, `--salt` and `--id-key` are decimal or
-  `0x` hexadecimal; `--gc-threads` and `--port` decimal; `--timeout` a decimal number of seconds,
-  fractions allowed; sizes a positive integer with `K`, `M` or `G` (powers of 1 024; `64M`, `2G`;
-  upper case only).
+- **Values.** An option's value is the next argument (`--seed 7`, never joined to it by `=`, which
+  makes an unknown option); `--level0=broad` is one word. Counts, seeds, `--salt` and `--id-key` are
+  decimal or `0x` hexadecimal; `--gc-threads` and `--port` decimal; `--timeout` a decimal number of
+  seconds, fractions allowed; sizes a positive integer with `K`, `M` or `G` (powers of 1 024; `64M`,
+  `2G`; upper case only).
 
 | Command | What it does | Arguments | Reference |
 |---|---|---|---|
@@ -52,8 +52,8 @@ manytalk --help | -h | --version | -V
 | `lint` | Reports capture-plan findings and the checks of the sources | `<corpus-dir> [--fix]` | [ADR-013](adr/ADR-013-one-plan-per-operation-under.md), ADR-021 C.2, F.6 |
 | `pack` | Known to the parser, not implemented (parcels, M10): `manytalk pack: not implemented yet; see docs/roadmap.md`, exit 2 (`help pack` says the same, exit 0) | — | [roadmap](roadmap.md) |
 
-No command is a usage error (`a command is required`), and so is a word the parser does not know
-(`unknown command`).
+Giving no command is a usage error (`a command is required`), and so is a word the parser does not
+know (`unknown command`).
 
 ### Where the image comes from
 
@@ -120,7 +120,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` (`budget` in the build `compact-budget`) | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it | [ADR-034 B.1](adr/ADR-034-sliding-compaction.md) |
-| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | measure | The heap's two semispaces as zeroed allocations, committed at once | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, committed at once | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
 
 ### Executors, seeds and the clock
 
@@ -190,13 +190,14 @@ beside it is a usage error (ADR-032 E.8, the review's N3; WS-R1P.3's review, m3)
 
 ### The copy threads
 
-**`--gc-threads N`** ([ADR-032 B, D.4, D.6](adr/ADR-032-parallel-copying.md); slice WS-R1P.1)
-copies each collection with N threads, the leader included, under either executor: the stopped
-workers take the seats first, then copy threads of the heap's own, parked between collections and
-created after the round of the first collection past 32 MiB live (`HeapConfig::copy_threads`,
+**`--gc-threads N`** ([ADR-032 B, D.4, D.6](adr/ADR-032-parallel-copying.md); slice WS-R1P.1) copies
+each collection with N threads, the leader included, under either executor: the stopped workers take
+the seats first, then copy threads of the heap's own, parked between collections and created after
+the round of the first collection past 32 MiB live (`HeapConfig::copy_threads`,
 `copy_threads_at_live_words`), so a small heap under the reference executor copies on its one
-worker. N is 1 — the copy's one-thread setting, no helper — to 4 096; another value is a usage
-error, exit status 2. Without it `MANYTALK_GC_THREADS=N`, and without both the count-up.
+worker. N is 1 — the copy's one-thread setting, no helper — to 4 096 (0, the serial copy as the
+collector's oracle, in the test build `copier-oracle` alone); another value is a usage error, exit
+status 2. Without it `MANYTALK_GC_THREADS=N`, and without both the count-up.
 
 **The count-up** (ADR-032 D.4 to D.6 as the administrator's decision D95 orders them; slice
 WS-R1P.4). At every start, before the image loads, the session copies a scratch heap of its own:
@@ -446,9 +447,9 @@ manytalk serve … &` keeps serving; start a background job of an interactive sh
 directory between classic Smalltalk and ManyTalk's defaults, with the compiler's own analysis
 ([ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md),
 [ADR-014 §6](adr/ADR-014-sealed-class-side-state-and-system-services.md)). To `#immutable`, the
-default direction, it marks `var` on every plain temporary that breaks the assign-once rule — reassigned,
-assigned inside a block or an expression, read or captured before its assignment, never assigned —
-or that a closure captures in a loop body the classic compile shares between iterations (a
+default direction, it marks `var` on every plain temporary that breaks the assign-once rule —
+reassigned, assigned inside a block or an expression, read or captured before its assignment,
+never assigned — or that a closure captures in a loop body the classic compile shares between iterations (a
 re-executed inlined block), and on every class variable or class-side instance variable that a
 method of its class, a subclass or an extension assigns outside a class-side `initialize`; nothing
 else changes. Converting converted code changes nothing; the output is re-read and re-analysed
@@ -505,16 +506,17 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
 | `SystemRoot` | — | `serve --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |
 
-The option wins over its variable. The last four are debugging aids and test knobs the shipped
-binary reads too: `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in
-either executor, with a full world stop each time (`N=1`: at every allocation), turning a missed
-root into a prompt failure; `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of
-after the first collection past 32 MiB live (`HeapConfig::copy_threads_at_live_words` 0), so that a
-check reads the copy at N threads on the image's small heap; `MANYTALK_LEDGER_WATCH` prints, after
-each test seed that ended with more live endpoint records than it began with, `ledger watch: <test>
-[seed n] left k endpoint record(s) live …`, and at the end of the run the most actor records that
-existed at once. The harnesses of `crates/manytalk/tests` set `MANYTALK_GC_THREADS` to D.6's count
-unless the environment sets it, so that their many short runs pay no count-up.
+The option wins over its variable. `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER` and
+`MANYTALK_LEDGER_WATCH` are debugging aids and test knobs the shipped binary reads too:
+`MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in either executor, with a
+full world stop each time (`N=1`: at every allocation), turning a missed root into a prompt failure;
+`MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first collection
+past 32 MiB live (`HeapConfig::copy_threads_at_live_words` 0), so that a check reads the copy at N
+threads on the image's small heap; `MANYTALK_LEDGER_WATCH` prints, after each test seed that ended
+with more live endpoint records than it began with, `ledger watch: <test> [seed n] left k endpoint
+record(s) live …`, and at the end of the run the most actor records that existed at once. The
+harnesses of `crates/manytalk/tests` set `MANYTALK_GC_THREADS` to D.6's count unless the environment
+sets it, so that their many short runs pay no count-up.
 
 ### Read only by measuring and test builds
 
@@ -572,7 +574,7 @@ and what it measures). The default build compiles none of them.
 | `level0-bound` | measuring | `MANYTALK_LEVEL0_BOUND`, `MANYTALK_LEVEL0_BOUND_TIMING` | ADR-029 A.2 to A.4, A.7 |
 | `gc-log` | measuring | `MANYTALK_GC_LOG`, `MANYTALK_GC_NURSERY` | ADR-031 I.1, J.1; ADR-033 D.2 |
 | `gc-census` | measuring | `MANYTALK_GC_CENSUS`, `MANYTALK_GC_NURSERY` | ADR-031 I.2, J.3 |
-| `compact-budget` | measuring | `--gc-compact budget` and `MANYTALK_GC_COMPACT=budget`: the threshold's bound C′ from the start and B.2's test as the method | ADR-034 B.3 |
+| `compact-budget` | measuring | `--gc-compact budget` and `MANYTALK_GC_COMPACT=budget`: the threshold's bound C′ from the start and B.2's test as the method, for E.1's tight grid beside `auto` | ADR-034 B.3 |
 | `compact-regions` | measuring | The region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time | ADR-034 E.2 |
 | `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |

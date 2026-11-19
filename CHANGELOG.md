@@ -40,6 +40,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   and the combined site, and k threads storing into neighbouring holders — and `zcosts.tsv` gives
   the costs ADR-033 D.1's break-evens read. On Windows the spike's loop-unrolling setting, until now
   replaced by the repository's Windows `rustflags`, applies too.
+- [The command line](docs/cli.md), a page of its own (the administrator, 2026-11-19; slice WS-D2):
+  every `manytalk` command, the runtime options with their values, defaults, environment variables
+  and references, each command's own options, the variables the shipped binary and the measuring
+  and test builds read, the measuring and test features, the exit statuses and the diagnostics
+  that report the options in effect. `docs/development.md`'s command rows point to it, and
+  `tools/cli_doc_check.py`, run by `scripts/check.sh`, fails when the page leaves out a command, an
+  option, a variable or a feature the sources have, or keeps one they no longer have.
 
 ### Changed
 
