@@ -35,9 +35,15 @@ WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil [
 { #category : #serving }
 WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: aSourcesPathOrNil [
 	"Bind 127.0.0.1 at aPort (0 picks a free port) in the calling process — a port that cannot be bound signals NetError here — and spawn the listener actor serving it (ADR-017 J); with aSourcesPathOrNil — the directory manytalk serve --sources-dir granted, absolute as the host resolved it (ADR-021 D.6) — first the SourcesWriter actor over it, whose reference every connection task hands its session. Answers { the listener's reference. the URL with the session token }: what manytalk serve sends #stop to, and the one line it prints."
+	^ self spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: aSourcesPathOrNil applicationPackages: nil
+]
+
+{ #category : #serving }
+WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil [
+	"As spawnListenerOn:assetsDir:sourcesDir:, under manytalk serve --project (ADR-035 B.4, B.5; slice WS-AP1) with someNamesOrNil the application's package names — a literal Array of Symbols the host read from the project's sources root, which aSourcesPathOrNil is —: the sources writer is confined to them, and every session refuses before effect a change of what the kernel's root defines (ToolSession >> applicationPackages). nil confines nothing."
 	| server reference |
 	server := self serverOn: aPort assetsDir: aPathStringOrNil.
-	aSourcesPathOrNil isNil ifFalse: [ server sourcesWriter: (SourcesWriter spawnOn: aSourcesPathOrNil) ].
+	aSourcesPathOrNil isNil ifFalse: [ server sourcesWriter: (SourcesWriter spawnOn: aSourcesPathOrNil applicationPackages: someNamesOrNil) ].
 	server start.
 	reference := server spawnListener.
 	^ Array with: reference with: server url

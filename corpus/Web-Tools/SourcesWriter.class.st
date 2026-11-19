@@ -4,11 +4,13 @@ What I write. The class's own file, <Package>/<Class>.class.st (its package as t
 
 The requests (my actor protocol; a ToolSession asks them with request:withArguments: and waits for the reply): syncMethod:side:className:categories: after a method save or removal — the categories are the extension categories the class's methods had before the change (*Package), so that a method that moved out of an extension file leaves it —; syncClass:categories: the whole class's files, the header rendered from the image (definitionOf:, keeping the file's #type and #exportDescriber where the image cannot answer them) and every method chunk made the image's; syncPackage: a package's package.st from PackageManager's record. Each answers a read-only { written. warnings }: the paths written, relative to the directory, and one sentence per file that could not be written or read; a failure never undoes the image's change (the session reports the sentences as the reply's warnings). syncClass: and syncPackage: are the hooks slice WS-E8.2 calls after code.defineClass, a new version and the package operations; a removed class or package cannot be written — fileWrite replaces files and deletes none —, so classRemoved:package: and packageRemoved: answer the sentence naming what to delete by hand.
 
+Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before.
+
 What I never do: write outside the directory or any file but those three kinds (the host refuses it whatever I ask: mt_net::sources), write inside a transaction (fileWrite is an external effect, refused before effect), or change the image. The files are the user's working copy: a file edited on disk while the image runs keeps those edits outside the chunk I replace, and the image's version of a method wins inside it. For the tests I am built over another file access than SystemFile (on:files:, RecordingFiles) and used as a plain object, my requests sent directly."
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application' ],
 	#category : 'Web-Tools'
 }
 
@@ -31,16 +33,28 @@ SourcesWriter class >> on: aDirectoryString files: aFileAccess [
 ]
 
 { #category : #'instance creation' }
-SourcesWriter class >> newActorBehaviour: aDirectoryString [
-	"The init turn of the sources writer actor (ADR-017 E.1): a writer through SystemFile."
-	^ self on: aDirectoryString
+SourcesWriter class >> on: aDirectoryString files: aFileAccess applicationPackages: someNamesOrNil [
+	"A writer of the Tonel files under aDirectoryString through aFileAccess, confined under a project to the packages someNamesOrNil names and those defined at run time (ADR-035 B.5); nil confines nothing."
+	^ (self on: aDirectoryString files: aFileAccess) setApplicationPackages: someNamesOrNil
+]
+
+{ #category : #'instance creation' }
+SourcesWriter class >> newActorBehaviour: aPair [
+	"The init turn of the sources writer actor (ADR-017 E.1): a writer through SystemFile over the directory of aPair, a read-only { directory. application package names or nil }."
+	^ (self on: (aPair at: 1)) setApplicationPackages: (aPair at: 2)
 ]
 
 { #category : #'instance creation' }
 SourcesWriter class >> spawnOn: aDirectoryString [
 	"Spawn the sources writer actor over aDirectoryString (manytalk serve --sources-dir) and answer its reference, which the listener hands every connection task."
+	^ self spawnOn: aDirectoryString applicationPackages: nil
+]
+
+{ #category : #'instance creation' }
+SourcesWriter class >> spawnOn: aDirectoryString applicationPackages: someNamesOrNil [
+	"Spawn the sources writer actor over aDirectoryString and answer its reference; under a project (manytalk serve --project, ADR-035 B.4) someNamesOrNil names the application's packages, a read-only Array of Symbols, to which the writer is confined; nil confines nothing."
 	^ (Actor spawn: self with: (ActorSpec build: [ :spec |
-		spec name: self actorName; arguments: aDirectoryString ])) reference
+		spec name: self actorName; arguments: { aDirectoryString. someNamesOrNil } asReadOnlyCopy ])) reference
 ]
 
 { #category : #initialization }
@@ -50,10 +64,33 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	renderer := ToolSession on: nil
 ]
 
+{ #category : #initialization }
+SourcesWriter >> setApplicationPackages: someNamesOrNil [
+	application := someNamesOrNil isNil
+		ifTrue: [ nil ]
+		ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ]
+]
+
 { #category : #accessing }
 SourcesWriter >> directory [
 	"The granted directory, as the host resolved it."
 	^ directory
+]
+
+{ #category : #requests }
+SourcesWriter >> applicationPackages [
+	"Under a project (ADR-035 B.4): the application's package names, a read-only Array of Symbols, which ToolSession asks for before every change (ToolSession >> applicationPackages); nil without one."
+	^ application
+]
+
+{ #category : #requests }
+SourcesWriter >> mayWrite: aPackageName [
+	"Whether I write the files of aPackageName: always without a project; under one (ADR-035 B.5) when it is an application package — one the host named, or one defined at run time, which is no package the image was built with (Smalltalk packages) — and never a package of the kernel's root."
+	| name |
+	application isNil ifTrue: [ ^ true ].
+	name := aPackageName asSymbol.
+	(application includes: name) ifTrue: [ ^ true ].
+	^ (Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]) not
 ]
 
 { #category : #requests }
@@ -74,6 +111,7 @@ SourcesWriter >> syncPackage: aPackageName [
 	| record path |
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
+	(self mayWrite: aPackageName) ifFalse: [ ^ self answerWritten: #() warnings: { aPackageName asString, '/package.st was not written: ', aPackageName asString, ' is a package of the kernel, whose files a project never writes (ADR-035 B.5)' } ].
 	path := aPackageName asString, '/package.st'.
 	^ (self write: (self tonelOfPackage: record) to: path)
 		ifTrue: [ self answerWritten: { path } warnings: #() ]
@@ -117,12 +155,15 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 	known := PackageManager packageNames.
 	own := class package.
 	(own notNil and: [ known includes: own ])
-		ifTrue: [ self update: class kind: #class package: own asString only: aKeyOrNil header: aBoolean written: written warnings: warnings ]
+		ifTrue: [
+			"Under a project a kernel class's own file is never written (ADR-035 B.5): the session refused every change of it, so only an extension of the application's brought me here."
+			(self mayWrite: own) ifTrue: [
+				self update: class kind: #class package: own asString only: aKeyOrNil header: aBoolean written: written warnings: warnings ] ]
 		ifFalse: [ warnings add: class name asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
 	extensions := Set new.
 	(someCategories asArray, (self extensionCategoriesOf: class)) do: [ :category |
 		(self packageOfCategory: category among: known) ifNotNil: [ :package |
-			package = own ifFalse: [ extensions add: package asString ] ] ].
+			(package = own or: [ (self mayWrite: package) not ]) ifFalse: [ extensions add: package asString ] ] ].
 	(extensions asArray sorted: [ :a :b | a <= b ]) do: [ :package |
 		self update: class kind: #extension package: package only: aKeyOrNil header: false written: written warnings: warnings ].
 	^ self answerWritten: written asArray warnings: warnings asArray

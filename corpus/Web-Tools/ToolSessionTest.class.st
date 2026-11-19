@@ -2150,6 +2150,125 @@ ToolSessionTest >> testWritesTheSourcesOfClassAndPackageChanges [
 	self assert: (files textAt: path) notNil
 ]
 
+{ #category : #'support - project' }
+ToolSessionTest >> projectSessionOver: someFiles [
+	"A session under a project (ADR-035 B.4, B.5; slice WS-AP1) whose sources writer — a SourcesWriter over someFiles, a plain object; the served one is an actor — is confined to the application package Web-Tools: every other package the image was built with is the kernel's here."
+	| session |
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: someFiles applicationPackages: #(#'Web-Tools')).
+	^ session
+]
+
+{ #category : #'support - project' }
+ToolSessionTest >> assertRefusedKernel: aReply [
+	"aReply is B.5's refusal: refused before effect with the reason kernel and a text; answers the error."
+	| error |
+	error := self errorOf: aReply.
+	self assert: { 'refused'. 'kernel' } equals: { error at: 'tag'. error at: 'reason' }.
+	self assert: ((error at: 'text') includesSubstring: 'ADR-035 B.5').
+	^ error
+]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testUnderAProjectAKernelMethodIsNeverSavedOverOrRemoved [
+	"ADR-035 B.5 (the administrator's decision D119 question 4: overrides refused; slice WS-AP1): under a project — a session whose writer is confined to Web-Tools — saving a method of the kernel that exists is refused before effect, under its own category and under an extension category of the application's alike, and so are removing it and removing its protocol; a new method on a kernel class filed under a category of no application package is refused with the fix in the text. The method stays the very one, nothing is installed, and no file is written."
+	| files session method source category var error |
+	files := RecordingFiles new.
+	session := self projectSessionOver: files.
+	method := Number compiledMethodAt: #squared.
+	source := method sourceCode.
+	category := method category asString.
+	error := self assertRefusedKernel: (self ask: session op: 'code.save' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'source'. source. 'category'. category })).
+	self assert: ((error at: 'text') includesSubstring: 'Kernel-Numbers').
+	self assert: ((error at: 'text') includesSubstring: '*Web-Tools').
+	self assertRefusedKernel: (self ask: session op: 'code.save' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'source'. source. 'category'. '*Web-Tools' })).
+	self assertRefusedKernel: (self ask: session op: 'code.removeMethod' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'selector'. 'squared' })).
+	self assertRefusedKernel: (self ask: session op: 'code.removeProtocol' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'protocol'. category })).
+	self assert: method == (Number compiledMethodAt: #squared).
+	error := self assertRefusedKernel: (self ask: session op: 'code.save' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'source'. 'toolProjectProbe ^ 1'. 'category'. 'checks' })).
+	self assert: ((error at: 'text') includesSubstring: 'Number.extension.st').
+	self deny: (Number includesSelector: #toolProjectProbe).
+	self assert: #() equals: files writes
+]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testUnderAProjectANewKernelExtensionIsTheApplicationsFile [
+	"ADR-035 B.5 (slice WS-AP1): under a project a new method on a kernel class — a selector the class does not define — filed under an extension category of an application package is saved, and the confined writer writes it into that package's extension file alone, never the kernel class's own file; re-filing it under a category of the kernel is refused; removing it, and removing its protocol, are the application's changes and allowed."
+	| files session var reply |
+	files := RecordingFiles new.
+	session := self projectSessionOver: files.
+	[ reply := (self ask: session op: 'code.save' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'source'. 'toolProjectProbe ^ #probe'. 'category'. '*Web-Tools' })) at: 'result'.
+	self assert: { 'Web-Tools/Number.extension.st' } equals: (reply at: 'written').
+	self assert: #probe equals: 3 toolProjectProbe.
+	self assert: ((files textAt: '/sources/Web-Tools/Number.extension.st') includesSubstring: 'Number >> toolProjectProbe [').
+	self assert: (files textAt: '/sources/Kernel-Numbers/Number.class.st') isNil.
+	self assertRefusedKernel: (self ask: session op: 'code.save' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'source'. 'toolProjectProbe ^ #moved'. 'category'. 'arithmetic' })).
+	self assert: #probe equals: 3 toolProjectProbe.
+	self ask: session op: 'code.save' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'source'. 'toolProjectOther ^ 2'. 'category'. '*Web-Tools' }).
+	reply := (self ask: session op: 'code.removeMethod' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'selector'. 'toolProjectProbe' })) at: 'result'.
+	self assert: { 'Web-Tools/Number.extension.st' } equals: (reply at: 'written').
+	self deny: (Number includesSelector: #toolProjectProbe).
+	reply := (self ask: session op: 'code.removeProtocol' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'protocol'. '*Web-Tools' })) at: 'result'.
+	self assert: #('toolProjectOther') equals: (reply at: 'removed').
+	self deny: ((files textAt: '/sources/Web-Tools/Number.extension.st') includesSubstring: 'toolProject').
+	self assert: (files writes allSatisfy: [ :each | each beginsWith: '/sources/Web-Tools/' ]) ]
+		ensure: [
+			self removeSelector: #toolProjectProbe from: Number.
+			self removeSelector: #toolProjectOther from: Number ]
+]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testUnderAProjectTheKernelsClassesAndPackagesAreRefused [
+	"ADR-035 B.5 (slice WS-AP1): under a project a class defined into a package of the kernel's root, a kernel class's header changed, a new version of one, a class moved into a kernel package, a kernel class removed and a kernel package removed are each refused before effect with the reason kernel — Examples-ProgrammingModel is such a package although PackageManager's own rule (ADR-021 C.6) would let its classes go —; a package defined at run time is the application's, and its package.st and a class's file are written."
+	| files session package name keys definition header |
+	files := RecordingFiles new.
+	session := self projectSessionOver: files.
+	name := (self freshName: 'AP1Kernel') asString.
+	keys := ', #superclass : #IdentityObject, #category : #AP1'.
+	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Kernel-Objects'. 'definition'. self header: name keys: keys })).
+	self assert: (Smalltalk at: name asSymbol ifAbsent: [ nil ]) isNil.
+	definition := ((self ask: session op: 'code.class' args: (self args: { 'name'. 'ExampleSavings' })) at: 'result') at: 'definition'.
+	header := self header: 'ExampleSavings' keys: keys.
+	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Examples-ProgrammingModel'. 'definition'. header })).
+	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Examples-ProgrammingModel'. 'definition'. definition. 'newVersion'. true })).
+	self assert: #'Examples-ProgrammingModel' equals: ExampleSavings category asSymbol.
+	self assertRefusedKernel: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. 'ExampleSavings' })).
+	self assert: (Smalltalk at: #ExampleSavings) notNil.
+	self assertRefusedKernel: (self ask: session op: 'code.removePackage' args: (self args: { 'name'. 'Examples-ProgrammingModel' })).
+	package := self scratchPackageIn: session.
+	self assert: (files textAt: '/sources/', package, '/package.st') notNil.
+	self define: (self header: name keys: keys) in: package through: session.
+	self assert: (files textAt: '/sources/', package, '/', name, '.class.st') notNil.
+	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Kernel-Objects'. 'definition'. self header: name keys: keys, ', #package : #''Kernel-Objects''' })).
+	self assert: package asSymbol equals: (Smalltalk at: name asSymbol) package.
+	self assert: (files writes allSatisfy: [ :each | each beginsWith: '/sources/', package, '/' ])
+]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testTheConfinedWriterWritesTheApplicationsPackagesAlone [
+	"ADR-035 B.4, B.5 (slice WS-AP1): a sources writer confined to the application's packages answers their names to the session, writes the files of those packages and of packages defined at run time, and never a file of a package of the kernel's root — a kernel package's package.st is a warning, a kernel class's own file is left alone —; a writer without a project confines nothing, as before."
+	| files writer var reply free |
+	files := RecordingFiles new.
+	writer := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	self assert: #(#'Web-Tools') equals: writer applicationPackages.
+	self assert: (writer mayWrite: 'Web-Tools').
+	self deny: (writer mayWrite: 'Kernel-Numbers').
+	self deny: (writer mayWrite: #'Examples-ProgrammingModel').
+	self assert: (writer mayWrite: (self freshName: 'AP1RunTime')).
+	reply := writer syncPackage: 'Kernel-Numbers'.
+	self assert: #() equals: (reply at: 1).
+	self assert: (((reply at: 2) at: 1) includesSubstring: 'is a package of the kernel').
+	reply := writer syncClass: 'Number' categories: #().
+	self assert: { #(). #() } equals: { reply at: 1. reply at: 2 }.
+	reply := writer syncClass: 'ToolSessionEditFixture' categories: #().
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 1).
+	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') equals: files writes.
+	free := SourcesWriter on: '/free' files: RecordingFiles new.
+	self assert: free applicationPackages isNil.
+	self assert: (free mayWrite: 'Kernel-Numbers').
+	self assert: #('Kernel-Numbers/package.st') equals: ((free syncPackage: 'Kernel-Numbers') at: 1)
+]
+
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAnswersTheCompilersWarningsForASave [
 	"code.save's warnings (ADR-021 D.1; ADR-013's boundary-capture warnings; slice WS-E8.2): a saved method whose block sent to a boundary operation captures self of an identity class is warned about, worded as eval.evaluate words its warnings ('line L:C: ...'), and installed all the same; a method without such a block has none."
