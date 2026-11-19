@@ -42,11 +42,30 @@
 //!    visit** ([`Visit::Read`]), whose oops must equal the rewrite's mapping of the first visit's,
 //!    each a live object's first word, and the heap verifier.
 //!
-//! **How it runs**: [`Heap::collect_by_slide_oracle`] leads one such collection; under
-//! [`set_slide_oracle_always`] every full and requested collection of the process compacts so —
-//! an image's save and the count-up's copies still copy (A.8) —, for `manytalk --features
-//! heap-verify` under `MANYTALK_SLIDE_ORACLE=1`. Serial and in debug builds slow: a test's tool, as
-//! `Copier` is.
+//! **How it runs**: [`Heap::collect_by_slide_oracle`] leads one such collection, whatever the
+//! heap's setting (the tests' own ask); under [`set_slide_oracle_always`], oracle mode, every full
+//! and requested collection of the process compacts so — an image's save and the count-up's copies
+//! still copy (A.8) —, for `manytalk --features heap-verify` under `MANYTALK_SLIDE_ORACLE=1`. Oracle
+//! mode replaces compactions and creates none the setting forbids: under `--gc-compact never` it
+//! copies, as the shipped build does (the integrator's ruling, 2026-11-19; slice WS-K24). Serial
+//! and in debug builds slow: a test's tool, as `Copier` is.
+//!
+//! **What it counts** (ADR-034 B.4, E.4; slice WS-K24, the WS-RC2d review's n3): a collection, and
+//! a compaction as the compaction's are counted, so that `RuntimeDiagnostics compactions` reads
+//! under `MANYTALK_SLIDE_ORACLE=1` what it reads of the compaction's: the count
+//! ([`GcStats::compactions`](crate::GcStats::compactions)), every full and requested collection
+//! compacting as under `--gc-compact always`; the live words; the words moved, those of the
+//! objects whose destination is not their source, the dense prefix's never (new(A) is A below the
+//! first dead word), so the compaction's count; the dense prefix, the regions below the first dead
+//! word, as the compaction reads it (question 5) though the oracle uses none; the stop's pause, the
+//! oracle's and the pages the rule step gave back in it, for the compaction's pauses and the
+//! collections' alike — the serial oracle's time, not the compaction's —; 1 thread, the leader;
+//! `auto`'s switches and returns, and the side tables' words, as the rule step after it placed
+//! them (the oracle has no side tables of its own: its bitmap and summary are dropped at its end).
+//! Left as they are: `mark_rescans` (the oracle's marking stack never overflows) and the setting,
+//! which `RuntimeDiagnostics compactions` reads from the session's configuration — under
+//! `MANYTALK_SLIDE_ORACLE=1` still `--gc-compact`'s, and since oracle mode copies under `never`
+//! (above) the count agrees with it there. No `gc-log` record, as before.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,28 +81,29 @@ use crate::handshake::WorkerSlot;
 use crate::roots::RootRecord;
 use crate::space::{Chunk, Shape, Space, View};
 use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
-use crate::{Heap, SharedHeap, lock};
+use crate::{Compaction, Heap, SharedHeap, lock};
 
 /// A.3's region: 2 048 words, 16 KiB (a judgement E.2 reads at 512 and 8 192).
 pub const REGION_WORDS: usize = 2048;
 /// A.3's block: 64 words, one bitmap word.
 pub const BLOCK_WORDS: usize = 64;
 
-/// Every full and requested collection of the process compacts by the layout oracle
-/// ([`set_slide_oracle_always`]).
+/// Every full and requested collection of the process compacts by the layout oracle, but under
+/// `never` ([`set_slide_oracle_always`]).
 static ALWAYS: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The next collection this thread leads compacts by the layout oracle
     /// ([`Heap::collect_by_slide_oracle`]).
     static NEXT: Cell<bool> = const { Cell::new(false) };
-    /// Every full and requested collection this thread leads compacts by the layout oracle
-    /// ([`compact_here`]; the tests).
+    /// Every full and requested collection this thread leads compacts by the layout oracle, but
+    /// under `never` ([`compact_here`]; the tests: oracle mode on one thread).
     static HERE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Has every full and requested collection this thread leads compact by the layout oracle, or
-/// none (the tests: a single worker's heap, whose collections its own thread leads).
+/// Has every full and requested collection this thread leads compact by the layout oracle, but
+/// under `never`, or none (the tests: oracle mode on a single worker's heap, whose collections its
+/// own thread leads).
 #[cfg(test)]
 pub(crate) fn compact_here(on: bool) {
     HERE.with(|here| here.set(on));
@@ -91,18 +111,22 @@ pub(crate) fn compact_here(on: bool) {
 
 /// Has every full and requested collection of the process compact by the layout oracle, or none
 /// (the test builds; `manytalk --features heap-verify` under `MANYTALK_SLIDE_ORACLE=1`): an image's
-/// save and the count-up's scratch copies still copy (ADR-034 A.8).
+/// save and the count-up's scratch copies still copy (ADR-034 A.8), and under `--gc-compact never`
+/// every collection does (slice WS-K24).
 pub fn set_slide_oracle_always(on: bool) {
     ALWAYS.store(on, Ordering::Release);
 }
 
-/// Whether the collection for `cause` that this thread leads compacts by the layout oracle: the
-/// next one after [`Heap::collect_by_slide_oracle`] asked, or every full and requested one under
-/// [`set_slide_oracle_always`]; never a save's or the count-up's.
-pub(crate) fn compacts(cause: Cause) -> bool {
-    let asked = NEXT.with(|next| next.replace(false)) || HERE.with(Cell::get);
+/// Whether the collection for `cause` that this thread leads, on a heap whose setting is
+/// `setting`, compacts by the layout oracle: the next one after [`Heap::collect_by_slide_oracle`]
+/// asked, whatever the setting; or, in oracle mode ([`set_slide_oracle_always`], [`compact_here`]),
+/// every full and requested one but under `never`, where the shipped build copies (the
+/// integrator's ruling, 2026-11-19; slice WS-K24); never a save's or the count-up's.
+pub(crate) fn compacts(cause: Cause, setting: Compaction) -> bool {
+    let asked = NEXT.with(|next| next.replace(false));
+    let mode = HERE.with(Cell::get) || ALWAYS.load(Ordering::Acquire);
     matches!(cause, Cause::Full | Cause::Requested | Cause::Compacting)
-        && (asked || ALWAYS.load(Ordering::Acquire))
+        && (asked || (mode && setting != Compaction::Never))
 }
 
 /// A seeded defect of the oracle's own visitors and slide (ADR-034 E.4; the tests), each of which a
@@ -179,6 +203,17 @@ impl Bitmap {
         for i in from..to {
             self.set(i);
         }
+    }
+
+    /// The first clear bit below `to`, or `to` where every word below it is set: A.4's first dead
+    /// word, where the dense prefix ends (question 5).
+    pub(crate) fn first_clear(&self, to: usize) -> usize {
+        self.words
+            .iter()
+            .position(|&bits| bits != !0)
+            .map_or(to, |w| {
+                (w * BLOCK_WORDS + (!self.words[w]).trailing_zeros() as usize).min(to)
+            })
     }
 
     /// The first set bit at or after `from`, below `to`.
@@ -660,12 +695,16 @@ fn visit_roots(
 impl SharedHeap {
     /// One collection by the layout oracle (see the module documentation), in place of
     /// [`SharedHeap::copy`] inside `collect_world`'s round: `roots` the leader's holders, `lent` the
-    /// stopped workers' slots.
+    /// stopped workers' slots, `request` the words of the allocation that led the round, which the
+    /// rule step reads for `auto`'s switch by the request (ADR-034 B.2) as after the copy and the
+    /// compaction (slice WS-K24: before it the oracle's rule step read none, so such a round made
+    /// no switch — before D116 its request was out of memory under `MANYTALK_SLIDE_ORACLE=1`).
     pub(crate) fn collect_world_by_slide_oracle(
         &self,
         roots: &mut [&mut dyn Roots],
         lent: &[&WorkerSlot],
         cause: Cause,
+        request: usize,
     ) {
         let started = Instant::now();
         let active = &self.spaces[self.active.load(Ordering::Acquire)];
@@ -855,6 +894,10 @@ impl SharedHeap {
         // rewritten from the tables alone.
         let mut expected = 0;
         let mut starts = Bitmap::new(live);
+        // The words moved, as the compaction counts them (`GcStats::words_moved`; slice WS-K24):
+        // an object whose destination is not its source. The dense prefix's are not, new(A)
+        // being A below the first dead word, so the oracle's count is the compaction's.
+        let mut moved = 0u64;
         #[cfg(test)]
         let mut skipped_slot = !seeded(Defect::SlotNotRewritten);
         for &at in &objects {
@@ -872,6 +915,7 @@ impl SharedHeap {
                 for k in 0..n {
                     space.store(dst + k, space.load(at + k));
                 }
+                moved += n as u64;
             }
             if shape.format.holds_oops() {
                 for s in dst + shape.body_offset..dst + n {
@@ -894,6 +938,12 @@ impl SharedHeap {
             }
         }
         assert_eq!(expected, live, "the slide moved the live words");
+        // A.4's dense prefix as the compaction reads it (question 5; slice WS-K24): its regions
+        // (the measuring build `compact-regions` may size them) below the first dead word, whose
+        // objects did not move here either.
+        let regions = crate::compact::REGION_WORDS;
+        let dense_prefix_words =
+            (marker.bits.first_clear(top) / regions * regions).min(live) as u64;
         // Step 6, the install: no flip; the top lowered to the live words.
         active.lower_top(live);
         lock(&self.chunks).replace(chunks);
@@ -910,7 +960,7 @@ impl SharedHeap {
         let placed = self.rule_after(crate::gc::Readings {
             cause,
             method: crate::rule::Method::Compact,
-            request: 0,
+            request,
             from_i: self.active.load(Ordering::Acquire),
             carved_to: top,
             live,
@@ -926,9 +976,13 @@ impl SharedHeap {
         self.live.store(live, Ordering::Release);
         // ADR-034 C.5, B.4 (the review's n6): the compactor's side tables given back where the
         // rule step says so, as after a compaction's.
+        let mut given_back_ns = placed.given_back.1;
         if placed.drop_side {
-            self.give_back_side_tables();
+            given_back_ns += self.give_back_side_tables().1;
         }
+        // The stop's pause, as the copy's and the compaction's: the oracle's and the pages given
+        // back in it; the rule read the oracle's alone (slice WS-K24).
+        let stop = pause + std::time::Duration::from_nanos(given_back_ns);
         {
             let mut stats = lock(&self.stats);
             stats.collections += 1;
@@ -941,14 +995,29 @@ impl SharedHeap {
             stats.ephemerons_deferred += marker.ephemerons_deferred;
             stats.discarded_refs_cleared += marker.discarded_cleared + discarded_roots;
             stats.symbols_dropped += marker.symbols_dropped;
-            stats.last_pause = pause;
-            stats.total_pause += pause;
-            stats.max_pause = stats.max_pause.max(pause);
+            stats.last_pause = stop;
+            stats.total_pause += stop;
+            stats.max_pause = stats.max_pause.max(stop);
             stats.last_live_words = marker.live_words;
             stats.last_roots = mark_record.count();
             stats.last_copy_threads = 1;
             stats.last_planned_threads = 1;
             stats.censuses += u64::from(censused);
+            // ADR-034 B.4, E.4 (slice WS-K24; the WS-RC2d review's n3): a compaction counted as
+            // the compaction's are, `RuntimeDiagnostics compactions`' readings among them (see
+            // the module documentation's "What it counts"). `mark_rescans` stays: the oracle's
+            // marking stack is unbounded and never overflows.
+            stats.compactions += 1;
+            stats.words_moved += moved;
+            stats.last_dense_prefix_words = dense_prefix_words;
+            stats.last_compaction_pause = stop;
+            stats.max_compaction_pause = stats.max_compaction_pause.max(stop);
+            stats.last_compaction_live_words = marker.live_words;
+            stats.last_words_moved = moved;
+            stats.last_compaction_threads = 1;
+            stats.compaction_switches += u64::from(placed.switched);
+            stats.compaction_returns += u64::from(placed.returned);
+            stats.side_table_words = placed.side_words as u64;
         }
         self.collections.fetch_add(1, Ordering::Release);
         // The test builds' third visit (A.5): read-only, the rewrite's mapping of the first visit's

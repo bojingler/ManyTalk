@@ -2353,3 +2353,75 @@ returns. At the reference executor its peak footprint read 152.2 and 152.9 MiB b
 149.0 and 150.1 MiB after, 123 collections each, 19 and 18 compactions, three switches and returns
 in one run and two in the other (WS-RC2's m4 residual); at 15 workers, where it does not return,
 177.7 and 178.6 MiB before and 173.1 and 173.2 after, 54 to 60 collections, one switch.
+
+## Implementation notes of slice WS-K24 (ADR-034 B.2, B.4, E.4; 2026-11-19)
+
+On branch `ws-k24` from main d86c47f5, rebased on edf474b9 (WS-RC2d's merge), on the release
+machine (the administrator, 2026-11-19 13:37: "Yes, please still start what can be prepared.").
+The WS-RC2d review's n3, a defect of the test build `heap-verify`: under `MANYTALK_SLIDE_ORACLE=1`
+every full and requested collection compacts by the layout oracle (E.4), and its statistics never
+counted a compaction, so `RuntimeDiagnostics compactions` read none and
+`InspectorPrimitivesTest>>testCollectGarbageCompactingCompactsAndCompactionsReportIt` failed in
+that mode, on main as on `ws-rc2d`.
+
+**Counted now** (`slide_oracle.rs`' module documentation, "What it counts"): the count; the live
+words; the words moved, an object's whose destination is not its source (the compaction's count,
+new(A) being A in the dense prefix); the dense prefix as the compaction reads it (question 5),
+though the oracle uses none; the stop's pause, the pages the rule step gave back in it included,
+for the compaction's and the collections' pauses alike, the serial oracle's time; one thread;
+`auto`'s switches and returns and the side tables' words as the rule step placed them. Left as
+they are: `mark_rescans` (the oracle's marking stack never overflows) and the setting, which
+`RuntimeDiagnostics compactions` reads from the session's configuration and the oracle does not.
+
+**A second defect, which the run before the fix showed.** The oracle handed the rule step no
+request (B.2: 0, where the copy and the compaction hand it the words of the allocation that led
+the round), so under `auto` a round that a request past the copying bound led made no switch by
+the request. On d86c47f5, before D116, the bound stayed the copying bound and the request was out
+of memory: in oracle mode at `--heap-limit 48M` and 15 workers 16 errors in one run and 1 in the
+next, in different tests, the first run's leaving the actor table full and attempts held, 82
+errors and 6 failures more. Since WS-RC2d (D116: C′ from the start) the request is served, but the
+switch is neither made nor counted (`switches`) and the idle semispace keeps its pages in that
+pause. Fixed by one line of `gc.rs` (`collect_world` passes the request on), a commit of its own.
+
+**Tests.** `slide_tests`' `the_layout_oracles_compactions_are_counted_as_the_compactions_are`: the
+fixture and a heap with a dense prefix of two regions, each compacted twice by the oracle and twice
+by the compaction at one thread, read the same count, live words, words moved and dense prefix
+each round. `under_the_oracle_a_request_past_the_copying_bound_switches_auto_and_is_served`: a
+request of the copying bound and 8 192 words, through the oracle under `auto` and a 32 MiB ceiling,
+is served and switches. `oracle_mode_copies_under_never_as_the_shipped_build_does`: with oracle
+mode on its thread, a heap under `never` copies a full collection, a requested one and a requested
+compaction, under `auto` the oracle compacts all three. On main's sources the first fails (0
+compactions against 1), the second makes no switch (before D116 it was out of memory); the third
+fails on the decision before the ruling (a compaction under `never`).
+
+**The image suite in oracle mode** (`heap-verify`, `MANYTALK_SLIDE_ORACLE=1`, `--heap-limit 48M`,
+`--workers 15`, an image of the corpus): on edf474b9, before 1 728 passed and 1 failed (n3's test,
+WS-RC2d's reading), after 1 729 passed, 0 failed, 0 errors. On d86c47f5 before, 1 625 passed, 5
+failed and 100 errors, then 1 727 passed, 1 failed and 1 error (out of memory); after, 1 729
+passed, twice.
+
+**The gates' exposure.** Neither gate runs the image suite in oracle mode, so neither would have
+failed on either defect. `scripts/check.sh` builds `heap-verify` with `barrier-verify` and runs the
+suite with it under `--gc-compact always` and `MANYTALK_GC_STRESS=10000`, without
+`MANYTALK_SLIDE_ORACLE`; `scripts/release-gate.sh`'s step 1d builds no `heap-verify` binary (its
+oracle build, `copier-oracle,gc-log`, is the copy's oracle) and runs its compaction checks under
+`--gc-compact always`. The layout oracle runs in them only inside `mt-heap`'s unit tests
+(`check.sh`'s `cargo test`, step 1d's at the machine's counts, step 7), which now include the two
+tests above. Nothing was added to the gates.
+
+**Oracle mode under `never`: the integrator's ruling** (2026-11-19, 14:2x: "In oracle mode, the
+layout oracle respects `--gc-compact never`: it replaces compactions and never creates them where
+the setting forbids one. Under `never`, oracle mode copies as the shipped build does."). Once its
+compactions were counted, n3's test failed in its `never` branch under `MANYTALK_SLIDE_ORACLE=1` and
+`--gc-compact never` (run alone: expected 0, was 1; it had passed only because nothing was counted),
+since the oracle compacted every full and requested collection, `collectGarbageCompacting`'s among
+them, where the shipped heap copies (B.4). Now `slide_oracle::compacts` takes the setting: oracle
+mode (`set_slide_oracle_always`, and `compact_here`, its form on one test thread) compacts every
+full and requested collection but under `never`, where the collection copies;
+`Heap::collect_by_slide_oracle`, the tests' own ask for one compaction, compacts whatever the
+setting, as the layout oracle's tests on `never` heaps need. One line of `gc.rs` passes the setting.
+`docs/cli.md`'s row of `MANYTALK_SLIDE_ORACLE` says so. With it, the image suite in oracle mode
+(as above, on c51aad3e) passes at the default setting and under `--gc-compact never`, 1 729 each.
+
+**Not in the CHANGELOG**: the test builds are not shipped, and the shipped binary's behaviour is
+unchanged.

@@ -563,7 +563,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_COUNT_UP_REF_STRIDE=<k>` | `count-up-knobs` | Links the scratch's pages every k-th slot, a divisor of 64; refused beside a salt above 0 |
 | `MANYTALK_COUNT_UP_NIL=1` | `count-up-knobs` | Gives the scratch heap a `nil` of its own |
 | `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
-| `MANYTALK_SLIDE_ORACLE=1` | `heap-verify` | Every full and requested collection compacts by the layout oracle (ADR-034 E.4) |
+| `MANYTALK_SLIDE_ORACLE=1` | `heap-verify` | Every full and requested collection compacts by the layout oracle, but under `--gc-compact never`, where it copies (ADR-034 E.4) |
 | `MANYTALK_PLACEMENT_REPORT` | `placement` | Report: one line `placement: key=value … -- <command line>` |
 | `MT_PLACEMENT` | `placement` | `shift=00,offset=none,pad=0000`: moves the image's base, the semispaces and the executors' stacks (ADR-025 H.4, H.5); malformed options fail the run |
 | `MT_CACHE_SIMS=on` | `placement` | Feeds every method-cache lookup to simulations of ADR-026 B.5's candidate caches |
