@@ -201,7 +201,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
-| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, committed at once | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, committed at once, and the compaction's side tables, committed whole at its first | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
 
 ### Executors, seeds and the clock
 
@@ -269,7 +269,9 @@ decision D62; the Windows build's grammar and help alone, D69 question 3 (a)) ta
 semispaces as zeroed allocations committed at once — about 4 GiB of commit per process from its
 start — where by default the heap commits its reservation as it fills (ADR-024 B.6). Its
 reservation stays 2 GiB a semispace, so a `--heap-limit` above `2G` or a `--heap-fixed` above `1G`
-beside it is a usage error (ADR-032 E.8, the review's N3; WS-R1P.3's review, m3).
+beside it is a usage error (ADR-032 E.8, the review's N3; WS-R1P.3's review, m3). The compaction's
+side tables are zeroed allocations under it too, about 45 MiB at its 2 GiB ceiling, committed
+whole at the first compaction and freed when given back (ADR-034 C.4; slice WS-RC3).
 
 ### The copy threads
 
@@ -358,8 +360,11 @@ WS-RC2, WS-RC2d) says which full collections compact the heap in place instead o
   collection's start compact. Under a ceiling the active semispace's touched pages, the larger of
   the idle one's and the carved words with a copy chunk's tail for each copying thread and each
   label, and the side tables' touched pages must fit under the ceiling, else the collection
-  compacts. The threshold's bound is C′ from the start (the administrator's decision D116; C′ =
-  the ceiling × 16 384 ÷ 16 744, about 0.978 of it: the threshold and its side tables,
+  compacts. On Windows, where the heap commits its reservation as it fills, the test also asks
+  the system for the copy's commit ahead, and a copy whose commit is refused compacts instead of
+  ending the process out of memory (ADR-034 B.2; slice WS-RC3). The threshold's bound is C′ from
+  the start (the administrator's decision D116; C′ = the ceiling × 16 384 ÷ 16 744, about 0.978
+  of it: the threshold and its side tables,
   `HeapConfig::compacting_bound_words`), so that `--heap-limit` holds a live set up to about 0.98
   of itself and a heap whose live words pass about a quarter of the ceiling compacts at the heap
   rule's floor of twice them instead of collecting more often. The **copying bound** — half the
@@ -389,9 +394,11 @@ collection's threads while every copy keeps one (ADR-034 A.8, question 7;
 `HeapConfig::serial_copies`), and under `auto` the start stays at one thread with no count-up
 there. An image's save and the count-up's scratch heap still copy. Where the side tables (2.2 % of
 the reservation, made at the first compaction, touched ahead between rounds as the threshold
-grows) are refused, the collection copies within its reservation under every setting, the round's
-bound the copying bound with no switch in its pause (a request that led it past the copying bound
-is out of memory), and the next full collection asks for them again. The measuring setting
+grows; on Windows reservations of their own, committed ahead of each compaction's mark and
+decommitted when given back, slice WS-RC3) are refused, or on Windows that commit, the collection
+copies within its reservation under every setting, the round's bound the copying bound with no
+switch in its pause (a request that led it past the copying bound is out of memory), and the next
+full collection asks for them again. The measuring setting
 `budget`, C′ from the start, was retired when `auto` took its meaning (B.3, D116; slice WS-RC2d):
 the word is a usage error like any other. `RuntimeDiagnostics collectGarbageCompacting` compacts on
 request under every setting but `never` and gives the idle semispace's pages, the active one's

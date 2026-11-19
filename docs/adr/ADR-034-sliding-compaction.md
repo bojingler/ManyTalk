@@ -395,15 +395,17 @@ about 10 to 15 copying threads) is E.3's reading.
   atomics), over the semispace's reservation's share; the commit ahead of the mark covers whole
   regions up to the one that holds the top, since the count and the clear write that region's
   blocks whole. **A refused commit of the tables** gives their pages back, what the refused call
-  committed with the rest, and the collection copies within its reservation under every setting
-  (C.4 as WS-RC2's ruling built it), its round at the copying bound. **The copy's commit ahead is
+  committed with the rest, counted with the pages the pause gives back (WS-RC3's review n2), and
+  the collection copies within its reservation under every setting (C.4 as WS-RC2's ruling built
+  it), its round at the copying bound. **The copy's commit ahead is
   part of B.2's test** (`SharedHeap::copy_fits`): where the counts pass, the leader commits the
   to-space as the copy would before anything moves, and a refusal sends the collection to the
-  compaction. **What stays an abort**: a carve past the commit ahead mid-copy (above); and the
-  copy's commit ahead refused where no compaction stands in — under `never`, where B.2's test
-  does not apply (`--heap-fixed`, no ceiling), for an image's save or load and the count-up's
-  scratch heap, and for the copy a refused round of the tables falls back to: the process's
-  out-of-memory report before anything moves, as before.
+  compaction. That holds under `auto` with a ceiling alone, where B.2's test chooses the method.
+  **What stays an abort**: a carve past the commit ahead mid-copy (above); and the copy's commit
+  ahead refused where no compaction stands in, the process's out-of-memory report before anything
+  moves, as before. That is every copy B.2's test does not choose: under `never`; in a heap under
+  `--heap-fixed` or without a ceiling, whatever the setting; for an image's save or load and the
+  count-up's scratch heap; and for the copy a refused round of the tables falls back to.
 
 ### B. When it runs (item 2)
 
@@ -2622,6 +2624,11 @@ reservation's own refusal is what the tests meet):
 
 - `the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted`;
 - `a_refused_commit_of_the_side_tables_copies_and_gives_them_back` (C.4, n2);
+- `a_later_tables_refused_commit_gives_back_what_the_earlier_ones_committed` (WS-RC3's review m3,
+  pinning n2): at the first compaction, the tables' marks 0, the bitmap's and the offsets' commit
+  granted and the region records' refused; the compaction's own give-back leaves nothing
+  committed, counted with the pauses' pages (`compact::side_table_commit_limits_here` gives each
+  table a limit of its own);
 - `a_refused_commit_of_the_copy_compacts` (B.2): every collection compacts with the to-space's
   commit limited, none without;
 - `what_stays_an_abort`: under `never`, and under `always` with the tables refused too, the
@@ -2682,6 +2689,25 @@ is a reference — its `drop` released nothing, so `copy_commit_granted` ran und
 And `a_refused_commit_of_the_side_tables_copies_and_gives_them_back` cleared its commit limit
 before the first compaction, where the tables read it when they are made: the limit never applied.
 
+**The review's fixes** (WS-RC3's independent review, 2026-11-19 23:56: merge after three minor
+fixes; the ceiling, the lock order, the refused commit, A.9 and the merge held), as new commits:
+m1, the rustdoc of `compact`'s module, `free_side_tables`, the copy's give-back on the return and
+`gc_log`'s `given_back_words`, which still described the arm before the slice; m2, `docs/cli.md`
+(`--gc-compact auto`: a refused copy commit compacts on Windows; `--zeroed-semispaces`: its side
+tables, about 45 MiB, committed whole); m3, the test above, which fails without the give-back in
+`collect_world_by_compaction`'s refused path; n2, that give-back counted with the pages the pauses
+give back (`Background::note_given_back`) and in the pause's note (`RuleCell::note_given_now`,
+taken by the copy's rule step); n3, `copy_fits`' rustdoc: on the arm it commits, asked at a
+collection's start inside the pause alone; n6, the CHANGELOG line and A.9's amendment: the
+refused copy commit compacts under `auto` with a ceiling alone, and what stays an abort is every
+copy B.2's test does not choose. n4 (the tables' commit can pass the counted share by about one
+region's share and three pages, more after a refused touch ahead, until the next give-back) and
+n5 (a refused commit of the tables almost always means the commit limit, where the fallback copy
+needs far more and reports out of memory; any change is the administrator's design) stand as
+documented. The new test's run on the administrator's Windows machine, and the serial rerun of
+the failures at the commit limit below (n7), wait for that machine; the release machine's macOS
+clippy and `scripts/check.sh` for WS-Z3r's holds.
+
 **Findings, not WS-RC3's.**
 
 - Under the measuring feature `zeroed-semispaces` on Windows three of `mt-heap`'s tests fail, the
@@ -2696,7 +2722,7 @@ before the first compaction, where the tables read it when they are made: the li
   the same on main bbb12601: the default ceiling's two zeroed semispaces, about 128 GiB, are
   refused there, and the heap's lowering notice (ADR-032 E.9) breaks the test's empty standard
   error. The default build reserves, and passes.
-- Under the same feature seventeen of `serve`'s tests and `test_cmd`'s
+- Under the same feature sixteen of `serve`'s tests and `test_cmd`'s
   `filtered_suite_passes_and_writes_valid_results` fail at their start ("the system refused to
   reserve 4294967296 bytes for the heap's two semispaces"): that build commits every process's
   semispaces at once, and the test processes running side by side reach the system's commit

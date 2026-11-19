@@ -104,10 +104,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `test -o <file>` without `--coverage`. Each message names the option and where it applies.
 - On Windows the sliding compaction's side tables are reservations of their own, committed ahead
   of a compaction's mark up to the share of the carved words and decommitted when the heap gives
-  them back, where they were allocations over twice the carved words, freed and made again; and a
-  collection whose copy the system refuses to commit compacts instead of ending the process out of
-  memory (ADR-034 A.9, B.2, C.4, C.5; slice WS-RC3). Under `--zeroed-semispaces` they are
-  allocations committed whole.
+  them back, where they were allocations over twice the carved words, freed and made again; and
+  under `--gc-compact auto` with a ceiling (the default) a collection whose copy the system
+  refuses to commit compacts instead of ending the process out of memory (ADR-034 A.9, B.2, C.4,
+  C.5; slice WS-RC3). Under `--zeroed-semispaces` they are allocations committed whole.
 
 ### Fixed
 
