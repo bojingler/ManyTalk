@@ -197,6 +197,70 @@ fn a_requested_compaction_gives_memory_back() {
     assert_eq!(heap.stats().compactions, 1);
 }
 
+/// ADR-034 C.5, B.4 (slice WS-RC2c; WS-P10.1's finding): a give-back of the side tables keeps
+/// them, and the next compaction pays the first touch of the share it uses, not a pass over the
+/// reservation's. WS-P10.1's reproduction in a unit test, under `always` (a requested compaction,
+/// then a full collection, which compacts) and `auto` (two requested compactions), over a ceiling
+/// of 1 GiB whose tables are about 22.5 MiB against a carved range of about 1.6 MiB: after the
+/// requested compaction the tables are still the ones made at the first, their touched share 0
+/// (given back); the next compaction makes none again and touches the carved range's share alone.
+/// Before the slice the give-back freed the tables and the next compaction made them again with
+/// the allocator's zeroed path, which zero-fills the freed, dirty region whole on macOS: about
+/// 30 ms more and 0.7 GiB of footprint at the default ceiling.
+#[test]
+fn a_give_back_keeps_the_side_tables_and_the_next_compaction_makes_none() {
+    let ceiling = 1 << 27;
+    for compaction in [Compaction::Always, Compaction::Auto] {
+        let (mut heap, class) = heap_of(HeapConfig {
+            initial_words: 1 << 14,
+            compaction,
+            pages: true,
+            ..HeapConfig::with_ceiling(ceiling)
+        });
+        let mut roots = RootSet::new();
+        for i in 0..40_000 {
+            alloc(&mut heap, class, &mut roots, 30, i % 8 == 0);
+        }
+        heap.collect_compacting(&mut [&mut roots]);
+        let compactor = &heap.shared.rule.compactor;
+        assert_eq!(compactor.side_tables_made(), 1, "{compaction:?}");
+        // B.4: given back after the requested compaction, and kept.
+        let (_, side) = heap.shared.rule.touched();
+        assert_eq!(side, 0, "{compaction:?}: the side tables' pages given back");
+        assert_eq!(heap.stats().side_table_words, 0);
+        assert_eq!(
+            compactor.side_table_bytes(),
+            crate::compact::side_table_bytes(ceiling),
+            "{compaction:?}: the side tables kept over the reservation"
+        );
+        // The next compaction: a full collection under `always`, a request under `auto`.
+        alloc(&mut heap, class, &mut roots, 30, true);
+        let carved = heap.shared.active_space().top();
+        let before = heap.stats();
+        if compaction == Compaction::Always {
+            heap.collect(&mut [&mut roots]);
+        } else {
+            heap.collect_compacting(&mut [&mut roots]);
+        }
+        let after = heap.stats();
+        assert_eq!(after.compactions, before.compactions + 1, "{compaction:?}");
+        assert_eq!(
+            heap.shared.rule.compactor.side_tables_made(),
+            1,
+            "{compaction:?}: the next compaction made no side tables again"
+        );
+        if compaction == Compaction::Always {
+            // C.5: the compaction's own share touched, the carved range's (the work between
+            // rounds touches ahead later, up to the threshold).
+            let (_, side) = heap.shared.rule.touched();
+            assert_eq!(side, carved, "{compaction:?}");
+        }
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.len(o), 30, "{compaction:?}: survivor {i}");
+        }
+    }
+}
+
 /// ADR-034 C.3 (E.1's check of `--heap-fixed` under `always`): a fixed heap of SIZE words under
 /// `always` holds SIZE and its side tables, about 1.02 SIZE — the idle semispace never touched,
 /// the side tables over the carved words alone —, where a copy holds about twice SIZE, at the same

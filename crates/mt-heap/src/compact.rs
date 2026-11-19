@@ -631,6 +631,9 @@ impl SideTables {
 #[derive(Default)]
 pub(crate) struct Compactor {
     side: Mutex<Option<SideTables>>,
+    /// The side tables made so far (the tests of C.5's give-back; slice WS-RC2c).
+    #[cfg(test)]
+    made: AtomicUsize,
 }
 
 impl Compactor {
@@ -638,6 +641,12 @@ impl Compactor {
     #[cfg(test)]
     pub(crate) fn side_table_bytes(&self) -> usize {
         lock(&self.side).as_ref().map_or(0, SideTables::bytes)
+    }
+
+    /// How many times the side tables were made (the tests).
+    #[cfg(test)]
+    pub(crate) fn side_tables_made(&self) -> usize {
+        self.made.load(Ordering::Relaxed)
     }
 }
 
@@ -2150,6 +2159,8 @@ impl SharedHeap {
                 Some(side) => *held = Some(side),
                 None => return false,
             }
+            #[cfg(test)]
+            self.rule.compactor.made.fetch_add(1, Ordering::Relaxed);
         }
         let side = held.as_ref().expect("the side tables were made");
         #[cfg(feature = "gc-census")]
