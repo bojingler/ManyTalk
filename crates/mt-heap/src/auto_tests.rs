@@ -436,6 +436,77 @@ fn between_a_quarter_and_half_the_ceiling_auto_compacts_at_the_floor() {
     assert!((3..=5).contains(&collections), "{collections} collections");
 }
 
+/// The review of WS-RC2d's M1 (B.2's return, C.3): a return by an early copy — a requested
+/// collection right after a compaction, the live words dropped — leaves the old active semispace,
+/// carved up to a threshold past the copying bound, as the idle one. Before the fix ADR-032's
+/// pages kept it touched above the new threshold, every later full collection failed B.2's test and
+/// compacted with no switch, and the heap held 1.071 C at each of them (main 559614bd 1.073 C,
+/// reached by a switch by a large request); the pause that returns now gives both semispaces'
+/// pages above the threshold and its tails back. A switched heap at E's floor, 0.31 C live,
+/// dropped to 0.14 C, then `collect`: one return, and the heap within the ceiling and two copy
+/// chunks at every collection after it, which copy.
+fn return_by_an_early_copy(ceiling: usize, pages: bool) {
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        pages,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let limit = ceiling + 2 * crate::space::copy_chunk_words_for(ceiling);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 < ceiling * 31 / 100 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+    }
+    let c0 = heap.stats().collections;
+    while heap.stats().collections < c0 + 3 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+    }
+    assert!(heap.shared.rule.switched(), "{ceiling}: {:?}", heap.stats());
+    roots.truncate(ceiling * 14 / 100 / 102);
+    heap.collect(&mut [&mut roots]);
+    let returned = heap.stats();
+    assert_eq!(returned.compaction_returns, 1, "{ceiling}: {returned:?}");
+    let (idle, active, side) = memory(&heap);
+    assert!(
+        idle + active + side <= limit,
+        "{ceiling} pages {pages}: {idle} + {active} + {side} after the return"
+    );
+    let mut last = returned.collections;
+    while heap.stats().collections < returned.collections + 8 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        if heap.stats().collections != last {
+            last = heap.stats().collections;
+            let (idle, active, side) = memory(&heap);
+            assert!(
+                idle + active + side <= limit,
+                "{ceiling} pages {pages}, collection {last}: {idle} + {active} + {side} against \
+                 {limit}"
+            );
+        }
+    }
+    let after = heap.stats();
+    assert_eq!(
+        after.compactions, returned.compactions,
+        "{ceiling} pages {pages}: copies after the return"
+    );
+    for (i, &o) in roots.iter().enumerate() {
+        assert_eq!(heap.len(o), 100, "survivor {i}");
+    }
+}
+
+#[test]
+fn a_return_by_an_early_copy_gives_the_old_from_space_back() {
+    for pages in [false, true] {
+        return_by_an_early_copy(1 << 22, pages);
+    }
+}
+
+#[test]
+fn a_return_by_an_early_copy_gives_the_old_from_space_back_at_512_mib() {
+    for pages in [false, true] {
+        return_by_an_early_copy(1 << 26, pages);
+    }
+}
+
 /// ADR-034 C.2: ĉ is read per method and the rule takes the method the heap is in — a heap in
 /// the copy reads the copies' pauses even after a slow compaction, and without a reading of its
 /// method the other's.
