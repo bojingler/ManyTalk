@@ -41,7 +41,7 @@ manytalk --help | -h | --version | -V
 | Command | What it does | Arguments | Reference |
 |---|---|---|---|
 | `help` | Prints the general help, or with a command's name that command's (exit 0; an unknown name prints the general help, exit 2) | `[command]` | — |
-| `version` | Prints `manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 10)`: the release and the image format, bytecode and runtime layout versions this build expects — what a report of an image mismatch should quote (also `--version`, `-V`) | — | [ADR-021 G.2](adr/ADR-021-m7-first-outcome.md) |
+| `version` | Prints `manytalk <release> (image format F, bytecode B, runtime layout L)`: the release and the image format, bytecode and runtime layout versions this build expects — what a report of an image mismatch should quote (also `--version`, `-V`) | — | [ADR-021 G.2](adr/ADR-021-m7-first-outcome.md) |
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save | `<corpus-dir> -o <image>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> <image>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md) |
