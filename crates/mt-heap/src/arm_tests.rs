@@ -134,17 +134,19 @@ fn the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted() {
 /// between the explicit ones.
 #[test]
 fn a_refused_commit_of_the_side_tables_copies_and_gives_them_back() {
-    side_commit_limit_here(Some(1 << 20));
     let (mut heap, class) = heap_of(HeapConfig {
         compaction: Compaction::Always,
         ..HeapConfig::fixed(1 << 22)
     });
-    side_commit_limit_here(None);
     let mut roots = RootSet::new();
     for _ in 0..6000 {
         alloc(&mut heap, class, &mut roots, 30, true);
     }
+    // The tables read the limit when they are made, at the first compaction (its leader is this
+    // thread), and keep it.
+    side_commit_limit_here(Some(1 << 20));
     heap.collect(&mut [&mut roots]);
+    side_commit_limit_here(None);
     let first = heap.stats();
     assert_eq!((first.collections, first.compactions), (1, 1), "{first:?}");
     let compactor = &heap.shared.rule.compactor;

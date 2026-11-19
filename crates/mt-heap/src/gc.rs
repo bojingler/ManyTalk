@@ -1108,7 +1108,14 @@ impl SharedHeap {
         self.fold_done(&mut state);
         let a = self.active.load(Ordering::Acquire);
         let carved = self.spaces[a].top();
-        self.fits_under(&state, ceiling, a, carved, threads)
+        let fits = self.fits_under(&state, ceiling, a, carved, threads);
+        // On the arm the commit ahead granted, asked with the rule's lock released.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let fits = fits && {
+            drop(state);
+            self.copy_commit_granted(threads)
+        };
+        fits
     }
 
     /// B.2's test over the marks of `state` (the caller holds the rule's lock): whether a copy of
@@ -1136,13 +1143,7 @@ impl SharedHeap {
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(state.side_touched);
-        let fits = active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling;
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        let fits = fits && {
-            drop(state);
-            self.copy_commit_granted(threads)
-        };
-        fits
+        active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
 
     /// Commits the idle semispace ahead of a copy by `threads` threads, up to the bound the copy
