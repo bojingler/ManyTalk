@@ -41,6 +41,9 @@
 //!   heap's semispaces, which on macOS a lazily mapped zeroed allocation gives (B.6). Since D94
 //!   its pages above a bound can be decommitted (`decommit_from`, `VirtualFree` with
 //!   `MEM_DECOMMIT`; ADR-032 E.3), an `unsafe` method whose contract the caller keeps.
+//! - `ReservedTable`: a `Reservation` lent as a table of [`Atomics`] values by its committed
+//!   prefix, committed and decommitted by the reservation's own calls: the sliding compaction's
+//!   side tables on the heap's reservation arm (ADR-034 A.9, C.4, C.5; slice WS-RC3).
 //! - `HighResolutionTimer`: a waitable timer made with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`
 //!   and an auto-reset event, waited for together — the timer armed for a due time
 //!   (`SetWaitableTimer`), the first of the two answered (`WaitForMultipleObjects`), the event set
@@ -108,6 +111,12 @@ pub use windows::{HighResolutionTimer, Woken};
 
 #[cfg(all(windows, not(feature = "placement")))]
 pub use windows::Reservation;
+
+// ADR-034 A.9, C.4, C.5 (slice WS-RC3): the compaction's side tables on the heap's reservation
+// arm, each a reservation of its own lent as a table, in every build (the default reservation
+// beneath, the measuring build `placement` included).
+#[cfg(windows)]
+pub use windows::ReservedTable;
 
 // The measuring build `placement` (ADR-025 H.4; slice WS-P3.7; never shipped): the reservation lent
 // from an offset past a 2 MiB boundary while one is set, the same calls made; the default build's
