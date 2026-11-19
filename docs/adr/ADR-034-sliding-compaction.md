@@ -468,6 +468,9 @@ and whose method is B.2's test, compacts there, with E's budget under C′: fewe
 Which is better is a share and a pause per sample on E.1's tight grid, so by D102's principle the
 owner decides on those readings whether `auto` takes `budget`'s meaning. `budget` exists in the
 measuring builds alone until then.
+*Decided 2026-11-19 by D116* (the owner: "Re 1: auto is approved."): `auto` takes `budget`'s
+meaning, on WS-P10.1's readings of the tight grid; built by slice WS-RC2d, which amends B.1, B.2 and
+C.5 to match and retires the measuring word `budget`.
 
 **B.4 On request: a compacting collection, and its diagnostics.**
 
@@ -868,6 +871,8 @@ with the mark still parallel, stays open to the readings.
    collectGarbageCompacting`, which compacts and gives pages back (a copy under `never`), and
    `RuntimeDiagnostics compactions`. *Recommended: yes*, the selector's name the owner's
    (VisualWorks' `ObjectMemory compactingGC` is the familiar one).
+   *The name decided 2026-11-19 by D117*: `collectGarbageCompacting`; `compactingGC` is a bridge
+   for the compatibility parcel.
 5. **The dense prefix** (A.4, B.6): exact, no dead word left behind; a prefix that leaves some is
    decided on its reading. *Recommended: exact.*
 6. **D92 under a tight ceiling, after a requested compaction and on the return to the copy** (E.1,
