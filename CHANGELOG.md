@@ -103,6 +103,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   bound, the released workers' TLAB refills taking the room before the request was carved: the
   request is now carved inside the round it led, before the workers are released (ADR-032 E.8 as
   amended; slice WS-RC2, found by the review of ADR-034's build). At one worker nothing changes.
+- A compaction after the compaction's side tables were given back — the one after
+  `RuntimeDiagnostics collectGarbageCompacting`, after `--gc-compact auto`'s return to the copy, or
+  after a compaction that left the heap at the copying bound — no longer pays a pass over the
+  tables' share of the whole reservation: the give-back freed the tables, and macOS's allocator
+  zero-filled their region whole when the next compaction made them again, about 0.7 GiB at the
+  default ceiling. On macOS and Linux the tables are now kept and their pages given back and taken
+  back, so that the next compaction touches only its own share (ADR-034 C.5, B.4; slice WS-RC2c,
+  WS-P10.1's finding); elsewhere they are freed, as before. On the release machine that compaction
+  takes 1.5 to 2.5 ms instead of 31 to 44, and the process's footprint stays at 45 MiB instead of
+  763 MiB; the image suite under `--gc-compact always` peaks at 81 to 85 MiB instead of 811 to 818.
 
 ## [0.4.0] - 2026-11-17
 

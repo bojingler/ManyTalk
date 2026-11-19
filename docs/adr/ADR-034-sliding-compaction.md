@@ -1509,8 +1509,8 @@ collection by collection.
   again (C.4's allocation, its refusal C.4's case): the same pages back as a give-back over the
   three allocations, and their address space with them, with no foreign function beside
   `alloc_zeroed`'s and no `unsafe`. *Superseded by slice WS-RC2c (2026-11-19)*: the remaking
-  zero-filled the reservation's share on macOS (WS-P10.1's finding); off Windows the tables are now
-  kept and their pages given back, on Windows still freed (its notes below).
+  zero-filled the reservation's share on macOS (WS-P10.1's finding); on macOS and Linux the tables
+  are now kept and their pages given back, elsewhere still freed (its notes below).
 - *ĉ without a reading of its method* is the other method's, not none: a heap that just switched
   keeps its rule's budget, the copy's smaller ĉ erring on the side of more collections (E.5's).
 - *Under the reference executor with a Level 0 form `auto` keeps the start as it was*: one thread
@@ -1891,12 +1891,14 @@ and the footprint rose by it.
 
 **The fix** (the brief's option (a)).
 
-- *The tables kept, their pages given back*, off Windows (`SideTables::give_back`,
+- *The tables kept, their pages given back*, on macOS and Linux (`SideTables::give_back`,
   `SharedHeap::give_back_side_tables`): `mt_platform::give_back` over each table's share of the
   heap words in use — `MADV_FREE_REUSABLE` on macOS, `MADV_DONTNEED` on Linux, the semispaces' own
   path (ADR-032 E.3) —, at the same three places as before, inside the pause; its words and time
   in the pause's note (`gc-log`'s `given_back_words` and `give_back_ns`, the stop's pause, the
-  heap's `pages_counts`).
+  heap's `pages_counts`). Elsewhere the tables are freed, as before; and where the system refuses
+  a table's `madvise` too, since kept tables would then hold pages that the rule's marks, reset
+  with the give-back, no longer count (the review's n5).
 - *Taken back before use* (`SideTables::take_up`): a compaction takes the share of its carved
   words and the word at its top into use before the mark, and the work between rounds the share
   it touches ahead before it touches it; what a give-back gave back of that share is taken back
@@ -1927,14 +1929,18 @@ its value or zero is a word a compaction may find. Nothing needed a clear it did
 **The checks.**
 
 - *Before the mark*, in the test builds and `heap-verify`: the bitmap and the first-object
-  records read zero over the share the compaction uses (`SideTables::verify_zero`; a fault
+  records read zero over what the compaction's count reads, every region up to the one that holds
+  its top and that one whole (`SideTables::verify_zero`, the review's n1; a fault
   `heap-verify (ADR-034 C.5) before the mark: …`), whatever left a stale word — a missed clear, a
   give-back that kept a value, a take-back.
 - *A poison*, in the same builds: the clear writes `0x7E…` into every other word (an offset and a
   first object past every region, waits never reached, ranges past every list, a destination past
-  every semispace), so that a read before its write meets a wrong value the oracle and the
-  verifier see. Every compaction of the unit tests and of `scripts/check.sh`'s `heap-verify` suite
-  under `always` runs over poisoned tables.
+  every semispace), so that a word read before its write meets the poison where it would meet the
+  last compaction's value: in tables kept to the next compaction, and on macOS after a give-back
+  that kept the value. Where such a word reads zero instead — fresh tables at the first
+  compaction, the share past the last compaction's top, Linux after a give-back — the poison
+  changes nothing, and no seeded defect shows it catching a read: a guard, not a demonstrated
+  check (the review's n3).
 - *Seeded defects* (E.4's form): `BitmapNotCleared` is now caught by the check before the mark at
   the next compaction (before, by the symbol array's claim in a debug build or by the oracle); the
   new `StartNotCleared`, the first-object records left, by the same check
@@ -1944,10 +1950,14 @@ its value or zero is a word a compaction may find. Nothing needed a clear it did
 committed alone as 90b15fc7, it failed on main 2951134e at its first check: no tables held after
 the give-back, 0 bytes against 23 593 010). WS-P10.1's reproduction in a unit test, under `always`
 (a requested compaction, then a full one) and `auto` (two requested compactions), over a 1 GiB
-ceiling whose tables are about 22.5 MiB, against a heap of a few MiB. It checks that
-after the requested compaction the tables are the ones made at the first, over the reservation,
-their touched share 0 in the rule's marks and in `sideTableWords`, the share the compaction used
-reported given back with none in use; that the next compaction makes no tables again, its share
+ceiling whose tables are about 22.5 MiB, against a heap of about 12 MiB, every object kept. It
+checks that after the requested compaction the tables are the ones made at the first, over the
+reservation, their touched share 0 in the rule's marks and in `sideTableWords`, the share the
+compaction used reported given back with none in use, and on macOS and Linux that the system took
+at least a granule of their pages back, which the heap's count of words given back in the pause
+shows too (the review's m2: the test's first heap, 210 364 carved words, gave no whole granule
+back, and its marks alone were bookkeeping); that the next compaction makes no tables again, its
+share
 in use at least its carved words and at most the threshold, up to which the work between rounds
 touches ahead, never the reservation, and its touched mark its carved words; and that the
 survivors are whole. The footprint is not read in the test; the reproduction reads it.
@@ -1977,14 +1987,15 @@ Every run passed 1 729 tests, 0 failed, 130 skipped. The requested compaction's 
 57 344 words of the tables' pages back.
 
 **Windows** (decided by reading, as the brief asked; unmeasured, the arm WS-RC3's): the tables are
-still freed there. `mt_platform::give_back` gives nothing back on Windows (D.8: the reservation's
-arm decommits its own words), so kept tables would keep their pages. On the reservation arm the
-tables cover twice the carved words, at least 1 Mi words' share, not the reservation, so their
-remaking after a free is a pass over a share of the carved range, which is what C.5's first touch
-costs, whatever the system's heap does with the freed block; WS-RC3 gives them a reservation of
-their own, decommitted by `decommit_from` (A.9, C.4). Under `zeroed-semispaces`, a measuring
-build, they cover the 2 GiB ceiling's share, about 45 MiB; whether the system's heap zero-fills a
-reused block of that size was not read.
+still freed there, as on every system but macOS and Linux. `mt_platform::give_back` gives nothing
+back on Windows (D.8: the reservation's arm decommits its own words), so kept tables would keep
+their pages. On the reservation arm the tables cover twice the carved words, at least 1 Mi words,
+not the reservation, so their remaking after a free is a pass over the share of twice the carved
+range — twice what C.5's first touch of the carved range costs, not a pass over the reservation's
+share —, whatever the system's heap does with the freed block (the review's n4 corrected the
+factor); WS-RC3 gives them a reservation of their own, decommitted by `decommit_from` (A.9, C.4).
+Under `zeroed-semispaces`, a measuring build, they cover the 2 GiB ceiling's share, about 45 MiB;
+whether the system's heap zero-fills a reused block of that size was not read.
 
 **Departures.**
 
@@ -1997,13 +2008,38 @@ reused block of that size was not read.
   up to two granules a table stay touched — the reproduction's 13 MB heap gave 16 384 words back
   of about 37 000, in under 0.01 ms; at 1 GiB of carved words about 22.5 MiB against at most
   384 KiB kept.
-- *The tables' address space stays reserved* for the heap's life once made (0.7 GiB at the default
-  ceiling; untouched pages cost nothing): C.4's refusal can now come only at the first compaction,
-  where WS-RC2 asked again after each give-back. Its path and its test are unchanged, and so are
-  RC2's M4 behaviour and its test, which now read the share in use 0.
+- *The tables' address space stays reserved* for the heap's life once made on macOS and Linux
+  (0.7 GiB at the default ceiling; untouched pages cost nothing): there C.4's refusal can now come
+  only at the first compaction and after a refused give-back, where WS-RC2 asked again after each
+  give-back; elsewhere the tables are freed at each give-back and asked for again at the next
+  compaction, as before (the review's n4). Its path and its test are unchanged, and so are RC2's
+  M4 behaviour and its test, which now read the share in use 0.
+- *The last region's tail* (the review's n2, accepted): a compaction's count and clear write the
+  blocks of the region that holds its top whole, up to 31 bitmap and block-offset words past the
+  share it takes up. On macOS, where the share ends within those words of a granule's end and an
+  earlier give-back reached the page past it, that page — at most one in each of the two tables —
+  is written without its take-back and left out of the footprint until a later take-up reaches
+  it. The words' values are not at stake (`SideTables`' rustdoc).
 
 **The hold, skipped** (the brief: skip it where the untimed numbers settle the matter beyond
 doubt). The compaction after a give-back fell from 31 to 44 ms to 1.5 to 2.5 ms, fourteen to
 twenty-five times, in every run of both readings, and the footprint from 763 to 818 MiB to 45 to
 85 MiB, which no machine's load moves; the remaking's time sat in the mark phase, where its
 zero-fill falls. A quiet hold would refine numbers no decision waits on.
+
+**Review findings and their resolution** (the independent review of 90b15fc7..39fdfe53,
+2026-11-19: 0 blocking, 0 major, 2 minor, 7 nits; a static review, the measuring lock held by
+WS-Z3r's gates throughout; each checked against the code before it was acted on; the
+integrator's dispositions).
+
+| Finding | Checked | What was done |
+|---|---|---|
+| m1, no CHANGELOG entry for a fix of about 0.7 GiB and 30 ms in the default the Unreleased section ships | Confirmed | One `### Fixed` entry, in RC2b's form |
+| m2, the test checked the bookkeeping, not the give-back: `given` comes from `fetch_max(used)` whatever `give_back` answered, an `Err` swallowed | Confirmed: the test's heap, 210 364 carved words, gave 0 bytes back, no whole granule lying in the bitmap's share, and the test passed | The heap is about 12 MiB, every object kept; on macOS and Linux the test asserts that the system took at least a granule of the tables back (a test count of the bytes `madvise` gave back) and that the heap's count of words given back in the pause grew by them — passes; a refused `madvise` now answers `None` (n5) |
+| n1, `verify_zero` checks fewer bitmap words than `count` reads, up to 31 of the last region | Confirmed | It checks the blocks of every region up to the one that holds the top, that one whole |
+| n2, the count and the clear write the last region's tail outside the share taken back | Confirmed: on macOS, at most one page in each of two tables, where the share ends within 31 words of a granule's end | Accepted: stated in `SideTables`' rustdoc and the departures above |
+| n3, the poison overstated: fresh tables, a grown share and Linux after a give-back read zero, and no seeded defect shows it catching anything | Confirmed | The checks' text and the clear's rustdoc say where the poison is read, where zero is, and that it is a guard, not a demonstrated check |
+| n4, the Windows reasoning undercounts the remake (twice the carved words); the refusal "only at the first compaction" holds off Windows only | Confirmed | Corrected: the remake is a pass over twice the carved range's share; the refusal's sentence split by system |
+| n5, the split is `cfg(not(windows))`, but pages go back on macOS and Linux only; elsewhere, or on a failed `madvise`, kept tables keep their pages while the ceiling counts none | Confirmed | Kept on macOS and Linux alone, freed elsewhere; a give-back the system refuses frees them too (`SideTables::give_back` answers `None`, `SharedHeap::free_side_tables`), stated in the rustdoc |
+| n6, stale docs: `Step::side`, `background.rs`' module doc, `architecture.md` | Confirmed | Corrected, with every "off Windows" the slice wrote |
+| n7, the `StartNotCleared` test catches any record that is not zero, here region 1's, not the harmful case its text describes | Confirmed: region 1's record, 2 050 | The test's text says what it shows — the check, not the harm — and when such a record would mislead the count |
