@@ -415,7 +415,12 @@ D102; the engine plan's rows RZ and RC).*
   round at the copying bound. `never` keeps the copy under half the ceiling, `always` compacts
   every full collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on
   request and gives the idle semispace's pages, the active one's above the threshold and the side
-  tables' back, and `RuntimeDiagnostics compactions` reports the compactions (B.4).
+  tables' back, and `RuntimeDiagnostics compactions` reports the compactions (B.4). Since slice
+  WS-E10.2 the setting, and the copy threads' count, change while the session runs
+  (`RuntimeDiagnostics compactionSetting:` and `copyThreads:`, the web tools' System reporter):
+  each is kept in force beside the heap rule, changed inside a world stop and read by the next
+  collection from its start (`mt_heap::WorldStop::set_compaction`, `set_copy_threads`; ADR-034
+  B.1 and ADR-032 B, D.4 as amended).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the administrator's
   decisions D92 and D94; `mt_heap::rule`). Each collection places the next as a budget B above the
   copy's top, read from its own readings, nothing counted on the allocation path: the full
