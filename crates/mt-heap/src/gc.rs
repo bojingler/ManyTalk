@@ -785,6 +785,20 @@ thread_local! {
     static GIVE_BACK_MIN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// B.2's test fails once at the next collection this thread leads (the tests).
+    static COPY_UNFIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Has B.2's test fail once, at the next full or requested collection this thread leads (the test
+/// of a compaction that leaves the heap copying, a state no other test reaches since the review of
+/// WS-RC2d's M1: ADR-034's notes of the slice).
+#[cfg(test)]
+pub(crate) fn copy_unfit_once_here() {
+    COPY_UNFIT.with(|f| f.set(true));
+}
+
 /// Sets the least lowering of the threshold's high-water mark at which the compacting
 /// collections this thread leads give pages back (ADR-034 C.5; the tests), or E.3's 64 MiB.
 #[cfg(test)]
@@ -1027,6 +1041,10 @@ impl SharedHeap {
         let Some(ceiling) = self.config.ceiling_words else {
             return true;
         };
+        #[cfg(test)]
+        if COPY_UNFIT.with(|f| f.replace(false)) {
+            return false;
+        }
         let mut state = lock(&self.rule.state);
         self.fold_done(&mut state);
         let a = self.active.load(Ordering::Acquire);
@@ -1274,6 +1292,25 @@ impl SharedHeap {
         // given back in the same pause, the copy past the ceiling for that pause alone.
         if compacting_mode || refused {
             self.give_back_now(&mut state, idle, 0);
+        }
+        // B.2's return, C.5 (the review of WS-RC2d's M1): the pause that returns gives both
+        // semispaces' pages above the threshold and its tails back, as D113's give-back does while
+        // the heap compacts. A return by an early copy — a requested collection, or the first
+        // full one after the live words dropped, its test passing on a small carved range — leaves
+        // the old active semispace, carved up to a threshold past the copying bound, as the idle
+        // one; ADR-032's pages would keep it touched above the new threshold (E.3 gives back only
+        // after a shrink), the heap over its ceiling and every later full collection failing
+        // B.2's test. Above the threshold and its tails both semispaces lie above their bump
+        // pointers: the idle one's is 0, the active one's the copy's top, within the threshold's
+        // index; the round's leading request keeps its words (the review's n8).
+        if returned {
+            self.give_back_now(
+                &mut state,
+                active,
+                keep.max(r.top.saturating_add(r.request)),
+            );
+            self.give_back_now(&mut state, idle, keep);
+            state.hwm = index;
         }
         // The side tables are held while the heap compacts alone (C.5; the review's M4): given
         // back on the return, after a requested compaction, and after any collection that leaves

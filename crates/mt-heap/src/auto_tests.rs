@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use mt_core::{Branch, ClassIndex, Format, Oop};
 
 use crate::compact::longest_chain;
-use crate::gc::{give_back_min_here, side_table_words};
+use crate::gc::{copy_unfit_once_here, give_back_min_here, side_table_words};
 use crate::rule::Method;
 use crate::{
     AllocError, AllocRequest, ClassRecord, Compaction, Heap, HeapConfig, RootSet, RuleClock,
@@ -504,6 +504,108 @@ fn a_return_by_an_early_copy_gives_the_old_from_space_back() {
 fn a_return_by_an_early_copy_gives_the_old_from_space_back_at_512_mib() {
     for pages in [false, true] {
         return_by_an_early_copy(1 << 26, pages);
+    }
+}
+
+/// The review of WS-RC2b's n8 (C.5), kept exercised after WS-RC2d's M1 fix, which leaves the
+/// m7 test's switching pauses nothing to give back: a switched heap at E's floor, its active
+/// semispace carved to about 0.62 C, its live words dropped to 0.14 C, garbage carved to 0.40 C, and
+/// then one request of 0.40 C, past the room the threshold leaves. That round compacts (B.2's test
+/// fails on the active semispace's touched pages), its threshold falls within the copying bound
+/// and D113's give-back
+/// runs in its pause, from the larger of the threshold's index with its tails and the top with the
+/// request, which the leader carves in the same round: the active semispace keeps the request's
+/// words touched (from the index alone, it would give them back and touch them again at once).
+#[test]
+fn a_give_back_keeps_the_words_of_the_request_that_led_its_round() {
+    let ceiling = 1 << 22;
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let mut roots = RootSet::new();
+    while roots.len() * 102 < ceiling * 31 / 100 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+    }
+    let c0 = heap.stats().collections;
+    while heap.stats().collections < c0 + 3 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+    }
+    assert!(heap.shared.rule.switched());
+    roots.truncate(ceiling * 14 / 100 / 102);
+    while heap.shared.active_space().top() < ceiling * 40 / 100 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+    }
+    let before = heap.stats();
+    let request = ceiling * 40 / 100;
+    assert!(heap.shared.active_space().top() + request > heap.shared.threshold_words());
+    let w = heap.worker();
+    heap.alloc(w, &mut roots, AllocRequest::pointers(class, request))
+        .unwrap();
+    let led = heap.stats();
+    assert_eq!(led.collections, before.collections + 1, "{led:?}");
+    assert_eq!(led.compactions, before.compactions + 1, "a compaction");
+    assert!(
+        heap.shared.rule.switched(),
+        "no return in a compaction's pause"
+    );
+    let (touched, top) = active_touched_and_top(&heap);
+    assert!(
+        top > heap.shared.capacity_words() + 2 * crate::space::copy_chunk_words_for(ceiling),
+        "the request reaches past the threshold's index and tails ({top})"
+    );
+    assert!(
+        touched >= top,
+        "the request's words given back ({touched} < {top})"
+    );
+}
+
+/// The review's M4 (C.5) in the one form left after WS-RC2d's M1 fix, a compaction B.2's test
+/// chose that leaves the heap copying, its threshold within the copying bound (the test made to
+/// fail once by its hook): the pause makes no switch and gives the side tables back, the heap stays
+/// within the ceiling and two copy chunks, and the next collections copy, nothing held. Late
+/// labels, the case the review read, now switch the heap in the compaction's pause
+/// (`a_compaction_by_late_labels_returns_and_gives_its_side_tables_back`), and no other test reaches
+/// this state.
+#[test]
+fn an_unswitched_compaction_gives_its_side_tables_back() {
+    let ceiling = 1 << 22;
+    let (mut heap, class) = floor_heap(ceiling);
+    let limit = ceiling + 2 * crate::space::copy_chunk_words_for(ceiling);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 < ceiling / 5 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+    }
+    let grown = heap.stats();
+    assert_eq!((grown.compactions, grown.compaction_switches), (0, 0));
+    copy_unfit_once_here();
+    while heap.stats().compactions == 0 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        assert!(
+            heap.stats().collections < grown.collections + 2,
+            "no compaction"
+        );
+    }
+    let compacted = heap.stats();
+    assert_eq!(compacted.compaction_switches, 0, "no switch");
+    assert!(!heap.shared.rule.switched());
+    assert!(heap.capacity_words() <= heap.shared.copying_bound(0, 0));
+    assert_eq!(compacted.side_table_words, 0, "the side tables given back");
+    assert_eq!(heap.shared.rule.compactor.side_table_marks().0, 0);
+    let (idle, active, side) = memory(&heap);
+    assert!(idle + active + side <= limit, "{idle} + {active} + {side}");
+    while heap.stats().collections < compacted.collections + 4 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+    }
+    let after = heap.stats();
+    assert_eq!(
+        (after.compactions, after.compaction_switches),
+        (1, 0),
+        "copies after it"
+    );
+    assert_eq!(after.side_table_words, 0);
+    for (i, &o) in roots.iter().enumerate() {
+        assert_eq!(heap.len(o), 100, "survivor {i}");
     }
 }
 
@@ -1239,9 +1341,11 @@ fn active_touched_and_top(heap: &Heap) -> (usize, usize) {
 /// temporary dead, copies and returns: as many switches and returns as temporaries, no compaction
 /// (the switch's collection itself copies), the heap within the ceiling. Each cycle gives a
 /// semispace back at the switch and first-touches the live set again at the return: 1 409 024 words
-/// given back a cycle here, the live set 688 194 (ADR-034's notes of WS-RC2b, m7). And the review's
-/// n8: the switching pause keeps the words its request is carved onto in the same round (1 859 584
-/// words given back a cycle before, the request's re-touched at once).
+/// given back a cycle here, the live set 688 194 (ADR-034's notes of WS-RC2b, m7); since the review
+/// of WS-RC2d's M1 the returning pause gives the old from-space back above the threshold too. And
+/// the review's n8: the switching pause keeps the words its request is carved onto in the same
+/// round (1 859 584 words given back a cycle before, the request's re-touched at once): no
+/// give-back starts below them.
 #[test]
 fn a_recurring_large_temporary_switches_and_returns_each_time() {
     let ceiling = 1 << 22;
@@ -1262,6 +1366,8 @@ fn a_recurring_large_temporary_switches_and_returns_each_time() {
     for cycle in 0..6 {
         heap.add_steps(100_000_000);
         let before = heap_given(&heap);
+        // The semispace the switching collection copies into, and how far it was touched.
+        let (idle_before, _, _) = memory(&heap);
         heap.alloc(
             w,
             &mut roots,
@@ -1275,17 +1381,18 @@ fn a_recurring_large_temporary_switches_and_returns_each_time() {
             switched > before,
             "cycle {cycle}: nothing given back at the switch"
         );
-        // n8: from the second cycle on the switching pause gives the active semispace back above
-        // the threshold and its tails, and keeps the request's words, its touched mark lowered to
-        // the request's end — before the fix to the threshold's tails, below it. In the first the
-        // active semispace, the copy's to-space touched ahead to its extent alone, gives nothing
-        // back, and the request's carve is recorded at the next collection.
-        if cycle > 0 {
-            assert!(
-                touched >= top,
-                "cycle {cycle}: the request's words given back ({touched} < {top})"
-            );
-        }
+        // n8: the switching pause gives the active semispace back above the threshold and its
+        // tails and keeps the request's words: no give-back starts below the request's end, so
+        // the active semispace's touched mark is at least that end or what the copy's to-space
+        // had touched before (before n8's fix a give-back lowered it to the threshold's tails,
+        // below both). Where the to-space was touched below the request's end — the first cycle,
+        // and since M1's fix every cycle, the return having given it back above its threshold —
+        // nothing is given back and the request's carve is recorded at the next collection.
+        assert!(
+            touched >= top.min(idle_before),
+            "cycle {cycle}: the request's words given back ({touched} < {top}, the to-space \
+             touched to {idle_before} before)"
+        );
         let c = heap.stats().collections;
         while heap.stats().collections < c + 3 {
             alloc(&mut heap, class, &mut roots, 100, false);
