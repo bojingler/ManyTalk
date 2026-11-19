@@ -291,6 +291,9 @@ error and exits with status 1; so does a deadlock (every process parked), with i
 Options:
   --eval <expression>        the expression to evaluate
   --image <image>            the image to load
+  --project <dir>            build the application project at <dir> afresh, over the kernel's
+                             corpus (--kernel <dir>, else the one this command finds), and run in
+                             its image (ADR-035 B); not with --image
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
@@ -326,6 +329,9 @@ message names its seed.
 
 Options:
   --image <image>            the image to load
+  --project <dir>            build the application project at <dir> afresh, over the kernel's
+                             corpus (--kernel <dir>, else the one this command finds), and run the
+                             tests of its packages alone (ADR-035 B); not with --image
   --filter <substring>       run only the tests whose Package.Class>>selector contains it;
                              repeatable, a test runs when it matches any of them
   --coverage -o <file>       write the version-1 results file of docs/conformance.md (with
@@ -402,6 +408,11 @@ Options:
                              delete by hand; the image may write, and read back, exactly the
                              class, extension and package.st files of <dir>'s package
                              directories, nothing else
+  --project <dir>            build the application project at <dir> afresh, over the kernel's
+                             corpus (--kernel <dir>, else the one this command finds), and serve
+                             it: the browser may write the project's sources root alone, and every
+                             change of the kernel's code is refused (ADR-035 B.5); not with
+                             --image or --sources-dir
   --open                     launch the default browser on the printed URL (",
             $open,
             "),
@@ -1407,7 +1418,12 @@ fn build(args: &BuildArgs) -> ExitCode {
             );
             if outcome.booted {
                 outln!(
-                    "boot: Smalltalk bootstrap done in {:.3} s",
+                    "boot: {} done in {:.3} s",
+                    if outcome.load.is_some() {
+                        "Smalltalk bootstrapExcept: (the kernel's classes)"
+                    } else {
+                        "Smalltalk bootstrap"
+                    },
                     outcome.boot_elapsed.as_secs_f64()
                 );
             } else {

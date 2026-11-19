@@ -44,14 +44,14 @@ manytalk --help | -h | --version | -V
 |---|---|---|---|
 | `help` | Prints the general help, or with a command's name that command's (exit 0; an unknown name prints the general help, exit 2) | `[command]` | — |
 | `version` | Prints `manytalk <release> (image format F, bytecode B, runtime layout L)`: the release and the image format, bytecode and runtime layout versions this build expects — what a report of an image mismatch should quote (also `--version`, `-V`) | — | [ADR-021 G.2](adr/ADR-021-m7-first-outcome.md) |
-| `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save | `<corpus-dir> -o <image>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md) |
+| `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
-| `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> <image>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md) |
+| `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
 | `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result | `--eval <expression>`, `[--image] <image>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL | `--port`, `--open`, `--sources-dir` | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4 |
 | `convert` | Converts Tonel sources between classic Smalltalk and ManyTalk's defaults | `<dir> [--in-place \| --out <dir>]` | [ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md), ADR-014 §6 |
-| `lint` | Reports capture-plan findings and the checks of the sources | `<corpus-dir> [--fix]` | [ADR-013](adr/ADR-013-one-plan-per-operation-under.md), ADR-021 C.2, F.6 |
+| `lint` | Reports capture-plan findings and the checks of the sources | `<corpus-dir> [--fix]`, `--project <dir>` | [ADR-013](adr/ADR-013-one-plan-per-operation-under.md), ADR-021 C.2, F.6 |
 | `pack` | Known to the parser, not implemented (parcels, M10): `manytalk pack: not implemented yet; see docs/roadmap.md`, exit 2 (`help pack` says the same, exit 0) | — | [roadmap](roadmap.md) |
 
 Giving no command is a usage error (`a command is required`), and so is a word the parser does not
@@ -79,7 +79,64 @@ G.1, slice WS-H1.1):
 `inspect` and `verify` take their image as an argument. `run`, `test` and `serve` load an image
 without comparing its runtime layout, so an image an older layout's binary built is rebuilt with
 `manytalk build`, and a server's binary is swapped only with a fresh image (ADR-023 G.8);
-`verify` reports the mismatch.
+`verify` reports the mismatch. Under `--project` none of this applies: the command builds the
+project's image afresh and loads it ([below](#application-projects)).
+
+### Application projects
+
+An **application project** ([ADR-035 B](adr/ADR-035-claude-code-mcp.md); the administrator's
+decision D119; slice WS-AP1) is a directory with a `project.st` at its root, in the STON form of
+`package.st`, read by `mt_syntax::tonel::read_project`:
+
+```
+"Points and their kin."
+Project {
+	#name : 'Shapes',
+	#sources : 'src'
+}
+```
+
+`#name` (required) names the project and its image, `<dir>/build/<name>.mtimage`: letters, digits,
+`-`, `_` and `.`, beginning with a letter or a digit. `#sources` (default `src`) is the **sources
+root**, a relative path below the directory, under which every package is a directory with its
+`package.st` and its class and extension files, exactly as in `corpus/`; the packages' `#requires`
+name the kernel's packages as the kernel's name each other. A comment, and keys the reader does not
+know, are kept. `examples/shapes` is one: two packages, one extending the kernel's `Integer`.
+
+`build`, `verify`, `run`, `test`, `serve` and `lint` take `--project <dir>`, and with it
+`--kernel <dir>`: the **kernel's corpus** the image is built over, by default the corpus `run`
+finds — `corpus/` in the working directory, else next to the executable
+([above](#where-the-image-comes-from)). Without `--project`, `--kernel` is a usage error, and under
+it so are `--image` (`run`, `test`, `serve`), `--sources-dir` (`serve`) and a root or a corpus
+directory given beside it (`build`, `lint`).
+
+- **The roots** (B.3). The image is built from two roots, the kernel's corpus and the project's
+  sources root, their packages ordered together by their requirements, the kernel's packages first
+  in their own order (`mt_syntax::tonel::read_roots`). A package name the two roots define is an
+  error, and so is a method two files define: an application never overrides a kernel method
+  (D119, question 4). `build <corpus-dir> <root>… -o <image>` builds the same from the roots
+  named, every root after the first an application's.
+- **The application's packages** (B.4) are the package directories under the sources root, read at
+  each start: their classes are initialised in the build's load step, `serve` confines the
+  browser's write-back to them, `test` runs their tests and `lint` reports their findings.
+- **The load step** (B.7, D119 question 5 (a)). The privileged boot (`Smalltalk bootstrapExcept:`)
+  initialises and seals the kernel's classes alone and sends no message to an application class;
+  the application's methods are installed only after it, by ordinary processes, then its classes'
+  `local`, `dynamic` and `once` facilities are built as `classDefine` builds a run-time class's
+  (ADR-021 C.8), its class-side `initialize` methods run in ordinary processes — in the packages'
+  load order, superclasses first, under ADR-011 E.3 as a run-time class's, so that one storing a
+  fresh identity object into a class-side binding fails the build with the violation's text —, and
+  its class sides are sealed. `build` reports the step's line, `load: …`.
+- **The corpus hash** of a project image is the one definition over the packages of both roots in
+  their load order, the kernel's first; over the kernel's root alone it is the kernel image's hash,
+  unchanged. `verify --project` therefore proves the kernel's sources and the application's: an
+  edit of either, or another release's kernel, is a mismatch.
+- **Afresh.** `run`, `test` and `serve --project` build the project's image before they load it —
+  the image is a build artefact of the sources (D2) — with the build's messages on standard error,
+  so that standard output keeps what the command prints.
+- **The write.** Every build, the kernel's included, writes its image to a temporary file beside
+  the target, `.<name>.writing-<pid>-<n>`, flushed and renamed over it, so that no reader loads half
+  an image and a failed build leaves the old image in place.
 
 ## 2. The runtime options
 
@@ -357,11 +414,17 @@ count); a session started under `always` compacts with the count it found.
 compiles every method, lowers the result into a heap, runs the in-image boot phase (`Smalltalk
 bootstrap` in the privileged shared-region process, ADR-009) and the work it left to quiescence,
 and writes the image with its idle actors (ADR-017 H). Primitive effect categories come from this
-binary's primitive table. Two builds of the same sources are byte-identical.
+binary's primitive table. Two builds of the same sources are byte-identical. The image is written
+to a temporary file beside it and renamed over it. `manytalk build <corpus-dir> <root>… -o
+<image>` and `manytalk build --project <dir>` build an application's image over the kernel's corpus
+([application projects](#application-projects)): the kernel's build is unchanged by them, the same
+corpus giving the same bytes.
 
 | Option | What it does |
 |---|---|
-| `-o <image>`, `--output <image>` | The image file to write (required) |
+| `-o <image>`, `--output <image>` | The image file to write (required without `--project`; with it, `<dir>/build/<name>.mtimage` by default) |
+| `--project <dir>` | Builds the application project at the directory over the kernel's corpus ([ADR-035 B.3](adr/ADR-035-claude-code-mcp.md)) |
+| `--kernel <dir>` | The kernel's corpus of `--project`'s build, instead of the one `run` finds |
 | `--no-sources` | Keeps no method sources in the image (`verify --fixpoint` then refuses it) |
 | `--no-boot` | Skips the boot phase: a pre-boot image, for tests of the boot; `run` and `test` warn on one |
 | `--salt <n>` | The image's hash salt |
@@ -390,10 +453,14 @@ It takes exactly one path and no option but `--help`; a runtime option before it
 
 `manytalk verify <corpus-dir> <image>` recompiles the corpus and compares its content hash, the
 bytecode version and the runtime layout version with the image's header: exit 1 on any mismatch
-(`mismatch: runtime layout version`).
+(`mismatch: runtime layout version`). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
+verify --project <dir> [<image>]` compare an application's image with the hash over both roots
+([application projects](#application-projects)), the project's image by default.
 
 | Option | What it does |
 |---|---|
+| `--project <dir>` | Verifies the application project's image over the kernel's corpus and the project's sources root (ADR-035 B.3) |
+| `--kernel <dir>` | The kernel's corpus for `--project` |
 | `--fixpoint` | After the checks, the bootstrap fixpoint over the whole corpus ([ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md)) |
 | `--package <name>` | The fixpoint over this package's classes only; needs `--fixpoint` (else a usage error) |
 | runtime options | The fixpoint's session: `--parallel`, `--workers`, `--seed`, `--level0`, the heap's and the collector's; each needs `--fixpoint`, before the command or after it (else a usage error), and `--seeds` and `--timeout`, `test`'s, are usage errors with it too |
@@ -423,6 +490,7 @@ fresh process and prints the result's `printString` from inside that process. `m
 |---|---|
 | `--eval <expression>`, `-e <expression>` | The expression to evaluate; its compile warnings go to standard error |
 | `--image <image>`, or the image as the one positional argument | The image to load |
+| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and runs in it ([application projects](#application-projects)); not with `--image` |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
@@ -445,6 +513,7 @@ repetition, 10 s per test unless `--timeout`), once per seed.
 | Option | What it does |
 |---|---|
 | `--image <image>` | The image to load |
+| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and runs the tests of the application's packages alone — the kernel's are the release's ([application projects](#application-projects)); not with `--image` |
 | `--filter <text>` | Runs only the tests whose `Package.Class>>selector` contains the text; repeatable, a test runs when it matches any |
 | `--coverage` | Writes the version-1 results file of [conformance.md](conformance.md) to the file `-o` names (without `-o`: exit 2) |
 | `-o <file>`, `--output <file>` | The results file; needs `--coverage` (without it a usage error, exit 2) |
@@ -483,6 +552,7 @@ is shown in the browser, not on the terminal.
 | `--port <n>` | The port to bind, 0 to 65535: default 8765; 0 picks a free port; a port that cannot be bound exits 1 |
 | `--assets-dir <dir>` | Serves the page, scripts and styles from the files of the directory (the repository's `web/` while developing them) instead of the copies embedded in the image; the image may then read that directory |
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
+| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
@@ -499,6 +569,21 @@ the page's Stop server button (`server.stop`), stops it cleanly, exit 0. Standar
 `/dev/null` (`NUL` on Windows) or a file — a script's background job — stops nothing, so `nohup
 manytalk serve … &` keeps serving; start a background job of an interactive shell with
 `< /dev/null`. Ctrl-C ends the process at once.
+
+#### Serving a project
+
+Under `--project` ([ADR-035 B.4, B.5](adr/ADR-035-claude-code-mcp.md); slice WS-AP1) the grant is
+the project's sources root, confined by the host as `--sources-dir`'s directory is, and the image
+is told the application's packages (`WebTools spawnListenerOn:assetsDir:sourcesDir:
+applicationPackages:`). The sources writer then writes the files of an application package alone —
+one under the sources root, or one the browser defines, which has no other root — and never a file
+of the kernel's; and every change that would alter what the kernel's corpus defines is refused
+before effect, as `refused` with the reason `kernel` and the fix in its text: saving a kernel
+method that exists, under any category; filing a method into a kernel package (a new method on a
+kernel class needs an extension category of an application package, `*Shapes`, and lands in that
+package's `<Class>.extension.st`); removing a kernel method or a protocol holding one; defining a
+class into a kernel package, moving one into it, changing a kernel class's header or making a new
+version of it, removing a kernel class or a kernel package. Without `--project` nothing changes.
 
 ### `convert`
 
@@ -528,7 +613,10 @@ re-read and re-analysed before it is written; package manifests are never edited
 `manytalk lint <corpus-dir> [--fix]` compiles the corpus as `build` does and reports, as
 `file:line:column: <check>: …`, the capture-plan findings of ADR-012 and ADR-013, and, as
 `file:line`, the checks of the sources (slice WS-C8.2); exit 1 on findings. A plan is checked when
-its block is a literal (the receiver, or the first block argument).
+its block is a literal (the receiver, or the first block argument). `manytalk lint --project <dir>
+[--kernel <dir>] [--fix]` compiles the kernel's corpus and the project's sources root together, as
+`build --project` does, and reports and fixes the findings of the application's packages alone
+([application projects](#application-projects)).
 
 | Check | What it reports | `--fix` |
 |---|---|---|
