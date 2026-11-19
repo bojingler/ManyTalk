@@ -10,6 +10,7 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=...' build/attempts.png
     python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=...' build/edit.png
     python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=...' build/inspect.png
+    python3 tools/browser_check.py --menus 'http://127.0.0.1:8788/?token=...' build/menus.png
     python3 tools/browser_check.py --reload 'http://127.0.0.1:8788/?token=...' build/reload.png
     python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=...' build/busy.png
     python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=...' build/cancel-evaluation.png
@@ -184,7 +185,9 @@ workspace, the owner's doit answering 'answered 500500' and the record gone. Aga
 without the flag the leg is skipped with its reason and `attempts.complete` is false.
 
 Edit (--edit; ADR-021 D.1, D.2, D.4, D.9, the editing half of the browser — slices WS-E8.1 and
-WS-E8.2): two tabs, every step through real clicks on the page's buttons and list items. (1) New
+WS-E8.2): two tabs, every step through real clicks on the page's buttons, menu entries (since slice
+WS-E10.1 New package…, New class…, New method…, Remove method…, Export as Tonel and the removals are
+entries of the pane menus, choose_menu) and list items. (1) New
 package…: the first tab's package pane, its requirements prefilled with Kernel-Objects, defines
 BrowserCheck<n> (code.definePackage), which is selected with no class yet; the second tab's package
 list gains it from the code.changed event, without a click, and the second tab selects it. (2) New
@@ -212,8 +215,9 @@ grip). (4) The second tab saves a new body, and the
 first — showing the method, unmodified — reloads it and marks it "changed elsewhere". (4b) The
 method menu (ADR-022 J row 7, slice WS-E9.1; `edit.references`): a method of the run's class sending
 the leg's selector from a block (edit_caller_source) and a class-side method of the selector are
-saved; a real click on Method ▾ shows the menu (role menu, the entries Implementors and Senders, the
-focus on the first, the button's aria-expanded true); Implementors lists the instance side and the
+saved; a real click on Method ▾ shows the menu (role menu, the entries Implementors and Senders and,
+since slice WS-E10.1, New method… and Remove method…, the focus on the first, the button's
+aria-expanded true); Implementors lists the instance side and the
 class side, the instance side first (reference_label, references_heading mirror the page), and a
 click on the class side's row browses it — the side switched, the method's source shown —, the list
 staying open with the row selected; ArrowDown on the button opens the menu, ArrowDown and Enter
@@ -239,11 +243,44 @@ the name and version 1 marked retired (class_detail; <name>-version.png). (9) Th
 opens read-only; Inspect it makes an instance of version 2, and inspect.object shows the two
 descriptor versions — the old instance retired with the field x, the new one not with x and y, two
 nominal domains — and the Inspector's lead names the retired version. (10) Export as Tonel of the
-class and of the package: one file, the bound version's (<name>-export.png). (11) Remove… the class
-(confirmed): unbound, both versions listed retired; Remove… the package: gone from both tabs.
+class and of the package: one file, the bound version's (<name>-export.png). (11) Remove class… the
+class (confirmed): unbound, both versions listed retired; Remove package…: gone from both tabs.
 `edit.ok` summarises the checks and `edit.complete` is true: D.9's leg is whole. What the leg made is
 removed again whatever happened, but an instance and the retired classes stay: a throw-away server.
 Under `manytalk serve --sources-dir` the status lines also name the files written.
+
+Menus (--menus; slice WS-E10.1, ADR-021 D): one tab, a package BrowserMenus<n> of the run's own
+with three classes — BrowserMenuShape<n> and BrowserMenuAlone<n> under IdentityObject, and
+BrowserMenuCircle<n> under the shape — and three methods (menus_methods: two of the circle's in the
+protocol geometry, area naming the shape from its frame, and the class beside's shapes naming it
+from a block), made through the page's client. (1) Each list's ▾ button (Package ▾, Class ▾,
+Protocol ▾, Method ▾), a real click: the menu (role menu, the button's aria-haspopup and
+aria-expanded), its entries in MENU_ENTRIES' order, each enabled exactly as menu_enabled (the page's
+menuEnabled) says for the selection, the focus on the first; a disabled entry clicked leaves the
+menu open and the selection as it was; Escape closes it, the focus back on the button. (2) The keys:
+Down on Protocol ▾ opens it on its first entry, Up on Class ▾ on its last, a letter moves to the
+entry it begins, a click outside closes it; Shift+F10 on the classes list opens Class ▾ at the
+selected class, Escape gives the focus back to the list; the right button on the protocol geometry
+selects it and opens Protocol ▾ there, both entries enabled. (3) Find class… on the class side: the
+dialog in the page (window.prompt watched, never called), its hint naming OC for
+OrderedCollection, the focus in its field; OC typed lists OrderedCollection with Kernel-Collections
+(<name>-find.png); Down to it and Enter browse it in its package, the side kept, the focus on the
+classes list; a lowercase part of the circle's name finds it first and Enter browses it. (4)
+Hierarchy in the classes' head: the rows class_tree (the page's classTree) gives for code.classes'
+answer — IdentityObject greyed with its package, not selectable (a click leaves the selection), the
+shape and the class beside under it, the circle under the shape —, the flat list all at depth 0;
+the Class menu over it (<name>-hierarchy.png); a reload keeps the hierarchy and the selection
+(sessionStorage). (5) Class references of the shape (code.references): the class beside's shapes
+and the circle's area, the heading references_heading spells (<name>-references.png); on the class
+side the same list; a row browses its method. (6) New protocol… on the class beside: the dialog
+saying Tonel stores no empty protocol, drafts typed and Enter: listed empty (0), selected and kept
+in sessionStorage; New method…'s template takes it as its protocol and Save makes it the image's,
+no longer kept; New protocol… scratch with Add, then Remove protocol… removes it at once, without a
+confirmation (<name>-protocol.png). (7) Remove protocol… of the circle's geometry: the confirmation
+names its 2 methods, both gone (code.source notFound); Remove protocol… of ClassSideFormsFixture
+class's class initialization, which holds the generated initializeDeclaredBindings, is refused
+before any removal, the refusal in the status line and every method kept. `menus.ok` summarises the
+checks; what the leg made is removed again whatever happened.
 
 Inspect (--inspect; ADR-021 D.3, D.9, the inspector — slice WS-E8.3): one tab. The Inspector is
 the sixth menu item and shows nothing before the first Inspect it. (1) A value: the workspace holds
@@ -2703,7 +2740,7 @@ def editor_state(cdp):
                                        exportShown: !b.querySelector('.mt-browser-export').hidden,
                                        exportFiles: [...b.querySelectorAll('.mt-browser-export-files option')].map((o) => o.textContent),
                                        exportText: b.querySelector('.mt-browser-export-text').value,
-                                       removeMethodEnabled: ![...b.querySelectorAll('button')].find((button) => button.textContent === 'Remove method…').disabled }); })()
+                                       removeMethodEnabled: b.querySelector('.mt-browser-menu[data-menu="selectors"] [data-action="removeMethod"]').getAttribute('aria-disabled') !== 'true' }); })()
     """))
 
 def browser_button(label, column=None):
@@ -2711,6 +2748,27 @@ def browser_button(label, column=None):
     JavaScript expression."""
     scope = f"document.querySelector('mt-browser .mt-browser-column[data-list=\"{column}\"]')" if column else "document.querySelector('mt-browser')"
     return f"[...{scope}.querySelectorAll('button')].find((b) => b.textContent === {json.dumps(label)})"
+
+# The pane menus (slice WS-E10.1): each list's ▾ button (mt-browser.js's MENU_BUTTONS) and its menu.
+MENU_BUTTONS = {"packages": "Package ▾", "classes": "Class ▾", "protocols": "Protocol ▾", "selectors": "Method ▾"}
+
+def pane_menu(pane):
+    """The menu of the list `pane` (packages, classes, protocols, selectors), as a JavaScript expression."""
+    return f"document.querySelector('mt-browser .mt-browser-menu[data-menu=\"{pane}\"]')"
+
+def pane_menu_entry(pane, label):
+    """The entry labelled `label` of the menu of the list `pane`, as a JavaScript expression."""
+    return f"[...{pane_menu(pane)}.querySelectorAll('[role=\"menuitem\"]')].find((li) => li.textContent === {json.dumps(label)})"
+
+def choose_menu(cdp, pane, label):
+    """Opens the menu of the list `pane` by a real click on its ▾ button and chooses `label` by a real
+    click (slice WS-E10.1: the tool bars' buttons are menu entries now); answers whether the entry
+    was enabled."""
+    click_element(cdp, browser_button(MENU_BUTTONS[pane], pane))
+    wait_until(cdp, f"!{pane_menu(pane)}.hidden", 5.0)
+    enabled = cdp.evaluate(f"{pane_menu_entry(pane, label)}.getAttribute('aria-disabled') !== 'true'")
+    click_element(cdp, pane_menu_entry(pane, label))
+    return enabled
 
 def pane_button(pane, label):
     """A button of the class pane ('classpane') or the package pane ('packagepane'), as a JavaScript expression."""
@@ -3018,6 +3076,9 @@ def text_area_grips(cdp):
 
 METHOD_MENU = "Method ▾"
 REFERENCE_ENTRIES = ["Implementors", "Senders"]
+# The method menu's entries since slice WS-E10.1 (mt-browser.js's MENU_ENTRIES.selectors): the
+# references first, then New method… and Remove method…, which were buttons of the tool bar before.
+METHOD_ENTRIES = REFERENCE_ENTRIES + ["New method…", "Remove method…"]
 REFERENCES_PAGE = 100  # ToolSession methodListLimit: an Implementors or Senders list's page
 MENU_KERNEL_PACKAGE, MENU_KERNEL_CLASS, MENU_KERNEL_PROTOCOL, MENU_KERNEL_SELECTOR = (
     "System", "PackageManager", "printing", "printOn:")
@@ -3031,12 +3092,15 @@ def reference_label(row):
     return {"label": f"{row.get('class')}{side} >> {row.get('selector')}", "detail": " · ".join(parts)}
 
 def references_heading(operation, answer, shown):
-    """The heading of an Implementors or Senders list (mt-browser.js's referencesHeading): what it
-    lists, the selector, and how many of the answer's total methods it shows."""
+    """The heading of an Implementors, Senders or (since slice WS-E10.1) Class references list
+    (mt-browser.js's referencesHeading): what it lists, the selector or the class, and how many of
+    the answer's total methods it shows."""
     total = answer.get("total")
     total = total if isinstance(total, int) and not isinstance(total, bool) else shown
-    what = "Senders" if operation == "code.senders" else "Implementors"
     count = f"{total} method{'' if total == 1 else 's'}" if shown >= total else f"{shown} of {total} methods"
+    if operation == "code.references":
+        return f"References to {answer.get('name')}  ·  {count}"
+    what = "Senders" if operation == "code.senders" else "Implementors"
     return f"{what} of #{answer.get('selector')}  ·  {count}"
 
 def edit_caller_source(suffix):
@@ -3053,7 +3117,7 @@ def references_state(cdp):
     return json.loads(cdp.evaluate("""
       (() => { const b = document.querySelector('mt-browser');
                const pane = b.querySelector('.mt-browser-references');
-               const menu = b.querySelector('.mt-browser-methodmenu');
+               const menu = b.querySelector('.mt-browser-menu[data-menu="selectors"]');
                const button = [...b.querySelectorAll('.mt-browser-column[data-list="selectors"] button')].find((each) => each.textContent === %s);
                const more = [...pane.querySelectorAll('button')].find((each) => each.textContent === 'More');
                const note = pane.querySelector('.mt-browser-references-note');
@@ -3082,7 +3146,7 @@ def references_state(cdp):
 
 def menu_entry(label):
     """The method menu's entry labelled `label`, as a JavaScript expression."""
-    return f"[...document.querySelectorAll('mt-browser .mt-browser-methodmenu [role=\"menuitem\"]')].find((li) => li.textContent === {json.dumps(label)})"
+    return f"[...document.querySelectorAll('mt-browser .mt-browser-menu[data-menu=\"selectors\"] [role=\"menuitem\"]')].find((li) => li.textContent === {json.dumps(label)})"
 
 def reference_row(index):
     """The Implementors or Senders list's method at `index` (0-based), as a JavaScript expression."""
@@ -3125,11 +3189,11 @@ def references_steps(first, package, klass, selector, suffix, shot_path):
     # (a) Method ▾, a real click: the menu with its two entries, the focus on the first
     before = references_state(first)
     click_element(first, browser_button(METHOD_MENU, "selectors"))
-    wait_until(first, "!document.querySelector('mt-browser .mt-browser-methodmenu').hidden", 5.0)
+    wait_until(first, "!document.querySelector('mt-browser .mt-browser-menu[data-menu=\"selectors\"]').hidden", 5.0)
     state = references_state(first)
     result["menu"] = {"entries": state["entries"], "focus": state["focus"], "expanded": state["expanded"],
                       "ok": not before["buttonDisabled"] and before["hasPopup"] == "menu" and before["expanded"] == "false"
-                            and state["menuShown"] and state["menuRole"] == "menu" and state["entries"] == REFERENCE_ENTRIES
+                            and state["menuShown"] and state["menuRole"] == "menu" and state["entries"] == METHOD_ENTRIES
                             and state["focus"] == "menuitem Implementors" and state["expanded"] == "true"}
     # (b) Implementors, a real click: the instance side and the class side, the instance side first
     click_element(first, menu_entry("Implementors"))
@@ -3155,7 +3219,7 @@ def references_steps(first, package, klass, selector, suffix, shot_path):
     #     the caller, found through its block's literals —, the focus back on the button
     first.evaluate(f"{browser_button(METHOD_MENU, 'selectors')}.focus(); 'focused'")
     press_key(first, "ArrowDown", "ArrowDown", 40, modifiers=0)
-    wait_until(first, "!document.querySelector('mt-browser .mt-browser-methodmenu').hidden", 5.0)
+    wait_until(first, "!document.querySelector('mt-browser .mt-browser-menu[data-menu=\"selectors\"]').hidden", 5.0)
     press_key(first, "ArrowDown", "ArrowDown", 40, modifiers=0)
     moved = references_state(first)["focus"]
     press_key(first, "Enter", "Enter", 13, modifiers=0)
@@ -3181,7 +3245,7 @@ def references_steps(first, package, klass, selector, suffix, shot_path):
     open_browser_on(first, MENU_KERNEL_PACKAGE, MENU_KERNEL_CLASS, MENU_KERNEL_PROTOCOL)
     select_in_browser(first, "selectors", MENU_KERNEL_SELECTOR)
     right_click_element(first, f"document.querySelector('mt-browser .mt-list[data-list=\"selectors\"] .mt-list-item[data-value=\"{MENU_KERNEL_SELECTOR}\"]')")
-    shown = wait_until(first, "!document.querySelector('mt-browser .mt-browser-methodmenu').hidden", 5.0)
+    shown = wait_until(first, "!document.querySelector('mt-browser .mt-browser-menu[data-menu=\"selectors\"]').hidden", 5.0)
     focus = references_state(first)["focus"]
     click_element(first, menu_entry("Implementors"))
     references_idle(first, "code.implementors", MENU_KERNEL_SELECTOR)
@@ -3250,7 +3314,7 @@ def edit(page_url, shot_path):
         show_browser(first)
         show_browser(second)
         wait_until(first, "Number(document.querySelector('mt-browser .mt-list[data-list=\"packages\"]').dataset.count) > 0", 15.0)
-        click_element(first, browser_button("New package…", "packages"))
+        choose_menu(first, "packages", "New package…")
         wait_until(first, "!document.querySelector('mt-browser .mt-browser-packagepane').hidden")
         prefilled = first.evaluate("document.querySelector('mt-browser .mt-browser-package-requires').value")
         first.evaluate("""
@@ -3270,7 +3334,7 @@ def edit(page_url, shot_path):
         select_in_browser(second, "packages", package)
 
         # 2. New class…: the template of the package; a value class header and its comment saved
-        click_element(first, browser_button("New class…", "classes"))
+        choose_menu(first, "classes", "New class…")
         wait_until(first, "document.querySelector('mt-browser').classEditing?.mode === 'new'")
         state = class_state(first)
         template = {"header": state["header"], "comment": state["comment"],
@@ -3294,7 +3358,7 @@ def edit(page_url, shot_path):
         # 3. New method…: the template; Ctrl-I in the editor opens the Inspector; a compile error
         #    marked at its line; the save, re-read through code.source; the other tab's protocols
         #    and selectors gain it from the event
-        click_element(first, browser_button("New method…", "selectors"))
+        choose_menu(first, "selectors", "New method…")
         wait_until(first, "document.querySelector('mt-browser').editing !== null && !document.querySelector('mt-browser .mt-browser-editor').hidden")
         state = editor_state(first)
         result["template"] = {"heading": state["heading"], "source": state["source"], "protocol": state["protocol"],
@@ -3358,7 +3422,7 @@ def edit(page_url, shot_path):
         # 5. Remove method… (the confirmation accepted): both lists lose it, the pane shows the class
         first.evaluate("window.confirm = () => true; 'confirmations accepted'")
         second.evaluate("window.confirm = () => true; 'confirmations accepted'")
-        click_element(first, browser_button("Remove method…", "selectors"))
+        choose_menu(first, "selectors", "Remove method…")
         browser_idle(first, f"!({has_selector(selector)})", 10.0)
         gone = wait_until(second, f"!({has_selector(selector)})", 10.0)
         state = editor_state(first)
@@ -3458,7 +3522,7 @@ def edit(page_url, shot_path):
 
         # 10. Export as Tonel: the bound class's file, then the package's one file
         select_in_browser(first, "classes", klass)
-        click_element(first, browser_button("Export as Tonel", "classes"))
+        choose_menu(first, "classes", "Export as Tonel")
         browser_idle(first, "!document.querySelector('mt-browser .mt-browser-export').hidden", 15.0)
         state = editor_state(first)
         result["export_class"] = {"heading": state["heading"], "files": state["exportFiles"], "text_head": state["exportText"][:80],
@@ -3467,7 +3531,7 @@ def edit(page_url, shot_path):
                                         and state["exportText"].startswith('"A point the browser check defines."')}
         screenshot(first, export_shot)
         result["export_screenshot"] = export_shot
-        click_element(first, browser_button("Export as Tonel", "packages"))
+        choose_menu(first, "packages", "Export as Tonel")
         browser_idle(first, f"document.querySelector('mt-browser .mt-browser-heading').textContent.startsWith('Tonel of {package}')", 15.0)
         state = editor_state(first)
         result["export_package"] = {"heading": state["heading"], "files": state["exportFiles"], "text_head": state["exportText"][:80],
@@ -3478,7 +3542,7 @@ def edit(page_url, shot_path):
 
         # 11. Remove… the class (confirmed): unbound, both versions listed retired; then Remove… the
         #     package: gone from both tabs
-        click_element(first, browser_button("Remove…", "classes"))
+        choose_menu(first, "classes", "Remove class…")
         browser_idle(first, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Removed " + klass + "')", 15.0)
         state = class_state(first)
         unbound = request_through_client(first, "eval.evaluate", {"source": f"Smalltalk includesKey: #{klass}"}).get("result") or {}
@@ -3487,7 +3551,7 @@ def edit(page_url, shot_path):
                                   "ok": state["status"].startswith(f"Removed {klass}") and unbound.get("printString") == "false"
                                         and len(entries) == 2 and all(item["retired"] == "true" for item in entries)}
         select_in_browser(first, "packages", package)
-        click_element(first, browser_button("Remove…", "packages"))
+        choose_menu(first, "packages", "Remove package…")
         browser_idle(first, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Removed package')", 15.0)
         state = class_state(first)
         gone = wait_until(second, f"!({has_item('packages', package)})", 10.0)
@@ -4698,6 +4762,476 @@ def workers_leg(page_url, shot_path):
         pass
     return summary
 
+# --menus (slice WS-E10.1; ADR-021 D): the pane menus, Find class, Class references, the classes'
+# hierarchy, New and Remove protocol ------------------------------------------------------------
+
+MENU_ENTRIES = {
+    "packages": ["Find class…", "New package…", "Remove package…", "Export as Tonel"],
+    "classes": ["Class references", "New class…", "Remove class…", "Export as Tonel"],
+    "protocols": ["New protocol…", "Remove protocol…"],
+    "selectors": METHOD_ENTRIES,
+}
+MENU_ACTIONS = {
+    "packages": ["findClass", "newPackage", "removePackage", "exportPackage"],
+    "classes": ["classReferences", "newClass", "removeClass", "exportClass"],
+    "protocols": ["newProtocol", "removeProtocol"],
+    "selectors": ["implementors", "senders", "newMethod", "removeMethod"],
+}
+FIND_PATTERN, FIND_CLASS, FIND_PACKAGE = "OC", "OrderedCollection", "Kernel-Collections"
+
+def menu_enabled(action, state):
+    """Whether a pane menu's entry applies to the selection (mt-browser.js's menuEnabled; slice
+    WS-E10.1): `state` { package, klass, classHash, protocol, selector, readOnly }."""
+    real_package = state.get("package") is not None and state.get("package") != "(unpackaged)"
+    bound_class = state.get("klass") is not None and state.get("classHash") is None
+    if action in ("findClass", "newPackage"):
+        return True
+    if action in ("removePackage", "newClass"):
+        return real_package
+    if action == "exportPackage":
+        return state.get("package") is not None
+    if action in ("classReferences", "removeClass", "exportClass", "newProtocol", "newMethod"):
+        return bound_class
+    if action == "removeProtocol":
+        return bound_class and state.get("protocol") is not None
+    if action in ("implementors", "senders"):
+        return state.get("selector") is not None
+    if action == "removeMethod":
+        return bound_class and state.get("selector") is not None and state.get("readOnly") is not True
+    return False
+
+def class_tree(entries):
+    """The classes pane's hierarchy (mt-browser.js's classTree; slice WS-E10.1): rows { name, depth,
+    foreign, package, retired } — each class under its superclass when the package has that class
+    bound to its name, the others under a row of their superclass of another package (foreign, not
+    selectable); the superclasses in name order, a class without one first, the subclasses in name
+    order; a retired version takes no subclass."""
+    bound = {entry["name"] for entry in entries if entry.get("retired") is not True}
+    children, foreign = {}, {}
+    for entry in entries:
+        parent = entry.get("superclass") if isinstance(entry.get("superclass"), str) else None
+        if parent is not None and parent != entry["name"] and parent in bound:
+            children.setdefault(parent, []).append(entry)
+        else:
+            group = foreign.setdefault(parent or "", {"package": entry.get("superclassPackage"), "entries": []})
+            group["entries"].append(entry)
+    rows, seen = [], set()
+    def visit(entry, depth):
+        rows.append({"name": entry["name"], "depth": depth, "foreign": False, "package": None, "retired": entry.get("retired") is True})
+        if entry.get("retired") is True or entry["name"] in seen:
+            return
+        seen.add(entry["name"])
+        for child in children.get(entry["name"], []):
+            visit(child, depth + 1)
+    for key in sorted(foreign):
+        group = foreign[key]
+        if key:
+            rows.append({"name": key, "depth": 0, "foreign": True, "package": group["package"], "retired": False})
+        for entry in group["entries"]:
+            visit(entry, 0 if not key else 1)
+    return rows
+
+def merge_empty_protocols(protocols, empty):
+    """The protocols list with the empty protocols a tab keeps (mt-browser.js's mergeEmptyProtocols;
+    slice WS-E10.1): each name of `empty` not listed inserted where it sorts, { name, selectors: [],
+    empty: True }."""
+    merged = list(protocols)
+    names = {entry["name"] for entry in protocols}
+    for name in sorted(empty):
+        if name in names:
+            continue
+        at = next((index for index, entry in enumerate(merged) if entry["name"] > name), len(merged))
+        merged.insert(at, {"name": name, "selectors": [], "empty": True})
+        names.add(name)
+    return merged
+
+def menus_package_name(suffix):
+    """The package the --menus leg defines: a name of this run's own."""
+    return f"BrowserMenus{suffix}"
+
+def menus_class_names(suffix):
+    """The --menus leg's three classes: a shape, a circle under it, and a class beside it."""
+    return {"shape": f"BrowserMenuShape{suffix}", "circle": f"BrowserMenuCircle{suffix}", "alone": f"BrowserMenuAlone{suffix}"}
+
+def menus_header(name, superclass, package):
+    """An identity class's header for the --menus leg."""
+    return "\n".join(["Class {", f"\t#name : #{name},", f"\t#superclass : #{superclass},", "\t#instVars : [ ],",
+                      f"\t#category : '{package}'", "}"])
+
+def menus_methods(names):
+    """The --menus leg's methods, (class, source, protocol): two of the circle's in geometry, one
+    naming the shape from its frame; one of the class beside, naming the shape from a block."""
+    return [(names["circle"], f"area\n\t^ {names['shape']} new", "geometry"),
+            (names["circle"], "kind\n\t^ #circle", "geometry"),
+            (names["alone"], f"shapes\n\t^ #(1) collect: [ :each | {names['shape']} ]", "access")]
+
+def menus_state(cdp):
+    """The browser's menus, lists, dialog and references list as the page shows them."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const items = (list) => [...b.querySelectorAll('.mt-list[data-list="' + list + '"] .mt-list-item')]
+                 .map((li) => ({ value: li.dataset.value, label: li.querySelector('.mt-list-label').textContent,
+                                 detail: (li.querySelector('.mt-list-detail') || {}).textContent ?? '',
+                                 depth: Number(li.dataset.depth || 0), disabled: li.getAttribute('aria-disabled') === 'true',
+                                 foreign: li.dataset.foreign === 'true', empty: li.dataset.empty === 'true',
+                                 selected: li.getAttribute('aria-selected') === 'true' }));
+               const menus = {};
+               for (const menu of b.querySelectorAll('.mt-browser-menu')) {
+                 const button = b.querySelector('.mt-browser-menu-button[data-menu="' + menu.dataset.menu + '"]');
+                 menus[menu.dataset.menu] = { shown: !menu.hidden, role: menu.getAttribute('role'),
+                   button: button.textContent, expanded: button.getAttribute('aria-expanded'), popup: button.getAttribute('aria-haspopup'),
+                   entries: [...menu.querySelectorAll('[role="menuitem"]')].map((li) => ({ label: li.textContent, action: li.dataset.action,
+                     enabled: li.getAttribute('aria-disabled') !== 'true' })),
+                   separators: menu.querySelectorAll('[role="separator"]').length };
+               }
+               const active = document.activeElement;
+               const dialog = b.querySelector('.mt-browser-dialog');
+               const view = b.querySelector('.mt-view-button[aria-pressed="true"]');
+               const side = b.querySelector('.mt-side-button[aria-pressed="true"]');
+               const pane = b.querySelector('.mt-browser-references');
+               let stored = null;
+               try { stored = JSON.parse(sessionStorage.getItem('manytalk.browser') || 'null'); } catch (e) { stored = null; }
+               let kept = null;
+               try { kept = JSON.parse(sessionStorage.getItem('manytalk.browser.protocols') || 'null'); } catch (e) { kept = null; }
+               return JSON.stringify({
+                 selection: b.selection, hierarchy: b.hierarchy, openMenu: b.openMenu, menus,
+                 focus: !active ? null : active.getAttribute('role') === 'menuitem' ? `menuitem ${active.textContent}`
+                        : active.classList.contains('mt-browser-menu-button') ? `button ${active.textContent}`
+                        : active.classList.contains('mt-list') ? `list ${active.dataset.list || 'references'}`
+                        : active.classList.contains('mt-browser-dialog-input') ? 'dialog input' : active.tagName.toLowerCase(),
+                 dialog: b.dialog, dialogShown: dialog.open, dialogTitle: dialog.querySelector('.mt-browser-dialog-title').textContent,
+                 dialogHint: dialog.querySelector('.mt-browser-dialog-hint').textContent,
+                 dialogRows: [...dialog.querySelectorAll('.mt-list-item')].map((li) => ({ name: li.dataset.value,
+                   package: li.querySelector('.mt-list-detail').textContent, selected: li.getAttribute('aria-selected') === 'true' })),
+                 view: view ? view.dataset.view : null, side: side ? side.dataset.side : null,
+                 references: b.references, referencesShown: !pane.hidden,
+                 referencesHeading: pane.querySelector('.mt-browser-references-heading').textContent,
+                 emptyProtocols: b.emptyProtocols, stored, kept,
+                 packages: items('packages'), classes: items('classes'), protocols: items('protocols'), selectors: items('selectors'),
+                 status: b.querySelector('.mt-browser-status').textContent,
+                 statusKind: b.querySelector('.mt-browser-status').dataset.kind,
+                 editing: b.editing }); })()
+    """))
+
+def menu_check(state, pane, selection):
+    """A pane menu as shown: its role, its ▾ button's ARIA, its entries in MENU_ENTRIES' order, each
+    enabled exactly as menu_enabled says for `selection`, and the focus on its first entry."""
+    menu = state["menus"][pane]
+    entries = [entry["label"] for entry in menu["entries"]]
+    enabled = [entry["enabled"] for entry in menu["entries"]]
+    expected = [menu_enabled(action, selection) for action in MENU_ACTIONS[pane]]
+    return {"entries": entries, "enabled": enabled, "focus": state["focus"],
+            "ok": menu["shown"] and menu["role"] == "menu" and menu["popup"] == "menu" and menu["expanded"] == "true"
+                  and menu["button"] == MENU_BUTTONS[pane] and entries == MENU_ENTRIES[pane] and enabled == expected
+                  and state["focus"] == f"menuitem {MENU_ENTRIES[pane][0]}" and (state["openMenu"] or {}).get("pane") == pane}
+
+def menu_closed(cdp, pane, seconds=5.0):
+    """Waits until the pane's menu is hidden; answers whether it is."""
+    return bool(wait_until(cdp, f"{pane_menu(pane)}.hidden && document.querySelector('mt-browser').openMenu === null", seconds))
+
+def type_text(cdp, text):
+    """Types `text` into the focused element, as the keyboard would (Input.insertText fires input events)."""
+    cdp.call("Input.insertText", text=text)
+
+def dialog_settled(cdp, seconds=10.0):
+    """Waits until Find class's list answers the field's pattern (its status is not Looking…)."""
+    return wait_until(cdp, "(() => { const d = document.querySelector('mt-browser').dialog; return d !== null && !d.status.startsWith('Looking') && d.status !== 'No class yet: type part of its name.'; })()", seconds)
+
+def menus_leg(page_url, shot_path):
+    """--menus (slice WS-E10.1): the browser's pane menus — see the module documentation."""
+    summary = {"menus": {}}
+    result = summary["menus"]
+    cdp = open_tab(page_url)
+    result["state"] = wait_connected(cdp)
+    suffix = str(int(time.time()))
+    package, names = menus_package_name(suffix), menus_class_names(suffix)
+    stem, ext = os.path.splitext(shot_path)
+    shots = {key: f"{stem}-{key}{ext or '.png'}" for key in ("find", "hierarchy", "references", "protocol")}
+    result.update({"package_name": package, "class_names": names})
+    confirm = "window.__confirmed = []; window.confirm = (question) => { window.__confirmed.push(question); return true; }; 'recorded'"
+    try:
+        # the leg's package and classes, made through the page's client
+        made = [request_through_client(cdp, "code.definePackage", {"name": package, "requires": ["Kernel-Objects"], "comment": "The --menus leg's package."})]
+        for name, superclass in ((names["shape"], "IdentityObject"), (names["alone"], "IdentityObject"), (names["circle"], names["shape"])):
+            made.append(request_through_client(cdp, "code.defineClass", {"package": package, "definition": menus_header(name, superclass, package),
+                                                                          "comment": "A class of the --menus leg."}))
+        for klass, source, protocol in menus_methods(names):
+            made.append(request_through_client(cdp, "code.save", {"class": klass, "side": "instance", "source": source, "category": protocol}))
+        result["made"] = all("result" in answer for answer in made)
+        cdp.evaluate(confirm)
+        open_browser_on(cdp, package, names["circle"])
+
+        # 1. each pane's menu by a real click on its ▾ button: its entries, enabled for the selection
+        #    as menu_enabled says, the focus on the first; a disabled entry clicked does nothing; Escape
+        #    closes it and gives the focus back to the button
+        checks = {}
+        for pane in ("packages", "classes", "protocols", "selectors"):
+            click_element(cdp, browser_button(MENU_BUTTONS[pane], pane))
+            wait_until(cdp, f"!{pane_menu(pane)}.hidden", 5.0)
+            state = menus_state(cdp)
+            selection = dict(state["selection"], readOnly=bool((state["editing"] or {}).get("readOnly")))
+            checks[pane] = menu_check(state, pane, selection)
+            disabled = next((label for label, action in zip(MENU_ENTRIES[pane], MENU_ACTIONS[pane]) if not menu_enabled(action, selection)), None)
+            if disabled is not None:
+                click_element(cdp, pane_menu_entry(pane, disabled))
+                after = menus_state(cdp)
+                checks[pane]["disabled_click"] = {"entry": disabled, "still_open": after["menus"][pane]["shown"]}
+                checks[pane]["ok"] = checks[pane]["ok"] and after["menus"][pane]["shown"] and after["selection"] == state["selection"]
+            press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+            closed = menu_closed(cdp, pane)
+            focus = menus_state(cdp)["focus"]
+            checks[pane]["escape"] = {"closed": closed, "focus": focus}
+            checks[pane]["ok"] = checks[pane]["ok"] and closed and focus == f"button {MENU_BUTTONS[pane]}"
+        result["menus"] = checks
+
+        # 2. by the keyboard: Down on Protocol ▾ opens it, Up on Class ▾ opens it on its last entry, a
+        #    letter moves to the entry it begins; a click outside closes it; Shift+F10 on the classes
+        #    list opens Class ▾ at the selected class; the right button on a protocol selects it and
+        #    opens Protocol ▾ there
+        cdp.evaluate(f"{browser_button(MENU_BUTTONS['protocols'], 'protocols')}.focus(); 'focused'")
+        press_key(cdp, "ArrowDown", "ArrowDown", 40, modifiers=0)
+        wait_until(cdp, f"!{pane_menu('protocols')}.hidden", 5.0)
+        down = menus_state(cdp)["focus"]
+        press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+        menu_closed(cdp, "protocols")
+        cdp.evaluate(f"{browser_button(MENU_BUTTONS['classes'], 'classes')}.focus(); 'focused'")
+        press_key(cdp, "ArrowUp", "ArrowUp", 38, modifiers=0)
+        wait_until(cdp, f"!{pane_menu('classes')}.hidden", 5.0)
+        up = menus_state(cdp)["focus"]
+        cdp.call("Input.dispatchKeyEvent", type="keyDown", key="n", code="KeyN", text="n", windowsVirtualKeyCode=78)
+        cdp.call("Input.dispatchKeyEvent", type="keyUp", key="n", code="KeyN", windowsVirtualKeyCode=78)
+        letter = menus_state(cdp)["focus"]
+        click_element(cdp, "document.querySelector('mt-browser .mt-browser-heading')")
+        outside = menu_closed(cdp, "classes")
+        cdp.evaluate("document.querySelector('mt-browser .mt-list[data-list=\"classes\"]').focus(); 'focused'")
+        press_key(cdp, "F10", "F10", 121, modifiers=8)
+        shift_f10 = bool(wait_until(cdp, f"!{pane_menu('classes')}.hidden", 5.0))
+        shift_focus = menus_state(cdp)["focus"]
+        press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+        menu_closed(cdp, "classes")
+        escape_focus = menus_state(cdp)["focus"]
+        right_click_element(cdp, "document.querySelector('mt-browser .mt-list[data-list=\"protocols\"] .mt-list-item[data-value=\"geometry\"]')")
+        context = bool(wait_until(cdp, f"!{pane_menu('protocols')}.hidden", 5.0))
+        state = menus_state(cdp)
+        context_check = menu_check(state, "protocols", dict(state["selection"], readOnly=False))
+        press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+        menu_closed(cdp, "protocols")
+        result["keyboard"] = {"down": down, "up": up, "letter": letter, "outside": outside, "shift_f10": shift_f10,
+                              "shift_f10_focus": shift_focus, "escape_focus": escape_focus, "context_menu": context,
+                              "context_selection": state["selection"], "context_entries": context_check["enabled"],
+                              "ok": down == "menuitem New protocol…" and up == "menuitem Export as Tonel"
+                                    and letter == "menuitem New class…" and outside and shift_f10
+                                    and shift_focus == "menuitem Class references" and escape_focus == "list classes"
+                                    and context and state["selection"]["protocol"] == "geometry" and context_check["enabled"] == [True, True]}
+
+        # 3. Find class… on the class side: the dialog in the page (never a prompt), OC typed lists
+        #    OrderedCollection with its package by its capitals; Down to it and Enter browse it in its
+        #    package, the side kept; then the leg's own circle by a lowercase part of its name
+        click_element(cdp, "document.querySelector('mt-browser .mt-side-button[data-side=\"class\"]')")
+        browser_idle(cdp, "document.querySelector('mt-browser').selection.side === 'class'", 10.0)
+        prompted = cdp.evaluate("window.__prompted = false; window.prompt = () => { window.__prompted = true; return null; }; 'watched'")
+        enabled = choose_menu(cdp, "packages", "Find class…")
+        wait_until(cdp, "document.querySelector('mt-browser').dialog !== null", 5.0)
+        opened = menus_state(cdp)
+        type_text(cdp, FIND_PATTERN)
+        dialog_settled(cdp)
+        found = menus_state(cdp)
+        rows = found["dialogRows"]
+        target = next((index for index, row in enumerate(rows) if row["name"] == FIND_CLASS), None)
+        screenshot(cdp, shots["find"])
+        for _ in range(target or 0):
+            press_key(cdp, "ArrowDown", "ArrowDown", 40, modifiers=0)
+        chosen = menus_state(cdp)["dialog"]
+        press_key(cdp, "Enter", "Enter", 13, modifiers=0)
+        browser_idle(cdp, f"document.querySelector('mt-browser').selection.klass === {json.dumps(FIND_CLASS)} && document.querySelector('mt-browser').dialog === null", 15.0)
+        wait_until(cdp, f"{has_item('classes', FIND_CLASS)} && document.querySelector('mt-browser .mt-list[data-list=\"protocols\"]').dataset.count > 0", 10.0)
+        browsed = menus_state(cdp)
+        choose_menu(cdp, "packages", "Find class…")
+        wait_until(cdp, "document.querySelector('mt-browser').dialog !== null", 5.0)
+        type_text(cdp, names["circle"].lower()[len("browser"):])
+        dialog_settled(cdp)
+        own = menus_state(cdp)
+        press_key(cdp, "Enter", "Enter", 13, modifiers=0)
+        browser_idle(cdp, f"document.querySelector('mt-browser').selection.klass === {json.dumps(names['circle'])}", 15.0)
+        back = menus_state(cdp)
+        result["find_class"] = {
+            "enabled": enabled, "title": opened["dialogTitle"], "focus": opened["focus"], "rows": rows[:8], "target": target,
+            "chosen": (chosen or {}).get("active"), "selection": browsed["selection"], "own_rows": own["dialogRows"][:3],
+            "own_selection": back["selection"], "prompted": cdp.evaluate("window.__prompted"), "screenshot": shots["find"],
+            "ok": enabled and opened["dialogShown"] and opened["dialogTitle"] == "Find class" and opened["focus"] == "dialog input"
+                  and "OC for OrderedCollection" in opened["dialogHint"] and target is not None
+                  and rows[target]["package"] == FIND_PACKAGE and (chosen or {}).get("active") == target
+                  and browsed["selection"]["package"] == FIND_PACKAGE and browsed["selection"]["klass"] == FIND_CLASS
+                  and browsed["selection"]["side"] == "class" and browsed["side"] == "class" and not browsed["dialogShown"]
+                  and browsed["focus"] == "list classes"
+                  and own["dialogRows"][:1] == [{"name": names["circle"], "package": package, "selected": True}]
+                  and back["selection"]["package"] == package and back["selection"]["klass"] == names["circle"]
+                  and back["selection"]["side"] == "class" and cdp.evaluate("window.__prompted") is False}
+        click_element(cdp, "document.querySelector('mt-browser .mt-side-button[data-side=\"instance\"]')")
+        browser_idle(cdp, "document.querySelector('mt-browser').selection.side === 'instance'", 10.0)
+
+        # 4. the hierarchy: Hierarchy in the classes' head indents the circle under the shape, both
+        #    under IdentityObject of Kernel-Objects, greyed and not selectable; the choice outlives a
+        #    reload with the selection
+        flat = menus_state(cdp)["classes"]
+        entries = request_through_client(cdp, "code.classes", {"package": package}).get("result") or []
+        click_element(cdp, "document.querySelector('mt-browser .mt-view-button[data-view=\"hierarchy\"]')")
+        wait_until(cdp, "document.querySelector('mt-browser').hierarchy === true", 5.0)
+        tree = menus_state(cdp)
+        expected = class_tree(entries)
+        shown = [{"name": row["label"], "depth": row["depth"], "foreign": row["foreign"], "disabled": row["disabled"]} for row in tree["classes"]]
+        click_element(cdp, "document.querySelector('mt-browser .mt-list[data-list=\"classes\"] .mt-list-item[data-foreign=\"true\"]')")
+        not_selected = menus_state(cdp)["selection"]
+        click_element(cdp, browser_button(MENU_BUTTONS["classes"], "classes"))
+        wait_until(cdp, f"!{pane_menu('classes')}.hidden", 5.0)
+        screenshot(cdp, shots["hierarchy"])
+        press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+        menu_closed(cdp, "classes")
+        cdp.call("Page.reload")
+        wait_connected(cdp)
+        show_browser(cdp)
+        wait_until(cdp, f"document.querySelector('mt-browser').selection.klass === {json.dumps(names['circle'])} && {has_item('classes', names['circle'])}", 15.0)
+        reloaded = menus_state(cdp)
+        cdp.evaluate(confirm)
+        result["hierarchy"] = {
+            "rows": shown, "expected": expected, "flat": [row["label"] for row in flat], "stored": (reloaded["stored"] or {}).get("hierarchy"),
+            "screenshot": shots["hierarchy"],
+            "ok": tree["view"] == "hierarchy" and tree["hierarchy"] is True
+                  and shown == [{"name": row["name"], "depth": row["depth"], "foreign": row["foreign"], "disabled": row["foreign"]} for row in expected]
+                  and [row["name"] for row in expected] == ["IdentityObject", names["alone"], names["shape"], names["circle"]]
+                  and [row["depth"] for row in expected] == [0, 1, 1, 2]
+                  and tree["classes"][0]["detail"] == "Kernel-Objects" and all(row["depth"] == 0 for row in flat)
+                  and not_selected == tree["selection"]
+                  and reloaded["hierarchy"] is True and reloaded["view"] == "hierarchy"
+                  and reloaded["selection"]["klass"] == names["circle"] and (reloaded["stored"] or {}).get("hierarchy") is True
+                  and [row["label"] for row in reloaded["classes"]] == [row["name"] for row in expected]}
+
+        # 5. Class references of the shape: the circle's method naming it from its frame and the
+        #    class beside's naming it from a block; on the class side the same; a row browsed
+        select_in_browser(cdp, "classes", names["shape"])
+        choose_menu(cdp, "classes", "Class references")
+        browser_idle(cdp, f"(() => {{ const r = document.querySelector('mt-browser').references; return r !== null && r.operation === 'code.references' && r.name === {json.dumps(names['shape'])}; }})()", 15.0)
+        listed = menus_state(cdp)
+        rows = [reference_label(row)["label"] for row in (listed["references"] or {}).get("rows", [])]
+        wanted = [f"{names['alone']} >> shapes", f"{names['circle']} >> area"]
+        screenshot(cdp, shots["references"])
+        click_element(cdp, "document.querySelector('mt-browser .mt-side-button[data-side=\"class\"]')")
+        browser_idle(cdp, "document.querySelector('mt-browser').selection.side === 'class'", 10.0)
+        choose_menu(cdp, "classes", "Class references")
+        browser_idle(cdp, f"(() => {{ const r = document.querySelector('mt-browser').references; return r !== null && r.name === {json.dumps(names['shape'])}; }})()", 15.0)
+        class_side = [reference_label(row)["label"] for row in (menus_state(cdp)["references"] or {}).get("rows", [])]
+        click_element(cdp, reference_row(1))
+        browser_idle(cdp, f"document.querySelector('mt-browser').editing?.selector === 'area' && document.querySelector('mt-browser').selection.klass === {json.dumps(names['circle'])}", 15.0)
+        opened = menus_state(cdp)
+        click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-references button')].find((b) => b.textContent === 'Close')")
+        result["references"] = {
+            "heading": listed["referencesHeading"], "rows": rows, "class_side": class_side, "browsed": opened["selection"],
+            "screenshot": shots["references"],
+            "ok": listed["referencesShown"] and rows == wanted and class_side == wanted
+                  and listed["referencesHeading"] == references_heading("code.references", {"name": names["shape"], "total": 2}, 2)
+                  and opened["selection"]["side"] == "instance" and opened["selection"]["protocol"] == "geometry"
+                  and opened["selection"]["selector"] == "area"}
+
+        # 6. New protocol… on the class beside: the dialog's hint says the protocol stays empty in this
+        #    tab; drafts added, selected and kept in sessionStorage; New method… saves into it, and it is
+        #    a protocol of the image; an empty scratch protocol removed at once, without a confirmation
+        select_in_browser(cdp, "classes", names["alone"])
+        browser_idle(cdp, f"document.querySelector('mt-browser').selection.klass === {json.dumps(names['alone'])}", 10.0)
+        choose_menu(cdp, "protocols", "New protocol…")
+        wait_until(cdp, "document.querySelector('mt-browser').dialog?.mode === 'protocol'", 5.0)
+        asked = menus_state(cdp)
+        type_text(cdp, "drafts")
+        press_key(cdp, "Enter", "Enter", 13, modifiers=0)
+        wait_until(cdp, "document.querySelector('mt-browser').selection.protocol === 'drafts'", 5.0)
+        added = menus_state(cdp)
+        screenshot(cdp, shots["protocol"])
+        choose_menu(cdp, "selectors", "New method…")
+        wait_until(cdp, "document.querySelector('mt-browser').editing !== null && document.querySelector('mt-browser').editing.selector === null", 5.0)
+        template_protocol = cdp.evaluate("document.querySelector('mt-browser .mt-browser-protocol input').value")
+        set_editor(cdp, "draft\n\t^ #draft")
+        click_element(cdp, browser_button("Save"))
+        browser_idle(cdp, "document.querySelector('mt-browser').selection.selector === 'draft'", 15.0)
+        saved = menus_state(cdp)
+        choose_menu(cdp, "protocols", "New protocol…")
+        wait_until(cdp, "document.querySelector('mt-browser').dialog?.mode === 'protocol'", 5.0)
+        type_text(cdp, "scratch")
+        click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-dialog button')].find((b) => b.textContent === 'Add')")
+        wait_until(cdp, "document.querySelector('mt-browser').selection.protocol === 'scratch'", 5.0)
+        confirmations = cdp.evaluate("window.__confirmed.length")
+        choose_menu(cdp, "protocols", "Remove protocol…")
+        browser_idle(cdp, f"!({has_item('protocols', 'scratch')})", 5.0)
+        dropped = menus_state(cdp)
+        drafts = next((row for row in added["protocols"] if row["value"] == "drafts"), {})
+        result["new_protocol"] = {
+            "title": asked["dialogTitle"], "hint": asked["dialogHint"], "added": drafts, "kept": added["kept"],
+            "template_protocol": template_protocol, "saved_status": saved["status"], "after_save": saved["kept"],
+            "dropped_status": dropped["status"], "screenshot": shots["protocol"],
+            "ok": asked["dialogShown"] and asked["dialogTitle"] == f"New protocol of {names['alone']}"
+                  and "Tonel stores no empty protocol" in asked["dialogHint"]
+                  and drafts.get("empty") is True and drafts.get("selected") is True and drafts.get("detail") == "0"
+                  and (added["kept"] or {}).get(f"{names['alone']} instance") == ["drafts"] and added["emptyProtocols"] == ["drafts"]
+                  and template_protocol == "drafts" and saved["status"].startswith("Saved")
+                  and any(row["value"] == "drafts" and not row["empty"] for row in saved["protocols"])
+                  and saved["emptyProtocols"] == [] and f"{names['alone']} instance" not in (saved["kept"] or {})
+                  and not any(row["value"] == "scratch" for row in dropped["protocols"])
+                  and dropped["status"].startswith("Removed the empty protocol scratch")
+                  and cdp.evaluate("window.__confirmed.length") == confirmations}
+
+        # 7. Remove protocol… with methods: the confirmation names the count, the protocol and its
+        #    methods go; a protocol holding the generated initializeDeclaredBindings is refused before
+        #    any removal, the refusal in the status line and every method kept
+        select_in_browser(cdp, "classes", names["circle"])
+        select_in_browser(cdp, "protocols", "geometry")
+        choose_menu(cdp, "protocols", "Remove protocol…")
+        browser_idle(cdp, f"!({has_item('protocols', 'geometry')})", 15.0)
+        removed = menus_state(cdp)
+        question = cdp.evaluate("window.__confirmed[window.__confirmed.length - 1]")
+        gone = [method_source_of(cdp, names["circle"], selector).get("error") for selector in ("area", "kind")]
+        open_browser_on(cdp, DERIVED_PACKAGE, DERIVED_CLASS)
+        click_element(cdp, "document.querySelector('mt-browser .mt-side-button[data-side=\"class\"]')")
+        browser_idle(cdp, f"{has_item('protocols', DERIVED_PROTOCOL)}", 10.0)
+        select_in_browser(cdp, "protocols", DERIVED_PROTOCOL)
+        before = json.loads(cdp.evaluate(f"document.querySelector('mt-browser .mt-list[data-list=\"protocols\"] .mt-list-item[data-value=\"{DERIVED_PROTOCOL}\"]').dataset.selectors"))
+        choose_menu(cdp, "protocols", "Remove protocol…")
+        browser_idle(cdp, "document.querySelector('mt-browser .mt-browser-status').dataset.kind === 'error'", 15.0)
+        refused = menus_state(cdp)
+        after = request_through_client(cdp, "code.protocols", {"class": DERIVED_CLASS, "side": "class"}).get("result") or []
+        kept = next((entry["selectors"] for entry in after if entry["name"] == DERIVED_PROTOCOL), [])
+        result["remove_protocol"] = {
+            "question": question, "status": removed["status"], "gone": gone, "refused": refused["status"], "kept": kept == before,
+            "ok": question == f"Remove the protocol geometry of {names['circle']} and its 2 methods from the image?"
+                  and removed["status"].startswith(f"Removed the protocol geometry of {names['circle']} and its 2 methods")
+                  and gone == ["notFound", "notFound"] and removed["selection"]["protocol"] is None
+                  and refused["status"].startswith("Not removed:") and "initializeDeclaredBindings" in refused["status"]
+                  and refused["statusKind"] == "error" and kept == before and len(before) > 0}
+        result["ok"] = bool(result["made"] and all(result[key]["ok"] for key in ("keyboard", "find_class", "hierarchy", "references", "new_protocol", "remove_protocol"))
+                            and all(check["ok"] for check in result["menus"].values()))
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    finally:
+        # what the leg made is removed whatever happened (a throw-away server all the same)
+        try:
+            for op, args in (("code.removeClass", {"name": names["circle"]}), ("code.removeClass", {"name": names["alone"]}),
+                             ("code.removeClass", {"name": names["shape"]}), ("code.removePackage", {"name": package})):
+                request_through_client(cdp, op, args)
+        except Exception:
+            pass
+    cdp.drain(0.5)
+    try:
+        screenshot(cdp, shot_path)
+    except Exception:
+        pass
+    summary["screenshot"] = shot_path
+    summary["screenshots"] = shots
+    summary["browser_problems"] = problems_of(cdp)
+    result["complete"] = True
+    try:
+        cdp.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -4708,7 +5242,7 @@ def devtools_port_in_use():
 
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
-             "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"}
+             "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -4734,6 +5268,8 @@ def main():
         mode = edit
     elif "--inspect" in sys.argv[1:]:
         mode = inspect
+    elif "--menus" in sys.argv[1:]:
+        mode = menus_leg
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]

@@ -255,7 +255,9 @@ body {
 .mt-transcript-output:focus-visible,
 .mt-list:focus-visible,
 .mt-browser-text:focus-visible,
-.mt-side-button:focus-visible {
+.mt-side-button:focus-visible,
+.mt-view-button:focus-visible,
+.mt-browser-dialog-input:focus-visible {
   outline: 2px solid var(--mt-focus);
   outline-offset: 1px;
 }
@@ -371,6 +373,7 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-browser-column {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -386,8 +389,8 @@ mt-inspector[data-busy="true"] * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--mt-border);
   background: var(--mt-bg);
 }
@@ -401,13 +404,15 @@ mt-inspector[data-busy="true"] * {
   letter-spacing: 0.06em;
 }
 
-.mt-side-switch {
+.mt-side-switch,
+.mt-view-switch {
   display: flex;
   gap: 2px;
 }
 
-.mt-side-button {
-  padding: 1px 8px;
+.mt-side-button,
+.mt-view-button {
+  padding: 1px 6px;
   border: 1px solid var(--mt-border);
   border-radius: 4px;
   background: transparent;
@@ -417,7 +422,8 @@ mt-inspector[data-busy="true"] * {
   cursor: pointer;
 }
 
-.mt-side-button[aria-pressed="true"] {
+.mt-side-button[aria-pressed="true"],
+.mt-view-button[aria-pressed="true"] {
   background: var(--mt-accent);
   border-color: var(--mt-accent);
   color: var(--mt-accent-fg);
@@ -436,7 +442,7 @@ mt-inspector[data-busy="true"] * {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  padding: 1px 10px;
+  padding: 1px 10px 1px calc(10px + var(--mt-browser-depth, 0) * 14px);
   cursor: default;
   white-space: nowrap;
 }
@@ -526,6 +532,7 @@ mt-inspector[data-busy="true"] * {
   display: flex;
   flex: none;
   gap: 4px;
+  margin-left: auto;
 }
 
 /* The pane shows one of the read-only text, the editor and the export: the hidden attribute must
@@ -854,26 +861,18 @@ mt-inspector[data-busy="true"] * {
   opacity: 0.7;
 }
 
-/* The method menu and its Implementors or Senders list (ADR-022 J row 7; slice WS-E9.1). The menu
-   drops from Method ▾ in the selectors' tool bar, or opens where a selector's context menu was
-   asked for: mt-browser.js places it in the selectors column through two properties. */
+/* The pane menus (slice WS-E10.1; the method menu of slice WS-E9.1 for every list) and the
+   Implementors, Senders or Class references list. A menu drops from its ▾ button in the column's
+   head, or opens where a list's context menu was asked for: mt-browser.js places it in the column
+   through two properties. An entry that does not apply is shown disabled, reachable by the keys and
+   never chosen. */
 
-.mt-browser-column[data-list="selectors"] {
-  position: relative;
-}
-
-/* Three buttons since the menu came: the selectors' tool bar wraps inside its column. */
-.mt-browser-column[data-list="selectors"] .mt-column-tools {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-}
-
-.mt-browser-methodmenu {
+.mt-browser-menu {
   position: absolute;
   left: var(--mt-browser-menu-x, 8px);
   top: var(--mt-browser-menu-y, 32px);
   z-index: 10;
-  min-width: 10em;
+  min-width: 11em;
   margin: 0;
   padding: 4px 0;
   list-style: none;
@@ -884,24 +883,128 @@ mt-inspector[data-busy="true"] * {
   font-size: 13px;
 }
 
-.mt-browser-methodmenu[hidden],
+.mt-browser-menu[hidden],
 .mt-browser-references[hidden],
 .mt-browser-references-note[hidden],
-.mt-browser-references .mt-button[hidden] {
+.mt-browser-references .mt-button[hidden],
+.mt-browser-dialog-list[hidden] {
   display: none;
 }
 
-.mt-browser-methodmenu-item {
+.mt-browser-menu-item {
   padding: 3px 14px;
   cursor: default;
   white-space: nowrap;
 }
 
-.mt-browser-methodmenu-item:hover,
-.mt-browser-methodmenu-item:focus {
+.mt-browser-menu-item:hover,
+.mt-browser-menu-item:focus {
   background: var(--mt-accent);
   color: var(--mt-accent-fg);
   outline: none;
+}
+
+.mt-browser-menu-item[aria-disabled="true"] {
+  color: var(--mt-muted);
+  opacity: 0.6;
+}
+
+.mt-browser-menu-item[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--mt-muted);
+}
+
+.mt-browser-menu-item[aria-disabled="true"]:focus {
+  background: transparent;
+  color: var(--mt-muted);
+  outline: 1px dashed var(--mt-focus);
+  outline-offset: -1px;
+}
+
+.mt-browser-menu-separator {
+  margin: 4px 0;
+  border-top: 1px solid var(--mt-border);
+}
+
+/* The classes' hierarchy (slice WS-E10.1): a class indented under its superclass by its depth
+   (--mt-browser-depth, set per item), a superclass of another package greyed and not selectable;
+   an empty protocol this tab keeps is set in italics. */
+.mt-list-item[aria-disabled="true"] {
+  color: var(--mt-muted);
+  opacity: 0.65;
+}
+
+.mt-list-item[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.mt-list-item[data-empty="true"] .mt-list-label {
+  font-style: italic;
+}
+
+/* Find class… and New protocol… (slice WS-E10.1): a modal dialog in the page. */
+.mt-browser-dialog {
+  width: min(34em, calc(100vw - 48px));
+  padding: 14px 16px 12px;
+  border: 1px solid var(--mt-border);
+  border-radius: 6px;
+  background: var(--mt-pane);
+  color: var(--mt-fg);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.25);
+}
+
+.mt-browser-dialog::backdrop {
+  background: rgb(0 0 0 / 0.25);
+}
+
+.mt-browser-dialog-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.mt-browser-dialog-hint {
+  margin: 0 0 10px;
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-browser-dialog-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: 13px var(--mt-mono);
+}
+
+.mt-browser-dialog-list {
+  flex: none;
+  max-height: 18em;
+  margin-top: 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-pane);
+}
+
+.mt-browser-dialog-status {
+  min-height: 1.4em;
+  margin: 8px 0 4px;
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-browser-dialog-bar {
+  justify-content: flex-end;
+  padding: 4px 0 0;
+  border-bottom: 0;
+}
+
+/* A pane menu's ▾ button: narrow enough that the protocols' head holds its title, the side switch
+   and the button on one line in a four-column window of 1200 pixels. */
+.mt-browser-menu-button {
+  padding: 1px 6px;
 }
 
 /* The list stays above the source pane while its methods are browsed, about eight rows high. */

@@ -17,7 +17,9 @@ its doit, the page's wording it mirrors, and the flags --cancel and --workers of
 renderings with the flag and without, its synthetic answers and the page's wording of the line;
 and since slice WS-N1.2 (ADR-024 C.2, item 3) the browser it drives on Windows — Edge, else Chrome,
 MT_BROWSER naming another — and its profile removed; and since slice WS-K12 (ADR-028 O.4 item 8)
-the console problems it reports, a failed resource named by its path, the token redacted. The browser itself is not started here. Runs from the repository root as
+the console problems it reports, a failed resource named by its path, the token redacted; and since
+slice WS-E10.1 the pane menus' mirrors (which entry applies to a selection, the classes' hierarchy,
+the empty protocols merged into the list) and the --menus leg. The browser itself is not started here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
 ``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
@@ -481,19 +483,123 @@ class ReferencesMirrorTest(unittest.TestCase):
                      "const what = operation === 'code.senders' ? 'Senders' : 'Implementors';",
                      "const count = shown >= total ? `${total} method${total === 1 ? '' : 's'}` : `${shown} of ${total} methods`;",
                      f"const REFERENCES_PAGE = {bc.REFERENCES_PAGE};",
-                     "const REFERENCE_ENTRIES = [['Implementors', 'code.implementors'], ['Senders', 'code.senders']];",
-                     f"this.#button('{bc.METHOD_MENU}',",
+                     "selectors: [['Implementors', 'implementors'], ['Senders', 'senders'], null, ['New method…', 'newMethod'], ['Remove method…', 'removeMethod']],",
+                     f"selectors: '{bc.METHOD_MENU}' }};",
                      "menu.setAttribute('role', 'menu');",
                      "item.setAttribute('role', 'menuitem');",
-                     "this.#tools.methodMenu.setAttribute('aria-haspopup', 'menu');"):
+                     "button.setAttribute('aria-haspopup', 'menu');"):
             self.assertIn(line, BROWSER_JS)
         self.assertEqual(bc.REFERENCE_ENTRIES, ["Implementors", "Senders"])
+        self.assertEqual(bc.METHOD_ENTRIES, ["Implementors", "Senders", "New method…", "Remove method…"])
 
     def test_the_leg_saves_a_sender_from_a_block_and_a_second_implementor(self):
         caller = bc.edit_caller_source("7")
         self.assertTrue(caller.startswith("browserCaller7\n\t"))
         self.assertIn("collect: [ :each | self browserCheck7 ]", caller)
         self.assertEqual(bc.edit_class_side_source("7").split("\n")[0], "browserCheck7")
+
+
+class MenusMirrorTest(unittest.TestCase):
+    """The pane menus (slice WS-E10.1): which entry applies to a selection, the classes' hierarchy
+    and the empty protocols merged into the list (mt-browser.js's menuEnabled, classTree and
+    mergeEmptyProtocols, mirrored by browser_check.menu_enabled, class_tree and
+    merge_empty_protocols), the menus' entries and buttons checked against the page, the Class
+    references list's heading, the --menus leg offered and the classes and methods it makes."""
+
+    NONE = {"package": None, "klass": None, "classHash": None, "protocol": None, "selector": None, "readOnly": False}
+
+    def enabled(self, **state):
+        selection = dict(self.NONE, **state)
+        return {action: bc.menu_enabled(action, selection) for actions in bc.MENU_ACTIONS.values() for action in actions}
+
+    def test_without_a_selection_only_find_class_and_new_package_apply(self):
+        self.assertEqual({action for action, on in self.enabled().items() if on}, {"findClass", "newPackage"})
+
+    def test_a_package_allows_its_removal_export_and_a_new_class(self):
+        on = self.enabled(package="My-Package")
+        self.assertTrue(on["removePackage"] and on["exportPackage"] and on["newClass"])
+        self.assertFalse(on["classReferences"] or on["newProtocol"] or on["newMethod"])
+        unpackaged = self.enabled(package="(unpackaged)")
+        self.assertFalse(unpackaged["removePackage"] or unpackaged["newClass"])
+        self.assertTrue(unpackaged["exportPackage"])
+
+    def test_a_bound_class_allows_what_changes_it_and_a_retired_one_only_reading(self):
+        bound = self.enabled(package="P", klass="Foo")
+        self.assertTrue(all(bound[action] for action in ("classReferences", "newClass", "removeClass", "exportClass", "newProtocol", "newMethod")))
+        self.assertFalse(bound["removeProtocol"] or bound["implementors"] or bound["removeMethod"])
+        retired = self.enabled(package="P", klass="Foo", classHash=42, protocol="accessing", selector="x")
+        self.assertFalse(any(retired[action] for action in ("classReferences", "removeClass", "exportClass", "newProtocol", "removeProtocol",
+                                                            "newMethod", "removeMethod")))
+        self.assertTrue(retired["implementors"] and retired["senders"])
+
+    def test_a_protocol_and_a_method_allow_their_removal_unless_read_only(self):
+        on = self.enabled(package="P", klass="Foo", protocol="accessing", selector="x")
+        self.assertTrue(on["removeProtocol"] and on["removeMethod"] and on["implementors"] and on["senders"])
+        derived = self.enabled(package="P", klass="Foo", protocol="class initialization", selector="initializeDeclaredBindings", readOnly=True)
+        self.assertFalse(derived["removeMethod"])
+        self.assertTrue(derived["implementors"] and derived["removeProtocol"])
+
+    def test_the_hierarchy_places_classes_under_their_superclasses(self):
+        entries = [{"name": "Alone", "superclass": "IdentityObject", "superclassPackage": "Kernel-Objects"},
+                   {"name": "Circle", "superclass": "Shape", "superclassPackage": "P"},
+                   {"name": "Root", "superclass": None, "superclassPackage": None},
+                   {"name": "Shape", "superclass": "IdentityObject", "superclassPackage": "Kernel-Objects"},
+                   {"name": "Shape", "superclass": "IdentityObject", "superclassPackage": "Kernel-Objects", "retired": True},
+                   {"name": "Square", "superclass": "Shape", "superclassPackage": "P"},
+                   {"name": "Value", "superclass": "ValueObject", "superclassPackage": "Kernel-Objects"}]
+        rows = [(row["name"], row["depth"], row["foreign"], row["package"]) for row in bc.class_tree(entries)]
+        self.assertEqual(rows, [("Root", 0, False, None), ("IdentityObject", 0, True, "Kernel-Objects"), ("Alone", 1, False, None),
+                                ("Shape", 1, False, None), ("Circle", 2, False, None), ("Square", 2, False, None),
+                                ("Shape", 1, False, None), ("ValueObject", 0, True, "Kernel-Objects"), ("Value", 1, False, None)])
+        self.assertTrue(bc.class_tree(entries)[6]["retired"])
+        self.assertEqual(bc.class_tree([]), [])
+
+    def test_empty_protocols_are_inserted_where_they_sort(self):
+        protocols = [{"name": "accessing", "selectors": ["x"]}, {"name": "printing", "selectors": ["printOn:"]}]
+        merged = bc.merge_empty_protocols(protocols, ["zeta", "drafts", "accessing", "Upper"])
+        self.assertEqual([entry["name"] for entry in merged], ["Upper", "accessing", "drafts", "printing", "zeta"])
+        self.assertEqual(merged[2], {"name": "drafts", "selectors": [], "empty": True})
+        self.assertEqual(merged[1], protocols[0])
+        self.assertEqual(bc.merge_empty_protocols(protocols, []), protocols)
+
+    def test_the_class_references_heading_names_the_class(self):
+        self.assertEqual(bc.references_heading("code.references", {"name": "Foo", "total": 2}, 2), "References to Foo  ·  2 methods")
+        self.assertEqual(bc.references_heading("code.references", {"name": "Foo", "total": 150}, 100),
+                         "References to Foo  ·  100 of 150 methods")
+
+    def test_the_mirror_follows_the_page(self):
+        for line in ("export function menuEnabled(action, state) {",
+                     "export function classTree(entries) {",
+                     "export function mergeEmptyProtocols(protocols, empty) {",
+                     "return `References to ${answer.name}  ·  ${count}`;",
+                     "const at = merged.findIndex((entry) => entry.name > name);",
+                     "if (parent !== null && parent !== entry.name && bound.has(parent)) {",
+                     "return boundClass && state.selector !== null && state.readOnly !== true;",
+                     "return boundClass && state.protocol !== null;",
+                     "const PROTOCOLS_KEY = 'manytalk.browser.protocols';",
+                     "sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ ...selection, hierarchy }));"):
+            self.assertIn(line, BROWSER_JS)
+        buttons = re.search(r"const MENU_BUTTONS = \{(.*?)\};", BROWSER_JS).group(1)
+        self.assertEqual(dict(re.findall(r"(\w+): '([^']*)'", buttons)), bc.MENU_BUTTONS)
+        entries = re.search(r"const MENU_ENTRIES = \{(.*?)\n\};", BROWSER_JS, re.DOTALL).group(1)
+        for pane in bc.MENU_ENTRIES:
+            listed = re.search(pane + r": \[(.*?)\],?\n", entries + "\n", re.DOTALL).group(1)
+            pairs = re.findall(r"\['([^']*)', '([^']*)'\]", listed)
+            self.assertEqual([label for label, _ in pairs], bc.MENU_ENTRIES[pane])
+            self.assertEqual([action for _, action in pairs], bc.MENU_ACTIONS[pane])
+
+    def test_the_leg_is_offered_and_makes_classes_of_its_own(self):
+        import browser_legs
+        source = (Path(__file__).resolve().parents[1] / "browser_check.py").read_text(encoding="utf-8")
+        self.assertIn("--menus", browser_legs.offered_flags(source))
+        self.assertEqual(browser_legs.section_key("--menus"), "menus")
+        names = bc.menus_class_names("7")
+        self.assertEqual(names, {"shape": "BrowserMenuShape7", "circle": "BrowserMenuCircle7", "alone": "BrowserMenuAlone7"})
+        self.assertIn("#superclass : #BrowserMenuShape7,", bc.menus_header(names["circle"], names["shape"], "BrowserMenus7"))
+        methods = bc.menus_methods(names)
+        self.assertEqual([(klass, protocol) for klass, _, protocol in methods],
+                         [(names["circle"], "geometry"), (names["circle"], "geometry"), (names["alone"], "access")])
+        self.assertIn("collect: [ :each | BrowserMenuShape7 ]", methods[2][1])
 
 
 STYLE_CSS = (Path(__file__).resolve().parents[2] / "web" / "style.css").read_text(encoding="utf-8")
