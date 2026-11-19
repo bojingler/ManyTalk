@@ -278,19 +278,21 @@ InspectorPrimitivesTest >> testHeapReportsTheCeilingTheThresholdTheTouchedWordsA
 { #category : #tests }
 InspectorPrimitivesTest >> testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange [
 	"Slice WS-E10.2 (ADR-032 B, D.4 and ADR-034 B.1 as amended; section 31): the copy threads set
-	to two answer the count they replaced, heap reports two in force with V0's rule off, and the
-	next collection is offered two at most; the start's count set back brings the start's V0 back.
+	to two — three where the session started with two — answer the count they replaced, heap
+	reports it in force with V0's rule off, and the next collection is offered it at most; the
+	start's count set back brings the start's V0 back.
 	Under the reference executor with a Level 0 form the set is refused, the count staying one. The
 	compaction setting set to always answers the one it replaced, compactions reports always, and a
 	requested collection compacts; the setting is set back. Anything but an Integer from 1 to 4096,
 	or one of the three Symbols, is InvalidArgument, before any change. A session started under
 	never, or in the oracle's builds, leaves the setting or the count unchanged."
-	| start inForce setting |
+	| start inForce setting count |
 	self should: [ RuntimeDiagnostics copyThreads: 0 ] raise: InvalidArgument.
 	self should: [ RuntimeDiagnostics copyThreads: 'two' ] raise: InvalidArgument.
 	self should: [ RuntimeDiagnostics compactionSetting: #sometimes ] raise: InvalidArgument.
 	self should: [ RuntimeDiagnostics compactionSetting: 'always' ] raise: InvalidArgument.
 	start := RuntimeDiagnostics copyThreads at: 1.
+	count := start = 2 ifTrue: [ 3 ] ifFalse: [ 2 ].
 	inForce := RuntimeDiagnostics heap at: 8.
 	((RuntimeDiagnostics workers at: 1) = #reference and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ])
 		ifTrue: [
@@ -298,11 +300,11 @@ InspectorPrimitivesTest >> testTheCollectorSettingsChangeAtRunTimeAndRefuseBefor
 			self assert: inForce equals: (RuntimeDiagnostics heap at: 8) ]
 		ifFalse: [
 			inForce > 0 ifTrue: [
-				[	self assert: inForce equals: (RuntimeDiagnostics copyThreads: 2).
-					self assert: 2 equals: (RuntimeDiagnostics heap at: 8).
+				[	self assert: inForce equals: (RuntimeDiagnostics copyThreads: count).
+					self assert: count equals: (RuntimeDiagnostics heap at: 8).
 					self assert: 0 equals: (RuntimeDiagnostics heap at: 9).
 					RuntimeDiagnostics collectGarbage.
-					self assert: (RuntimeDiagnostics copyThreads at: 8) <= 2 ]
+					self assert: (RuntimeDiagnostics copyThreads at: 8) <= count ]
 						ensure: [ RuntimeDiagnostics copyThreads: start ].
 				self assert: start equals: (RuntimeDiagnostics heap at: 8).
 				self assert: (RuntimeDiagnostics copyThreads at: 2) equals: (RuntimeDiagnostics heap at: 9) ] ].
