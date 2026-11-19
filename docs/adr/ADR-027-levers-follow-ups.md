@@ -4,20 +4,20 @@ Status: Accepted (2026-11-07) as built, with the departures in its slices' notes
 round's levers one kept — the heap's access path for Windows alone, with D62's switch
 `--zeroed-semispaces` for Windows alone and off by default —, thin and fat LTO not; ManyTalk 0.2.2
 released on 2026-11-07, verified by the release gate over 1000 seeds on the release machine and,
-from a `git clone`, on the owner's Windows machine; fat LTO for the Windows build alone recorded for
-a later round ("Verification at the release" at the end). Proposed on 2026-11-06, written in a
-design round after ManyTalk 0.2.1's release by the owner's decision D68, documents only; its five
-questions (H) decided as recommended (D69, 2026-11-06). Date: 2026-11-06. Spec: §34.4 (each cost
-measured separately), §29 (one heap, its collector), §28.4 (weak references); ADR-026 (A.1, B.1,
-B.2, C, D, the decisions D62 to D67, its slices' notes and "Verification at the release"), WS-N3.1's
-notes on its branch, ADR-024 (Context item 7, B.6, D.4), ADR-021 E.4 (c), ADR-007, ADR-025 H.3;
-roadmap decisions D39, D45, D55, D61 to D68.
+from a `git clone`, on the administrator's Windows machine; fat LTO for the Windows build alone
+recorded for a later round ("Verification at the release" at the end). Proposed on 2026-11-06,
+written in a design round after ManyTalk 0.2.1's release by the administrator's decision D68,
+documents only; its five questions (H) decided as recommended (D69, 2026-11-06). Date: 2026-11-06.
+Spec: §34.4 (each cost measured separately), §29 (one heap, its collector), §28.4 (weak references);
+ADR-026 (A.1, B.1, B.2, C, D, the decisions D62 to D67, its slices' notes and "Verification at the
+release"), WS-N3.1's notes on its branch, ADR-024 (Context item 7, B.6, D.4), ADR-021 E.4 (c),
+ADR-007, ADR-025 H.3; roadmap decisions D39, D45, D55, D61 to D68.
 
 ## Context
 
-**The owner's words** (2026-11-06, after 0.2.1's release; D68): "Please also clean up the Mac. I
-assume Windows is no longer needed. Please state otherwise. Then continue with the follow-ups."
-The follow-ups are the list that closes ADR-026's "Verification at the release":
+**The administrator's words** (2026-11-06, after 0.2.1's release; D68): "Please also clean up the
+Mac. I assume Windows is no longer needed. Please state otherwise. Then continue with the
+follow-ups." The follow-ups are the list that closes ADR-026's "Verification at the release":
 
 | group | what the record left | where |
 |---|---|---|
@@ -25,14 +25,14 @@ The follow-ups are the list that closes ADR-026's "Verification at the release":
 | thin LTO | the release build read by execution time alone, the build's price recorded | D64 item 3; ADR-021 E.4 (c) |
 | the kit | the scaling's even split in `plan`; the scaling bench repeating nothing; B.2's check missing the candidate's one-unit pair; `keep` without a family for a candidate; the step budget ending `WeakReferencesTest` in `gc_costs --only soak`; the inline loop's gap, 5 % in 0.2.0's session, closed in 0.2.1's | ADR-026's notes of P4.3 (findings 1 to 4), P4.4 (finding 6), P4.5 (findings 2 and 5) |
 
-**What the record measured.** On the owner's Windows machine B.1 (d) ran `interp`'s loops at 0.80
-to 0.95 of the base's time under the reference executor (`garbage` 0.46) and the reference suite at
-0.910 / 0.898, the collector's pause per MB live at 0.34 to 0.44, and missed `zeroed-semispaces` on
-83 of 143 rows; under the switch its `interp` mean read 1.047 / 1.034 of V4's (P4.3's finding 5,
-P4.4's finding 2). On the release machine (d)'s rule (ii) read false on two rows (the reference
-suite 1.015 / 1.000, σ 0.013; the empty transaction inside 1.060 / 1.028, σ 0.037), (c)'s on 63
-(D65), because both reshaped the accessors every platform compiles (P4.4's finding 1). All of it
-was measured on K (1ce847dd), at sixteen codegen units.
+**What the record measured.** On the administrator's Windows machine B.1 (d) ran `interp`'s loops at
+0.80 to 0.95 of the base's time under the reference executor (`garbage` 0.46) and the reference
+suite at 0.910 / 0.898, the collector's pause per MB live at 0.34 to 0.44, and missed
+`zeroed-semispaces` on 83 of 143 rows; under the switch its `interp` mean read 1.047 / 1.034 of V4's
+(P4.3's finding 5, P4.4's finding 2). On the release machine (d)'s rule (ii) read false on two rows
+(the reference suite 1.015 / 1.000, σ 0.013; the empty transaction inside 1.060 / 1.028, σ 0.037),
+(c)'s on 63 (D65), because both reshaped the accessors every platform compiles (P4.4's finding 1).
+All of it was measured on K (1ce847dd), at sixteen codegen units.
 
 **Found while reading** (main d1927981; each checked in the code or the record):
 
@@ -81,17 +81,17 @@ range; kept when (i) the threshold holds at both layouts on one machine it ships
 ρ₁ lies above 1 + σ on its target or guard rows on every machine it ships to, (iii) its price holds
 —, with three changes:
 
-- *A lever confined to Windows* ships to the owner's Windows machine alone, and on the release
-  machine (ii) is replaced by a proof that its code did not change there (B.1, C.7): the release
-  `manytalk` built from the lever's branch has main's code digest and hot offsets. Should the proof
-  fail, the lever is not Windows-only: the leak is removed, or (ii) is measured there as WS-P4.2
-  measured the heap (question 4 (iv)).
-- *The two levers of the owner's Windows machine are read over one factorial session* (D.3): the
-  base, the heap's form, thin LTO and both together. Each lever's rules read its own pair over the
-  base; where the other lever is kept, they read the pair of both over the other's as well, since
-  that is what ships. The guard rows run on all four pairs, so the candidate's guard rows are read
-  in the same session whatever the verdicts, and a guard row above 1 + σ names its lever there (D63
-  item 1's "measured apart" is in the session).
+- *A lever confined to Windows* ships to the administrator's Windows machine alone, and on the
+  release machine (ii) is replaced by a proof that its code did not change there (B.1, C.7): the
+  release `manytalk` built from the lever's branch has main's code digest and hot offsets. Should
+  the proof fail, the lever is not Windows-only: the leak is removed, or (ii) is measured there as
+  WS-P4.2 measured the heap (question 4 (iv)).
+- *The two levers of the administrator's Windows machine are read over one factorial session* (D.3):
+  the base, the heap's form, thin LTO and both together. Each lever's rules read its own pair over
+  the base; where the other lever is kept, they read the pair of both over the other's as well,
+  since that is what ships. The guard rows run on all four pairs, so the candidate's guard rows are
+  read in the same session whatever the verdicts, and a guard row above 1 + σ names its lever there
+  (D63 item 1's "measured apart" is in the session).
 - *Prices that D64 retired* (twice the build time, the 80 % share) are recorded, not checked.
 
 The guard rows are ADR-026 A.1's: `platform_costs --only interp` under the reference executor and
@@ -102,8 +102,8 @@ on one worker, the reference suite and the suite at the machine's default worker
 
 | lever (slice) | ships to | target rows | threshold | price |
 |---|---|---|---|---|
-| the heap's path for Windows alone (WS-N4.1) | the owner's Windows machine; the release machine by the proof | ADR-026 A.2's heap rows: `interp` under both executors, the reference suite, `gc_costs --only heap` on 1 and 15 workers, `platform_costs --only commit`, D59's rows but the rollback of 10 001 entries | the reference suite or `interp`'s geometric mean at most 0.98 of the base's at both layouts (D62 item 4: against the base; question 4 (i)) | the commit charge of `run --eval '3 + 4'` and the suites' peaks within 10 % of the base's; the remainder against `zeroed-semispaces` recorded, not checked (D62 item 4) |
-| D62's switch (WS-N4.1) | the owner's Windows machine | none of its own: the heap's `interp` (reference executor), the reference suite and the charge under the switch, as data | none: the owner's addition (D62), off by default | the default path's rows unchanged (read through the candidate); its 4 GiB stated |
+| the heap's path for Windows alone (WS-N4.1) | the administrator's Windows machine; the release machine by the proof | ADR-026 A.2's heap rows: `interp` under both executors, the reference suite, `gc_costs --only heap` on 1 and 15 workers, `platform_costs --only commit`, D59's rows but the rollback of 10 001 entries | the reference suite or `interp`'s geometric mean at most 0.98 of the base's at both layouts (D62 item 4: against the base; question 4 (i)) | the commit charge of `run --eval '3 + 4'` and the suites' peaks within 10 % of the base's; the remainder against `zeroed-semispaces` recorded, not checked (D62 item 4) |
+| D62's switch (WS-N4.1) | the administrator's Windows machine | none of its own: the heap's `interp` (reference executor), the reference suite and the charge under the switch, as data | none: the administrator's addition (D62), off by default | the default path's rows unchanged (read through the candidate); its 4 GiB stated |
 | thin LTO (WS-P5.1's lever branch) | both machines | `interp` under both executors, the reference suite, the suite at the default worker count, `family_costs --only scaling` on 1 and 15 workers (D39's checks' operations) | `interp`'s geometric mean or a suite at most 0.98 at both layouts on one machine (ADR-021 E.4 a's 2 %; question 4 (ii)) | none checked (D64): the clean build, the binary's size and the gates' build steps recorded on both machines |
 
 **A.3 Options.** (a) ADR-026 A.1 unchanged: the Windows form measured on the release machine's
@@ -130,7 +130,7 @@ and only under the condition today's Windows `mod words` compiles under,
   instructions; the accessors keep their text through a type that is today's `&Space` off the arm.
 - (iii) **(d) duplicated**: Windows copies of the accessors, the fill and the copier beside
   today's, each under its condition: no shared text at all, but two texts of every accessor to keep
-  in step, the Windows copy run only on the owner's machine.
+  in step, the Windows copy run only on the administrator's machine.
 - (iv) **(d) as built**, shared code reshaped on every platform: refused by D65 (its (ii) false on
   the release machine) and D68 ("the release machine's heap code unchanged").
 
@@ -201,7 +201,7 @@ dependency; `mt-heap` and the CLI hold no Windows `unsafe`.
 `mt-platform`'s `a_reservation_carves_after_committing_and_lends_its_carved_words` and
 `a_reservation_is_carved_by_eight_threads_at_once`; on every platform the copy past
 `copy_bound` (a test: it builds into no binary); the negative control — the copier's borrow after
-each carve removed, the copy's test panics —; on the owner's machine `mt-heap`'s and
+each carve removed, the copy's test panics —; on the administrator's machine `mt-heap`'s and
 `mt-platform`'s tests, both suites under both executors with and without the switch,
 `MANYTALK_GC_STRESS=7` per package and `Conformance-LevelZero` at 97 under `--level0` (data).
 
@@ -212,9 +212,9 @@ each carve removed, the copy's test panics —; on the owner's machine `mt-heap`
 one codegen unit and the timer touch no heap file but change what the numbers will be, so P4.3's
 readings are history and P5.3 measures anew.
 
-*Amended 2026-11-12 (ADR-032 A.2, A.4, E.9, F item 4; slice WS-R1P.2; the owner's decision D94):*
-the reservation arm's collector is the parallel copy (`mt_heap::gc_par`), the stopped workers and
-the heap's copy threads in one stop, as on every other platform; the serial copier is the tests'
+*Amended 2026-11-12 (ADR-032 A.2, A.4, E.9, F item 4; slice WS-R1P.2; the administrator's decision
+D94):* the reservation arm's collector is the parallel copy (`mt_heap::gc_par`), the stopped workers
+and the heap's copy threads in one stop, as on every other platform; the serial copier is the tests'
 oracle alone. "The copier after each copy chunk" above becomes a view per copying thread: each
 keeps its own view of the to-space and takes it again whenever an index it is about to use lies
 past it — after its own carves, after taking words of an attempt label's chunk another thread
@@ -231,10 +231,10 @@ whose chunk the threads share; a carve past it commits on demand, as before
 (`Reservation::carve`, which several threads may call at once). Off the arm a view is the space
 and every new call is nothing. *Tests*: `mt-heap`'s copy against the oracle (`copy_tests`,
 `tests/properties.rs`'s `at_every_count`) compiles and runs on the arm too, at 1, 4, 8 and 15
-threads and at the counts the test knob `MT_COPY_COUNTS` lists (63 and 127 on the owner's
+threads and at the counts the test knob `MT_COPY_COUNTS` lists (63 and 127 on the administrator's
 machine), and the copy past `copy_bound` at the heap's default count on every platform.
-*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* those
-tests passed there at 1, 4, 8, 15, 63 and 127 threads, and with `Job::cover` made a no-op the
+*Verified 2026-11-13 on the administrator's Windows machine (slice WS-R1P.2; ADR-032's notes):*
+those tests passed there at 1, 4, 8, 15, 63 and 127 threads, and with `Job::cover` made a no-op the
 copy past `copy_bound` panicked at the view's bound (the negative control). `SharedHeap` keeps
 its declared order on the arm (`repr(C)`): the reservation's `Space`, 56 bytes against 32, had
 moved `active` and `threshold` past an AArch64 acquire load's offset (ADR-032 A.1).
@@ -249,8 +249,8 @@ not for `build` and `inspect` (N3.1's reasons) —, off by default: 0.2.1's beha
 grammar and help alone, so that on macOS it is an unknown option (exit 2) and the Mac's binary stays
 main's (Found 7); (b) D62's record, the option accepted on macOS without effect, so that a script
 runs on both — at the price of a Mac binary whose run-time crates move, which the proof can no
-longer pass and A.1 (ii) must then measure. *Recommended: (a)*: the owner asked for "a CLI switch
-for the Windows VM", and D68 for the release machine unchanged.
+longer pass and A.1 (ii) must then measure. *Recommended: (a)*: the administrator asked for "a CLI
+switch for the Windows VM", and D68 for the release machine unchanged.
 
 *Its path.* The switch's commits come first, on WS-N1.3's path, and the form's on top: either can
 merge without the other. Alone on N1.3's path (D66's second option) the switch adds no arm — the
@@ -263,12 +263,12 @@ whether it ships alone should the form not be kept.
 section 3 state, with N3.1's paragraph made Windows-only. *Tests*: Windows-only — a heap made with
 the switch carves from plain words and commits nothing ahead, allocates, collects, saves and loads
 as without it; the option parses before and after the four commands and `build` refuses it; on the
-owner's machine the commit charge with and without it (data).
+administrator's machine the commit charge with and without it (data).
 
-*Amended 2026-11-12 (ADR-032 E.8, E.9; slice WS-R1P.3; the owner's decision D94, the review's
-M6 and N3):* since the heap's reservation follows its ceiling — each semispace reserving the
-ceiling, a quarter of physical memory by default, 64 GiB of semispaces on the owner's Windows
-machine —, the switch keeps **today's 2 GiB a semispace** (`max_words` 2²⁸, the session's
+*Amended 2026-11-12 (ADR-032 E.8, E.9; slice WS-R1P.3; the administrator's decision D94, the
+review's M6 and N3):* since the heap's reservation follows its ceiling — each semispace reserving
+the ceiling, a quarter of physical memory by default, 64 GiB of semispaces on the administrator's
+Windows machine —, the switch keeps **today's 2 GiB a semispace** (`max_words` 2²⁸, the session's
 `ZEROED_CEILING_WORDS`): its ceiling is at most 2 GiB, a threshold of at most 1 GiB, the default
 quarter clamped to it, and `--heap-limit` above 2G with it is a usage error, as is `--heap-fixed`
 above 1G (its reservation twice it; the slice's review, m3). Its price stays this
@@ -303,8 +303,8 @@ profile of the archive's own (`[profile.dist]`): the gates and the benches as to
 alone LTO'd, so the shipped build is neither measured nor tested — rejected, as ADR-026 B.2 kept
 the benches on the shipped profile. *Recommended: (a)*, with `optimised` given `lto = false` in so
 many words (D64 item 2: development's optimised commands build for build time). Fat LTO is named,
-not measured: a smoke reading of it as data (P5.1), its pair in the holds only on the owner's word
-(question 5).
+not measured: a smoke reading of it as data (P5.1), its pair in the holds only on the
+administrator's word (question 5).
 
 *The layouts*: L1 is the reseeded build (`-C metadata=placement-N`, C.1 of ADR-026), with B.2's
 check at every one-unit build (C.3): where the seed leaves `step::<Plain>` in place, L1 is `fn-32`.
@@ -321,8 +321,8 @@ to be verified there. *Files*: `Cargo.toml`'s two profile lines, ADR-021 E.4 (c)
 **C.1 `plan`'s split** (P4.3's finding 1, P4.2's finding 1). A split command's records come before
 its parent's share: from its own set, then from any set of the records, and only then from
 `SPLIT_FROM`, whose shares become each machine's measured ones — the scaling's one-worker half
-0.57 on the owner's Windows machine (85.9 s against 64.9) and 0.555 on the release machine (76.4
-against 61.2), `interp`'s executors from P4.2's one-executor invocations (65 to 78 s). *Test*:
+0.57 on the administrator's Windows machine (85.9 s against 64.9) and 0.555 on the release machine
+(76.4 against 61.2), `interp`'s executors from P4.2's one-executor invocations (65 to 78 s). *Test*:
 fixtures modelled on those records — a split command run in a sibling set is projected from it; a
 parent alone gets the measured share, C03's commands within 5 % of its 50.0 minutes.
 
@@ -380,15 +380,15 @@ offsets and the images, printing the files' SHA-256s beside them; exit 1 on a di
 the four. *Test*: small Mach-O fixtures differing in a data section (passes) and in `__text`
 (fails).
 
-**C.8 The round's sets** in the driver: `lever-p5` (D.3, the owner's Windows machine) and
+**C.8 The round's sets** in the driver: `lever-p5` (D.3, the administrator's Windows machine) and
 `lever-lto` (the release machine), from A.2's rows; `plan` and `keep` over both.
 
 ### D. The protocol
 
 **D.1 The commits.** K′ is main with WS-P5.1 merged: its `manytalk` main's byte for byte
-(`--expect-default` the release machine's `096a6a30…`, WS-P4.5's L0; on the owner's Windows machine
-the code sections' digest P5.1's smoke reads). Every measured build is a merge onto K′, so it
-carries the kit (P4.1's finding 2): `measure/heap` (WS-N4.1), `measure/lto` (the lever branch),
+(`--expect-default` the release machine's `096a6a30…`, WS-P4.5's L0; on the administrator's Windows
+machine the code sections' digest P5.1's smoke reads). Every measured build is a merge onto K′, so
+it carries the kit (P4.1's finding 2): `measure/heap` (WS-N4.1), `measure/lto` (the lever branch),
 `measure/heap+lto`, `measure/switch` (N4.1's switch commits alone); `zeroed` is K′ with the feature
 `zeroed-semispaces`.
 
@@ -397,37 +397,37 @@ for 0.2.1's candidate), B.2's check at every build (C.3).
 
 **D.3 The sessions.**
 
-- *The owner's Windows machine, `lever-p5`*: base, heap, lto and heap+lto at L0 and L1 on every
-  target and guard row — five rounds; three for the scaling rows, the collector's heap rows, the
-  clean build and the longest benches (ADR-026's notes of P4.1, departure 13) —; `zeroed`, heap
+- *The administrator's Windows machine, `lever-p5`*: base, heap, lto and heap+lto at L0 and L1 on
+  every target and guard row — five rounds; three for the scaling rows, the collector's heap rows,
+  the clean build and the longest benches (ADR-026's notes of P4.1, departure 13) —; `zeroed`, heap
   under the switch and the switch alone on `interp` under the reference executor, the reference
   suite and the charge, as data. One session: the candidate is in it whatever the verdicts.
 - *The release machine, `lever-lto`*: base and lto at L0 and L1, the targets at five rounds, the
   guard rows at three (D63 item 2), the clean build at L0; `diag.inline-gap` (C.6) in one hold;
   C.7's proof of the heap's branch as a build-only part outside the holds.
-- *Quiet, holds, records*: as ADR-026 C.3 — D55's limits (1 % on the owner's Windows machine, 5 %
-  on the release machine) with WS-P4.2's start rule of 60 s, the settle and the floor before each
-  part, a run at the limit repeated once and kept marked; each hold at most 60 minutes, projected
-  at most 48 by `plan`, one at a time per machine in the integrator's windows, started detached on
-  the owner's Windows machine with ProBalance's state read before it; D.7's line a run, the records
-  outside the repository; C.3's band watch.
+- *Quiet, holds, records*: as ADR-026 C.3 — D55's limits (1 % on the administrator's Windows
+  machine, 5 % on the release machine) with WS-P4.2's start rule of 60 s, the settle and the floor
+  before each part, a run at the limit repeated once and kept marked; each hold at most 60 minutes,
+  projected at most 48 by `plan`, one at a time per machine in the integrator's windows, started
+  detached on the administrator's Windows machine with ProBalance's state read before it; D.7's line
+  a run, the records outside the repository; C.3's band watch.
 - *Results*: `RESULTS.md` sections "The levers' follow-ups (ADR-027): the release machine", "…:
-  the owner's Windows machine" and "…: the verdicts", whose headings do not name the baseline;
-  the slices' notes are this record's.
+  the administrator's Windows machine" and "…: the verdicts", whose headings do not name the
+  baseline; the slices' notes are this record's.
 
 **D.4 The budget** (projected from P4.1's per-command costs; `plan` fixes it from P5.1's smoke):
 
 | machine | holds | what |
 |---|---:|---|
-| the owner's Windows machine | about 10, some 8 hours of the lock, one window | four pairs on the guard rows and both levers' targets, the heap's rows on three pairs, the data configurations on three rows. Beside them, as data: N4.1's tests (about 2 hours) and P5.1's smoke (about 3); with a release the gate from a `git clone` (about 5 hours) and the archive at the tag |
+| the administrator's Windows machine | about 10, some 8 hours of the lock, one window | four pairs on the guard rows and both levers' targets, the heap's rows on three pairs, the data configurations on three rows. Beside them, as data: N4.1's tests (about 2 hours) and P5.1's smoke (about 3); with a release the gate from a `git clone` (about 5 hours) and the archive at the tag |
 | the release machine | about 3, some 2.5 hours | `lever-lto` and the gap's command; the proof by builds alone; with a release 4 more (the baseline over two layouts, as WS-P4.5's), D.4's run if the profile changed and the gate (about 3.2 hours) |
-| the owner's Linux machine | none | nothing of the round ships there |
+| the administrator's Linux machine | none | nothing of the round ships there |
 
 *Why so few*: the heap's form is shown on the release machine by its code, not by holds; the
 factorial shares one base pair across both levers and holds the candidate, which in ADR-026's
 round took a second window of four holds; the data configurations run on three rows, not on the
 heap's whole set; no cache, timer or segment heap remains to measure. ADR-026's levers took 21
-holds on the owner's Windows machine and 10 on the release machine.
+holds on the administrator's Windows machine and 10 on the release machine.
 
 ### E. The release
 
@@ -436,11 +436,12 @@ holds on the owner's Windows machine and 10 on the release machine.
 §34.4 baseline re-taken on the candidate with its reshuffle beside every row (ADR-026 C.2) —
 `tools/baseline_check.py` refuses a baseline older than any code change, a Windows-only one
 included —; D.4's run if the profile changed; the release gate over 1000 seeds on the release
-machine and, from a `git clone`, on the owner's Windows machine; the owner's acceptance; the tag
-and both archives, replacing 0.2.1's (D45). (b) **The kept levers wait on main** for the next
-release, main's baseline reading "re-measure" until then. With no lever kept, the kit's fixes ship
-nothing and no release follows. *Recommended: (a)*: the Windows heap reaches the people who run
-0.2.1 there only through a release, thin LTO's gain both platforms, and the gates are 0.2.1's.
+machine and, from a `git clone`, on the administrator's Windows machine; the administrator's
+acceptance; the tag and both archives, replacing 0.2.1's (D45). (b) **The kept levers wait on main**
+for the next release, main's baseline reading "re-measure" until then. With no lever kept, the kit's
+fixes ship nothing and no release follows. *Recommended: (a)*: the Windows heap reaches the people
+who run 0.2.1 there only through a release, thin LTO's gain both platforms, and the gates are
+0.2.1's.
 
 ### F. The documents and amendments
 
@@ -472,36 +473,37 @@ measurements WS-P's; the version WS-H's.
 
 | slice | size | files | machines | after |
 |---|---|---|---|---|
-| WS-P5.1, the kit and the LTO lever | M | C.1 to C.8 (`tools/platform_study.py` and its tests, `benches/family_costs.rs`, `benches/gc_costs.rs`, `benches/support/`, a test in `crates/mt-conformance/tests/`); the branches `lever-lto-thin` and `lever-lto-fat` (one profile line each, `optimised`'s `lto = false`); its notes; rows for `docs/development.md` and `CONTRIBUTING.md` to the integrator | the release machine (smoke, C.1's seed, fat's data); the owner's Windows machine (smoke, data) | this record merged, its defaults applying |
-| WS-N4.1, the heap for Windows alone and the switch | L | B.1's and B.2's files; ADR-024 B.6's, ADR-007's and ADR-011's notes; getting-started's paragraph | the Mac (C.7's proof); the owner's Windows machine for its tests (data) | this record merged; C.7 from P5.1's branch |
+| WS-P5.1, the kit and the LTO lever | M | C.1 to C.8 (`tools/platform_study.py` and its tests, `benches/family_costs.rs`, `benches/gc_costs.rs`, `benches/support/`, a test in `crates/mt-conformance/tests/`); the branches `lever-lto-thin` and `lever-lto-fat` (one profile line each, `optimised`'s `lto = false`); its notes; rows for `docs/development.md` and `CONTRIBUTING.md` to the integrator | the release machine (smoke, C.1's seed, fat's data); the administrator's Windows machine (smoke, data) | this record merged, its defaults applying |
+| WS-N4.1, the heap for Windows alone and the switch | L | B.1's and B.2's files; ADR-024 B.6's, ADR-007's and ADR-011's notes; getting-started's paragraph | the Mac (C.7's proof); the administrator's Windows machine for its tests (data) | this record merged; C.7 from P5.1's branch |
 | WS-P5.2, the release machine | M | its `RESULTS.md` section; its notes | the release machine, about 3 holds | P5.1 merged; N4.1's branch ready (the proof) |
-| WS-P5.3, the owner's Windows machine | L | its `RESULTS.md` section; its notes | the owner's Windows machine, about 10 holds in one window | P5.1 merged; N4.1's branch and the lever branch ready |
+| WS-P5.3, the administrator's Windows machine | L | its `RESULTS.md` section; its notes | the administrator's Windows machine, about 10 holds in one window | P5.1 merged; N4.1's branch and the lever branch ready |
 | WS-P5.4, the verdicts | S | `RESULTS.md`'s verdicts; its notes; the kept profile lines with ADR-021 E.4 (c)'s note; ADR-026's pointer; the kept levers' sentences (WS-H's files, commits of their own) | the Mac, documents only | P5.2, P5.3 |
 | WS-P5.5, the baseline on the candidate (E (a)) | M | `RESULTS.md`'s "ManyTalk 0.2.2: the §34.4 baseline (release candidate …)"; its notes | the release machine, about 4 holds | the kept levers merged, the candidate cut |
 | WS-H4.1, the version (E (a)) | S | `Cargo.toml`'s version, `scripts/release-gate.sh`'s `release_version` (WS-D's file, a commit of its own), the CHANGELOG's cut, the archives' names | the Mac | P5.4 |
 
-**G.3 The order.** P5.1 and N4.1 start together once the owner has decided H; P5.2 and P5.3 run
-side by side, each machine's holds one at a time; P5.4 states the verdicts; the integrator merges
-the kept levers with their documents; with E (a) the candidate, P5.5, D.4's run, H4.1, both
-release gates, the owner's acceptance and the tag. A finding that needs code goes to the
+**G.3 The order.** P5.1 and N4.1 start together once the administrator has decided H; P5.2 and P5.3
+run side by side, each machine's holds one at a time; P5.4 states the verdicts; the integrator
+merges the kept levers with their documents; with E (a) the candidate, P5.5, D.4's run, H4.1, both
+release gates, the administrator's acceptance and the tag. A finding that needs code goes to the
 integrator.
 
-### H. The owner's questions (defaults apply until decided)
+### H. The administrator's questions (defaults apply until decided)
 
 1. **The release** (E). (a) ManyTalk 0.2.2 at the round's end should a lever be kept, with the
    baseline re-taken on the candidate, D.4's run if the profile changed and both release gates; no
    release when none is kept; (b) the kept levers wait on main. *Default and recommendation: (a).*
-2. **The machines** (D.4). (i) The owner's Windows machine **is needed again**: for N4.1's tests and
-   P5.1's smoke as data (about 5 hours), then about 10 holds of at most 60 minutes in one window
-   (some 8 hours of the lock) once both branches are ready, the background as D57 left it; with E
-   (a) the release gate (about 5 hours) and the archive at the tag, a second visit. Not before the
-   owner has decided these questions; nothing of it is needed for this design. (ii) The owner's
-   Linux machine: not needed. *Default and recommendation*: (i) as stated; (ii) none.
+2. **The machines** (D.4). (i) The administrator's Windows machine **is needed again**: for N4.1's
+   tests and P5.1's smoke as data (about 5 hours), then about 10 holds of at most 60 minutes in one
+   window (some 8 hours of the lock) once both branches are ready, the background as D57 left it;
+   with E (a) the release gate (about 5 hours) and the archive at the tag, a second visit. Not
+   before the administrator has decided these questions; nothing of it is needed for this design.
+   (ii) The administrator's Linux machine: not needed. *Default and recommendation*: (i) as stated;
+   (ii) none.
 3. **The switch** (B.2). (i) Its form: (a) every item under `cfg(windows)`, off by default, macOS
    refusing the option as unknown; (b) accepted on macOS without effect, as D62's record had it,
    the release machine then measured (A.1 (ii)). (ii) Should the form not be kept: the switch ships
    alone on WS-N1.3's path, or not at all. *Default and recommendation*: (i) (a); (ii) it ships
-   alone — the owner asked for it whatever the path (D62), and it costs the default nothing.
+   alone — the administrator asked for it whatever the path (D62), and it costs the default nothing.
 4. **The keep rules that are judgements** (A). (i) The heap's form against the base: 2 % on the
    reference suite or `interp`'s mean at both layouts, or any gain below 1 − σ; (ii) thin LTO: 2 %
    on `interp`'s mean or a suite at both layouts on one machine, or any gain below 1 − σ (D64:
@@ -510,19 +512,20 @@ integrator.
    kept. *Default and recommendation*: (i) and (ii) 2 %, a gain under it not worth a release's
    gates; (iii) 10 %; (iv) measured.
 5. **Fat LTO** (B.3). (a) Named, its smoke reading as data; (b) measured beside thin, a pair more
-   in every LTO command (about two holds more on the owner's Windows machine, one on the release
-   machine). *Default and recommendation: (a)*: thin LTO imports what fat would inline across the
-   crates, and the record has no reading of either at one unit.
+   in every LTO command (about two holds more on the administrator's Windows machine, one on the
+   release machine). *Default and recommendation: (a)*: thin LTO imports what fat would inline
+   across the crates, and the record has no reading of either at one unit.
 
-The choices left to the owner's taste stand as proposed: the slices' numbers, the sets' and the
-commands' names, the sections' headings.
+The choices left to the administrator's taste stand as proposed: the slices' numbers, the sets' and
+the commands' names, the sections' headings.
 
 ### I. What the round does not do
 
 No segment heap and no method cache (not kept, ADR-026 P4.4), no stack band and no study of it
 (D60), `x86-64-v3` beyond B.7's recipe, no JIT, no Linux as a shipped platform, no change to any
-machine's configuration (D55; the owner: "please ask before changing any configurations"), D39's
-criteria unchanged. No host name, alias, account, share or absolute path in anything committed.
+machine's configuration (D55; the administrator: "please ask before changing any configurations"),
+D39's criteria unchanged. No host name, alias, account, share or absolute path in anything
+committed.
 
 ## Consequences
 
@@ -535,7 +538,8 @@ criteria unchanged. No host name, alias, account, share or absolute path in anyt
 - The kit projects split commands by their own records, repeats the scaling's runs, checks every
   one-unit build's layout, judges a candidate, proves a Windows-only change, and its soak counts
   every test.
-- The owner's Windows machine is needed for one window of holds and, with a release, one gate.
+- The administrator's Windows machine is needed for one window of holds and, with a release, one
+  gate.
 
 ## Alternatives
 
@@ -543,8 +547,8 @@ criteria unchanged. No host name, alias, account, share or absolute path in anyt
 - *Windows copies of the accessors* (B.1 (iii)): two texts to keep in step.
 - *The release machine measured for a Windows-only lever* (A.3 (a)): holds that read the layout.
 - *A profile for the archive alone* (B.3 (c)): what ships would be neither measured nor tested.
-- *Two sessions on the owner's Windows machine*, the levers first and the candidate after: a second
-  window for rows the factorial reads in the first.
+- *Two sessions on the administrator's Windows machine*, the levers first and the candidate after: a
+  second window for rows the factorial reads in the first.
 
 ## Amendments to earlier ADRs
 
@@ -555,60 +559,61 @@ ADR-021 (E.4 (c)), ADR-007 (the note on `mt-platform`), ADR-011 (A.2's note of 2
 
 The five questions are H's, decided by D69 below; nothing else is left open.
 
-## Owner decisions (D69, 2026-11-06)
+## The administrator's decisions (D69, 2026-11-06)
 
-The owner, on H's five questions: "All as recommended". So:
+The administrator, on H's five questions: "All as recommended". So:
 
 1. **The release**: (a), ManyTalk 0.2.2 at the round's end should a lever be kept — the baseline
    re-taken on the candidate with its reshuffle beside every row, ADR-024 D.4's run if the release
    profile changed, the release gate over 1000 seeds on the release machine and, from a `git
-   clone`, on the owner's Windows machine —; no release when none is kept (E).
-2. **The machines**: (i) the owner's Windows machine as asked — WS-N4.1's tests and WS-P5.1's smoke
-   as data, then about ten holds of at most 60 minutes in one window, their timings measurements,
-   and with a release the gate and the archive at the tag, a second visit; (ii) the owner's Linux
-   machine not needed (D.4).
+   clone`, on the administrator's Windows machine —; no release when none is kept (E).
+2. **The machines**: (i) the administrator's Windows machine as asked — WS-N4.1's tests and
+   WS-P5.1's smoke as data, then about ten holds of at most 60 minutes in one window, their timings
+   measurements, and with a release the gate and the archive at the tag, a second visit; (ii) the
+   administrator's Linux machine not needed (D.4).
 3. **The switch**: (i) (a), every item under `cfg(windows)`, off by default, macOS refusing the
    option as unknown, so that the Mac's binary stays main's; (ii) should the heap's form not be
    kept, the switch ships alone on WS-N1.3's path (B.2).
 4. **The keep rules**: (i) the heap's form at 2 % on the reference suite or `interp`'s geometric
-   mean at both layouts on the owner's Windows machine; (ii) thin LTO at 2 % on `interp`'s mean or a
-   suite at both layouts on one machine it ships to; (iii) the commit charge within 10 % of the
-   base's; (iv) should C.7's proof fail and the leak stay, the form measured on the release machine
-   by A.1 (ii), about three holds (A).
+   mean at both layouts on the administrator's Windows machine; (ii) thin LTO at 2 % on `interp`'s
+   mean or a suite at both layouts on one machine it ships to; (iii) the commit charge within 10 %
+   of the base's; (iv) should C.7's proof fail and the leak stay, the form measured on the release
+   machine by A.1 (ii), about three holds (A).
 5. **Fat LTO**: (a), named, its smoke reading as data (B.3).
 
-## Owner decisions (D70, 2026-11-06)
+## The administrator's decisions (D70, 2026-11-06)
 
 WS-P5.1's smoke runs (data, one round a configuration) read fat LTO ahead of thin on both machines:
-on the owner's Windows machine `interp`'s geometric mean at 0.752 / 0.747 of the base's time against
-thin's 0.834 / 0.815, its clean build 1.67 times the base's against thin's 1.09; on the release
-machine 0.946 / 0.945 against thin's 0.987 / 0.952. The integrator asked whether to measure fat LTO
-beside thin, D69's question 5 having left it named. The owner: "Measure fat beside thin". So:
+on the administrator's Windows machine `interp`'s geometric mean at 0.752 / 0.747 of the base's time
+against thin's 0.834 / 0.815, its clean build 1.67 times the base's against thin's 1.09; on the
+release machine 0.946 / 0.945 against thin's 0.987 / 0.952. The integrator asked whether to measure
+fat LTO beside thin, D69's question 5 having left it named. The administrator: "Measure fat beside
+thin". So:
 
 1. `lto = "fat"` is a lever pair of its own beside thin in both sets (`lever-lto` on the release
-   machine, `lever-p5` on the owner's Windows machine, where the heap's form with fat LTO runs
-   beside its form with thin, so that whichever LTO is kept is read with the heap in the same
+   machine, `lever-p5` on the administrator's Windows machine, where the heap's form with fat LTO
+   runs beside its form with thin, so that whichever LTO is kept is read with the heap in the same
    session, A.1).
 2. Of thin and fat, the one kept is the better by A.2's LTO row (2 % on `interp`'s mean or a suite
    at both layouts on one machine it ships to); should both pass, the faster at both layouts. The
    build's time, the binary's size and the gates' build steps are recorded, not checked (D64).
 3. D69 item 5 is replaced; the budget (D.4) grows by the fat pairs, `plan`'s count WS-P5.1 reports.
 
-## Owner decisions (D71, 2026-11-06)
+## The administrator's decisions (D71, 2026-11-06)
 
 With fat LTO's pairs (D70) and the long commands split so that no hold passes 48 projected minutes,
-`plan` put `lever-p5` at 24 holds (921 minutes) on the owner's Windows machine and `lever-lto` at 6
-(244 minutes) on the release machine, about twice D69's budget there. The integrator put three
-variants to the owner: E5, 15 holds (about 9.8 hours) and 5 on the release machine (about 3.3
-hours); B′, 19 holds (about 11.7 hours), the guard rows alone at three rounds; and A, as built. The
-owner: "E5: 15 holds, ~9.8 h". So:
+`plan` put `lever-p5` at 24 holds (921 minutes) on the administrator's Windows machine and
+`lever-lto` at 6 (244 minutes) on the release machine, about twice D69's budget there. The
+integrator put three variants to the administrator: E5, 15 holds (about 9.8 hours) and 5 on the
+release machine (about 3.3 hours); B′, 19 holds (about 11.7 hours), the guard rows alone at three
+rounds; and A, as built. The administrator: "E5: 15 holds, ~9.8 h". So:
 
-1. On the owner's Windows machine (`lever-p5`): A.1's guard commands at three rounds (D63 item 2's
-   form), `interp`, the suites and `tx_costs` whole commands again; the heap's own target rows —
-   `gc_costs --only heap`, `platform_costs --only commit`, D59's scheduling and layers rows — over
-   the thin group alone, so that the heap's form with fat LTO is read on the guard rows only; D59's
-   rows at three rounds; the data configurations (`zeroed`, `switch`, `heap+switch`) at L0 alone: 15
-   holds, about 588 minutes, none above 48 projected.
+1. On the administrator's Windows machine (`lever-p5`): A.1's guard commands at three rounds (D63
+   item 2's form), `interp`, the suites and `tx_costs` whole commands again; the heap's own target
+   rows — `gc_costs --only heap`, `platform_costs --only commit`, D59's scheduling and layers rows —
+   over the thin group alone, so that the heap's form with fat LTO is read on the guard rows only;
+   D59's rows at three rounds; the data configurations (`zeroed`, `switch`, `heap+switch`) at L0
+   alone: 15 holds, about 588 minutes, none above 48 projected.
 2. On the release machine (`lever-lto`): the guard rows at three rounds: 5 holds, about 199 minutes.
 3. The levers' target rows keep five rounds; the rules (A.1, A.2, D69 item 4, D70) are unchanged.
 
@@ -619,12 +624,12 @@ measuring only: each part a commit of its own with its tests — C.7's `same-cod
 to the integrator for WS-N4.1 at about 13:56), C.1's split (8e395dde), C.3's one-unit check
 (6456fc80), C.4's families with C.8's sets (5bbe4a8a, a2d53897), the benches' C.2, C.5 and C.6
 (7e21c5b1), `keep`'s reading of a table between doits' lines (d132a824), and after the smoke
-runs, by the integrator's ruling and the owner's decision D70, the scaling a body a command and
-fat LTO's pairs in both sets (55aedfa2), `lever-p5`'s long commands in parts (c4c5843b) and the
-sets as the owner's decision D71 has them (1613f268) — and the lever branches `lever-lto-thin`
-(d35594d6) and `lever-lto-fat` (0f569fa9), one commit each from 59fdbe2d. Nothing ships: the
-release `manytalk` built from the slice's tree is main's byte for byte. Every timing below is
-data, never a measurement: the slice's runs were smoke runs and diagnostics, without holds.
+runs, by the integrator's ruling and the administrator's decision D70, the scaling a body a command
+and fat LTO's pairs in both sets (55aedfa2), `lever-p5`'s long commands in parts (c4c5843b) and the
+sets as the administrator's decision D71 has them (1613f268) — and the lever branches
+`lever-lto-thin` (d35594d6) and `lever-lto-fat` (0f569fa9), one commit each from 59fdbe2d. Nothing
+ships: the release `manytalk` built from the slice's tree is main's byte for byte. Every timing
+below is data, never a measurement: the slice's runs were smoke runs and diagnostics, without holds.
 
 **What landed, by part.**
 - *C.7 `same-code`* (`tools/platform_study.py same-code --build base=COMMIT --build lever=COMMIT
@@ -642,8 +647,8 @@ data, never a measurement: the slice's runs were smoke runs and diagnostics, wit
   `step::<Plain>` at 0x10009a1bc (page offset 8 636), the image `d9f88bba…`; 36 s for both builds.
 - *C.1 `plan`'s split*: a command's own records first — of its own set, then of any set the
   records hold — and only then its machine's measured share of the command it was split from
-  (`SPLIT_SHARES`, `split_source`: on the owner's Windows machine the scaling's one-worker half
-  0.597 and its 15-worker half 0.451 of P4.1's smoke's `G.family_costs`, `interp`'s executors
+  (`SPLIT_SHARES`, `split_source`: on the administrator's Windows machine the scaling's one-worker
+  half 0.597 and its 15-worker half 0.451 of P4.1's smoke's `G.family_costs`, `interp`'s executors
   0.595 and 0.593; on the release machine 0.608 and 0.487, `interp` 0.699 on one worker and 0.766
   under the reference executor; the even split elsewhere), the share taking the bench's part and
   each half paying the driver's readings and settle whole (departure 1). Re-projected from
@@ -690,7 +695,7 @@ data, never a measurement: the slice's runs were smoke runs and diagnostics, wit
   them —, the counts and the clock after them where read (before, the line came only with counts
   or a clock). Tested: the line's format and the sizes of a command with a set and a removed
   variable.
-- *C.8 the sets*: `lever-p5` (the owner's Windows machine) — the base, `heap`, `lto` and
+- *C.8 the sets*: `lever-p5` (the administrator's Windows machine) — the base, `heap`, `lto` and
   `candidate` (both levers) at L0 and L1 on every target and guard row (A.1's guard rows, the
   heap's `heap.gc_costs`, `heap.commit`, `heap.d59-sched` and `heap.d59-layers`), five rounds and
   three for the scaling rows, the collector's heap rows and the longest bench; the commit charge
@@ -705,8 +710,8 @@ data, never a measurement: the slice's runs were smoke runs and diagnostics, wit
   of 10 µs bodies through `manytalk run --workers 15`, `family_costs`' `g5` text character for
   character, on the tag v0.2.0's tree and the base's, three rounds), which a hold runs only where
   `--build v0.2.0=v0.2.0` names that tree (`Study.optional`, `without_unnamed`; departure 6).
-- *After the smoke runs* (the integrator's ruling of about 17:30 and the owner's decision D70 of
-  17:12, fat LTO measured beside thin): `family_costs`' scaling takes `--bodies 1,10,100`
+- *After the smoke runs* (the integrator's ruling of about 17:30 and the administrator's decision
+  D70 of 17:12, fat LTO measured beside thin): `family_costs`' scaling takes `--bodies 1,10,100`
   (`support::wants_body`) and A.1's scaling guard rows are one command a worker count and body
   (`G.family_costs-1-10us`, `scaling_rows`), each projected where it has no records of its own by
   its body's measured share of its worker count's command (0.27 to 0.42, `SPLIT_SHARES`), a chain
@@ -716,16 +721,17 @@ data, never a measurement: the slice's runs were smoke runs and diagnostics, wit
   under the family `lto` and prints them side by side (`lto_forms`: each one's (i) and `interp`'s
   mean, and fat over thin). Twelve builds on every row of `lever-p5` took 24 holds in 921 projected
   minutes (15.4 hours, with its long commands split to fit a hold: c4c5843b), about twice D69's
-  approval, and the owner chose among the integrator's projected variants (D71, 17:40): **the sets
-  as built at the slice's end** (1613f268) — `lever-p5` A.1's guard commands whole at three rounds
-  over all six pairs, the heap's own target rows (`heap.gc_costs`, `heap.commit`, D59's sched rows,
-  its futures demo a command of its own, and its layers, D59's at three) over the thin group alone
-  (the base, the heap, thin LTO and their combination; heap with fat LTO read on the guard rows),
-  the commit charge and the clean build as A.2's prices, and the data configurations at L0 alone;
-  `lever-lto` A.1's guard commands at three rounds. Commands of one `together` key go into one
-  hold (the inline gap's two programs alternate), and `keep` reads a data configuration at L0 over
-  the base and its reference (`data_l0`: the heap under the switch over the heap, the switch alone
-  over zeroed). A test projects D71's holds from the smoke runs' records, reduced to a fixture.
+  approval, and the administrator chose among the integrator's projected variants (D71, 17:40):
+  **the sets as built at the slice's end** (1613f268) — `lever-p5` A.1's guard commands whole at
+  three rounds over all six pairs, the heap's own target rows (`heap.gc_costs`, `heap.commit`, D59's
+  sched rows, its futures demo a command of its own, and its layers, D59's at three) over the thin
+  group alone (the base, the heap, thin LTO and their combination; heap with fat LTO read on the
+  guard rows), the commit charge and the clean build as A.2's prices, and the data configurations at
+  L0 alone; `lever-lto` A.1's guard commands at three rounds. Commands of one `together` key go into
+  one hold (the inline gap's two programs alternate), and `keep` reads a data configuration at L0
+  over the base and its reference (`data_l0`: the heap under the switch over the heap, the switch
+  alone over zeroed). A test projects D71's holds from the smoke runs' records, reduced to a
+  fixture.
 - *B.3's lever branches*: `lever-lto-thin` — `[profile.release] lto = "thin"` and
   `[profile.optimised] lto = false` — and `lever-lto-fat` — `lto = "fat"`, the same `optimised`
   line —, one commit each from 59fdbe2d.
@@ -733,7 +739,7 @@ data, never a measurement: the slice's runs were smoke runs and diagnostics, wit
 **Verification** (the brief's, and B.3's and C's "to be verified").
 - *The default build is main's*: the release `manytalk` built from the slice's tree is main's
   byte for byte on the release machine (`096a6a305cb31cab…`, WS-P4.5's L0; `same-code` and every
-  smoke part's `--expect-default`), and on the owner's Windows machine its code sections are
+  smoke part's `--expect-default`), and on the administrator's Windows machine its code sections are
   main's (`a914afa36ec1d799…`: `same-code` there, 26 766 symbols and the hot offsets the same),
   where the files differ (`80bf57f3…` against `cf4b8217…`, which `same-code` prints and does not
   check: a PE file carries more than its code); every image built from the slice's trees and the
@@ -780,10 +786,10 @@ data, never a measurement: the slice's runs were smoke runs and diagnostics, wit
   gives each test alone; every test fits a run of its own. The fix is the bench's (C.5 above).
 - *C.1's seed on K′* (the slice's tree, `platform_study.py seed`): 1 on both machines — on the
   release machine `-C metadata=placement-1` moves `step::<Plain>` from page offset 8 636 to 5 772
-  in its 16 KiB page (`send_at::<Plain>` kept at 2 880), on the owner's Windows machine from 736 to
-  1 344 in its 4 KiB page.
+  in its 16 KiB page (`send_at::<Plain>` kept at 2 880), on the administrator's Windows machine from
+  736 to 1 344 in its 4 KiB page.
 - *B.2's check at every one-unit build* (C.3) in the smoke runs' preparation: the seed moved
-  `step::<Plain>` in every one-unit build's L1 but one — on the owner's Windows machine the
+  `step::<Plain>` in every one-unit build's L1 but one — on the administrator's Windows machine the
   zeroed-semispaces build's (2 736 at L0 and reseeded), whose L1 was so its `fn-32` (1 632): the
   first build of the kit to need B.2's fallback.
 
@@ -803,58 +809,58 @@ the builds of departure 10).
   inline loop 844 ms and the driver's doit's 884, on v0.2.0's tree 997 and 1 008 (the bench's doit
   starts with a command line of 972 bytes, the driver's of 840; the doit is the bench's,
   `015c12ac26fe3073`, its `- doit:` label).
-- *The owner's Windows machine*, `lever-p5` (2026-11-06 14:49 to 17:07, one job started detached
-  through WMI on the integrator's go, a `Wait-Process` waiter; the preparation's two no-op parts,
-  14:25 to 14:45, built and checked its sixteen trees): 130 runs, the hold's short clock probe and
-  129 commands, every one exit 0; the default build's check held (`a914afa3…`), every image main's,
-  every `manytalk.exe` through its own commit's `tools/pe_imports.py --check`. Read by `keep`, one
-  round a configuration: thin LTO's `interp` mean 0.834 / 0.815 (σ 0.014), the reference suite 0.876
-  / 0.872 and the suite on 63 workers 0.875 / 0.883, its clean build 1.09 times the base's (29.4 s),
-  its binary 5 280 768 bytes against 5 085 696 (its code sections 4 379 648 against 4 163 584), and
-  over the heap's pair (A.1's factorial) 0.970 / 0.969; the heap's stand-in, WS-N4.1's 29798942,
-  slower than the base — `interp`'s mean 1.281 / 1.256, every loop 1.20 to 1.67 but `garbage` 0.48,
-  the reference suite 1.43 / 1.44 —, its commit charge the base's (finding 8); the candidate 1.24 /
-  1.22. As data: zeroed-semispaces `interp` 0.702 / 0.733 and the reference suite 0.743 / 0.795 of
-  the base's; the switch alone (on WS-N1.3's path, under the switch) 0.886 / 0.881 and 0.918 /
-  0.920, 1.26 / 1.20 of zeroed's; the heap under the switch 0.99 / 1.00 of the heap's; every
-  switched configuration's commit charge 4 209 MB against the base's 118.
+- *The administrator's Windows machine*, `lever-p5` (2026-11-06 14:49 to 17:07, one job started
+  detached through WMI on the integrator's go, a `Wait-Process` waiter; the preparation's two no-op
+  parts, 14:25 to 14:45, built and checked its sixteen trees): 130 runs, the hold's short clock
+  probe and 129 commands, every one exit 0; the default build's check held (`a914afa3…`), every
+  image main's, every `manytalk.exe` through its own commit's `tools/pe_imports.py --check`. Read by
+  `keep`, one round a configuration: thin LTO's `interp` mean 0.834 / 0.815 (σ 0.014), the reference
+  suite 0.876 / 0.872 and the suite on 63 workers 0.875 / 0.883, its clean build 1.09 times the
+  base's (29.4 s), its binary 5 280 768 bytes against 5 085 696 (its code sections 4 379 648 against
+  4 163 584), and over the heap's pair (A.1's factorial) 0.970 / 0.969; the heap's stand-in,
+  WS-N4.1's 29798942, slower than the base — `interp`'s mean 1.281 / 1.256, every loop 1.20 to 1.67
+  but `garbage` 0.48, the reference suite 1.43 / 1.44 —, its commit charge the base's (finding 8);
+  the candidate 1.24 / 1.22. As data: zeroed-semispaces `interp` 0.702 / 0.733 and the reference
+  suite 0.743 / 0.795 of the base's; the switch alone (on WS-N1.3's path, under the switch) 0.886 /
+  0.881 and 0.918 / 0.920, 1.26 / 1.20 of zeroed's; the heap under the switch 0.99 / 1.00 of the
+  heap's; every switched configuration's commit charge 4 209 MB against the base's 118.
 
 **Fat LTO's one smoke reading** (D69 question 5 (a), data): on the release machine its `interp`
 mean 0.946 / 0.945 of the base's (σ 0.001 over one run a configuration), its clean build 1.76
 times the base's, its binary 4 615 696 bytes (0.912 of the base's; its code sections 3 198 468
-bytes); on the owner's Windows machine its `interp` mean 0.752 / 0.747 (σ 0.014), its clean
+bytes); on the administrator's Windows machine its `interp` mean 0.752 / 0.747 (σ 0.014), its clean
 build 1.67 times the base's, its binary 5 117 440 bytes (1.006 of the base's; its code sections
 4 296 192 bytes).
 
 **The holds** (`plan SET --from` the smoke's records `--repeats-from` the machine's earlier holds:
-WS-P4.2's on the release machine, WS-P4.3's on the owner's Windows machine; at most 48 projected
-minutes each; a part's fixed cost from a no-op part on the release machine, 23.6 s, and the
-smoke's own on the owner's Windows machine, 72.9 s with the hold's short clock probe; the sets as
-D71 has them — their configurations without records of their own costed as their command's other
-configurations):
+WS-P4.2's on the release machine, WS-P4.3's on the administrator's Windows machine; at most 48
+projected minutes each; a part's fixed cost from a no-op part on the release machine, 23.6 s, and
+the smoke's own on the administrator's Windows machine, 72.9 s with the hold's short clock probe;
+the sets as D71 has them — their configurations without records of their own costed as their
+command's other configurations):
 
 | machine | set | holds: `--only` groups (projected minutes) | minutes |
 |---|---|---|---:|
 | the release machine (WS-P5.2) | `lever-lto` (5) | `G.interp-reference,G.interp-1,lto.build` (45.1); `G.suite-reference,G.suite-15-default` (27.0); `G.tx_costs,G.family_costs-1-1us,G.family_costs-15-1us` (46.2); `G.family_costs-1-10us,G.family_costs-1-100us,diag.inline-gap.bench,diag.inline-gap.doit` (45.7; `--build v0.2.0=v0.2.0`); `G.family_costs-15-10us,G.family_costs-15-100us` (34.8) | 198.8 |
-| the owner's Windows machine (WS-P5.3) | `lever-p5` (15) | `G.interp-reference` (37.2); `G.interp-1` (37.0); `G.suite-reference` (35.1); `G.suite-63-default,heap.d59-layers` (47.6); `G.tx_costs,heap.charge` (47.1); `G.family_costs-1-1us,heap.d59-sched-loops-publication` (45.0); `G.family_costs-1-10us` (45.9); `G.family_costs-1-100us` (44.6); `G.family_costs-15-1us` (28.9); `G.family_costs-15-10us` (39.5); `G.family_costs-15-100us` (38.1); `heap.gc_costs` (29.3); `heap.commit,data.interp-reference` (44.4); `heap.d59-sched-demo,lto.build` (47.9); `data.suite-reference` (20.6) | 588.2 |
+| the administrator's Windows machine (WS-P5.3) | `lever-p5` (15) | `G.interp-reference` (37.2); `G.interp-1` (37.0); `G.suite-reference` (35.1); `G.suite-63-default,heap.d59-layers` (47.6); `G.tx_costs,heap.charge` (47.1); `G.family_costs-1-1us,heap.d59-sched-loops-publication` (45.0); `G.family_costs-1-10us` (45.9); `G.family_costs-1-100us` (44.6); `G.family_costs-15-1us` (28.9); `G.family_costs-15-10us` (39.5); `G.family_costs-15-100us` (38.1); `heap.gc_costs` (29.3); `heap.commit,data.interp-reference` (44.4); `heap.d59-sched-demo,lto.build` (47.9); `data.suite-reference` (20.6) | 588.2 |
 
 No earlier hold bracketed the scaling, so `plan` costs its repeats at zero; at `platform_costs`'
 share of each machine's earlier holds they cost more. Against D.4's budget (about 3 holds, 2.5
 hours, and about 10, 8 hours) the difference is C.2's brackets (a reading of about 2 s a scaling
-run) and D70's fat pairs (twelve builds on the owner's Windows machine, six on the release
-machine). The variants the owner chose from, projected by the same model on the owner's Windows
-machine (holds, minutes, the largest hold): (A) the sets after D70, 24, 921.2, 47.9; (B) the guard
-rows at three, 20, 759.0; (B′) B with `interp`, the suites and `tx_costs` whole again, 19, 702.6;
-(C′) B′ with the heap's own rows over the thin group, 16, 615.1; (D′) C′ with D59's rows at three,
-16, 607.0; (E5) D′ with the data configurations at L0 alone, 15, 588.2, D71's; cuts that give up
-what a rule needs — the data rows dropped (14, 561.5), the scaling on one worker dropped (13,
-500.5), fat's pairs off `tx_costs` and the scaling (12, 526.7) — not proposed. The release
-machine: 6 holds in 244.0 minutes after D70, 5 in 198.8 under B, D71's.
+run) and D70's fat pairs (twelve builds on the administrator's Windows machine, six on the release
+machine). The variants the administrator chose from, projected by the same model on the
+administrator's Windows machine (holds, minutes, the largest hold): (A) the sets after D70, 24,
+921.2, 47.9; (B) the guard rows at three, 20, 759.0; (B′) B with `interp`, the suites and `tx_costs`
+whole again, 19, 702.6; (C′) B′ with the heap's own rows over the thin group, 16, 615.1; (D′) C′
+with D59's rows at three, 16, 607.0; (E5) D′ with the data configurations at L0 alone, 15, 588.2,
+D71's; cuts that give up what a rule needs — the data rows dropped (14, 561.5), the scaling on one
+worker dropped (13, 500.5), fat's pairs off `tx_costs` and the scaling (12, 526.7) — not proposed.
+The release machine: 6 holds in 244.0 minutes after D70, 5 in 198.8 under B, D71's.
 
 **What WS-P5.2 and WS-P5.3 need.**
 - *The commits*: K′ (main with this slice merged) the base pair; `measure/lto` (`lever-lto-thin`
-  merged onto K′), `measure/lto-fat` (`lever-lto-fat` onto K′), on the owner's Windows machine
-  `measure/heap` (WS-N4.1's form onto K′, once its slowdown is found: finding 8), and the
+  merged onto K′), `measure/lto-fat` (`lever-lto-fat` onto K′), on the administrator's Windows
+  machine `measure/heap` (WS-N4.1's form onto K′, once its slowdown is found: finding 8), and the
   combinations `measure/heap+lto` and `measure/heap+lto-fat`, `measure/switch` (its switch's
   commits alone). The seed is 1 on both machines.
 - *A hold on the release machine*: `python3 tools/platform_study.py run lever-lto --out DIR --lock
@@ -862,7 +868,7 @@ machine: 6 holds in 244.0 minutes after D70, 5 in 198.8 under B, D71's.
   --build lto=measure/lto --build lto-fat=measure/lto-fat [--build v0.2.0=v0.2.0] --only IDS`, the
   `v0.2.0` tree named in the hold that runs `diag.inline-gap`; a first `--only no-such-command
   --no-hold` part builds every tree.
-- *A hold on the owner's Windows machine*: `… run lever-p5 … --seed 1 --expect-default
+- *A hold on the administrator's Windows machine*: `… run lever-p5 … --seed 1 --expect-default
   a914afa36ec1d799 --build base=K′ --build heap=measure/heap --build lto=measure/lto --build
   candidate:heap+lto=measure/heap+lto --build lto-fat=measure/lto-fat --build
   candidate-fat:heap+lto-fat=measure/heap+lto-fat --build switch=measure/switch --only IDS`, the
@@ -873,12 +879,12 @@ machine: 6 holds in 244.0 minutes after D70, 5 in 198.8 under B, D71's.
 **Departures**, each the kit's choice or the integrator's ruling, recorded in the slice's progress
 file:
 1. *C.1's shares are a half's invocation over its parent's*, not the halves' split of their sum
-   (0.57 and 0.43 on the owner's Windows machine, 0.555 and 0.445 on the release machine, as C.1
-   gives them): shares that sum to one leave a parent's total as it was, and so P4.3's C03 at the
-   45.9 minutes the even split gave it; each half pays the bench's own start as well (its header's
-   settle, the image, its warm-ups), so the halves sum above their parent (85.9 + 64.9 s against
-   143.9). And a half pays the driver's readings before and after it and its settle whole, the
-   share taking the bench's part alone. With both C03's commands project at 48.1 minutes against
+   (0.57 and 0.43 on the administrator's Windows machine, 0.555 and 0.445 on the release machine, as
+   C.1 gives them): shares that sum to one leave a parent's total as it was, and so P4.3's C03 at
+   the 45.9 minutes the even split gave it; each half pays the bench's own start as well (its
+   header's settle, the image, its warm-ups), so the halves sum above their parent (85.9 + 64.9 s
+   against 143.9). And a half pays the driver's readings before and after it and its settle whole,
+   the share taking the bench's part alone. With both C03's commands project at 48.1 minutes against
    the 50.0 they ran, the test's 5 %; either alone leaves them outside it (47.3 and 47.8).
 2. *C.5's "unfinished tests" are every test of the class*: a class's run that ends at the budget
    answers nothing, so which of its tests had finished the bench cannot read without changing the
@@ -892,12 +898,13 @@ file:
 4. *The data configurations on rows of their own* (C.8, D.3's "on three rows"): `data.interp-
    reference` and `data.suite-reference`, the base and heap pairs beside the six data builds, at
    three rounds, and `heap.charge` under all fourteen configurations: with fourteen
-   configurations `G.interp-reference` at five rounds would take about 65 minutes on the owner's
-   Windows machine, past a hold, which `plan` cannot split within a command.
+   configurations `G.interp-reference` at five rounds would take about 65 minutes on the
+   administrator's Windows machine, past a hold, which `plan` cannot split within a command.
 5. *The release machine's scaling rows at their own three rounds* (D.3 reads "the targets at five
    rounds"): every invocation of the scaling is itself three runs' medians (G.5's method), and three
-   is the kit's rule for the scaling rows since P4.1 (departure 11) and D.3's for the owner's
-   Windows machine; the scaling's commands a body each (the integrator's ruling) keep it.
+   is the kit's rule for the scaling rows since P4.1 (departure 11) and D.3's for the
+   administrator's Windows machine; the scaling's commands a body each (the integrator's ruling)
+   keep it.
 6. *`diag.inline-gap` is two commands, `diag.inline-gap.bench` and `diag.inline-gap.doit`*, which
    `--only diag.inline-gap` selects together and the driver alternates as it does every
    configuration, the bench unbracketed (`--brackets off`) so that K′'s bench runs as v0.2.0's,
@@ -914,33 +921,33 @@ file:
    size moved shows where code did.
 10. *The sets' rounds and rows are D71's, not D.3's*: A.1's guard rows at three rounds on both
     machines (D.3: the targets at five), the heap's own target rows over the thin group alone on
-    the owner's Windows machine (heap with fat LTO read on the guard rows) and the data
-    configurations at L0 alone — the owner's choice of the integrator's variant E5 (above), every
-    hold at most 48 projected minutes with D70's twelve builds; D59's futures demo a command of its
-    own, since the heap's D59 sched rows over eight builds project at 48.1 minutes.
+    the administrator's Windows machine (heap with fat LTO read on the guard rows) and the data
+    configurations at L0 alone — the administrator's choice of the integrator's variant E5 (above),
+    every hold at most 48 projected minutes with D70's twelve builds; D59's futures demo a command
+    of its own, since the heap's D59 sched rows over eight builds project at 48.1 minutes.
 11. *The smoke runs' builds are throw-away merges onto the slice's branch* (refs
     `refs/p5.1-smoke/*`, removed at the end; ADR-026's notes of P4.1, departure 8): the base the
     slice's branch at a2d53897 (its default build main's), thin and fat LTO the lever branches
-    merged onto it, and on the owner's Windows machine, by the integrator's rulings during the
-    preparation, the heap WS-N4.1's 29798942 (its form, code-complete), the switch its 8efd643c (the
-    switch's commits alone) and the candidate the heap's merge with `lever-lto-thin` — stand-ins,
-    none of it a lever's measurement; the first preparation part built the trees of the stand-ins
-    the brief named before (`measure/n3.1-d`'s heap, WS-N4.1's earlier 012a3d48), unused.
+    merged onto it, and on the administrator's Windows machine, by the integrator's rulings during
+    the preparation, the heap WS-N4.1's 29798942 (its form, code-complete), the switch its 8efd643c
+    (the switch's commits alone) and the candidate the heap's merge with `lever-lto-thin` —
+    stand-ins, none of it a lever's measurement; the first preparation part built the trees of the
+    stand-ins the brief named before (`measure/n3.1-d`'s heap, WS-N4.1's earlier 012a3d48), unused.
 
 **Findings**, for the integrator:
 1. *Every doit's line broke `keep`'s reading of tables printed row by row* (C.6, found in the
    release machine's smoke and fixed, d132a824): `family_costs`' scaling prints its header first
    and its rows as they come, so the doits' lines fell between its rows, where `keep` ended the
    table — no scaling row was read. A `- doit:` line no longer ends a table's body. (Before C.6 the
-   lines came only with `--perf` or a run clock, on the owner's Linux machine.)
+   lines came only with `--perf` or a run clock, on the administrator's Linux machine.)
 2. *C.2's brackets nearly double the scaling's invocation*: every timed run adds a reading of about
-   2.3 s on the release machine (2.05 s on the owner's Windows machine) — 27 runs on one worker,
-   27 more on fifteen —, so an invocation of `G.family_costs-1` took 139 s in the release
+   2.3 s on the release machine (2.05 s on the administrator's Windows machine) — 27 runs on one
+   worker, 27 more on fifteen —, so an invocation of `G.family_costs-1` took 139 s in the release
    machine's smoke against 79 s in WS-P4.1's. No earlier hold repeated a scaling run, so `plan`
    reads its share of repeats as zero; at `platform_costs`' (0.47 on the release machine in
    WS-P4.2's holds) `lever-lto` after D70 took 274.1 projected minutes against 244.0. Over twelve
-   builds on the owner's Windows machine one command a worker count passed a hold (69 minutes on
-   one worker), which the scaling a body a command answers. The release gate's
+   builds on the administrator's Windows machine one command a worker count passed a hold (69
+   minutes on one worker), which the scaling a body a command answers. The release gate's
    step 5 reruns `family_costs --only scaling` and so lengthens too (`--brackets off` restores the
    earlier timing, the gate's choice to make).
 3. *The budget's end in the soak follows the wait's wall time* (C.5, Found 5): of three passes
@@ -956,7 +963,7 @@ file:
    `space.rs` (a throw-away commit) leaves the code sections, the 7 944 symbols, the hot offsets
    and the image as they were, `same-code` exit 0, while 329 bytes of the file differ — 26 in
    `__DATA_CONST,__const` (the panic locations' line numbers) and 303 outside the sections (the ad
-   hoc signature's page hashes). On the owner's Windows machine main's and the slice's
+   hoc signature's page hashes). On the administrator's Windows machine main's and the slice's
    `manytalk.exe` differ as files with equal code sections, as P4.1 found.
 5. *Thin LTO removes every call `committed_words` costs the shipped heap on Windows* (B.3 above),
    1 819 sites at one unit a crate: on Windows thin LTO and B.1 (c) overlap entirely on the calls,
@@ -965,11 +972,11 @@ file:
 6. *Fat LTO the smaller and the faster in the smoke*, data (D69 question 5 (a)): `interp`'s mean
    0.946 of the base's against thin LTO's 0.987 / 0.952 on the release machine, a binary 9 %
    smaller, its clean build 1.76 times the base's against thin's 1.07; one run a configuration.
-   Measuring its pair is the owner's word (question 5 (b)).
+   Measuring its pair is the administrator's word (question 5 (b)).
 7. *Thin LTO's code sections grow on both machines*, 2.5 % on the release machine and 5.2 % on the
-   owner's Windows machine (where its file grows 3.8 %, while it shrinks 0.4 % on the release
-   machine): LTO inlines across the crates — on Windows the 1 819 calls of `committed_words`, B.3
-   above — and drops the dead code of the bitcode it imports.
+   administrator's Windows machine (where its file grows 3.8 %, while it shrinks 0.4 % on the
+   release machine): LTO inlines across the crates — on Windows the 1 819 calls of
+   `committed_words`, B.3 above — and drops the dead code of the bitcode it imports.
 8. *WS-N4.1's heap form slower than the base on Windows* (the smoke's stand-in 29798942; data,
    one round a configuration; sent to the integrator at about 17:15): `interp`'s mean 1.281 /
    1.256 and the reference suite 1.43, at both layouts, with thin LTO too (the candidate 1.24 /
@@ -984,8 +991,8 @@ file:
 Slice WS-N4.1 built B.2's switch and B.1 (ii)'s access path on branch `ws-n4.1` from main 59fdbe2d
 (D69), the switch first, in commits that build and pass alone, so that either can merge without the
 other (D69 question 3 (ii)). The Mac served the code, the proof and the Windows target's assembly,
-the owner's Windows machine the tests and the commit charge — data, not measurements. Commits, each
-stream's files apart:
+the administrator's Windows machine the tests and the commit charge — data, not measurements.
+Commits, each stream's files apart:
 
 - the switch (B.2): `mt-heap` 27a1b5fc (WS-A's files), `mt-values` 37b459d2 (a test's literal),
   `mt-boot` ad1bf284, `manytalk` 646457e6 (`session.rs`, the measuring build `placement`), `cli.rs`
@@ -996,8 +1003,9 @@ stream's files apart:
 - a fix of the switch, after them (fixes are new commits once the commits were named, departure
   7): 12eafe2d, `load_configured`'s documentation without its link to a private item, which
   `scripts/check.sh`'s rustdoc for Windows refuses. Merged alone, the switch takes it too;
-- a fix of the path after WS-P5.1's smoke on the owner's Windows machine: 9f287e44, the accessors'
-  chain always inlined on the reservation's arm (finding 6, and the section after the findings).
+- a fix of the path after WS-P5.1's smoke on the administrator's Windows machine: 9f287e44, the
+  accessors' chain always inlined on the reservation's arm (finding 6, and the section after the
+  findings).
 
 **The switch as built** (B.2; D69 question 3 (a)). WS-N3.1's four commits ported onto WS-N1.3's
 path, every item under `cfg(windows)`, off by default: `HeapConfig::zeroed_semispaces`;
@@ -1093,10 +1101,10 @@ the store, and on the path is load/store pairs unrolled by four. An accessor
 loads of the reservation's bump pointer and base and one compare of the index, no call: the zeroed
 arm's count, as WS-N3.1 found for (d).
 
-**What ran on the owner's Windows machine** (data; a work directory of the slice's own, a clone of a
-bundle of the branch at 29798942, Rust 1.99.1 set for it, every command under a time limit, while
-WS-P5.1 prepared there; nothing of the slice runs there any more, and its work directory stays for
-the integrator to remove):
+**What ran on the administrator's Windows machine** (data; a work directory of the slice's own, a
+clone of a bundle of the branch at 29798942, Rust 1.99.1 set for it, every command under a time
+limit, while WS-P5.1 prepared there; nothing of the slice runs there any more, and its work
+directory stays for the integrator to remove):
 
 - `mt-heap`'s and `mt-platform`'s tests, the Windows-only ones among them: debug 42, 1 (and 1
   ignored), 35 and 9; the measuring build `placement` 43, 1, 35 and 10; `zeroed-semispaces` 38, 1
@@ -1163,24 +1171,24 @@ the integrator to remove):
    to-space's view after its reset is empty, so the negative control fails at the copy's first
    store, and every collection test pins the view.
 4. *A Windows-only test caught a Windows-only text*: `scripts/check.sh` compiles the Windows tests
-   (clippy) but runs none, so the help's misalignment showed only on the owner's machine.
+   (clippy) but runs none, so the help's misalignment showed only on the administrator's machine.
 5. WS-N3.1's finding 2 (`copy_bound` a bound of the usual case, not of every copy) stands; the copy
    past it is now a test on every platform.
 6. *A view of three words broke the accessors' inlining at one codegen unit*: out of line,
    `SharedHeap::object`'s answer went through memory at nearly every heap operation, and the path
-   ran the interpreter's loops at 1.28 of the base's time on the owner's Windows machine — the
-   section below, with its fix. The assembly of the fill, the copy and `class_index_of` above was
-   right and missed it: it read functions, not which of them the interpreter calls out of line.
+   ran the interpreter's loops at 1.28 of the base's time on the administrator's Windows machine —
+   the section below, with its fix. The assembly of the fill, the copy and `class_index_of` above
+   was right and missed it: it read functions, not which of them the interpreter calls out of line.
 
-**After the hand-back: the slowdown on the owner's Windows machine and its cause** (2026-11-06).
-WS-P5.1's smoke there (data, one round a configuration) read the path at 29798942 slower than the
-base — `interp`'s mean 1.281 / 1.256, every loop 1.20 to 1.67 but `garbage` 0.48, the reference
-suite 1.43 — and as slow under `--zeroed-semispaces`, where the words are plain: so the cost lay in
-what both arms share, not in the reservation's carved words. The Windows target's assembly gave the
-cause. `SharedHeap::object` (`locate`, the view and the shape) was no longer inlined:
-`mt-interp` called it out of line 1 314 times and `mt-authority` 99 times, its answer `(View,
-usize, Shape)`, nine words, written to memory and read back at nearly every heap operation. On
-main, and in the measuring build `zeroed-semispaces`, the pieces out of line are `oop_body` (578
+**After the hand-back: the slowdown on the administrator's Windows machine and its cause**
+(2026-11-06). WS-P5.1's smoke there (data, one round a configuration) read the path at 29798942
+slower than the base — `interp`'s mean 1.281 / 1.256, every loop 1.20 to 1.67 but `garbage` 0.48,
+the reference suite 1.43 — and as slow under `--zeroed-semispaces`, where the words are plain: so
+the cost lay in what both arms share, not in the reservation's carved words. The Windows target's
+assembly gave the cause. `SharedHeap::object` (`locate`, the view and the shape) was no longer
+inlined: `mt-interp` called it out of line 1 314 times and `mt-authority` 99 times, its answer
+`(View, usize, Shape)`, nine words, written to memory and read back at nearly every heap operation.
+On main, and in the measuring build `zeroed-semispaces`, the pieces out of line are `oop_body` (578
 and 560 calls) and `locate`, whose `(&Space, usize)` comes back in two registers. The view is three
 words where `&Space` is one, which took the chain past what the inliner keeps at one codegen unit.
 The fix (9f287e44): on the reservation's arm alone `locate`, `object`, `body` and `oop_body` are
@@ -1191,9 +1199,9 @@ collapses into each public accessor, whose answer is a word in a register: no ca
 `slot` (683 calls), `header1` (367) and `set_slot` (260), each self-contained. The proof holds
 (`same-code`: 9f287e44 has main's code).
 
-*The data* (the owner's Windows machine; `platform_costs --only interp`, three timed runs a build
-after a warm-up, the builds alternating over two rounds in reverse orders, the machine at 1 to 2 %;
-data, not measurements), the geometric means over the eight loops against the base 59fdbe2d,
+*The data* (the administrator's Windows machine; `platform_costs --only interp`, three timed runs a
+build after a warm-up, the builds alternating over two rounds in reverse orders, the machine at 1 to
+2 %; data, not measurements), the geometric means over the eight loops against the base 59fdbe2d,
 reference executor / one worker:
 
 | build | first session | second session |
@@ -1207,8 +1215,8 @@ With the fix every loop runs faster than the base: `loop` 0.748 / 0.752, `send` 
 `garbage` 0.455 / 0.460, `Plain` 0.796 / 0.804 — about the measuring build `zeroed-semispaces`'
 level (0.702 / 0.733 of the base in WS-P5.1's smoke). WS-P5.3's holds measure it.
 
-*The tests again, at 9f287e44* (the owner's Windows machine, data): `mt-heap`'s and `mt-platform`'s
-tests in every form as before (debug 42, 1, 35 and 9; `placement` 43, 1, 35 and 10;
+*The tests again, at 9f287e44* (the administrator's Windows machine, data): `mt-heap`'s and
+`mt-platform`'s tests in every form as before (debug 42, 1, 35 and 9; `placement` 43, 1, 35 and 10;
 `zeroed-semispaces` 38, 1 and 35; release 39, 1 and 35), the CLI's 47 and the corpus test; the
 negative control failing as it must; both suites under both executors with and without the switch,
 1 726 passed and 91 skipped each time (33.5 s, 34.2 s; with the switch 33.7 s, 34.4 s — WS-P5.1's
@@ -1232,7 +1240,7 @@ verdicts).
 ## Implementation notes of slice P5.2 (ADR-027, 2026-11-07)
 
 Slice WS-P5.2 measured the round's LTO levers and C.6's gap on the release machine (D.3, G.2's
-row; the owner's decisions D70 and D71), measuring only: no code changed. The numbers are in
+row; the administrator's decisions D70 and D71), measuring only: no code changed. The numbers are in
 `crates/mt-conformance/benches/RESULTS.md`'s section "The levers' follow-ups (ADR-027): the release
 machine". The run records stay in the slice's scratch directory on the release machine (D.3): one
 `runs.jsonl` a hold, every command's output beside it.
@@ -1276,10 +1284,10 @@ Each re-projected itself after its first round at 57 minutes or less (39.6 to 53
 file:
 1. *The start condition's waiting.* The slice's scratch wrapper is WS-P4.2's (D.3's start rule of
    60 s below 5 %, its 60-minute bound, its re-projection after round 0 at 57 minutes). Its first
-   wait ran 45 minutes without a quiet start (19:01 to 19:46: the owner's session, readings at a
-   median of 6.0 %) and went to the integrator, who ruled: wait, the start rule unchanged, the own
-   polling light. From 19:47 the wrapper read once every 90 s while the Mac read 5 % or more (back
-   to back from a reading below it, for the 60 s), and waited up to three hours a hold.
+   wait ran 45 minutes without a quiet start (19:01 to 19:46: the administrator's session, readings
+   at a median of 6.0 %) and went to the integrator, who ruled: wait, the start rule unchanged, the
+   own polling light. From 19:47 the wrapper read once every 90 s while the Mac read 5 % or more
+   (back to back from a reading below it, for the 60 s), and waited up to three hours a hold.
 2. *Seven runs a lasting disturbance touched are kept in the readings*, not voided: a settle of ten
    readings or more before the run (the slice's watch rule), two in H1's second round, one in H3's
    first, four in H5's last. Each came after its hold had measured for 11 to 39 minutes; the benches
@@ -1312,12 +1320,12 @@ file:
    costs a body's command by its share of the 15-worker command (`SPLIT_SHARES`) and no earlier
    hold's repeats of the scaling (P5.1's finding 2). All five held 214.0 minutes against 198.8.
 5. *The Mac's background decided the starts.* The window opened at 19:01 and the first hold began
-   at 20:13: the owner's session (WindowServer, `coreaudiod`, `avconferenced`, Terminal), the
-   session of the agents driving the round (about 17 % of a core) and `top`'s own readings kept the
-   Mac at 5 to 7 %; `mediaanalysisd` (about 3.2 cores), an XProtect scan and Spotlight's knowledge
-   updater followed, H2's start waiting 54 minutes. Inside the holds `runningboardd` and `homed`
-   (H1), `corespotlightd` (H3) and `mediaanalysisd` with WindowServer (H5) touched the runs of
-   departure 2.
+   at 20:13: the administrator's session (WindowServer, `coreaudiod`, `avconferenced`, Terminal),
+   the session of the agents driving the round (about 17 % of a core) and `top`'s own readings kept
+   the Mac at 5 to 7 %; `mediaanalysisd` (about 3.2 cores), an XProtect scan and Spotlight's
+   knowledge updater followed, H2's start waiting 54 minutes. Inside the holds `runningboardd` and
+   `homed` (H1), `corespotlightd` (H3) and `mediaanalysisd` with WindowServer (H5) touched the runs
+   of departure 2.
 6. *The stack band* (ADR-026 C.3): no lever's row above 1 + σ moves by the band's size at one layout
    alone; the moves flagged are gains at one layout (thin LTO's and fat LTO's inline loops on 15
    workers, fat LTO's `tx_costs` owned write repeated outside) and the base's own layout move of
@@ -1329,15 +1337,15 @@ file:
 
 ## Implementation notes of slice P5.3 (ADR-027, 2026-11-07)
 
-Slice WS-P5.3 measured the round's levers on the owner's Windows machine (D.3; the owner's decisions
-D69, D70 and D71). The set is `lever-p5`: one factorial session over the base, the heap's path for
-Windows alone, thin and fat LTO and each LTO with the heap, every build at two layouts, and the data
-configurations at L0. Measuring only: no code changed. The numbers are in
-`crates/mt-conformance/benches/RESULTS.md`'s section "The levers' follow-ups (ADR-027): the owner's
-Windows machine", `keep`'s output beside them. The run records stay in the slice's scratch directory
-on the release machine (ADR-025 E): a directory for each hold, every command's output and the
-suites' results files beside them, every `token=` redacted on the machine. The verdicts are
-WS-P5.4's.
+Slice WS-P5.3 measured the round's levers on the administrator's Windows machine (D.3; the
+administrator's decisions D69, D70 and D71). The set is `lever-p5`: one factorial session over the
+base, the heap's path for Windows alone, thin and fat LTO and each LTO with the heap, every build at
+two layouts, and the data configurations at L0. Measuring only: no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "The levers' follow-ups (ADR-027): the
+administrator's Windows machine", `keep`'s output beside them. The run records stay in the slice's
+scratch directory on the release machine (ADR-025 E): a directory for each hold, every command's
+output and the suites' results files beside them, every `token=` redacted on the machine. The
+verdicts are WS-P5.4's.
 
 **The commits** (the integrator's launch): K′ = `e20529ff` (main with WS-P5.1 merged); measure/heap
 `110de0b6` (WS-N4.1's branch at `9441810e`, with its fix `9f287e44`, onto K′); measure/lto
@@ -1447,8 +1455,8 @@ WS-P5.4's):
 
 1. *The background was higher than in WS-P4.3's window*: the floors read 0.52 to 0.99 % against
    0.40 to 0.70 %, and 27.7 % of the bracketed timed runs were kept marked against 11.0 % (H01: 130
-   of 290). No process of ours or of the study was there; the rest is the owner's, recorded, never
-   fought. One reading of 9.69 % followed H08's round-2 run under `candidate-fat-L0` (the run
+   of 290). No process of ours or of the study was there; the rest is the administrator's, recorded,
+   never fought. One reading of 9.69 % followed H08's round-2 run under `candidate-fat-L0` (the run
    marked, the next one's start 0.57 %).
 2. *The plan under-costs the scaling's repeats*: no earlier hold bracketed the scaling, so `plan`
    reads its share as zero (WS-P5.1's finding 2 foresaw it). Here its brackets repeated 0.20 to
@@ -1483,8 +1491,8 @@ WS-P5.4's):
 
 ## Implementation notes of slice P5.4 (ADR-027, 2026-11-07)
 
-Slice WS-P5.4 stated the round's verdicts (G.2's row; A.1, A.2, E; the owner's decisions D69 to
-D71), documents only: no hold ran on either machine and no code changed. The verdicts are in
+Slice WS-P5.4 stated the round's verdicts (G.2's row; A.1, A.2, E; the administrator's decisions D69
+to D71), documents only: no hold ran on either machine and no code changed. The verdicts are in
 `crates/mt-conformance/benches/RESULTS.md`, section "The levers' follow-ups (ADR-027): the
 verdicts", written from main c90f946d, both machines' sections merged.
 
@@ -1498,9 +1506,9 @@ verdicts", written from main c90f946d, both machines' sections merged.
   - the release machine's `lever-lto` H1 to H5 as measured, and the same holds without the seven
     disturbed runs (WS-P5.2's departure 2). The prebuild part, the `--bodies` check and H1's
     three set-aside attempts lie outside the holds and were left out;
-  - the owner's Windows machine's `lever-p5` H01 to H15 together, H06 alone and H16 alone, the
-    preparation and the `--bodies` check left out. All three outputs equal WS-P5.3's own byte for
-    byte, as text and as JSON.
+  - the administrator's Windows machine's `lever-p5` H01 to H15 together, H06 alone and H16 alone,
+    the preparation and the `--bodies` check left out. All three outputs equal WS-P5.3's own byte
+    for byte, as text and as JSON.
 - The integrator's two `same-code` outputs of 2026-11-07 01:23: K′ against `measure/heap` and
   against `measure/switch`.
 - WS-P4.3's `band.py` over the slice's own `keep` output on both machines: the slices' lines.
@@ -1511,18 +1519,18 @@ verdicts", written from main c90f946d, both machines' sections merged.
 **Each reading applied** (the brief's, each recorded in the slice's progress file):
 1. *LTO by A.1.* Both forms ship to both machines (A.2), so each needs (ii) on both. On the release
    machine both read (i) true and (ii) false, in the records as measured (thin LTO 7 rows above
-   1 + σ, fat 3) and without the disturbed runs (8 and 3): neither is kept, whatever the owner's
-   Windows machine reads. (ii) was true in neither reading, so no message went to the integrator.
-   Both machines' (i) to (iii) and `lto_forms` are stated as data.
+   1 + σ, fat 3) and without the disturbed runs (8 and 3): neither is kept, whatever the
+   administrator's Windows machine reads. (ii) was true in neither reading, so no message went to
+   the integrator. Both machines' (i) to (iii) and `lto_forms` are stated as data.
 2. *D70 item 2* chooses between forms that pass. Neither passes, so thin against fat is data: fat
-   over thin 1.001 / 0.990 (σ 0.013) on the release machine, 0.902 / 0.904 (σ 0.016) on the owner's
-   Windows machine.
-3. *The heap's (ii) on the owner's Windows machine*, by the integrator's ruling of 2026-11-07 01:55,
-   pre-registered before H16 ran: `heap.d59-sched-loops-publication` from H16 alone, H06 beside it,
-   never combined; every other row from H01 to H15. Verified: over H01 to H15 the heap's (ii) is
-   false on exactly H06's two 15-worker round trips (four of `keep`'s lines, each row in ms and in
-   µs per iteration), and none of its other 153 rows lies above 1 + σ; H16 alone puts none of the
-   command's 50 rows above it. So (ii) is true there.
+   over thin 1.001 / 0.990 (σ 0.013) on the release machine, 0.902 / 0.904 (σ 0.016) on the
+   administrator's Windows machine.
+3. *The heap's (ii) on the administrator's Windows machine*, by the integrator's ruling of
+   2026-11-07 01:55, pre-registered before H16 ran: `heap.d59-sched-loops-publication` from H16
+   alone, H06 beside it, never combined; every other row from H01 to H15. Verified: over H01 to H15
+   the heap's (ii) is false on exactly H06's two 15-worker round trips (four of `keep`'s lines, each
+   row in ms and in µs per iteration), and none of its other 153 rows lies above 1 + σ; H16 alone
+   puts none of the command's 50 rows above it. So (ii) is true there.
 4. *The heap's (ii) on the release machine is C.7's proof* (A.1): `same-code` read K′ `e20529ff`
    against `measure/heap` `110de0b6` and against `measure/switch` `e0cafbcb` as the same code, exit
    0 both times — the code sections `decaf01bef4f0b03…`, 7 944 symbols, `step::<Plain>` at page
@@ -1557,7 +1565,7 @@ verdicts", written from main c90f946d, both machines' sections merged.
    paragraph (WS-H's file) in a commit of its own, to be merged with WS-N4.1's branch, as ADR-026's
    notes of P4.4 (departure 3) wrote theirs.
 
-**Findings**, for the integrator and the owner:
+**Findings**, for the integrator and the administrator:
 1. *Every LTO row above 1 + σ follows the iterations run inside an attempt* (WS-P5.2's finding 1, a
    later round's question). The scaling's bodies run as members of one transaction's family, their
    inline loop outside it. Thin LTO adds about 6 to 17 ns to each iteration a body runs inside the
@@ -1567,8 +1575,8 @@ verdicts", written from main c90f946d, both machines' sections merged.
    one worker), not where 15 workers run them side by side; `tx_costs`' owned read inside a
    transaction is the same path. The interpreter runs an attempt's steps under
    `exec::step::<InAttempt>`, whose placement the records do not hold: they hold `step::<Plain>`'s
-   and `send_at::<Plain>`'s. On the owner's Windows machine the same rows read 0.86 to 0.92 for
-   thin LTO. Nothing was measured for the cause.
+   and `send_at::<Plain>`'s. On the administrator's Windows machine the same rows read 0.86 to 0.92
+   for thin LTO. Nothing was measured for the cause.
 2. *C.6's K′ reading is warm against cold*. The driver passes `--warm-ms 300` to every bench, so
    K′'s bench inserts a busy-wait of 300 ms before each doit's clock (its command line of 972
    bytes), while `diag.inline-gap.doit`, a probe, runs cold (840 bytes). On v0.2.0's tree both ran
@@ -1577,14 +1585,14 @@ verdicts", written from main c90f946d, both machines' sections merged.
    code, not P2.3's session —, and K′'s 0.925 compares a warm doit with a cold one. The records
    hold no cold reading of both programs on K′'s binary; P4.5's on the same `manytalk` read them
    alike (888 against 890 ms).
-3. *Fat LTO on the owner's Windows machine, a question for the owner.* There both forms read (i) and
-   (ii) true, fat LTO at `interp`'s mean 0.760 / 0.754 and over thin 0.902 / 0.904; over the
-   heap's pair 0.974 / 0.960 with (ii) true, the heap with fat LTO 0.707 / 0.694 of the base's.
-   A.2 ships LTO to both machines, so this is no verdict. It raises whether the Windows build alone
-   should carry an LTO form — a profile or setting the Windows build alone reads, where Cargo's
-   `[profile.release]` is one for every target (Found 4) — and what the release machine's proof
-   would then be, B.3 (c) having refused a shipped build that is neither measured nor tested. No
-   design is recommended.
+3. *Fat LTO on the administrator's Windows machine, a question for the administrator.* There both
+   forms read (i) and (ii) true, fat LTO at `interp`'s mean 0.760 / 0.754 and over thin 0.902 /
+   0.904; over the heap's pair 0.974 / 0.960 with (ii) true, the heap with fat LTO 0.707 / 0.694 of
+   the base's. A.2 ships LTO to both machines, so this is no verdict. It raises whether the Windows
+   build alone should carry an LTO form — a profile or setting the Windows build alone reads, where
+   Cargo's `[profile.release]` is one for every target (Found 4) — and what the release machine's
+   proof would then be, B.3 (c) having refused a shipped build that is neither measured nor tested.
+   No design is recommended.
 4. *The factorial's `heap.d59-layers` rows*: should an LTO form be kept later, the heap's form over
    its pair would be read there, and over thin LTO's pair two of those per-entry rows lie above
    1 + σ (1.306 / 1.656, σ 0.484; 1.387 / 1.091, σ 0.380), rows of tens of nanoseconds on which the
@@ -1614,11 +1622,11 @@ Proposed.
 ## Implementation notes of slice P5.5 (ADR-027, 2026-11-07)
 
 Slice WS-P5.5 re-took the §34.4 baseline on 0.2.2's release candidate on the release machine (E (a);
-G.2's row; the owner's decision D69, item 1), measuring only: no code changed. The numbers are in
-`crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.2.2: the §34.4 baseline (release
-candidate 1fdd6443)", the section `tools/baseline_check.py` reads from now on, placed before
-"Commands". The run records stay in the slice's scratch directory on the release machine (ADR-025
-E): a JSON line a try, every output beside it.
+G.2's row; the administrator's decision D69, item 1), measuring only: no code changed. The numbers
+are in `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.2.2: the §34.4 baseline
+(release candidate 1fdd6443)", the section `tools/baseline_check.py` reads from now on, placed
+before "Commands". The run records stay in the slice's scratch directory on the release machine
+(ADR-025 E): a JSON line a try, every output beside it.
 
 **What ran.**
 
@@ -1732,10 +1740,10 @@ files:
    the share of the tests' time reads 4.29 % at L0, 0.2.1's 4.29 %. The horizon's composition, left
    as it was, ends classes at the budget or at an unhandled `TestFailure` run by run, as WS-P5.1
    read it.
-7. *The background decided the starts*: the morning's readings sat near the limit (the owner's
-   session, Spotlight, `mediaanalysisd`, `searchpartyd`, `biomesyncd`), H1's start waiting 27
-   minutes; inside the holds the marked commands' edges read up to 25 %, the benches repeating what
-   they read so.
+7. *The background decided the starts*: the morning's readings sat near the limit (the
+   administrator's session, Spotlight, `mediaanalysisd`, `searchpartyd`, `biomesyncd`), H1's start
+   waiting 27 minutes; inside the holds the marked commands' edges read up to 25 %, the benches
+   repeating what they read so.
 
 **What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
 This record stays Proposed.
@@ -1743,7 +1751,7 @@ This record stays Proposed.
 ## Verification at the release (integrator, 2026-11-07)
 
 Main 34786023, pushed, on the release machine (Mac16,6: 12 performance and 4 efficiency cores, the
-machine of ADR-021 E.6, whose checks bind by D39) and on the owner's x86_64 Windows machine
+machine of ADR-021 E.6, whose checks bind by D39) and on the administrator's x86_64 Windows machine
 (ADR-024, D52). Its code is the release candidate's, 1fdd6443: every commit after it changes
 documents alone, and `tools/baseline_check.py` finds no measured file changed since. It holds,
 since 0.2.1's release (b99789ef), the merges of this round: D68 (d1927981), this record
@@ -1773,16 +1781,16 @@ E (a)'s release is met:
   9.79×, 8.81× and 5.67× (627 s, the scaling's brackets included: WS-P5.4's finding 7); step 6 the
   clean-machine quickstart (73 s); step 7 `scripts/check.sh` (1 165 s); step 8 the version, 0.2.2;
   step 9 the archive (9 377 233 bytes, its smoke test passing). No log held a session token.
-- **The release gate on the owner's machine** (ADR-024's "verified", D52): a `git clone` of a bundle
-  of 34786023 into a fresh work directory, then `scripts/release-gate.sh --seeds 1000` at 63 workers
-  and 47 test threads, with Rust 1.99.1, in 3 h 51 min (0.2.1's run: 5 h 06 min). Every step passed
-  on the first run: step 1 the stage-6 gate in 6 390 s (0.2.1's: 8 393 s), the soak's 993 tests over
-  parallel seeds 1..1000 in 4 546 s (6 303 s), all 240 rows of stages 1 to 5 and all 290 of stages 1
-  to 6; step 1b the stage-7 gate in 6 060 s (8 259 s), its differential check of 3 259 test
-  outcomes, 65 traces and 400 workload runs disagreeing nowhere, the soak under `--level0` in 5 377
-  s (7 287 s) and all 292 rows; step 2 the fixpoint at 0 differences; step 3 the statement; step 4
-  the thirteen browser legs (121 s), none logging a console error; step 5 the baseline's three
-  checks read as information, not the release machine's (D39); step 6 the quickstart; step 7
+- **The release gate on the administrator's machine** (ADR-024's "verified", D52): a `git clone` of
+  a bundle of 34786023 into a fresh work directory, then `scripts/release-gate.sh --seeds 1000` at
+  63 workers and 47 test threads, with Rust 1.99.1, in 3 h 51 min (0.2.1's run: 5 h 06 min). Every
+  step passed on the first run: step 1 the stage-6 gate in 6 390 s (0.2.1's: 8 393 s), the soak's
+  993 tests over parallel seeds 1..1000 in 4 546 s (6 303 s), all 240 rows of stages 1 to 5 and all
+  290 of stages 1 to 6; step 1b the stage-7 gate in 6 060 s (8 259 s), its differential check of 3
+  259 test outcomes, 65 traces and 400 workload runs disagreeing nowhere, the soak under `--level0`
+  in 5 377 s (7 287 s) and all 292 rows; step 2 the fixpoint at 0 differences; step 3 the statement;
+  step 4 the thirteen browser legs (121 s), none logging a console error; step 5 the baseline's
+  three checks read as information, not the release machine's (D39); step 6 the quickstart; step 7
   `scripts/check.sh` (1 084 s); step 8 the version, 0.2.2; step 9 the archive
   `manytalk-0.2.2-windows-x86_64.zip` (9 780 040 bytes, its smoke test passing). The gate is no
   measurement: its shorter times are one session's, beside the kept lever's rows (WS-P5.3),
@@ -1796,8 +1804,8 @@ E (a)'s release is met:
   supported series' (D45); the tag's archives are built again on the tagged commit, since they
   carry the documents this acceptance changes.
 
-The owner's decisions at the release (D72; the owner, 2026-11-07: "Accept and release", and on fat
-LTO for the Windows build alone "Record for later"):
+The administrator's decisions at the release (D72; the administrator, 2026-11-07: "Accept and
+release", and on fat LTO for the Windows build alone "Record for later"):
 
 1. **This record** accepted as built, with the departures in its slices' notes and the amendments
    made at the merges — F's pointers in ADR-024 (B.6), ADR-026 (its follow-ups), ADR-021 (E.4 (c)),
@@ -1808,14 +1816,14 @@ LTO for the Windows build alone "Record for later"):
    branches merged into main, once the tag and the archives are out; the branches not merged — the
    LTO levers' branches and the measured commits the records cite (`measure/*`) — kept in the
    integrator's clone.
-3. **The owner's machine**: the work directories of the round's slices and of the gate's run there,
-   their toolchain overrides and the share's transfer folders removed by the integrator once the
-   Windows archive of the tag is built.
-4. **Fat LTO for the Windows build alone** (WS-P5.4's finding 3: on the owner's Windows machine fat
-   LTO read (i) and (ii) true, `interp`'s mean at 0.760 / 0.754 of the base's and 0.902 / 0.904 of
-   thin LTO's): recorded for a later round as an open question — a profile or setting the Windows
-   build alone reads, and what the release machine's proof would then be (B.3 (c)); nothing is
-   designed or measured now.
+3. **The administrator's machine**: the work directories of the round's slices and of the gate's run
+   there, their toolchain overrides and the share's transfer folders removed by the integrator once
+   the Windows archive of the tag is built.
+4. **Fat LTO for the Windows build alone** (WS-P5.4's finding 3: on the administrator's Windows
+   machine fat LTO read (i) and (ii) true, `interp`'s mean at 0.760 / 0.754 of the base's and 0.902
+   / 0.904 of thin LTO's): recorded for a later round as an open question — a profile or setting the
+   Windows build alone reads, and what the release machine's proof would then be (B.3 (c)); nothing
+   is designed or measured now.
 
 Follow-ups recorded in the notes, none needed for 0.2.2:
 - Fat LTO for the Windows build alone (item 4); the cause of the transaction rows both LTO forms put
@@ -1832,12 +1840,12 @@ Follow-ups recorded in the notes, none needed for 0.2.2:
 ## Amendment (ADR-028: the follow-ups placed, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) places "Verification at the release"'s follow-ups: fat
-LTO for the Windows build alone (M row 4a, the owner's "Record for later", D72 item 4) and the cause
-of the transaction rows both LTO forms slowed on the release machine (4b) are deferred to a later
-platform round, and P5.4's finding 6 (4c) with them; P5.4's finding 7, `--brackets off` for the
-release gate's step 5 (4d), is slice WS-D9.3's; P5.5's finding 1 (4e) is applied as a rule — the
-close's baseline taken on the candidate after the version's bump (ADR-028 L.3, slice WS-P6.3) —, its
-cause deferred with 4b.
+recommended by the administrator on 2026-11-08, D74) places "Verification at the release"'s
+follow-ups: fat LTO for the Windows build alone (M row 4a, the administrator's "Record for later",
+D72 item 4) and the cause of the transaction rows both LTO forms slowed on the release machine (4b)
+are deferred to a later platform round, and P5.4's finding 6 (4c) with them; P5.4's finding 7,
+`--brackets off` for the release gate's step 5 (4d), is slice WS-D9.3's; P5.5's finding 1 (4e) is
+applied as a rule — the close's baseline taken on the candidate after the version's bump (ADR-028
+L.3, slice WS-P6.3) —, its cause deferred with 4b.
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.

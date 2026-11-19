@@ -7,8 +7,8 @@ D.3): zoning's rows on both machines (section 12, `analyse_z.py`, `zcosts.tsv`) 
 on x86-64 (section 13).
 
 **This spike produces numbers and nothing else.** It sets no limit, gives no verdict and does not
-weigh a barrier against a pause; those are the owner's (ADR-031 L.2). No model: real time on a
-compiled spike. Run: `cargo run --release -- [--part a|b|all|z|s|zs] [--qos p|e] [--rounds N]
+weigh a barrier against a pause; those are the administrator's (ADR-031 L.2). No model: real time on
+a compiled spike. Run: `cargo run --release -- [--part a|b|all|z|s|zs] [--qos p|e] [--rounds N]
 [--quick] [--threads K,K,..] [--share-rounds N]`.
 
 ## 1. Summary as read
@@ -488,9 +488,9 @@ QoS.
 
 **It does not say**, and nothing here should be read as saying:
 
-- **No verdict and no limit.** Which form is cheap enough is the owner's (ADR-031 L.2), on samples
-  the census will weight; a number here is neither an upper bound nor a target. Per-store and
-  per-load figures turn into time only with a sample's store and load rates; that is a later
+- **No verdict and no limit.** Which form is cheap enough is the administrator's (ADR-031 L.2), on
+  samples the census will weight; a number here is neither an upper bound nor a target. Per-store
+  and per-load figures turn into time only with a sample's store and load rates; that is a later
   slice's arithmetic and is not done here.
 - **The interpreter shapes do not resolve the fast paths.** In `interp-tiled` the barrier-free
   baseline at L0 reads slower than eight of the cheap forms (Δ negative, down to -0.54 ns per
@@ -525,8 +525,8 @@ QoS.
 - **ADR-030 J.3's rule between K and H** ("K unless H is more than 0.3 ns per store cheaper on the
   tight loop on both machines") needs both machines and is not applied here. The arm64 figures it
   will need, at L0 against `none`: K +0.155 ns, H +0.167 ns per store.
-- **Arm64 only.** The x86-64 rows are a later step on the owner's Windows machine (ADR-031 O), told
-  a day ahead. Fence and CAS cost differently on x86-64 (general knowledge, not read here).
+- **Arm64 only.** The x86-64 rows are a later step on the administrator's Windows machine (ADR-031
+  O), told a day ahead. Fence and CAS cost differently on x86-64 (general knowledge, not read here).
   *Since 2026-11-18*: section 13 has them, read by slice WS-Z2.
 - **The marks.** 19 of the 25 kept runs are marked by the after-run reading (4.5). No run was
   dropped for it. The marked and unmarked runs were compared only on the few rows 4.5 names.
@@ -565,11 +565,12 @@ spike supplies the ns per operation; it does not do that multiplication.
 
 ## 12. Zoning's rows (slice WS-Z2, ADR-033 D.3)
 
-Measured 2026-11-18 on the release machine (arm64) and on the owner's Windows machine (x86-64);
-slice WS-Z2 (ADR-033 D.3, B.3 to B.7, B.10, D.1, question 14; ADR-031 K row 4). Code:
+Measured 2026-11-18 on the release machine (arm64) and on the administrator's Windows machine
+(x86-64); slice WS-Z2 (ADR-033 D.3, B.3 to B.7, B.10, D.1, question 14; ADR-031 K row 4). Code:
 `src/zone.rs` (parts z and s), `analyse_z.py`; the costs ADR-033 D.1 reads are in `zcosts.tsv`, one
 row a cost, machine and layout. Run: `gc-barrier --part zs --threads K,K,..`. **Numbers, nothing
-else**: no form is chosen here, no limit set (ADR-033 D.1: the break-evens are the owner's to read).
+else**: no form is chosen here, no limit set (ADR-033 D.1: the break-evens are the administrator's
+to read).
 
 ### 12.1 What was measured
 
@@ -648,7 +649,7 @@ mismatch path (never taken), a collection's reading of the records, a card table
 
 ### 12.2 Machines, binaries and holds
 
-| | The release machine (arm64) | The owner's Windows machine (x86-64) |
+| | The release machine (arm64) | The administrator's Windows machine (x86-64) |
 |---|---|---|
 | Processor | Apple M4 Max, 12 performance and 4 efficiency cores | 64 logical processors, one kind of core |
 | OS, toolchain | macOS 27.2, rustc 1.99.1 | Windows, rustc 1.99.1, the repository's Windows `rustflags` (`+crt-static`, 8 MiB main stack) |
@@ -656,7 +657,7 @@ mismatch path (never taken), a collection's reading of the records, a card table
 | L0 SHA-256 | `272135f10a9769ae4eecd6d8d40ab2fa2eae084c7ae939a37c3cabf4eb31ec2f` | `1d9107c12e63455cd4ad5e04000f8b42e1b162a2ab4b4a6ea4ebe3518971ec55` |
 | L1 (`-C metadata=placement-1`) SHA-256 | `138a199460126896de50b378ee5bdc9e6a144f072bc122231a1d6cb7a664722a` | `da990275d826de5241936222810d4c18cf7aec5737e3aac039352d1cea5d85ce` |
 | L1's move | 11 of 11 store loops at another offset within their 16 KiB page (`nm`) | 11 of 11 within their 4 KiB page (the linker's map files of twin builds with `/MAP`) |
-| Hold | WS-P8.3's driver: below 5 % for 60 s (found at 06:52:12 after 6.5 h of waiting in three starts of the driver, the owner's system processes and other slices' work keeping the Mac above it), floor median 3.65 %; 10 runs, each marked by its reading after (5.9 to 9.9 %, before it below 5 %), repeated once, the second try kept and marked too; 06:52:12 to 06:56:25 | WS-P9.2's driver (`xhold.py`): ProBalance off, below 1 % for 60 s, floor median 0.08 %; 10 runs, none marked; 00:33:35 to 00:35:13 |
+| Hold | WS-P8.3's driver: below 5 % for 60 s (found at 06:52:12 after 6.5 h of waiting in three starts of the driver, the administrator's system processes and other slices' work keeping the Mac above it), floor median 3.65 %; 10 runs, each marked by its reading after (5.9 to 9.9 %, before it below 5 %), repeated once, the second try kept and marked too; 06:52:12 to 06:56:25 | WS-P9.2's driver (`xhold.py`): ProBalance off, below 1 % for 60 s, floor median 0.08 %; 10 runs, none marked; 00:33:35 to 00:35:13 |
 | Runs | `--part zs --threads 1,4,8,15`, L0 and L1 alternating, five each | `--part zs --threads 1,4,8,15,32,63`, the same |
 | Clock (`META`) | `cntvct_el0`, 1.00000 ns a unit, 41.67 ns a step | `rdtsc`, 0.31297 ns a tick, its value moving in steps of 32 (10.0 ns, section 13) |
 
@@ -944,7 +945,8 @@ all stay in registers.
   and +26.6 ns a store (L0; L1 the same within the spread)**, about 27 µs a hand-in at 63 threads.
   Here every store records and the k threads fill their buffers in lockstep, so their hand-ins meet
   at the stack's head; a program's records are a share of its stores (WS-Z1 counts them). This is a
-  reading of the spike's shape; whether B.4's design changes is the record's and the owner's.
+  reading of the spike's shape; whether B.4's design changes is the record's and the
+  administrator's.
 
 ### 12.9 What this does and does not say
 
@@ -956,7 +958,7 @@ card marks cost alone and when k threads mark cards that share lines, against re
 **It does not say:**
 
 - **No verdict and no limit.** ADR-033 D.1 turns these costs and WS-Z1's counts into two
-  break-evens per sample; the owner decides on them (D102). Nothing here weighs a form.
+  break-evens per sample; the administrator decides on them (D102). Nothing here weighs a form.
 - **The interpreter is not this loop** (section 10 holds as written): its store path runs the
   access check, the mode dispatch and `slot_ok` first, holds `off` already (this spike pays one
   `sub` for it), and its own layout moves with every instruction; ADR-033 G.3's guard rows (Z3) read
@@ -978,13 +980,14 @@ card marks cost alone and when k threads mark cards that share lines, against re
 ## 13. Parts A and B on x86-64 (slice WS-Z2's hold H2, 2026-11-18)
 
 WS-P8.3 left its x86-64 rows as a later step (section 9; ADR-031 O). Slice WS-Z2's job on the
-owner's Windows machine read them in a second hold, H2, beside its own rows (section 12), at the
-integrator's choice. The code of parts A and B is WS-P8.3's; what changed for x86-64 is the clock
-(the time-stamp counter, section 12.2) and the unroll setting, which now reaches the Windows build.
+administrator's Windows machine read them in a second hold, H2, beside its own rows (section 12), at
+the integrator's choice. The code of parts A and B is WS-P8.3's; what changed for x86-64 is the
+clock (the time-stamp counter, section 12.2) and the unroll setting, which now reaches the Windows
+build.
 
 | | |
 |---|---|
-| Machine | The owner's Windows machine: x86-64, 64 logical processors, Windows; one kind of core, so no QoS rows (the `E` columns of sections 5 to 7 have no counterpart) |
+| Machine | The administrator's Windows machine: x86-64, 64 logical processors, Windows; one kind of core, so no QoS rows (the `E` columns of sections 5 to 7 have no counterpart) |
 | Toolchain | rustc 1.99.1, `opt-level = 3`, `codegen-units = 1`, the repository's Windows `rustflags` (`+crt-static`, an 8 MiB main stack) and the spike's unroll setting |
 | Build | From a `git archive` of commit 157ba876 on the machine, each layout in a target directory of its own |
 | L0 | SHA-256 `3d705c0c5a2d7b57c13d599003495783bf66a5c22bf0a4f5626d53bb7bb8f8de` |

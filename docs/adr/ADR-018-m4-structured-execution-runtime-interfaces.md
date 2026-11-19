@@ -1,19 +1,19 @@
 # ADR-018: M4 runtime interfaces — structured execution: grants and borrows, allocation leases, compound acceptance, task scopes, parallel collections and reductions, cheaper children
 
-Status: Accepted (owner approval 2026-10-19 after the acceptance review: "ADR-018 accepted as
-built, with the departures in its implementation notes and the amendments made at M4's close;
-open questions as recommended; reissuing retired tags and the in-image compiler's
+Status: Accepted (the administrator's approval 2026-10-19 after the acceptance review: "ADR-018
+accepted as built, with the departures in its implementation notes and the amendments made at M4's
+close; open questions as recommended; reissuing retired tags and the in-image compiler's
 parallelCollect: in M7"). Written as the design round of milestone M4 (2026-10-18) and revised
 twice the same day after an independent review of the specification and the code and its
 re-check ("Review and revision"), implemented by its streams (see the implementation notes, whose
 departures are part of the accepted record) and closed with M4 on 2026-10-19 (see "Verification
 at M4's close", which also records the decisions on the streams' questions). Its two
-amendments of 2026-10-19 are accepted as built (owner approval 2026-10-19: "ADR-018 (as in file
-ADR-018-m4-structured-execution-runtime-interfaces.md) approved"): "Amendment: default allocation
-leases and redelegation without a depth", which changes C.1–C.5, C.7 and G.3, and "Amendment:
-scoped results observed per fork", which changes E.7. "Amendment: no parallel sequential fold",
-which changes F.1 and F.6, is accepted as built (owner approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved").
-Date: 2026-10-18
+amendments of 2026-10-19 are accepted as built (the administrator's approval 2026-10-19: "ADR-018
+(as in file ADR-018-m4-structured-execution-runtime-interfaces.md) approved"): "Amendment: default
+allocation leases and redelegation without a depth", which changes C.1–C.5, C.7 and G.3, and
+"Amendment: scoped results observed per fork", which changes E.7. "Amendment: no parallel sequential
+fold", which changes F.1 and F.6, is accepted as built (the administrator's approval 2026-10-19:
+"D25, D26, ADR-011-A11 and ADR-018-A12 approved"). Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
 conflicting access, return, disjoint plans, sequential lending; §4.16.5–4.16.7 only as the hooks
@@ -35,8 +35,8 @@ contracts" (§34). Its exit is the 75 stage-4 rows of `conformance/matrix.toml`,
 stages 1 to 3 (98) staying green, under both executors and over the 1000-seed soak, and the
 criterion that M2's close moved here: `parallelCollect:` scales on 16 cores down to bodies of
 about 10 µs, the granularity that futures created by one process did not reach (ADR-011,
-"Owner decisions at M2's close", item 1). The design round found 77 rows staged 4; the review
-re-staged two whose text needs later stages (M.1), leaving these 75:
+"The administrator's decisions at M2's close", item 1). The design round found 77 rows staged 4; the
+review re-staged two whose text needs later stages (M.1), leaving these 75:
 
 - the borrow bullets of §34.3: F-34.3-018 to F-34.3-024 (read-only capabilities versus read-only
   borrows, exclusive and read-only borrows through retained aliases, establishment without a
@@ -60,7 +60,7 @@ packed in one SmallInteger, `Domain::Actor` carrying the whole id, runtime layou
 `actor_reference::STATE` removed, `RuntimeDiagnostics actorCounts`, and `manytalk test` closing
 the idle actors a test leaves. This record builds on it and does not redesign the actor table.
 WS-A5 also found that region and subdivision records are never freed — one per spawned actor or
-process (its owner question 2) —, which G.3 takes on.
+process (its question 2 for the administrator) —, which G.3 takes on.
 
 What already exists and is reused, verified in the code on fef329d (WS-A5 changed the actor ids,
 the layout version and the actor table only; the revision is based on fd163e2):
@@ -556,7 +556,7 @@ supported"), which §6.8.5 permits ("A facility need not support every live-cell
 A cell lives in a runtime-protected `Context` slot that no registration can describe, ADR-012 makes
 mutable cells rare, and snapshot capture plus `SharedStorage` cover the uses. F-34.3-040 tests the
 distinction this leaves: borrowing the object a cell refers to authorizes its contents, while the
-child's binding is a snapshot (open question, the owner's).
+child's binding is a snapshot (open question, the administrator's).
 *Note (2026-10-19, roadmap D28):* the Foundation's revision of that day makes live shared and
 borrowed bindings extensions of §6.8.5 and requires snapshot capture only, so this rejection is
 the minimum protocol rather than a use of "need not support"; an extension lending cells would
@@ -878,9 +878,9 @@ not application calls.
 every child starts from that snapshot. A binding is inheritable when its value passes the child's
 boundary rule (B.4); another binding is not inherited and its default shows — the corpus
 documents this as the meaning of §6.2's "inheritable bindings", and independent children take the
-same snapshot, closing M2's gap (open question, the owner's). Handlers and process-local state are
-fresh; children inherit the owner's pool and band (§6.2: "scope association"); no override is
-offered in M4.
+same snapshot, closing M2's gap (open question, the administrator's). Handlers and process-local
+state are fresh; children inherit the owner's pool and band (§6.2: "scope association"); no override
+is offered in M4.
 
 ### F. Parallel collections and reductions (§11, §12)
 
@@ -1007,8 +1007,8 @@ and passes `validate_result` as a collection's result does (F.4).
 - The graph-building examples (E rows) are the kernel patterns of allocation leases and temporary
   footprints.
 - The roadmap's "the in-image compiler compiles packages with `parallelCollect:`" moves to M7:
-  the corpus `Compiler` only evaluates doits until M7's in-image compiler exists (owner's
-  question 5).
+  the corpus `Compiler` only evaluates doits until M7's in-image compiler exists (the
+  administrator's question 5).
 
 ### G. Cheaper children: M2's deferred futures (WS-A7)
 
@@ -1077,9 +1077,9 @@ the kind of its former owner (process or actor), and a retired tag classifies ex
 `ProcessOwned` today), `OwnershipError` from the barrier, `isSealed` false from a descriptor of an
 unsealed region. One bit per tag replaces a region and a subdivision record ("a few dozen bytes
 per spawned actor or process", WS-A5), so a long-running server or soak keeps only its live
-regions. This answers WS-A5's owner question 2 without a collector census: what is retired is
-authority that can never return, whatever the reachability of the objects that carry the tags,
-which the collector reclaims as before.
+regions. This answers WS-A5's question 2 for the administrator without a collector census: what is
+retired is authority that can never return, whatever the reachability of the objects that carry the
+tags, which the collector reclaims as before.
 
 *Descriptors and footprints do not change either* (the second review). Retirement is batched, so
 nothing a program can ask may depend on when it ran. A `RegionDescriptor` of a retired region
@@ -1119,8 +1119,8 @@ actor's home region (ADR-017), so an admission the space cannot cover fails with
 fail for want of a tag. Creation in a running process — `OwnedRegion create`, a registration,
 `TransferResult build:` — fails with `ResourceExhausted` before any effect; its exception is
 allocated in the home region, created from the process's credit if it does not exist yet. The
-remedy, reissuing retired tags that a full collection proves absent, is the owner's question 6,
-assigned to M7.
+remedy, reissuing retired tags that a full collection proves absent, is the administrator's question
+6, assigned to M7.
 
 **G.4 Not built**, each with its trigger: a per-value cache of boundary verdicts (ADR-011's open
 question assigned to M4) — reference-free values already pass in O(1) (ADR-016 §2), a bulk
@@ -1164,8 +1164,8 @@ elapsed := SystemClock monotonicMillis - t1.
 
 with L = 5, 50 and 500 (bodies of about 1, 10 and 100 µs; K = 200 000, 100 000 and 10 000), the
 same with `parallelDo:`, and ADR-011's futures demo re-run to show what G.2–G.3 did for
-independent children. **The criterion** (the owner's to confirm): 10 µs bodies reach at least
-8× on 15 workers from one invoking process, and the per-invocation overhead on one parallel
+independent children. **The criterion** (the administrator's to confirm): 10 µs bodies reach at
+least 8× on 15 workers from one invoking process, and the per-invocation overhead on one parallel
 worker — elapsed minus inline over K — is at most 1 µs. The numbers go into this record's
 Evidence.
 
@@ -1587,8 +1587,8 @@ CHANGELOG line and the roadmap progress, as every milestone's slices have.
 - The tag space becomes the long-run limit of an image lineage: 2³² − 2 tags, one per allocating
   child, actor, lease and explicit region, about one to twelve hours of sustained bulk allocation
   at 10⁶ to 10⁵ allocating children per second. Its exhaustion is a `ResourceExhausted` at
-  admission or at region creation, never a fatal end; reissuing retired tags waits for M7 (owner's
-  question 6). Pids, at 48 bits, are not the limit.
+  admission or at region creation, never a fatal end; reissuing retired tags waits for M7 (the
+  administrator's question 6). Pids, at 48 bits, are not the limit.
 - A result collection in fresh storage holds only what the destination's graph may hold (F.4),
   and a transfer collection's result lives in the invoker's home region (F.5).
 - No structured obligation ends abruptly. An owner that ends in `Step::Error` cancels and settles
@@ -1685,7 +1685,7 @@ executor and one parallel worker. The one-minute load average stayed between 1.6
 agents' sessions were open; no build or test ran during the measurement). The criterion: **10 µs
 bodies on 15 workers reach 10.3× (`parallelCollect:`) and 10.3× (`parallelDo:`), against 2.9× and
 2.7× before; an invocation costs 0.54 µs (`parallelCollect:`) and 0.89 µs (`parallelDo:`) on one
-parallel worker, against 1.96 and 1.87 µs.** Met on this machine at this load; the owner's
+parallel worker, against 1.96 and 1.87 µs.** Met on this machine at this load; the administrator's
 re-measurement on a quiet machine decides.
 
 `parallelCollect:`:
@@ -1801,7 +1801,7 @@ the test alone passed), and this slice does not touch it.
 ## Amendments to earlier ADRs (for the integrator, with slice M4.0)
 
 - **ADR-001.** H1's tag stays 32 bits; its space is now the long-run limit of an image lineage
-  (G.3), and M7 may reissue retired tags (owner's question 6).
+  (G.3), and M7 may reissue retired tags (the administrator's question 6).
 - **ADR-002.** The grant table (B.2) with coverage kinds, range targets confirmed by identity, the
   context's lease list, the slow path of B.4 including store validation under leases; the
   quiescence of a grant's acceptance is the issuer's own flush, a world stop only for shared
@@ -1845,17 +1845,17 @@ the test alone passed), and this slice does not touch it.
   grants, return under the ledger and tables locks with the owner's wake; the visibility tests of
   M.3.
 - **ADR-017.** `#actorClosed` and occurrence-qualified roles (I); structured work in turns and E.2
-  step 6 (H), a fatal end of a turn included (D.6); WS-A5's owner question 2 answered: a reclaimed
-  actor's unsealed regions are retired without changing a verdict (G.3); a spawn reserves its home
-  region's tag with its record (G.3).
+  step 6 (H), a fatal end of a turn included (D.6); WS-A5's question 2 for the administrator
+  answered: a reclaimed actor's unsealed regions are retired without changing a verdict (G.3); a
+  spawn reserves its home region's tag with its record (G.3).
 
 ## Open questions (answered at the acceptance review, 2026-10-19)
 
-The owner's questions:
+The administrator's questions:
 
 1. **The exit criterion's number** (G.5): 10 µs bodies at least 8× on 15 workers from one invoking
    process, and at most 1 µs of overhead per invocation on one worker. If the measurement falls
-   short, the owner decides as at M2's close.
+   short, the administrator decides as at M2's close.
    *Closed (acceptance review, 2026-10-19; roadmap D18):* met — one `parallelCollect:` of 10 µs
    bodies 10.2× on 15 workers and 0.60 µs per invocation on one; `parallelDo:` 10.3× and 0.67 µs.
 2. **Borrowed bindings of lexical cells** (B.9): rejected in M4, as §6.8.5 permits. Supporting
@@ -1885,7 +1885,7 @@ The owner's questions:
    collection's stop and remapping every structure that holds one (contexts, grants, lease
    records) with the caches flushed; recycling renumbers nothing live. Reissuing a tag before such
    a proof is unsound — a retained alias would gain its new owner's authority — and widening H1's
-   tag is a header change (ADR-001). The owner decides whether M7 is soon enough.
+   tag is a header change (ADR-001). The administrator decides whether M7 is soon enough.
    *Assigned to M7* (acceptance review, 2026-10-19; roadmap D18): reissue retired tags that a full
    collection proves absent.
 
@@ -1935,7 +1935,7 @@ five defects and three underspecified points; WS-A5 (fd163e2) was merged first. 
    redelegated leases return (B.4, E.7, F.4).
 4. **Rows with later legs.** F-34.3-142 re-staged to 8 and R-4.22.11-01 to 6 through the matrix's
    hand-maintained fields and `tools/spec_matrix.py` (M.1): 75 stage-4 rows, a gate over 173. The
-   owner's question on it is withdrawn. C-6-001's claim rests on D.6 (M.2).
+   administrator's question on it is withdrawn. C-6-001's claim rests on D.6 (M.2).
 5. **Build order.** M4.0 lands the boundary signatures with interim verdicts, the authority
    tables' map storage, the 48-bit `Pid` (decided, no longer open) and the `return_all` stub
    (A.7); WS-A8 branches from A6.2; WS-F3 alone changes `settle_from` and `assemble`, WS-A6 fills
@@ -1968,7 +1968,7 @@ becomes 5.
   (A.1, A.2), in M4.0.
 - **C. The tag space.** Stated as the long-run limit of an image lineage, with rates (G.3);
   admission secures tag credits and lease tags (D.2), so exhaustion is `ResourceExhausted` at
-  admission or region creation, never D.6; reissuing retired tags is the owner's question 6,
+  admission or region creation, never D.6; reissuing retired tags is the administrator's question 6,
   defaulting to M7.
 - **D.** D.6 frees the owner's scope records once its members have settled.
 - **E. Descriptors and footprints.** Footprint records are freed with a validity bit, and
@@ -2337,11 +2337,11 @@ the lease primitives.**
   `Collection(n)`: `#single` exclusive for one child or position only (`InvalidFootprint`
   otherwise), read-only to every one — one grant per position, which the lease capacity bounds:
   a read-only footprint lent to a collection of more positions than `--ledger-leases` is
-  `ResourceExhausted` at its reservation (owner question below) —; `#each` footprint *i* to
-  position *i*, as many as there are, never for a single fork (`InvalidArgument`); `#sequential`
-  for a collection only, at most once. Then the whole plan, the sequential request included, is
-  validated at once in §4.15.3's order: overlapping exclusive footprints of a disjoint plan are
-  `InvalidFootprint` before any child (§4.16.3, F-34.3-023's runtime half). It answers a
+  `ResourceExhausted` at its reservation (a question for the administrator below) —; `#each`
+  footprint *i* to position *i*, as many as there are, never for a single fork (`InvalidArgument`);
+  `#sequential` for a collection only, at most once. Then the whole plan, the sequential request
+  included, is validated at once in §4.15.3's order: overlapping exclusive footprints of a disjoint
+  plan are `InvalidFootprint` before any child (§4.16.3, F-34.3-023's runtime half). It answers a
   `BorrowPlan` (the grants with their holder positions and request indices; `leases()` for the
   plan's reservation). `BorrowRefusal` distinguishes `InvalidArgument`, `InvalidFootprint` and the
   tables' refusals.
@@ -2432,7 +2432,7 @@ the lease primitives.**
   pass `--timeout 600`. No stage-4 skeleton of WS-D4 waits for WS-A6 alone (each needs WS-F3.6
   too), so none is unskipped.
 
-**Owner questions (WS-A6).**
+**Questions for the administrator (WS-A6).**
 
 1. *A read-only footprint lent to a collection* (B.7) takes one grant and one ledger record per
    position, so a collection wider than the lease capacity (`--ledger-leases`, 16384 by default)
@@ -2740,10 +2740,10 @@ issuer.** §4.23.6 makes a temporary descriptor invalid no later than its issuin
 §4.23.7 has later use of an invalid descriptor fail with `InvalidFootprint`; WS-A6's
 `validate_grants` checked the issuer's authority first (B.3 step 1, G.3) and so answered
 `OwnershipError` to a builder lending a returned descendant's descriptor — the dead id names no
-lease of its context — which kept F-34.3-137's test skipped (WS-F3.6's owner question 1).
-§4.15.3 step 1 validates the issuer's authority and every footprint together without ordering
-them; B.3 puts the issuer first so that no answer depends on when a batch of retirements runs, and
-a temporary descriptor's death is fixed at its lease's return or its release, never at a
+lease of its context — which kept F-34.3-137's test skipped (WS-F3.6's question 1 for the
+administrator). §4.15.3 step 1 validates the issuer's authority and every footprint together without
+ordering them; B.3 puts the issuer first so that no answer depends on when a batch of retirements
+runs, and a temporary descriptor's death is fixed at its lease's return or its release, never at a
 retirement. So `validate_grants` now first asks whether a request names a temporary footprint that
 no longer lives (`AuthorityTables::temporary_alive_for`, one line in WS-A6's loop) and answers
 `InvalidFootprint` whoever issues it: the ancestor holding the consolidated storage, the
@@ -2871,9 +2871,9 @@ The skeletons assume answers the owning streams give in round 1 or 2; each is th
   `RuntimeDiagnostics leases` has no specified layout, so the tests read `ledgerCounts` elements
   11 to 15 (J).
 
-**Eager failure texts** (ADR-017, WS-K2 owner question 2; slice D4.0, a commit of its own).
-`TestCase >> assert:equals:` builds its description only when it fails; printing large operands
-had been most of the suite's time (12.6 s → 1.6 s under each executor).
+**Eager failure texts** (ADR-017, WS-K2 question 2 for the administrator; slice D4.0, a commit of
+its own). `TestCase >> assert:equals:` builds its description only when it fails; printing large
+operands had been most of the suite's time (12.6 s → 1.6 s under each executor).
 
 ## Implementation notes (WS-A7, slice A7.1, 2026-10-18)
 
@@ -2945,7 +2945,7 @@ allows was taken:
 - **What remains of a child.** A forgotten child that never allocated leaves nothing in the
   tables; one that did leaves its regions until the next batch, then one bit per tag.
   `ledgerCounts`' `regions` counts the live ones.
-- **What a soak keeps** (an observation and an owner question). G.3 leaves sealed,
+- **What a soak keeps** (an observation and a question for the administrator). G.3 leaves sealed,
   escrowed, discarded, transferred and shared regions alone, and a unit a recipient claims stays
   sealed in its domain until the recipient unseals it (§4.17.3), so the units programs never
   unseal and every managed discard stay live after their owners are gone. The stage-3 soak
@@ -2957,9 +2957,9 @@ allows was taken:
   sealed or discards, no longer with its processes and actors. Retiring it would keep one sealed
   bit per retired region id (for `isSealed`) and a third kind per retired tag (a discarded unit's
   objects classify `Discarded`), two bitsets beside M4.0's; this slice does not change the
-  storage. *Owner question (WS-A7):* retire a forgotten owner's sealed units and every managed
-  discard too, with those two bitsets, so that a soak's live regions stop growing with its
-  transfers? Default: no, G.3 as written.
+  storage. *Question for the administrator (WS-A7):* retire a forgotten owner's sealed units and
+  every managed discard too, with those two bitsets, so that a soak's live regions stop growing with
+  its transfers? Default: no, G.3 as written.
 
 Tests: `mt-authority` (run-time creation against the budget and from credits, the batch with its
 candidates and skipped regions, a credit spent or handed back, `retire_owners` with the
@@ -3409,9 +3409,9 @@ soak, more with the structured operations' failures; it is now a weak table (a r
 format `Weak`, compacted before it grows), so a reconstruction lasts as long as the exception
 (`a_reconstruction_is_recorded_while_it_lives`); (b) sealed, escrowed and discarded regions, which
 G.3 never retires, about 47 per seed with their `RegionControl`s (3 objects each) — WS-A7's to
-decide (an owner question below); (c) classes the schema tests define at run time, by design. The
-soak's filters over 1000 parallel seeds — now with the 55 skeletons F3.6 runs — peaked at 324 MB
-resident before the weak record and at 222 MB after it (400 s).
+decide (a question for the administrator below); (c) classes the schema tests define at run time, by
+design. The soak's filters over 1000 parallel seeds — now with the 55 skeletons F3.6 runs — peaked
+at 324 MB resident before the weak record and at 222 MB after it (400 s).
 
 **Skeletons.** F3.6 un-skips WS-D4's 56 skeletons of Conformance-Allocation, -Borrowing, -Structured,
 -Exhaustion, -Closures, -SafeCallables and -Transfer; 55 pass under both executors and in the
@@ -3437,12 +3437,12 @@ the first new tests) 94, 111 and 95 s, the scope, closure, safe-callable, transf
 classes 223, 320 and 252 s.
 GC stress found a stale `nil` in the weak table's growth (read before its allocation), fixed.
 
-**Owner questions.** (1) The dead temporary descriptor's category, above. (2) Should G.3 retire a
-discarded region (its control dropped) and a sealed one whose domain can no longer unseal it,
-keeping one bit for `isSealed`? (3) A plan the program assembles itself under a selected lease — a
-brace Array or a `CapturePlan` of requests — is fresh storage, which refuses the requests: is
-"assemble plans outside the selection, or inside `AllocationDomain select: nil during:`" the rule,
-or should the requests' home-region construction extend to plans?
+**Questions for the administrator.** (1) The dead temporary descriptor's category, above. (2) Should
+G.3 retire a discarded region (its control dropped) and a sealed one whose domain can no longer
+unseal it, keeping one bit for `isSealed`? (3) A plan the program assembles itself under a selected
+lease — a brace Array or a `CapturePlan` of requests — is fresh storage, which refuses the requests:
+is "assemble plans outside the selection, or inside `AllocationDomain select: nil during:`" the
+rule, or should the requests' home-region construction extend to plans?
 
 ## Implementation notes (WS-D4, round 2, 2026-10-18)
 
@@ -3635,11 +3635,11 @@ plan — `#() parallelCollect: b under: (BorrowRequest exclusive: anUnregistered
 `exclusiveEach:` of two footprints over no position answer `#()`, where one position is refused
 (`InvalidFootprint`, `InvalidArgument`); §11.2 establishes the plan "before callbacks begin" and
 F.2 answers empty input after the cancellation point only, so whether an empty operation must
-refuse an invalid plan is WS-F3's (or the owner's) to decide — at depth 0, `#() parallelCollect: …
-under: (AllocationRequest fromLease: …)` answering `#()` is what §4.22.11's builder needs at its
-leaves; (2) a callback's unhandled exception prints its report to standard error before the
-collection's failure is delivered, which every structured example shows in `manytalk test`'s
-output.
+refuse an invalid plan is WS-F3's (or the administrator's) to decide — at depth 0, `#()
+parallelCollect: … under: (AllocationRequest fromLease: …)` answering `#()` is what §4.22.11's
+builder needs at its leaves; (2) a callback's unhandled exception prints its report to standard
+error before the collection's failure is delivered, which every structured example shows in
+`manytalk test`'s output.
 
 **Verification** (2026-10-18, on main's d9ff12b, 16-core Apple Silicon, other streams building
 meanwhile). `scripts/check.sh`; the whole suite 892 tests — 864 passing, 28 skipped (27 without
@@ -3659,13 +3659,13 @@ soaks (499 and 78 tests) and `MT_SOAK_SEEDS=100` — reported `stage gate 4 pass
 passing` and `soak gate passed`, the 13 rows of WS-C5 and F-34.3-137 moving `planned → passing`;
 nothing was written: round 3 ingests the 1000-seed gate.
 
-**Owner questions (WS-C5).** (1) An empty structured operation does not validate its plan
-(observation 1 above): should it refuse an invalid plan as a non-empty one does? (2) `TestRunner
-isolated` gives each test's scope a `Task` of its own so that a cancelled test cannot cancel the
-run; the alternative — the runner's process owning the scope, a cancelled test then ending the
-run as it does in the in-process mode — is the owner's to prefer. (3) The integrator's reading of
-WS-F3.6's question 3 could not be built soundly (above): is "plans made by the kernel in the own
-region, the program's own containers refused with a message" the rule to keep?
+**Questions for the administrator (WS-C5).** (1) An empty structured operation does not validate its
+plan (observation 1 above): should it refuse an invalid plan as a non-empty one does? (2)
+`TestRunner isolated` gives each test's scope a `Task` of its own so that a cancelled test cannot
+cancel the run; the alternative — the runner's process owning the scope, a cancelled test then
+ending the run as it does in the in-process mode — is the administrator's to prefer. (3) The
+integrator's reading of WS-F3.6's question 3 could not be built soundly (above): is "plans made by
+the kernel in the own region, the program's own containers refused with a message" the rule to keep?
 
 ## Implementation notes (WS-A7, slice A7.3, 2026-10-18)
 
@@ -3801,8 +3801,8 @@ trace as e7f87a0.
 
 ## Implementation notes (WS-A7, slice A7.4, 2026-10-18)
 
-The integrator's decision on the owner question of slice A7.1 ("What a soak keeps") and on
-WS-F3's measurement (about 47 such regions per soak seed kept with their controls): G.3 also
+The integrator's decision on slice A7.1's question for the administrator ("What a soak keeps") and
+on WS-F3's measurement (about 47 such regions per soak seed kept with their controls): G.3 also
 retires **managed discards** and **sealed regions whose owner can no longer unseal them**, each
 retired tag keeping what its answers need.
 
@@ -3909,8 +3909,8 @@ before). `StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares` c
 the leaf of §4.22.11 included (a fork whose lease has no depth left: an empty collection under a
 descendant request answers, `#(1)` is `AllocationDelegationDepthExceeded`); it fails on main
 60a614e. The suite is 897 tests: 869 passing and 28 skipped under each executor, all 897 passing
-in the fault-injection build. *Owner question:* should an empty operation also judge what its
-plan would lend or issue? The default is no: the spec's recursive pattern depends on it.
+in the fault-injection build. *Question for the administrator:* should an empty operation also judge
+what its plan would lend or issue? The default is no: the spec's recursive pattern depends on it.
 
 **WS-C5's question 3, the plan rule — accepted.** The integrator's reading of WS-F3.6's question 3
 (`under:` reading a container assembled under a lease with the issuer's authority) could not be
@@ -3921,7 +3921,8 @@ process's own region whatever allocation domain is selected, a container the pro
 under the lease stays refused, with `Violation::PlanUnderLease`'s message.
 
 **WS-C5's question 2** (`TestRunner isolated`: a `Task` owns each test's scope, so a cancelled
-test is recorded as an error and the run goes on) is the owner's to prefer; as built until then.
+test is recorded as an error and the run goes on) is the administrator's to prefer; as built until
+then.
 
 ## Implementation notes (integrator, M4 close: the overloaded soak, 2026-10-19)
 
@@ -3994,7 +3995,7 @@ invocation on one worker; `parallelDo:` 10.3× and 0.67 µs. The first gate run,
 by two concurrent reproductions, and what those reproductions found are in "Implementation notes
 (integrator, M4 close)".
 
-The owner questions, beside the open questions above (defaults apply):
+The questions for the administrator, beside the open questions above (defaults apply):
 
 - **The six open questions** — the G.5 number (met: 10.2× and 0.6 µs against 8× and 1 µs),
   borrowed lexical cells rejected (B.9), the inheritance rule of dynamic bindings (E.9), `Pool`
@@ -4043,10 +4044,10 @@ endpoints keep their hold on actor records, `actorCounts` stays beside `ledgerCo
 answered region records (WS-A5); constant-time string indexing goes to M7's performance baseline,
 the per-seed value classes are accepted (WS-K2); a cancelled sleep will drop its timer in a later
 small fix, and `manytalk run` gets no virtual-clock flag (WS-K3). *The runner's clean-up ended on
-2026-10-31 with slice WS-W2.3, by the owner's decision D47 (question 6): collections reclaim the
-idle actors nothing reaches (ADR-023 D.4; ADR-017's amendment of that date).*
+2026-10-31 with slice WS-W2.3, by the administrator's decision D47 (question 6): collections reclaim
+the idle actors nothing reaches (ADR-023 D.4; ADR-017's amendment of that date).*
 
-**After the specification's revision of 2026-10-19.** The owner's editorial revision of the
+**After the specification's revision of 2026-10-19.** The administrator's editorial revision of the
 Foundation added eleven bullets to §34.3 (F-34.3-189 to F-34.3-199; `tools/spec_matrix.py` now
 keeps every existing identifier). Two belong to stage 4 and join M.1's rows, which are 77 now:
 F-34.3-193 (a cancelled future and a scoped result observed before the join) and F-34.3-197 (an
@@ -4057,14 +4058,14 @@ of 2026-10-19", which also records a rare leaked endpoint record its first soak 
 
 ## Amendment: default allocation leases and redelegation without a depth (Accepted, 2026-10-19)
 
-Status: Accepted as built (owner approval 2026-10-19, with the record as it stands). It follows the
-owner's review of the ownership facilities (2026-10-19: "child-private allocations not transferred
-are garbage by construction"; "the depth bound has a weak rationale") and the Foundation revision
-drafted with it, which the owner approved (2026-10-19: "Changes in Companion and Foundation
-approved") and which `spec/` now holds (§4.3, §§4.21–4.23 with §4.22.12 removed, §6.8.11, §7.5's
-table, §11.4, §11.9.1, §16.6, §27.6.2–27.6.3, §33.1, §33.6, §34.3, §35, §36; Companion §2.1). It is
-built as M4's follow-up slice A9 by the integrator ("Implementation notes (slice A9)" below), and
-its notes' departure and measurements are part of the accepted record.
+Status: Accepted as built (the administrator's approval 2026-10-19, with the record as it stands).
+It follows the administrator's review of the ownership facilities (2026-10-19: "child-private
+allocations not transferred are garbage by construction"; "the depth bound has a weak rationale")
+and the Foundation revision drafted with it, which the administrator approved (2026-10-19: "Changes
+in Companion and Foundation approved") and which `spec/` now holds (§4.3, §§4.21–4.23 with §4.22.12
+removed, §6.8.11, §7.5's table, §11.4, §11.9.1, §16.6, §27.6.2–27.6.3, §33.1, §33.6, §34.3, §35,
+§36; Companion §2.1). It is built as M4's follow-up slice A9 by the integrator ("Implementation
+notes (slice A9)" below), and its notes' departure and measurements are part of the accepted record.
 
 **Context.** Since M4 a structured child allocates in a region of its own, which nothing can reach
 once it ends unless a transfer carries it out, so a child that grows its owner's graph needs an
@@ -4232,8 +4233,8 @@ lease handle's `KIND`, one well-known class fewer), ADR-013 (the plan elements
 
 ### Implementation notes (slice A9, integrator, 2026-10-19)
 
-Built on main's bcbe133 after the owner approved the Foundation and Companion revision, which this
-change consumes into `spec/` (the edit files are gone). In the terms of A9.1–A9.5:
+Built on main's bcbe133 after the administrator approved the Foundation and Companion revision,
+which this change consumes into `spec/` (the edit files are gone). In the terms of A9.1–A9.5:
 
 - **`mt-authority`.** `SubdivisionKind::Default(Pid)`; `fresh::DefaultLeaseRecord` keyed by the
   holder's pid, created by `create_default_from_credit` (`try_create_default` for a holder
@@ -4271,7 +4272,7 @@ change consumes into `spec/` (the edit files are gone). In the terms of A9.1–A
   most), `TreeBuilder class >> build:` and `build:allocating:`; the conformance tests and examples
   of A9.5; `PRIMITIVES.md` and the package comments.
 
-**Departures.** One, recorded in A9.1 as revised before the owner's approval: the holder's
+**Departures.** One, recorded in A9.1 as revised before the administrator's approval: the holder's
 stores into its default storage are not validated, where the first draft validated them for the
 destination's domain — that refused every holder-bound handle a child keeps in its own storage
 (a scope's result handles, its leases' handles), so §4.21.5 and §4.21.7 were revised with it.
@@ -4302,10 +4303,10 @@ one-minute load 2.5–4.6, other sessions open). µs/inv is (elapsed − inline)
 |  | parallel, 1 worker | 1041 | 1106 | 0.94× | 0.65 | 1022 | 1085 | 0.94× | 0.63 |
 |  | 15 workers | 1062 | 101 | 10.5× |  | 1038 | 102 | 10.2× |  |
 
-The owner asked about the small declines. Seven interleaved runs per side (15:44, load 3.0–6.5)
-show none: `parallelCollect:` with 10 µs bodies costs 0.64 µs per invocation on one worker before
-and after (medians of the runs' elapsed − inline), takes 103 and 100 ms on 15 workers (10.1× and
-10.4×), and with 1 µs bodies (K = 200 000, L = 5) costs 0.62 µs before and 0.62 µs after. The
+The administrator asked about the small declines. Seven interleaved runs per side (15:44, load
+3.0–6.5) show none: `parallelCollect:` with 10 µs bodies costs 0.64 µs per invocation on one worker
+before and after (medians of the runs' elapsed − inline), takes 103 and 100 ms on 15 workers (10.1×
+and 10.4×), and with 1 µs bodies (K = 200 000, L = 5) costs 0.62 µs before and 0.62 µs after. The
 three-run differences were the spread of the runs and of their sequential baselines: on 15
 workers the elapsed times had been equal (102 and 102 ms) and the speed-up moved with the inline
 loop, which the slice does not touch. In the code, a compute-only invocation gains a copy of its
@@ -4359,10 +4360,10 @@ before the two fixes.
 
 ## Amendment: scoped results observed per fork (Accepted, 2026-10-19)
 
-Status: Accepted as built (owner approval 2026-10-19, with the record as it stands). Built as the
-integrator's slice A10 after the owner's question of 2026-10-19 and the Foundation revision
-drafted with it, which the owner approved (2026-10-19: "Foundation edits approved"; §10.2, §10.3;
-§34.3 F-34.3-210 to F-34.3-212).
+Status: Accepted as built (the administrator's approval 2026-10-19, with the record as it stands).
+Built as the integrator's slice A10 after the administrator's question of 2026-10-19 and the
+Foundation revision drafted with it, which the administrator approved (2026-10-19: "Foundation edits
+approved"; §10.2, §10.3; §34.3 F-34.3-210 to F-34.3-212).
 
 **Context.** E.7 read §10.3's "a successful result is observed only after the scope has
 settled" as Java's rule for `Subtask.get()` before `join()`: `value` and `outcome` before the
@@ -4437,10 +4438,10 @@ the GC-stress selection of slice A9; the seed-7 scheduler trace is unchanged.
 
 ## Amendment: no parallel sequential fold (Accepted, 2026-10-19)
 
-Status: Accepted as built (owner approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved"). Built as the integrator's slice
-A12 after the owner's review of `parallelFold:` (2026-10-19: "let’s remove it from the baseline.
-Level 0 will rather try on a inject:into:") and the Foundation revision drafted with it, which
-the owner approved in the same words (§12.2, §12.5, §12.7; no §34.3 bullet changed).
+Status: Accepted as built (the administrator's approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved"). Built as the integrator's slice
+A12 after the administrator's review of `parallelFold:` (2026-10-19: "let’s remove it from the
+baseline. Level 0 will rather try on a inject:into:") and the Foundation revision drafted with it,
+which the administrator approved in the same words (§12.2, §12.5, §12.7; no §34.3 bullet changed).
 
 **Context.** F.6 built §12.2's sequential fold as a reduction whose invocation *i* + 1 is ready
 when *i* has settled: one logical process per element, each started only after its predecessor,
@@ -4497,8 +4498,8 @@ unchanged.
 
 ## Amendment (ADR-019: grants and boundaries under transactions, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-amends this record:
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) amends this record:
 
 - **E.6**: the scope boundary keeps passing non-`Error` exceptions on, while the abort boundary
   keeps an unforwarded `Warning` or `Notification` inside (ADR-019 L.1); E.6's boundary mechanism —
@@ -4533,7 +4534,7 @@ access queues, which `Interpreter::return_lease` takes under the lock that remov
 
 ## Amendment (ADR-020: structured operations inside transactions, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record:
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record:
 
 - **E.2**: the per-position states gain `complete` and `reexecuting`, and the lock-free success
   settlement of WS-A7.3's notes (`settle_succeeded`) is not used for a transactional operation's
@@ -4560,20 +4561,20 @@ refuses as in M5. The rest is WS-F4.1's, WS-A10.2's and WS-X2.1's.
 
 ## Amendment (ADR-021: F.7's `parallelCollect:`, the tag space, the unhandled report, A9.6, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: F.7's "the in-image compiler compiles packages with
 `parallelCollect:`" is built in `Recompiler` (ADR-021 B.5; WS-B6.3) — the methods of a package as
 the callbacks of one plain `parallelCollect:`, assembly and installation serial with the one writer
 —; G.3's open question 6, reissuing retired tags a full collection proves absent, is decided per the
-owner's question 10 (D37): the budget's horizon measured by `RuntimeDiagnostics tagBudget` (E.4 h)
-and published as a known limit in 0.1, the census in `Heap::collect` and the reissue built in M8; a
-callback's unhandled error under `manytalk serve` is reported to the `Transcript` service instead of
-standard error, so the Transcript tool shows it where the user is (D.5; the debugger stays M10's);
-A9.6's remedy — fresh subdivisions without the authority tables' global write lock, through
-worker-local batches of reserved subdivision records and tag credits — is decided by E.4 (f)'s rule
-(adopted when allocating callbacks reach 90 % of compute-only callbacks' speed-up on 15 workers with
-no row slower; A11.2). M4's quadratic footprint registration (ADR-020 Q.2, WS-F4.3's finding) is a
-defect fixed in A11.1 (E.4 e: registrations sorted per indexed object, O(log n)).
+administrator's question 10 (D37): the budget's horizon measured by `RuntimeDiagnostics tagBudget`
+(E.4 h) and published as a known limit in 0.1, the census in `Heap::collect` and the reissue built
+in M8; a callback's unhandled error under `manytalk serve` is reported to the `Transcript` service
+instead of standard error, so the Transcript tool shows it where the user is (D.5; the debugger
+stays M10's); A9.6's remedy — fresh subdivisions without the authority tables' global write lock,
+through worker-local batches of reserved subdivision records and tag credits — is decided by E.4
+(f)'s rule (adopted when allocating callbacks reach 90 % of compute-only callbacks' speed-up on 15
+workers with no row slower; A11.2). M4's quadratic footprint registration (ADR-020 Q.2, WS-F4.3's
+finding) is a defect fixed in A11.1 (E.4 e: registrations sorted per indexed object, O(log n)).
 
 *Declared in slice M7.0 (2026-10-23):* `tagBudget` as an always-failing placeholder with its row in
 `corpus/PRIMITIVES.md`, built by WS-A11.1; nothing else changed here.
@@ -4594,9 +4595,9 @@ notes.
 ## Amendment (ADR-022: helpers beside the drivers, A12's levers and census, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: G.1's drivers and Level 0's helpers share the idle
-workers (H.4); slice A12.1 amends K.4's driver supply for families (J row 1); G.3's census and
-reissue are built by slice A12.3 (J row 5).
+the administrator on 2026-10-29, D40) amends this record: G.1's drivers and Level 0's helpers share
+the idle workers (H.4); slice A12.1 amends K.4's driver supply for families (J row 1); G.3's census
+and reissue are built by slice A12.3 (J row 5).
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the helper entries
 beside the drivers in the slot table (`SlotKind::Helper`, ids from `mt_sched::HELPER_IDS` up, beyond
@@ -4656,11 +4657,11 @@ the square of a family's size —, a holder's list leaving the table with its la
 ## Amendment (ADR-028: D.1's lock order restored in the termination's sweep, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: D.1's lock order — actor, scope,
-child shard, lease, endpoint — is restored in the termination's sweep,
+recommended by the administrator on 2026-11-08, D74) amends this record: D.1's lock order — actor,
+scope, child shard, lease, endpoint — is restored in the termination's sweep,
 `Ledger::abandon_endpoints_of` deciding whether an endpoint awaits its producer without taking a
-child shard's lock inside the endpoint slab's (ADR-028 O.4 item 1, M row 3f; the owner's decision
-D73), by slice WS-K12 with its test.
+child shard's lock inside the endpoint slab's (ADR-028 O.4 item 1, M row 3f; the administrator's
+decision D73), by slice WS-K12 with its test.
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.
 

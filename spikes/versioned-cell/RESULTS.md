@@ -266,7 +266,7 @@ relaxed-atomic litmus baseline showed 39-50 % both-stale rounds).
 
 ## (6) Striped orecs (WS-T2.0, ADR-019 D.1)
 
-Evidence for ADR-019 D.1 as the owner decided it on 2026-10-20 (roadmap D32): every shared
+Evidence for ADR-019 D.1 as the administrator decided it on 2026-10-20 (roadmap D32): every shared
 location except a `SharedStorage` cell (slots of region-0 objects and of shared regions' objects,
 the `VALUE` of a `var` binding, class-side `var` slots) takes its orec from a striped table outside
 the heap: 2^k 64-bit orecs, default 2^18 (2 MiB), the orec of `(object, slot)` at

@@ -1,8 +1,8 @@
 # ADR-015: Memory model — data-race freedom through ownership
 
-Status: Accepted (owner approval 2026-10-17: "Yes, please go ahead with ADR-015", after the
-owner's observation that process-owned and actor-owned accesses need neither fences nor logging
-because cross-domain access is forbidden without an explicit protocol)
+Status: Accepted (the administrator's approval 2026-10-17: "Yes, please go ahead with ADR-015",
+after the administrator's observation that process-owned and actor-owned accesses need neither
+fences nor logging because cross-domain access is forbidden without an explicit protocol)
 Date: 2026-10-17
 Spec: §3.2–3.4 (single-word atomicity, strong isolation, sequential consistency of shared
 accesses), §4.1–4.2 (authority is checked before protected contents are touched; cross-domain
@@ -247,8 +247,8 @@ H3 for borrows is built (ADR-018 "Implementation notes (WS-A6)"):
 
 ## Amendment (ADR-019: transactional storage and the mode switch, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-amends this record:
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) amends this record:
 
 - **§1's table**: region-0 objects and shared regions' objects join the versioned row over striped
   orecs, `var` bindings over their own inline orec (ADR-019 D.1, D.2); a bound `once` binding is
@@ -273,7 +273,7 @@ replaces it.
 
 ## Amendment (ADR-020: H9, closed-child families, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: §2's table gains **H9, closed-child families**: a member's record handed
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record: §2's table gains **H9, closed-child families**: a member's record handed
 to its family's slot and back — its labels detached from its worker first (ADR-020 B.4) —, and the
 frozen parent view published to the members, through the family's lock — a release by the giving
 side and an acquire by the receiving side, once per hand-over —; the frozen view is immutable while
@@ -288,15 +288,16 @@ WS-F4.1.
 
 ## Amendment (ADR-021: no debug authority in 0.1, the ASCII mark at completion, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: §5's debug authority (item 4, "M7's debug authority (stopping
 a process)") is **not shipped in 0.1**: no tool reads another process's objects after stopping it
 — the inspector of ADR-021 D.3 reads under the session's own task's authority through §28.1's
 logical reflection and answers `OwnershipError` for another process's objects, shown as "not
 readable from this session" —, and `server.cancelConnection` (D.5) is a control operation of the
 server over the listener's own cancellation capabilities, not that authority; a minimal debugger
-with `DebugAuthority` is M10's (the owner's decision D37, question 2: the error-report viewer). §5.1
-holds for the ASCII mark E.4 (b) may adopt: set at completion only, never on a reader's first use.
+with `DebugAuthority` is M10's (the administrator's decision D37, question 2: the error-report
+viewer). §5.1 holds for the ASCII mark E.4 (b) may adopt: set at completion only, never on a
+reader's first use.
 
 *Declared in slice M7.0 (2026-10-23):* nothing changed here.
 
@@ -310,12 +311,12 @@ reader-side write, has no instance here.
 ## Amendment (ADR-022: §1's Level 0 row, H10, two more modes, the model check, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: §1's table gains a row — a Level 0 attempt's shell
-reads completed values, read-only identity objects and sealed bindings plainly and its own chunks
-plainly and writes only the latter, every other tag a guard; the barrier's `dispatch` tests the
-mode's `GUARDED` constant before the probe —; §2's table gains **H10**, the Level 0 hand-off (C.3:
-the token through the deque's mutex, the shell under the slot's compare-and-swap at claim,
-preemption, hold and completion, the result by release and acquire, the drop request as a
+the administrator on 2026-10-29, D40) amends this record: §1's table gains a row — a Level 0
+attempt's shell reads completed values, read-only identity objects and sealed bindings plainly and
+its own chunks plainly and writes only the latter, every other tag a guard; the barrier's `dispatch`
+tests the mode's `GUARDED` constant before the probe —; §2's table gains **H10**, the Level 0
+hand-off (C.3: the token through the deque's mutex, the shell under the slot's compare-and-swap at
+claim, preemption, hold and completion, the result by release and acquire, the drop request as a
 sequentially consistent pair, the chunks under the chunk table's lock, each once per movement and
 never per access); §4 gains the `Level0` and `Speculative` modes beside `Plain` and `InAttempt`, the
 restricted form reading only §1's plain-load row and tracking nothing, as §4 wrote; §6 gains the
@@ -359,23 +360,24 @@ under the scope slab's lock, the ledger's, as before.
 
 ## Amendment (ADR-023: a weak slot is a plain access, a clear a write of the round, 2026-10-30)
 
-ADR-023 (weak references in M8, Proposed; the owner's decisions D47), built for weak slots by slice
-WS-W2.1, amends §1 and §2: **a weak slot is an ordinary slot of its region**, read and written
-through the one barrier by the tag, never the format — a plain access of owner-only storage, a
-versioned access in region 0 or a shared region —, and **a clear is a write inside the collection's
-round (H2)**: the leader stores `nil` with the world stopped, and every worker acquires the round's
-release before its next step, as for every word the collector moves. The policy keeps a clear away
-from every access that could see one unexplained: a weak object of region 0 or a shared region is
-never cleared (C.2: its readers validate against orecs no clear bumps), nor one of a region a borrow
-or a grant lends (C.3 b: a read-only lend stays immutable while it lasts), nor one whose owning
-domain is inside a transaction attempt at the stop (C.3 a: owner-only reads inside an attempt are
-not validated, §16.3). §2's table gains no row: the round's release is H2's, and the policy's inputs
-— the tables' grants and the traced processes' attempt ids — are read with the world stopped.
+ADR-023 (weak references in M8, Proposed; the administrator's decisions D47), built for weak slots
+by slice WS-W2.1, amends §1 and §2: **a weak slot is an ordinary slot of its region**, read and
+written through the one barrier by the tag, never the format — a plain access of owner-only storage,
+a versioned access in region 0 or a shared region —, and **a clear is a write inside the
+collection's round (H2)**: the leader stores `nil` with the world stopped, and every worker acquires
+the round's release before its next step, as for every word the collector moves. The policy keeps a
+clear away from every access that could see one unexplained: a weak object of region 0 or a shared
+region is never cleared (C.2: its readers validate against orecs no clear bumps), nor one of a
+region a borrow or a grant lends (C.3 b: a read-only lend stays immutable while it lasts), nor one
+whose owning domain is inside a transaction attempt at the stop (C.3 a: owner-only reads inside an
+attempt are not validated, §16.3). §2's table gains no row: the round's release is H2's, and the
+policy's inputs — the tables' grants and the traced processes' attempt ids — are read with the world
+stopped.
 
 ## Amendment (ADR-028: §1's chain row, a fifth mode, the chain's model check, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: §1's table gains the
+recommended by the administrator on 2026-11-08, D74) amends this record: §1's table gains the
 `Level0Chain` row — a segment's owned writes made in place and undo-logged, its owned reads plain,
 its shared reads through the TM's read set under the chain's read version, its shared writes
 buffered and released under segment-wide coordination as ordinary writes, at ordinary versions and

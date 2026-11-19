@@ -1,20 +1,20 @@
 # ADR-029: The Level 0 levers' round — a two-stage study and its stop rules; what would open the corpus's loops and collections to Level 0; heap-slot deferred references with block-value candidates and a sliding window; owned and borrowed reads under validation; adaptive precision and cluster-aware helpers; the form and the flag, the idle costs, the oracle, the keep rules and the hand-overs
 
 Status: Accepted with the study and "not built" (2026-11-10, D81; L.6's off-ramp 2): no lever is
-built and nothing ships. Proposed 2026-11-10; its five open questions decided on 2026-11-10 (D79, "Owner
+built and nothing ships. Proposed 2026-11-10; its five open questions decided on 2026-11-10 (D79, "The administrator's
 decisions" at the end), reviewed independently ("Review and revision"). Written as the design round
-of the Level 0 levers' round by the owner's decision D78 ("the first of the rounds ADR-028 places
-after 0.3.0", 2026-11-10); this round is to ManyTalk 0.3 what ADR-027 was to 0.2.1 and ADR-028 to
-0.2.2. Documents only, no code changed. Level 0 stays a flagged experiment (decision D3; ADR-006
-"Level 0 staging"; the battle plan's M9): nothing here changes the reference language's behaviour
-with the flag off, and the flag-off rows and D39's checks must hold. In one sentence: **what would
-open the corpus's loops and collections to Level 0, whether that pays, and if so how much of it to
-build**. This record decides how the question is answered first (a two-stage measurement, its
-numbers and its stop rules, A), what the honest expectation is (B), how the levers would be built if
-the numbers ask for them (C; D undesigned; E what stays out), and the form, the idle costs, the
-invariance, the oracle, the keep rules, the hand-overs, the streams, the release, the machines and
-the documents (F to O). It leaves Level 0 inside transactions, the platform round and M10 where
-ADR-028 left them. Date: 2026-11-10. Spec: §3.4.1; §4.15.5, §4.15.6, §4.16 (§4.16.7);
+of the Level 0 levers' round by the administrator's decision D78 ("the first of the rounds ADR-028
+places after 0.3.0", 2026-11-10); this round is to ManyTalk 0.3 what ADR-027 was to 0.2.1 and
+ADR-028 to 0.2.2. Documents only, no code changed. Level 0 stays a flagged experiment (decision D3;
+ADR-006 "Level 0 staging"; the battle plan's M9): nothing here changes the reference language's
+behaviour with the flag off, and the flag-off rows and D39's checks must hold. In one sentence:
+**what would open the corpus's loops and collections to Level 0, whether that pays, and if so how
+much of it to build**. This record decides how the question is answered first (a two-stage
+measurement, its numbers and its stop rules, A), what the honest expectation is (B), how the levers
+would be built if the numbers ask for them (C; D undesigned; E what stays out), and the form, the
+idle costs, the invariance, the oracle, the keep rules, the hand-overs, the streams, the release,
+the machines and the documents (F to O). It leaves Level 0 inside transactions, the platform round
+and M10 where ADR-028 left them. Date: 2026-11-10. Spec: §3.4.1; §4.15.5, §4.15.6, §4.16 (§4.16.7);
 §16.7.2–16.7.7, §16.7.14; §21.1–21.6; §22; §23 entirely, §23.3–23.5 above all; §24 entirely (§24.6);
 §25 entirely; §26 entirely; §27.4, §27.5; §28.1, §28.3; §30; §34.2; §34.3's stage-8 bullets; §34.4;
 §35 items 18–20, 29; §36; Companion §2.2, §5.6; ADR-001 to ADR-028 with their amendments; roadmap
@@ -201,8 +201,8 @@ the suite and the soak is expected to exceed 9.1 % (`C = 1.10`), so **the census
 no lever**. A weak true rule is preferred to a strong false one: then stage 1 **reports** (where the
 work is, how long the admitted sends are, how much is observed at once, by lever) and **stage 2
 decides every lever**. A lever the census does close has no stage-2 numbers and stays closed unless
-the owner asks for its stage 2 (open question 2). If every lever is closed, stage 2 is not built and
-the round ends by the stop off-ramp (L.6).
+the administrator asks for its stage 2 (open question 2). If every lever is closed, stage 2 is not
+built and the round ends by the stop off-ramp (L.6).
 
 **A.4 The programs.** Under the reference executor, seed 1 (any machine gives the same counts).
 
@@ -246,8 +246,8 @@ calibrated; (3) below 0.6 on some rows, not all: the model omits a machine cost 
 wake chain on a sleeping pool, efficiency cores; the 8-way's 0.69 is near), **the rows are named and
 the verdicts' ratios read as usual**, no absolute B1 is quoted for those shapes and no conclusion
 about the scheduler is drawn; (4) below 0.6 on every row: the model does not describe the machine,
-**stage 2 decides nothing**, its numbers go to the owner as information and the default is the stop
-off-ramp (L.6).
+**stage 2 decides nothing**, its numbers go to the administrator as information and the default is
+the stop off-ramp (L.6).
 
 **A.6 Stage 2's rules** (open question 1). Per lever *L* open after the census, with the ratio
 **`r(L,p) = B1(L,p) / B1(broad,p)`** (every verdict reads this ratio, per program; `broad`'s own
@@ -258,10 +258,11 @@ and the ceiling must clear the opening by more than the rows' spread):
 - **Do not build *L*** when `r < 2×` on every target program of *L* (A.4): it cannot pay even where
   it was designed to.
 - **Confirm *L*** when `r ≥ 2×` on a target and `r ≥ b(p)` on at least one verdict program.
-- **Otherwise the owner's** (open question 2), which takes precedence over everything else in this
-  list: a target pays and no verdict program reaches its bar, whether it falls short by a little or
-  by everything. **The owner decided it (D79): such a lever is deferred**, not built now and not
-  rejected, and re-measured later with a larger corpus ("Owner decisions" at the end).
+- **Otherwise the administrator's** (open question 2), which takes precedence over everything else
+  in this list: a target pays and no verdict program reaches its bar, whether it falls short by a
+  little or by everything. **The administrator decided it (D79): such a lever is deferred**, not
+  built now and not rejected, and re-measured later with a larger corpus ("The administrator's
+  decisions" at the end).
 - **The marginal rule**: a lever added to another (`heap-owned` to `heap-blocks`, `owned-window` to
   `owned`) is built only if its `r` over the scenario it adds to reaches 1.05× on a program, and
   separately on a target by the rule above.
@@ -440,32 +441,33 @@ ADR-028's "size L of primitive audits".
 **D.1 Owned reads under validation (ADR-028 G.4; §23.3, §24.3): undesigned here.** This record
 **does not design them**, because the obligations below were not met by the proposal and could not
 be met soundly in this round: the census and stage 2 measure the lever; **if a study confirms
-`owned`, a design amendment and an owner question come before any slice.** The obligations a design
-must meet: (i) a **hand-over**: an owned slot the owner writes after the issue is read by the helper
-with no synchronization, so the referent's header and length may be stale on arm64 (ADR-015 §2 needs
-a row for it; a per-word relaxed load is not enough); (ii) **the view**: §23.5 calls acceptance-only
-validation insufficient unless another mechanism keeps the tentative view and memory safety: a
-callee on an incoherent view must not fault or fabricate; (iii) a **recovery that discards a label a
-callee can reach** (`level0_chain_admits` exists for that reason, ADR-019 B.7): today a recovery
-discards labels before it abandons later slots (`crates/mt-interp/src/level0_chain.rs:938`, `:952`)
-and does not wait, so a design adds an abandon-and-acknowledge before the discard, for every read of
-a slot, not operands alone; (iv) **divergence**: an attempt on an incoherent view can loop for ever
-and its owner parks on it for ever (`Wait(slot)`, `:484`), so a step budget or a drop while the
-owner waits (§26.1). The sketch of ADR-028 G.4 (a read record compared at acceptance against the
-undo log's old values) stands as the validation it would use. The admission foreclosure stands too:
-since WS-L1.6 a home-tag receiver whose method pushes `self` is refused at candidacy
-(`level0.rs:1398`, cause 6): the `owned` scenario of A.5 lifts it, and a `sorted:` is at most 2-way
-at the top (shells never issue, `:1083`), so the target is K4, a wide fan-out, not `sorted:`.
+`owned`, a design amendment and a question for the administrator come before any slice.** The
+obligations a design must meet: (i) a **hand-over**: an owned slot the owner writes after the issue
+is read by the helper with no synchronization, so the referent's header and length may be stale on
+arm64 (ADR-015 §2 needs a row for it; a per-word relaxed load is not enough); (ii) **the view**:
+§23.5 calls acceptance-only validation insufficient unless another mechanism keeps the tentative
+view and memory safety: a callee on an incoherent view must not fault or fabricate; (iii) a
+**recovery that discards a label a callee can reach** (`level0_chain_admits` exists for that reason,
+ADR-019 B.7): today a recovery discards labels before it abandons later slots
+(`crates/mt-interp/src/level0_chain.rs:938`, `:952`) and does not wait, so a design adds an
+abandon-and-acknowledge before the discard, for every read of a slot, not operands alone; (iv)
+**divergence**: an attempt on an incoherent view can loop for ever and its owner parks on it for
+ever (`Wait(slot)`, `:484`), so a step budget or a drop while the owner waits (§26.1). The sketch of
+ADR-028 G.4 (a read record compared at acceptance against the undo log's old values) stands as the
+validation it would use. The admission foreclosure stands too: since WS-L1.6 a home-tag receiver
+whose method pushes `self` is refused at candidacy (`level0.rs:1398`, cause 6): the `owned` scenario
+of A.5 lifts it, and a `sorted:` is at most 2-way at the top (shells never issue, `:1083`), so the
+target is K4, a wide fan-out, not `sorted:`.
 
 **D.2 Borrowed read-only storage under validation (M row 1c; ADR-028 I.3; ADR-022 B.2, F.5):
 undesigned here, as D.1 is.** Not built by default, and **if a study confirms it, a design amendment
-and an owner question come before any slice** (WS-L3.5 is gated the same way). The obligations are
-those of D.1 in the lent case: acceptance-only validation is insufficient without another mechanism
-(§23.5); a helper's read of a slot written through a lease needs a hand-over (ADR-015 §2); a callee
-can diverge on an incoherent view, for instance after a revocation (§26.1), and its owner parks on
-it; a recovery's discard must wait for what a callee can still reach; and a read recorded as a
-witness (the lease, its state version) validated at acceptance reopens `F-34.3-192`'s accepted
-stance, the owner's.
+and a question for the administrator come before any slice** (WS-L3.5 is gated the same way). The
+obligations are those of D.1 in the lent case: acceptance-only validation is insufficient without
+another mechanism (§23.5); a helper's read of a slot written through a lease needs a hand-over
+(ADR-015 §2); a callee can diverge on an incoherent view, for instance after a revocation (§26.1),
+and its owner parks on it; a recovery's discard must wait for what a callee can still reach; and a
+read recorded as a witness (the lease, its state version) validated at acceptance reopens
+`F-34.3-192`'s accepted stance, the administrator's.
 
 **D.3 Is either worth it without the other?** Independent in mechanism and target: owned reads open
 the process's own data, the corpus's most-seen guard (C9.1); borrowed reads open only children's
@@ -505,8 +507,8 @@ lifts it (a store into a materialised frame logged, materialisation recorded per
 is not in D78's rows, and a deferred word in a `Context` would contradict C.2, so it would have to
 resolve there. It is left out of this round and recorded here, for a later round that wants to ask.
 
-**E.4 What a JIT would change** (the owner, 2026-11-08: "JIT will probably still change things"; no
-JIT is designed here). Of each lever's value and cost:
+**E.4 What a JIT would change** (the administrator, 2026-11-08: "JIT will probably still change
+things"; no JIT is designed here). Of each lever's value and cost:
 
 | Lever | Its value under a JIT | Its cost under a JIT |
 |---|---|---|
@@ -572,19 +574,19 @@ sits: `step::<Level0>` and `send_at::<Level0>` beside `Plain`, by machine code a
 over five placements; suspects are the per-`Send` byte test, the `level0_live` loads and `exec`'s
 outcome tree (the step WS-P6.4 found moved the flag-off cost, not the idle cost). One fix attempt,
 kept only if the idle median improves by at least 1 point with the flag-off rows holding (ADR-026
-A.1). No open-ended root-causing (the owner, 2026-11-08; D75). The bench's `idle-broad` rows report
-µs.
+A.1). No open-ended root-causing (the administrator, 2026-11-08; D75). The bench's `idle-broad` rows
+report µs.
 
 **G.4 If the limits cannot be met** (likely by a bounded look: the readings are 0.7 to 2.7 points
-over, and the fix WS-P6.4 tried moved the flag-off path and not the idle cost), **the owner's
-choice, and until then 2 % stands**. Options, each stated with its cost (open question 3, in full,
-with what still waits under each): (a) keep both limits; a release with the flag waits for a fix;
-(b) raise `restricted`'s limit against the flag off (only that limit; `broad`'s against `restricted`
-stays 2 % per row) to the measured median plus one spread, at most 3.5 %, recommended, because the
-flag is off by default, the cost is the interpreter's loop and the JIT will change it (the owner's
-word, D76 item 3's clause), and a limit the engine cannot reach buys a yearly exception; (c) a
-per-release exception, as D76 and D77 made. A default never overrides an owner's decision: (a) holds
-until they choose.
+over, and the fix WS-P6.4 tried moved the flag-off path and not the idle cost), **the
+administrator's choice, and until then 2 % stands**. Options, each stated with its cost (open
+question 3, in full, with what still waits under each): (a) keep both limits; a release with the
+flag waits for a fix; (b) raise `restricted`'s limit against the flag off (only that limit;
+`broad`'s against `restricted` stays 2 % per row) to the measured median plus one spread, at most
+3.5 %, recommended, because the flag is off by default, the cost is the interpreter's loop and the
+JIT will change it (the administrator's word, D76 item 3's clause), and a limit the engine cannot
+reach buys a yearly exception; (c) a per-release exception, as D76 and D77 made. A default never
+overrides an administrator's decision: (a) holds until they choose.
 
 **G.5 What the levers may add: one cumulative ceiling, on one method.** All levers kept in the round
 together may raise `broad`'s idle cost on the `Plain` loop (against the flag off, by G.2's
@@ -717,11 +719,11 @@ levers).
 | owned reads, once designed (D.1) | K4's row ≥ **2×** | the same | set by the design amendment |
 | borrowed, once designed (D.2) | K5's row ≥ 2× | the same; `F-34.3-192`'s rows | set by the design amendment |
 
-A lever's keep rule is only for a lever the study confirmed and the owner took. **If a lever keeps
-on its kernels alone** — its target rows met, B.3's corpus row not reached — J.3 does not decide it:
-the numbers go to the owner, the lever deferred by D79 unless they decide otherwise, and is not
-merged. A lever's kept/not-kept binds on the numbers above; a confirmed lever's corpus row (B.3's) is
-reported either way.
+A lever's keep rule is only for a lever the study confirmed and the administrator took. **If a lever
+keeps on its kernels alone** — its target rows met, B.3's corpus row not reached — J.3 does not
+decide it: the numbers go to the administrator, the lever deferred by D79 unless they decide
+otherwise, and is not merged. A lever's kept/not-kept binds on the numbers above; a confirmed
+lever's corpus row (B.3's) is reported either way.
 
 **J.4 On kept**: the lever merges, its section recorded in `RESULTS.md` and this record's notes;
 **on not kept**: the branch stays (`ws-l3.N`), `RESULTS.md` records "not kept" with the numbers
@@ -737,17 +739,17 @@ bump (ADR-028 L.3), both layouts, WS-P6.3's method, by WS-P7.5.
 
 | # | Hand-over | Source (verified) | Decision |
 |---|---|---|---|
-| 1 | Heap-slot deferred references | M row 1a; ADR-022 D.2, open question 10; D74 item 4 | **conditional (C)**: built only on the study's result and the owner's decision; slices WS-L3.1 to L3.3 |
-| 2 | Borrowed read-only storage under validation | M row 1c; ADR-022 B.2, F.5, open question 11; D74 item 5 | **undesigned (D.2)**, as G.4's owned reads: built only if the study confirms it and after a design amendment and an owner question; otherwise recorded with its reason (M row 1c closed) |
+| 1 | Heap-slot deferred references | M row 1a; ADR-022 D.2, open question 10; D74 item 4 | **conditional (C)**: built only on the study's result and the administrator's decision; slices WS-L3.1 to L3.3 |
+| 2 | Borrowed read-only storage under validation | M row 1c; ADR-022 B.2, F.5, open question 11; D74 item 5 | **undesigned (D.2)**, as G.4's owned reads: built only if the study confirms it and after a design amendment and a question for the administrator; otherwise recorded with its reason (M row 1c closed) |
 | 3 | Cluster-aware helpers | M row 1f; ADR-022 H.5 | **deferred** to the platform round (E.2): no control on the release machine |
-| 4 | What would open the corpus (with G.4, C.3) | M row 1h; C9.1's "what would open the corpus" | **this record** (A, B); G.4 **undesigned, a design amendment and an owner question on a confirm (D.1)**, C.3 **not built (E.1)** |
+| 4 | What would open the corpus (with G.4, C.3) | M row 1h; C9.1's "what would open the corpus" | **this record** (A, B); G.4 **undesigned, a design amendment and a question for the administrator on a confirm (D.1)**, C.3 **not built (E.1)** |
 | 5 | D75 item 2: the two snapshot observations | ADR-028 D75, WS-L2.1 departure 8, WS-H5.2 note 1 | **folded into WS-L3.0 on "confirm"** (the first lever slice needs a chain's state in the processes view); on the stop path **deferred** with D75's reason unchanged |
 | 6 | The predictor record of a method never sent | "Verification at the release", follow-up 1 (`Level0Fixture sumTo:`) | **slice WS-P7.1** counts it (A.3); a fix only if it costs ≥ 1 % of candidacies on any corpus program or kernel (a second way or a replacement rule; the fix then a separate small slice after WS-P7.1) |
 | 7 | A plan test pinning `planned` for rows its gate records | "Verification at the release", follow-up 2; 36c8d8e2, 700b76a8 | **slice WS-K13**: `test_stage_plan.py` reads a row's status from the matrix (`planned` or `passing`), the third time a gate is failing on the pin |
 | 8 | The browser legs before the gates | "Verification at the release", follow-up 3 | **slice WS-K13** (a line in `docs/conformance.md`'s "The release gate"; the integrator's rule, no new code) |
 | 9 | D76 item 4: the flag-off rows beyond their spread | D76 item 4; "Rows beyond 0.2.2's range" (RESULTS) | **recorded**: re-read by the next release's baseline (J.5) and named; no fix slice (D75); the `Plain` rows' reading now 0.978–1.014 of 0.2.2's |
 | 10 | `resolvedByBound` counts B.7's two cases | WS-P6.2 finding 3 | **slice WS-K13**: the step bound and the pick's end counted apart (`resolvedByStepBound`, `resolvedAtPickEnd`; corpus choices), `RuntimeDiagnostics levelZero`'s field split |
-| 11 | The n = 2 kernel's slow mode under `restricted`; `release`'s k = 4 row bimodal | WS-P6.2 watch item 3, finding 2 | **recorded, undug** (the owner's steer at 22:29, D75): interpreter-scheduling transients, read if the JIT changes this |
+| 11 | The n = 2 kernel's slow mode under `restricted`; `release`'s k = 4 row bimodal | WS-P6.2 watch item 3, finding 2 | **recorded, undug** (the administrator's steer at 22:29, D75): interpreter-scheduling transients, read if the JIT changes this |
 | 12 | `idle-broad`'s ms resolution | WS-P6.3 departure | **slice WS-P7.2** (the bench reports µs) |
 | 13 | `tm_costs`' read-version-extension row beyond 0.2.2's range; the 13 or 14 other `Plain` functions WS-P6.4 did not compare | WS-P6.2 watch item 2; WS-P6.4 Part 2 | **recorded** with D75's stance; read again by the next baseline |
 | 14 | M rows 1d, 2 (Level 0 inside transactions) | ADR-028 M | **stay deferred** to the transactions' Level 0 round |
@@ -779,8 +781,8 @@ written only to the rules' need; the slices fill in.
 - **WS-L3** (Level 0, round 2, only for confirmed levers): WS-L3.0 vocabulary (integrator); WS-L3.1
   the window (C.6); WS-L3.2 the holders and the store's operand rule (C.2 to C.4, C.7, C.10, C.11);
   WS-L3.3 block-value candidates (C.5); WS-L3.4 owned reads and WS-L3.5 borrowed reads (D.1, D.2;
-  each only after its design amendment and the owner's question). Files as ADR-028 O.2's WS-L
-  (`exec.rs`, `send.rs`, `lib.rs`, `transactions.rs`, `level0.rs`, `level0_chain.rs`,
+  each only after its design amendment and the administrator's question). Files as ADR-028 O.2's
+  WS-L (`exec.rs`, `send.rs`, `lib.rs`, `transactions.rs`, `level0.rs`, `level0_chain.rs`,
   `primitives/mod.rs`, `primitives/objects.rs`'s `fun_in_chain` pair; `mt-process`'s `level0.rs`;
   `mt-heap`'s one accessor).
 - **WS-D10** (conformance, round 2): WS-D10.1 skeletons (I.5) and `level0_holder_model`; WS-D10.2
@@ -803,27 +805,28 @@ path none is made.
   look; its one fix attempt, if kept, on P7.1's tree); **WS-H6.1** any time. Each later slice
   rebases. **The first go/no-go** reads A.3 (it may report only: A.3).
 - **Stage 2 (WS-P7.4)**, built only if a lever is open after the census: then **the second
-  go/no-go** reads A.6, and G's reading goes to the owner beside it (open question 3).
+  go/no-go** reads A.6, and G's reading goes to the administrator beside it (open question 3).
 - **Round 2 (only confirmed levers; the order is fixed)**: WS-L3.0, then, as the confirmed levers
   ask, **WS-L3.1** (the window), **WS-L3.2** (holders; **the review I.6 before its merge**),
   **WS-L3.3** (block-value candidates, with its review), **WS-L3.4** and **WS-L3.5** only after
-  D.1's and D.2's design amendments and their owner questions; WS-D10.1 first (skeletons skip until
-  their slice), WS-D10.2 with the levers; **WS-P7.3** per lever, in merge order; at the end **the
-  Windows check** (N). A confirmed `owned` lever without `heap-blocks` builds WS-L3.1 and WS-L3.4
-  alone: the window is its own slice, and A.5's `owned` and `owned-window` scenarios bound it with
-  and without it.
+  D.1's and D.2's design amendments and their questions for the administrator; WS-D10.1 first
+  (skeletons skip until their slice), WS-D10.2 with the levers; **WS-P7.3** per lever, in merge
+  order; at the end **the Windows check** (N). A confirmed `owned` lever without `heap-blocks`
+  builds WS-L3.1 and WS-L3.4 alone: the window is its own slice, and A.5's `owned` and
+  `owned-window` scenarios bound it with and without it.
 - **Round 3 (the release)**: WS-P7.5, WS-H6.2, the gates, the acceptance, the tag (M).
 
-**L.5 The critical path**: this record → the owner's decisions → **WS-P7.1** → the census's verdict
-→ (if a lever is open) WS-P7.4 → the verdicts → (on a confirm) WS-L3.0 → WS-L3.1 → WS-L3.2 → WS-L3.3
-→ WS-D10.2 → WS-P7.3 → the Windows check → the owner's keep decisions → WS-P7.5 → the release gates.
-The other chains: WS-K13 and WS-H6.1 independent; K row 6's small fix depends on WS-P7.1's count,
-WS-P7.2 on the census's tree.
+**L.5 The critical path**: this record → the administrator's decisions → **WS-P7.1** → the census's
+verdict → (if a lever is open) WS-P7.4 → the verdicts → (on a confirm) WS-L3.0 → WS-L3.1 → WS-L3.2 →
+WS-L3.3 → WS-D10.2 → WS-P7.3 → the Windows check → the administrator's keep decisions → WS-P7.5 →
+the release gates. The other chains: WS-K13 and WS-H6.1 independent; K row 6's small fix depends on
+WS-P7.1's count, WS-P7.2 on the census's tree.
 
 **L.6 The off-ramps.**
 
 1. **The census closes every lever**: stage 2 is not built; WS-K13 and WS-P7.2 merge; ADR-029
-   accepted with the study and "not built"; **nothing ships** (M.1; G's limit is the owner's).
+   accepted with the study and "not built"; **nothing ships** (M.1; G's limit is the
+   administrator's).
 2. **Stage 2 confirms nothing** (or only D79's deferred case): the same, the deferred levers named
    with their numbers for the re-measurement.
 3. **A confirmed lever fails its keep rule** (J.3): not merged, branch kept, the round goes on or
@@ -831,41 +834,43 @@ WS-P7.2 on the census's tree.
 4. **The soundness review finds something not fixable in the round** (I.6): as 3.
 5. **WS-L3.2 grows past size M** (the allowlist insufficient, the forwarding not holding): dropped,
    as 3.
-6. **The idle limit not met and no owner's choice**: no release until the owner decides.
+6. **The idle limit not met and no choice by the administrator**: no release until the
+   administrator decides.
 
-### M. Versions and the release (ADR-022 M; D45; the owner's, open question 4)
+### M. Versions and the release (ADR-022 M; D45; the administrator's, open question 4)
 
 **M.1 What the round produces.** Recommended: **ManyTalk 0.4.0** if at least one lever is kept — the
 statement changes (F.2), which by ADR-022 M.1's reason is a minor version — through the extended
 gate on both platforms; **no release** on the stop path (K13's fixes change no answer and no reader
 of a release needs them; the idle-cost decision is recorded and binds the next release). A **0.3.1**
-is the owner's alternative for the stop path, if they want the fixes shipped; it would need both
-release gates, so the owner's Windows machine (N). Default: none. D45's single-supported-series rule
-holds: if 0.4.0 ships, `SECURITY.md` names 0.4.x alone.
+is the administrator's alternative for the stop path, if they want the fixes shipped; it would need
+both release gates, so the administrator's Windows machine (N). Default: none. D45's
+single-supported-series rule holds: if 0.4.0 ships, `SECURITY.md` names 0.4.x alone.
 
 **M.2 Versions.** Image format 1 unchanged; bytecode 2 unchanged; **runtime layout 10 unchanged**
 (no header bit: C.10). So `manytalk 0.4.0 (image format 1, bytecode 2, runtime layout 10)`. What
 would change a layout: a header mark for holder-carrying objects, which C.3's value-side test makes
 unnecessary; nothing in D needs one.
 
-**M.3 Both platforms' release gates**, on keep: the release machine's (binding, D39) and the owner's
-Windows machine's from a `git clone` (D52's "verified"), both over 1000 seeds with step 1c's stage-8
-gate as widened, both archives (`manytalk-0.4.0-macos-arm64.tar.gz`,
+**M.3 Both platforms' release gates**, on keep: the release machine's (binding, D39) and the
+administrator's Windows machine's from a `git clone` (D52's "verified"), both over 1000 seeds with
+step 1c's stage-8 gate as widened, both archives (`manytalk-0.4.0-macos-arm64.tar.gz`,
 `manytalk-0.4.0-windows-x86_64.zip`).
 
 ### N. The machines
 
 - **The release machine** binds every check (D39): WS-P7.1's runs (no hold), WS-P7.2 and WS-P7.3's
   holds, WS-P7.5 and the release gate.
-- **The owner's Windows machine** is needed **only if a lever is kept, twice**, the owner told a day
-  ahead each time (they have been told they may disconnect it): at the end of round 2, for a Windows
-  check as M9's (a `git clone` of a bundle, `scripts/stage8-gate.sh --seeds 50` at 63 workers, about
-  1 h 30 min), and on the release candidate's gate day, the release gate over 1000 seeds (about 5 h
-  30 min). On the stop path it is not used unless the owner asks for a 0.3.1 (open question 4), and
-  then only for that release's gate, the owner told first; the two-stage study never needs it.
-- **The owner's Linux machine** is not used.
+- **The administrator's Windows machine** is needed **only if a lever is kept, twice**, the
+  administrator told a day ahead each time (they have been told they may disconnect it): at the end
+  of round 2, for a Windows check as M9's (a `git clone` of a bundle, `scripts/stage8-gate.sh
+  --seeds 50` at 63 workers, about 1 h 30 min), and on the release candidate's gate day, the release
+  gate over 1000 seeds (about 5 h 30 min). On the stop path it is not used unless the administrator
+  asks for a 0.3.1 (open question 4), and then only for that release's gate, the administrator told
+  first; the two-stage study never needs it.
+- **The administrator's Linux machine** is not used.
 
-### O. The documents (the owner's standing rule)
+### O. The documents (the administrator's standing rule)
 
 | Document | Change | Who | When |
 |---|---|---|---|
@@ -883,7 +888,7 @@ gate as widened, both archives (`manytalk-0.4.0-macos-arm64.tar.gz`,
 | `docs/adr/README.md` | the row (below) | this record; then the integrator | now; at acceptance |
 | `corpus/README.md`, `corpus/PRIMITIVES.md` | only if a lever adds a corpus-visible primitive or a `RuntimeDiagnostics` field | WS-L3.0 | on "confirm" |
 
-`docs/history.md` is the owner's and unchanged.
+`docs/history.md` is the administrator's and unchanged.
 
 ## Consequences
 
@@ -897,8 +902,8 @@ gate as widened, both archives (`manytalk-0.4.0-macos-arm64.tar.gz`,
   measured win (J): unlike stage 8, a lever does not earn its place by conformance.
 - Heap slots need one check in one mode (C.3), an allowlist instead of a hundred-row audit (C.4), no
   D.5 relaxation (C.9), no layout version (C.10), and H-1 over the undo log (C.11). Owned and
-  borrowed reads are undesigned (D.1, D.2): a confirm leads to a design amendment and an owner
-  question, not a slice.
+  borrowed reads are undesigned (D.1, D.2): a confirm leads to a design amendment and
+  a question for the administrator, not a slice.
 - `broad`'s numbers move if a lever is kept; they are re-measured at the release, as every number
   is.
 - The costs: one measuring feature (one or two stages), and on a confirm one model check, two
@@ -927,19 +932,19 @@ gate as widened, both archives (`manytalk-0.4.0-macos-arm64.tar.gz`,
 
 ## Open questions (defaults apply until decided)
 
-Each is the owner's and stands alone.
+Each is the administrator's and stands alone.
 
 1. **The stop rules of the two-stage study.** Nothing stands today: these thresholds are this
-   record's proposal, and the default applies only until the owner decides. The study has two
-   stages, and each compares a number measured in interpreter steps (never elapsed time) with a bar.
-   *Stage 1, a census of a flag-off run, needs no prototype*: for each lever it counts the share `f`
-   of a program's work inside sends the lever would admit (at any depth, over-admitting, nothing
-   subtracted), and its ceiling `C = 1/(1 − f)` is the most the lever could give that program
-   against the flag off at any number of workers. It **closes a lever** when that ceiling, with the
-   program's time inside primitives and collections counted as if the lever admitted it, stays under
-   1.10× on both the suite's tests and the soak's selection, i.e. when the lever could not make
-   either 1.10× faster than the flag off; a closed lever gets no stage 2. Because `f` contains
-   everything `broad`
+   record's proposal, and the default applies only until the administrator decides. The study has
+   two stages, and each compares a number measured in interpreter steps (never elapsed time) with a
+   bar. *Stage 1, a census of a flag-off run, needs no prototype*: for each lever it counts the
+   share `f` of a program's work inside sends the lever would admit (at any depth, over-admitting,
+   nothing subtracted), and its ceiling `C = 1/(1 − f)` is the most the lever could give that
+   program against the flag off at any number of workers. It **closes a lever** when that ceiling,
+   with the program's time inside primitives and collections counted as if the lever admitted it,
+   stays under 1.10× on both the suite's tests and the soak's selection, i.e. when the lever could
+   not make either 1.10× faster than the flag off; a closed lever gets no stage 2. Because `f`
+   contains everything `broad`
    already admits, it will probably close nothing, in which case it only reports. *Stage 2, an eager
    prototype of the levers left open*, reads the ratio `r` of the lever's overlap ceiling to
    `broad`'s on the same program and asks three things of each lever: **do not build** when `r < 2×`
@@ -973,9 +978,9 @@ Each is the owner's and stands alone.
    reach only buys exceptions.
 4. **The release.** *Default*: ManyTalk 0.4.0 if a lever is kept (the statement changes, a minor
    version) through both platforms' 1000-seed release gates; no release otherwise. *Alternative*: a
-   0.3.1 of the round's fixes on the stop path, which needs both release gates and so the owner's
-   Windows machine for about 5 h 30 min. *Recommendation*: the default; K13's fixes change no answer
-   anyone is waiting for.
+   0.3.1 of the round's fixes on the stop path, which needs both release gates and so the
+   administrator's Windows machine for about 5 h 30 min. *Recommendation*: the default; K13's fixes
+   change no answer anyone is waiting for.
 5. **The form.** Should a kept lever change `--level0=broad` in place, or arrive behind a new value
    such as `--level0=wide`? *Default*: in place (`--level0=wide` stays a usage error); a lever is
    only merged after its measured win and the stage-8 gate, so `broad` never carries an unjustified
@@ -1005,7 +1010,7 @@ here, none rejected. Finding 17 needed no change once R7 left E.3 out. What chan
   from a one-worker mode ratio, one conclusion per calibration outcome (A.3 to A.6). H-1 is restated
   over the undo log and the acceptance substitutes into later segments' undo old values (R3; C.7,
   C.11). D.1 is marked undesigned, with its four obligations named (R2): a confirm leads to a design
-  amendment and an owner question before any slice.
+  amendment and a question for the administrator before any slice.
 - *Major*: the block's hint decided (C.5); `owned`'s candidacy refusal stated and lifted in its
   scenario, `sorted:` replaced by a fan-out target; the bound's claims cut to steps over a program's
   work, A.1; C.3's test and store in a chain column so `InAttempt` is untouched; the allowlist's
@@ -1013,8 +1018,8 @@ here, none rejected. Finding 17 needed no change once R7 left E.3 out. What chan
   its own (R7); `Array >> at:put:` unchanged, a chain-mode test on that method's identity instead
   (R4), "no code changes in the stop path" corrected; the idle section rewritten (R5: 2 % the
   default, the choices fair, a cumulative ceiling above the noise on one method, against-off and
-  against-`restricted` apart); J.3's kernels-only outcome sent to the owner (R6); L's orders and the
-  round-1 integration order stated; E.3 left out (R7).
+  against-`restricted` apart); J.3's kernels-only outcome sent to the administrator (R6); L's orders
+  and the round-1 integration order stated; E.3 left out (R7).
 - *Minor*: the amendments completed; `fwd`'s and `replay_undo`'s citations and the accessor
   corrected; C.5's per-block lookup stated; the review unconditional for every slice that changes
   what a read or slot may hold (R8); N's and L.3's contradictions removed; A.5's executor path and
@@ -1034,8 +1039,8 @@ to R15, each verified and applied, none rejected:
   close nothing, so that stage 2 decides (A.2, A.3).
 - *Major*: the fixpoint leaves the verdicts (A.3, A.4); borrowed reads are undesigned as owned reads
   are, WS-L3.5 gated and named in I.6 (D.2); precedence stated, a paying target with no corpus
-  program at the bar going to the owner, not built by default, with what "built" would rest on (A.6,
-  question 2).
+  program at the bar going to the administrator, not built by default, with what "built" would rest
+  on (A.6, question 2).
 - *Minor*: question 1 stands alone and says nothing stands today; G.4's labels and question 3 match
   and say what still waits; C.6's layer test sits at the push; calibration's outcome when every row
   is under 0.6; the stale references and the tidying.
@@ -1052,23 +1057,24 @@ primitive being one step however long it runs (A.3); *minor*, `N` made exhaustiv
 `heap` scenario in stage 2, the likely stop's size in L.1, and question 1's confirm naming the
 design amendment that owned and borrowed reads need.
 
-## Owner decisions (D79, 2026-11-10)
+## The administrator's decisions (D79, 2026-11-10)
 
-The owner answered the five open questions on 2026-11-10; they stand as this record's rules.
+The administrator answered the five open questions on 2026-11-10; they stand as this record's rules.
 
 1. **The two-stage rules** (question 1): "Fix them now". The thresholds of A.3 and A.6 are fixed as
    written, before any number exists.
-2. **A lever whose own targets pay and whose corpus does not** (question 2): the owner's own answer,
-   "Defer and recheck later with larger corpus." Such a lever is neither built now nor rejected. Its
-   numbers are recorded in `RESULTS.md` with the corpus they were read on; the census's feature and
-   its tool stay in the tree, never shipped, and stage 2's prototype stays on its branch, so that the
-   study can be read again. When the corpus has grown substantially the integrator proposes the
-   re-measurement to the owner, at the latest when the next Level 0 round is planned. A lever the
-   census closes has no stage-2 numbers and stays closed unless the owner asks for its stage 2.
+2. **A lever whose own targets pay and whose corpus does not** (question 2): the administrator's own
+   answer, "Defer and recheck later with larger corpus." Such a lever is neither built now nor
+   rejected. Its numbers are recorded in `RESULTS.md` with the corpus they were read on; the
+   census's feature and its tool stay in the tree, never shipped, and stage 2's prototype stays on
+   its branch, so that the study can be read again. When the corpus has grown substantially the
+   integrator proposes the re-measurement to the administrator, at the latest when the next Level 0
+   round is planned. A lever the census closes has no stage-2 numbers and stays closed unless the
+   administrator asks for its stage 2.
 3. **The idle limits** (question 3): "Keep 2 %, decide later". ADR-022 G.5 (ii)'s and ADR-028 L.5's
-   2 % stand; the owner decides, should a release actually come, with WS-P7.2's reading in view. The
-   design author's alternative (raise `restricted`'s limit against the flag off to at most 3.5 %)
-   stays on record, not taken.
+   2 % stand; the administrator decides, should a release actually come, with WS-P7.2's reading in
+   view. The design author's alternative (raise `restricted`'s limit against the flag off to at most
+   3.5 %) stays on record, not taken.
 4. **The release** (question 4): as proposed, ManyTalk 0.4.0 through both platforms' 1000-seed release
    gates if a lever is kept, and no release otherwise.
 5. **The form** (question 5): as proposed, a kept lever changes `--level0=broad` in place;
@@ -1227,16 +1233,16 @@ decides every lever, as A.3 said beforehand it probably would.
 - The measuring binary's report names no method for the no-record sends; the 147 were named by a
   scratch diagnostic, not committed.
 
-## Owner decisions (D80, 2026-11-10)
+## The administrator's decisions (D80, 2026-11-10)
 
 Stage 2's calibration (A.5), fixed in advance, read below the measured speed-ups on all seven of its
 rows, by 1.25 to 1.68×: the clock counts interpreter steps, a primitive is one step, and the
 benchmark's Float bodies (about 600 steps against 7 700 for an Integer body of the same duration)
-are under-counted. A.5 has such a defect fixed before any number is used. The owner, asked which
-fix: "Weight primitives by cost". **A.5's clock counts each primitive by its measured cost**, from a
-table taken once in a short timed run and recorded with its binary's SHA-256. A.4's programs and every
-threshold of A.3 and A.6 stay as D79 fixed them; the calibration applies as written on the weighted
-clock and can still fail; the runs stay deterministic given the table.
+are under-counted. A.5 has such a defect fixed before any number is used. The administrator, asked
+which fix: "Weight primitives by cost". **A.5's clock counts each primitive by its measured cost**,
+from a table taken once in a short timed run and recorded with its binary's SHA-256. A.4's programs
+and every threshold of A.3 and A.6 stay as D79 fixed them; the calibration applies as written on the
+weighted clock and can still fail; the runs stay deterministic given the table.
 
 ## The first go/no-go: the integrator's reading of the census (2026-11-10)
 
@@ -1268,9 +1274,10 @@ the slice's final tree: only the bench.
 
 **The readings against the limits.** `restricted`'s idle cost on the `Plain` loop, by G.2's method:
 **+3.65 %** (+2.58 to +4.40 per placement; 15 readings +2.57 to +4.72), against the limit of 2 % and
-0.3.0's +2.72 %. The limit is not met. By D79 the 2 % stands and the owner decides should a release
-come. `broad` against `restricted`, in µs: 2 of 12 kernel rows over 2 % (n = 8, class, L0 +2.19 %;
-n = 8, instance, L0 +2.88 %), where 0.3.0 had two others; the `Plain` loop −0.76 to +0.84 %, within.
+0.3.0's +2.72 %. The limit is not met. By D79 the 2 % stands and the administrator decides should a
+release come. `broad` against `restricted`, in µs: 2 of 12 kernel rows over 2 % (n = 8, class, L0
++2.19 %; n = 8, instance, L0 +2.88 %), where 0.3.0 had two others; the `Plain` loop −0.76 to +0.84
+%, within.
 
 **What the look found (G.3).** Two of the suspects are real calls where ADR-022 D.6 speaks of one
 load. `Level0Table::live` is not inlined across the crate (13 call sites in `step::<Level0>`), and
@@ -1289,8 +1296,8 @@ L1, read 14 lines above 1 + σ on holds G1 and G2, about 8 distinct rows, the wo
 worker's `1 to: n do:` loop at ρ₀ 1.040 and ρ₁ 1.035 (σ 0.018). `interp`'s geometric mean (1.014,
 1.014; σ 0.020) and the reference suite (1.012, 1.009; σ 0.015) lie within their spread. **By G.3's
 rule the attempt is not kept**, and aa3ec5b2 reverts it; both commits stay in the branch's history
-for the owner, should a release make them weigh it. Such a reading would be taken again on that
-release's own base.
+for the administrator, should a release make them weigh it. Such a reading would be taken again on
+that release's own base.
 
 *Inference, not tested*: the flag-off cost is the binary's layout. `step::<Plain>` and
 `send_at::<Plain>` have the same instructions at all five placements but for 22 and 3 `add`
@@ -1331,9 +1338,9 @@ No process of the slice is left running and no lock of it is held.
 
 **The state first.** A.5's calibration reads outcome (1) on the clock of D80: `B1(broad)` is below
 the measured speed-up on all eight rows that have one. So every `r` and verdict of this slice is
-computed on an instrument A.5 calls defective, and the next step is the owner's. The numbers are in
-`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.3: the Level 0 levers' two-stage study",
-stage 2.
+computed on an instrument A.5 calls defective, and the next step is the administrator's. The numbers
+are in `crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.3: the Level 0 levers' two-stage
+study", stage 2.
 
 **What was built.** The eager prototype of A.5, on the branch `ws-p7.4` (head b1cec493), which never
 merges (D79): the module `mt_interp::level0_eager` (the scenarios, the clock, the holders' shadow,
@@ -1407,14 +1414,14 @@ costs alone. Measuring binary SHA-256 1268bacc…, table aa117d4f…, rates 6ffe
 with a rewind over a frame that has gone (reading 6). The verdict is not this slice's: the
 denominators disagree and A.5's outcome (1) stands.
 
-## Owner decisions (D81, 2026-11-10)
+## The administrator's decisions (D81, 2026-11-10)
 
 Stage 2 read A.5's outcome (1) on D80's clock: `B1(broad)` below the measured speed-up on all eight
 rows that have one, by 1.07 to 1.40×, seven of them still below with every overhead set aside. The
 verdicts differed with the denominator of `r`, the "confirm"s appearing only where drops were
-charged to `broad` and not to the lever. The owner, given those readings and the choice of closing,
-one more fix to the instrument or building a lever regardless: "We close the study and build
-nothing. Anyway, the JIT compiler will likely still shift measurements."
+charged to `broad` and not to the lever. The administrator, given those readings and the choice of
+closing, one more fix to the instrument or building a lever regardless: "We close the study and
+build nothing. Anyway, the JIT compiler will likely still shift measurements."
 
 - **L.6's off-ramp 2 applies.** No lever is built, nothing ships (M.1), the Windows machine is not
   used (N), and this record is accepted with the study and "not built". The amendments to earlier
@@ -1431,13 +1438,14 @@ nothing. Anyway, the JIT compiler will likely still shift measurements."
   reading of an empty target, not a finding about the lever.
 - **A re-measurement** begins by fixing A.5's calibration, whose gap is on the work side. The
   integrator proposes it when the corpus has grown substantially and at the latest when the next
-  Level 0 round is planned (D79); the owner expects a JIT compiler to shift these numbers, so a
-  reading taken before one does not carry over to it. The prototype stays on `ws-p7.4` (b1cec493).
+  Level 0 round is planned (D79); the administrator expects a JIT compiler to shift these numbers,
+  so a reading taken before one does not carry over to it. The prototype stays on `ws-p7.4`
+  (b1cec493).
 - **The idle costs are not changed by this.** `restricted` reads +3.65 % against the limit of 2 %
   (WS-P7.2); D79's "decide later" binds the next release (M.1).
 
-*A ceiling from the runs' own counts* (the integrator's reading, on the owner's question why the
-predictor's learning does not help). The predictor chooses among the sends the rules admit; it
+*A ceiling from the runs' own counts* (the integrator's reading, on the administrator's question why
+the predictor's learning does not help). The predictor chooses among the sends the rules admit; it
 cannot give a continuation other work to do while an attempt runs, and the `E` reading already
 grants it perfect foresight of drops. With `x` the share of `W` in attempts above the floor,
 `1/(1−x)` bounds `B1` for a perfect predictor at no cost with every such attempt fully overlapped.
@@ -1454,13 +1462,13 @@ a ceiling of this kind: the prototype, having no predictor, issues attempts that
 | `heap-owned` | 0.412 | 1.70 | 0.529 | 2.12 |
 | `borrowed` | 0.096 | 1.11 | 0.290 | 1.41 |
 
-## Owner decisions (D82, 2026-11-10)
+## The administrator's decisions (D82, 2026-11-10)
 
-The owner, on having the JIT's references consolidated into [a plan](../engine-plan.md): "We then
-defer idle cost to later tuning steps." **G's idle costs are no longer a condition of the next release.**
-`restricted`'s +3.65 % against the limit of 2 % and `broad` against `restricted` on 2 of 12 kernel
-rows (WS-P7.2) are read again in the tuning steps after the concurrent collector and the JIT (the
-plan's section 4). This replaces
+The administrator, on having the JIT's references consolidated into [a plan](../engine-plan.md): "We
+then defer idle cost to later tuning steps." **G's idle costs are no longer a condition of the next
+release.** `restricted`'s +3.65 % against the limit of 2 % and `broad` against `restricted` on 2 of
+12 kernel rows (WS-P7.2) are read again in the tuning steps after the concurrent collector and the
+JIT (the plan's section 4). This replaces
 D81's bullet on the idle costs, M.1's clause that the idle-cost decision binds the next release and
 L.6's off-ramp 6. WS-P7.2's reverted fix (746afeff, b366171a) stays in the history as a candidate for
 those steps.

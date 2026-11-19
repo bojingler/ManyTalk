@@ -44,12 +44,12 @@ nothing (each clock is its own monomorphised commit).
   start to the latest end; one warm-up and the median of 7 timed runs. Where two variants are
   compared — with and without the tick, inside and outside an attempt, this build and e4b4bfb —
   their runs alternate.
-- **A quiet machine** has a total CPU usage below 5 % (the owner's definition): user + sys of the
-  second sample of `top -l 2 -n 0 -s 2`. Every section reads it just before it and just after it,
-  its own threads having ended, and prints it beside the one-minute load average; a section whose
-  reading was 5 % or more is marked and was repeated. The load average is no measure of quiet here:
-  on this macOS machine it stays near 3 when the CPU is 95 % idle, and it counts the bench's own
-  15 workers.
+- **A quiet machine** has a total CPU usage below 5 % (the administrator's definition): user + sys
+  of the second sample of `top -l 2 -n 0 -s 2`. Every section reads it just before it and just after
+  it, its own threads having ended, and prints it beside the one-minute load average; a section
+  whose reading was 5 % or more is marked and was repeated. The load average is no measure of quiet
+  here: on this macOS machine it stays near 3 when the CPU is 95 % idle, and it counts the bench's
+  own 15 workers.
 - **The D.8 workload** is the spike's table (3) and WS-T2.0's (6d): a transaction reads 8 random
   locations, writes each of the first 4 back incremented and commits; an attempt that meets a
   conflict retries at once with fresh locations (the spike's convention, no backoff), keeping its
@@ -71,8 +71,8 @@ Apple M4 Max, 16 cores (12 performance, 4 efficiency), macOS 27 (Darwin 27.0.0);
 the `bench` profile (release: `opt-level = 3`, no LTO, 16 codegen units) unless stated. The tree:
 the slice merged with `main` at 78b3f1b — M5 complete, WS-A9.4, WS-X1.2, WS-E6.2, WS-D5's round 2
 and WS-K4 in —, measured on 2026-10-21 from 12:13 to 13:37 with no other agent running; the
-owner's monitors (`macmon`, `powermetrics`, Activity Monitor) and the agent's own process ran
-throughout, and macOS's own daemons woke now and then (below).
+administrator's monitors (`macmon`, `powermetrics`, Activity Monitor) and the agent's own process
+ran throughout, and macOS's own daemons woke now and then (below).
 
 Every section's CPU usage (user + sys, `top`) before and after it, and the one-minute load
 average; **bold** marks a reading of 5 % or more. A marked section was repeated and its tables come
@@ -466,8 +466,8 @@ not the shared tick.
 
 `family_costs` measures what ADR-020 Q.1 lists and Q.2 reports, on part 1's tree of WS-F4.3
 (cf05b81: the relabel merges instead of sorting) with part 1's release binary and its image, whose
-code is byte-identical to the tree's. No target depends on these numbers: the owner sets M6's
-scaling target after them (D35, question 7).
+code is byte-identical to the tree's. No target depends on these numbers: the administrator sets
+M6's scaling target after them (D35, question 7).
 
 **Method.** As above, with two additions: the measuring lock — each group of sections ran while
 WS-F4.3 held a lock file that kept the other agent's builds and tests from starting, from a quiet
@@ -812,8 +812,8 @@ have them and compared with their last recorded numbers (ADR-019 D.9 on 78b3f1b,
 Q on cf05b81, 2026-10-22); the two benches M7 adds, `sched_costs` and `gc_costs`, are measured for
 the first time; E.4 (h)'s horizon is the section's end. **Nothing here decides**: E.4's experiments
 and rules are slice P1.2's (round 2), their fixes A11.2's; §34.4 asks for a baseline, not targets
-(E.3), and the two ratified numbers and the owner's new target (D37, question 3) are reported as
-they stand.
+(E.3), and the two ratified numbers and the administrator's new target (D37, question 3) are
+reported as they stand.
 
 **The tree.** The slice's branch, whose runtime and corpus are main 4ff745d's — round 1 merged but
 WS-A11.1 (M7.0, C8.0, D7.1, H1.1, B6.1, E8.1 with the frame decoder's fix, B7.1, B6.2, C8.1) —: the
@@ -826,9 +826,9 @@ build with its image. The rows that read WS-A11.1's counters (`RuntimeDiagnostic
 `tagBudget`) and `parks`, whose registration A11.1 fixes, are measured after main moved — pass 2, on
 the branch merged with main 449d84c (WS-A11.1, as 299dfb1; with 1919179's test-only fix as e319680),
 whose runtime and corpus are 449d84c's (B6.3 and A11.1 added: 541 classes, 5 953 methods) —, after
-the owner's machine restarted on macOS 27.2: each of those tables names its tree, and the rows pass
-1 measured too were taken there with 4ff745d's binary and image beside the merged ones (the target's
-checks, the `Plain` loop), so that the system's move and the code's are told apart.
+the administrator's machine restarted on macOS 27.2: each of those tables names its tree, and the
+rows pass 1 measured too were taken there with 4ff745d's binary and image beside the merged ones
+(the target's checks, the `Plain` loop), so that the system's move and the code's are told apart.
 
 **Method** (E.2; the sections above): a quiet machine before every section — total CPU (user + sys)
 of the second sample of `top -l 2 -n 0 -s 2` below 5 % —, read by the bench before and after each
@@ -847,11 +847,11 @@ and their range reported.
 **Machine and runs.** The M4 Max above, macOS 27 (Darwin 27.0.0), rustc 1.99.1, the `bench`
 profile; 2026-10-24 from 18:16 to 21:18 on the M7.0 base (the commits c61b78f, 07033a2 and 861a476
 of this branch, the benches' own changes between them; the runtime and corpus 4ff745d's
-throughout); after main moved, pass 2 on macOS 27.2 (Darwin 27.2.0, after the owner's restart) with
-the binaries built on 299dfb1 (WS-A11.1 merged; 2026-10-26 22:39) and 4ff745d's rebuilt beside
-them: 2026-10-26 23:14–23:35 and 2026-10-27 13:22–14:33, three holds of the lock (13:12–13:55,
-14:06–14:19, 14:30–14:33), each taken first and then held for a quiet reading, at most 60
-minutes, ten minutes apart. The owner's monitors (`macmon`,
+throughout); after main moved, pass 2 on macOS 27.2 (Darwin 27.2.0, after the administrator's
+restart) with the binaries built on 299dfb1 (WS-A11.1 merged; 2026-10-26 22:39) and 4ff745d's
+rebuilt beside them: 2026-10-26 23:14–23:35 and 2026-10-27 13:22–14:33, three holds of the lock
+(13:12–13:55, 14:06–14:19, 14:30–14:33), each taken first and then held for a quiet reading, at most
+60 minutes, ten minutes apart. The administrator's monitors (`macmon`,
 `powermetrics`, iStat Menus) and macOS's daemons ran throughout. Each group's quiet reading (taken
 after the lock was held) and the bench's own readings before and after each section; **bold** marks
 5 % or more:
@@ -1475,7 +1475,7 @@ that each allocate exhaust a lineage in about two hours on 15 workers (sixteen o
 compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed (twelve days of
 soaking) and a browser session about 130 a minute (decades).*
 
-### The two ratified numbers and the owner's target (E.3; D37, question 3)
+### The two ratified numbers and the administrator's target (E.3; D37, question 3)
 
 From `family_costs --runs 3 --only scaling` (18:38, CPU 4.2 / 4.2), medians of 3; in pass 2 the
 same rows on 15 workers (`--workers 15`, 2026-10-27 on macOS 27.2) with 4ff745d's binary and image
@@ -1485,7 +1485,7 @@ same rows on 15 workers (`--workers 15`, 2026-10-27 on macOS 27.2) with 4ff745d'
 |---|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5) | **10.17×** | at least 8× | 10.23× | 10.34× | 10.52× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2) | **7.86×** | at least 7× | 7.95× | 7.69× | 7.93× |
-| **the owner's target**: G.5's 10 µs bodies inside one transaction on 15 workers, M4 parity | **1.79×** (window 16; 0.54× under window 0) | at least 8× | 1.78× | 1.82× (0.54×) | 1.95× (0.57×) |
+| **the administrator's target**: G.5's 10 µs bodies inside one transaction on 15 workers, M4 parity | **1.79×** (window 16; 0.54× under window 0) | at least 8× | 1.78× | 1.82× (0.54×) | 1.95× (0.57×) |
 
 Pass 2 tells the system's move from the code's: 4ff745d's binary on macOS 27.2 gives what it gave
 on 27.0 within 2 %; the tree with WS-A11.1 gives 10.52×, 7.93× and 1.95×, its operations within −1
@@ -1591,9 +1591,9 @@ identical measured again over environment sizes (`P11_PAD`) before it is believe
 
 **Machine and runs.** The M4 Max above, macOS 27.2 (Darwin 27.2.0), rustc 1.99.1, the `bench`
 profile (release: `opt-level = 3`, no LTO, 16 codegen units — the profile this slice writes out);
-2026-10-27. The owner's monitors (`macmon`, `powermetrics`, iStat Menus) and macOS's daemons ran
-throughout; macOS's media analysis (`mediaanalysisd`, about 3.4 cores for twenty minutes to an hour
-at a time), a Time Machine backup and a large file copy kept the machine above 5 % for long
+2026-10-27. The administrator's monitors (`macmon`, `powermetrics`, iStat Menus) and macOS's daemons
+ran throughout; macOS's media analysis (`mediaanalysisd`, about 3.4 cores for twenty minutes to an
+hour at a time), a Time Machine backup and a large file copy kept the machine above 5 % for long
 stretches, and two other checkouts' debug test runs ran during a hold's wait for quiet (another
 worktree's 16:34–16:47, the main checkout's 17:20–17:36), which the holds waited out. Each group's
 quiet reading and its sections' readings before and after; **bold** marks 5 % or more:
@@ -1886,8 +1886,8 @@ after — the two earlier sets, 16:59 and 17:41, were marked at a bracket and ag
 
 Thin LTO would run the dispatch-bound loop 3.8 % faster than `#[inline]` does; the rule weighs the
 shared-read rows, where `#[inline]` recovers all of thin LTO's gain, and adopts `#[inline]` — the
-3.8 % is for the owner (D37 question 5 confirmed a thin-LTO profile should the rule choose it; it
-did not).
+3.8 % is for the administrator (D37 question 5 confirmed a thin-LTO profile should the rule choose
+it; it did not).
 
 **The release profile**, as `Cargo.toml` now writes it: `[profile.release] opt-level = 3, lto =
 false, codegen-units = 16, debug = false` — Cargo's defaults made explicit, the LTO line the rule's
@@ -2196,9 +2196,9 @@ a row that moved on code whose path is identical is measured again over environm
 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478
 2026-08-27)`, the stable channel `rust-toolchain.toml` names; the release profile as `Cargo.toml`
 writes it — `[profile.release] opt-level = 3, lto = false, codegen-units = 16, debug = false`,
-which the `bench` profile inherits. Measured on 2026-10-28 from 05:10 to 06:57; the owner's monitors
-(`powermetrics`, iStat Menus) and macOS's daemons ran throughout. Each hold's quiet reading and its
-sections' readings before and after; **bold** marks 5 % or more:
+which the `bench` profile inherits. Measured on 2026-10-28 from 05:10 to 06:57; the administrator's
+monitors (`powermetrics`, iStat Menus) and macOS's daemons ran throughout. Each hold's quiet reading
+and its sections' readings before and after; **bold** marks 5 % or more:
 
 | hold | the lock | the first quiet reading | groups (each section's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|
@@ -2322,7 +2322,7 @@ Every row 10–28 % below pass 1 (`#[inline]`; the eight names' plan 28 %), the 
 `childCreate` is 1.45 µs of a future's 1.65 and **the plan is the establishment** — an empty plan
 12 µs more than `future`, the first snapshot entry 11 µs more, each further one 24 µs, a read-only
 borrow 41 µs a fork, the plans built alone as dear (20, 190 and 32 µs). Building a literal plan once
-— P1.1's finding, the owner's to place — is not in 0.1.
+— P1.1's finding, the administrator's to place — is not in 0.1.
 
 ### Ownership checks (C.1: `tx_costs`' `Plain` loop and the owned loops; the barrier's misses)
 
@@ -2707,7 +2707,7 @@ remedies the rules adopted — (b) and (f) — measured again on the candidate, 
 | (a) the per-method home-tag flag | a prototype on side branches, its sound variant against its control on `Plain`, the tight owned loop and G.5, on three trees | at least 2 % on dispatch-bound code or 10 % on the tight loop, without a loss elsewhere | **dropped**: 2.3 % on `Plain` on the merged tree but G.5 2.0–2.1 % slower; on no tree 2 % without a loss | P1.2: "E.4 (a): the per-method home-tag flag"; branches `p1.2-home-tag-flag` and `p1.2-home-tag-flag-inline` |
 | (b) constant-time indexing of long strings | `sched_costs --only strings`: the prefix check's share of the ASCII `at:` loop at 16 K | more than 10 %: the ASCII mark; after the build, at most 10 % | **adopted** at 18.3 % (P1.2), **built** as the ASCII kind (A11.3: 19.3 % → −5.4 %); **on the candidate −5.9 %, on main 32e8193 20.0 %** | P1.2: "E.4 (b)"; ADR-021's notes of slice A11.3; below |
 | (c) `#[inline]` against thin LTO, and the release profile | `tm_costs` and `tx_costs` under three builds; the release build's time | `#[inline]` at 80 % or more of thin LTO's gain on the shared-read rows; thin LTO only under 50 % | **`#[inline]` adopted** (109 %), `lto = false`, the profile written out; round 1's in-attempt cost recovered by it; the candidate's shared reads within 0.8 ns of P1.2's `#[inline]` build ("Transaction tracking") | P1.2: "E.4 (c)"; ADR-019 D.9 "Inlining" |
-| (d) Q.2's levers and WS-F4.3's bottlenecks | `family_costs --only scaling,conflict`; the owner's target, D37 question 3 | a step kept when it moves the target row and no `family_costs` row is slower | A11.2: the three bottlenecks and the members establishing their own successes **kept**, 1.90× → 6.02×; A11.4: the holder's runs **not kept**, 6.04×; D38: the row's check **at least 5×**, the remaining levers M8's; **on the candidate 5.68×** ("The checks") | ADR-021's notes of slices A11.2 and A11.4; "Owner decision D38"; ADR-020's amendment |
+| (d) Q.2's levers and WS-F4.3's bottlenecks | `family_costs --only scaling,conflict`; the administrator's target, D37 question 3 | a step kept when it moves the target row and no `family_costs` row is slower | A11.2: the three bottlenecks and the members establishing their own successes **kept**, 1.90× → 6.02×; A11.4: the holder's runs **not kept**, 6.04×; D38: the row's check **at least 5×**, the remaining levers M8's; **on the candidate 5.68×** ("The checks") | ADR-021's notes of slices A11.2 and A11.4; "The administrator's decision D38"; ADR-020's amendment |
 | (e) the quadratic footprint registration | a defect, not a measurement | 10 000 footprints in one region in under 100 ms | **fixed** by A11.1: 81–82 ms for 10 000 (101 572 ms before), O(log n) a registration; `parks` at 10 000 members measurable since | ADR-021's notes of slice A11.1 |
 | (f) fresh subdivisions without the tables' write lock | `sched_costs --only subdivisions`: allocating callbacks' share of compute-only callbacks' speed-up on 15 workers | under 90 %: the worker-local batch, kept when it reaches 90 % with no `tx_costs` or `family_costs` row slower | **needed** at 69.5 % (P1.2), **built and kept** (A11.5: 70.2 % → 100.0 %); **on the candidate 95.1 % and 98.5 % in two sessions, on main 32e8193 70.0 % and 69.3 %** | P1.2: "E.4 (f)"; ADR-021's notes of slice A11.5; below |
 | (g) collection against live heap and roots | `gc_costs --only roots,burst,serial,soak` | a root that follows a peak fixed when its share of a pause after a burst exceeds 5 % | **recorded, none fixed**: the largest 0.04 % (the actor table's high-water mark); a pause 4.3 % of G.5's 10 µs operation on 15 workers, 8.9 % of the soak's tests; on the candidate the largest 0.05 %, a pause 4.8 % of G.5's operation and 10.5 % of the soak's tests ("Garbage collection") | P1.1 and P1.2: "Garbage collection", "E.4 (g)" |
@@ -2768,7 +2768,7 @@ in two sessions** (A11.5: 100.0 %, its base 70.2 %), main 32e8193 70.0 % and 69.
 150 on main 32e8193; the share moves with the compute-only operation's milliseconds (97 and 99 ms,
 a point and a half each), which is why A11.5's "about 97–100 %" reads 95–99 % here.
 
-### The checks: the two ratified numbers and D38's check of the owner's target (E.3; J.1 step 5)
+### The checks: the two ratified numbers and D38's check of the administrator's target (E.3; J.1 step 5)
 
 ADR-018 G.5's program — K bodies of L iterations, `parallelCollect:` callbacks, the inline loop and
 the operation timed in one process — on 15 workers, the window 16 the default inside a transaction.
@@ -2785,7 +2785,7 @@ out). The `measured` column is the ratified rows' `scaling` figure and the targe
 |---|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.17×** | at least 8× | 10.17× (976 / 96 ms) | 10.09× / 10.01× | 10.07× | 10.09× | 10.17× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.79×** | at least 7× | 8.79× (958 / 109 ms) | 8.75× / — | 8.87× | 9.10× | 7.86× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, 8× by D37 question 3) | **5.68×** (window 16; 0.89× under window 0) | at least 5× | 5.70× (975 / 171 ms) | 5.68× (949 / 167 ms) / 5.82× (966 / 166 ms) | 5.74× | 6.22× | 1.79× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, 8× by D37 question 3) | **5.68×** (window 16; 0.89× under window 0) | at least 5× | 5.70× (975 / 171 ms) | 5.68× (949 / 167 ms) / 5.82× (966 / 166 ms) | 5.74× | 6.22× | 1.79× |
 
 **All three checks hold on the candidate.** The target row reads 5.68× and 5.82× in two sessions
 (run by run 5.44–6.04×) and 5.70× in `scaling`: within D38's history of the row, 5.39–6.04× across
@@ -2867,11 +2867,11 @@ rounds 2 and 3 made and measured — none is new to this pass:
    establishment and publication and every round trip on one worker 10 to 28 % cheaper; an exported
    failure 14.1 µs instead of 15.7 (pass 1's +2–3 µs gone); a retry 2.3 ns an undo entry instead of
    3.1; single-threaded commits 16 to 23 % faster; the in-process establishment rows 12 to 25 %.
-2. **The closed children of round 2 (A11.2, A11.4)**: the owner's target row from 1.79× to 5.68× on
-   15 workers (D38's check, at least 5×), 100 µs bodies inside one transaction from 7.86× to 8.79×;
-   a member 0.80 µs on one worker instead of 1.50–1.91; under full conflict window 0 at 0.81–0.85×
-   instead of 0.53–0.75×; no re-execution of short members on one worker; the witness's verdict
-   entry 5.5 ns; a member's first chunk 32 words.
+2. **The closed children of round 2 (A11.2, A11.4)**: the administrator's target row from 1.79× to
+   5.68× on 15 workers (D38's check, at least 5×), 100 µs bodies inside one transaction from 7.86×
+   to 8.79×; a member 0.80 µs on one worker instead of 1.50–1.91; under full conflict window 0 at
+   0.81–0.85× instead of 0.53–0.75×; no re-execution of short members on one worker; the witness's
+   verdict entry 5.5 ns; a member's first chunk 32 words.
 3. **The ASCII kind (A11.3)**: an ASCII `at:` and `size` at 16 384 characters cost what they cost at
    16 (the prefix check's share −5.9 %, 20.0 % on main 32e8193 beside it).
 4. **The worker-local batch (A11.5)**: allocating callbacks at 95–99 % of compute-only callbacks'
@@ -2981,10 +2981,10 @@ in-process sections boot their own tree's corpus.
 efficiency), 128 GB; macOS 27.2 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3 2026-10-13)`
 and `cargo 1.99.1 (5f94df478 2026-08-27)`; the release profile `Cargo.toml` writes (`opt-level = 3,
 lto = false, codegen-units = 16, debug = false`). Measured on 2026-10-28 from 10:48 to 12:38; the
-owner's monitors (`powermetrics`, iStat Menus) and macOS's daemons ran throughout, and macOS's media
-analysis (`mediaanalysisd`, about three cores) came back about every 25 minutes from 11:11 on. Each
-hold's quiet reading and its commands' readings — the benches' and the checks' own sections', the
-hold's for the soak's wall time —; **bold** marks 5 % or more:
+administrator's monitors (`powermetrics`, iStat Menus) and macOS's daemons ran throughout, and
+macOS's media analysis (`mediaanalysisd`, about three cores) came back about every 25 minutes from
+11:11 on. Each hold's quiet reading and its commands' readings — the benches' and the checks' own
+sections', the hold's for the soak's wall time —; **bold** marks 5 % or more:
 
 | hold | the lock | the first quiet reading | commands (each section's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|
@@ -3033,7 +3033,7 @@ target row's medians of 5.
 |---|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.26×** | at least 8× | 10.26× (975 / 95 ms) | 10.25× (984 / 96 ms) | 9.96× (966 / 97 ms) | 10.17× / 10.09× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.81×** | at least 7× | 8.81× (978 / 111 ms) | 8.66× (953 / 110 ms) | 8.74× (961 / 110 ms) | 8.79× / 8.75× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, 8× by D37 question 3) | **5.72×** (window 16; 0.89× under window 0) | at least 5× | 5.56× (957 / 172 ms) | 5.72× (956 / 167 ms) | 5.68× (971 / 171 ms) | 5.70× / 5.68× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, 8× by D37 question 3) | **5.72×** (window 16; 0.89× under window 0) | at least 5× | 5.56× (957 / 172 ms) | 5.72× (956 / 167 ms) | 5.68× (971 / 171 ms) | 5.70× / 5.68× |
 
 **All three checks hold on the release tree**, with the margins the candidate's section found: the
 ratified rows 10.26× against 8× and 8.81× against 7× (the candidate's section 10.17× and 8.79×),
@@ -3211,18 +3211,18 @@ browser session is (no collision in 13.4 million probes).
 
 ## ManyTalk 0.1 on a second machine: §34.4's categories on an Apple M3 Ultra (studio1, 36770fa)
 
-ADR-021 E.1, E.2 and E.6, slice WS-P1.5 (K's round 3): the owner asked, before the tag `v0.1.0`,
-for a clean installation of ManyTalk from GitHub on a second machine with another CPU configuration,
-the full release gate and the measuring there. This section is the measuring: every §34.4 category
-of E.1 on studio1, an Apple M3 Ultra, by the six benches as the release candidate's section ran
-them, over the release tree 36770fa cloned from GitHub — its binary the release machine's code byte
-for byte, its image the same bytes —, the scaling rows and the release gate's three checks on 15
-workers, the checks' count, beside the release machine's, and at studio1's own sizes, 23 and 31
-workers. **It is not the baseline.** ManyTalk 0.1 publishes the release machine's (E.6), the
-section above, which the release gate's step 5 reads; this heading does not name the baseline, so
-`tools/baseline_check.py` keeps reading that one. Nothing here decides. The clean installation, the
-gate's steps on studio1 and the browser legs through a tunnel are ADR-021's "Implementation notes
-of slice P1.5".
+ADR-021 E.1, E.2 and E.6, slice WS-P1.5 (K's round 3): the administrator asked, before the tag
+`v0.1.0`, for a clean installation of ManyTalk from GitHub on a second machine with another CPU
+configuration, the full release gate and the measuring there. This section is the measuring: every
+§34.4 category of E.1 on studio1, an Apple M3 Ultra, by the six benches as the release candidate's
+section ran them, over the release tree 36770fa cloned from GitHub — its binary the release
+machine's code byte for byte, its image the same bytes —, the scaling rows and the release gate's
+three checks on 15 workers, the checks' count, beside the release machine's, and at studio1's own
+sizes, 23 and 31 workers. **It is not the baseline.** ManyTalk 0.1 publishes the release machine's
+(E.6), the section above, which the release gate's step 5 reads; this heading does not name the
+baseline, so `tools/baseline_check.py` keeps reading that one. Nothing here decides. The clean
+installation, the gate's steps on studio1 and the browser legs through a tunnel are ADR-021's
+"Implementation notes of slice P1.5".
 
 **Commit:** `36770fa` (the release tree, cloned from GitHub on studio1)
 
@@ -3259,10 +3259,10 @@ below 5 %, which on 32 cores leaves 1.6 cores to others —, at most 25 minutes'
 a hold, ten minutes between holds, every command from a quiet reading of its own (P1.3's
 `hold2.sh`); every section brackets itself with readings and is marked at 5 % or more, and no table
 takes a row from a marked run; medians as the candidate's section took them; the builds alternating
-run by run where a row compares. Other users' processes ran on studio1 throughout — the owner's
-console session and terminals, a `btop` — and nothing of theirs was stopped; the machine was
-quieter than the release machine's sessions, every section's readings between 0.4 and 3.0 %.
-Measured on 2026-10-28 from 15:23 to 17:03, after studio1's release gate (13:25–15:20). Each
+run by run where a row compares. Other users' processes ran on studio1 throughout — the
+administrator's console session and terminals, a `btop` — and nothing of theirs was stopped; the
+machine was quieter than the release machine's sessions, every section's readings between 0.4 and
+3.0 %. Measured on 2026-10-28 from 15:23 to 17:03, after studio1's release gate (13:25–15:20). Each
 hold's quiet reading and its commands' readings; **bold** marks 5 % or more:
 
 | hold | the lock | the first quiet reading | commands (each section's CPU before / after, %) | marked, so repeated |
@@ -3771,7 +3771,7 @@ afternoon (the integrator's run, a run the bench marked).
 |---|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | at least 8× | **11.10×** (1 132 / 102 ms) | 11.18× | 10.83× / 11.18× / 11.43× | 10.53× / 10.75× / 10.88× | 10.26× | 9.68× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | at least 7× | **11.35×** (1 112 / 98 ms) | 11.58× | 11.64× / 11.16× / 11.04× | 11.17× / 10.91× / 10.38× | 8.81× | 8.64× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target) | at least 5× | **4.50×** (1 138 / 253 ms) | 4.32× | 4.78× / 4.57× / 5.03× | 4.27× / 4.60× / 5.16× | 5.72× | 5.41× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target) | at least 5× | **4.50×** (1 138 / 253 ms) | 4.32× | 4.78× / 4.57× / 5.03× | 4.27× / 4.60× / 5.16× | 5.72× | 5.41× |
 
 **On studio1 the two ratified checks hold with wider margins than on the release machine, and D38's
 check fails**: G.5's 10 µs bodies inside one transaction read 4.27 to 4.78× on 15 workers (run by
@@ -3875,18 +3875,19 @@ there and spent 8.4 million tags, 0.2 % of the budget. A browser session is pass
 
 ## The workers' idle wait on macOS: an A/B experiment (slice WS-A11.6)
 
-ADR-011 A.2's idle wait, slice WS-A11.6 (M7's round 3): an A/B experiment the owner approved on
-2026-10-28, to tell why D38's row — G.5's 10 µs bodies inside one transaction under the window 16 —
-reads 4.27 to 4.78× on 15 workers on studio1's M3 Ultra (the section above), under its 5×, where the
-release machine reads 5.72×, and whether a change of the parallel workers' idle wait brings it over.
-The owner had watched studio1 with btop (a 2 s rate) and rarely seen more than five cores above 20
-%, and suspected macOS of putting several mostly idle workers — polling, waiting, parking — on one
-core or on efficiency cores; his proposal was a micro variation of the waits and parks, derived from
-random numbers drawn at start-up, one per possible worker, to disrupt virtual deadlocks and
-scheduling artefacts. **It is not the baseline and adopts nothing**: this heading does not name the
-baseline, so `tools/baseline_check.py` keeps reading P1.4's section, and the switches exist only on
-the slice's branch (commit `09d483f` over main `100b034`, kept as the local branch
-`a11.6-idle-switches`), not in the release; whether any of it is adopted is the owner's decision.
+ADR-011 A.2's idle wait, slice WS-A11.6 (M7's round 3): an A/B experiment the administrator approved
+on 2026-10-28, to tell why D38's row — G.5's 10 µs bodies inside one transaction under the window 16
+— reads 4.27 to 4.78× on 15 workers on studio1's M3 Ultra (the section above), under its 5×, where
+the release machine reads 5.72×, and whether a change of the parallel workers' idle wait brings it
+over. The administrator had watched studio1 with btop (a 2 s rate) and rarely seen more than five
+cores above 20 %, and suspected macOS of putting several mostly idle workers — polling, waiting,
+parking — on one core or on efficiency cores; his proposal was a micro variation of the waits and
+parks, derived from random numbers drawn at start-up, one per possible worker, to disrupt virtual
+deadlocks and scheduling artefacts. **It is not the baseline and adopts nothing**: this heading does
+not name the baseline, so `tools/baseline_check.py` keeps reading P1.4's section, and the switches
+exist only on the slice's branch (commit `09d483f` over main `100b034`, kept as the local branch
+`a11.6-idle-switches`), not in the release; whether any of it is adopted is the administrator's
+decision.
 
 **The switches** (`crates/mt-sched/src/idle_switches.rs` on the branch): environment variables
 read once when a parallel scheduler is made, every one off by default — with none set the idle
@@ -3894,10 +3895,10 @@ wait is the release's: at most 4 workers of a pool polling at once, 512 rounds e
 `yield_now` every 64, then a park of the executor's 2 ms, and a worker whose park ended unclaimed
 and without work *dozing*, parking at once next time —, so that one binary runs every arm:
 
-- `MT_SCHED_JITTER=<amplitude>`, the owner's arm: one 64-bit number per possible worker, drawn at
-  start-up from `MT_SCHED_JITTER_SEED` (the harness gave every run its own), varies that worker's
-  park timeout by its high half and its spin count by its low half, each uniformly by up to the
-  amplitude around the release's value — at 0.5 a worker parks 1 to 3 ms and polls 256 to 768
+- `MT_SCHED_JITTER=<amplitude>`, the administrator's arm: one 64-bit number per possible worker,
+  drawn at start-up from `MT_SCHED_JITTER_SEED` (the harness gave every run its own), varies that
+  worker's park timeout by its high half and its spin count by its low half, each uniformly by up to
+  the amplitude around the release's value — at 0.5 a worker parks 1 to 3 ms and polls 256 to 768
   rounds —, and with the spin count the poll's yield interval, so that a worker's whole rhythm
   differs from its neighbours'; the host's worker is one of the possible workers;
 - `MT_SCHED_SPIN=<spinners>,<spins>,<doze 0|1>`, hot workers: more pollers (a number at least the
@@ -3938,7 +3939,7 @@ the release machine's operation slower than the check's doit does (the last part
 | A | none | the branch's binary with every switch off: the release's idle wait |
 | rel | — | main 100b034's binary, the release code byte for byte: what the switches cost while off |
 | S | `MT_SCHED_STATS=1` | the instrumentation alone: what it costs |
-| B1, B2 | `MT_SCHED_JITTER=0.1`, `0.5`, a seed per run | the owner's arm: each worker's park timeout and spin count varied by up to 10 and 50 % |
+| B1, B2 | `MT_SCHED_JITTER=0.1`, `0.5`, a seed per run | the administrator's arm: each worker's park timeout and spin count varied by up to 10 and 50 % |
 | C1 | `MT_SCHED_SPIN=64,4096,0` | hot workers: every worker may poll, 4 096 rounds, no dozing |
 | C2 | `MT_SCHED_SPIN=64,32768,0` | hotter: 32 768 rounds a poll |
 | D | `MT_SCHED_QOS=interactive` | every worker thread asks for `QOS_CLASS_USER_INTERACTIVE` |
@@ -3962,12 +3963,12 @@ machines measuring at the same time. **studio1** (macOS 27.0), commands from an 
 scaling and the CPU time, 20:47–20:49 and 20:59–21:01 the shapes), every reading 0.3 to 4.8 % but
 two marked runs, repeated. **This machine** (macOS 27.2), commands from the slice's shell, the
 host's thread at `0x21` (`QOS_CLASS_USER_INTERACTIVE`) and the pool's at `0x15`: the first hold met
-the owner's video call (Teams at half a core with the camera's codecs, 10 to 24 % in all) and found
-no quiet reading in 25 minutes; the second ran session 1's D38 row between bursts (19:19–19:31)
-until macOS's media analysis (`mediaanalysisd`, three cores, for over an hour) stopped it in the
-control row; the third found no quiet reading; the fourth (20:27–20:44) ran the probe, the CPU time,
-the stats, the control row of session 1 in full, the scaling and session 2; the fifth and sixth
-(20:54–20:56, 21:06–21:08) the shapes. Of this machine's runs 37 were marked and repeated, of
+the administrator's video call (Teams at half a core with the camera's codecs, 10 to 24 % in all)
+and found no quiet reading in 25 minutes; the second ran session 1's D38 row between bursts
+(19:19–19:31) until macOS's media analysis (`mediaanalysisd`, three cores, for over an hour) stopped
+it in the control row; the third found no quiet reading; the fourth (20:27–20:44) ran the probe, the
+CPU time, the stats, the control row of session 1 in full, the scaling and session 2; the fifth and
+sixth (20:54–20:56, 21:06–21:08) the shapes. Of this machine's runs 37 were marked and repeated, of
 studio1's 2; every row below comes from runs read at 0.3 to 4.9 %.
 
 ### D38's row and the control under every arm
@@ -4157,9 +4158,9 @@ the shapes' stats below): its cores 10 to 20 % slower (the section above) and it
 under load. The idle wait is not on that path: its wakes take about 10 µs, the workers it parks have
 no work to take, and the arms that keep them hot take cores from the chain.
 
-**The owner's btop reading** follows from the program's shape: each run spends 1.1 s in the inline
-loop on one core and a quarter of a second in the operation on one die's twelve cores, so a 2 s
-sample of runs back to back shows one core high, twelve at about 15 % and the rest idle.
+**The administrator's btop reading** follows from the program's shape: each run spends 1.1 s in the
+inline loop on one core and a quarter of a second in the operation on one die's twelve cores, so a 2
+s sample of runs back to back shows one core high, twelve at about 15 % and the rest idle.
 
 ### Beside the experiment: where the operation sits, and what runs before it
 
@@ -4266,18 +4267,18 @@ build, its invocations alternate. The runner is the scratch `hold.py` of this sl
 **The conditions** (E.6): Apple M4 Max, 16 cores (12 performance, 4 efficiency), 128 GB; macOS 27.2
 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478
 2026-08-27)`; the release profile `Cargo.toml` writes (`opt-level = 3, lto = false, codegen-units =
-16, debug = false`). Measured on 2026-10-29 from 14:25 to 18:46 and, after the owner's account
-switch and the machine's restart, on 2026-10-30 from 03:57 to 06:19; the owner's monitors
-(`powermetrics`, iStat Menus, `macmon`) and Little Snitch ran throughout, and macOS's Biome daemons
-(`biomesyncd`, `BiomeAgent`, together about three-quarters of a core) came and went — most of the
-marks. Each hold's quiet reading and its commands; **bold** marks 5 % or more:
+16, debug = false`). Measured on 2026-10-29 from 14:25 to 18:46 and, after the administrator's
+account switch and the machine's restart, on 2026-10-30 from 03:57 to 06:19; the administrator's
+monitors (`powermetrics`, iStat Menus, `macmon`) and Little Snitch ran throughout, and macOS's Biome
+daemons (`biomesyncd`, `BiomeAgent`, together about three-quarters of a core) came and went — most
+of the marks. Each hold's quiet reading and its commands; **bold** marks 5 % or more:
 
 | hold | the lock | the first quiet reading | commands (each section's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|
 | 1 (2026-10-29) | 14:25:11–14:50:12 | none within 25 minutes (the last **52.3**) | — | everything (Hold 2) |
 | 2 | 15:40:15–15:57:48 | 15:41:35, 4.9 % | the checks (the command's closing reading **12.2**); `family_costs --runs 3 --only scaling --warm` (**12.6** closing); then no quiet reading within 5 minutes (the last **56.7**) | both (Hold 3) |
 | 3 | 16:56:40–17:46:31 | 16:56:44, 4.7 % | the checks three times, every row but one marked at one reading or two (4.8 to 25; the quiet row, 17:01, 4.5 / 4.5); `level0_costs --only idle` marked at its opening reading (**6.1**), again 4.7 / 3.7; `Plain` at 0 bytes 3.4 / 4.8; at 1 280 bytes 5.3 / **13.2**, **5.6** / 4.9, 4.1 / **12.2**; at 2 560 twice marked, then 4.5 / 4.7; `scaling --warm` three times, each marked | the checks, `Plain` at 1 280 bytes and `scaling --warm` (Hold 5) |
-| 4 | 18:27:24–18:46:29 | 18:27, 4.4 % | `tx_costs --only rollback,detection,failures` with both builds, marked at one section, again 3.9 / 3.1, 3.6 / 3.6, 3.5 / 3.8; `retry` three times, each marked (closing **10.5**, **6.8**); `g5` 4.7 / 4.1; `tm_costs` three times, each marked at one section or more; the release tree's `tm_costs` once marked, then quiet; `commit_clock` three times, each marked; the hold stopped at 18:46 for the owner's account switch | `retry`, `tm_costs` (both trees: the machine's restart lost the scratch directory and the release tree's quiet output with it) and `commit_clock` (Hold 5) |
+| 4 | 18:27:24–18:46:29 | 18:27, 4.4 % | `tx_costs --only rollback,detection,failures` with both builds, marked at one section, again 3.9 / 3.1, 3.6 / 3.6, 3.5 / 3.8; `retry` three times, each marked (closing **10.5**, **6.8**); `g5` 4.7 / 4.1; `tm_costs` three times, each marked at one section or more; the release tree's `tm_costs` once marked, then quiet; `commit_clock` three times, each marked; the hold stopped at 18:46 for the administrator's account switch | `retry`, `tm_costs` (both trees: the machine's restart lost the scratch directory and the release tree's quiet output with it) and `commit_clock` (Hold 5) |
 | 5 (2026-10-30) | 03:57:03–04:20:14 | 03:57:40, 3.8 % | the checks, cold 4.1 / 4.9, 3.0 / 3.2, 4.5 / 4.1 and warm 3.4 / 3.5, 3.8 / 3.4, 3.6 / 3.0 (two rows at a second try: 5.0 / **5.6**, 3.4 / **5.9**); `Plain` at 1 280 bytes 3.1 / 3.2; `scaling --warm` 4.0 / 4.5; `retry` 4.2 / 4.7; `tm_costs` with every section quiet at its third run (3.8 / 3.9, 4.5 / 3.8, 4.4 / 4.3, 4.7 / 4.8, 3.7 / 3.9; the first two marked at `readers` **5.0** / 4.7 and at `transactional` 4.9 / **5.1** and `fixtures` **17.6** / **18.7**); the release tree's `tm_costs --only ordinary,transactional` 3.2 / 4.0, 4.5 / 4.0; `commit_clock` three times — the cells' ages in blocks 4.4 / 3.1, **7.1** / **8.0**, 4.6 / 3.3; the cells' per-attempt ids 4.6 / **5.3**, **9.7** / **19.2**, **5.1** / 3.6; the stripes 3.7 / **5.6**, **15.7** / **6.4**, 4.2 / 4.4 —; `family_costs`: `conflict` 4.7 / 3.3, `recovery` 4.4 / 4.5, `acceptor,witness,heap` 3.4 / 3.6, **7.6** / **16.3**, **14.9** / **12.9**, again 3.5 / 4.3, 3.6 / 3.1, 3.3 / 3.8 | `commit_clock`'s per-attempt section (Hold 6) |
 | 6 | 04:40:46–05:08:25 | 04:40:49, 4.3 % | `commit_clock --kinds cell --ids per-attempt` **5.5** / 3.1, **5.3** / 4.1, 3.6 / 4.0; `family_costs`: `layers` 4.1 / 4.9, `members` 3.9 / 4.1, `reads` **7.3** / **5.1**, again 3.9 / 3.5, `parks` 3.4 / 3.6; `sched_costs`: `futures-demo` **5.1** / 4.8, again 3.6 / 4.3, `futures-loops` 3.9 / 4.5, `contexts` 3.6 / 4.3, `publication` 3.2 / 3.7, `classSide` 3.6 / 4.9, `strings` with both builds 4.3 / **17.6** (macOS's Spotlight indexing), again 4.1 / 3.7, `subdivisions` with both builds 4.7 / 4.8 | — |
 | 7 | 05:18:25–06:05:07 | 05:18:29, just under 5 % (5.0 rounded) | the checks' cold doits at 1 280 and 2 560 bytes, both trees (rows 4.4 / 4.0, 3.7 / 3.5, 4.7 / 3.7, 4.9 / 4.5, 3.6 / 4.4, 4.8 / 3.6; four at a second or third try after 4.7 / **7.0**, 4.9 / **5.1**, 4.7 / **5.1**, 3.5 / **5.4**, 4.7 / **5.0**, 3.5 / **5.1**); `family_costs --only members` M8.0 4.0 / 4.8, the release tree 3.8 / 4.7, M8.0 3.6 / 4.6, the release tree **5.0** / 3.2, 4.7 / **7.2**, **8.9** / 4.8; `sched_costs --only futures-loops` M8.0 **8.3** / 4.4, again 4.1 / 4.9, the release tree 3.6 / 4.0, M8.0 **5.4** / 3.7, again 3.9 / 3.4, the release tree **11.7** / **5.1**, **5.2** / 4.9, **5.3** / **9.8**; `--only publication` M8.0 **5.3** / **5.3**, again 4.0 / 4.2, the release tree 3.3 / 3.3, M8.0 **6.3** / 4.9, again 4.1 / 3.4, the release tree 3.5 / 3.1; `gc_costs`: `heap` 4.6 / 3.2, `roots` 3.7 / 4.3, `rate` 4.0 / **5.5**, again 3.9 / 3.7, `serial` 3.6 / 3.8, `burst` **5.9** / 4.2, again 3.4 / 4.2, `soak` 4.3 / 3.9; `sched_costs --only horizon` 4.0 / 4.1; the soak's wall time, M8.0 from 4.1 (4.2 after), the release tree from 4.9 (4.7); `level0_costs --only attempt,handoff,thrash,collect` 3.8 / 4.9, 4.5 / 4.4, 4.6 / **5.3**, 4.3 / 3.5, again 3.9 / 4.2, 4.3 / 3.3, 4.2 / 3.8, 4.3 / 3.6; `--quick --only kernels,corpus` 4.4 / 3.6, 4.0 / **8.6**, again 4.1 / 4.9, 3.4 / 3.7; then E.4 (a)'s counts, 06:03–06:05, without quiet readings | the release tree's second `members` and `futures-loops` (Hold 8) |
@@ -4324,7 +4325,7 @@ number `tools/baseline_check.py` prints beside each check.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **9.99×** | at least 8× | 10.73× (10.17×) | 9.99× (959 / 96 ms) | 9.97× (967 / 97 ms) | 10.22× (991 / 97 ms) | 10.76× / 10.76× (9.92× / 10.00×) | 10.26× / 10.25× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.41×** | at least 7× | 8.57× (8.57×) | 8.41× (942 / 112 ms) | 8.66× (953 / 110 ms) | 8.71× (975 / 112 ms) | 8.53× / 8.68× (8.53× / 8.45×) | 8.81× / 8.66× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, 8× by D37 question 3) | **5.76×** (window 16; 0.84× under window 0) | at least 5× | 5.76× (5.58×) | 5.31× (950 / 179 ms) | 5.76× (967 / 168 ms) | 5.90× (992 / 168 ms) | 5.75× / 6.09× (5.72× / 5.88×) | 5.56× / 5.72× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, 8× by D37 question 3) | **5.76×** (window 16; 0.84× under window 0) | at least 5× | 5.76× (5.58×) | 5.31× (950 / 179 ms) | 5.76× (967 / 168 ms) | 5.90× (992 / 168 ms) | 5.75× / 6.09× (5.72× / 5.88×) | 5.56× / 5.72× |
 
 **All three checks hold on M8.0**: 9.99× against 8×, 8.41× against 7× and D38's row 5.76× against
 5×, the release tree beside it in the same runs at 10.22×, 8.71× and 5.90×. **Warm, they read
@@ -5083,8 +5084,8 @@ M8.0's merge expected until slice WS-D8.1; every other outcome is the flag off's
 ADR-022 G.1–G.5 and H.2, slice WS-P2.2 (M8's round 2): every row of G.1 with the flag on against
 the flag off on the tree that speculates — main c4cf6df, where slices WS-L1.1, WS-L1.2, WS-E9.2
 and WS-D8.2 are merged and WS-L1.3's two levers were measured and reverted —, the predictor's
-defaults set by the numbers (H.2), and the go/no-go table the owner decides on in round 3 (G.5).
-Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
+defaults set by the numbers (H.2), and the go/no-go table the administrator decides on in round 3
+(G.5). Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
 flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
 slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
 M8.0's base, where nothing speculated. The go/no-go table follows the holds; the sections after
@@ -5145,7 +5146,7 @@ rule —, and each row's median stands on at least four unmarked pairs, but for 
 ordinary receivers on 15 workers (five of ten runs marked), which Hold 2 measures again for the
 defect below.
 
-### The go/no-go table (G.5) — the owner's decision in round 3
+### The go/no-go table (G.5) — the administrator's decision in round 3
 
 On the release machine, this tree (c28a66e: main c4cf6df's runtime), the flag on against the flag
 off in one binary, medians of 5 (the `idle` rows' of 7 in Hold 1), every run bracketed; the
@@ -5783,9 +5784,9 @@ of the floor's gain. This section's reading for slice WS-L1.4: try 2 and `LEVEL0
 
 ADR-022 G.6 and L.6, slice WS-P2.3 (M8's round 3): the baseline re-established on 0.2.0's release
 candidate — every §34.4 category of ADR-021 E.1 with the flag off, as P1.3 measured 0.1.0's
-candidate and pass 1 measured M8.0's base, the three D38 checks among them (D46: the owner's target
-row at least 5× cold) —, M8.0 beside the candidate wherever a row compares in the same runs, and
-pass 1's and P1.3's numbers beside every category. Restricted Level 0's flag-on numbers are the
+candidate and pass 1 measured M8.0's base, the three D38 checks among them (D46: the administrator's
+target row at least 5× cold) —, M8.0 beside the candidate wherever a row compares in the same runs,
+and pass 1's and P1.3's numbers beside every category. Restricted Level 0's flag-on numbers are the
 next section's. This is the section `tools/baseline_check.py` reads until the release tree's
 re-check below it, which records the final tree (WS-N2.1's Windows arms and the version 0.2.0) as
 P1.4's section recorded 0.1.0's.
@@ -5828,9 +5829,9 @@ depend on the load).
 **The conditions** (E.6): macOS 27.2 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3
 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`; the release profile `Cargo.toml` writes
 (`opt-level = 3, lto = false, codegen-units = 16, debug = false`). Measured on 2026-11-01 from
-08:55 to 10:35 (this section's two holds); the owner's monitors (`powermetrics`, iStat Menus,
-`macmon`) and Little Snitch ran throughout, macOS's `mediaanalysisd` came and went in the first
-hold. Each hold's quiet reading and its commands; **bold** marks 5 % or more:
+08:55 to 10:35 (this section's two holds); the administrator's monitors (`powermetrics`, iStat
+Menus, `macmon`) and Little Snitch ran throughout, macOS's `mediaanalysisd` came and went in the
+first hold. Each hold's quiet reading and its commands; **bold** marks 5 % or more:
 
 | hold | the lock | the first quiet reading | commands (each section's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|
@@ -5877,7 +5878,7 @@ leaving the marked runs out moves no row's median run by more than 0.15). The
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.28×** | at least 8× | 10.62× (10.12×) | 10.28× (987 / 96 ms) | 9.67× (938 / 97 ms) | 9.79× (930 / 95 ms) | 10.63× / 10.56× | 9.99× / 10.73× | 10.17× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.80×** | at least 7× | 8.76× (8.53×) | 8.80× (959 / 109 ms) | 8.66× (953 / 110 ms) | 8.27× (910 / 110 ms) | 8.78× / 8.54× | 8.41× / 8.57× | 8.79× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.60×** (window 16; 0.92× under window 0) | at least 5× | 5.69× (5.69×) | 5.61× (981 / 175 ms) | 5.60× (964 / 172 ms) | 5.59× (933 / 167 ms) | 5.63× / 5.68× | 5.76× / 5.76× | 5.68× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.60×** (window 16; 0.92× under window 0) | at least 5× | 5.69× (5.69×) | 5.61× (981 / 175 ms) | 5.60× (964 / 172 ms) | 5.59× (933 / 167 ms) | 5.63× / 5.68× | 5.76× / 5.76× | 5.68× |
 
 **All three checks hold on the candidate**, cold and warm: 10.28× against 8×, 8.80× against 7×
 and D38's row 5.60× against 5× (D46), M8.0 beside it in the same runs at 9.79×, 8.27× and 5.59×.
@@ -6517,9 +6518,9 @@ floor of 5 µs on an attempt's own run), WS-C9.1 (the corpus reviewed for Level 
 send to `self` a read of the receiver) —: **the release's flag-on numbers**, the ones the README,
 the CHANGELOG and getting-started's sections 11 and 12 state (G.3). Its heading does not name the
 §34.4 baseline, so `tools/baseline_check.py` reads the section above. P2.2's section holds the
-go/no-go table the owner decided on (D49: the flag kept, off by default); this one gives its rows
-again on the candidate and what P2.2 left to this pass — the decisive kernels' layout groups, the
-4-way kernel's slower group, the corpus's cost measured rather than derived.
+go/no-go table the administrator decided on (D49: the flag kept, off by default); this one gives its
+rows again on the candidate and what P2.2 left to this pass — the decisive kernels' layout groups,
+the 4-way kernel's slower group, the corpus's cost measured rather than derived.
 
 **Commit:** `09ca93fc` — the candidate's `manytalk` over its image (the section above's binaries
 and conditions) and its own `level0_costs`.
@@ -6836,8 +6837,8 @@ branch: the candidate with slice WS-N2.1 (04ab05c2 and its rows 3bcdb4ae) and pa
 WS-H2.3 (47e06a6b), beside this slice's second text commit (bd900061) and the two sections above.
 Under `*.rs`, `Cargo.*`, `corpus/` and `web/`:
 
-- **WS-N2.1** changed a comment of `crates/mt-net/src/pool.rs` (what the owner's Windows machine
-  showed of a close during a blocked write) and added an integration test,
+- **WS-N2.1** changed a comment of `crates/mt-net/src/pool.rs` (what the administrator's Windows
+  machine showed of a close during a blocked write) and added an integration test,
   `crates/mt-net/tests/pool.rs`; the rest of it is documents and tools: nothing of it is in the
   macOS binary's code;
 - **WS-H2.3's part A** set the version 0.2.0 (`Cargo.toml`, `Cargo.lock`), the staged-conformance
@@ -6926,7 +6927,7 @@ section took it: the ratified rows' `scaling` figure and the target row's median
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.13×** | at least 8× | 10.82× (9.98×) | 10.13× (1 043 / 103 ms) | 10.09× (1 019 / 101 ms) | 9.95× (965 / 97 ms) | 10.80× / 10.64× | 10.28× / 10.62× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **9.18×** | at least 7× | 9.33× (9.21×) | 9.18× (1 037 / 113 ms) | 9.15× (1 007 / 110 ms) | 8.82× (961 / 109 ms) | 9.22× / 8.82× | 8.80× / 8.76× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.83×** (window 16; 0.95× under window 0) | at least 5× | 5.88× (5.76×) | 5.84× (1 045 / 179 ms) | 5.83× (1 014 / 174 ms) | 5.59× (962 / 172 ms) | 5.90× / 5.66× | 5.60× / 5.69× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.83×** (window 16; 0.95× under window 0) | at least 5× | 5.88× (5.76×) | 5.84× (1 045 / 179 ms) | 5.83× (1 014 / 174 ms) | 5.59× (962 / 172 ms) | 5.90× / 5.66× | 5.60× / 5.69× |
 
 **All three checks hold on the release tree**, cold and warm: 10.13× against 8×, 9.18× against 7×
 and D38's row 5.83× against 5× (D46), the candidate beside it in the same runs at 9.95×, 8.82× and
@@ -7054,12 +7055,13 @@ marked run repeated once, medians of 5):
 
 | hold | the lock | the first quiet reading | commands (their sections' or runs' CPU, %) |
 |---|---|---|---|
-| K, stopped | 2026-11-02 00:05:40–00:22:04 (16.4 min) | 00:05:49, 4.4 % | the checks (60 runs, 47 kept marked, 3.9 to 33.8 %); `scaling --warm` **8.9** / **12.4**, again from **14.6** % — the owner's DEVONthink at 100–150 % of a core —, stopped |
+| K, stopped | 2026-11-02 00:05:40–00:22:04 (16.4 min) | 00:05:49, 4.4 % | the checks (60 runs, 47 kept marked, 3.9 to 33.8 %); `scaling --warm` **8.9** / **12.4**, again from **14.6** % — the administrator's DEVONthink at 100–150 % of a core —, stopped |
 | K, stopped | 00:50:46–00:58:38 (7.9 min) | 00:50:49, 4.4 % | the checks, the cold ones mostly quiet, the warm ones every run at about **23** % (`mediaanalysisd` at about three cores from about 00:55), stopped |
 | K | 01:14:56–01:35:27 (20.5 min) | 01:15:08, 5.0 % | the checks 01:15–01:20 (60 runs, 10 kept marked after two tries, 1.6 to 16.7 %); `scaling --warm` 4.6 / 1.5; `publication`, the builds' invocations in turn, 2.1 / 1.6, 2.4 / 1.9 (its first try marked), 2.7 / 1.8, 2.1 / 2.7; `roots` 2.5 / 2.5 and 3.5 / 2.2; then, the lock held, this section written and `tools/baseline_check.py --with-benches` (green) |
 
 Each stopped attempt was followed by a background wait without the lock for quiet readings in a
-row (two, then five), the third attempt by the owner's DEVONthink quit and `mediaanalysisd` done.
+row (two, then five), the third attempt by the administrator's DEVONthink quit and `mediaanalysisd`
+done.
 
 ### The categories after WS-K11
 
@@ -7092,7 +7094,7 @@ and the target row's medians of 5.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.07×** | at least 8× | 10.83× (9.81×) | 10.07× (987 / 98 ms) | 9.86× (966 / 98 ms) | 10.18× (1 018 / 100 ms) | 11.03× / 10.72× | 10.13× / 10.82× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **9.20×** | at least 7× | 8.88× (8.68×) | 9.20× (994 / 108 ms) | 8.94× (974 / 109 ms) | 9.30× (1 023 / 110 ms) | 9.04× / 9.29× | 9.18× / 9.33× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.73×** (window 16; 0.95× under window 0) | at least 5× | 5.62× (5.71×) | 5.67× (998 / 176 ms) | 5.73× (986 / 172 ms) | 5.87× (1 022 / 174 ms) | 5.66× / 5.84× | 5.83× / 5.88× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.73×** (window 16; 0.95× under window 0) | at least 5× | 5.62× (5.71×) | 5.67× (998 / 176 ms) | 5.73× (986 / 172 ms) | 5.87× (1 022 / 174 ms) | 5.66× / 5.84× | 5.83× / 5.88× |
 
 **All three checks hold after WS-K11**: 10.07× against 8×, 9.20× against 7× and D38's row 5.73×
 against 5× (D46); warm 10.83×, 8.88× and 5.62×. **What moved is the inline loop, not the work**:
@@ -7133,8 +7135,8 @@ after) reading 10.31×, 8.95× and 5.72×, each passing.
 
 ## The platform study (ADR-025): the release machine
 
-ADR-025 B, D and E, slice WS-P3.4 (the owner's decision D54: a round that measures only): the
-study's measurement set on the release machine through its driver, `tools/platform_study.py`, at
+ADR-025 B, D and E, slice WS-P3.4 (the administrator's decision D54: a round that measures only):
+the study's measurement set on the release machine through its driver, `tools/platform_study.py`, at
 the study's commit S — A, the categories (medians of 5); B, scaling up to 15 workers (medians of
 3); C, the suites (five rounds); and the measuring-only additions, `platform_costs` (whose `smt`
 section says "not applicable" on macOS: no SMT, and macOS pins no thread of a user process) and
@@ -7171,7 +7173,7 @@ S's byte for byte, `0f84688a…` — and `-C target-cpu=native`, which rustc 1.9
 **The conditions.** A MacBook Pro (`Mac16,6`) on AC power, the battery at 80 % and not charging,
 macOS's High Power mode (`pmset` `powermode 2`), sleep prevented (`caffeinate`). Measured from
 19:01 on 2026-11-02 to 01:25 on 2026-11-03 (CET; the records keep UTC). The background: the
-owner's monitors (`powermetrics` among them), Little Snitch and the session's terminals
+administrator's monitors (`powermetrics` among them), Little Snitch and the session's terminals
 throughout; macOS's `mediaanalysisd` at about 3.4 cores until 19:00, the machine at 21 to 26 %
 (the first hold waited outside the lock), and `IntelligencePlatform` at about one core near
 21:20 (h06's marks).
@@ -8594,7 +8596,7 @@ part on the release machine's side is 1 within the spread; V5's subject proper i
 5. **The release machine's background**: its floors read 1.71 to 3.02 % (single readings to
    23 %); `mediaanalysisd` held about 3.4 cores from before 18:07 to 19:00 (the first hold waited
    53 minutes outside the lock) and `IntelligencePlatform` about one core near 21:20 (h06's marks);
-   the owner's monitors and Little Snitch throughout.
+   the administrator's monitors and Little Snitch throughout.
 6. **Every hold fit its 60 minutes**: B's `level0_costs`, projected from h03's `kernels` at 48 to
    50 minutes (1.11 s a run besides its 2.27 s reading, 5.9 % repeated), took 48.3 and 49.5; V5,
    projected at 47, took 56.2 (an `interp,memory` invocation 223 to 274 s, not 180); none was
@@ -8636,14 +8638,14 @@ python3 -B tools/platform_study.py run V5 --runs 5 --builds <builds> \
     --out <records>/h15-V5 --lock <lock> --limit 3300                # h15
 ```
 
-## The platform study (ADR-025): the owner's Linux machine
+## The platform study (ADR-025): the administrator's Linux machine
 
-ADR-025's measurement set on the owner's Linux machine, slice WS-P3.2 (ADR-025 B, C.1, D, E): the
-sets A (the categories), B (scaling), C (the suites) and the additions (`platform_costs` with the
-owner's addition D56's `smt`, and `sched_costs --only strings`), each in two sessions, and the
-variants V1 (placements, with D56's equal worker counts), V5 (`target-cpu` builds) and V6 (glibc's
-huge pages), each alternating with the default run by run. **Data, not checks**: D39 binds the
-release machine alone and nothing here is a check; no number here is set against another
+ADR-025's measurement set on the administrator's Linux machine, slice WS-P3.2 (ADR-025 B, C.1, D,
+E): the sets A (the categories), B (scaling), C (the suites) and the additions (`platform_costs`
+with the administrator's addition D56's `smt`, and `sched_costs --only strings`), each in two
+sessions, and the variants V1 (placements, with D56's equal worker counts), V5 (`target-cpu` builds)
+and V6 (glibc's huge pages), each alternating with the default run by run. **Data, not checks**: D39
+binds the release machine alone and nothing here is a check; no number here is set against another
 machine's, which is slice P3.5's comparison. This heading does not name the §34.4 baseline, so
 `tools/baseline_check.py` keeps reading the release tree's section. Measured from 2026-11-02 18:10
 to 2026-11-03 09:59 in 21 holds (the table below), every one under the driver
@@ -8654,18 +8656,18 @@ a `git bundle` and cloned there, the clone's `HEAD` checked against S.
 
 **The machine**, as `tools/machine.py describe` names it: AMD Ryzen Threadripper PRO 9985WX
 64-Cores (Linux): 64 cores, 128 logical processors (available_parallelism 128); 877 GiB of memory —
-seven registered DDR5 modules of 128 GB at 6 400 MT/s on seven of the eight channels (the owner).
-`tools/machine.py topology`: two hardware threads a core (cpu N and N + 64), eight L3 slices of
-32 MiB (`0-7,64-71` to `56-63,120-127`), one NUMA node, one processor group. The system as
-`tools/platform_study.py state` read it at the start of every hold, the same each time: Ubuntu
+seven registered DDR5 modules of 128 GB at 6 400 MT/s on seven of the eight channels (the
+administrator). `tools/machine.py topology`: two hardware threads a core (cpu N and N + 64), eight
+L3 slices of 32 MiB (`0-7,64-71` to `56-63,120-127`), one NUMA node, one processor group. The system
+as `tools/platform_study.py state` read it at the start of every hold, the same each time: Ubuntu
 26.04.1 LTS, kernel 7.0.0-42-generic, `amd-pstate-epp` active, governor `powersave`, EPP
 `balance_performance`, boost on, transparent huge pages `madvise` (defrag `madvise`), clocksource
 `tsc`, `perf_event_paranoid` 4, the default mitigations (Spectre v2: Enhanced / Automatic IBRS,
 IBPB conditional, STIBP always on; SRSO: reduced speculation); idle CPUs read at 1 220 MHz.
 
 **The toolchain:** rustc 1.99.1 (58cf8f9c3 2026-10-13) and cargo 1.99.1 (5f94df478 2026-08-27), the
-owner's `stable` through rustup 1.29.2, which the repository's `rust-toolchain.toml` selects; the
-driver checked it at the start of every hold (D.1).
+administrator's `stable` through rustup 1.29.2, which the repository's `rust-toolchain.toml`
+selects; the driver checked it at the start of every hold (D.1).
 
 **The binaries** (D.1): S's `manytalk`, a release build (`cargo build --release -p manytalk`, 9 s
 from a fresh `CARGO_HOME`), 6 900 808 bytes, SHA-256
@@ -8684,11 +8686,11 @@ nohup timeout T`, its pid in a file) and followed by its pid; the holds ran back
 time, in the integrator's window. The driver takes the lock, checks the toolchain and the binaries,
 builds the image, reads the hold's idle floor — ten readings of the total CPU usage, user + sys over
 two `/proc/stat` samples two seconds apart — and begins only when it lies below the quiet limit, 1 %
-(the owner's decision D55: 1.28 of the 128 hardware threads). Each command waits for a reading below
-it (at most 60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that its own
-brackets — a reading before and after every timed run — repeat a run read at 1 % or more once and
-keep it marked when both tries read so; a suite run read so is repeated once by the driver. The
-benches' medians are their own: `--runs 5` (set B `--runs 3`), and some sections at medians of 3
+(the administrator's decision D55: 1.28 of the 128 hardware threads). Each command waits for a
+reading below it (at most 60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that
+its own brackets — a reading before and after every timed run — repeat a run read at 1 % or more
+once and keep it marked when both tries read so; a suite run read so is repeated once by the driver.
+The benches' medians are their own: `--runs 5` (set B `--runs 3`), and some sections at medians of 3
 whatever `--runs` says (`family_costs`' `scaling`, `sched_costs`' `futures-demo` and `subdivisions`,
 `gc_costs`' `rate` and `serial`); the suites run five rounds. A variant runs each command with
 `--runs 1` once per round under each of its configurations in turn, the order reversed every other
@@ -9968,15 +9970,15 @@ _Every row: passes a run: 4._
 
 #### D56: hyper-threads against real cores (`platform_costs`' `smt`)
 
-The owner's addition D56: four workloads — (i) the interpreter's send loop through `manytalk run`,
-(ii) a pure integer loop in Rust, (iii) the chase over 256 MiB, past an L3 slice, (iv) a streaming
-read — each (A) alone on a core (cpu 0, its sibling 64 idle), (B) twice on one core's two threads
-(`pair-smt`, cpus 0 and 64), (C) twice on two cores of one L3 slice (`pair-slice`, cpus 0 and 1);
-the SMT yield is throughput (B) / (A), the per-thread slowdown time (B) / (A), (C) the
+The administrator's addition D56: four workloads — (i) the interpreter's send loop through `manytalk
+run`, (ii) a pure integer loop in Rust, (iii) the chase over 256 MiB, past an L3 slice, (iv) a
+streaming read — each (A) alone on a core (cpu 0, its sibling 64 idle), (B) twice on one core's two
+threads (`pair-smt`, cpus 0 and 64), (C) twice on two cores of one L3 slice (`pair-slice`, cpus 0
+and 1); the SMT yield is throughput (B) / (A), the per-thread slowdown time (B) / (A), (C) the
 core-against-core reference.
 
-**hyper-threads against real cores (the owner's addition D56, `smt`): four workloads alone on a
-core, on one core's two threads and on two cores of one L3 slice**
+**hyper-threads against real cores (the administrator's addition D56, `smt`): four workloads alone
+on a core, on one core's two threads and on two cores of one L3 slice**
 
 | workload | placement | copies | per-copy time, s | total throughput | the copies' CPUs, before → after |
 |---|---|---:|---:|---:|---|
@@ -10612,18 +10614,18 @@ ns); the single-threaded streaming read reads 0.93×. The interpreter's loops st
 1.05× — the spread the additions' two 0-byte sessions show (up to 5.5 %) —, the collector's pauses
 within 0.97× to 1.03×, and the suite under the reference executor reads 1.015×.
 
-## The platform study (ADR-025): the owner's Windows machine
+## The platform study (ADR-025): the administrator's Windows machine
 
-ADR-025's measurement set on the owner's Windows machine, slice WS-P3.3 (ADR-025 B, C.1, D, E): the
-sets A (the categories), B (scaling), C (the suites) and the additions (`platform_costs` with the
-owner's addition D56's `smt`, and `sched_costs --only strings`), each in two sessions, and the
-variants V2 (the processor groups, with D56's equal worker counts), V3 (the measuring feature
-`timer-period`) and V4 (the measuring feature `zeroed-semispaces`), each alternating with the
-default run by run. **Data, not checks**: D39 binds the release machine alone and nothing here is a
-check; no number here is set against another machine's, which is slice P3.5's comparison. This
-heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the release
-tree's section. Measured on 2026-11-02 and 2026-11-03 in the holds below, every one under the driver
-`tools/platform_study.py`.
+ADR-025's measurement set on the administrator's Windows machine, slice WS-P3.3 (ADR-025 B, C.1, D,
+E): the sets A (the categories), B (scaling), C (the suites) and the additions (`platform_costs`
+with the administrator's addition D56's `smt`, and `sched_costs --only strings`), each in two
+sessions, and the variants V2 (the processor groups, with D56's equal worker counts), V3 (the
+measuring feature `timer-period`) and V4 (the measuring feature `zeroed-semispaces`), each
+alternating with the default run by run. **Data, not checks**: D39 binds the release machine alone
+and nothing here is a check; no number here is set against another machine's, which is slice P3.5's
+comparison. This heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps
+reading the release tree's section. Measured on 2026-11-02 and 2026-11-03 in the holds below, every
+one under the driver `tools/platform_study.py`.
 
 **Commit:** `1d72e355` — S, slice WS-P3.1's merge on main (ADR-025 D.1) — carried to the machine as
 a `git bundle` through its share and cloned there, the clone's `HEAD` checked against S.
@@ -10637,18 +10639,18 @@ cores and four slices each). The system as `tools/platform_study.py state` read 
 every hold, the same each time: Windows 11 Pro, build 10.0.26300 (German display language), the
 power plan High performance (`8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c`; core parking off),
 virtualization-based security running with HVCI (the kernel as Hyper-V's root partition), Defender's
-real-time protection on; 4 KiB pages. A standard installation (the owner's decision D55): nothing
-was changed for the study.
+real-time protection on; 4 KiB pages. A standard installation (the administrator's decision D55):
+nothing was changed for the study.
 
-**Process Lasso**, installed by the owner: its ProBalance — a process's priority class lowered to
-below normal for at least 4.2 s when it uses more than 2 % of the machine for 900 ms while the total
-is above 7 % (normal-priority processes only; services and the foreground excluded; no affinity
-restraint) — was on during slice P3.1's smoke runs and this slice's preparation, and its log shows
-it restraining `manytalk.exe` and the benches then, multi-worker runs above all and once a
-one-worker one. **The owner switched it off at 18:39 on 2026-11-02, before the first hold**
-(`prolasso.ini`'s `OocOn=false`), and a busy application of the owner's ended (P3.1's idle floor had
-read 1.6 to 2 %; the holds' floors are in their table). `OocOn` was read before every hold and
-stayed off, and the log names none of the holds' processes (the table of holds).
+**Process Lasso**, installed by the administrator: its ProBalance — a process's priority class
+lowered to below normal for at least 4.2 s when it uses more than 2 % of the machine for 900 ms
+while the total is above 7 % (normal-priority processes only; services and the foreground excluded;
+no affinity restraint) — was on during slice P3.1's smoke runs and this slice's preparation, and its
+log shows it restraining `manytalk.exe` and the benches then, multi-worker runs above all and once a
+one-worker one. **The administrator switched it off at 18:39 on 2026-11-02, before the first hold**
+(`prolasso.ini`'s `OocOn=false`), and a busy application of the administrator's ended (P3.1's idle
+floor had read 1.6 to 2 %; the holds' floors are in their table). `OocOn` was read before every hold
+and stayed off, and the log names none of the holds' processes (the table of holds).
 
 **The toolchain:** rustc 1.99.1 (58cf8f9c3 2026-10-13) and cargo 1.99.1 (5f94df478 2026-08-27)
 through rustup 1.29.2. The work directory carries the override `1.99.1`, but inside the checkout the
@@ -10686,7 +10688,7 @@ under Git Bash, the interpreter named by its own path, started detached through 
 (`Wait-Process`); the holds ran back to back, one at a time, in the integrator's window. The driver
 takes the lock, checks the toolchain and the binaries, builds the image, reads the hold's idle floor
 — ten readings of the total CPU usage, user + sys over two seconds, `GetSystemTimes` summed over
-both processor groups — and begins only when it lies below the quiet limit, 1 % (the owner's
+both processor groups — and begins only when it lies below the quiet limit, 1 % (the administrator's
 decision D55: 1.28 of the 128 hardware threads). Each command waits for a reading below it (at most
 60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that its own brackets — a
 reading before and after every timed run, or a section's — repeat a run read at 1 % or more once and
@@ -10695,12 +10697,12 @@ once by the driver. The benches' medians are their own: `--runs 5` (set B `--run
 sections at medians of 3 whatever `--runs` says (`family_costs`' `scaling`, `sched_costs`'
 `futures-demo` and `subdivisions`, `gc_costs`' `rate` and `serial`); the suites run five rounds. A
 variant runs each command with `--runs 1` once per round under each of its configurations in turn,
-the order reversed every other round (D.2): V3 and V4 five rounds, V2 three (as V1's on the owner's
-Linux machine, the integrator's ruling). **In the tables** a row's value is t, the median of its
-medians over the sessions (the additions: also over the environment sizes), followed by the range of
-those medians (A.2): `t (lo–hi)`; a column that does not vary between them is printed plainly. The
-holds, their limits and their readings — `OocOn` read off before each, and ProBalance's entries for
-the hold's processes counted after it:
+the order reversed every other round (D.2): V3 and V4 five rounds, V2 three (as V1's on the
+administrator's Linux machine, the integrator's ruling). **In the tables** a row's value is t, the
+median of its medians over the sessions (the additions: also over the environment sizes), followed
+by the range of those medians (A.2): `t (lo–hi)`; a column that does not vary between them is
+printed plainly. The holds, their limits and their readings — `OocOn` read off before each, and
+ProBalance's entries for the hold's processes counted after it:
 
 | hold | set, commands | `--runs` | `--pad` | the hold, start–end | limit / `--limit` | floor, % (ten readings) | the commands' readings, % | marked | ProBalance, entries of ours |
 |---|---|---:|---:|---|---|---|---|---|---|
@@ -10730,9 +10732,9 @@ the floors 0.29 to 0.60 % (single readings 0.15 to 1.69 %); of the bracketed ben
 runs 345 were repeated and 303 kept marked (5.9 %), and 47 of the per-section benches' 327 sections
 read 1 % or more at their start or end, none in both sessions (those benches repeat no marked
 section: the tables carry the values as measured). During H20 the link to the machine was down from
-about 05:00 to 09:08 (the owner's Linux machine's at the same time, the cause on the machines'
-side): the hold, started detached, ran on to its end at 06:02, and the machine did not reboot (its
-boot time lies before the hold's start).
+about 05:00 to 09:08 (the administrator's Linux machine's at the same time, the cause on the
+machines' side): the hold, started detached, ran on to its end at 06:02, and the machine did not
+reboot (its boot time lies before the hold's start).
 
 ### Set C, the suites (ADR-025 B.1)
 
@@ -10902,8 +10904,8 @@ _Every row: loads a run: 16 777 216._
 
 _Every row: passes a run: 4._
 
-**hyper-threads against real cores (the owner's addition D56, `smt`): four workloads alone on a
-core, on one core's two threads and on two cores of one L3 slice**
+**hyper-threads against real cores (the administrator's addition D56, `smt`): four workloads alone
+on a core, on one core's two threads and on two cores of one L3 slice**
 
 | workload | placement | copies | per-copy time, s | total throughput |
 |---|---|---:|---:|---:|
@@ -12214,9 +12216,9 @@ one session (H09 to H12): at 15 workers one thread per core on two L3 slices (`w
 where Windows places them; and D56's equal counts — k workers on k cores, one thread each
 (`kK-cores`), against k workers on k/2 cores, both threads (`kK-smt`), spread evenly over group 0's
 four slices — at 8, 16 and 32, and at 64 group 0's 32 cores with both threads (`k64-smt`) against
-the free placement. The `level0_costs` rows are left out (the integrator's ruling, as on the owner's
-Linux machine). Each cell the median over the rounds of its configuration, the rounds' range beside
-it.
+the free placement. The `level0_costs` rows are left out (the integrator's ruling, as on the
+administrator's Linux machine). Each cell the median over the rounds of its configuration, the
+rounds' range beside it.
 
 #### 15 workers (H09)
 
@@ -12696,8 +12698,8 @@ number below is computed from the three sections' own cells, their t (lo–hi) �
 over its sessions and, for the additions, its environment sizes, with the range of those medians
 (A.2) —, or, for set C's sums, from the run records' results files beside each hold (E), by the
 slice's scratch scripts, kept with the round's records outside the repository; each table names
-its source. M, L and W are the release machine, the owner's Linux machine and the owner's Windows
-machine.
+its source. M, L and W are the release machine, the administrator's Linux machine and the
+administrator's Windows machine.
 
 **Reading the tables.** Each row gives its t on the three machines and A.2's decomposition,
 `t_W / t_M = P × O` exactly, with `P = t_L / t_M` — the processor as the Linux machine runs it:
@@ -12717,7 +12719,7 @@ names the executor or the worker count, `reference` the reference executor.
 Source: the additions' `interp` table and `sched_costs --only strings` in each section, t over
 the two sessions at 0 bytes and the holds at 1 280 and 2 560 bytes.
 
-| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+| row | workers | the release machine | the administrator's Linux machine | the administrator's Windows machine | total, W / M | P = L / M | O = W / L |
 |---|---|---:|---:|---:|---:|---:|---:|
 | `loop`: the `to:do:` loop and a store, ns an iteration | reference | 117.9 (117.8–118.2) | 214.2 (209.2–215.5) | 166.8 (165.8–167.2) | 1.41 (1.40–1.42) | 1.82 (1.77–1.83) | 0.78 (0.77–0.80) |
 | `send`: a monomorphic send, ns an iteration | reference | 186.3 (185.8–186.8) | 353.1 (352.2–358.2) | 275.1 (273.2–280.2) | 1.48 (1.46–1.51) | 1.90 (1.89–1.93) | 0.78 (0.76–0.80) |
@@ -12755,7 +12757,7 @@ Source: set A's tables in each section, t over the two sessions; context establi
 bench's 4 workers, the TM's rows in-process on one thread, the reference executor where the bench
 has no worker count.
 
-| §34.4 category | row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+| §34.4 category | row | workers | the release machine | the administrator's Linux machine | the administrator's Windows machine | total, W / M | P = L / M | O = W / L |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | explicit scheduling overhead | ADR-011's futures demo, 10 µs bodies, ms | 1 | 1 304.0 (1 302.0–1 306.0) | 1 725.0 (1 675.0–1 775.0) | 1 865.5 (1 855.0–1 876.0) | 1.43 (1.42–1.44) | 1.32 (1.28–1.36) | 1.08 (1.05–1.12) |
 |  | ADR-011's futures demo, 10 µs bodies, ms | 15 | 459.5 (454.0–465.0) | 726.5 (676.0–777.0) | 719.5 (710.0–729.0) | 1.57 (1.53–1.61) | 1.58 (1.45–1.71) | *0.99 (0.91–1.08)* |
@@ -12841,7 +12843,7 @@ Each category's factors, the range of the t over its rows (the parts follow in A
 Source: the additions' `wake`, `timer`, `spawn`, `process` and `commit` tables in each section. A
 timed wait is given by its length, the time asked plus the median overshoot the sections print.
 
-| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+| row | workers | the release machine | the administrator's Linux machine | the administrator's Windows machine | total, W / M | P = L / M | O = W / L |
 |---|---|---:|---:|---:|---:|---:|---:|
 | the wake: park/unpark, where the system puts the pair, µs a round trip | - | 2.958 (2.250–3.000) | 4.803 (4.777–4.838) | 0.700 | 0.24 (0.23–0.31) | 1.62 (1.59–2.15) | 0.15 (0.14–0.15) |
 | the wake: spinning on one cache line, µs a round trip | - | 0.083 | 0.206 (0.200–0.240) | 0.100 | 1.20 | 2.48 (2.41–2.89) | 0.49 (0.42–0.50) |
@@ -12884,7 +12886,7 @@ thread) and 3.47 times (15).
 Source: the additions' `memory` tables in each section (the chase over one random cycle through
 every cache line, 2²⁴ dependent loads a run; the streams over 2 GiB).
 
-| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+| row | workers | the release machine | the administrator's Linux machine | the administrator's Windows machine | total, W / M | P = L / M | O = W / L |
 |---|---|---:|---:|---:|---:|---:|---:|
 | the chase over 16 KiB, ns a load | 1 | 1.50 (1.40–1.56) | 1.46 (1.46–1.47) | 1.13 (1.13–1.14) | 0.75 (0.72–0.81) | *0.97 (0.94–1.05)* | 0.77 (0.77–0.78) |
 | the chase over 256 KiB, ns a load | 1 | 6.64 (6.48–6.72) | 3.90 (3.88–3.92) | 3.04 (3.03–3.06) | 0.46 (0.45–0.47) | 0.59 (0.58–0.60) | 0.78 (0.77–0.79) |
@@ -12926,13 +12928,13 @@ image's own objects); their cost per MB live, at 10 MB and for each further MB:
 | machine | workers | ms per MB live at 10 MB (23 MB live) | 10 → 100 MB, ms per further MB | 100 MB → 1 GB, ms per further MB |
 |---|---|---:|---:|---:|
 | the release machine | 1 | 0.309 | 0.338 | 0.332 |
-| the owner's Linux machine | 1 | 0.403 | 0.397 | 0.291 |
-| the owner's Windows machine | 1 | 0.647 | 0.726 | 0.724 |
-| the owner's Windows machine, `zeroed-semispaces` (V4) | 1 | 0.311 | 0.321 | 0.315 |
+| the administrator's Linux machine | 1 | 0.403 | 0.397 | 0.291 |
+| the administrator's Windows machine | 1 | 0.647 | 0.726 | 0.724 |
+| the administrator's Windows machine, `zeroed-semispaces` (V4) | 1 | 0.311 | 0.321 | 0.315 |
 | the release machine | 15 | 0.325 | 0.342 | 0.345 |
-| the owner's Linux machine | 15 | 0.403 | 0.393 | 0.296 |
-| the owner's Windows machine | 15 | 0.674 | 0.807 | 0.787 |
-| the owner's Windows machine, `zeroed-semispaces` (V4) | 15 | 0.322 | 0.353 | 0.343 |
+| the administrator's Linux machine | 15 | 0.403 | 0.393 | 0.296 |
+| the administrator's Windows machine | 15 | 0.674 | 0.807 | 0.787 |
+| the administrator's Windows machine, `zeroed-semispaces` (V4) | 15 | 0.322 | 0.353 | 0.343 |
 
 The collector's cost per MB grows past 32 MB on the release machine (by 5 and 9 %), on Windows
 with its heap arm (by 12 and 20 %) and with the zeroed semispaces (by 3 and 10 %), and not on
@@ -12945,7 +12947,7 @@ and the two memories show in the probes alone.
 Source: set C's run records (wall time from start to exit, t over the two sessions' medians of
 five rounds) and set B's tables at each machine's default worker count (15, 127 and 63).
 
-| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+| row | workers | the release machine | the administrator's Linux machine | the administrator's Windows machine | total, W / M | P = L / M | O = W / L |
 |---|---|---:|---:|---:|---:|---:|---:|
 | the suite (`manytalk test --coverage`), wall: the reference executor, s | reference | 28.3 (28.2–28.4) | 36.7 (36.6–36.9) | 42.1 (42.1–42.2) | 1.49 | 1.30 (1.29–1.31) | 1.15 (1.14–1.15) |
 | the suite (`manytalk test --coverage`), wall: 15 workers, s | 15 | 28.5 | 44.4 (44.1–44.7) | 42.4 (42.4–42.5) | 1.49 | 1.56 (1.55–1.57) | 0.96 (0.95–0.96) |
@@ -13209,7 +13211,7 @@ each of two sessions, the last try of each round), each test's `duration_ms` sum
 the 91 skipped need the `fault-injection` build. t is the median of the two sessions' medians,
 its range theirs, beside the wall time and the run's own `duration_ms`.
 
-| the suite | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+| the suite | workers | the release machine | the administrator's Linux machine | the administrator's Windows machine | total, W / M | P = L / M | O = W / L |
 |---|---|---:|---:|---:|---:|---:|---:|
 | the reference executor: wall time, s (start to exit) | reference | 28.3 (28.2–28.4) | 36.7 (36.6–36.9) | 42.1 (42.1–42.2) | 1.49 | 1.30 (1.29–1.31) | 1.15 (1.14–1.15) |
 | the reference executor: the run's own `duration_ms`, s | reference | 28.3 (28.2–28.3) | 36.7 (36.5–36.8) | 42.0 | 1.49 (1.48–1.49) | 1.30 (1.29–1.31) | 1.15 (1.14–1.15) |
@@ -13224,7 +13226,7 @@ its range theirs, beside the wall time and the run's own `duration_ms`.
 The 1 726 tests' own durations are 98 % of each suite's wall time on every machine, so the
 factors of the sums are the suites'. By package (each test's median over the ten runs, summed):
 
-| package (tests) | executor | the release machine, s | the owner's Linux machine, s | the owner's Windows machine, s | total, W / M | P = L / M | O = W / L |
+| package (tests) | executor | the release machine, s | the administrator's Linux machine, s | the administrator's Windows machine, s | total, W / M | P = L / M | O = W / L |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Kernel-Compiler-Tests (169) | reference | 16.00 | 20.60 | 23.91 | 1.49 | 1.29 | 1.16 |
 | Web-Tools (104) | reference | 4.95 | 6.28 | 7.14 | 1.44 | 1.27 | 1.14 |
@@ -13255,32 +13257,32 @@ before by 10 % or more.
 | row | machine | 1 | 2 | 4 | 8 | 12 | 15 | 31 | 63 | 127 | the last count gaining 10 % | the best |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's program outside a transaction, 10 µs bodies (`family_costs`) | the release machine | 0.93× | 1.81× | 3.62× | 6.43× | 8.94× | 9.86× |  |  |  | 15 (9.86×) | 15 (9.86×) |
-|  | the owner's Linux machine | 0.94× | 2.32× | 3.99× | 7.34× | 10.15× | 11.89× | 22.28× | 33.95× | 36.10× | 63 (33.95×) | 127 (36.10×) |
-|  | the owner's Windows machine | 0.92× | 1.81× | 3.52× | 6.54× | 9.26× | 10.47× | 17.97× | 24.91× | 24.48× | 63 (24.91×) | 63 (24.91×) |
+|  | the administrator's Linux machine | 0.94× | 2.32× | 3.99× | 7.34× | 10.15× | 11.89× | 22.28× | 33.95× | 36.10× | 63 (33.95×) | 127 (36.10×) |
+|  | the administrator's Windows machine | 0.92× | 1.81× | 3.52× | 6.54× | 9.26× | 10.47× | 17.97× | 24.91× | 24.48× | 63 (24.91×) | 63 (24.91×) |
 | G.5's program outside a transaction, 1 µs bodies | the release machine | 0.71× | 1.29× | 2.40× | 3.57× | 4.59× | 4.85× |  |  |  | 12 (4.59×) | 15 (4.85×) |
-|  | the owner's Linux machine | 0.69× | 1.26× | 2.19× | 3.54× | 4.87× | 5.67× | 8.37× | 9.73× | 8.99× | 63 (9.73×) | 63 (9.73×) |
-|  | the owner's Windows machine | 0.63× | 1.20× | 2.21× | 3.93× | 4.24× | 4.79× | 6.85× | 8.37× | 7.60× | 63 (8.37×) | 63 (8.37×) |
+|  | the administrator's Linux machine | 0.69× | 1.26× | 2.19× | 3.54× | 4.87× | 5.67× | 8.37× | 9.73× | 8.99× | 63 (9.73×) | 63 (9.73×) |
+|  | the administrator's Windows machine | 0.63× | 1.20× | 2.21× | 3.93× | 4.24× | 4.79× | 6.85× | 8.37× | 7.60× | 63 (8.37×) | 63 (8.37×) |
 | Q.2's 100 µs bodies inside one transaction, window 16 | the release machine | 0.97× | 1.91× | 3.81× | 7.24× | 10.23× | 8.93× |  |  |  | 12 (10.23×) | 12 (10.23×) |
-|  | the owner's Linux machine | 1.10× | 1.98× | 3.67× | 7.00× | 9.48× | 12.25× | 12.35× | 10.89× | 10.67× | 15 (12.25×) | 31 (12.35×) |
-|  | the owner's Windows machine | 0.94× | 1.88× | 3.69× | 6.79× | 8.88× | 10.22× | 10.49× | 10.52× | 10.64× | 15 (10.22×) | 127 (10.64×) |
+|  | the administrator's Linux machine | 1.10× | 1.98× | 3.67× | 7.00× | 9.48× | 12.25× | 12.35× | 10.89× | 10.67× | 15 (12.25×) | 31 (12.35×) |
+|  | the administrator's Windows machine | 0.94× | 1.88× | 3.69× | 6.79× | 8.88× | 10.22× | 10.49× | 10.52× | 10.64× | 15 (10.22×) | 127 (10.64×) |
 | G.5's 10 µs bodies inside one transaction, window 16 | the release machine | 0.91× | 1.64× | 3.09× | 4.46× | 5.93× | 5.74× |  |  |  | 12 (5.93×) | 12 (5.93×) |
-|  | the owner's Linux machine | 0.98× | 1.97× | 3.50× | 3.93× | 4.50× | 4.52× | 4.33× | 4.12× | 3.99× | 12 (4.50×) | 15 (4.52×) |
-|  | the owner's Windows machine | 0.88× | 1.65× | 3.08× | 5.02× | 4.65× | 4.32× | 4.20× | 3.99× | 3.92× | 8 (5.02×) | 8 (5.02×) |
+|  | the administrator's Linux machine | 0.98× | 1.97× | 3.50× | 3.93× | 4.50× | 4.52× | 4.33× | 4.12× | 3.99× | 12 (4.50×) | 15 (4.52×) |
+|  | the administrator's Windows machine | 0.88× | 1.65× | 3.08× | 5.02× | 4.65× | 4.32× | 4.20× | 3.99× | 3.92× | 8 (5.02×) | 8 (5.02×) |
 | ADR-011's futures demo, 1 ms bodies (`sched_costs`) | the release machine | 1.00× | 1.98× | 3.86× | 7.52× | 10.91× | 11.63× |  |  |  | 12 (10.91×) | 15 (11.63×) |
-|  | the owner's Linux machine | 1.10× | 1.99× | 3.81× | 7.56× | 11.23× | 14.12× | 26.09× | 38.32× | 38.33× | 63 (38.32×) | 127 (38.33×) |
-|  | the owner's Windows machine | 0.99× | 1.96× | 3.85× | 7.43× | 10.89× | 12.67× | 25.25× | 37.91× | 39.66× | 63 (37.91×) | 127 (39.66×) |
+|  | the administrator's Linux machine | 1.10× | 1.99× | 3.81× | 7.56× | 11.23× | 14.12× | 26.09× | 38.32× | 38.33× | 63 (38.32×) | 127 (38.33×) |
+|  | the administrator's Windows machine | 0.99× | 1.96× | 3.85× | 7.43× | 10.89× | 12.67× | 25.25× | 37.91× | 39.66× | 63 (37.91×) | 127 (39.66×) |
 | ADR-011's futures demo, 10 µs bodies | the release machine | 0.73× | 1.37× | 2.46× | 2.20× | 2.11× | 2.08× |  |  |  | 4 (2.46×) | 4 (2.46×) |
-|  | the owner's Linux machine | 0.81× | 1.49× | 2.34× | 2.32× | 2.05× | 1.94× | 1.76× | 1.69× | 1.71× | 4 (2.34×) | 4 (2.34×) |
-|  | the owner's Windows machine | 0.69× | 1.28× | 2.27× | 2.17× | 1.83× | 1.78× | 1.78× | 1.76× | 1.75× | 4 (2.27×) | 4 (2.27×) |
+|  | the administrator's Linux machine | 0.81× | 1.49× | 2.34× | 2.32× | 2.05× | 1.94× | 1.76× | 1.69× | 1.71× | 4 (2.34×) | 4 (2.34×) |
+|  | the administrator's Windows machine | 0.69× | 1.28× | 2.27× | 2.17× | 1.83× | 1.78× | 1.78× | 1.76× | 1.75× | 4 (2.27×) | 4 (2.27×) |
 | G.5's program with allocating callbacks (subdivisions) | the release machine | 0.97× | 1.81× | 3.59× | 6.44× | 9.00× | 9.87× |  |  |  | 12 (9.00×) | 15 (9.87×) |
-|  | the owner's Linux machine | 0.96× | 1.96× | 3.95× | 6.65× | 9.61× | 11.47× | 19.87× | 18.75× | 17.25× | 31 (19.87×) | 31 (19.87×) |
-|  | the owner's Windows machine | 0.91× | 1.78× | 3.47× | 6.66× | 8.67× | 9.85× | 17.02× | 13.56× | 11.89× | 31 (17.02×) | 31 (17.02×) |
+|  | the administrator's Linux machine | 0.96× | 1.96× | 3.95× | 6.65× | 9.61× | 11.47× | 19.87× | 18.75× | 17.25× | 31 (19.87×) | 31 (19.87×) |
+|  | the administrator's Windows machine | 0.91× | 1.78× | 3.47× | 6.66× | 8.67× | 9.85× | 17.02× | 13.56× | 11.89× | 31 (17.02×) | 31 (17.02×) |
 | allocating callbacks, the collector's rate (`gc_costs`) | the release machine | 1.00× | 1.89× | 3.60× | 6.43× | 9.31× | 9.91× |  |  |  | 12 (9.31×) | 15 (9.91×) |
-|  | the owner's Linux machine | 1.00× | 1.90× | 3.25× | 6.06× | 8.65× | 10.52× | 18.88× | 20.83× | 17.49× | 63 (20.83×) | 63 (20.83×) |
-|  | the owner's Windows machine | 1.00× | 1.95× | 3.62× | 6.62× | 9.02× | 10.20× | 16.77× | 15.26× | 13.01× | 31 (16.77×) | 31 (16.77×) |
+|  | the administrator's Linux machine | 1.00× | 1.90× | 3.25× | 6.06× | 8.65× | 10.52× | 18.88× | 20.83× | 17.49× | 63 (20.83×) | 63 (20.83×) |
+|  | the administrator's Windows machine | 1.00× | 1.95× | 3.62× | 6.62× | 9.02× | 10.20× | 16.77× | 15.26× | 13.01× | 31 (16.77×) | 31 (16.77×) |
 | Level 0's 8-way kernel, 100 µs bodies, the flag on (`level0_costs`) | the release machine | 1.00× | 1.86× | 3.11× | 5.35× | 5.12× | 5.05× |  |  |  | 8 (5.35×) | 8 (5.35×) |
-|  | the owner's Linux machine | 0.93× | 1.75× | 3.03× | 5.43× | 4.94× | 5.33× | 5.45× | 4.39× | 4.38× | 8 (5.43×) | 31 (5.45×) |
-|  | the owner's Windows machine | 0.99× | 1.80× | 3.33× | 4.99× | 4.47× | 4.39× | 4.15× | 4.31× | 4.14× | 8 (4.99×) | 8 (4.99×) |
+|  | the administrator's Linux machine | 0.93× | 1.75× | 3.03× | 5.43× | 4.94× | 5.33× | 5.45× | 4.39× | 4.38× | 8 (5.43×) | 31 (5.45×) |
+|  | the administrator's Windows machine | 0.99× | 1.80× | 3.33× | 4.99× | 4.47× | 4.39× | 4.15× | 4.31× | 4.14× | 8 (4.99×) | 8 (4.99×) |
 
 Where each row stops and what bounds it there:
 
@@ -13581,22 +13583,23 @@ placement section's Q2: V4 survives on every row but the bimodal rollback, V3 at
 
 ## The platform study (ADR-025): placement
 
-*ADR-025's amendment "placement" (the owner's decisions D58 and D59): code, data and stack
+*ADR-025's amendment "placement" (the administrator's decisions D58 and D59): code, data and stack
 placement and the cores' clock on the three machines, each row's placement range read per machine
 (H.1); each machine's subsection is its slice's, the comparison the analysis slice's (H.10). The
 heading names no baseline, so `tools/baseline_check.py` keeps reading the release tree's section.*
 
 ### The release machine
 
-ADR-025's amendment "placement" (H.1 to H.11; the owner's decisions D58 and D59), slice WS-P3.10,
-measuring only (D54): the follow-up's sets on the release machine through the study's driver — the
-clock (H.2: the probe's loads and the warm test), the code set in two sessions (H.3, H.6: ten
-builds of one commit, then five of them), the stack (H.5: two stages of pads and D.6's sizes) and
-the data (H.4: the method cache's counts, the virtual shifts and the real offsets, randomization as
-it is). Each row's placement range is read per kind against its own set's default in the same hold
-and binary, beside its session spread (H.1). Data, not checks, and no ratio against another machine
-(slice P3.11's). The pinned variants (H.3) are the x86 machines' (V5 on Linux, V3 and V4 on
-Windows), and the release machine has no counter for an unprivileged process: neither is here.
+ADR-025's amendment "placement" (H.1 to H.11; the administrator's decisions D58 and D59), slice
+WS-P3.10, measuring only (D54): the follow-up's sets on the release machine through the study's
+driver — the clock (H.2: the probe's loads and the warm test), the code set in two sessions (H.3,
+H.6: ten builds of one commit, then five of them), the stack (H.5: two stages of pads and D.6's
+sizes) and the data (H.4: the method cache's counts, the virtual shifts and the real offsets,
+randomization as it is). Each row's placement range is read per kind against its own set's default
+in the same hold and binary, beside its session spread (H.1). Data, not checks, and no ratio against
+another machine (slice P3.11's). The pinned variants (H.3) are the x86 machines' (V5 on Linux, V3
+and V4 on Windows), and the release machine has no counter for an unprivileged process: neither is
+here.
 
 **Commit:** S′ `5fbd77b1` (main: the merge of slice WS-P3.7, the kit; H.7's D.1). The slice's
 worktree was detached at S′ for every hold, so every record names it and every build's tree is a
@@ -13699,9 +13702,9 @@ runs unpinned alone): the load thread parked for 3 s, then the chase in L1 (16 K
 cycle) for 10 s, sampled every 100 ms (92 samples). The first sample, the thread's start in it,
 read 1.794 ns a load, every later one 1.331 to 1.389 ns, median 1.334: the ramp, to within 5 % of
 the best time per load, 0.1 s. macOS gives an unprivileged process no clock, the slice never takes
-`sudo`, and the owner took no `powermetrics` reading during the holds: the amendment's reading of
-12:55 stands — a loaded P-core at 4 512 MHz from the second 100 ms sample —, at which the probe's
-load is 6.02 cycles.
+`sudo`, and the administrator took no `powermetrics` reading during the holds: the amendment's
+reading of 12:55 stands — a loaded P-core at 4 512 MHz from the second 100 ms sample —, at which the
+probe's load is 6.02 cycles.
 
 **The warm test** (`platform_costs --only interp --executors reference --warm-ms 0,3000`, five
 rounds, the two warm-ups alternating run by run, the order reversed every other round; each doit
@@ -13720,10 +13723,10 @@ busy for its warm-up before its clock, the statement there at 0 ms too), ms, the
 | Plain | 3 061 (3 024–3 089) | 3 050 (3 003–3 117) | 1.004 |
 
 Only `loop` and `send` run slower unwarmed, by 6 and 7 ms (1.3 and 0.9 %, the two ranges touching
-and overlapping), as a ramp of about 0.1 s at the 4 126 MHz of the owner's first 100 ms sample
-would make them; the six others −0.6 to +0.8 %, within their ranges. No ramp reaches a row beyond
-0.2 s, so the warm-up stayed at 0.3 s (the integrator's rule: the ramp and half again only if one
-did).
+and overlapping), as a ramp of about 0.1 s at the 4 126 MHz of the administrator's first 100 ms
+sample would make them; the six others −0.6 to +0.8 %, within their ranges. No ramp reaches a row
+beyond 0.2 s, so the warm-up stayed at 0.3 s (the integrator's rule: the ramp and half again only if
+one did).
 
 #### Code placement: the code set (H.3, H.6; holds h2, h3, h6 and h7)
 
@@ -14194,15 +14197,15 @@ randomization's six runs. A range is the lowest and the highest ratio, 1 include
 | garbage | 1 worker | - | 1.000–1.026 | 1.000 | 0.986–1.000 | - | - | - | 2.6 % |
 | Plain | 1 worker | - | 1.000–1.088 | 0.960 | 0.981–1.000 | 0.988–1.114 | 0.994–1.006 | - | 1.6 % |
 
-### The owner's Linux machine
+### The administrator's Linux machine
 
-ADR-025's placement follow-up on the owner's Linux machine, slice WS-P3.8 (ADR-025 H.1 to H.7; the
-owner's decisions D58 and D59): the clock probe on ten placements (H.2), the code set in two
-sessions (H.3, H.6), V5's pinned builds (H.3), the stack (H.5), the data (H.4) and set A at boost
-(D59, question 5), every run at EPP `performance` with `perf stat`'s counts on the code, stack and
-data sets (D58). **Data, not checks**: D39 binds the release machine alone, and no number here is
-set against another machine's, which is slice P3.11's comparison (H.10). Measured from 2026-11-03
-20:35 to 2026-11-04 02:35 in nine holds (the table below), every one under the driver
+ADR-025's placement follow-up on the administrator's Linux machine, slice WS-P3.8 (ADR-025 H.1 to
+H.7; the administrator's decisions D58 and D59): the clock probe on ten placements (H.2), the code
+set in two sessions (H.3, H.6), V5's pinned builds (H.3), the stack (H.5), the data (H.4) and set A
+at boost (D59, question 5), every run at EPP `performance` with `perf stat`'s counts on the code,
+stack and data sets (D58). **Data, not checks**: D39 binds the release machine alone, and no number
+here is set against another machine's, which is slice P3.11's comparison (H.10). Measured from
+2026-11-03 20:35 to 2026-11-04 02:35 in nine holds (the table below), every one under the driver
 `tools/platform_study.py`.
 
 **Commit:** `5fbd77b1` — S', slice WS-P3.7's merge on main (H.7's D.1) — carried to the machine as a
@@ -14219,15 +14222,15 @@ best-ranked CPU 4 (`amd_pstate_prefcore_ranking` 241, the clock below).
 **The system's state** (D.7), as `tools/platform_study.py state` and the slice's own check read it
 at the start of every hold, the same each time: Ubuntu 26.04.1 LTS, kernel 7.0.0-42-generic,
 `amd-pstate-epp` active, governor `powersave`, **EPP `performance` on all 128 CPUs and
-`kernel.perf_event_paranoid` 2** — the owner's settings for the follow-up (D58), read before and
-after every hold and never changed —, boost on, transparent huge pages `madvise` (defrag `madvise`),
-clocksource `tsc`, `kernel.nmi_watchdog` 1, the default mitigations (Spectre v2: Enhanced /
-Automatic IBRS, IBPB conditional, STIBP always on; SRSO: reduced speculation); up since 2026-11-02
-07:53, no reboot through the holds.
+`kernel.perf_event_paranoid` 2** — the administrator's settings for the follow-up (D58), read before
+and after every hold and never changed —, boost on, transparent huge pages `madvise` (defrag
+`madvise`), clocksource `tsc`, `kernel.nmi_watchdog` 1, the default mitigations (Spectre v2:
+Enhanced / Automatic IBRS, IBPB conditional, STIBP always on; SRSO: reduced speculation); up since
+2026-11-02 07:53, no reboot through the holds.
 
 **The toolchain:** rustc 1.99.1 (58cf8f9c3 2026-10-13) and cargo 1.99.1 (5f94df478 2026-08-27), the
-owner's `stable` through rustup 1.29.2, which the repository's `rust-toolchain.toml` selects; the
-driver checked it at the start of every hold (D.1).
+administrator's `stable` through rustup 1.29.2, which the repository's `rust-toolchain.toml`
+selects; the driver checked it at the start of every hold (D.1).
 
 **Method** (ADR-025 H.7, by the kit slice P3.7 built). A hold is one or more `python3
 tools/platform_study.py run SET --out DIR --lock W/MEASURING --limit 3500 [--only IDS] [--runs N]
@@ -15673,15 +15676,15 @@ on against the flag off, through `manytalk run`**
 | 1 000 µs | 8 | instance | 125 | 0 | 1 worker | this build | 1 191.0 | 0.756 (0.742–0.771) | 1 253.0 | 0.772 (0.772–0.773) | **0.95×** | 0.979 (0.960–1.000) | 678 | 1.000 | 678 | 1.000 | 370 | 1.000 | 0 | - | 322 | 1.000 |
 | 1 000 µs | 8 | instance | 125 | 0 | 15 workers | this build | 1 183.0 | 0.784 (0.782–0.786) | 254.0 | 0.942 (0.934–0.951) | **4.66×** | 0.832 (0.822–0.843) | 1 000 | 1.000 | 1 000 | 1.000 | 0 | - | 280 | 0.933 (0.909–0.959) | 0 | - |
 
-### The owner's Windows machine
+### The administrator's Windows machine
 
-ADR-025's amendment "placement" on the owner's Windows machine, slice WS-P3.9 (H.1 to H.7; the
-owner's decisions D58 and D59): the clock (H.2), the code set in two sessions (H.3, H.6), the
-pinned variants V4 and V3 with D59's rows of the arm (H.3; question 6), the stack (H.5) and the
-data (H.4), each set's configurations alternating inside its hold (D.2). **Data, not checks**:
-nothing here binds a release, and no number here is set against another machine's, which is slice
-P3.11's comparison. Measured on 2026-11-03 and 2026-11-04 in the holds below, every one under the
-driver `tools/platform_study.py`.
+ADR-025's amendment "placement" on the administrator's Windows machine, slice WS-P3.9 (H.1 to H.7;
+the administrator's decisions D58 and D59): the clock (H.2), the code set in two sessions (H.3,
+H.6), the pinned variants V4 and V3 with D59's rows of the arm (H.3; question 6), the stack (H.5)
+and the data (H.4), each set's configurations alternating inside its hold (D.2). **Data, not
+checks**: nothing here binds a release, and no number here is set against another machine's, which
+is slice P3.11's comparison. Measured on 2026-11-03 and 2026-11-04 in the holds below, every one
+under the driver `tools/platform_study.py`.
 
 **Commit:** S′ = `5fbd77b1`, the kit's merge on main (H.7's D.1), carried to the machine as a `git
 bundle` through its share and cloned there, the clone's `HEAD` checked against S′; every build
@@ -15789,10 +15792,10 @@ interp,suite`, their floors 1.08 and 1.00 %, taken right after their builds' ima
 0.38 to 0.78 % (single readings 0.20 to 1.28 %); of the bracketed benches' 2 130 timed runs 455
 were repeated and 415 kept marked (19.5 %), and 93 of the per-section benches' 256 sections read
 1 % or more at their start or end: from about 23:00 the machine's background stood near 1 % (an
-application of the owner's its largest share), marking up to half of a hold's runs (H4b 88 of 162,
-H6 112 of 394, against 76 of 638 in H1). The tables carry the marked values, as the protocol says.
-The link to the machine held throughout, and the machine did not reboot (its boot time lies before
-the first hold).
+application of the administrator's its largest share), marking up to half of a hold's runs (H4b 88
+of 162, H6 112 of 394, against 76 of 638 in H1). The tables carry the marked values, as the protocol
+says. The link to the machine held throughout, and the machine did not reboot (its boot time lies
+before the first hold).
 
 #### The clock (H.2)
 
@@ -15991,8 +15994,8 @@ outside a transaction 0.94 to 0.97 on every build but `meta-2`, its 71 ms empty-
 1.07), `family_costs`' one-worker rows 0.975 to 1.018, and `smt`'s pair 0.95 to 0.98 alone, its
 yield 1.12 to 1.16 on every build.
 
-**Question 3's data** (Q4, the owner's after the data): the reshuffles under the default code
-generation against the reshuffle under the line's pin, and `cgu-1`, beside each build's session
+**Question 3's data** (Q4, the administrator's after the data): the reshuffles under the default
+code generation against the reshuffle under the line's pin, and `cgu-1`, beside each build's session
 spread (reference executor; the first session's medians; S2 / S1 for the builds both ran):
 
 | row (reference executor) | `meta-1` / `default` | `meta-2` / `default` | `line-meta-1` / `fn-64` | `cgu-1` / `default` | session spread, `default` (S2 / S1) | `fn-64` | `cgu-1` |
@@ -16353,7 +16356,8 @@ table names its source. **The machines run different code** (the amendment's tab
 interpreter's code; H.1): every placement range is the machine's own, set beside the others' and
 never divided by them. A range holds `default`'s own 1 (H.1); the Linux subsection's code and
 stage-2 ranges leave it out, so they are read again here with it. M, L and W are the release
-machine, the owner's Linux machine and the owner's Windows machine. Data, not checks (D39).
+machine, the administrator's Linux machine and the administrator's Windows machine. Data, not checks
+(D39).
 
 #### Q1: each row's placement ranges, side by side
 
@@ -16463,11 +16467,11 @@ departure 5).
 
 #### The clock, compared (H.2)
 
-Source: each subsection's clock section; the release machine's clock is the owner's
+Source: each subsection's clock section; the release machine's clock is the administrator's
 `powermetrics` reading in the amendment (no reading was taken during its holds), the ramp at the
 default EPP the amendment's reading of the Linux machine.
 
-| | the release machine | the owner's Linux machine | the owner's Windows machine |
+| | the release machine | the administrator's Linux machine | the administrator's Windows machine |
 |---|---|---|---|
 | a loaded core's clock | 4 512 MHz, the P-core's top frequency, macOS moving the thread among one P cluster's cores | slice 0: 5 435 to 5 438 MHz; slice 7: 5 157; slices 1 to 6: 5 048 to 5 110 (EPP `performance`) | rank 15 (group 0's processors 6 to 9): 5.27 to 5.30 GHz; every other processor read (rank 0 or 7, either group): 4.97 to 5.03 GHz |
 | the probe's chase in L1, ns a load | 1.334 after its first 0.1 s (1.794 in the first sample) | 1.105 on slice 0; 1.166 to 1.190 elsewhere | 1.131 to 1.139 on rank 15; 1.198 to 1.207 elsewhere |
@@ -16488,15 +16492,15 @@ out of its ratios (its subsection gives both); the other two machines count none
 
 #### The stack band on the three machines (H.5)
 
-The owner's question was "differences in alignment". Beside the few per cent each kind moves a row,
-all three machines show one placement of a larger kind: the interpreter's loop entered at certain
-offsets within its stack page runs 1.1 to 1.9 times slower — every row on the Linux machine, some
-rows on the other two —, with the same code and data (and, on the Linux machine, which alone counts
-them, the same instructions). Source: the stack runs' reports in the run records (`w0.run`, the
-loop's entry, within the page: 16 KiB on M, 4 KiB on L and W), each run over its series' pad-0
+The administrator's question was "differences in alignment". Beside the few per cent each kind moves
+a row, all three machines show one placement of a larger kind: the interpreter's loop entered at
+certain offsets within its stack page runs 1.1 to 1.9 times slower — every row on the Linux machine,
+some rows on the other two —, with the same code and data (and, on the Linux machine, which alone
+counts them, the same instructions). Source: the stack runs' reports in the run records (`w0.run`,
+the loop's entry, within the page: 16 KiB on M, 4 KiB on L and W), each run over its series' pad-0
 median (M, L) or its row's median in its stage (W, as its subsection reads them):
 
-| row | executor | the release machine (16 KiB pages): pad (the loop's entry): its runs over pad 0's | the owner's Linux machine (`setarch -R`): pad (entry): stage 2's median over pad 0's | the owner's Windows machine: each run that entered 2 352 to 2 464 bytes, over its row's median, at its entry |
+| row | executor | the release machine (16 KiB pages): pad (the loop's entry): its runs over pad 0's | the administrator's Linux machine (`setarch -R`): pad (entry): stage 2's median over pad 0's | the administrator's Windows machine: each run that entered 2 352 to 2 464 bytes, over its row's median, at its entry |
 |---|---|---|---|---|
 | `loop` | reference | pad 2 176 (2 552): 1.19 in 1 of 6 runs | pad 2 304 (2 112): 1.510, stage 1's run 1.509 | 1.26 at 2 352, 1.27 at 2 400, 1.28 at 2 400 |
 | `loop` | 1 worker | pad 2 176 (2 520): 1.11 in 1 of 6 runs | pad 2 304 (2 096): 1.446, stage 1's run 1.520 | 1.26 at 2 352, 1.27 at 2 352, 1.56 at 2 368 |
@@ -16659,9 +16663,9 @@ and Q1.
 
 ## The platform levers (ADR-026): the release machine
 
-*ADR-026's levers on the release machine (C.3; the owner's decisions D62 and D63): each lever's set
-over the base pair K and the lever's own pair at two code layouts, its target rows at five rounds,
-the guard rows at three. Slice WS-P4.2's section. The heading names no baseline, so
+*ADR-026's levers on the release machine (C.3; the administrator's decisions D62 and D63): each
+lever's set over the base pair K and the lever's own pair at two code layouts, its target rows at
+five rounds, the guard rows at three. Slice WS-P4.2's section. The heading names no baseline, so
 `tools/baseline_check.py` keeps reading the release tree's section.*
 
 ADR-026's levers on the release machine (C.3, D63), slice WS-P4.2, measuring only: the kit's driver
@@ -16669,11 +16673,11 @@ ADR-026's levers on the release machine (C.3, D63), slice WS-P4.2, measuring onl
 layouts (C.1). By D63, every set keeps A.1's guard rows, at three rounds where a row is no target of
 the set's levers, and its target rows at five (C.3's three for the scaling rows and the clean
 build); the interpreter's crate alone runs its target rows alone. The heap's threshold is the
-owner's Windows machine's, so all its rows here are A.1 (ii)'s, at three rounds. This section gives
-numbers and `keep`'s output only; the verdicts are the next section's (slice WS-P4.4). On this
-machine the combined candidate's session is P4.5's baseline. The section reads its records through
-the driver of main as merged with slice WS-P4.1c's `keep`: one try a run, every row named by its
-parameter cells (B.6 item 4).
+administrator's Windows machine's, so all its rows here are A.1 (ii)'s, at three rounds. This
+section gives numbers and `keep`'s output only; the verdicts are the next section's (slice WS-P4.4).
+On this machine the combined candidate's session is P4.5's baseline. The section reads its records
+through the driver of main as merged with slice WS-P4.1c's `keep`: one try a run, every row named by
+its parameter cells (B.6 item 4).
 
 **The commits.** Each build is a `git archive` of the commit the driver's `--build ROLE=COMMIT`
 names, in a tree of its own. The measuring branches merge each lever's branch onto K, since a
@@ -16786,11 +16790,11 @@ every hold exited 0, and every hold's floor read 2.75 to 4.75 %. Every hold's re
 as the checkout, the same builds and the same image.
 
 The Mac's own background kept it near the limit for much of the window:
-- DEVONthink's fetch service, the owner's application, through the night until the owner quit it at
-  09:40, at 40 to 110 % of a core;
+- DEVONthink's fetch service, the administrator's application, through the night until the
+  administrator quit it at 09:40, at 40 to 110 % of a core;
 - Spotlight (`corespotlightd`, `spotlightknowledged`) and macOS's media analysis (`mediaanalysisd`,
   about 3.2 cores, twice);
-- in the day, the owner's session (WindowServer).
+- in the day, the administrator's session (WindowServer).
 
 So 63 % of H01a's bracketed runs were repeated and 56 % kept marked, H02a's 57 and 50 %, H04's 42
 and 37 %, H05's 10 and 8 %.
@@ -16813,8 +16817,8 @@ slice's plan and progress files):
   not combined, and no further measurement.
 - **The cache's holds skipped** (the integrator's ruling, 14:24). H09, which carries the cache's
   rule (i) row (the reference suite), ran first of the cache's holds. Its reading missed (i) at both
-  layouts by more than 0.005 (below), and the owner's Windows machine reads 0.962 / 0.990. So no
-  further row could keep the cache, and H07a, H07b, H08, H10, H11a and H11b were skipped. The
+  layouts by more than 0.005 (below), and the administrator's Windows machine reads 0.962 / 0.990.
+  So no further row could keep the cache, and H07a, H07b, H08, H10, H11a and H11b were skipped. The
   cache's rule (ii) on `interp`, `tx_costs` and the scaling on one worker, and its price, stay
   unmeasured on this machine. The cache's contingency did not run this round (15:59).
 
@@ -17283,7 +17287,8 @@ beside it, not combined with it. The other rows read from H04 and H05.
 | `G.family_costs-15` | 100 µs, inside, window 16: inline loop, ms | 0.992 / 1.004 / 0.080 | **1.246 / 1.248 / 0.080** |
 | `G.family_costs-15` | 100 µs, inside, window 16: elapsed, ms | 1.009 / 0.991 / 0.027 | **1.248 / 1.243 / 0.027** |
 
-- `heap`, (d): (i) is the owner's Windows machine's (not computed here). (ii) False: 2 rows above 1
+- `heap`, (d): (i) is the administrator's Windows machine's (not computed here). (ii) False: 2 rows
+  above 1
   + σ, both from H12. They are the reference suite, 1.015 / 1.000, σ 0.013, and `tx_costs`' empty
   transaction inside, 1.060 / 1.028, σ 0.037. (iii): none read here.
 - `heap-c`, (c): (ii) False, 63 rows above 1 + σ. Its `interp` rows lie at ρ 1.19 to 1.38 at both
@@ -17342,12 +17347,12 @@ lie within 1 + σ in all three readings.
 
 - *One codegen unit's clean build* (`cgu.build`: `cargo build --release -p manytalk` in a fresh
   target directory, at L0, three rounds in H01b): the base 7.58 s, `cgu-all` 16.0 s (2.11 times the
-  base's), `cgu-interp` 12.9 s (1.70 times). By the owner's decision D64 this price is recorded, not
-  checked: for the release build, execution time decides.
+  base's), `cgu-interp` 12.9 s (1.70 times). By the administrator's decision D64 this price is
+  recorded, not checked: for the release build, execution time decides.
 - *The cache's price* (`level0_costs --only idle`, one command an environment size, and the cache's
   64 KiB a worker, its geometry's): not measured on this machine. H07b, H11a and H11b were skipped
   by the integrator's ruling of 14:24, so `keep` reads "(iii) prices: none read here".
-- *The heap's price* (the commit charge) is the owner's Windows machine's: none here.
+- *The heap's price* (the commit charge) is the administrator's Windows machine's: none here.
 
 ### WS-P4.3's minutes inside the holds (the integrator's check)
 
@@ -17388,22 +17393,22 @@ and without those eleven runs:
 No rule's outcome moves. No minute of the list fell inside H09 or H12, and none of H02b's had a run
 measuring.
 
-## The platform levers (ADR-026): the owner's Windows machine
+## The platform levers (ADR-026): the administrator's Windows machine
 
-*ADR-026's levers on the owner's Windows machine (C.3; the owner's decisions D62 and D63): each
-lever's set over the base pair and the lever's own pair at two code layouts, its target rows alone,
-the guard rows once, in the combined candidate's session. Slice WS-P4.3's section.*
+*ADR-026's levers on the administrator's Windows machine (C.3; the administrator's decisions D62 and
+D63): each lever's set over the base pair and the lever's own pair at two code layouts, its target
+rows alone, the guard rows once, in the combined candidate's session. Slice WS-P4.3's section.*
 
-The round's levers on the owner's Windows machine, slice WS-P4.3 (ADR-026 C.3, and C.4 as the
-owner's decision D63 amends it): each lever's set on its own target rows and prices (A.2) alone —
-the base pair and each lever's pair, every build at its two layouts (C.1), alternating run by run
-between invocations, the order reversed every other round, five rounds and C.3's three-round rows
-—, A.1's guard rows read once, in the combined candidate's session (the last subsection, "The
-candidate's session"). **Numbers and `keep`'s output only**: the verdicts and their wording are
-P4.4's ("The platform levers (ADR-026): the verdicts"), and the guard rows on this machine are the
-candidate's session's. Measured on 2026-11-05 and 2026-11-06 in the holds below, every one under
-the driver `tools/platform_study.py` of ws-p4.1b's 774f9929 (the kit's D63 form, merged into main
-as it is).
+The round's levers on the administrator's Windows machine, slice WS-P4.3 (ADR-026 C.3, and C.4 as
+the administrator's decision D63 amends it): each lever's set on its own target rows and prices
+(A.2) alone — the base pair and each lever's pair, every build at its two layouts (C.1), alternating
+run by run between invocations, the order reversed every other round, five rounds and C.3's
+three-round rows —, A.1's guard rows read once, in the combined candidate's session (the last
+subsection, "The candidate's session"). **Numbers and `keep`'s output only**: the verdicts and their
+wording are P4.4's ("The platform levers (ADR-026): the verdicts"), and the guard rows on this
+machine are the candidate's session's. Measured on 2026-11-05 and 2026-11-06 in the holds below,
+every one under the driver `tools/platform_study.py` of ws-p4.1b's 774f9929 (the kit's D63 form,
+merged into main as it is).
 
 **Commits.** The round's base is K = `1ce847dd`, main with the kit merged and no shipped code
 changed; each lever is measured from its measuring branch, a merge of the lever onto K, so that
@@ -18665,10 +18670,11 @@ which does not carry the heap (D65).
 
 ### The candidate's session
 
-The combined candidate against the base, C.3's second session on this machine (the owner's decision
-D63, item 1: A.1's guard rows read here once, beside the kept levers' rows), slice WS-P4.3's second
-window. **Numbers and `keep`'s output only**: the verdicts are P4.4's. Measured on 2026-11-05 and
-2026-11-06 in the holds below, under the driver of ws-p4.1b's 774f9929, as the levers' holds were.
+The combined candidate against the base, C.3's second session on this machine (the administrator's
+decision D63, item 1: A.1's guard rows read here once, beside the kept levers' rows), slice
+WS-P4.3's second window. **Numbers and `keep`'s output only**: the verdicts are P4.4's. Measured on
+2026-11-05 and 2026-11-06 in the holds below, under the driver of ws-p4.1b's 774f9929, as the
+levers' holds were.
 
 **Commits.** The candidate is the kept levers on K, a measuring commit as the levers' are:
 
@@ -18677,11 +18683,11 @@ window. **Numbers and `keep`'s output only**: the verdicts are P4.4's. Measured 
 | `base` | `1ce847dd` (K) | the round's base pair |
 | `candidate` | `8d0eb3b7` (measure/candidate) | `612e39b4` merges measure/cgu-all onto K (B.2 (a): `[profile.release] codegen-units = 1`), `8d0eb3b7` measure/n3.2 onto that (B.4: the timer thread) |
 
-Not in it, as not kept: the heap's access path (A.1 (ii) false on the release machine, the owner's
-decision D65), the segment heap (its rule (ii) false on its own target rows on this machine) and
-the method cache (its rule (i) false on both machines). The candidate travelled to the machine as
-an incremental `git bundle` on the measuring branches its clone held, fetched there as a branch of
-its own; the clone's `HEAD` stayed at 774f9929.
+Not in it, as not kept: the heap's access path (A.1 (ii) false on the release machine, the
+administrator's decision D65), the segment heap (its rule (ii) false on its own target rows on this
+machine) and the method cache (its rule (i) false on both machines). The candidate travelled to the
+machine as an incremental `git bundle` on the measuring branches its clone held, fetched there as a
+branch of its own; the clone's `HEAD` stayed at 774f9929.
 
 **The builds** (C.1), made by the set's no-op part before the first hold (`run lever-candidate
 --only no-such-command --no-hold`, 2026-11-05 23:02 to 23:04): the base's two trees are the first
@@ -19103,10 +19109,11 @@ P4.4's):
 *A.1's rules over both machines' sections, each lever kept or not, and the combined candidate
 (slice WS-P4.4).*
 
-ADR-026's levers judged by A.1's rule over the two sections above (slice WS-P4.4; the owner's
-decisions D62 to D65), documents only: no hold ran and no code changed. The slice wrote it in two
-parts: the levers' verdicts and the candidate on 2026-11-05, then the candidate's guard rows on the
-owner's Windows machine and the final verdicts on 2026-11-06 (below, "The candidate").
+ADR-026's levers judged by A.1's rule over the two sections above (slice WS-P4.4; the
+administrator's decisions D62 to D65), documents only: no hold ran and no code changed. The slice
+wrote it in two parts: the levers' verdicts and the candidate on 2026-11-05, then the candidate's
+guard rows on the administrator's Windows machine and the final verdicts on 2026-11-06 (below, "The
+candidate").
 
 **What the verdicts read.** Every ρ₀, ρ₁ and σ here is `tools/platform_study.py keep`'s, run from
 main 8765d89b (WS-P4.1c's `keep`: one try a run, every row named by its parameter cells), over the
@@ -19114,11 +19121,11 @@ hold records that the sections above name, the set-aside attempts left out:
 - the release machine: `lever-cgu` H01a, H01b, H02a, H02b and H03; `lever-heap` H04, H05 and H12,
   the reading pre-registered at 13:58, with H06 alone and every finished hold beside it;
   `lever-cache` H09;
-- the owner's Windows machine: `lever-cgu` H01 to H03, `lever-heap` H04 to H10,
+- the administrator's Windows machine: `lever-cgu` H01 to H03, `lever-heap` H04 to H10,
   `lever-timer-segment` H11 to H13 and `lever-cache` H14 to H17. `keep`'s output over them is,
   byte for byte, the one that section was made from;
-- the candidate's session on the owner's Windows machine (WS-P4.3b; that machine's section, "The
-  candidate's session"): `lever-candidate` C01 to C04, read from main 997a25b1, whose `keep` is
+- the candidate's session on the administrator's Windows machine (WS-P4.3b; that machine's section,
+  "The candidate's session"): `lever-candidate` C01 to C04, read from main 997a25b1, whose `keep` is
   8765d89b's.
 
 A few figures are not printed by `keep`: `interp`'s geometric mean for the heap's builds, D62's
@@ -19131,30 +19138,30 @@ over the same records (`read_records`, `last_tries`, `command_rows`, `ratio_row`
 - (ii) on every machine it ships to, no ρ₀ or ρ₁ of a target row or a guard row lies above 1 + σ;
 - (iii) its price holds.
 
-On the owner's Windows machine, (ii) reads a lever's target rows and prices in its own session, and
-the guard rows in the candidate's (D63 item 1). So a lever that shipped there and passed was *kept,
-pending the candidate's guard rows* in the first part; the candidate's session settled both such
-levers (below). On the release machine, every lever's set carries the guard rows (D63 item 2); the
-interpreter's crate alone ran its target rows only, and its other guard rows are read through the
-whole build's.
+On the administrator's Windows machine, (ii) reads a lever's target rows and prices in its own
+session, and the guard rows in the candidate's (D63 item 1). So a lever that shipped there and
+passed was *kept, pending the candidate's guard rows* in the first part; the candidate's session
+settled both such levers (below). On the release machine, every lever's set carries the guard rows
+(D63 item 2); the interpreter's crate alone ran its target rows only, and its other guard rows are
+read through the whole build's.
 
 ### The verdicts at a glance
 
-| lever, form (measuring branch) | ships to | (i): the release machine; the owner's Windows machine | (ii): the release machine | (ii): the owner's Windows machine: its own rows; the guard rows in the candidate's session | (iii) | verdict |
+| lever, form (measuring branch) | ships to | (i): the release machine; the administrator's Windows machine | (ii): the release machine | (ii): the administrator's Windows machine: its own rows; the guard rows in the candidate's session | (iii) | verdict |
 |---|---|---|---|---|---|---|
 | one codegen unit, the whole build (`measure/cgu-all`) | both | **true**: `interp`'s mean 0.956 / 0.927 (σ 0.033); false: 0.989 / 0.989 (σ 0.012) | true: no row above 1 + σ on the seven guard commands | true; the candidate's guard rows true: none of 140 above 1 + σ | the clean build at 2.11 and 2.08 times the base's: recorded, not checked (D64) | **kept** |
 | one codegen unit, the interpreter's crate alone (`measure/cgu-interp`) | both | true: 0.963 / 0.954 (σ 0.033); false: 0.988 / 1.000 (σ 0.016) | true (its own rows; the rest through `cgu-all`) | true on its own rows; not in the candidate | 1.70 and 1.68 times: recorded | not taken: on neither machine does it gain as much as the whole build at both layouts (D64) |
-| the heap's access path, B.1 (d) (`measure/n3.1-d`), the path by D62's question 4 | both | the threshold is Windows': true against the base, `interp`'s mean 0.833 / 0.831 (σ 0.010); V4's numbers missed | **false**: H12's reference suite 1.015 / 1.000 (σ 0.013) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037) | true on its own rows; not in the candidate | the commit charge 118 MB, 1.000 / 1.000 of the base's; the reference suite's peak 0.990 / 0.995 | **not kept** (A.1 (ii); option 1, confirmed by the owner, D65) |
+| the heap's access path, B.1 (d) (`measure/n3.1-d`), the path by D62's question 4 | both | the threshold is Windows': true against the base, `interp`'s mean 0.833 / 0.831 (σ 0.010); V4's numbers missed | **false**: H12's reference suite 1.015 / 1.000 (σ 0.013) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037) | true on its own rows; not in the candidate | the commit charge 118 MB, 1.000 / 1.000 of the base's; the reference suite's peak 0.990 / 0.995 | **not kept** (A.1 (ii); option 1, confirmed by the administrator, D65) |
 | B.1 (c) (`measure/n3.1-c`, the extra pair) | both | true against the base, 0.831 / 0.832 (σ 0.012); V4's numbers missed, so not the path | **false**: 63 rows above 1 + σ, `interp` at 1.19 to 1.38 | true on the rows it ran | the reference suite's peak 1.000 / 1.004 | not kept |
-| the segment heap (`measure/n3.3`) | the owner's Windows machine | true: the small allocations 0.775 / 0.764 on one thread, 0.642 / 0.627 on fifteen | — | **false**: the start of `manytalk run --image … --eval '0'` 1.033 / 1.042 (σ 0.034), its minimum 1.038 / 1.046 (σ 0.015) | the suites' peak commit 0.971 to 1.021 of the base's: within 10 % | **not kept** |
-| the timer (`measure/n3.2`) | the owner's Windows machine | true: N2.1's probe 1.995 to 2.000 ms a sleep, against 15.7 to 15.8 | — | true; the candidate's guard rows true: none of 140 above 1 + σ | the suites at 15 and 63 workers 1.002 / 1.012 (σ 0.025) and 0.997 / 1.008 (σ 0.015), in the candidate's session 0.969 / 0.984 (σ 0.013) and 0.979 / 0.990 (σ 0.030): within 1 + σ | **kept** |
+| the segment heap (`measure/n3.3`) | the administrator's Windows machine | true: the small allocations 0.775 / 0.764 on one thread, 0.642 / 0.627 on fifteen | — | **false**: the start of `manytalk run --image … --eval '0'` 1.033 / 1.042 (σ 0.034), its minimum 1.038 / 1.046 (σ 0.015) | the suites' peak commit 0.971 to 1.021 of the base's: within 10 % | **not kept** |
+| the timer (`measure/n3.2`) | the administrator's Windows machine | true: N2.1's probe 1.995 to 2.000 ms a sleep, against 15.7 to 15.8 | — | true; the candidate's guard rows true: none of 140 above 1 + σ | the suites at 15 and 63 workers 1.002 / 1.012 (σ 0.025) and 0.997 / 1.008 (σ 0.015), in the candidate's session 0.969 / 0.984 (σ 0.013) and 0.979 / 0.990 (σ 0.030): within 1 + σ | **kept** |
 | the method cache (`measure/a13.1`; on Windows `measure/a13.1-w` over `measure/k-inline`) | both | false: the reference suite 0.985 / 0.984 (σ 0.027); false: 0.962 / 0.990 (σ 0.028) | true on H09's rows; the rest not measured | false on 20 rows, every one a flag-on row of its price, `level0_costs --only idle` | Windows: beyond 1 + σ on those rows; the release machine: not measured | **not kept** |
 
 **The candidate**: `measure/cgu-all` and `measure/n3.2`, one codegen unit in the whole build's
-form and the timer. Its session on the owner's Windows machine read none of its 140 guard rows
-above 1 + σ, so both are kept (below, "The candidate").
+form and the timer. Its session on the administrator's Windows machine read none of its 140 guard
+rows above 1 + σ, so both are kept (below, "The candidate").
 
-### One codegen unit (B.2; the owner's decision D64)
+### One codegen unit (B.2; the administrator's decision D64)
 
 The whole build (`[profile.release] codegen-units = 1`) and the interpreter's crate alone
 (`[profile.release.package.mt-interp] codegen-units = 1`), each against the base at L0 and L1. By
@@ -19167,7 +19174,7 @@ D64, execution time outrules build time for the release build:
 The gain is 1 − `interp`'s geometric mean at each layout: the sixteen rows, the eight loops under
 the reference executor and on one worker, its values the rounds' means.
 
-| | the release machine | the owner's Windows machine |
+| | the release machine | the administrator's Windows machine |
 |---|---|---|
 | the whole build: `interp`'s mean ρ₀ / ρ₁ (σ); the gain at L0 / L1 | 0.956 / 0.927 (0.033); 4.4 % / 7.3 % | 0.989 / 0.989 (0.012); 1.1 % / 1.1 % |
 | the crate alone: the same | 0.963 / 0.954 (0.033); 3.7 % / 4.6 % | 0.988 / 1.000 (0.016); 1.2 % / 0.0 % |
@@ -19184,8 +19191,8 @@ the reference executor and on one worker, its values the rounds' means.
 - Its price, 2.11 and 2.08 times the base's clean build, is recorded (D64 item 1). `keep`'s (iii)
   still prints A.2's old price ("not under twice"): data.
 - The crate alone does not take its place. On the release machine it gains less at both layouts,
-  3.7 and 4.6 % against 4.4 and 7.3 %; on the owner's Windows machine it gains less at L1, 0.0
-  against 1.1 %.
+  3.7 and 4.6 % against 4.4 and 7.3 %; on the administrator's Windows machine it gains less at L1,
+  0.0 against 1.1 %.
 - `keep`'s "chosen: False" applies E.4 (c)'s 80 % to the crate alone's share. D64 retired that
   rule, and its own reading gives the same answer.
 
@@ -19193,27 +19200,27 @@ ADR-021 E.4 (c) carries the amendment. The profile lines came with the lever's m
 profile's `codegen-units = 1`, and D64's `[profile.optimised]`, with Cargo's 16 units, for the
 optimised intermediate tests.
 
-### The heap's access path (B.1; the owner's decisions D62, question 4, and D65)
+### The heap's access path (B.1; the administrator's decisions D62, question 4, and D65)
 
 **The path** (D62's question 4, rule 1 as the integrator reads it). B.1 (c) is the path unless it
 misses V4's numbers on the rows it ran: its time over `zeroed-semispaces`' at the same layout above
 1 + σ, at either layout. Then the path is B.1 (d).
-- On the owner's Windows machine (c) ran `interp` under both executors and the reference suite.
-  21 of its 35 rows lie above 1 + σ against `zeroed`: among them the reference suite at 1.101 /
-  1.064 (σ 0.021) and `interp`'s loops at 1.02 to 1.10, `garbage` and its pauses aside (0.89 to
+- On the administrator's Windows machine (c) ran `interp` under both executors and the reference
+  suite. 21 of its 35 rows lie above 1 + σ against `zeroed`: among them the reference suite at 1.101
+  / 1.064 (σ 0.021) and `interp`'s loops at 1.02 to 1.10, `garbage` and its pauses aside (0.89 to
   0.91). `interp`'s mean reads 1.033 / 1.026 (σ 0.012).
 - So **the path is (d)**. It misses V4's numbers too: 83 of its 143 rows lie above 1 + σ against
   `zeroed`, among them the reference suite at 1.121 / 1.070 (σ 0.027); `interp`'s mean reads 1.035
   / 1.024 (σ 0.010).
 
 **(d) by A.1** (rule 2: (i) a target row or `interp`'s mean below 1 − σ at both layouts against the
-base, on the owner's Windows machine; (ii) and (iii) as A.1 and A.2 have them):
+base, on the administrator's Windows machine; (ii) and (iii) as A.1 and A.2 have them):
 
-| rule | the release machine | the owner's Windows machine |
+| rule | the release machine | the administrator's Windows machine |
 |---|---|---|
-| (i) | — (A.2: the threshold is the owner's Windows machine's) | true: `interp`'s mean 0.833 / 0.831 (σ 0.010); the reference suite 0.910 / 0.898 (σ 0.027); the collector's pause per MB live 0.34 to 0.44 |
+| (i) | — (A.2: the threshold is the administrator's Windows machine's) | true: `interp`'s mean 0.833 / 0.831 (σ 0.010); the reference suite 0.910 / 0.898 (σ 0.027); the collector's pause per MB live 0.34 to 0.44 |
 | (ii) | **false**, read from H12 alone as pre-registered: the reference suite 1.015 / 1.000 (σ 0.013; the base 28.64 / 29.01 s, (d) 29.07 / 29.01) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037; 384 / 391 against 407 / 402 ms). `interp` and the scaling rows (H04, H05): none above; the highest ρ `send` on one worker, 1.056 / 0.963 (σ 0.070), the nearest to 1 + σ `Plain` under the reference executor, 1.020 / 1.025 (σ 0.030) | true on its target rows (`interp`, the reference suite, `tx_costs`, the collector's heap rows, `platform_costs --only commit`, D59's rows, the commit charge); the guard rows were not read, since the candidate does not carry it |
-| (iii): the commit charge within 10 % of the base's | — (A.2: the owner's Windows machine's) | the peak commit of `manytalk run --eval '3 + 4'` 118.0 MB, 1.000 / 1.000 of the base's; the reference suite's 175.0 / 175.2 MB, 0.990 / 0.995. The suites at 15 and 63 workers were not in its set (D63) |
+| (iii): the commit charge within 10 % of the base's | — (A.2: the administrator's Windows machine's) | the peak commit of `manytalk run --eval '3 + 4'` 118.0 MB, 1.000 / 1.000 of the base's; the reference suite's 175.0 / 175.2 MB, 0.990 / 0.995. The suites at 15 and 63 workers were not in its set (D63) |
 
 Beside the pre-registered reading, not in its place (WS-P4.2's section has every row):
 
@@ -19231,21 +19238,21 @@ false in each.
 - (ii) is false on the release machine (H04, H05): 63 rows lie above 1 + σ. `interp` reads 1.19 to
   1.38 at both layouts, `garbage` and its pauses aside (0.90 to 0.97). The scaling rows read 1.13
   to 1.34, one row aside (1 µs inside window 16 on 15 workers, elapsed: 0.994 / 0.976).
-- On the owner's Windows machine (i) holds against the base: `interp`'s mean 0.831 / 0.832
+- On the administrator's Windows machine (i) holds against the base: `interp`'s mean 0.831 / 0.832
   (σ 0.012), the reference suite 0.893 / 0.892 (σ 0.015). (ii) holds on the rows it ran.
 
 **Verdict: the heap's access path is not kept, by A.1 (ii) on the release machine, confirmed by
-the owner (D65).**
+the administrator (D65).**
 - B.1 (d)'s (ii) is false on the release machine, where its shared accessors ship. Not keeping it
-  is option 1, the integrator's announced default for the owner's question of 17:49.
-- The owner confirmed it at 22:30 (D65): "I still confirm option 1 of P4.4".
+  is option 1, the integrator's announced default for the administrator's question of 17:49.
+- The administrator confirmed it at 22:30 (D65): "I still confirm option 1 of P4.4".
 - (c)'s (ii) is false there too.
-- Both paths' gains on the owner's Windows machine stay data. A Windows-only form, the release
-  machine's heap code unchanged, is a later round's question.
+- Both paths' gains on the administrator's Windows machine stay data. A Windows-only form, the
+  release machine's heap code unchanged, is a later round's question.
 
 **Data: (d) against the base and against `zeroed-semispaces`, with D62's switch beside it** (the
-owner's Windows machine). The `interp` rows and the reference suite one by one; ρ₀ / ρ₁, with
-σ where a row lies above 1 + σ (▲); `heap+switch` is the new path under `--zeroed-semispaces`:
+administrator's Windows machine). The `interp` rows and the reference suite one by one; ρ₀ / ρ₁,
+with σ where a row lies above 1 + σ (▲); `heap+switch` is the new path under `--zeroed-semispaces`:
 
 | row | (d) over the base | (d) over `zeroed` | the switch over the base | the switch over `zeroed` | (c) over the base | (c) over `zeroed` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -19271,7 +19278,8 @@ owner's Windows machine). The `interp` rows and the reference suite one by one; 
 | the reference suite | 0.910 / 0.898 | 1.121 / 1.070 ▲ (0.027) | 0.920 / 0.907 | 1.134 / 1.081 ▲ (0.026) | 0.893 / 0.892 | 1.101 / 1.064 ▲ (0.021) |
 
 A.2's other target rows by command. Each quantity is counted once, a table's `ns per …` and
-`µs per …` twins of its `ms` rows left out; the owner's Windows machine's section gives every row:
+`µs per …` twins of its `ms` rows left out; the administrator's Windows machine's section gives
+every row:
 
 | command (rows) | (d) over the base | (d) over `zeroed`: range; rows above 1 + σ | the switch over the base | the switch over `zeroed`: range; rows above 1 + σ |
 |---|---|---|---|---|
@@ -19292,7 +19300,8 @@ A.2's other target rows by command. Each quantity is counted once, a table's `ns
 
 Every difference lies within the rows' σ, so the data does not rank the two paths. A later round's
 Windows-only form would weigh (c) against (d):
-- (c) needs no second carve, and on the owner's Windows machine it gains as much as (d) within σ.
+- (c) needs no second carve, and on the administrator's Windows machine it gains as much as (d)
+  within σ.
 - Its loss on the release machine, 20 to 38 % on the guard rows at both layouts, lies in the
   accessors' shared code, not in an acquire load. Off Windows (c)'s borrow is the zeroed box, and
   the committed mark's acquire load is the Windows arm's alone (ADR-026's notes of P4.4, finding 1).
@@ -19301,11 +19310,11 @@ Windows-only form would weigh (c) against (d):
 
 ### The segment heap (B.3)
 
-The owner's Windows machine alone (the manifest is linked by `.cargo/config.toml`'s Windows tables).
-Its target rows: `platform_costs --only commit`'s small allocations on 1 and 15 threads, `--only
-process,spawn`, and the suites at the reference executor, 15 and 63 workers.
+The administrator's Windows machine alone (the manifest is linked by `.cargo/config.toml`'s Windows
+tables). Its target rows: `platform_costs --only commit`'s small allocations on 1 and 15 threads,
+`--only process,spawn`, and the suites at the reference executor, 15 and 63 workers.
 
-| rule | the owner's Windows machine |
+| rule | the administrator's Windows machine |
 |---|---|
 | (i): at least 10 % on the small allocations, or 2 % on a suite, at both layouts | true: the small allocations 0.775 / 0.764 on one thread (σ 0.065; 19.67 against 15.25 ns at L0) and 0.642 / 0.627 on fifteen (σ 0.255). The suites: the reference executor 0.996 / 0.999 (σ 0.017), 15 workers 1.010 / 1.003 (σ 0.019), 63 workers 1.000 / 1.002 (σ 0.019) |
 | (ii) on its target rows | **false** (`--only process`): the start of `manytalk run --image … --eval '0'`, its median 1.033 / 1.042 (σ 0.034; 21.32 against 22.03 ms at L0, 21.20 against 22.10 at L1) and its minimum 1.038 / 1.046 (σ 0.015; 20.70 against 21.48, 20.56 against 21.50). The start of `manytalk --version` 0.980 / 0.975 (σ 0.147) and the spawns lie within 1 + σ |
@@ -19327,9 +19336,9 @@ later round's question.
 
 ### The timer (B.4)
 
-The owner's Windows machine alone (`cfg(windows)`; macOS changes nothing):
+The administrator's Windows machine alone (`cfg(windows)`; macOS changes nothing):
 
-| rule | the owner's Windows machine |
+| rule | the administrator's Windows machine |
 |---|---|
 | (i): N2.1's probe at most 2.5 ms a sleep under each executor | true: 1.995 ms a sleep under the reference executor at both layouts, 1.995 / 2.000 on one worker. The base reads 15.720 / 15.735 and 15.735 / 15.785. In the candidate's session 1.995 / 1.995 and 2.000 / 2.000, against 15.79 / 15.78 and 15.84 / 15.83 |
 | (ii) | true on its target rows: no row of `platform_costs --only timer` (the probe and the waits) above 1 + σ, nor of its price's suites. True on the guard rows in the candidate's session: none of 140 above 1 + σ |
@@ -19340,10 +19349,10 @@ The owner's Windows machine alone (`cfg(windows)`; macOS changes nothing):
 ### The method cache (B.5)
 
 1 024 sets × 2 ways, the selector's identity hash as the index, the least recently used way. On
-the release machine it is measured over K (`measure/a13.1`); on the owner's Windows machine over
-`measure/k-inline` (`measure/a13.1-w`, the integrator's ruling).
+the release machine it is measured over K (`measure/a13.1`); on the administrator's Windows machine
+over `measure/k-inline` (`measure/a13.1-w`, the integrator's ruling).
 
-| rule | the release machine | the owner's Windows machine |
+| rule | the release machine | the administrator's Windows machine |
 |---|---|---|
 | (i): at least 2 % on the reference suite at both layouts, below 1 − σ | **false**: 0.985 / 0.984 (σ 0.027) against min(0.98, 1 − σ) = 0.973 | **false**: 0.962 / 0.990 (σ 0.028); at L1 above 0.972 |
 | (ii) | true on the rows H09 ran (the reference suite, the suite at 15 workers, `family_costs --only scaling` on 15 workers). `interp`, `tx_costs` and the scaling on one worker are **not measured**: their holds were skipped by the integrator's ruling of 14:24 | false on 20 rows, every one a flag-on row of `level0_costs --only idle` (A.2's price rows), 1.6 to 4.9 % slower at both layouts (ρ 1.016 to 1.049; σ 0.020 to 0.038). Its other target rows lie within 1 + σ (`send` 0.996 / 0.996 under the reference executor, 0.993 / 1.015 on one worker) |
@@ -19351,7 +19360,7 @@ the release machine it is measured over K (`measure/a13.1`); on the owner's Wind
 
 The rows as data, the times beside B.5's counts:
 
-| | the release machine | the owner's Windows machine |
+| | the release machine | the administrator's Windows machine |
 |---|---|---|
 | the suite at 15 workers | 0.974 / 0.967 (σ 0.022) | 0.961 / 0.987 (σ 0.028) |
 | the suite at the default worker count | 15 workers: the row above | 63 workers: 0.965 / 0.993 (σ 0.025) |
@@ -19359,9 +19368,9 @@ The rows as data, the times beside B.5's counts:
 
 **Verdict: the method cache is not kept.** Its (i) is false on both machines: it cuts the
 reference suite's misses 4.9-fold, but the suite's time by 1.5 to 1.6 % on the release machine and
-by 1.0 to 3.8 % on the owner's Windows machine. The contingency `measure/a13.1-addr` did not run:
-ADR-026 B.6 item 4 names it for a guard row that the identity build's dependent load explains, not
-for a missed threshold (the integrator's ruling of 15:59). A later round's question.
+by 1.0 to 3.8 % on the administrator's Windows machine. The contingency `measure/a13.1-addr` did not
+run: ADR-026 B.6 item 4 names it for a guard row that the identity build's dependent load explains,
+not for a missed threshold (the integrator's ruling of 15:59). A later round's question.
 
 ### The stack band (C.3)
 
@@ -19378,9 +19387,9 @@ the move would decide a rule. No layout was measured again at the next seed on e
 - None is the band's signature (a build in the band is slow on every run at one layout), none lies
   above 1 + σ, and no layout was named for a new seed.
 
-**The owner's Windows machine** (WS-P4.3's departure 5). The integrator's rule, from about 02:00:
-band-sized moves are listed per set, and a message goes before the next hold only when such a move
-lies above 1 + σ on a target row. None did. The integrator's ruling on the first moves (about
+**The administrator's Windows machine** (WS-P4.3's departure 5). The integrator's rule, from about
+02:00: band-sized moves are listed per set, and a message goes before the next hold only when such a
+move lies above 1 + σ on a target row. None did. The integrator's ruling on the first moves (about
 02:00): layout spread, not the band, within σ and the band out of reach at a pad of 0 there
 (ADR-025's notes of P3.9, finding 6); nothing was measured again. The moves listed, all within σ:
 - `lever-cgu`: `cgu-interp`'s `Float`, 1.041 / 0.992 under the reference executor and 1.038 /
@@ -19409,8 +19418,8 @@ listed under "The candidate" below.
 The heap's access path, the segment heap and the method cache are not in it. The integrator built
 it as `measure/candidate` (8d0eb3b7): `lever-cgu-all`, then `ws-n3.2`, merged onto K.
 
-**Its session on the owner's Windows machine** (D63 item 1; slice WS-P4.3b, the owner's Windows
-machine's section, "The candidate's session"):
+**Its session on the administrator's Windows machine** (D63 item 1; slice WS-P4.3b, the
+administrator's Windows machine's section, "The candidate's session"):
 - four holds, C01 to C04, from 23:05 on 2026-11-05 to 01:57 on 2026-11-06, every exit 0;
 - the floors 0.50 to 0.56 %, ProBalance off with no entry in their windows, and in every hold the
   base's L0 K's default build (`6cdc7921…`), as in the levers' sets;
@@ -19460,19 +19469,19 @@ release machine the candidate's session is WS-P4.5's baseline (C.3, D63 item 2).
 
 ## ManyTalk 0.2.1: the §34.4 baseline (release candidate 997a25b1)
 
-ADR-026 C.2 and D (a), slice WS-P4.5 (the platform levers round's release, the owner's decision
-D62): the baseline re-established on 0.2.1's release candidate — every §34.4 category of ADR-021
-E.1 as P2.3 measured 0.2.0's candidate, the three D38 checks among them (D46: the owner's target
-row at least 5× cold) — and, for the first time, over two code layouts (ADR-021 E.2 and E.3 as
-ADR-026 C.1 and C.2 amend them): **L0**, the candidate as Cargo builds it, the bytes that ship, and
-**L1**, the same commit with `-C metadata=placement-1`, the release machine's seed. Every number
-is written `L0 (L1)`. The criteria bind L0; the checks table's `reshuffle` column, L1's number, is
-reported and never checked (the owner's decision D62, question 3), as the `warm` column is (D40,
-question 4). 0.2.0's numbers stand beside every category: P2.3's section on 0.2.0's candidate
-(09ca93fc) and the re-checks after it, the last on 8336b21f (after slice WS-K11). WS-P4.2's
-section above has the levers' controlled comparison against the round's base, at both layouts;
-this section cites it where a row moved. This is the section `tools/baseline_check.py` reads from
-now on.
+ADR-026 C.2 and D (a), slice WS-P4.5 (the platform levers round's release, the administrator's
+decision D62): the baseline re-established on 0.2.1's release candidate — every §34.4 category of
+ADR-021 E.1 as P2.3 measured 0.2.0's candidate, the three D38 checks among them (D46: the
+administrator's target row at least 5× cold) — and, for the first time, over two code layouts
+(ADR-021 E.2 and E.3 as ADR-026 C.1 and C.2 amend them): **L0**, the candidate as Cargo builds it,
+the bytes that ship, and **L1**, the same commit with `-C metadata=placement-1`, the release
+machine's seed. Every number is written `L0 (L1)`. The criteria bind L0; the checks table's
+`reshuffle` column, L1's number, is reported and never checked (the administrator's decision D62,
+question 3), as the `warm` column is (D40, question 4). 0.2.0's numbers stand beside every category:
+P2.3's section on 0.2.0's candidate (09ca93fc) and the re-checks after it, the last on 8336b21f
+(after slice WS-K11). WS-P4.2's section above has the levers' controlled comparison against the
+round's base, at both layouts; this section cites it where a row moved. This is the section
+`tools/baseline_check.py` reads from now on.
 
 **Commit:** `997a25b1` (main: the version 0.2.1 and the kept levers)
 
@@ -19487,8 +19496,8 @@ the platform study's measuring kit (ADR-025; its features, `placement`, `timer-p
 (WS-P4.1), the version 0.2.1 (slice WS-H3.1, merged as aa6e7aaf) and the levers WS-P4.4's verdicts
 kept:
 - **one codegen unit for the whole build** (48f80873, `[profile.release] codegen-units = 1`;
-  ADR-026 B.2 (a), kept under the owner's decision D64), the one lever that changes this machine's
-  code;
+  ADR-026 B.2 (a), kept under the administrator's decision D64), the one lever that changes this
+  machine's code;
 - the optimised profile for development's optimised commands (153b8a9b, D64 item 2), which no
   shipped binary is built with;
 - the Windows timer thread (7a1f8e59, ADR-026 B.4), whose `Scheduler::shared` is `Arc::new` off
@@ -19569,13 +19578,13 @@ directory (ADR-025 E): a JSON line a try, every output beside it.
 (`opt-level = 3, lto = false, codegen-units = 1, debug = false`; 16 units before 0.2.1), which the
 benches' `bench` profile inherits, so every bench binary is one unit too. On AC power, the battery
 at 80 % and not charging; macOS's High Power mode on (`pmset` `powermode 2`). Measured on
-2026-11-06 from 02:48 to 05:07, in the window the owner granted for the night ("The Mac baseline can
-run tonight.", 00:10), the Mac otherwise idle and DEVONthink off. The owner's monitors
-(`powermetrics`, iStat Menus) and Little Snitch ran throughout; Spotlight (`corespotlightd`,
-`spotlightknowledged`), `contactsd`, `searchpartyd` and OneDrive's file provider came and went;
-nothing else of the round ran beside the holds (its two other slices had handed back by 02:12,
-before the builds). Each hold's quiet start, its floor and its commands; **bold** marks 5 % or
-more:
+2026-11-06 from 02:48 to 05:07, in the window the administrator granted for the night ("The Mac
+baseline can run tonight.", 00:10), the Mac otherwise idle and DEVONthink off. The administrator's
+monitors (`powermetrics`, iStat Menus) and Little Snitch ran throughout; Spotlight
+(`corespotlightd`, `spotlightknowledged`), `contactsd`, `searchpartyd` and OneDrive's file provider
+came and went; nothing else of the round ran beside the holds (its two other slices had handed back
+by 02:12, before the builds). Each hold's quiet start, its floor and its commands; **bold** marks 5
+% or more:
 
 | hold | the quiet start (60 s below 5 %) | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|---|
@@ -19629,7 +19638,7 @@ the target row's medians of 5, L1's in parentheses.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **9.76×** (9.42×) | at least 8× | 9.42× | 10.85× (10.58×); first 10.12× (9.63×) | 9.76× (9.42×): 888 / 91 ms (914 / 97) | 9.89× (10.06×): 890 / 90 ms (905 / 90) | 10.47× (10.80×) | 10.28× / 10.62× | 10.07× / 10.83× |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.72×** (8.94×) | at least 7× | 8.94× | 8.85× (9.04×); first 8.68× (8.86×) | 8.72× (8.94×): 881 / 101 ms (894 / 100) | 8.81× (9.01×): 890 / 101 ms (910 / 101) | 8.97× (8.85×) | 8.80× / 8.76× | 9.20× / 8.88× |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.52×** (5.50×); window 0: 0.92× (0.90×) | at least 5× | 5.50× | 5.77× (5.59×); first 5.63× (5.54×) | 5.33× (5.59×): 885 / 166 ms (923 / 165) | 5.52× (5.50×): 900 / 163 ms (902 / 164) | 5.42× (5.75×) | 5.60× / 5.69× | 5.73× / 5.62× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.52×** (5.50×); window 0: 0.92× (0.90×) | at least 5× | 5.50× | 5.77× (5.59×); first 5.63× (5.54×) | 5.33× (5.59×): 885 / 166 ms (923 / 165) | 5.52× (5.50×): 900 / 163 ms (902 / 164) | 5.42× (5.75×) | 5.60× / 5.69× | 5.73× / 5.62× |
 
 **All three checks hold on the candidate at both layouts**, cold and warm: 9.76× against 8×, 8.72×
 against 7× and D38's row 5.52× against 5× (D46) at L0, 9.42×, 8.94× and 5.50× at L1; warm 10.85×,
@@ -20289,21 +20298,22 @@ reading 9.55×, 8.72×, 5.28×, each passing.
 
 ## The levers' follow-ups (ADR-027): the release machine
 
-*ADR-027's LTO levers on the release machine (A.2, B.3, C.6, D.3; the owner's decisions D69 to
-D71): the set `lever-lto` over the base pair K′ and the pairs of thin and fat LTO at two code
+*ADR-027's LTO levers on the release machine (A.2, B.3, C.6, D.3; the administrator's decisions D69
+to D71): the set `lever-lto` over the base pair K′ and the pairs of thin and fat LTO at two code
 layouts, A.1's guard rows at three rounds, the clean build at L0, and C.6's diagnostic of the
 inline loop's gap on the tag v0.2.0's tree beside K′'s. Slice WS-P5.2's section. The heading names
 no baseline, so `tools/baseline_check.py` keeps reading the release tree's section.*
 
 ADR-027's levers on the release machine (D.3), slice WS-P5.2, measuring only: the kit's driver ran
-`lever-lto` as the owner's decision D71 has it — the base K′, thin LTO (`lto`) and, by the owner's
-decision D70, fat LTO (`lto-fat`), each at two code layouts (ADR-026 C.1), alternating run by run.
-On this machine thin LTO's target rows (A.2: `interp` under both executors, the reference suite,
-the suite at the default worker count, the scaling on 1 and 15 workers) are A.1's guard rows, and
-D71 item 2 puts the guard rows at three rounds, so every row here has three; `tx_costs` is a guard
-row alone. Five holds of the plan below, the inline gap's two programs (C.6) in one of them. This
-section gives numbers and `keep`'s output only; the verdicts are slice WS-P5.4's. The heap's form
-(B.1) is shown on this machine by its code (C.7's `same-code`, WS-N4.1's), not by holds.
+`lever-lto` as the administrator's decision D71 has it — the base K′, thin LTO (`lto`) and, by the
+administrator's decision D70, fat LTO (`lto-fat`), each at two code layouts (ADR-026 C.1),
+alternating run by run. On this machine thin LTO's target rows (A.2: `interp` under both executors,
+the reference suite, the suite at the default worker count, the scaling on 1 and 15 workers) are
+A.1's guard rows, and D71 item 2 puts the guard rows at three rounds, so every row here has three;
+`tx_costs` is a guard row alone. Five holds of the plan below, the inline gap's two programs (C.6)
+in one of them. This section gives numbers and `keep`'s output only; the verdicts are slice
+WS-P5.4's. The heap's form (B.1) is shown on this machine by its code (C.7's `same-code`,
+WS-N4.1's), not by holds.
 
 **The commits.** Each build is a `git archive` of the commit the driver's `--build ROLE=COMMIT`
 names, in a tree of its own. The measuring branches merge each lever's branch onto K′, so that every
@@ -20313,7 +20323,7 @@ measured build contains the kit (D.1; P4.1's finding 2); they are never merged i
 |---|---|---|
 | `base` | K′ `e20529ff` | main with slice WS-P5.1 merged, no shipped code changed: its default build is main's byte for byte (below) |
 | `lto` | `measure/lto` `4caec676` | B.3 (a), thin LTO: `[profile.release] lto = "thin"` and `[profile.optimised] lto = false` (`lever-lto-thin` d35594d6 onto K′) |
-| `lto-fat` | `measure/lto-fat` `dc1adb71` | B.3 (b), fat LTO, measured beside thin by the owner's decision D70: `lto = "fat"`, the same `optimised` line (`lever-lto-fat` 0f569fa9 onto K′) |
+| `lto-fat` | `measure/lto-fat` `dc1adb71` | B.3 (b), fat LTO, measured beside thin by the administrator's decision D70: `lto = "fat"`, the same `optimised` line (`lever-lto-fat` 0f569fa9 onto K′) |
 | `v0.2.0` | the tag `v0.2.0` `7f80d796` | C.6's diagnostic alone: 0.2.0's tree, built as Cargo builds it, its own image; in H4 only (`--build v0.2.0=v0.2.0`) |
 
 **The machine:** `hw.model` `Mac16,6`, as `tools/machine.py describe` names it: "Apple M4 Max
@@ -20412,7 +20422,7 @@ none was split. Every hold's record names K′ as the checkout, the same builds 
 and the default build's check held at every hold.
 
 The Mac's background decided when the holds could start, and three times it reached into them:
-- the owner's session from 19:01 (WindowServer 15 to 35 % of a core, `coreaudiod` about 9 %,
+- the administrator's session from 19:01 (WindowServer 15 to 35 % of a core, `coreaudiod` about 9 %,
   Terminal about 5 %, `avconferenced` about 3 %), beside the session of the agents driving the round
   (about 17 % of a core): readings of 5.0 to 22.9 %, median 6.0 %, for 45 minutes;
 - macOS's media analysis (`mediaanalysisd`, about 3.2 cores) about 19:54 to 20:05;
@@ -20436,7 +20446,7 @@ round 2). `keep` read without them is given beside its reading below: no rule's 
 | hold, attempt | the wait | why |
 |---|---|---|
 | H1, 1 | 19:01:17–19:01:32 | stopped by the slice in its pre-wait, to start the wrapper detached from the session's tool |
-| H1, 2 | 19:01:43–19:46:41 | 45 minutes without 60 s below 5 % (the owner's session; the integrator told, who ruled: wait, the start rule unchanged) |
+| H1, 2 | 19:01:43–19:46:41 | 45 minutes without 60 s below 5 % (the administrator's session; the integrator told, who ruled: wait, the start rule unchanged) |
 | H1, 3 | 19:46:42–19:47:39 | stopped by the slice in its pre-wait, to read once every 90 s while not quiet (the integrator's word) |
 
 H1's fourth pre-wait began at 19:47:42 and met the start rule at 20:13:34, H2's at 21:02:14 and
@@ -20794,16 +20804,16 @@ programs' invocations differ in size: the bench's G.5 doit starts with a command
 2 586, the driver's doit with a command line of 840 bytes and the driver's environment. The
 reading of these numbers against C.6's rule is WS-P5.4's.
 
-## The levers' follow-ups (ADR-027): the owner's Windows machine
+## The levers' follow-ups (ADR-027): the administrator's Windows machine
 
-*ADR-027's levers on the owner's Windows machine (D.3; the owner's decisions D69, D70 and D71): one
-factorial session over the base, the heap's path for Windows alone, thin and fat LTO and each LTO
-with the heap, every build at two code layouts, and the data configurations at L0. Slice WS-P5.3's
-section.*
+*ADR-027's levers on the administrator's Windows machine (D.3; the administrator's decisions D69,
+D70 and D71): one factorial session over the base, the heap's path for Windows alone, thin and fat
+LTO and each LTO with the heap, every build at two code layouts, and the data configurations at L0.
+Slice WS-P5.3's section.*
 
-The round's levers on the owner's Windows machine, slice WS-P5.3 (ADR-027 D.3, A.1, A.2), in the
-set `lever-p5` as the owner's decision D71 has it: the base pair and the pairs of `heap` (B.1 (ii)),
-`lto` (B.3 (a), thin), `lto-fat` (D70) and both LTO forms with the heap (`candidate`,
+The round's levers on the administrator's Windows machine, slice WS-P5.3 (ADR-027 D.3, A.1, A.2), in
+the set `lever-p5` as the administrator's decision D71 has it: the base pair and the pairs of `heap`
+(B.1 (ii)), `lto` (B.3 (a), thin), `lto-fat` (D70) and both LTO forms with the heap (`candidate`,
 `candidate-fat`), every build at its two layouts, alternating run by run between invocations, the
 order reversed every other round; A.1's guard commands at three rounds over all six pairs, the
 heap's own target rows over the thin group (the base, `heap`, `lto`, `candidate`), A.2's prices,
@@ -20947,19 +20957,20 @@ The scaling's own brackets (C.2) repeated 65 to 89 of their 326 timed runs a hol
 carry the marked values, as the protocol says.
 
 The background on the machine was higher than in WS-P4.3's window (its floors 0.40 to 0.70 %): no
-process of ours or of the study was there before any hold, and the rest is the owner's, recorded and
-never fought. So the window ran longer than WS-P5.1's smoke projected for the bracketed benches —
-H01 43.4 minutes against 37.2 — and shorter for the suites, `tx_costs` and D59's rows. The kit's
-plan costed the scaling's repeats at zero, since no earlier hold had bracketed it. Re-projected from
-H01's repeat share, two holds of one scaling command each, H07 and H08, stood at 60.5 and 58.8
-minutes. The integrator ruled that a hold still at 57 minutes or more after H06's re-projection
-should run with its limit raised to 90 minutes for that one command, which the driver cannot split
-(the machine's standing grant of 2026-11-02). H06 read the scaling's own share, 0.20 against
-`platform_costs`' 0.45, and put them at about 51.5 and 50.1: both ran under the 60-minute limit
-(42.9 and 42.3). The link held throughout, and the machine did not reboot (its boot time, 2026-11-01
-01:08:46, read before every hold and after it). The short probe's `best` (`start /affinity 40`) ran
-on group 0's processor 6 at about 5.33 GHz in 7 holds and on group 1's at about 5.04 GHz in 9
-(WS-P4.3's finding 7). The unpinned load ran on group 0's processors 6 to 8 at 5.29 to 5.66 GHz.
+process of ours or of the study was there before any hold, and the rest is the administrator's,
+recorded and never fought. So the window ran longer than WS-P5.1's smoke projected for the bracketed
+benches — H01 43.4 minutes against 37.2 — and shorter for the suites, `tx_costs` and D59's rows. The
+kit's plan costed the scaling's repeats at zero, since no earlier hold had bracketed it.
+Re-projected from H01's repeat share, two holds of one scaling command each, H07 and H08, stood at
+60.5 and 58.8 minutes. The integrator ruled that a hold still at 57 minutes or more after H06's
+re-projection should run with its limit raised to 90 minutes for that one command, which the driver
+cannot split (the machine's standing grant of 2026-11-02). H06 read the scaling's own share, 0.20
+against `platform_costs`' 0.45, and put them at about 51.5 and 50.1: both ran under the 60-minute
+limit (42.9 and 42.3). The link held throughout, and the machine did not reboot (its boot time,
+2026-11-01 01:08:46, read before every hold and after it). The short probe's `best` (`start
+/affinity 40`) ran on group 0's processor 6 at about 5.33 GHz in 7 holds and on group 1's at about
+5.04 GHz in 9 (WS-P4.3's finding 7). The unpinned load ran on group 0's processors 6 to 8 at 5.29 to
+5.66 GHz.
 
 **The tables.** Every command a table of its rows, a column per configuration (each build at L0
 and L1, the data configurations at L0), every cell the row's median over the hold's rounds with its
@@ -21802,9 +21813,10 @@ gates' build steps are the release's to record (D64; WS-P5.4, WS-P5.5).
 *A.1's rules over the two sections above, each of the round's levers kept or not, the data beside
 them and what ships (slice WS-P5.4).*
 
-ADR-027's levers judged by A.1's rule over the release machine's and the owner's Windows machine's
-sections above (slice WS-P5.4; the owner's decisions D69 to D71), documents only: no hold ran and
-no code changed. Written on 2026-11-07 from main c90f946d, both machines' sections merged.
+ADR-027's levers judged by A.1's rule over the release machine's and the administrator's Windows
+machine's sections above (slice WS-P5.4; the administrator's decisions D69 to D71), documents only:
+no hold ran and no code changed. Written on 2026-11-07 from main c90f946d, both machines' sections
+merged.
 
 **What the verdicts read.** Every ρ₀, ρ₁ and σ here is `tools/platform_study.py keep`'s, run from
 the slice's tree (main c90f946d, whose kit is K′'s, `e20529ff`), over the holds the sections name:
@@ -21812,7 +21824,7 @@ the slice's tree (main c90f946d, whose kit is K′'s, `e20529ff`), over the hold
   in them, and beside it the same records without the seven runs a lasting disturbance touched
   (WS-P5.2's departure 2). The prebuild part, the `--bodies` check and H1's three set-aside
   attempts lie outside the holds and are not read;
-- the owner's Windows machine: `lever-p5` H01 to H15 together, and for the command
+- the administrator's Windows machine: `lever-p5` H01 to H15 together, and for the command
   `heap.d59-sched-loops-publication` H16 alone, H06 alone beside it (the integrator's ruling of
   2026-11-07 01:55, pre-registered before H16 ran). The preparation and the `--bodies` check are
   not read. `keep`'s output over H01 to H15, over H06 and over H16 is, byte for byte, the one that
@@ -21824,8 +21836,8 @@ The figures `keep` does not print — the heap's remainder against `zeroed-semis
 scaling's added time inside a transaction — come from `keep --json`'s medians over the same
 records.
 
-**The rule** (A.1; A.2's thresholds and prices; the owner's decisions D69 item 4 and D70 item 2). A
-lever is kept when:
+**The rule** (A.1; A.2's thresholds and prices; the administrator's decisions D69 item 4 and D70
+item 2). A lever is kept when:
 - (i) on at least one machine it ships to, its threshold holds at both layouts, every gain the
   threshold names below 1 − σ;
 - (ii) on every machine it ships to, no ρ₀ or ρ₁ of a target row or a guard row lies above 1 + σ;
@@ -21842,10 +21854,10 @@ both layouts should both pass (D70 item 2).
 
 ### The verdicts at a glance
 
-| lever, form (measuring branch) | ships to | (i): the owner's Windows machine; the release machine | (ii): the owner's Windows machine | (ii): the release machine | (iii) | verdict |
+| lever, form (measuring branch) | ships to | (i): the administrator's Windows machine; the release machine | (ii): the administrator's Windows machine | (ii): the release machine | (iii) | verdict |
 |---|---|---|---|---|---|---|
-| the heap's access path for Windows alone, B.1 (ii) (`measure/heap` `110de0b6`: WS-N4.1's `ws-n4.1` at `9441810e`, its fix `9f287e44` in it, onto K′) | the owner's Windows machine; the release machine by the proof | **true**: `interp`'s mean 0.726 / 0.723 (σ 0.014), the reference suite 0.794 / 0.793 (σ 0.019); — (A.2: the threshold is the Windows machine's) | **true**: none of the 153 rows of H01 to H15 outside D59's loops and publication above 1 + σ; that command read from H16 alone, as pre-registered: none of its 50 rows | **true, by the proof** (C.7): K′ and `measure/heap` have the same code, `same-code` exit 0 | the commit charge of `run --eval '3 + 4'` 118.0 MB, 1.000 / 1.000 of the base's; the suites' peaks 0.999 to 1.012 of the base's: within 10 % | **kept** |
-| D62's switch `--zeroed-semispaces` (on the heap's path; alone `measure/switch` `e0cafbcb`) | the owner's Windows machine | none of its own (A.2) | the default path's rows: the heap's form's, above | the switch alone has main's code (C.7); macOS does not know the option | 4 209.4 MB of commit under every switched configuration against the base's 118.0 (35.7 times): stated | **ships with the heap's form** (D69 item 3) |
+| the heap's access path for Windows alone, B.1 (ii) (`measure/heap` `110de0b6`: WS-N4.1's `ws-n4.1` at `9441810e`, its fix `9f287e44` in it, onto K′) | the administrator's Windows machine; the release machine by the proof | **true**: `interp`'s mean 0.726 / 0.723 (σ 0.014), the reference suite 0.794 / 0.793 (σ 0.019); — (A.2: the threshold is the Windows machine's) | **true**: none of the 153 rows of H01 to H15 outside D59's loops and publication above 1 + σ; that command read from H16 alone, as pre-registered: none of its 50 rows | **true, by the proof** (C.7): K′ and `measure/heap` have the same code, `same-code` exit 0 | the commit charge of `run --eval '3 + 4'` 118.0 MB, 1.000 / 1.000 of the base's; the suites' peaks 0.999 to 1.012 of the base's: within 10 % | **kept** |
+| D62's switch `--zeroed-semispaces` (on the heap's path; alone `measure/switch` `e0cafbcb`) | the administrator's Windows machine | none of its own (A.2) | the default path's rows: the heap's form's, above | the switch alone has main's code (C.7); macOS does not know the option | 4 209.4 MB of commit under every switched configuration against the base's 118.0 (35.7 times): stated | **ships with the heap's form** (D69 item 3) |
 | thin LTO, B.3 (a) (`measure/lto` `4caec676`) | both | **true**: `interp`'s mean 0.842 / 0.834 (σ 0.013); **true**: 0.965 / 0.969 (σ 0.012) | true: none of its 184 rows above 1 + σ | **false**: 7 rows above 1 + σ, every one inside a transaction (8 without the disturbed runs) | the clean build 1.10 and 1.08 times the base's, the binary 1.038 and 0.996 of it: recorded (D64) | **not kept** (A.1 (ii)) |
 | fat LTO (`measure/lto-fat` `dc1adb71`; D70) | both | **true**: 0.760 / 0.754 (σ 0.016); **true**: 0.966 / 0.959 (σ 0.013) | true: none of its 89 rows | **false**: 3 rows above 1 + σ, every one inside a transaction (3 without) | 1.73 and 1.75 times; 1.006 and 0.912: recorded (D64) | **not kept** (A.1 (ii)) |
 
@@ -21853,22 +21865,22 @@ both layouts should both pass (D70 item 2).
 branch has them; neither LTO form. A lever is kept, so ADR-027 E (a) follows (D69 item 1): ManyTalk
 0.2.2 at the round's end (below, "What ships").
 
-### The heap's access path for Windows alone (B.1 (ii); the owner's decisions D69 items 3 and 4)
+### The heap's access path for Windows alone (B.1 (ii); the administrator's decisions D69 items 3 and 4)
 
 WS-N4.1's form, `measure/heap` (`110de0b6`, its branch at `9441810e` merged onto K′): on the
 reservation's arm alone every operation borrows the words the reservation has carved below its own
 bump pointer, through a view that is `&Space` off the arm; its fix `9f287e44` keeps the accessors'
-chain inlined on that arm (WS-N4.1's notes). Its threshold, its (ii) and its price are the owner's
-Windows machine's; on the release machine (ii) is C.7's proof (A.1).
+chain inlined on that arm (WS-N4.1's notes). Its threshold, its (ii) and its price are the
+administrator's Windows machine's; on the release machine (ii) is C.7's proof (A.1).
 
-| rule | the owner's Windows machine | the release machine |
+| rule | the administrator's Windows machine | the release machine |
 |---|---|---|
 | (i): the reference suite or `interp`'s geometric mean at most 0.98 of the base's at both layouts, below 1 − σ (D69 item 4 (i)) | **true** at both layouts: `interp`'s mean over the sixteen loops 0.726 / 0.723 (σ 0.014; 1 − σ 0.986), every loop below 1 (0.441 to 0.855, `garbage` and its pauses the lowest); the reference suite 0.794 / 0.793 (σ 0.019; 32.85 / 32.77 s against 41.37 / 41.31) | — (A.2) |
 | (ii): no ρ above 1 + σ on its target and guard rows, its own pair over the base | **true**: H01 to H15 put no row of 18 of its 19 commands above 1 + σ (153 rows); the 19th, D59's `heap.d59-sched-loops-publication`, is read from H16 alone: none of its 50 rows (below) | **true, C.7's proof**: the release `manytalk` and image of K′ `e20529ff` and of `measure/heap` `110de0b6` have the same code sections (`decaf01bef4f0b03…`), the same 7 944 symbols with their sizes, `step::<Plain>` at `0x10009a1bc` (page offset 8 636) and `send_at::<Plain>` at `0x100080b40` (2 880) in both, and the same image (`d9f88bba…`): exit 0, the integrator, 2026-11-07 01:23. The files differ, printed and not checked (`096a6a30…` and `d1a60537…`, 5 063 408 bytes each: the panic locations' lines and the signature, WS-P5.1's finding 4). WS-N4.1 ran it on its branch too (its notes) |
 | (iii): the commit charge and the suites' peaks within 10 % of the base's (D69 item 4 (iii)) | **true**: `run --eval '3 + 4'`'s peak commit 118.0 MB at both layouts, 1.000 / 1.000; the reference suite's 1.000 / 0.999, the suite's on 63 workers 1.004 / 1.008, `data.suite-reference`'s 1.012 / 1.000 | — (A.2) |
 
-Its rows by command on the owner's Windows machine, `heap` over `base`, the lowest and highest ρ₀
-or ρ₁ (rows as `keep` reads them, a table's `ms` and per-iteration twins both):
+Its rows by command on the administrator's Windows machine, `heap` over `base`, the lowest and
+highest ρ₀ or ρ₁ (rows as `keep` reads them, a table's `ms` and per-iteration twins both):
 
 | command (rows) | ρ, lowest to highest | rows above 1 + σ |
 |---|---|---:|
@@ -21892,8 +21904,8 @@ in ms and in µs per iteration, both from H06's three rounds: D59's 15-worker ro
 `(Task execute: [ i ]) value`, 1.090 / 1.000 (σ 0.087), and `([ i ] future) value`, 1.025 / 1.094
 (σ 0.079). H16 measured that command alone at five rounds, at the same layouts and seed, and read
 them 1.043 / 1.028 (σ 0.082) and 1.045 / 1.040 (σ 0.073): none of the command's 50 rows lies
-above 1 + σ. By the ruling, read from H16 alone and never combined with H06, (ii) on the owner's
-Windows machine is true.
+above 1 + σ. By the ruling, read from H16 alone and never combined with H06, (ii) on the
+administrator's Windows machine is true.
 
 **The factorial's pairs, data** (A.1: they count only where an LTO form is kept; WS-P5.3's notes),
 `interp`'s mean and the reference suite, ρ₀ / ρ₁ (σ):
@@ -21920,13 +21932,13 @@ suite's wall 1.080, the commit charge 0.028 of `zeroed`'s 4 209.4 MB and the ref
 peak 0.042 of its. ADR-026's B.1 (d) read 1.035 / 1.024 and 1.121 / 1.070 against it.
 
 **Verdict: the heap's access path for Windows alone is kept.**
-- (i) holds on the owner's Windows machine at both layouts, `interp`'s mean 27 to 28 % below the
-  base's and the reference suite 21 %.
+- (i) holds on the administrator's Windows machine at both layouts, `interp`'s mean 27 to 28 % below
+  the base's and the reference suite 21 %.
 - (ii) holds there, on every row of H01 to H15 but D59's loops and publication and on that
   command's rows from H16 alone; on the release machine C.7's proof holds.
 - (iii) holds: its commit charge is the base's.
 
-### D62's switch (B.2; the owner's decisions D62 and D69 item 3)
+### D62's switch (B.2; the administrator's decisions D62 and D69 item 3)
 
 No keep rule of its own (A.2). Its commits come first on WS-N4.1's branch (to `8efd643c`, with its
 fix `12eafe2d`), every item under `cfg(windows)`, off by default, the option a usage error on
@@ -21952,12 +21964,12 @@ merged with its branch) say about 4 GiB of commit a process. Under the switch th
 `interp` at 1.012 of its own default and the reference suite at 1.011, and, by the same medians, at
 1.039 and 1.091 of `zeroed`'s.
 
-### Thin and fat LTO (B.3; the owner's decisions D64, D69 item 4 (ii) and D70)
+### Thin and fat LTO (B.3; the administrator's decisions D64, D69 item 4 (ii) and D70)
 
 `[profile.release] lto = "thin"` (`measure/lto`) and `lto = "fat"` (`measure/lto-fat`), each with
 `[profile.optimised] lto = false`, onto K′. Both ship to both machines (A.2).
 
-| rule | thin LTO: the release machine | thin LTO: the owner's Windows machine | fat LTO: the release machine | fat LTO: the owner's Windows machine |
+| rule | thin LTO: the release machine | thin LTO: the administrator's Windows machine | fat LTO: the release machine | fat LTO: the administrator's Windows machine |
 |---|---|---|---|---|
 | (i): `interp`'s mean or a suite at most 0.98 at both layouts, below 1 − σ | **true**: `interp`'s mean 0.965 / 0.969 (σ 0.012); the reference suite 0.965 / 0.965 (σ 0.025); the suite on 15 workers 0.970 / 0.969 (σ 0.014) | **true**: 0.842 / 0.834 (σ 0.013); 0.871 / 0.869 (σ 0.011); on 63 workers 0.876 / 0.869 (σ 0.012) | **true**: 0.966 / 0.959 (σ 0.013); 0.974 / 0.956 (σ 0.025); 0.984 / 0.959 (σ 0.021) | **true**: 0.760 / 0.754 (σ 0.016); 0.795 / 0.812 (σ 0.020); 0.804 / 0.806 (σ 0.013) |
 | (ii) | **false**: 7 of its 85 rows above 1 + σ (below); without the seven disturbed runs 8 | true: none of its 184 rows, the heap's own target rows among them | **false**: 3 of 85; without the disturbed runs the same 3 | true: none of its 89 rows (the guard rows and the charge, D71) |
@@ -21980,11 +21992,11 @@ The release machine's rows above 1 + σ, as measured and without the seven distu
 **Verdict: neither form of LTO is kept, by A.1 (ii) on the release machine.**
 - Both ship to both machines (A.2), so both need (ii) on both. On the release machine both read it
   false, in the records as measured and without the disturbed runs alike. That decides, whatever
-  the owner's Windows machine reads.
+  the administrator's Windows machine reads.
 - (i) holds for both forms on both machines, and their prices are recorded (D64).
 - D70 item 2 chooses between forms that pass; neither passes, so thin against fat is data:
   `lto_forms`' fat over thin reads 1.001 / 0.990 (σ 0.013) on the release machine and 0.902 /
-  0.904 (σ 0.016) on the owner's Windows machine.
+  0.904 (σ 0.016) on the administrator's Windows machine.
 - The release profile stays main's, `lto = false` at one codegen unit; nothing changes in
   `Cargo.toml`, and the gates' build steps have no LTO to record.
 
@@ -22019,14 +22031,14 @@ What the records show of a cause:
 
 The interpreter runs an attempt's steps in its in-attempt mode (`exec::step::<InAttempt>`, ADR-019
 C.1), whose placement the records do not hold: their hot functions are `step::<Plain>` and
-`send_at::<Plain>`. On the owner's Windows machine the same rows read 0.86 to 0.92 for thin LTO and
-0.74 to 0.87 for fat, so the loss is the release machine's. Nothing was measured for it.
+`send_at::<Plain>`. On the administrator's Windows machine the same rows read 0.86 to 0.92 for thin
+LTO and 0.74 to 0.87 for fat, so the loss is the release machine's. Nothing was measured for it.
 
-### Fat LTO on the owner's Windows machine: data, and a question for the owner
+### Fat LTO on the administrator's Windows machine: data, and a question for the administrator
 
 ADR-027 ships LTO to both machines (A.2), so a form that passes on one machine alone is no verdict.
-On the owner's Windows machine both forms read (i) and (ii) true, and fat LTO gains the most of any
-form there:
+On the administrator's Windows machine both forms read (i) and (ii) true, and fat LTO gains the most
+of any form there:
 - `interp`'s mean 0.760 / 0.754 (σ 0.016), the suites 0.795 / 0.812 and 0.804 / 0.806; fat over
   thin 0.902 / 0.904 (σ 0.016);
 - over the heap's pair (the factorial) 0.974 / 0.960 (σ 0.014), its (ii) true, so the heap with fat
@@ -22034,8 +22046,8 @@ form there:
   (ii) false on two `heap.d59-layers` rows;
 - its clean build 1.73 times the base's (44.29 s against 25.62), its binary 1.006.
 
-**The question it raises, for the owner** (no design recommended): whether the Windows build alone
-should carry an LTO form, which would need a profile or a setting that the Windows build alone
+**The question it raises, for the administrator** (no design recommended): whether the Windows build
+alone should carry an LTO form, which would need a profile or a setting that the Windows build alone
 reads (Cargo's `[profile.release]` is one for every target, and its `lto` reaches every artifact
 the profile links: Found 4); and what the release machine's proof would then be. C.7's proof shows
 a change's Mac code unchanged; B.3 (c) refused a form whose shipped build is neither measured nor
@@ -22057,7 +22069,7 @@ deciding a rule:
   outside, 0.999 / 0.946 (σ 0.039), in both its units;
 - the base's own layout move of +0.040 on `G.family_costs-1-100us`' inside window 16, elapsed.
 
-**The owner's Windows machine** (WS-P5.3's finding 6): 57 lines over H01 to H15.
+**The administrator's Windows machine** (WS-P5.3's finding 6): 57 lines over H01 to H15.
 - 21 are lever rows that move by the band's size at one layout alone. Four lie above 1 + σ: the
   heap's two D59 round trips on 15 workers, in two units each, which H16 read within 1 + σ (above).
   The other 17 lie within it: 8 on D59's round trips, 4 on `heap.commit`'s rows, 3 on the commit
@@ -22101,14 +22113,14 @@ environment's sizes, lets a later section compare its invocations.
 Each named, a follow-up or not:
 1. *`plan` under-costs the scaling's repeats* (WS-P5.2's finding 4, WS-P5.3's finding 2; WS-P5.1's
    finding 2 foresaw it). No earlier hold bracketed the scaling, so `plan` costed its repeats at
-   zero: the release machine's H5 held 48.0 minutes against 34.8 projected, and the owner's Windows
-   machine's brackets repeated 0.20 to 0.42 of the scaling's timed runs. **No code follow-up**: the
-   round's holds are the bracketed records a later plan reads (`--repeats-from`).
+   zero: the release machine's H5 held 48.0 minutes against 34.8 projected, and the administrator's
+   Windows machine's brackets repeated 0.20 to 0.42 of the scaling's timed runs. **No code
+   follow-up**: the round's holds are the bracketed records a later plan reads (`--repeats-from`).
 2. *D71 item 3's five rounds reach no row of `lever-lto`* (WS-P5.2's finding 3). On the release
    machine thin LTO's target rows are A.1's guard rows, which D71 item 2 puts at three rounds; the
-   set as WS-P5.1 built it (1613f268), the projection the owner chose (5 holds, about 199 minutes),
-   reads them at three. The verdicts read the records as measured. **No follow-up for this round**:
-   a later round whose target rows are guard rows too states their rounds in its decision.
+   set as WS-P5.1 built it (1613f268), the projection the administrator chose (5 holds, about 199
+   minutes), reads them at three. The verdicts read the records as measured. **No follow-up for this
+   round**: a later round whose target rows are guard rows too states their rounds in its decision.
 3. *The smoke's heap stand-in made `plan` over-cost the heap's runs* (WS-P5.3's finding 3): the
    form before its fix ran at 1.28 to 1.43 of the base's time. **No follow-up**: a plan projects
    from what its smoke ran.
@@ -22118,10 +22130,10 @@ Each named, a follow-up or not:
 5. *`keep`'s heap remainder against `zeroed` needs both layouts* (WS-P5.3's finding 5): with
    `zeroed` at L0 alone it reads no row, and both sections compute it at L0 from the medians. **A
    follow-up for the kit**: a reading at L0 where the reference has L0 alone.
-6. *The background* (WS-P5.2's finding 5, WS-P5.3's finding 1): the owner's session and the Mac's
-   own services decided the release machine's starts; the owner's Windows machine's floors read
-   0.52 to 0.99 % against WS-P4.3's 0.40 to 0.70, 27.7 % of its bracketed runs kept marked.
-   **No follow-up**: recorded, never fought (D55).
+6. *The background* (WS-P5.2's finding 5, WS-P5.3's finding 1): the administrator's session and the
+   Mac's own services decided the release machine's starts; the administrator's Windows machine's
+   floors read 0.52 to 0.99 % against WS-P4.3's 0.40 to 0.70, 27.7 % of its bracketed runs kept
+   marked. **No follow-up**: recorded, never fought (D55).
 7. *`best`'s mask lands in either processor group* (WS-P5.3's finding 7, WS-P4.3's finding 7):
    data. **No follow-up** of this round.
 8. *A follow-up script edited while it ran* (WS-P5.3's finding 8): the slice's own script.
@@ -22137,36 +22149,37 @@ The round's levers, one form each:
   alone, off by default (D69 item 3 (i) (a)): it ships with the heap's form;
 - not thin LTO and not fat LTO: the release profile stays main's.
 
-A lever is kept, so **ADR-027 E (a) follows** (the owner's decision D69 item 1): ManyTalk 0.2.2 at
-the round's end.
+A lever is kept, so **ADR-027 E (a) follows** (the administrator's decision D69 item 1): ManyTalk
+0.2.2 at the round's end.
 - The integrator merges WS-N4.1's branch with its documents.
 - WS-P5.5 re-takes the §34.4 baseline on the candidate, its reshuffle beside every row (ADR-026
   C.2): `tools/baseline_check.py` refuses a baseline older than any code change, a Windows-only one
   included.
 - ADR-024 D.4's run does not follow: the release profile does not change.
 - WS-H4.1 sets the version; the release gate runs over 1000 seeds on the release machine and, from
-  a `git clone`, on the owner's Windows machine; then the owner's acceptance, the tag and both
-  archives, replacing 0.2.1's (D45).
+  a `git clone`, on the administrator's Windows machine; then the administrator's acceptance, the
+  tag and both archives, replacing 0.2.1's (D45).
 - For the gates: their step 5 reruns `family_costs --only scaling`, whose brackets (C.2) nearly
   double its invocation; `--brackets off` restores the earlier timing, the gate's choice (WS-P5.1's
   finding 2).
 
 ## ManyTalk 0.2.2: the §34.4 baseline (release candidate 1fdd6443)
 
-ADR-027 E (a), slice WS-P5.5 (the release of the levers' follow-ups, the owner's decision D69, item
-1): the baseline re-taken on 0.2.2's release candidate — every §34.4 category of ADR-021 E.1 as
-WS-P4.5 measured 0.2.1's candidate, the three D38 checks among them (D46: the owner's target row
-at least 5× cold) — over two code layouts (ADR-021 E.2 and E.3 as ADR-026 C.1 and C.2 amend them):
-**L0**, the candidate as Cargo builds it, the bytes that ship, and **L1**, the same commit with
-`-C metadata=placement-1`, the release machine's seed. Every number is written `L0 (L1)`. The
-criteria bind L0; the checks table's `reshuffle` column, L1's number, is reported and never checked
-(the owner's decision D62, question 3), as the `warm` column is (D40, question 4). 0.2.1's numbers
-stand beside every category, `L0 (L1)` as well: WS-P4.5's section on 0.2.1's candidate (997a25b1)
-above, read from its holds' records. **They are another layout of the same code**: the version's
-bump alone re-laid out this machine's one-unit build ("The builds"), so beside every row stand four
-layouts of one code — 0.2.1's two and 0.2.2's two —, and a row that moves beyond 0.2.1's range is
-named ("Rows beyond 0.2.1's range"), not explained away: nothing of the round's kept lever runs on
-this machine. This is the section `tools/baseline_check.py` reads from now on.
+ADR-027 E (a), slice WS-P5.5 (the release of the levers' follow-ups, the administrator's decision
+D69, item 1): the baseline re-taken on 0.2.2's release candidate — every §34.4 category of ADR-021
+E.1 as WS-P4.5 measured 0.2.1's candidate, the three D38 checks among them (D46: the administrator's
+target row at least 5× cold) — over two code layouts (ADR-021 E.2 and E.3 as ADR-026 C.1 and C.2
+amend them): **L0**, the candidate as Cargo builds it, the bytes that ship, and **L1**, the same
+commit with `-C metadata=placement-1`, the release machine's seed. Every number is written `L0
+(L1)`. The criteria bind L0; the checks table's `reshuffle` column, L1's number, is reported and
+never checked (the administrator's decision D62, question 3), as the `warm` column is (D40, question
+4). 0.2.1's numbers stand beside every category, `L0 (L1)` as well: WS-P4.5's section on 0.2.1's
+candidate (997a25b1) above, read from its holds' records. **They are another layout of the same
+code**: the version's bump alone re-laid out this machine's one-unit build ("The builds"), so beside
+every row stand four layouts of one code — 0.2.1's two and 0.2.2's two —, and a row that moves
+beyond 0.2.1's range is named ("Rows beyond 0.2.1's range"), not explained away: nothing of the
+round's kept lever runs on this machine. This is the section `tools/baseline_check.py` reads from
+now on.
 
 **Commit:** `1fdd6443` (main: the version 0.2.2 and the kept lever, the heap's access path for
 Windows alone)
@@ -22287,12 +22300,13 @@ try, every output beside it.
 (`opt-level = 3, lto = false, codegen-units = 1, debug = false`, 0.2.1's), which the benches'
 `bench` profile inherits. On AC power, the battery at 80 % and not charging; macOS's High Power mode
 on (`pmset` `powermode 2`). Measured on 2026-11-07 from 08:07 to 11:05, back to back, in the window
-the owner granted for the morning ("As soon as ready"), each start waiting for the Mac to read quiet
-while the owner used it. The owner's session (Terminal, a remote-desktop client, Little Snitch,
-iStat Menus, `powermetrics`) and this round's agents' sessions ran throughout; Spotlight
-(`corespotlightd`, `spotlightknowledged`), `mediaanalysisd`, `searchpartyd` and `mdworker` came and
-went, the readings near the limit for much of the morning; nothing else of the round measured beside
-the holds. Each hold's quiet start, its floor and its commands; **bold** marks 5 % or more:
+the administrator granted for the morning ("As soon as ready"), each start waiting for the Mac to
+read quiet while the administrator used it. The administrator's session (Terminal, a remote-desktop
+client, Little Snitch, iStat Menus, `powermetrics`) and this round's agents' sessions ran
+throughout; Spotlight (`corespotlightd`, `spotlightknowledged`), `mediaanalysisd`, `searchpartyd`
+and `mdworker` came and went, the readings near the limit for much of the morning; nothing else of
+the round measured beside the holds. Each hold's quiet start, its floor and its commands; **bold**
+marks 5 % or more:
 
 | hold | the quiet start (60 s below 5 %) | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|---|
@@ -22351,7 +22365,7 @@ row's medians of 5, L1's in parentheses; 0.2.1's in the last column, `L0 (L1)` t
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.02×** (9.75×) | at least 8× | 9.75× | 10.83× (10.69×); first 9.83× (9.59×) | 10.02× (9.75×): 892 / 89 ms (897 / 92) | 9.81× (9.99×): 883 / 90 ms (889 / 89) | 11.04× (10.80×) | 9.76× (9.42×); 10.85× (10.58×); first 10.12× (9.63×) |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.75×** (8.74×) | at least 7× | 8.74× | 8.84× (8.87×); first 8.80× (8.66×) | 8.75× (8.74×): 875 / 100 ms (883 / 101) | 8.81× (8.68×): 881 / 100 ms (868 / 100) | 8.73× (8.90×) | 8.72× (8.94×); 8.85× (9.04×); first 8.68× (8.86×) |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.51×** (5.47×); window 0: 0.95× (0.90×) | at least 5× | 5.47× | 5.58× (5.45×); first 5.43× (5.30×) | 5.34× (5.42×): 881 / 165 ms (884 / 163) | 5.51× (5.47×): 903 / 164 ms (897 / 164) | 5.58× (5.40×) | 5.52× (5.50×); window 0: 0.92× (0.90×); 5.77× (5.59×); first 5.63× (5.54×) |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.51×** (5.47×); window 0: 0.95× (0.90×) | at least 5× | 5.47× | 5.58× (5.45×); first 5.43× (5.30×) | 5.34× (5.42×): 881 / 165 ms (884 / 163) | 5.51× (5.47×): 903 / 164 ms (897 / 164) | 5.58× (5.40×) | 5.52× (5.50×); window 0: 0.92× (0.90×); 5.77× (5.59×); first 5.63× (5.54×) |
 
 **All three checks hold on the candidate at both layouts**, cold and warm: 10.02× against 8×, 8.75×
 against 7× and D38's row 5.51× against 5× (D46) at L0, 9.75×, 8.74× and 5.47× at L1; warm 10.83×,
@@ -23266,10 +23280,10 @@ on the wrapper's pid. The records stay in the slice's scratch directory (ADR-025
 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`; the release profile `Cargo.toml` writes
 (`opt-level = 3, lto = false, codegen-units = 1, debug = false`), which the benches' `bench` profile
 inherits. Measured on 2026-11-08 between the other round's slices' holds and builds (WS-L2.1,
-WS-L2.2, WS-K12, WS-D9.1, WS-H5.1, then round 2's), the owner's session (Terminal, Little Snitch,
-iStat Menus, `powermetrics`) and the agents' sessions throughout; Spotlight (`corespotlightd`,
-`spotlightknowledged`, `mds`), `mediaanalysisd` and the other slices' `manytalk` runs came and went.
-Each hold's start, its floor and its commands; **bold** marks 5 % or more:
+WS-L2.2, WS-K12, WS-D9.1, WS-H5.1, then round 2's), the administrator's session (Terminal, Little
+Snitch, iStat Menus, `powermetrics`) and the agents' sessions throughout; Spotlight
+(`corespotlightd`, `spotlightknowledged`, `mds`), `mediaanalysisd` and the other slices' `manytalk`
+runs came and went. Each hold's start, its floor and its commands; **bold** marks 5 % or more:
 
 | hold | the start | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|---|
@@ -23286,11 +23300,11 @@ never measured: S's first two starts (stopped by the slice for WS-L2.2's turn, t
 three-hour bound), the paused H1 and S2 stopped for the ruling of 10:18, and two of H1's starts by
 the ruling's method, under the lock and `HOLD` with no 60 s below 5 % within their 15 minutes:
 10:54:35 to 11:09:36 (readings of 5.0 to 7.0 %, the desktop and the agents' sessions; its retry
-stopped in the gap for the owner's account change) and 11:44:46 to 11:59:47, after that change (184
-readings of 5.1 to 25.8 %, median 23.7: macOS's `mediaanalysisd` at about 300 % of a core, the
-system's, left alone); the third attempt waited holding nothing until that daemon had read below 30
-% on three readings 30 s apart (the integrator, 12:03). Those records hold no run. The smokes repeat
-nothing (data).
+stopped in the gap for the administrator's account change) and 11:44:46 to 11:59:47, after that
+change (184 readings of 5.1 to 25.8 %, median 23.7: macOS's `mediaanalysisd` at about 300 % of a
+core, the system's, left alone); the third attempt waited holding nothing until that daemon had read
+below 30 % on three readings 30 s apart (the integrator, 12:03). Those records hold no run. The
+smokes repeat nothing (data).
 
 **The scope** (the integrator's ruling of 2026-11-08 10:18, revising its 01:55 "the full set"): pass
 1 is H1 — the checks' doits cold and warm and at three environment sizes, `tx_costs`' `plain` at
@@ -23322,7 +23336,7 @@ criteria bind L0; L1 is the reshuffle, reported (D62, question 3). ms, inline / 
 |---|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **9.83×** (9.68×): 885 / 90.0 (891 / 92.0) | at least 8× | 10.53× (10.93×) | 9.81× (9.99×); 11.04× (10.80×) |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.86×** (8.75×): 886 / 100.0 (892 / 102.0) | at least 7× | 8.95× (8.88×) | 8.81× (8.68×); 8.73× (8.90×) |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.41×** (5.47×): 876 / 162.0 (891 / 163.0) | at least 5× | 5.53× (5.60×) | 5.51× (5.47×); 5.58× (5.40×) |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.41×** (5.47×): 876 / 162.0 (891 / 163.0) | at least 5× | 5.53× (5.60×) | 5.51× (5.47×); 5.58× (5.40×) |
 
 **All three checks hold on M9.0 at both layouts**, cold: 9.83× (9.68×) against 8×, 8.86× (8.75×)
 against 7×, 5.41× (5.47×) against 5×; warm 10.53× (10.93×), 8.95× (8.88×), 5.53× (5.60×). 0.2.2's
@@ -23776,9 +23790,9 @@ again with the `Level0Chain` mode built (C.6).
 ## ManyTalk 0.3: broader Level 0 behind `--level0=broad`
 
 ADR-028 L.1, L.3 to L.5 and O.2's WS-P6, slice WS-P6.2: every row of L.1 under the three forms and
-the go/no-go table for the owner, on **round 2's merged tree, main 5dcb45b7**, built by the slice as
-WS-P6.1 built its tree (its two layouts L0 and L1, ADR-028 L.3), the bench of the slice's branch
-(`5f382f6e`: main's `level0_costs` with `--dump-runs` and `--corpus-parts`) over those trees'
+the go/no-go table for the administrator, on **round 2's merged tree, main 5dcb45b7**, built by the
+slice as WS-P6.1 built its tree (its two layouts L0 and L1, ADR-028 L.3), the bench of the slice's
+branch (`5f382f6e`: main's `level0_costs` with `--dump-runs` and `--corpus-parts`) over those trees'
 binaries. This is the sibling section of the flag's numbers L.1 asks for, its heading not naming the
 §34.4 baseline (ADR-022 G.1's rule); the flag-off rows' section follows it, and the close's baseline
 is WS-P6.3's, on the candidate after the version's bump (L.3).
@@ -23791,11 +23805,11 @@ and a run read at 5 % or more repeated once; the holds (numbers, floors and mark
 section's table. Unless a table says otherwise L0 is the commit as Cargo builds it and every row is
 on 15 workers.
 
-### The go/no-go table (ADR-028 L.5), for the owner
+### The go/no-go table (ADR-028 L.5), for the administrator
 
-L.5's rule, the owner's D74 item 2: `--level0=broad` is kept, off by default, when the stage-8 gate
-passes (i), L.4 and the no-harm rows hold (ii), and the win is measured and published (iii, not
-required). **A reading fixed before the measurement (the integrator, 2026-11-08):** L.5's
+L.5's rule, the administrator's D74 item 2: `--level0=broad` is kept, off by default, when the
+stage-8 gate passes (i), L.4 and the no-harm rows hold (ii), and the win is measured and published
+(iii, not required). **A reading fixed before the measurement (the integrator, 2026-11-08):** L.5's
 `thrash-broad` criterion binds the 15-worker run, the shape the rest of the table is read in; the
 reference executor's ratio stands beside it with `restricted`'s as its control, because on one
 worker the competing writer takes its share under every form (WS-L2.3's hold read 1.85× under
@@ -23804,7 +23818,7 @@ bump: this tree's numbers are evidence. Rows (i) are the integrator's.
 
 |  | row | criterion | 5dcb45b7 | reads |
 |---|---|---|---|---|
-| (i) | the stage-8 gate | every stage-8 row `passing` behind the flag, differential and trace checks clean | WS-D9.3's rehearsal on the release machine: `scripts/stage8-gate.sh --seeds 100` on 7010085a at 15 workers, every step passed, 300 rows as a dry run, 2 337 s; the whole suite under `broad` 1 857 tests, 1 808 passed, 49 skipped; soak under `broad` 1 033 tests, 984 passed, 49 skipped; fault-injection soak 237 of 237; differential 3 493 outcomes and 65 traces, none disagreeing; the Windows check: `scripts/stage8-gate.sh --seeds 50` on the owner's Windows machine, a git clone of 5dcb45b7 at 63 workers, every step passed, 300 rows, 1 985 s; soak under `broad` 1 033 tests, 986 passed, 0 failed, 47 skipped; fault-injection soak 237 of 237; differential 3 493 outcomes and 65 traces, none disagreeing; trace check 381 690 events | held on both machines (the release gate over 1000 seeds is round 3's) |
+| (i) | the stage-8 gate | every stage-8 row `passing` behind the flag, differential and trace checks clean | WS-D9.3's rehearsal on the release machine: `scripts/stage8-gate.sh --seeds 100` on 7010085a at 15 workers, every step passed, 300 rows as a dry run, 2 337 s; the whole suite under `broad` 1 857 tests, 1 808 passed, 49 skipped; soak under `broad` 1 033 tests, 984 passed, 49 skipped; fault-injection soak 237 of 237; differential 3 493 outcomes and 65 traces, none disagreeing; the Windows check: `scripts/stage8-gate.sh --seeds 50` on the administrator's Windows machine, a git clone of 5dcb45b7 at 63 workers, every step passed, 300 rows, 1 985 s; soak under `broad` 1 033 tests, 986 passed, 0 failed, 47 skipped; fault-injection soak 237 of 237; differential 3 493 outcomes and 65 traces, none disagreeing; trace check 381 690 events | held on both machines (the release gate over 1000 seeds is round 3's) |
 | (ii) | L.4: the flag-off rows | within their recorded spread at both layouts; D39's three checks ≥ 8×, 7×, 5× cold | 233 of 537 values beyond 0.2.2's range, 45 of them by 3 % or more: the dispatch-bound Smalltalk rows 3 to 9 % slower, the shape of a `Plain` loop 2 to 5 % slower (next section); checks, cold: the doits' medians of 5 L0 9.66×, 8.90×, 5.37×, L1 9.80×, 8.62×, 5.38×; the gate's `scaling` figures 9.99×, 8.71× at L0 and 9.84×, 8.59× at L1 | named; L.4 binds on WS-P6.3's candidate |
 | (ii) | L.4: `restricted`'s G.5 criteria | (i) the 4-way ≥ 2×, the 8-way ≥ 3×; (ii) idle ≤ 2 % of `Plain`; (iii) thrash ≤ 1.5×, suppression visible; (iv) flag-off rows hold | (i) 4-way 3.13× (class) and 3.14× (instance), 8-way 5.14× and 5.13×, L0 (the kernels above); (ii) named below: over the placements 5dcb45b7's `restricted` cost on `Plain` reads median +2.85 % (+1.77 to +4.65 %), M9.0's median +0.88 % (−0.23 to +1.56 %); (iii) the thrash section: the thrash factor 0.99× to 1.02× over its six rows, against 1.5×; (iv) the flag-off rows: the next section | (i), (iii): held; (ii): named below; (iv): next section |
 | (ii) | `idle-broad` on G.1's kernels | within 2 % of `restricted` | `broad` against `restricted`: −12.48 % at the least (the n = 2 rows of L0 read `restricted` in its slow mode, below), +1.55 % at the most at L0 and +2.04 % at L1 on one row (n = 8, instance: 200 against 196 ms) | held at L0 (+1.55 %); at L1 one row of six at +2.04 %, at the bench's ms resolution |
@@ -23813,8 +23827,8 @@ bump: this tree's numbers are evidence. Rows (i) are the integrator's.
 | (iii) | the win, published, not required | the `segment` section's 4-way ≥ 2× and 8-way ≥ 3× on 15 workers | 4-way 3.08×, 8-way 4.99× (s = 1, ivars; decisive rows again: L0 3.09× and 5.45×, L1 2.98× and 5.34×); `restricted` about 1.0× | expected reached |
 
 No recommendation is made on reading G.5's rule (ii) over placements: that would change how a
-criterion is read after a reading above it, the owner's call with the table (the integrator's ruling
-of 22:10, item 6).
+criterion is read after a reading above it, the administrator's call with the table (the
+integrator's ruling of 22:10, item 6).
 
 ### `segment`: owned stores between the sends (L.1, C.1)
 
@@ -23966,11 +23980,11 @@ and `thrash-broad`, one read each).
 **A finding on `restricted`**, outside L.5: under the reference executor the row k = 4, w = 100
 reads 1 332, 2 033, 1 364, 2 040, 2 027 ms under `restricted` (the flag off 1 291–1 301, `broad`
 1 352–1 369), the same counts in all five runs (507 attempts, 349 helped, 8 184 suppressed); no
-other row of the section shows it (a run-order or layout effect is possible; the owner's steer
-excludes more digging on `restricted`'s rows). Re-read over 10 rounds (Hold LE, `release-k4w100`):
-flag off [1312, 1333, 1293, 1338, 1303, 1306, 1291, 1322, 1315, 1304], `restricted` [2082, 2078,
-1350, 2088, 2077, 2074, 1343, 2095, 2073, 1371], `broad` [1398, 1385, 1393, 1372, 1385, 1397, 1391,
-1384, 1380, 1383] ms.
+other row of the section shows it (a run-order or layout effect is possible; the administrator's
+steer excludes more digging on `restricted`'s rows). Re-read over 10 rounds (Hold LE,
+`release-k4w100`): flag off [1312, 1333, 1293, 1338, 1303, 1306, 1291, 1322, 1315, 1304],
+`restricted` [2082, 2078, 1350, 2088, 2077, 2074, 1343, 2095, 2073, 1371], `broad` [1398, 1385,
+1393, 1372, 1385, 1397, 1391, 1384, 1380, 1383] ms.
 
 ### `recover`: a segment recovered by another process's write (L.1, D.4)
 
@@ -24149,11 +24163,11 @@ method under the cost hint (`pure:`): 1.81 %; over a suppressed candidate from a
 (`looped:`, the `suppressed` row): 3.07 %; over the same candidate from the loop's own frame (the
 `full` row): 2.88 %.
 
-**Placements** (the ruling's item 4; the owner's steer: nothing beyond this run). 5dcb45b7 and M9.0
-(50e1f07f), each at L0, L1 (`-C metadata=placement-1`) and `-C metadata=placement-2`, `-3`, `-4`
-(L1's flags otherwise), each binary from an archive of its commit in a tree of its own with its own
-image; `level0_costs --runs 5 --idle-runs 5 --only idle --idle-rows plain --pads 0,2560`, the ten
-binaries in turn, the forms alternating run by run, medians of 5:
+**Placements** (the ruling's item 4; the administrator's steer: nothing beyond this run). 5dcb45b7
+and M9.0 (50e1f07f), each at L0, L1 (`-C metadata=placement-1`) and `-C metadata=placement-2`, `-3`,
+`-4` (L1's flags otherwise), each binary from an archive of its commit in a tree of its own with its
+own image; `level0_costs --runs 5 --idle-runs 5 --only idle --idle-rows plain --pads 0,2560`, the
+ten binaries in turn, the forms alternating run by run, medians of 5:
 
 | binary | flag off, ms (0 bytes) | on, ms (0 bytes) | cost at 0 bytes, % | flag off, ms (2 560) | on, ms (2 560) | cost at 2 560, % |
 |---|---:|---:|---:|---:|---:|---:|
@@ -24173,7 +24187,8 @@ Per commit, over the ten readings (five placements × two sizes): **5dcb45b7 med
 to 3 052 ms), M9.0 median 2 958 ms (2 944 to 2 994 ms). 8 of 5dcb45b7's ten readings exceed 2 %.
 **The two commits' ranges do not overlap** (5dcb45b7 from +1.77 %, M9.0 up to +1.56 %) over these
 placements: a layout effect does not explain the difference. Its cause is not established (the
-owner's steer: nothing beyond this run). Measured as ruled; no recommendation (the ruling's item 6).
+administrator's steer: nothing beyond this run). Measured as ruled; no recommendation (the ruling's
+item 6).
 
 **The flag-off `Plain` loop (watch item 1, an L.4 row of its own)** from the same run: the flag-off
 times above give 5dcb45b7 median 3 018 ms (3 002 to 3 052 ms) and M9.0 median 2 958 ms (2 944 to
@@ -24181,7 +24196,7 @@ times above give 5dcb45b7 median 3 018 ms (3 002 to 3 052 ms) and M9.0 median 2 
 ratio of the two medians is 1.020. Against 0.2.2's recorded spread: the next section's `Plain` table
 (0.2.2's candidate against e4b4bfb) and "Rows beyond 0.2.2's range".
 
-**The bisection** (a measurement of the merges, Hold H3; no further bisection, as the owner
+**The bisection** (a measurement of the merges, Hold H3; no further bisection, as the administrator
 steered): `--only idle --idle-rows plain --pads 0,2560`, L0 binaries, the flag on against the flag
 off:
 
@@ -24234,7 +24249,7 @@ off:
    and 1.09× (1.08–1.10×) on the soak's selection; 2 297 of 2 370 recoveries are by a callee's drop,
    but the composed pass does not record drops per site, so F8's share of them is not separated.
    **The numbers do not ask for per-site drop lessons**; WS-L2.3's one-line change stays unapplied
-   (the owner's, with the table).
+   (the administrator's, with the table).
 
 ### The defaults (B.4, B.7, J.4; O.5, the stream defaults)
 
@@ -24345,7 +24360,7 @@ records stay in the slice's scratch directory (ADR-025 E).
 **The conditions** (E.6): macOS 27.2 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3
 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`; the release profile `Cargo.toml` writes
 (`opt-level = 3, lto = false, codegen-units = 1, debug = false`), which the benches' `bench` profile
-inherits. Measured on 2026-11-08 between 16:27 and the last hold's end, the owner's session
+inherits. Measured on 2026-11-08 between 16:27 and the last hold's end, the administrator's session
 (Terminal, Little Snitch, iStat Menus) and the agents' sessions throughout; Spotlight, XProtect (the
 voided attempt of H3) and the other slices' checks came and went. Each hold's start, its floor and
 its commands; **bold** marks 5 % or more:
@@ -24414,7 +24429,7 @@ parentheses; 0.2.2's in the last column, `L0 (L1)` too.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **9.99×** (9.84×) | at least 8× | 9.84× | 10.76× (10.56×); first 9.28× (9.70×) | 9.99× (9.84×): 919 / 92 ms (905 / 92) | 9.66× (9.80×): 908 / 94 ms (902 / 92) | 10.52× (10.71×) | 10.02× (9.75×); 10.83× (10.69×); first 9.83× (9.59×) |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.71×** (8.59×) | at least 7× | 8.59× | 9.07× (8.80×); first 9.07× (8.63×) | 8.71× (8.59×): 897 / 103 ms (885 / 103) | 8.90× (8.62×): 908 / 102 ms (896 / 104) | 8.86× (8.85×) | 8.75× (8.74×); 8.84× (8.87×); first 8.80× (8.66×) |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.37×** (5.38×); window 0: 0.88× (0.89×) | at least 5× | 5.38× | 5.41× (5.30×); first 5.11× (5.25×) | 5.25× (5.51×): 877 / 167 ms (921 / 167) | 5.37× (5.38×): 908 / 169 ms (904 / 168) | 5.47× (5.52×) | 5.51× (5.47×); window 0: 0.95× (0.90×); 5.58× (5.45×); first 5.43× (5.30×) |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.37×** (5.38×); window 0: 0.88× (0.89×) | at least 5× | 5.38× | 5.41× (5.30×); first 5.11× (5.25×) | 5.25× (5.51×): 877 / 167 ms (921 / 167) | 5.37× (5.38×): 908 / 169 ms (904 / 168) | 5.47× (5.52×) | 5.51× (5.47×); window 0: 0.95× (0.90×); 5.58× (5.45×); first 5.43× (5.30×) |
 
 **All three checks hold at both layouts**, cold and warm: 9.99× against 8×, 8.71× against 7×
 and D38's row 5.37× against 5× (D46) at L0, 9.84×, 8.59× and 5.38× at L1; warm 10.76×, 9.07× and
@@ -25133,7 +25148,7 @@ the scale against which a small one is read.
 | checks-warm | Q.2's 100 µs bodies inside one transaction | inline loop, ms | 934.0 (898.0) | 880.0 (883.0) | +1.7 % |
 | commit_clock | stripes, disjoint · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.06 (0.06) | 0.06 (0.06) | +1.7 % |
 | family_costs | the same on the reference executor, µs | L0 (L1) (2.) | 1.85 (1.84) | 1.79 (1.81) | +1.7 % |
-| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | measured | 5.37 (5.38) | 5.51 (5.47) | −1.6 % |
+| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | measured | 5.37 (5.38) | 5.51 (5.47) | −1.6 % |
 | futures demo | 10 µs (100 000, 10 000) · reference | futures, ms | 1 241.0 (1 289.0) | 1 221.0 (1 203.0) | +1.6 % |
 | strings | ASCII but the last (`ä` last) · `at:` · 16 384 | ns per call: L0 (L1) | 237.5 (236.5) | 232.7 (230.8) | +1.6 % |
 | publication | `ConformancePayloadFailure` with a bounded sequence of 64 elements, typed | µs per round trip: L0 (L1) | 12.45 (12.40) | 12.70 (12.65) | −1.6 % |
@@ -25284,12 +25299,12 @@ records, and against "Rows beyond 0.2.2's range" above:
 
 ## Where M9's flag-off cost came from
 
-ADR-028 L.4, the owner's decision D75 ("Bounded look first"), slice WS-P6.4. WS-P6.2's sections
-above read `Plain` with the flag off 2.0 % slower than M9.0 over five placements (ranges apart) and
-`restricted`'s idle cost +2.85 % against M9.0's +0.88 %, and could not say why. This section locates
-the step over M9's six merges that carry code, compares the machine code across it, and records the
-one fix attempt. Its heading does not name the §34.4 baseline. The baseline of M9's close stays
-WS-P6.3's, on the candidate after the version's bump.
+ADR-028 L.4, the administrator's decision D75 ("Bounded look first"), slice WS-P6.4. WS-P6.2's
+sections above read `Plain` with the flag off 2.0 % slower than M9.0 over five placements (ranges
+apart) and `restricted`'s idle cost +2.85 % against M9.0's +0.88 %, and could not say why. This
+section locates the step over M9's six merges that carry code, compares the machine code across it,
+and records the one fix attempt. Its heading does not name the §34.4 baseline. The baseline of M9's
+close stays WS-P6.3's, on the candidate after the version's bump.
 
 **Method.** `level0_costs --runs 5 --idle-runs 5 --only idle --idle-rows plain --pads 0,2560` (the
 bench of `5f382f6e`, as WS-P6.2's hold LF), one reading a median of 5 of the `Plain` loop flag off
@@ -25341,8 +25356,8 @@ changed size across the step, by placement (primitives such as `inst_var_at_put`
 `mt_authority::barrier`'s slot and binding accessors, −120 to +40 bytes, most of them smaller);
 they were not compared instruction by instruction, and nothing is claimed about them.
 `restricted`'s step at the same merge is not separately explained here (the
-`Level0` send path changed shape with the chain; the owner's steer leaves `restricted`'s rows
-undug).
+`Level0` send path changed shape with the chain; the administrator's steer leaves `restricted`'s
+rows undug).
 
 **The one fix attempt (the brief's limit)**, commit `8b5b078d` on the branch: `Exec::Switch`
 removed, `step`'s `Exec::Control` arm restores the `pc` and the step count behind `M::CHAIN` (a flag
@@ -25359,35 +25374,36 @@ of the two medians +3.12 % → +3.06 %; in time, `--level0` came down by as much
 brief's rule keeps an attempt only if
 the flag-off median improves by 1 % or more *and* `restricted`'s idle cost gets no worse: the first
 held, the second did not, so the attempt is **reverted** (commit `741457e4`), its commit left on the
-branch for the owner to read. What the owner should read: M9's flag-off cost is WS-L2.1's merge, one
-extra arm in the outcome decode of every mode's `step`; removing that arm brings most of the
-flag-off cost back (−1.48 % of a +1.79 % step) but raises the idle cost's ratio by about a fifth of
-a point at the median. The cost is otherwise named, not paid back; the JIT will change this code
-path.
+branch for the administrator to read. What the administrator should read: M9's flag-off cost is
+WS-L2.1's merge, one extra arm in the outcome decode of every mode's `step`; removing that arm
+brings most of the flag-off cost back (−1.48 % of a +1.79 % step) but raises the idle cost's ratio
+by about a fifth of a point at the median. The cost is otherwise named, not paid back; the JIT will
+change this code path.
 
-**The owner's decision D76.** The attempt was taken, against the brief's rule (ADR-028, "Owner
-decisions (D76, 2026-11-09)"): the release's code carries `8b5b078d`'s change, and hold PF's numbers
-above are that tree's `Plain` loop. `restricted`'s idle cost of about 3 % against G.5 (ii)'s 2 % is
-accepted for this release alone and published; the flag-off rows are WS-P6.3's on the candidate.
+**The administrator's decision D76.** The attempt was taken, against the brief's rule (ADR-028, "The
+administrator's decisions (D76, 2026-11-09)"): the release's code carries `8b5b078d`'s change, and
+hold PF's numbers above are that tree's `Plain` loop. `restricted`'s idle cost of about 3 % against
+G.5 (ii)'s 2 % is accepted for this release alone and published; the flag-off rows are WS-P6.3's on
+the candidate.
 
 ## ManyTalk 0.3: the §34.4 baseline (release candidate 9cf29e97)
 
-ADR-028 L.3 and L.4, slice WS-P6.3 (the release of broader Level 0; the owner's decisions D74 and
-D76): the baseline re-taken on 0.3.0's release candidate — every §34.4 category of ADR-021 E.1 as
-WS-P5.5 measured 0.2.2's candidate, the three D38 checks among them (D46: the owner's target row at
-least 5× cold) — over two code layouts (ADR-021 E.2 and E.3 as ADR-026 C.1 and C.2 amend them):
-**L0**, the candidate as Cargo builds it, the bytes that ship, and **L1**, the same commit with `-C
-metadata=placement-1`, the release machine's seed. Every number is written `L0 (L1)`. The criteria
-bind L0; the checks table's `reshuffle` column, L1's number, is reported and never checked (the
-owner's decision D62, question 3), as the `warm` column is (D40, question 4). 0.2.2's numbers stand
-beside every category, `L0 (L1)` as well: WS-P5.5's section on 0.2.2's candidate (1fdd6443) above,
-read from its holds' records. **They are another layout of other code**: the version's bump re-lays
-out this machine's one-unit build (ADR-027's finding P5.5-1), M9's merges changed the interpreter
-(the chain's mode, the predictor, the recorder's hooks), and every row that moves beyond 0.2.2's
-range is named ("Rows beyond 0.2.2's range", as D76 item 4 has them named, not fixed), never
-explained away. This is the section `tools/baseline_check.py` reads from now on. The flag's rows on
-the candidate are in the section after this one, "ManyTalk 0.3: the go/no-go rows on the release
-candidate", whose heading does not name the baseline.
+ADR-028 L.3 and L.4, slice WS-P6.3 (the release of broader Level 0; the administrator's decisions
+D74 and D76): the baseline re-taken on 0.3.0's release candidate — every §34.4 category of ADR-021
+E.1 as WS-P5.5 measured 0.2.2's candidate, the three D38 checks among them (D46: the administrator's
+target row at least 5× cold) — over two code layouts (ADR-021 E.2 and E.3 as ADR-026 C.1 and C.2
+amend them): **L0**, the candidate as Cargo builds it, the bytes that ship, and **L1**, the same
+commit with `-C metadata=placement-1`, the release machine's seed. Every number is written `L0
+(L1)`. The criteria bind L0; the checks table's `reshuffle` column, L1's number, is reported and
+never checked (the administrator's decision D62, question 3), as the `warm` column is (D40, question
+4). 0.2.2's numbers stand beside every category, `L0 (L1)` as well: WS-P5.5's section on 0.2.2's
+candidate (1fdd6443) above, read from its holds' records. **They are another layout of other code**:
+the version's bump re-lays out this machine's one-unit build (ADR-027's finding P5.5-1), M9's merges
+changed the interpreter (the chain's mode, the predictor, the recorder's hooks), and every row that
+moves beyond 0.2.2's range is named ("Rows beyond 0.2.2's range", as D76 item 4 has them named, not
+fixed), never explained away. This is the section `tools/baseline_check.py` reads from now on. The
+flag's rows on the candidate are in the section after this one, "ManyTalk 0.3: the go/no-go rows on
+the release candidate", whose heading does not name the baseline.
 
 **Commit:** `9cf29e97` (main: the version 0.3.0, WS-H5.3's merge, on D76's merge of WS-P6.4's fix)
 
@@ -25398,10 +25414,10 @@ bind (ADR-021 E.6; D39; ADR-022 J row 10; ADR-028 L.3).
 
 **The tree.** 9cf29e97 is main with M9's slices merged: WS-K12, the chain (WS-L2.1, WS-L2.4), the
 predictor for segments (WS-L2.3), the oracle's recorder (WS-D9.2, behind a cargo feature) and
-WS-P6.4's change to `step`'s outcome decode (the owner's decision D76 item 2), and the version 0.3.0
-(WS-H5.3). Every binary is a release build of a `git archive` of it in a tree of its own, its image
-built by its own binary from its own corpus; WS-P6.2's sections, on 5dcb45b7, carry round 2's
-readings, and this section's rows are the candidate's.
+WS-P6.4's change to `step`'s outcome decode (the administrator's decision D76 item 2), and the
+version 0.3.0 (WS-H5.3). Every binary is a release build of a `git archive` of it in a tree of its
+own, its image built by its own binary from its own corpus; WS-P6.2's sections, on 5dcb45b7, carry
+round 2's readings, and this section's rows are the candidate's.
 
 **The builds** (2026-11-09, 10:14 to 10:15, without the measuring lock: round 1's rule, builds need
 none), as WS-P5.5's: every binary a release build of a `git archive` of its commit in a tree of its
@@ -25471,8 +25487,8 @@ by `caffeinate -i -w` on the wrapper's pid. The records stay in the slice's scra
 **The conditions** (E.6): macOS 27.2 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3
 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`; the release profile `Cargo.toml` writes
 (`opt-level = 3, lto = false, codegen-units = 1, debug = false`), which the benches' `bench` profile
-inherits. Measured on 2026-11-09, the owner's session and the agents' sessions throughout. Each
-hold's start, its floor and its commands; **bold** marks 5 % or more:
+inherits. Measured on 2026-11-09, the administrator's session and the agents' sessions throughout.
+Each hold's start, its floor and its commands; **bold** marks 5 % or more:
 
 | hold | the start | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|---|
@@ -25489,10 +25505,10 @@ was deferred. Repeated after a marked first try: H1: `tx-rdf`, `g5`, `tm_costs@L
 `thrash-broad`; H2: `layers-members@L1`; H3: `parks@L1`, `futures-loops@L0`, `futures-loops@L1`,
 `contexts@L1`, `publication@L0`, `classSide@L1`; H4: `gc-burst@L0`, `gc-soak@L0`, `gc-soak@L1`,
 `soakwall@L0`. H1's first start (10:17 to 10:32, the quiet wait inside the hold) found no 60 s of
-quiet: the owner's video call (Microsoft Teams and the camera, about 12 % CPU); the chain paused
-holding nothing until the Mac read below 5 % on three readings in a row (`mediaanalysisd` at 299 %
-after the call, left alone), H1 taking the lock at 11:32. H2's quiet wait met `mediaanalysisd` at
-190 % (13:19; both files released, the daemon waited for, the lock taken again at 13:22). Kept
+quiet: the administrator's video call (Microsoft Teams and the camera, about 12 % CPU); the chain
+paused holding nothing until the Mac read below 5 % on three readings in a row (`mediaanalysisd` at
+299 % after the call, left alone), H1 taking the lock at 11:32. H2's quiet wait met `mediaanalysisd`
+at 190 % (13:19; both files released, the daemon waited for, the lock taken again at 13:22). Kept
 marked after their two tries: `tx-rdf`, `tm_costs@L1`, `tm_costs@L0` and `commit_clock@L1` (H1),
 `layers-members@L1` (H2), `futures-loops@L1` and `publication@L0` (H3) and `gc-soak@L1` (H4); their
 rows read beside their siblings.
@@ -25536,7 +25552,7 @@ parentheses; 0.2.2's in the last column, `L0 (L1)` too.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **9.40×** (9.62×) | at least 8× | 9.62× | 10.90× (10.56×); first 10.04× (9.69×) | 9.40× (9.62×): 884 / 94 ms (885 / 92) | 9.60× (9.38×): 883 / 92 ms (891 / 95) | 10.71× (10.55×) | 10.02× (9.75×); 10.83× (10.69×); first 9.83× (9.59×) |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.43×** (8.48×) | at least 7× | 8.48× | 8.77× (8.73×); first 8.60× (8.60×) | 8.43× (8.48×): 868 / 103 ms (873 / 103) | 8.47× (8.61×): 864 / 102 ms (878 / 102) | 7.53× (8.36×) | 8.75× (8.74×); 8.84× (8.87×); first 8.80× (8.66×) |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.35×** (5.41×); window 0: 0.91× (0.91×) | at least 5× | 5.41× | 5.21× (5.55×); first 5.18× (5.39×) | 5.15× (5.34×): 876 / 170 ms (886 / 166) | 5.35× (5.41×): 877 / 164 ms (898 / 166) | 5.48× (5.57×) | 5.51× (5.47×); window 0: 0.95× (0.90×); 5.58× (5.45×); first 5.43× (5.30×) |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.35×** (5.41×); window 0: 0.91× (0.91×) | at least 5× | 5.41× | 5.21× (5.55×); first 5.18× (5.39×) | 5.15× (5.34×): 876 / 170 ms (886 / 166) | 5.35× (5.41×): 877 / 164 ms (898 / 166) | 5.48× (5.57×) | 5.51× (5.47×); window 0: 0.95× (0.90×); 5.58× (5.45×); first 5.43× (5.30×) |
 
 **All three checks hold at both layouts**, cold and warm: 9.40× against 8×, 8.43× against 7×
 and D38's row 5.35× against 5× (D46) at L0, 9.62×, 8.48× and 5.41× at L1; warm 10.90×, 8.77× and
@@ -26250,7 +26266,7 @@ the scale against which a small one is read.
 | commit_clock | stripes, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.49 (0.49) | 0.49 (0.49) | −1.2 % |
 | stack band | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000) (reference) | ms | 2 802.0 (2 840.0) | 2 875.0 (2 873.0) | −1.1 % |
 | futures demo | 10 µs (100 000, 10 000) · 15 workers | futures, ms | 459.0 (456.0) | 441.0 (451.0) | +1.1 % |
-| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | measured | 5.35 (5.41) | 5.51 (5.47) | −1.1 % |
+| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | measured | 5.35 (5.41) | 5.51 (5.47) | −1.1 % |
 | checks-warm | G.5's 10 µs bodies outside a transaction | first operation, ms | 89.00 (91.00) | 92.00 (92.00) | −1.1 % |
 | failures | … 64 elements | added beyond the empty transaction, µs: L0 (L1) | 17.16 (17.20) | 16.93 (16.98) | +1.1 % |
 | parks | 10 000 · 1 | the predecessor's denial (window 0), µs per member | 9.80 (9.80) | 9.60 (9.70) | +1.0 % |
@@ -26362,12 +26378,12 @@ the release machine after the holds, under the lock: the same verdict, the gate'
 
 ## ManyTalk 0.3: the go/no-go rows on the release candidate (9cf29e97)
 
-ADR-028 L.4, L.5 and the owner's decisions D74 and D76, slice WS-P6.3: the rows of the go/no-go
-table on the candidate itself (9cf29e97, version 0.3.0, with WS-P6.4's fix), both layouts L0 and L1,
-D76 having changed the code after WS-P6.2's table. This section's heading does not name the baseline
-(ADR-022 G.1's rule), which is the section above. `corpus` and the stream defaults are not
-re-measured: WS-P6.2's section stands for them (the brief). `level0_costs` of the candidate's own
-tree, over its `manytalk` and images (`--build`), the holds G1 and G2 (the holds' table of the
+ADR-028 L.4, L.5 and the administrator's decisions D74 and D76, slice WS-P6.3: the rows of the
+go/no-go table on the candidate itself (9cf29e97, version 0.3.0, with WS-P6.4's fix), both layouts
+L0 and L1, D76 having changed the code after WS-P6.2's table. This section's heading does not name
+the baseline (ADR-022 G.1's rule), which is the section above. `corpus` and the stream defaults are
+not re-measured: WS-P6.2's section stands for them (the brief). `level0_costs` of the candidate's
+own tree, over its `manytalk` and images (`--build`), the holds G1 and G2 (the holds' table of the
 section above), medians of 5, the flag off, `restricted` and `broad` alternating run by run.
 
 | row | the candidate | reads |
@@ -26486,12 +26502,12 @@ self f2: 2. …`:
 ## ManyTalk 0.3: the Level 0 levers' two-stage study
 
 Stage 1, the census (ADR-029 A.2 to A.4 and A.7, K row 6; slice WS-P7.1; the rules fixed by the
-owner's decision D79 before any number existed). What each lever of A.2's table could admit at most,
-read from one flag-off run of each program under the reference executor, seed 1, by the measuring
-build `level0-bound`, never shipped. **Every number here is a ceiling in interpreter steps over a
-program's work, never a bound on elapsed time** (A.1): a primitive is one step however long it runs,
-a collection is none, processes interleave in seeded quanta. A ceiling can say "do not build"; none
-can promise a win, which only ADR-029 J's measurement can.
+administrator's decision D79 before any number existed). What each lever of A.2's table could admit
+at most, read from one flag-off run of each program under the reference executor, seed 1, by the
+measuring build `level0-bound`, never shipped. **Every number here is a ceiling in interpreter steps
+over a program's work, never a bound on elapsed time** (A.1): a primitive is one step however long
+it runs, a collection is none, processes interleave in seeded quanta. A ceiling can say "do not
+build"; none can promise a win, which only ADR-029 J's measurement can.
 
 **How to read a table.** `W` is the program's steps. `f(L)` is the share of them inside at least one
 activation lever *L* admits, at any depth, each step counted once; `C = 1 / (1 − f)` the most *L*
@@ -26798,8 +26814,9 @@ the fix is a separate slice, not this one's, and which case it answers is the in
 measured speed-up.** D80's fix, a clock that counts each primitive by its measured cost, narrowed
 the gap and did not close it. A.5 says of this outcome that no number is used until the instrument
 is fixed, and D80 says a failure is reported as it stands. **Every `B1`, `r` and verdict below is
-computed on an instrument A.5 calls defective.** What to do next is the owner's. They are printed
-because the rules ask for them and so that the owner can choose; none of them decides anything.
+computed on an instrument A.5 calls defective.** What to do next is the administrator's. They are
+printed because the rules ask for them and so that the administrator can choose; none of them
+decides anything.
 
 **The prototype.** Under `--reference --level0=broad` the real Level 0 machinery runs one scenario
 of A.5 per run, each attempt run to completion on its owner before the continuation's next
@@ -26938,7 +26955,7 @@ numerators keep the `E` reading, so its "confirm"s come from the denominator alo
 charges each scenario's own drops on both sides; three of its suite runs are void, one test
 (`heap-blocks`) or five (`owned`, `heap-owned`) exhausting the step budget. The verdict differs
 between the denominators, so A.6's outcome for `heap`, `heap-blocks` and `heap-owned` is the
-owner's to read.
+administrator's to read.
 
 | program | B1(broad): E reading | drops charged | 1/rho | bar b(p) |
 |---|---:|---:|---:|---:|
@@ -26949,10 +26966,10 @@ owner's to read.
 
 | lever | targets r | suite r (bar) | soak r (bar) | verdict |
 |---|---|---|---|---|
-| heap | k2-store: 4.25 | 1.00 (1.38) | 1.00 (1.82) | the owner's: deferred (D79) |
-| heap-blocks | k1-collect: 4.17 | 1.00 (1.38) | 1.00 (1.82) | the owner's: deferred (D79) |
-| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 0.97 (1.38) | 0.99 (1.82) | the owner's: deferred (D79) |
-| heap-owned | k3-owned-collect: 3.70 | 0.98 (1.38) | 0.98 (1.82) | the owner's: deferred (D79) |
+| heap | k2-store: 4.25 | 1.00 (1.38) | 1.00 (1.82) | the administrator's: deferred (D79) |
+| heap-blocks | k1-collect: 4.17 | 1.00 (1.38) | 1.00 (1.82) | the administrator's: deferred (D79) |
+| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 0.97 (1.38) | 0.99 (1.82) | the administrator's: deferred (D79) |
+| heap-owned | k3-owned-collect: 3.70 | 0.98 (1.38) | 0.98 (1.82) | the administrator's: deferred (D79) |
 | borrowed | k5-borrowed: 1.00 | 1.00 (1.38) | 1.00 (1.82) | do not build |
 
 **Denominator: drops charged (denominator only: the numerators keep the E reading)**
@@ -26961,7 +26978,7 @@ owner's to read.
 |---|---|---|---|---|
 | heap | k2-store: 4.25 | 1.41 (1.38) | 1.06 (1.82) | confirm |
 | heap-blocks | k1-collect: 4.17 | 1.41 (1.38) | 1.05 (1.82) | confirm |
-| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 1.38 (1.38) | 1.04 (1.82) | the owner's: deferred (D79) |
+| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 1.38 (1.38) | 1.04 (1.82) | the administrator's: deferred (D79) |
 | heap-owned | k3-owned-collect: 3.70 | 1.38 (1.38) | 1.03 (1.82) | confirm |
 | borrowed | k5-borrowed: 1.00 | 1.41 (1.38) | 1.05 (1.82) | do not build |
 
@@ -26969,17 +26986,17 @@ owner's to read.
 
 | lever | targets r | suite r (bar) | soak r (bar) | verdict |
 |---|---|---|---|---|
-| heap | k2-store: 4.25 | 1.06 (1.38) | 1.19 (1.82) | the owner's: deferred (D79) |
-| heap-blocks | k1-collect: 4.17 | 1.06 (1.38) | 1.18 (1.82) | the owner's: deferred (D79) |
-| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 1.04 (1.38) | 1.17 (1.82) | the owner's: deferred (D79) |
-| heap-owned | k3-owned-collect: 3.70 | 1.04 (1.38) | 1.16 (1.82) | the owner's: deferred (D79) |
+| heap | k2-store: 4.25 | 1.06 (1.38) | 1.19 (1.82) | the administrator's: deferred (D79) |
+| heap-blocks | k1-collect: 4.17 | 1.06 (1.38) | 1.18 (1.82) | the administrator's: deferred (D79) |
+| owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 1.04 (1.38) | 1.17 (1.82) | the administrator's: deferred (D79) |
+| heap-owned | k3-owned-collect: 3.70 | 1.04 (1.38) | 1.16 (1.82) | the administrator's: deferred (D79) |
 | borrowed | k5-borrowed: 1.00 | 1.06 (1.38) | 1.18 (1.82) | do not build |
 
 **Denominator: like for like (each scenario's own drops charged, numerator and denominator)**
 
 | lever | targets r | suite r (bar) | soak r (bar) | verdict |
 |---|---|---|---|---|
-| heap | k2-store: 4.25 | 1.00 (1.38) | 1.00 (1.82) | the owner's: deferred (D79) |
+| heap | k2-store: 4.25 | 1.00 (1.38) | 1.00 (1.82) | the administrator's: deferred (D79) |
 | heap-blocks | k1-collect: 4.17 | 0.43 (1.38) VOID | 0.19 (1.82) | no verdict (a run differs from the oracle: void) |
 | owned | k4-owned-4: 2.58, k4-owned-8: 4.61 | 0.38 (1.38) VOID | 0.89 (1.82) | no verdict (a run differs from the oracle: void) |
 | heap-owned | k3-owned-collect: 3.70 | 0.23 (1.38) VOID | 0.19 (1.82) | no verdict (a run differs from the oracle: void) |
@@ -27007,10 +27024,10 @@ frame:
 
 ## ManyTalk 0.3: the Level 0 levers' idle costs
 
-ADR-029 G.2, G.3 and K row 12, slice WS-P7.2, under the owner's decision D79: the two limits of
-2 % stand, and the owner decides should a release come. This is one bounded look (the owner,
-2026-11-08; D75), and nothing here is a root cause beyond what its line says. The section's heading
-names no §34.4 baseline.
+ADR-029 G.2, G.3 and K row 12, slice WS-P7.2, under the administrator's decision D79: the two limits
+of 2 % stand, and the administrator decides should a release come. This is one bounded look (the
+administrator, 2026-11-08; D75), and nothing here is a root cause beyond what its line says. The
+section's heading names no §34.4 baseline.
 
 **The builds.** The base is main 43c3adea. The one fix attempt is 746afeff and b366171a on the
 slice's branch, reverted there by G.3's rule (below), so none of it is on main. Each binary comes
@@ -27221,16 +27238,16 @@ instructions at all five placements, but for 22 and 3 `add` immediates that are 
 string addresses, while 17 other functions changed size and `step::<Plain>` moved 156 bytes down in
 its page. So the flag-off cost is read as the binary's layout. That is an inference, not tested.
 
-## The collector study's ladder, rung 1: the owner's buffer loop (ADR-031 G; slice WS-P8.0)
+## The collector study's ladder, rung 1: the administrator's buffer loop (ADR-031 G; slice WS-P8.0)
 
-The stop-the-world side of the owner's weighing ("In the end it is about weighting in
+The stop-the-world side of the administrator's weighing ("In the end it is about weighting in
 synchronisation overhead against a stop-the-world", 2026-11-10 14:07), on the simplest sample and,
-by the owner's widening (15:40, "My sample was meant to show level one effects, you may change it to
-cover the full spectrum"), on a star of single properties around one base cell. These are readings
-of today's collector: they decide nothing and separate no designs (ADR-031 G.6, L). There is no
-aggregate over cells, no weighing against a barrier's cost and no threshold.
+by the administrator's widening (15:40, "My sample was meant to show level one effects, you may
+change it to cover the full spectrum"), on a star of single properties around one base cell. These
+are readings of today's collector: they decide nothing and separate no designs (ADR-031 G.6, L).
+There is no aggregate over cells, no weighing against a barrier's cost and no threshold.
 
-**The sample as the owner wrote it** (D85):
+**The sample as the administrator wrote it** (D85):
 
 ```smalltalk
 | iterations buffer checksum |
@@ -27507,10 +27524,11 @@ What grid A reads (each row's numbers are in the table):
   65 536 B × 20 000 under the reference executor, where **G.4's smoke read 114** on the other side
   of that edge (114 is what a threshold that stayed at 25 MiB gives). One copy chunk of survivors is
   the difference.
-- **Time in pauses goes from 0 to 75.6 %** of elapsed: nothing at the owner's size and count (32 B ×
-  20 000: 0 collections), 1.7 % at 32 B × 2 000 000, 25 % at 1 024 B × 200 000, 66 to 71 % at 8 192
-  B and 65 536 B, 75 % at 1 MiB (reference executor). The 15-worker rows read less only because the
-  threshold grew. That share is the ceiling of what removing pauses could save on each cell.
+- **Time in pauses goes from 0 to 75.6 %** of elapsed: nothing at the administrator's size and count
+  (32 B × 20 000: 0 collections), 1.7 % at 32 B × 2 000 000, 25 % at 1 024 B × 200 000, 66 to 71 %
+  at 8 192 B and 65 536 B, 75 % at 1 MiB (reference executor). The 15-worker rows read less only
+  because the threshold grew. That share is the ceiling of what removing pauses could save on each
+  cell.
 - **The mutator's own time (elapsed less pauses, derived)** rises with the buffer size, from 1.55 s
   at 32 B to 2.15 s at 8 192 B over 2 000 000 iterations, against a control loop of 1.1 to 1.2 s.
 
@@ -27838,20 +27856,20 @@ to 4.1 ms mean, 0.3 % of 2.47 to 2.55 s):
 **What this does and does not say.** It says, for today's collector on the release machine and these
 samples only:
 
-- **A stop costs what survives, not what died.** On the owner's sample the pause is 3.6 to 4.0 ms (a
-  run's first about 0.5 ms more), the copy of the image's 12.4 MiB, at every buffer size from 32
-  bytes to 1 MiB, every heap from 25 MiB to 2 GiB and every worker count; 1 to 15 workers add about
-  0.2 ms, and every pause of 6 ms or more was read at 15 workers. Survivors (grid C's window) and a
-  retained live heap lengthen it, by about 0.16 ms per MiB of 1 KiB buffers and 0.34 ms per MiB of
-  small Arrays: 59 to 62 ms at 352 MiB live, 183 to 189 ms at 540 MiB.
+- **A stop costs what survives, not what died.** On the administrator's sample the pause is 3.6 to
+  4.0 ms (a run's first about 0.5 ms more), the copy of the image's 12.4 MiB, at every buffer size
+  from 32 bytes to 1 MiB, every heap from 25 MiB to 2 GiB and every worker count; 1 to 15 workers
+  add about 0.2 ms, and every pause of 6 ms or more was read at 15 workers. Survivors (grid C's
+  window) and a retained live heap lengthen it, by about 0.16 ms per MiB of 1 KiB buffers and 0.34
+  ms per MiB of small Arrays: 59 to 62 ms at 352 MiB live, 183 to 189 ms at 540 MiB.
 - **How often is volume over (threshold − live)**, so the threshold decides time in pauses: on the
   65 536-byte cell from 82.5 % of elapsed at 32 MiB to 3.5 % at 2 GiB for the same work. Today's
   rule sets that threshold from the worker count when allocation is fast (`busy`), and sits on an
   edge where one copy chunk of survivors doubles it (grid A, G.5): G.4's smoke and this reading are
   the two sides of it on the same cell, 114 against 39 collections.
-- **The ceiling of what removing pauses could save is per cell**: 0 at the owner's size and count,
-  1.7 % at 32 B × 2 000 000, up to 75 % at 1 MiB under today's rule, 31 % with a 500 MiB retained
-  heap. That is how much there is to win on each cell, not which design wins it (G.6).
+- **The ceiling of what removing pauses could save is per cell**: 0 at the administrator's size and
+  count, 1.7 % at 32 B × 2 000 000, up to 75 % at 1 MiB under today's rule, 31 % with a 500 MiB
+  retained heap. That is how much there is to win on each cell, not which design wins it (G.6).
 - **The changes of form and of workers that the grids hold equal do not move these readings**: the
   forked `Task` reads as the doit inside the runs' spread, and the worker count moves the collection
   count only through the threshold rule (grid A) and the mutator's chunk size (grid B at 32 and 64
@@ -27872,20 +27890,20 @@ It does not say:
 - Why the mutator's own time rises with the heap where much is allocated (grid B, +8 to +25 % from
   32 MiB to 2 GiB): pages first touched, caches and the TLB are G.3's candidates, not separated
   here.
-- Anything of a real program, of more than one context running, of another machine (the owner's
-  Windows machine's allocation path differs, ADR-027), or of the parallel executor beyond its
-  bookkeeping: one context runs in every row.
+- Anything of a real program, of more than one context running, of another machine (the
+  administrator's Windows machine's allocation path differs, ADR-027), or of the parallel executor
+  beyond its bookkeeping: one context runs in every row.
 
 No aggregate is formed across cells, nothing is weighed against a barrier, and no threshold is
-proposed: the owner reads this first and chooses the next rung (ADR-031 L.2).
+proposed: the administrator reads this first and chooses the next rung (ADR-031 L.2).
 
 ## The collector study's ladder, rung 2, and the store and load census (slice WS-P8.1a)
 
-The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against
-a stop-the-world." At 20:50, on the integrator's recommendation of rung 2 with the store-and-load
-count switched on: "Thank you, please go on with rung 2." (D87.) This section gives the first
-per-sample store and load rates and, from them, ADR-031 E step 3's derived figure, labelled so. It
-reads; it decides nothing, sets no limit and weighs nothing into a verdict.
+The administrator, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead
+against a stop-the-world." At 20:50, on the integrator's recommendation of rung 2 with the
+store-and-load count switched on: "Thank you, please go on with rung 2." (D87.) This section gives
+the first per-sample store and load rates and, from them, ADR-031 E step 3's derived figure,
+labelled so. It reads; it decides nothing, sets no limit and weighs nothing into a verdict.
 
 **Rung 2's status: not counted** (D87's default, ADR-031 L.2), recorded here before its reading.
 
@@ -28561,17 +28579,18 @@ It does not say:
 - **Anything of the allocation census** (death point, site, freezes, boundaries; I.2, I.3): the
   census's later part, not this slice.
 - **A verdict, a limit or an aggregate**: none is formed; rung 2's status stays not counted (D87's
-  default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
+  default), and which samples count and the numbers they are held to are the administrator's
+  (ADR-031 L.2).
 
 ## The collector study's ladder, rung 3: survivors over a sliding window
 
-The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
-stop-the-world." After reading rung 2, on the integrator's recommendation ("rung 3: survivors over a
-sliding window of buffers, with the census switched on. The pause side is where the cost sits, and
-rung 3 makes pauses grow while the store count stays at one per iteration"), 2026-11-11 00:06:
-"Please continue with rung 3." (D88.) This section (slice WS-P8.0b) reads what survivors cost
-today's stop-the-world copying collector, cell by cell, while the barrier's side stays rung 2's. It
-reads; it decides nothing, sets no limit and weighs nothing into a verdict.
+The administrator, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead
+against a stop-the-world." After reading rung 2, on the integrator's recommendation ("rung 3:
+survivors over a sliding window of buffers, with the census switched on. The pause side is where the
+cost sits, and rung 3 makes pauses grow while the store count stays at one per iteration"),
+2026-11-11 00:06: "Please continue with rung 3." (D88.) This section (slice WS-P8.0b) reads what
+survivors cost today's stop-the-world copying collector, cell by cell, while the barrier's side
+stays rung 2's. It reads; it decides nothing, sets no limit and weighs nothing into a verdict.
 
 **Rung 3's status: not counted** (D88's default, ADR-031 L.2), recorded here before its reading.
 
@@ -29388,17 +29407,18 @@ It does not say:
 - **Anything at 2 or 4 or 8 workers, on x86-64, or of the allocation census** (death point, site):
   not this slice's.
 - **A verdict, a limit or an aggregate**: none is formed; rung 3's status stays not counted (D88's
-  default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
+  default), and which samples count and the numbers they are held to are the administrator's
+  (ADR-031 L.2).
 
 ## The collector study's ladder, rung 4: real blocks
 
-The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
-stop-the-world." After reading rung 3, on the integrator's recommendation ("Rung 3 moved the pause
-side; rung 4 moves the barrier side. Rung 2's shared-cell sample already showed it: a block put the
-doit's frame on the heap, and half of that sample's stores went into the frame."), 2026-11-11 03:27:
-"please do rung 4 as you suggest." (D89.) This section (slice WS-P8.0c) reads what real blocks add
-to the stores a barrier sees, and where their `Context`s and closures die, beside rung 1. It reads;
-it decides nothing, sets no limit and weighs nothing into a verdict.
+The administrator, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead
+against a stop-the-world." After reading rung 3, on the integrator's recommendation ("Rung 3 moved
+the pause side; rung 4 moves the barrier side. Rung 2's shared-cell sample already showed it: a
+block put the doit's frame on the heap, and half of that sample's stores went into the frame."),
+2026-11-11 03:27: "please do rung 4 as you suggest." (D89.) This section (slice WS-P8.0c) reads what
+real blocks add to the stores a barrier sees, and where their `Context`s and closures die, beside
+rung 1. It reads; it decides nothing, sets no limit and weighs nothing into a verdict.
 
 **Rung 4's status: not counted** (D89's default, ADR-031 L.2), recorded here before its reading.
 
@@ -30064,19 +30084,20 @@ It does not say:
 - **Anything at 2 or 4 or 8 workers, on x86-64, at two layouts, or of the allocation census** (death
   point, site): not this slice's.
 - **A verdict, a limit or an aggregate**: none is formed; rung 4's status stays not counted (D89's
-  default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
+  default), and which samples count and the numbers they are held to are the administrator's
+  (ADR-031 L.2).
 
 ## The collector study's ladder, rung 11's first part: real code
 
-The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
-stop-the-world." After reading rung 4, the integrator recommended real code next: the four synthetic
-rungs had mapped each side on its own, and the weighing turns on what real programs do — how many
-frame stores they make, how much they allocate and keep, and what their pauses are ("rung 11's
-first part: real code, the corpus's test suites and the compiler, with the census on"). 2026-11-11
-05:12: "please go on as you suggest." (D90.) This section (slice WS-P8.0d) gives the first
-per-program reading of both sides on real code. It reads; it decides nothing, sets no limit and
-weighs nothing into a verdict. Rungs 5 to 10 are skipped for now; the service session is rung 11's
-later part, not this section.
+The administrator, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead
+against a stop-the-world." After reading rung 4, the integrator recommended real code next: the four
+synthetic rungs had mapped each side on its own, and the weighing turns on what real programs do —
+how many frame stores they make, how much they allocate and keep, and what their pauses are ("rung
+11's first part: real code, the corpus's test suites and the compiler, with the census on").
+2026-11-11 05:12: "please go on as you suggest." (D90.) This section (slice WS-P8.0d) gives the
+first per-program reading of both sides on real code. It reads; it decides nothing, sets no limit
+and weighs nothing into a verdict. Rungs 5 to 10 are skipped for now; the service session is rung
+11's later part, not this section.
 
 **Rung 11's status: not counted** (D90's default, ADR-031 L.2), recorded here before its reading.
 
@@ -30646,7 +30667,7 @@ It does not say:
 - **What a barrier costs in this interpreter**, nor the share of time in a cycle (as WS-P8.1a): the
   derived figure multiplies tight-loop costs an interpreter does not resolve (WS-P8.3, section 9).
 - **How representative the corpus is.** The suite's tests and the compiler are the corpus's own
-  code, which may not resemble the programs the owner has in mind (ADR-031 M).
+  code, which may not resemble the programs the administrator has in mind (ADR-031 M).
 - **Level one's yield and escapes**: the census does not track escapes or death points (the
   allocation census, WS-P8.1's later part); a `young` holder here is one allocated since the last
   collection, not one that stays in a domain.
@@ -30658,18 +30679,19 @@ It does not say:
   reference and transaction tests' way of checking reclamation, not a program's allocation.
 - **Anything at 2, 4 or 8 workers, on x86-64 or at two layouts**: not this slice's.
 - **A verdict, a limit or an aggregate**: none is formed; rung 11's status stays not counted (D90's
-  default), and which samples count and the numbers they are held to are the owner's (ADR-031 L.2).
+  default), and which samples count and the numbers they are held to are the administrator's
+  (ADR-031 L.2).
 
 ## The collector study's ladder, rung 10: churn over a large retained heap
 
-The owner, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead against a
-stop-the-world." Rung 11's first part read the corpus's real code: both sides were small and of the
-same order, and each pause was mostly the copy of the 12.4 MiB image. The integrator then
+The administrator, 2026-11-10 14:07: "In the end it is about weighting in synchronisation overhead
+against a stop-the-world." Rung 11's first part read the corpus's real code: both sides were small
+and of the same order, and each pause was mostly the copy of the 12.4 MiB image. The integrator then
 recommended rung 10: "churn over a large retained heap at held heap sizes, with the census on. That
 is where both sides peak, and real code here never got there." 2026-11-11 09:01: "please go on as
-you suggest." (D91.) The owner named no heap sizes; the integrator chose 128 MiB, 512 MiB and 1 GiB.
-This section (slice WS-P8.0e) reads both sides where the live heap is large and changes all the
-time. It reads; it decides nothing, sets no limit and weighs nothing into a verdict.
+you suggest." (D91.) The administrator named no heap sizes; the integrator chose 128 MiB, 512 MiB
+and 1 GiB. This section (slice WS-P8.0e) reads both sides where the live heap is large and changes
+all the time. It reads; it decides nothing, sets no limit and weighs nothing into a verdict.
 
 **Rung 10's status: not counted** (D91's default, ADR-031 L.2), recorded here before its reading.
 
@@ -31504,9 +31526,9 @@ It does not say:
   them is not read here.
 - **Level one's yield and escapes**: the sample has one context and no escape; its retained heap is
   the context's own (the forked `Task`'s process's), and nothing here traces a domain.
-- **Whether the owner's programs keep heaps like these**: the sizes are the integrator's choice
-  (D91), the object shape is grid C's (16-slot Arrays in pages of 1 000), and rung 11's real code
-  kept its live set near the image's 12.4 MiB.
+- **Whether the administrator's programs keep heaps like these**: the sizes are the integrator's
+  choice (D91), the object shape is grid C's (16-slot Arrays in pages of 1 000), and rung 11's real
+  code kept its live set near the image's 12.4 MiB.
 - **Anything of another machine, of more than one context running, or of the parallel executor
   beyond its bookkeeping**: one context runs in every cell.
 - **Why the forked churn at 128 MiB loads more** than the same churn in the doit's frame (the
@@ -31514,18 +31536,18 @@ It does not say:
   the forked cells at 128 MiB make them, are not examined (D75).
 
 No aggregate is formed across samples or cells, nothing is weighed against a barrier, and no
-threshold or limit is proposed: the owner reads this first (ADR-031 L.2).
+threshold or limit is proposed: the administrator reads this first (ADR-031 L.2).
 
 ## The collector study's counted reading: today's collector against D92's numbers (E step 1)
 
-The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
-pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed; memory may grow up to
-a quarter of physical memory by default (the release machine has 128 GiB: 32 GiB). ADR-031 E step 1:
-"If every counted sample's pause per collection and time in pauses are below the owner's numbers as
-the runtime stands: **stop**. If they are below them only at a larger held heap, and the owner
-accepts the memory: **the threshold rule alone**." This section (slice WS-P8.2; ADR-031 K row 3)
-reads the counted samples again with today's collector and states, sample by sample, which pass. It
-sets no number and draws nothing beyond E step 1's own words.
+The administrator, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the
+longest pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed; memory may
+grow up to a quarter of physical memory by default (the release machine has 128 GiB: 32 GiB).
+ADR-031 E step 1: "If every counted sample's pause per collection and time in pauses are below the
+owner's numbers as the runtime stands: **stop**. If they are below them only at a larger held heap,
+and the owner accepts the memory: **the threshold rule alone**." This section (slice WS-P8.2;
+ADR-031 K row 3) reads the counted samples again with today's collector and states, sample by
+sample, which pass. It sets no number and draws nothing beyond E step 1's own words.
 
 **Counted (D92): rung 11's eight programs and rung 10's three heaps; the controls are not counted.**
 Recorded here before any reading of this section, and committed before its first hold. The counted
@@ -31781,7 +31803,7 @@ churn fail the pause number at every heap read here, so for these two samples "s
 threshold rule alone" are closed, and E step 2 (parallel copying, K row 6, slice WS-P8.5) reads
 them next. The 1 GiB churn fails the pause number at every heap where a collection falls in its
 loop, and is within both numbers only at 4 GiB by the run's length, as stated; the rule's words do
-not say whether a pass by the run's length counts, and that is the owner's. Rung 11's eight
+not say whether a pass by the run's length counts, and that is the administrator's. Rung 11's eight
 programs pass both numbers as the runtime stands.
 
 ### What this does and does not say
@@ -31809,18 +31831,19 @@ It does not say:
   quarter of physical memory) does not exist yet, and nothing here predicts its heap or its pauses.
 - **What parallel copying would give** (E step 2, WS-P8.5), nor anything of a barrier, a marker or
   level one: no such reading is made here.
-- **A verdict beyond E step 1's own words**: which outcome follows is the owner's, with the readings
-  before them (ADR-031 E, F, L.2). No number is set or proposed here.
+- **A verdict beyond E step 1's own words**: which outcome follows is the administrator's, with the
+  readings before them (ADR-031 E, F, L.2). No number is set or proposed here.
 
 ## The collector study's parallel copying on a branch (E step 2)
 
-The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
-pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed. ADR-031 E step 2: "If
-parallel copying brings the counted samples within the numbers and the owner accepts a shorter stop
-in place of none: **parallel copying alone**." This section (slice WS-P8.5; ADR-031 K row 6) reads
-whether it can: today's stop-the-world copy, its copy run in parallel by the stopped workers during
-the same stop, as a prototype on a branch that never merges (N), beside main's serial copy in the
-same rounds. It reads; it decides nothing, sets no number and weighs nothing into a verdict.
+The administrator, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the
+longest pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed. ADR-031 E step
+2: "If parallel copying brings the counted samples within the numbers and the owner accepts a
+shorter stop in place of none: **parallel copying alone**." This section (slice WS-P8.5; ADR-031 K
+row 6) reads whether it can: today's stop-the-world copy, its copy run in parallel by the stopped
+workers during the same stop, as a prototype on a branch that never merges (N), beside main's serial
+copy in the same rounds. It reads; it decides nothing, sets no number and weighs nothing into a
+verdict.
 
 **Counted (D92): rung 10's three heaps and rung 11's eight programs; main's binary and the unchanged
 form are controls.** Recorded here before any reading of this section, and committed before its
@@ -32390,8 +32413,8 @@ its parallel scans; the tables above have each step):
 
 E step 2: "If parallel copying brings the counted samples within the numbers and the owner accepts a
 shorter stop in place of none: **parallel copying alone**." On the prototype, per counted sample and
-worker count, against 50 ms and 5 % (the owner's acceptance of a shorter stop is not this section's
-to read):
+worker count, against 50 ms and 5 % (the administrator's acceptance of a shorter stop is not this
+section's to read):
 
 - **Rung 10, the churn over 128 MiB**: within both numbers at 4, 8 and 15 workers under today's
   threshold rule (the longest pause 17.4, 10.3 and 28.8 ms; 3.9, 2.2 and 1.6 %), and at 8 and 15
@@ -32413,7 +32436,7 @@ to read):
 So the counted samples that today's collector does not bring within the numbers, rung 10's three
 heaps, come within them at 15 workers under both rules, at 8 workers but for 1 GiB's pause (by 4.5
 to 5.7 ms), and at 4 workers at 128 MiB alone under today's rule. Nothing here is a decision (E is
-the order of decisions, L.2's numbers are the owner's).
+the order of decisions, L.2's numbers are the administrator's).
 
 ### What this does and does not say
 
@@ -32432,13 +32455,13 @@ each pause stays serial. It does not say:
 
 ## The collector's build on the release machine (ADR-032 G.1 to G.3, WS-P9.1)
 
-The owner, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the longest
-pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed. ADR-032 G.1 to G.3
-read the build (main 3cb70fee: one collector, the parallel copy; the heap rule under a ceiling;
+The administrator, 2026-11-11 (D92): "I agree to the 50ms and the 5%." So, per counted sample, the
+longest pause is at most **50 ms** and the time in pauses at most **5 %** of elapsed. ADR-032 G.1 to
+G.3 read the build (main 3cb70fee: one collector, the parallel copy; the heap rule under a ceiling;
 the count-up prelude at every start; the to-space touched ahead) on the release machine, beside
 its base, main 79938907 (D94, the last main before any build slice merged), in the same rounds.
 This section (slice WS-P9.1; ADR-032 H) reads; the tolerances, any floor or cap of the count-up
-and every verdict are the owner's (D95; ADR-031 L.2).
+and every verdict are the administrator's (D95; ADR-031 L.2).
 
 **Counted (D92): rung 11's eight programs and rung 10's three heaps; the controls are not counted.**
 Recorded here before any reading of this section, and committed before its first hold. The counted
@@ -32488,10 +32511,10 @@ of rung 11, and each cell's round of rung 10 over its conditions, bracketed by C
 repeated once when read at 5 % or more; the `gc-log` runs follow the timed runs in the same hold,
 unbracketed. The integrator's plan, approved as sent and split once on 2026-11-13 at 16:44 so that
 no hold passes its bound at that day's repeat rate (the same commands and arguments; `--conds` and
-`--programs` divide them): the holds below. The Mac was in the owner's use: the quiet starts waited
-up to 2 h 33 min, on Spotlight's `mds_stores` (up to about 330 % of a core), `mediaanalysisd` (about
-250 %), `corespotlightd` and WindowServer (14 to 23 %), none of them touched, and the brackets
-marked more runs than in earlier rounds. **The repeat rule of WS-P8.2 and WS-P8.5** (the
+`--programs` divide them): the holds below. The Mac was in the administrator's use: the quiet starts
+waited up to 2 h 33 min, on Spotlight's `mds_stores` (up to about 330 % of a core), `mediaanalysisd`
+(about 250 %), `corespotlightd` and WindowServer (14 to 23 %), none of them touched, and the
+brackets marked more runs than in earlier rounds. **The repeat rule of WS-P8.2 and WS-P8.5** (the
 integrator's word of 2026-11-13): a hold keeping more than a third of its timed runs or rounds
 marked is repeated once after the others, and the one with fewer kept marked is kept, both reported.
 H1 kept 6 of its 15 rounds marked and its repeat H1r none: H1r is kept. H3 kept 29 of its 50 runs of
@@ -32861,8 +32884,8 @@ live, so ⌊L ÷ V₀⌋ is at least about 90), and by the median of the runs' m
 slowest cell of the grid at every rung 11 program: V₀ lies below rung 11's small copies, as D.4
 meant.
 
-**The candidates, for the owner** (no floor or cap is proposed: D95; each reads as the grid shows,
-on these samples and this machine):
+**The candidates, for the administrator** (no floor or cap is proposed: D95; each reads as the grid
+shows, on these samples and this machine):
 
 - *As built* — the count-up's knee, 8 in most starts: rung 10's 1 GiB churn fails 50 ms at the
   build's default (74.52 ms) and at 15 workers (58.49 ms); everything else passes.
@@ -32875,7 +32898,7 @@ on these samples and this machine):
   000 slots, which favours 8; a heavier share of small objects reads closer to rung 10's heaps): not
   read here.
 
-Which, if any, is the owner's decision (D95); the integrator brings it.
+Which, if any, is the administrator's decision (D95); the integrator brings it.
 
 ### The observer's factor (D.5)
 
@@ -33116,8 +33139,8 @@ rounds, the six builds alternating run by run (`tools/platform_study.py run leve
 base=79938907 --build heap=3cb70fee --extra r1p5=5ce7f0f8 --seed 1`; seven holds, G3a to G3g,
 2026-11-13 20:23 to 23:23). ρ₀ is a row's median at L0 over the base's at L0, ρ₁ the same at L1, σ
 the row's spread (`platform_study.py keep`: the larger of each pair's L1 against L0 and every
-build's own range). The rows' tolerance is the owner's to set after reading (ADR-031 L.2): this
-reports.
+build's own range). The rows' tolerance is the administrator's to set after reading (ADR-031 L.2):
+this reports.
 
 | row | the build over the base: ρ₀ (L0) / ρ₁ (L1) | 5ce7f0f8 over the base: ρ₀ / ρ₁ | σ (the build's pair / 5ce7f0f8's) | medians, base L0 / L1, the build L0 / L1 |
 |---|---|---|---|---|
@@ -33230,37 +33253,38 @@ It says, for the build 3cb70fee and its base on the release machine and these sa
   count-up (58.49 ms); every counted sample at 15 copy threads under either executor.
 - **That the count-up's usual choice on this machine, a knee of 8, lies outside 10 % of the grid's
   best on every heap of rung 10**, the best being 15 threads, and fails D92 on the 1 GiB churn where
-  15 passes; the candidates and what each reads are the owner's to weigh (D95).
+  15 passes; the candidates and what each reads are the administrator's to weigh (D95).
 - **The observer's factor** set from these readings, and its blind spot.
 - **G.2's rows** as read, among them a pause that grows with the copy threads for one attempt's
   large graph collected inside the attempt (A.4's shared label chunk suspected, not fixed here).
 - **G.3's rows at L0 and L1**: the interpreter's dispatch rows within about 1 to 3 % of the base at
-  either layout, the allocating rows faster; their tolerance is the owner's (ADR-031 L.2).
+  either layout, the allocating rows faster; their tolerance is the administrator's (ADR-031 L.2).
 
 It does not say:
 
-- **Anything of the x86-64 machines**: the owner's Linux and Windows machines are WS-P9.2's (the
-  grids at their default workers, question 5 there, the observer's factor there, D.3's residual of a
-  later collection's leader, B.3's seat order and B.4's wait).
+- **Anything of the x86-64 machines**: the administrator's Linux and Windows machines are WS-P9.2's
+  (the grids at their default workers, question 5 there, the observer's factor there, D.3's residual
+  of a later collection's leader, B.3's seat order and B.4's wait).
 - **Anything of heaps or programs beyond these samples**: rung 10's heaps and rung 11's programs are
   ADR-031's and D91's choice; a heap larger than 1 GiB was not read.
 - **A verdict**: no floor, cap or tolerance is proposed here; pass and fail are D92's numbers on
-  these readings only. The Mac was in the owner's use during the day's holds (the method above):
-  every hold's marks are reported beside it, and dropping the kept-marked runs changes no pass or
-  fail.
+  these readings only. The Mac was in the administrator's use during the day's holds (the method
+  above): every hold's marks are reported beside it, and dropping the kept-marked runs changes no
+  pass or fail.
 - **Root causes**: the single-attempt contention and the oversubscribed count-up are read, not
   examined (D75).
 
 ## The count-up's salt on the release machine (ADR-032 D.4, D105, WS-R1P.7)
 
-The owner, 2026-11-14 (D105), on WS-P9.1's question 5: "Re 1: my understanding of the reading is
-that the scrap heap does not match "real heaps" to pick up 15 threads. This is, however, still an
-observation of this particular machine and should not be over-generalized and "a floor of 8" would
-likely be a bad idea on another Apple silicon model. My suggestion is to scatter in a significant
-number of very small objects as "salt" and have a look if that works for Linux and Windows as
-well." No floor or cap is set; the knee's rule (`KNEE_GAIN`) and the observer's factor are
-unchanged. This section (slice WS-R1P.7) reads the salt on the release machine; the share shipped is
-the integrator's to decide until slice WS-P9.2 reads the x86-64 machines, the owner's after both.
+The administrator, 2026-11-14 (D105), on WS-P9.1's question 5: "Re 1: my understanding of the
+reading is that the scrap heap does not match "real heaps" to pick up 15 threads. This is, however,
+still an observation of this particular machine and should not be over-generalized and "a floor of
+8" would likely be a bad idea on another Apple silicon model. My suggestion is to scatter in a
+significant number of very small objects as "salt" and have a look if that works for Linux and
+Windows as well." No floor or cap is set; the knee's rule (`KNEE_GAIN`) and the observer's factor
+are unchanged. This section (slice WS-R1P.7) reads the salt on the release machine; the share
+shipped is the integrator's to decide until slice WS-P9.2 reads the x86-64 machines, the
+administrator's after both.
 
 **The salt as built** (0d82c022; ADR-032 D.4's amendment of 2026-11-14): very small pointer objects
 of 0 to 3 slots (`count_up::SALT_MAX_SLOTS`, uniform: two to five words with the header; their
@@ -33598,11 +33622,11 @@ On this machine and these samples:
 two make the choice of eight more certain, the one that chooses 15 more often does so in a third of
 the starts at 7 ms a start, and none changes what rung 10 or rung 11 read once a count is chosen.
 The integrator sets the interim share until WS-P9.2 reads the Linux and Windows machines with the
-same knob and shares (D105: "have a look if that works for Linux and Windows as well"); the owner
-decides after both.
+same knob and shares (D105: "have a look if that works for Linux and Windows as well"); the
+administrator decides after both.
 
-**What WS-P9.2 must read on x86-64** (the owner's Linux and Windows machines): the same four shares
-with the knob build of this slice's commit (a `git archive`; the features `count-up-salt` of
+**What WS-P9.2 must read on x86-64** (the administrator's Linux and Windows machines): the same four
+shares with the knob build of this slice's commit (a `git archive`; the features `count-up-salt` of
 `manytalk`, `gc-log` beside it for the log runs, and of `mt-conformance` for the bench's own
 count-up), the `prelude` row (the knee's distribution, V₀, the count-up's time and the graph's
 building at each share), rung 10's heaps at each share beside that machine's grid best (its own
@@ -33619,22 +33643,22 @@ that the observer's flag stays silent at every share.
 
 It does not say:
 
-- **Anything of the x86-64 machines**: WS-P9.2's, on the owner's Linux and Windows machines.
+- **Anything of the x86-64 machines**: WS-P9.2's, on the administrator's Linux and Windows machines.
 - **Why the knee stops at eight here**: the steps' flat tail from eight to 15 on a copy of about a
   millisecond is an observation, not a root cause (D75).
 - **Anything of salt with references, or of other mixes or knee copy sizes**: none was built or
   read.
 - **A verdict**: the share shipped is the integrator's to set from these readings until WS-P9.2,
-  the owner's after it; no floor, cap or change to the knee's rule is proposed (D105).
+  the administrator's after it; no floor, cap or change to the knee's rule is proposed (D105).
 
 ## The knee copy's length, references and nil on the release machine (ADR-032 D.4, WS-R1P.8)
 
 Slice WS-R1P.7 found that no salt share moves the knee (the section above): on rung 10's heaps 15
 copy threads copy 1.24 to 1.46 times faster than eight, but on the count-up's knee copy of about
 20 MiB, 1.1 to 1.5 ms at eight threads, 15 are no faster than eight at any share. Nothing shipped
-changes here; the owner decides afterwards (D97's budget is 100 ms a start, and the memory a start
-touches matters). The knee's rule (`KNEE_GAIN`), the budget, the salt (0, the graph as built) and
-`beyond_cache_words` are those of main 4c1fbd13. **Three hypotheses, stated before any reading**
+changes here; the administrator decides afterwards (D97's budget is 100 ms a start, and the memory a
+start touches matters). The knee's rule (`KNEE_GAIN`), the budget, the salt (0, the graph as built)
+and `beyond_cache_words` are those of main 4c1fbd13. **Three hypotheses, stated before any reading**
 (labelled so; each read on the same steps, and each given a verdict after the readings):
 
 - **(i) Length** (the integrator's brief): the knee copy is too short, and a cost fixed per copy —
@@ -33931,12 +33955,12 @@ On this machine and these samples:
 - **Rung 11 was not read** (H2 and H3 skipped): no variant is a candidate to ship.
 
 **Nothing is proposed**: no length, stride or `nil` meets question 5 here, and the knee's copy,
-mix and rule stay as built. The owner decides; WS-P9.2 reads the same variants on the x86-64
+mix and rule stay as built. The administrator decides; WS-P9.2 reads the same variants on the x86-64
 machines.
 
-**What WS-P9.2 must read on x86-64** (the owner's Linux and Windows machines): the measuring build
-of this slice's commit from a `git archive` — `manytalk` with `--features count-up-knobs` and its
-twin with `--features gc-log,count-up-knobs`, `gc_costs` with `--features count-up-knobs` (the
+**What WS-P9.2 must read on x86-64** (the administrator's Linux and Windows machines): the measuring
+build of this slice's commit from a `git archive` — `manytalk` with `--features count-up-knobs` and
+its twin with `--features gc-log,count-up-knobs`, `gc_costs` with `--features count-up-knobs` (the
 feature was `count-up-salt` at WS-R1P.7's 0d82c022) —, the same ten variants with `--knobs`, the
 `prelude` row (the knee, why it ended — `#budget` likely: the copy as built is 40 MiB beyond a 32
 MiB L3 slice and the count-up took about 33 to 45 ms there, so 2× nears the budget and 4× and 8×
@@ -33963,19 +33987,19 @@ It does not say:
 - **Anything of other mixes**: the salt with references, objects of rung 10's size, or a graph of
   rung 10's shape were not built.
 - **A verdict on D.4's rule**: no length, stride, `nil`, floor, cap or change to the knee's rule is
-  proposed; the owner decides.
+  proposed; the administrator decides.
 
 ## More threads tried on real collections on the release machine (ADR-032 D.5, D108, WS-R1P.9)
 
-The owner, 2026-11-14 (D108): "Please try more threads on real collections as you suggest as a
-last check. Then we leave it as it is and refer to  --gc-threads." After the salt (WS-R1P.7) and
+The administrator, 2026-11-14 (D108): "Please try more threads on real collections as you suggest as
+a last check. Then we leave it as it is and refer to  --gc-threads." After the salt (WS-R1P.7) and
 the knee copy's length, references and `nil` (WS-R1P.8) left the count-up's knee at eight on this
 machine, where rung 10's heaps copy 1.24 to 1.46 times faster at 15, this section reads a probe on
 the real heap: the full collections the observer compares try the count-up's next step and keep it
 where it copies at least `KNEE_GAIN` faster per live word. It is built in the measuring build alone
 (`count-up-knobs` under `MANYTALK_GC_PROBE=1`, `count_up::GcProbe`; ADR-032 D.5's paragraph
 "measuring build only, D108"); nothing shipped changes, and whether a probe that passes ships is
-the owner's.
+the administrator's.
 
 **The probe as built, fixed before any reading** (the integrator's approval of 2026-11-14, with
 one addition before the first hold):
@@ -34214,11 +34238,11 @@ Rung 11's heaps stay below 64 MiB, so the observer compares none of their collec
 and the probe, which considers only those, cannot fire. Hold H2 read it directly: **660
 collections per condition in its `gc-log` runs, 0 observed, 0 probes, 0 passed**, the offered
 threads following each start's knee as with the probe off. **The numbers below are disturbed**:
-the Mac was in the owner's use, H2 kept 37 of its 75 timed runs marked (42 repeated; readings 2.7
-to 40.4 %), more than the third WS-P8.2's repeat rule allows, and its repeat H2r and hold H3 (F)
-were **skipped on the integrator's word** (2026-11-14): a timed reading of F or a cleaner S would
-only measure the noise between two runs of the same collector. **F is not read under the probe**,
-for that reason. Every program passes both numbers under both conditions.
+the Mac was in the administrator's use, H2 kept 37 of its 75 timed runs marked (42 repeated;
+readings 2.7 to 40.4 %), more than the third WS-P8.2's repeat rule allows, and its repeat H2r and
+hold H3 (F) were **skipped on the integrator's word** (2026-11-14): a timed reading of F or a
+cleaner S would only measure the noise between two runs of the same collector. **F is not read under
+the probe**, for that reason. Every program passes both numbers under both conditions.
 
 **The one known failure** (accepted by the integrator as documented): under `MANYTALK_GC_PROBE=1`
 the suite S reads 1 727 passed and 1 failed in every start, the failure
@@ -34246,8 +34270,8 @@ unchanged, and check.sh, which runs the shipped build, stays green.
 
 ### What WS-P9.2 must read on x86-64
 
-The owner's Linux and Windows machines (Sunday 2026-11-15): the measuring build of cc99a530 from
-a `git archive` — `manytalk` with `--features count-up-knobs`, its twin with `--features
+The administrator's Linux and Windows machines (Sunday 2026-11-15): the measuring build of cc99a530
+from a `git archive` — `manytalk` with `--features count-up-knobs`, its twin with `--features
 gc-log,count-up-knobs`, `gc_costs` with `--features count-up-knobs` —; nothing in the probe is
 platform-specific, and its Windows arms are linted by check.sh (`--all-features` for both Windows
 targets). The same grid as H1 with the machine's counts: `--grid g10 --conds
@@ -34290,17 +34314,17 @@ It does not say:
 - **Why the loop's first collection copies faster than its next ones**: an observation, not
   root-caused (D75); the survivors' layout is the likely reason (the setup's compact copy against
   the churn's scattered replacements).
-- **A verdict**: whether a probe ships, and on which rule, is the owner's (D108).
+- **A verdict**: whether a probe ships, and on which rule, is the administrator's (D108).
 
-## The collector's build on the owner's Windows machine (ADR-032 G.1, ADR-033 E.5, WS-P9.2)
+## The collector's build on the administrator's Windows machine (ADR-032 G.1, ADR-033 E.5, WS-P9.2)
 
-The owner, 2026-11-14 18:22: "The Windows machine is now available ahead of time and yours." This
-section (slice WS-P9.2, Part B; ADR-032 H) reads on the owner's Windows machine what WS-P9.1 read on
-the release machine, with the machine's own counts, and the rows WS-P9.1, WS-R1P.6, WS-R1P.7,
-WS-R1P.8 and WS-R1P.9 left for x86-64. It reads; it proposes no floor, cap, default or tolerance
-(D95, D108): those are the owner's. The probe of D108 is not shipped (the owner's decision D109,
-2026-11-14 18:30, during these holds); its readings below are data for the release's reference to
-`--gc-threads` for large heaps.
+The administrator, 2026-11-14 18:22: "The Windows machine is now available ahead of time and yours."
+This section (slice WS-P9.2, Part B; ADR-032 H) reads on the administrator's Windows machine what
+WS-P9.1 read on the release machine, with the machine's own counts, and the rows WS-P9.1, WS-R1P.6,
+WS-R1P.7, WS-R1P.8 and WS-R1P.9 left for x86-64. It reads; it proposes no floor, cap, default or
+tolerance (D95, D108): those are the administrator's. The probe of D108 is not shipped (the
+administrator's decision D109, 2026-11-14 18:30, during these holds); its readings below are data
+for the release's reference to `--gc-threads` for large heaps.
 
 **The machine**: Windows 11 Pro on x86-64, an AMD Ryzen Threadripper PRO 9985WX, 64 cores and 128
 logical processors in two processor groups of 64, 255 GiB of memory; the standard installation (D55:
@@ -34333,19 +34357,19 @@ WS-P9.1's (G.1 with its addition, question 14) and the tables Part A's generalis
 | `@off`, `@probe` (D108) | the measuring build | `default` and `par` with `MANYTALK_GC_PROBE` unset and `1`, beside the grid at 8, 16, 32 and 63 under both executors, all on the measuring build |
 
 **Method.** The integrator's plan for Part B (Part A's `sunday-plan`, approved 2026-11-14 with the
-integrator's rulings 1 to 3, moved to Saturday evening when the owner gave the machine, H12 split in
-two with the integrator's approval): fourteen holds, H1 to H12 and H12b back to back and H13 after
-them, unattended, each through Part A's hold driver under the work directory's lock, started through
-WMI (`Win32_Process.Create`) of the slice's own processes only, no elevation and nothing persistent.
-Each hold started after 60 s of readings below **1 %** total CPU over every processor group (D55)
-and a floor of ten readings whose median stays below it, with ProBalance's `OocOn=false` read first
-(before H1 by hand: the driver read Process Lasso's file, which is UTF-16, as absent until the slice
-fixed it for H2); every round of rung 10 over its conditions and every timed run of rung 11
-bracketed by CPU readings and repeated once when read at 1 % or more (`--mark-at 1`); the `gc-log`
-runs follow the timed runs, unbracketed. Five timed runs a cell (three for F under the reference
-executor) and three `gc-log` runs. The grid's best count B is read after H1 (Part A's `best.py`: the
-grid's best at the largest heap), and the later holds take `ref-B` and `par-B` from it. No process
-of the owner's was touched.
+integrator's rulings 1 to 3, moved to Saturday evening when the administrator gave the machine, H12
+split in two with the integrator's approval): fourteen holds, H1 to H12 and H12b back to back and
+H13 after them, unattended, each through Part A's hold driver under the work directory's lock,
+started through WMI (`Win32_Process.Create`) of the slice's own processes only, no elevation and
+nothing persistent. Each hold started after 60 s of readings below **1 %** total CPU over every
+processor group (D55) and a floor of ten readings whose median stays below it, with ProBalance's
+`OocOn=false` read first (before H1 by hand: the driver read Process Lasso's file, which is UTF-16,
+as absent until the slice fixed it for H2); every round of rung 10 over its conditions and every
+timed run of rung 11 bracketed by CPU readings and repeated once when read at 1 % or more
+(`--mark-at 1`); the `gc-log` runs follow the timed runs, unbracketed. Five timed runs a cell (three
+for F under the reference executor) and three `gc-log` runs. The grid's best count B is read after
+H1 (Part A's `best.py`: the grid's best at the largest heap), and the later holds take `ref-B` and
+`par-B` from it. No process of the administrator's was touched.
 
 | hold | what | ran (lock held) | its quiet start waited | rounds or timed runs: repeated / kept marked (the bench's own count) | readings |
 |---|---|---|---:|---|---|
@@ -34754,16 +34778,16 @@ variant passes both numbers. No variant reaches the grid's best (63 threads: 18.
 
 ### WS-R1P.9's probe, off and on (D108; not shipped, D109)
 
-The owner decided D109 during these holds: the probe is not shipped and stays in the measuring
-build; the release's documents refer to `--gc-threads` for large heaps. These readings are data for
-that reference. From hold H12b (2026-11-14 23:07:03 to 23:38:12; fifteen rounds, none repeated,
-readings 0.5 to 0.7 %): rung 10's three heaps under the build's default and at 63 workers with the
-count-up, the probe off and on (`@off`, `@probe`: `MANYTALK_GC_PROBE` unset and `1`), beside the
-fixed counts 8, 16, 32 and 63 under both executors in the same rounds, every condition on the
-measuring build (the integrator's approval of the hold, so that each keep's truth stands beside it).
-On this machine the count-up's steps are 2, 4, 8, 16, 32 and 63, so a session may probe up to three
-times from a knee of 8, one collection each; every probe start read 0 collections passed for an open
-attempt.
+The administrator decided D109 during these holds: the probe is not shipped and stays in the
+measuring build; the release's documents refer to `--gc-threads` for large heaps. These readings are
+data for that reference. From hold H12b (2026-11-14 23:07:03 to 23:38:12; fifteen rounds, none
+repeated, readings 0.5 to 0.7 %): rung 10's three heaps under the build's default and at 63 workers
+with the count-up, the probe off and on (`@off`, `@probe`: `MANYTALK_GC_PROBE` unset and `1`),
+beside the fixed counts 8, 16, 32 and 63 under both executors in the same rounds, every condition on
+the measuring build (the integrator's approval of the hold, so that each keep's truth stands beside
+it). On this machine the count-up's steps are 2, 4, 8, 16, 32 and 63, so a session may probe up to
+three times from a knee of 8, one collection each; every probe start read 0 collections passed for
+an open attempt.
 
 | heap | condition | loop collections | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, not counted: median (most) | threads (loop collections) | knees of the starts |
 |---|---|---:|---|---|---|---|---|---|---|---|
@@ -35122,9 +35146,9 @@ within 0.4 MiB.
 
 ### What this does and does not say
 
-It says, for the build of 5203bcd9 on the owner's Windows machine and these samples only: which
-counted samples pass D92's numbers at the build's default, at 63 workers with the count-up and at
-each count of the grid; that the count-up's choice lies outside 10 % of the grid's best on every
+It says, for the build of 5203bcd9 on the administrator's Windows machine and these samples only:
+which counted samples pass D92's numbers at the build's default, at 63 workers with the count-up and
+at each count of the grid; that the count-up's choice lies outside 10 % of the grid's best on every
 rung 10 heap and on four of rung 11's eight programs; the largest live heap copied under 50 ms at
 the count-up's knee and at 63 threads, and R; what the salts, the knee copy's variants and the probe
 choose and cost here, and what rung 10 reads under those that choose 16; the observer's readings
@@ -35133,10 +35157,11 @@ single-attempt graph, idle servers and the footprint before the load.
 
 It does not say:
 
-- **Anything of the owner's Linux machine**, which reads the same plan in its own section, or of the
-  release machine beyond WS-P9.1's, WS-R1P.7's to WS-R1P.9's sections.
+- **Anything of the administrator's Linux machine**, which reads the same plan in its own section,
+  or of the release machine beyond WS-P9.1's, WS-R1P.7's to WS-R1P.9's sections.
 - **A floor, cap, default or tolerance**, nor whether a salt, a knee copy variant or the probe
-  should ship: those are the owner's (D95, D108); D109 kept the probe in the measuring build.
+  should ship: those are the administrator's (D95, D108); D109 kept the probe in the measuring
+  build.
 - **Why** the count-up's knee stays at 8 or 16 where 63 threads copy rung 10's heaps fastest, why
   the growth's collections copy slower per word than the steady state's and lose from more threads,
   slower still under `--gc-threads`, why the single-attempt graph pauses longest at 4 and 8 threads,
@@ -35144,30 +35169,31 @@ It does not say:
   the second group: observations, not root-caused (D75).
 - **That the proxy is B.4's change**: `parw<k>-k` changes the workers and with them the heap rule's
   points; no worker blocking was built.
-- **A Windows release check**: these are measurements in the owner's window (D55's 1 %, ProBalance
-  off), not the release gate, which is WS-H's.
+- **A Windows release check**: these are measurements in the administrator's window (D55's 1 %,
+  ProBalance off), not the release gate, which is WS-H's.
 
-## The collector's build on the owner's Linux machine (ADR-032 G.1, ADR-033 E.5, WS-P9.2)
+## The collector's build on the administrator's Linux machine (ADR-032 G.1, ADR-033 E.5, WS-P9.2)
 
-The owner, 2026-11-14: "Sunday for quite Linux and Windows machines is fine." This section (slice
-WS-P9.2, Part B; ADR-032 H) reads on the owner's Linux machine what the Windows section above read
-on the owner's Windows machine, by the same plan, the same holds and the same tables, so that their
-rows compare: what WS-P9.1 read on the release machine, with the machine's own counts, and the rows
-WS-P9.1, WS-R1P.6, WS-R1P.7, WS-R1P.8 and WS-R1P.9 left for x86-64. It reads; it proposes no floor,
-cap, default or tolerance (D95, D108): those are the owner's. The probe of D108 is not shipped (the
-owner's decision D109, 2026-11-14: "I follow your recommendation regading the probe question."); its
-readings below are data for the release's reference to `--gc-threads` for large heaps. Where a row
-differs from the Windows machine's, it says so beside it.
+The administrator, 2026-11-14: "Sunday for quite Linux and Windows machines is fine." This section
+(slice WS-P9.2, Part B; ADR-032 H) reads on the administrator's Linux machine what the Windows
+section above read on the administrator's Windows machine, by the same plan, the same holds and the
+same tables, so that their rows compare: what WS-P9.1 read on the release machine, with the
+machine's own counts, and the rows WS-P9.1, WS-R1P.6, WS-R1P.7, WS-R1P.8 and WS-R1P.9 left for
+x86-64. It reads; it proposes no floor, cap, default or tolerance (D95, D108): those are the
+administrator's. The probe of D108 is not shipped (the administrator's decision D109, 2026-11-14: "I
+follow your recommendation regading the probe question."); its readings below are data for the
+release's reference to `--gc-threads` for large heaps. Where a row differs from the Windows
+machine's, it says so beside it.
 
 **The machine**: Ubuntu 26.04.1 LTS, kernel 7.0, bare metal, the Windows machine's processor (an AMD
 Ryzen Threadripper PRO 9985WX, 64 cores and 128 logical processors, cpu N and N + 64 one core's two
 threads, eight L3 slices of 32 MB each shared by 8 cores), **one processor group and one NUMA
 node**, 876 GB of memory on 7 of its 8 channels (DDR5 at 6 400 MT/s); `amd-pstate-epp`, governor
 `powersave`, EPP `balance_performance`, boost on, transparent huge pages `madvise`, clocksource
-`tsc`: the machine as the owner keeps it (D55: no configuration experiment), read, not changed.
-`manytalk`'s default workers there are **127** (`available_parallelism` answers all 128 processors,
-less one), against the Windows machine's 63 (one group's 64); the count-up's cap is 63 (the cores
-less one, D.6), its steps 2, 4, 8, 16, 32 and 63, as on Windows.
+`tsc`: the machine as the administrator keeps it (D55: no configuration experiment), read, not
+changed. `manytalk`'s default workers there are **127** (`available_parallelism` answers all 128
+processors, less one), against the Windows machine's 63 (one group's 64); the count-up's cap is 63
+(the cores less one, D.6), its steps 2, 4, 8, 16, 32 and 63, as on Windows.
 
 **The measured commit C** is main 5203bcd9, the Windows section's: the collector WS-P9.1 read on the
 release machine with WS-R1P.6's order around the leader on Windows (D98; Linux's order is
@@ -35199,17 +35225,18 @@ rulings 1 to 3), with the Windows half's two approved departures for comparabili
 the seats and the probe; H13 by its rule, the variant as built its control): thirteen holds, H1 to
 H12 and H12b back to back, unattended (`setsid nohup timeout`, its pid recorded, the slice's own
 processes only), each through Part A's hold driver under the work directory's lock. The chain was
-started at 00:44 with a not-before gate of 08:00:00, the owner's quiet day; at 01:12 the owner wrote
-"The linux machine is now silent." and the integrator lifted the gate: the waiting chain was stopped
-at its gate by its stop file (no hold begun, no lock taken) and started again without it at 01:13.
-Each hold started after 60 s of readings below **1 %** total CPU (two `/proc/stat` samples 2 s
-apart, D55) and a floor of ten readings whose median stays below it; every round of rung 10 over its
-conditions and every timed run of rung 11 bracketed by CPU readings and repeated once when read at
-1 % or more (`--mark-at 1`); the `gc-log` runs follow the timed runs, unbracketed. Five timed runs a
-cell (three for F under the reference executor) and three `gc-log` runs. The grid's best count B is
-read after H1 (Part A's `best.py`: the grid's best at the largest heap), and the later holds take
-`ref-B` and `par-B` from it: **B = 63**, as on Windows. **H13 did not run, by its rule** (below). No
-process of the owner's was touched, no setting changed, nothing written outside the work directory.
+started at 00:44 with a not-before gate of 08:00:00, the administrator's quiet day; at 01:12 the
+administrator wrote "The linux machine is now silent." and the integrator lifted the gate: the
+waiting chain was stopped at its gate by its stop file (no hold begun, no lock taken) and started
+again without it at 01:13. Each hold started after 60 s of readings below **1 %** total CPU (two
+`/proc/stat` samples 2 s apart, D55) and a floor of ten readings whose median stays below it; every
+round of rung 10 over its conditions and every timed run of rung 11 bracketed by CPU readings and
+repeated once when read at 1 % or more (`--mark-at 1`); the `gc-log` runs follow the timed runs,
+unbracketed. Five timed runs a cell (three for F under the reference executor) and three `gc-log`
+runs. The grid's best count B is read after H1 (Part A's `best.py`: the grid's best at the largest
+heap), and the later holds take `ref-B` and `par-B` from it: **B = 63**, as on Windows. **H13 did
+not run, by its rule** (below). No process of the administrator's was touched, no setting changed,
+nothing written outside the work directory.
 
 | hold | what | ran (lock held) | its quiet start waited | rounds or timed runs: repeated / kept marked (the bench's own count) | readings |
 |---|---|---|---:|---|---|
@@ -35229,9 +35256,9 @@ process of the owner's was touched, no setting changed, nothing written outside 
 
 Every quiet start took the driver's least, 63 s (61 s of readings below 1 %); the floors' medians
 read 0.01 to 0.02 %, the driver's readings 0.00 to 0.14 % and the bench's brackets 0.0 to 0.1 %
-throughout: the machine was as silent as the owner wrote. H1 ran 10 % over its projection (36.9 of
-33.5 min), within the plan's 25 %, so the later holds kept their split; every later hold ran under
-its projection. The day is 2026-11-15 throughout.
+throughout: the machine was as silent as the administrator wrote. H1 ran 10 % over its projection
+(36.9 of 33.5 min), within the plan's 25 %, so the later holds kept their split; every later hold
+ran under its projection. The day is 2026-11-15 throughout.
 
 **The binaries**, each from a `git archive` of its commit on the machine, in a target directory of
 its own, `--locked`, rustc 1.99.1 (`x86_64-unknown-linux-gnu`), SHA-256:
@@ -35610,17 +35637,17 @@ read from H1's own starts above (32 passes, 8 fails), not from an H13.
 
 ### WS-R1P.9's probe, off and on (D108; not shipped, D109)
 
-The owner decided D109 before these holds: the probe is not shipped and stays in the measuring
-build; the release's documents refer to `--gc-threads` for large heaps. These readings are data for
-that reference. From hold H12b (06:02:30 to 06:38:37; fifteen rounds, none repeated, readings
-0.0 %): rung 10's three heaps under the build's default and at 127 workers with the count-up, the
-probe off and on (`@off`, `@probe`: `MANYTALK_GC_PROBE` unset and `1`), beside the fixed counts 8,
-16, 32 and 63 under both executors in the same rounds, every condition on the measuring build (the
-Windows half's approved form, so that each keep's truth stands beside it). The count-up's steps are
-2, 4, 8, 16, 32 and 63, so a session may probe up to three times from a knee of 8, one collection
-each; every probe start read 0 collections passed for an open attempt. The measuring build's
-count-up chose 16 in 37, 32 in 32 and 8 in 27 of the hold's 96 counting starts, more 16 than the
-shipped build in H1.
+The administrator decided D109 before these holds: the probe is not shipped and stays in the
+measuring build; the release's documents refer to `--gc-threads` for large heaps. These readings are
+data for that reference. From hold H12b (06:02:30 to 06:38:37; fifteen rounds, none repeated,
+readings 0.0 %): rung 10's three heaps under the build's default and at 127 workers with the
+count-up, the probe off and on (`@off`, `@probe`: `MANYTALK_GC_PROBE` unset and `1`), beside the
+fixed counts 8, 16, 32 and 63 under both executors in the same rounds, every condition on the
+measuring build (the Windows half's approved form, so that each keep's truth stands beside it). The
+count-up's steps are 2, 4, 8, 16, 32 and 63, so a session may probe up to three times from a knee of
+8, one collection each; every probe start read 0 collections passed for an open attempt. The
+measuring build's count-up chose 16 in 37, 32 in 32 and 8 in 27 of the hold's 96 counting starts,
+more 16 than the shipped build in H1.
 
 | heap | condition | loop collections | the pause number, ms: most / median of the runs' maxima (from) | 50 ms | time in pauses / elapsed, ms | share (the runs' range) | 5 % | setup, not counted: median (most) | threads (loop collections) | knees of the starts |
 |---|---|---:|---|---|---|---|---|---|---|---|
@@ -35991,21 +36018,22 @@ claim holds on this machine at its largest pool.
 
 ### What this does and does not say
 
-It says, for the build of 5203bcd9 on the owner's Linux machine and these samples only: which
-counted samples pass D92's numbers at the build's default, at 127 workers with the count-up and at
-each count of the grid; that the count-up's choice lies outside 10 % of the grid's best on every
-rung 10 heap at 127 workers and on four of rung 11's eight programs, start by start mostly within it
-where a start chose 32 and outside where it chose 8; the largest live heap copied under 50 ms at
-each knee and at 63 threads, and R; what the salts, the knee copy's variants and the probe choose
-and cost here; the observer's readings against its factor; B.3/B.4's proxy; D.3's residual; the
-single-attempt graph, idle servers and the footprint before the load.
+It says, for the build of 5203bcd9 on the administrator's Linux machine and these samples only:
+which counted samples pass D92's numbers at the build's default, at 127 workers with the count-up
+and at each count of the grid; that the count-up's choice lies outside 10 % of the grid's best on
+every rung 10 heap at 127 workers and on four of rung 11's eight programs, start by start mostly
+within it where a start chose 32 and outside where it chose 8; the largest live heap copied under 50
+ms at each knee and at 63 threads, and R; what the salts, the knee copy's variants and the probe
+choose and cost here; the observer's readings against its factor; B.3/B.4's proxy; D.3's residual;
+the single-attempt graph, idle servers and the footprint before the load.
 
 It does not say:
 
 - **Anything of the Windows machine or the release machine** beyond their sections; where a row here
   differs from Windows the text says so, and nothing more is compared.
 - **A floor, cap, default or tolerance**, nor whether a salt, a knee copy variant or the probe
-  should ship: those are the owner's (D95, D108); D109 kept the probe in the measuring build.
+  should ship: those are the administrator's (D95, D108); D109 kept the probe in the measuring
+  build.
 - **Why** the knee here is 32 or 8 start by start (16 in the `prelude` row and the measuring build's
   starts), why this machine's rung 10 pauses are 1.7 to 2.5 times the Windows machine's at the same
   count, why waiting workers cost up to 46 % here against 13 % there, why a leader held on one
@@ -36016,8 +36044,8 @@ It does not say:
   points; no worker blocking was built.
 - **What H13 would have read**: it did not run, by its rule; the 1 GiB churn by the knee comes from
   H1's starts.
-- **A Linux release check**: these are measurements in the owner's window (D55's 1 %), not the
-  release gate, which is WS-H's.
+- **A Linux release check**: these are measurements in the administrator's window (D55's 1 %), not
+  the release gate, which is WS-H's.
 
 ## ManyTalk 0.4: the §34.4 baseline, its first run (d8c09b63)
 
@@ -36025,26 +36053,26 @@ The first run of 0.4.0's baseline, on d8c09b63, kept as it was measured (2026-11
 `manytalk` binary of it is byte for byte the release candidate 2db0c934's; the kernel images
 differ by two corpus tests (WS-K17, WS-K18). The candidate's section, "ManyTalk 0.4: the §34.4
 baseline (release candidate 2db0c934)" below, is the one `tools/baseline_check.py` reads (the
-owner's decision D110), with this run beside it.
+administrator's decision D110), with this run beside it.
 
-ADR-032 H's WS-H, slice WS-P9.3 (the release of the parallel copy, 0.4.0; the owner, 2026-11-15
-10:04: "Please go on with WS-H."): the baseline re-taken on 0.4.0's release candidate — every §34.4
-category of ADR-021 E.1 as WS-P6.3 measured 0.3.0's candidate, the three D38 checks among them (D46:
-the owner's target row at least 5× cold) — over two code layouts (ADR-021 E.2 and E.3 as ADR-026 C.1
-and C.2 amend them): **L0**, the candidate as Cargo builds it, the bytes that ship, and **L1**, the
-same commit with `-C metadata=placement-1`, the release machine's seed. Every number is written `L0
-(L1)`. The criteria bind L0; the checks table's `reshuffle` column, L1's number, is reported and
-never checked (the owner's decision D62, question 3), as the `warm` column is (D40, question 4).
-0.3.0's numbers stand beside every category, `L0 (L1)` as well: WS-P6.3's section on 0.3.0's
-candidate (9cf29e97) above, read from its holds' records by the same code. **They are another layout
-of other code**: the version's bump re-lays out this machine's one-unit build (ADR-027's finding
-P5.5-1), the collector's slices changed the heap (ADR-032: the parallel copy in the same stop, the
-count-up at every start, the heap rule and its ceiling) and WS-R1P.5 the interpreter's materialised
-frames, and every row that moves beyond 0.3.0's range is named ("Rows beyond 0.3.0's range"), never
-explained away (D75: no per-row digging). This is the section `tools/baseline_check.py` reads from
-now on. The flag's rows the release states are in the section after this one, "ManyTalk 0.4:
-restricted's and broad's idle rows on the release candidate", whose heading does not name the
-baseline.
+ADR-032 H's WS-H, slice WS-P9.3 (the release of the parallel copy, 0.4.0; the administrator,
+2026-11-15 10:04: "Please go on with WS-H."): the baseline re-taken on 0.4.0's release candidate —
+every §34.4 category of ADR-021 E.1 as WS-P6.3 measured 0.3.0's candidate, the three D38 checks
+among them (D46: the administrator's target row at least 5× cold) — over two code layouts (ADR-021
+E.2 and E.3 as ADR-026 C.1 and C.2 amend them): **L0**, the candidate as Cargo builds it, the bytes
+that ship, and **L1**, the same commit with `-C metadata=placement-1`, the release machine's seed.
+Every number is written `L0 (L1)`. The criteria bind L0; the checks table's `reshuffle` column, L1's
+number, is reported and never checked (the administrator's decision D62, question 3), as the `warm`
+column is (D40, question 4). 0.3.0's numbers stand beside every category, `L0 (L1)` as well:
+WS-P6.3's section on 0.3.0's candidate (9cf29e97) above, read from its holds' records by the same
+code. **They are another layout of other code**: the version's bump re-lays out this machine's
+one-unit build (ADR-027's finding P5.5-1), the collector's slices changed the heap (ADR-032: the
+parallel copy in the same stop, the count-up at every start, the heap rule and its ceiling) and
+WS-R1P.5 the interpreter's materialised frames, and every row that moves beyond 0.3.0's range is
+named ("Rows beyond 0.3.0's range"), never explained away (D75: no per-row digging). This is the
+section `tools/baseline_check.py` reads from now on. The flag's rows the release states are in the
+section after this one, "ManyTalk 0.4: restricted's and broad's idle rows on the release candidate",
+whose heading does not name the baseline.
 
 **Commit:** `d8c09b63` (main: the version 0.4.0, WS-H6.1's merge, and three rustdoc fixes)
 
@@ -36139,9 +36167,9 @@ slice's scratch directory (ADR-025 E). G1 is the next section's rows.
 **The conditions** (E.6): macOS 27.2.1 (build 26B131, Darwin 27.2.0), 0.3.0's macOS 27.2 (26B123);
 `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`, 0.3.0's; the
 release profile `Cargo.toml` writes (`opt-level = 3, lto = false, codegen-units = 1, debug =
-false`), which the benches' `bench` profile inherits. Measured on 2026-11-15, the owner's session
-and the agents' sessions throughout. Each hold's start, its floor and its commands; **bold** marks 5
-% or more:
+false`), which the benches' `bench` profile inherits. Measured on 2026-11-15, the administrator's
+session and the agents' sessions throughout. Each hold's start, its floor and its commands; **bold**
+marks 5 % or more:
 
 | hold | the start | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|---|
@@ -36204,7 +36232,7 @@ parentheses; 0.3.0's in the last column, `L0 (L1)` too.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.18×** (10.17×) | at least 8× | 10.17× | 10.81× (10.78×); first 9.58× (9.81×) | 10.18× (10.17×): 896 / 88 ms (885 / 87) | 9.61× (9.94×): 884 / 92 ms (875 / 88) | 10.92× (10.70×) | 9.40× (9.62×); 10.90× (10.56×); first 10.04× (9.69×) |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.81×** (8.60×) | at least 7× | 8.60× | 9.14× (8.97×); first 8.91× (8.70×) | 8.81× (8.60×): 872 / 99 ms (869 / 101) | 8.82× (8.74×): 873 / 99 ms (857 / 98) | 9.21× (8.81×) | 8.43× (8.48×); 8.77× (8.73×); first 8.60× (8.60×) |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.52×** (5.03×); window 0: 0.92× (0.89×) | at least 5× | 5.03× | 5.98× (5.88×); first 5.64× (5.52×) | 5.55× (5.32×): 872 / 157 ms (862 / 162) | 5.52× (5.03×): 878 / 159 ms (875 / 174) | 6.01× (5.89×) | 5.35× (5.41×); window 0: 0.91× (0.91×); 5.21× (5.55×); first 5.18× (5.39×) |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.52×** (5.03×); window 0: 0.92× (0.89×) | at least 5× | 5.03× | 5.98× (5.88×); first 5.64× (5.52×) | 5.55× (5.32×): 872 / 157 ms (862 / 162) | 5.52× (5.03×): 878 / 159 ms (875 / 174) | 6.01× (5.89×) | 5.35× (5.41×); window 0: 0.91× (0.91×); 5.21× (5.55×); first 5.18× (5.39×) |
 
 **All three checks hold at both layouts**, cold and warm: 10.18× against 8×, 8.81× against
 7× and D38's row 5.52× against 5× (D46) at L0, 10.17×, 8.60× and 5.03× at L1; warm 10.81×, 9.14× and
@@ -36875,7 +36903,7 @@ which a small one is read ("What moved", item 3).
 | tx_costs | a `SharedStorage` write, its share of a commit of 1 000 (2 000 × 1 000) | added, ns: L0 (L1) | 17.20 (20.70) | 22.20 (23.70) | −6.8 % |
 | checks-warm | G.5's 10 µs bodies inside one transaction | operations 2 and 3, ms | 149.0 (151.0) | 167.0 (161.0) | −6.2 % |
 | checks-warm | G.5's 10 µs bodies inside one transaction | warm: speed-up of operations 2 and 3 | 5.98 (5.88) | 5.21 (5.55) | +5.9 % |
-| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | warm, medians of 5 | 6.01 (5.89) | 5.48 (5.57) | +5.7 % |
+| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | warm, medians of 5 | 6.01 (5.89) | 5.48 (5.57) | +5.7 % |
 | checks | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | measured | 10.18 (10.17) | 9.40 (9.62) | +5.7 % |
 | scaling, M4 | 10 µs (100 000) · 15 | speed-up | 10.18 (10.17) | 9.40 (9.62) | +5.7 % |
 | gc rate | allocating callbacks · 4 workers | elapsed, ms: L0 (L1) | 358.0 (353.0) | 379.0 (383.0) | −5.5 % |
@@ -37075,12 +37103,12 @@ gate's rerun of `family_costs --runs 3 --only scaling` reading 9.77×, 8.79×, 5
 
 Slice WS-P9.3, Part 2 of its brief: the flag's rows the release states, measured on the candidate
 itself (d8c09b63, version 0.4.0) at both layouts — `restricted`'s idle cost on the `Plain` loop
-(ADR-022 G.5 (ii), which the owner's decision D76 accepted for 0.3.0 at about 3 %) and `idle-broad`
-on the `Plain` loop (ADR-028 L.5 (ii)) — beside 0.3.0's, WS-P6.3's section "ManyTalk 0.3: the
-go/no-go rows on the release candidate (9cf29e97)" above, read again from its records by the same
-code. This section's heading does not name the baseline (ADR-022 G.1's rule), which is the section
-above. The `corpus` section and the stream defaults are not re-measured (the brief), nor G.5 (i),
-(iii), `thrash-broad` or `segment`. `level0_costs` of the candidate's L0 tree over the trees'
+(ADR-022 G.5 (ii), which the administrator's decision D76 accepted for 0.3.0 at about 3 %) and
+`idle-broad` on the `Plain` loop (ADR-028 L.5 (ii)) — beside 0.3.0's, WS-P6.3's section "ManyTalk
+0.3: the go/no-go rows on the release candidate (9cf29e97)" above, read again from its records by
+the same code. This section's heading does not name the baseline (ADR-022 G.1's rule), which is the
+section above. The `corpus` section and the stream defaults are not re-measured (the brief), nor G.5
+(i), (iii), `thrash-broad` or `segment`. `level0_costs` of the candidate's L0 tree over the trees'
 `manytalk` and images (`--build`), Hold G1 (the holds' table of the section above), medians of 5,
 the flag off, `restricted` and `broad` alternating run by run. **A departure from the brief's "both
 layouts"**, approved by the integrator (2026-11-15 11:09): G.5 (ii) runs over five placements, L0,
@@ -37113,10 +37141,10 @@ readings: median +3.29 %, +2.49 to +4.39 %), against 0.3.0's +2.72 % (+2.57 to +
 +2.86 %). **Beyond its recorded spread: no** — the two versions' per-placement ranges meet. It reads
 at their upper end, 0.57 points over 0.3.0's median, every placement at +3.14 % or more where four
 of 0.3.0's five read +3.09 % or less; named as measured, not explained away (D75). D76 accepted
-"about 3 %" for 0.3.0's release alone. By D82 (the owner, 2026-11-10: "We then defer idle cost to
-later tuning steps."; the roadmap: "the idle costs read again in the tuning after both and no longer
-a condition of the next release") this row is reported and published with 0.4.0, not a condition of
-its release.
+"about 3 %" for 0.3.0's release alone. By D82 (the administrator, 2026-11-10: "We then defer idle
+cost to later tuning steps."; the roadmap: "the idle costs read again in the tuning after both and
+no longer a condition of the next release") this row is reported and published with 0.4.0, not a
+condition of its release.
 
 The bench's own record of the section: 150 runs, 15 repeated, 13 kept marked; readings 1.2 to 22.3 %
 (0.3.0's: 150 runs, 20 repeated, 17 kept marked; readings 1.5 to 22.7 %); a run read at 5 % or more
@@ -37149,29 +37177,29 @@ marked; readings 1.8 to 25.9 %; 1280 bytes 30 runs, 2 repeated, 1 kept marked; r
 
 ## ManyTalk 0.4: the §34.4 baseline (release candidate 2db0c934)
 
-ADR-032 H's WS-H, slice WS-P9.3 (the release of the parallel copy, 0.4.0; the owner, 2026-11-15
-10:04: "Please go on with WS-H."): the baseline re-taken on 0.4.0's release candidate — every §34.4
-category of ADR-021 E.1 as WS-P6.3 measured 0.3.0's candidate, the three D38 checks among them (D46:
-the owner's target row at least 5× cold) — over two code layouts (ADR-021 E.2 and E.3 as ADR-026 C.1
-and C.2 amend them): **L0**, the candidate as Cargo builds it, the bytes that ship, and **L1**, the
-same commit with `-C metadata=placement-1`, the release machine's seed. Every number is written `L0
-(L1)`. The criteria bind L0; the checks table's `reshuffle` column, L1's number, is reported and
-never checked (the owner's decision D62, question 3), as the `warm` column is (D40, question 4).
-0.3.0's numbers stand beside every category, `L0 (L1)` as well: WS-P6.3's section on 0.3.0's
-candidate (9cf29e97) above, read from its holds' records by the same code. **They are another layout
-of other code**: the version's bump re-lays out this machine's one-unit build (ADR-027's finding
-P5.5-1), the collector's slices changed the heap (ADR-032: the parallel copy in the same stop, the
-count-up at every start, the heap rule and its ceiling) and WS-R1P.5 the interpreter's materialised
-frames, and every row that moves beyond 0.3.0's range is named ("Rows beyond 0.3.0's range"), never
-explained away (D75: no per-row digging). This is the section `tools/baseline_check.py` reads from
-now on. The flag's rows the release states are in the section after the first run, "ManyTalk 0.4:
-restricted's and broad's idle rows on the release candidate", whose heading does not name the
-baseline.
+ADR-032 H's WS-H, slice WS-P9.3 (the release of the parallel copy, 0.4.0; the administrator,
+2026-11-15 10:04: "Please go on with WS-H."): the baseline re-taken on 0.4.0's release candidate —
+every §34.4 category of ADR-021 E.1 as WS-P6.3 measured 0.3.0's candidate, the three D38 checks
+among them (D46: the administrator's target row at least 5× cold) — over two code layouts (ADR-021
+E.2 and E.3 as ADR-026 C.1 and C.2 amend them): **L0**, the candidate as Cargo builds it, the bytes
+that ship, and **L1**, the same commit with `-C metadata=placement-1`, the release machine's seed.
+Every number is written `L0 (L1)`. The criteria bind L0; the checks table's `reshuffle` column, L1's
+number, is reported and never checked (the administrator's decision D62, question 3), as the `warm`
+column is (D40, question 4). 0.3.0's numbers stand beside every category, `L0 (L1)` as well:
+WS-P6.3's section on 0.3.0's candidate (9cf29e97) above, read from its holds' records by the same
+code. **They are another layout of other code**: the version's bump re-lays out this machine's
+one-unit build (ADR-027's finding P5.5-1), the collector's slices changed the heap (ADR-032: the
+parallel copy in the same stop, the count-up at every start, the heap rule and its ceiling) and
+WS-R1P.5 the interpreter's materialised frames, and every row that moves beyond 0.3.0's range is
+named ("Rows beyond 0.3.0's range"), never explained away (D75: no per-row digging). This is the
+section `tools/baseline_check.py` reads from now on. The flag's rows the release states are in the
+section after the first run, "ManyTalk 0.4: restricted's and broad's idle rows on the release
+candidate", whose heading does not name the baseline.
 
 **The second run.** The section is the baseline measured again on the release candidate 2db0c934
-(the owner's decision D110, 2026-11-16: "Re-measure (Recommended)"), with the plan, the commands and
-the holds of the first run on d8c09b63. Since d8c09b63 main gained two slices' fixes of corpus tests
-that run only under the flag — WS-K17's busy-writer test and WS-K18's thrash test
+(the administrator's decision D110, 2026-11-16: "Re-measure (Recommended)"), with the plan, the
+commands and the holds of the first run on d8c09b63. Since d8c09b63 main gained two slices' fixes of
+corpus tests that run only under the flag — WS-K17's busy-writer test and WS-K18's thrash test
 (`Level0ProgressTest`, `Level0Fixture`) —, tool tests' fixes and documents. The release gate on
 ae519580 (WS-K17's fix alone) failed its step 5 on `tools/baseline_check.py`'s rule (one file
 changed under `corpus/` since d8c09b63: re-measure) and on its bench rerun of the third check, 4.96×
@@ -37283,8 +37311,8 @@ slice's scratch directory (ADR-025 E).
 `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`, 0.3.0's; the
 release profile `Cargo.toml` writes (`opt-level = 3, lto = false, codegen-units = 1, debug =
 false`), which the benches' `bench` profile inherits. Measured on 2026-11-16, from 04:20, the
-owner's session and the agents' sessions throughout. Each hold's start, its floor and its commands;
-**bold** marks 5 % or more:
+administrator's session and the agents' sessions throughout. Each hold's start, its floor and its
+commands; **bold** marks 5 % or more:
 
 | hold | the start | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|---|
@@ -37344,7 +37372,7 @@ parentheses; 0.3.0's in the last column, `L0 (L1)` too.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **9.66×** (9.99×) | at least 8× | 9.99× | 10.95× (10.62×); first 10.08× (9.57×) | 9.66× (9.99×): 898 / 93 ms (869 / 87) | 9.88× (9.76×): 889 / 90 ms (869 / 89) | 10.67× (10.74×) | 9.40× (9.62×); 10.90× (10.56×); first 10.04× (9.69×) |
 | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.84×** (8.63×) | at least 7× | 8.63× | 9.09× (8.93×); first 8.86× (8.66×) | 8.84× (8.63×): 875 / 99 ms (863 / 100) | 8.84× (8.73×): 875 / 99 ms (864 / 99) | 8.97× (8.95×) | 8.43× (8.48×); 8.77× (8.73×); first 8.60× (8.60×) |
-| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.27×** (4.93×); window 0: 0.90× (0.87×) | at least 5× | 4.93× | 6.01× (5.79×); first 5.55× (4.95×) | 5.53× (5.43×): 891 / 161 ms (864 / 159) | 5.27× (4.93×): 901 / 171 ms (863 / 175) | 5.94× (5.82×) | 5.35× (5.41×); window 0: 0.91× (0.91×); 5.21× (5.55×); first 5.18× (5.39×) |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.27×** (4.93×); window 0: 0.90× (0.87×) | at least 5× | 4.93× | 6.01× (5.79×); first 5.55× (4.95×) | 5.53× (5.43×): 891 / 161 ms (864 / 159) | 5.27× (4.93×): 901 / 171 ms (863 / 175) | 5.94× (5.82×) | 5.35× (5.41×); window 0: 0.91× (0.91×); 5.21× (5.55×); first 5.18× (5.39×) |
 
 **All three checks hold at both layouts**, cold and warm: 9.66× against 8×, 8.84× against 7×
 and D38's row 5.27× against 5× (D46) at L0, 9.99×, 8.63× and 4.93× at L1; warm 10.95×, 9.09× and
@@ -38049,7 +38077,7 @@ which a small one is read ("What moved", item 3).
 | classSide | a `SharedDictionary` read | ns per read beyond the loop's: L0 (L1) | 1 509.0 (1 492.0) | 1 586.0 (1 593.0) | −4.9 % |
 | horizon | the same, each callback allocating one small object (E.4 f) · 15 | operation, ms: L0 (L1) | 100.0 (99.00) | 105.0 (105.0) | −4.8 % |
 | gc rate | allocating futures · 15 workers | elapsed, ms: L0 (L1) | 473.0 (470.0) | 496.0 (502.0) | −4.6 % |
-| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | warm, medians of 5 | 5.94 (5.82) | 5.48 (5.57) | +4.5 % |
+| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | warm, medians of 5 | 5.94 (5.82) | 5.48 (5.57) | +4.5 % |
 | family_costs | a family extension, 0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads, ns | L0 (L1) | 9.80 (9.50) | 9.10 (9.10) | +4.4 % |
 | checks-warm | G.5's 10 µs bodies inside one transaction | warm: speed-up of operations 2 and 3 | 6.01 (5.79) | 5.21 (5.55) | +4.3 % |
 | futures demo | 1 ms (1 000, 1 000) · 4 workers | futures, ms | 226.0 (223.0) | 214.0 (213.0) | +4.2 % |
@@ -38101,7 +38129,7 @@ which a small one is read ("What moved", item 3).
 | recovery | 0 · 16 | elapsed, ms: L0 (L1) | 214.9 (219.6) | 210.0 (211.5) | +1.6 % |
 | family_costs | a layer's undo-logged write, its merge included / the attempt's own / a discarded layer's, ns per entry | L0 (L1) (2.) | 32.50 (31.00) | 33.00 (34.50) | −1.5 % |
 | tm_costs | an ordinary read (`plain_read`) | binding | 4.71 (5.15) | 4.64 (4.64) | +1.5 % |
-| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | measured | 5.27 (4.93) | 5.35 (5.41) | −1.5 % |
+| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | measured | 5.27 (4.93) | 5.35 (5.41) | −1.5 % |
 | gc serial | 10 µs · 1 worker | elapsed, ms | 919.0 (923.0) | 937.0 (956.0) | −1.5 % |
 | round trips | `([ i ] future) value` | 15 workers | 5.34 (5.18) | 5.48 (5.42) | −1.5 % |
 | family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) (4.) | 406.0 (406.0) | 412.0 (413.0) | −1.5 % |
@@ -38250,7 +38278,7 @@ paused 65 ms at one copy thread and 381 ms at 15. Slice WS-R1P.10 found the caus
 object placed by a compare-and-swap of its label's one shared chunk word, and fixed it with batch
 claims (ADR-032 A.4 as amended; its notes of WS-R1P.10). This section reads the build before and
 after the fix, in the same holds, at one layout (L0), and G.3's attempt rows at two (ADR-028 L.3);
-the owner's Windows machine's reading of the graph closes it.
+the administrator's Windows machine's reading of the graph closes it.
 
 **The builds**, each from a `git archive` of its commit in a target directory of its own, with its
 own bench and image:
@@ -38278,17 +38306,18 @@ each run, every run's background recorded; the benches' runs read at 5 % or more
 | H2 (no start) | heap rows, the attempts shape, G.3 | none | 5 % | none: no 60 s below 5 % in 45 minutes |
 | H2 | ten `heap` invocations (B, A, A, B, B, A, A, B, B, A), the attempts shape before and after, G.3 | 19:32:34 to 19:58:06 | 8 % (relaxed) | 13 of 13, floor 3.78 %; inside the benches 1 of 10 heap invocations, 20 of 60 attempts runs and 4 of 12 G.3 runs read at 5 % or more, marked, kept |
 
-**The owner's rule for this slice's holds** (2026-11-17): a hold starts after 60 s below 8 %, every
-run's background is recorded, and a run read at 5 % or more is marked with its reading and kept, not
-repeated (`gc_costs --tries 1`; G.3's `platform_study.py` with `--quiet-limit 8 --tries 1`). H1
-started so ("Split: relax H1 only") after two pre-waits of 45 and 7 minutes found no 60 s below 5 %
-(Spotlight's indexing, at about one core). H2 kept 5 % at first; its pre-wait found no start in 45
-minutes (18:31 to 19:16, 13 spans begun at 2.7 to 4.4 %, each broken at its next reading, 5.2 to
-9.3 %), and the owner relaxed H2's start as H1's ("Relax like H1"): after its restart the machine
-idled at 3 to 7 %, `fileproviderd` at about one core. In the kept H1 `mediaanalysisd` took about
-three cores (24 %) for the whole of the first after invocation; its numbers agree with the second
-after invocation's (read at 5.5 % or less) within 2 %. In H2 the driver read 5.1 to 10.1 % between
-runs, the `heap` bench 2.8 to 6.8 % at its section's start and end.
+**The administrator's rule for this slice's holds** (2026-11-17): a hold starts after 60 s below 8
+%, every run's background is recorded, and a run read at 5 % or more is marked with its reading and
+kept, not repeated (`gc_costs --tries 1`; G.3's `platform_study.py` with `--quiet-limit 8 --tries
+1`). H1 started so ("Split: relax H1 only") after two pre-waits of 45 and 7 minutes found no 60 s
+below 5 % (Spotlight's indexing, at about one core). H2 kept 5 % at first; its pre-wait found no
+start in 45 minutes (18:31 to 19:16, 13 spans begun at 2.7 to 4.4 %, each broken at its next
+reading, 5.2 to 9.3 %), and the administrator relaxed H2's start as H1's ("Relax like H1"): after
+its restart the machine idled at 3 to 7 %, `fileproviderd` at about one core. In the kept H1
+`mediaanalysisd` took about three cores (24 %) for the whole of the first after invocation; its
+numbers agree with the second after invocation's (read at 5.5 % or less) within 2 %. In H2 the
+driver read 5.1 to 10.1 % between runs, the `heap` bench 2.8 to 6.8 % at its section's start and
+end.
 
 **The commands** (each binary with its own bench, image and gc-log build):
 
@@ -38370,8 +38399,8 @@ H1 (1.8 %: 64.72 against 65.91 ms, in both rounds: 64.37 and 65.70, 64.74 and 66
 rows at one copy thread read 1.3 and 1.4 % longer. One thread places each object by itself as
 before; `fwd`'s machine code is not 0.4.0's even with 0.4.0's `label_target` restored (883
 normalized lines against 876, 321 of them different), since `Lane` and `Job` gained fields. After
-that one bounded look, as in D75, it is reported as measured and not hunted further (the owner's
-rule of 2026-11-08 on transient layout costs).
+that one bounded look, as in D75, it is reported as measured and not hunted further (the
+administrator's rule of 2026-11-08 on transient layout costs).
 
 **G.3: the attempts' mutator time** (H2; `tx_costs --only plain,rollback` through
 `platform_study.py`, three rounds of each build at L0 and L1; ρ₀ and ρ₁ the after build's median
@@ -38394,8 +38423,8 @@ No row reads above 1 + σ at either layout: the attempts' mutator time has not m
 a change in the copy alone. The G.3 bench binaries' SHA-256: before 4024acc2… (L0) and fdff327f…
 (L1), after 9d70ea3b… (L0) and 785e7e55… (L1).
 
-**x86-64: the owner's Windows machine** (added by the integrator, 2026-11-17 21:53 to 22:17; the
-slice's prepared job, `git archive`s of 163d7565 and 078330a2 built there with Rust 1.99.1). Two
+**x86-64: the administrator's Windows machine** (added by the integrator, 2026-11-17 21:53 to 22:17;
+the slice's prepared job, `git archive`s of 163d7565 and 078330a2 built there with Rust 1.99.1). Two
 holds under WS-P9.2's driver (ProBalance off; 60 s below 1 %, D55): H1 before then after, with the
 gc-log runs, from 21:59:17, floor 0.045 %; H2 after then before from 22:09:37, floor 0.055 %. Every
 timed run's bracket read 0.1 to 0.3 %; no run was marked or repeated, and neither hold was void.
@@ -38430,21 +38459,22 @@ both, as on the release machine.
 
 ## Zoning's counts: what young and old zones would copy and record (ADR-033 D.2, WS-Z1)
 
-The owner, 2026-11-13 (D99): "we should at least measure zoning to have a decision base and I think
-we need to do this before JIT as any decision on the GC will affect JIT." And (D102, question 15):
-"zoning in general is to measure in MiBs copied not in number of objects and that there should not
-be a threshold a priori. This needs to be decided on metrics (i.e. what percentage would be a
-break-even between both concepts." This section (slice WS-Z1) counts, in measuring builds that are
-never shipped and never timed, what ADR-033's two stages would copy and record on today's one-space
-heap, and states D.1's two break-evens per counted sample beside their measured values. It reads;
-it decides nothing and sets no threshold: whether Z3's prototypes are built is the owner's (D102).
+The administrator, 2026-11-13 (D99): "we should at least measure zoning to have a decision base and
+I think we need to do this before JIT as any decision on the GC will affect JIT." And (D102,
+question 15): "zoning in general is to measure in MiBs copied not in number of objects and that
+there should not be a threshold a priori. This needs to be decided on metrics (i.e. what percentage
+would be a break-even between both concepts." This section (slice WS-Z1) counts, in measuring builds
+that are never shipped and never timed, what ADR-033's two stages would copy and record on today's
+one-space heap, and states D.1's two break-evens per counted sample beside their measured values. It
+reads; it decides nothing and sets no threshold: whether Z3's prototypes are built is the
+administrator's (D102).
 
 **Status, recorded here before any count of this section was read** (ADR-031 L.2; ADR-033 D.1,
 question 4 as decided): **counted, D92's samples**: rung 11's eight programs (S, T1 to T5, F, F1)
 and rung 10's churn over 128 MiB, 512 MiB and 1 GiB. **Reported beside, blocking nothing unless the
-owner says so**: rung 3's sliding window, the medium-lifetime sample (1 024 B; windows of 1, 8 and
-32 MiB; the integrator's ruling of 2026-11-18, question 2), and the `serve` soak. Rung 11's base
-`run --eval nil` is shown as the start's share, not as a sample.
+administrator says so**: rung 3's sliding window, the medium-lifetime sample (1 024 B; windows of 1,
+8 and 32 MiB; the integrator's ruling of 2026-11-18, question 2), and the `serve` soak. Rung 11's
+base `run --eval nil` is shown as the start's share, not as a sample.
 
 **What is counted, fixed before any count** (ADR-033 D.2; the integrator's rulings of 2026-11-18,
 listed in ADR-033's notes of slice WS-Z1): every count in words, stated in MiB (2²⁰ bytes); each
@@ -39202,9 +39232,9 @@ named, the layouts' L0 / L1 apart.
 
 The barrier's figures are WS-Z2's costs of bf8e1062 at layouts L0 and L1 (its `zcosts.tsv`): D.1's
 break-evens take the release machine's arm64 costs, read in WS-Z2's hold of 2026-11-18 06:52 and
-filled by this slice's script, and the x86-64 ones (the owner's Windows machine, the same commit)
-stand beside them, in brackets below. The terms table above holds every count they multiply. A
-break-even above its measured value says the stage copies more than it saves; below, less.
+filled by this slice's script, and the x86-64 ones (the administrator's Windows machine, the same
+commit) stand beside them, in brackets below. The terms table above holds every count they multiply.
+A break-even above its measured value says the stage copies more than it saves; below, less.
 
 - **Stage I at today's spacing, the counted samples.** Rung 11's eight programs: the image is 0.84
   (F) to 1.00 of what the collections that would be minor copy (s_I), against s_I\* 0.28 to 0.95
@@ -39254,8 +39284,8 @@ break-even above its measured value says the stage copies more than it saves; be
 
 ## Sliding compaction: the release machine's readings (ADR-034 E.2, WS-P10.1)
 
-The owner, 2026-11-13 (D102): "we should build sliding compaction in any case as we do not know the
-memory constraints of real applications and effective --heap-limit settings"; D104 accepted
+The administrator, 2026-11-13 (D102): "we should build sliding compaction in any case as we do not
+know the memory constraints of real applications and effective --heap-limit settings"; D104 accepted
 ADR-034's questions as recommended. ADR-034 E.2 reads the build — main 0591a8e1: the sliding
 compaction of WS-RC0 to WS-RC2, `--gc-compact auto` the default — on the release machine beside its
 base, 0.4.0 (1bd0956b), in the same holds. This section (slice WS-P10.1) states what compaction
@@ -39307,11 +39337,11 @@ since H1's second start), takes `MEASURING` and `HOLD`, reads a floor of ten rea
 most 60 minutes and was planned at most 48. The benches bracket every timed run (a run read at 5 %
 or more repeated once and kept marked; the marks are reported, never cleared); the `gc-log`-only
 cells (D1) and the tight grid run unbracketed inside the hold, as WS-P9.1's `gc-log` runs did. The
-holds ran on 2026-11-18 and 19, the Mac in the owner's use (`mediaanalysisd`, `siriactionsd`,
-Spotlight and DEVONthink at up to three cores at times; none touched). H1's first start was set
-apart: the Mac went to sleep with its lid closed 17 minutes into the hold and the hold's bound,
-counted in monotonic time, never fired; since then the driver voids a hold whose run spans a sleep.
-G2's first start was voided once by a disturbance (above).
+holds ran on 2026-11-18 and 19, the Mac in the administrator's use (`mediaanalysisd`,
+`siriactionsd`, Spotlight and DEVONthink at up to three cores at times; none touched). H1's first
+start was set apart: the Mac went to sleep with its lid closed 17 minutes into the hold and the
+hold's bound, counted in monotonic time, never fired; since then the driver voids a hold whose run
+spans a sleep. G2's first start was voided once by a disturbance (above).
 
 | hold | what | lock held | waited for its quiet start | floor | marked |
 |---|---|---|---:|---:|---|
@@ -40748,12 +40778,12 @@ the checks' doits were the scratch drivers' of pass 2, whose commands the lines 
 - **`sched_costs`' establishments** are the creator's loop while the children run and settle on
   three other workers: the creator's cost under that contention (the ledger's, the scheduler's
   locks), not an establishment in isolation.
-- **Pass 2's machine** (WS-A11.1's rows): macOS 27.2 after the owner's restart, where pass 1 ran on
-  27.0, and macOS's indexing after the update (`mediaanalysisd`, `corespotlightd`) and the owner's
-  own work coming and going between the readings; the lock was taken first and a quiet reading
-  awaited under it (departure 10 of ADR-021's notes of slice P1.1). Where pass 2 compares with pass
-  1 it holds the binary fixed — 4ff745d's rebuilt beside the merged tree's for the checks and the
-  `Plain` loop —, and 4ff745d's own rows moved by at most 2 % on the new system.
+- **Pass 2's machine** (WS-A11.1's rows): macOS 27.2 after the administrator's restart, where pass 1
+  ran on 27.0, and macOS's indexing after the update (`mediaanalysisd`, `corespotlightd`) and the
+  administrator's own work coming and going between the readings; the lock was taken first and a
+  quiet reading awaited under it (departure 10 of ADR-021's notes of slice P1.1). Where pass 2
+  compares with pass 1 it holds the binary fixed — 4ff745d's rebuilt beside the merged tree's for
+  the checks and the `Plain` loop —, and 4ff745d's own rows moved by at most 2 % on the new system.
 - **The horizon's soak composition** runs every selected test as a `Task` of one `manytalk run` per
   class, three passes, without the checkpoint trace cleared between tests or a test's time limit,
   as `manytalk test` has: its tags per pass are used, its time is not (one class, whose second pass
@@ -40834,8 +40864,9 @@ the checks' doits were the scratch drivers' of pass 2, whose commands the lines 
   `QOS_CLASS_USER_INTERACTIVE`. The stats sample the CPU at each quantum's start and time the idle
   waits — samples and totals, not a trace —, over the operation alone and apart from the timing
   runs; the hand-off probe's pairs sat where macOS put them, a class counted only from the batches
-  whose two threads stayed put. This machine's holds met the owner's video calls and macOS's media
-  analysis between quiet readings; every table's row comes from runs whose readings were below 5 %.
+  whose two threads stayed put. This machine's holds met the administrator's video calls and macOS's
+  media analysis between quiet readings; every table's row comes from runs whose readings were below
+  5 %.
 - **The M8.0 base's pass** (slice WS-P2.1): two days, eight holds shared with four slices measuring
   beside it, the first day's scratch directory lost to the machine's restart and its unkept rows
   measured again on the same trees built byte for byte. M8.0's binary runs G.5's inline loop 2 to
@@ -40846,16 +40877,17 @@ the checks' doits were the scratch drivers' of pass 2, whose commands the lines 
   publications: 4 to 8 %, gone beside the release tree in the same holds). The counts ran under
   the lock without quiet readings; the warm numbers are reported, not checked (D40, question 4).
 - **The release candidate's pass** (slice WS-P2.3): one day, every hold in the integrator's window,
-  the machine at 3 to 5 % for much of it (macOS's `mediaanalysisd` in the first hold, the owner's
-  monitors throughout), so `level0_costs`' `idle` rows and its full table of 100 µs kernels kept
-  many marked runs — each row's unmarked runs and every run's readings are in the scratch outputs
-  the sections cite, and the idle rows were measured again on the release tree. The candidate's
-  inline loops run up to 5.5 % slower than M8.0's at three environment sizes while their operations
-  match: a ratio over an inline loop moves with the binary's layout, as pass 1 found the other way.
-  The decisive kernel rows' flag-off loop fell in one band on this tree where P2.2's fell in two,
-  8 % apart; a layout can put either loop of a pair in a slower group (the 2-way kernel of ordinary
-  receivers, 0.92× where nothing overlaps), so read a kernel's speed-up beside its two loops'
-  milliseconds and over the environment sizes. The 4-way kernel's two slow runs on 15 workers are
-  unexplained: no CPU number was recorded. The horizon's composition loses `ActorDiagnosticsTest`
-  on this tree (a later pass's failure ends the run), so its tags per seed count 118 classes where
-  pass 1 counted 110. The warm numbers are reported, not checked (D40, question 4).
+  the machine at 3 to 5 % for much of it (macOS's `mediaanalysisd` in the first hold, the
+  administrator's monitors throughout), so `level0_costs`' `idle` rows and its full table of 100 µs
+  kernels kept many marked runs — each row's unmarked runs and every run's readings are in the
+  scratch outputs the sections cite, and the idle rows were measured again on the release tree. The
+  candidate's inline loops run up to 5.5 % slower than M8.0's at three environment sizes while their
+  operations match: a ratio over an inline loop moves with the binary's layout, as pass 1 found the
+  other way. The decisive kernel rows' flag-off loop fell in one band on this tree where P2.2's fell
+  in two, 8 % apart; a layout can put either loop of a pair in a slower group (the 2-way kernel of
+  ordinary receivers, 0.92× where nothing overlaps), so read a kernel's speed-up beside its two
+  loops' milliseconds and over the environment sizes. The 4-way kernel's two slow runs on 15 workers
+  are unexplained: no CPU number was recorded. The horizon's composition loses
+  `ActorDiagnosticsTest` on this tree (a later pass's failure ends the run), so its tags per seed
+  count 118 classes where pass 1 counted 110. The warm numbers are reported, not checked (D40,
+  question 4).

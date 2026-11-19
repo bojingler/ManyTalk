@@ -1,10 +1,10 @@
 # ADR-007: Rust dependency policy
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008
-and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction
-design stays Proposed until M5; open questions as recommended"); its amendment for ADR-024, a third
-crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02 (D53); that
-crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12)
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to
+005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks),
+its transaction design stays Proposed until M5; open questions as recommended"); its amendment for
+ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02
+(D53); that crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12)
 Date: 2026-10-17
 
 ## Context
@@ -34,8 +34,8 @@ would write ourselves.
   `stateright` (model checking of protocols). Anything else requires an amendment.
 - **`unsafe`**: denied workspace-wide by lint; `mt-core`, `mt-heap` and `mt-platform` opt in at
   crate level, and every `unsafe` block carries a `// SAFETY:` comment. Other crates may not use
-  `unsafe`; they reach a platform's functions through `mt-platform`'s safe wrappers (the owner's
-  decision D52, ADR-024; the note of 2026-11-01 below).
+  `unsafe`; they reach a platform's functions through `mt-platform`'s safe wrappers (the
+  administrator's decision D52, ADR-024; the note of 2026-11-01 below).
   *Note 2026-10-17 (ADR-011 A.2):* no change in M2 — `mt-sched`'s work deque is a
   `Mutex<VecDeque<Pid>>` behind `push/pop/steal`; a Chase–Lev deque, if the 16-core soak shows
   the lock, needs an amendment of this record for the one `unsafe` module `mt-sched::deque`.*
@@ -48,7 +48,7 @@ would write ourselves.
     a parked worker publishes and keeps valid by staying inside the lending call until the round
     is released.
   No other crate uses `unsafe`; the work deque is still a mutex.*
-  *Note 2026-11-01 (ADR-024, the owner's decision D52; slices WS-N1.1 and WS-N1.3):* a third
+  *Note 2026-11-01 (ADR-024, the administrator's decision D52; slices WS-N1.1 and WS-N1.3):* a third
   crate opts in, `mt-platform`, which holds Windows' foreign calls behind safe wrappers and is
   empty off Windows but for its documentation. It stays std only, with hand-written declarations
   in `unsafe extern "system"` blocks linked with `kind = "raw-dylib"` (no import library, no
@@ -68,29 +68,29 @@ would write ourselves.
   `mt-heap`'s list above is unchanged, its Windows semispaces reaching their words through the
   reservation's slice (WS-N1.3). `timeBeginPeriod` joins the crate only if slice WS-N2.1's timer
   probe asks for it (ADR-024 B.8).*
-  *Note 2026-11-02 (ADR-025 "Amendments", the platform study by the owner's decision D54; slice
-  WS-P3.1):* two foreign functions join `mt-platform` behind the measuring feature `timer-period`
-  alone, compiled into no shipped build: `timeBeginPeriod` and `timeEndPeriod` (`winmm`, linked
-  with `kind = "raw-dylib"` as the others are), each called in one block of the safe wrapper
-  `TimerPeriod` — `begin` and its drop —, which asks Windows for a 1 ms system timer for the
-  process that holds it, the study's variant V3. `manytalk` and, for its bench `platform_costs`,
-  `mt-conformance` forward the feature and depend on the crate for Windows alone; no default build
-  compiles it, and `scripts/check.sh` lints it with `--all-features` for both Windows targets.
-  D52's condition for a shipped call — WS-N2.1's probe, which asked for none — stands.*
-  *Note 2026-11-03 (ADR-025's amendment "placement", H.4 and H.10; slice WS-P3.7):* no foreign
-  function joins `mt-platform`. Behind the measuring feature `placement` alone, compiled into no
-  shipped build, its `Reservation` is a type of its own that lends its words from an offset past a
-  2 MiB boundary while one is set (`set_reservation_offset`): it reserves 2 MiB and the offset more
-  with the same `VirtualAlloc` and `VirtualFree`, commits page by page from the lent start and
-  lends its committed words as the default's do, each call and the lent slice in one block with
-  its `// SAFETY:` comment; the default build's `Reservation` stays as it is, re-exported as
+  *Note 2026-11-02 (ADR-025 "Amendments", the platform study by the administrator's decision D54;
+  slice WS-P3.1):* two foreign functions join `mt-platform` behind the measuring feature
+  `timer-period` alone, compiled into no shipped build: `timeBeginPeriod` and `timeEndPeriod`
+  (`winmm`, linked with `kind = "raw-dylib"` as the others are), each called in one block of the
+  safe wrapper `TimerPeriod` — `begin` and its drop —, which asks Windows for a 1 ms system timer
+  for the process that holds it, the study's variant V3. `manytalk` and, for its bench
+  `platform_costs`, `mt-conformance` forward the feature and depend on the crate for Windows alone;
+  no default build compiles it, and `scripts/check.sh` lints it with `--all-features` for both
+  Windows targets. D52's condition for a shipped call — WS-N2.1's probe, which asked for none —
+  stands.* *Note 2026-11-03 (ADR-025's amendment "placement", H.4 and H.10; slice WS-P3.7):* no
+  foreign function joins `mt-platform`. Behind the measuring feature `placement` alone, compiled
+  into no shipped build, its `Reservation` is a type of its own that lends its words from an offset
+  past a 2 MiB boundary while one is set (`set_reservation_offset`): it reserves 2 MiB and the
+  offset more with the same `VirtualAlloc` and `VirtualFree`, commits page by page from the lent
+  start and lends its committed words as the default's do, each call and the lent slice in one block
+  with its `// SAFETY:` comment; the default build's `Reservation` stays as it is, re-exported as
   `DefaultReservation` beside it in that build. `mt-heap`'s feature `placement` forwards to it on
   Windows and adds, behind the same feature, the zeroed arm's offset (`space/words.rs`): the lent
   slice built once from a leaked `Box<[AtomicU64]>` (a pointer `add` within the allocation and the
   slice's `as_ref`), the box rebuilt once in the drop, and the words' `Send` and `Sync`, each with
   its `// SAFETY:` comment. No default build compiles either; `scripts/check.sh` lints both, the
   Windows arm with `--all-features` for both Windows targets.*
-  *Note 2026-11-04 (ADR-026 B.4, the owner's decision D62, question 5; slice WS-N3.2):* six
+  *Note 2026-11-04 (ADR-026 B.4, the administrator's decision D62, question 5; slice WS-N3.2):* six
   foreign functions join `mt-platform`'s shipped ones, all of `kernel32`, declared by hand and
   linked with `kind = "raw-dylib"` as the others are — `CreateWaitableTimerExW`, `CreateEventW`,
   `SetWaitableTimer`, `SetEvent`, `WaitForMultipleObjects` and `CloseHandle` —, each called in one
@@ -99,9 +99,9 @@ would write ourselves.
   handles belong to the process, not to a thread): the wait of the scheduler's timer thread on
   Windows. `mt-sched` joins the crates that depend on `mt-platform` for Windows alone and holds no
   `unsafe` of its own. No normal dependency is added.*
-  *Note 2026-11-06 (ADR-027 B.1 (ii), the owner's decision D69; slice WS-N4.1):* one `unsafe`
-  block joins `mt-platform`, no foreign function. The reservation carves the heap's chunks off a
-  bump pointer of its own (`Reservation::carve`: the commit up to the carve's end and a step
+  *Note 2026-11-06 (ADR-027 B.1 (ii), the administrator's decision D69; slice WS-N4.1):* one
+  `unsafe` block joins `mt-platform`, no foreign function. The reservation carves the heap's chunks
+  off a bump pointer of its own (`Reservation::carve`: the commit up to the carve's end and a step
   beyond, then one compare-and-swap of the pointer, retried as ADR-024 D.4 point 5 asks) and lends
   the words below it, `carved_words`, the block: its `// SAFETY:` comment states that every word
   below the pointer lies in the committed prefix — every value the pointer holds was stored by a
@@ -126,10 +126,10 @@ would write ourselves.
   `carved_words`, `committed_words`, the `committed` field and the type say so. Off Windows the
   give-back is `madvise` (`mt_platform::give_back`), whose words read their value or zero
   afterwards, under the same argument.*
-  *Note 2026-11-12 (ADR-032 D.8, the owner's decision D94, question 13 "all"; slice WS-R1P.4):*
-  `mt-platform` is no longer empty off Windows. The foreign functions D94 approved join it, each
-  declared by hand, called in one `unsafe` block of a safe wrapper with its `// SAFETY:` comment,
-  and each optional — where a call fails, the wrapper answers D.8's `std`-only fallback:
+  *Note 2026-11-12 (ADR-032 D.8, the administrator's decision D94, question 13 "all"; slice
+  WS-R1P.4):* `mt-platform` is no longer empty off Windows. The foreign functions D94 approved join
+  it, each declared by hand, called in one `unsafe` block of a safe wrapper with its `// SAFETY:`
+  comment, and each optional — where a call fails, the wrapper answers D.8's `std`-only fallback:
   - macOS (`unsafe extern "C"`, from `libSystem`, which every executable links): `sysctlbyname`
     (`hw.memsize` for `physical_memory`, `hw.physicalcpu` and `hw.perflevel0.physicalcpu` for
     `topology`; else `/usr/sbin/sysctl -n` run as a process), `pthread_set_qos_class_self_np`
@@ -153,31 +153,31 @@ would write ourselves.
   No slice is lent and no `Send` or `Sync` is added. The crate stays `std` only — no `libc`, no
   `windows-sys` —, `mt-heap` and `manytalk` depend on it on every platform and hold no new
   `unsafe` for it, and no normal dependency is added. The Linux module is compiled where it runs:
-  the release machine has no Linux target installed (adding one is the owner's to approve), so its
-  text was type-checked and linted there in a copy with the `cfg`s swapped, then built, linted
-  (`cargo clippy --workspace --all-targets`) and tested on the owner's Linux machine by the same
-  slice on 2026-11-12; the parsers it leans on are portable and tested on fixtures everywhere.*
-  *Note 2026-11-13 (ADR-032 D.3, D.4, D.8; the owner's decision D97; slice WS-R1P.4):* Linux's
-  `madvise` takes a second advice, `MADV_HUGEPAGE`, over the count-up's scratch heap alone
-  (`advise_huge_pages`, called before anything touches its two semispaces; never the session's
-  heap): the same function D94 approved, so no function is added, and a refusal leaves the pages
-  small (D.8's fallback); elsewhere it advises nothing. `current_processor` reads the calling
+  the release machine has no Linux target installed (adding one is the administrator's to approve),
+  so its text was type-checked and linted there in a copy with the `cfg`s swapped, then built,
+  linted (`cargo clippy --workspace --all-targets`) and tested on the administrator's Linux machine
+  by the same slice on 2026-11-12; the parsers it leans on are portable and tested on fixtures
+  everywhere.* *Note 2026-11-13 (ADR-032 D.3, D.4, D.8; the administrator's decision D97; slice
+  WS-R1P.4):* Linux's `madvise` takes a second advice, `MADV_HUGEPAGE`, over the count-up's scratch
+  heap alone (`advise_huge_pages`, called before anything touches its two semispaces; never the
+  session's heap): the same function D94 approved, so no function is added, and a refusal leaves the
+  pages small (D.8's fallback); elsewhere it advises nothing. `current_processor` reads the calling
   thread's processor from `/proc/thread-self/stat` as a file on Linux, for the copy threads' order
   around the leader (ADR-032 D.3's amendment), and answers `None` elsewhere: Windows' answer,
   `GetCurrentProcessorNumberEx`, is not among the functions approved. `topology` no longer reads
   macOS's `hw.perflevel0.physicalcpu` (the review's m3: nothing counted the performance cores).
-  *Note 2026-11-13 (ADR-032 D.3, D.8; the owner's decision D98; slice WS-R1P.6):* the owner: "Ok
-  for GetCurrentProcessorNumberEx on Windows." One foreign function joins `mt-platform`'s shipped
-  ones on Windows: `GetCurrentProcessorNumberEx` (`kernel32`, declared by hand and linked with
-  `kind = "raw-dylib"` as the others are), called in one block of the safe wrapper behind
-  `current_processor` with its `// SAFETY:` comment. It fills a `PROCESSOR_NUMBER` on the caller's
-  frame (4 bytes, its size asserted in a test) and cannot fail; its group and number are the
-  processor's in the topology's records. So `current_processor` answers on Windows too, and the
-  copy threads' order is made around the leader's processor there as on Linux; the previous
+  *Note 2026-11-13 (ADR-032 D.3, D.8; the administrator's decision D98; slice WS-R1P.6):* the
+  administrator: "Ok for GetCurrentProcessorNumberEx on Windows." One foreign function joins
+  `mt-platform`'s shipped ones on Windows: `GetCurrentProcessorNumberEx` (`kernel32`, declared by
+  hand and linked with `kind = "raw-dylib"` as the others are), called in one block of the safe
+  wrapper behind `current_processor` with its `// SAFETY:` comment. It fills a `PROCESSOR_NUMBER` on
+  the caller's frame (4 bytes, its size asserted in a test) and cannot fail; its group and number
+  are the processor's in the topology's records. So `current_processor` answers on Windows too, and
+  the copy threads' order is made around the leader's processor there as on Linux; the previous
   note's "Windows' answer … is not among the functions approved" no longer holds. Without the
   function the order would be the plain one (ADR-032 D.8's row). No other function, no slice, no
   `Send` or `Sync` and no dependency is added.*
-  *Note 2026-11-18 (ADR-033 B.4, B.8, the owner's decision D101; slice WS-Z0):* one `unsafe`
+  *Note 2026-11-18 (ADR-033 B.4, B.8, the administrator's decision D101; slice WS-Z0):* one `unsafe`
   block joins `mt-heap`'s list, in the never-shipped test build `barrier-verify` alone
   (`barrier_verify::record`): the store site's recorder dereferences the `*const WorkerSlot` its
   thread-local holds beside the heap's number (a raw pointer and a number, so that the site's

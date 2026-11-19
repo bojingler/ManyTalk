@@ -1,10 +1,10 @@
 # ADR-012: Immutable temporaries by default, `var` cells, and conversion on import
 
-Status: Accepted (owner approval 2026-10-17: "please incorporate ADR-012 as suggested"; the two
-sub-choices left to the owner — the marker `var` and the syntactic single-assignment rule — were
-taken as suggested); implemented 2026-10-17 by the compiler stream WS-B3 (see "Implementation
-notes (WS-B3)": a sixth error kind, `AssignmentInExpression`, and the treatment of captured
-bindings in re-executed inlined blocks were added there)
+Status: Accepted (the administrator's approval 2026-10-17: "please incorporate ADR-012 as
+suggested"; the two sub-choices left to the administrator — the marker `var` and the syntactic
+single-assignment rule — were taken as suggested); implemented 2026-10-17 by the compiler stream
+WS-B3 (see "Implementation notes (WS-B3)": a sixth error kind, `AssignmentInExpression`, and the
+treatment of captured bindings in re-executed inlined blocks were added there)
 Date: 2026-10-17
 Spec: §6.8.3 (capture manifests), §6.8.4 (enforced immutable-binding form: "Ordinary assignable
 Smalltalk temporaries remain mutable cells unless such a form or an equivalent enforced rule
@@ -18,7 +18,7 @@ Supersedes: the deferred options of ADR-004 (decision queue item 1)
 reaches: temporaries are mutable cells "unless such a form or an equivalent enforced rule
 applies". ADR-004 enforced immutability for method and block arguments (the ANSI rule) and
 introduced the binding block `[:x | ...] value: expr` as the immutable local, deferring any
-convenience (`let x := expr.`, `x ::= expr`, `<immutable: #(x)>`) to the owner after M1.
+convenience (`let x := expr.`, `x ::= expr`, `<immutable: #(x)>`) to the administrator after M1.
 
 M2 showed the cost of the conservative default. Every temporary assigned once and then
 captured by a spawned block or a safe callable is a mutable cell under that default, so the
@@ -315,7 +315,7 @@ outside the class-side `initialize`.
 
 ## Amendment (ADR-021: the rule in both compilers, `#classic` in the image, the converter, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: the bootstrap fixpoint (ADR-021 B.4) covers the assign-once
 rule in both compilers, as §2 and §8 ask — `BindingRules` (`Kernel-Compiler`, WS-B6.2) implements
 the three rules with the six error kinds and the package policies, and every corpus method

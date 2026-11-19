@@ -1,6 +1,6 @@
 # ADR-009: Bootstrap in phases and a ManyTalk-native corpus
 
-Status: Accepted (owner approval 2026-10-17)
+Status: Accepted (the administrator's approval 2026-10-17)
 Date: 2026-10-17
 Spec: §33 (the corpus is designed for these semantics rather than inherited), §4 (ownership
 domains), §4.14 (shared storage), §6.9 (safe callables), §9–12 (explicit and structured
@@ -101,9 +101,9 @@ remains the stage-0 compiler for the kernel and the oracle of the fixpoint test.
 
 ## Decision 3 — Level 0-friendly code, reconsidered class concepts, deferred compatibility
 
-Added 2026-10-17 at the owner's request. The corpus is **not an import of the Standard Smalltalk
-library**: every class concept is reconsidered from the ManyTalk perspective and methods are
-written so that the later stages — Level 0 ordered speculation above all — can profit from them.
+Added 2026-10-17 at the administrator's request. The corpus is **not an import of the Standard
+Smalltalk library**: every class concept is reconsidered from the ManyTalk perspective and methods
+are written so that the later stages — Level 0 ordered speculation above all — can profit from them.
 
 - **P8 Level 0-friendly methods.** Restricted Level 0 (§21–26, ADR-006) speculatively executes
   sends whose checked effect summary is *pure computation* or *immutable read* (§30.1) and whose
@@ -147,8 +147,8 @@ never of `Object`; a class-side-only helper with a pure protocol is an abstract 
 (`#superclass : #ValueObject, #kind : #abstract`), one whose protocol is external effects or
 mutation of its arguments an identity class, and an immutable object compared by content a value
 class (`#kind : #value`, `#fields`, factories over `basicNew` and `complete`). Slice C8.0
-re-parented the 42 direct subclasses of `Object` the owner found on 2026-10-23 to the homes of
-ADR-021 Appendix A (34 identity, 6 abstract value, `SessionToken` and `WebSocketFrame` as values)
+re-parented the 42 direct subclasses of `Object` the administrator found on 2026-10-23 to the homes
+of ADR-021 Appendix A (34 identity, 6 abstract value, `SessionToken` and `WebSocketFrame` as values)
 and added row `R-1-01` (`Conformance-Execution.ObjectBranchesTest`); the boot planner's refusal of
 a third root is WS-B7.1's.
 
@@ -170,26 +170,26 @@ builds stay byte-identical.
 
 ## Amendment (ADR-021: phase 3 reached as a mechanism and an acceptance test, not as the build, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
-2026-10-23, D37) amends this record, **a departure recorded** (ADR-021 B.3; the owner's decision
-D37, question 14: the fixpoint only in 0.1): phase 3's "packages compiled and installed by the
-in-image compiler, in parallel" and "once the corpus contains the ManyTalk compiler (M7 fixpoint),
-`bootstrap` compiles and installs packages itself" are not how 0.1 builds its image. `manytalk
-build` keeps Rust lowering as phase 1 (about 20 ms, against seconds through the interpreter), runs
-the boot phase and saves; the in-image compiler (`Kernel-Compiler`, WS-B6) is **proven at the
-bootstrap fixpoint** — `manytalk verify --fixpoint`, every method recompiled in the image and
-compared slot by slot with the installed one (B.4), the methods of a package as the callbacks of
-one plain `parallelCollect:` (B.5, ADR-018 F.7) — and **used** by the browser's save and the
-new-version workflow through `PackageManager` (C.2, C.5); D2 ("in-image recompilation yields
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
+2026-10-23, D37) amends this record, **a departure recorded** (ADR-021 B.3; the administrator's
+decision D37, question 14: the fixpoint only in 0.1): phase 3's "packages compiled and installed by
+the in-image compiler, in parallel" and "once the corpus contains the ManyTalk compiler (M7
+fixpoint), `bootstrap` compiles and installs packages itself" are not how 0.1 builds its image.
+`manytalk build` keeps Rust lowering as phase 1 (about 20 ms, against seconds through the
+interpreter), runs the boot phase and saves; the in-image compiler (`Kernel-Compiler`, WS-B6) is
+**proven at the bootstrap fixpoint** — `manytalk verify --fixpoint`, every method recompiled in the
+image and compared slot by slot with the installed one (B.4), the methods of a package as the
+callbacks of one plain `parallelCollect:` (B.5, ADR-018 F.7) — and **used** by the browser's save
+and the new-version workflow through `PackageManager` (C.2, C.5); D2 ("in-image recompilation yields
 byte-identical bytecode, checked by `manytalk verify`") is met either way, and a `build
 --self-hosted` that recompiles and reinstalls the corpus before saving is deferred (a round-2 slice
-of WS-B6 if the owner asks later). The ManyTalk-native table's M7 row ("`Smalltalk bootstrap`
-compiles the corpus with the in-image compiler (fixpoint)") reads the same way; P7 is delivered by
-ADR-021 C.4–C.5 (the classifier and the new-version workflow); Decision 3's review items gain the
-two roots of `Object` (F.7: a class is a subclass of `IdentityObject` or `ValueObject`, never of
-`Object`; a class-side-only helper with a pure protocol is an abstract value class). The Rust
-compiler stays the stage-0 compiler for the kernel and the oracle of the fixpoint test, as this
-record keeps it.
+of WS-B6 if the administrator asks later). The ManyTalk-native table's M7 row ("`Smalltalk
+bootstrap` compiles the corpus with the in-image compiler (fixpoint)") reads the same way; P7 is
+delivered by ADR-021 C.4–C.5 (the classifier and the new-version workflow); Decision 3's review
+items gain the two roots of `Object` (F.7: a class is a subclass of `IdentityObject` or
+`ValueObject`, never of `Object`; a class-side-only helper with a pure protocol is an abstract value
+class). The Rust compiler stays the stage-0 compiler for the kernel and the oracle of the fixpoint
+test, as this record keeps it.
 
 *Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `compilerCompile`
 (B.1) compiles a method's source in a class's scope with the Rust compiler through the boot's own
@@ -209,9 +209,9 @@ tests that compare the two.
 ## Amendment (ADR-022: P8 measurable, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: P8 becomes measurable (B.4): `manytalk inspect`'s
-census line (`speculable methods: N of M`, slice B8.1) and `RuntimeDiagnostics levelZero`'s
-counters.
+the administrator on 2026-10-29, D40) amends this record: P8 becomes measurable (B.4): `manytalk
+inspect`'s census line (`speculable methods: N of M`, slice B8.1) and `RuntimeDiagnostics
+levelZero`'s counters.
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
 `mt_bytecode::summary::candidacy`, the function the census line calls, and `RuntimeDiagnostics

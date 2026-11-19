@@ -1,10 +1,10 @@
 # ADR-020: M6 runtime interfaces — closed child transactions: child attempts and families, ordered establishment and witnesses, recovery, failure across child boundaries, `atomicNested:`, transaction-compatible structured operations, transaction-local grants for families
 
-Status: Accepted (owner approval 2026-10-23 after the acceptance review, roadmap D36: accepted as
-built, with the departures in its implementation notes and the amendments made at the merges); its
-ten questions decided by the owner (D35, 2026-10-21), question 7's scaling target set on
-2026-10-23; built by M6's streams and closed with M6 on 2026-10-23 ("Verification at M6's close").
-Written as the design
+Status: Accepted (the administrator's approval 2026-10-23 after the acceptance review, roadmap D36:
+accepted as built, with the departures in its implementation notes and the amendments made at the
+merges); its ten questions decided by the administrator (D35, 2026-10-21), question 7's scaling
+target set on 2026-10-23; built by M6's streams and closed with M6 on 2026-10-23 ("Verification at
+M6's close"). Written as the design
 round of milestone M6 (2026-10-21), as ADR-019 was M5's, ADR-018 M4's, ADR-017 M3's and ADR-011
 M2's. It completes the design that ADR-006 left Proposed under "Closed children (§20)", answers that
 record's open question 2 (whole-outer-attempt retry, decided by D35), and takes up every item
@@ -12,19 +12,19 @@ ADR-019 handed to M6: its B.11 room (`Attempt.parent`, `LayerMarks`, the relabel
 chunks into its parent, `ChildRecord.derived_cancel`, `atomicNested:`), its staged refusals (ADR-019
 G), the reservation per nested boundary (ADR-019 L.7), the child legs of its rows (ADR-019 L.8), and
 the open items of the implementation notes of WS-A9.3, WS-A9.4, WS-X1.2 and WS-D5's round 2. The
-owner decided its ten questions on 2026-10-21 (D35), listed at the end: questions 1–6, 8 and 9 as
-proposed, question 7 otherwise ("Measure first"), and question 10 with their own answer, which a
-third revision builds in — every authority verdict a child's evaluation depends on is recorded in
+administrator decided its ten questions on 2026-10-21 (D35), listed at the end: questions 1–6, 8 and
+9 as proposed, question 7 otherwise ("Measure first"), and question 10 with their own answer, which
+a third revision builds in — every authority verdict a child's evaluation depends on is recorded in
 its witness, and an establishment invalidates a child whose verdicts differ from those its actual
 entry state gives, which only a preceding position's grant can cause; a verdict of external
-authority holds as recorded, as the owner confirmed (D.2–D.3, J.3). Revised the same day after an
-independent review: rollback coverage inside layers (B.2), the family's writes to objects the parent
-owns (C.6), heap labels across workers (A.5, B.4–B.5), the slice plan (S), a cancellation delivered
-once (E.5), and minor points throughout, three of them turned into questions 8–10; and once more
-after the review's re-check: each layer's reservation kept in its `Layer` (F.5), a consumed
-cancellation request re-armed by every rollback but its own (E.5), a re-executed member's leases
-(E.1), sequential regrants under I.5's age order, and every read set growing with `try_reserve`
-(F.6).
+authority holds as recorded, as the administrator confirmed (D.2–D.3, J.3). Revised the same day
+after an independent review: rollback coverage inside layers (B.2), the family's writes to objects
+the parent owns (C.6), heap labels across workers (A.5, B.4–B.5), the slice plan (S), a cancellation
+delivered once (E.5), and minor points throughout, three of them turned into questions 8–10; and
+once more after the review's re-check: each layer's reservation kept in its `Layer` (F.5), a
+consumed cancellation request re-armed by every rollback but its own (E.5), a re-executed member's
+leases (E.1), sequential regrants under I.5's age order, and every read set growing with
+`try_reserve` (F.6).
 Date: 2026-10-21
 Spec: §12.5 (transactional order), §16.3–16.6 (consistency, provisional candidates, retry, effects
 as they apply to children), §16.7 entirely (§16.7.1–16.7.14, the witness model), §20 entirely
@@ -50,8 +50,8 @@ of the TL2-hybrid with closed children and ordinary writers, and the opacity of 
 - the general §34.3 bullets F-34.3-003, 004, 025, 043, 078, 102, 103, 105, 135, 138, 139, 168, 169
   and 194, and the witness-model group F-34.3-058 to F-34.3-066;
 - `atomicNested:` (D24): F-34.3-219 to F-34.3-223;
-- the transaction-local-grant rows re-staged from 5 by the owner's decision on ADR-019's open
-  question 1 (D32): F-34.3-080 to F-34.3-089, F-34.3-091 and R-34.3-01;
+- the transaction-local-grant rows re-staged from 5 by the administrator's decision on ADR-019's
+  open question 1 (D32): F-34.3-080 to F-34.3-089, F-34.3-091 and R-34.3-01;
 - Companion §6's callback-identity rows C-6-005 and C-6-006;
 - the §33.6 examples E-33.6-04, 15, 24, 25 and 26;
 - the normative statements R-20.11-01 (§20.11), R-20.13.2-01 (§20.13.2) and R-4.22.11-02 (§4.22.11).
@@ -674,12 +674,12 @@ Comparing datums by their exact word is §16.7.6's "observational agreement, not
 application-defined `=`": identical words are observationally identical, and equal values held as
 different oops compare unequal, a conservative invalidation.
 
-**Authority verdicts** (D35, question 10, in the owner's words: "A child's witness records each
-authority verdict on which its evaluation depends. At establishment, validate those verdicts against
-the authority that would apply at their corresponding evaluation points, starting from the child's
-actual entry state. A differing verdict invalidates the candidate."). This replaces ADR-006's
-authority-plan epoch and this record's earlier "no epoch". A **verdict entry** `(subject, operation,
-verdict, decider)` records:
+**Authority verdicts** (D35, question 10, in the administrator's words: "A child's witness records
+each authority verdict on which its evaluation depends. At establishment, validate those verdicts
+against the authority that would apply at their corresponding evaluation points, starting from the
+child's actual entry state. A differing verdict invalidates the candidate."). This replaces
+ADR-006's authority-plan epoch and this record's earlier "no epoch". A **verdict entry** `(subject,
+operation, verdict, decider)` records:
 
 - the **subject**: a tag (the barrier's checks), a footprint (a plan's, an establishment's or a
   structural operation's), a `SharedStorage`, or an object's slots (the checks ADR-018 B.4 and
@@ -1647,26 +1647,26 @@ kernel image and in `mt-conformance` benches, on a quiet machine (total CPU usag
   workers, with M6a's serial readiness and M6b's default window, and the same with every body
   incrementing one shared counter (full conflict, serial by construction).
 
-**Q.2 No scaling target yet** (D35, question 7: "Measure first"). The owner sets M6's scaling target
-after WS-F4.3 has measured, so no gate or slice depends on a target: F4.3 measures and reports. It
-reports, with M6b's default window, the speedup of Q.1's conflict-free bodies of about 1, 10 and 100
-µs on 1, 2, 4, 8 and 15 workers from one invoking transaction, the full-conflict case, and a
-member's overhead on one parallel worker — elapsed minus the inline loop, over K —; M6a's serial
-readiness promises no speedup. The bound to expect is the operation's owner, one process
-establishing in order: at a few microseconds per establishment it caps at a few hundred thousand
-members per second. Should the target the owner then sets ask for more, the levers, none observable,
-are: a head establishing itself under the family's lock without waking the operation's owner (which
-keeps failures and derived decisions); a delta published as an immutable snapshot instead of read
-under a lock; a larger window; members' small allocations sharing a chunk the family holds instead
-of a first chunk per label.
+**Q.2 No scaling target yet** (D35, question 7: "Measure first"). The administrator sets M6's
+scaling target after WS-F4.3 has measured, so no gate or slice depends on a target: F4.3 measures
+and reports. It reports, with M6b's default window, the speedup of Q.1's conflict-free bodies of
+about 1, 10 and 100 µs on 1, 2, 4, 8 and 15 workers from one invoking transaction, the full-conflict
+case, and a member's overhead on one parallel worker — elapsed minus the inline loop, over K —;
+M6a's serial readiness promises no speedup. The bound to expect is the operation's owner, one
+process establishing in order: at a few microseconds per establishment it caps at a few hundred
+thousand members per second. Should the target the administrator then sets ask for more, the levers,
+none observable, are: a head establishing itself under the family's lock without waking the
+operation's owner (which keeps failures and derived decisions); a delta published as an immutable
+snapshot instead of read under a lock; a larger window; members' small allocations sharing a chunk
+the family holds instead of a first chunk per label.
 
-*Decided* (2026-10-23, D35's question 7, after WS-F4.3's measurements in Evidence): the owner
-ratified the numbers as measured ("Ratify, levers to M7"). M6's scaling target is G.5's program
-with 100 µs bodies inside one transaction reaching at least 7× the inline loop on 15 workers under
-the default window — measured 7.95× —, and finer bodies have no M6 target. The levers above, and
-the bottlenecks WS-F4.3 measured without fixing them (its implementation notes), go to M7's §34.4
-baseline, with the quadratic footprint registration of M4 its measurements met (`RegionControl >>
-registerRangeOf:from:length:`; "With M7's baseline").
+*Decided* (2026-10-23, D35's question 7, after WS-F4.3's measurements in Evidence): the
+administrator ratified the numbers as measured ("Ratify, levers to M7"). M6's scaling target is
+G.5's program with 100 µs bodies inside one transaction reaching at least 7× the inline loop on 15
+workers under the default window — measured 7.95× —, and finer bodies have no M6 target. The levers
+above, and the bottlenecks WS-F4.3 measured without fixing them (its implementation notes), go to
+M7's §34.4 baseline, with the quadratic footprint registration of M4 its measurements met
+(`RegionControl >> registerRangeOf:from:length:`; "With M7's baseline").
 
 ### R. Tests and the stage-6 gate
 
@@ -1777,16 +1777,16 @@ Examples-ProgrammingModel 6. By half: M6a 41, M6b 9.
   (I.2), and the reference executor runs C0 first as §20.13.2 asks.
 - **F-34.3-089** bounds starvation by a count of the loop's transactions, not by time.
 - **F-34.3-091**'s browser leg is WS-E7's (`browser_check.py --attempts`), outside the row's test.
-- **F-34.3-084 and F-34.3-105 assert errors** (the owner's decision of 2026-10-22, recorded by
-  WS-A10.2; the WS-D6.1 notes' open item). Neither row's construction is authorized. Only an owner,
-  a lease holder or a shared storage's manager may issue a borrow (§4.15.2), and the owner of a
-  footprint a transaction lends is the transaction's own process, so an ordinary fork outside the
+- **F-34.3-084 and F-34.3-105 assert errors** (the administrator's decision of 2026-10-22, recorded
+  by WS-A10.2; the WS-D6.1 notes' open item). Neither row's construction is authorized. Only an
+  owner, a lease holder or a shared storage's manager may issue a borrow (§4.15.2), and the owner of
+  a footprint a transaction lends is the transaction's own process, so an ordinary fork outside the
   transaction cannot borrow the lent footprint (084). The construction both tests rest on — a
   member's allocation lease into a shared region, set against the manager's whole-region borrow —
   names a destination §4.21.2 makes ineligible ("Shared regions, transfer escrow, and
-  runtime-protected regions are not eligible under this protocol"). The owner decided, in their
-  words: "resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they must
-  result in an error." The rows stay as they are — the specification, `conformance/matrix.toml`
+  runtime-protected regions are not eligible under this protocol"). The administrator decided, in
+  their words: "resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they
+  must result in an error." The rows stay as they are — the specification, `conformance/matrix.toml`
   and R.1's text unchanged —, and each test keeps its construction and asserts the refusal the
   specification gives at the first step it does not authorize: signalled at once and before
   effect, never a wait or a coordination, the transaction and its members unaffected, its class
@@ -2045,8 +2045,8 @@ unchanged; the `Plain` benchmark within noise (ADR-019 C.1).
 - **WS-F4**: **F4.2** the window, candidates' completion and establishment, invalidation and
   re-execution, promotion at a safepoint, the turn wait at a nested admission and at a preceding
   position's grant (J.3), forced schedules; **F4.3** Q's measurements on M6's merged tree, on a
-  quiet machine, reported to the owner, who sets the scaling target from them (D35, question 7:
-  "Measure first"); no gate or slice depends on a target.
+  quiet machine, reported to the administrator, who sets the scaling target from them (D35, question
+  7: "Measure first"); no gate or slice depends on a target.
 - **WS-C7**: **C7.2** examples 24 and 25 with their narratives.
 - **WS-E7, web tools**: **E7.1** N.2 — families in the provisional-attempts view, `browser_check.py
   --attempts`' family leg, `web/embed.py`, `docs/web-tools.md`, ADR-008's note.
@@ -2095,7 +2095,7 @@ browser checks, and M6's close in README, roadmap, architecture and CHANGELOG.
 | D6.1 | the plan checked against the matrix; every skeleton skipping with its slices named |
 | T4.2 | `tx_families` with candidates and D.2's item 3 failing; datum validation's unit tests |
 | F4.2 | F-34.3-003, 058, 064, 078, 138, 139, R-20.11-01; a candidate parked at a preceding position's grant, and one whose denial by a later position's grant holds |
-| F4.3 | Q.1's and Q.2's measurements in Evidence, reported to the owner for a target (D35, question 7); none to meet |
+| F4.3 | Q.1's and Q.2's measurements in Evidence, reported to the administrator for a target (D35, question 7); none to meet |
 | C7.2 | E-33.6-24, E-33.6-25 with narratives |
 | E7.1 | `browser_check.py --attempts`' family leg |
 | D6.2 | every row green; the gate as one command |
@@ -2103,10 +2103,11 @@ browser checks, and M6's close in README, roadmap, architecture and CHANGELOG.
 Every slice keeps `scripts/check.sh` green and both executors' suite counts equal, runs its new
 tests under `MANYTALK_GC_STRESS` in both executors and over at least 100 parallel seeds before it
 merges, and carries its documentation: rustdoc, class comments, `corpus/PRIMITIVES.md`, the
-CHANGELOG line and the roadmap's progress. The owner's session rules apply to every slice: no fixed
-`sleep` waits — a long command runs in the foreground under a time limit or in the background until
-its completion is notified —, and a machine is quiet for a measurement when total CPU usage (user
-plus system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average.
+CHANGELOG line and the roadmap's progress. The administrator's session rules apply to every slice:
+no fixed `sleep` waits — a long command runs in the foreground under a time limit or in the
+background until its completion is notified —, and a machine is quiet for a measurement when total
+CPU usage (user plus system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its
+load average.
 
 ## Consequences
 
@@ -2144,7 +2145,7 @@ No spike precedes this record: no layout decision waits for a measurement. The c
 are ADR-019's (D.9): an empty transaction 1.0 µs, a read-set entry 2.8–3.9 ns, a redo write 9–15 ns,
 an internal retry 0.12 µs plus 3.1 ns per undo entry, an export 13.6–15.8 µs — and ADR-018 G.5's per
 invocation overhead of at most 1 µs. Q.1 lists what M6 records at its close, and Q.2 what F4.3
-reports for the target the owner sets after it (D35, question 7).
+reports for the target the administrator sets after it (D35, question 7).
 
 **Q's measurements (WS-F4.3, 2026-10-22).** Release builds of WS-F4.3's part 1 (cf05b81, the
 relabel's merge), the M4 Max of ADR-011's Evidence, every section from a quiet reading (below 5 %)
@@ -2291,11 +2292,11 @@ window is never faster than serial readiness.
   layers, the witness logs and the root's wait, and a member's chunks — its report label's included
   — are discarded at its establishment or abandonment (M). N: N.1's fields. P: P's names.
 
-## Owner decisions (D35, 2026-10-21)
+## The administrator's decisions (D35, 2026-10-21)
 
-The owner decided the ten questions on 2026-10-21 (D35): questions 1–6, 8 and 9 as this record
-proposed them, question 7 otherwise, and question 10 with their own answer, which D.2–D.3 and J.3
-build in.
+The administrator decided the ten questions on 2026-10-21 (D35): questions 1–6, 8 and 9 as this
+record proposed them, question 7 otherwise, and question 10 with their own answer, which D.2–D.3 and
+J.3 build in.
 
 1. **Whole-outer-attempt retry** (E.3; ADR-006's open question 2) as the only recovery of an
    established outcome, with the re-execution of members not yet established (E.1) as the only
@@ -2312,58 +2313,59 @@ build in.
    dooms that holder —, and a regrant waits out an ordinary waiter's count.
 6. **Re-staging** (R.2). *Decided*: none; F-34.3-194 is tested unconditionally, and its broken
    reference ("§3.1 item 3") is noted for a correction of the specification.
-7. **The scaling target** (Q.2). *Decided*: "Measure first" — no target now; the owner decides one
-   after WS-F4.3 has measured. No gate or slice depends on a target: F4.3 measures and reports the
-   measurements Q.2 names. *Set* on 2026-10-23, after WS-F4.3's measurements: "Ratify, levers to
-   M7" — G.5's 100 µs bodies inside one transaction at least 7× the inline loop on 15 workers under
-   the default window (measured 7.95×), no target for finer bodies; Q.2's levers, WS-F4.3's
-   unfixed bottlenecks and M4's quadratic footprint registration ("With M7's baseline") go to M7's
-   §34.4 baseline (Q.2).
+7. **The scaling target** (Q.2). *Decided*: "Measure first" — no target now; the administrator
+   decides one after WS-F4.3 has measured. No gate or slice depends on a target: F4.3 measures and
+   reports the measurements Q.2 names. *Set* on 2026-10-23, after WS-F4.3's measurements: "Ratify,
+   levers to M7" — G.5's 100 µs bodies inside one transaction at least 7× the inline loop on 15
+   workers under the default window (measured 7.95×), no target for finer bodies; Q.2's levers,
+   WS-F4.3's unfixed bottlenecks and M4's quadratic footprint registration ("With M7's baseline") go
+   to M7's §34.4 baseline (Q.2).
 8. **Temporary footprints inside transactions** (§4.23.8; H.5). *Decided*:
    `leaseTemporaryFootprints` over the transaction's own leases only; over an ordinary lease it
    signals `TransactionEffectError`.
 9. **An explicit return of a transaction-local lease** (§4.11.5's last sentence, §4.16.1, §16.6;
    H.7). *Decided*: the deferred return, completing at the member's establishment.
 10. **Authority in the witness** (§16.7.6's "authority and boundary checks", §16.7.7, §16.7.9's
-    "relevant authority and lifetime conditions"; D.3). *Decided*, in the owner's words: "A child's
-    witness records each authority verdict on which its evaluation depends. At establishment,
-    validate those verdicts against the authority that would apply at their corresponding evaluation
-    points, starting from the child's actual entry state. A differing verdict invalidates the
-    candidate." This replaces both ADR-006's authority-plan epoch and the "no epoch" this record had
-    proposed: verdict entries (D.3), D.2's item 3, and J.3's parking of a candidate at a preceding
-    position's grant. Asked whether verdicts that external authority decides are rechecked at
-    establishment too, the owner answered the same day: "No, recording a verdict need not make it
-    an establishment-time revalidation obligation." An external entry therefore holds as recorded
-    (D.3): it is the authority then applicable (§20.13.3), not part of the entry state (§16.7.2).
+    "relevant authority and lifetime conditions"; D.3). *Decided*, in the administrator's words: "A
+    child's witness records each authority verdict on which its evaluation depends. At
+    establishment, validate those verdicts against the authority that would apply at their
+    corresponding evaluation points, starting from the child's actual entry state. A differing
+    verdict invalidates the candidate." This replaces both ADR-006's authority-plan epoch and the
+    "no epoch" this record had proposed: verdict entries (D.3), D.2's item 3, and J.3's parking of a
+    candidate at a preceding position's grant. Asked whether verdicts that external authority
+    decides are rechecked at establishment too, the administrator answered the same day: "No,
+    recording a verdict need not make it an establishment-time revalidation obligation." An external
+    entry therefore holds as recorded (D.3): it is the authority then applicable (§20.13.3), not
+    part of the entry state (§16.7.2).
 
 **A later decision, F-34.3-084 and F-34.3-105** (2026-10-22, during round 1; R.2, the WS-D6.1
 notes' open item). Writing WS-A10.2's brief, the integrator found that no construction the
 specification authorizes reaches either row: 105's, and 084's as WS-D6.1 wrote it, rest on a
 member's allocation lease into a shared region, which §4.21.2 makes ineligible, and R.1's 084, an
 ordinary fork outside the transaction borrowing the footprint a member holds, is no borrow its
-issuer may make (§4.15.2). Asked how to proceed, the owner decided: "Please resume with F-34.3-084
-and 105 unchanged, but conduct on the assertation that they must result in an error." The rows
-stay as they are — the specification, `conformance/matrix.toml` and R.1's text unchanged —, and
+issuer may make (§4.15.2). Asked how to proceed, the administrator decided: "Please resume with
+F-34.3-084 and 105 unchanged, but conduct on the assertation that they must result in an error." The
+rows stay as they are — the specification, `conformance/matrix.toml` and R.1's text unchanged —, and
 each test keeps its construction and asserts the error it meets, signalled at once and before
 effect, never a wait: R.2's stance, which WS-A10.2 built (its implementation notes, departure 8).
 
-Stream defaults, standing (D35); a stream may revisit one without the owner when a slice's
+Stream defaults, standing (D35); a stream may revisit one without the administrator when a slice's
 measurement or test says so:
 
 11. The window (J.2): 16 positions ahead of the frontier, the drivers' claim chunk; 0 serial.
 12. A candidate admits a nested operation only at its turn (H.6).
 13. A completed candidate keeps its own outcome under a later derived decision (E.4; §20.7: "already
     accepted successful children are not retroactively cancelled").
-14. The owner establishes heads; self-establishment is a lever, should the target the owner sets
-    after F4.3 ask for it (Q.2).
+14. The owner establishes heads; self-establishment is a lever, should the target the administrator
+    sets after F4.3 ask for it (Q.2).
 15. R-4.22.11-02 stays `planned` from M6.0, with a skipping skeleton of E-33.6-15's test, until that
     test passes (R.2).
 16. The witness bounds (F.6): 2^20 retained reads per family and per member's read set, 2^16 witness
     entries — datums and verdicts — per member, every read set growing with `try_reserve`; revisited
     with Q.1's measurements.
 
-Corpus choices, marked where they appear and open to the owner's taste without changing the design:
-`RuntimeDiagnostics attempts`' new fields (N.1), the `#transactionLocal` mark (I.8), the new
+Corpus choices, marked where they appear and open to the administrator's taste without changing the
+design: `RuntimeDiagnostics attempts`' new fields (N.1), the `#transactionLocal` mark (I.8), the new
 packages' names (R.1); `Transaction atomicNested:` (G.1) is decided (question 2).
 
 ## Implementation notes (M6.0, integrator, 2026-10-22)
@@ -2603,14 +2605,14 @@ All 61 corpus tests skip with `needs <slices> (ADR-020 S)` as their first statem
 1179 tests under each executor, 1081 passing and 98 skipped; the fault-injection build passes 1117.
 Forty-six live rows are `planned`, and E-33.6-04, 24, 25 and 26 stay `missing` until WS-C7 writes
 them. The plan's 35 ambiguity entries record D35's questions 5, 6, 8, 9 and 10 at the rows they
-touch, together with the owner's clarification that an external verdict holds as recorded
+touch, together with the administrator's clarification that an external verdict holds as recorded
 (F-34.3-085).
 
 Departures from R and S:
 
-- **F-34.3-084 and F-34.3-105, open, for WS-A10.2 and the owner.** §4.15.2 lets only an owner, a
-  lease holder or a shared storage's manager issue a borrow. The owner of a footprint that a
-  transaction lends is the transaction's own process, so R.1's ordinary fork borrowing "the lent
+- **F-34.3-084 and F-34.3-105, open, for WS-A10.2 and the administrator.** §4.15.2 lets only an
+  owner, a lease holder or a shared storage's manager issue a borrow. The owner of a footprint that
+  a transaction lends is the transaction's own process, so R.1's ordinary fork borrowing "the lent
   footprint" from outside the transaction is not authorized. Its establishment would be refused
   for that reason, not "solely because of a transaction-local grant".
 
@@ -2621,9 +2623,9 @@ Departures from R and S:
   WS-F4.1 and WS-A10.2.
 
   WS-A10.2 looks for a construction the specification authorizes, or shows that none exists, and
-  the owner decides the rows' stance, as with F-34.3-194's reference (D35, question 6).
-  *Settled* (2026-10-22): none exists; the owner decided that both tests assert the error their
-  constructions meet, the rows unchanged — R.2's stance, which WS-A10.2 built.
+  the administrator decides the rows' stance, as with F-34.3-194's reference (D35, question 6).
+  *Settled* (2026-10-22): none exists; the administrator decided that both tests assert the error
+  their constructions meet, the rows unchanged — R.2's stance, which WS-A10.2 built.
 - **R-20.13.2-01's fixture**: a shared region's Array with registered singleton ranges. A
   `SharedStorage` lends only whole (ADR-018 B.5, question 7).
 - **Skip reasons beyond S's table.** F-34.3-102 names WS-A10.2 beside WS-F4.1; T4's rows name
@@ -3297,13 +3299,13 @@ and `tx_costs` marked them.
   read-only take 102–103 ms outside a transaction and 124–131 ms (median 125) inside one, about
   51 and 63 µs per operation.
 
-**The integrator, at the merge** (main 92b886f): the owner's decision on F-34.3-084 and 105 is
-recorded under "Owner decisions" ("A later decision"), in the roadmap's D35 row and in the
-CHANGELOG, and the quotations in R.2, the plan and the two tests give the owner's words exactly.
-Departure 7 stays open for WS-F4.2: a nested plan beneath a grant the transaction already holds,
-over a footprint an ordinary waiter waits for, dooms the transaction. The whole-outer retry
-returns the grant, so the waiter performs first and progress holds (I.5), at the cost of a retry
-that an exemption for establishments beneath the transaction's own grant would avoid.
+**The integrator, at the merge** (main 92b886f): the administrator's decision on F-34.3-084 and 105
+is recorded under "The administrator's decisions" ("A later decision"), in the roadmap's D35 row and
+in the CHANGELOG, and the quotations in R.2, the plan and the two tests give the administrator's
+words exactly. Departure 7 stays open for WS-F4.2: a nested plan beneath a grant the transaction
+already holds, over a footprint an ordinary waiter waits for, dooms the transaction. The whole-outer
+retry returns the grant, so the waiter performs first and progress holds (I.5), at the cost of a
+retry that an exemption for establishments beneath the transaction's own grant would avoid.
 
 ## Implementation notes (WS-C7.1: examples 4, 15 and 26, 2026-10-22)
 
@@ -4158,8 +4160,8 @@ fast. Its time grows linearly with K (exploratory runs on 15 workers: 288, 606, 
   12.9 µs.
 
 Nothing of these was changed: Q.2's levers (a head establishing itself, a delta snapshot, a larger
-window, a family chunk for members' small allocations) wait for the owner's target, and the rest
-are bottlenecks for the record, below.
+window, a family chunk for members' small allocations) wait for the administrator's target, and the
+rest are bottlenecks for the record, below.
 
 **Tests (part 1).** `space.rs`: every way of dealing ten positions to a list, a run or neither
 (3^10 cases) merges into the sorted union; a child's chunks below, between and above its
@@ -4238,8 +4240,9 @@ For the slices after it:
 - **WS-D6.2:** nothing of the gate depends on these numbers; the default window stays 16.
 - **Round 3:** nothing.
 - **M7's §34.4 baseline:** `family_costs` is M6's part of it, beside ADR-019's `tx_costs`,
-  `tm_costs` and `commit_clock`. Q.2's levers wait for the owner's target (D35, question 7); the
-  bottlenecks above are the candidates should the target ask for more than the owner gives.
+  `tm_costs` and `commit_clock`. Q.2's levers wait for the administrator's target (D35, question 7);
+  the bottlenecks above are the candidates should the target ask for more than the administrator
+  gives.
 
 **Verification.** Part 1, before its commit: `mt-heap`'s tests in release and under
 `MANYTALK_GC_STRESS` 1 and 7, `tx_families` in release and under `MANYTALK_GC_STRESS=7`, the
@@ -4391,9 +4394,9 @@ built and their departures:
 - **Each `ambiguity` (43, six added) begins "Settled"**, with the notes that say so, **or "Open"**:
   F-34.3-083's exemption of establishments beneath a grant the transaction already holds, which
   WS-A10.2's departure 7 left and WS-F4.2's departure 9 kept, stays open for the integrator and the
-  owner; A10.2's departure 1 touches no row. D35's decisions 6 and 8 to 10 and the owner's decision
-  on F-34.3-084 and 105 stand where they apply (F-34.3-194, 135, 080 and 083, R-20.13.2-01, 085,
-  078; 084, 105).
+  administrator; A10.2's departure 1 touches no row. D35's decisions 6 and 8 to 10 and the
+  administrator's decision on F-34.3-084 and 105 stand where they apply (F-34.3-194, 135, 080 and
+  083, R-20.13.2-01, 085, 078; 084, 105).
 - **Where a test asserts less than R.1, the entry says what and why.** An establishment's step
   wakes the processes it releases — a returned grant's waiters, a member a derived decision cancels
   — before its last effect, the owner's arrival at `#childEstablished`, which they may precede
@@ -4460,8 +4463,9 @@ gate at `--seeds 100 --dry-run` passes every step (277 rows of stages 1 to 6, th
 exit tests 64 GB peak); both executors' suites under the default window (1266 tests, 1222
 passing, 44 skipped) and under `--speculation-window 0` (1198 passing, 68 skipped) agree; and under
 `MANYTALK_GC_STRESS=17` in a debug build the classes this slice changed or added pass under both
-executors (92 tests, 85 passing, 7 skipped). With this merge the owner's decision of 2026-10-23 on
-M6's scaling target is recorded in Q.2 and in the owner's decisions (question 7).
+executors (92 tests, 85 passing, 7 skipped). With this merge the administrator's decision of
+2026-10-23 on M6's scaling target is recorded in Q.2 and in the administrator's decisions (question
+7).
 
 ## Verification at M6's close (integrator, 2026-10-23)
 
@@ -4499,11 +4503,11 @@ M6's exit (R.6) is met:
   third a *candidate* awaiting its turn at its nested admission; under `--speculation-window 0` the
   leg finds the head and a position not started, as M6a. Every `ok` was true and nothing reached
   standard error.
-- **Q's measurements** are in Evidence (WS-F4.3), and the owner set M6's scaling target from them
-  (D35, question 7, 2026-10-23; Q.2): G.5's 100 µs bodies inside one transaction at least 7× on 15
-  workers under the default window, met at 7.95×.
+- **Q's measurements** are in Evidence (WS-F4.3), and the administrator set M6's scaling target from
+  them (D35, question 7, 2026-10-23; Q.2): G.5's 100 µs bodies inside one transaction at least 7× on
+  15 workers under the default window, met at 7.95×.
 
-The owner's questions at the close (2026-10-23, D36):
+The administrator's questions at the close (2026-10-23, D36):
 
 1. **This record's acceptance**: as built, with the departures in its implementation notes and the
    amendments made at the merges (default), as for ADR-017, ADR-018 and ADR-019. *Decided
@@ -4518,8 +4522,8 @@ The owner's questions at the close (2026-10-23, D36):
    as built and recorded, taken up when a measurement or a row asks. *Decided 2026-10-23: the
    default, both kept as built (D36).*
 3. **F-34.3-194's broken reference** (question 6): the row's "§3.1 item 3" is noted for a correction
-   of the specification, which is the owner's. Default: the note stays until the next revision of
-   the Foundation. *Decided 2026-10-23: the default (D36).*
+   of the specification, which is the administrator's. Default: the note stays until the next
+   revision of the Foundation. *Decided 2026-10-23: the default (D36).*
 4. **The streams' worktrees**: removed at the close (default), as at M5's. *Decided 2026-10-23:
    removed (D36).*
 
@@ -4533,24 +4537,24 @@ Follow-ups recorded in the notes, none needed for stage 6:
 
 ## Amendment (ADR-021: Q.2's levers, `family_costs` in the baseline, A10.2's departures, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: Q.2's structural levers and WS-F4.3's bottlenecks are disposed
 of by ADR-021 E.4 (d) — three local, unobservable bottlenecks fixed in slice A11.2 (the pass trace's
 clock read at every unscripted checkpoint in parallel mode, the verdict filter's SipHash, the
-member's first chunk size), each kept when `family_costs` shows no row slower — and, since the owner
-set a target of M4 parity for 10 µs bodies inside one transaction (D37, question 3: at least 8× on
-15 workers, against the 1.78× Q.2 measured), the structural levers come into 0.1 in A11.2 after
-P1.2's measurements, and P1.3's baseline carries the target as a regression check; `family_costs`
-is M6's part of the §34.4 baseline (E.5), its G.5 program the "explicit scheduling overhead" rows
-outside a transaction and the "speculative bookkeeping" and "conflict recovery" rows inside;
-WS-A10.2's departures 1 and 7 are kept (I; D36), a measurement recorded if `family_costs` shows
-departure 1.
+member's first chunk size), each kept when `family_costs` shows no row slower — and, since the
+administrator set a target of M4 parity for 10 µs bodies inside one transaction (D37, question 3: at
+least 8× on 15 workers, against the 1.78× Q.2 measured), the structural levers come into 0.1 in
+A11.2 after P1.2's measurements, and P1.3's baseline carries the target as a regression check;
+`family_costs` is M6's part of the §34.4 baseline (E.5), its G.5 program the "explicit scheduling
+overhead" rows outside a transaction and the "speculative bookkeeping" and "conflict recovery" rows
+inside; WS-A10.2's departures 1 and 7 are kept (I; D36), a measurement recorded if `family_costs`
+shows departure 1.
 
 *Declared in slice M7.0 (2026-10-23):* nothing changed here.
 
 ## Amendment (ADR-021: closed children at M4 parity, slice A11.2, 2026-10-27)
 
-The owner set a target of M4 parity for 10 µs bodies inside one transaction (ADR-021, D37
+The administrator set a target of M4 parity for 10 µs bodies inside one transaction (ADR-021, D37
 question 3: G.5's program at least 8× the inline loop on 15 workers under the default window, Q.2
 having measured 1.77×). Slice WS-A11.2 built Q.2's first lever and the contention fixes its
 profile asked for; this section records them as built. D.1, C.2, J.3 and K.4 above describe the
@@ -4681,10 +4685,10 @@ transitions, 359 s, 17 GB at its peak (16 354 478 states before). The model abst
 sleep — a member waiting for its establishment is enabled once its slot is established —, so the
 parked mark (above) rests on its lock argument and on the parallel soaks.
 
-**As built by slice A11.4** (ADR-021, "Owner decision D38": one more lever, then the number
-decides). The lever was built in two forms and **neither is kept**, so everything above stands as
-slice A11.2 built it; nothing above is amended. In the first, as D38 names it, a member holding
-the acceptor's role collects up to *b* of the frontier's complete successes — each taken,
+**As built by slice A11.4** (ADR-021, "The administrator's decision D38": one more lever, then the
+number decides). The lever was built in two forms and **neither is kept**, so everything above
+stands as slice A11.2 built it; nothing above is amended. In the first, as D38 names it, a member
+holding the acceptor's role collects up to *b* of the frontier's complete successes — each taken,
 validated against D after its predecessor's merge, merged into D and R_est — and then records
 them with each shared lock taken once for the run: the open labels' and the chunk table's for the
 members' relabels into the parent's label, the authority tables' read lock for the default leases'
@@ -4707,9 +4711,9 @@ for their turn than it gains.
 ## Amendment (ADR-022: finer recovery to M9, the driver supply, the vocabularies, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: E.3's "leaves M8's finer recovery open" and D35
-question 1's "M8 can still add partial recovery" are **deferred to M9**: the restricted form has no
-transaction attempt to recover, and whole-outer-attempt retry stays the only recovery of an
+the administrator on 2026-10-29, D40) amends this record: E.3's "leaves M8's finer recovery open"
+and D35 question 1's "M8 can still add partial recovery" are **deferred to M9**: the restricted form
+has no transaction attempt to recover, and whole-outer-attempt retry stays the only recovery of an
 established outcome; K.4's driver supply as amended by slice A12.1; the vocabulary rule (A.5) keeps
 "candidate", "window" and "promotion" the family's.
 
@@ -4738,10 +4742,10 @@ which worker runs a parked member's settlement, which the model abstracts.
 ## Amendment (ADR-028: finer recovery moves on, the layers reused for segments, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: the amendment above's "finer
-recovery … deferred to M9" moves on, deferred with D35 question 1's partial recovery to the round
-that designs Level 0 inside transactions (ADR-028 M row 2, I.4; D74, item 6): stage 6 passes with
-whole-outer-attempt retry, which §16.7.11 always permits. B.2's layers are reused for a chain's
+recommended by the administrator on 2026-11-08, D74) amends this record: the amendment above's
+"finer recovery … deferred to M9" moves on, deferred with D35 question 1's partial recovery to the
+round that designs Level 0 inside transactions (ADR-028 M row 2, I.4; D74, item 6): stage 6 passes
+with whole-outer-attempt retry, which §16.7.11 always permits. B.2's layers are reused for a chain's
 segments (ADR-028 B.2), their vocabulary staying the records' — "layer", and a layer's range of the
 undo log, which ADR-028 calls its log range —, and "candidate", "window" and "promotion" the
 family's.

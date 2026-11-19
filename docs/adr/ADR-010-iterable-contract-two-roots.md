@@ -1,6 +1,6 @@
 # ADR-010: Iterable, the common contract of collections and streams, with two roots
 
-Status: Accepted (owner approval 2026-10-17)
+Status: Accepted (the administrator's approval 2026-10-17)
 Date: 2026-10-17
 Spec: §1 (every application-visible object belongs to exactly one branch; subclass creation
 preserves the division), §30.1 (effect categories), §33.1 (immutable sequences versus owned
@@ -11,7 +11,7 @@ Decision 3 (class concepts reconsidered under the well-known names)
 
 GNU Smalltalk consolidates collections and streams under one abstract class, `Iterable`, whose
 only required method is `do:`; the rest of the enumeration protocol is defined in terms of it,
-and `collect:`/`select:` on a stream answer lazy streams. The owner asked for the same
+and `collect:`/`select:` on a stream answer lazy streams. The administrator asked for the same
 consolidation in ManyTalk (2026-10-17), with the contract "the receiver can supply elements to a
 block; enumeration may consume input; repeatability is not guaranteed".
 
@@ -137,8 +137,8 @@ ADR-018 "Amendment: no parallel sequential fold".)
 
 ## Note (ADR-023, Proposed, 2026-10-29): the weak tier
 
-ADR-023 (weak references in M8, by the owner's decision D44) proposes, with its slice WS-W1.1, a
-row for Decision 2's table: a weak collection — `WeakArray`, `WeakIdentitySet`,
+ADR-023 (weak references in M8, by the administrator's decision D44) proposes, with its slice
+WS-W1.1, a row for Decision 2's table: a weak collection — `WeakArray`, `WeakIdentitySet`,
 `WeakIdentityKeyDictionary` — whose `do:` is an immutable read of the receiver in this record's
 sense (it reads the receiver without changing it; in §30.1's categories a managed read of owned
 storage), repeatable for the entries something else holds, while an entry nothing else holds may
@@ -161,9 +161,9 @@ entry vanishing between a count and a copy leaves no hole. `IterableContractTest
 them as three fixtures of the second tier (`fixtureKind` `#collection`): `WeakArrayIterableTest`,
 `WeakIdentitySetIterableTest` and `WeakIdentityKeyDictionaryIterableTest`, whose elements — the
 dictionary's keys — are identity objects the fixture holds (`WeakElementFixture`, made in
-`setUp`), since a weak position refuses values (the owner's decision D47), so that the contract
-holds whatever a collection would clear. `Ephemeron`, a pair rather than a collection, is no
-`Iterable`.
+`setUp`), since a weak position refuses values (the administrator's decision D47), so that the
+contract holds whatever a collection would clear. `Ephemeron`, a pair rather than a collection, is
+no `Iterable`.
 
 ## Amendment (ADR-023 B.2, slice WS-W2.1, 2026-10-30): the weak tier clears
 

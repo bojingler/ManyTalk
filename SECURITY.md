@@ -37,11 +37,11 @@ The baseline protections, as implemented in milestones M1 to M9:
   command-line logging, or Sysmon), the event log keeps `cmd.exe`'s command line, token included,
   for as long as it keeps its events, readable by the machine's administrators. Where such auditing
   is on, open the printed URL yourself rather than with `--open`.
-- **A session id per tab** (M8, slice WS-E9.0; the owner's decision D42). Every tab's session of
-  the tools has an id of its own — 16 bytes of operating-system entropy as 32 hex digits, made as
-  the token is and compared in constant time (`SessionToken`) — so that a reload reattaches to the
-  session instead of starting a new one. The server sends it once per connection, in the first
-  frame of the authenticated WebSocket (`session.attached`); the page keeps it in the tab's
+- **A session id per tab** (M8, slice WS-E9.0; the administrator's decision D42). Every tab's
+  session of the tools has an id of its own — 16 bytes of operating-system entropy as 32 hex digits,
+  made as the token is and compared in constant time (`SessionToken`) — so that a reload reattaches
+  to the session instead of starting a new one. The server sends it once per connection, in the
+  first frame of the authenticated WebSocket (`session.attached`); the page keeps it in the tab's
   `sessionStorage` (`manytalk.session`), never in the page's text, and presents it as the `session`
   query parameter beside the token when it connects. It grants reattaching to that one session —
   its socket, its evaluation and the objects its evaluations answered —, which the token already
@@ -74,8 +74,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   token flow, the loopback binding and the one task per connection stay as they are, and the
   editor is a plain `<textarea>` (no inline script or style, no new kind of asset). The edits live
   in the running image and vanish with it, since no image is saved at run time, unless
-  `--sources-dir <dir>` grants the one directory below (the owner's decision D37, question 9).
-  Since M8 the browser's Implementors and Senders (`code.implementors`, `code.senders`; slice
+  `--sources-dir <dir>` grants the one directory below (the administrator's decision D37, question
+  9). Since M8 the browser's Implementors and Senders (`code.implementors`, `code.senders`; slice
   WS-E9.1) read the image's code as its other `code.*` reads do, through `PackageManager`'s
   selector index, and change nothing.
 - **Level 0 grants nothing** (M8, ADR-022 A.1; M9, ADR-028). `manytalk serve --level0` runs
@@ -122,9 +122,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   diagnostic id, never an address; since M8 `diag.workers`: the executor and its workers by
   number — the busy ones, those running a speculative attempt, the idle ones polling or asleep —,
   and in `diag.processes` each process's Workers column, how many workers run it, its speculative
-  attempts and its structured operations' members, a count per process (the owner's decision D43;
-  slice WS-E9.2); `diag.levelZero`, the session's Level 0 mode and counts, since M9 with the chain's
-  fourteen counts (ADR-028 R.1), and under `serve --level0` and `serve --level0=broad` in
+  attempts and its structured operations' members, a count per process (the administrator's decision
+  D43; slice WS-E9.2); `diag.levelZero`, the session's Level 0 mode and counts, since M9 with the
+  chain's fourteen counts (ADR-028 R.1), and under `serve --level0` and `serve --level0=broad` in
   `diag.attempts` the speculative attempts, each with its owner's pid and name, its state, its
   method's class and selector and the slot of its owner's table — never a value, a location or a
   worker, §21.6) are available to anyone who holds the token, which already grants evaluation; they
@@ -186,23 +186,23 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   `kernel.mtimage` or `corpus/` next to `manytalk` runs code in your image — the same trust as
   replacing the binary itself —, so keep the unpacked archive where only you can write.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
-  unsigned and not notarised (the owner's decision D37, question 15); its SHA-256 is published
-  beside it (`<archive>.sha256`). Check the digest before you remove the quarantine attribute the
-  README's Gatekeeper note describes. The archive carries the tracked files of the release commit
-  and nothing else; `manytalk verify corpus kernel.mtimage` proves that the image in it was built
-  from the sources in it. The Windows archive, `manytalk-<version>-windows-x86_64.zip` (ADR-024
-  E.1, E.2), is unsigned too (the owner's decision D52), with its SHA-256 beside it: check the
-  digest (`Get-FileHash`) before you `Unblock-File` the zip, as the README's SmartScreen note
-  describes. Under Smart App Control Windows refuses it outright; turning that off is the user's
-  decision about the whole machine, not one this archive should make for them.
+  unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
+  published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine
+  attribute the README's Gatekeeper note describes. The archive carries the tracked files of the
+  release commit and nothing else; `manytalk verify corpus kernel.mtimage` proves that the image in
+  it was built from the sources in it. The Windows archive, `manytalk-<version>-windows-x86_64.zip`
+  (ADR-024 E.1, E.2), is unsigned too (the administrator's decision D52), with its SHA-256 beside
+  it: check the digest (`Get-FileHash`) before you `Unblock-File` the zip, as the README's
+  SmartScreen note describes. Under Smart App Control Windows refuses it outright; turning that off
+  is the user's decision about the whole machine, not one this archive should make for them.
 
 ## Supported versions
 
-Only the current series is supported (the owner's decision D45, 2026-10-29).
+Only the current series is supported (the administrator's decision D45, 2026-10-29).
 
 | Version | Supported |
 |---|---|
-| 0.4.x — `main`, from which ManyTalk 0.4 is cut (version `0.4.0`, ADR-032 H as the owner's decision D94, question 11, took it) | yes: security fixes land on `main` and ship in the next 0.4.x archive |
+| 0.4.x — `main`, from which ManyTalk 0.4 is cut (version `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, took it) | yes: security fixes land on `main` and ship in the next 0.4.x archive |
 | 0.3.x — ManyTalk 0.3, the tag `v0.3.0` | no: its support ended with the cut of 0.4.0; upgrade to 0.4.x |
 | 0.2.x — ManyTalk 0.2, the tags `v0.2.0`, `v0.2.1` and `v0.2.2` | no: its support ended with the cut of 0.3.0; upgrade to 0.3.x |
 | 0.1.x — ManyTalk 0.1, the tag `v0.1.0` | no: its support ended with the cut of 0.2.0; upgrade to 0.2.x |
@@ -210,5 +210,5 @@ Only the current series is supported (the owner's decision D45, 2026-10-29).
 
 ## Reporting a vulnerability
 
-Security contact: [incident@hyper-go.com](mailto:incident@hyper-go.com) (the owner's decision D41,
-2026-10-29). Report a vulnerability to that address privately rather than in an issue.
+Security contact: [incident@hyper-go.com](mailto:incident@hyper-go.com) (the administrator's
+decision D41, 2026-10-29). Report a vulnerability to that address privately rather than in an issue.

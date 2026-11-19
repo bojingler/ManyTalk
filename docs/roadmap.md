@@ -2,13 +2,13 @@
 
 Where ManyTalk stands, what comes next and in which order, and what is done. The milestones
 followed the specification's own implementation sequence (§34), each stage usable without later
-ones; the next rounds follow [the engine plan](engine-plan.md), each started on the owner's word.
-The owner's decisions are in [decisions.md](decisions.md), each milestone's and round's design is
-its ADR ([adr/](adr/README.md)), each release's changes are in the [CHANGELOG](../CHANGELOG.md),
-and the project's background is the owner's [history](history.md). Until 2026-11-17 this file also
-held the decision log, now `decisions.md`, and every milestone's scope, exit criteria and progress,
-M0 to M9 and the rounds after them; that text is in the repository's history,
-`git show v0.4.0:docs/roadmap.md`.
+ones; the next rounds follow [the engine plan](engine-plan.md), each started on the administrator's
+word. The administrator's decisions are in [decisions.md](decisions.md), each milestone's and
+round's design is its ADR ([adr/](adr/README.md)), each release's changes are in the
+[CHANGELOG](../CHANGELOG.md), and the project's background is the administrator's
+[history](history.md). Until 2026-11-17 this file also held the decision log, now `decisions.md`,
+and every milestone's scope, exit criteria and progress, M0 to M9 and the rounds after them; that
+text is in the repository's history, `git show v0.4.0:docs/roadmap.md`.
 
 ## Where things stand
 
@@ -26,20 +26,20 @@ in full and the [CHANGELOG](../CHANGELOG.md) the release's known limits.
 
 ## What comes next
 
-Each round starts on the owner's word, so this is the order, not a start (the engine plan's
+Each round starts on the administrator's word, so this is the order, not a start (the engine plan's
 section 5; D82, D99).
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | Zoning's evidence round (the engine plan's step RZ), then its build (RZB) if decided | [ADR-033](adr/ADR-033-zoning.md), Proposed, its questions decided (D102, D103) | started 2026-11-18 on the owner's word: WS-Z0 done (the no-op store site, `scripts/check.sh`'s bypass test; in the first release after 0.4.0, D101); WS-Z1 (the counts and the break-evens) and WS-Z2 (the barrier's costs on both machines; the break-evens now at the release machine's) done; the owner decided stage I, then stage T (D114): WS-Z3a (the zones and stage I) and WS-Z3b (stage T, and B.4's cards for large holders, D115) done on a branch that never merges, each reviewed independently; WS-Z3r's readings started 2026-11-19 | the owner, twice: after WS-Z1 and WS-Z2 whether the prototypes are built, after WS-Z4 whether zoning is |
+| 1 | Zoning's evidence round (the engine plan's step RZ), then its build (RZB) if decided | [ADR-033](adr/ADR-033-zoning.md), Proposed, its questions decided (D102, D103) | started 2026-11-18 on the administrator's word: WS-Z0 done (the no-op store site, `scripts/check.sh`'s bypass test; in the first release after 0.4.0, D101); WS-Z1 (the counts and the break-evens) and WS-Z2 (the barrier's costs on both machines; the break-evens now at the release machine's) done; the administrator decided stage I, then stage T (D114): WS-Z3a (the zones and stage I) and WS-Z3b (stage T, and B.4's cards for large holders, D115) done on a branch that never merges, each reviewed independently; WS-Z3r's readings started 2026-11-19 | the administrator, twice: after WS-Z1 and WS-Z2 whether the prototypes are built, after WS-Z4 whether zoning is |
 | 2 | Sliding compaction (step RC), beside the zoning round | [ADR-034](adr/ADR-034-sliding-compaction.md), Proposed, its questions decided (D104) | started 2026-11-18: WS-RC0 (the roots' two visits, the heap verifier, the layout oracle), WS-RC1 (the compaction behind `--gc-compact always`, reviewed) and WS-RC2 (`--gc-compact auto` the default: the copy wherever it fits under the ceiling, the compaction where not, a live set up to about 0.98 of `--heap-limit`; `RuntimeDiagnostics collectGarbageCompacting` and `compactions`; reviewed) and WS-RC2b (D113: a switched heap returns once the copy fits again) done; WS-P10.1 (the readings on the release machine) done, the administrator deciding on them D116 (`auto` takes `budget`'s meaning), D117 (`collectGarbageCompacting` kept) and D118; WS-RC2c (the side tables kept and their pages given back, where remaking them zero-filled the reservation's share, a defect P10.1 found; reviewed) done; WS-RC2d (D116: `auto`'s bound C′ from the start, `budget` retired; a return's give-back the review found missing; reviewed) done 2026-11-19; WS-RC3 (Windows' reservation arm, on the administrator's Windows machine) started 2026-11-19; WS-P10.2 (the readings on both x86-64 machines) prepared, its readings from 2026-11-20; next the release (WS-RCH) | built whatever zoning's outcome (D102); its release by the gates on both machines |
-| 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines, not looked into; nothing built | the owner's word, any look bounded (D75) |
-| 4 | The JIT compiler, steps J0 to J5 (stream J) | [the engine plan](engine-plan.md), section 6; J0 writes its ADR | not started; after RZ, RZB if built, and RC | J0's questions to the owner and its go/no-go; J5's go/no-go for the default |
+| 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines, not looked into; nothing built | the administrator's word, any look bounded (D75) |
+| 4 | The JIT compiler, steps J0 to J5 (stream J) | [the engine plan](engine-plan.md), section 6; J0 writes its ADR | not started; after RZ, RZB if built, and RC | J0's questions to the administrator and its go/no-go; J5's go/no-go for the default |
 | 5 | The tuning after both | the engine plan, section 4 | not started | readings after the collector and the JIT (D82) |
 | 6 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | not started; after the JIT's first release | whether it pays, which depends on the floor |
 | 7 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81); after the JIT's first release | a larger corpus, the calibration fixed first |
 | 8 | M10 Extensions (stage 9) | none yet | not started; after the JIT's first release | its design round |
-| any time | Windows' processor groups | ADR-028 M row 3b | not started | the owner's Windows machine |
+| any time | Windows' processor groups | ADR-028 M row 3b | not started | the administrator's Windows machine |
 
 ### Stream R's remainder (items 1 to 3)
 
@@ -49,22 +49,22 @@ Zoning and sliding compaction come before the JIT's design round J0 (D99; ADR-03
   image seeds, measured before the JIT because any decision on the collector affects it (D99).
   WS-Z0 ships the store site as a no-op with a test in `scripts/check.sh` that no store bypasses
   it, the contract J0 compiles (D101); WS-Z1 counts in measuring builds and WS-Z2 reads the barrier
-  spike's rows on arm64 and x86-64; the owner then decides, on the break-evens in MiB copied with
-  no threshold fixed beforehand (D102), whether the image zone and tenuring are prototyped on a
+  spike's rows on arm64 and x86-64; the administrator then decides, on the break-evens in MiB copied
+  with no threshold fixed beforehand (D102), whether the image zone and tenuring are prototyped on a
   branch (WS-Z3a, WS-Z3b, WS-Z3r); WS-Z4 states the outcome per sample, with each zone's and
-  barrier's effect on §34.4's baseline against the reference executor (D100). Should the owner
-  decide to build zoning, an amendment of ADR-033 plans its build and release (RZB).
+  barrier's effect on §34.4's baseline against the reference executor (D100). Should the
+  administrator decide to build zoning, an amendment of ADR-033 plans its build and release (RZB).
 - **Sliding compaction** ([ADR-034](adr/ADR-034-sliding-compaction.md) F): built whatever zoning's
   outcome, since the memory constraints of real applications are not known (D102). Its slices:
   WS-RC0 the roots' two visits and the heap verifier, WS-RC1 the compaction, WS-RC2 when it runs
-  and its memory, WS-RC3 Windows' reservation arm on the owner's Windows machine, the readings
-  WS-P10.1 on the release machine and WS-P10.2 on both x86-64 machines, and the release WS-RCH, a
-  minor version (F.3). Objects move only in a stop and no barrier is added; J0 takes the roots'
-  two visits as an input.
-- **Waiting workers beside the copy.** On the owner's Linux machine a collection with 127 − k
-  workers waiting beside k copy threads paused 11 to 46 % longer than with none, on the owner's
-  Windows machine 0 to 13 % at 63 workers (ADR-032's notes of WS-P9.2). A reading: nothing is
-  built for it, and nothing ships for Linux.
+  and its memory, WS-RC3 Windows' reservation arm on the administrator's Windows machine, the
+  readings WS-P10.1 on the release machine and WS-P10.2 on both x86-64 machines, and the release
+  WS-RCH, a minor version (F.3). Objects move only in a stop and no barrier is added; J0 takes the
+  roots' two visits as an input.
+- **Waiting workers beside the copy.** On the administrator's Linux machine a collection with 127 −
+  k workers waiting beside k copy threads paused 11 to 46 % longer than with none, on the
+  administrator's Windows machine 0 to 13 % at 63 workers (ADR-032's notes of WS-P9.2). A reading:
+  nothing is built for it, and nothing ships for Linux.
 
 Settled or parked: the count-up's choice on large heaps stays as it is, `--gc-threads` with the
 cores less one the advice from about half a GiB live (D108, D109; the probe of more threads stays
@@ -76,9 +76,9 @@ numbers tighten (D93).
 
 J0, the design round, measures where the time goes (WS-P7.4's samples put the average plain step
 at about 23 ns on the release machine, its division among dispatch, sends, barriers, primitives
-and allocation unmeasured), builds a spike on the release machine and puts the owner its questions:
-the code generator (a library would be a dependency decision), whether the JIT is ever on by
-default, which modes it must cover before a release, whether M10 interleaves, and executable
+and allocation unmeasured), builds a spike on the release machine and puts the administrator its
+questions: the code generator (a library would be a dependency decision), whether the JIT is ever on
+by default, which modes it must cover before a release, whether M10 interleaves, and executable
 memory while the archives are unsigned. Then J1, `Plain` on arm64 behind a flag, off by default,
 the reference executor staying the interpreter and the oracle; J2 Windows x86-64; J3 compiled code
 inside transactions; J4 the Level 0 modes, or the decision to leave attempts interpreted; J5 the
@@ -103,7 +103,8 @@ plan's section 3.
   persisted non-quiescent images, a Linux VM, debugger edit and restart. Its parcels supply the
   larger corpus the levers want; the collector's rounds and J0 take its features as obligations.
 - **Windows' processor groups**: the workers spread over both groups and the default worker count
-  from one group; scheduler work, which can go any time the owner's Windows machine is available.
+  from one group; scheduler work, which can go any time the administrator's Windows machine is
+  available.
 
 ### Smaller items
 
@@ -116,12 +117,12 @@ Recorded in the documents, each for the stream that next works there:
   is dropped costs 4.1 GiB (ADR-032's notes of WS-R1P.4; WS-K21 found it behind the heap
   tests' 73 GB, now 19 GB with the property suite's smaller heaps).
 
-## Open owner questions
+## Open questions for the administrator
 
 - None is open in the decision queue: its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
-- Which round starts next: each item above starts on the owner's word.
-- F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the owner's next
+- Which round starts next: each item above starts on the administrator's word.
+- F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the administrator's next
   revision of the Foundation (D35, D36); the row is tested unconditionally.
 - The decisions the items name come with their rounds: zoning's prototypes and its build (ADR-033
   F), J0's questions and go/no-go.

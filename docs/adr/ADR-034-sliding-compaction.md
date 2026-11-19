@@ -1,17 +1,17 @@
 # ADR-034: Sliding compaction: a parallel mark into a bitmap of live words, new addresses from prefix sums over regions and blocks, an in-place slide of the regions in dependency order with every reference rewritten in the same pass, one layout at any thread count; compaction where the copy cannot run, so that a ceiling no longer needs twice the live words
 
 Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
-at the end; its questions decided by the owner the same day, D104: all as recommended). Written
-by the owner's decision D102 on ADR-033's question 7, which builds sliding compaction whatever
-zoning's outcome, its interface with the zones being ADR-033 E.3. Documents only; no code changed.
-Date: 2026-11-13.
+at the end; its questions decided by the administrator the same day, D104: all as recommended).
+Written by the administrator's decision D102 on ADR-033's question 7, which builds sliding
+compaction whatever zoning's outcome, its interface with the zones being ADR-033 E.3. Documents
+only; no code changed. Date: 2026-11-13.
 Spec: §2.1, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -011, -019, -020, -023, -024, -027, -030,
 -030A, -031, -032, -033; roadmap decisions D86, D92, D93, D94, D99, D102, D103; [the engine
 plan](../engine-plan.md).
 
 ## Context
 
-**The owner's words, verbatim.**
+**The administrator's words, verbatim.**
 
 - D102 (2026-11-13), on ADR-033's question 7: "Re 7: we should build sliding compaction in any case
   as we do not know the memory constraints of real applications and effective --heap-limit
@@ -29,9 +29,9 @@ plan](../engine-plan.md).
   synchronisation overhead against a stop-the-world."
 - D99 (2026-11-13): "we should at least measure zoning to have a decision base and I think we need
   to do this before JIT as any decision on the GC will affect JIT."
-- D103 (2026-11-13), the owner: "Understood and agreed." — read by the integrator as making ADR-033
-  D.5's memory clause a reported metric, no criterion, on D102's principle. This record has no
-  memory criterion either: memory is reported (E.1, E.5).
+- D103 (2026-11-13), the administrator: "Understood and agreed." — read by the integrator as making
+  ADR-033 D.5's memory clause a reported metric, no criterion, on D102's principle. This record has
+  no memory criterion either: memory is reported (E.1, E.5).
 
 **What the record says** (each figure with its source).
 
@@ -47,9 +47,9 @@ plan](../engine-plan.md).
 - *The copy's pauses.* Rung 10's churn at 15 threads: about 6.7, 22.5 and 38.4 ms at 128 MiB,
   512 MiB and 1 GiB (19 359 525, 72 491 914 and 143 335 098 live words); at 8 threads the 1 GiB
   heap read 54.5 and 55.7 ms (WS-P8.5; ADR-032 D.2, E.6). One thread copies 0.309 to 0.345 ms per
-  MB live on the release machine, 0.291 to 0.403 on the owner's Linux machine (ADR-025 S3) and
-  0.34 to 0.44 on the owner's Windows machine's heap arm (ADR-027's context). First touch costs
-  50.5, 178.2 and 207.3 µs per MiB on the three machines (ADR-025 S4).
+  MB live on the release machine, 0.291 to 0.403 on the administrator's Linux machine (ADR-025 S3)
+  and 0.34 to 0.44 on the administrator's Windows machine's heap arm (ADR-027's context). First
+  touch costs 50.5, 178.2 and 207.3 µs per MiB on the three machines (ADR-025 S4).
 - *The header has no room for forwarding beside it.* H0 and H1 are both full (ADR-001's table:
   the GC bits, branch, completion, ID, format, class and size; the identity hash and the ownership
   tag). The copy overlays a forwarding address on the from-space's H0 because that copy is
@@ -96,7 +96,7 @@ This record takes the bit vector and the offsets (the Compressor), the count per
 pay first touch (50.5 to 207.3 µs per MiB above) where the active semispace's pages are touched
 already.
 
-**What this record is.** The design of D102's build, reviewed before the owner answers its
+**What this record is.** The design of D102's build, reviewed before the administrator answers its
 questions, then built by the slices of F. Nothing here adds a barrier, a header bit or a level;
 the image format (1), the bytecode (2) and the runtime layout (10) are unchanged.
 
@@ -443,18 +443,18 @@ copied and C′ from a switch until a return (B.2).
   live words' fall alone). Since the test counts touched pages, every pause that places E's
   threshold within the copying bound while the heap compacts gives the semispaces' pages above the
   threshold and its tails back (C.5), so that the test can pass and the heap return; no number of
-  its own. *Amended 2026-11-18 (the owner's decision D113; slice WS-RC2b):* the return waited for
-  E.3's give-back after a shrink, which never came where the budget held at C′ less the live words
-  already was E's target for the dropped live set — `--heap-limit 768M` in WS-P10.1's smoke, any
-  ceiling below about 256 MiB. Near the bound the test's own counts are the hysteresis: a threshold
-  within the copying bound by less than the side tables a compacting heap holds and the copy's
-  chunks still fails it, and the heap stays compacting. A switch needs the live words plus the
-  round's leading request past the copying bound, so a large request switches the heap from any live
-  set and the next collection returns it (the review's m7, recorded in the notes of WS-RC2b). The
-  copy never runs where its worst case would pass the ceiling. *The return's price* (the re-check's
-  N8): that first copy writes the live set into the idle semispace given back at the switch, paying
-  first touch over it, B.4's rates (about 52 ms per GiB on the release machine); question 6 treats
-  it as the requested compaction's.
+  its own. *Amended 2026-11-18 (the administrator's decision D113; slice WS-RC2b):* the return
+  waited for E.3's give-back after a shrink, which never came where the budget held at C′ less the
+  live words already was E's target for the dropped live set — `--heap-limit 768M` in WS-P10.1's
+  smoke, any ceiling below about 256 MiB. Near the bound the test's own counts are the hysteresis: a
+  threshold within the copying bound by less than the side tables a compacting heap holds and the
+  copy's chunks still fails it, and the heap stays compacting. A switch needs the live words plus
+  the round's leading request past the copying bound, so a large request switches the heap from any
+  live set and the next collection returns it (the review's m7, recorded in the notes of WS-RC2b).
+  The copy never runs where its worst case would pass the ceiling. *The return's price* (the
+  re-check's N8): that first copy writes the live set into the idle semispace given back at the
+  switch, paying first touch over it, B.4's rates (about 52 ms per GiB on the release machine);
+  question 6 treats it as the requested compaction's.
 - *What it changes*: nothing for a run whose threshold stays within the copying bound, which is
   today's bound less a few MiB. Compaction replaces today's out of memory, and a heap held at
   today's bound compacts where its copy's worst case would pass the ceiling; the switch and the
@@ -523,9 +523,9 @@ copies with a budget that the ceiling holds below E's floor and B* (`rule.rs`: m
 collecting more often as L grows until out of memory. `budget`, whose bound is C′ from the start
 and whose method is B.2's test, compacts there, with E's budget under C′: fewer and longer pauses.
 Which is better is a share and a pause per sample on E.1's tight grid, so by D102's principle the
-owner decides on those readings whether `auto` takes `budget`'s meaning. `budget` exists in the
-measuring builds alone until then.
-*Decided 2026-11-19 by D116* (the owner: "Re 1: auto is approved."): `auto` takes `budget`'s
+administrator decides on those readings whether `auto` takes `budget`'s meaning. `budget` exists in
+the measuring builds alone until then.
+*Decided 2026-11-19 by D116* (the administrator: "Re 1: auto is approved."): `auto` takes `budget`'s
 meaning, on WS-P10.1's readings of the tight grid; built by slice WS-RC2d, which amends B.1, B.2 and
 C.5 to match and retires the measuring word `budget`.
 *Built 2026-11-19 by slice WS-RC2d:* `Compaction::Budget`, the features `compact-budget` (`mt-heap`,
@@ -537,9 +537,9 @@ condition are retired; `--gc-compact never|auto|always` remain.
 
 - *`RuntimeDiagnostics collectGarbageCompacting`* (a class-side method beside `collectGarbage` and
   ADR-033 C.3's `collectYoungGarbage`, D6's standard syntax; VisualWorks' `ObjectMemory
-  compactingGC` is the familiar name, the owner's to choose): a full collection that compacts
-  whatever the setting, but under `never`, where it copies, so that code that calls it runs on
-  every build. It answers the number of collections so far, never fails, and is a primitive of
+  compactingGC` is the familiar name, the administrator's to choose): a full collection that
+  compacts whatever the setting, but under `never`, where it copies, so that code that calls it runs
+  on every build. It answers the number of collections so far, never fails, and is a primitive of
   `collectGarbage`'s row in `corpus/PRIMITIVES.md` (category *diagnostics*). In its pause the idle
   semispace's pages are given back before the side tables are touched, so that the heap stays
   within its ceiling, and after it the active one's above the threshold; no touch ahead is planned
@@ -576,7 +576,8 @@ copies.
    its reading, per sample: the words it would not move against the words it would leave dead.
 3. *Under zones*, `always` for the old zone (one semispace's memory against longer full pauses) is
    decided on WS-Z3r's and E.2's readings, should zoning be built (D).
-4. *D92 under a tight ceiling* is reported; whether it binds there is the owner's (question 6).
+4. *D92 under a tight ceiling* is reported; whether it binds there is the administrator's (question
+   6).
 
 What it does fix are judgements, each read by E.2: regions of 2 048 words and blocks of 64, the
 stack's bound, and ADR-032 D.4's thread count per collection for compactions as for copies.
@@ -767,8 +768,8 @@ each binary from a `git archive` with its SHA-256).
 | `guard` | ADR-032 G.3's guard rows at two layouts, the build against its base: at the default (nothing compacts, so layout alone moves them) and under `always` (the slide's order against the copy's, a layout effect reported) |
 | `idle` | an idle `serve` for 60 s: nothing added |
 
-**E.3 x86-64** (slice WS-P10.2; the owner's Linux and Windows machines, told a day ahead): the
-`compact` and `tight` rows at the machines' default workers and the count-up's choice, `spread`
+**E.3 x86-64** (slice WS-P10.2; the administrator's Linux and Windows machines, told a day ahead):
+the `compact` and `tight` rows at the machines' default workers and the count-up's choice, `spread`
 and `compact` placements: whether the slide meets the bandwidth the copy meets there (ADR-032 D.2);
 on Windows' arm the side tables' commit ahead and the switch's decommit. With them, untimed, E.4's
 oracles at 63 and 127 threads. About four hours a machine in holds and one more untimed (an
@@ -782,7 +783,7 @@ estimate; F.1).
   contents.
 - *The layout oracle*: a serial slide written for the tests (`slide_oracle`) gives every survivor's
   expected address; the compaction's heap equals it word for word at 1, 4, 8 and 15 threads, and at
-  63 and 127 on the owner's machines (`MT_COPY_COUNTS`; within WS-P10.2's visit, E.3).
+  63 and 127 on the administrator's machines (`MT_COPY_COUNTS`; within WS-P10.2's visit, E.3).
 - *The aligned comparison* (image level): `--gc-compact always` under `MANYTALK_GC_STRESS=10000`
   against the oracle build, per collection the cause, the words carved, the live words and the
   weak, ephemeron and Symbol counts, on S and F (ADR-032's notes of WS-R1P.1).
@@ -839,8 +840,8 @@ estimate; F.1).
 **E.5 The outcome's form.** Statements per sample and setting. The build is accepted when (i)
 every check of E.4 passes; (ii) at the default no counted sample compacts, and D92's numbers and
 ADR-032 G.3's guard rows lie within the base's spread or layout range; (iii) every cell of the
-tight grid is stated (runs or out of memory, its pause, share and memory). The owner then decides
-on these readings `budget` against `auto`, the dense prefix, whether D92 binds under a tight
+tight grid is stated (runs or out of memory, its pause, share and memory). The administrator then
+decides on these readings `budget` against `auto`, the dense prefix, whether D92 binds under a tight
 ceiling, and, under zones, `always` for the old zone (B.6).
 
 ### F. The slices, the order and the machines (item 5)
@@ -852,9 +853,9 @@ ceiling, and, under zones, `always` for the old zone (B.6).
 | WS-RC0 | The roots' two visits: `Roots` told its visit, each of about twenty-two implementors checked and the oop-keyed rebuilds moved to the rewrite visit, the contexts of A.5, the roots' records; the heap verifier, unless WS-Z3a built it first (ADR-033 D.4); the layout oracle, a serial compaction of its own | M | 0.4.0 | Release machine |
 | WS-RC1 | The compaction, at one thread first and then in parallel: marking on ADR-032's job (bits, pieces, the bounded stacks and their rescan, the regions' first objects), the summary, the slides and their waits, the serial steps (A.6), the side tables; `--gc-compact never` and `always`, `MANYTALK_GC_COMPACT`; the model check, the oracle tests, GC stress under `always`, the determinism test; the review before it merges | L | WS-RC0 | Release machine |
 | WS-RC2 | When it runs and the memory: `auto` and `budget` (measuring builds), the bound C′, ĉ per method, the switch's give-back and the return, the side tables' pages between rounds, `--heap-fixed` under `always`, `collectGarbageCompacting` and `compactions`, `gc-log`; `heap_limit.rs`; the documents | M | WS-RC1 | Release machine |
-| WS-RC3 | Windows' reservation arm (one view, the side tables' reservation and commit, a refused copy commit compacting, the decommit) and `--zeroed-semispaces`; run there | S to M | WS-RC2 | The owner's Windows machine, about two hours, told a day ahead |
+| WS-RC3 | Windows' reservation arm (one view, the side tables' reservation and commit, a refused copy commit compacting, the decommit) and `--zeroed-semispaces`; run there | S to M | WS-RC2 | The administrator's Windows machine, about two hours, told a day ahead |
 | WS-P10.1 | E.2's readings | M | WS-RC2 | Release machine, in holds: about five of at most 60 minutes (an estimate) |
-| WS-P10.2 | E.3's readings, and E.4's oracles at 63 and 127 threads | M | WS-P10.1, WS-RC3 | The owner's Linux and Windows machines: about four hours each in holds and one more untimed (an estimate), told a day ahead |
+| WS-P10.2 | E.3's readings, and E.4's oracles at 63 and 127 threads | M | WS-P10.1, WS-RC3 | The administrator's Linux and Windows machines: about four hours each in holds and one more untimed (an estimate), told a day ahead |
 | WS-RCH | The release: documents, the gates on both machines (E.4) | S, and the gates | WS-P10.2 | Both |
 
 Between L and XL in all (M, L, M, S to M, M, M and S): ADR-032's build, which started from a
@@ -884,8 +885,8 @@ round's first release (WS-Z0).
 - Where it runs its pauses are longer than the copy's would be: about one to two times at the same
   threads (a judgement), the 1 GiB churn at 15 threads about 38 to 77 ms, the upper half, past
   D92's 50 ms, expected there since its garbage is scattered; with scattered garbage at high live
-  fractions the waits bound its parallelism (A.4). Tight memory is paid in pause, as the owner's
-  limit chooses. A requested compaction makes the next copy pay first touch (B.4).
+  fractions the waits bound its parallelism (A.4). Tight memory is paid in pause, as the
+  administrator's limit chooses. A requested compaction makes the next copy pay first touch (B.4).
 - The layout after a compaction is the same at any thread count, so collection points stay per
   seed and a compaction may use threads where Level 0's reference runs copy at one; the image's
   save keeps the copy's layout.
@@ -932,11 +933,11 @@ round's first release (WS-Z0).
   `MANYTALK_GC_COMPACT`), `docs/getting-started.md` (`--heap-limit`'s reach), `README.md` and
   `CHANGELOG.md` with each slice (WS-RC2; the integrator's files by their own rule).
 
-## Open questions (the owner's; decided on 2026-11-13 by D104, all as recommended)
+## Open questions (the administrator's; decided on 2026-11-13 by D104, all as recommended)
 
-The owner, 2026-11-13: "I am fine with all recommendations. However, a question regarding the
-compactor: how is he supposed to split work to execute in parallel?" The integrator answered from
-A.2 to A.4 (a parallel mark on ADR-032's job; the summary by stripes of regions; the slide by
+The administrator, 2026-11-13: "I am fine with all recommendations. However, a question regarding
+the compactor: how is he supposed to split work to execute in parallel?" The integrator answered
+from A.2 to A.4 (a parallel mark on ADR-032's job; the summary by stripes of regions; the slide by
 regions in the order of their waits, a region waiting only for the few below it that its
 destination meets; both zones worked by every thread, the young copy inside the trace); E.2's
 `compact` row reads how far that pays, and question 1's alternative (a), the slide on one thread
@@ -965,7 +966,7 @@ with the mark still parallel, stays open to the readings.
    commit with a bound near 2 GiB. *Recommended: yes.*
 4. **A requested compaction and its diagnostics** (B.4): `RuntimeDiagnostics
    collectGarbageCompacting`, which compacts and gives pages back (a copy under `never`), and
-   `RuntimeDiagnostics compactions`. *Recommended: yes*, the selector's name the owner's
+   `RuntimeDiagnostics compactions`. *Recommended: yes*, the selector's name the administrator's
    (VisualWorks' `ObjectMemory compactingGC` is the familiar one).
    *The name decided 2026-11-19 by D117*: `collectGarbageCompacting`; `compactingGC` is a bridge
    for the compatibility parcel.
@@ -985,9 +986,9 @@ with the mark still parallel, stays open to the readings.
    young zone within itself and tenures nothing; `always` for the old zone decided on readings.
    *Recommended: yes.*
 9. **The order and the slices** (F): after 0.4.0, beside the zoning round, before J0; WS-RC0 to
-   WS-RC3, WS-P10.1 and WS-P10.2, between L and XL in all; the owner's Windows machine for about
-   two hours (WS-RC3) and both x86-64 machines for about five hours each (WS-P10.2), each told a
-   day ahead; a minor release. *Recommended: yes.*
+   WS-RC3, WS-P10.1 and WS-P10.2, between L and XL in all; the administrator's Windows machine for
+   about two hours (WS-RC3) and both x86-64 machines for about five hours each (WS-P10.2), each told
+   a day ahead; a minor release. *Recommended: yes.*
 
 ## What the record does not settle
 
@@ -1029,7 +1030,7 @@ each checked against the code and resolved in the last eight rows, "re-check (20
 | m8, zones and determinism | Confirmed: the young copy's layout follows the threads | A.8 and question 7: the young copy stays at one thread there, the old zone's mark and slide use the threads |
 | m9, `--zeroed-semispaces` | Confirmed: the switch's semispaces are zeroed allocations committed whole (`manytalk`'s session) | C.4: the idle semispace cannot be given back, "within C at every moment" never held in that unit; the side tables a zeroed allocation committed whole |
 | m10, side tables refused under `always` | Confirmed | C.4, B.1 and question 3: under `always` the copy where B.2's test passes, out of memory only where not (ruling 5) |
-| m11, sizes and the owner's machines | Accepted | F.1: WS-RC0 M, between L and XL in all; WS-P10.1 about five holds; WS-P10.2 about four hours a machine in holds and one untimed for the oracles at 63 and 127 threads; question 9 (ruling 6) |
+| m11, sizes and the administrator's machines | Accepted | F.1: WS-RC0 M, between L and XL in all; WS-P10.1 about five holds; WS-P10.2 about four hours a machine in holds and one untimed for the oracles at 63 and 127 threads; question 9 (ruling 6) |
 | m12, D103 | Accepted | Context: D103 cited; memory reported, no criterion (E.1, E.5) |
 | Nit, A.8's "does not depend on the method" | Confirmed: under the wall clock ĉ is read per method | A.8: under E.7's counts and `--heap-fixed` only |
 | Nit, a save that does not fit | Confirmed: saves exist only in `build.rs` | A.8: a save copies whatever the setting, B.2's test does not apply, its moment's memory stated; M10 decides a run-time save |
@@ -1046,7 +1047,7 @@ each checked against the code and resolved in the last eight rows, "re-check (20
 
 ## Implementation notes of slice WS-RC0 (ADR-034 A.5, E.4; 2026-11-18)
 
-On branch `ws-rc0` from main dff22c19 (the owner, 2026-11-17 23:57: "Please go on."), on the
+On branch `ws-rc0` from main dff22c19 (the administrator, 2026-11-17 23:57: "Please go on."), on the
 release machine. Sliding compaction's first slice: the roots told their visit and checked against
 A.5's contract, the roots' records, the heap verifier and the layout oracle. Nothing compacts in a
 shipped build yet (WS-RC1); nothing changes for the copy.
@@ -1234,8 +1235,8 @@ pause 207 ms against the copy's 79 ms (a test's tool, no reading).
 
 ## Implementation notes of slice WS-RC1 (ADR-034 A, B.1, E.4; 2026-11-18)
 
-On branch `ws-rc1` from main 9645458c (the owner, 2026-11-17 23:57: "Please go on."; D102, D104),
-on the release machine. The compaction itself, at one thread and in parallel, behind
+On branch `ws-rc1` from main 9645458c (the administrator, 2026-11-17 23:57: "Please go on."; D102,
+D104), on the release machine. The compaction itself, at one thread and in parallel, behind
 `--gc-compact always`; the shipped default stays `never`, today's copy, until WS-RC2's `auto`.
 
 **What was built** (`mt_heap::compact`; `HeapConfig::compaction`, `serial_copies`).
@@ -1454,10 +1455,10 @@ blocking, 0 major, 2 minor, 4 nits; each checked against the code before it was 
 
 ## Implementation notes of slice WS-RC2 (ADR-034 B, C, E.4; 2026-11-18)
 
-On branch `ws-rc2` from main 223ac9be (the owner, 2026-11-17 23:57: "Please go on."; D102, D104),
-on the release machine. When the compaction runs and its memory: `--gc-compact auto`, the default,
-the bound C′, the switch and the return, the pages, the requested compaction and the diagnostics.
-Untimed throughout: no hold was taken (WS-P10.1 reads).
+On branch `ws-rc2` from main 223ac9be (the administrator, 2026-11-17 23:57: "Please go on."; D102,
+D104), on the release machine. When the compaction runs and its memory: `--gc-compact auto`, the
+default, the bound C′, the switch and the return, the pages, the requested compaction and the
+diagnostics. Untimed throughout: no hold was taken (WS-P10.1 reads).
 
 **What was built.**
 
@@ -1647,8 +1648,8 @@ collection by collection.
   its memory within the ceiling, its pauses a compaction's — until it ends. The unit test of the
   return lowers the 64 MiB for its heap of 32 MiB (`gc::give_back_min_here`); the suite under
   `--heap-limit 48M` at 15 workers switched and compacted 91 of its 179 collections, returning
-  none. Whether the return should not wait for 64 MiB under a small ceiling is the owner's (E.3's
-  numbers are judgements, ADR-032 question 7).
+  none. Whether the return should not wait for 64 MiB under a small ceiling is the administrator's
+  (E.3's numbers are judgements, ADR-032 question 7).
 - *Under a ceiling a few times the image the initial threshold is the copying bound's*, so a run
   near such a ceiling collects a little more often than under `never`; at the default ceiling
   nothing moves.
@@ -1660,20 +1661,20 @@ collection by collection.
   to-space's reservation and the tail budget holding it (ADR-032 A.4); only the ceiling is passed,
   by those fragments, during and after that copy.
 - *Near a tight ceiling at more than one copying thread the collection points can vary between runs
-  of one seed* (the review's m4; for the owner): the copying bound subtracts the last copy's actual
-  tails, as B.2 says and D104 accepted, and those tails follow the copy's interleaving, so where the
-  copying bound binds, the budget and the switch follow them; at one thread everything is
+  of one seed* (the review's m4; for the administrator): the copying bound subtracts the last copy's
+  actual tails, as B.2 says and D104 accepted, and those tails follow the copy's interleaving, so
+  where the copying bound binds, the budget and the switch follow them; at one thread everything is
   deterministic. B.2's test no longer reads how far the work between rounds' touch got (above). The
   residual (the re-check's): a give-back chore between rounds, after an E.3 shrink alone, still
   lowers both marks by how far it got before the next round cancelled it, so near the test's edge
   its answer can follow that timing.
 - *Just below the copying bound the heap can collect hundreds of times before it switches* (found
-  after the review's fixes; for the owner, B.3's question): where the live words stay a few hundred
-  thousand words below the copying bound, E's budget is what is left below it, the workers' TLABs
-  fill it at once, and every request fits, so no switch comes until one does not. In the suite under
-  `--heap-limit 48M` at 15 workers two runs of twenty-one met it, 557 copies in a row at the copying
-  bound, and in both `ActorReclamationTest>>testATableFullOfBusyActorsRefusesASpawn` counted two
-  busy actors fewer than it spawned, the actor tests after it failing on a full table; every
+  after the review's fixes; for the administrator, B.3's question): where the live words stay a few
+  hundred thousand words below the copying bound, E's budget is what is left below it, the workers'
+  TLABs fill it at once, and every request fits, so no switch comes until one does not. In the suite
+  under `--heap-limit 48M` at 15 workers two runs of twenty-one met it, 557 copies in a row at the
+  copying bound, and in both `ActorReclamationTest>>testATableFullOfBusyActorsRefusesASpawn` counted
+  two busy actors fewer than it spawned, the actor tests after it failing on a full table; every
   collection before the failure copied. Its cause is not shown. The re-check read a path that fits
   (ADR-023 D.4 never reclaims a busy actor, so two turns must have ended early): the leader's
   request carved after the round's release, the released workers' TLAB refills taking the room first
@@ -1682,14 +1683,14 @@ collection by collection.
   demonstrated and fixed (*the leader's request*, above); whether it was these two failures was not
   reproduced. `never` meets the same regime below half the ceiling (B.3: "collecting more often as L
   grows until out of memory"); `budget` is B.3's answer, decided on E.1's tight grid.
-- *Many open attempts drive the copying bound down* (the re-check's m6; for the owner): the copying
-  bound reserves half a copy chunk for each label open at the collection, B.2's test counting a
-  chunk's tail for each though a label's tail is untouched address space; under `--heap-limit 64M`
-  at 15 workers about 100 open attempts bring the copying bound to 0, the heap then switching at any
-  live size and unable to return while they stay open. The heap's memory stays within the ceiling;
-  only the method changes, the heap compacting where the copy would fit. Counting a label's tail by
-  the pages its objects touch would be the refinement. At the default ceiling nothing changes below
-  about 15 labels.
+- *Many open attempts drive the copying bound down* (the re-check's m6; for the administrator): the
+  copying bound reserves half a copy chunk for each label open at the collection, B.2's test
+  counting a chunk's tail for each though a label's tail is untouched address space; under
+  `--heap-limit 64M` at 15 workers about 100 open attempts bring the copying bound to 0, the heap
+  then switching at any live size and unable to return while they stay open. The heap's memory stays
+  within the ceiling; only the method changes, the heap compacting where the copy would fit.
+  Counting a label's tail by the pages its objects touch would be the refinement. At the default
+  ceiling nothing changes below about 15 labels.
 - *`heap_limit.rs`' closures at the limit*: under C′ the 64 MiB ceiling holds about twice the
   closures, and the presized list of 1.5 million slots filled first, its growth then the request
   out of memory; the list is 3 million slots under the ceiling now.
@@ -1707,7 +1708,7 @@ integrator's rulings of 05:17).
 | m1, the C.4 refusal path | Confirmed | The integrator's ruling: under every setting the copy within the reservation, the round at the copying bound with no switch, the tables asked for again; the ceiling passed during that copy recorded as C.4's case. `refused_side_tables_copy_under_the_copying_bound_and_are_asked_for_again` (a refusal hook), `auto` and `always` — passes |
 | m2, B.2's worst case does not bound the lanes' fragments | Confirmed (inherited from B.2's text) | Recorded as a finding with its bound: the reservation holds the copy, only the ceiling is passed; the test unchanged, a sound bound of the fragments costing a copy's chunk count |
 | m3, the switching copy's excess understated | Confirmed | The departure corrected after M1: the tails named, the excess kept until a shrink's give-back |
-| m4, collection points near a tight ceiling at more than one thread | Confirmed | B.2's formula kept (D104), recorded as a finding for the owner; B.2's test reads the planned touch ahead, not its progress |
+| m4, collection points near a tight ceiling at more than one thread | Confirmed | B.2's formula kept (D104), recorded as a finding for the administrator; B.2's test reads the planned touch ahead, not its progress |
 | n1, a load already switched not counted | Confirmed | Counted in `compaction_switches` |
 | n2, a refused re-grow on Windows' arm leaves stale marks | Confirmed | The refused round now gives the tables' marks back (M4's rule); a note for WS-RC3 |
 | n3, the side tables' touch steps 4 KiB from an unaligned start | Confirmed | Page-aligned steps at the system's page size (`compact::touch_pages`) |
@@ -1716,11 +1717,11 @@ integrator's rulings of 05:17).
 | n6, the oracle's path ignores `drop_side` and the requested compaction's give-back | Confirmed | Both done there |
 | n7, the cli's `budget` branch never run | Confirmed | check.sh's `gc-census` step builds with `compact-budget` too and runs the cli's test: about a second more |
 | m5 (the re-check, 4118a0f2), a refusal while switched leaves the old active semispace held (1.46 C read) | Confirmed: `compacting_mode` excluded the refused round, so nothing was given back | The refused round gives its copy's from-space back in its pause. `a_refused_round_gives_its_from_space_back`: the idle semispace 0 after the refused copy, the heap within the ceiling and two copy chunks at every later collection, which copy — passes |
-| m6 (the re-check), many open attempts drive the copying bound to 0 | Confirmed (argued) | Recorded as a finding for the owner: memory within the ceiling, only the method changes; counting a label's tail by its touched pages the refinement. No code change (the integrator's ruling) |
+| m6 (the re-check), many open attempts drive the copying bound to 0 | Confirmed (argued) | Recorded as a finding for the administrator: memory within the ceiling, only the method changes; counting a label's tail by its touched pages the refinement. No code change (the integrator's ruling) |
 | The residual (the re-check), a background give-back still lowers the marks by its progress | Confirmed | One sentence in m4's finding |
 | The leader's race (the re-check's reading of the actor failure), the request carved after the round's release | Confirmed and demonstrated: `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers` refused 392 of 400 before the fix | The request is carved inside the round it led, under every setting (`reserve_after_collecting`); the test refuses none — passes; ADR-032 C.3 and E.8 amended; the storm note rewritten, the actor failure's cause not shown |
 
-## Implementation notes of slice WS-RC2b (ADR-034 B.2, C.5; the owner's decision D113; 2026-11-18)
+## Implementation notes of slice WS-RC2b (ADR-034 B.2, C.5; the administrator's decision D113; 2026-11-18)
 
 On branch `ws-rc2b` from main 3d3d80f2, main bf6b512b (D113) merged, on the release machine.
 Untimed: no hold was taken.
@@ -1733,7 +1734,7 @@ shrink of E's budget lowered them, and at 768M the budget held at C′ less the 
 return. At 1G the held budget was above the target, so E's quiet intervals shrank it and the heap
 returned four collections after the drop; below about 256 MiB the threshold can never fall by
 E.3's 64 MiB. A first fix (a give-back wherever the threshold fell a quarter and 64 MiB) was a new
-trigger strictly read; the owner chose option (b) instead (D113), and it was reverted.
+trigger strictly read; the administrator chose option (b) instead (D113), and it was reverted.
 
 **What was built** (`SharedHeap::plan_compacting_pages`, gc.rs). While `auto` has switched the heap
 — the one state with a return; `always` and `budget` hold C′ from the start, their pages as WS-RC2
@@ -1784,19 +1785,19 @@ misread the smoke's table.)
 **Review of ccf3b6c3** (the integrator, 2026-11-18 10:05: the give-back correct, the three tests
 sound, the restriction to `auto`'s switched heap kept).
 
-- *m7, a finding for the owner* (demonstrated by the reviewer; pre-existing since WS-RC2, B.2
-  working as designed; no behaviour change by the integrator's ruling): with the live words steady
-  at about 0.35 of the copying bound, each large temporary takes the live words and its request past
-  the copying bound, so its pause switches the heap — the request cannot be copied — and the next
-  collection, the temporary dead, copies and returns. Six temporaries made six switches and six
-  returns with no compaction (`a_recurring_large_temporary_switches_and_returns_each_time`, 32 MiB,
-  688 194 words live, a copying bound of 1 966 080). The cost of a cycle: 1 409 024 words given back
-  (the idle semispace at the switch and the active one above the request; 1 859 584 before n8's fix,
-  712 704 in the first cycle), about 0.72 of the copying bound, and the same pages touched again
-  within the cycle — the live set's 688 194 words first-touched by the return's copy among them.
-  bf6b512b made the same six switches and returns. Hysteresis on the request, or a request past the
-  copying bound served without the switch where it alone fits C′, would be the owner's to weigh;
-  nothing was changed.
+- *m7, a finding for the administrator* (demonstrated by the reviewer; pre-existing since WS-RC2,
+  B.2 working as designed; no behaviour change by the integrator's ruling): with the live words
+  steady at about 0.35 of the copying bound, each large temporary takes the live words and its
+  request past the copying bound, so its pause switches the heap — the request cannot be copied —
+  and the next collection, the temporary dead, copies and returns. Six temporaries made six switches
+  and six returns with no compaction (`a_recurring_large_temporary_switches_and_returns_each_time`,
+  32 MiB, 688 194 words live, a copying bound of 1 966 080). The cost of a cycle: 1 409 024 words
+  given back (the idle semispace at the switch and the active one above the request; 1 859 584
+  before n8's fix, 712 704 in the first cycle), about 0.72 of the copying bound, and the same pages
+  touched again within the cycle — the live set's 688 194 words first-touched by the return's copy
+  among them. bf6b512b made the same six switches and returns. Hysteresis on the request, or a
+  request past the copying bound served without the switch where it alone fits C′, would be the
+  administrator's to weigh; nothing was changed.
 - *n8* (fixed): the switching pause led by a large request gave the active semispace back above the
   threshold's index and tails, and the leader then carved its request onto those pages in the same
   round, re-touching them at once. Both give-backs while compacting now start at the larger of that
@@ -1808,8 +1809,8 @@ sound, the restriction to `auto`'s switched heap kept).
 
 ## Implementation notes of slice WS-P10.1 (ADR-034 E.2, E.5; 2026-11-18 and 19)
 
-On branch `ws-p10.1` from main 0591a8e1 (the owner, 2026-11-17 23:57: "Please go on."; D102, D104),
-on the release machine. E.2's readings: the build, main 0591a8e1, against its base, 0.4.0
+On branch `ws-p10.1` from main 0591a8e1 (the administrator, 2026-11-17 23:57: "Please go on."; D102,
+D104), on the release machine. E.2's readings: the build, main 0591a8e1, against its base, 0.4.0
 (1bd0956b), in holds under the measuring lock and the quiet-window protocol. Every number is in
 `benches/RESULTS.md`, "Sliding compaction: the release machine's readings (ADR-034 E.2, WS-P10.1)",
 with the method, the holds and every binary's SHA-256. This slice reads; it proposes no floor, cap
@@ -1945,7 +1946,8 @@ peak live words; the base refuses or ends out of memory in every cell below thre
   counted" stands on a smaller number than B.4 feared.
 - *The 48M series*: 21 of 21 runs of the suite under `--heap-limit 48M` at 15 workers passed.
 
-**What the owner decides on these readings** (E.5, B.6), each with this slice's recommendation:
+**What the administrator decides on these readings** (E.5, B.6), each with this slice's
+recommendation:
 
 1. *`budget` against `auto`* (B.3). From 1.25 to 1.9 times the peak they read alike but for F (at
    1.9 `auto` collects three times as often). At three times the peak, `budget` collects 2 to 9
@@ -1966,7 +1968,7 @@ peak live words; the base refuses or ends out of memory in every cell below thre
    cannot run at all; there the build pays memory with pause by construction (the 1 GiB churn's
    share 7 to 27 %, rung 11's 2 to 5 % at 1.25 times). *Recommended: reported, not counted*
    (question 6's default, D104): binding there would fail every tight cell of rung 10 by the ceiling
-   the owner chose, not by the collector.
+   the administrator chose, not by the collector.
 4. *WS-RC2's open findings*. Small ceilings that never return: read here as a condition on the held
    budget's headroom (768M did not return, 1G did), fixed by WS-RC2b (D113), the switch row read on
    it. m4, collection points at more than one thread near a tight ceiling: read, one to five
@@ -1977,7 +1979,7 @@ peak live words; the base refuses or ends out of memory in every cell below thre
 
 ## Implementation notes of slice WS-RC2c (ADR-034 C.5, B.4, A.3; 2026-11-19)
 
-On branch `ws-rc2c` from main 2951134e (the owner, 2026-11-17 23:57: "Please go on."; D102,
+On branch `ws-rc2c` from main 2951134e (the administrator, 2026-11-17 23:57: "Please go on."; D102,
 D104), on the release machine. WS-P10.1's first finding, a defect of WS-RC2's give-back, fixed.
 Untimed throughout: no hold was taken (below).
 

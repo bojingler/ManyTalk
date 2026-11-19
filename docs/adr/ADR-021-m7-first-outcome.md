@@ -1,10 +1,10 @@
 # ADR-021: M7 — the first outcome, ManyTalk 0.1 for macOS: the staged-conformance statement, the in-image compiler at the bootstrap fixpoint, the code-modification path and the editing web tools, the §34.4 baseline, the class-side forms, packaging and the release
 
 Status: Accepted (2026-10-28) as built, with the departures in its implementation notes and the
-amendments made at the merges (D39); its sixteen questions decided by the owner (D37, 2026-10-23),
-the outcome of the owner's §34.4 target by D38 (2026-10-27); built by M7's streams in three rounds
-and closed with M7 on 2026-10-28 ("Verification at M7's close"). Written as the design round of
-milestone M7, as ADR-020 was M6's,
+amendments made at the merges (D39); its sixteen questions decided by the administrator (D37,
+2026-10-23), the outcome of the administrator's §34.4 target by D38 (2026-10-27); built by M7's
+streams in three rounds and closed with M7 on 2026-10-28 ("Verification at M7's close"). Written as
+the design round of milestone M7, as ADR-020 was M6's,
 ADR-019 M5's, ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. M7 is not one specification stage: it is
 the release named by the mission statement's first outcome ("A Smalltalk image corpus and a VM for
 MacOS"), **ManyTalk 0.1 for macOS**, over the six stages M1 to M6 built. This record fixes what 0.1
@@ -101,26 +101,26 @@ is Cargo's default):
   `SharedDictionary`, `SharedQueue`, `AtomicSharedQueue`, `SharedRegion` — no `SharedCache`.
   `String >> at:` (`stringAt`) reads the UTF-8 bytes in place and is O(index) — the ASCII prefix
   checked a word at a time, non-ASCII decoded — since WS-K2.
-- *The two roots of `Object`* (a hand-over the owner added on 2026-10-23, verified on f448f22): spec
-  §1 says "`Object` is abstract. Its only direct subclasses are `ValueObject` and `IdentityObject`.
-  Ordinary subclass creation and reflective modification must preserve this division", and
-  `Object`'s class comment says the same; yet 44 classes declare `#superclass : #Object` — the two
-  roots and **42 others**, none with a `#kind` in its header: 22 in `Web-Server`, 4 in `Web-Tools`
-  (`ToolSession` among them), `WebAssets`, the services `ServiceSubscribers`, `SystemChangeNotifier`
-  and `TranscriptService`, 5 `Kernel-Tests` fixtures, 5 example classes (`TreeBuilder`,
-  `ExampleFault`, `ExampleCardGateway`, `ExampleImporter`, `ExampleStockroom`),
-  `ConformanceTreeBuilder` and `ConformanceMixedVersionProbe`; 17 of them are class-side-only, 25
-  have an instance side. They work because `mt_syntax::tonel` defaults a missing `#kind` to
-  `Identity` and `mt_boot::lower::branch_of` gives `Identity` the identity branch, so the runtime
-  treats their instances as `IdentityObject`'s; what they lack is `IdentityObject`'s protocol
-  (`Object >> isValue` and `copy` are `subclassResponsibility`) and the D27 self-capture warning,
-  since `mt_compiler::boundaries::ReceiverKind::of_chain` answers `Unknown` for a superclass chain
-  that never meets `IdentityObject`. Nothing enforces §1's sentence: no check in the boot planner
-  (`mt-boot/src/plan.rs`), no `manytalk lint` rule, no conformance row, nothing in `CONTRIBUTING.md`
-  or `docs/development.md`. Only the Tonel corpus can create such a class today (26 came with the
-  web stream of 2026-10-17 — 1d20232, 6c39d85, b93d822 —, the services with WS-E4, the rest with
-  later fixtures and examples): identity classes cannot be defined at run time, and the value-class
-  path requires a value superclass. F.7 settles it.
+- *The two roots of `Object`* (a hand-over the administrator added on 2026-10-23, verified on
+  f448f22): spec §1 says "`Object` is abstract. Its only direct subclasses are `ValueObject` and
+  `IdentityObject`. Ordinary subclass creation and reflective modification must preserve this
+  division", and `Object`'s class comment says the same; yet 44 classes declare `#superclass
+  : #Object` — the two roots and **42 others**, none with a `#kind` in its header: 22 in
+  `Web-Server`, 4 in `Web-Tools` (`ToolSession` among them), `WebAssets`, the services
+  `ServiceSubscribers`, `SystemChangeNotifier` and `TranscriptService`, 5 `Kernel-Tests` fixtures, 5
+  example classes (`TreeBuilder`, `ExampleFault`, `ExampleCardGateway`, `ExampleImporter`,
+  `ExampleStockroom`), `ConformanceTreeBuilder` and `ConformanceMixedVersionProbe`; 17 of them are
+  class-side-only, 25 have an instance side. They work because `mt_syntax::tonel` defaults a missing
+  `#kind` to `Identity` and `mt_boot::lower::branch_of` gives `Identity` the identity branch, so the
+  runtime treats their instances as `IdentityObject`'s; what they lack is `IdentityObject`'s
+  protocol (`Object >> isValue` and `copy` are `subclassResponsibility`) and the D27 self-capture
+  warning, since `mt_compiler::boundaries::ReceiverKind::of_chain` answers `Unknown` for a
+  superclass chain that never meets `IdentityObject`. Nothing enforces §1's sentence: no check in
+  the boot planner (`mt-boot/src/plan.rs`), no `manytalk lint` rule, no conformance row, nothing in
+  `CONTRIBUTING.md` or `docs/development.md`. Only the Tonel corpus can create such a class today
+  (26 came with the web stream of 2026-10-17 — 1d20232, 6c39d85, b93d822 —, the services with WS-E4,
+  the rest with later fixtures and examples): identity classes cannot be defined at run time, and
+  the value-class path requires a value superclass. F.7 settles it.
 - *The runtime's code-modification machinery.* `mt-interp`'s `World.code_epoch` (`code_epoch()`,
   `bump_code_epoch()`), compared by the method cache (`send::MethodCache`) and by every attempt's
   commit and export (ADR-019 B.10); `valueClassDeclare` publishes class-table growth under a world
@@ -184,7 +184,7 @@ and settled one by one in section L; sections A to K decide them.
 **What M7 is not.** No new specification stage opens: the stage-6 gate stays the conformance gate
 (J). Level 0 (stages 7–8, §21–26) stays deferred past the first outcome (D3), and 0.1 says so in a
 staged-conformance statement (A). The sizes: the roadmap sizes M7 as M; with what the hand-overs
-add, this record sizes it L and proposes what 0.1 defers (K, the owner's question 6).
+add, this record sizes it L and proposes what 0.1 defers (K, the administrator's question 6).
 
 ## Decision
 
@@ -195,8 +195,8 @@ image corpus and a VM for macOS — is:
 
 - the `manytalk` binary for macOS on Apple Silicon (A3: arm64 only), with the commands `build`,
   `inspect`, `verify` (gaining `--fixpoint`, B.4), `run`, `test`, `serve` (gaining `--open` and,
-  if the owner accepts it, `--sources-dir`, D.6), `convert`, `lint` (gaining the comment checks,
-  F.6), `version` and `help`; `pack` stays known and refused with exit status 2 (M10);
+  if the administrator accepts it, `--sources-dir`, D.6), `convert`, `lint` (gaining the comment
+  checks, F.6), `version` and `help`; `pack` stays known and refused with exit status 2 (M10);
 - the kernel image `kernel.mtimage` built from `corpus/` with sources, and `corpus/` itself, the
   truth the image is a build artefact of (D2), so that `manytalk verify` proves the pair;
 - the web tools embedded in the image: the system browser with its editing half (D), the
@@ -267,19 +267,19 @@ re-staged, withdrawn or marked by hand. `tools/conformance_results.py --stage 6`
 `docs/coverage.md` is regenerated as always.
 
 **A.4 Earlier open items 0.1 ships without, and why.** Each is decided in its section and in L;
-in short: Level 0 (D3, the owner's standing decision); a self-hosting *build* — `manytalk build`
-keeps Rust lowering as the boot's phase 1 and the in-image compiler is proven at the fixpoint
+in short: Level 0 (D3, the administrator's standing decision); a self-hosting *build* — `manytalk
+build` keeps Rust lowering as the boot's phase 1 and the in-image compiler is proven at the fixpoint
 rather than used to build the image (B.3); an in-image Tonel *file* reader and the in-image
 converter of ADR-012 §7 (B.6: the image has no file access by design, and parcels bring the
-reader in M10); the debugger (D.5); a vendored CodeMirror (D.4's editor, the owner's question 1);
-shared allocation for class-side objects (F.4: measured, adopted only where a corpus use pays);
-Q.2's structural levers of ADR-020 (E.4: the owner set no target for finer bodies, D35); reissuing
-retired tags (E.4, the owner's question 10: measured, deferred by default with the budget's
-horizon published); the new-version workflow for a class with subclasses (C.5: refused in 0.1);
-the parallel copying collector (D31: after M7, only if the baseline shows collection limiting
-speedup); in-image waits on a shared cell's *value* for `SharedQueue` and `Generator`, which keep
-their yield-polling (F.5: no such wait is in the minimum protocol; D23's `awaitAt:` waits on a
-suspending grant, not on a value).
+reader in M10); the debugger (D.5); a vendored CodeMirror (D.4's editor, the administrator's
+question 1); shared allocation for class-side objects (F.4: measured, adopted only where a corpus
+use pays); Q.2's structural levers of ADR-020 (E.4: the administrator set no target for finer
+bodies, D35); reissuing retired tags (E.4, the administrator's question 10: measured, deferred by
+default with the budget's horizon published); the new-version workflow for a class with subclasses
+(C.5: refused in 0.1); the parallel copying collector (D31: after M7, only if the baseline shows
+collection limiting speedup); in-image waits on a shared cell's *value* for `SharedQueue` and
+`Generator`, which keep their yield-polling (F.5: no such wait is in the minimum protocol; D23's
+`awaitAt:` waits on a suspending grant, not on a value).
 
 ### B. The in-image compiler and the bootstrap fixpoint (D2, ADR-009 phase 3, ADR-012 §2, §7–8)
 
@@ -313,10 +313,10 @@ method twin of `compilerEvaluate`: `mt-boot`'s `live` gains `compile_method_into
 `compile_doit_into_image`, compiling the source in the class's scope and lowering the method
 with its category, installing nothing — so that the browser's save (E8.1) depends on M7.0 alone;
 slice B6.3 switches the method's body to `MethodCompiler`, the in-image path, once the fixpoint
-holds (one method body, the logic of the owner's question 13), so that at 0.1's release the
+holds (one method body, the logic of the administrator's question 13), so that at 0.1's release the
 save compiles in the image. `modelFor:in:` is in-image only. Whether `evaluate:` switches too
-is the owner's question 13; the default keeps the Rust path, and the fixpoint (B.4) proves the
-two compile alike.
+is the administrator's question 13; the default keeps the Rust path, and the fixpoint (B.4) proves
+the two compile alike.
 
 **B.2 Assembling and installing compiled code.** A `MethodModel` becomes a `CompiledMethod` heap
 object through one new privileged primitive, `compiledMethodAssemble` (`MethodModel >>
@@ -343,7 +343,7 @@ each on `CompiledMethod` and `CompiledBlock` (`CompiledBlock` also answers `home
 manifest it already answers). None of them exposes an address (§31).
 
 **B.3 The Rust compiler stays the boot's phase 1 — a departure from ADR-009's phase 3 as
-written, the owner's question 14.** ADR-009's table says of phase 3 "packages compiled and
+written, the administrator's question 14.** ADR-009's table says of phase 3 "packages compiled and
 installed by the in-image compiler, in parallel" and its text "once the corpus contains the
 ManyTalk compiler (M7 fixpoint), `bootstrap` compiles and installs packages itself"; the
 roadmap's ManyTalk-native M7 row says "`Smalltalk bootstrap` compiles the corpus with the
@@ -358,7 +358,7 @@ for the kernel and the oracle of the fixpoint test"; and D2 ("in-image recompila
 byte-identical bytecode, checked by `manytalk verify`") is met either way. The alternative — a
 `build --self-hosted` that recompiles and reinstalls the corpus in the image before saving,
 producing the same image by construction once the fixpoint holds — is a round-2 slice of WS-B6
-(size S over B6.3) if the owner wants ADR-009's wording kept; the default defers it, and the
+(size S over B6.3) if the administrator wants ADR-009's wording kept; the default defers it, and the
 ADR-009 amendment below records the departure. Parcels (M10) are the first build-time user of
 the in-image path either way.
 
@@ -518,8 +518,8 @@ inside a transaction, documented in `corpus/PRIMITIVES.md`):
   stop with the epoch advanced; nothing else.
 - `classUnsealDuring:` is **not** a primitive: a re-run of the class-side `initialize` after a
   header change (ADR-014 §3) happens only in a new version (C.5), whose class is unsealed until
-  `classSeal`; an existing class's sealed bindings are never unsealed. The owner may ask for a
-  re-initialisation of an existing class later; 0.1 does not offer it (a re-run would re-execute
+  `classSeal`; an existing class's sealed bindings are never unsealed. The administrator may ask for
+  a re-initialisation of an existing class later; 0.1 does not offer it (a re-run would re-execute
   side effects such as spawning a service's actor).
 - `globalBinding` (`SystemDictionary >> bindingAt: aSymbol`, `Class >> classVariableBindingAt:`;
   immutable read): the `global_binding` object of a bound name, for B.2's literal frames.
@@ -613,8 +613,8 @@ at: aClass name ifAbsent: [ nil ]) ~~ aClass`), listed by `code.classes` with a 
 its descriptor version, which `code.class` shows (`version`, `retired: true`), so that tools
 "display explicit version or origin information rather than presenting distinct descriptors as one
 mutable representation" (§28.6.6); the inspector shows a value's descriptor version (D.3).
-**Refused in 0.1** (the owner's question 12): a new version of a class that has subclasses — the
-subclasses would stay on the retired class, and a recursive new-version of a subtree is M10's —;
+**Refused in 0.1** (the administrator's question 12): a new version of a class that has subclasses —
+the subclasses would stay on the retired class, and a recursive new-version of a subtree is M10's —;
 the browser says so and names the subclasses.
 
 **C.6 Packages at run time.** `code.definePackage` → `PackageDefinition` (`name`, `requires`,
@@ -640,7 +640,7 @@ exactly what changed (the list, the source pane when the shown method changed un
 
 **C.8 Where M7 installs a changed class, and with what privilege** (ADR-014's implementation
 note: "that code-modification path receives the boot process's privilege for the class — unseal
-its bindings for the duration of `initialize`, re-seal them"; the owner's question 16). Two
+its bindings for the duration of `initialize`, re-seal them"; the administrator's question 16). Two
 halves. *Unsealing* needs no privilege: in C.3's sequence the class-side `initialize` of a new
 class or version runs before `classSeal` while the class is unbound, so no published binding is
 ever unsealed. *Allocation* does: ADR-011 E.3, built, validates every class-side and global store
@@ -677,9 +677,9 @@ lifetime, and a defect in it is a shared-storage defect; size S beyond (a′), r
 *Alternative (b):* the forms refused on run-time classes in 0.1 — `classDefine` and the
 classifier refuse `local`, `dynamic` and `once` declarations on a class defined in the image, the
 statement lists it — the smallest change, at the cost of a browser-defined class being unable to
-use D19's forms until a later release. Whichever the owner picks, the class and method objects
-stay `Tag::RUNTIME` as above, and the amendments to ADR-002, ADR-011 E.3 and ADR-014's note are
-listed below.
+use D19's forms until a later release. Whichever the administrator picks, the class and method
+objects stay `Tag::RUNTIME` as above, and the amendments to ADR-002, ADR-011 E.3 and ADR-014's note
+are listed below.
 
 ### D. The web core tools complete (D4; ADR-008)
 
@@ -741,16 +741,17 @@ record indices, another process's owned contents (`OwnershipError`), actor-owned
 §34.1). The table of inspected objects is roots of the session's task (the handles keep the
 objects alive until released, as kept regions do).
 
-**D.4 The editor** (decision queue item 11, the owner's question 1). Default: the `<textarea>`
-with a monospace font, Tab inserting a tab, Ctrl/Cmd-S to save, Ctrl/Cmd-D/P/I as the workspace,
-the compile error's line highlighted by a marker under the textarea — no syntax highlighting. The
-alternative, a vendored single-file CodeMirror 5 (about 400 KB, MIT; served by the image as an
-asset, no CDN), is the owner's: it would be the first third-party file in `web/` and the image.
-Recommendation: the textarea for 0.1; CodeMirror in a later release if the owner wants it.
+**D.4 The editor** (decision queue item 11, the administrator's question 1). Default: the
+`<textarea>` with a monospace font, Tab inserting a tab, Ctrl/Cmd-S to save, Ctrl/Cmd-D/P/I as the
+workspace, the compile error's line highlighted by a marker under the textarea — no syntax
+highlighting. The alternative, a vendored single-file CodeMirror 5 (about 400 KB, MIT; served by the
+image as an asset, no CDN), is the administrator's: it would be the first third-party file in `web/`
+and the image. Recommendation: the textarea for 0.1; CodeMirror in a later release if the
+administrator wants it.
 
-**D.5 The debugger's place** (the owner's question 2; ADR-018's "a look at the report a callback's
-unhandled error prints, with the debugger"; ADR-015 §5's "M7's debug authority (stopping a
-process)"). Options: none; an **error-report viewer**; a minimal debugger. Recommendation and
+**D.5 The debugger's place** (the administrator's question 2; ADR-018's "a look at the report a
+callback's unhandled error prints, with the debugger"; ADR-015 §5's "M7's debug authority (stopping
+a process)"). Options: none; an **error-report viewer**; a minimal debugger. Recommendation and
 default: the error-report viewer, as two small things, and no debugger in 0.1 (M10's "debugger
 edit/restart with `DebugAuthority`"). (1) `eval.evaluate`'s `evaluationFailed` error gains `stack`,
 the **logical stack** of the failing process at the signal (§31 "a debugger distinguishes logical
@@ -769,9 +770,9 @@ is a **control operation of the server** (ADR-008's `server.*`), not ADR-015 §5
 inspector answers `OwnershipError` for another process's objects (D.3), and no tool reaches
 another process's context (§28.2).
 
-**D.6 The sources and the browser** (the owner's question 9). Edits made in the browser live in
-the running image and vanish with it (A7: no run-time save), so by default they are experiments
-and the fixpoint's material, exported by hand through `code.export`. The owner may accept
+**D.6 The sources and the browser** (the administrator's question 9). Edits made in the browser live
+in the running image and vanish with it (A7: no run-time save), so by default they are experiments
+and the fixpoint's material, exported by hand through `code.export`. The administrator may accept
 `manytalk serve --sources-dir <corpus-dir>`: like `--assets-dir`, an explicit grant of file
 access, under which the image may **write** (a new `fileWrite` primitive in `mt-net`, external
 effect, canonicalised paths that must stay under the directory, exactly the `<Package>/<Class>.
@@ -817,8 +818,8 @@ through `server.cancelConnection`, tab 1 reconnected (`cancel.ok`). Without Chro
 rendering of synthetic answers) are tested in `tools/tests/test_browser_check.py` as the family leg
 is; the protocol itself in `ToolSessionTest` over `RecordingConnection` (every new operation,
 happy path and every refusal) and in `crates/manytalk/tests/serve.rs` over real sockets (a save
-round trip, a stale save refused, a cancel); the Chrome legs run in the release gate on the owner's
-machine, never in `scripts/check.sh`.
+round trip, a stale save refused, a cancel); the Chrome legs run in the release gate on the
+administrator's machine, never in `scripts/check.sh`.
 
 ### E. The §34.4 performance baseline (D31, D34, D18; ADR-002, ADR-011, ADR-018 A9.6, ADR-019 D.9, ADR-020 Q)
 
@@ -843,9 +844,9 @@ compiled by `scripts/check.sh` and never run by it):
 totalMillis. maxMillis. lastLiveWords. lastRootsVisited }` from counters `Heap::collect` keeps
 always (two words per collection), so `gc_costs` and a served image read the same numbers.
 
-**E.2 The method** (the owner's session rules; `RESULTS.md`'s "Method"): a quiet machine before
-every section — total CPU usage (user plus system in the second sample of `top -l 2 -n 0 -s 2`)
-below 5 %, read by the bench and marked for a repeat when not —; medians of 5 (scaling rows
+**E.2 The method** (the administrator's session rules; `RESULTS.md`'s "Method"): a quiet machine
+before every section — total CPU usage (user plus system in the second sample of `top -l 2 -n 0 -s
+2`) below 5 %, read by the bench and marked for a repeat when not —; medians of 5 (scaling rows
 medians of 3, as ADR-018 G.5 has them); **alternating builds run by run** when two builds are
 compared; every section brackets itself with CPU readings; a row that moves between builds whose
 code on its path is identical is measured over several process-environment sizes before it is
@@ -855,12 +856,12 @@ offset — WS-F4.2's one-off ran `tx_costs`' read loop over 64 environment sizes
 table names the
 commit, the binary, the command and the conditions, in `RESULTS.md`'s form. No fixed `sleep`
 anywhere in the benches; a long run is in the foreground under a time limit. *Amendment (ADR-026
-C.1, the owner's decision D61's (d); slice WS-P4.1, 2026-11-04):* every change of the platform
-levers round, and from 0.2.1 on every baseline, is measured over **two code layouts** — L0, the
-commit as Cargo builds it, the bytes that ship, and L1, the same commit with `-C
+C.1, the administrator's decision D61's (d); slice WS-P4.1, 2026-11-04):* every change of the
+platform levers round, and from 0.2.1 on every baseline, is measured over **two code layouts** — L0,
+the commit as Cargo builds it, the bytes that ship, and L1, the same commit with `-C
 metadata=placement-N`, N the machine's seed: the first whose `step::<Plain>` lies at another
-offset within its page than in the base's L0 (1 on the release machine and on the owner's Windows
-machine; `tools/platform_study.py seed`) —, the builds alternating run by run between bench
+offset within its page than in the base's L0 (1 on the release machine and on the administrator's
+Windows machine; `tools/platform_study.py seed`) —, the builds alternating run by run between bench
 invocations, the order reversed every other round; a build whose interpreter is one codegen unit
 takes its `fn-32` (every function on 32 bytes) as L1 where the seed leaves `step::<Plain>` in place
 (ADR-026 B.2). A change is kept by ADR-026 A.1's rule over both layouts (`tools/platform_study.py
@@ -872,28 +873,30 @@ commit's.
 decisions of E.4 with their experiments, "Threats to validity" extended —, measured on the release
 candidate (round 3, P1.3) and naming its commit; `docs/architecture.md` and `README.md` point at it.
 §34.4 asks for a baseline, not targets: **0.1 publishes no new targets**, and keeps the two the
-owner already ratified as **regression checks** of the release gate (J.1): ADR-018 G.5's 10 µs
-bodies at least 8× on 15 workers (measured 10.2×) and ADR-020 Q.2's 100 µs bodies inside one
-transaction at least 7× (measured 7.95×). Whether any category gets a target for 0.1 is the owner's
-question 3; the recommendation is none. *D38's outcome (2026-10-27):* the owner's target row — G.5's
-10 µs bodies inside one transaction on 15 workers, 8× by question 3 — was not reached (6.04× after
-slice A11.4) and is a third regression check, **at least 5×**: the measured value less the margin
-the ratified checks keep (`tools/baseline_check.py`, J.1 step 5); its remaining levers are M8's.
-*Amendment (ADR-022 J row 2, slice WS-P2.1, 2026-10-29):* the three checks are also measured
-warm — `family_costs --only scaling --warm`: the doit's inline loop, then three operations at its
-top level in one process, the first discarded and the median of the rest, on 8 and 15 workers —
-and `tools/baseline_check.py` reports a checks table's `warm` column beside each cold number; the
-criterion stays the cold shape's recorded number until the owner decides (D40, question 4). The
-flag-off baseline's pass 1 on the M8.0 base (9e0b819; `RESULTS.md`, 2026-10-30) measured them warm
-at 10.73×, 8.57× and 5.76× beside the cold 9.99×, 8.41× and 5.76×. *Amendment (ADR-026 C.2, the
-owner's decision D62, question 3; slice WS-P4.1, 2026-11-04):* the next baseline section measures
-the candidate's shipped build (L0, E.2's amendment) with its reshuffle (L1) alternating run by run,
-the at-a-glance table and the checks table writing each number `L0 (L1)`, and the checks table
-gains a column whose header begins with `reshuffle`, which `tools/baseline_check.py` reports
-beside each check and never checks, as it reports the `warm` column; the criteria bind L0.
+administrator already ratified as **regression checks** of the release gate (J.1): ADR-018 G.5's 10
+µs bodies at least 8× on 15 workers (measured 10.2×) and ADR-020 Q.2's 100 µs bodies inside one
+transaction at least 7× (measured 7.95×). Whether any category gets a target for 0.1 is the
+administrator's question 3; the recommendation is none. *D38's outcome (2026-10-27):* the
+administrator's target row — G.5's 10 µs bodies inside one transaction on 15 workers, 8× by question
+3 — was not reached (6.04× after slice A11.4) and is a third regression check, **at least 5×**: the
+measured value less the margin the ratified checks keep (`tools/baseline_check.py`, J.1 step 5); its
+remaining levers are M8's. *Amendment (ADR-022 J row 2, slice WS-P2.1, 2026-10-29):* the three
+checks are also measured warm — `family_costs --only scaling --warm`: the doit's inline loop, then
+three operations at its top level in one process, the first discarded and the median of the rest, on
+8 and 15 workers — and `tools/baseline_check.py` reports a checks table's `warm` column beside each
+cold number; the criterion stays the cold shape's recorded number until the administrator decides
+(D40, question 4). The flag-off baseline's pass 1 on the M8.0 base (9e0b819; `RESULTS.md`,
+2026-10-30) measured them warm at 10.73×, 8.57× and 5.76× beside the cold 9.99×, 8.41× and 5.76×.
+*Amendment (ADR-026 C.2, the administrator's decision D62, question 3; slice WS-P4.1, 2026-11-04):*
+the next baseline section measures the candidate's shipped build (L0, E.2's amendment) with its
+reshuffle (L1) alternating run by run, the at-a-glance table and the checks table writing each
+number `L0 (L1)`, and the checks table gains a column whose header begins with `reshuffle`, which
+`tools/baseline_check.py` reports beside each check and never checks, as it reports the `warm`
+column; the criteria bind L0.
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
-the owner is told; a rule's outcome that changes a layout goes through the amendment it names):
+the administrator is told; a rule's outcome that changes a layout goes through the amendment it
+names):
 
 - (a) **The barrier's cache placement and the per-method home-tag flag** (ADR-002's open questions,
   assigned to M7). *Experiment:* the cargo feature `barrier-stats` (a measuring build, never
@@ -928,26 +931,26 @@ the owner is told; a rule's outcome that changes a layout goes through the amend
   "Inlining"); `CARGO_PROFILE_RELEASE_LTO=thin` —, alternating run by run; the build times recorded.
   *Rule:* adopt `#[inline]` when it recovers at least 80 % of thin LTO's gain on the shared-read
   rows; adopt thin LTO in the release profile only when `#[inline]` recovers less than 50 % and the
-  release build stays under twice its time (the owner confirms a thin-LTO profile, question 5). The
-  release profile 0.1 ships is written out in `Cargo.toml`: `[profile.release] opt-level = 3, lto =
-  <the outcome>, codegen-units = 16, debug = false` (Cargo's defaults made explicit, the LTO line
-  the rule's), and a `[profile.profiling]` inheriting it with `debug = "line-tables-only"` for the
-  baseline's sample profiles — line tables cost binary size, not run time, and stay out of the
-  shipped binary. *Round 1's in-attempt access cost* (+2–3 %, ADR-020 "Round 1's costs", the
+  release build stays under twice its time (the administrator confirms a thin-LTO profile, question
+  5). The release profile 0.1 ships is written out in `Cargo.toml`: `[profile.release] opt-level =
+  3, lto = <the outcome>, codegen-units = 16, debug = false` (Cargo's defaults made explicit, the
+  LTO line the rule's), and a `[profile.profiling]` inheriting it with `debug = "line-tables-only"`
+  for the baseline's sample profiles — line tables cost binary size, not run time, and stay out of
+  the shipped binary. *Round 1's in-attempt access cost* (+2–3 %, ADR-020 "Round 1's costs", the
   code-generation hypothesis) is measured on the same rows under the same builds: if `#[inline]`
   does not recover it, the slice bisects the merges of M6's round 1 on the `rollback` rows and
   records the cause; a fix is a stream default when it is local.
-  *Amendment (ADR-026 B.2, A.1, A.2; the owner's decision D64; slice WS-P4.4, 2026-11-05):* the
-  release profile builds the whole workspace in one codegen unit (ADR-026 B.2 (a)):
+  *Amendment (ADR-026 B.2, A.1, A.2; the administrator's decision D64; slice WS-P4.4, 2026-11-05):*
+  the release profile builds the whole workspace in one codegen unit (ADR-026 B.2 (a)):
   `[profile.release] codegen-units = 1` in place of 16. It is kept by ADR-026 A.1 on the release
   machine, where `interp`'s geometric mean reads 0.956 and 0.927 of the base's time at the two code
   layouts (σ 0.033), the reference suite 0.963 and 0.949, and no guard row lies above 1 + σ. On the
-  owner's Windows machine `interp`'s mean reads 0.989 and 0.989 (σ 0.012): no gain there beyond the
-  spread, and no loss on its target rows. That machine's guard rows are read in the candidate's
-  session (D63); ADR-026's notes of P4.4 give the final reading. Its clean build takes 2.11 times
-  the base's on the release machine (16.0 s against 7.58) and 2.08 times on the owner's Windows
-  machine (25.5 s against 12.25). D64 reads this rule anew for the release build and the final
-  checks, where execution time decides:
+  administrator's Windows machine `interp`'s mean reads 0.989 and 0.989 (σ 0.012): no gain there
+  beyond the spread, and no loss on its target rows. That machine's guard rows are read in the
+  candidate's session (D63); ADR-026's notes of P4.4 give the final reading. Its clean build takes
+  2.11 times the base's on the release machine (16.0 s against 7.58) and 2.08 times on the
+  administrator's Windows machine (25.5 s against 12.25). D64 reads this rule anew for the release
+  build and the final checks, where execution time decides:
   - twice the build time no longer bars a form: the price is recorded, not checked;
   - the 80 % share no longer chooses the cheaper form. ADR-026 B.2 had applied it to the
     interpreter's crate alone, which recovered 0.84 and 0.63 of the whole build's gain on the
@@ -959,22 +962,22 @@ the owner is told; a rule's outcome that changes a layout goes through the amend
   The line arrives in `Cargo.toml` with the lever's merge. D64's profile for the optimised
   intermediate tests comes with it: it inherits the release profile with Cargo's default units.
 
-  *Note (ADR-027 A.1, A.2, B.3; the owner's decisions D64, D69 and D70; slice WS-P5.4,
+  *Note (ADR-027 A.1, A.2, B.3; the administrator's decisions D64, D69 and D70; slice WS-P5.4,
   2026-11-07):* thin LTO, and fat LTO measured beside it, are not kept for the one-unit release
   build: both pass A.2's 2 % on both machines, but on the release machine both put rows above
   1 + σ, every one inside a transaction, so `lto` stays `false`. The numbers are in `RESULTS.md`'s
   section "The levers' follow-ups (ADR-027): the verdicts".
 - (d) **Q.2's levers and WS-F4.3's bottlenecks** (ADR-020; D35 question 7: "levers to M7", no target
   for finer bodies). *Experiment:* `family_costs --only scaling,conflict` rerun on the M7.0 base.
-  *Decision:* the owner set no target for 1 and 10 µs bodies, so the structural levers (a head
-  establishing itself, a delta published as an immutable snapshot, a family chunk for members' small
-  allocations, a larger window) stay out of 0.1 unless the owner sets such a target (question 3);
-  three local, unobservable bottlenecks are fixed in a slice (WS-A11.2) because they cost every
-  member and risk nothing: the pass trace's clock read at every unscripted checkpoint in parallel
-  mode when no script is installed (`Scheduler::pass_unscripted`), the verdict filter's SipHash
-  (`WitnessLog::way`, a cheap mix instead), and the member's first chunk size (128 words, 102 unused
-  per member: measured at 32 and 64 words; the smaller that costs no refill on G.5's bodies).
-  *Rule:* each kept when `family_costs` shows no row slower.
+  *Decision:* the administrator set no target for 1 and 10 µs bodies, so the structural levers (a
+  head establishing itself, a delta published as an immutable snapshot, a family chunk for members'
+  small allocations, a larger window) stay out of 0.1 unless the administrator sets such a target
+  (question 3); three local, unobservable bottlenecks are fixed in a slice (WS-A11.2) because they
+  cost every member and risk nothing: the pass trace's clock read at every unscripted checkpoint in
+  parallel mode when no script is installed (`Scheduler::pass_unscripted`), the verdict filter's
+  SipHash (`WitnessLog::way`, a cheap mix instead), and the member's first chunk size (128 words,
+  102 unused per member: measured at 32 and 64 words; the smaller that costs no refill on G.5's
+  bodies). *Rule:* each kept when `family_costs` shows no row slower.
 - (e) **The quadratic footprint registration** (ADR-020 Q.2, WS-F4.3's finding: `RegionControl >>
   registerRangeOf:from:length:`, 3.5 s for 2 000 footprints, over 80 s for 10 000). This is a
   **defect**, not a measurement: `AuthorityTables::register_range` (`mt-authority/src/tables.rs`)
@@ -1008,12 +1011,13 @@ the owner is told; a rule's outcome that changes a layout goes through the amend
   carry, taken while the full collection visits them (a bitmap over the issued range in
   `Heap::collect`), after which the tables reissue the retired tags the census proves absent with
   fresh records, at the stop, with every per-worker cache flushed (ADR-002); never before such a
-  proof (a retained alias would gain its new owner's authority). *Decision* (the owner's question
-  10): default, **measure and publish, build in M8** — the horizon is hours of sustained bulk
-  allocation (one to twelve at 10⁶ to 10⁵ allocating children per second, ADR-018), a release limit
-  a 0.1 user can live with when it is stated, and the census touches the collector and the authority
-  tables at once, which M7 is already changing in (f) and (g); the owner may instead ask for it in
-  0.1 (a round-2 slice of WS-A11, size M, with `tx_grants`' alias tests extended to a reissued tag).
+  proof (a retained alias would gain its new owner's authority). *Decision* (the administrator's
+  question 10): default, **measure and publish, build in M8** — the horizon is hours of sustained
+  bulk allocation (one to twelve at 10⁶ to 10⁵ allocating children per second, ADR-018), a release
+  limit a 0.1 user can live with when it is stated, and the census touches the collector and the
+  authority tables at once, which M7 is already changing in (f) and (g); the administrator may
+  instead ask for it in 0.1 (a round-2 slice of WS-A11, size M, with `tx_grants`' alias tests
+  extended to a reissued tag).
 
 **E.5 `family_costs` is M6's part of the baseline**, `tx_costs`, `tm_costs` and `commit_clock`
 M5's, as their records say; `sched_costs` and `gc_costs` are M7's. Every bench keeps its CPU
@@ -1028,8 +1032,8 @@ candidate.
 
 ### F. The corpus work (D19, ADR-014's amendment; ADR-009's table; §33.6; §33.2)
 
-**F.1 The class-side forms `local`, `dynamic` and `once`** (§4.9.1; the owner's question 4 on the
-syntax). Standard Smalltalk first (D6): each form is a constant binding holding a facility,
+**F.1 The class-side forms `local`, `dynamic` and `once`** (§4.9.1; the administrator's question 4
+on the syntax). Standard Smalltalk first (D6): each form is a constant binding holding a facility,
 initialised in the class-side `initialize`, read and written through the facility's protocol; the
 marker in the Tonel header is a shortcut the compiler desugars to that form. The marker precedes
 the name inside the declaration string, as `var` does (ADR-014 §2), and an initialisation rule
@@ -1071,9 +1075,9 @@ without tracking is the later optimisation, a stream default. No runtime change.
 is a private object, `WriteOnce unbound` — a class-side constant allocated at boot in region 0,
 which E.3 admits into a cell and which the facility never answers to a caller —, so `nil` is
 bindable like any value. At boot the facilities are the boot process's region-0 objects; for a class
-defined in the image the declaration path allocates them (C.8, the owner's question 16), and a `:=
-rule` or a hand-written `initialize` that allocates a fresh identity object passes at boot and is
-refused at run time (ADR-011 E.3). The **declarations record** of the metaclass
+defined in the image the declaration path allocates them (C.8, the administrator's question 16), and
+a `:= rule` or a hand-written `initialize` that allocates a fresh identity object passes at boot and
+is refused at run time (ADR-011 E.3). The **declarations record** of the metaclass
 (`CLASS_SIDE_DECLARATIONS`) therefore changes shape: from an Array of the `var` Symbols to an Array
 of `{ name. form }` pairs (`form` ∈ `#var
 #local #dynamic #once`; the rules live in the facilities, not here), still read-only after sealing
@@ -1142,8 +1146,8 @@ protocol's methods; no lint check reads prose.
 **F.7 The two roots of `Object`** (§1: "`Object` is abstract. Its only direct subclasses are
 `ValueObject` and `IdentityObject`. Ordinary subclass creation and reflective modification must
 preserve this division. Every application-visible object belongs to exactly one branch."; the
-Context's finding). The owner decided on 2026-10-23 that 0.1 re-parents the 42 classes; what this
-record settles is where each goes, how the rule is enforced from then on, and the slice.
+Context's finding). The administrator decided on 2026-10-23 that 0.1 re-parents the 42 classes; what
+this record settles is where each goes, how the rule is enforced from then on, and the slice.
 
 *The criterion for a class's home*, from §1: a class whose instances are immutable, identity-free
 and compared by content — an encoder's output, a token, a parsed frame — belongs under
@@ -1169,8 +1173,8 @@ setter, defines no `=` or `hash`, and keeps `matches:` and the `printOn:` that n
 and `WebSocketFrame` (four value fields — `fin`, `opcode`, `payload`, `maskingKey` or nil —, built
 with `basicNew` and one setter, no `=` or `hash`; as a reference-free value a frame crosses
 boundaries as data; its callers are `WebSocketConnection`, `RecordingConnection`, `TestCase` and
-three tests). Twelve homes are flagged debatable in the table; the owner adjusts them there. Four
-value homes are **noted for later**, identity for 0.1: `HttpRequest` (its `headers` is an owned
+three tests). Twelve homes are flagged debatable in the table; the administrator adjusts them there.
+Four value homes are **noted for later**, identity for 0.1: `HttpRequest` (its `headers` is an owned
 `Dictionary` and its body is added after the head is parsed: a value needs value headers and
 one-step construction), `HttpResponse` (built header by header), `HttpRequestHandler` (an immutable
 configuration whose protocol is socket I/O; a value would be shareable across connection tasks, a
@@ -1221,23 +1225,23 @@ browser checks (single, `--two-tabs`, `--regions`, `--attempts`) against a throw
 unchanged in shape. Should a value refactor run long, its class goes under `IdentityObject` for 0.1
 with the value home noted (the table says which).
 
-### G. Packaging and the release (A3; the owner's questions 7, 8, 9)
+### G. Packaging and the release (A3; the administrator's questions 7, 8, 9)
 
 **G.1 What is shipped.** Two artefacts under the git tag `v0.1.0`: the source archive (the tag
-itself; the repository becomes public at the owner's time, question 7), and the binary archive
-`manytalk-0.1.0-macos-arm64.tar.gz` built by `scripts/package.sh` (WS-H1) from a clean release
-build on macOS arm64: `manytalk` (the release binary), `kernel.mtimage` (built from `corpus/` with
-sources), `corpus/` (the sources, so `verify` and the fixpoint can run and `run`/`test`/`serve` can
-rebuild), `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`; since slice K7, `spec/`
-and `CONTRIBUTING.md` travel, so the README's links resolve (and `scripts/package.sh` checks that
-every relative link of the staged Markdown resolves inside it). `web/` is embedded in
-the image (`corpus/Web-Assets`) and travels in `corpus/`; nothing else. The image is located by
-`manytalk` in this order: `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage` in the working
-directory, then `kernel.mtimage` **next to the executable** (the archive's layout); the corpus
-likewise (`--corpus` is not added: `corpus` in the working directory, then next to the executable).
-No installer. Signing and notarisation are the owner's question 15: the default is an unsigned
-archive with the Gatekeeper note in the README; signing with the owner's Apple ID if they want
-it, which no gate can test.
+itself; the repository becomes public at the administrator's time, question 7), and the binary
+archive `manytalk-0.1.0-macos-arm64.tar.gz` built by `scripts/package.sh` (WS-H1) from a clean
+release build on macOS arm64: `manytalk` (the release binary), `kernel.mtimage` (built from
+`corpus/` with sources), `corpus/` (the sources, so `verify` and the fixpoint can run and
+`run`/`test`/`serve` can rebuild), `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`;
+since slice K7, `spec/` and `CONTRIBUTING.md` travel, so the README's links resolve (and
+`scripts/package.sh` checks that every relative link of the staged Markdown resolves inside it).
+`web/` is embedded in the image (`corpus/Web-Assets`) and travels in `corpus/`; nothing else. The
+image is located by `manytalk` in this order: `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage`
+in the working directory, then `kernel.mtimage` **next to the executable** (the archive's layout);
+the corpus likewise (`--corpus` is not added: `corpus` in the working directory, then next to the
+executable). No installer. Signing and notarisation are the administrator's question 15: the default
+is an unsigned archive with the Gatekeeper note in the README; signing with the administrator's
+Apple ID if they want it, which no gate can test.
 
 **G.2 Versions.** `[workspace.package] version = "0.1.0"` (M7.0), so `manytalk --version` prints
 `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` — the three format versions beside
@@ -1245,8 +1249,8 @@ the release version, since a user who reports an image mismatch needs them —; 
 stays 1 and the bytecode version 2; the runtime layout version becomes 8 with F.1's declarations
 record; E.4 (b)'s format kind, if adopted, lands under the same version, since `build` rebuilds the
 image the binary ships with. The
-name is **ManyTalk 0.1** (the mission's first outcome, no code name; the owner's question 8).
-`SECURITY.md`'s "Supported versions" becomes "0.1.x on `main`"; CHANGELOG cuts `[0.1.0]`.
+name is **ManyTalk 0.1** (the mission's first outcome, no code name; the administrator's question
+8). `SECURITY.md`'s "Supported versions" becomes "0.1.x on `main`"; CHANGELOG cuts `[0.1.0]`.
 
 **G.3 The release profile** is E.4 (c)'s outcome, written out in `Cargo.toml` beside the
 `profiling` profile of the baseline. `rust-toolchain.toml` names the `stable` channel, not a
@@ -1258,8 +1262,8 @@ the compiler that made them.
 with the printed URL through `/usr/bin/open` (the host, Rust; macOS is the only platform) after the
 `serving …` line; default off, because the URL carries the token and `open`'s argument is visible
 to local `ps` for a moment (the same trust domain as the terminal, stated in `SECURITY.md`); the
-owner may make it the default (question 9). Without `--open`, the user opens the printed URL as
-today.
+administrator may make it the default (question 9). Without `--open`, the user opens the printed URL
+as today.
 
 **G.5 The README quickstart verified on a clean machine**, defined operationally
 (`scripts/quickstart-check.sh`, WS-D7): in a fresh scratch directory, (1) `git clone <the
@@ -1297,18 +1301,18 @@ WS-H1, the milestone summaries kept, the slice-level detail left to the ADRs), a
 subsection (the statement's table in one paragraph, the tag budget's horizon, the browser's edits
 without `--sources-dir`), and an empty `[Unreleased]` above it.
 
-**G.7 The public repository and the security contact** (decision queue item 12; the owner's
+**G.7 The public repository and the security contact** (decision queue item 12; the administrator's
 question 7). Default: the repository goes public with the `v0.1.0` tag, and `SECURITY.md` names
-the owner's contact address for reports at that moment; until then it keeps "report privately to
-the repository owner". Nothing in the record depends on the timing. *D41 (2026-10-29):* the owner
-named the contact while the repository stays private — `incident@hyper-go.com`, in `SECURITY.md`'s
-"Reporting a vulnerability"; the repository's timing stands as question 7 decided.
+the administrator's contact address for reports at that moment; until then it keeps "report
+privately to the repository owner". Nothing in the record depends on the timing. *D41 (2026-10-29):*
+the administrator named the contact while the repository stays private — `incident@hyper-go.com`, in
+`SECURITY.md`'s "Reporting a vulnerability"; the repository's timing stands as question 7 decided.
 
 ### H. The release documentation set (the battle plan's §9 as mirrored in the roadmap; WS-H1)
 
 | File | What 0.1 requires of it | Gate |
 |---|---|---|
-| `README.md` | the status table with M0–M7 done; the staged-conformance pointer (A.2); the quickstart that G.5 executes, extended by `manytalk serve --open` and the browser's editing in two sentences; the baseline pointer (E.3); the link to `docs/history.md` resolved (the owner's question 11: the link has no target in the repository; the owner adds the document or the line goes before 0.1, the typo "intrested" with it) | `scripts/quickstart-check.sh`; `tools/docs_check.py` (every relative link in `*.md` resolves; in `scripts/check.sh`) |
+| `README.md` | the status table with M0–M7 done; the staged-conformance pointer (A.2); the quickstart that G.5 executes, extended by `manytalk serve --open` and the browser's editing in two sentences; the baseline pointer (E.3); the link to `docs/history.md` resolved (the administrator's question 11: the link has no target in the repository; the administrator adds the document or the line goes before 0.1, the typo "intrested" with it) | `scripts/quickstart-check.sh`; `tools/docs_check.py` (every relative link in `*.md` resolves; in `scripts/check.sh`) |
 | `CHANGELOG.md` | G.6 | the release gate's step 8 (J.1) checks the `## [0.1.0]` heading; `scripts/check.sh` does not, since the version is 0.1.0 from M7.0 on while the section is cut in round 3 |
 | `CONTRIBUTING.md` | the release process (tag, `scripts/package.sh`, the gate); the comment checks of `lint` | — |
 | `SECURITY.md` | the editing half (RCE unchanged), `--sources-dir`, `--open`, `inspect.*` and `diag.owner` among the diagnostics listed, "Supported versions: 0.1.x", the contact (G.7) | — |
@@ -1324,7 +1328,7 @@ named the contact while the repository stays private — `incident@hyper-go.com`
 | `corpus/README.md`, `corpus/PRIMITIVES.md` | the new packages and primitives | `crates/mt-syntax/tests/corpus_syntax.rs` cross-checks the primitives |
 | crate docs | every crate's `//!` naming its sections; the new modules | `cargo doc` warnings as errors (exists) |
 | corpus comments | every class and package commented (F.6) | `manytalk lint` (new checks) |
-| `spec/` | unchanged by this record; F-34.3-194's reference is the owner's revision (I) | — |
+| `spec/` | unchanged by this record; F-34.3-194's reference is the administrator's revision (I) | — |
 
 ### I. Open rows and ambiguities (ADR-011, ADR-019, WS-D5's round 2, D36)
 
@@ -1340,8 +1344,8 @@ named the contact while the repository stays private — `incident@hyper-go.com`
   domain and hash, the new class has a fresh descriptor, the name rebound (`ConformanceSchemasTest`
   and `ValueEvolutionTest`, WS-D7 after WS-A11.1 and WS-C8.1). F-34.3-119 to F-34.3-126 gain no
   leg: they pass over the run-time `ValueClass named:` route, which the workflow reuses.
-- **F-34.3-194's broken reference** ("§3.1 item 3"): recorded only; the correction is the owner's
-  revision of the Foundation (D35, D36), after which the row's note is updated.
+- **F-34.3-194's broken reference** ("§3.1 item 3"): recorded only; the correction is the
+  administrator's revision of the Foundation (D35, D36), after which the row's note is updated.
 - **WS-A10.2's departures 1 and 7** (D36: kept until a measurement or a row asks): no row asks;
   the baseline's `family_costs` sequential-lending rows show departure 1's parking cost if it is
   measurable, and the number is recorded; nothing changes by default.
@@ -1384,8 +1388,8 @@ summary, exit status 1 when any step failed:
 
 The gate is M7's exit: it passed on the release candidate, at 1000 seeds, with every step green
 — the roadmap's exit names packaging, which step 9 covers —
-(the browser step on the owner's machine with Chrome), and the baseline section measured on that
-candidate. `tools/tests/test_release_gate.py` checks the script's steps, filters and limits as
+(the browser step on the administrator's machine with Chrome), and the baseline section measured on
+that candidate. `tools/tests/test_release_gate.py` checks the script's steps, filters and limits as
 `test_stage6_gate.py` does for the stage-6 gate.
 
 **J.2 What runs in `scripts/check.sh`** (every slice, every merge): what runs today, plus `manytalk
@@ -1413,7 +1417,7 @@ merges, and carries its documentation.
 ### K. Streams, rounds and slices
 
 M7 is **size L** with the deferrals of A.4 (the roadmap's M did not count the hand-overs; the
-owner's question 6 asks whether to cut further). After the review: slice M7.0 shrinks to a
+administrator's question 6 asks whether to cut further). After the review: slice M7.0 shrinks to a
 vocabulary slice with one built primitive, A11.1 grows from S to M with `classDefine`'s value
 branch, WS-B6 stays L and is the critical path; M7's size does not change. The streams, their file
 ownership and integration points (the stream letters follow `docs/development.md`'s table; the
@@ -1485,8 +1489,8 @@ to the bytecode `build` gives it; the `Plain` benchmark within noise.
   facilities allocated into region 0 by `classDefine` and found by `initializeDeclaredBindings`,
   C.8), the snapshot primitives reading one published version with their parallel test (L.12),
   `objectId`, `ownerOf`, the collection counters and `tagBudget`, the lease record's region id;
-  **A11.2** (round 2) what E.4's rules decide (b, d, f, g, and h if the owner asks), each with its
-  measurement before and after.
+  **A11.2** (round 2) what E.4's rules decide (b, d, f, g, and h if the administrator asks), each
+  with its measurement before and after.
 - **WS-C8, the corpus.** Owns `corpus/System/PackageManager.class.st` and its `CodeChange` values,
   `SystemChange`'s kinds (with M7.0), `corpus/Kernel-Shared/SharedCache*.class.st`, the class
   comments every package still lacks (F.6's lint findings), `Class`'s and `Object`'s comments
@@ -1519,8 +1523,9 @@ to the bytecode `build` gives it; the `Plain` benchmark within noise.
   `RESULTS.md`, the `barrier-stats` feature's counters in `mt-authority/src/barrier.rs` behind
   `#[cfg(feature)]`, the experiment branches of E.4 a and c). Slices: **P1.1** (round 1) the
   method's reruns on the M7.0 base, `sched_costs`, `gc_costs`, E.4 (h)'s horizon; **P1.2** (round 2)
-  the experiments of E.4 (a), (b), (c), (f), (g) with their rules decided and reported to the owner,
-  the release profile; **P1.3** (round 3) the baseline section on the release candidate.
+  the experiments of E.4 (a), (b), (c), (f), (g) with their rules decided and reported to the
+  administrator, the release profile; **P1.3** (round 3) the baseline section on the release
+  candidate.
 - **WS-D7, conformance and gates.** Owns `corpus/Conformance-Statement` and
   `corpus/System/StagedConformance.class.st`, the new legs in `Conformance-Schemas` and
   `Conformance-ValueEvolution`, `scripts/release-gate.sh`, `scripts/quickstart-check.sh`,
@@ -1533,21 +1538,21 @@ to the bytecode `build` gives it; the `Plain` benchmark within noise.
 - **WS-H1, documentation and the release.** Owns `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`,
   `SECURITY.md`, `docs/development.md`, `docs/architecture.md`, `docs/getting-started.md`,
   `docs/glossary.md`, `docs/roadmap.md`, `docs/adr/README.md`, `scripts/package.sh`, the
-  `docs/history.md` question. Slices: **H1.1** (round 1) the documents' plan, the owner's questions
-  raised, `package.sh` with its smoke test (J.1's step 9), the image lookup order's documentation
-  (with WS-A11 for `session.rs`'s lookup, a two-line change owned by H1); **H1.2** (round 2) every
-  file of H rewritten for 0.1, the CHANGELOG's 0.1.0 section drafted; the ADR index's statuses at
-  the close.
+  `docs/history.md` question. Slices: **H1.1** (round 1) the documents' plan, the administrator's
+  questions raised, `package.sh` with its smoke test (J.1's step 9), the image lookup order's
+  documentation (with WS-A11 for `session.rs`'s lookup, a two-line change owned by H1); **H1.2**
+  (round 2) every file of H rewritten for 0.1, the CHANGELOG's 0.1.0 section drafted; the ADR
+  index's statuses at the close.
 
 **Round 2**: B6.3 (the fixpoint over the whole corpus with `parallelCollect:`, the headers leg,
 the forms' desugaring mirrored from B7.1, the warnings parity, `compile:in:classified:` switched
-to `MethodCompiler`; a `build --self-hosted` only if the owner asks, question 14), A11.2, C8.2,
-E8.2–E8.4, P1.2, D7.2, H1.2.
+to `MethodCompiler`; a `build --self-hosted` only if the administrator asks, question 14), A11.2,
+C8.2, E8.2–E8.4, P1.2, D7.2, H1.2.
 
 **Round 3** (integrator): the merges, `scripts/release-gate.sh --seeds 1000` on the release
 candidate, P1.3's baseline on it, the browser checks, the CHANGELOG's 0.1.0 section finalised,
-`scripts/package.sh`, the tag `v0.1.0` after the owner's acceptance of this record as built, the
-public repository and the security contact at the owner's time.
+`scripts/package.sh`, the tag `v0.1.0` after the administrator's acceptance of this record as built,
+the public repository and the security contact at the administrator's time.
 
 **Shared files and the order of integration**, one line each. `crates/manytalk/src/cli.rs` is the
 integrator's: each stream sends its flag's parsing and help text as a small change, merged in this
@@ -1597,12 +1602,12 @@ P1.1, D7.1 and H1.1 all start with M7.0, C8.0 gating only B7.1's planner check �
 | H1.1 | `package.sh` produces the archive and `manytalk` finds its image next to the executable |
 | H1.2 | `docs_check.py` green; the quickstart block runs under `quickstart-check.sh --warm` |
 
-The owner's session rules apply to every slice (the local `CLAUDE.md`): no fixed `sleep` waits —
-a long command runs in the foreground under a time limit or in the background until its completion
-is notified —, and a machine is quiet for a measurement when total CPU usage (user plus system in
-the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average; the owner's
-server on port 8790 is never touched; a throw-away server uses another port and is stopped by its
-exact pid.
+The administrator's session rules apply to every slice (the local `CLAUDE.md`): no fixed `sleep`
+waits — a long command runs in the foreground under a time limit or in the background until its
+completion is notified —, and a machine is quiet for a measurement when total CPU usage (user plus
+system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average; the
+administrator's server on port 8790 is never touched; a throw-away server uses another port and is
+stopped by its exact pid.
 
 ### L. The hand-over inventory
 
@@ -1613,10 +1618,10 @@ the reason):
 |---|---|---|---|
 | 1 | the barrier's cache placement, measured miss rate | ADR-002 open questions | slice P1.2, E.4 (a) |
 | 2 | a per-method home-tag flag | ADR-002 | slice P1.2, E.4 (a): a prototype, adopted by rule |
-| 3 | reissuing retired tags a full collection proves absent | ADR-001 amendment, ADR-018 G.3 / open question 6, D18 | measured (P1.1, E.4 h), horizon published; **deferred to M8 by default** — the owner's question 10 |
+| 3 | reissuing retired tags a full collection proves absent | ADR-001 amendment, ADR-018 G.3 / open question 6, D18 | measured (P1.1, E.4 h), horizon published; **deferred to M8 by default** — the administrator's question 10 |
 | 4 | the in-image compiler compiling packages with `parallelCollect:` | ADR-018 F.7, D18, the roadmap's M4 row | slice B6.3, B.5 |
 | 5 | the default remedy for the tag space's exhaustion | ADR-018 ~1880 | the same as 3 |
-| 6 | the report a callback's unhandled error prints, with the debugger | ADR-018 ~4038, D18 | slice E8.4, D.5: the report to the Transcript under `serve`; the debugger deferred to M10 (the owner's question 2) |
+| 6 | the report a callback's unhandled error prints, with the debugger | ADR-018 ~4038, D18 | slice E8.4, D.5: the report to the Transcript under `serve`; the debugger deferred to M10 (the administrator's question 2) |
 | 7 | constant-time indexing of long strings | ADR-017 ~1691, D18 | slice P1.2 → A11.2, E.4 (b) |
 | 8 | blocks reachable after their creator ends | ADR-018 ~4221 | no action: their environments are guarded at evaluation (as built, slice A9); recorded |
 | 9 | a structural remedy for an ownership cost (fresh subdivisions without the global write lock) | ADR-018 ~4338, A9.6, D20 | slice P1.2 → A11.2, E.4 (f) |
@@ -1624,12 +1629,12 @@ the reason):
 | 11 | the layout-change leg of the class-rebinding test | ADR-011 ~821–848 | slice D7.2 with C8.2 (I, F-34.3-186) |
 | 12 | the structured-op lock and the reflective snapshot primitives | ADR-011 ~2254, ~2411 | the lock is `PackageManager`'s turn (C.1); the snapshot primitives are `behaviorMethodDictionary` and `behaviorSubclasses` (each reads a dictionary or an array and allocates a fresh copy): slice A11.1 makes each take the published object's reference once, before its first allocation, and read only it afterwards, with a parallel test — a writer installing and removing a method while readers snapshot, every snapshot internally consistent (every selector's method answers that selector, the size the count) |
 | 13 | collection in the baseline: pause against live heap and roots, roots that follow a peak, parallel copying only after M7 | ADR-011 ~2995–3007, D31 | slices P1.1, P1.2 → A11.2, E.4 (g); the parallel collector deferred past M7 unless the number asks |
-| 14 | the self-hosting boot: the fixpoint (D2), the immutable-temporaries rule implemented identically, the converter of ADR-012 §7 | ADR-009 phase 3 (~55, ~100), ADR-012 (~72, ~157) | slices B6.1–B6.3: the rule in both compilers, proven by the fixpoint (B.4); the converter of §7 is `manytalk convert`, built and Rust-hosted, and nothing in-image is asked (B.6); a self-hosted `build` is the owner's question 14 (B.3) |
+| 14 | the self-hosting boot: the fixpoint (D2), the immutable-temporaries rule implemented identically, the converter of ADR-012 §7 | ADR-009 phase 3 (~55, ~100), ADR-012 (~72, ~157) | slices B6.1–B6.3: the rule in both compilers, proven by the fixpoint (B.4); the converter of §7 is `manytalk convert`, built and Rust-hosted, and nothing in-image is asked (B.6); a self-hosted `build` is the administrator's question 14 (B.3) |
 | 15 | `SystemChangeNotifier` subscriptions by the browser | ADR-014 §5 | slice E8.1, C.7 |
 | 16 | the `PackageManager` actor | ADR-014 §5 | slices C8.1, C8.2, C.1 |
 | 17 | the `local`/`dynamic`/`once` markers and `SharedCache` | ADR-014 amendment items 1–3, D19 | slices B7.1, B6.3, C8.1 (F.1, F.2) |
 | 18 | shared allocation for class-side objects only after a measurement | ADR-014 amendment item 4, §4.9.2 | slice P1.2 measures (F.4); adoption **deferred** unless a kernel use pays |
-| 19 | what hooks in where M7 installs a changed class (re-running class-side `initialize`, "the boot process's privilege") | ADR-014 implementation notes | C.3, C.8: in a new class or version before sealing, no published binding unsealed; the privilege read as the declaration path's allocation of the forms' facilities into region 0 (default a′, the owner's question 16), a hand-written `initialize` staying under ADR-011 E.3; an existing class is never unsealed |
+| 19 | what hooks in where M7 installs a changed class (re-running class-side `initialize`, "the boot process's privilege") | ADR-014 implementation notes | C.3, C.8: in a new class or version before sealing, no published binding unsealed; the privilege read as the declaration path's allocation of the forms' facilities into region 0 (default a′, the administrator's question 16), a hand-written `initialize` staying under ADR-011 E.3; an existing class is never unsealed |
 | 20 | M7's debug authority (stopping a process) | ADR-015 §5 | not shipped in 0.1: no tool reads another process's objects after stopping it, and the inspector answers `OwnershipError` (D.3); `server.cancelConnection` (slice E8.4, D.5) is a server control over the listener's own capabilities, not that authority |
 | 21 | describers listed in the staged-conformance statement | ADR-016 §4 | slice D7.1, A.2 |
 | 22 | an item sent to the baseline, the class growth accepted | ADR-017 ~1691 | the item is 7; the growth stays accepted (I) |
@@ -1637,22 +1642,22 @@ the reason):
 | 24 | `#[inline]` on the heap accessors against thin LTO, before either is adopted | ADR-019 Evidence, D34 | slice P1.2, E.4 (c) |
 | 25 | F-34.3-187 and the declaration route for an exception class | ADR-019 ~2772, ~3926; WS-D5's open ambiguity | slices A11.1, D7.2 (I) |
 | 26 | WS-D5's five open ambiguities | ADR-019, docs/conformance.md | four settled by M6; the fifth is 25 |
-| 27 | Q.2's scaling levers and WS-F4.3's bottlenecks | ADR-020 Q, D35 | slice A11.2 fixes three local bottlenecks (E.4 d); the structural levers **deferred** — no target for finer bodies (the owner's question 3) |
+| 27 | Q.2's scaling levers and WS-F4.3's bottlenecks | ADR-020 Q, D35 | slice A11.2 fixes three local bottlenecks (E.4 d); the structural levers **deferred** — no target for finer bodies (the administrator's question 3) |
 | 28 | M4's quadratic footprint registration | ADR-020 Q.2, WS-F4.3 | slice A11.1, E.4 (e): a defect, fixed |
 | 29 | round 1's in-attempt access cost (+2–3 %) | ADR-020 "Round 1's costs" | slice P1.2, E.4 (c) |
 | 30 | the `SharedStorage` read row's sensitivity to the environment's size | RESULTS.md "Threats to validity", WS-F4.2 | the method (E.2): rows measured over several environment sizes |
 | 31 | `family_costs` as M6's part of the baseline | ADR-020 WS-F4.3 notes | E.5 |
-| 32 | F-34.3-194's broken reference | D35, D36 | recorded only (I); the owner's revision |
+| 32 | F-34.3-194's broken reference | D35, D36 | recorded only (I); the administrator's revision |
 | 33 | WS-A10.2's departures 1 and 7 | D36 | kept (I); a measurement recorded if `family_costs` shows departure 1 |
-| 34 | the browser editor: textarea vs vendored CodeMirror 5 | decision queue item 11 | D.4, the owner's question 1 (default: the textarea) |
-| 35 | the public repository's timing and the security contact | decision queue item 12 | G.7, the owner's question 7 |
+| 34 | the browser editor: textarea vs vendored CodeMirror 5 | decision queue item 11 | D.4, the administrator's question 1 (default: the textarea) |
+| 35 | the public repository's timing and the security contact | decision queue item 12 | G.7, the administrator's question 7 |
 | 36 | `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint); tools classify header edits through §28.6 | the roadmap's ManyTalk-native table, ADR-009 P7 | B.3–B.4 (the fixpoint, not the build), C.4–C.5 |
 | 37 | `CompilationError`'s generic message from `compilerEvaluate` | ADR-012 open questions | **already built**: ADR-012's merge note records `compilerEvaluate` signalling the compiler's message (`mt-interp/src/primitives/system.rs`); the open-questions list is stale — no action, ADR-012 amended (B.1) |
-| 38 | the 42 direct subclasses of `Object` beside the two roots (§1), found by the owner on f448f22; the owner decided their re-parenting is in 0.1 (2026-10-23) | spec §1, `Object`'s class comment | slice C8.0 with B7.1, A11.1 and D7.1 (F.7, Appendix A: the homes; the planner's refusal, `R-1-01`, the classifier, the conventions) |
+| 38 | the 42 direct subclasses of `Object` beside the two roots (§1), found by the administrator on f448f22; the administrator decided their re-parenting is in 0.1 (2026-10-23) | spec §1, `Object`'s class comment | slice C8.0 with B7.1, A11.1 and D7.1 (F.7, Appendix A: the homes; the planner's refusal, `R-1-01`, the classifier, the conventions) |
 
 Thirty-eight items: 31 in a slice (some shared), 1 already built (37), 6 deferred with their
-reason — 3 (reissue, the owner's), 18's adoption (no use pays), 27's structural levers (no
-target), 13's parallel collector (D31's condition), 6's debugger (M10, the owner's) and 20's
+reason — 3 (reissue, the administrator's), 18's adoption (no use pays), 27's structural levers (no
+target), 13's parallel collector (D31's condition), 6's debugger (M10, the administrator's) and 20's
 debug authority (M10) —; 14 is in a slice with its converter half already built; none dropped.
 
 ## Consequences
@@ -1664,21 +1669,21 @@ debug authority (M10) —; 14 is in a slice with its converter half already buil
   the two are proven equal by the fixpoint on every release, and at 0.1's release the browser's
   save compiles in the image (B6.3; until then on the Rust twin `compilerCompile`). A difference
   between them is a release defect, not a tolerated drift. `manytalk build` does not self-host
-  (the owner's question 14).
+  (the administrator's question 14).
 - Code modification by tools has one writer. A method or class never reaches the image without the
   epoch advancing and a change record published; a descriptor-changing edit never changes an
   existing class; an old class, descriptor, domain and schema stay for their values and instances.
 - The §34.4 baseline is published with the machine, the method and the conditions; decisions that
-  were waiting on measurements are made by rules the owner can read, and the layouts they change
-  go through amendments.
+  were waiting on measurements are made by rules the administrator can read, and the layouts they
+  change go through amendments.
 - Two layout changes: the runtime layout version 8 (the declarations record's pairs) and, by
   rule, a format kind for ASCII-only byte values (ADR-001). Images rebuild; the image format stays
   1.
 - The corpus has two roots again (§1): every class is under `IdentityObject` or `ValueObject`, the
   boot planner, the run-time definition path and the classifier refuse a third, and the D27
   self-capture warning reaches the web server's and the services' classes.
-- Browser edits are ephemeral unless the owner accepts `--sources-dir`; either way `corpus/` stays
-  the truth and `code.export` hands the text back.
+- Browser edits are ephemeral unless the administrator accepts `--sources-dir`; either way `corpus/`
+  stays the truth and `code.export` hands the text back.
 - M8, M9 and M10 stay open: no Level 0 hook is spent, the statement names what they bring, parcels
   find the in-image compiler and the manager waiting, and the debugger finds the error-report
   viewer and the cancellation of a connection as its first two pieces.
@@ -1699,8 +1704,8 @@ names the experiments; P1.2 reports them, P1.3 the baseline.
 ## Amendments to earlier ADRs (for the integrator, with slice M7.0)
 
 - **ADR-001.** A format kind for ASCII-only byte values, set at completion only, if E.4 (b)'s rule
-  adopts it (A11.2); the tag space's reissue decided per the owner's question 10 (default: measured
-  in 0.1, built in M8). `objectId` observes the lazy ID (§2.5: observing reserves it).
+  adopts it (A11.2); the tag space's reissue decided per the administrator's question 10 (default:
+  measured in 0.1, built in M8). `objectId` observes the lazy ID (§2.5: observing reserves it).
 - **ADR-002.** The cache placement and the home-tag flag decided by E.4 (a)'s rules (P1.2); the
   registration of ranges in O(log n) (A11.1); worker-local batches of subdivision records if E.4 (f)
   adopts them (A11.2); `ownerOf` answers an owner's kind and pid, never a tag; the declaration path
@@ -1718,14 +1723,14 @@ names the experiments; P1.2 reports them, P1.3 the baseline.
 - **ADR-008.** The editing half built: the `code.*` operations and the `code.changed` event (D.1,
   C.7), `<mt-inspector>` with `inspect.*` and `diag.owner` (D.3), `lifecycle.actors`,
   `diag.workers`, `diag.collections`, `server.cancelConnection` (D.5, D.7); the editor a textarea
-  (the owner's question 1); no `<mt-debugger>` in 0.1; `--open` and, if accepted, `--sources-dir`
-  with `fileWrite` (D.6, G.4); the security model unchanged (D.8).
+  (the administrator's question 1); no `<mt-debugger>` in 0.1; `--open` and, if accepted,
+  `--sources-dir` with `fileWrite` (D.6, G.4); the security model unchanged (D.8).
 - **ADR-009.** A departure, recorded: phase 3's "bootstrap compiles and installs packages itself" is
   not how 0.1 builds its image — the in-image compiler is proven at the fixpoint and used by the
   browser's save and the new-version workflow, while `manytalk build` keeps Rust lowering (B.3; the
-  owner's question 14 decides whether a self-hosted `build` joins 0.1); the ManyTalk-native table's
-  M7 row is read the same way; P7 by C.4–C.5; Decision 3's review items gain the two roots of
-  `Object` (F.7).
+  administrator's question 14 decides whether a self-hosted `build` joins 0.1); the ManyTalk-native
+  table's M7 row is read the same way; P7 by C.4–C.5; Decision 3's review items gain the two roots
+  of `Object` (F.7).
 - **ADR-011.** The structured-op lock is `PackageManager`'s turn (C.1); F-34.3-186's layout-change
   leg appended (I); the collection baseline measured (E.4 g) and the peak-following roots fixed by
   rule; the reflective snapshot primitives `behaviorMethodDictionary` and `behaviorSubclasses` read
@@ -1752,18 +1757,18 @@ names the experiments; P1.2 reports them, P1.3 the baseline.
   `#exportDescriber` read as data.
 - **ADR-017.** `SystemChange`'s new kinds (C.7); `PackageManager` the third service actor; the
   string indexing decided by E.4 (b).
-- **ADR-018.** F.7 built in `Recompiler` (B.5); G.3's open question 6 decided per the owner's
-  question 10; a callback's unhandled error reported to the Transcript under `serve` (D.5); A9.6's
-  remedy decided by E.4 (f).
+- **ADR-018.** F.7 built in `Recompiler` (B.5); G.3's open question 6 decided per the
+  administrator's question 10; a callback's unhandled error reported to the Transcript under `serve`
+  (D.5); A9.6's remedy decided by E.4 (f).
 - **ADR-019.** D.9 taken over by the baseline (E.1); K.1's rules realised by the `WriteOnce`
   facility (its untracked bound read deferred as an optimisation) and K.2 built (F.1, F.2); the
   inlining question decided by E.4 (c).
 - **ADR-020.** Q.2's levers' disposition (E.4 d); `family_costs` part of the baseline (E.5);
   WS-A10.2's departures kept (I).
 
-## Open questions (as proposed; decided 2026-10-23, D37, see the owner decisions below)
+## Open questions (as proposed; decided 2026-10-23, D37, see the administrator's decisions below)
 
-The owner's:
+The administrator's:
 
 1. **The editor** (D.4; decision queue item 11): the textarea (default, recommended) or a vendored
    single-file CodeMirror 5 — the first third-party file in `web/` and the image.
@@ -1780,14 +1785,14 @@ The owner's:
    strings plain names; and, for `once`, the `WriteOnce` facility (F.1, default) against the
    runtime-realised binding of ADR-019 K.1, whose untracked bound read costs a runtime change.
 5. **The release profile** (E.4 c, G.3): decided by the rule — `#[inline]` first, thin LTO only
-   when it recovers less than half of the gain and the build time allows —; the owner confirms a
-   thin-LTO profile should the rule choose it.
-6. **What 0.1 defers, and the size** (A.4, K): M7 is L with the deferrals listed; the owner may cut
-   further — the candidates in order of least loss: `diag.workers`/`lifecycle.actors` (D.7) to a
-   0.1.x, the inspector's `inspect.elements` paging, the `--cancel` leg; the forms (F.1) are D19's
-   "with the main corpus work" and the in-image compiler is D2's, so neither is a candidate.
+   when it recovers less than half of the gain and the build time allows —; the administrator
+   confirms a thin-LTO profile should the rule choose it.
+6. **What 0.1 defers, and the size** (A.4, K): M7 is L with the deferrals listed; the administrator
+   may cut further — the candidates in order of least loss: `diag.workers`/`lifecycle.actors` (D.7)
+   to a 0.1.x, the inspector's `inspect.elements` paging, the `--cancel` leg; the forms (F.1) are
+   D19's "with the main corpus work" and the in-image compiler is D2's, so neither is a candidate.
 7. **The public repository's timing and the security contact** (G.7; decision queue item 12):
-   default, public with the `v0.1.0` tag and the owner's address in `SECURITY.md` then.
+   default, public with the `v0.1.0` tag and the administrator's address in `SECURITY.md` then.
 8. **The version and its name** (G.2): `0.1.0`, "ManyTalk 0.1" (default); `manytalk --version`
    printing the format versions beside it.
 9. **`--sources-dir` and `--open`** (D.6, G.4): default, `--open` built (off by default) and
@@ -1797,8 +1802,8 @@ The owner's:
 10. **Reissuing retired tags in 0.1** (E.4 h; ADR-018's open question 6): default and
     recommendation, measure the budget's horizon and publish it as a known limit, build the census
     and the reissue in M8; alternatively a round-2 slice of WS-A11 (size M) in 0.1.
-11. **`docs/history.md`** (H): the README's link has no target in the repository; the owner adds
-    the document or the line goes before 0.1 (the link check fails until then).
+11. **`docs/history.md`** (H): the README's link has no target in the repository; the administrator
+    adds the document or the line goes before 0.1 (the link check fails until then).
 12. **A new version of a class with subclasses** (C.5): refused in 0.1 (default, recommended); the
     recursive workflow is M10's.
 13. **`Compiler evaluate:` on the in-image compiler** (B.1): default no — the Rust path stays for
@@ -1808,10 +1813,10 @@ The owner's:
     ManyTalk-native M7 row): default and recommendation, the fixpoint only in 0.1 — the in-image
     compiler proven on every release and used by the browser —, a `build --self-hosted` that
     recompiles and reinstalls the corpus before saving deferred (a round-2 slice of WS-B6, size S,
-    if the owner wants ADR-009's wording kept).
+    if the administrator wants ADR-009's wording kept).
 15. **Signing and notarisation of the archive** (G.1): default, an unsigned archive with the
-    Gatekeeper note in the README; signing with the owner's Apple ID if they want it, which no
-    gate can test.
+    Gatekeeper note in the README; signing with the administrator's Apple ID if they want it, which
+    no gate can test.
 16. **A run-time class's class-side allocations** (C.8, F.1; ADR-011 E.3, ADR-014's note): default
     and recommendation (a′), the declaration path allocates the forms' facilities into region 0
     and a hand-written `initialize` stays under E.3 — shareable data only at run time, the
@@ -1819,8 +1824,8 @@ The owner's:
     boot process's allocation privilege (symmetric, but application code runs privileged), or (b)
     the forms refused on classes defined in the image in 0.1.
 
-The homes of Appendix A are C8.0's defaults: the owner adjusts individual homes in the table (the
-re-parenting itself is decided, 2026-10-23), and a value refactor that runs long falls back to
+The homes of Appendix A are C8.0's defaults: the administrator adjusts individual homes in the table
+(the re-parenting itself is decided, 2026-10-23), and a value refactor that runs long falls back to
 `IdentityObject` for 0.1 with the value home noted.
 
 Stream defaults, standing unless a slice's measurement or test says otherwise: the operation and
@@ -1830,14 +1835,14 @@ values, the staleness check's `epoch` argument, the inspected-objects table's bo
 `tagBudget`'s fields, the bench names and sections, the fixpoint's budgets (60 s), the quickstart
 script's limits, E.4's rules' thresholds, the first-chunk sizes tried (32, 64), the
 `missing-class-comment` check's wording. Corpus choices, marked where they appear and open to the
-owner's taste without changing the design: `Kernel-Compiler`'s class names, `MethodCompiler
+administrator's taste without changing the design: `Kernel-Compiler`'s class names, `MethodCompiler
 compile:in:`, `Recompiler`, `PackageManager apply:` and the `CodeChange` names, `SharedCache`'s
 protocol, `Object >> objectId`, `Object >> become:`'s refusal, the `SystemChange` kinds, the
 `R-21.1-nn` identifiers (hand-selected rows, as every `R-` row is).
 
-## Owner decisions (D37, 2026-10-23)
+## The administrator's decisions (D37, 2026-10-23)
 
-The owner decided the sixteen questions on 2026-10-23 (D37), after this record was merged as
+The administrator decided the sixteen questions on 2026-10-23 (D37), after this record was merged as
 Proposed (main 80e5849): questions 1, 2, 4, 5, 8, 10 and 12 to 16 as the record proposed them,
 question 9 as it recommended, and questions 3, 6, 7 and 11 otherwise. Appendix A's homes are
 accepted as tabled. The sections named read with these decisions; the integrator applies what they
@@ -1872,9 +1877,10 @@ change to the slices' briefs.
    G.4, E8.4 and `mt-net`'s `fileWrite` apply.
 10. **Reissuing retired tags** (E.4 h). *Decided*: the horizon measured and published as a known
     limit; the census and the reissue in M8.
-11. **`docs/history.md`** (H). *Decided*: the owner adds the document before 0.1; the README's link
-    stays. *Released 2026-10-29:* the owner released the document after 0.1; it is in the tree, the
-    allow-list's entry for the README's link is gone, and the next release's archive carries it.
+11. **`docs/history.md`** (H). *Decided*: the administrator adds the document before 0.1; the
+    README's link stays. *Released 2026-10-29:* the administrator released the document after 0.1;
+    it is in the tree, the allow-list's entry for the README's link is gone, and the next release's
+    archive carries it.
 12. **A new version of a class with subclasses** (C.5). *Decided*: refused in 0.1.
 13. **`Compiler evaluate:`** (B.1). *Decided*: the Rust path for doits.
 14. **A self-hosted `manytalk build`** (B.3). *Decided*: the fixpoint only in 0.1; ADR-009's phase 3
@@ -1888,16 +1894,16 @@ change to the slices' briefs.
 included, a refactor that runs long falling back to `IdentityObject` for 0.1 with the value home
 noted. The design round's worktree was removed the same day.
 
-## Owner decision D38 (2026-10-27): the target after slice A11.2
+## The administrator's decision D38 (2026-10-27): the target after slice A11.2
 
 Slice WS-A11.2 brought question 3's row — G.5's 10 µs bodies inside one transaction on 15 workers
 under the default window — from 1.90× to 6.02× (its notes, below), short of the 8× target; the bound
 that remains is the acceptor's role, held 83 % of the run at about 1.5 µs an establishment. The
-owner decided *one more lever, then by the number*: slice **A11.4** (size M) takes each shared lock
-once per run of establishments instead of once per position (the scope slab, the chunk table, the
-driver request). If the row then reaches at least 8×, question 3's target is met; if not, the
-measured value becomes 0.1's check for the row (`tools/baseline_check.py`, E.3, J.1 step 5) and the
-remaining levers — lock-free claims for transactional operations among them — go to M8.
+administrator decided *one more lever, then by the number*: slice **A11.4** (size M) takes each
+shared lock once per run of establishments instead of once per position (the scope slab, the chunk
+table, the driver request). If the row then reaches at least 8×, question 3's target is met; if not,
+the measured value becomes 0.1's check for the row (`tools/baseline_check.py`, E.3, J.1 step 5) and
+the remaining levers — lock-free claims for transactional operations among them — go to M8.
 
 **The outcome** (2026-10-27, the integrator at slice A11.4's merge). A11.4 built the lever in two
 forms and neither moved the row (its notes, below; ADR-020's "As built by slice A11.4"), so the
@@ -2044,7 +2050,7 @@ layout. The `var` class variable rows (bindings, not slots) are unchanged.
 Verified on f448f22. *Move*: **header** — a header change only (`#superclass : #IdentityObject`,
 or `#superclass : #ValueObject, #kind : #abstract` for a class-side-only class with a pure
 protocol); **value** — a refactor into a value class (fields, factories over `basicNew` and
-`complete`, callers, tests). *Debatable* homes are marked; the owner adjusts them here.
+`complete`, callers, tests). *Debatable* homes are marked; the administrator adjusts them here.
 
 | Class | Package | New home | Reason | Move |
 |---|---|---|---|---|
@@ -2487,10 +2493,10 @@ failed as J.1 intends (the version line matches, `CHANGELOG.md has no ## [0.1.0]
   the row's note true; E8.4's `fileWrite` under `--sources-dir` is stated as a fact in the native
   row.
 - *H1*: the README's two sentences (A.2) are in the report; `docs_check.py` allows the
-  `docs/history.md` link until the owner adds the file; `development.md`'s rows for `check.sh`,
-  `release-gate.sh` and `docs_check.py` and the repository map's `Conformance-Statement` line were
-  written by this slice; `package.sh`'s assumed interface is departure 8; the CHANGELOG's `##
-  [0.1.0]` heading fails step 8 until round 3, as J.1 intends.
+  `docs/history.md` link until the administrator adds the file; `development.md`'s rows for
+  `check.sh`, `release-gate.sh` and `docs_check.py` and the repository map's `Conformance-Statement`
+  line were written by this slice; `package.sh`'s assumed interface is departure 8; the CHANGELOG's
+  `## [0.1.0]` heading fails step 8 until round 3, as J.1 intends.
 - *C8.0* (merged at 270a85f before this slice's final verification): `R-1-01`'s seed, row, tests
   and note are C8.0's; D7.1's duplicate was dropped at the merge (departure 5).
 - *C8.1*: `Object >> become:` exists in the form A.2 names; keep it or adjust its comment;
@@ -2602,13 +2608,13 @@ the gate (H's). Where H1.1 already did the work the row says so.
 
 | File | What changes for 0.1 | Fed by | Gate |
 |---|---|---|---|
-| `README.md` | the status table with M0–M7 done is the integrator's at the close (H1.2 leaves the M7 row); the staged-conformance pointer (A.2) — one sentence under the status table linking `docs/conformance.md`'s statement and naming `StagedConformance current`; the quickstart extended by two sentences **in the prose after the block, not as block lines** (G.5: every block line must run unattended on a fresh clone): `manytalk serve --open` (D37, question 9) and the browser's editing (E8.1's save, E8.2's class definition); the baseline pointer (E.3) to `crates/mt-conformance/benches/RESULTS.md`'s baseline section; the `docs/history.md` line stays verbatim, typo included (D37, question 11: the owner adds the document); "ManyTalk 0.1" is the archive section's name (done); nothing of `diag.workers`, `lifecycle.actors`, `inspect.elements` paging or `--cancel` (D37, question 6) | D7.1 (the statement), E8.1 (`--open`, the save), E8.2 (editing complete), P1.3 (the baseline), the owner (`docs/history.md`) | `scripts/quickstart-check.sh` (D7.2); `tools/docs_check.py` (D7.1 — fails on the `docs/history.md` link until the owner adds the file, as H accepts) |
+| `README.md` | the status table with M0–M7 done is the integrator's at the close (H1.2 leaves the M7 row); the staged-conformance pointer (A.2) — one sentence under the status table linking `docs/conformance.md`'s statement and naming `StagedConformance current`; the quickstart extended by two sentences **in the prose after the block, not as block lines** (G.5: every block line must run unattended on a fresh clone): `manytalk serve --open` (D37, question 9) and the browser's editing (E8.1's save, E8.2's class definition); the baseline pointer (E.3) to `crates/mt-conformance/benches/RESULTS.md`'s baseline section; the `docs/history.md` line stays verbatim, typo included (D37, question 11: the administrator adds the document); "ManyTalk 0.1" is the archive section's name (done); nothing of `diag.workers`, `lifecycle.actors`, `inspect.elements` paging or `--cancel` (D37, question 6) | D7.1 (the statement), E8.1 (`--open`, the save), E8.2 (editing complete), P1.3 (the baseline), the administrator (`docs/history.md`) | `scripts/quickstart-check.sh` (D7.2); `tools/docs_check.py` (D7.1 — fails on the `docs/history.md` link until the administrator adds the file, as H accepts) |
 | `CHANGELOG.md` | G.6 — the structure below; drafted by H1.2 from `[Unreleased]`, finalised in round 3 by the integrator (K), the toolchain line added at the release build (G.3) | every slice's entry under `[Unreleased]` | the gate's step 8 (`## [0.1.0]`) |
 | `CONTRIBUTING.md` | the release process is written (H1.1); H1.2 adjusts step 1 to `release-gate.sh`'s final flags (D7.2) and adds `lint`'s comment checks (F.6) to "Gates" when the check exists | D7.2 (the gate), the slice that builds F.6's `missing-class-comment` check (J.2) | — |
 | `SECURITY.md` | one paragraph "Code modification through the tools": the editing half changes nothing about remote code execution (evaluation already grants everything); edits are ephemeral unless `--sources-dir <dir>` is given, the opt-in grant of writes into one directory (D37, question 9; E8.4's `fileWrite`, paths canonicalised under it as `--assets-dir`'s reads are); `--open`'s sentence in the "token is shown once" bullet — the URL, token included, is `/usr/bin/open`'s argument, visible to local `ps` for a moment, the terminal's trust domain (G.4) —; `inspect.*` and `diag.owner` among the diagnostics listed (E8.3: class, fields, hash, the numeric ID on request, never another process's objects — `OwnershipError`), `server.cancelConnection` as a server control (E8.4); no `diag.workers`/`lifecycle.actors` (question 6); "Supported versions" done; the contact unchanged (question 7) | E8.1 (`--open`, the save), E8.3 (the inspector), E8.4 (`--sources-dir`, `cancelConnection`) | — |
 | `docs/development.md` | the command rows every report sends: `verify --fixpoint [--package P] [--parallel]` (B6.2, B6.3), `scripts/release-gate.sh` (D7.1, D7.2), `scripts/quickstart-check.sh [--warm]`, `tools/docs_check.py`, `tools/baseline_check.py` (D7.2), the benches `sched_costs` and `gc_costs` (P1.1), `lint`'s comment checks, `serve --open` and `--sources-dir` (E8.1, E8.4), `inspect corpus`'s listing of forms (B7.1); `package.sh` and the lookup order done; the repository map's "M7 adds …" wording turned into plain entries as `Kernel-Compiler`, `Conformance-Statement`, `SharedCache` and `WriteOnce` land; the crates table: `mt-boot`'s `compile_method_into_image` and the assembly, `mt-interp`'s new primitive rows, `mt-net`'s `fileWrite`; the work-stream table done | every round-1 and round-2 report | — |
 | `docs/architecture.md` | §6 gains the in-image compiler (B: the mirrored pipeline, `MethodModel`, the fixpoint as the proof), the assembly (`compiledMethodAssemble` over the Rust verifier) and the one-writer path (C: `PackageManager`'s turn, the epoch, the change records); §8's phase 3 "reached as mechanism and fixpoint" with D37's question 14 stated (`manytalk build` keeps the Rust lowering); a §9 "The web tools and the code-modification path" (C, D: operations, events, the classifier, new versions, the inspector); the class-side forms and the declarations record's pairs (F.1, B7.1), layout version 8; the baseline pointer (P1.3); the ADR index's statuses are round 3's | B6.2/B6.3, B7.1, C8.1/C8.2, E8.1–E8.3, P1.3 | `RUSTDOCFLAGS=-D warnings cargo doc` for the crates; a review item for the prose |
-| `docs/roadmap.md` | M7's row done at the close (the integrator); each slice appends its progress paragraph (H1.1's is in); the decision table's M7 entries as the owner decides (D37 is there); decision queue items 11 (the editor: the textarea, D37 question 1) and 12 (the public repository: private past 0.1, question 7) marked decided — H1.2 | the owner's decisions | — |
+| `docs/roadmap.md` | M7's row done at the close (the integrator); each slice appends its progress paragraph (H1.1's is in); the decision table's M7 entries as the administrator decides (D37 is there); decision queue items 11 (the editor: the textarea, D37 question 1) and 12 (the public repository: private past 0.1, question 7) marked decided — H1.2 | the administrator's decisions | — |
 | `docs/conformance.md` | D7's file ("The staged-conformance statement of ManyTalk 0.1", "The release gate", the ambiguity lists of I); H1.2 only cross-links to it from the README and getting-started | D7.1, D7.2 | `tools/spec_matrix.py --check` |
 | `docs/web-tools.md` | E8's file (the editing browser, the inspector, the operations and events, `--sources-dir`, `--open`, the browser-check flags; "Planned for milestone M7" empty at the close); H1.2 cross-links and checks the pointer in the README's documentation list | E8.1–E8.4 | `tools/tests/test_browser_check.py` |
 | `docs/getting-started.md` | the opening sentence ("after first light") → 0.1; §1 names the archive as the second way in (a pointer to the README's section); §3 states the lookup order and `$MANYTALK_IMAGE` in one sentence; a section "Edit in the browser" — save, classify, new version, export; the textarea (question 1); the error-report viewer where a debugger would be (question 2); edits ephemeral unless `--sources-dir` (question 9) —; the class-side forms `local`, `dynamic`, `once`, each shown as standard Smalltalk first and the shortcut after (D6; B7.1, C8.2); the inspector (E8.3, no paging — question 6); §6's "editing arrives with milestone M7" rewritten; §10 "Not yet available" → a pointer to the statement | E8.1–E8.3, B7.1, C8.2, D7.1 | `quickstart-check.sh` for the commands it shares with the README |
@@ -2618,7 +2624,7 @@ the gate (H's). Where H1.1 already did the work the row says so.
 | `corpus/README.md`, `corpus/PRIMITIVES.md` | the slices that add packages and primitives write their rows (B6.1 `Kernel-Compiler`, D7.1 `Conformance-Statement`, C8.1 `SharedCache` and `WriteOnce`, A11.1's primitives, the placeholder marks removed); H1.2 checks every package of `corpus/` against the README's table | the slices | `crates/mt-syntax/tests/corpus_syntax.rs` |
 | crate docs | every crate's `//!` naming its sections; `manytalk`'s `main.rs` table gains `verify --fixpoint`, `serve --open`, `--sources-dir`; `session.rs`'s rustdoc has the lookup order (done) | the slices | `cargo doc` warnings as errors |
 | corpus comments | every class and package commented (F.6): C8 writes them, `lint`'s check keeps them | C8.x | `manytalk lint` |
-| `spec/` | unchanged by this record; F-34.3-194's reference is the owner's revision (I) | — | — |
+| `spec/` | unchanged by this record; F-34.3-194's reference is the administrator's revision (I) | — | — |
 | `docs/adr/README.md` | the statuses at the close — ADR-021 Accepted, ADR-006 "Accepted (its transaction design completed by ADR-019 and ADR-020)", ADR-014's D19 amendment accepted as built — are round 3's, the integrator's (K); H1.2 drafts the three lines in its report | the integrator | — |
 
 **The CHANGELOG 0.1.0 section (G.6), planned and not yet cut.** `## [Unreleased]` stays as a
@@ -2640,7 +2646,7 @@ G.3) — and has these subsections:
   `lifecycle.actors`, D37 question 6).
 - *Fixed*: the defects the slices named as such (the `serve` test race, the export recipient, the
   quadratic footprint registration of E.4 (e), …).
-- *Specification*: the revisions proposed to the owner and consumed, F-34.3-194's pending
+- *Specification*: the revisions proposed to the administrator and consumed, F-34.3-194's pending
   correction (I).
 - *Known limits*: the statement's table in one paragraph — Level 0, replay, public `become:`,
   unrestricted native integration, describers, persisted non-quiescent images, parcels, a
@@ -2659,8 +2665,8 @@ no document describes `diag.workers`, `lifecycle.actors`, `inspect.elements` pag
 repository owner", `CONTRIBUTING.md`'s release ends with the tag and the archive in the private
 repository, no publication step; question 8 — `0.1.0`, "ManyTalk 0.1", no code name; question 9
 — `--open` and `--sources-dir` are mentioned when E8.1 and E8.4 land, not before; question 11 —
-the README's `docs/history.md` line stays as the owner wrote it; question 14 — the documents say
-`manytalk build` keeps the Rust lowering and the fixpoint proves the in-image compiler; question
+the README's `docs/history.md` line stays as the administrator wrote it; question 14 — the documents
+say `manytalk build` keeps the Rust lowering and the fixpoint proves the in-image compiler; question
 15 — the Gatekeeper note (written).
 
 **Decided conservatively, where G, H or the brief left room (the departures):**
@@ -2677,10 +2683,10 @@ the README's `docs/history.md` line stays as the owner wrote it; question 14 —
    untouched: its three help texts still say "default build/kernel.mtimage, built from corpus/
    when it does not exist" (the sentence to replace is in the list below).
 3. **Tracked files only.** G.1 says `corpus/` and `docs/`; the script takes `git ls-files` of
-   those paths and of the four documents, so that an untracked file — the owner's `docs/history.md`
-   draft in the main checkout, a `.DS_Store`, a local note — never travels; the archive therefore
-   needs a git checkout, and a dirty tree is warned about, not refused (the gate packages a clean
-   checkout at the tag; a slice's verification run is allowed to be dirty).
+   those paths and of the four documents, so that an untracked file — the administrator's
+   `docs/history.md` draft in the main checkout, a `.DS_Store`, a local note — never travels; the
+   archive therefore needs a git checkout, and a dirty tree is warned about, not refused (the gate
+   packages a clean checkout at the tag; a slice's verification run is allowed to be dirty).
 4. **"A clean release build"** is read as cargo's build of the checkout's sources — up to date, in
    the ordinary `target/release` the gate's step 0 and `check.sh` use — not `cargo clean` first;
    the commit and the tree's state are in the summary. `--no-build` (not in G.1) packages
@@ -2713,17 +2719,18 @@ the README's `docs/history.md` line stays as the owner wrote it; question 14 —
     location searched: crates.io index` (measured on a fresh clone of this branch). Two conditions
     do hold, and this slice verified the block under both: the developer's own `CARGO_HOME` with
     `CARGO_NET_OFFLINE=true` and a cold `target/` (the cached index answers the resolution, nothing
-    is downloaded, the build takes 6.8 s on the owner's machine), and a fresh `CARGO_HOME` online —
-    what a clean machine does — where cargo's only network activity is `Updating crates.io index`
-    (3.4 MB of sparse-index metadata, no `.crate` file downloaded or built; 1m 06s, half of it one
-    stalled fetch attempt). The README's build line says so now ("no dependency is downloaded or
-    built; cargo reads the crates.io index once, for a test-only dependency"). D7.2's choices:
+    is downloaded, the build takes 6.8 s on the administrator's machine), and a fresh `CARGO_HOME`
+    online — what a clean machine does — where cargo's only network activity is `Updating crates.io
+    index` (3.4 MB of sparse-index metadata, no `.crate` file downloaded or built; 1m 06s, half of
+    it one stalled fetch attempt). The README's build line says so now ("no dependency is downloaded
+    or built; cargo reads the crates.io index once, for a test-only dependency"). D7.2's choices:
     keep the developer's `CARGO_HOME` read-only with `CARGO_NET_OFFLINE=true` and a fresh
     `CARGO_TARGET_DIR` (proves no download and no reuse of an earlier build — the recommendation,
     since it needs no network and no change), or allow the network for the index with a fresh home
-    (the literal clean machine), or — the owner's — move the model check out of the workspace's
-    dependency graph (its own excluded crate with its own lockfile) so that the workspace has no
-    registry dependency at all and G.5 holds literally. G.5's text is the integrator's to amend.
+    (the literal clean machine), or — the administrator's — move the model check out of the
+    workspace's dependency graph (its own excluded crate with its own lockfile) so that the
+    workspace has no registry dependency at all and G.5 holds literally. G.5's text is the
+    integrator's to amend.
 
 **Verification** (on 270a85f, `main` unmoved while the slice was built): `scripts/check.sh`
 green; both executors' suite counts unchanged against the base — **1275 SUnit tests, 1230 passing
@@ -2754,7 +2761,7 @@ there.
   `scripts/package.sh --out DIR/package --no-build` after step 0 built `target/release` — the
   smoke test is inside the script, so the gate need not repeat it; the gate records the archive's
   size and digest from the summary. *`tools/docs_check.py`*: the README's `docs/history.md` link
-  has no target until the owner adds the file (D37, question 11; H accepts the failure until
+  has no target until the administrator adds the file (D37, question 11; H accepts the failure until
   then). *`tools/tests/test_package.py`* is the one file H1 added under `tools/tests/` (D7's
   directory).
 - *The integrator (`cli.rs`)*: in `RUN_USAGE`, `TEST_USAGE` and `SERVE_USAGE` the sentence "Loads
@@ -3001,8 +3008,8 @@ and the hand-overs:
 6. *The `--edit` leg's method half is built but its Chrome run is blocked (D.9).* See the runtime
    defect below; the pure parts (`test_browser_check.py`) pass.
 
-**The runtime defect (reported for WS-A / the owner; blocks the real-socket legs).** Over a real
-WebSocket a `code.*`/`eval.evaluate` reply intermittently crashes its connection with a
+**The runtime defect (reported for WS-A / the administrator; blocks the real-socket legs).** Over a
+real WebSocket a `code.*`/`eval.evaluate` reply intermittently crashes its connection with a
 `1002`/`WebSocketError` close. Minimal repro: `eval.evaluate` of
 `SomeClass name asString, ' does not define ', 'neverThere'`; a String *literal* of the same content
 never crashes, `Json render:` is correct headlessly, the frames are byte-identical. Reproduces on
@@ -3032,7 +3039,7 @@ pending the fix.
   answers; keep them so the switch is one method per operation.
 - *(Resolved at the merge, 2026-10-24: no runtime defect — the frame decoder misread a 16-bit length
   of 127; fixed in 4293e1b, see the integrator's note at the end of these notes.)* *WS-A / the
-  owner*: fix the string-send GC defect above; then `cargo test -p manytalk --test serve --
+  administrator*: fix the string-send GC defect above; then `cargo test -p manytalk --test serve --
   --ignored` runs the save/stale round trip and the `--edit` leg passes unchanged.
 
 **The `SECURITY.md` sentence for H1 (not edited here — H1 owns the file).** Add to the "The token is
@@ -3071,10 +3078,10 @@ half, all steps) and `--attempts` twice, its family check included.
 
 ## Implementation notes of slice B7.1 (WS-B7, round 1, 2026-10-24)
 
-Slice WS-B7.1 (K "WS-B7"; F.1, F.7, C.1; the owner's decision D37, question 4) on main 270a85f
-(slice C8.0 merged, so the corpus it planned had exactly two direct subclasses of `Object`), merged
-with main 66cce20 (slice D7.1) and then with main 6b60462 (slices H1.1 and B6.1) before its final
-verification. What landed, crate by crate and in the corpus:
+Slice WS-B7.1 (K "WS-B7"; F.1, F.7, C.1; the administrator's decision D37, question 4) on main
+270a85f (slice C8.0 merged, so the corpus it planned had exactly two direct subclasses of `Object`),
+merged with main 66cce20 (slice D7.1) and then with main 6b60462 (slices H1.1 and B6.1) before its
+final verification. What landed, crate by crate and in the corpus:
 
 - **`mt-syntax`** (`tonel.rs`). The grammar of a class-side declaration, in `#classVars`,
   `#classInstVars` and the classic definition string alike: `declaration = [ form ] name [ ':='
@@ -4655,8 +4662,8 @@ domain, pid, actor, referenceFree }`; an object the task may not read `notReadab
    primitive `objectId` checks no authority — probed: it answers another principal's object an ID,
    reserving it —, so the session asks it only for an object it may read, and the inspector reserves
    nothing for another principal's object. Whether `objectId` itself should check the caller's
-   authority is left to WS-A11 and the owner (the ID is not contents, but its first observation is
-   an effect on the identity domain, §2.5).
+   authority is left to WS-A11 and the administrator (the ID is not contents, but its first
+   observation is an effect on the identity domain, §2.5).
 8. *"Another process's owned object" is an actor's* (D.9's "another process's owned object is 'not
    readable'"). A process holds no reference to another process's owned storage outside a borrow —
    a process-owned object crosses no boundary (§7): a future's own result, a footprint descriptor
@@ -4806,15 +4813,15 @@ step that cannot pass yet fails for a named reason. What landed, and where:
   `corpus/` or `web/` against the working tree, Markdown excluded, else "re-measure"; a `§34.4
   category` table with a row per category of E.1, none empty or holding `PENDING`/`TODO`/`TBD`,
   fallback progress "not applicable"; a `check` table with a `measured` column carrying the two
-  ratified numbers (≥ 8×, ≥ 7×) and the owner's target (≥ 8×), each reported as a check.
+  ratified numbers (≥ 8×, ≥ 7×) and the administrator's target (≥ 8×), each reported as a check.
   `--with-benches` rebuilds the release binary and runs `family_costs -- --runs 3 --only scaling` on
   a quiet machine (below 5 %, waited for up to 1800 s) under the measuring lock (`--lock` or
   `$MT_MEASURING_LOCK`; waited for, created with its pid, removed, also on a TERM), the 15-worker
   rows checked against the same criteria; `--bench-output` reads a saved run. On P1.1's draft
   (`worktree-agent-a6f1cf3521c270865`, read-only) the tool finds the section, every category filled,
   fallback progress not applicable, the ratified numbers passing (10.17×, 7.86×) and fails as it
-  should: the commit 4ff745d with every measured file changed since (re-measure) and the owner's
-  target at 1.79×; over P1.1's saved scaling output it reads the same three numbers.
+  should: the commit 4ff745d with every measured file changed since (re-measure) and the
+  administrator's target at 1.79×; over P1.1's saved scaling output it reads the same three numbers.
 - **`scripts/quickstart-check.sh`** (new; step 6) with **`tools/quickstart_check.py`** (new; the
   block's reading and running): a fresh clone (`mktemp` under `$TMPDIR`, `git clone`, `git checkout
   --detach` at `HEAD` by default; `--repo`, `--commit`), a clone with a `target/` refused; `rustup`,
@@ -4893,9 +4900,10 @@ step that cannot pass yet fails for a named reason. What landed, and where:
    the gate stays honest where the brief named only `--inspect`, which runs since the merge of
    2fbb428.
 4. *Step 5 checks the recorded numbers without `--with-benches`*: E.6 makes the two regression
-   numbers part of what 0.1 publishes and D37's question 3 has P1.3's baseline carry the owner's
-   target as a check, so the section's `check` table is part of the contract and a number under its
-   criterion fails the step — today the target (1.79× in P1.1's pass) until A11.2 and P1.3.
+   numbers part of what 0.1 publishes and D37's question 3 has P1.3's baseline carry the
+   administrator's target as a check, so the section's `check` table is part of the contract and a
+   number under its criterion fails the step — today the target (1.79× in P1.1's pass) until A11.2
+   and P1.3.
 5. *"No change since" is judged against the working tree*, uncommitted changes included, and the
    benches' own `.rs` files count (J.1's `*.rs`): P1.3's pass names the release candidate itself.
 6. *`--with-benches` rebuilds `target/release/manytalk` first* (the bench drives it), waits up to
@@ -4977,7 +4985,7 @@ every other step passed. Wall times and peak resident sizes as the gate's summar
 | 2 `fixpoint` | passed | 24 s | 220 MB | 6008 methods, 6752 blocks, 0 differences |
 | 3 `statement-reference`, `-parallel`, `-matrix` | passed | 0 s each | 38, 39, 22 MB | the ten statement tests under each executor; 307 requirements consistent |
 | 4 `browser-checks` | **failed** | 69 s | 276 MB | 6 of 7 legs passed — the default, `--two-tabs`, `--actor-cycle`, `--regions`, `--attempts`, `--inspect` —; `--edit`: `edit.complete` false, the class-header half being WS-E8.2's (expected until it merges); 7 servers, each stopped by its `stop` line with status 0 |
-| 5 `baseline` | **failed** | 0 s | 22 MB | `RESULTS.md` has no §34.4 baseline section yet (expected: P1.1's pass brings one, which then says "re-measure" and the owner's target under 8× until P1.3 measures the release candidate after A11.2) |
+| 5 `baseline` | **failed** | 0 s | 22 MB | `RESULTS.md` has no §34.4 baseline section yet (expected: P1.1's pass brings one, which then says "re-measure" and the administrator's target under 8× until P1.3 measures the release candidate after A11.2) |
 | 6 `quickstart` | passed | 61 s | 666 MB | a fresh clone of bf6f69f: the cold build 7.5 s, `test` 25.9 s and `test --parallel` 26.2 s, every line 0, the serve line's round trips and its stop |
 | 7 `check` | passed | 683 s | 66.9 GB | all gates passed, 217 tool tests |
 | 8 `version` | **failed** | 0 s | 5 MB | the version line matches 0.1.0 with its three format versions; `CHANGELOG.md` has no `## [0.1.0]` (expected until round 3, G.6) |
@@ -4997,7 +5005,7 @@ gate in 602 s and `check.sh` in 649 s.
   with the three rows; no `PENDING`, `TODO` or `TBD` left. `baseline_check.py --with-benches` with
   `MT_MEASURING_LOCK` set reruns the regression rows under the lock.
 - *Round 3 and the integrator*: `scripts/release-gate.sh --seeds 1000` on the release candidate with
-  Chrome installed and `MT_DEVTOOLS_PORT` free (the owner's machine), `TMPDIR` where the
+  Chrome installed and `MT_DEVTOOLS_PORT` free (the administrator's machine), `TMPDIR` where the
   quickstart's clone may go; step 4 fails until E8.2 completes `--edit`, step 5 until P1.3 measures
   the candidate with the target met, step 8 until the CHANGELOG's `## [0.1.0]`. The quickstart's
   `test` lines take about 26 s each against G.5's 60 s per line: a loaded machine can pass the
@@ -5859,7 +5867,7 @@ measuring lock, 2026-10-27 10:12–10:34):
 
 | row | base 5f857e2: inline, elapsed, speed-up | head 11b00e6: inline, elapsed, speed-up | the check |
 |---|---:|---:|---|
-| **10 µs bodies inside one transaction** (L 50, K 100 000, the default window 16; the owner's target, at least 8×) | 1 094 ms, 576 ms, **1.90×** | 1 065 ms, 177 ms, **6.02×** | not reached |
+| **10 µs bodies inside one transaction** (L 50, K 100 000, the default window 16; the administrator's target, at least 8×) | 1 094 ms, 576 ms, **1.90×** | 1 065 ms, 177 ms, **6.02×** | not reached |
 | 10 µs bodies outside a transaction (L 50, K 100 000; ratified, at least 8×) | 1 105 ms, 106 ms, 10.42× | 1 081 ms, 104 ms, 10.39× | holds |
 | 100 µs bodies inside one transaction (L 500, K 10 000, window 16; ratified, at least 7×) | 1 082 ms, 138 ms, 7.84× | 1 060 ms, 119 ms, 8.91× | holds |
 
@@ -6062,7 +6070,7 @@ claim takes no lock (0.28 µs each, on the members' path).
    it changed nothing on G.5 (above).
 7. **`family_costs`' `heap` section** counts the member's first chunks of `MEMBER_CHUNK_WORDS` and
    their refills (a small addition, recorded here as the brief allows).
-8. **The target is not reached**: 6.02× against the owner's 8× (the bound above). No check's
+8. **The target is not reached**: 6.02× against the administrator's 8× (the bound above). No check's
    threshold and no part of the program changed.
 9. **Two `family_costs` rows are slower than the base**: the `parks` section on one worker, 1.5 to
    1.8 % (1.5 to 2.0 % on window 16 in three sessions), whose every contribution the owner
@@ -6225,15 +6233,15 @@ and where:
    after ten minutes of `tools/browser_check.py`'s legs in a loop.
 9. E.4 (b)'s `sched_costs --only strings` is P1.2's experiment and is not built here.
 10. Pass 2 — the rows that read WS-A11.1's counters, `parks`, the target's checks and the `Plain`
-    loop again — ran on macOS 27.2 after the owner's restart (pass 1 on 27.0), with the binaries
-    built on 299dfb1 and 4ff745d's rebuilt beside them, so that the system's move and the code's are
-    told apart, under the coordinator's protocol of 2026-10-27: the lock taken first, then at most
-    25 minutes for a quiet reading, the groups back to back from a quiet reading each, a hold of at
-    most 60 minutes, ten minutes between holds, a marked section repeated as a group of its own.
-    macOS's indexing after the update (`mediaanalysisd`, `corespotlightd`) kept the machine above
-    5 % for most of 2026-10-26 and the night after. `gc_costs`' `roots` was marked in all seven of
-    its runs over three holds, its closing reading the in-process sessions' own end, and agrees with
-    pass 1's unmarked table, which stands.
+    loop again — ran on macOS 27.2 after the administrator's restart (pass 1 on 27.0), with the
+    binaries built on 299dfb1 and 4ff745d's rebuilt beside them, so that the system's move and the
+    code's are told apart, under the coordinator's protocol of 2026-10-27: the lock taken first,
+    then at most 25 minutes for a quiet reading, the groups back to back from a quiet reading each,
+    a hold of at most 60 minutes, ten minutes between holds, a marked section repeated as a group of
+    its own. macOS's indexing after the update (`mediaanalysisd`, `corespotlightd`) kept the machine
+    above 5 % for most of 2026-10-26 and the night after. `gc_costs`' `roots` was marked in all
+    seven of its runs over three holds, its closing reading the in-process sessions' own end, and
+    agrees with pass 1's unmarked table, which stands.
 
 **What moved, and why** (RESULTS.md, "What moved beyond noise"): five rows moved beyond noise,
 each measured again over eight environment sizes before it was believed. (1) `tx_costs`' `Plain`
@@ -6273,8 +6281,8 @@ on one), while compute-only callbacks and futures spend none, the stage-6 soak a
 (twelve days of soaking) and a browser session about 130 a minute (decades).*
 
 **The target's gap** (D37, question 3): G.5's 10 µs bodies inside one transaction on 15 workers
-reach 1.79× (window 16; 0.54× under window 0) against the owner's 8× — 573 ms against the 128 the
-target asks, a factor of 4.5 —; the gap A11.2 was to close with the levers E.4 (d) names (it
+reach 1.79× (window 16; 0.54× under window 0) against the administrator's 8× — 573 ms against the
+128 the target asks, a factor of 4.5 —; the gap A11.2 was to close with the levers E.4 (d) names (it
 narrowed it to 6.02×, its notes; D38). The two ratified checks hold: 10.17× (at least 8×) and 7.86×
 (at least 7×).
 
@@ -6283,12 +6291,13 @@ documents and the removed working notes): `scripts/check.sh` green; 1597 tests, 
 44 skipped, under each executor — main's counts —; the fault-injection build's 1597 all passing
 under each executor; the image 546 classes, 6 309 methods, layout 8. Before pass 2, on 299dfb1
 (WS-A11.1 merged): 1524 / 1480 / 44 under both executors, the fault-injection build's 1524 all
-passing; before the owner's restart, on 4ff745d and 1c7dbcf: 1484 / 1439 / 45 and 1499 / 1454 /
+passing; before the administrator's restart, on 4ff745d and 1c7dbcf: 1484 / 1439 / 45 and 1499 /
+1454 /
 45. Every bench ran end to end on the measured trees (the smoke runs and the measured runs);
 `tools/baseline_check.py` reads the section — its nine categories, the three checks — and reports
-"re-measure" and the owner's target at 1.79×, as D7.2's contract expects of pass 1. The throw-away
-server on port 8799 (DevTools on 9345) was stopped by its pid after the browser session, and no
-measuring lock is left.
+"re-measure" and the administrator's target at 1.79×, as D7.2's contract expects of pass 1. The
+throw-away server on port 8799 (DevTools on 9345) was stopped by its pid after the browser session,
+and no measuring lock is left.
 
 **For P1.2, A11.2, D7 and H1:**
 
@@ -6310,41 +6319,42 @@ measuring lock is left.
   every bench settles before its first section; pass `--image` to repeats; `pads.sh`'s loop
   (RESULTS.md's commands) for the environment sizes; pass 2's lock-first protocol (departure 10)
   for a machine whose quiet comes and goes.
-- *A11.2*: the owner's target stands at 1.79× against 8× on this pass's tree (573 ms against 128
-  on 15 workers, a factor of 4.5), its curve falling past 4 workers (2.47× on 4, 2.15× on 8) where
-  M4's rises: E.4 (d)'s levers (WS-A11.2, merged since, raised it to 6.02×: its notes carry the
-  later numbers). Beside E.4's list, this pass found **the `under:` plan built in Smalltalk at every
-  establishment** — 343 bytecodes for an empty plan, 712 for one name, 8 432 for eight; 14 to 263
-  µs, ten to a hundred times `childCreate`'s 1.7 µs, and 36 µs of a fork's 49 under a read-only
+- *A11.2*: the administrator's target stands at 1.79× against 8× on this pass's tree (573 ms against
+  128 on 15 workers, a factor of 4.5), its curve falling past 4 workers (2.47× on 4, 2.15× on 8)
+  where M4's rises: E.4 (d)'s levers (WS-A11.2, merged since, raised it to 6.02×: its notes carry
+  the later numbers). Beside E.4's list, this pass found **the `under:` plan built in Smalltalk at
+  every establishment** — 343 bytecodes for an empty plan, 712 for one name, 8 432 for eight; 14 to
+  263 µs, ten to a hundred times `childCreate`'s 1.7 µs, and 36 µs of a fork's 49 under a read-only
   borrow (`sched_costs --only contexts`) —: a literal plan is a constant whose value could be built
-  once (by the compiler, or cached by the literal); not E.4's to decide, the owner's to place.
+  once (by the compiler, or cached by the literal); not E.4's to decide, the administrator's to
+  place.
 - *D7*: `tools/baseline_check.py` (slice D7.2) reads the last level-2 heading of `RESULTS.md` that
   contains "§34.4 baseline" — this pass's section until P1.3 adds the release candidate's —: its
   commit from the heading's parentheses (4ff745d), "The categories at a glance" (one row per E.1
   category, none empty, the fallback "not applicable") and the checks' table (its "measured"
   column's first factor per row). On any later tree it reports "re-measure", as D7.2's contract
   expects of pass 1 (the commit's diff against the working tree touches `*.rs`, `Cargo.*` and
-  `corpus/`), and the owner's target fails at 1.79× on this tree's binaries. The release gate's
-  `--with-benches` rerun of `family_costs --only scaling --runs 3` stood at 10.17× and 7.86× on
-  4ff745d. The statement's known limits take the horizon's sentence (above).
+  `corpus/`), and the administrator's target fails at 1.79× on this tree's binaries. The release
+  gate's `--with-benches` rerun of `family_costs --only scaling --runs 3` stood at 10.17× and 7.86×
+  on 4ff745d. The statement's known limits take the horizon's sentence (above).
 - *H1*: `docs/development.md` carries the two bench rows (`sched_costs`, `gc_costs`) after
   `family_costs`'; the CHANGELOG's known limits take the horizon's sentence (above); the README's
   and `docs/architecture.md`'s baseline pointer stays P1.3's.
 
 ## Implementation notes of slice A11.4 (the role holder's runs, 2026-10-27)
 
-Slice WS-A11.4 (K "WS-A11", round 2; "Owner decision D38"; E.4 d, D37 question 3; ADR-020 D.1, D.4,
-J.2, K.4 as amended by slice A11.2) on main 1fccc53, merged with main 1d12046 (slice P1.1: benches
-and documents) before its final verification. It built the one more lever D38 named, in two forms,
-measured them and kept neither: neither moves the target row, so by E.4 (d)'s rule the runtime
-stays main's, and D38's number is measured with main's code. ADR-020 records the outcome in its
-amendment's paragraph "As built by slice A11.4"; these notes hold the measurements, the bound that
-remains and the hand-overs. Every number below is from a release build on the 16-core Apple
-Silicon machine (an M4 Max: 12 performance and 4 efficiency cores); "base" is b2dc524's release
-`manytalk` and bench binaries (A11.2's merge, whose runtime main keeps), "5f857e2" main's before
-A11.2, each built once into the slice's scratch directory from `git archive` of its commit; "head"
-the slice's release build at 839edd3, whose runtime is main's. The image is b2dc524's for the lever
-and the number, 5f857e2's for A11.2's slower rows, the same for every build in a table.
+Slice WS-A11.4 (K "WS-A11", round 2; "The administrator's decision D38"; E.4 d, D37 question 3;
+ADR-020 D.1, D.4, J.2, K.4 as amended by slice A11.2) on main 1fccc53, merged with main 1d12046
+(slice P1.1: benches and documents) before its final verification. It built the one more lever D38
+named, in two forms, measured them and kept neither: neither moves the target row, so by E.4 (d)'s
+rule the runtime stays main's, and D38's number is measured with main's code. ADR-020 records the
+outcome in its amendment's paragraph "As built by slice A11.4"; these notes hold the measurements,
+the bound that remains and the hand-overs. Every number below is from a release build on the 16-core
+Apple Silicon machine (an M4 Max: 12 performance and 4 efficiency cores); "base" is b2dc524's
+release `manytalk` and bench binaries (A11.2's merge, whose runtime main keeps), "5f857e2" main's
+before A11.2, each built once into the slice's scratch directory from `git archive` of its commit;
+"head" the slice's release build at 839edd3, whose runtime is main's. The image is b2dc524's for the
+lever and the number, 5f857e2's for A11.2's slower rows, the same for every build in a table.
 
 **What landed**, commit by commit:
 
@@ -6480,7 +6490,7 @@ quiet machine before each section — 2.9 to 4.3 % —, under the measuring lock
 
 | row | base b2dc524: inline, elapsed, speed-up | head: inline, elapsed, speed-up | the check |
 |---|---:|---:|---|
-| **10 µs bodies inside one transaction** (L 50, K 100 000, the default window 16; the owner's target, at least 8×) | 1 074 ms, 176 ms, 6.10× | 1 087 ms, 180 ms, **6.04×** | not reached: D38's number |
+| **10 µs bodies inside one transaction** (L 50, K 100 000, the default window 16; the administrator's target, at least 8×) | 1 074 ms, 176 ms, 6.10× | 1 087 ms, 180 ms, **6.04×** | not reached: D38's number |
 | 10 µs bodies outside a transaction (L 50, K 100 000; ratified, at least 8×) | 1 080 ms, 104 ms, 10.38× | 1 076 ms, 103 ms, 10.45× | holds |
 | 100 µs bodies inside one transaction (L 500, K 10 000, window 16; ratified, at least 7×) | 1 077 ms, 119 ms, 9.05× | 1 067 ms, 119 ms, 8.97× | holds |
 
@@ -6504,8 +6514,8 @@ of 5: 16 — 1 083 ms, 184 ms, **5.89×**; 32 — 1 089 ms, 227 ms, 4.80×. The 
 5. **`parks`' window-16 row on one worker stays 1.0 % slower than before A11.2** (above: it holds
    over six environment sizes, and the one local fix measured did not recover it); A11.2's other
    slower rows do not hold.
-6. **The target is not reached**: 6.04× against the owner's 8×. No check's threshold and no part of
-   the program changed.
+6. **The target is not reached**: 6.04× against the administrator's 8×. No check's threshold and no
+   part of the program changed.
 
 **For P1.3 and the integrator:**
 
@@ -6640,11 +6650,11 @@ runtime crate, no layout change.
    runs `tools/docs_check.py --root <the staged directory> --allow tools/docs_check_allow.txt` —
    the checker took a root already —, so a document the archive lacks fails the packaging before
    the archive is written. The README's `docs/history.md` stays the allow-list's known failure
-   (the owner's, D37 question 11; neither created nor staged here). `tools/tests/test_package.py`
-   (9 tests, 7 before): the stub repository's README links as the real one does, the listing holds
-   `spec/` and `CONTRIBUTING.md` and nothing of `tools/`, the check's summary is in the output, a
-   link to a tracked file the archive does not carry fails with status 1 and no archive, and a
-   missing checker is named.
+   (the administrator's, D37 question 11; neither created nor staged here).
+   `tools/tests/test_package.py` (9 tests, 7 before): the stub repository's README links as the real
+   one does, the listing holds `spec/` and `CONTRIBUTING.md` and nothing of `tools/`, the check's
+   summary is in the output, a link to a tracked file the archive does not carry fails with status 1
+   and no archive, and a missing checker is named.
 
 **Departures, decided conservatively.**
 
@@ -6672,12 +6682,12 @@ timings of items 3 and 4 among them, on a machine the other slices loaded at 30 
 `scripts/check.sh` green (851 s): rustfmt, the build, `cargo test --workspace` with the new
 `tests/cli.rs` test, clippy with `print_stdout` and `print_stderr` denied in the CLI, rustdoc,
 `manytalk lint corpus` (`6313 methods checked`, every count 0), the matrix, `docs_check.py` (104
-links in 77 files, the owner's `docs/history.md` the one allowed failure), `embed.py --check` and
-the tools' 237 tests. A fresh image of 546 classes and 6 313 methods, layout 8; `manytalk verify`
-ok; **the whole-corpus fixpoint** (`--fixpoint --parallel`): 6313 methods, 7082 blocks, **0
-differences**, 27.6 s on 15 workers. **1600 SUnit tests under each executor, 1556 passing and 44
-skipped** (33.8 s and 33.7 s) — main's 1597 (1553 passing, 44 skipped) and exactly the three new
-tests —; **the fault-injection build passes all 1600** under each executor.
+links in 77 files, the administrator's `docs/history.md` the one allowed failure), `embed.py
+--check` and the tools' 237 tests. A fresh image of 546 classes and 6 313 methods, layout 8;
+`manytalk verify` ok; **the whole-corpus fixpoint** (`--fixpoint --parallel`): 6313 methods, 7082
+blocks, **0 differences**, 27.6 s on 15 workers. **1600 SUnit tests under each executor, 1556
+passing and 44 skipped** (33.8 s and 33.7 s) — main's 1597 (1553 passing, 44 skipped) and exactly
+the three new tests —; **the fault-injection build passes all 1600** under each executor.
 `PackageManagerTest` and `MethodCompilerTest`'s two warning tests (18) over parallel seeds
 1..100: every one passing under every seed (68.5 s). **`MANYTALK_GC_STRESS=17`, the debug
 build**: `PackageManagerTest` and `ToolSessionTest` (95 tests), every one passing under the
@@ -6780,9 +6790,9 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
   ADR-019's Evidence ("Inlining"), D34's question 2 and its decided paragraph. The release build
   takes 7.13 s with it, 7.22 s without, 7.27 s under thin LTO. At the image level C.1's `Plain` loop
   runs **13.7 %** faster with `#[inline]` (16.9 % under thin LTO: the 3.8 % between them is for the
-  owner, the rule weighing the shared reads), every `tx_costs` loop 10–15 %, an exported failure
-  2–8 µs cheaper — on the merged tree, main 2b8b868 against the slice merged, `Plain` **14.2 %**
-  (the median over four environments), the owned loops 8–12 %, a failure 2.2–8.0 µs —; one
+  administrator, the rule weighing the shared reads), every `tx_costs` loop 10–15 %, an exported
+  failure 2–8 µs cheaper — on the merged tree, main 2b8b868 against the slice merged, `Plain` **14.2
+  %** (the median over four environments), the owned loops 8–12 %, a failure 2.2–8.0 µs —; one
   `tm_costs` row is slower, a stripe's read-version extension at 64 reads
   (112.7 → 122.5 ns). **The profile as written**: `[profile.release] opt-level = 3, lto = false,
   codegen-units = 16, debug = false` and `[profile.profiling] inherits = "release", debug =
@@ -7165,8 +7175,8 @@ inside one transaction 5.73× (at least 5×).
   both). The table above is the "after" for RESULTS.md's E.4 (b), RESULTS.md being P1.3's. Every
   image of layout 8 is rebuilt (`manytalk build`), the baseline's included.
 - **The integrator**: runtime layout version 9 means every image built before this merge — a
-  worktree's `build/`, a bench's image beside its binary, the owner's served image when its binary
-  is replaced — is refused by `verify` and rebuilt by `build`; a layout-9 binary still runs a
+  worktree's `build/`, a bench's image beside its binary, the administrator's served image when its
+  binary is replaced — is refused by `verify` and rebuilt by `build`; a layout-9 binary still runs a
   layout-8 image correctly (its strings without the kind). Files other streams share: one row and
   the count of `crates/mt-interp/src/primitives/mod.rs` (`133 + 20 + 13 + 12`) and the count test
   of `crates/mt-tx/src/lib.rs` (249 rows, 25 diagnostics), which every slice adding a primitive
@@ -7520,24 +7530,24 @@ every image-level row — C.1's `Plain` loop from 9.4 % above e4b4bfb to 12.8 % 
 of main 32e8193 alternating beside it; the loops 10–13 % faster, the TM's shared reads 3–4 ns
 cheaper and within 0.8 ns of P1.2's `#[inline]` build; establishments, publications and the round
 trips on one worker 10–28 % cheaper; an exported failure 14.1 µs (pass 1's +2–3 µs gone). Round 2's
-closed children (A11.2, A11.4) moved the family rows — a member 0.80 µs on one worker, the owner's
-target row 1.79× → 5.68× —; A11.3's ASCII kind the long strings' rows (the prefix check's share
-−5.9 %, 20.0 % on main 32e8193); A11.5's batch the allocating callbacks (95–99 % of compute-only
-callbacks' speed-up on 15 workers, 70 % on main 32e8193) and with them the horizon. The image grew
-by about 1 MB, so every collection copies about 0.3 ms more; the soak's tests run 14 % faster than
-on P1.2's tree and their pauses do not, 10.5 % of their time (8.9 %). Checked over environment sizes
-(Hold 4): G.5's 1 µs bodies inside a transaction, which A11.5 found 1.5–2.6 % slower on its builds
-(placement) and handed over, read main 32e8193's at every size on the candidate (450 against 451 ms
-on one worker, 311 against 313 on eight); pass 1's item 5, G.5's 10 µs bodies inside a transaction
-on one worker, +0.8 % against main 32e8193. The in-process `acceptor` rows ran three times slower (a
-family extension) at one of three sizes of the bench's own environment, as A11.5 found such rows
-moving with the bench binary's layout; they are read for their direction only.
+closed children (A11.2, A11.4) moved the family rows — a member 0.80 µs on one worker, the
+administrator's target row 1.79× → 5.68× —; A11.3's ASCII kind the long strings' rows (the prefix
+check's share −5.9 %, 20.0 % on main 32e8193); A11.5's batch the allocating callbacks (95–99 % of
+compute-only callbacks' speed-up on 15 workers, 70 % on main 32e8193) and with them the horizon. The
+image grew by about 1 MB, so every collection copies about 0.3 ms more; the soak's tests run 14 %
+faster than on P1.2's tree and their pauses do not, 10.5 % of their time (8.9 %). Checked over
+environment sizes (Hold 4): G.5's 1 µs bodies inside a transaction, which A11.5 found 1.5–2.6 %
+slower on its builds (placement) and handed over, read main 32e8193's at every size on the candidate
+(450 against 451 ms on one worker, 311 against 313 on eight); pass 1's item 5, G.5's 10 µs bodies
+inside a transaction on one worker, +0.8 % against main 32e8193. The in-process `acceptor` rows ran
+three times slower (a family extension) at one of three sizes of the bench's own environment, as
+A11.5 found such rows moving with the bench binary's layout; they are read for their direction only.
 
 **The checks** (E.3, D38): G.5's 10 µs bodies outside a transaction **10.17×** on 15 workers (at
 least 8×), Q.2's 100 µs bodies inside one transaction **8.79×** (at least 7×) — `family_costs --runs
-3 --only scaling` —, and D38's check of the owner's target row, G.5's 10 µs bodies inside one
-transaction, **5.68×** — medians of 5 with the candidate, main 32e8193 and b2dc524 alternating run
-by run, as A11.4 measured it (Hold 2; 5.82× in Hold 1, 5.70× in `scaling`, 6.02× in the gate's
+3 --only scaling` —, and D38's check of the administrator's target row, G.5's 10 µs bodies inside
+one transaction, **5.68×** — medians of 5 with the candidate, main 32e8193 and b2dc524 alternating
+run by run, as A11.4 measured it (Hold 2; 5.82× in Hold 1, 5.70× in `scaling`, 6.02× in the gate's
 rerun) — against at least 5×. The candidate's operation takes what D38's runtime's takes (166–167 ms
 against b2dc524's 169–172 in the same rounds, which read b2dc524 at 6.22–6.30×); its ratio is lower
 because `#[inline]` runs the inline loop it is divided by about 10 % faster.
@@ -7752,7 +7762,7 @@ measuring lock existed, the soak's selection and `scripts/check.sh` after the ga
   30.3 s), main's;
 - `scripts/check.sh` green (907 s): rustfmt, the build, `cargo test --workspace`, clippy with and
   without `barrier-stats`, rustdoc, `manytalk lint corpus` (6322 methods checked, every count 0),
-  the matrix (307 requirements), `docs_check.py` (106 links in 77 files, the owner's
+  the matrix (307 requirements), `docs_check.py` (106 links in 77 files, the administrator's
   `docs/history.md` the one allowed failure, no line beginning with `>>`), `embed.py --check` and
   the tools' 237 tests; the document gates again on the final text.
 
@@ -7763,14 +7773,14 @@ lie in the slice's scratch directory.
 
 Slice WS-K9 (K, round 3; D.1, D.4, D.9; ADR-008) on main 4f3c8d6 — the release candidate 554287f
 in code, documentation commits on top —, beside slice K8 and the release gate's run on main. It
-fixes one defect of the class browser that the owner found on 2026-10-28, in `web/style.css` and
-`web/mt-browser.js` (with `corpus/Web-Assets/WebAssets.class.st` regenerated),
+fixes one defect of the class browser that the administrator found on 2026-10-28, in `web/style.css`
+and `web/mt-browser.js` (with `corpus/Web-Assets/WebAssets.class.st` regenerated),
 `tools/browser_check.py` and `tools/tests/test_browser_check.py`; no other corpus class, no Rust, no
 layout change.
 
-**The finding**, in the owner's words: "The code and comment pane of the Browser both have handles
-to resize, but they do not work. However, resizing the code pane when there is no comment pane would
-not make much sense. The button pane should stay fixed in this case."
+**The finding**, in the administrator's words: "The code and comment pane of the Browser both have
+handles to resize, but they do not work. However, resizing the code pane when there is no comment
+pane would not make much sense. The button pane should stay fixed in this case."
 
 **The cause.** Every text area of the tools had `resize: vertical`, and those of the panes that grow
 with the window are flex items that grow from a zero basis: the class definition (`flex: 2`) and the
@@ -7874,9 +7884,9 @@ tests pass (237 before, the 12 above). `scripts/check.sh` green on the slice's l
 0fc6b59 (908 s, run after the release gate's run on main had ended): rustfmt, the build, `cargo
 test --workspace` (1071 tests passing, 3 ignored), both clippy runs, rustdoc, `manytalk lint
 corpus` (6322 methods checked, every count 0), the matrix (307 requirements), `docs_check.py` (106
-links in 77 files, the owner's `docs/history.md` the one allowed failure), `embed.py --check` and
-the tools' 249 tests. The measuring lock was held once, 09:48:51 to 09:51:49, while nothing of the
-slice ran.
+links in 77 files, the administrator's `docs/history.md` the one allowed failure), `embed.py
+--check` and the tools' 249 tests. The measuring lock was held once, 09:48:51 to 09:51:49, while
+nothing of the slice ran.
 
 ## Implementation notes of slice P1.4 (the baseline re-checked on the release tree, 2026-10-28)
 
@@ -7997,10 +8007,10 @@ times under the rule's 0.5 %.
 **Verification** (on the branch, documents only over 9b2c121):
 `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` passes (the section, its
 commit an ancestor of `HEAD` with nothing measured changed since, the nine categories, the three
-checks); `tools/docs_check.py` (104 links in 77 files, the owner's `docs/history.md` the one allowed
-failure, no line beginning with `>>`), `tools/spec_matrix.py --check` (307 requirements) and the
-tools' 249 tests (`python3 -B -m unittest discover -s tools/tests`) pass; `scripts/check.sh` was not
-run (documents only). The release tree's suite, run by its measuring build for E.4 (a)'s counts:
+checks); `tools/docs_check.py` (104 links in 77 files, the administrator's `docs/history.md` the one
+allowed failure, no line beginning with `>>`), `tools/spec_matrix.py --check` (307 requirements) and
+the tools' 249 tests (`python3 -B -m unittest discover -s tools/tests`) pass; `scripts/check.sh` was
+not run (documents only). The release tree's suite, run by its measuring build for E.4 (a)'s counts:
 1606 SUnit tests, 1562 passing and 44 skipped, under each executor; the soak's selection over
 parallel seeds 1..100 on the release binary, 931 tests, 887 passing and 44 skipped, in both of its
 runs.
@@ -8008,17 +8018,17 @@ runs.
 ## Implementation notes of slice P1.5 (ManyTalk 0.1 on a second machine, 2026-10-28)
 
 Slice WS-P1.5 (K "WS-P1", round 3; E.1, E.2, E.6, G.5, J.1) on main 36770fa, the release tree as
-GitHub's main has it, which did not move: the owner's request before the tag `v0.1.0` — a clean
-installation of ManyTalk from GitHub on a second machine, the full test suite and the measuring
-there. The machine is studio1, an Apple M3 Ultra (32 cores: 24 performance, 8 efficiency; 512 GB;
-macOS 27.0, build 26A428), a CPU configuration other than the release machine's M4 Max, reached
-with `ssh studio1`: on it the README's Quickstart from a fresh clone, the release gate at 1000 seeds
-with every step, and every category of E.1 measured; from this machine's Chrome the browser legs
-against servers on studio1 through an SSH tunnel. It measures and checks; it decides nothing and
-changes no code: `crates/mt-conformance/benches/RESULTS.md` gains the section "ManyTalk 0.1 on a
-second machine: §34.4's categories on an Apple M3 Ultra (studio1, 36770fa)", whose heading does not
-name the baseline, so the release gate's step 5 (`tools/baseline_check.py`) keeps reading the
-release machine's section; `docs/conformance.md` gains "On a second machine" after the release
+GitHub's main has it, which did not move: the administrator's request before the tag `v0.1.0` — a
+clean installation of ManyTalk from GitHub on a second machine, the full test suite and the
+measuring there. The machine is studio1, an Apple M3 Ultra (32 cores: 24 performance, 8 efficiency;
+512 GB; macOS 27.0, build 26A428), a CPU configuration other than the release machine's M4 Max,
+reached with `ssh studio1`: on it the README's Quickstart from a fresh clone, the release gate at
+1000 seeds with every step, and every category of E.1 measured; from this machine's Chrome the
+browser legs against servers on studio1 through an SSH tunnel. It measures and checks; it decides
+nothing and changes no code: `crates/mt-conformance/benches/RESULTS.md` gains the section "ManyTalk
+0.1 on a second machine: §34.4's categories on an Apple M3 Ultra (studio1, 36770fa)", whose heading
+does not name the baseline, so the release gate's step 5 (`tools/baseline_check.py`) keeps reading
+the release machine's section; `docs/conformance.md` gains "On a second machine" after the release
 gate's rehearsals and `docs/architecture.md` (§8) a sentence naming the section; the CHANGELOG's
 0.1.0 section, the roadmap and the README record the slice.
 
@@ -8067,7 +8077,7 @@ afternoon (main's checkout, the same tree), which passed every step:
 | 4 | passed, 48 s, 285 MB | 7 of 7 legs with studio1's Chrome 156.0.8078.74, seven throw-away servers, each stopped by its `stop` line with exit status 0 | passed, 43 s |
 | 5 | **FAILED**, 293 s, 264 MB | the section (9b2c121) and its recorded checks pass (10.26×, 8.81×, 5.72×); the bench's rerun on studio1 (`family_costs --runs 3 --only scaling` under studio1's lock, its section quiet): **11.10×** and **11.35×**, the ratified rows, and **4.50×, under 5×**, D38's | passed, 342 s: 9.68×, 8.64×, 5.41× (a run the bench marked, 6.8 % and 8.5 %) |
 | 6 | passed, 80 s, 662 MB | the 9 lines on a fresh clone, the build offline in 7.4 s, the suite in 34.4 and 35.2 s | passed, 73 s |
-| 7 | passed, 802 s, 75 261 MB | every gate; the owner's `docs/history.md` the one allowed link failure | passed, 893 s |
+| 7 | passed, 802 s, 75 261 MB | every gate; the administrator's `docs/history.md` the one allowed link failure | passed, 893 s |
 | 8 | passed, 0 s | `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`; `## [0.1.0]` | passed |
 | 9 | passed, 3 s, 134 MB | 8 103 147 bytes, SHA-256 `0ed4087a…`; its smoke test passed | passed, 2 s: 8 106 101 bytes |
 
@@ -8130,13 +8140,13 @@ release tree's count, in 2.38 s a seed, 337 hours.
 **Departures**, decided conservatively:
 
 1. **Nothing written on studio1 outside `~/dev/ManyTalk-release`**: cargo's caches (`CARGO_HOME`)
-   and every temporary file (`TMPDIR`) were directories inside it, so the owner's `~/.cargo`
+   and every temporary file (`TMPDIR`) were directories inside it, so the administrator's `~/.cargo`
    registry was neither read nor updated; the gate's step 6 took that `CARGO_HOME` for the
    developer's, read only and offline, and put its scratch clone, and step 4 its Chrome profiles,
    in that `TMPDIR`. The Quickstart's lines ran as written (the variables are their environment);
    a fresh `CARGO_HOME` is G.5's alternative, under which cargo reads the crates.io index once.
-2. **PATH named rustup's proxies first, then the owner's Python 3.15**: a non-interactive ssh
-   session on studio1 finds Xcode's Python 3.9.6 first (`/usr/bin/python3`), and a login shell
+2. **PATH named rustup's proxies first, then the administrator's Python 3.15**: a non-interactive
+   ssh session on studio1 finds Xcode's Python 3.9.6 first (`/usr/bin/python3`), and a login shell
    finds Homebrew's cargo 1.99.1 first, which does not read `rust-toolchain.toml`. The README asks
    for the toolchain `rust-toolchain.toml` names, which rustup's proxies choose (the release's
    compiler), and Python 3; the session's PATH was `~/.cargo/bin`, the framework's Python 3.15.2,
@@ -8179,21 +8189,21 @@ release tree's count, in 2.38 s a seed, 337 hours.
   4.27 to 4.78× in every measurement on 15 workers. D38's check (E.3) is the release machine's
   measured value less a margin; the same binary reads the row lower on an M3 Ultra, where the
   ratified checks hold with wider margins (10.49 to 11.18× and 10.95 to 11.64×). Whether the check
-  is the release machine's alone, as E.6's baseline is, or a check of every machine, is the owner's
-  question; nothing in the tree changed. On the release machine the gate passed the same afternoon
-  (the integrator's second run).
+  is the release machine's alone, as E.6's baseline is, or a check of every machine, is the
+  administrator's question; nothing in the tree changed. On the release machine the gate passed the
+  same afternoon (the integrator's second run).
 - The baseline stays the release machine's: the new section's heading does not contain `§34.4
   baseline`, and `tools/baseline_check.py` reads P1.4's section and passes on this branch.
 - Studio1's `~/dev/ManyTalk-release` keeps the clone (its gate's output in `build/release-gate`),
   the slice's builds, scripts and logs (`p15`, 0.5 GB), the slice's `cargo-home` and `tmp` (the
-  check's test leftovers): the owner's to keep or remove. Nothing outside it was written, nothing
-  runs there and no lock file is left.
+  check's test leftovers): the administrator's to keep or remove. Nothing outside it was written,
+  nothing runs there and no lock file is left.
 - Nothing is left running on either machine: no server, tunnel, Chrome or hold of the slice.
 
 **Verification** (on the branch, documents only over 36770fa):
 `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` passes, reading P1.4's
 section (the section, its commit an ancestor of `HEAD` with nothing measured changed since, the nine
-categories, the three checks); `tools/docs_check.py` (104 links in 77 files, the owner's
+categories, the three checks); `tools/docs_check.py` (104 links in 77 files, the administrator's
 `docs/history.md` the one allowed failure, no line beginning with `>>`), `tools/spec_matrix.py
 --check` (307 requirements), `web/embed.py --check` and the tools' 249 tests (`python3 -B -m
 unittest discover -s tools/tests`) pass. `scripts/check.sh` was not run here — documents only,
@@ -8206,19 +8216,19 @@ gate and over 1..100 on 31 and on 15 workers in Hold 3.
 ## Implementation notes of slice A11.6 (the workers' idle wait on macOS, 2026-10-28)
 
 Slice WS-A11.6 (K "WS-A11", round 3; ADR-011 A.2's idle wait; E.2; D38) on main 100b034, an A/B
-experiment the owner approved on 2026-10-28: nothing of it merges unless the owner decides so. **The
-question**: on studio1's M3 Ultra D38's row — G.5's 10 µs bodies inside one transaction under the
-window 16 — reads 4.27 to 4.78× on 15 workers (slice P1.5), under its 5×, where the release machine
-reads 5.72×; there the operation stops getting faster from 8 workers on, at about 2.5 µs a member,
-while a member on one worker costs only 10 % more. The owner, watching studio1 with btop at a 2 s
-rate, rarely saw more than five cores above 20 % and suspected macOS of putting several mostly idle
-workers on one core and/or on efficiency cores; his proposal: a micro variation of the waits and
-parks from random numbers drawn at start-up, one per possible worker, to disrupt virtual deadlocks
-and scheduling artefacts. The branch holds the experiment's code (commit 09d483f) and, in a commit
-of their own, these documents, which the integrator can merge alone: RESULTS.md's section "The
-workers' idle wait on macOS: an A/B experiment (slice WS-A11.6)", whose heading does not name the
-baseline, so `tools/baseline_check.py` keeps reading P1.4's section; these notes; the roadmap's
-entry. No CHANGELOG entry: no arm is adopted.
+experiment the administrator approved on 2026-10-28: nothing of it merges unless the administrator
+decides so. **The question**: on studio1's M3 Ultra D38's row — G.5's 10 µs bodies inside one
+transaction under the window 16 — reads 4.27 to 4.78× on 15 workers (slice P1.5), under its 5×,
+where the release machine reads 5.72×; there the operation stops getting faster from 8 workers on,
+at about 2.5 µs a member, while a member on one worker costs only 10 % more. The administrator,
+watching studio1 with btop at a 2 s rate, rarely saw more than five cores above 20 % and suspected
+macOS of putting several mostly idle workers on one core and/or on efficiency cores; his proposal: a
+micro variation of the waits and parks from random numbers drawn at start-up, one per possible
+worker, to disrupt virtual deadlocks and scheduling artefacts. The branch holds the experiment's
+code (commit 09d483f) and, in a commit of their own, these documents, which the integrator can merge
+alone: RESULTS.md's section "The workers' idle wait on macOS: an A/B experiment (slice WS-A11.6)",
+whose heading does not name the baseline, so `tools/baseline_check.py` keeps reading P1.4's section;
+these notes; the roadmap's entry. No CHANGELOG entry: no arm is adopted.
 
 **The switches** (`crates/mt-sched/src/idle_switches.rs`; environment variables read once when a
 parallel scheduler is made, every one off by default, so that the default idle wait is the release's
@@ -8315,11 +8325,11 @@ process's first would read about 4.9 to 5.3×, where the check, a process's firs
    machines, and the two shape experiments, so that what binds is told by numbers rather than by
    elimination. One worker was left out of the scaling: three operations in one process exceed
    `manytalk run`'s step budget there (P1.5 has a member on one worker, 0.90 µs).
-5. **This machine's holds**: the first met the owner's video call and found no quiet reading in 25
-   minutes; the second ran session 1's D38 row between bursts until macOS's media analysis stopped
-   it in the control row, and the third found no quiet reading; the fourth ran the rest, session 1's
-   control row again in full (`s1b`, the cut-off runs not used); 37 of this machine's runs were
-   marked and repeated, 2 of studio1's.
+5. **This machine's holds**: the first met the administrator's video call and found no quiet reading
+   in 25 minutes; the second ran session 1's D38 row between bursts until macOS's media analysis
+   stopped it in the control row, and the third found no quiet reading; the fourth ran the rest,
+   session 1's control row again in full (`s1b`, the cut-off runs not used); 37 of this machine's
+   runs were marked and repeated, 2 of studio1's.
 6. **The jitter's seed**: a seed per run (the session's base plus the worker count and the round),
    so that each run draws its own variation and every run can be replayed; session 2's base differs
    from session 1's.
@@ -8337,11 +8347,11 @@ process's first would read about 4.9 to 5.3×, where the check, a process's firs
   a quarter slower from inside `collect:` than at the doit's top level, and on studio1 a process's
   first operation pays some 5 to 18 % over its later ones (the check's 248 ms against the top
   level's later 220); whether D38's check, a process's first operation in one shape, measures what
-  the owner's target means is the owner's question.
+  the administrator's target means is the administrator's question.
 - The scratch tools — the harness `ab.py`, the hold and chain scripts, the stats' parsers, the
   probe, the shape experiments — lie in the slice's scratch directory, never committed; on studio1
   the slice's directory `~/dev/ManyTalk-release/a116` holds its builds, scripts, cargo cache copy
-  and logs, the owner's to keep or remove; nothing outside it was written there.
+  and logs, the administrator's to keep or remove; nothing outside it was written there.
 - Nothing is left running on either machine: no hold, lock file, server or probe of the slice.
 
 **Verification**: `scripts/check.sh` green on the code's commit 09d483f (879 s: every gate, 1078
@@ -8355,15 +8365,15 @@ Main 36770fa, pushed, on the release machine (the 16-core Apple M4 Max of E.6). 
 of:
 - slice M7.0 (86f2c41);
 - round 1: WS-C8.0, WS-D7.1, WS-H1.1, WS-B6.1, WS-E8.1 with the frame decoder's fix (4293e1b),
-  WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1; WS-P1.1, paused for the owner's restart and merged
+  WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1; WS-P1.1, paused for the administrator's restart and merged
   (1d12046) after it;
 - round 2: WS-B6.3, WS-E8.3, WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2,
   with `shared_cells`' test-isolation fix (1919179), the CLI's help texts (a49ceeb) and D38
   (1fccc53); WS-H1.2, brought forward from round 3;
 - round 3: WS-K7, WS-A11.3, WS-A11.5 — the release candidate, 554287f —, WS-P1.3, the CHANGELOG's
   0.1.0 section (4f3c8d6, G.6), the baseline's pointers as repository paths (1d87455), WS-K8,
-  WS-K9 (the owner's finding of the browser's panes) and WS-P1.4 (the baseline re-checked on the
-  release tree); after the gate, documents only: WS-P1.5 (the second machine) and WS-A11.6's
+  WS-K9 (the administrator's finding of the browser's panes) and WS-P1.4 (the baseline re-checked on
+  the release tree); after the gate, documents only: WS-P1.5 (the second machine) and WS-A11.6's
   documents (the experiment's code kept on the branch `a11.6-idle-switches`).
 
 M7's exit (J.1) is met:
@@ -8393,28 +8403,29 @@ M7's exit (J.1) is met:
   `crates/mt-conformance/benches/RESULTS.md` (WS-P1.3), every category of E.1 measured, and its
   re-check on the release tree 9b2c121 (WS-P1.4) after K8 and K9 changed `corpus/` and `web/` — the
   binaries the candidate's byte for byte, what the two could move measured again, every other row
-  carried over with its reason; the owner confirmed the targeted re-check ("No need to re-measure
-  everything", 2026-10-28). The three checks on the release tree — G.5's 10 µs bodies 10.26× on 15
-  workers (at least 8×), 100 µs bodies inside one transaction 8.81× (at least 7×), 10 µs bodies
-  inside one transaction 5.72× (at least 5×, D38) —, rerun by the gate's step 5 at 9.68×, 8.64×
-  and 5.41×. The owner's target for the last row, 8× (D37, question 3), is not met; D38 made the
-  measured value its check and sent the levers left to M8.
-- **On a second machine** (WS-P1.5; the owner's request before the tag): a clean installation from
-  GitHub on studio1, an Apple M3 Ultra (32 cores, two dies, macOS 27.0) — `git clone` of 36770fa,
-  the README's Quickstart line by line, every line passing — and there the release gate over 1000
-  seeds, every step passing but step 5's bench rerun, which read D38's row at 4.50× under its 5×;
-  the browser legs from the release machine's Chrome through an SSH tunnel, SECURITY.md's remote
-  configuration, all seven passing; every category of E.1 measured there (RESULTS.md's section of
-  WS-P1.5). The owner then asked for an A/B experiment on the workers' idle wait (WS-A11.6: a
-  per-worker random variation of the waits and parks drawn at start-up, hot workers, the
-  user-interactive QoS class, instrumentation of cores, parks and wakes): no arm brought the row to
-  5×, no wake came late or got lost, no efficiency core ran the work, and the operation keeps
-  about 12 workers busy whatever the pool — the family's serial establishment binds, A11.4's bound.
+  carried over with its reason; the administrator confirmed the targeted re-check ("No need to
+  re-measure everything", 2026-10-28). The three checks on the release tree — G.5's 10 µs bodies
+  10.26× on 15 workers (at least 8×), 100 µs bodies inside one transaction 8.81× (at least 7×), 10
+  µs bodies inside one transaction 5.72× (at least 5×, D38) —, rerun by the gate's step 5 at 9.68×,
+  8.64× and 5.41×. The administrator's target for the last row, 8× (D37, question 3), is not met;
+  D38 made the measured value its check and sent the levers left to M8.
+- **On a second machine** (WS-P1.5; the administrator's request before the tag): a clean
+  installation from GitHub on studio1, an Apple M3 Ultra (32 cores, two dies, macOS 27.0) — `git
+  clone` of 36770fa, the README's Quickstart line by line, every line passing — and there the
+  release gate over 1000 seeds, every step passing but step 5's bench rerun, which read D38's row at
+  4.50× under its 5×; the browser legs from the release machine's Chrome through an SSH tunnel,
+  SECURITY.md's remote configuration, all seven passing; every category of E.1 measured there
+  (RESULTS.md's section of WS-P1.5). The administrator then asked for an A/B experiment on the
+  workers' idle wait (WS-A11.6: a per-worker random variation of the waits and parks drawn at
+  start-up, hot workers, the user-interactive QoS class, instrumentation of cores, parks and wakes):
+  no arm brought the row to 5×, no wake came late or got lost, no efficiency core ran the work, and
+  the operation keeps about 12 workers busy whatever the pool — the family's serial establishment
+  binds, A11.4's bound.
 - **The archive** (G.1): `manytalk-0.1.0-macos-arm64.tar.gz`, 8 106 101 bytes on 36770fa, its
   smoke test passing; the tag's archive is built again on the tagged commit, since it carries the
   documents this close changes.
 
-The owner's questions at the close (2026-10-28, D39):
+The administrator's questions at the close (2026-10-28, D39):
 
 1. **This record's acceptance**: as built, with the departures in its implementation notes and the
    amendments made at the merges, as for ADR-017 to ADR-020; ADR-014's amendment (D19) and
@@ -8435,9 +8446,9 @@ The owner's questions at the close (2026-10-28, D39):
    stays, and so does the branch `a11.6-idle-switches`.*
 
 Follow-ups recorded in the notes, none needed for 0.1:
-- The owner's target row's levers left (D38; WS-A11.4): the operation's supply of drivers, the
-  members' wait for their turn, lock-free claims — the family's serial establishment, which binds
-  the row at about 12 busy workers and, on a two-die machine, under its check (WS-P1.5,
+- The administrator's target row's levers left (D38; WS-A11.4): the operation's supply of drivers,
+  the members' wait for their turn, lock-free claims — the family's serial establishment, which
+  binds the row at about 12 busy workers and, on a two-die machine, under its check (WS-P1.5,
   WS-A11.6).
 - Measuring the checks warm, over several operations of one process: the doit's shape moves the
   row by 10 to 20 % on both machines, and a process's first operation is the slowest (WS-A11.6).
@@ -8457,7 +8468,7 @@ Follow-ups recorded in the notes, none needed for 0.1:
 ## Amendment (ADR-022: the statement of 0.2, the checks, the gate's step 1b, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: A.2's statement becomes 0.2's (A.3), with
+the administrator on 2026-10-29, D40) amends this record: A.2's statement becomes 0.2's (A.3), with
 `R-21.1-01`'s text and tests; E's three checks hold with the flag off (G.4), the warm number
 published beside (J row 2); J.1's gate gains step 1b and the statement's two legs (K.4); K's streams
 become L's; L's inventory is continued by J; the follow-ups of "Verification at M7's close" are J's
@@ -8492,8 +8503,8 @@ reported as data, the step passing with the note "not the release machine (D39)"
 
 ## Amendment (ADR-023: `#weak` defined at run time, 2026-10-30)
 
-ADR-023 (weak references in M8, Proposed; the owner's decisions D47) lifts, with its slice WS-W2.1,
-the run-time refusal of `#type : #weak` that the notes of slice A11.1 recorded for WS-C8.2
+ADR-023 (weak references in M8, Proposed; the administrator's decisions D47) lifts, with its slice
+WS-W2.1, the run-time refusal of `#type : #weak` that the notes of slice A11.1 recorded for WS-C8.2
 ("`#weak`, `#immediate`, `#ephemeron` and `#compiledMethod` are refused, no class of those shapes
 being definable at run time"): since the collector's weak policy (ADR-023 B.2) `classDefine`
 defines an identity class of the weak shape — no named instance variable, its own or inherited
@@ -8516,8 +8527,8 @@ a value class as before. `#immediate` and `#compiledMethod` stay refused, and a 
 
 ## Amendment (ADR-024: the archive, the quickstart and the release gate on Windows, 2026-11-01)
 
-ADR-024 (the Windows version, Proposed; its questions decided by the owner, D52) amends, with its
-slice WS-N1.2, three parts of this record; G.4's launch of the browser on Windows is slice
+ADR-024 (the Windows version, Proposed; its questions decided by the administrator, D52) amends,
+with its slice WS-N1.2, three parts of this record; G.4's launch of the browser on Windows is slice
 WS-N1.1's (ADR-024 B.3), and the release gate's Windows run itself WS-N2.1's.
 
 - **G.1, a second archive.** `scripts/package.sh` packs, on Windows,
@@ -8538,19 +8549,19 @@ WS-N1.1's (ADR-024 B.3), and the release gate's Windows run itself WS-N2.1's.
   Windows: each step as a Job Object (`tools/proctree.py`), which holds every process the step
   starts, its summary's peak the tree's committed memory; absolute paths written `C:/…`; the
   stage gates' test threads bounded by the machine's memory (`--test-threads N`, by default
-  `tools/machine.py`'s choice: none on the release machine, 47 on the owner's), passed to steps 1
-  and 1b; step 5's machine named by `tools/machine.py` and "not the release machine (D39)"; every
-  summary naming `rustc --version`. macOS keeps J.1's perl runner and its commands unchanged
+  `tools/machine.py`'s choice: none on the release machine, 47 on the administrator's), passed to
+  steps 1 and 1b; step 5's machine named by `tools/machine.py` and "not the release machine (D39)";
+  every summary naming `rustc --version`. macOS keeps J.1's perl runner and its commands unchanged
   (ADR-024 "Implementation notes of slice N1.2").
 
 ## Amendment (ADR-028: the statement of 0.3, the gate's step 1c, both layouts, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: A.2's statement becomes 0.3's
-(ADR-028 A.4) — with `--level0=broad` the session runs broader Level 0 (stage 8), off by default —,
-with `R-21.1-01`'s text and tests (slice WS-D9.1); J.1's gate gains step 1c, the stage-8 gate, and
-the statement's `broad` leg (N.4; slice WS-D9.3); E's checks hold with the flag off at both layouts,
-L0 and L1 (L.4).
+recommended by the administrator on 2026-11-08, D74) amends this record: A.2's statement becomes
+0.3's (ADR-028 A.4) — with `--level0=broad` the session runs broader Level 0 (stage 8), off by
+default —, with `R-21.1-01`'s text and tests (slice WS-D9.1); J.1's gate gains step 1c, the stage-8
+gate, and the statement's `broad` leg (N.4; slice WS-D9.3); E's checks hold with the flag off at
+both layouts, L0 and L1 (L.4).
 
 *Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* the statement's
 mechanical part, as slice M8.0 made 0.2's — `--level0=broad` accepted and answered
@@ -8562,8 +8573,8 @@ the statement's text is WS-D9.1's.
 ## Amendment (WS-K22: the release gate's steps in phases, 2026-11-17)
 
 J.1's steps keep their numbers, commands, limits and files; since slice WS-K22 (the review of the
-checks, proposals R1 and R2, which the owner chose to apply on 2026-11-17) they run in five phases
-rather than in their numbers' order: the short steps first (step 0's builds side by side, the
+checks, proposals R1 and R2, which the administrator chose to apply on 2026-11-17) they run in five
+phases rather than in their numbers' order: the short steps first (step 0's builds side by side, the
 image, 8, 3's runs, 5, 2, 6, 4), then the stage gates' runs and step 1d side by side with one cargo
 step at a time (the memory token), then the stage gates' judging in order and 3's matrix, then 7
 and 9, and last 5's rerun with `--with-benches`. The summary still lists the steps in J.1's order.

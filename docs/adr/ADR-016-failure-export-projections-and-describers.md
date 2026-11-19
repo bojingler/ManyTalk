@@ -1,9 +1,9 @@
 # ADR-016: Failure export beyond the fixed vocabulary — reference-free values, declarative projections, contained describers
 
-Status: Accepted (owner approval 2026-10-18: "ADR-016 and the amendment to ADR-001 approved",
-after the owner's proposal of an optional trusted-serializer extension that keeps the baseline
-strictly declarative); §2–3 implemented 2026-10-18 (WS-V, runtime layout version 3; see the
-implementation notes), §4 not built
+Status: Accepted (the administrator's approval 2026-10-18: "ADR-016 and the amendment to ADR-001
+approved", after the administrator's proposal of an optional trusted-serializer extension that keeps
+the baseline strictly declarative); §2–3 implemented 2026-10-18 (WS-V, runtime layout version 3; see
+the implementation notes), §4 not built
 Date: 2026-10-18
 Spec: §19.1–19.11 (failure export; in particular §19.3 value encoding, §19.5 discarded
 allocations, §19.7 schemas, §19.8 reporting limits, §19.11.3–19.11.12 declarative escape
@@ -20,9 +20,9 @@ The owner observed that the declarative escape schemas of §19.11 are safe but m
 restrictive for debugging. An exception that holds a large immutable diagnostic structure must
 either encode it as a `#completedValue` (expensive, or impossible when it contains identity
 references), omit it (losing the information) or pass it through a descriptive conversion
-(truncating it). Nothing lets a specific class describe itself. The owner proposed an optional
-trusted-serializer extension through which specific classes register a verified serializer, with
-the baseline kept strictly declarative.
+(truncating it). Nothing lets a specific class describe itself. The administrator proposed an
+optional trusted-serializer extension through which specific classes register a verified serializer,
+with the baseline kept strictly declarative.
 
 **What the specification fixes.** §19.3: "Encoding must not invoke arbitrary application:
 equality; hashing; printing; serialization", and "Registration of an arbitrary application
@@ -213,7 +213,7 @@ code could not have computed itself before signaling. It is the owner's verified
 - Reference-free values and projections: one slice after M2 closes, beside M3 — the encoder and
   the boundary engine (work stream F), the class-header reader and descriptor establishment (B),
   the kernel projections and `ProjectedDescription` (C), tests over both executors (D).
-- Describers: not before M5a, on the owner's request.
+- Describers: not before M5a, on the administrator's request.
 
 ## Consequences
 
@@ -383,14 +383,14 @@ Reporting allocation). SUnit, `Kernel-Tests`, both executors and the soak: `Refe
 
 ## Amendment (ADR-019 L: export at an abort boundary, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-amends this record for transactions. The describers' hook point (§4) is the abort boundary's
-interception, which M5 builds without describers: they stay off by default and unbuilt (ADR-019
-L.1). At an abort boundary, the encoder's projections read in the attempt's view — the exception's
-fields and owned payloads plainly, shared locations transactionally, its own redo first — and join
-its read set, so a read that cannot be made consistent retries the attempt instead of exporting;
-a completed value allocated inside the aborted attempt is copied out within the reporting limits,
-the copy being the value (a reference-free one needs no reference validation, §2); the
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) amends this record for transactions. The describers' hook point (§4) is the abort
+boundary's interception, which M5 builds without describers: they stay off by default and unbuilt
+(ADR-019 L.1). At an abort boundary, the encoder's projections read in the attempt's view — the
+exception's fields and owned payloads plainly, shared locations transactionally, its own redo first
+— and join its read set, so a read that cannot be made consistent retries the attempt instead of
+exporting; a completed value allocated inside the aborted attempt is copied out within the reporting
+limits, the copy being the value (a reference-free one needs no reference validation, §2); the
 allocations go outside the attempt's chunks with `AllocationClass::Reporting` (ADR-019 L.3).
 
 *Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the interfaces the
@@ -419,7 +419,7 @@ not snapshot data (§16.7.2).
 
 ## Amendment (ADR-020 F: export at a child's boundary, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: the export at a member's or a layer's boundary reads in that child's
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record: the export at a member's or a layer's boundary reads in that child's
 view, and its reads join the child's read set and witness; a member's description is allocated
 under a report label that its establishment relabels into the parent's (ADR-020 F.2).
 
@@ -431,7 +431,7 @@ itself is unchanged; WS-X2.1 builds F.2, F.5's placement and arming, and F.6.
 
 ## Amendment (ADR-021: describers in the statement, `#exportDescriber` as data, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: describers (§4) are listed in the staged-conformance statement
 of ADR-021 A.2 as an extension outside the baseline that 0.1 leaves out, with a test that the
 surface refuses before effect (`Conformance-Statement`, WS-D7.1); `#exportDescriber` in a class
@@ -443,9 +443,9 @@ Tonel reader keeps it. Nothing of §2–3 changes.
 ## Amendment (ADR-022: the summary census, the first tool for describers' purity, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: its note that describers would profit from purity
-checks gains its first tool, the summary census (`manytalk inspect`'s `speculable methods` line,
-slice B8.1); no change to describers.
+the administrator on 2026-10-29, D40) amends this record: its note that describers would profit from
+purity checks gains its first tool, the summary census (`manytalk inspect`'s `speculable methods`
+line, slice B8.1); no change to describers.
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
 `mt_bytecode::summary::candidacy`, the census's function, called by nothing.

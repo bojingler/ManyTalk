@@ -1,10 +1,10 @@
 # ADR-014: Sealed class-side state, `var` class variables, and system services
 
-Status: Accepted (owner approval 2026-10-17: "I confirm var for mutable class variables. Please
-proceed with ADR-014 as suggested" — constants by default, `var` for mutable class variables,
-rebinding through code modification; the treatment of `Smalltalk at:put:` as code modification
-(§3) was added while recording, to keep the §28.6.2 workflow, and is overturnable until the
-implementing stream lands); §1–§4 and §6 implemented 2026-10-17 by WS-B4 (see "Implementation
+Status: Accepted (the administrator's approval 2026-10-17: "I confirm var for mutable class
+variables. Please proceed with ADR-014 as suggested" — constants by default, `var` for mutable class
+variables, rebinding through code modification; the treatment of `Smalltalk at:put:` as code
+modification (§3) was added while recording, to keep the §28.6.2 workflow, and is overturnable until
+the implementing stream lands); §1–§4 and §6 implemented 2026-10-17 by WS-B4 (see "Implementation
 notes (WS-B4)": where the sealed state lives, the sealing primitive, the converter); §5's services
 are M3: `Transcript` and `SystemChangeNotifier` implemented as actors 2026-10-18 by WS-E4 (see
 "Implementation notes (M3 services, WS-E4)")
@@ -345,14 +345,15 @@ What the record left to the stream, the choices made and what the implementation
 
 Status of this amendment: Accepted as built (2026-10-28, D39): `local`, `dynamic` and `once` with
 `WriteOnce` and `SharedCache` (ADR-021 F.1, F.2; WS-B7.1, WS-C8.1, WS-B6.3, WS-A11.1); shared
-class-side allocation (§4.9.2) not built (ADR-021 F.4). Proposed from 2026-10-19 (owner approval
-of the Foundation text and of the plan, roadmap D19). The decisions above stay accepted.
+class-side allocation (§4.9.2) not built (ADR-021 F.4). Proposed from 2026-10-19 (the
+administrator's approval of the Foundation text and of the plan, roadmap D19). The decisions above
+stay accepted.
 
 Classic Smalltalk keeps caches, registries and default instances in class-side bindings. Under
 §4.9 a mutable binding is shared managed storage — every access a shared access, nothing
 exclusively owned in it — so most of those idioms were illegal with no replacement named. The
-owner's revision of §4.9 names five forms of global and class-side bindings and a constrained
-extension:
+administrator's revision of §4.9 names five forms of global and class-side bindings and a
+constrained extension:
 
 | Form (§4.9.1) | ManyTalk today | Planned |
 |---|---|---|
@@ -410,8 +411,8 @@ comes with the compatibility parcel (M10).
 
 ## Amendment (ADR-019: services, `var` bindings and the amendment's items inside transactions, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20 as
-proposed) answers this record's open question on services and gives the amendment above its
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-20
+as proposed) answers this record's open question on services and gives the amendment above its
 transactional rules:
 
 - **Services inside transactions** (ADR-019 H.4, its question 8): every service protocol stays
@@ -436,7 +437,7 @@ WS-T1.3. `var` bindings come under their orec with WS-T2.2.
 
 ## Amendment (ADR-021: the D19 forms built, the record's shape, `PackageManager`, the privilege read as the unsealed window, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: the D19 amendment above is built as ADR-021 F.1–F.2 — the
 markers `local`, `dynamic` and `once` with their standard forms and the desugaring (`Cache :=
 ProcessLocal fresh: [ ... ]`, `Current := DynamicBinding default: nil`, `Default := WriteOnce rule:
@@ -456,9 +457,9 @@ compound code modification of the tools. The implementation note's "boot process
 the code-modification path that installs a changed class is read as the **unsealed window before
 `classSeal`** — a new class or version runs its class-side `initialize` while unbound and unsealed,
 so no published binding is ever unsealed — and as the declaration path's allocation of the forms'
-facilities into region 0 (C.8, alternative (a′); the owner's decision D37, question 16), **not as
-privileged execution of `initialize`**, which stays under ADR-011 E.3 (a run-time class keeps only
-shareable data in its other class-side bindings, the asymmetry with boot stated in the
+facilities into region 0 (C.8, alternative (a′); the administrator's decision D37, question 16),
+**not as privileged execution of `initialize`**, which stays under ADR-011 E.3 (a run-time class
+keeps only shareable data in its other class-side bindings, the asymmetry with boot stated in the
 staged-conformance statement); an existing class is never unsealed (`classUnsealDuring:` is not a
 primitive). This amendment's status becomes Accepted as built at M7's close.
 
@@ -545,9 +546,9 @@ its hand-written class-side bindings (C.8 a′): the manager's refusal says so w
 ## Amendment (ADR-022: constant reads pure for Level 0, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: its "constant reads are pure for Level 0" (D9) is
-B.2's rule: sealed bindings are tag 1 and read plainly inside an attempt; a bound `once` binding
-likewise, an unbound one a guard (its rule is an application callback).
+the administrator on 2026-10-29, D40) amends this record: its "constant reads are pure for Level 0"
+(D9) is B.2's rule: sealed bindings are tag 1 and read plainly inside an attempt; a bound `once`
+binding likewise, an unbound one a guard (its rule is an application callback).
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the guarded dispatch
 admits a tag-1 read (`mt_authority`'s `dispatch_guarded`); no mode is guarded before WS-L1.1, and
