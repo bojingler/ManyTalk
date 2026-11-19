@@ -5417,7 +5417,8 @@ def system_leg(page_url, shot_path):
             # The page refuses 0 itself; the image's own refusal (the review's n9): a count above the
             # processors less one, the row's max, asked through the page's client so that no check of
             # the page stands in the way, then the view refreshed and the count unchanged.
-            most = copy_row.get("max")
+            most = next((t.get("max") for t in ((view.get("data") or {}).get("tunables") or [])
+                         if isinstance(t, dict) and t.get("name") == "copyThreads"), None)
             refused_by = None
             if isinstance(most, int) and most < 4096 and most + 1 != original:
                 refused_by = request_through_client(cdp, "system.set", {"name": "copyThreads", "value": most + 1})
@@ -5426,8 +5427,9 @@ def system_leg(page_url, shot_path):
             result["copy_threads"]["refused"] = {"row": row_refused, "image": refused_by}
             checks["copy_threads_refused"] = (row_refused["resultKind"] == "error"
                                               and ((refused.get("data") or {}).get("options") or {}).get("copyThreads") == original
-                                              and (refused_by is None
-                                                   or (refused_by.get("error") == "refused"
+                                              and isinstance(most, int)
+                                              and (most >= 4096 or most + 1 == original
+                                                   or (refused_by is not None and refused_by.get("error") == "refused"
                                                        and "processors" in (refused_by.get("text") or ""))))
         else:
             # Where a seed must repeat (the reference executor with a Level 0 form): the reason, no Apply.
