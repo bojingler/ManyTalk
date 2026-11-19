@@ -4796,19 +4796,24 @@ the test never failed, and under the parallel executor records nothing.
 
 **The fix.** `is_head` answers the head under a window of 0 — M6a's serial readiness and every
 operation a sequential lending chains (J.2) —: there a position becomes ready only at its
-predecessor's establishment, after the merge into D and the return of its grants, so a member that
-starts is the head whatever the frontier says yet, and a re-execution there is the frontier's too.
-The frontier's store was not moved ahead of the ledger's establishment: a member waiting for its
-own establishment (`await_establishment`) settles once the frontier passes it, and its settlement
-reads the ledger's state of its position. Under a wider window a member that starts in the same gap
-still starts as a candidate, which J.2 permits: its turn is signalled after the frontier's store,
-and its validation decides; it may cost a re-execution, never a wrong result. The unit test
-`under_a_window_of_0_a_member_made_ready_starts_as_the_head_before_the_frontier_moves` builds the
-gap — position 0 established in the ledger, the frontier not yet stored — and failed before the
-fix (`Candidate`).
+predecessor's successful establishment, after the merge into D and the return of its grants (an
+established failure or cancellation derives the operation's cancellation instead, E.4), so a member
+that starts is the head whatever the frontier says yet, and a re-execution there is the frontier's
+too. The frontier's store was not moved ahead of the ledger's establishment: a member waiting for
+its own establishment (`await_establishment`) settles once the frontier passes it, and its
+settlement reads the ledger's state of its position. Under a wider window a member that starts in
+the same gap still starts as a candidate, which J.2 permits: its turn is signalled after the
+frontier's store, and its validation decides; it may cost a re-execution, never a wrong result.
+The same holds for a reduction's combining node under a window, made ready when its operands are
+established (K.4): the gap remains there, a matter of speed only, never of correctness. The unit
+test `under_a_window_of_0_a_member_made_ready_starts_as_the_head_before_the_frontier_moves` builds
+the gap — position 0 established in the ledger, the frontier not yet stored — and failed before the
+fix (`Candidate`); under a window of 1 it checks that the same gap still starts a candidate.
 
-**After the fix**, on the release machine at 15 workers, the test alone passed 200 000 seeds under
-each of `--level0`, `--level0=broad` and the flag off, 600 000 in all, in the 20 000-seed chunks
-that had failed before (18 of 27 chunks on main); the class's nine tests passed 20 000 seeds
-under `--level0`, and the image suite passed under both executors (1859 tests, 1729 passed, 130
-skipped: the fault-injection build's and the Level 0 flag's).
+**After the fix**, on the release machine, the chunks that had failed on main passed: seeds 100 001
+to 300 000 under `--level0` at 15 workers (8 of 10 chunks had failed), and 400 001 to 500 000 with
+the flag off (5 of 5), under `--level0=broad` (1 of 5) and under `--level0` at 4 workers (1 of 5);
+seeds 100 001 to 300 000 passed too with the flag off and under `--level0=broad`, 900 000 seeds in
+all. The class's nine tests passed 20 000 seeds under `--level0`, and the image suite passed under
+both executors (1859 tests, 1729 passed, 130 skipped: the fault-injection build's and the Level 0
+flag's).

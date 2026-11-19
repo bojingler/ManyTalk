@@ -1027,8 +1027,10 @@ the window's size, its body short — waits up to 30 µs for its establishment w
 establishments away (`await_establishment`) and then settles unwoken; one that parks marks its slot
 parked under the slot's lock, and an establishment wakes only a parked member. The slots are striped
 over up to 32 cache-line-padded leaf locks (`mt_process::family::Slots`), a member's mode is decided
-from the frontier under its own slot's lock, and the hot shared locks — the scope slab's, the chunk
-table's, the open labels' and the slots' — try a few times before they block
+from the frontier under its own slot's lock — under a window of 0 it is always the head, since a
+position is ready there only once its predecessor's success is established (slice WS-K23) —, and
+the hot shared locks — the scope slab's, the chunk table's, the open labels' and the slots' — try a
+few times before they block
 (`mt_core::sync::lock`): macOS's mutex otherwise convoys under fifteen workers. `family_model.rs`
 checks the role, the owner's sleep and its wakes at full bound. G.5's 10 µs bodies inside one
 transaction reach 6.02× the inline loop on 15 workers (1.90× before); the bound left is the role's

@@ -224,11 +224,12 @@ impl Slot {
 /// members of a window — consecutive positions — take different locks at their start, hand-in,
 /// wake and settlement, where one lock over every slot was the operation's most contended one
 /// once 15 workers ran its members. A step holds one slot's stripe at a time; nothing needs two:
-/// a member's start decides its mode from the family's frontier (C.3, J.2), not from its
-/// predecessor's slot. Each stripe's lock is a leaf lock, as the single one was (C.2), and is
-/// taken once when the family is built, so that its lazily boxed mutex is allocated at the
-/// admission and never inside a `NoAllocZone` (an abandonment's). Each stripe has a cache line of
-/// its own (128 bytes, Apple silicon's), so that neighbouring positions' locks do not share one.
+/// a member's start decides its mode from the family's frontier (C.3, J.2) — under a window of 0 it
+/// is always the head (H.5; slice WS-K23) —, not from its predecessor's slot. Each stripe's lock is
+/// a leaf lock, as the single one was (C.2), and is taken once when the family is built, so that
+/// its lazily boxed mutex is allocated at the admission and never inside a `NoAllocZone` (an
+/// abandonment's). Each stripe has a cache line of its own (128 bytes, Apple silicon's), so that
+/// neighbouring positions' locks do not share one.
 #[derive(Debug)]
 pub struct Slots {
     stripes: Box<[Stripe]>,
