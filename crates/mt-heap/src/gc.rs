@@ -1715,7 +1715,7 @@ impl SharedHeap {
             if cause == Cause::Compacting {
                 self.give_back_idle();
             }
-            self.collect_world_by_slide_oracle(roots, lent, cause);
+            self.collect_world_by_slide_oracle(roots, lent, cause, request);
             #[cfg(feature = "barrier-verify")]
             self.barrier_verify_snapshot(self.active_space().top(), self.collections());
             self.verify_after_collection("the layout oracle's compaction");

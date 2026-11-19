@@ -483,6 +483,53 @@ fn the_layout_oracles_compactions_are_counted_as_the_compactions_are() {
     assert_eq!(dense[1].last_words_moved, 0, "nothing moves a second time");
 }
 
+/// ADR-034 B.2 under the layout oracle (slice WS-K24): the full collection a request past the
+/// copying bound leads hands the rule step that request, as the copy and the compaction do, so that
+/// `auto` switches to C′ and the request is served. Before it the oracle's rule step read no
+/// request, the bound stayed the copying bound and the request was out of memory — the image
+/// suite's errors under `MANYTALK_SLIDE_ORACLE=1` at `--heap-limit 48M`, which varied with what
+/// the other workers held live.
+#[test]
+fn under_the_oracle_a_request_past_the_copying_bound_switches_auto_and_is_served() {
+    let ceiling = 1 << 22;
+    let mut heap = Heap::new(HeapConfig {
+        initial_words: 1 << 14,
+        clock: crate::RuleClock::Steps,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let pointers = classes(&heap).pointers;
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    for _ in 0..16 {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(pointers, 100))
+            .unwrap();
+        roots.push(o);
+    }
+    let copying = heap.shared.copying_bound(0, 0);
+    let big = copying + 8192;
+    assert!(big < heap.shared.compacting_bound(), "within C′");
+    compact_here(true);
+    let before = heap.stats();
+    let result = heap.alloc(w, &mut roots, AllocRequest::pointers(pointers, big));
+    compact_here(false);
+    let after = heap.stats();
+    assert!(
+        result.is_ok(),
+        "{result:?}: a request within C′ out of memory"
+    );
+    assert_eq!(
+        after.compactions,
+        before.compactions + 1,
+        "the oracle's round"
+    );
+    assert_eq!(
+        after.compaction_switches,
+        before.compaction_switches + 1,
+        "auto switched in it: {after:?}"
+    );
+}
+
 /// A holder of plain roots, handed in order (the tests' holders below vary it).
 pub(crate) struct Plain(pub(crate) Vec<Oop>);
 
