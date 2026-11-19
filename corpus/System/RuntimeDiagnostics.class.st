@@ -167,7 +167,28 @@ heap's ceiling (--heap-limit), so that a live set up to about 0.98 of the ceilin
 copy needs twice it. collectGarbageCompacting runs one on request and gives memory back (a copy
 under --gc-compact never), and answers the collection count as collectGarbage does; compactions
 answers the read-only { compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords.
-densePrefixWords. lastThreads. setting. switches. sideTableWords }. collections is unchanged."
+densePrefixWords. lastThreads. setting. switches. sideTableWords }. collections is unchanged.
+
+The System reporter (§31; slice WS-E10.2, the web tools' System view): heap answers the heap now,
+the read-only { ceilingWords. fixedWords. thresholdWords. carvedWords. touchedWords. lastMillis.
+elapsedMillis. copyThreads. breakEvenWords. switched. copyThreadsMaximum } — the ceiling or the
+fixed heap, the threshold, the carved and the touched words, the last pause, the session's wall
+time, the copy threads and V0 in force, auto's switch, the most copy threads a run-time setting
+takes —, and seed the scheduler's seed (manytalk --seed). Two settings of the collector change at
+run time, each inside a world stop, so that no collection is under way, and from the next
+collection on: copyThreads: anInteger, --gc-threads N's meaning (V0's rule off; at most the
+processors the process may use less one, but the start's count; refused under the reference
+executor with a Level 0 form, where every copy stays at one thread so that a seed repeats, ADR-032
+question 2's scope), and compactionSetting: aSymbol, --gc-compact's (#auto and #always both ways,
+#never where the heap holds what never from the start would hold; ADR-034 B.1 as amended). After
+either, auto's switch is decided again by one rule. Each answers what it replaced; a refusal is
+InvalidArgument naming why, before any change. Any code of the image may send them — a test, an
+evaluation, a server's session —, and their effect is the session's, process-wide and not rolled
+back: SECURITY.md says so. copyThreads keeps the knee and V0 the start found; compactions reports the setting in
+force. Like everything here they are implementation observations and controls of the
+implementation, outside the logical lifecycle APIs and the refinement guarantee (§21.6): no
+decision meant to have reference semantics may read them, and setting them changes no reference
+semantics, only where and how fast the collector works."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -575,8 +596,9 @@ RuntimeDiagnostics class >> compactions [
 	heap in place so far, counted in collections' count too; the last one's and the longest one's
 	pause in milliseconds (Floats, 0.0 before the first); the last one's live words, the words it
 	moved and its dense prefix, the words below its first dead word that it left in place; the
-	threads that did any of its work, the leader included (0 before the first); the session's
-	setting, #never, #auto (the default) or #always; auto's switches so far, the collections after
+	threads that did any of its work, the leader included (0 before the first); the setting in
+	force, #never, #auto (the default) or #always — the session's, or what compactionSetting: set
+	since (slice WS-E10.2) —; auto's switches so far, the collections after
 	which the heap compacts because its next threshold, or a request, passed what a copy fits under
 	the ceiling (ADR-034 B.2, D116), and one for a heap loaded so; and the words of the side
 	tables' pages the heap holds now (0 before the first compaction and after they are given
@@ -584,6 +606,72 @@ RuntimeDiagnostics class >> compactions [
 	never an address."
 	<primitive: #compactionStats>
 	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> heap [
+	"The heap now, a read-only record { ceilingWords. fixedWords. thresholdWords. carvedWords.
+	touchedWords. lastMillis. elapsedMillis. copyThreads. breakEvenWords. switched.
+	copyThreadsMaximum } (ADR-032 C.3,
+	E.8, B, D.4; ADR-034 B.2; §29.1, §31; slice WS-E10.2): the ceiling in words (manytalk
+	--heap-limit, or the default; nil under --heap-fixed), the fixed heap (--heap-fixed; nil
+	otherwise), the logical threshold — the live words and the budget the heap rule placed above
+	them —, the active semispace's carved words, the words both semispaces have had touched or are
+	planned to be touched ahead, as B.2's test counts them (the side tables apart, in compactions),
+	the last collection's pause in
+	milliseconds (a Float), the session's wall time so far in milliseconds, against which the
+	pauses' share is read, the most threads a collection copies with now and V0 in force (the
+	start's, or what copyThreads: set), whether --gc-compact auto has switched to a compacting
+	heap's pages (B.2), and the most copy threads copyThreads: takes, the processors the process may
+	use less one. Counts only, never an address."
+	<primitive: #heapStats>
+	self primitiveFailed
+]
+
+{ #category : #scheduling }
+RuntimeDiagnostics class >> seed [
+	"The scheduler's seed (ADR-011 A.1; §31; slice WS-E10.2): manytalk --seed N, 1 by default, the
+	current repetition's under --seeds, from which the reference executor draws every scheduling
+	decision; under the parallel executor only a label of the repetition. An Integer."
+	<primitive: #schedulerSeed>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> copyThreads: anInteger [
+	"Set the most threads a collection copies with, the leader included, to anInteger, from 1 to
+	4096, and answer the count it replaced (ADR-032 B, D.4 as amended by slice WS-E10.2; §31):
+	manytalk --gc-threads N's meaning at run time — V0's rule off, every collection at most
+	anInteger threads — from the next collection on, never inside one: the world is stopped for
+	the change. A higher count's copy threads are made after the stop, where the heap makes copy
+	threads at all (past 32 MiB live, B.4); a lower count leaves those beyond it parked; auto's
+	switch is decided again, the copying bound moving with the count. The knee and V0 the start
+	found stay in copyThreads; heap reports the count in force and the most a setting takes, the
+	processors the process may use less one (the start's count is always taken). Refused with
+	InvalidArgument, before any change, above that most, under the reference executor with a
+	Level 0 form, where every copy stays at one thread so that a seed repeats (ADR-032 question 2's
+	scope), and for anything but an Integer from 1 to 4096. A control of the implementation, outside the
+	refinement guarantee (§21.6): it changes no reference semantics."
+	<primitive: #copyThreadsSet>
+	^ InvalidArgument signal: 'RuntimeDiagnostics copyThreads: takes an Integer from 1 to 4096'
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> compactionSetting: aSymbol [
+	"Set which full collections compact — #auto, #always or #never, manytalk --gc-compact's words —
+	and answer the setting it replaced (ADR-034 B.1 as amended by slice WS-E10.2; §31), from the
+	next collection's start on, never in a pause: the world is stopped for the change. #auto and
+	#always are taken both ways; after any change auto's switch is decided again by one rule — a
+	heap whose threshold, carved words or touched or planned pages lie past the copying bound is
+	switched, as a heap loaded so, counted in compactions' switches, and leaves the switch only by
+	B.2's return in a pause; entering #always ends a switch with no return counted —; #never where
+	the heap holds what never from the start would hold: refused with InvalidArgument naming why
+	while auto has switched, with the ceiling below twice the live words (C.3), with the threshold
+	past half the ceiling or with pages a compaction touched, before any change. compactions
+	reports the setting in force. A control of the implementation, outside the refinement guarantee
+	(§21.6): it changes no reference semantics."
+	<primitive: #compactionSet>
+	^ InvalidArgument signal: 'RuntimeDiagnostics compactionSetting: takes #auto, #always or #never'
 ]
 
 { #category : #memory }

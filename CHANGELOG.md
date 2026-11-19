@@ -52,6 +52,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `code.findClass`), Class references (`code.references`), the classes' Flat/Hierarchy switch, and
   New and Remove protocol (an empty one kept in the tab; `code.removeProtocol`); checked by
   `tools/browser_check.py --menus`.
+- The System reporter, a web tools view (the administrator, 2026-11-19; slice WS-E10.2): the options
+  the session runs with, the heap now, the count-up's result and the counts (`diag.system`), the
+  buttons **Collect garbage** and **Collect garbage, compacting** (`system.collectGarbage`), and
+  the copy threads and `--gc-compact`'s setting changed while the session runs (`system.set`;
+  `RuntimeDiagnostics heap`, `seed`, `copyThreads:` and `compactionSetting:`; ADR-032 B, D.4 and
+  ADR-034 B.1 as amended).
 
 ### Changed
 

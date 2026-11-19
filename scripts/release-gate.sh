@@ -101,8 +101,9 @@
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
 #      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
-#      --takeover, WS-E9.2's --cancel (D37, question 6) and --workers (D43), and WS-E10.1's
-#      --menus (the browser's pane menus) — each against a
+#      --takeover, WS-E9.2's --cancel (D37, question 6) and --workers (D43), WS-E10.1's
+#      --menus (the browser's pane menus) and WS-E10.2's --system (the System reporter) — each
+#      against a
 #      throw-away manytalk serve --port 0 of its own (the release binary over DIR's image), with
 #      MT_DEVTOOLS_PORT passed through, the URL read from the serving line and never printed,
 #      every log line's token=… redacted, the verdict of each leg read from its summary, a leg
@@ -290,11 +291,12 @@ gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))
 # flag browser_check.py does not offer is reported "not built yet" with a failure, as --inspect was
 # until WS-E8.3 merged), the durable sessions' four legs of slice WS-E9.0 (the administrator's
 # decision D42): a reload, a busy workspace, an evaluation cancelled from the Processes view, a
-# takeover; and since slice WS-E10.1 the browser's pane menus (--menus).
+# takeover; since slice WS-E10.1 the browser's pane menus (--menus); and since slice WS-E10.2 the
+# System reporter's leg (its GC buttons and its tunables, --system).
 browser_flags=(
     '' --two-tabs --actor-cycle --regions --attempts --edit --inspect
     --reload --busy --cancel-evaluation --takeover
-    --cancel --workers --menus
+    --cancel --workers --menus --system
 )
 # Every step's log has its session tokens redacted once the step has ended (step 4 prints none).
 redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'

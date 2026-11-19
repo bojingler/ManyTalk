@@ -1553,6 +1553,77 @@ mt-inspector[data-busy="true"] * {
   margin: 4px 0;
 }
 
+/* System reporter (slice WS-E10.2; shares the .mt-processes-* section, note, status rules, the
+   .mt-collections-counters grid and the .mt-table rules) */
+
+.mt-system-toolbar {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.mt-system-interval {
+  margin-left: 4px;
+  font: inherit;
+}
+
+.mt-system-show {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+}
+
+.mt-system-show legend {
+  padding: 0 4px;
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-system-collect-line {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--mt-border);
+  font-family: var(--mt-mono);
+}
+
+.mt-system-collect-line[data-kind="error"],
+.mt-system-tunable-result[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+.mt-system-list dd {
+  text-align: left;
+  white-space: normal;
+}
+
+.mt-system-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+}
+
+.mt-system-steps {
+  width: auto;
+}
+
+.mt-system-tunable-field {
+  width: 7em;
+  font: inherit;
+}
+
+.mt-system-tunable-result {
+  white-space: normal;
+  font-family: var(--mt-font);
+}
+
+.mt-system-tunable-result[data-kind="reason"] {
+  color: var(--mt-muted);
+}
+
 @media (max-width: 900px) {
   .mt-browser-lists {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -364,14 +364,16 @@ Open that URL in Safari or Chrome — or start the server with `--open`, which h
 browser (`/usr/bin/open`; off by default, since the URL carries the token, `SECURITY.md`). On
 Windows `--open` hands the URL to `cmd`'s `start`, which opens the default browser (Edge unless you
 chose another); see `SECURITY.md` on machines that log process command lines. The main menu at the
-top has six items — **Browser**, **Workspace**, **Transcript**, **Processes**, **Regions** and
-**Inspector** —, and the Browser is selected when the page opens. It is the system browser of the
-live image: pick a package (say `Kernel-Numbers`), then a class (`Integer`) — the pane below shows
-the class definition as a Tonel header and the class comment — then a protocol (`arithmetic`) and a
-selector (`+`), and the pane shows the method source with its category, primitive and pragmas. The
-**Instance** / **Class** switch above the protocols shows the class side. Everything is read from
-the image, so what you see is what `manytalk build` compiled from `corpus/` (and `manytalk verify`
-proves the two agree) — until you change it: the pane is an editor (section 7).
+top has seven items — **Browser**, **Workspace**, **Transcript**, **Processes**, **Regions**,
+**Inspector** and **System** (the System reporter: what the session runs with and what its heap
+does now, [web-tools.md](web-tools.md)) —, and the Browser is selected when the page opens. It is
+the system browser of the live image: pick a package (say `Kernel-Numbers`), then a class
+(`Integer`) — the pane below shows the class definition as a Tonel header and the class comment —
+then a protocol (`arithmetic`) and a selector (`+`), and the pane shows the method source with its
+category, primitive and pragmas. The **Instance** / **Class** switch above the protocols shows the
+class side. Everything is read from the image, so what you see is what `manytalk build` compiled
+from `corpus/` (and `manytalk verify` proves the two agree) — until you change it: the pane is an
+editor (section 7).
 
 The **Workspace** item shows the workspace next to the transcript: the workspace evaluates the
 selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; **Print it**

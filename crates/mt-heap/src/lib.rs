@@ -151,6 +151,8 @@ pub mod roots;
 pub mod rule;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
 #[cfg(test)]
+mod settings_tests;
+#[cfg(test)]
 mod slide_tests;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle, a serial sliding compaction, for the tests and
 // the never-shipped feature `heap-verify` alone.
@@ -307,7 +309,9 @@ pub struct HeapConfig {
     /// [`MAX_COPY_THREADS`]. An image's save and its load copy at one thread whatever it says
     /// (A.2). 0 selects the serial copy, the collector's oracle, for every copy of the heap where
     /// the oracle is compiled (the tests, the measuring feature `copier-oracle`;
-    /// [`COPIER_ORACLE`]), and counts as 1 elsewhere.
+    /// [`COPIER_ORACLE`]), and counts as 1 elsewhere. The start's count: since slice WS-E10.2 the
+    /// count in force is `SharedHeap::copy_threads`, which `WorldStop::set_copy_threads` changes at
+    /// run time, and this field stays as the session started it.
     pub copy_threads: u32,
     /// The live words of the first collection after whose round the heap creates its copy threads
     /// — as many as `copy_threads` asks beyond the stopped workers, parked between collections
@@ -393,8 +397,21 @@ impl HeapConfig {
     /// copy's tails (the re-check's N4), so that a heap whose threshold stays within it passes
     /// B.2's test; otherwise [`bound_words`](Self::bound_words).
     pub fn copying_bound_words(&self, tails: usize, workers: usize, next_tails: usize) -> usize {
+        self.copying_bound_words_under(self.compaction, tails, workers, next_tails)
+    }
+
+    /// [`copying_bound_words`](Self::copying_bound_words) under the setting `compaction` (the
+    /// setting in force, `SharedHeap::compaction`, since slice WS-E10.2 may differ from the
+    /// start's).
+    pub fn copying_bound_words_under(
+        &self,
+        compaction: Compaction,
+        tails: usize,
+        workers: usize,
+        next_tails: usize,
+    ) -> usize {
         match (self.fixed_words, self.ceiling_words) {
-            (None, Some(ceiling)) if self.compaction != Compaction::Never => {
+            (None, Some(ceiling)) if compaction != Compaction::Never => {
                 let tlab = workers.saturating_mul((self.max_words / 64).clamp(64, CHUNK_WORDS));
                 (ceiling / 2)
                     .saturating_sub(tails)
@@ -814,6 +831,20 @@ impl SharedHeap {
     /// The copy threads that exist (ADR-032 B.4; tests and diagnostics).
     pub fn copy_threads_created(&self) -> usize {
         self.copiers.created()
+    }
+
+    /// Creates the copy threads the count in force asks for beside every other worker stopped
+    /// (ADR-032 B.4; slice WS-E10.2), once the heap creates copy threads at all — its last copy's
+    /// live words past [`HeapConfig::copy_threads_at_live_words`] —, so that the next collection
+    /// after [`WorldStop::set_copy_threads`] raised the count copies with it: called after the
+    /// stop, outside every round, as a round's leader makes them after its round. Placed as the
+    /// pool places every copy thread. A lower count creates nothing and stops nothing: the threads
+    /// beyond it stay parked, since a round wakes only the seats it needs.
+    pub fn prepare_copy_threads(&self) {
+        if self.live.load(Ordering::Acquire) >= self.config.copy_threads_at_live_words {
+            let others = (self.worker_count() as usize).saturating_sub(1);
+            self.ensure_copy_threads(others);
+        }
     }
 
     /// The count-up's result for this heap's copy threads (ADR-032 D.4; slice WS-R1P.4), when the
@@ -2177,6 +2208,127 @@ impl DerefMut for WorldStop<'_> {
         self.heap
     }
 }
+
+impl WorldStop<'_> {
+    /// Sets the copy threads at run time, `--gc-threads N`'s meaning from the next collection on
+    /// (ADR-032 B, D.4 as amended by slice WS-E10.2; `RuntimeDiagnostics copyThreads:`): under the
+    /// stop, so that no collection is under way; answers the count it replaced. Call
+    /// [`SharedHeap::prepare_copy_threads`] after the stop. The refusals:
+    /// [`SettingRefused`].
+    pub fn set_copy_threads(&mut self, threads: u32) -> Result<u32, SettingRefused> {
+        self.heap.shared.set_copy_threads_stopped(threads)
+    }
+
+    /// Sets which full collections compact, from the next collection's start on (ADR-034 B.1 as
+    /// amended by slice WS-E10.2; `RuntimeDiagnostics compactionSetting:`): under the stop, so that
+    /// no pause is under way; answers the setting it replaced. The refusals of `never`:
+    /// [`SettingRefused`].
+    pub fn set_compaction(&mut self, setting: Compaction) -> Result<Compaction, SettingRefused> {
+        self.heap.shared.set_compaction_stopped(setting)
+    }
+}
+
+/// Why a collector setting was not changed at run time (slice WS-E10.2;
+/// [`WorldStop::set_copy_threads`], [`WorldStop::set_compaction`]): nothing changed. Its text
+/// names the reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingRefused {
+    /// A copy-thread count of 0, or above the processors the process may use less one
+    /// (`SharedHeap::copy_threads_maximum`) and not the start's.
+    CopyThreadsOutOfRange {
+        /// The count asked for.
+        threads: u32,
+        /// The most a run-time setting takes.
+        most: u32,
+    },
+    /// The reference executor with a Level 0 form: every copy at one thread, so that a seed
+    /// repeats (ADR-032 question 2's scope; `HeapConfig::serial_copies`).
+    SerialCopies,
+    /// The serial copy, the collector's oracle (a start's count 0; the test builds alone).
+    SerialOracle,
+    /// `never` while `auto` has switched (ADR-034 B.2): the heap's pages are a compacting heap's
+    /// until a full collection returns.
+    Switched,
+    /// `never` with the threshold past `never`'s bound, half the ceiling (a heap under `always`
+    /// that grew past it).
+    PastNeverBound {
+        /// The logical threshold.
+        threshold_words: usize,
+        /// `never`'s bound.
+        bound_words: usize,
+    },
+    /// `never` with the ceiling below twice the live words (C.3).
+    CeilingBelowTwiceLive {
+        /// The ceiling.
+        ceiling_words: usize,
+        /// The live words of the last collection.
+        live_words: usize,
+    },
+    /// `never` where a semispace's touched or planned pages lie past what `never` holds, its
+    /// bound and a copy's tails (pages a compaction touched).
+    TouchedPages {
+        /// The semispace's touched or planned words.
+        touched_words: usize,
+        /// What `never` holds.
+        holds_words: usize,
+    },
+}
+
+impl std::fmt::Display for SettingRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mib = |words: usize| words as f64 * 8.0 / (1024.0 * 1024.0);
+        match *self {
+            SettingRefused::CopyThreadsOutOfRange { threads, most } => write!(
+                f,
+                "{threads} is not a copy-thread count from 1 to {most}, the processors this \
+                 process may use less one (the start's count is taken too)"
+            ),
+            SettingRefused::SerialCopies => f.write_str(
+                "the reference executor with a Level 0 form copies every collection at one thread, \
+                 so that a seed repeats (ADR-032 question 2's scope): the copy threads stay 1",
+            ),
+            SettingRefused::SerialOracle => f.write_str(
+                "this heap copies by the serial copy, the collector's oracle (--gc-threads 0)",
+            ),
+            SettingRefused::Switched => f.write_str(
+                "auto has switched: the heap compacts until a full collection returns to the copy \
+                 (ADR-034 B.2); never takes a heap that copies",
+            ),
+            SettingRefused::PastNeverBound {
+                threshold_words,
+                bound_words,
+            } => write!(
+                f,
+                "the threshold, {:.1} MiB, lies past never's bound, half the ceiling, {:.1} MiB \
+                 (ADR-034 B.1): never takes the heap once its threshold falls within it",
+                mib(threshold_words),
+                mib(bound_words)
+            ),
+            SettingRefused::CeilingBelowTwiceLive {
+                ceiling_words,
+                live_words,
+            } => write!(
+                f,
+                "the ceiling, {:.1} MiB, is below twice the live words, {:.1} MiB (ADR-034 C.3)",
+                mib(ceiling_words),
+                mib(live_words)
+            ),
+            SettingRefused::TouchedPages {
+                touched_words,
+                holds_words,
+            } => write!(
+                f,
+                "a semispace's touched pages, {:.1} MiB, lie past what never holds, {:.1} MiB \
+                 (half the ceiling and a copy's tails; ADR-034 B.2): pages a compaction touched, \
+                 given back once auto returns to the copy",
+                mib(touched_words),
+                mib(holds_words)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SettingRefused {}
 
 impl Drop for WorldStop<'_> {
     fn drop(&mut self) {

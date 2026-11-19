@@ -286,6 +286,12 @@ costs 2.96 µs on the release machine, 4.80 on the Linux machine and 0.70 on the
 then yield); on x86 a spinning SMT sibling shares a core with a copy thread, and whether such a
 worker should block instead is to be verified by WS-P9.2 (default: today's wait).
 
+*Amended 2026-11-19 (slice WS-E10.2):* the count k may change at run time (D.4's amendment). A
+higher count's copy threads are made after the setting's stop, never inside a round, where the
+heap makes copy threads at all (past 32 MiB live), placed as the pool places every copy thread. A
+lower count creates nothing and stops nothing: the threads beyond it stay parked, since a round
+wakes only the seats it needs, and a later higher count wakes them again.
+
 **B.5 What it buys.** The reference executor and few-worker runs copy with k threads; under the
 parallel executor nothing changes but the seat order. `manytalk run` runs the reference executor by
 default (`--reference (the default)`), so without copy threads every default run would keep today's
@@ -572,6 +578,16 @@ take more than some ms and prelude is not critical.").
 - *How its result is checked without risking a real pause*: the count-up copies only its scratch
   heap; its choices are compared offline, once per kind of machine, with the grid of WS-P9.1 and
   WS-P9.2 (question 5); at run time, observation alone (D.5).
+
+*Amended 2026-11-19 (the administrator's choice of the System reporter's collector knobs; slice
+WS-E10.2; D120):* the count is no longer fixed for the session. `RuntimeDiagnostics copyThreads: N`
+(the web tools' *Tunables* row, `system.set`) sets it while the session runs, with `--gc-threads N`'s
+meaning: 1 to the processors the process may use less one (the start's count always taken), V₀'s
+rule off. The world is stopped for the change, so it applies from the
+next collection on, never inside one. The start's count again brings the start's V₀ back. It is
+refused under the reference executor with a Level 0 form (question 2's scope as amended: every
+copy at one thread, so that a seed repeats). The knee stays what the start found, reported by
+`copyThreads`; `RuntimeDiagnostics heap` reports the count in force (the notes of slice WS-E10.2).
 
 **D.5 Online: observation only.** The alternative, tuning from the first real collections (trying
 k on real pauses and keeping the best), is refused by the administrator's 22:47: a trial on a real
@@ -3536,3 +3552,53 @@ reads 0.995. All of it is read, not looked into (D75). The table and every binar
 RESULTS.md. A run on the administrator's Linux machine would need the same two archives and runs,
 the job's paths without `.exe`, a detached start over the remote link in place of Windows' process
 creation, and a window on that machine; it is not prepared.
+
+## Implementation notes of slice WS-E10.2 (ADR-032 B, D.4; 2026-11-19)
+
+**What was built.** The copy threads in force and V₀ in force live beside the heap rule's state, in
+the boxed `RuleCell` (`gc::Settings`), so that `SharedHeap`'s fields keep their offsets. They start
+as `HeapConfig::copy_threads` and `copy_break_even_words`; every reader in the collector goes
+through `SharedHeap::copy_threads` and `copy_break_even_words`: the per-collection count, the next
+copy's tails and the probe of the measuring build. `WorldStop::set_copy_threads` changes them, so
+the change happens inside a quiescence round of the same handshake a collection leads. No collection
+is under way then, and a collection reads one value from its start to its end. The start's
+`HeapConfig` is left as it was.
+
+**What happens to the parked copy threads.** When N rises, `SharedHeap::prepare_copy_threads`
+makes the threads after the stop. It counts every other worker as stopped, since they take their
+seats first, and does so only where the heap makes copy threads at all (its last live words past
+`copy_threads_at_live_words`, B.4). Below that mark the next collections copy with the leader and
+the stopped workers, as at the start. When N falls, nothing is made and nothing stopped: `wake`
+wakes only the seats the round needs, so the threads beyond N stay parked, at no cost but their
+stacks (B.4), until a higher N wakes them again.
+
+**Refusals**, each before any change and named in its text (`SettingRefused`): a count of 0 or above
+the processors the process may use less one (`SharedHeap::copy_threads_maximum`; the review's m2),
+the start's count always taken, so that `--gc-threads` keeps its range of 1 to 4 096; the reference
+executor with a Level 0 form (`HeapConfig::serial_copies`), where every copy stays at one thread
+(question 2's scope as amended); and the oracle's serial copy, a start's count of 0, which the test
+builds alone have. The bound came with the review: the copying bound and the work between rounds
+count a copy chunk per thread, so at a 32 MiB ceiling 64 threads drove the copying bound to 0 (every
+heap switched) and under `never` held 1.59 C; 15 threads from the start hold 1.27 C there, a
+pre-existing effect of small ceilings the bound does not change.
+
+**The switch decided again** (the review's n1): the copying bound moves with the count, so the
+setter decides `auto`'s switch again by the rule both setters share (ADR-034's notes of this slice):
+an unswitched heap whose threshold, carved words or touched pages lie past the new, lower bound is
+switched, and the switch is counted.
+
+**Who may set it** (the administrator's decision D120): any code of the image; `SECURITY.md` says
+so, the run-time count bounded as above; no capability and no further slice.
+
+**Readings.** `RuntimeDiagnostics copyThreads` keeps the start's knee and V₀ (the count-up's or
+`--gc-threads`'), and the new `RuntimeDiagnostics heap` (primitive `heapStats`) reports the count
+and V₀ in force. Tests: `mt-heap`'s `settings_tests.rs` checks the count at a stop, the next
+collection offered it, a fall leaving the threads parked, the start's V₀ restored, and each
+refusal. The corpus tests are `InspectorPrimitivesTest` and `ToolSessionTest`'s `system.set`.
+
+**A finding, not this slice's.** `InspectorPrimitivesTest >>
+testCopyThreadsReportTheCountThePlacementAndTheObserver` fails under `--level0 --gc-compact always`
+on main as on this branch: the knee is the session's count there, not 1. The test assumes every
+Level 0 form copies at one thread, while `always` gives compactions the count (ADR-034 A.8,
+question 7). The gate does not run that combination.
+

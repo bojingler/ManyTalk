@@ -232,6 +232,24 @@ impl Compaction {
     pub(crate) fn tests_the_copy(self) -> bool {
         self == Compaction::Auto
     }
+
+    /// The setting as one byte, for the setting in force (`gc::RuleCell`; slice WS-E10.2).
+    pub(crate) fn code(self) -> u8 {
+        match self {
+            Compaction::Never => 0,
+            Compaction::Auto => 1,
+            Compaction::Always => 2,
+        }
+    }
+
+    /// The setting [`code`](Self::code) encodes.
+    pub(crate) fn from_code(code: u8) -> Compaction {
+        match code {
+            0 => Compaction::Never,
+            2 => Compaction::Always,
+            _ => Compaction::Auto,
+        }
+    }
 }
 
 /// C′ in words for a ceiling of `ceiling` words (ADR-034 C.1): C × 16 384 ÷ 16 744, about 0.978 C
@@ -2287,15 +2305,15 @@ struct Slid {
 }
 
 impl SharedHeap {
-    /// Whether a collection for `cause` compacts whatever B.2's test finds (ADR-034 B.1, B.4;
-    /// [`crate::HeapConfig::compaction`]): every full and requested one under `always`, a requested
-    /// compaction under every setting but `never`; an image's save and the count-up's copies never
-    /// (A.8). The thread count reads it before the round opens (question 7): under `auto` a
-    /// collection the test sends to the compaction takes the copy's count.
+    /// Whether a collection for `cause` compacts whatever B.2's test finds (ADR-034 B.1, B.4; the
+    /// setting in force, [`SharedHeap::compaction`]): every full and requested one under `always`,
+    /// a requested compaction under every setting but `never`; an image's save and the count-up's
+    /// copies never (A.8). The thread count reads it before the round opens (question 7): under
+    /// `auto` a collection the test sends to the compaction takes the copy's count.
     pub(crate) fn compacts(&self, cause: Cause) -> bool {
         match cause {
-            Cause::Full | Cause::Requested => self.config.compaction == Compaction::Always,
-            Cause::Compacting => self.config.compaction != Compaction::Never,
+            Cause::Full | Cause::Requested => self.compaction() == Compaction::Always,
+            Cause::Compacting => self.compaction() != Compaction::Never,
             Cause::Save | Cause::CountUp(_) => false,
         }
     }

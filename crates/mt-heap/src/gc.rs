@@ -31,7 +31,7 @@
 //! parallel copy to Windows' reservation arm (A.2, F item 4).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use mt_core::layout::{special_objects, symbol_table};
@@ -46,7 +46,7 @@ use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
 use crate::rule::{Decision, Kind, Method, Reading, Rule, RuleClock};
 use crate::space::{Chunk, Space, View};
-use crate::{HeapConfig, SharedHeap, lock};
+use crate::{HeapConfig, SettingRefused, SharedHeap, lock};
 
 /// Which visit of a collection's stop a holder's [`Roots::trace`] is (ADR-034 A.5; ADR-011 A.2 as
 /// amended by slice WS-RC0): what the visitor does with the oops it is handed, and so whether the
@@ -328,7 +328,9 @@ pub struct GcStats {
     /// decision D116 a change of its pages, not of its bound): the collections whose pause placed
     /// E's threshold, or the live words and the request that led the round, past the copying
     /// bound, so that the idle semispace was given back and the side tables kept (C.5); a load
-    /// whose threshold lies past it counts one.
+    /// whose threshold lies past it counts one, and since slice WS-E10.2 so does a setting change
+    /// that switched the heap (`SharedHeap::redecide_switch`). A switch that a change to `always`
+    /// ended is not counted among the returns.
     pub compaction_switches: u64,
     /// `auto`'s returns so far (B.2): the copies that placed E's threshold within the copying
     /// bound again, ADR-032's pages from them on.
@@ -618,6 +620,23 @@ pub(crate) struct RuleCell {
     /// heap's first compaction. Here, boxed with the rule, so that the fields the allocation path
     /// loads keep their offsets in [`SharedHeap`] (ADR-032's notes of slice WS-R1P.1).
     pub(crate) compactor: crate::compact::Compactor,
+    /// The collector's settings in force (ADR-032 B, D.4 and ADR-034 B.1 as amended by slice
+    /// WS-E10.2): `HeapConfig::copy_threads`, `copy_break_even_words` and `compaction` as the
+    /// session's start set them, changed at run time only inside a world stop
+    /// ([`crate::WorldStop::set_copy_threads`], [`crate::WorldStop::set_compaction`]), so that a
+    /// collection — itself a round of the same handshake — reads one value from its start to its
+    /// end. Boxed here with the rule, so that [`SharedHeap`]'s fields keep their offsets.
+    settings: Settings,
+}
+
+/// The collector's settings in force (slice WS-E10.2; [`RuleCell`]'s `settings`).
+struct Settings {
+    /// The most threads a collection copies with, the leader included (ADR-032 B, D.4).
+    copy_threads: AtomicU32,
+    /// V₀ in words (ADR-032 D.4): 0 copies every collection with `copy_threads`.
+    break_even_words: AtomicUsize,
+    /// Which full collections compact (ADR-034 B.1), as [`Compaction::code`] encodes it.
+    compaction: AtomicU8,
 }
 
 /// The rule's state between collections, under [`RuleCell`]'s lock (the leader's alone).
@@ -692,6 +711,11 @@ impl RuleCell {
                 refused: false,
             }),
             compactor: crate::compact::Compactor::default(),
+            settings: Settings {
+                copy_threads: AtomicU32::new(config.copy_threads),
+                break_even_words: AtomicUsize::new(config.copy_break_even_words),
+                compaction: AtomicU8::new(config.compaction.code()),
+            },
         }
     }
 
@@ -733,6 +757,13 @@ impl RuleCell {
     #[cfg(test)]
     pub(crate) fn switched(&self) -> bool {
         lock(&self.state).switched
+    }
+
+    /// The words each semispace is planned to be touched up to ahead (the tests; the review of
+    /// slice WS-E10.2).
+    #[cfg(test)]
+    pub(crate) fn planned(&self) -> [usize; 2] {
+        lock(&self.state).touch_planned
     }
 
     /// What each semispace has had touched, and the side tables' touched heap words (the tests).
@@ -962,7 +993,8 @@ impl SharedHeap {
     /// whose side tables were refused (C.4); under `never` C/2, the threshold's bound, as before
     /// (ADR-032 E.8); the fixed heap, or the reservation without either.
     pub(crate) fn copying_bound(&self, tails: usize, live: usize) -> usize {
-        self.config.copying_bound_words(
+        self.config.copying_bound_words_under(
+            self.compaction(),
             tails,
             self.worker_count() as usize,
             self.next_copy_tails(live),
@@ -970,7 +1002,8 @@ impl SharedHeap {
     }
 
     /// The next copy's tails as B.2's test counts them, for the copying bound (the review's M3):
-    /// a lane chunk for each copying thread — the heap's most, `HeapConfig::copy_threads`, whose
+    /// a lane chunk for each copying thread — the heap's most, the count in force
+    /// ([`copy_threads`](Self::copy_threads); `HeapConfig::copy_threads` at the start), whose
     /// chunks over `live` words leave the most —, and a copy chunk for each attempt label open now,
     /// at least the work between rounds' estimate ([`copy_tails`](Self::copy_tails)), up to which
     /// the idle semispace is touched ahead. A label opened after the collection that placed the
@@ -981,7 +1014,7 @@ impl SharedHeap {
         let threads = if self.config.serial_copies {
             1
         } else {
-            self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize
+            self.copy_threads().clamp(1, MAX_COPY_THREADS) as usize
         };
         let lane = crate::gc_par::lane_chunk_words(serial, threads, live);
         let labels = lock(&self.chunks).label_count();
@@ -1003,7 +1036,7 @@ impl SharedHeap {
     /// memory at SIZE being the hold's meaning; without a ceiling the reservation bounds both
     /// methods alike, so `auto` never compacts).
     fn tests_the_copy(&self) -> bool {
-        self.config.compaction.tests_the_copy()
+        self.compaction().tests_the_copy()
             && self.config.ceiling_words.is_some()
             && self.config.fixed_words.is_none()
     }
@@ -1017,9 +1050,9 @@ impl SharedHeap {
     pub(crate) fn method_for(&self, cause: Cause, threads: usize) -> Method {
         match cause {
             Cause::Save | Cause::CountUp(_) => Method::Copy,
-            Cause::Compacting if self.config.compaction == Compaction::Never => Method::Copy,
+            Cause::Compacting if self.compaction() == Compaction::Never => Method::Copy,
             Cause::Compacting => Method::Compact,
-            Cause::Full | Cause::Requested => match self.config.compaction {
+            Cause::Full | Cause::Requested => match self.compaction() {
                 Compaction::Never => Method::Copy,
                 Compaction::Always => Method::Compact,
                 _ if !self.tests_the_copy() || self.copy_fits(threads) => Method::Copy,
@@ -1049,6 +1082,22 @@ impl SharedHeap {
         self.fold_done(&mut state);
         let a = self.active.load(Ordering::Acquire);
         let carved = self.spaces[a].top();
+        self.fits_under(&state, ceiling, a, carved, threads)
+    }
+
+    /// B.2's test over the marks of `state` (the caller holds the rule's lock): whether a copy of
+    /// the active semispace `a` carved up to `carved`, by `threads` threads, fits under `ceiling`
+    /// with the idle semispace's and the side tables' touched pages ([`copy_fits`](Self::copy_fits)
+    /// at a collection's start; [`set_compaction_stopped`](Self::set_compaction_stopped)'s `never`
+    /// at the threshold the next collection falls at, slice WS-E10.2).
+    fn fits_under(
+        &self,
+        state: &RuleState,
+        ceiling: usize,
+        a: usize,
+        carved: usize,
+        threads: usize,
+    ) -> bool {
         // What was touched, or planned to be touched ahead, whichever is more (the review's m4).
         let active = state.touched[a].max(state.touch_planned[a]).max(carved);
         let idle = state.touched[1 - a].max(state.touch_planned[1 - a]);
@@ -1062,6 +1111,214 @@ impl SharedHeap {
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(state.side_touched);
         active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
+    }
+
+    /// The most threads a collection copies with now, the leader included (ADR-032 B, D.4; slice
+    /// WS-E10.2): the start's count — the count-up's knee, `--gc-threads`' count, one under the
+    /// reference executor with a Level 0 form ([`HeapConfig::copy_threads`]) — until
+    /// [`crate::WorldStop::set_copy_threads`] sets another. 0 only in the oracle's builds, the
+    /// serial copy.
+    pub fn copy_threads(&self) -> u32 {
+        self.rule.settings.copy_threads.load(Ordering::Acquire)
+    }
+
+    /// V₀ in force in words (ADR-032 D.4; [`HeapConfig::copy_break_even_words`]): the count-up's,
+    /// 0 without one and once the copy threads were set at run time to another count than the
+    /// start's — every collection then copies with [`copy_threads`](Self::copy_threads), as under
+    /// `--gc-threads`.
+    pub fn copy_break_even_words(&self) -> usize {
+        self.rule.settings.break_even_words.load(Ordering::Acquire)
+    }
+
+    /// Which full collections compact now (ADR-034 B.1; slice WS-E10.2): the start's
+    /// [`HeapConfig::compaction`] until [`crate::WorldStop::set_compaction`] sets another.
+    pub fn compaction(&self) -> Compaction {
+        Compaction::from_code(self.rule.settings.compaction.load(Ordering::Acquire))
+    }
+
+    /// Whether `auto` has switched (ADR-034 B.2): its pages a compacting heap's since a pause that
+    /// placed the threshold, or the live words and a request, past the copying bound, until a
+    /// return. A diagnostic (`RuntimeDiagnostics heap`; slice WS-E10.2).
+    pub fn is_switched(&self) -> bool {
+        lock(&self.rule.state).switched
+    }
+
+    /// The words both semispaces have had touched or are planned to be touched ahead, as the
+    /// heap's marks hold them (ADR-032 E.8's unit, B.2's test's reading; slice WS-E10.2, the
+    /// review's n5): what each copy, carve and touch ahead reached, lowered by every give-back,
+    /// and the work between rounds' plans, which B.2's test counts as touched — the active
+    /// semispace's at least its carved words. Without the side tables (`RuntimeDiagnostics
+    /// compactions`' `sideTableWords`). A diagnostic (`RuntimeDiagnostics heap`), read under the
+    /// rule's lock and never folding: the work between rounds may run meanwhile.
+    pub fn touched_words(&self) -> usize {
+        let state = lock(&self.rule.state);
+        let a = self.active.load(Ordering::Acquire);
+        state.touched[a]
+            .max(state.touch_planned[a])
+            .max(self.spaces[a].top())
+            .saturating_add(state.touched[1 - a].max(state.touch_planned[1 - a]))
+    }
+
+    /// The most copy threads a run-time setting takes (slice WS-E10.2, the review's m2): the
+    /// processors the process may use less one (`available_parallelism`, a cgroup's quota
+    /// honoured), at least one, at most [`MAX_COPY_THREADS`]. The start's count, `--gc-threads`'
+    /// 1 to 4 096, keeps its range: setting it again is always taken.
+    pub fn copy_threads_maximum(&self) -> u32 {
+        static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        *MOST.get_or_init(|| {
+            let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+            u32::try_from(processors.saturating_sub(1).max(1))
+                .unwrap_or(MAX_COPY_THREADS)
+                .min(MAX_COPY_THREADS)
+        })
+    }
+
+    /// Sets the copy threads at run time (ADR-032 B, D.4 as amended by slice WS-E10.2), the world
+    /// stopped by the caller ([`crate::WorldStop::set_copy_threads`]): `--gc-threads N`'s meaning
+    /// — every collection copies with at most `threads`, V₀'s rule off — from the next collection
+    /// on, never inside one, since a collection is a round of the same handshake; the start's
+    /// count again brings the start's V₀ back, the count-up's result in force as at the start.
+    /// The copying bound counts the next copy's tails, a lane chunk a thread, so `auto`'s switch
+    /// is decided again ([`redecide_switch`](Self::redecide_switch); the review's n1). Answers
+    /// the count it replaced. Refused, before any change: a count of 0 or above
+    /// [`copy_threads_maximum`](Self::copy_threads_maximum) but the start's; the reference
+    /// executor with a Level 0 form, where every copy stays at one thread so that a seed repeats
+    /// (ADR-032 question 2's scope, `HeapConfig::serial_copies`); the oracle's serial copy (a
+    /// start's count 0, the test builds alone).
+    pub(crate) fn set_copy_threads_stopped(&self, threads: u32) -> Result<u32, SettingRefused> {
+        let most = self.copy_threads_maximum();
+        if threads == 0 || (threads > most && threads != self.config.copy_threads) {
+            return Err(SettingRefused::CopyThreadsOutOfRange { threads, most });
+        }
+        if self.config.serial_copies {
+            return Err(SettingRefused::SerialCopies);
+        }
+        if self.config.copy_threads == 0 {
+            return Err(SettingRefused::SerialOracle);
+        }
+        let settings = &self.rule.settings;
+        let previous = settings.copy_threads.swap(threads, Ordering::AcqRel);
+        // The start's count again brings the start's V₀ back: the count-up's result in force.
+        let break_even = if threads == self.config.copy_threads {
+            self.config.copy_break_even_words
+        } else {
+            0
+        };
+        settings
+            .break_even_words
+            .store(break_even, Ordering::Release);
+        let mut state = lock(&self.rule.state);
+        let switched_now = self.redecide_switch(&mut state);
+        drop(state);
+        if switched_now {
+            lock(&self.stats).compaction_switches += 1;
+        }
+        Ok(previous)
+    }
+
+    /// Sets the compaction setting at run time (ADR-034 B.1 as amended by slice WS-E10.2), the
+    /// world stopped by the caller ([`crate::WorldStop::set_compaction`]): the next collection
+    /// reads it from its start — its method (B.1, B.2's test under `auto`), its rule step's bound
+    /// and pages —, never a pause that has begun. Answers the setting it replaced.
+    ///
+    /// **`auto` and `always`**, both ways, from any setting; `auto`'s switch is then decided
+    /// again by the one rule both setters share ([`redecide_switch`](Self::redecide_switch)).
+    ///
+    /// **`never`** where the heap holds what `never` from the start would hold (the review's m3):
+    /// refused while `auto` has switched, where the ceiling is below twice the live words (C.3's
+    /// rule at the start, read at the live words of now), where the threshold lies past `never`'s
+    /// bound, half the ceiling (a heap under `always` that grew past it), and where a semispace's
+    /// touched or planned pages lie past what `never` holds, its bound and a copy's tails (pages a
+    /// compaction touched). A fixed heap and a heap without a ceiling take `never` at once (their
+    /// bound is the copy's).
+    pub(crate) fn set_compaction_stopped(
+        &self,
+        setting: Compaction,
+    ) -> Result<Compaction, SettingRefused> {
+        let previous = self.compaction();
+        if setting == previous {
+            return Ok(previous);
+        }
+        let live = self.live.load(Ordering::Acquire);
+        let capacity = self.capacity_words();
+        let tails = self.threshold_words().saturating_sub(capacity);
+        let mut state = lock(&self.rule.state);
+        if setting == Compaction::Never {
+            if state.switched {
+                return Err(SettingRefused::Switched);
+            }
+            if let (None, Some(ceiling)) = (self.config.fixed_words, self.config.ceiling_words) {
+                if live.saturating_mul(2) > ceiling {
+                    return Err(SettingRefused::CeilingBelowTwiceLive {
+                        ceiling_words: ceiling,
+                        live_words: live,
+                    });
+                }
+                // `never`'s bound, C/2 (ADR-032 E.8), and what a semispace holds under it: the
+                // bound, the last copy's tails and the next copy's.
+                let bound = self.config.bound_words();
+                if capacity > bound {
+                    return Err(SettingRefused::PastNeverBound {
+                        threshold_words: capacity,
+                        bound_words: bound,
+                    });
+                }
+                let holds = bound
+                    .saturating_add(tails)
+                    .saturating_add(self.next_copy_tails(live));
+                let a = self.active.load(Ordering::Acquire);
+                let touched = state.touched[a]
+                    .max(state.touch_planned[a])
+                    .max(self.spaces[a].top())
+                    .max(state.touched[1 - a].max(state.touch_planned[1 - a]));
+                if touched > holds {
+                    return Err(SettingRefused::TouchedPages {
+                        touched_words: touched,
+                        holds_words: holds,
+                    });
+                }
+            }
+        }
+        self.rule
+            .settings
+            .compaction
+            .store(setting.code(), Ordering::Release);
+        let switched_now = self.redecide_switch(&mut state);
+        drop(state);
+        if switched_now {
+            lock(&self.stats).compaction_switches += 1;
+        }
+        Ok(previous)
+    }
+
+    /// `auto`'s switch decided again after a setting changed (slice WS-E10.2; the review's M1 and
+    /// n1), by the one rule both setters share, the world stopped: under `auto` with a ceiling
+    /// and no fixed heap the heap is switched where its logical threshold, its carved words, or
+    /// its active semispace's touched or planned pages lie past the copying bound — pages a
+    /// copying heap's could not hold, as a heap loaded so (B.2, the review's n1 of WS-RC2) —, and
+    /// that switch is answered, to be counted in `switches`. A switched heap stays switched: it
+    /// leaves the switch only by B.2's return, inside a pause, where its pages above the threshold
+    /// are given back (C.5). Under `always` and `never` the heap is not switched: `always`
+    /// compacts from the start, its pages a compacting heap's, so entering it ends a switch with
+    /// no return counted; `never` takes no switched heap.
+    fn redecide_switch(&self, state: &mut RuleState) -> bool {
+        if self.compaction() != Compaction::Auto {
+            state.switched = false;
+            return false;
+        }
+        if !self.tests_the_copy() {
+            return false;
+        }
+        let live = self.live.load(Ordering::Acquire);
+        let capacity = self.capacity_words();
+        let copying = self.copying_bound(self.threshold_words().saturating_sub(capacity), live);
+        let a = self.active.load(Ordering::Acquire);
+        let past = capacity > copying
+            || self.spaces[a].top() >= copying
+            || state.touched[a].max(state.touch_planned[a]) >= copying;
+        let switched_now = past && !state.switched;
+        state.switched |= past;
+        switched_now
     }
 
     /// Gives back, inside a collection's pause, the touched pages of semispace `i` from word `from`
@@ -1217,7 +1474,7 @@ impl SharedHeap {
         if r.side.is_some() {
             state.side_touched = state.side_touched.max(r.carved_to);
         }
-        let setting = self.config.compaction;
+        let setting = self.compaction();
         let tails = r.top.saturating_sub(r.live);
         let copying = self.copying_bound(tails, r.live);
         let compacting = self.compacting_bound();
@@ -1543,11 +1800,13 @@ impl SharedHeap {
     /// The copying threads of a collection for `cause` (ADR-032 A.2, D.4, D.6): one for an image's
     /// save, whose layout the loader's relocation reproduces; the count-up's own for its scratch
     /// copies; one for a copy under `HeapConfig::serial_copies` (a compaction takes the count
-    /// below, ADR-034 question 7); otherwise the heap's `HeapConfig::copy_threads` k, at least one and at most
-    /// [`MAX_COPY_THREADS`], and with a break-even volume V₀
-    /// (`HeapConfig::copy_break_even_words`; slice WS-R1P.4) one thread while the last copy's
-    /// live words L lie below V₀ and min(k, ⌊L ÷ V₀⌋) above it — L the image's at the first
-    /// collection, an exact count (C.3), so the count follows the program and not the layout.
+    /// below, ADR-034 question 7); otherwise the count in force k
+    /// ([`copy_threads`](Self::copy_threads): `HeapConfig::copy_threads` until a run-time setting,
+    /// slice WS-E10.2), at least one and at most [`MAX_COPY_THREADS`], and with a break-even volume
+    /// V₀ in force ([`copy_break_even_words`](Self::copy_break_even_words); slice WS-R1P.4) one
+    /// thread while the last copy's live words L lie below V₀ and min(k, ⌊L ÷ V₀⌋) above it — L the
+    /// image's at the first collection, an exact count (C.3), so the count follows the program and
+    /// not the layout.
     pub(crate) fn collection_threads(&self, cause: Cause) -> usize {
         match cause {
             Cause::Save => 1,
@@ -1559,7 +1818,7 @@ impl SharedHeap {
                 if self.config.serial_copies && !self.compacts(cause) {
                     return 1;
                 }
-                let k = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
+                let k = self.copy_threads().clamp(1, MAX_COPY_THREADS) as usize;
                 // D108 (measuring build `count-up-knobs`, `count_up::GcProbe`): the count in use,
                 // or the probe's step for the full collection that probes it, V₀'s rule after.
                 // An open attempt's chunk in the space (the integrator's addition): no probe. Read
@@ -1577,7 +1836,7 @@ impl SharedHeap {
                         .count_for(
                             cause,
                             k,
-                            self.config.copy_break_even_words,
+                            self.copy_break_even_words(),
                             self.live.load(Ordering::Acquire),
                             labelled,
                         )
@@ -1585,7 +1844,7 @@ impl SharedHeap {
                 };
                 crate::count_up::per_collection_threads(
                     k,
-                    self.config.copy_break_even_words,
+                    self.copy_break_even_words(),
                     self.live.load(Ordering::Acquire),
                 )
             }
@@ -1603,13 +1862,13 @@ impl SharedHeap {
         stats: &mut GcStats,
         seen: crate::count_up::ProbeInput,
     ) -> (Option<crate::count_up::ProbeReading>, bool) {
-        let knee = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
+        let knee = self.copy_threads().clamp(1, MAX_COPY_THREADS) as usize;
         let mut probe = lock(&self.probe);
         if !probe.is_on() {
             return (None, false);
         }
         let passed = probe.passed();
-        let reading = probe.after(knee, self.config.copy_break_even_words, seen);
+        let reading = probe.after(knee, self.copy_break_even_words(), seen);
         let passed = probe.passed() > passed;
         stats.probes_passed = probe.passed();
         if let Some(r) = reading {
@@ -1627,10 +1886,10 @@ impl SharedHeap {
     /// thread. A probe that does not keep its count leaves them parked: no round wakes them.
     #[cfg(feature = "count-up-knobs")]
     pub(crate) fn ensure_probe_threads(&self, others: usize) {
-        let knee = self.config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize;
+        let knee = self.copy_threads().clamp(1, MAX_COPY_THREADS) as usize;
         let wanted = lock(&self.probe).wanted(
             knee,
-            self.config.copy_break_even_words,
+            self.copy_break_even_words(),
             self.live.load(Ordering::Acquire),
         );
         if let Some(threads) = wanted {
@@ -1702,18 +1961,18 @@ impl SharedHeap {
         request: usize,
     ) {
         // ADR-034 E.4 (the test builds): the layout oracle's compaction in place of the copy, when
-        // asked for (`crate::slide_oracle::compacts`: oracle mode copies under `never`), the heap
-        // verifier after it.
+        // asked for (`crate::slide_oracle::compacts`: oracle mode copies under `never`, the setting
+        // in force since slice WS-E10.2), the heap verifier after it.
         #[cfg(any(test, feature = "heap-verify"))]
-        if crate::slide_oracle::compacts(cause, self.config.compaction) {
+        if crate::slide_oracle::compacts(cause, self.compaction()) {
             // ADR-033 B.8 (with the test build `barrier-verify`, both verifiers in one build): the
             // interval that ends here compared before anything moves, the next one's snapshot
             // taken over the compacted space.
             #[cfg(feature = "barrier-verify")]
             self.barrier_verify_check(&self.spaces[self.active.load(Ordering::Acquire)]);
             // ADR-034 B.4 (the review's n6): a requested compaction gives the idle semispace's
-            // pages back first under the oracle too.
-            if cause == Cause::Compacting {
+            // pages back first under the oracle too, and so does every compaction under `always`.
+            if cause == Cause::Compacting || self.compaction() == Compaction::Always {
                 self.give_back_idle();
             }
             self.collect_world_by_slide_oracle(roots, lent, cause, request);
@@ -1727,8 +1986,11 @@ impl SharedHeap {
         // refused (C.4); the heap verifier after it in the test builds.
         if self.method_for(cause, threads) == Method::Compact {
             // B.4: a requested compaction gives the idle semispace's pages back before the side
-            // tables are touched.
-            if cause == Cause::Compacting {
+            // tables are touched; since slice WS-E10.2 (the review's n2) every compaction under
+            // `always` too — a no-op from the start, where every pause gave them back already, and
+            // the first compaction's after `always` was set on a copying heap, whose idle
+            // semispace was touched ahead.
+            if cause == Cause::Compacting || self.compaction() == Compaction::Always {
                 self.give_back_idle();
             }
             // ADR-029 A.3 (measuring build `level0-bound`; the review's n3): a compaction's time is

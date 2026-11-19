@@ -6,13 +6,13 @@ methods, classes and packages since M7, its method menu's Implementors and Sende
 **workspace**, the **transcript**, the **processes** tool with its actor inspector, since M5 its
 **provisional attempts** (ADR-019 N) and since M8 the session's actors, the **Workers** column (the
 administrator's decision D43) and Level 0's attempts under `serve --level0` and `serve
---level0=broad` (ADR-022 N.3; ADR-028 R.1), the **region and lease inspector** (ADR-018 K) and,
-since M7, the object **inspector** (ADR-021 D.3) behind one main menu — how `manytalk serve` starts
-and stops them, the URL and token flow, the WebSocket protocol of `ToolSession`, the security
-headers, the process model (a listener actor, one durable session of two processes per tab — since
-M8, the administrator's decision D42 —, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
-`--assets-dir` works, how `--sources-dir` writes the browser's edits back to the Tonel files (since
-M7), and how to add a tool. `SECURITY.md` has the threat model.
+--level0=broad` (ADR-022 N.3; ADR-028 R.1), the **region and lease inspector** (ADR-018 K), since M7
+the object **inspector** (ADR-021 D.3) and, since slice WS-E10.2, the **System reporter** behind one
+main menu — how `manytalk serve` starts and stops them, the URL and token flow, the WebSocket
+protocol of `ToolSession`, the security headers, the process model (a listener actor, one durable
+session of two processes per tab — since M8, the administrator's decision D42 —, the `Transcript`
+service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir` writes the browser's
+edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md` has the threat model.
 
 ## Starting the tools
 
@@ -33,27 +33,29 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
-Open the URL in Safari or Chrome. The page shows the connection status and a main menu with six
+Open the URL in Safari or Chrome. The page shows the connection status and a main menu with seven
 items: **Browser** (selected when the page opens), **Workspace**, **Transcript**, **Processes**,
-**Regions** and **Inspector**. The Browser shows packages, classes, protocols and selectors of the
-live image with the class's header and comment, or a method's source, in an editable pane — it
-defines and removes packages and classes, saves classes' headers and methods, and makes new
-versions of classes —; the Workspace view shows
-the workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the
-result after the selection; **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector) next to
-the transcript, which shows what the image writes to `Transcript` (`Transcript show: 'hi'` evaluated
-in the workspace appears there); the Transcript view shows the same transcript full width; the
+**Regions**, **Inspector** and, since slice WS-E10.2, **System**. The Browser shows packages,
+classes, protocols and selectors of the live image with the class's header and comment, or a
+method's source, in an editable pane — it defines and removes packages and classes, saves classes'
+headers and methods, and makes new versions of classes —; the Workspace view shows the workspace
+(type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the result after
+the selection; **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector) next to the
+transcript, which shows what the image writes to `Transcript` (`Transcript show: 'hi'` evaluated in
+the workspace appears there); the Transcript view shows the same transcript full width; the
 Processes view shows this connection's task and the scheduler's processes, the transactions in
 progress and the actors; the Regions view shows the regions this connection's evaluations answered
 and kept — owned regions and, since M5, shared regions of ordinary objects —, and the leases and
 structured operations of the whole image; the Inspector shows one object an evaluation answered —
 its class, kind, hashes, descriptor and fields, each field with state one click away, the numeric
-object ID only on request — and, apart, its owner as a diagnostic. Every browser tab has a session
-of its own (since slice WS-E9.0, the administrator's decision D42): its front process serves the
-tab's connection and every tool, and its evaluator actor runs the evaluations and holds what they
-answered, so an evaluation that takes long holds up its own workspace and inspector only — they
-show the busy cursor and do not react, while the browser, the processes and regions views and the
-transcript keep answering —, it is cancelled from the Processes view, and a reload reattaches to
+object ID only on request — and, apart, its owner as a diagnostic; the System view reports the
+options the session runs with, its heap now, the copy threads' count-up and the counts, runs a
+collection on request and changes the tunable parameters while the session runs. Every browser tab
+has a session of its own (since slice WS-E9.0, the administrator's decision D42): its front process
+serves the tab's connection and every tool, and its evaluator actor runs the evaluations and holds
+what they answered, so an evaluation that takes long holds up its own workspace and inspector only —
+they show the busy cursor and do not react, while the browser, the processes and regions views and
+the transcript keep answering —, it is cancelled from the Processes view, and a reload reattaches to
 the session: the evaluation runs on and its answer shows afterwards, and the workspace's text, the
 browser's selection and the inspector's objects come back ("Durable sessions", below).
 
@@ -93,7 +95,9 @@ implements it (`selectView`, `selectedView`). The selected item is remembered pe
 on the Browser; since slice WS-E9.0 the same storage keeps the session's id (`manytalk.session`,
 never shown), the workspace's text with its selection (`manytalk.workspace`), the browser's
 selection — package, class, side, protocol, method (`manytalk.browser`) — and the handle the
-Inspector shows with its trail (`manytalk.inspector`), so that a reload comes back to all of them.
+Inspector shows with its trail (`manytalk.inspector`) and, since slice WS-E10.2, the System view's
+settings — auto-refresh, its interval and the sections shown (`manytalk.system`) —, so that a reload
+comes back to all of them.
 Keyboard: Tab reaches the selected item, Left/Right (or Up/Down), Home and End
 move the selection and activate it, as a tablist does; the items are ordinary buttons, so Enter
 and Space work too. There is exactly one `<mt-transcript>` element: the menu moves it into the
@@ -147,6 +151,7 @@ server's sessions are unknown to the new one.
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
 | Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `lifecycle.actors`, `lifecycle.closeActor`, `diag.processes`, `diag.workers`, `diag.attempts`, `diag.levelZero`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation` | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7), and since WS-E9.2 the actors it holds a handle for as their holders see them (`ActorReference >> name` and `state`, the current turn's pid beside them) and their close through a control the session's process is the principal of (§15.7); *diagnostics* — `RuntimeDiagnostics processes` (since WS-E9.2 with each process's Workers count), `workers` (counts only, since WS-E9.2), `attempts` (since WS-E9.2 with restricted Level 0's speculative attempts beside the transactions), `levelZero` (the session's Level 0 mode and counts, since WS-E9.2), `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
+| System (the System reporter) | `<mt-system>` | `web/mt-system.js` | `diag.system`, `system.collectGarbage`, `system.set` (since WS-E10.2) | *diagnostics* — `diag.system`, one reply built from `RuntimeDiagnostics workers`, `seed`, `levelZeroMode`, `speculationWindow`, `ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`, `weakReferences` and `levelZero` and `Actor defaultMailboxCapacity` (§31, §29.1, §21.6): implementation observations, never facts to decide on; `system.collectGarbage` (`RuntimeDiagnostics collectGarbage`, `collectGarbageCompacting`; ADR-034 B.4) and `system.set` (`RuntimeDiagnostics copyThreads:`, `compactionSetting:`; ADR-032 B, D.4 and ADR-034 B.1 as amended) are the session's controls of the runtime, diagnostics as `collectGarbage` is: no lifecycle API, nothing of a process read |
 | Main menu, connection status, token form and session notice | (page glue) | `web/app.js` | `session.ping`; the pushes `session.attached`, `session.takenOver` and `eval.completed` (since WS-E9.0) | session housekeeping, neither lifecycle nor diagnostic: the session's id kept and presented, a takeover's notice with **Take it back** and **New session** |
 
 ### The browser
@@ -656,6 +661,58 @@ with its current turn's pid, closed from the page where the session may (above) 
 pages of indexed elements (`inspect.elements`, the Elements section); and `tools/browser_check.py
 --cancel` (Verifying, below). The rule for every operation: anything an application could not
 observe through the logical APIs is a `diag.*` operation and is shown as such.
+
+### The System reporter (slice WS-E10.2)
+
+The **System** view (`<mt-system>`, `web/mt-system.js`; the administrator's request of 2026-11-19)
+reports what the session runs with and what its heap does now, from one operation, `diag.system`,
+which `ToolSession` builds from `RuntimeDiagnostics` (Protocol, below). Every section carries the
+badge *diagnostics*: its numbers are implementation observations (§31), outside the logical
+lifecycle APIs and outside the Level 0 refinement guarantee (§21.6), never facts an application
+decides on. Words are shown with MiB beside them, times in milliseconds, the share in per cent.
+
+- **Options in effect**: the session's runtime options ([cli.md](cli.md), section 2) as the image
+  reads them back — the executor and its worker threads with the pools, the secondary pool
+  (`--secondary-pool`), the seed (`--seed`: every scheduling decision of the reference executor, a
+  label of the repetition under the parallel one), Level 0's mode, the speculation window, the
+  ledger's capacities, the mailbox capacity, the heap's ceiling (`--heap-limit`, by default a
+  quarter of the memory) or its fixed size (`--heap-fixed`), the copy threads in force with the
+  start's knee — the count-up's, or `--gc-threads`' count — and V₀ in force, the placement and the
+  compaction setting in force.
+- **The heap now**: the live words the last collection left, the threshold (the live words and the
+  budget the heap rule placed above them), the words carved in the active semispace, the words
+  both semispaces have had touched or are planned to be touched ahead, as B.2's test counts them,
+  and the side tables' words, the collections with their last, longest and
+  total pause and the share of the session's wall time spent in pauses, the compactions with their
+  last and longest pause, `auto`'s switches and whether the heap is switched (ADR-032 E, ADR-034
+  B).
+- **The copy threads' count-up**: `RuntimeDiagnostics copyThreads` — the knee, V₀, the placement,
+  the count-up's time and why it ended, its steps (threads, words, time), the threads the last
+  collection copied with and was offered, the observer's comparison (ADR-032 D.3 to D.5). The
+  start's knee stays reported when the copy threads are set at run time.
+- **Counts**: the admission ledger's fifteen counts with their capacities, the actors' counts, the
+  weak references the collections cleared and, under a Level 0 form, Level 0's counts.
+- **Tunables**: a row per parameter — its value in force, its allowed range, a field for a new value
+  and **Apply** (`system.set`). The administrator chose two on 2026-11-19, the collector's knobs:
+  the copy threads, `--gc-threads`' meaning (1 to the processors the process may use less one, the
+  count-up skipped; refused where a seed must repeat, under the reference executor with a Level 0
+  form, the row saying why and its Apply disabled), and the compaction setting, `--gc-compact`'s
+  (`auto` and `always` both ways, `never` where the heap holds what `never` from the start would:
+  not switched, the ceiling at least twice the live words, the threshold within half the ceiling,
+  no pages a compaction touched). After either change `auto`'s switch is decided again. A new
+  value applies from the next collection, never inside one ([cli.md](cli.md) says how each option
+  changes at run time); a refusal's reason shows in the row.
+
+The toolbar has **Refresh**; **Auto-refresh every** with its interval, 1, 2, 5 or 10 seconds,
+while the view is shown and the connection is up; **Collect garbage** and **Collect garbage,
+compacting** (`system.collectGarbage`: `RuntimeDiagnostics collectGarbage` and
+`collectGarbageCompacting`, ADR-034 B.4), each followed by a line with the pause it took and the
+heap before and after it — the live, carved and touched words —, the compacting one disabled under
+`--gc-compact never`, where a requested compaction copies, its title saying so; and **Show**, a
+checkbox per section. The view settings — auto-refresh, its interval and the sections shown — are
+kept per tab in `sessionStorage` (`manytalk.system`), as the other tools keep theirs; the view
+refreshes when it is shown. Every record is read generically: a key a later runtime adds to an
+answer is listed under its own name.
 
 ## Protocol
 
@@ -1653,6 +1710,92 @@ reference-free and crosses boundaries as data — built by one factory
 convenience constructors and `maskedWith:` (a new frame, not a mutation) go through (ADR-021 F.7,
 slice C8.0).
 
+The System reporter (slice WS-E10.2; one diagnostic operation and two of the session's controls of
+the runtime):
+
+```text
+{ "id": 31, "op": "diag.system", "args": {} }
+{ "id": 31, "result": { "wordBytes": 8,
+    "options": { "executor": "reference", "workers": 1, "pools": [ { "pool": "default", "workers": 1 } ],
+                 "secondaryPool": null, "seed": 1, "levelZero": "disabled", "speculationWindow": 16,
+                 "ledgerCapacities": { "children": 65536, "endpoints": 16384, "actors": 4096, "leases": 16384,
+                                       "aggregates": 4096 },
+                 "mailboxCapacity": 1024, "ceilingWords": 4294967296, "fixedWords": null, "copyThreads": 8,
+                 "breakEvenWords": 9216, "knee": 8, "countedUp": true, "placement": "compact", "compaction": "auto" },
+    "heap": { "liveWords": 1376256, "thresholdWords": 4194304, "carvedWords": 1903104, "touchedWords": 5242880,
+              "sideTableWords": 0, "switched": false, "collections": 3, "lastMillis": 1.94, "maxMillis": 2.31,
+              "totalMillis": 5.87, "elapsedMillis": 61234, "pauseShare": 0.0000959, "compactions": 0,
+              "compactionLastMillis": 0.0, "compactionMaxMillis": 0.0, "switches": 0 },
+    "collections": { … }, "compactions": { … }, "copyThreads": { …, "steps": [ … ] }, "ledger": { … },
+    "actors": { … }, "weakReferences": { … }, "levelZero": null,
+    "tunables": [ { "name": "copyThreads", "value": 8, "kind": "integer", "min": 1, "max": 4096,
+                    "settable": true, "reason": null, "option": "--gc-threads" },
+                  { "name": "compaction", "value": "auto", "kind": "choice", "choices": [ "auto", "always", "never" ],
+                    "settable": true, "reason": null, "option": "--gc-compact" } ] } }
+
+{ "id": 32, "op": "system.collectGarbage", "args": { "compacting": true } }
+{ "id": 32, "result": { "compacting": true, "compacted": true, "collections": 4, "pauseMillis": 3.02,
+    "before": { "liveWords": 1376256, "carvedWords": 1903104, "touchedWords": 5242880, "thresholdWords": 4194304,
+                "sideTableWords": 0 },
+    "after": { "liveWords": 1371840, "carvedWords": 1371840, "touchedWords": 1376256, "thresholdWords": 4194304,
+               "sideTableWords": 0 } } }
+
+{ "id": 33, "op": "system.set", "args": { "name": "copyThreads", "value": 2 } }
+{ "id": 33, "result": { "name": "copyThreads", "value": 2, "previous": 8 } }
+
+{ "id": 34, "op": "system.set", "args": { "name": "compaction", "value": "never" } }
+{ "id": 34, "error": { "tag": "refused", "reason": "InvalidArgument", "text": "…" } }
+```
+
+`diag.system` answers one reply with every section of the System view, built by the session's
+front process from `RuntimeDiagnostics` — `workers`, `seed`, `levelZeroMode`, `speculationWindow`,
+`ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`,
+`weakReferences` and `levelZero` — and `Actor defaultMailboxCapacity`. `options` holds what the
+session runs with: `executor`, `workers` (the worker threads) and `pools` as `diag.workers`
+answers them, `secondaryPool` the secondary pool's workers (`null` without `--secondary-pool`),
+`seed` the scheduler's seed (under the parallel executor a label), `levelZero` the mode
+(`disabled`, `restricted`, `broad`), `speculationWindow`, `ledgerCapacities` (`--ledger-children`,
+`--ledger-endpoints`, `--ledger-actors`, `--ledger-leases`, `--ledger-aggregates`),
+`mailboxCapacity`, `ceilingWords` (`null` under `--heap-fixed`) and `fixedWords` (`null` without
+it), `copyThreads` and `breakEvenWords` in force (V₀ 0 once the copy threads were set at run time:
+every collection at the count), `knee` and `countedUp` as the start chose them, `placement` and
+`compaction` in force. `heap` holds the heap now: `liveWords` (the last collection's),
+`thresholdWords` (the logical threshold), `carvedWords` (the active semispace's bump pointer),
+`touchedWords` (both semispaces, as the heap's marks hold them), `sideTableWords`, `switched`
+(`auto`'s switch, ADR-034 B.2), `collections` with `lastMillis`, `maxMillis` and `totalMillis`,
+`elapsedMillis` (the session's wall time) and `pauseShare` (the total over the wall time, `null`
+before any time passed), and `compactions`, `compactionLastMillis`, `compactionMaxMillis` and
+`switches`. `collections`, `compactions`, `copyThreads` (its `steps` as `{ threads, words, nanos }`
+records), `ledger` (the fifteen counts of `ledgerCounts` under their names), `actors` (`{ existing,
+reclaimed, capacity }`), `weakReferences` and `levelZero` (`null` without a Level 0 form) are those
+readers' records under their names, read generically like `diag.collections` (an element a later
+runtime appends as `field<n>`). `tunables` lists the parameters `system.set` takes, each `{ name,
+value, kind, min, max, choices, settable, reason, option }`: `copyThreads` (`integer`, 1 to the
+processors the process may use less one, `RuntimeDiagnostics heap`'s `copyThreadsMaximum`,
+`--gc-threads`; `settable` false with its `reason` under the reference executor with a Level 0 form)
+and `compaction` (`choice` of `auto`, `always`, `never`, `--gc-compact`). Counts, words and times
+only (§31): never an address, a worker's identity or another process's contents.
+
+`system.collectGarbage { compacting }` runs one collection led by the session's front process —
+`RuntimeDiagnostics collectGarbage`, or with `compacting` true `collectGarbageCompacting` (ADR-034
+B.4: a compaction in place that gives memory back; under `--gc-compact never` it copies) — and
+answers `{ compacting, compacted, collections, pauseMillis, before, after }`: whether a compaction
+ran, the collection count, the pause it took and the heap around it, `before` and `after` each `{
+liveWords, carvedWords, touchedWords, thresholdWords, sideTableWords }`; `badRequest` for a
+`compacting` that is not a Boolean. `system.set { name, value }` changes a tunable parameter while
+the session runs — `copyThreads` to an Integer from 1 to 4 096 (`RuntimeDiagnostics copyThreads:`),
+`compaction` to `auto`, `always` or `never` (`RuntimeDiagnostics compactionSetting:`) — and answers
+`{ name, value, previous }`, the value in force after the call and before it; the new value applies
+from the next collection, never inside one ([cli.md](cli.md)). Refusals, before any effect:
+`badRequest` for an unknown name or a value of the wrong kind or out of range, `refused { reason,
+text }` where the runtime refuses it — the copy threads above the processors less one but the
+start's count, or where a seed must repeat (the reference executor with a Level 0 form); `never`
+while the heap is switched, under a ceiling below twice the live words, with the threshold past half
+the ceiling or with pages a compaction touched —, the text naming why. After either change
+`auto`'s switch is decided again by one rule (ADR-034's notes of slice WS-E10.2). Both are
+controls of the session over the runtime, diagnostics as `collectGarbage` is (§31): no lifecycle
+API, nothing of another process read.
+
 `ToolSession` (`corpus/Web-Tools/ToolSession.class.st`) is the dispatcher — since slice WS-E9.0 a
 served session's front process, which forwards the operations that read the session's objects to
 its evaluator actor, a `ToolEvaluator` —; `ToolSessionTest` exercises every operation over a
@@ -2152,6 +2295,7 @@ python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=…' build/b
 python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=…' build/cancel-evaluation.png
 python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=…' build/takeover.png
 python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=…' build/cancel.png
+python3 tools/browser_check.py --system 'http://127.0.0.1:8788/?token=…' build/system.png
 kill %1
 # the Workers column's leg wants the parallel executor (the administrator's decision D43):
 target/release/manytalk serve --parallel --port 8789 > build/serve-parallel.log 2>&1 < /dev/null &
@@ -2428,3 +2572,21 @@ while `lifecycle.self` and `lifecycle.regions` answer nothing of it (`build/atte
 it releases the hold from its own workspace, the doit answers `'answered 500500'` and the record
 is gone. Against a server without the flag the step is skipped with its reason and
 `attempts.complete` is false.
+
+The System check (`--system`, slice WS-E10.2) opens the System view with a real click on its menu
+item, checks that the menu reaches it from the keyboard too (ArrowRight from the Inspector), and
+reads its five sections, each under the badge *diagnostics*: the options in effect (the executor,
+the seed, the copy threads in force, the compaction setting, the heap's ceiling with its MiB), the
+heap now (live, threshold and touched words with their MiB, the pauses in ms and their share in per
+cent), the count-up's steps as `diag.system` lists them, the counts — Level 0's part shown exactly
+under a Level 0 form — and the tunables' rows with their values in force. **Collect garbage**,
+pressed for real, adds a collection and shows its pause and the heap before and after;
+**Collect garbage, compacting** adds a compaction (under `--gc-compact never` the check finds it
+disabled with its reason). Then the tunables through their rows, each value typed and **Apply**
+clicked: the copy threads to 2 and back (where a seed must repeat, the row's reason and its
+Apply disabled), 0 refused with the page's error and the value in force unchanged, the compaction
+setting to `always` — `compactions` reporting it — and back to `auto`, and `never`, either accepted
+— the compacting button then disabled with its reason — and set back, or refused with the image's
+reason in the row. The view settings — auto-refresh on, its interval 5 s, the count-up's section
+hidden — survive a reload of the tab. Screenshots of the view (`build/system.png`) and of its
+tunables (`build/system-tunables.png`); `system.ok` summarises the checks.

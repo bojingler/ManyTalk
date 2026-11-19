@@ -12,7 +12,12 @@ returned to the budget (ADR-018 G.3; ADR-022 J row 5): a census may raise the re
 returned, so the tests bound the remainder by the tags reissued meanwhile. Since slice WS-RC2
 (ADR-034 B.4) RuntimeDiagnostics collectGarbageCompacting runs a collection as collectGarbage
 does, compacting under every setting but never, and RuntimeDiagnostics compactions reports the
-compactions in ten fields, the setting among them; collections keeps its five."
+compactions in ten fields, the setting among them; collections keeps its five. Since slice
+WS-E10.2 (the System reporter) RuntimeDiagnostics heap reports the heap now in ten fields and seed
+the scheduler's seed, and the collector's two settings change at run time: copyThreads: and
+compactionSetting: answer what they replaced, the heap and compactions report the setting in force,
+a refusal is InvalidArgument before any change, and each test sets back what it changed, the start's
+copy-thread count bringing the start's V0 back."
 Class {
 	#name : #InspectorPrimitivesTest,
 	#superclass : #TestCase,
@@ -85,7 +90,8 @@ InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserv
 	nil, its steps { threads. words. nanos } from two threads up (D95: V0 first), the last
 	collection copied by no more threads than it was offered and offered no more than the knee,
 	and no mismatch while the observer has no factor. Under the reference executor with a Level 0 form every copy is at one
-	thread and no count-up runs."
+	thread and no count-up runs, but under --gc-compact always, where compactions take the
+	session's count (ADR-034 A.8, question 7; slice WS-E10.2's review, n10)."
 	| record steps |
 	RuntimeDiagnostics collectGarbage.
 	record := RuntimeDiagnostics copyThreads.
@@ -111,7 +117,8 @@ InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserv
 	self assert: ((record at: 10) isNil or: [ (record at: 10) isInteger ]).
 	self assert: false equals: (record at: 11).
 	((RuntimeDiagnostics workers at: 1) = #reference
-		and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ]) ifTrue: [
+		and: [ RuntimeDiagnostics levelZeroMode ~= #disabled
+		and: [ (RuntimeDiagnostics compactions at: 8) ~= #always ] ]) ifTrue: [
 			self assert: 1 equals: (record at: 1).
 			self assert: (record at: 4) isNil.
 			self assert: 1 equals: (record at: 7) ]
@@ -238,4 +245,84 @@ InspectorPrimitivesTest >> testTagBudgetReissuesRetiredTagsAfterAFullCollection 
 	self assert: (after at: 3) equals: (before at: 3).
 	self assert: (after at: 4) <= ((before at: 4) + ((after at: 5) - (before at: 5))).
 	self assert: (after at: 2) <= (after at: 1)
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testHeapReportsTheCeilingTheThresholdTheTouchedWordsAndTheSettingsInForce [
+	"Slice WS-E10.2 (ADR-032 C.3, E.8, B, D.4; ADR-034 B.2; section 29.1, 31): heap's ten fields —
+	the ceiling or the fixed heap, at most one of them set; the threshold, the carved and the
+	touched words, the touched at least the carved; the last pause a Float of milliseconds; the
+	session's wall time; the copy threads in force (0 only in the oracle's builds) and V0 in force;
+	auto's switch a Boolean; the most copy threads a run-time setting takes —, and seed an Integer."
+	| record |
+	RuntimeDiagnostics collectGarbage.
+	record := RuntimeDiagnostics heap.
+	self assert: 11 equals: record size.
+	self assert: ((record at: 1) isNil or: [ (record at: 1) isInteger and: [ (record at: 1) > 0 ] ]).
+	self assert: ((record at: 2) isNil or: [ (record at: 2) isInteger and: [ (record at: 2) > 0 ] ]).
+	self assert: ((record at: 1) isNil or: [ (record at: 2) isNil ]).
+	self assert: (record at: 3) isInteger.
+	self assert: (record at: 3) > 0.
+	self assert: (record at: 4) > 0.
+	self assert: (record at: 5) >= (record at: 4).
+	self assert: (record at: 6) isFloat.
+	self assert: (record at: 6) >= 0.
+	self assert: (record at: 7) isInteger.
+	self assert: (record at: 7) >= 0.
+	self assert: (record at: 8) isInteger.
+	self assert: (record at: 8) >= 0.
+	self assert: (record at: 9) isInteger.
+	self assert: (record at: 9) >= 0.
+	self assert: ((record at: 10) == true or: [ (record at: 10) == false ]).
+	self assert: ((record at: 11) between: 1 and: 4096).
+	self assert: RuntimeDiagnostics seed isInteger
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange [
+	"Slice WS-E10.2 (ADR-032 B, D.4 and ADR-034 B.1 as amended; section 31): the copy threads set
+	to two — three where the session started with two — answer the count they replaced, heap
+	reports it in force with V0's rule off, and the next collection is offered it at most; the
+	start's count set back brings the start's V0 back.
+	Under the reference executor with a Level 0 form the set is refused, the count staying one. The
+	compaction setting set to always answers the one it replaced, compactions reports always, and a
+	requested collection compacts; the setting is set back. Anything but an Integer from 1 to 4096,
+	or one of the three Symbols, is InvalidArgument, before any change. A session started under
+	never, or in the oracle's builds, leaves the setting or the count unchanged."
+	| start inForce setting count most |
+	self should: [ RuntimeDiagnostics copyThreads: 0 ] raise: InvalidArgument.
+	self should: [ RuntimeDiagnostics copyThreads: 'two' ] raise: InvalidArgument.
+	self should: [ RuntimeDiagnostics compactionSetting: #sometimes ] raise: InvalidArgument.
+	self should: [ RuntimeDiagnostics compactionSetting: 'always' ] raise: InvalidArgument.
+	start := RuntimeDiagnostics copyThreads at: 1.
+	count := start = 2 ifTrue: [ 3 ] ifFalse: [ 2 ].
+	inForce := RuntimeDiagnostics heap at: 8.
+	most := RuntimeDiagnostics heap at: 11.
+	(most < 4096 and: [ most + 1 ~= start ]) ifTrue: [
+		self should: [ RuntimeDiagnostics copyThreads: most + 1 ] raise: InvalidArgument.
+		self assert: inForce equals: (RuntimeDiagnostics heap at: 8) ].
+	((RuntimeDiagnostics workers at: 1) = #reference and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ])
+		ifTrue: [
+			self should: [ RuntimeDiagnostics copyThreads: 2 ] raise: InvalidArgument.
+			self assert: inForce equals: (RuntimeDiagnostics heap at: 8) ]
+		ifFalse: [
+			(inForce > 0 and: [ count <= most ]) ifTrue: [
+				[	self assert: inForce equals: (RuntimeDiagnostics copyThreads: count).
+					self assert: count equals: (RuntimeDiagnostics heap at: 8).
+					self assert: 0 equals: (RuntimeDiagnostics heap at: 9).
+					RuntimeDiagnostics collectGarbage.
+					self assert: (RuntimeDiagnostics copyThreads at: 8) <= count ]
+						ensure: [ RuntimeDiagnostics copyThreads: start ].
+				self assert: start equals: (RuntimeDiagnostics heap at: 8).
+				self assert: (RuntimeDiagnostics copyThreads at: 2) equals: (RuntimeDiagnostics heap at: 9) ] ].
+	setting := RuntimeDiagnostics compactions at: 8.
+	setting = #never ifFalse: [
+		[	| count |
+			self assert: setting equals: (RuntimeDiagnostics compactionSetting: #always).
+			self assert: #always equals: (RuntimeDiagnostics compactions at: 8).
+			count := RuntimeDiagnostics compactions at: 1.
+			RuntimeDiagnostics collectGarbage.
+			self assert: (RuntimeDiagnostics compactions at: 1) > count ]
+				ensure: [ RuntimeDiagnostics compactionSetting: setting ] ].
+	self assert: setting equals: (RuntimeDiagnostics compactions at: 8)
 ]

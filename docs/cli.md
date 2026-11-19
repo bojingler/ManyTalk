@@ -133,9 +133,9 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--level0=broad` | — | off | — | all four | use, an experiment | Broader Level 0 (stage 8): restricted Level 0 whose continuation runs on past stores as segments | [ADR-028 A.2](adr/ADR-028-m9-broader-level0.md) |
 | `--heap-limit SIZE` | a size below `4096G` | a quarter of physical memory | — | all four | use | The heap's ceiling, its memory over both semispaces | [ADR-032 E.8, E.9](adr/ADR-032-parallel-copying.md); D92 |
 | `--heap-fixed SIZE` | a size below `2048G` | — | — | all four | measure, test | The heap held at SIZE instead; not with `--heap-limit` | ADR-032 E.8; [ADR-031 J.2](adr/ADR-031-collector-evidence.md) |
-| `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up | ADR-032 B, D.4, D.6; D107, D109 |
+| `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
-| `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
+| `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, committed at once | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
 
 ### Executors, seeds and the clock
@@ -262,6 +262,26 @@ question 2's scope as amended on 2026-11-12: Level 0's candidacy reads the metho
 entries the layout decides, so a seed repeats only on one layout; `RuntimeOptions::copy_threads`).
 There the start counts nothing up, unless `--gc-compact always` (below).
 
+**At run time** (slice WS-E10.2; ADR-032 B, D.4 as amended). `RuntimeDiagnostics copyThreads: N`,
+or the System reporter's *Tunables* row in the web tools (`system.set`,
+[web-tools.md](web-tools.md)), sets the count while the session runs, with `--gc-threads N`'s
+meaning: V₀'s rule off, every collection copying with at most N threads. N runs from 1 to the
+processors the process may use less one (`RuntimeDiagnostics heap`'s `copyThreadsMaximum`); the
+start's `--gc-threads` keeps its range of 1 to 4 096, and setting the start's count again is always
+taken and brings the start's V₀ back. The world is stopped for the change, so it applies from the
+next collection on, never inside one. A higher count's copy threads are made after the stop, where
+the heap makes copy threads at all (past 32 MiB live); a lower count leaves the threads beyond it
+parked. The copying bound counts a copy chunk per thread, so `auto`'s switch is decided again
+(below). The count-up's knee stays reported in `RuntimeDiagnostics copyThreads`;
+`RuntimeDiagnostics heap` reports the count in force. It is refused under the reference executor
+with a Level 0 form, where every copy stays at one thread so that a seed repeats.
+
+**Replay.** A change a program makes, `RuntimeDiagnostics copyThreads:` or `compactionSetting:` in
+its own code, is part of the run: under the reference executor it falls where the program and the
+seed put it, so the run replays from its seed. A change from the System reporter, or from another
+session's evaluation under `serve`, arrives when someone presses Apply: a run with such a change
+does not replay.
+
 ### Compaction
 
 **`--gc-compact WHEN`** ([ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); slices WS-RC1,
@@ -313,6 +333,21 @@ request under every setting but `never` and gives the idle semispace's pages, th
 above the threshold and the side tables' back; `RuntimeDiagnostics compactions` reports
 `{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords. densePrefixWords.
 lastThreads. setting. switches. sideTableWords }` (B.4).
+
+**At run time** (slice WS-E10.2; ADR-034 B.1 as amended). `RuntimeDiagnostics compactionSetting:
+#always` (or `#auto`, `#never`), or the System reporter's *Tunables* row, changes the setting while
+the session runs. The world is stopped for the change, so the next collection reads it from its
+start, never a pause that has begun. `auto` and `always` are taken both ways. After any change of
+either setting, `auto`'s switch is decided again by one rule. A heap whose threshold, carved words
+or active semispace's touched or planned pages lie past the copying bound is switched, counted in
+`switches` as a load's switch, and it returns only by B.2's return, in a pause. Entering `always`
+ends a switch, with no return counted. `never` is taken where the heap holds what `never` from the
+start would hold. It is refused while `auto` has switched, with the ceiling below twice the live
+words, with the threshold past half the ceiling, and with pages a compaction touched beyond what
+`never` holds. Each refusal names why and changes nothing. `compactions`' `setting` reports the
+setting in force. Under the reference executor with a Level 0 form, a session started under `auto`
+copies at one thread, and `always` set at run time compacts at one thread too (the session's
+count); a session started under `always` compacts with the count it found.
 
 ## 3. Each command's own options
 
@@ -648,8 +683,17 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`, `#refused`, `#memory`) and its steps,
   the threads the last collection copied with
   ([getting-started.md](getting-started.md#13-the-collector));
-- `RuntimeDiagnostics compactions` — the compactions and the session's `--gc-compact` setting;
-- `RuntimeDiagnostics collections` — the collections' count and pauses.
+- `RuntimeDiagnostics compactions` — the compactions and the `--gc-compact` setting in force;
+- `RuntimeDiagnostics collections` — the collections' count and pauses;
+- `RuntimeDiagnostics heap` (slice WS-E10.2) — the ceiling (`--heap-limit`) or the fixed heap
+  (`--heap-fixed`), the threshold, the carved and touched words, the last pause, the session's wall
+  time, the copy threads and V₀ in force and `auto`'s switch; `RuntimeDiagnostics seed` — `--seed`.
+
+Two of the options change while the session runs: `RuntimeDiagnostics copyThreads: N`
+(`--gc-threads`) and `compactionSetting: aSymbol` (`--gc-compact`), each answering what it
+replaced, from the next collection on ([the copy threads](#the-copy-threads),
+[compaction](#compaction)). The web tools' System reporter shows all of it and sets both
+([web-tools.md](web-tools.md)).
 
 These are implementation observations: no decision of an application meant to have reference
 semantics may depend on them (§21.6).
