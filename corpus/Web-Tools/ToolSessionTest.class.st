@@ -3191,7 +3191,7 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	tunables := result at: 'tunables'.
 	self assert: #('copyThreads' 'compaction') equals: (tunables collect: [ :each | each at: 'name' ]) asArray.
 	self assert: #('kind' 'max' 'min' 'name' 'option' 'reason' 'settable' 'value') equals: (self keysOf: tunables first).
-	self assert: 4096 equals: (tunables first at: 'max').
+	self assert: (RuntimeDiagnostics heap at: 11) equals: (tunables first at: 'max').
 	self assert: (options at: 'copyThreads') equals: (tunables first at: 'value').
 	self assert: #('auto' 'always' 'never') equals: ((tunables at: 2) at: 'choices') asArray.
 	self assert: (options at: 'compaction') equals: ((tunables at: 2) at: 'value').
@@ -3245,7 +3245,7 @@ ToolSessionTest >> testSetsTheCollectorSettingsAtRunTimeAndRefusesBeforeAnyChang
 			self assert: (((reply at: 'error') at: 'text') includesSubstring: 'seed').
 			self assert: inForce equals: (RuntimeDiagnostics heap at: 8) ]
 		ifFalse: [
-			inForce > 0 ifTrue: [
+			(inForce > 0 and: [ (RuntimeDiagnostics heap at: 11) >= 2 or: [ start = 2 ] ]) ifTrue: [
 				[	self assert: 'copyThreads' equals: ((reply at: 'result') at: 'name').
 					self assert: 2 equals: ((reply at: 'result') at: 'value').
 					self assert: inForce equals: ((reply at: 'result') at: 'previous').

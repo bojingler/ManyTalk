@@ -2865,18 +2865,20 @@ pub fn compaction_stats(
 
 /// `RuntimeDiagnostics class >> heap` (ADR-032 C.3, E.8, B, D.4; ADR-034 B.2; §29.1, §31; slice
 /// WS-E10.2, the System reporter of the web tools): the heap now, a read-only record `{
-/// ceilingWords. fixedWords. thresholdWords. carvedWords. touchedWords. lastMillis. elapsedMillis. copyThreads.
-/// breakEvenWords. switched }` — the ceiling in words (`--heap-limit`, or the default; `nil` under
-/// `--heap-fixed` and for a heap without one), the fixed heap (`--heap-fixed`; `nil` otherwise),
-/// the logical threshold (the live words and the budget the rule placed above them,
-/// `SharedHeap::capacity_words`), the active semispace's carved words (its bump pointer), the
-/// words both semispaces have had touched as the heap's marks hold them (`touched_words`; the side
-/// tables apart, in `compactions`), the last collection's pause in milliseconds (a Float; 0.0
-/// before the first), the session's wall time so far in milliseconds (the scheduler's monotonic
-/// clock since its creation, against which the pauses' share is read), the most threads a
-/// collection copies with now and V₀ in force (the start's, or the run-time setting's,
-/// `SharedHeap::copy_threads`), and whether `auto` has switched (B.2). Counts only, never an
-/// address. Diagnostics: runs inside a transaction unrolled back.
+/// ceilingWords. fixedWords. thresholdWords. carvedWords. touchedWords. lastMillis. elapsedMillis.
+/// copyThreads. breakEvenWords. switched. copyThreadsMaximum }` — the ceiling in words
+/// (`--heap-limit`, or the default; `nil` under `--heap-fixed` and for a heap without one), the
+/// fixed heap (`--heap-fixed`; `nil` otherwise), the logical threshold (the live words and the
+/// budget the rule placed above them, `SharedHeap::capacity_words`), the active semispace's carved
+/// words (its bump pointer), the words both semispaces have had touched or are planned to be
+/// touched ahead, as B.2's test counts them (`touched_words`; the side tables apart, in
+/// `compactions`), the last collection's pause in milliseconds (a Float; 0.0 before the first), the
+/// session's wall time so far in milliseconds (the scheduler's monotonic clock since its creation,
+/// against which the pauses' share is read), the most threads a collection copies with now and V₀
+/// in force (the start's, or the run-time setting's, `SharedHeap::copy_threads`), whether `auto`
+/// has switched (B.2), and the most copy threads a run-time setting takes, the processors the
+/// process may use less one (`SharedHeap::copy_threads_maximum`). Counts only, never an address.
+/// Diagnostics: runs inside a transaction unrolled back.
 pub fn heap_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2907,6 +2909,7 @@ pub fn heap_stats(
         small(i64::from(heap.copy_threads())),
         count(heap.copy_break_even_words()),
         interp.boolean(heap.is_switched()),
+        small(i64::from(heap.copy_threads_maximum())),
     ];
     interp.scratch.truncate(mark);
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
@@ -2937,17 +2940,19 @@ pub fn scheduler_seed(
 
 /// `RuntimeDiagnostics class >> copyThreads: anInteger` (ADR-032 B, D.4 as amended by slice
 /// WS-E10.2; §31): sets the most threads a collection copies with, `--gc-threads N`'s meaning —
-/// V₀'s rule off, every collection at most `anInteger` threads, the leader included — from the
-/// next collection on, and answers the count it replaced. The world is stopped for the change, so
-/// that no collection is under way (a collection is a round of the same handshake); after the stop
-/// the heap creates the copy threads a higher count needs, where it creates copy threads at all
-/// (past 32 MiB live, B.4), placed as the pool places every copy thread, and a lower count leaves
-/// the threads beyond it parked: a round wakes only the seats it needs. The knee and V₀ the start
-/// found stay in `copyThreads`; `heap` reports the count in force. Fails into the body for an
-/// argument that is not an Integer from 1 to 4 096 (`InvalidArgument`); signals `InvalidArgument`
-/// naming the reason under the reference executor with a Level 0 form, where every copy stays at
-/// one thread so that a seed repeats (ADR-032 question 2's scope), and for the oracle's serial
-/// copy. Diagnostics: inside a transaction never rolled back, as `collectGarbage`.
+/// V₀'s rule off, every collection at most `anInteger` threads, the leader included — from the next
+/// collection on, and answers the count it replaced. The world is stopped for the change, so that
+/// no collection is under way (a collection is a round of the same handshake); after the stop the
+/// heap creates the copy threads a higher count needs, where it creates copy threads at all (past
+/// 32 MiB live, B.4), placed as the pool places every copy thread, and a lower count leaves the
+/// threads beyond it parked: a round wakes only the seats it needs. The knee and V₀ the start found
+/// stay in `copyThreads`; `heap` reports the count in force. Fails into the body for an argument
+/// that is not an Integer from 1 to 4 096 (`InvalidArgument`); signals `InvalidArgument` naming the
+/// reason for a count above the processors the process may use less one but the start's (the
+/// review's m2), under the reference executor with a Level 0 form, where every copy stays at one
+/// thread so that a seed repeats (ADR-032 question 2's scope), and for the oracle's serial copy.
+/// The switch of `auto` is decided again, the copying bound moving with the count. Diagnostics:
+/// inside a transaction never rolled back, as `collectGarbage`.
 pub fn copy_threads_set(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3023,17 +3028,16 @@ pub fn compaction_set(
     }
 }
 
-/// `RuntimeDiagnostics class >> copyThreads` (ADR-032 B, D.3 to D.6; §31; slice WS-R1P.4): the
-/// copy threads as the session's start chose them and as the collections used them, a read-only
-/// record `{ knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads.
-/// lastPlanned. observed. lastSlowdownPermille. mismatch }` — the most threads a collection copies
-/// with (the count-up's knee, `--gc-threads`' count, 1 under the reference executor with a Level
-/// 0 form), the break-even volume V₀ in words (0 without a count-up: every collection at the
-/// knee), the copy threads' placement (`#compact`, `#spread` or `#none`), the count-up's wall time in
-/// microseconds and why it ended (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`,
-/// `#refused`; both `nil` without a count-up), its steps as an Array of read-only `{ threads.
-/// words. nanos }` (the scratch heap's copy beyond the caches at each thread count, two threads
-/// first: D95), the threads
+/// `RuntimeDiagnostics class >> copyThreads` (ADR-032 B, D.3 to D.6; §31; slice WS-R1P.4): the copy
+/// threads as the session's start chose them and as the collections used them, a read-only record
+/// `{ knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads. lastPlanned.
+/// observed. lastSlowdownPermille. mismatch }` — the most threads a collection copies with (the
+/// count-up's knee, `--gc-threads`' count, 1 under the reference executor with a Level 0 form), the
+/// break-even volume V₀ in words (0 without a count-up: every collection at the knee), the copy
+/// threads' placement (`#compact`, `#spread` or `#none`), the count-up's wall time in microseconds
+/// and why it ended (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`, `#refused`; both
+/// `nil` without a count-up), its steps as an Array of read-only `{ threads. words. nanos }` (the
+/// scratch heap's copy beyond the caches at each thread count, two threads first: D95), the threads
 /// that copied the last collection and those it was offered, and the observer's (D.5): the full
 /// collections over 64 MiB live it compared, the last one's slowdown against the count-up in per
 /// mille (`nil` before one) and whether it reports a mismatch (at least 4 of the last 8 observed

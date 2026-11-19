@@ -260,8 +260,8 @@ ToolSession class >> findClassMatches [
 
 { #category : #constants }
 ToolSession class >> heapFieldNames [
-	"The names diag.system gives the elements of RuntimeDiagnostics heap (slice WS-E10.2): the ceiling or the fixed heap, the threshold, the carved and the touched words, the last pause, the session's wall time, the copy threads and V0 in force, auto's switch."
-	^ #('ceilingWords' 'fixedWords' 'thresholdWords' 'carvedWords' 'touchedWords' 'lastMillis' 'elapsedMillis' 'copyThreads' 'breakEvenWords' 'switched')
+	"The names diag.system gives the elements of RuntimeDiagnostics heap (slice WS-E10.2): the ceiling or the fixed heap, the threshold, the carved and the touched words, the last pause, the session's wall time, the copy threads and V0 in force, auto's switch, the most copy threads a run-time setting takes."
+	^ #('ceilingWords' 'fixedWords' 'thresholdWords' 'carvedWords' 'touchedWords' 'lastMillis' 'elapsedMillis' 'copyThreads' 'breakEvenWords' 'switched' 'copyThreadsMaximum')
 ]
 
 { #category : #constants }
@@ -2585,7 +2585,7 @@ ToolSession >> copyThreadsDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> tunablesOver: heap compactions: compactions [
-	"The settings system.set changes at run time (slice WS-E10.2), each { name, option, kind, value, settable, reason } with min and max for an integer and choices for a choice: copyThreads (manytalk --gc-threads; ADR-032 B, D.4 as amended), the count in force, 1 to copyThreadsMaximum, not settable under the reference executor with a Level 0 form — every copy at one thread, so that a seed repeats (ADR-032 question 2's scope) — nor in the oracle's builds (a count of 0); compaction (--gc-compact; ADR-034 B.1 as amended), the setting in force, one of compactionSettings — never only where the copy fits, which system.set's refusal names."
+	"The settings system.set changes at run time (slice WS-E10.2), each { name, option, kind, value, settable, reason } with min and max for an integer and choices for a choice: copyThreads (manytalk --gc-threads; ADR-032 B, D.4 as amended), the count in force, 1 to the processors the process may use less one (RuntimeDiagnostics heap's copyThreadsMaximum; the start's count is always taken), not settable under the reference executor with a Level 0 form — every copy at one thread, so that a seed repeats (ADR-032 question 2's scope) — nor in the oracle's builds (a count of 0); compaction (--gc-compact; ADR-034 B.1 as amended), the setting in force, one of compactionSettings — never only where the copy fits, which system.set's refusal names."
 	| count serial reason |
 	count := heap at: 'copyThreads' ifAbsent: [ nil ].
 	serial := (RuntimeDiagnostics workers at: 1) = #reference and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ].
@@ -2599,7 +2599,7 @@ ToolSession >> tunablesOver: heap compactions: compactions [
 			at: 'kind' put: 'integer';
 			at: 'value' put: count;
 			at: 'min' put: 1;
-			at: 'max' put: self class copyThreadsMaximum;
+			at: 'max' put: (heap at: 'copyThreadsMaximum' ifAbsent: [ self class copyThreadsMaximum ]);
 			at: 'settable' put: reason isNil;
 			at: 'reason' put: reason;
 			yourself)
