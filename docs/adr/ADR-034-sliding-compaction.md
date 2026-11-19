@@ -2420,7 +2420,8 @@ mode (`set_slide_oracle_always`, and `compact_here`, its form on one test thread
 full and requested collection but under `never`, where the collection copies;
 `Heap::collect_by_slide_oracle`, the tests' own ask for one compaction, compacts whatever the
 setting, as the layout oracle's tests on `never` heaps need. One line of `gc.rs` passes the setting.
-`docs/cli.md`'s row of `MANYTALK_SLIDE_ORACLE` says so.
+`docs/cli.md`'s row of `MANYTALK_SLIDE_ORACLE` says so. With it, the image suite in oracle mode
+(as above, on c51aad3e) passes at the default setting and under `--gc-compact never`, 1 729 each.
 
 **Not in the CHANGELOG**: the test builds are not shipped, and the shipped binary's behaviour is
 unchanged.
