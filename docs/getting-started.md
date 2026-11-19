@@ -1039,8 +1039,10 @@ program has been quiet for a while. Its ceiling is a quarter of the machine's me
 the heap's two semispaces. A copying collection needs room for a second copy of what survives, so a
 copy alone holds a live set of up to half the ceiling; where a collection's copy would not fit under
 the ceiling the heap is compacted in place instead (`--gc-compact auto`, the default; ADR-034), so
-that a live set up to about 0.98 of the ceiling runs, its pauses longer than a copy's, and a heap
-whose data stays below half the ceiling copies as before. `--gc-compact never` keeps the copy
+that a live set up to about 0.98 of the ceiling runs, its pauses longer than a copy's; a heap whose
+data stays below about a quarter of the ceiling copies as before, and one between a quarter and
+half of it is compacted with room for twice its data rather than collected more often (ADR-034
+B.3, D116). `--gc-compact never` keeps the copy
 alone, out of memory past half the ceiling, and `--gc-compact always` compacts every collection
 (`MANYTALK_GC_COMPACT` when the option is absent). `RuntimeDiagnostics compactions` reports the
 compactions, and `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives memory

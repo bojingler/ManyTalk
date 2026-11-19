@@ -232,17 +232,11 @@ fn env_gc_placement() -> Option<mt_platform::Placement> {
 }
 
 /// `--gc-compact WHEN`'s and `MANYTALK_GC_COMPACT`'s value (ADR-034 B.1; slices WS-RC1,
-/// WS-RC2): `never`, `auto` or `always`, and `budget` in the measuring build `compact-budget`
-/// (B.3).
+/// WS-RC2): `never`, `auto` or `always`. The measuring word `budget` is retired (B.3, the
+/// administrator's decision D116; slice WS-RC2d): `auto` took its meaning.
 pub fn parse_gc_compact(text: &str) -> Result<mt_heap::Compaction, String> {
     mt_heap::Compaction::parse(text).ok_or_else(|| {
-        if text.trim() == "budget" {
-            "`budget` is a measuring build's setting (ADR-034 B.3: `--features compact-budget`); \
-             the shipped one takes never, auto or always"
-                .to_string()
-        } else {
-            format!("`{text}` is not when collections compact: never, auto or always (ADR-034 B.1)")
-        }
+        format!("`{text}` is not when collections compact: never, auto or always (ADR-034 B.1)")
     })
 }
 
@@ -339,9 +333,11 @@ pub struct RuntimeOptions {
     /// is built on the reservation, as `build` builds it.
     #[cfg(windows)]
     pub zeroed_semispaces: bool,
-    /// `--heap-limit SIZE` in words (ADR-032 E.8, the owner's decisions D92 and D94; `None` by
-    /// default): the heap's ceiling, its memory over both semispaces — the threshold's bound half
-    /// of it, the rule adapting below it —, any size the address space allows, above or below the
+    /// `--heap-limit SIZE` in words (ADR-032 E.8, the administrator's decisions D92 and D94; `None`
+    /// by default): the heap's ceiling, its memory over both semispaces — the threshold's bound C′,
+    /// the ceiling less the compaction's side tables, under `--gc-compact auto` (from the start
+    /// since D116) and `always`, half of it under `never` (ADR-034 B.1, B.3, C.1), the rule
+    /// adapting below it —, any size the address space allows, above or below the
     /// default of a quarter of physical memory ([`default_ceiling_words`];
     /// [`RuntimeOptions::heap_config`], `HeapConfig::ceiling_words`). Until slice WS-R1P.3 it was
     /// ADR-031 J.2's hold, now [`heap_fixed_words`](Self::heap_fixed_words). `run`, `test`,

@@ -107,8 +107,8 @@
 #![allow(unsafe_code)]
 
 mod alloc;
-// ADR-034 B, C (slice WS-RC2): `auto`'s test, switch and return, the requested compaction, the
-// fixed heap under `always`, `budget`.
+// ADR-034 B, C (slices WS-RC2, WS-RC2d): `auto`'s test, bound, switch and return, the requested
+// compaction, the fixed heap under `always`.
 #[cfg(test)]
 mod auto_tests;
 mod background;
@@ -324,14 +324,16 @@ pub struct HeapConfig {
     /// default, and `--gc-threads`) copies every collection with `copy_threads`.
     pub copy_break_even_words: usize,
     /// Which full collections compact the active semispace in place instead of copying it
-    /// (ADR-034 B.1; slices WS-RC1, WS-RC2; `manytalk --gc-compact WHEN`, `MANYTALK_GC_COMPACT`):
-    /// [`Compaction::Auto`] by default — those whose copy fails B.2's test in touched pages, under
-    /// a ceiling alone, the threshold's bound the copying bound until `auto`'s switch and C′
-    /// after it until its return (`SharedHeap::rule_after`) —; [`Compaction::Never`], every
-    /// collection copying under C/2, the heap before ADR-034; [`Compaction::Always`], every full
-    /// and requested collection under C′; an image's save and the count-up's scratch heap copy
-    /// under each (A.8). A heap without a ceiling, the library's default, never compacts under
-    /// `auto`: its reservation bounds both methods alike.
+    /// (ADR-034 B.1; slices WS-RC1, WS-RC2, WS-RC2d; `manytalk --gc-compact WHEN`,
+    /// `MANYTALK_GC_COMPACT`): [`Compaction::Auto`] by default — those whose copy fails B.2's test
+    /// in touched pages, under a ceiling alone, the threshold's bound C′ from the start (B.3, the
+    /// administrator's decision D116), its pages a copying heap's while E's threshold lies within
+    /// the copying bound and a compacting heap's from `auto`'s switch until its return
+    /// (`SharedHeap::rule_after`) —; [`Compaction::Never`], every collection copying under C/2,
+    /// the heap before ADR-034; [`Compaction::Always`], every full and requested collection under
+    /// C′; an image's save and the count-up's scratch heap copy under each (A.8). A heap without a
+    /// ceiling, the library's default, never compacts under `auto`: its reservation bounds both
+    /// methods alike.
     pub compaction: Compaction,
     /// Every copy at one thread whatever [`copy_threads`](Self::copy_threads) says, while a
     /// compaction takes the collection's threads (ADR-034 A.8, question 7; slice WS-RC1): the
@@ -370,10 +372,11 @@ impl HeapConfig {
         }
     }
 
-    /// The threshold's bound in words while the heap copies under `never` (ADR-032 E.8): the fixed
-    /// heap, half the ceiling, or the reservation. Under `auto` the copying bound lies a few MiB
-    /// below half the ceiling, and C′ ([`compacting_bound_words`](Self::compacting_bound_words))
-    /// bounds the threshold while the heap compacts (ADR-034 B.1, B.2, C.1).
+    /// The threshold's bound in words under `never` (ADR-032 E.8): the fixed heap, half the
+    /// ceiling, or the reservation. Under `auto` and `always` C′
+    /// ([`compacting_bound_words`](Self::compacting_bound_words)) bounds the threshold (ADR-034
+    /// B.1, B.3, C.1), and the copying bound, a few MiB below half the ceiling, divides `auto`'s
+    /// pages (B.2).
     pub fn bound_words(&self) -> usize {
         match (self.fixed_words, self.ceiling_words) {
             (Some(fixed), _) => fixed,
@@ -385,8 +388,8 @@ impl HeapConfig {
 
     /// The copying bound in words (ADR-034 B.2; slice WS-RC2) for `workers` allocating workers,
     /// after a collection that left `tails` words of chunk tails and before one whose copy may
-    /// leave `next_tails`: under a ceiling C and `auto`, `always` or `budget`, C/2 less the tails,
-    /// the workers' TLAB tails (a mutator chunk each, at most [`CHUNK_WORDS`]) and half the next
+    /// leave `next_tails`: under a ceiling C and `auto` or `always`, C/2 less the tails, the
+    /// workers' TLAB tails (a mutator chunk each, at most [`CHUNK_WORDS`]) and half the next
     /// copy's tails (the re-check's N4), so that a heap whose threshold stays within it passes
     /// B.2's test; otherwise [`bound_words`](Self::bound_words).
     pub fn copying_bound_words(&self, tails: usize, workers: usize, next_tails: usize) -> usize {
@@ -403,8 +406,8 @@ impl HeapConfig {
         }
     }
 
-    /// C′, the threshold's bound in words while the heap compacts (ADR-034 B.1, C.1): the ceiling
-    /// less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it; the fixed heap
+    /// C′, the threshold's bound in words under `auto` and `always` (ADR-034 B.1, B.3, C.1): the
+    /// ceiling less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it; the fixed heap
     /// (C.3: a compaction holds it as a copy does), or the reservation without either.
     pub fn compacting_bound_words(&self) -> usize {
         match (self.fixed_words, self.ceiling_words) {
@@ -702,17 +705,18 @@ impl SharedHeap {
         let space = |base| Space::try_new(base, config.max_words);
         let first = space(config.base).ok_or(refused)?;
         let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
-        // ADR-034 B.2 (slice WS-RC2): under `auto` within the copying bound, so that a heap
-        // whose threshold stays within it copies from its first collection on; counted with a
-        // copy's tails as the last ones, so that the floor's second term (E.2: the initial
-        // threshold) stays within the copying bound after any copy.
+        // ADR-034 B.2 (slices WS-RC2, WS-RC2d): under `auto` within the copying bound, so that
+        // the heap starts copying, its pages ADR-032's, and a heap whose threshold stays within
+        // it copies from its first collection on (its bound C′ since D116, its first collection
+        // placing E's threshold under it); counted with a copy's tails as the last ones, so that
+        // the floor's second term (E.2: the initial threshold) stays within the copying bound
+        // after any copy.
         let next_tails = (config.copy_threads.clamp(1, MAX_COPY_THREADS) as usize + 1)
             .saturating_mul(space::copy_chunk_words_for(config.max_words));
-        // Under `always` and `budget` within C′, their bound from the start, as at the load (the
-        // review's n4).
+        // Under `always` within C′, as at the load (the review's n4).
         let initial = config
             .initial_words
-            .min(if config.compaction.bound_is_compacting() {
+            .min(if config.compaction == Compaction::Always {
                 config.compacting_bound_words()
             } else {
                 config.copying_bound_words(next_tails, config.workers as usize, next_tails)
@@ -2482,14 +2486,14 @@ mod tests {
         assert!(heap.used_words() <= heap.config().max_words);
     }
 
-    /// ADR-034 B.2, C.1, C.5, E.4 (slice WS-RC2): under `auto`, the default, the same live set
-    /// grows past half the ceiling. The heap copies while B.2's test passes, under the copying
-    /// bound — C/2 less the last copy's tails, the TLAB tails and half the next copy's tails —;
-    /// the collection whose live words and request pass it **switches** in its pause: the idle
-    /// semispace's pages given back, the bound C′; every full collection after it compacts by the
-    /// test, and out of memory falls at C′, where `never` reports it at C/2. The heap's memory —
-    /// both semispaces' touched pages and the side tables' — stays within the ceiling and the
-    /// switching copy's tails.
+    /// ADR-034 B.2, B.3, C.1, C.5, E.4 (slices WS-RC2, WS-RC2d): under `auto`, the default, the
+    /// same live set grows past half the ceiling. The heap copies while B.2's test passes and E's
+    /// threshold, bounded by C′ from the start (D116), lies within the copying bound — C/2 less
+    /// the last copy's tails, the TLAB tails and half the next copy's tails —; the collection that
+    /// places it past **switches** in its pause: the idle semispace's pages given back; the full
+    /// collections after it compact where the test fails, and out of memory falls at C′, where
+    /// `never` reports it at C/2. The heap's memory — both semispaces' touched pages and the side
+    /// tables' — stays within the ceiling and the switching copy's tails.
     #[test]
     fn under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime() {
         let ceiling = 1 << 16;
@@ -2716,6 +2720,26 @@ mod tests {
             1,
             "the first collection compacts"
         );
+        // Slice WS-RC2d (B.2 as D116 left it): the bound C′ from the start, so a ceiling of three
+        // times the image loads switched too — its threshold, twice the image, past the copying
+        // bound —, one of six times as a copying heap, its threshold within it.
+        for (times, switched) in [(3, true), (6, false)] {
+            let config = HeapConfig {
+                base: HeapConfig::default().base + (2 << 40),
+                ..HeapConfig::with_ceiling(times * 4500)
+            };
+            let loaded = Heap::load_configured(&image, config).unwrap();
+            let shared = &loaded.heap.shared;
+            let copying = shared.copying_bound(0, 0);
+            assert_eq!(shared.rule.switched(), switched, "{times} times the image");
+            assert_eq!(
+                loaded.heap.capacity_words() > copying,
+                switched,
+                "{times} times: threshold {} against the copying bound {copying}",
+                loaded.heap.capacity_words()
+            );
+            assert_eq!(loaded.heap.stats().compaction_switches, u64::from(switched));
+        }
         let used = 4500;
         let below = used / 2 + used / 4;
         match Heap::load_configured(&image, HeapConfig::with_ceiling(below)) {

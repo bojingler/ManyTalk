@@ -40144,6 +40144,226 @@ the actor test passed every time.
   `always` and the switch row's compactions after a return hold the remade tables' pass); the
   default's intermittently slow loop (H1, H8) is not explained.
 
+## `auto` with `budget`'s meaning, untimed (ADR-034 B.3, D116; WS-RC2d)
+
+The administrator, 2026-11-19 (D116): "Re 1: auto is approved." Under a ceiling `auto`'s threshold
+is bounded by C′ from the start, as WS-RC2's measuring setting `budget` was built, its method B.2's
+test unchanged. Slice WS-RC2d built it — ADR-034 B.2's and C.5's amendments: the copying bound now
+divides `auto`'s pages, a compacting heap's from the pause that places E's threshold past it until a
+copy places it within again — and retired `budget`. Nothing here is timed: no hold was taken,
+WS-P10.1's timed `budget` cells standing for the release machine. The binaries, each from a `git
+archive` of its commit: the branch at 75e5736c (175e22db once rebased on main b053a1eb, whose changes
+are documents and tools; release `manytalk` 12c0f9cb…, `gc-log` 8d14eaa9…, `heap-verify` 4bd20e85…,
+`barrier-verify,heap-verify` 04a61fd1…, image ea20a899…), main 559614bd (release ed900106…,
+`gc-log,compact-budget` 559d8d68…, image fb05205f…); the runs on 2026-11-19 from 10:03 to 11:34, the
+Mac busy with other slices' work.
+
+### E.5 (ii) at the default
+
+WS-RC2's `counted_samples.py` (WS-P10.1's copy, the per-collection counts kept for a comparison
+across binaries): each binary's `gc-log` build over main's image, so that both read the same heap;
+every counted sample at the reference executor, at 15 workers and at the reference executor under
+`--gc-compact never`. **No collection that `auto`'s test chose compacted and no pause switched in
+any of the 44 runs of either binary** (S's one compaction is `InspectorPrimitivesTest`'s request).
+At the reference executor the collection counts are main's in all eleven samples, and the runs are
+main's collection by collection (cause, words carved, live words, threshold, weak, ephemeron and
+Symbol counts) in nine; S and T2 differ, as main's own `auto` and `never` runs differ from each
+other there (WS-RC2's note: S and T2 do not repeat themselves at the reference executor). At 15
+workers nine samples count main's collections; F (44 against main's 52) and the 128 MiB churn (10
+against 14) lie within the wall clock's spread (WS-P10.1 read F at 92, the churn at 15).
+
+| sample | executor | new: collections, compactions (requested), switches | main: the same | alike collection by collection |
+|---|---|---|---|---|
+| F | 15 workers | 44, 0 (0), 0 | 52, 0 (0), 0 | - |
+| F | reference | 123, 0 (0), 0 | 123, 0 (0), 0 | yes |
+| F1 | 15 workers | 1, 0 (0), 0 | 1, 0 (0), 0 | - |
+| F1 | reference | 1, 0 (0), 0 | 1, 0 (0), 0 | yes |
+| R10-1024 | 15 workers | 8, 0 (0), 0 | 8, 0 (0), 0 | - |
+| R10-1024 | reference | 5, 0 (0), 0 | 5, 0 (0), 0 | yes |
+| R10-128 | 15 workers | 10, 0 (0), 0 | 14, 0 (0), 0 | - |
+| R10-128 | reference | 6, 0 (0), 0 | 6, 0 (0), 0 | yes |
+| R10-512 | 15 workers | 9, 0 (0), 0 | 9, 0 (0), 0 | - |
+| R10-512 | reference | 5, 0 (0), 0 | 5, 0 (0), 0 | yes |
+| S | 15 workers | 178, 0 (1), 0 | 179, 0 (1), 0 | - |
+| S | reference | 180, 0 (1), 0 | 180, 0 (1), 0 | no |
+| T1 | 15 workers | 16, 0 (0), 0 | 16, 0 (0), 0 | - |
+| T1 | reference | 16, 0 (0), 0 | 16, 0 (0), 0 | yes |
+| T2 | 15 workers | 10, 0 (0), 0 | 10, 0 (0), 0 | - |
+| T2 | reference | 11, 0 (0), 0 | 11, 0 (0), 0 | no |
+| T3 | 15 workers | 8, 0 (0), 0 | 8, 0 (0), 0 | - |
+| T3 | reference | 7, 0 (0), 0 | 7, 0 (0), 0 | yes |
+| T4 | 15 workers | 3, 0 (0), 0 | 3, 0 (0), 0 | - |
+| T4 | reference | 3, 0 (0), 0 | 3, 0 (0), 0 | yes |
+| T5 | 15 workers | 2, 0 (0), 0 | 2, 0 (0), 0 | - |
+| T5 | reference | 2, 0 (0), 0 | 2, 0 (0), 0 | yes |
+
+### The tight grid, untimed
+
+E.1 (d)'s grid, `--heap-limit` at 1.25, 1.5, 1.9 and 3 times each sample's peak live words, with
+WS-P10.1's `gc_costs` (its bench binary, which still knows `+budget`) and its peaks: on the branch
+`default@F` (the reference executor) and `par@F` (15 workers), on main the same and
+`default+budget@F`, `par+budget@F`; two `gc-log` runs a cell, `--footprint on`. Per cell: the
+outcome, the collections of each run, the compactions (the requested one of S's among them), the
+switches and returns of the first run as `gc-log` records them (a load already switched is no
+collection and not among them: the new `auto` loads switched where twice the image passes the
+copying bound, in every rung 11 cell but F's at three times), and the larger peak footprint.
+
+**The reference executor** (`default@F`; each binary's own image):
+
+| sample | F | new `auto` | main's `auto` | main's `budget` |
+|---|---:|---|---|---|
+| R10 128 | 1.25 | runs: 71 / 71 coll., 70 / 70 comp., sw/ret 1/0, 218 MiB | runs: 73 / 73 coll., 70 / 70 comp., sw/ret 1/0, 217 MiB | runs: 71 / 71 coll., 70 / 70 comp., sw/ret 0/0, 218 MiB |
+| R10 128 | 1.5 | runs: 35 / 35 coll., 34 / 34 comp., sw/ret 1/0, 255 MiB | runs: 36 / 40 coll., 34 / 37 comp., sw/ret 1/0, 256 MiB | runs: 35 / 35 coll., 34 / 34 comp., sw/ret 0/0, 254 MiB |
+| R10 128 | 1.9 | runs: 20 / 20 coll., 19 / 19 comp., sw/ret 1/0, 314 MiB | runs: 21 / 21 coll., 19 / 19 comp., sw/ret 1/0, 315 MiB | runs: 20 / 20 coll., 19 / 19 comp., sw/ret 0/0, 313 MiB |
+| R10 128 | 3 | runs: 11 / 11 coll., 9 / 9 comp., sw/ret 1/0, 469 MiB | runs: 34 / 35 coll., 0 / 0 comp., sw/ret 0/0, 475 MiB | runs: 11 / 11 coll., 9 / 9 comp., sw/ret 0/0, 468 MiB |
+| R10 512 | 1.25 | runs: 22 / 22 coll., 20 / 20 comp., sw/ret 1/0, 715 MiB | runs: 23 / 23 coll., 20 / 20 comp., sw/ret 1/0, 718 MiB | runs: 22 / 22 coll., 20 / 20 comp., sw/ret 0/0, 714 MiB |
+| R10 512 | 1.5 | runs: 12 / 12 coll., 10 / 10 comp., sw/ret 1/0, 864 MiB | runs: 14 / 13 coll., 10 / 10 comp., sw/ret 1/0, 864 MiB | runs: 12 / 12 coll., 10 / 10 comp., sw/ret 0/0, 863 MiB |
+| R10 512 | 1.9 | runs: 8 / 8 coll., 6 / 6 comp., sw/ret 1/0, 1085 MiB | runs: 9 / 9 coll., 6 / 6 comp., sw/ret 1/0, 1085 MiB | runs: 8 / 8 coll., 6 / 6 comp., sw/ret 0/0, 1084 MiB |
+| R10 512 | 3 | runs: 6 / 6 coll., 3 / 3 comp., sw/ret 1/0, 1699 MiB | runs: 12 / 12 coll., 0 / 0 comp., sw/ret 0/0, 1694 MiB | runs: 6 / 6 coll., 3 / 3 comp., sw/ret 0/0, 1698 MiB |
+| R10 1024 | 1.25 | runs: 14 / 14 coll., 12 / 12 comp., sw/ret 1/0, 1423 MiB | runs: 14 / 14 coll., 11 / 11 comp., sw/ret 1/0, 1422 MiB | runs: 14 / 14 coll., 12 / 12 comp., sw/ret 0/0, 1422 MiB |
+| R10 1024 | 1.5 | runs: 9 / 9 coll., 7 / 7 comp., sw/ret 1/0, 1687 MiB | runs: 9 / 9 coll., 6 / 6 comp., sw/ret 1/0, 1689 MiB | runs: 9 / 9 coll., 7 / 7 comp., sw/ret 0/0, 1687 MiB |
+| R10 1024 | 1.9 | runs: 7 / 7 coll., 4 / 4 comp., sw/ret 1/0, 2115 MiB | runs: 8 / 11 coll., 4 / 7 comp., sw/ret 1/0, 2162 MiB | runs: 7 / 7 coll., 4 / 4 comp., sw/ret 0/0, 2111 MiB |
+| R10 1024 | 3 | runs: 6 / 6 coll., 2 / 2 comp., sw/ret 1/0, 3286 MiB | runs: 9 / 9 coll., 0 / 0 comp., sw/ret 0/0, 3319 MiB | runs: 6 / 6 coll., 2 / 2 comp., sw/ret 0/0, 3284 MiB |
+| S | 1.25 | runs: 281 / 281 coll., 281 / 281 comp., sw/ret 0/0, 81 MiB | runs: 282 / 282 coll., 282 / 282 comp., sw/ret 0/0, 81 MiB | runs: 282 / 282 coll., 282 / 282 comp., sw/ret 0/0, 81 MiB |
+| S | 1.5 | runs: 215 / 215 coll., 215 / 215 comp., sw/ret 0/0, 80 MiB | runs: 215 / 216 coll., 215 / 216 comp., sw/ret 0/0, 80 MiB | runs: 215 / 215 coll., 215 / 215 comp., sw/ret 0/0, 80 MiB |
+| S | 1.9 | runs: 183 / 183 coll., 183 / 183 comp., sw/ret 0/0, 80 MiB | runs: 183 / 183 coll., 183 / 183 comp., sw/ret 0/0, 80 MiB | runs: 183 / 183 coll., 183 / 183 comp., sw/ret 0/0, 81 MiB |
+| S | 3 | runs: 180 / 181 coll., 78 / 106 comp., sw/ret 0/0, 119 MiB | runs: 319 / 319 coll., 188 / 188 comp., sw/ret 0/0, 119 MiB | runs: 180 / 180 coll., 73 / 73 comp., sw/ret 0/0, 120 MiB |
+| T1 | 1.25 | runs: 71 / 71 coll., 71 / 71 comp., sw/ret 0/0, 61 MiB | runs: 71 / 71 coll., 71 / 71 comp., sw/ret 0/0, 60 MiB | runs: 71 / 71 coll., 71 / 71 comp., sw/ret 0/0, 60 MiB |
+| T1 | 1.5 | runs: 34 / 34 coll., 34 / 34 comp., sw/ret 0/0, 62 MiB | runs: 34 / 34 coll., 34 / 34 comp., sw/ret 0/0, 61 MiB | runs: 34 / 34 coll., 34 / 34 comp., sw/ret 0/0, 61 MiB |
+| T1 | 1.9 | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 58 MiB | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 59 MiB | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 58 MiB |
+| T1 | 3 | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 57 MiB | runs: 112 / 112 coll., 110 / 110 comp., sw/ret 0/0, 73 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 57 MiB |
+| T2 | 1.25 | runs: 41 / 41 coll., 41 / 41 comp., sw/ret 0/0, 62 MiB | runs: 41 / 41 coll., 41 / 41 comp., sw/ret 0/0, 61 MiB | runs: 41 / 41 coll., 41 / 41 comp., sw/ret 0/0, 62 MiB |
+| T2 | 1.5 | runs: 20 / 20 coll., 20 / 20 comp., sw/ret 0/0, 61 MiB | runs: 20 / 20 coll., 20 / 20 comp., sw/ret 0/0, 60 MiB | runs: 20 / 20 coll., 20 / 20 comp., sw/ret 0/0, 61 MiB |
+| T2 | 1.9 | runs: 12 / 12 coll., 12 / 12 comp., sw/ret 0/0, 57 MiB | runs: 11 / 12 coll., 11 / 12 comp., sw/ret 0/0, 58 MiB | runs: 12 / 12 coll., 12 / 12 comp., sw/ret 0/0, 57 MiB |
+| T2 | 3 | runs: 10 / 10 coll., 10 / 10 comp., sw/ret 0/0, 59 MiB | runs: 56 / 54 coll., 54 / 52 comp., sw/ret 0/0, 73 MiB | runs: 10 / 11 coll., 10 / 11 comp., sw/ret 0/0, 59 MiB |
+| T3 | 1.25 | runs: 31 / 31 coll., 31 / 31 comp., sw/ret 0/0, 61 MiB | runs: 31 / 31 coll., 31 / 31 comp., sw/ret 0/0, 62 MiB | runs: 31 / 31 coll., 31 / 31 comp., sw/ret 0/0, 62 MiB |
+| T3 | 1.5 | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 61 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 61 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 60 MiB |
+| T3 | 1.9 | runs: 9 / 9 coll., 9 / 9 comp., sw/ret 0/0, 58 MiB | runs: 9 / 9 coll., 9 / 9 comp., sw/ret 0/0, 58 MiB | runs: 9 / 9 coll., 9 / 9 comp., sw/ret 0/0, 58 MiB |
+| T3 | 3 | runs: 7 / 7 coll., 7 / 7 comp., sw/ret 0/0, 61 MiB | runs: 40 / 40 coll., 38 / 38 comp., sw/ret 0/0, 75 MiB | runs: 7 / 7 coll., 7 / 7 comp., sw/ret 0/0, 61 MiB |
+| T4 | 1.25 | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 60 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 61 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 60 MiB |
+| T4 | 1.5 | runs: 8 / 8 coll., 8 / 8 comp., sw/ret 0/0, 60 MiB | runs: 8 / 8 coll., 8 / 8 comp., sw/ret 0/0, 61 MiB | runs: 8 / 8 coll., 8 / 8 comp., sw/ret 0/0, 60 MiB |
+| T4 | 1.9 | runs: 4 / 4 coll., 4 / 4 comp., sw/ret 0/0, 56 MiB | runs: 4 / 4 coll., 4 / 4 comp., sw/ret 0/0, 57 MiB | runs: 4 / 4 coll., 4 / 4 comp., sw/ret 0/0, 58 MiB |
+| T4 | 3 | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 57 MiB | runs: 24 / 24 coll., 22 / 22 comp., sw/ret 0/0, 73 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 57 MiB |
+| T5 | 1.25 | runs: 12 / 12 coll., 12 / 12 comp., sw/ret 0/0, 59 MiB | runs: 12 / 12 coll., 12 / 12 comp., sw/ret 0/0, 59 MiB | runs: 12 / 12 coll., 12 / 12 comp., sw/ret 0/0, 59 MiB |
+| T5 | 1.5 | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 60 MiB | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 60 MiB | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 60 MiB |
+| T5 | 1.9 | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 59 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 57 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 58 MiB |
+| T5 | 3 | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 57 MiB | runs: 18 / 18 coll., 16 / 16 comp., sw/ret 0/0, 73 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 57 MiB |
+| F | 1.25 | runs: 167 / 167 coll., 167 / 167 comp., sw/ret 0/0, 121 MiB | runs: 167 / 167 coll., 166 / 166 comp., sw/ret 1/0, 120 MiB | runs: 167 / 167 coll., 167 / 167 comp., sw/ret 0/0, 122 MiB |
+| F | 1.5 | runs: 135 / 135 coll., 135 / 135 comp., sw/ret 0/0, 126 MiB | runs: 192 / 192 coll., 190 / 190 comp., sw/ret 1/0, 129 MiB | runs: 135 / 135 coll., 135 / 135 comp., sw/ret 0/0, 126 MiB |
+| F | 1.9 | runs: 124 / 124 coll., 124 / 124 comp., sw/ret 0/0, 122 MiB | runs: 384 / 388 coll., 160 / 166 comp., sw/ret 1/0, 131 MiB | runs: 124 / 124 coll., 124 / 124 comp., sw/ret 0/0, 123 MiB |
+| F | 3 | runs: 123 / 123 coll., 19 / 19 comp., sw/ret 3/3, 153 MiB | runs: 142 / 142 coll., 0 / 0 comp., sw/ret 0/0, 153 MiB | runs: 123 / 123 coll., 49 / 49 comp., sw/ret 0/0, 154 MiB |
+| F1 | 1.25 | runs: 5 / 5 coll., 5 / 5 comp., sw/ret 0/0, 118 MiB | runs: 5 / 5 coll., 5 / 5 comp., sw/ret 0/0, 118 MiB | runs: 5 / 5 coll., 5 / 5 comp., sw/ret 0/0, 118 MiB |
+| F1 | 1.5 | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 118 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 118 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 118 MiB |
+| F1 | 1.9 | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 115 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 112 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 114 MiB |
+| F1 | 3 | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 115 MiB | runs: 6 / 6 coll., 4 / 4 comp., sw/ret 0/0, 129 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 113 MiB |
+
+Of the 44 cells: the outcome `budget`'s in 44; the collections within five of `budget`'s in 44, at
+most its larger run in 43; fewer than main's `auto` in both runs in 21, as many in 21; the peak
+footprint within 10 % of `budget`'s in 44.
+
+**15 workers** (`par@F`; each binary's own image):
+
+| sample | F | new `auto` | main's `auto` | main's `budget` |
+|---|---:|---|---|---|
+| R10 128 | 1.25 | runs: 73 / 73 coll., 71 / 71 comp., sw/ret 1/0, 218 MiB | runs: 74 / 73 coll., 70 / 70 comp., sw/ret 1/0, 218 MiB | runs: 73 / 73 coll., 71 / 71 comp., sw/ret 0/0, 218 MiB |
+| R10 128 | 1.5 | runs: 37 / 37 coll., 35 / 35 comp., sw/ret 1/0, 256 MiB | runs: 37 / 37 coll., 34 / 34 comp., sw/ret 1/0, 255 MiB | runs: 37 / 37 coll., 35 / 35 comp., sw/ret 0/0, 255 MiB |
+| R10 128 | 1.9 | runs: 22 / 22 coll., 19 / 19 comp., sw/ret 1/0, 313 MiB | runs: 24 / 24 coll., 19 / 19 comp., sw/ret 1/0, 316 MiB | runs: 22 / 22 coll., 19 / 19 comp., sw/ret 0/0, 314 MiB |
+| R10 128 | 3 | runs: 13 / 12 coll., 9 / 9 comp., sw/ret 1/0, 471 MiB | runs: 40 / 40 coll., 0 / 0 comp., sw/ret 0/0, 457 MiB | runs: 13 / 13 coll., 9 / 9 comp., sw/ret 0/0, 467 MiB |
+| R10 512 | 1.25 | runs: 25 / 25 coll., 21 / 21 comp., sw/ret 1/0, 717 MiB | runs: 25 / 25 coll., 20 / 20 comp., sw/ret 1/0, 716 MiB | runs: 24 / 24 coll., 20 / 20 comp., sw/ret 0/0, 712 MiB |
+| R10 512 | 1.5 | runs: 15 / 15 coll., 11 / 11 comp., sw/ret 1/0, 866 MiB | runs: 16 / 18 coll., 10 / 10 comp., sw/ret 1/0, 866 MiB | runs: 14 / 14 coll., 10 / 10 comp., sw/ret 0/0, 861 MiB |
+| R10 512 | 1.9 | runs: 11 / 11 coll., 6 / 6 comp., sw/ret 1/0, 1087 MiB | runs: 12 / 12 coll., 6 / 6 comp., sw/ret 1/0, 1087 MiB | runs: 10 / 10 coll., 6 / 6 comp., sw/ret 0/0, 1083 MiB |
+| R10 512 | 3 | runs: 9 / 9 coll., 3 / 3 comp., sw/ret 1/0, 1690 MiB | runs: 15 / 14 coll., 0 / 0 comp., sw/ret 0/0, 1677 MiB | runs: 8 / 8 coll., 3 / 3 comp., sw/ret 0/0, 1696 MiB |
+| R10 1024 | 1.25 | runs: 17 / 17 coll., 12 / 12 comp., sw/ret 1/0, 1425 MiB | runs: 18 / 17 coll., 11 / 11 comp., sw/ret 1/0, 1424 MiB | runs: 16 / 16 coll., 12 / 12 comp., sw/ret 0/0, 1420 MiB |
+| R10 1024 | 1.5 | runs: 12 / 12 coll., 7 / 7 comp., sw/ret 1/0, 1688 MiB | runs: 12 / 13 coll., 6 / 6 comp., sw/ret 1/0, 1688 MiB | runs: 11 / 11 coll., 6 / 6 comp., sw/ret 0/0, 1677 MiB |
+| R10 1024 | 1.9 | runs: 10 / 10 coll., 4 / 4 comp., sw/ret 1/0, 2117 MiB | runs: 11 / 12 coll., 4 / 4 comp., sw/ret 1/0, 2118 MiB | runs: 9 / 9 coll., 4 / 4 comp., sw/ret 0/0, 2107 MiB |
+| R10 1024 | 3 | runs: 9 / 9 coll., 2 / 2 comp., sw/ret 1/0, 2336 MiB | runs: 12 / 12 coll., 0 / 0 comp., sw/ret 0/0, 3302 MiB | runs: 8 / 8 coll., 2 / 2 comp., sw/ret 0/0, 2346 MiB |
+| S | 1.25 | runs: 284 / 284 coll., 284 / 284 comp., sw/ret 0/0, 85 MiB | runs: 284 / 286 coll., 284 / 286 comp., sw/ret 0/0, 86 MiB | runs: 285 / 284 coll., 285 / 284 comp., sw/ret 0/0, 86 MiB |
+| S | 1.5 | runs: 214 / 213 coll., 214 / 213 comp., sw/ret 0/0, 85 MiB | runs: 214 / 214 coll., 214 / 214 comp., sw/ret 0/0, 84 MiB | runs: 214 / 214 coll., 214 / 214 comp., sw/ret 0/0, 85 MiB |
+| S | 1.9 | runs: 180 / 180 coll., 180 / 180 comp., sw/ret 0/0, 85 MiB | runs: 180 / 180 coll., 180 / 180 comp., sw/ret 0/0, 85 MiB | runs: 180 / 179 coll., 180 / 179 comp., sw/ret 0/0, 86 MiB |
+| S | 3 | runs: 178 / 178 coll., 55 / 55 comp., sw/ret 0/0, 111 MiB | runs: 168 / 169 coll., 142 / 143 comp., sw/ret 1/0, 103 MiB | runs: 167 / 177 coll., 141 / 55 comp., sw/ret 0/0, 103 MiB |
+| T1 | 1.25 | runs: 72 / 72 coll., 72 / 72 comp., sw/ret 0/0, 61 MiB | runs: 72 / 72 coll., 72 / 72 comp., sw/ret 0/0, 63 MiB | runs: 72 / 72 coll., 72 / 72 comp., sw/ret 0/0, 63 MiB |
+| T1 | 1.5 | runs: 34 / 34 coll., 34 / 34 comp., sw/ret 0/0, 62 MiB | runs: 34 / 34 coll., 34 / 34 comp., sw/ret 0/0, 62 MiB | runs: 34 / 34 coll., 34 / 34 comp., sw/ret 0/0, 62 MiB |
+| T1 | 1.9 | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 61 MiB | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 59 MiB | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 60 MiB |
+| T1 | 3 | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 59 MiB | runs: 16 / 16 coll., 15 / 15 comp., sw/ret 1/0, 62 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 59 MiB |
+| T2 | 1.25 | runs: 39 / 40 coll., 39 / 40 comp., sw/ret 0/0, 63 MiB | runs: 40 / 40 coll., 40 / 40 comp., sw/ret 0/0, 62 MiB | runs: 40 / 40 coll., 40 / 40 comp., sw/ret 0/0, 64 MiB |
+| T2 | 1.5 | runs: 20 / 20 coll., 20 / 20 comp., sw/ret 0/0, 61 MiB | runs: 20 / 20 coll., 20 / 20 comp., sw/ret 0/0, 61 MiB | runs: 20 / 20 coll., 20 / 20 comp., sw/ret 0/0, 61 MiB |
+| T2 | 1.9 | runs: 11 / 11 coll., 11 / 11 comp., sw/ret 0/0, 59 MiB | runs: 11 / 11 coll., 11 / 11 comp., sw/ret 0/0, 59 MiB | runs: 11 / 11 coll., 11 / 11 comp., sw/ret 0/0, 60 MiB |
+| T2 | 3 | runs: 10 / 10 coll., 9 / 9 comp., sw/ret 0/0, 60 MiB | runs: 8 / 8 coll., 7 / 7 comp., sw/ret 1/0, 73 MiB | runs: 10 / 10 coll., 9 / 9 comp., sw/ret 0/0, 60 MiB |
+| T3 | 1.25 | runs: 32 / 32 coll., 32 / 32 comp., sw/ret 0/0, 64 MiB | runs: 32 / 31 coll., 32 / 31 comp., sw/ret 0/0, 64 MiB | runs: 32 / 32 coll., 32 / 32 comp., sw/ret 0/0, 64 MiB |
+| T3 | 1.5 | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 63 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 63 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw/ret 0/0, 62 MiB |
+| T3 | 1.9 | runs: 9 / 9 coll., 9 / 9 comp., sw/ret 0/0, 60 MiB | runs: 9 / 9 coll., 9 / 9 comp., sw/ret 0/0, 60 MiB | runs: 9 / 9 coll., 9 / 9 comp., sw/ret 0/0, 60 MiB |
+| T3 | 3 | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 65 MiB | runs: 9 / 9 coll., 8 / 8 comp., sw/ret 1/0, 63 MiB | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 67 MiB |
+| T4 | 1.25 | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 61 MiB | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 61 MiB | runs: 18 / 18 coll., 18 / 18 comp., sw/ret 0/0, 61 MiB |
+| T4 | 1.5 | runs: 8 / 8 coll., 8 / 8 comp., sw/ret 0/0, 62 MiB | runs: 8 / 8 coll., 8 / 8 comp., sw/ret 0/0, 62 MiB | runs: 8 / 8 coll., 8 / 8 comp., sw/ret 0/0, 62 MiB |
+| T4 | 1.9 | runs: 4 / 4 coll., 4 / 4 comp., sw/ret 0/0, 58 MiB | runs: 4 / 4 coll., 4 / 4 comp., sw/ret 0/0, 58 MiB | runs: 4 / 4 coll., 4 / 4 comp., sw/ret 0/0, 58 MiB |
+| T4 | 3 | runs: 4 / 3 coll., 4 / 3 comp., sw/ret 0/0, 59 MiB | runs: 4 / 4 coll., 3 / 3 comp., sw/ret 1/0, 62 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 59 MiB |
+| T5 | 1.25 | runs: 13 / 13 coll., 13 / 13 comp., sw/ret 0/0, 61 MiB | runs: 13 / 13 coll., 13 / 13 comp., sw/ret 0/0, 61 MiB | runs: 13 / 13 coll., 13 / 13 comp., sw/ret 0/0, 61 MiB |
+| T5 | 1.5 | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 62 MiB | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 62 MiB | runs: 6 / 6 coll., 6 / 6 comp., sw/ret 0/0, 62 MiB |
+| T5 | 1.9 | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 58 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 59 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw/ret 0/0, 59 MiB |
+| T5 | 3 | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 60 MiB | runs: 3 / 3 coll., 2 / 2 comp., sw/ret 1/0, 64 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 58 MiB |
+| F | 1.25 | runs: 176 / 173 coll., 176 / 173 comp., sw/ret 0/0, 141 MiB | runs: 169 / 178 coll., 168 / 177 comp., sw/ret 1/0, 141 MiB | runs: 175 / 179 coll., 175 / 179 comp., sw/ret 0/0, 142 MiB |
+| F | 1.5 | runs: 112 / 112 coll., 112 / 112 comp., sw/ret 0/0, 148 MiB | runs: 114 / 115 coll., 113 / 114 comp., sw/ret 1/0, 147 MiB | runs: 114 / 110 coll., 114 / 110 comp., sw/ret 0/0, 149 MiB |
+| F | 1.9 | runs: 75 / 76 coll., 75 / 76 comp., sw/ret 0/0, 153 MiB | runs: 75 / 75 coll., 74 / 74 comp., sw/ret 1/0, 152 MiB | runs: 75 / 73 coll., 75 / 73 comp., sw/ret 0/0, 152 MiB |
+| F | 3 | runs: 55 / 54 coll., 44 / 44 comp., sw/ret 1/0, 179 MiB | runs: 341 / 280 coll., 0 / 0 comp., sw/ret 0/0, 162 MiB | runs: 62 / 52 coll., 50 / 41 comp., sw/ret 0/0, 185 MiB |
+| F1 | 1.25 | runs: 5 / 5 coll., 5 / 5 comp., sw/ret 0/0, 120 MiB | runs: 5 / 5 coll., 5 / 5 comp., sw/ret 0/0, 118 MiB | runs: 5 / 5 coll., 5 / 5 comp., sw/ret 0/0, 119 MiB |
+| F1 | 1.5 | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 120 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 117 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw/ret 0/0, 118 MiB |
+| F1 | 1.9 | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 114 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 113 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 115 MiB |
+| F1 | 3 | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 115 MiB | runs: 1 / 1 coll., 0 / 0 comp., sw/ret 1/0, 119 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw/ret 0/0, 115 MiB |
+
+Of the 44 cells: the outcome `budget`'s in 44; the collections within five of `budget`'s in 44, at
+most its larger run in 33; fewer than main's `auto` in both runs in 11, as many in 21; the peak
+footprint within 10 % of `budget`'s in 44.
+
+### The suite under `--heap-limit 48M`
+
+At 15 workers, 21 times, the branch's release binary over its image (WS-P10.1's `series48.sh`): **21
+of 21 runs passed** (10:47 to 10:57), 1 729 passed, 0 failed, 130 skipped each, as main's 21 of 21
+(WS-P10.1). One `gc-log` run of each (the counts its records give; the load switched in each, its
+threshold, twice the image's 1.63 M words, past the copying bound of about 2.9 M):
+
+| run | collections | compactions (requested) | switches / returns in pauses | pages given back in pauses, words |
+|---|---:|---:|---|---:|
+| the reference executor | 181 | 50 (1) | 0 / 0 | 245 243 904 |
+| 15 workers | 181 | 50 (1) | 0 / 0 | 244 039 680 |
+| the reference executor, `MANYTALK_GC_STRESS=10000` | 1 154 | 0 (1) | 0 / 0 | 2 116 141 056 |
+| 15 workers, `MANYTALK_GC_STRESS=10000` | 1 133 | 0 (1) | 0 / 0 | 2 045 272 064 |
+| main's `auto`, the reference executor | 231 | 0 (1) | 0 / 0 | 2 826 240 |
+| main's `budget`, the reference executor | 180 | 50 (1) | 0 / 0 | 242 491 392 |
+
+Every run passed 1 729 tests, 0 failed, 130 skipped.
+
+### E.4's checks under the new `auto` at `--heap-limit 48M`
+
+| check | build | the reference executor | 15 workers |
+|---|---|---|---|
+| the heap verifier after every collection | `heap-verify` | 1 729 passed | 1 729 passed |
+| GC stress, `MANYTALK_GC_STRESS=10000`, both verifiers | `barrier-verify,heap-verify` | 1 729 passed; 1 171 intervals, no store bypassed the site | 1 729 passed; 1 138 intervals, none bypassed |
+| the layout oracle, `MANYTALK_SLIDE_ORACLE=1` (every full and requested collection compacted by the serial slide, the roots visited twice, a third visit and the verifier after each) | `heap-verify` | 1 728 passed, 1 failed | 1 728 passed, 1 failed |
+
+The one failure under the oracle,
+`InspectorPrimitivesTest>>testCollectGarbageCompactingCompactsAndCompactionsReportIt`, fails the
+same on main 559614bd at 48M and at the default ceiling: the oracle's compactions are not counted in
+`RuntimeDiagnostics compactions`, which the test reads. The layout oracle's own check, the
+compaction's heap word for word against `slide_oracle` at 1, 4, 8 and 15 threads, is `mt-heap`'s
+unit tests (169 passed). The build with both verifiers aborts without GC stress, on main as on the
+branch, at the suite's second collection under 48M: its barrier log (1 Mi records) overflows over a
+collection interval that long, which that build treats as a failure.
+
+### After the review's M1 fix (5a1552f1)
+
+The independent review found that a return by an early copy kept the old from-space touched, the
+heap over its ceiling (ADR-034's notes of WS-RC2d); the pause that returns now gives both
+semispaces' pages above the threshold back. The grid's cells whose `gc-log` shows a return were
+read again, untimed, two runs each at both executors, from 5a1552f1's `gc-log` build (36ecc193…,
+image b04dce45…): only F at three times returns.
+
+| F at three times | collections | compactions | switches / returns | peak footprint, MiB |
+|---|---|---|---|---|
+| the reference executor, before (75e5736c) | 123 / 123 | 19 / 19 | 3 / 3, 3 / 3 | 152.9 / 152.2 |
+| the reference executor, after | 123 / 123 | 18 / 19 | 2 / 2, 3 / 3 | 149.0 / 150.1 |
+| 15 workers, before | 55 / 54 | 44 / 44 | 1 / 0, 1 / 0 | 178.6 / 177.7 |
+| 15 workers, after | 60 / 56 | 49 / 45 | 1 / 0, 1 / 0 | 173.1 / 173.2 |
+
 ## Commands
 
 ```

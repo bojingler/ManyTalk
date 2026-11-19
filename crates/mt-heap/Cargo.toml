@@ -52,11 +52,6 @@ copier-oracle = []
 # the roots' whole records, and the layout oracle (`mt_heap::slide_oracle`), a serial sliding
 # compaction with the roots' three visits. The unit tests compile all of it without the feature.
 heap-verify = []
-# A measuring build (ADR-034 B.3; slice WS-RC2; never shipped): `Compaction::Budget`, `--gc-compact
-# budget`, whose threshold's bound is C′ from the start and whose method is B.2's test, for E.1's
-# tight grid; the owner decides on its readings whether `auto` takes its meaning. The default build
-# compiles none of it.
-compact-budget = []
 # A measuring build (ADR-034 E.2's `compact` row; slice WS-P10.1; never shipped): the sliding
 # compaction's region size (`compact::REGION_WORDS`, A.3's 2 048 words) taken from
 # `MANYTALK_COMPACT_REGION_WORDS` at compile time, a power of two from 512 to 8 192, 2 048 when

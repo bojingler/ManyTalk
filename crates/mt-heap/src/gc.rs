@@ -324,11 +324,14 @@ pub struct GcStats {
     /// The threads that did any of the last compaction's work, the leader included (B.4's
     /// `lastThreads`).
     pub last_compaction_threads: u32,
-    /// The switches of `auto` so far (ADR-034 B.2, B.4's `switches`): the collections after which
-    /// the threshold's bound rose to C′ because the live words and the request that led the round
-    /// did not fit under the copying bound.
+    /// The switches of `auto` so far (ADR-034 B.2, B.4's `switches`; since the administrator's
+    /// decision D116 a change of its pages, not of its bound): the collections whose pause placed
+    /// E's threshold, or the live words and the request that led the round, past the copying
+    /// bound, so that the idle semispace was given back and the side tables kept (C.5); a load
+    /// whose threshold lies past it counts one.
     pub compaction_switches: u64,
-    /// `auto`'s returns to the copying bound so far (B.2).
+    /// `auto`'s returns so far (B.2): the copies that placed E's threshold within the copying
+    /// bound again, ADR-032's pages from them on.
     pub compaction_returns: u64,
     /// The words of the side tables' pages touched and held now (ADR-034 A.3, C.5; B.4's
     /// `sideTableWords`): their share of the highest carved range a compaction covered since they
@@ -636,9 +639,11 @@ pub(crate) struct RuleState {
     given: [Option<(usize, usize)>; 2],
     /// The work the last collection planned, for its leader to post.
     pending: Option<Task>,
-    /// ADR-034 B.2 (slice WS-RC2): whether `auto` has switched — the threshold's bound C′ since a
-    /// collection whose live words and request did not fit under the copying bound, until a full
-    /// collection copies with E's threshold within it (the return).
+    /// ADR-034 B.2, C.5 (slices WS-RC2, WS-RC2d): whether `auto` has switched — its pages a
+    /// compacting heap's (the idle semispace given back, the side tables kept) since a pause that
+    /// placed E's threshold, or the live words and the leading request, past the copying bound,
+    /// until a full collection copies with E's threshold within it (the return). The threshold's
+    /// bound is C′ either way since D116.
     switched: bool,
     /// The heap words whose share of the side tables is touched (ADR-034 A.3, C.5): the highest
     /// carved range a compaction covered or the work between rounds touched ahead since the
@@ -780,6 +785,20 @@ thread_local! {
     static GIVE_BACK_MIN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// B.2's test fails once at the next collection this thread leads (the tests).
+    static COPY_UNFIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Has B.2's test fail once, at the next full or requested collection this thread leads (the test
+/// of a compaction that leaves the heap copying, a state no other test reaches since the review of
+/// WS-RC2d's M1: ADR-034's notes of the slice).
+#[cfg(test)]
+pub(crate) fn copy_unfit_once_here() {
+    COPY_UNFIT.with(|f| f.set(true));
+}
+
 /// Sets the least lowering of the threshold's high-water mark at which the compacting
 /// collections this thread leads give pages back (ADR-034 C.5; the tests), or E.3's 64 MiB.
 #[cfg(test)]
@@ -831,7 +850,7 @@ pub(crate) struct Placed {
     pub(crate) bound: usize,
     /// `auto` switched in this pause (B.2).
     pub(crate) switched: bool,
-    /// `auto` returned to the copying bound in this pause (B.2).
+    /// `auto` returned in this pause (B.2): its threshold within the copying bound after a copy.
     pub(crate) returned: bool,
     /// The side tables are to be given back, once the caller holds no lock of theirs (C.5, B.4).
     pub(crate) drop_side: bool,
@@ -934,13 +953,14 @@ impl SharedHeap {
         self.rule.bound.store(bound, Ordering::Release);
     }
 
-    /// The threshold's bound while the heap copies (ADR-034 B.1, B.2; slice WS-RC2), after a
-    /// collection that left `tails` words of chunk tails above its live words: under a ceiling C
-    /// and `auto`, `always` or `budget` **the copying bound**, C/2 less those tails, the workers'
-    /// TLAB tails (a mutator chunk a worker) and half the next copy's tails
-    /// ([`copy_tails`](Self::copy_tails)), so that a heap whose threshold stays within it passes
-    /// B.2's test (the re-check's N4); under `never` C/2, as before (ADR-032 E.8); the fixed heap,
-    /// or the reservation without either.
+    /// The copying bound (ADR-034 B.1, B.2; slices WS-RC2, WS-RC2d), after a collection that left
+    /// `tails` words of chunk tails above its live words: under a ceiling C and `auto` or `always`,
+    /// C/2 less those tails, the workers' TLAB tails (a mutator chunk a worker) and half the next
+    /// copy's tails ([`copy_tails`](Self::copy_tails)), so that a heap whose threshold stays within
+    /// it passes B.2's test (the re-check's N4) — since D116 the line between `auto`'s pages, a
+    /// copying heap's and a compacting heap's (B.2's switch and return), and the bound of a round
+    /// whose side tables were refused (C.4); under `never` C/2, the threshold's bound, as before
+    /// (ADR-032 E.8); the fixed heap, or the reservation without either.
     pub(crate) fn copying_bound(&self, tails: usize, live: usize) -> usize {
         self.config.copying_bound_words(
             tails,
@@ -971,15 +991,15 @@ impl SharedHeap {
             .max(self.copy_tails())
     }
 
-    /// The threshold's bound while the heap compacts (ADR-034 B.1, C.1): C′ under a ceiling
-    /// ([`crate::compact::compacting_bound_words`]); the fixed heap, which a compaction holds as
-    /// a copy does (C.3), or the reservation without either.
+    /// C′ (ADR-034 B.1, C.1), the threshold's bound under `auto` (since D116) and `always`: the
+    /// ceiling less its side tables ([`crate::compact::compacting_bound_words`]); the fixed heap,
+    /// which a compaction holds as a copy does (C.3), or the reservation without either.
     pub(crate) fn compacting_bound(&self) -> usize {
         self.config.compacting_bound_words()
     }
 
-    /// Whether B.2's test chooses the method of this heap's full collections: `auto` or `budget`
-    /// under a ceiling and not a fixed heap (B.2: under `--heap-fixed` `auto` copies, its out of
+    /// Whether B.2's test chooses the method of this heap's full collections: `auto` under a
+    /// ceiling and not a fixed heap (B.2: under `--heap-fixed` `auto` copies, its out of
     /// memory at SIZE being the hold's meaning; without a ceiling the reservation bounds both
     /// methods alike, so `auto` never compacts).
     fn tests_the_copy(&self) -> bool {
@@ -992,7 +1012,7 @@ impl SharedHeap {
     /// B.2, B.4), decided by its leader at its start, the world stopped, before anything moves: an
     /// image's save and the count-up's scratch heap copy (A.8); a requested compaction compacts but
     /// under `never`; a full or requested collection compacts under `always`, copies under `never`,
-    /// and under `auto` and `budget` copies where B.2's test passes
+    /// and under `auto` copies where B.2's test passes
     /// ([`copy_fits`](Self::copy_fits)).
     pub(crate) fn method_for(&self, cause: Cause, threads: usize) -> Method {
         match cause {
@@ -1021,6 +1041,10 @@ impl SharedHeap {
         let Some(ceiling) = self.config.ceiling_words else {
             return true;
         };
+        #[cfg(test)]
+        if COPY_UNFIT.with(|f| f.replace(false)) {
+            return false;
+        }
         let mut state = lock(&self.rule.state);
         self.fold_done(&mut state);
         let a = self.active.load(Ordering::Acquire);
@@ -1126,29 +1150,35 @@ impl SharedHeap {
     /// leaves the round's work between rounds for the leader to post
     /// ([`SharedHeap::post_pages`]).
     ///
-    /// **The bound and the method the heap is in** (ADR-034 B.1, B.2, C.2; slice WS-RC2): `never`
-    /// C/2; `always` and `budget` C′; `auto` the copying bound
-    /// ([`copying_bound`](Self::copying_bound)) until **the switch** — where the live words and
-    /// `request`, the words of the request that led the round (0 for a requested collection), do
-    /// not fit under the copying bound but fit under C′, the bound becomes C′ — and C′ after it
-    /// until **the return**: a collection that copied, B.2's test passed, with E's threshold and
-    /// the round's request within the copying bound (the review's M2), after which the idle
-    /// semispace is touched ahead again. Where the request fits under neither, the heap stays as
-    /// it is and the request is out of memory. After a refusal of the side tables the round keeps
-    /// the copying bound and makes no switch (C.4, the integrator's ruling on the review's m1). ĉ
-    /// is the method's the bound belongs to (C.2).
+    /// **The bound** (ADR-034 B.1, B.3; the administrator's decision D116, slice WS-RC2d): `never`
+    /// C/2; `auto` and `always` C′ from the start, so that E's rule places the threshold of a heap
+    /// whose live words lie between C/4 and C/2 at its floor of twice them, past C/2, where the
+    /// copying bound squeezed its budget before D116. After a refusal of the side tables the round
+    /// keeps the copying bound ([`copying_bound`](Self::copying_bound)) and makes no switch (C.4,
+    /// the integrator's ruling on the review's m1).
+    ///
+    /// **The method the heap is in, `auto`'s switch and return** (B.2, C.2, C.5): the copying bound
+    /// bounds no threshold of `auto`'s any more, it divides its pages. **The switch**: the pause
+    /// that places E's threshold past the copying bound, or whose live words and `request`, the
+    /// words of the request that led the round (0 for a requested collection), pass it and fit
+    /// under C′; from it the heap compacts, its pages a compacting heap's. **The return**: a
+    /// collection that copied, B.2's test passed, with E's threshold and the round's request within
+    /// the copying bound (the review's M2), after which the idle semispace is touched ahead again.
+    /// A request past C′ is out of memory, the heap staying as it is. ĉ is the compaction's while
+    /// the heap compacts — under `always`, and under `auto` from the pause after a switch by the
+    /// threshold, from the pause itself after one by the request — and the copy's otherwise (C.2).
     ///
     /// **Pages** (C.5): while the heap copies, ADR-032's work between rounds
     /// ([`plan_pages`](Self::plan_pages)); while it compacts, its idle semispace given back in
-    /// every pause (the switch's, a copy's that leaves the bound at C′; the review's M1), no touch
-    /// ahead of it, E.3's give-back after a shrink — and since D113, while `auto` has switched the
-    /// heap, in every pause whose threshold lies within the copying bound — applied inside the
-    /// pause to both semispaces above the new threshold and its tails, and the side tables touched
-    /// ahead between rounds as the threshold grows; the side tables held while the heap compacts
-    /// alone, given back by the caller (`drop_side`) after any collection that leaves it at the
-    /// copying bound (the review's M4); after a requested compaction the active semispace's pages
-    /// above the threshold and its tails given back in the pause and the side tables after it
-    /// (B.4), nothing planned.
+    /// every pause (the switch's, a copy's while it compacts; the review's M1), no touch ahead of
+    /// it, E.3's give-back after a shrink — and since D113, while `auto` has switched the heap, in
+    /// every pause whose threshold lies within the copying bound — applied inside the pause to
+    /// both semispaces above the new threshold and its tails, and the side tables touched ahead
+    /// between rounds as the threshold grows; the side tables held while the heap compacts alone,
+    /// given back by the caller (`drop_side`) after any collection that leaves it copying (the
+    /// review's M4); after a requested compaction the active semispace's pages above the
+    /// threshold and its tails given back in the pause and the side tables after it (B.4),
+    /// nothing planned.
     ///
     /// **The nursery knob** (measuring builds `gc-log` and `gc-census`; ADR-033 D.2, A.8; slice
     /// WS-Z1; `crate::nursery`): with `MANYTALK_GC_NURSERY` set, B is B_Y = max(N_Y, U) whatever
@@ -1194,23 +1224,22 @@ impl SharedHeap {
         // C.4 (the integrator's ruling on the review's m1): after a refusal of the side tables the
         // round keeps the copying bound and makes no switch.
         let refused = std::mem::take(&mut state.refused);
-        // B.2's switch, in this pause: the live words and the request past the copying bound,
-        // within C′ (`auto` alone: `budget` and `always` are at C′ from the start).
-        let needed = r.live.saturating_add(r.request);
-        let switched_now = setting == Compaction::Auto
-            && !refused
-            && self.tests_the_copy()
-            && !state.switched
-            && needed > copying
-            && needed <= compacting;
-        if switched_now {
-            state.switched = true;
-        }
-        let compacting_mode = !refused && (setting.bound_is_compacting() || state.switched);
-        let (bound, mode) = if compacting_mode {
-            (compacting, Method::Compact)
+        // B.1, B.3 (D116): C′ from the start under `auto` and `always`, `never`'s C/2.
+        let bound = if refused || !setting.bound_is_compacting() {
+            copying
         } else {
-            (copying, Method::Copy)
+            compacting
+        };
+        // B.2's switch by the request, in this pause: the live words and the request that led the
+        // round past the copying bound, within C′ (`auto` alone: `always` compacts from the start).
+        let auto = !refused && self.tests_the_copy();
+        let needed = r.live.saturating_add(r.request);
+        let by_request = auto && !state.switched && needed > copying && needed <= compacting;
+        // C.2: ĉ the compaction's while the heap compacts.
+        let mode = if !refused && (setting == Compaction::Always || state.switched || by_request) {
+            Method::Compact
+        } else {
+            Method::Copy
         };
         let decision = match self.config.fixed_words {
             Some(fixed) => Decision {
@@ -1232,10 +1261,16 @@ impl SharedHeap {
             None => decision,
         };
         let capacity = r.live.saturating_add(decision.budget);
+        // B.2's switch (D116): the pause that places E's threshold past the copying bound, or the
+        // request's.
+        let switched_now = auto && !state.switched && (by_request || capacity > copying);
+        if switched_now {
+            state.switched = true;
+        }
         // B.2's return: a collection that copied, its test passed, with E's threshold within the
-        // copying bound (E's shrink brings it there, D94) — and the round's request with the live
-        // words, so that the round ends with room for it (the review's M2) —; the rule's ĉ is
-        // the copy's from here.
+        // copying bound (E's shrink brings it there, D94, or the live words' fall alone) — and the
+        // round's request with the live words, so that the round ends with room for it (the
+        // review's M2) —; the rule's ĉ is the copy's from here.
         let returned = state.switched
             && !switched_now
             && r.method == Method::Copy
@@ -1244,25 +1279,43 @@ impl SharedHeap {
         if returned {
             state.switched = false;
         }
-        let compacting_mode = !refused && (setting.bound_is_compacting() || state.switched);
-        let bound = if compacting_mode { compacting } else { copying };
+        let compacting_mode = !refused && (setting == Compaction::Always || state.switched);
         let max = self.config.max_words;
         let index = capacity.saturating_add(tails).min(max);
         let keep = index.saturating_add(self.copy_tails()).min(max);
         // C.5 (the review's M1): while the heap compacts, its idle semispace holds no touched page
-        // — given back inside the pause of the switch, of a copy that leaves the bound at C′ (its
-        // from-space: B.2's test passed while switched, `budget`'s copies, a save's under
-        // `always`), so that the bound C′ and its side tables stay within the ceiling.
+        // — given back inside the pause of the switch and of every copy while it compacts (its
+        // from-space: B.2's test passed while switched, a save's under `always`), so that a
+        // threshold up to C′ and its side tables stay within the ceiling.
         // And in a round whose side tables were refused (C.4; the re-check's m5): its copy's
         // from-space, the old active semispace, touched up to C′ when the heap was switched, is
         // given back in the same pause, the copy past the ceiling for that pause alone.
         if compacting_mode || refused {
             self.give_back_now(&mut state, idle, 0);
         }
+        // B.2's return, C.5 (the review of WS-RC2d's M1): the pause that returns gives both
+        // semispaces' pages above the threshold and its tails back, as D113's give-back does while
+        // the heap compacts. A return by an early copy — a requested collection, or the first
+        // full one after the live words dropped, its test passing on a small carved range — leaves
+        // the old active semispace, carved up to a threshold past the copying bound, as the idle
+        // one; ADR-032's pages would keep it touched above the new threshold (E.3 gives back only
+        // after a shrink), the heap over its ceiling and every later full collection failing
+        // B.2's test. Above the threshold and its tails both semispaces lie above their bump
+        // pointers: the idle one's is 0, the active one's the copy's top, within the threshold's
+        // index; the round's leading request keeps its words (the review's n8).
+        if returned {
+            self.give_back_now(
+                &mut state,
+                active,
+                keep.max(r.top.saturating_add(r.request)),
+            );
+            self.give_back_now(&mut state, idle, keep);
+            state.hwm = index;
+        }
         // The side tables are held while the heap compacts alone (C.5; the review's M4): given
         // back on the return, after a requested compaction, and after any collection that leaves
-        // the heap at the copying bound — a compaction B.2's test chose with no switch, a round
-        // whose tables were refused.
+        // the heap copying — a compaction B.2's test chose with no switch, a round whose tables
+        // were refused.
         let mut drop_side = !compacting_mode && (r.side.is_some() || state.side_touched > 0);
         if r.cause == Cause::Compacting && r.method == Method::Compact {
             // B.4: the active semispace's pages above the threshold and its tails given back in
@@ -1273,8 +1326,8 @@ impl SharedHeap {
         } else if refused {
             state.hwm = state.hwm.max(index);
         } else if compacting_mode {
-            // D113: `auto`'s switched heap alone, the one that returns; `always` and `budget`
-            // hold C′ from the start and never return.
+            // D113: `auto`'s switched heap alone, the one that returns; `always` compacts from
+            // the start and never returns.
             let within = state.switched && capacity <= copying;
             self.plan_compacting_pages(
                 &mut state,
@@ -1698,8 +1751,8 @@ impl SharedHeap {
                 return;
             }
             // C.4: the side tables refused. Under `always` the copy where it fits; under `auto`
-            // and `budget` the copy within its reservation, the bound back at the copying bound
-            // (out of memory past it, as before the compaction).
+            // the copy within its reservation, the round's bound the copying bound (out of memory
+            // past it, as before the compaction).
             self.side_tables_refused();
         }
         // A copy in a compaction's place (its side tables refused, C.4) keeps one thread where

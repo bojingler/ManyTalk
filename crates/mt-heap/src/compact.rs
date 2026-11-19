@@ -183,32 +183,29 @@ pub enum Compaction {
     /// `RuntimeDiagnostics collectGarbageCompacting` copies too (B.4).
     Never,
     /// Those whose copy fails B.2's test, at each full collection's start in touched pages (the
-    /// default since slice WS-RC2): the threshold's bound the copying bound while the heap copies,
-    /// C′ from a switch until a full collection copies with E's threshold within the copying bound
-    /// (B.2). A heap without a ceiling, or held by `--heap-fixed`, always copies.
+    /// default since slice WS-RC2), under the threshold's bound C′ from the start (B.3: the
+    /// administrator's decision D116; slice WS-RC2d, where `auto` took the meaning of the retired
+    /// measuring setting `budget`). Its pages follow the copying bound (B.2, C.5): while E's
+    /// threshold lies within it the heap copies and keeps ADR-032's pages; from the pause that
+    /// places the threshold past it (the switch) until a copy places it within again (the return)
+    /// the idle semispace is given back and the side tables kept. A heap without a ceiling, or held
+    /// by `--heap-fixed`, always copies.
     #[default]
     Auto,
     /// Every full collection, requested ones included; an image's save and the count-up's scratch
     /// heap copy (A.8), and where the side tables are refused the collection copies where B.2's
-    /// test passes (C.4). The bound C′.
+    /// test passes (C.4). The bound C′, the pages a compacting heap's from the start.
     Always,
-    /// Those whose copy fails B.2's test, under the bound C′ from the start (B.3: fewer and longer
-    /// pauses where `auto` collects more often below C/2, decided on E.1's tight grid). The
-    /// measuring build `compact-budget` alone (never shipped).
-    #[cfg(feature = "compact-budget")]
-    Budget,
 }
 
 impl Compaction {
-    /// The setting a word names (`never`, `auto`, `always`, and `budget` in the measuring build
-    /// `compact-budget`), as `--gc-compact` and `MANYTALK_GC_COMPACT` spell it.
+    /// The setting a word names (`never`, `auto`, `always`), as `--gc-compact` and
+    /// `MANYTALK_GC_COMPACT` spell it.
     pub fn parse(word: &str) -> Option<Compaction> {
         match word.trim() {
             "never" => Some(Compaction::Never),
             "auto" => Some(Compaction::Auto),
             "always" => Some(Compaction::Always),
-            #[cfg(feature = "compact-budget")]
-            "budget" => Some(Compaction::Budget),
             _ => None,
         }
     }
@@ -219,29 +216,21 @@ impl Compaction {
             Compaction::Never => "never",
             Compaction::Auto => "auto",
             Compaction::Always => "always",
-            #[cfg(feature = "compact-budget")]
-            Compaction::Budget => "budget",
         }
     }
 
-    /// Whether the threshold's bound is C′ from the start (`always`, `budget`; B.1's table).
+    /// Whether the threshold's bound is C′ from the start (`auto` since D116, `always`; B.1's
+    /// table), not `never`'s C/2.
     pub(crate) fn bound_is_compacting(self) -> bool {
         match self {
-            Compaction::Never | Compaction::Auto => false,
-            Compaction::Always => true,
-            #[cfg(feature = "compact-budget")]
-            Compaction::Budget => true,
+            Compaction::Never => false,
+            Compaction::Auto | Compaction::Always => true,
         }
     }
 
-    /// Whether B.2's test chooses the method at each full collection's start (`auto`, `budget`).
+    /// Whether B.2's test chooses the method at each full collection's start (`auto`).
     pub(crate) fn tests_the_copy(self) -> bool {
-        match self {
-            Compaction::Never | Compaction::Always => false,
-            Compaction::Auto => true,
-            #[cfg(feature = "compact-budget")]
-            Compaction::Budget => true,
-        }
+        self == Compaction::Auto
     }
 }
 
@@ -2312,9 +2301,9 @@ impl SharedHeap {
     }
 
     /// Gives the side tables' pages back (ADR-034 C.5: on `auto`'s return to the copy and after
-    /// any collection that leaves the heap at the copying bound; B.4: after a requested
-    /// compaction) and answers the words given back and the nanoseconds it took, for the pause's
-    /// note (`gc-log`'s `given_back_words`, the stop's pause). Inside a collection's pause, the
+    /// any collection that leaves the heap copying; B.4: after a requested compaction) and answers
+    /// the words given back and the nanoseconds it took, for the pause's note (`gc-log`'s
+    /// `given_back_words`, the stop's pause). Inside a collection's pause, the
     /// work between rounds cancelled and joined, so that no step holds them; the caller holds no
     /// lock of theirs.
     ///

@@ -715,7 +715,9 @@ force — half the ceiling under `--gc-compact never`; under `auto`, the default
 as ADR-034 B.2's test counts them, an open label's chunk among them) while the heap copies, and C′
 (the ceiling × 16 384 ÷ 16 744) from a switch to its return; C′ under
 `always` —, and ĉ is read per method, the median of the last three of each, the rule taking the one
-of the method the heap is in (the other's while that one has none); κ is both's.
+of the method the heap is in (the other's while that one has none); κ is both's. *Amended
+2026-11-19 (the administrator's decision D116; ADR-034 B.3; slice WS-RC2d):* under `auto` the bound
+is C′ from the start; the copying bound divides its pages and the method it is in (ADR-034 B.2).
 
 **E.3 Shrinking and hysteresis.** A larger budget is taken at once. A smaller one only after four
 full intervals in a row read below 1 % in pauses with no growth among them, and then by at most
@@ -870,6 +872,11 @@ other workers are released (`reserve_after_collecting`), so that their TLAB refi
 the room first; out of memory falls where C.3 counts it, the bound less the live words, whatever
 the workers do once released. Before, the request was carved after the release and could be out
 of memory, `ResourceExhausted` under a lease, though it fitted: a bug, fixed under every setting.
+*Amended 2026-11-19 (the administrator's decision D116; ADR-034 B.2, B.3; slice WS-RC2d):* under
+`auto` the threshold's bound is C′ from the start, so a live set past about a quarter of the
+ceiling compacts at E.2's floor of twice its words where it copied with a squeezed budget, and a
+ceiling below about four times the image loads already switched (its threshold past the copying
+bound).
 
 **E.9 The address space** (a load-bearing layout constant; the amendments below).
 

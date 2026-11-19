@@ -119,7 +119,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--heap-fixed SIZE` | a size below `2048G` | — | — | all four | measure, test | The heap held at SIZE instead; not with `--heap-limit` | ADR-032 E.8; [ADR-031 J.2](adr/ADR-031-collector-evidence.md) |
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
-| `--gc-compact WHEN` | `auto`, `never` or `always` (`budget` in the build `compact-budget`) | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it | [ADR-034 B.1](adr/ADR-034-sliding-compaction.md) |
+| `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, committed at once | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
 
 ### Executors, seeds and the clock
@@ -164,8 +164,10 @@ administrator's decisions D92 and D94) is the heap's **ceiling**, its memory ove
 any size the address space allows below `4096G`, above or below the default: a quarter of physical
 memory (`mt_platform::physical_memory`, a cgroup's or a Job Object's limit where lower; 4 GiB where
 nothing answers; 32 GiB on the release machine). Each semispace reserves the ceiling
-(`HeapConfig::ceiling_words`), the collection threshold's bound is half of it, and the heap rule
-(E.2) adapts the threshold below it, keeping pauses near 2.5 % of the time. A ceiling below what the
+(`HeapConfig::ceiling_words`), the collection threshold's bound is the ceiling less the
+compaction's side tables, about 0.98 of it, under `--gc-compact auto` and `always` and half of it
+under `never` (ADR-034 B.1, B.3, C.1), and the heap rule (E.2) adapts the threshold below it,
+keeping pauses near 2.5 % of the time. A ceiling below what the
 image needs is a usage error, exit status 2, naming what it needs — under `--gc-compact never` twice
 the image, under `auto` and `always` the image and its side tables, about 1.02 times it (ADR-034
 C.3) —, and so is a ceiling the system refuses to reserve; a refused default ceiling is halved, down
@@ -246,8 +248,8 @@ There the start counts nothing up, unless `--gc-compact always` (below).
 
 ### Compaction
 
-**`--gc-compact WHEN`** ([ADR-034 B.1](adr/ADR-034-sliding-compaction.md); slices WS-RC1, WS-RC2)
-says which full collections compact the heap in place instead of copying it
+**`--gc-compact WHEN`** ([ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); slices WS-RC1,
+WS-RC2, WS-RC2d) says which full collections compact the heap in place instead of copying it
 (`HeapConfig::compaction`; `mt_heap::compact`). Without it `MANYTALK_GC_COMPACT=WHEN`, then
 `auto`; another word is a usage error, exit status 2.
 
@@ -255,23 +257,26 @@ says which full collections compact the heap in place instead of copying it
   collection's start compact. Under a ceiling the active semispace's touched pages, the larger of
   the idle one's and the carved words with a copy chunk's tail for each copying thread and each
   label, and the side tables' touched pages must fit under the ceiling, else the collection
-  compacts. The threshold's bound is the copying bound while the heap copies — half the ceiling
-  less the last copy's tails, a TLAB tail a worker and half the next copy's tails as the test counts
-  them, a lane chunk a copying thread and a copy chunk an open label: a few MiB below half
-  (`HeapConfig::copying_bound_words`) — and C′ after the collection whose live words and leading
-  request pass it, the **switch**, until a full collection copies with E's threshold and its round's
-  request within the copying bound again, the **return**. While the heap compacts, its idle
-  semispace is given back in every pause that leaves the bound at C′ (the switch's, a copy's while
-  switched), and its side tables are held only then, given back on the return and after any
-  collection that leaves the heap at the copying bound (B.2; C′ = the ceiling × 16 384 ÷ 16 744,
-  about 0.978 of it: the threshold and its side tables, `HeapConfig::compacting_bound_words`). So
-  `--heap-limit` holds a live set up to about 0.98 of itself, the rule reading ĉ per method (C.2),
-  no touch ahead of the idle semispace while the heap compacts, and E.3's give-back after a shrink —
-  since the administrator's decision D113 also, while `auto` has switched the heap, in every pause
+  compacts. The threshold's bound is C′ from the start (the administrator's decision D116; C′ =
+  the ceiling × 16 384 ÷ 16 744, about 0.978 of it: the threshold and its side tables,
+  `HeapConfig::compacting_bound_words`), so that `--heap-limit` holds a live set up to about 0.98
+  of itself and a heap whose live words pass about a quarter of the ceiling compacts at the heap
+  rule's floor of twice them instead of collecting more often. The **copying bound** — half the
+  ceiling less the last copy's tails, a TLAB tail a worker and half the next copy's tails as the
+  test counts them, a lane chunk a copying thread and a copy chunk an open label: a few MiB below
+  half (`HeapConfig::copying_bound_words`) — divides the heap's pages: the pause that places the
+  rule's threshold, or the live words and the leading request, past it is the **switch**, and a
+  full collection that copies with the threshold and its round's request within it again is the
+  **return**. While the threshold lies within it the heap copies with ADR-032's pages, as before;
+  from the switch to the return the idle semispace is given back in every pause and not touched
+  ahead, and the side tables are held, given back on the return and after any collection that
+  leaves the heap copying (B.2, C.5). The rule reads ĉ per method (C.2); E.3's give-back after a
+  shrink — since the administrator's decision D113 also, while the heap is switched, in every pause
   whose threshold lies within the copying bound, so that it returns after its live words drop —
-  applied inside the pause to both semispaces (C.5). A heap under `--heap-fixed` or without a
+  runs inside the pause over both semispaces (C.5). A heap under `--heap-fixed` or without a
   ceiling never compacts by the test, and a `--heap-limit` between about 1.02 times the image and
-  twice it loads already switched.
+  about four times it loads already switched (its first threshold, twice the image, past the
+  copying bound).
 - **`never`**: every collection copies under half the ceiling as above; a ceiling below twice the
   image is refused (under the other settings, below the image and its side tables).
 - **`always`**: every full and requested collection compacts under C′ — `--heap-fixed SIZE` under
@@ -285,9 +290,9 @@ there. An image's save and the count-up's scratch heap still copy. Where the sid
 the reservation, made at the first compaction, touched ahead between rounds as the threshold
 grows) are refused, the collection copies within its reservation under every setting, the round's
 bound the copying bound with no switch in its pause (a request that led it past the copying bound
-is out of memory), and the next full collection asks for them again. The measuring build
-`compact-budget` adds `budget` ([section 5](#5-measuring-and-test-builds)); the shipped binary
-refuses the word, naming the feature. `RuntimeDiagnostics collectGarbageCompacting` compacts on
+is out of memory), and the next full collection asks for them again. The measuring setting
+`budget`, C′ from the start, was retired when `auto` took its meaning (B.3, D116; slice WS-RC2d):
+the word is a usage error like any other. `RuntimeDiagnostics collectGarbageCompacting` compacts on
 request under every setting but `never` and gives the idle semispace's pages, the active one's
 above the threshold and the side tables' back; `RuntimeDiagnostics compactions` reports
 `{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords. densePrefixWords.
@@ -500,7 +505,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_IMAGE` | `--image` | `run`, `test`, `serve` | A value naming no file is an error (exit 1); empty is unset | ADR-021 G.1 |
 | `MANYTALK_GC_THREADS` | `--gc-threads` | all four sessions | Reported on standard error and ignored | ADR-032 D.4 |
 | `MANYTALK_GC_PLACEMENT` | `--gc-placement` | all four sessions | Reported and ignored | ADR-032 D.3 |
-| `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored | ADR-034 B.1 |
+| `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored (`budget` too since slice WS-RC2d) | ADR-034 B.1, B.3 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Ignored unless a whole number | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
@@ -574,7 +579,6 @@ and what it measures). The default build compiles none of them.
 | `level0-bound` | measuring | `MANYTALK_LEVEL0_BOUND`, `MANYTALK_LEVEL0_BOUND_TIMING` | ADR-029 A.2 to A.4, A.7 |
 | `gc-log` | measuring | `MANYTALK_GC_LOG`, `MANYTALK_GC_NURSERY` | ADR-031 I.1, J.1; ADR-033 D.2 |
 | `gc-census` | measuring | `MANYTALK_GC_CENSUS`, `MANYTALK_GC_NURSERY` | ADR-031 I.2, J.3 |
-| `compact-budget` | measuring | `--gc-compact budget` and `MANYTALK_GC_COMPACT=budget`: the threshold's bound C′ from the start and B.2's test as the method, for E.1's tight grid beside `auto` | ADR-034 B.3 |
 | `compact-regions` | measuring | The region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time | ADR-034 E.2 |
 | `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |
