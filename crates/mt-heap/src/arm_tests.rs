@@ -320,8 +320,10 @@ fn under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_rea
     assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
     let live = roots.len() * 102;
     let c_prime = crate::compact::compacting_bound_words(ceiling);
+    // At C′, and the tails of the copy that placed the bound, if a copy did (WS-RC2's notes).
+    let tails = 2 * crate::space::copy_chunk_words_for(ceiling);
     assert!(
-        live > ceiling / 2 && live <= c_prime,
+        live > ceiling / 2 && live <= c_prime + tails,
         "{live} words live, C/2 {}, C′ {c_prime}",
         ceiling / 2
     );
