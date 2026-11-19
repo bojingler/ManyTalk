@@ -65,9 +65,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   first; the image `build/<name>.mtimage`, written atomically (every build's, the kernel's
   included); the kernel booted alone (`Smalltalk bootstrapExcept:`) and the application's methods,
   facilities and class-side `initialize` loaded after it in ordinary processes, its class sides
-  then sealed; under `serve --project` the browser's write-back confined to the application's
-  packages, every change of the kernel's code refused before effect (reason `kernel`); the example
-  project `examples/shapes`.
+  then sealed; an application's extension adding only selectors its kernel class does not
+  understand, and none of its classes or `#globals` naming a kernel global; under `serve
+  --project` the browser's write-back confined to the application's packages, every change of the
+  kernel's code refused before effect (reason `kernel`); the example project `examples/shapes`.
 
 ### Changed
 

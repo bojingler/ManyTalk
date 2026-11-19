@@ -1242,3 +1242,42 @@ B.7; the administrator's decision D119, questions 3 to 5).
 - A project's build time: the example's load step takes 0.06 s and its whole build 2.5 s under a
   debug build on the release machine (indicative, not a measurement); a large application's is
   still to be read (ADR-035's "What the record does not settle").
+
+**After the review** (the independent review of the slice and the integrator's rulings,
+2026-11-19).
+
+- **M1, no kernel global rebound.** `plan_roots` refuses an application's class or `#globals`
+  entry naming a global the kernel binds — a class of the kernel or one of its `#globals`
+  (`Transcript`, `Processor`) —, naming both; before, a `#globals` entry replaced the kernel's
+  binding and a class named `Transcript` reached the boot. Under a project the session refuses a
+  new class named like a bound global before effect.
+- **M2, no override in effect.** An extension of a kernel class whose selector the class or a
+  kernel superclass already defines is an override in effect, which D119's question 4 refuses
+  ("refuse overrides until parcels give them a home"), as the integrator reads it: the build
+  refuses it (the superclass chain; for a class-side extension the metaclass chain, then `Class`
+  and its superclasses), and so does the session, with the reason `kernel`. An extension adds only
+  a selector the class does not understand from the kernel; an application class's own methods
+  override its kernel superclass's as any subclass does. This replaces the finding of departure 1,
+  which left the rule as written; SECURITY.md, `docs/cli.md`, `getting-started.md`,
+  `web-tools.md` and ADR-021's amendment say so.
+- **m1**: departure 1 is pinned: the load step finds every method of the application absent from
+  the image before it installs it, and fails the build otherwise; the report says how many it
+  checked, which `tests/project.rs` asserts. **m2**: `ToolSessionTest` exercises the writer's filter
+  for a kernel class another kernel package extends (`Behavior`, `*System`). **m3**:
+  `read_project` resolves `#sources`' symbolic links and refuses a sources root outside the
+  project, for the build and for `serve --project`'s grant alike.
+- **n1**: the report names the boot's selector (`bootstrap` for a project whose packages define no
+  class) and gives the load step's transcript a heading of its own. **n3**: a write removes the
+  temporary files of a killed write once they are ten minutes old (a younger one may be another
+  build's write in progress) and syncs the directory after the rename on POSIX. **n5**: `test
+  --project` runs the tests an application adds to kernel test classes under its extension
+  categories. **n6**: `Shape >> isSquare`'s comment corrected; Windows device names are no project
+  names.
+- **Left open.** **n2**: a `verify` mismatch cannot name the root that changed, since the image
+  records one hash over both; a per-root hash would need a field of the image's header. **n4**
+  (F.3's): an evaluation can recompile a kernel method under an application's extension category,
+  which the session then takes for the application's: a save writes it and the next build refuses
+  it as `already defined`; WS-MC1a's report of the changes made by evaluation is the place. **n6**:
+  whether `examples/shapes`, which is the tests' fixture and shows several ManyTalk features at once
+  (value classes, a `local` binding, an assign-once `var`), is simple enough for a first example is
+  WS-CC2's to settle with the guide (D6); it stays as the fixture.
