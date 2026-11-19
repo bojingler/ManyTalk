@@ -8,6 +8,8 @@
 //! ceiling below twice the live words and with the threshold past the copying bound, before any
 //! change.
 
+use std::sync::atomic::Ordering;
+
 use mt_core::{Branch, ClassIndex, Format, Oop};
 
 use crate::{
@@ -119,10 +121,11 @@ fn copy_threads_are_refused_where_a_seed_must_repeat_and_outside_their_range() {
         copy_threads: 2,
         ..HeapConfig::default()
     });
-    for threads in [0, crate::MAX_COPY_THREADS + 1] {
+    let most = heap.copy_threads_maximum();
+    for threads in [0, most + 1, crate::MAX_COPY_THREADS + 1] {
         assert_eq!(
             set_threads(&mut heap, &mut roots, threads),
-            Err(SettingRefused::CopyThreadsOutOfRange { threads })
+            Err(SettingRefused::CopyThreadsOutOfRange { threads, most })
         );
     }
     assert_eq!(heap.copy_threads(), 2);
@@ -227,7 +230,10 @@ fn never_is_refused_while_the_copy_would_not_fit() {
     assert!(!heap.is_switched(), "always clears auto's switch");
     let refused = set_compaction(&mut heap, &mut roots, Compaction::Never);
     assert!(
-        matches!(refused, Err(SettingRefused::PastCopyingBound { .. })),
+        matches!(
+            refused,
+            Err(SettingRefused::PastNeverBound { .. } | SettingRefused::TouchedPages { .. })
+        ),
         "{refused:?}"
     );
     assert_eq!(heap.compaction(), Compaction::Always);
@@ -257,4 +263,267 @@ fn never_is_refused_while_the_copy_would_not_fit() {
     );
     assert!(refused.unwrap_err().to_string().contains("C.3"));
     assert_eq!(heap.compaction(), Compaction::Always);
+}
+
+/// The heap's pages in B.2's unit (the review of slice WS-E10.2): each semispace's touched or
+/// planned words — the active one's at least its carved words — and the side tables'.
+fn pages_of(heap: &Heap) -> usize {
+    let (touched, side) = heap.shared.rule.touched();
+    let planned = heap.shared.rule.planned();
+    let a = heap.shared.active.load(Ordering::Acquire);
+    touched[a].max(planned[a]).max(heap.shared.spaces[a].top())
+        + touched[1 - a].max(planned[1 - a])
+        + crate::gc::side_table_words(side)
+}
+
+/// Garbage of `rounds` collections, quiet ones (counts, E.7), so that E's threshold may shrink.
+fn collect_rounds(heap: &mut Heap, class: ClassIndex, roots: &mut RootSet, rounds: u64) {
+    let start = heap.stats().collections;
+    while heap.stats().collections < start + rounds {
+        alloc(heap, class, roots, 100, false);
+        heap.add_steps(100_000);
+    }
+}
+
+/// A 32 MiB ceiling's heap with the setting `compaction`, its work between rounds on.
+fn ceiling_heap(compaction: Compaction) -> (Heap, ClassIndex, usize) {
+    let ceiling = 1 << 22;
+    let (heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        clock: RuleClock::Steps,
+        compaction,
+        pages: true,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    (heap, class, ceiling)
+}
+
+/// The review's M1, its probe made a regression test: under `always` a live set past half the
+/// ceiling drops; once E's threshold and the carved words lie within the copying bound, `auto` is
+/// set. The active semispace is still touched where `always` carved, past the copying bound, so
+/// the heap enters `auto` switched (the one rule, `redecide_switch`) and its pages come back
+/// within the ceiling by B.2's return and D113's give-back; unswitched it stayed at 1.107 C,
+/// every collection compacting with the idle semispace touched ahead.
+#[test]
+fn always_to_auto_after_a_drop_enters_switched_and_comes_back_within_the_ceiling() {
+    let (mut heap, class, ceiling) = ceiling_heap(Compaction::Always);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 <= ceiling * 6 / 10 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    heap.collect(&mut [&mut roots]);
+    roots.truncate(4000);
+    let mut n = 0;
+    loop {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(100_000);
+        n += 1;
+        let cap = heap.capacity_words();
+        let index = heap.shared.threshold_words();
+        let live = heap.shared.live.load(Ordering::Acquire);
+        let a = heap.shared.active.load(Ordering::Acquire);
+        let copying = heap.shared.copying_bound(index - cap, live);
+        if cap < copying / 2 && heap.shared.spaces[a].top() < copying {
+            break;
+        }
+        assert!(n < 3_000_000, "no shrink");
+    }
+    let switches = heap.stats().compaction_switches;
+    assert_eq!(
+        set_compaction(&mut heap, &mut roots, Compaction::Auto),
+        Ok(Compaction::Always)
+    );
+    assert!(
+        heap.is_switched(),
+        "the active semispace touched past the copying bound"
+    );
+    assert_eq!(heap.stats().compaction_switches, switches + 1);
+    collect_rounds(&mut heap, class, &mut roots, 10);
+    assert!(!heap.is_switched(), "returned");
+    assert!(
+        pages_of(&heap) <= ceiling,
+        "pages {:.4} C",
+        pages_of(&heap) as f64 / ceiling as f64
+    );
+    assert_eq!(roots.len(), 4000);
+}
+
+/// The review's m3: a heap that ran under `never` takes `never` back after `always` and `auto`
+/// with no collection between, and after a collection under `auto`: its threshold lies within
+/// `never`'s own bound, C/2, and its pages within what `never` holds. `never → auto` counts a
+/// switch only where the heap switches by the one rule, and a small heap does not.
+#[test]
+fn a_heap_that_ran_under_never_takes_never_back() {
+    let (mut heap, class, ceiling) = ceiling_heap(Compaction::Never);
+    let mut roots = RootSet::new();
+    for _ in 0..1000 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+    }
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(
+        set_compaction(&mut heap, &mut roots, Compaction::Auto),
+        Ok(Compaction::Never)
+    );
+    assert!(!heap.is_switched(), "a small heap copies");
+    assert_eq!(heap.stats().compaction_switches, 0);
+    assert_eq!(
+        set_compaction(&mut heap, &mut roots, Compaction::Never),
+        Ok(Compaction::Auto)
+    );
+    while roots.len() * 102 <= ceiling * 3 / 10 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    heap.collect(&mut [&mut roots]);
+    for setting in [Compaction::Always, Compaction::Never, Compaction::Auto] {
+        let previous = heap.compaction();
+        assert_eq!(set_compaction(&mut heap, &mut roots, setting), Ok(previous));
+    }
+    collect_rounds(&mut heap, class, &mut roots, 3);
+    let back = set_compaction(&mut heap, &mut roots, Compaction::Never);
+    if heap.is_switched() {
+        assert_eq!(back, Err(SettingRefused::Switched));
+    } else {
+        assert_eq!(back, Ok(Compaction::Auto));
+    }
+    assert!(pages_of(&heap) <= ceiling + ceiling / 32);
+}
+
+/// The review's m4: `never`'s refusal of pages a compaction touched (TouchedPages) — under
+/// `always` a live set past half the ceiling dropped, its threshold back within C/2 while its
+/// active semispace stays touched where `always` carved —, its text naming why; nothing changes.
+#[test]
+fn never_refuses_pages_a_compaction_touched() {
+    let (mut heap, class, ceiling) = ceiling_heap(Compaction::Always);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 <= ceiling * 7 / 10 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    heap.collect(&mut [&mut roots]);
+    roots.truncate(4000);
+    let mut n = 0;
+    while heap.capacity_words() > ceiling / 4 {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(100_000);
+        n += 1;
+        assert!(n < 3_000_000, "no shrink");
+    }
+    let refused = set_compaction(&mut heap, &mut roots, Compaction::Never);
+    assert!(
+        matches!(refused, Err(SettingRefused::TouchedPages { .. })),
+        "{refused:?}"
+    );
+    assert!(refused.unwrap_err().to_string().contains("never holds"));
+    assert_eq!(heap.compaction(), Compaction::Always);
+}
+
+/// The review's m4: a fixed heap and a heap without a ceiling take `never` at once and back.
+#[test]
+fn a_fixed_heap_and_a_heap_without_a_ceiling_take_never() {
+    for config in [HeapConfig::fixed(1 << 20), HeapConfig::default()] {
+        let (mut heap, class) = heap_of(config);
+        let mut roots = RootSet::new();
+        for _ in 0..1000 {
+            alloc(&mut heap, class, &mut roots, 100, true);
+        }
+        heap.collect(&mut [&mut roots]);
+        for setting in [Compaction::Never, Compaction::Always, Compaction::Never] {
+            let previous = heap.compaction();
+            assert_eq!(set_compaction(&mut heap, &mut roots, setting), Ok(previous));
+            heap.collect(&mut [&mut roots]);
+            assert!(!heap.is_switched());
+        }
+        assert_eq!(roots.len(), 1000);
+    }
+}
+
+/// The review's m4: with more than one worker the threads a higher count needs beside the
+/// stopped workers (`prepare_copy_threads`: every other worker takes a seat first), and below
+/// 32 MiB live none at all (B.4), the next collection offered the count the threads that exist
+/// allow.
+#[test]
+fn prepare_counts_the_stopped_workers_and_waits_for_32_mib() {
+    let (mut heap, _) = heap_of(HeapConfig {
+        workers: 2,
+        copy_threads: 1,
+        copy_threads_at_live_words: 0,
+        ..HeapConfig::default()
+    });
+    let mut roots = RootSet::new();
+    let most = heap.copy_threads_maximum();
+    let count = most.min(4);
+    assert_eq!(set_threads(&mut heap, &mut roots, count), Ok(1));
+    assert_eq!(
+        heap.copy_threads_created(),
+        (count as usize).saturating_sub(2),
+        "seats beside the leader and the other worker"
+    );
+    let (mut heap, class) = heap_of(HeapConfig {
+        copy_threads: 1,
+        ..HeapConfig::default()
+    });
+    for _ in 0..64 {
+        alloc(&mut heap, class, &mut roots, 8, true);
+    }
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(set_threads(&mut heap, &mut roots, count), Ok(1));
+    assert_eq!(heap.copy_threads_created(), 0, "below 32 MiB live: none");
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(heap.stats().last_planned_threads, 1, "the leader alone");
+}
+
+/// The review's m4 and n1: the pages after every setting change, a few collections later, within
+/// the ceiling as `auto` from the start holds it — the copy threads raised and lowered (the copying
+/// bound moves with them, and the switch is decided again), `always`, `auto` and `never` in turn on
+/// a heap past a quarter of the ceiling.
+#[test]
+fn the_pages_stay_within_the_ceiling_after_every_setting_change() {
+    let (mut heap, class, ceiling) = ceiling_heap(Compaction::Auto);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 <= ceiling * 3 / 10 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    // Four threads: at a 32 MiB ceiling a copy chunk a thread is a share of the ceiling of its own
+    // (the review's m2; fifteen threads from the start hold 1.27 C under `never` there too).
+    let count = heap.copy_threads_maximum().min(4);
+    let steps: [(Option<u32>, Option<Compaction>); 7] = [
+        (Some(count), None),
+        (None, Some(Compaction::Always)),
+        (Some(1), None),
+        (None, Some(Compaction::Auto)),
+        (None, Some(Compaction::Never)),
+        (Some(count), None),
+        (None, Some(Compaction::Auto)),
+    ];
+    for (threads, compaction) in steps {
+        if let Some(threads) = threads {
+            set_threads(&mut heap, &mut roots, threads).unwrap();
+        }
+        if let Some(compaction) = compaction {
+            let result = set_compaction(&mut heap, &mut roots, compaction);
+            assert!(
+                result.is_ok() || compaction == Compaction::Never,
+                "{compaction:?}: {result:?}"
+            );
+        }
+        // n1: an unswitched `auto` heap's threshold lies within the copying bound.
+        if heap.compaction() == Compaction::Auto && !heap.is_switched() {
+            let cap = heap.capacity_words();
+            let index = heap.shared.threshold_words();
+            let live = heap.shared.live.load(Ordering::Acquire);
+            assert!(cap <= heap.shared.copying_bound(index - cap, live));
+        }
+        collect_rounds(&mut heap, class, &mut roots, 4);
+        // Within the ceiling as `auto` from the start holds it in B.2's unit, plans and side
+        // tables counted: 1.013 C for this heap, switched, with no setting changed (the M1 heap
+        // held 1.107 C).
+        assert!(
+            pages_of(&heap) <= ceiling + ceiling / 32,
+            "{threads:?} {compaction:?}: pages {:.4} C",
+            pages_of(&heap) as f64 / ceiling as f64
+        );
+    }
 }

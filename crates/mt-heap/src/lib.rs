@@ -309,7 +309,9 @@ pub struct HeapConfig {
     /// [`MAX_COPY_THREADS`]. An image's save and its load copy at one thread whatever it says
     /// (A.2). 0 selects the serial copy, the collector's oracle, for every copy of the heap where
     /// the oracle is compiled (the tests, the measuring feature `copier-oracle`;
-    /// [`COPIER_ORACLE`]), and counts as 1 elsewhere.
+    /// [`COPIER_ORACLE`]), and counts as 1 elsewhere. The start's count: since slice WS-E10.2 the
+    /// count in force is `SharedHeap::copy_threads`, which `WorldStop::set_copy_threads` changes at
+    /// run time, and this field stays as the session started it.
     pub copy_threads: u32,
     /// The live words of the first collection after whose round the heap creates its copy threads
     /// — as many as `copy_threads` asks beyond the stopped workers, parked between collections
@@ -2231,10 +2233,13 @@ impl WorldStop<'_> {
 /// names the reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingRefused {
-    /// A copy-thread count outside 1 to [`MAX_COPY_THREADS`].
+    /// A copy-thread count of 0, or above the processors the process may use less one
+    /// (`SharedHeap::copy_threads_maximum`) and not the start's.
     CopyThreadsOutOfRange {
         /// The count asked for.
         threads: u32,
+        /// The most a run-time setting takes.
+        most: u32,
     },
     /// The reference executor with a Level 0 form: every copy at one thread, so that a seed
     /// repeats (ADR-032 question 2's scope; `HeapConfig::serial_copies`).
@@ -2244,12 +2249,13 @@ pub enum SettingRefused {
     /// `never` while `auto` has switched (ADR-034 B.2): the heap's pages are a compacting heap's
     /// until a full collection returns.
     Switched,
-    /// `never` with the threshold past the copying bound (B.2): a copy would not fit.
-    PastCopyingBound {
+    /// `never` with the threshold past `never`'s bound, half the ceiling (a heap under `always`
+    /// that grew past it).
+    PastNeverBound {
         /// The logical threshold.
         threshold_words: usize,
-        /// The copying bound.
-        copying_bound_words: usize,
+        /// `never`'s bound.
+        bound_words: usize,
     },
     /// `never` with the ceiling below twice the live words (C.3).
     CeilingBelowTwiceLive {
@@ -2258,11 +2264,13 @@ pub enum SettingRefused {
         /// The live words of the last collection.
         live_words: usize,
     },
-    /// `never` where B.2's test fails at the threshold: the touched pages and the copy's do not
-    /// fit under the ceiling.
+    /// `never` where a semispace's touched or planned pages lie past what `never` holds, its
+    /// bound and a copy's tails (pages a compaction touched).
     TouchedPages {
-        /// The ceiling.
-        ceiling_words: usize,
+        /// The semispace's touched or planned words.
+        touched_words: usize,
+        /// What `never` holds.
+        holds_words: usize,
     },
 }
 
@@ -2270,9 +2278,10 @@ impl std::fmt::Display for SettingRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mib = |words: usize| words as f64 * 8.0 / (1024.0 * 1024.0);
         match *self {
-            SettingRefused::CopyThreadsOutOfRange { threads } => write!(
+            SettingRefused::CopyThreadsOutOfRange { threads, most } => write!(
                 f,
-                "{threads} is not a copy-thread count from 1 to {MAX_COPY_THREADS}"
+                "{threads} is not a copy-thread count from 1 to {most}, the processors this \
+                 process may use less one (the start's count is taken too)"
             ),
             SettingRefused::SerialCopies => f.write_str(
                 "the reference executor with a Level 0 form copies every collection at one thread, \
@@ -2285,15 +2294,15 @@ impl std::fmt::Display for SettingRefused {
                 "auto has switched: the heap compacts until a full collection returns to the copy \
                  (ADR-034 B.2); never takes a heap that copies",
             ),
-            SettingRefused::PastCopyingBound {
+            SettingRefused::PastNeverBound {
                 threshold_words,
-                copying_bound_words,
+                bound_words,
             } => write!(
                 f,
-                "the threshold, {:.1} MiB, lies past the copying bound, {:.1} MiB: a copy \
-                 would not fit under the ceiling (ADR-034 B.2)",
+                "the threshold, {:.1} MiB, lies past never's bound, half the ceiling, {:.1} MiB \
+                 (ADR-034 B.1): never takes the heap once its threshold falls within it",
                 mib(threshold_words),
-                mib(copying_bound_words)
+                mib(bound_words)
             ),
             SettingRefused::CeilingBelowTwiceLive {
                 ceiling_words,
@@ -2304,11 +2313,16 @@ impl std::fmt::Display for SettingRefused {
                 mib(ceiling_words),
                 mib(live_words)
             ),
-            SettingRefused::TouchedPages { ceiling_words } => write!(
+            SettingRefused::TouchedPages {
+                touched_words,
+                holds_words,
+            } => write!(
                 f,
-                "the touched pages and a copy at the threshold would not fit under the ceiling, \
-                 {:.1} MiB (ADR-034 B.2's test)",
-                mib(ceiling_words)
+                "a semispace's touched pages, {:.1} MiB, lie past what never holds, {:.1} MiB \
+                 (half the ceiling and a copy's tails; ADR-034 B.2): pages a compaction touched, \
+                 given back once auto returns to the copy",
+                mib(touched_words),
+                mib(holds_words)
             ),
         }
     }
