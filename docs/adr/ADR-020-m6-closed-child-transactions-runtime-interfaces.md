@@ -4761,3 +4761,59 @@ neighbours of one label merged, so a label's ranges are at most as many as befor
 gone. A.5's chunk list per label needs nothing more: `Attempt::owns` reads its ranges again when the
 attempt stamp changes, a collection among the causes. A discarded chunk's objects are never marked
 and a reference to one is cleared, as the copy clears it.
+
+## Implementation notes of slice WS-K23 (a sequentially lent member is the head, 2026-11-19)
+
+**What failed.** `TransactionLocalGrantTest>>testASequentialLendingInsideATransaction` (slice
+WS-A10.2; H.5, I.6) failed "Expected 4 but was 5", five `#leaseGranted` where four members run,
+about one seed in 5 000 to 10 000 under the parallel executor at 15 workers, in every release since
+0.1.0. Of the 20 000-seed chunks on main 970df1ce, each stopping at its first failing seed: with
+the flag off 5 of 5 failed, under `--level0` 12 of 17, under `--level0=broad` 1 of 5, under
+`--level0` at 4 workers 1 of 5 and at 2 workers none of 5; the reference executor passed 20 000
+seeds. A failing seed passes when it runs alone: the workers' interleaving decides, not the seed.
+
+**The interleaving**, from a copy of the test that prints the checkpoint trace when a count is
+off: member *i*'s `#leaseReturned`, member *i* + 1's `#callbackStarted`, the owner's
+`#childEstablished` for *i*, then member *i* + 1's `#leaseGranted`, `#childCompleted` and
+`#childInvalidated`, and member *i* + 1 once more from `#callbackStarted`; the commit published
+1234. `establish_member` merges the contribution into D and returns the member's grants, then
+`Ledger::establish_position` opens the window — under a window of 0 the next position alone —, and
+only then sets the slot established and stores the frontier; `establish_by_member` keeps the same
+order. A driver that claimed position *i* + 1 in that gap materialised it, and `start_running` read
+the old frontier: the member started as a candidate (C.3), read past D (its own redo, P, the base),
+missed position *i*'s write, and its datum failed D.2's item 2 at its turn, so E.1 re-executed it as
+the head, which passes `#leaseGranted` again. §4.16.4 and §4.16.5's sixth rule held — position *i*'s
+grant was returned and its outcome established before *i* + 1's regrant —, and so did the result,
+but H.5's "a sequentially lent member therefore always runs as the head" did not.
+
+**The runtime, not the test.** H.5 with E.1 promises what the test counts: a head is invalidated
+only by an external change, and nothing external touches the storage, so no member of the lending
+runs twice and `#leaseGranted` passes four times. The test is unchanged. Level 0 plays no part: no
+Level 0 issue happens inside the transaction — the trace's `#level0…` passes are the test's own
+sends before `#atomicEntered` and after `#atomicCommitted` —, and the flag changes only the
+timing; the `level0-trace` recorder (ADR-028 K.2) records under the reference executor only, where
+the test never failed, and under the parallel executor records nothing.
+
+**The fix.** `is_head` answers the head under a window of 0 — M6a's serial readiness and every
+operation a sequential lending chains (J.2) —: there a position becomes ready only at its
+predecessor's successful establishment, after the merge into D and the return of its grants (an
+established failure or cancellation derives the operation's cancellation instead, E.4), so a member
+that starts is the head whatever the frontier says yet, and a re-execution there is the frontier's
+too. The frontier's store was not moved ahead of the ledger's establishment: a member waiting for
+its own establishment (`await_establishment`) settles once the frontier passes it, and its
+settlement reads the ledger's state of its position. Under a wider window a member that starts in
+the same gap still starts as a candidate, which J.2 permits: its turn is signalled after the
+frontier's store, and its validation decides; it may cost a re-execution, never a wrong result.
+The same holds for a reduction's combining node under a window, made ready when its operands are
+established (K.4): the gap remains there, a matter of speed only, never of correctness. The unit
+test `under_a_window_of_0_a_member_made_ready_starts_as_the_head_before_the_frontier_moves` builds
+the gap — position 0 established in the ledger, the frontier not yet stored — and failed before the
+fix (`Candidate`); under a window of 1 it checks that the same gap still starts a candidate.
+
+**After the fix**, on the release machine, the chunks that had failed on main passed: seeds 100 001
+to 300 000 under `--level0` at 15 workers (8 of 10 chunks had failed), and 400 001 to 500 000 with
+the flag off (5 of 5), under `--level0=broad` (1 of 5) and under `--level0` at 4 workers (1 of 5);
+seeds 100 001 to 300 000 passed too with the flag off and under `--level0=broad`, 900 000 seeds in
+all. The class's nine tests passed 20 000 seeds under `--level0`, and the image suite passed under
+both executors (1859 tests, 1729 passed, 130 skipped: the fault-injection build's and the Level 0
+flag's).
