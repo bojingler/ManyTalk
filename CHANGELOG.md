@@ -70,7 +70,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   ceiling less a few MiB, the heap copies and keeps its pages as before — every counted sample at
   the default ceiling does —; past it the idle semispace's pages are given back and the side
   tables kept, and once the threshold falls back within it (the live words dropping) the pages
-  above it are given back in that pause and the heap copies again, under any ceiling. A ceiling is
+  above it are given back in that pause and in the one that returns, and the heap copies again,
+  under any ceiling. A ceiling is
   refused only below the image and its side tables, about 1.02 times the image, where twice the
   image was needed; `--heap-fixed` copies under `auto`, and under `always` holds about 1.02 times
   its size instead of twice. `--gc-compact never` keeps the copy alone.

@@ -2301,9 +2301,9 @@ impl SharedHeap {
     }
 
     /// Gives the side tables' pages back (ADR-034 C.5: on `auto`'s return to the copy and after
-    /// any collection that leaves the heap at the copying bound; B.4: after a requested
-    /// compaction) and answers the words given back and the nanoseconds it took, for the pause's
-    /// note (`gc-log`'s `given_back_words`, the stop's pause). Inside a collection's pause, the
+    /// any collection that leaves the heap copying; B.4: after a requested compaction) and answers
+    /// the words given back and the nanoseconds it took, for the pause's note (`gc-log`'s
+    /// `given_back_words`, the stop's pause). Inside a collection's pause, the
     /// work between rounds cancelled and joined, so that no step holds them; the caller holds no
     /// lock of theirs.
     ///

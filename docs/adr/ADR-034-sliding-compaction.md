@@ -481,11 +481,15 @@ holds from the start, and is superseded where it read a bound that switched.
   and leading request pass it and fit under C′, as before —: in it the idle semispace's pages are
   given back, no touch ahead of it is planned, and from the next pause (from this one after a
   switch by the request) the rule reads the compaction's ĉ (C.2). The bound no longer changes in
-  it. B.4's `switches` and `compaction_switches` count these pauses. A request that passes C′ is
-  out of memory, the heap as it was.
+  it. B.4's `switches` and `compaction_switches` count these pauses, and a heap loaded switched
+  counts one. A request that passes C′ is out of memory, the heap as it was.
 - *The return* is unchanged: a full collection that copied, B.2's test passed, with E's threshold
   and the round's request within the copying bound; ADR-032's pages from it on, the side tables
-  given back. `compaction_returns` counts it.
+  given back. `compaction_returns` counts it. Its pause gives both semispaces' pages above the
+  threshold and its tails back, as D113's give-back does (WS-RC2d's review, M1): a return by an
+  early copy — a requested collection, or the first full one after the live words dropped —
+  otherwise left the old active semispace, carved past the copying bound, touched as the idle one,
+  every later collection compacting unswitched over the ceiling (1.071 C read).
 - *D113's give-back* is kept: while the heap is switched, every pause whose E threshold lies within
   the copying bound gives both semispaces' pages above it and its tails back, so that B.2's test
   can pass and the heap return; it is now how a threshold that falls — the live words dropping
@@ -496,8 +500,14 @@ holds from the start, and is superseded where it read a bound that switched.
   D116 a switch needed the live words themselves past the copying bound, about twice what a return
   needed. Now a threshold that straddles the copying bound in a heap that has not compacted, no
   side tables held, switches and returns in turn, each cycle a give-back of the idle semispace and
-  its touch ahead again (WS-RC2d's notes: 15 cycles in 40 collections) — at most what `budget`
-  gave back, its idle semispace in every pause.
+  its touch ahead again (WS-RC2d's notes: 15 cycles in 40 collections); and a switched heap whose
+  threshold dips within the copying bound by less than that margin gives back above it in each
+  such pause and carves the pages again, with no return (WS-RC2d's review: 45.2 M words in 60
+  collections under a 64 MiB ceiling, where `budget` gave back none). What the new `auto` gives
+  back is about one idle semispace a switch, and D113's give-back while switched, not `budget`'s
+  bound. *Open* (WS-RC2d's review, recorded): a margin, so that D113's give-back and the return
+  run only with the threshold inside the copying bound by B.2's own margin, to be taken should
+  E.2's `switch` row (WS-P10.2) show this churn.
 - *At the load* the bound is C′ and the heap loads switched where the load's threshold, twice the
   image (E.5), or the image itself passes the copying bound: a `--heap-limit` between about 1.02
   and about four times the image. *At the heap's creation* the initial threshold stays within the
@@ -606,8 +616,12 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   made at the first compaction and backed as touched. A refusal (ADR-032 E.9: Linux's overcommit
   heuristic) leaves that compaction impossible: under `auto` (and the retired `budget`) the
   collection is out of memory, as today's would be there; under `always` it copies where B.2's
-  test passes, and only
-  where not is it out of memory (the review's m10; the integrator's ruling). No foreign function.
+  test passes, and only where not is it out of memory (the review's m10; the integrator's ruling).
+  No foreign function. *Amended 2026-11-19 (slice WS-RC2d; its review's m2), as WS-RC2's notes
+  record the integrator's ruling on that review's m1:* under every setting the collection copies
+  within its reservation, the ceiling passed during that copy alone; under `auto` the round's
+  bound is the copying bound with no switch in its pause, so that the request that led it past the
+  copying bound is out of memory, and the next full collection asks for the tables again.
 - *Windows' reservation arm*: a `Reservation` of their own (ADR-024 B.6), committed ahead of the
   mark up to the carved range's share and decommitted by `Reservation::decommit_from` (D94's
   `VirtualFree`), with ADR-032 E.3's argument: above its bump pointer, no view of it lent.
@@ -666,9 +680,10 @@ when, now that its bound is C′ from the start.*
   dropping below about C/4, or E's shrink —, both semispaces' pages above it and its tails are given
   back in that pause (D113's give-back, kept), shrink or none; with a shrink of E.3's quarter and
   64 MiB the same give-back runs above a threshold still past the copying bound.
-- *On the return* the first copy pays first touch over the live set, the side tables' pages are
-  given back (the tables kept on macOS and Linux, WS-RC2c) and the idle semispace touched ahead
-  again.
+- *On the return* the first copy pays first touch over the live set, both semispaces' pages above
+  the threshold and its tails are given back in that pause (the review's M1: the old active
+  semispace, carved past the copying bound, is the idle one now), the side tables' pages are given
+  back (the tables kept on macOS and Linux, WS-RC2c) and the idle semispace touched ahead again.
 - *What `budget` kept and `auto` gives back*: as built, `budget` gave its idle semispace back in
   every pause and never touched it ahead, whatever its threshold; the new `auto` does so only while
   its threshold lies past the copying bound, so a heap within it keeps ADR-032's touch ahead and
@@ -2151,10 +2166,13 @@ in `benches/RESULTS.md`, "`auto` with `budget`'s meaning (ADR-034 B.3, D116; WS-
   touched ahead of it, the side tables are kept, and the rule reads the compaction's ĉ from the next
   pause (from this one after a switch by the request, the method's ĉ being chosen before the
   threshold is placed). **The return** is unchanged: a full collection that copied with E's
-  threshold and the round's request within the copying bound. **D113's give-back** is unchanged:
+  threshold and the round's request within the copying bound; since this slice's review (M1, below)
+  its pause gives both semispaces' pages above the threshold and its tails back. **D113's
+  give-back** is unchanged:
   while the heap is switched, every pause whose threshold lies within the copying bound gives both
   semispaces' pages above it and its tails back. `compaction_switches`, `compaction_returns`, B.4's
-  `switches` and `gc-log`'s `switched=1` and `returned=1` count these pauses.
+  `switches` and `gc-log`'s `switched=1` and `returned=1` count these pauses, and a heap loaded
+  switched counts one switch, which `gc-log` records in no collection.
 - *The load* (B.2, C.3): under `auto` the bound is C′, and the heap loads switched where the load's
   threshold, twice the image (E.5), or the image itself passes the copying bound — a ceiling between
   about 1.02 and about four times the image, where before it was below twice the image.
@@ -2286,10 +2304,17 @@ oracle's own check is `mt-heap`'s unit tests, 169 passed.
   60.7 M words, about seven times the ceiling; main's `budget` gave back 127.0 M words in the same
   run (its idle semispace in every pause), main's `auto` none (its threshold capped). Wiggled from
   0.48 to 0.52 or 0.46 to 0.54 the heap switched once and compacted 25 of 40 times, giving back 21.4
-  and 23.8 M words against `budget`'s 25.5 and 26.0 M. So the new `auto` gives back at most what
-  `budget` gave back; a hysteresis of its own (a switch only where keeping the idle semispace would
-  pass the ceiling in touched pages, B.2's own unit) would be the refinement, for the administrator
-  to weigh. (A scratch test, not kept.)
+  and 23.8 M words against `budget`'s 25.5 and 26.0 M. (A scratch test, not kept.) That is not a
+  bound in general (the review's m1): a switched heap whose threshold dips within the copying bound
+  by less than B.2's margin gives back above it in each such pause (D113) and carves the pages
+  again, with no return — the review read 45.2 M words in 60 collections at 0.490 under 64 MiB, 50
+  compactions and no return, where `budget` gave back none. The new `auto` gives back about one
+  idle semispace a switch, and D113's give-back while switched. The refinement the review records
+  as open, to be taken should E.2's `switch` row (WS-P10.2) show the churn: a margin, so that
+  D113's give-back and the return run only with the threshold inside the copying bound by B.2's
+  own margin. The rule first suggested here, a switch only where keeping the idle semispace would
+  pass the ceiling in touched pages, is not safe as stated: a compacting heap left unswitched would
+  hold the idle semispace and the side tables at once, which C.3 would then need to count.
 - *The build with both verifiers aborts under a tight ceiling without GC stress*, on main as on the
   branch: at `--heap-limit 48M` the suite's second collection comes after more than 1 Mi stores,
   which overflow the barrier log (1 Mi records), and that build aborts on an overflow, its last line
