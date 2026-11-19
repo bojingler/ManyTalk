@@ -993,7 +993,8 @@ impl Session {
         }
         // ADR-034 E.4 (the test binary `heap-verify`; slice WS-RC0): `MANYTALK_SLIDE_ORACLE=1` has
         // every full and requested collection compact by the layout oracle, the roots visited
-        // twice and their records compared, a third visit and the heap verifier after each.
+        // twice and their records compared, a third visit and the heap verifier after each; under
+        // `--gc-compact never` they copy (slice WS-K24).
         #[cfg(feature = "heap-verify")]
         if std::env::var_os("MANYTALK_SLIDE_ORACLE").is_some_and(|v| v == "1") {
             mt_heap::slide_oracle::set_slide_oracle_always(true);

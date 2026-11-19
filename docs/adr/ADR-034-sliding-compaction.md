@@ -2388,8 +2388,11 @@ fixture and a heap with a dense prefix of two regions, each compacted twice by t
 by the compaction at one thread, read the same count, live words, words moved and dense prefix
 each round. `under_the_oracle_a_request_past_the_copying_bound_switches_auto_and_is_served`: a
 request of the copying bound and 8 192 words, through the oracle under `auto` and a 32 MiB ceiling,
-is served and switches. On main's sources the first fails (0 compactions against 1), the second
-makes no switch (before D116 it was out of memory).
+is served and switches. `oracle_mode_copies_under_never_as_the_shipped_build_does`: with oracle
+mode on its thread, a heap under `never` copies a full collection, a requested one and a requested
+compaction, under `auto` the oracle compacts all three. On main's sources the first fails (0
+compactions against 1), the second makes no switch (before D116 it was out of memory); the third
+fails on the decision before the ruling (a compaction under `never`).
 
 **The image suite in oracle mode** (`heap-verify`, `MANYTALK_SLIDE_ORACLE=1`, `--heap-limit 48M`,
 `--workers 15`, an image of the corpus): on edf474b9, before 1 728 passed and 1 failed (n3's test,
@@ -2406,13 +2409,18 @@ oracle build, `copier-oracle,gc-log`, is the copy's oracle) and runs its compact
 (`check.sh`'s `cargo test`, step 1d's at the machine's counts, step 7), which now include the two
 tests above. Nothing was added to the gates.
 
-**A finding, left to the integrator.** Under `MANYTALK_SLIDE_ORACLE=1` with `--gc-compact never`
-the oracle still compacts every full and requested collection, `collectGarbageCompacting`'s among
-them, where the shipped heap copies under `never` (B.4). n3's test passed there only because
-nothing was counted; run alone, it now fails in its `never` branch (the count unchanged: expected
-0, was 1). No gate runs that combination. Either the oracle leaves a requested compaction under
-`never` to the copy (one condition in `collect_world`), or the setting reads `#always` in oracle
-mode; neither is done here.
+**Oracle mode under `never`: the integrator's ruling** (2026-11-19, 14:2x: "In oracle mode, the
+layout oracle respects `--gc-compact never`: it replaces compactions and never creates them where
+the setting forbids one. Under `never`, oracle mode copies as the shipped build does."). Once its
+compactions were counted, n3's test failed in its `never` branch under `MANYTALK_SLIDE_ORACLE=1` and
+`--gc-compact never` (run alone: expected 0, was 1; it had passed only because nothing was counted),
+since the oracle compacted every full and requested collection, `collectGarbageCompacting`'s among
+them, where the shipped heap copies (B.4). Now `slide_oracle::compacts` takes the setting: oracle
+mode (`set_slide_oracle_always`, and `compact_here`, its form on one test thread) compacts every
+full and requested collection but under `never`, where the collection copies;
+`Heap::collect_by_slide_oracle`, the tests' own ask for one compaction, compacts whatever the
+setting, as the layout oracle's tests on `never` heaps need. One line of `gc.rs` passes the setting.
+`docs/cli.md`'s row of `MANYTALK_SLIDE_ORACLE` says so.
 
 **Not in the CHANGELOG**: the test builds are not shipped, and the shipped binary's behaviour is
 unchanged.
