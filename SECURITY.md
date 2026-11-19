@@ -107,13 +107,18 @@ The baseline protections, as implemented in milestones M1 to M9:
   that would alter what the kernel defines is refused before effect, with the reason `kernel`:
   saving an existing kernel method under any category, filing a method into a kernel package,
   removing a kernel method or a protocol holding one, defining, moving, changing, versioning or
-  removing a class of a kernel package, removing a kernel package. A new method on a kernel class
-  is allowed under an extension category of an application package, and is written to that
-  package's extension file. This is a rule of the tools, not a boundary against the token's holder,
-  who can still evaluate anything in the image (`Behavior >> addSelector:withMethod:` included):
-  such a change lives in the image alone and reaches no file, since the writer follows the tools'
-  changes only. The kernel's corpus is read, never written, and an application's build refuses a
-  method the kernel defines, so no override reaches the image from the files.
+  removing a class of a kernel package, removing a kernel package, a class named like a global
+  the image binds, and an extension of a kernel class whose selector a kernel superclass already
+  defines — an override in effect. An extension of a kernel class may add only a selector the
+  class does not understand from the kernel, filed under an extension category of an application
+  package, and is written to that package's extension file. This is a rule of the tools, not a
+  boundary against the token's holder, who can still evaluate anything in the image (`Behavior >>
+  addSelector:withMethod:` included): such a change lives in the image alone and reaches no file,
+  since the writer follows the tools' changes only. The kernel's corpus is read, never written;
+  `#sources` resolved through its symbolic links must lie inside the project; and an
+  application's build refuses a method the kernel defines, an extension that would override one a
+  kernel superclass defines, and a class or `#globals` entry naming a global the kernel binds, so
+  no override and no rebinding reaches the image from the files.
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed

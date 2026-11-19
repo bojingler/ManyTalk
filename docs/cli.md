@@ -97,8 +97,9 @@ Project {
 ```
 
 `#name` (required) names the project and its image, `<dir>/build/<name>.mtimage`: letters, digits,
-`-`, `_` and `.`, beginning with a letter or a digit. `#sources` (default `src`) is the **sources
-root**, a relative path below the directory, under which every package is a directory with its
+`-`, `_` and `.`, beginning with a letter or a digit, and no Windows device name (`CON`, `NUL`, …).
+`#sources` (default `src`) is the **sources root**, a relative path below the directory that stays
+inside it once its symbolic links are resolved, under which every package is a directory with its
 `package.st` and its class and extension files, exactly as in `corpus/`; the packages' `#requires`
 name the kernel's packages as the kernel's name each other. A comment, and keys the reader does not
 know, are kept. `examples/shapes` is one: two packages, one extending the kernel's `Integer`.
@@ -114,8 +115,13 @@ directory given beside it (`build`, `lint`).
   sources root, their packages ordered together by their requirements, the kernel's packages first
   in their own order (`mt_syntax::tonel::read_roots`). A package name the two roots define is an
   error, and so is a method two files define: an application never overrides a kernel method
-  (D119, question 4). `build <corpus-dir> <root>… -o <image>` builds the same from the roots
-  named, every root after the first an application's.
+  (D119, question 4). So is an extension of a kernel class whose selector a kernel superclass
+  defines — an override in effect: an extension adds only a selector the class does not
+  understand from the kernel —, and an application's class or `#globals` entry naming a global
+  the kernel binds (`Transcript`, `Processor`); each error names both sides. An application
+  class's own methods override its kernel superclass's as any subclass's do. `build <corpus-dir>
+  <root>… -o <image>` builds the same from the roots named, every root after the first an
+  application's.
 - **The application's packages** (B.4) are the package directories under the sources root, read at
   each start: their classes are initialised in the build's load step, `serve` confines the
   browser's write-back to them, `test` runs their tests and `lint` reports their findings.
@@ -135,8 +141,10 @@ directory given beside it (`build`, `lint`).
   the image is a build artefact of the sources (D2) — with the build's messages on standard error,
   so that standard output keeps what the command prints.
 - **The write.** Every build, the kernel's included, writes its image to a temporary file beside
-  the target, `.<name>.writing-<pid>-<n>`, flushed and renamed over it, so that no reader loads half
-  an image and a failed build leaves the old image in place.
+  the target, `.<name>.writing-<pid>-<n>`, flushed and renamed over it — the directory synced
+  after the rename on POSIX —, so that no reader loads half an image and a failed build leaves the
+  old image in place; a later build removes such a file a killed build left once it is ten
+  minutes old.
 
 ## 2. The runtime options
 
@@ -513,7 +521,7 @@ repetition, 10 s per test unless `--timeout`), once per seed.
 | Option | What it does |
 |---|---|
 | `--image <image>` | The image to load |
-| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and runs the tests of the application's packages alone — the kernel's are the release's ([application projects](#application-projects)); not with `--image` |
+| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and runs the tests of the application's packages alone, with the tests it adds to kernel test classes under its extension categories — the kernel's are the release's ([application projects](#application-projects)); not with `--image` |
 | `--filter <text>` | Runs only the tests whose `Package.Class>>selector` contains the text; repeatable, a test runs when it matches any |
 | `--coverage` | Writes the version-1 results file of [conformance.md](conformance.md) to the file `-o` names (without `-o`: exit 2) |
 | `-o <file>`, `--output <file>` | The results file; needs `--coverage` (without it a usage error, exit 2) |
@@ -581,9 +589,12 @@ of the kernel's; and every change that would alter what the kernel's corpus defi
 before effect, as `refused` with the reason `kernel` and the fix in its text: saving a kernel
 method that exists, under any category; filing a method into a kernel package (a new method on a
 kernel class needs an extension category of an application package, `*Shapes`, and lands in that
-package's `<Class>.extension.st`); removing a kernel method or a protocol holding one; defining a
+package's `<Class>.extension.st`); an extension of a kernel class whose selector a kernel
+superclass already defines, an override in effect (only a selector the class does not understand
+from the kernel may be added); removing a kernel method or a protocol holding one; defining a
 class into a kernel package, moving one into it, changing a kernel class's header or making a new
-version of it, removing a kernel class or a kernel package. Without `--project` nothing changes.
+version of it, removing a kernel class or a kernel package; a class named like a global the image
+binds (`Transcript`). Without `--project` nothing changes.
 
 ### `convert`
 

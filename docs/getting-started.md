@@ -561,15 +561,18 @@ target/release/manytalk verify --project examples/shapes     # both roots agains
 target/release/manytalk serve --project examples/shapes --open
 ```
 
-The image is built from both roots, the kernel's first; a package name or a method both define is
-an error, so the application never overrides a kernel method. The kernel boots first and alone; the
+The image is built from both roots, the kernel's first; a package name or a method both define is an
+error, so the application never overrides a kernel method. An extension of a kernel class adds only
+a selector the class does not understand from the kernel: one a kernel superclass defines would
+override it in effect, and is refused too, as is a class named like a kernel global. Your own
+classes override their kernel superclasses' methods as usual. The kernel boots first and alone; the
 application's classes are initialised afterwards, in ordinary processes, so a class-side
 `initialize` keeps shareable data in its class variables, as a class defined in the browser does.
 `run`, `test` and `serve` build the image afresh each time. Under `serve --project` the browser
 writes the project's `src/` alone: changes of the kernel's classes and methods are refused before
-effect, and a new method on a kernel class is saved under the application's extension category
-(`*Shapes`) into `src/Shapes/<Class>.extension.st`. [cli.md](cli.md#application-projects) has the
-details.
+effect, and a new method on a kernel class — a selector it does not understand yet — is saved under
+the application's extension category (`*Shapes`) into `src/Shapes/<Class>.extension.st`.
+[cli.md](cli.md#application-projects) has the details.
 
 ## 8. Futures
 

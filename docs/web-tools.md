@@ -2109,9 +2109,11 @@ those packages and of the packages the browser defines, never a kernel package's
 `code.*` change that would alter what the kernel's corpus defines is refused before effect as
 `refused` with the reason `kernel`: a kernel method saved over (under any category) or removed, a
 protocol holding one removed, a method filed into a kernel package, a class of a kernel package
-defined, moved, changed, versioned or removed, a kernel package removed. A new method on a kernel
-class is saved under an extension category of an application package (`*Shapes`) and written to
-that package's `<Class>.extension.st`. [cli.md](cli.md#serving-a-project) lists the rules.
+defined, moved, changed, versioned or removed, a kernel package removed, a class named like a
+bound global, an extension a kernel superclass already understands (an override in effect). A new
+method on a kernel class — a selector it does not understand from the kernel — is saved under an
+extension category of an application package (`*Shapes`) and written to that package's
+`<Class>.extension.st`. [cli.md](cli.md#serving-a-project) lists the rules.
 
 ## Adding a tool
 

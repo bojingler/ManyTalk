@@ -213,6 +213,19 @@ pub fn is_test_of(name: &str, packages: &[String]) -> bool {
     })
 }
 
+/// Whether a method category is an extension category of one of `packages`: `*Package` or
+/// `*Package-protocol` (Tonel's convention), so that an application's test added to a kernel test
+/// class runs with the application's (the review's n5).
+pub fn is_extension_of(category: Option<&str>, packages: &[String]) -> bool {
+    let Some(rest) = category.and_then(|c| c.strip_prefix('*')) else {
+        return false;
+    };
+    packages.iter().any(|package| {
+        rest.strip_prefix(package.as_str())
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('-'))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +281,11 @@ mod tests {
         assert!(is_test_of("Shapes.Probe>>testX", &packages));
         assert!(!is_test_of("ShapesExtra.ShapesTest>>testArea", &packages));
         assert!(!is_test_of("Kernel-Tests.IntegerTest>>testAdd", &packages));
+        assert!(is_extension_of(Some("*Shapes-Tests"), &packages));
+        assert!(is_extension_of(Some("*Shapes-Tests-more"), &packages));
+        assert!(is_extension_of(Some("*Shapes"), &packages));
+        assert!(!is_extension_of(Some("*ShapesExtra"), &packages));
+        assert!(!is_extension_of(Some("tests"), &packages));
+        assert!(!is_extension_of(None, &packages));
     }
 }

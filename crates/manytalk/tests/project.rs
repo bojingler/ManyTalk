@@ -305,7 +305,7 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
             ("project.st", "Project { #name : 'Load', #sources : 'st' }"),
             (
                 "st/Load/package.st",
-                "\"The load step's probe.\"\nPackage { #name : #Load, #requires : [ #'Kernel-Collections' ] }",
+                "\"The load step's probe.\"\nPackage { #name : #Load, #requires : [ #'Kernel-Collections', #'Kernel-Tests' ] }",
             ),
             (
                 "st/Load/Holder.class.st",
@@ -334,6 +334,10 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
                 "st/Load/Object.extension.st",
                 "Extension { #name : #Object }\n\n{ #category : #'*Load' }\nObject >> isLoadProbe [\n\t^ true\n]\n",
             ),
+            (
+                "st/Load/ActorTest.extension.st",
+                "Extension { #name : #ActorTest }\n\n{ #category : #'*Load-tests' }\nActorTest >> testLoadProbe [\n\tself assert: 3 isLoadProbe\n]\n",
+            ),
         ],
     );
     let built = run(&["build", "--project", p, "--kernel", k]);
@@ -349,6 +353,16 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
     ]);
     assert!(ran.status.success(), "{}", text(&ran.stderr));
     assert_eq!(text(&ran.stdout).trim_end(), "#(#(1 2 3) true true)");
+    // The application's test added to a kernel test class runs with the application's, and that
+    // class's own tests do not (the review's n5).
+    let tested = run(&["test", "--project", p, "--kernel", k]);
+    let out = text(&tested.stdout);
+    assert!(tested.status.success(), "{out}{}", text(&tested.stderr));
+    assert!(
+        out.contains("Kernel-Tests.ActorTest>>testLoadProbe ... ok")
+            && out.contains("1 tests: 1 passed"),
+        "{out}"
+    );
     let _ = std::fs::remove_dir_all(&project);
 }
 

@@ -331,7 +331,8 @@ Options:
   --image <image>            the image to load
   --project <dir>            build the application project at <dir> afresh, over the kernel's
                              corpus (--kernel <dir>, else the one this command finds), and run the
-                             tests of its packages alone (ADR-035 B); not with --image
+                             tests of its packages alone, those it adds to kernel test classes
+                             among them (ADR-035 B); not with --image
   --filter <substring>       run only the tests whose Package.Class>>selector contains it;
                              repeatable, a test runs when it matches any of them
   --coverage -o <file>       write the version-1 results file of docs/conformance.md (with

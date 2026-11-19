@@ -8606,10 +8606,13 @@ application project, and leave them as they are without one:
   extension category included (D119, question 4: overrides refused); filing a method into a kernel
   package; removing a kernel method, or a protocol holding one; a class defined into, moved into,
   changed, versioned or removed in a kernel package — under a project every package of the kernel's
-  corpus, beyond C.6's `Kernel-*`, `System` and `SUnit` —; removing a kernel package. A method
-  belongs to the kernel unless it is filed under an extension category of an application package,
-  so a new method on a kernel class is allowed under one (`*Shapes`) and is written to that
-  package's `<Class>.extension.st`. The threat model is unchanged: whoever holds the token still
+  corpus, beyond C.6's `Kernel-*`, `System` and `SUnit` —; removing a kernel package; a class
+  named like a global the image binds; an extension of a kernel class whose selector a kernel
+  superclass defines, an override in effect (the integrator's reading of D119 question 4 on the
+  slice's review). A method belongs to the kernel unless it is filed under an extension category
+  of an application package, so a new method on a kernel class — a selector the class does not
+  understand from the kernel — is allowed under one (`*Shapes`) and is written to that package's
+  `<Class>.extension.st`. The threat model is unchanged: whoever holds the token still
   evaluates anything; the rules keep the tools, and so the files, from changing the kernel.
 
 *Implemented in slice WS-AP1 (2026-11-19; ADR-035's implementation notes of slice WS-AP1).*
