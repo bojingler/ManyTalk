@@ -39252,6 +39252,898 @@ break-even above its measured value says the stage copies more than it saves; be
   **The soak**: s_I 1.00 against 0.32 to 0.79 [0.14 to 0.39]; q 0.13 to 0.21 against q\*_I −0.18
   to 3.53 [3.4 to 23.5], whose spread over R's two ends includes q at 64M.
 
+## Sliding compaction: the release machine's readings (ADR-034 E.2, WS-P10.1)
+
+The owner, 2026-11-13 (D102): "we should build sliding compaction in any case as we do not know the
+memory constraints of real applications and effective --heap-limit settings"; D104 accepted
+ADR-034's questions as recommended. ADR-034 E.2 reads the build — main 0591a8e1: the sliding
+compaction of WS-RC0 to WS-RC2, `--gc-compact auto` the default — on the release machine beside its
+base, 0.4.0 (1bd0956b), in the same holds. This section (slice WS-P10.1) states what compaction
+changes against the copy per sample and setting, in E.5's form; statements, not pass marks (D100).
+D92's numbers bind the counted samples at the default alone; under `always` and a tight ceiling they
+are reported (ADR-034 question 6, D104).
+
+**Counted (D92): rung 11's eight programs and rung 10's three heaps**, as WS-P9.1 read them (S, T1
+to T5, F, F1; the churn over 128 MiB, 512 MiB and 1 GiB). Rung 10's unchanged control and rung 11's
+base `run --eval nil` are read beside and not counted.
+
+**What is read, fixed before any reading** (the plan the integrator approved, 2026-11-18 07:40;
+ADR-034 E.1, E.2). Each condition is a key of the bench's grids G10 and G11:
+
+| setting (E.1) | keys | binary |
+|---|---|---|
+| (a) the default: `auto`, the default ceiling | `default` (the reference executor, the count-up), `ref-1` (`--gc-threads 1`), `par` (15 workers, the count-up), `par-1`; the base: `base-ref`, `base-ref-1`, `base-par`, `base-par-1` | the build; the base |
+| (b) `always` at the default ceiling | `default+always`, `ref-1+always`, `par+always`, `par-1+always` | the build |
+| (c) `--heap-fixed` at WS-P8.5's held heaps (rung 10: 256 MiB, 1 GiB, 2 GiB), the copy against `always` | `refheld`, `refheld-1`, `held`, `held-1`, each also `+always` | the build |
+| (d) the tight grid: `--heap-limit` at F = 1.25, 1.5, 1.9 and 3 times each sample's peak live words, rounded up to a KiB | `default@F` (`auto`), `default+budget@F`, `base-ref@F` | the measuring builds `gc-log,compact-budget` and the base's `gc-log` |
+
+`auto` copies under `--heap-fixed` (B.2), so `refheld` and `held` are the copy and `+always` its
+compaction at the same collection points (A.8). **The peaks** (E.1 (d)'s unit), from untimed
+`gc-log` runs of each sample at the default, both executors, the larger: S 1 819 937 words, T1 1 634
+900, T2 1 706 249, T3 1 704 904, T4 1 640 513, T5 1 633 567, F 3 020 617, F1 1 683 517; rung 10 19
+362 415 (128 MiB), 72 494 803 (512 MiB), 143 337 987 (1 GiB).
+
+**The definitions** are WS-P9.1's (its section above), with three of this slice's (the integrator's
+word on its plan, D1 and D3):
+
+- *Cells read from their `gc-log` runs alone* (D1): (b), (c), the `--gc-threads 1` cells and the
+  tight grid, three `gc-log` runs a cell, each run's pauses and elapsed its own (rung 10: the doit's
+  readings around its loop; rung 11: the command's wall time less the same build's median base
+  `run --eval nil`). The default (a) at the count-up keeps WS-P9.1's form: five timed runs of the
+  shipped binary (three for F at the reference executor) and three `gc-log` runs. The `gc-log`
+  build's own difference, read on (a)'s cells, is stated below so that the other cells read against
+  it.
+- *Memory* (D3): every run's peak memory footprint (`/usr/bin/time -l`, macOS's high-water mark of
+  the process's footprint), for build and base alike: the semispaces' touched pages and the side
+  tables, and the runtime's own memory beside them (`run --eval nil`: about 46 MiB). The `gc-log`
+  record has no touched-page marks, so the heap's own unit is not read.
+- *Tight cells*: a run that ends refused (a ceiling below the image, 0.4.0's twice the image) or out
+  of memory is stated so; a rung 11 run is stopped at 300 s.
+
+**Method.** The release machine (D39), under the measuring lock and the quiet-window protocol
+(ADR-031 J.4): a hold starts after 60 s of readings below 5 % total CPU (with the Mac on AC power
+since H1's second start), takes `MEASURING` and `HOLD`, reads a floor of ten readings (median below
+5 %) and runs its commands, each after a settle guard and read once more after it; a hold is at
+most 60 minutes and was planned at most 48. The benches bracket every timed run (a run read at 5 %
+or more repeated once and kept marked; the marks are reported, never cleared); the `gc-log`-only
+cells (D1) and the tight grid run unbracketed inside the hold, as WS-P9.1's `gc-log` runs did. The
+holds ran on 2026-11-18 and 19, the Mac in the owner's use (`mediaanalysisd`, `siriactionsd`,
+Spotlight and DEVONthink at up to three cores at times; none touched). H1's first start was set
+apart: the Mac went to sleep with its lid closed 17 minutes into the hold and the hold's bound,
+counted in monotonic time, never fired; since then the driver voids a hold whose run spans a sleep.
+G2's first start was voided once by a disturbance (above).
+
+| hold | what | lock held | waited for its quiet start | floor | marked |
+|---|---|---|---:|---:|---|
+| H1 (set apart) | rung 10, (a) to (c) | 2026-11-18 16:47:18 to 19:15:13 (17 min awake; the Mac slept from 17:04) | 9 h (from 07:53, four pre-waits) | 3.3 % | not read |
+| H1 | rung 10: (a) at five timed and three `gc-log` runs; (b), (c) from `gc-log` runs | 19:58:20 to 20:31:57 (33.6 min) | 42 min | 2.9 % | 4 of 15 cell-rounds |
+| H2 | rung 11, the reference executor, (a) at the count-up | 21:10:14 to 21:48:53 (38.6 min) | 36 min | 1.7 % | 29 of 86 runs |
+| H3 | rung 11 at 15 workers: (a) at the count-up; `--gc-threads 1` and (b) from `gc-log` runs | 21:58:07 to 22:34:39 (36.5 min) | 7 min | 3.1 % | 10 of 90 runs |
+| H5 | the tight grid: rung 11 at 1.25 and 1.5; rung 10 at every factor | 22:41:05 to 23:15:05 (34.0 min) | 4 min | 2.4 % | (unbracketed) |
+| H6 | the tight grid: rung 11 at 1.9 and 3 | 23:21:44 to 23:59:27 (37.7 min) | 4 min | 2.3 % | (unbracketed) |
+| G1 | `guard`: interp, the reference suite | 2026-11-19 00:02:32 to 00:33:08 (30.6 min) | 1 min | 2.0 % | 4 of 38 runs (repeated) |
+| G2 (void) | `guard`: `tx_costs`, the scaling | 00:36:13 to 00:54:30 | 1 min | 3.4 % | voided |
+| G2 | the same | 01:14:37 to 01:48:48 (34.2 min) | 20 min | 2.8 % | 1 of 36 runs |
+| H4 | rung 11 at the reference executor: `--gc-threads 1` and (b) from `gc-log` runs; `shapes` under `always`; `idle` | 01:53:25 to 02:28:30 (35.1 min) | 2 min | 2.1 % | 12 of 81 shapes runs |
+| G3a | `guard` under `always`: the reference suite, `tx_costs` | 02:33:07 to 02:51:54 (18.8 min) | 2 min | 2.1 % | 6 of 26 runs |
+| G3b | `guard` under `always`: the scaling | 02:54:59 to 03:19:58 (25.0 min) | 1 min | 2.2 % | 3 of 24 runs |
+| H7 | `compact` | 03:23:02 to 03:53:31 (30.5 min) | 1 min | 2.2 % | 95 of 560 compactions (in marked processes) |
+| H8 | the default's repeat (rung 10); `switch` on 36699b0d; the first copy after a requested compaction | 04:11:24 to 04:23:48 (12.4 min) | 15 min | 2.6 % | 2 of 60 runs |
+
+Ten holds were kept, 6 h 7 min under the lock in all (projected 7 h 22 min after the replan).
+
+**The binaries**, each from a `git archive` of its commit in a target directory of its own (SHA-256;
+the code sections' digest, `__TEXT,__text`, beside the shipped ones). Seed 1 moves `step::<Plain>`
+within its page at both commits (`tools/platform_study.py seed`: 15 716 → 15 656 for the build,
+14 628 → 14 632 for the base), so L1 is the reseeded build.
+
+| what | the build, 0591a8e1 | the base, 0.4.0 (1bd0956b) |
+|---|---|---|
+| `manytalk` at L0 | e1d76dcc… (code 584acb5c…) | e8ec3609… (code 39d55966…), 0.4.0's |
+| `manytalk` at L1 (`-C metadata=placement-1`) | abbb0018… (code 8a420bd2…) | c6b24a36… (code cd7e0a95…) |
+| `--features gc-log` | ae9de239… | 1be5f7a9… |
+| `--features gc-log,compact-budget` (the tight grid) | e2ed3b54… | - |
+| `--features compact-budget` | 496dd653… | - |
+| the image, each binary's own | fb05205f… | a09bcee6… |
+
+The switch row reads WS-RC2b's merge 36699b0d (the integrator's word, 2026-11-18 10:30): `manytalk`
+235a77d0… (code 449a4651…), `--features gc-log` b9cc851e…, its image fb05205f… (the build's, byte
+for byte). The bench `gc_costs` is this slice's (3c9e8a13, 0ffadd1a…); its archive's shipped
+`manytalk` has the build's code sections byte for byte (584acb5c…). The region builds of the
+`compact` row, `--features gc-log,compact-regions` from the same archive with
+`MANYTALK_COMPACT_REGION_WORDS` at 512, 2 048 and 8 192: 3769ce9b…, 41d553c6… and 97b5a7fe…. Each
+tree is 0.2 to 0.4 GiB.
+
+**The commands** (the holds' records; `<…>` the archives' binaries, images and corpora; every G10
+and G11 command also takes `--manytalk <build> --manytalk-log <build gc-log> --image <build image>
+--corpus <build corpus> --control <base> --control-log <base gc-log> --control-image <base image>
+--control-corpus <base corpus> --scratch <dir> --footprint on --classes <T1 to T5>`, the tight
+grid's `--manytalk <build compact-budget> --manytalk-log <build gc-log,compact-budget>`):
+
+```
+<gc_costs> --only ladder --grid g10 --conds default,ref-1,par,par-1,base-ref,base-ref-1,base-par,\
+base-par-1 --runs 5 --log-runs 3                                                     # H1
+<gc_costs> --only ladder --grid g10 --conds default+always,ref-1+always,par+always,par-1+always,\
+refheld,refheld+always,held,held+always,refheld-1,refheld-1+always,held-1,held-1+always \
+    --timed off --log-runs 3                                                         # H1
+<gc_costs> --only ladder --grid g11 --conds default,base-ref --runs 5 --long F/ --runs-long 3 \
+    --log-runs 3                                                                     # H2
+<gc_costs> --only ladder --grid g11 --conds par,base-par --runs 5 --log-runs 3       # H3
+<gc_costs> --only ladder --grid g11 --conds par-1,base-par-1,par+always,par-1+always --timed off \
+    --log-runs 3                                                                     # H3
+<gc_costs> --only ladder --grid g11 --conds <default@F,default+budget@F,base-ref@F for F = 1.25, 1.5> \
+    --timed off --log-runs 3 --peaks <peaks> --tight-timeout 300                     # H5
+<gc_costs> --only ladder --grid g10 --conds <the same for F = 1.25, 1.5, 1.9, 3> --timed off \
+    --log-runs 3 --peaks <peaks> --tight-timeout 300                                 # H5
+<gc_costs> --only ladder --grid g11 --conds <the same for F = 1.9, 3> --timed off --log-runs 3 \
+    --peaks <peaks> --tight-timeout 300                                              # H6
+tools/platform_study.py run lever-heap --seed 1 --build base=1bd0956b --build heap=0591a8e1 \
+    --no-build --only G.interp-reference,G.interp-1,G.suite-reference               # G1
+tools/platform_study.py run lever-heap --seed 1 --build base=1bd0956b --build heap=0591a8e1 \
+    --no-build --only G.tx_costs,G.family_costs-1-10us,G.family_costs-15-10us        # G2
+<gc_costs> --only ladder --grid g11 --conds ref-1,base-ref-1,default+always,ref-1+always --timed off \
+    --log-runs 3                                                                     # H4
+<gc_costs> --only shapes --gc-grid 1,15 --doit-flags "--gc-compact always" \
+    --manytalk <build> --manytalk-log <build gc-log> --image <build image>            # H4
+<gc_costs> --only idle --idle-s 60 --manytalk <build> --image <build image> --control <base> \
+    --control-image <base image>                                                     # H4
+MANYTALK_GC_COMPACT=always tools/platform_study.py run lever-heap --seed 1 --build base=1bd0956b \
+    --build heap=0591a8e1 --no-build --only G.suite-reference,G.tx_costs             # G3a
+MANYTALK_GC_COMPACT=always tools/platform_study.py run lever-heap --seed 1 --build base=1bd0956b \
+    --build heap=0591a8e1 --no-build --only G.family_costs-1-10us,G.family_costs-15-10us
+                                                                                     # G3b
+<gc_costs> --only compact --compact-reps 5 --compact-reps-large 3 --region-mibs 1024 \
+    --region-threads 1,15 --region-logs 512=<r512>,2048r=<r2048>,8192=<r8192> \
+    --manytalk <build> --manytalk-log <build gc-log> --image <build image>            # H7
+<gc_costs> --only ladder --grid g10 --conds default,base-ref --runs 5 --log-runs 0     # H8
+<gc_costs> --only switch --switch-limits 1G,768M --switch-mibs "" \
+    --manytalk <36699b0d> --manytalk-log <36699b0d gc-log> --image <36699b0d image>   # H8
+<gc_costs> --only switch --switch-limits "" --switch-mibs 128,512,1024 \
+    --manytalk <build> --manytalk-log <build gc-log> --image <build image>            # H8
+```
+
+### E.5 (ii)'s premise: nothing compacts at the default (untimed)
+
+`gc-log` runs of every counted sample at the default, `auto` and the default ceiling (32 GiB, a
+quarter of the memory), at the reference executor and at 15 workers, every record read
+(`counted_samples.py`, WS-RC2's, on this slice's build, 2026-11-18 07:21 to 07:27; the build's
+`gc-log` binary ae9de239…): **no collection that `auto`'s test chose compacted, and no switch, in
+any of the 22 runs**. The one compaction in each run of S is `InspectorPrimitivesTest`'s requested
+one (`collectGarbageCompacting`, `cause=compacting`, B.4), which every setting but `never` compacts.
+The largest threshold, 776.6 M words (5.8 GiB, the 1 GiB churn at the reference executor), lies far
+below the copying bound (16 GiB less about 20 MiB). Under `--gc-compact never` the reference
+executor's records match `auto`'s collection by collection (cause, words carved, live words, logical
+threshold, weak, ephemeron and Symbol counts) for T1, T3, T4, T5, F, F1 and the three churns; S and
+T2 do not repeat themselves even under `never` (WS-RC2's reading), so they read nothing.
+
+| sample | collections, reference / 15 workers | peak live words (both) |
+|---|---|---:|
+| S | 181 / 179 (one requested compaction each) | 1 819 937 |
+| T1 | 16 / 16 | 1 634 900 |
+| T2 | 11 / 10 | 1 706 249 |
+| T3 | 7 / 8 | 1 704 904 |
+| T4 | 3 / 3 | 1 640 513 |
+| T5 | 2 / 2 | 1 633 567 |
+| F | 123 / 92 | 3 020 617 |
+| F1 | 1 / 1 | 1 683 517 |
+| churn 128 MiB | 6 / 15 | 19 362 415 |
+| churn 512 MiB | 5 / 10 | 72 494 803 |
+| churn 1 GiB | 5 / 9 | 143 337 987 |
+
+### E.1 (a): the default, the build against its base (E.5 (ii))
+
+Holds H1 (rung 10), H2 (rung 11 at the reference executor) and H3 (rung 11 at 15 workers): the
+build's shipped binary and the base's, five timed runs a cell (three for F at the reference
+executor) and three `gc-log` runs; the `--gc-threads 1` cells of rung 11 from their `gc-log` runs
+alone (D1). **No counted sample compacted** in any run of the build but S's requested compaction
+(`InspectorPrimitivesTest`'s). Per sample and condition, the median of the `gc-log` runs' longest
+pauses and of the timed runs' shares, each with its range, the build beside the base, and whether
+the build's median lies within the base's range (else by how much it lies outside):
+
+| sample | condition: build / base | the runs' longest pauses, ms: build (range) / base (range) | within | share, %: build (range) / base (range) | within |
+|---|---|---|---|---|---|
+| churn 128 MiB | `default` / `base-ref` | 14.83 (14.67–17.10) / 15.53 (15.12–15.65) | no (-1.9 %) | 1.14 (1.11–1.16) / 1.08 (0.82–1.12) | no (+1.3 %) |
+| churn 128 MiB | `ref-1` / `base-ref-1` | 101.24 (98.37–104.58) / 100.45 (95.25–103.43) | yes | 6.85 (6.82–7.09) / 6.90 (6.79–7.07) | yes |
+| churn 128 MiB | `par` / `base-par` | 9.86 (9.11–9.98) / 9.48 (8.90–9.65) | no (+2.2 %) | 2.52 (2.36–2.79) / 2.61 (2.50–2.68) | yes |
+| churn 128 MiB | `par-1` / `base-par-1` | 109.27 (105.34–116.32) / 103.72 (103.29–105.85) | no (+3.2 %) | 4.80 (4.76–4.96) / 4.77 (4.63–4.85) | yes |
+| churn 512 MiB | `default` / `base-ref` | 32.43 (23.58–35.29) / 32.83 (32.46–33.04) | no (-0.1 %) | 0.59 (0.37–1.12) / 1.00 (0.72–1.02) | no (-18.6 %) |
+| churn 512 MiB | `ref-1` / `base-ref-1` | 228.79 (226.14–235.27) / 227.76 (226.33–228.44) | no (+0.2 %) | 6.69 (6.49–7.06) / 6.60 (6.52–6.66) | no (+0.4 %) |
+| churn 512 MiB | `par` / `base-par` | 31.22 (30.59–31.91) / 31.16 (30.56–32.60) | yes | 2.82 (2.71–3.95) / 2.83 (2.66–2.89) | yes |
+| churn 512 MiB | `par-1` / `base-par-1` | 256.86 (256.13–264.87) / 259.81 (256.44–261.01) | yes | 7.64 (7.50–7.86) / 7.33 (6.59–7.58) | no (+0.7 %) |
+| churn 1024 MiB | `default` / `base-ref` | 66.62 (45.51–67.04) / 66.19 (66.00–67.23) | yes | 0.00 (0.00–0.00) / 0.00 (0.00–0.00) | yes |
+| churn 1024 MiB | `ref-1` / `base-ref-1` | 476.28 (475.20–476.51) / 474.19 (473.18–493.02) | yes | 0.00 (0.00–0.00) / 0.00 (0.00–0.00) | yes |
+| churn 1024 MiB | `par` / `base-par` | 60.21 (58.87–60.82) / 58.30 (58.22–60.50) | yes | 2.43 (1.82–3.54) / 1.83 (1.78–2.38) | no (+2.0 %) |
+| churn 1024 MiB | `par-1` / `base-par-1` | 452.40 (446.92–457.82) / 458.60 (454.49–466.93) | no (-0.5 %) | 12.40 (12.28–12.49) / 12.44 (12.34–13.00) | yes |
+| S | `default` / `base-ref` | 2.51 (2.45–2.53) / 2.41 (2.11–2.64) | yes | 0.61 (0.60–0.63) / 0.60 (0.59–0.61) | no (+0.7 %) |
+| S | `par` / `base-par` | 3.04 (3.04–3.40) / 2.32 (2.26–3.37) | yes | 0.62 (0.62–0.63) / 0.64 (0.64–0.64) | no (-2.2 %) |
+| S | `par-1` / `base-par-1` | 6.10 (5.94–6.10) / 5.65 (5.64–5.73) | no (+6.4 %) | 2.53 (2.53–2.53) / 2.49 (2.49–2.49) | no (+1.4 %) |
+| T1 | `default` / `base-ref` | 1.36 (1.27–1.51) / 1.30 (1.24–1.44) | yes | 0.16 (0.16–0.16) / 0.16 (0.15–0.16) | no (+2.4 %) |
+| T1 | `par` / `base-par` | 1.15 (1.14–1.30) / 1.32 (1.30–1.33) | no (-11.4 %) | 0.16 (0.16–0.16) / 0.16 (0.16–0.17) | no (-1.7 %) |
+| T1 | `par-1` / `base-par-1` | 4.44 (4.44–4.51) / 4.37 (4.36–4.45) | yes | 0.65 (0.65–0.65) / 0.64 (0.64–0.64) | no (+1.4 %) |
+| T2 | `default` / `base-ref` | 1.28 (1.25–1.35) / 1.20 (1.17–1.27) | no (+1.5 %) | 0.25 (0.24–0.25) / 0.25 (0.24–0.25) | no (+1.4 %) |
+| T2 | `par` / `base-par` | 1.24 (1.23–1.35) / 1.32 (1.18–2.13) | yes | 0.22 (0.21–0.22) / 0.22 (0.21–0.22) | yes |
+| T2 | `par-1` / `base-par-1` | 4.48 (4.43–4.49) / 4.37 (4.36–4.47) | no (+0.2 %) | 0.89 (0.89–0.89) / 0.87 (0.87–0.87) | no (+2.0 %) |
+| T3 | `default` / `base-ref` | 1.17 (1.16–1.42) / 1.24 (1.18–1.31) | no (-1.1 %) | 0.42 (0.42–0.43) / 0.41 (0.41–0.42) | no (+1.7 %) |
+| T3 | `par` / `base-par` | 1.26 (1.23–1.47) / 1.38 (1.29–1.77) | no (-2.3 %) | 0.58 (0.57–0.59) / 0.56 (0.55–0.57) | no (+1.8 %) |
+| T3 | `par-1` / `base-par-1` | 4.53 (4.47–4.55) / 4.46 (4.44–4.51) | no (+0.6 %) | 1.73 (1.73–1.73) / 1.70 (1.70–1.70) | no (+2.3 %) |
+| T4 | `default` / `base-ref` | 1.25 (1.23–1.49) / 1.45 (1.18–1.52) | yes | 0.20 (0.19–0.20) / 0.20 (0.20–0.20) | no (-1.4 %) |
+| T4 | `par` / `base-par` | 1.38 (1.33–1.69) / 1.47 (1.38–1.57) | no (-0.5 %) | 0.22 (0.21–0.22) / 0.21 (0.20–0.21) | no (+5.4 %) |
+| T4 | `par-1` / `base-par-1` | 4.68 (4.59–4.70) / 4.53 (4.48–4.62) | no (+1.2 %) | 0.79 (0.79–0.79) / 0.77 (0.77–0.77) | no (+3.5 %) |
+| T5 | `default` / `base-ref` | 1.22 (1.21–1.27) / 1.17 (1.14–1.20) | no (+2.3 %) | 0.18 (0.18–0.18) / 0.17 (0.17–0.17) | no (+4.7 %) |
+| T5 | `par` / `base-par` | 1.22 (1.17–1.37) / 1.22 (1.20–1.29) | yes | 0.18 (0.18–0.18) / 0.18 (0.18–0.18) | no (+0.9 %) |
+| T5 | `par-1` / `base-par-1` | 4.40 (4.40–4.51) / 4.50 (4.44–4.51) | no (-0.8 %) | 0.70 (0.70–0.70) / 0.67 (0.67–0.67) | no (+3.8 %) |
+| F | `default` / `base-ref` | 2.66 (2.66–2.94) / 2.80 (2.73–11.02) | no (-2.6 %) | 0.25 (0.24–0.25) / 0.24 (0.24–0.24) | no (+1.0 %) |
+| F | `par` / `base-par` | 5.42 (3.62–5.58) / 4.82 (3.89–4.97) | no (+9.0 %) | 0.68 (0.66–0.69) / 0.68 (0.67–0.69) | yes |
+| F | `par-1` / `base-par-1` | 13.99 (13.54–14.20) / 13.48 (12.58–13.88) | no (+0.8 %) | 1.04 (1.04–1.04) / 1.10 (1.10–1.10) | no (-5.6 %) |
+| F1 | `default` / `base-ref` | 1.55 (1.20–1.56) / 1.58 (1.22–4.87) | yes | 0.26 (0.25–0.26) / 0.26 (0.26–0.26) | yes |
+| F1 | `par` / `base-par` | 1.47 (1.38–1.90) / 1.65 (1.43–1.66) | yes | 0.39 (0.38–0.39) / 0.43 (0.42–0.44) | no (-8.7 %) |
+| F1 | `par-1` / `base-par-1` | 5.18 (5.08–6.11) / 5.12 (5.07–5.36) | yes | 1.38 (1.38–1.38) / 1.35 (1.35–1.35) | no (+2.1 %) |
+
+**D92's numbers against the base**: every pass and every fail against 50 ms and 5 % is the base's
+own. The build's medians lie within the base's range in 26 of the 72 readings and otherwise within a
+few per cent of it — the longest pause from −11.4 % (T1 at 15 workers, the count-up) to +9.0 % (F at
+15 workers), the share from −8.7 % to +5.4 % —, but one: the share of the 512 MiB churn at the
+default, 18.6 % below the base's, because the build's shipped binary ran that cell's loop (and the 1
+GiB churn's, which has no loop collection) in 5.6 to 6.5 s where every other condition, the base and
+the build's own `gc-log` runs took 3.1 to 3.4 s, in all five rounds of H1. Two reruns after the
+hold, directly and through the bench and the hold driver, read 3.1 to 3.3 s; H8's repeat of the
+cells read the build's default slow again in 2 of 5 rounds at 512 MiB (5.5 and 3.8 s) and 4 of 5 at
+1 GiB (5.5 to 5.6 s), the base 3.1 to 3.2 s in every round: an intermittent slowdown of the build's
+shipped binary alone at the count-up with a large heap, not looked into (D75). The base's own spread
+is narrow (three `gc-log` runs, five timed runs), so "within a few per cent" is the statement these
+readings support. The serial setting's 1 GiB churn passes 50 ms in both builds (458 to 493 ms) and,
+at 15 workers, 5 % (12.4 % in both), as WS-P9.1 read it.
+
+**The `gc-log` build's own difference** (D1), on (a)'s cells that have both kinds of runs: the
+`gc-log` runs' median elapsed over the shipped runs' 0.97 to 1.05 on rung 10 and 0.98 to 1.02 on
+rung 11, their pauses 0.97 to 1.05 of the shipped runs' (rung 10's doit reads both) — the `default`
+cells aside: 0.55 at 512 MiB and 1 GiB (the slow shipped runs above) and 1.17 at 128 MiB (one of
+its three `gc-log` runs 3.7 s). The cells read from their `gc-log` runs alone read against that.
+
+### E.1 (b) and (c): `always`, and the held heaps (rung 10)
+
+Hold H1, three `gc-log` runs a cell (D1). Under `always` every collection compacted. The held
+heaps (WS-P8.5's 256 MiB, 1 GiB and 2 GiB for the three churns) collect at the same points under
+the copy and under `always` (22, 6 and 4 collections a run), so the pauses compare one for one:
+
+| heap | setting | the copy: pause number, ms; share; peak footprint, MiB | `always`: pause number, ms; share; peak footprint, MiB | always over the copy (pause) |
+|---|---|---|---|---:|
+| 128 MiB | the reference executor, the count-up | 17.10; 1.13 %; 2227 | 41.43; 2.59 %; 1237 | 2.42 |
+| 128 MiB | the reference executor, one thread | 104.58; 6.95 %; 2224 | 168.00; 11.76 %; 1235 | 1.61 |
+| 128 MiB | 15 workers, the count-up | 9.98; 2.52 %; 934 | 33.10; 2.40 %; 904 | 3.31 |
+| 128 MiB | 15 workers, one thread | 116.32; 4.85 %; 2444 | 189.79; 8.37 %; 1910 | 1.63 |
+| 128 MiB | held, the reference executor, the count-up | 8.07; 4.83 %; 556 | 23.37; 9.67 %; 290 | 2.90 |
+| 128 MiB | held, the reference executor, one thread | 56.54; 26.41 %; 544 | 89.65; 36.11 %; 289 | 1.59 |
+| 128 MiB | held, 15 workers, the count-up | 8.55; 4.79 %; 551 | 24.77; 10.97 %; 291 | 2.90 |
+| 128 MiB | held, 15 workers, one thread | 56.55; 26.53 %; 545 | 91.20; 37.20 %; 290 | 1.61 |
+| 512 MiB | the reference executor, the count-up | 35.29; 0.59 %; 3415 | 72.84; 2.09 %; 2149 | 2.06 |
+| 512 MiB | the reference executor, one thread | 235.27; 6.64 %; 3402 | 383.12; 10.64 %; 2148 | 1.63 |
+| 512 MiB | 15 workers, the count-up | 31.91; 2.82 %; 3238 | 77.13; 4.20 %; 2080 | 2.42 |
+| 512 MiB | 15 workers, one thread | 264.87; 7.64 %; 3403 | 533.03; 14.30 %; 2902 | 2.01 |
+| 512 MiB | held, the reference executor, the count-up | 31.03; 3.55 %; 2090 | 81.76; 7.89 %; 1100 | 2.63 |
+| 512 MiB | held, the reference executor, one thread | 217.08; 21.19 %; 2082 | 351.31; 31.12 %; 1099 | 1.62 |
+| 512 MiB | held, 15 workers, the count-up | 32.91; 3.67 %; 2092 | 72.87; 7.71 %; 1101 | 2.21 |
+| 512 MiB | held, 15 workers, one thread | 224.75; 21.51 %; 2083 | 358.99; 30.72 %; 1101 | 1.60 |
+| 1024 MiB | the reference executor, the count-up | 67.04 (after the loop); 0.00 %; 4658 | 144.14 (after the loop); 0.00 %; 3526 | 2.15 |
+| 1024 MiB | the reference executor, one thread | 476.51 (after the loop); 0.00 %; 4639 | 821.64 (after the loop); 0.00 %; 3524 | 1.72 |
+| 1024 MiB | 15 workers, the count-up | 60.82; 2.39 %; 4498 | 152.65 (after the loop); 0.00 %; 3483 | 2.51 |
+| 1024 MiB | 15 workers, one thread | 457.82; 12.36 %; 4486 | 873.90; 20.87 %; 3425 | 1.91 |
+| 1024 MiB | held, the reference executor, the count-up | 60.92; 3.60 %; 4143 | 163.43; 7.29 %; 2125 | 2.68 |
+| 1024 MiB | held, the reference executor, one thread | 441.52; 21.17 %; 4132 | 709.96; 30.67 %; 2123 | 1.61 |
+| 1024 MiB | held, 15 workers, the count-up | 62.72; 3.61 %; 4144 | 125.39; 7.14 %; 2126 | 2.00 |
+| 1024 MiB | held, 15 workers, one thread | 457.87; 21.82 %; 4133 | 723.72; 30.82 %; 2124 | 1.58 |
+
+**What compaction changes against the copy, rung 10**: at the same collection points the
+compaction pauses 2.0 to 2.9 times the copy's at the count-up's threads (125 ms against 63 at 1
+GiB, 15 workers) and about 1.6 times at one thread (724 against 458 ms), the share rising with it
+(7 to 11 % against 3.6 to 4.8 %); it holds about half the memory (2 126 MiB of peak footprint
+against 4 144 at 1 GiB; 1 101 against 2 092 at 512 MiB; 290 against 551 at 128 MiB). At the default
+ceiling `always` compacts heaps the copy would hold twice: the 1 GiB churn's collection after its
+loop takes 144 ms (the copy's 67) at the reference executor's count-up and 153 ms at 15 workers,
+822 to 874 ms at one thread (the copy's 458 to 477). Rung 10's garbage is scattered (each replaced
+Array anywhere in the retained heap; A.4's m3), so nearly every live word slides.
+
+**Rung 11 under `always`** (H3 at 15 workers, H4 at the reference executor; three `gc-log` runs a
+cell, D1; the copy's cells beside: the count-up's from (a), the one-thread copy from its `gc-log`
+runs): the copy's longest pause, share and peak footprint against `always`'s compactions over
+collections (one run), longest pause, share and peak footprint.
+
+| program | setting | the copy: longest pause, ms; share; peak footprint, MiB | `always`: compactions / collections (a run); longest pause, ms; share; peak footprint, MiB |
+|---|---|---|---|
+| S | the reference executor, the count-up | 2.53; 0.61 %; 122 | 181/181; 36.36; 1.69 %; 813 (the remade side tables: see below) |
+| S | the reference executor, one thread | 5.79; 2.51 %; 136 | 181/181; 32.94; 3.36 %; 813 (the remade side tables: see below) |
+| S | 15 workers, the count-up | 3.40; 0.62 %; 125 | 179/179; 33.21; 1.59 %; 820 (the remade side tables: see below) |
+| S | 15 workers, one thread | 6.10; 2.53 %; 124 | 176/176; 35.44; 3.41 %; 821 (the remade side tables: see below) |
+| T1 | the reference executor, the count-up | 1.51; 0.16 %; 83 | 16/16; 5.09; 0.29 %; 58 |
+| T1 | the reference executor, one thread | 4.43; 0.63 %; 83 | 16/16; 5.79; 0.84 %; 57 |
+| T1 | 15 workers, the count-up | 1.30; 0.16 %; 85 | 16/16; 6.11; 0.39 %; 59 |
+| T1 | 15 workers, one thread | 4.51; 0.65 %; 84 | 16/16; 6.02; 0.87 %; 59 |
+| T2 | the reference executor, the count-up | 1.35; 0.25 %; 85 | 11/11; 4.32; 0.64 %; 59 |
+| T2 | the reference executor, one thread | 4.39; 0.95 %; 84 | 11/11; 6.00; 1.30 %; 59 |
+| T2 | 15 workers, the count-up | 1.35; 0.22 %; 87 | 10/10; 5.39; 0.65 %; 61 |
+| T2 | 15 workers, one thread | 4.49; 0.89 %; 86 | 10/10; 6.28; 1.19 %; 60 |
+| T3 | the reference executor, the count-up | 1.42; 0.42 %; 90 | 7/7; 5.31; 0.89 %; 62 |
+| T3 | the reference executor, one thread | 4.33; 1.64 %; 89 | 7/7; 5.70; 2.17 %; 61 |
+| T3 | 15 workers, the count-up | 1.47; 0.58 %; 88 | 6/6; 5.20; 1.17 %; 67 |
+| T3 | 15 workers, one thread | 4.55; 1.73 %; 97 | 5/5; 5.83; 1.90 %; 68 |
+| T4 | the reference executor, the count-up | 1.49; 0.20 %; 83 | 3/3; 3.85; 0.44 %; 58 |
+| T4 | the reference executor, one thread | 4.48; 0.75 %; 82 | 3/3; 5.83; 1.01 %; 57 |
+| T4 | 15 workers, the count-up | 1.69; 0.22 %; 85 | 3/3; 4.31; 0.48 %; 59 |
+| T4 | 15 workers, one thread | 4.70; 0.79 %; 83 | 3/3; 6.25; 1.05 %; 59 |
+| T5 | the reference executor, the count-up | 1.27; 0.18 %; 82 | 2/2; 3.88; 0.46 %; 58 |
+| T5 | the reference executor, one thread | 4.36; 0.68 %; 81 | 2/2; 5.75; 0.90 %; 57 |
+| T5 | 15 workers, the count-up | 1.37; 0.18 %; 83 | 2/2; 5.50; 0.62 %; 59 |
+| T5 | 15 workers, one thread | 4.51; 0.70 %; 82 | 2/2; 6.02; 0.94 %; 58 |
+| F | the reference executor, the count-up | 2.94; 0.25 %; 161 | 123/123; 8.32; 0.50 %; 123 |
+| F | the reference executor, one thread | 10.49; 0.96 %; 171 | 123/123; 17.60; 1.41 %; 122 |
+| F | 15 workers, the count-up | 5.58; 0.68 %; 256 | 42/42; 11.98; 0.94 %; 263 |
+| F | 15 workers, one thread | 14.20; 1.04 %; 483 | 23/23; 25.81; 1.19 %; 377 |
+| F1 | the reference executor, the count-up | 1.56; 0.26 %; 127 | 1/1; 5.93; 0.82 %; 114 |
+| F1 | the reference executor, one thread | 4.78; 0.81 %; 125 | 1/1; 6.35; 1.08 %; 109 |
+| F1 | 15 workers, the count-up | 1.90; 0.39 %; 129 | 1/1; 6.62; 1.55 %; 114 |
+| F1 | 15 workers, one thread | 6.11; 1.38 %; 127 | 1/1; 6.79; 1.79 %; 110 |
+
+**What compaction changes against the copy, rung 11**: every collection compacts. On these small
+heaps (13 to 24 MB live) a compaction's longest pause is 5 to 7 ms at either thread count against
+the copy's 1.3 to 1.9 ms at the count-up and 4.4 to 6.1 ms at one thread; F's 8 to 26 ms against 2.9
+to 14; the share rises to at most 1.7 % at the count-up and 3.4 % at one thread (both S's), every
+cell below D92's 5 %. The footprint falls by 13 to 30 MiB for T1 to T5 and F1 (the idle semispace
+never touched). **S is the exception, and the remade side tables are its cause** (ADR-034's notes of
+this slice, the finding): its suite requests one compaction (`InspectorPrimitivesTest`), which gives
+the side tables back; the next compaction makes them again over the default ceiling's
+reservation, zero-filled, about 30 ms and 750 MB of footprint: S's longest pause of 33 to 36 ms and
+its 813 to 821 MiB come from that, not from compacting its 14 MB. At 15 workers F collects about
+half as often under `always` (42 against 84; at one thread 23 against 30): the compaction's own ĉ
+gives E's rule a larger budget (C.2).
+
+### E.1 (d): the tight grid, timed (E.5 (iii))
+
+Holds H5 and H6, the reference executor (D2), three `gc-log` runs a cell (D1): `auto` and `budget`
+on the build's measuring binary `gc-log,compact-budget` (e2ed3b54…), the base on its `gc-log`
+(1be5f7a9…), every sample at `--heap-limit` of F times its peak live words. Per cell: the outcome,
+the collections of the runs (the compactions in brackets), `auto`'s switches (`sw`; no return
+anywhere), the longest pause of the three runs, the share (the median pause sum over the runs'
+median elapsed, rung 11 less the base `run --eval nil`) and the peak footprint. "OOM": the fatal
+out of memory (rung 10's setup, F's compiler) or, for S, every test after a point failing with
+`ResourceExhausted` (exit 1); "refused": a ceiling below 0.4.0's twice the image (13 MB), a usage
+error at the start. **All 132 cells are stated**; none was stopped at its 300 s limit.
+
+| sample | F | `auto` | `budget` | base |
+|---|---:|---|---|---|
+| churn 128 MiB | 1.25 | runs: 72–76 coll. (70–73), sw 1; 22.68 ms, 23.61 %; 221 MiB | runs: 71 coll. (70); 25.32 ms, 26.99 %; 217 MiB | OOM: 4 coll. (0), 222 MiB |
+| churn 128 MiB | 1.5 | runs: 36–37 coll. (34), sw 1; 22.91 ms, 13.06 %; 254 MiB | runs: 35 coll. (34); 24.92 ms, 15.12 %; 254 MiB | OOM: 4 coll. (0), 261 MiB |
+| churn 128 MiB | 1.9 | runs: 21–24 coll. (19–21), sw 1; 16.47 ms, 7.63 %; 319 MiB | runs: 20 coll. (19); 22.07 ms, 8.75 %; 313 MiB | OOM: 4 coll. (0), 318 MiB |
+| churn 128 MiB | 3 | runs: 35 coll. (0); 8.12 ms, 7.16 %; 474 MiB | runs: 11 coll. (9); 20.92 ms, 4.92 %; 468 MiB | runs: 33 coll. (0); 7.53 ms, 6.60 %; 481 MiB |
+| churn 512 MiB | 1.25 | runs: 23–27 coll. (20–23), sw 1; 74.31 ms, 24.30 %; 732 MiB | runs: 22 coll. (20); 92.60 ms, 26.28 %; 714 MiB | OOM: 5 coll. (0), 730 MiB |
+| churn 512 MiB | 1.5 | runs: 13–17 coll. (10–13), sw 1; 82.01 ms, 12.31 %; 882 MiB | runs: 12 coll. (10); 79.50 ms, 14.20 %; 863 MiB | OOM: 5 coll. (0), 869 MiB |
+| churn 512 MiB | 1.9 | runs: 9 coll. (6), sw 1; 76.01 ms, 7.37 %; 1085 MiB | runs: 8 coll. (6); 75.95 ms, 7.72 %; 1084 MiB | OOM: 5 coll. (0), 1091 MiB |
+| churn 512 MiB | 3 | runs: 12 coll. (0); 29.33 ms, 6.75 %; 1694 MiB | runs: 6 coll. (3); 80.01 ms, 4.48 %; 1698 MiB | runs: 12 coll. (0); 29.34 ms, 6.73 %; 1702 MiB |
+| churn 1024 MiB | 1.25 | runs: 14 coll. (11), sw 1; 137.62 ms, 23.10 %; 1423 MiB | runs: 14 coll. (12); 168.96 ms, 25.20 %; 1422 MiB | OOM: 5 coll. (0), 1413 MiB |
+| churn 1024 MiB | 1.5 | runs: 9 coll. (6), sw 1; 143.43 ms, 12.56 %; 1686 MiB | runs: 9 coll. (7); 151.66 ms, 13.80 %; 1686 MiB | OOM: 6 coll. (0), 1683 MiB |
+| churn 1024 MiB | 1.9 | runs: 8–11 coll. (4–7), sw 1; 144.99 ms, 6.98 %; 2164 MiB | runs: 7 coll. (4); 143.95 ms, 7.98 %; 2111 MiB | OOM: 6 coll. (0), 2127 MiB |
+| churn 1024 MiB | 3 | runs: 9 coll. (0–4); 83.51 ms, 6.32 %; 3318 MiB | runs: 6 coll. (2); 193.40 ms, 4.49 %; 3285 MiB | runs: 9 coll. (0); 54.79 ms, 6.41 %; 3331 MiB |
+| S | 1.25 | runs: 282 coll. (282); 5.85 ms, 2.87 %; 83 MiB | runs: 282 coll. (282); 6.18 ms, 2.72 %; 90 MiB | refused |
+| S | 1.5 | runs: 216 coll. (216); 6.22 ms, 2.23 %; 81 MiB | runs: 216 coll. (216); 6.18 ms, 2.09 %; 82 MiB | refused |
+| S | 1.9 | runs: 183 coll. (183); 6.04 ms, 1.90 %; 82 MiB | runs: 183 coll. (183); 6.26 ms, 1.80 %; 82 MiB | OOM: 38605 coll. (0), 95 MiB |
+| S | 3 | runs: 322 coll. (158); 7.66 ms, 2.95 %; 117 MiB | runs: 181 coll. (106); 6.72 ms, 1.77 %; 244 MiB | runs: 210 coll. (0); 4.18 ms, 1.60 %; 109 MiB |
+| T1 | 1.25 | runs: 71 coll. (71); 5.89 ms, 3.47 %; 60 MiB | runs: 71 coll. (71); 5.88 ms, 3.48 %; 60 MiB | refused |
+| T1 | 1.5 | runs: 34 coll. (34); 5.96 ms, 1.74 %; 61 MiB | runs: 34 coll. (34); 5.89 ms, 1.73 %; 61 MiB | refused |
+| T1 | 1.9 | runs: 18 coll. (18); 6.09 ms, 0.95 %; 57 MiB | runs: 18 coll. (18); 5.88 ms, 0.94 %; 58 MiB | refused |
+| T1 | 3 | runs: 112 coll. (110); 4.53 ms, 2.88 %; 74 MiB | runs: 16 coll. (16); 5.73 ms, 0.84 %; 57 MiB | runs: 31 coll. (0); 4.28 ms, 0.66 %; 72 MiB |
+| T2 | 1.25 | runs: 42 coll. (42); 5.94 ms, 4.46 %; 60 MiB | runs: 42 coll. (42); 5.90 ms, 4.46 %; 60 MiB | refused |
+| T2 | 1.5 | runs: 21 coll. (21); 5.97 ms, 2.33 %; 59 MiB | runs: 21 coll. (21); 5.92 ms, 2.33 %; 60 MiB | refused |
+| T2 | 1.9 | runs: 12 coll. (12); 6.29 ms, 1.38 %; 57 MiB | runs: 12 coll. (12); 6.25 ms, 1.39 %; 57 MiB | refused |
+| T2 | 3 | runs: 56 coll. (54); 4.60 ms, 3.26 %; 74 MiB | runs: 11 coll. (11); 5.74 ms, 0.98 %; 59 MiB | runs: 20 coll. (0); 4.27 ms, 1.09 %; 74 MiB |
+| T3 | 1.25 | runs: 31 coll. (31); 5.84 ms, 8.42 %; 60 MiB | runs: 31 coll. (31); 5.92 ms, 8.39 %; 61 MiB | refused |
+| T3 | 1.5 | runs: 16 coll. (16); 5.83 ms, 4.66 %; 59 MiB | runs: 16 coll. (16); 5.94 ms, 4.64 %; 60 MiB | refused |
+| T3 | 1.9 | runs: 9 coll. (9); 5.69 ms, 2.66 %; 57 MiB | runs: 9 coll. (9); 5.67 ms, 2.63 %; 57 MiB | refused |
+| T3 | 3 | runs: 40 coll. (38); 4.34 ms, 6.05 %; 74 MiB | runs: 7 coll. (7); 5.67 ms, 1.33 %; 61 MiB | runs: 15 coll. (0); 4.32 ms, 2.21 %; 73 MiB |
+| T4 | 1.25 | runs: 16 coll. (16); 6.05 ms, 4.76 %; 60 MiB | runs: 16 coll. (16); 5.98 ms, 4.79 %; 60 MiB | refused |
+| T4 | 1.5 | runs: 8 coll. (8); 6.01 ms, 2.51 %; 60 MiB | runs: 8 coll. (8); 6.00 ms, 2.51 %; 60 MiB | refused |
+| T4 | 1.9 | runs: 4 coll. (4); 5.87 ms, 1.27 %; 56 MiB | runs: 4 coll. (4); 5.90 ms, 1.27 %; 56 MiB | refused |
+| T4 | 3 | runs: 24 coll. (22); 4.44 ms, 3.88 %; 73 MiB | runs: 3 coll. (3); 5.80 ms, 1.00 %; 57 MiB | runs: 7 coll. (0); 4.33 ms, 1.04 %; 72 MiB |
+| T5 | 1.25 | runs: 12 coll. (12); 5.86 ms, 4.66 %; 59 MiB | runs: 12 coll. (12); 5.94 ms, 4.66 %; 59 MiB | refused |
+| T5 | 1.5 | runs: 6 coll. (6); 5.99 ms, 2.43 %; 60 MiB | runs: 6 coll. (6); 6.00 ms, 2.42 %; 60 MiB | refused |
+| T5 | 1.9 | runs: 3 coll. (3); 5.82 ms, 1.28 %; 57 MiB | runs: 3 coll. (3); 6.12 ms, 1.30 %; 57 MiB | refused |
+| T5 | 3 | runs: 18 coll. (16); 4.37 ms, 3.83 %; 73 MiB | runs: 2 coll. (2); 5.73 ms, 0.88 %; 57 MiB | runs: 5 coll. (0); 4.35 ms, 0.99 %; 72 MiB |
+| F | 1.25 | runs: 167 coll. (166), sw 1; 16.84 ms, 2.18 %; 121 MiB | runs: 167 coll. (167); 10.48 ms, 1.34 %; 121 MiB | OOM: 248 coll. (0), 133 MiB |
+| F | 1.5 | runs: 192 coll. (190), sw 1; 10.29 ms, 1.14 %; 129 MiB | runs: 135 coll. (135); 10.78 ms, 1.01 %; 126 MiB | OOM: 458 coll. (0), 140 MiB |
+| F | 1.9 | runs: 389–391 coll. (167–169), sw 1; 10.58 ms, 1.87 %; 131 MiB | runs: 124 coll. (124); 10.24 ms, 0.58 %; 123 MiB | OOM: 299 coll. (0), 137 MiB |
+| F | 3 | runs: 142–153 coll. (0); 10.08 ms, 0.33 %; 154 MiB | runs: 123 coll. (49); 10.06 ms, 0.54 %; 153 MiB | runs: 133 coll. (0); 3.59 ms, 0.27 %; 155 MiB |
+| F1 | 1.25 | runs: 5 coll. (5); 5.98 ms, 4.24 %; 115 MiB | runs: 5 coll. (5); 5.95 ms, 4.21 %; 115 MiB | refused |
+| F1 | 1.5 | runs: 2 coll. (2); 5.91 ms, 1.87 %; 116 MiB | runs: 2 coll. (2); 5.96 ms, 1.88 %; 115 MiB | refused |
+| F1 | 1.9 | runs: 1 coll. (1); 6.56 ms, 1.04 %; 111 MiB | runs: 1 coll. (1); 6.34 ms, 1.02 %; 111 MiB | refused |
+| F1 | 3 | runs: 6 coll. (4); 4.80 ms, 3.81 %; 129 MiB | runs: 1 coll. (1); 6.42 ms, 1.04 %; 112 MiB | runs: 2 coll. (0); 4.24 ms, 1.06 %; 128 MiB |
+
+What the grid says, per setting:
+
+- **The build runs every cell** — at F = 1.25 a ceiling of a quarter above the peak live words —,
+  where the base refuses or ends out of memory in every cell below F = 3 (rung 11's T1 to T5 and
+  F1 refused at the start, S at 1.25 and 1.5 refused and at 1.9 out of memory, F and rung 10 out
+  of memory). At F = 3 all three run.
+- **`auto` and `budget` read alike from 1.25 to 1.9** but for F (below): the same collections within
+  a few, the same compactions; the longest pause 5.8 to 6.3 ms on rung 11, 10 to 17 ms on F, 16 to
+  25 ms at 128 MiB and 138 to 169 ms at 1 GiB; the share 2 to 5 % on rung 11 at 1.25, 23 to 27 % on
+  the churns at 1.25. Below 1.9 both pay their memory with pause: the 1 GiB churn's share is 23 % at
+  1.25, 13 % at 1.5 and 7 % at 1.9.
+- **At F = 3, where the copy fits, they part**: `auto` compacts most collections without a switch
+  and collects far more often than both `budget` and the base — T1 112 collections (110 compactions)
+  against `budget`'s 16 and the base's 31; T2 56 against 11 and 20; T5 18 against 2 and 5; S 322
+  against 181 and 210; F 142 to 153 against 123 and 133 —, its share 2.9 to 3.8 % on T1, T2, T5 and
+  F1 against `budget`'s and the base's 0.8 to 1.1 %. `budget` compacts where `auto` would copy, so
+  its longest pause on the 1 GiB churn is 193 ms against `auto`'s 84 and the base's 55.
+- **F at 1.9 under `auto`** collects 389 to 391 times (167 to 169 compactions) against `budget`'s
+  124: WS-RC2's storm just below the copying bound, where the threshold sits within a few hundred
+  thousand words of the live set.
+- **Memory**: the footprints of the three settings lie within a few MiB of each other in every cell
+  that runs, but S under `budget` at F = 3 (244 MiB against `auto`'s 117 and the base's 109; at 15
+  workers 106 to 108). The ceilings themselves are small beside the runtime's own memory (about
+  46 MiB for `run --eval nil`, 110 MiB for a fixpoint).
+
+### The tight grid at 15 workers, untimed (the integrator's addition to D2)
+
+E.1 (d)'s grid at the parallel executor, 15 workers, the count-up's threads, from the `gc-log`
+builds (the build's `gc-log,compact-budget` e2ed3b54…, the base's `gc-log` 1be5f7a9…), each cell
+run twice, outside the holds (2026-11-18 10:01 to 10:45, the Mac busy with other work: these runs
+are not timed and read no pause). Per cell: the outcome, the collections of each run, the
+compactions, `auto`'s switches (`sw`) and returns (`ret`, none anywhere) and the larger peak
+footprint. "OOM" is the fatal out of memory (rung 10's setup outside a lease, F's compiler) or, for
+S, tests failing with `ResourceExhausted` until the run ends (exit 1); "refused" a ceiling below
+0.4.0's twice the image.
+
+| sample | F | `auto` (`par@F`) | `budget` (`par+budget@F`) | base (`base-par@F`) |
+|---|---:|---|---|---|
+| R10 128 | 1.25 | runs: 73 / 73 coll., 70 / 70 comp., sw 1, 218 MiB | runs: 72 / 73 coll., 70 / 71 comp., sw 0, 218 MiB | OOM: 5 / 5 coll., 0 / 0 comp., sw 0, 223 MiB |
+| R10 128 | 1.5 | runs: 38 / 38 coll., 34 / 34 comp., sw 1, 255 MiB | runs: 37 / 37 coll., 35 / 35 comp., sw 0, 255 MiB | OOM: 5 / 5 coll., 0 / 0 comp., sw 0, 257 MiB |
+| R10 128 | 1.9 | runs: 22 / 23 coll., 19 / 19 comp., sw 1, 315 MiB | runs: 21 / 22 coll., 19 / 19 comp., sw 0, 314 MiB | OOM: 6 / 6 coll., 0 / 0 comp., sw 0, 320 MiB |
+| R10 128 | 3 | runs: 40 / 39 coll., 0 / 0 comp., sw 0, 462 MiB | runs: 12 / 13 coll., 9 / 9 comp., sw 0, 469 MiB | runs: 35 / 34 coll., 0 / 0 comp., sw 0, 482 MiB |
+| R10 512 | 1.25 | runs: 25 / 26 coll., 20 / 20 comp., sw 1, 716 MiB | runs: 24 / 24 coll., 20 / 20 comp., sw 0, 712 MiB | OOM: 7 / 7 coll., 0 / 0 comp., sw 0, 736 MiB |
+| R10 512 | 1.5 | runs: 16 / 15 coll., 10 / 10 comp., sw 1, 865 MiB | runs: 14 / 14 coll., 10 / 10 comp., sw 0, 861 MiB | OOM: 7 / 7 coll., 0 / 0 comp., sw 0, 870 MiB |
+| R10 512 | 1.9 | runs: 11 / 11 coll., 6 / 6 comp., sw 1, 1087 MiB | runs: 10 / 10 coll., 6 / 6 comp., sw 0, 1083 MiB | OOM: 7 / 7 coll., 0 / 0 comp., sw 0, 1093 MiB |
+| R10 512 | 3 | runs: 15 / 15 coll., 0 / 0 comp., sw 0, 1677 MiB | runs: 8 / 8 coll., 3 / 3 comp., sw 0, 1694 MiB | runs: 15 / 15 coll., 0 / 0 comp., sw 0, 1699 MiB |
+| R10 1024 | 1.25 | runs: 18 / 18 coll., 11 / 11 comp., sw 1, 1424 MiB | runs: 16 / 16 coll., 11 / 12 comp., sw 0, 1419 MiB | OOM: 8 / 8 coll., 0 / 0 comp., sw 0, 1414 MiB |
+| R10 1024 | 1.5 | runs: 12 / 12 coll., 6 / 6 comp., sw 1, 1688 MiB | runs: 11 / 10 coll., 6 / 7 comp., sw 0, 1685 MiB | OOM: 8 / 8 coll., 0 / 0 comp., sw 0, 1701 MiB |
+| R10 1024 | 1.9 | runs: 10 / 12 coll., 4 / 4 comp., sw 1, 2118 MiB | runs: 9 / 9 coll., 4 / 4 comp., sw 0, 2107 MiB | OOM: 9 / 9 coll., 0 / 0 comp., sw 0, 2128 MiB |
+| R10 1024 | 3 | runs: 12 / 11 coll., 0 / 0 comp., sw 0, 3305 MiB | runs: 8 / 8 coll., 2 / 2 comp., sw 0, 2345 MiB | runs: 12 / 12 coll., 0 / 0 comp., sw 0, 3333 MiB |
+| S | 1.25 | runs: 284 / 285 coll., 284 / 285 comp., sw 0, 86 MiB | runs: 284 / 283 coll., 284 / 283 comp., sw 0, 86 MiB | refused |
+| S | 1.5 | runs: 214 / 213 coll., 214 / 213 comp., sw 0, 85 MiB | runs: 213 / 214 coll., 213 / 214 comp., sw 0, 91 MiB | refused |
+| S | 1.9 | runs: 179 / 178 coll., 179 / 178 comp., sw 0, 84 MiB | runs: 181 / 179 coll., 181 / 179 comp., sw 0, 85 MiB | OOM: 13373 / 24200 coll., 0 / 0 comp., sw 0, 87 MiB |
+| S | 3 | runs: 180 / 179 coll., 55 / 55 comp., sw 1, 124 MiB | runs: 180 / 178 coll., 56 / 55 comp., sw 0, 108 MiB | runs: 207 / 208 coll., 0 / 0 comp., sw 0, 102 MiB |
+| T1 | 1.25 | runs: 72 / 72 coll., 72 / 72 comp., sw 0, 61 MiB | runs: 72 / 72 coll., 72 / 72 comp., sw 0, 62 MiB | refused |
+| T1 | 1.5 | runs: 34 / 34 coll., 34 / 34 comp., sw 0, 62 MiB | runs: 34 / 34 coll., 34 / 34 comp., sw 0, 63 MiB | refused |
+| T1 | 1.9 | runs: 18 / 18 coll., 18 / 18 comp., sw 0, 59 MiB | runs: 18 / 18 coll., 18 / 18 comp., sw 0, 59 MiB | refused |
+| T1 | 3 | runs: 16 / 16 coll., 15 / 15 comp., sw 1, 63 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw 0, 59 MiB | runs: 32 / 32 coll., 0 / 0 comp., sw 0, 74 MiB |
+| T2 | 1.25 | runs: 40 / 40 coll., 40 / 40 comp., sw 0, 62 MiB | runs: 40 / 40 coll., 40 / 40 comp., sw 0, 63 MiB | refused |
+| T2 | 1.5 | runs: 20 / 20 coll., 20 / 20 comp., sw 0, 61 MiB | runs: 20 / 20 coll., 20 / 20 comp., sw 0, 61 MiB | refused |
+| T2 | 1.9 | runs: 11 / 11 coll., 11 / 11 comp., sw 0, 59 MiB | runs: 11 / 11 coll., 11 / 11 comp., sw 0, 60 MiB | refused |
+| T2 | 3 | runs: 10 / 10 coll., 9 / 9 comp., sw 1, 60 MiB | runs: 10 / 10 coll., 9 / 9 comp., sw 0, 60 MiB | runs: 19 / 19 coll., 0 / 0 comp., sw 0, 76 MiB |
+| T3 | 1.25 | runs: 32 / 31 coll., 32 / 31 comp., sw 0, 64 MiB | runs: 32 / 31 coll., 32 / 31 comp., sw 0, 64 MiB | refused |
+| T3 | 1.5 | runs: 16 / 16 coll., 16 / 16 comp., sw 0, 63 MiB | runs: 16 / 16 coll., 16 / 16 comp., sw 0, 62 MiB | refused |
+| T3 | 1.9 | runs: 9 / 9 coll., 9 / 9 comp., sw 0, 60 MiB | runs: 9 / 9 coll., 9 / 9 comp., sw 0, 60 MiB | refused |
+| T3 | 3 | runs: 9 / 9 coll., 8 / 8 comp., sw 1, 63 MiB | runs: 6 / 6 coll., 6 / 6 comp., sw 0, 67 MiB | runs: 15 / 15 coll., 0 / 0 comp., sw 0, 76 MiB |
+| T4 | 1.25 | runs: 18 / 18 coll., 18 / 18 comp., sw 0, 61 MiB | runs: 18 / 17 coll., 18 / 17 comp., sw 0, 61 MiB | refused |
+| T4 | 1.5 | runs: 8 / 8 coll., 8 / 8 comp., sw 0, 62 MiB | runs: 8 / 8 coll., 8 / 8 comp., sw 0, 62 MiB | refused |
+| T4 | 1.9 | runs: 4 / 4 coll., 4 / 4 comp., sw 0, 58 MiB | runs: 4 / 4 coll., 4 / 4 comp., sw 0, 58 MiB | refused |
+| T4 | 3 | runs: 4 / 4 coll., 3 / 3 comp., sw 1, 62 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw 0, 59 MiB | runs: 8 / 8 coll., 0 / 0 comp., sw 0, 74 MiB |
+| T5 | 1.25 | runs: 13 / 13 coll., 13 / 13 comp., sw 0, 62 MiB | runs: 13 / 13 coll., 13 / 13 comp., sw 0, 61 MiB | refused |
+| T5 | 1.5 | runs: 6 / 6 coll., 6 / 6 comp., sw 0, 62 MiB | runs: 6 / 6 coll., 6 / 6 comp., sw 0, 62 MiB | refused |
+| T5 | 1.9 | runs: 3 / 3 coll., 3 / 3 comp., sw 0, 58 MiB | runs: 3 / 3 coll., 3 / 3 comp., sw 0, 61 MiB | refused |
+| T5 | 3 | runs: 3 / 3 coll., 2 / 2 comp., sw 1, 62 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw 0, 58 MiB | runs: 5 / 5 coll., 0 / 0 comp., sw 0, 74 MiB |
+| F | 1.25 | runs: 176 / 171 coll., 175 / 170 comp., sw 1, 144 MiB | runs: 179 / 177 coll., 179 / 177 comp., sw 0, 143 MiB | OOM: 18 / 19 coll., 0 / 0 comp., sw 0, 130 MiB |
+| F | 1.5 | runs: 112 / 113 coll., 111 / 112 comp., sw 1, 150 MiB | runs: 114 / 112 coll., 114 / 112 comp., sw 0, 151 MiB | OOM: 408 / 214 coll., 0 / 0 comp., sw 0, 154 MiB |
+| F | 1.9 | runs: 98 / 78 coll., 72 / 77 comp., sw 1, 154 MiB | runs: 77 / 74 coll., 77 / 74 comp., sw 0, 156 MiB | OOM: 256 / 279 coll., 0 / 0 comp., sw 0, 159 MiB |
+| F | 3 | runs: 356 / 324 coll., 0 / 0 comp., sw 0, 165 MiB | runs: 44 / 56 coll., 35 / 45 comp., sw 0, 179 MiB | runs: 121 / 122 coll., 0 / 0 comp., sw 0, 179 MiB |
+| F1 | 1.25 | runs: 5 / 5 coll., 5 / 5 comp., sw 0, 119 MiB | runs: 5 / 5 coll., 5 / 5 comp., sw 0, 118 MiB | refused |
+| F1 | 1.5 | runs: 2 / 2 coll., 2 / 2 comp., sw 0, 118 MiB | runs: 2 / 2 coll., 2 / 2 comp., sw 0, 119 MiB | refused |
+| F1 | 1.9 | runs: 1 / 1 coll., 1 / 1 comp., sw 0, 116 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw 0, 113 MiB | refused |
+| F1 | 3 | runs: 1 / 1 coll., 0 / 0 comp., sw 1, 118 MiB | runs: 1 / 1 coll., 1 / 1 comp., sw 0, 116 MiB | runs: 2 / 2 coll., 0 / 0 comp., sw 0, 132 MiB |
+
+**The two runs agree** on the outcome, the switches and the returns in every cell. They agree on
+the collection and compaction counts in 95 of the 132 cells; the 37 others differ by one to five
+collections (WS-RC2's m4: the tails of a copy at more than one thread move the next collection
+point), except F under `auto`: 356 against 324 collections at F = 3 and 98 (72 compactions)
+against 78 (77) at F = 1.9, and F under `budget` at F = 3, 44 against 56. The base differs as well
+where it runs (S at 3: 207 and 208; F at 3: 121 and 122; S at 1.9, out of memory: 13 373 and 24 200
+collections), so the variation is the parallel executor's, compaction or not.
+
+**`auto` at three times the peak** (where the copy fits but its worst case nearly does not):
+F collects 324 to 356 times against the base's 121 and `budget`'s 44 to 56, compacting none —
+WS-RC2's storm just below the copying bound, the threshold held near the live set by the copying
+bound's tails —; S collects 179 to 180 times (55 compactions) against the base's 207 and `budget`'s
+178 to 180.
+
+### `compact`: the pause per live MiB, its phases, the dense prefix and the chains (H7)
+
+`gc_costs --only compact` (H7): a graph of pages of 1 000 16-slot Arrays over the image, compacted
+whole, then a share of it dropped — at the top (the last pages) or scattered (every k-th Array) — so
+that 0.5, 0.9, 0.99 or 0.999 of the graph's words stay live, then the measured compaction,
+requested, under `--gc-compact always` at the reference executor with `--gc-threads` 1, 4, 8 and 15
+(the copy threads made with the heap). Five repetitions a process (three for the 1 GiB graph), each
+a fresh graph laid out alike; the measuring build `gc-log` gives the phases (mark, summary, slide,
+clear, install), the dense prefix (a share of the live words), the words moved and the longest chain
+of waits (in regions). `f_heap` is the live words over the carved words, the image's 13 MB included.
+Regions of 512 and 8 192 words come from the measuring builds `gc-log,compact-regions` (D4), with
+the region builds' own 2 048 (`2048r`) beside them, at 1 GiB and 1 and 15 threads. The medians (ms):
+
+| regions | graph MiB | f | garbage | threads | pause | ms per live MiB | mark | summary | slide | clear | install | dense prefix | longest chain | threads that worked | f_heap |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2048 | 1024 | 0.500 | top | 1 | 275.69 | 0.498 | 156.73 | 1.93 | 116.22 | 0.71 | 0.01 | 1.000 | 2 | 1 | 0.506 |
+| 2048 | 1024 | 0.500 | top | 4 | 72.85 | 0.132 | 40.90 | 0.86 | 30.89 | 0.25 | 0.01 | 1.000 | 2 | 4 | 0.506 |
+| 2048 | 1024 | 0.500 | top | 8 | 62.94 | 0.114 | 43.50 | 0.81 | 18.33 | 0.29 | 0.01 | 1.000 | 2 | 8 | 0.506 |
+| 2048 | 1024 | 0.500 | top | 15 | 43.24 | 0.078 | 23.70 | 1.04 | 17.81 | 0.38 | 0.08 | 1.000 | 2 | 15 | 0.506 |
+| 2048 | 1024 | 0.500 | scattered | 1 | 366.63 | 0.663 | 215.46 | 1.91 | 148.74 | 0.71 | 0.01 | 0.023 | 15 | 1 | 0.505 |
+| 2048 | 1024 | 0.500 | scattered | 4 | 95.34 | 0.172 | 55.33 | 1.03 | 38.65 | 0.25 | 0.01 | 0.023 | 15 | 4 | 0.505 |
+| 2048 | 1024 | 0.500 | scattered | 8 | 54.59 | 0.099 | 33.39 | 1.04 | 19.77 | 0.34 | 0.02 | 0.023 | 15 | 8 | 0.505 |
+| 2048 | 1024 | 0.500 | scattered | 15 | 42.65 | 0.077 | 27.84 | 1.29 | 12.39 | 0.41 | 0.05 | 0.023 | 15 | 15 | 0.505 |
+| 2048 | 1024 | 0.900 | top | 1 | 492.44 | 0.500 | 283.74 | 1.94 | 206.58 | 0.74 | 0.01 | 1.000 | 2 | 1 | 0.901 |
+| 2048 | 1024 | 0.900 | top | 4 | 129.55 | 0.131 | 72.80 | 1.06 | 55.14 | 0.24 | 0.01 | 1.000 | 2 | 4 | 0.901 |
+| 2048 | 1024 | 0.900 | top | 8 | 99.46 | 0.101 | 67.29 | 1.05 | 30.78 | 0.32 | 0.02 | 1.000 | 2 | 8 | 0.901 |
+| 2048 | 1024 | 0.900 | top | 15 | 75.24 | 0.076 | 41.43 | 1.37 | 31.73 | 0.40 | 0.05 | 1.000 | 2 | 15 | 0.901 |
+| 2048 | 1024 | 0.900 | scattered | 1 | 550.41 | 0.559 | 290.73 | 1.94 | 257.05 | 0.74 | 0.01 | 0.013 | 66 | 1 | 0.901 |
+| 2048 | 1024 | 0.900 | scattered | 4 | 142.70 | 0.145 | 74.87 | 1.03 | 66.38 | 0.26 | 0.01 | 0.013 | 66 | 4 | 0.901 |
+| 2048 | 1024 | 0.900 | scattered | 8 | 82.57 | 0.084 | 47.57 | 1.12 | 33.49 | 0.35 | 0.02 | 0.013 | 66 | 8 | 0.901 |
+| 2048 | 1024 | 0.900 | scattered | 15 | 65.48 | 0.066 | 42.70 | 1.29 | 20.98 | 0.44 | 0.06 | 0.013 | 66 | 15 | 0.901 |
+| 2048 | 1024 | 0.990 | top | 1 | 543.23 | 0.502 | 313.31 | 2.00 | 227.17 | 0.74 | 0.01 | 1.000 | 2 | 1 | 0.990 |
+| 2048 | 1024 | 0.990 | top | 4 | 142.49 | 0.132 | 80.51 | 1.13 | 60.57 | 0.25 | 0.01 | 1.000 | 2 | 4 | 0.990 |
+| 2048 | 1024 | 0.990 | top | 8 | 107.45 | 0.099 | 72.42 | 1.14 | 33.52 | 0.30 | 0.02 | 1.000 | 2 | 8 | 0.990 |
+| 2048 | 1024 | 0.990 | top | 15 | 82.88 | 0.077 | 46.11 | 1.28 | 34.63 | 0.38 | 0.05 | 1.000 | 2 | 15 | 0.990 |
+| 2048 | 1024 | 0.990 | scattered | 1 | 598.89 | 0.553 | 313.55 | 1.97 | 282.22 | 0.74 | 0.01 | 0.012 | 439 | 1 | 0.990 |
+| 2048 | 1024 | 0.990 | scattered | 4 | 155.12 | 0.143 | 80.59 | 1.05 | 72.81 | 0.26 | 0.01 | 0.012 | 439 | 4 | 0.990 |
+| 2048 | 1024 | 0.990 | scattered | 8 | 98.26 | 0.091 | 59.53 | 1.10 | 37.36 | 0.31 | 0.02 | 0.012 | 439 | 8 | 0.990 |
+| 2048 | 1024 | 0.990 | scattered | 15 | 72.18 | 0.067 | 46.81 | 1.32 | 23.65 | 0.43 | 0.05 | 0.012 | 439 | 15 | 0.990 |
+| 2048 | 1024 | 0.999 | top | 1 | 548.43 | 0.502 | 316.16 | 2.01 | 229.51 | 0.74 | 0.01 | 1.000 | 2 | 1 | 0.999 |
+| 2048 | 1024 | 0.999 | top | 4 | 143.63 | 0.131 | 81.10 | 1.16 | 61.08 | 0.25 | 0.01 | 1.000 | 2 | 4 | 0.999 |
+| 2048 | 1024 | 0.999 | top | 8 | 90.53 | 0.083 | 52.17 | 1.18 | 33.36 | 0.30 | 0.01 | 1.000 | 2 | 8 | 0.999 |
+| 2048 | 1024 | 0.999 | top | 15 | 87.66 | 0.080 | 50.58 | 1.43 | 35.22 | 0.38 | 0.05 | 1.000 | 2 | 15 | 0.999 |
+| 2048 | 1024 | 0.999 | scattered | 1 | 602.36 | 0.551 | 315.39 | 1.95 | 284.26 | 0.74 | 0.00 | 0.011 | 2187 | 1 | 0.998 |
+| 2048 | 1024 | 0.999 | scattered | 4 | 156.53 | 0.143 | 80.85 | 1.02 | 74.35 | 0.27 | 0.01 | 0.011 | 2187 | 4 | 0.998 |
+| 2048 | 1024 | 0.999 | scattered | 8 | 103.88 | 0.095 | 55.14 | 1.14 | 39.04 | 0.38 | 0.03 | 0.011 | 2187 | 8 | 0.998 |
+| 2048 | 1024 | 0.999 | scattered | 15 | 78.64 | 0.072 | 45.51 | 1.24 | 30.05 | 0.41 | 0.07 | 0.011 | 2187 | 15 | 0.998 |
+| 2048 | 100 | 0.500 | top | 1 | 31.59 | 0.482 | 18.24 | 0.22 | 13.05 | 0.07 | 0.00 | 0.998 | 2 | 1 | 0.552 |
+| 2048 | 100 | 0.500 | top | 4 | 8.66 | 0.132 | 5.02 | 0.13 | 3.50 | 0.03 | 0.00 | 0.998 | 2 | 4 | 0.552 |
+| 2048 | 100 | 0.500 | top | 8 | 10.56 | 0.161 | 8.31 | 0.16 | 2.17 | 0.06 | 0.02 | 0.998 | 2 | 8 | 0.552 |
+| 2048 | 100 | 0.500 | top | 15 | 6.44 | 0.098 | 3.97 | 0.26 | 2.11 | 0.09 | 0.04 | 0.998 | 2 | 15 | 0.552 |
+| 2048 | 100 | 0.500 | scattered | 1 | 40.18 | 0.615 | 23.52 | 0.22 | 16.31 | 0.07 | 0.00 | 0.191 | 11 | 1 | 0.550 |
+| 2048 | 100 | 0.500 | scattered | 4 | 11.56 | 0.177 | 7.09 | 0.14 | 4.31 | 0.03 | 0.01 | 0.191 | 11 | 4 | 0.550 |
+| 2048 | 100 | 0.500 | scattered | 8 | 7.64 | 0.117 | 5.14 | 0.18 | 2.26 | 0.05 | 0.02 | 0.191 | 11 | 8 | 0.550 |
+| 2048 | 100 | 0.500 | scattered | 15 | 6.99 | 0.107 | 4.78 | 0.29 | 1.65 | 0.10 | 0.07 | 0.191 | 11 | 15 | 0.550 |
+| 2048 | 100 | 0.900 | top | 1 | 52.77 | 0.490 | 30.33 | 0.22 | 21.80 | 0.07 | 0.00 | 0.999 | 2 | 1 | 0.908 |
+| 2048 | 100 | 0.900 | top | 4 | 14.20 | 0.132 | 8.11 | 0.14 | 5.89 | 0.03 | 0.01 | 0.999 | 2 | 4 | 0.908 |
+| 2048 | 100 | 0.900 | top | 8 | 9.76 | 0.091 | 5.74 | 0.19 | 3.70 | 0.05 | 0.01 | 0.999 | 2 | 8 | 0.908 |
+| 2048 | 100 | 0.900 | top | 15 | 9.89 | 0.092 | 5.89 | 0.28 | 3.54 | 0.10 | 0.06 | 0.999 | 2 | 15 | 0.908 |
+| 2048 | 100 | 0.900 | scattered | 1 | 58.73 | 0.546 | 31.47 | 0.23 | 26.85 | 0.07 | 0.01 | 0.116 | 44 | 1 | 0.906 |
+| 2048 | 100 | 0.900 | scattered | 4 | 15.46 | 0.144 | 8.28 | 0.14 | 7.00 | 0.04 | 0.01 | 0.116 | 44 | 4 | 0.906 |
+| 2048 | 100 | 0.900 | scattered | 8 | 10.14 | 0.094 | 6.21 | 0.19 | 3.73 | 0.06 | 0.01 | 0.116 | 44 | 8 | 0.906 |
+| 2048 | 100 | 0.900 | scattered | 15 | 9.26 | 0.086 | 6.26 | 0.27 | 2.56 | 0.10 | 0.05 | 0.116 | 44 | 15 | 0.906 |
+| 2048 | 100 | 0.990 | top | 1 | 57.52 | 0.490 | 33.40 | 0.22 | 23.83 | 0.07 | 0.00 | 0.999 | 2 | 1 | 0.988 |
+| 2048 | 100 | 0.990 | top | 4 | 15.46 | 0.132 | 8.86 | 0.16 | 6.42 | 0.03 | 0.01 | 0.999 | 2 | 4 | 0.988 |
+| 2048 | 100 | 0.990 | top | 8 | 10.51 | 0.090 | 6.28 | 0.20 | 3.83 | 0.05 | 0.02 | 0.999 | 2 | 8 | 0.988 |
+| 2048 | 100 | 0.990 | top | 15 | 10.56 | 0.090 | 6.21 | 0.30 | 3.86 | 0.11 | 0.06 | 0.999 | 2 | 15 | 0.988 |
+| 2048 | 100 | 0.990 | scattered | 1 | 63.47 | 0.542 | 33.60 | 0.22 | 29.56 | 0.07 | 0.01 | 0.106 | 218 | 1 | 0.986 |
+| 2048 | 100 | 0.990 | scattered | 4 | 16.97 | 0.145 | 8.94 | 0.14 | 7.72 | 0.03 | 0.01 | 0.106 | 218 | 4 | 0.986 |
+| 2048 | 100 | 0.990 | scattered | 8 | 10.61 | 0.091 | 6.20 | 0.19 | 4.18 | 0.05 | 0.02 | 0.106 | 218 | 8 | 0.986 |
+| 2048 | 100 | 0.990 | scattered | 15 | 10.63 | 0.091 | 6.79 | 0.29 | 3.43 | 0.10 | 0.05 | 0.106 | 218 | 15 | 0.986 |
+| 2048 | 100 | 0.999 | top | 1 | 58.03 | 0.491 | 33.71 | 0.23 | 23.99 | 0.07 | 0.00 | 1.000 | 1 | 1 | 0.996 |
+| 2048 | 100 | 0.999 | top | 4 | 15.52 | 0.131 | 8.88 | 0.14 | 6.46 | 0.03 | 0.01 | 1.000 | 1 | 4 | 0.996 |
+| 2048 | 100 | 0.999 | top | 8 | 10.57 | 0.089 | 6.35 | 0.20 | 4.01 | 0.07 | 0.01 | 1.000 | 1 | 8 | 0.996 |
+| 2048 | 100 | 0.999 | top | 15 | 10.84 | 0.092 | 6.48 | 0.29 | 3.94 | 0.09 | 0.05 | 1.000 | 1 | 15 | 0.996 |
+| 2048 | 100 | 0.999 | scattered | 1 | 63.74 | 0.540 | 33.59 | 0.22 | 29.85 | 0.07 | 0.00 | 0.105 | 574 | 1 | 0.994 |
+| 2048 | 100 | 0.999 | scattered | 4 | 17.59 | 0.149 | 8.99 | 0.15 | 8.19 | 0.03 | 0.01 | 0.105 | 574 | 4 | 0.994 |
+| 2048 | 100 | 0.999 | scattered | 8 | 11.51 | 0.097 | 6.47 | 0.18 | 4.78 | 0.07 | 0.01 | 0.105 | 574 | 8 | 0.994 |
+| 2048 | 100 | 0.999 | scattered | 15 | 12.09 | 0.102 | 6.53 | 0.25 | 5.17 | 0.10 | 0.03 | 0.105 | 574 | 15 | 0.994 |
+| 2048 | 10 | 0.500 | top | 1 | 7.35 | 0.409 | 4.19 | 0.04 | 3.10 | 0.01 | 0.00 | 0.992 | 2 | 1 | 0.763 |
+| 2048 | 10 | 0.500 | top | 4 | 2.24 | 0.124 | 1.33 | 0.04 | 0.85 | 0.01 | 0.00 | 0.992 | 2 | 4 | 0.763 |
+| 2048 | 10 | 0.500 | top | 8 | 3.41 | 0.191 | 2.72 | 0.08 | 0.56 | 0.03 | 0.01 | 0.992 | 2 | 8 | 0.763 |
+| 2048 | 10 | 0.500 | top | 15 | 2.73 | 0.152 | 1.85 | 0.13 | 0.64 | 0.08 | 0.05 | 0.992 | 2 | 15 | 0.763 |
+| 2048 | 10 | 0.500 | scattered | 1 | 7.66 | 0.432 | 4.18 | 0.04 | 3.40 | 0.01 | 0.00 | 0.702 | 8 | 1 | 0.752 |
+| 2048 | 10 | 0.500 | scattered | 4 | 2.31 | 0.130 | 1.35 | 0.03 | 0.92 | 0.01 | 0.00 | 0.702 | 8 | 4 | 0.752 |
+| 2048 | 10 | 0.500 | scattered | 8 | 2.22 | 0.125 | 1.52 | 0.10 | 0.57 | 0.03 | 0.02 | 0.702 | 8 | 8 | 0.752 |
+| 2048 | 10 | 0.500 | scattered | 15 | 2.79 | 0.157 | 1.95 | 0.16 | 0.58 | 0.05 | 0.04 | 0.702 | 8 | 15 | 0.752 |
+| 2048 | 10 | 0.900 | top | 1 | 9.28 | 0.419 | 5.23 | 0.04 | 3.98 | 0.01 | 0.00 | 0.993 | 2 | 1 | 0.942 |
+| 2048 | 10 | 0.900 | top | 4 | 2.77 | 0.125 | 1.66 | 0.03 | 1.07 | 0.01 | 0.00 | 0.993 | 2 | 4 | 0.942 |
+| 2048 | 10 | 0.900 | top | 8 | 3.26 | 0.147 | 2.39 | 0.10 | 0.73 | 0.03 | 0.01 | 0.993 | 2 | 8 | 0.942 |
+| 2048 | 10 | 0.900 | top | 15 | 3.12 | 0.141 | 2.05 | 0.19 | 0.76 | 0.05 | 0.05 | 0.993 | 2 | 15 | 0.942 |
+| 2048 | 10 | 0.900 | scattered | 1 | 9.70 | 0.441 | 5.26 | 0.04 | 4.40 | 0.01 | 0.00 | 0.567 | 23 | 1 | 0.929 |
+| 2048 | 10 | 0.900 | scattered | 4 | 2.92 | 0.133 | 1.67 | 0.04 | 1.20 | 0.01 | 0.00 | 0.567 | 23 | 4 | 0.929 |
+| 2048 | 10 | 0.900 | scattered | 8 | 2.76 | 0.126 | 1.89 | 0.09 | 0.74 | 0.03 | 0.02 | 0.567 | 23 | 8 | 0.929 |
+| 2048 | 10 | 0.900 | scattered | 15 | 3.03 | 0.138 | 2.05 | 0.18 | 0.70 | 0.07 | 0.04 | 0.567 | 23 | 15 | 0.929 |
+| 2048 | 10 | 0.990 | top | 1 | 9.72 | 0.422 | 5.50 | 0.04 | 4.15 | 0.01 | 0.00 | 1.000 | 1 | 1 | 0.979 |
+| 2048 | 10 | 0.990 | top | 4 | 2.92 | 0.127 | 1.73 | 0.05 | 1.13 | 0.02 | 0.01 | 1.000 | 1 | 4 | 0.979 |
+| 2048 | 10 | 0.990 | top | 8 | 4.03 | 0.175 | 3.20 | 0.08 | 0.71 | 0.03 | 0.01 | 1.000 | 1 | 8 | 0.979 |
+| 2048 | 10 | 0.990 | top | 15 | 3.23 | 0.140 | 2.09 | 0.17 | 0.82 | 0.07 | 0.07 | 1.000 | 1 | 15 | 0.979 |
+| 2048 | 10 | 0.990 | scattered | 1 | 10.17 | 0.444 | 5.48 | 0.04 | 4.61 | 0.01 | 0.00 | 0.543 | 59 | 1 | 0.968 |
+| 2048 | 10 | 0.990 | scattered | 4 | 3.07 | 0.134 | 1.72 | 0.03 | 1.29 | 0.01 | 0.00 | 0.543 | 59 | 4 | 0.968 |
+| 2048 | 10 | 0.990 | scattered | 8 | 2.70 | 0.118 | 1.75 | 0.08 | 0.82 | 0.03 | 0.01 | 0.543 | 59 | 8 | 0.968 |
+| 2048 | 10 | 0.990 | scattered | 15 | 3.30 | 0.144 | 2.08 | 0.13 | 0.89 | 0.07 | 0.05 | 0.543 | 59 | 15 | 0.968 |
+| 2048 | 10 | 0.999 | top | 1 | 9.67 | 0.420 | 5.47 | 0.04 | 4.12 | 0.01 | 0.00 | 1.000 | 1 | 1 | 0.979 |
+| 2048 | 10 | 0.999 | top | 4 | 2.88 | 0.125 | 1.70 | 0.04 | 1.13 | 0.01 | 0.00 | 1.000 | 1 | 4 | 0.979 |
+| 2048 | 10 | 0.999 | top | 8 | 3.76 | 0.163 | 2.85 | 0.09 | 0.79 | 0.03 | 0.01 | 1.000 | 1 | 8 | 0.979 |
+| 2048 | 10 | 0.999 | top | 15 | 3.14 | 0.136 | 2.03 | 0.17 | 0.81 | 0.07 | 0.05 | 1.000 | 1 | 15 | 0.979 |
+| 2048 | 10 | 0.999 | scattered | 1 | 10.16 | 0.441 | 5.49 | 0.04 | 4.62 | 0.01 | 0.00 | 0.541 | 76 | 1 | 0.972 |
+| 2048 | 10 | 0.999 | scattered | 4 | 3.07 | 0.133 | 1.71 | 0.04 | 1.30 | 0.01 | 0.00 | 0.541 | 76 | 4 | 0.972 |
+| 2048 | 10 | 0.999 | scattered | 8 | 2.82 | 0.122 | 1.80 | 0.08 | 0.86 | 0.03 | 0.01 | 0.541 | 76 | 8 | 0.972 |
+| 2048 | 10 | 0.999 | scattered | 15 | 3.39 | 0.147 | 2.13 | 0.15 | 0.95 | 0.08 | 0.05 | 0.541 | 76 | 15 | 0.972 |
+| 512 | 1024 | 0.500 | top | 1 | 288.40 | 0.521 | 165.02 | 3.73 | 118.11 | 0.92 | 0.01 | 1.000 | 2 | 1 | 0.506 |
+| 512 | 1024 | 0.500 | top | 15 | 72.85 | 0.132 | 23.97 | 4.02 | 44.58 | 0.66 | 0.05 | 1.000 | 2 | 15 | 0.506 |
+| 512 | 1024 | 0.500 | scattered | 1 | 375.69 | 0.679 | 218.99 | 4.33 | 151.40 | 0.92 | 0.00 | 0.023 | 15 | 1 | 0.505 |
+| 512 | 1024 | 0.500 | scattered | 15 | 46.65 | 0.084 | 28.44 | 3.80 | 13.07 | 0.69 | 0.06 | 0.023 | 15 | 15 | 0.505 |
+| 512 | 1024 | 0.900 | top | 1 | 513.77 | 0.521 | 296.17 | 4.44 | 212.43 | 0.91 | 0.01 | 1.000 | 2 | 1 | 0.901 |
+| 512 | 1024 | 0.900 | top | 15 | 126.76 | 0.129 | 43.31 | 3.81 | 78.87 | 0.65 | 0.06 | 1.000 | 2 | 15 | 0.901 |
+| 512 | 1024 | 0.900 | scattered | 1 | 572.94 | 0.581 | 304.00 | 4.64 | 263.47 | 0.93 | 0.01 | 0.013 | 66 | 1 | 0.901 |
+| 512 | 1024 | 0.900 | scattered | 15 | 71.51 | 0.073 | 44.43 | 4.14 | 22.14 | 0.70 | 0.06 | 0.013 | 66 | 15 | 0.901 |
+| 512 | 1024 | 0.990 | top | 1 | 562.03 | 0.519 | 324.40 | 4.54 | 232.16 | 0.92 | 0.00 | 1.000 | 2 | 1 | 0.990 |
+| 512 | 1024 | 0.990 | top | 15 | 139.05 | 0.128 | 47.31 | 4.16 | 86.56 | 0.66 | 0.06 | 1.000 | 2 | 15 | 0.990 |
+| 512 | 1024 | 0.990 | scattered | 1 | 622.97 | 0.575 | 327.29 | 4.69 | 289.76 | 0.94 | 0.01 | 0.012 | 435 | 1 | 0.990 |
+| 512 | 1024 | 0.990 | scattered | 15 | 76.02 | 0.070 | 45.60 | 4.29 | 24.64 | 0.73 | 0.05 | 0.012 | 435 | 15 | 0.990 |
+| 512 | 1024 | 0.999 | top | 1 | 569.61 | 0.521 | 329.30 | 4.71 | 233.87 | 0.92 | 0.01 | 1.000 | 2 | 1 | 0.999 |
+| 512 | 1024 | 0.999 | top | 15 | 139.94 | 0.128 | 47.25 | 4.50 | 87.83 | 0.70 | 0.04 | 1.000 | 2 | 15 | 0.999 |
+| 512 | 1024 | 0.999 | scattered | 1 | 624.32 | 0.571 | 328.76 | 4.46 | 290.31 | 0.95 | 0.01 | 0.011 | 2151 | 1 | 0.998 |
+| 512 | 1024 | 0.999 | scattered | 15 | 80.54 | 0.074 | 47.53 | 5.08 | 27.23 | 0.70 | 0.06 | 0.011 | 2151 | 15 | 0.998 |
+| 2048r | 1024 | 0.500 | top | 1 | 283.35 | 0.512 | 166.13 | 2.04 | 114.97 | 0.74 | 0.01 | 1.000 | 2 | 1 | 0.506 |
+| 2048r | 1024 | 0.500 | top | 15 | 44.82 | 0.081 | 25.22 | 1.49 | 17.85 | 0.42 | 0.05 | 1.000 | 2 | 15 | 0.506 |
+| 2048r | 1024 | 0.500 | scattered | 1 | 371.99 | 0.673 | 220.51 | 1.89 | 149.04 | 0.73 | 0.01 | 0.023 | 15 | 1 | 0.505 |
+| 2048r | 1024 | 0.500 | scattered | 15 | 42.41 | 0.077 | 28.31 | 1.24 | 12.42 | 0.40 | 0.06 | 0.023 | 15 | 15 | 0.505 |
+| 2048r | 1024 | 0.900 | top | 1 | 504.56 | 0.512 | 294.97 | 1.93 | 206.50 | 0.74 | 0.00 | 1.000 | 2 | 1 | 0.901 |
+| 2048r | 1024 | 0.900 | top | 15 | 76.04 | 0.077 | 42.96 | 1.22 | 31.67 | 0.37 | 0.06 | 1.000 | 2 | 15 | 0.901 |
+| 2048r | 1024 | 0.900 | scattered | 1 | 562.58 | 0.571 | 302.64 | 1.92 | 257.26 | 0.75 | 0.00 | 0.013 | 66 | 1 | 0.901 |
+| 2048r | 1024 | 0.900 | scattered | 15 | 67.22 | 0.068 | 44.13 | 1.27 | 21.37 | 0.41 | 0.05 | 0.013 | 66 | 15 | 0.901 |
+| 2048r | 1024 | 0.990 | top | 1 | 551.99 | 0.510 | 322.50 | 2.04 | 226.11 | 0.74 | 0.01 | 1.000 | 2 | 1 | 0.990 |
+| 2048r | 1024 | 0.990 | top | 15 | 84.83 | 0.078 | 47.11 | 1.37 | 34.87 | 0.39 | 0.05 | 1.000 | 2 | 15 | 0.990 |
+| 2048r | 1024 | 0.990 | scattered | 1 | 607.81 | 0.561 | 324.65 | 1.93 | 280.77 | 0.74 | 0.01 | 0.012 | 439 | 1 | 0.990 |
+| 2048r | 1024 | 0.990 | scattered | 15 | 73.67 | 0.068 | 48.05 | 1.28 | 23.91 | 0.43 | 0.06 | 0.012 | 439 | 15 | 0.990 |
+| 2048r | 1024 | 0.999 | top | 1 | 558.23 | 0.511 | 326.57 | 2.02 | 229.08 | 0.74 | 0.01 | 1.000 | 2 | 1 | 0.999 |
+| 2048r | 1024 | 0.999 | top | 15 | 83.68 | 0.077 | 47.29 | 1.29 | 34.54 | 0.40 | 0.06 | 1.000 | 2 | 15 | 0.999 |
+| 2048r | 1024 | 0.999 | scattered | 1 | 611.24 | 0.559 | 325.86 | 1.91 | 282.62 | 0.75 | 0.01 | 0.011 | 2187 | 1 | 0.998 |
+| 2048r | 1024 | 0.999 | scattered | 15 | 77.90 | 0.071 | 46.47 | 1.26 | 29.07 | 0.42 | 0.04 | 0.011 | 2187 | 15 | 0.998 |
+| 8192 | 1024 | 0.500 | top | 1 | 282.79 | 0.511 | 165.26 | 1.84 | 115.00 | 0.60 | 0.01 | 1.000 | 2 | 1 | 0.506 |
+| 8192 | 1024 | 0.500 | top | 15 | 35.50 | 0.064 | 24.63 | 0.49 | 10.03 | 0.19 | 0.05 | 1.000 | 2 | 15 | 0.506 |
+| 8192 | 1024 | 0.500 | scattered | 1 | 367.23 | 0.664 | 217.65 | 1.42 | 147.60 | 0.60 | 0.01 | 0.022 | 16 | 1 | 0.505 |
+| 8192 | 1024 | 0.500 | scattered | 15 | 42.21 | 0.076 | 29.08 | 0.48 | 12.34 | 0.24 | 0.07 | 0.022 | 16 | 15 | 0.505 |
+| 8192 | 1024 | 0.900 | top | 1 | 503.96 | 0.511 | 294.47 | 1.52 | 206.96 | 0.60 | 0.01 | 1.000 | 2 | 1 | 0.901 |
+| 8192 | 1024 | 0.900 | top | 15 | 61.95 | 0.063 | 43.44 | 0.57 | 17.81 | 0.17 | 0.08 | 1.000 | 2 | 15 | 0.901 |
+| 8192 | 1024 | 0.900 | scattered | 1 | 555.36 | 0.564 | 301.70 | 1.43 | 251.59 | 0.60 | 0.01 | 0.013 | 68 | 1 | 0.901 |
+| 8192 | 1024 | 0.900 | scattered | 15 | 65.23 | 0.066 | 43.07 | 0.50 | 21.03 | 0.22 | 0.08 | 0.013 | 68 | 15 | 0.901 |
+| 8192 | 1024 | 0.990 | top | 1 | 552.68 | 0.510 | 323.82 | 1.48 | 226.51 | 0.60 | 0.01 | 1.000 | 2 | 1 | 0.990 |
+| 8192 | 1024 | 0.990 | top | 15 | 66.52 | 0.061 | 46.26 | 0.54 | 19.31 | 0.20 | 0.05 | 1.000 | 2 | 15 | 0.990 |
+| 8192 | 1024 | 0.990 | scattered | 1 | 603.97 | 0.558 | 325.21 | 1.46 | 276.71 | 0.60 | 0.01 | 0.011 | 459 | 1 | 0.990 |
+| 8192 | 1024 | 0.990 | scattered | 15 | 75.27 | 0.070 | 47.54 | 0.49 | 27.00 | 0.22 | 0.05 | 0.011 | 459 | 15 | 0.990 |
+| 8192 | 1024 | 0.999 | top | 1 | 558.97 | 0.512 | 328.65 | 1.48 | 228.34 | 0.60 | 0.01 | 1.000 | 2 | 1 | 0.999 |
+| 8192 | 1024 | 0.999 | top | 15 | 68.24 | 0.062 | 47.90 | 0.53 | 19.52 | 0.22 | 0.07 | 1.000 | 2 | 15 | 0.999 |
+| 8192 | 1024 | 0.999 | scattered | 1 | 607.62 | 0.556 | 326.37 | 1.44 | 279.24 | 0.60 | 0.01 | 0.011 | 2370 | 1 | 0.998 |
+| 8192 | 1024 | 0.999 | scattered | 15 | 102.48 | 0.094 | 47.34 | 0.50 | 54.39 | 0.21 | 0.06 | 0.011 | 2370 | 15 | 0.998 |
+| row | brackets |
+|---|---|
+| regions 2048 | 1024 MiB | f 0.500 | top | 1.5/1.8, 1.8/1.9, 1.9/3.1, 3.1/1.8 |
+| regions 2048 | 1024 MiB | f 0.500 | scattered | 1.8/1.7, 1.7/2.2, 2.2/1.8, 1.8/2.7 |
+| regions 2048 | 1024 MiB | f 0.900 | top | 2.7/2.1, 2.1/1.7, **13.3/10.4**×2, 2.4/2.8×2 |
+| regions 2048 | 1024 MiB | f 0.900 | scattered | 2.8/1.4, 1.4/3.9, 3.9/1.2, 1.2/2.6 |
+| regions 2048 | 1024 MiB | f 0.990 | top | 2.6/2.8, 2.8/2.2, 2.2/1.7, 1.7/1.7 |
+| regions 2048 | 1024 MiB | f 0.990 | scattered | 1.7/1.7, 1.7/1.9, 1.9/2.0, 2.0/1.6 |
+| regions 2048 | 1024 MiB | f 0.999 | top | 1.6/1.6, 1.6/3.1, 3.1/4.9, 4.9/2.0 |
+| regions 2048 | 1024 MiB | f 0.999 | scattered | 2.0/1.9, 1.9/1.9, **13.5/1.6**×2, 1.6/1.6 |
+| regions 2048 | 100 MiB | f 0.500 | top | 1.6/3.3, 3.3/1.7, 1.7/4.2, **14.1/12.8**×2 |
+| regions 2048 | 100 MiB | f 0.500 | scattered | **10.0/4.5**×2, **5.7/1.8**×2, 1.8/1.8, 1.8/1.8 |
+| regions 2048 | 100 MiB | f 0.900 | top | 1.8/2.5, 2.5/1.5, 1.5/2.6, 2.6/4.0 |
+| regions 2048 | 100 MiB | f 0.900 | scattered | 4.0/1.9, 1.9/2.2, 2.2/2.3, 2.3/3.0 |
+| regions 2048 | 100 MiB | f 0.990 | top | 3.0/1.8, 1.8/2.3, 2.3/3.0, 3.0/1.8 |
+| regions 2048 | 100 MiB | f 0.990 | scattered | 1.8/1.9, 1.9/2.0, 2.0/1.7, 1.7/1.6 |
+| regions 2048 | 100 MiB | f 0.999 | top | 1.6/2.3, 2.3/4.2, 4.2/1.9, 1.9/1.6 |
+| regions 2048 | 100 MiB | f 0.999 | scattered | 1.6/1.6, 1.6/1.7, 1.7/1.6, 1.6/2.0 |
+| regions 2048 | 10 MiB | f 0.500 | top | 2.0/2.9, 2.9/2.1, 2.1/1.5, 1.5/1.7 |
+| regions 2048 | 10 MiB | f 0.500 | scattered | 1.7/2.1, 2.1/1.3, 1.3/2.3, 2.3/1.2 |
+| regions 2048 | 10 MiB | f 0.900 | top | 1.2/2.0, 2.0/2.5, 2.5/1.7, 1.7/2.4 |
+| regions 2048 | 10 MiB | f 0.900 | scattered | 2.4/3.9, 3.9/3.5, 3.5/2.2, 2.2/1.5 |
+| regions 2048 | 10 MiB | f 0.990 | top | 1.5/2.1, 2.1/1.6, 1.6/2.6, 2.6/3.4 |
+| regions 2048 | 10 MiB | f 0.990 | scattered | 3.4/2.4, **14.0/2.2**×2, 2.2/1.7, 1.7/3.8 |
+| regions 2048 | 10 MiB | f 0.999 | top | 3.8/1.6, 1.6/2.0, 2.0/1.6, 1.6/1.8 |
+| regions 2048 | 10 MiB | f 0.999 | scattered | 1.8/1.6, 1.6/2.8, 2.8/2.1, 2.1/2.1 |
+| regions 512 | 1024 MiB | f 0.500 | top | 2.1/2.2, 2.2/1.8 |
+| regions 512 | 1024 MiB | f 0.500 | scattered | **13.2/2.9**×2, 2.9/2.2 |
+| regions 512 | 1024 MiB | f 0.900 | top | 2.2/2.2, 2.2/2.1 |
+| regions 512 | 1024 MiB | f 0.900 | scattered | 2.1/4.2, 4.2/1.7 |
+| regions 512 | 1024 MiB | f 0.990 | top | 1.7/1.7, 1.7/1.6 |
+| regions 512 | 1024 MiB | f 0.990 | scattered | 1.6/1.7, 1.7/1.8 |
+| regions 512 | 1024 MiB | f 0.999 | top | 1.8/1.6, 1.6/1.8 |
+| regions 512 | 1024 MiB | f 0.999 | scattered | 1.8/2.6, 2.6/2.5 |
+| regions 2048r | 1024 MiB | f 0.500 | top | 2.5/1.5, 1.5/2.0 |
+| regions 2048r | 1024 MiB | f 0.500 | scattered | 2.0/1.7, 1.7/1.8 |
+| regions 2048r | 1024 MiB | f 0.900 | top | **20.9/11.8**×2, **14.1/3.7**×2 |
+| regions 2048r | 1024 MiB | f 0.900 | scattered | 3.7/2.7, 2.7/2.4 |
+| regions 2048r | 1024 MiB | f 0.990 | top | **25.6/8.1**×2, **8.1/8.0**×2 |
+| regions 2048r | 1024 MiB | f 0.990 | scattered | **8.9/9.8**×2, **8.9/9.2**×2 |
+| regions 2048r | 1024 MiB | f 0.999 | top | **7.8/9.7**×2, **21.1/21.4**×2 |
+| regions 2048r | 1024 MiB | f 0.999 | scattered | **14.8/15.4**×2, **25.6/23.8**×2 |
+| regions 8192 | 1024 MiB | f 0.500 | top | **21.5/13.8**×2, **8.6/8.2**×2 |
+| regions 8192 | 1024 MiB | f 0.500 | scattered | **8.3/15.7**×2, **15.7/14.6**×2 |
+| regions 8192 | 1024 MiB | f 0.900 | top | **8.2/15.5**×2, **15.8/16.5**×2 |
+| regions 8192 | 1024 MiB | f 0.900 | scattered | **13.0/12.5**×2, **12.8/11.1**×2 |
+| regions 8192 | 1024 MiB | f 0.990 | top | **8.7/9.2**×2, **8.4/10.1**×2 |
+| regions 8192 | 1024 MiB | f 0.990 | scattered | **2.2/20.4**×2, 4.1/4.0×2 |
+| regions 8192 | 1024 MiB | f 0.999 | top | 4.0/3.9, 3.9/2.0 |
+| regions 8192 | 1024 MiB | f 0.999 | scattered | **15.5/2.4**×2, 2.4/2.4 |
+
+**What it says**:
+
+- *The pause per live MiB*: at one thread 0.41 to 0.68 ms (10 MiB to 1 GiB), at 15 threads 0.07 to
+  0.16 (0.066 to 0.080 at 1 GiB): the 1 GiB graph compacts in 43 to 88 ms at 15 threads and 276 to
+  602 ms at one. The copy's own rate on the same kind of heap (G.2's `heap`, WS-P9.1) is about 0.05
+  ms per MB at every worker count, so a compaction at 15 threads costs about 1.3 to 1.6 times a
+  copy, within A.4's judgement of one to two times; at one thread 1.5 to 1.8 times the one-thread
+  copy's 0.309 to 0.345 ms per MB.
+- *The phases*: the mark is half to two thirds of the pause (52 to 66 % at 1 GiB), the slide most of
+  the rest; the summary, the clear and the install together stay under 3 ms at 1 GiB. From 1 to 15
+  threads the mark scales by about 7 times, the slide by 6.5 to 12.
+- *The dense prefix*: with the garbage at the top it is the whole live heap (nothing moves), and yet
+  the slide takes nearly as long as with the garbage scattered (at 1 GiB and 15 threads 32 to 35 ms
+  against 12 to 30), because the slide rewrites every reference slot of every live object whether
+  it moves or not. Scattered garbage leaves a dense prefix of the image's words alone (1 to 2 % of
+  the live words at 1 GiB, more for the small graphs whose image dominates).
+- *The chains*: scattered garbage at 0.999 makes chains of 2 187 regions at 1 GiB (A.4's model:
+  about 5 200), 439 at 0.99, 66 at 0.9 and 15 at 0.5; the garbage at the top, 1 or 2. Even the
+  longest chain costs little: the 1 GiB graph at 0.999 scattered compacts at 0.072 ms per live MiB
+  at 15 threads against 0.067 at 0.9.
+- *The regions*: 8 192 words read 0.061 to 0.064 ms per live MiB at 15 threads with the garbage at
+  the top against 2 048's 0.077 to 0.081, the summary's 0.5 ms against 1.3; scattered they read
+  alike but at 0.999 (0.094 against 0.071). 512 words read 0.128 to 0.132 with the garbage at the
+  top (the summary 3.7 to 5.1 ms), scattered 0.070 to 0.084. At one thread the three read within 3
+  %.
+
+### `switch`: `auto`'s switch and return, and the first copy after a requested compaction (H8)
+
+**The switch and the return**, on WS-RC2b's merge 36699b0d (D113; the integrator's word): the
+`rule` row's sample (a live set grown to about 553 MiB, held, dropped; 30 000 000 iterations at the
+reference executor, 12 000 000 at 15 workers) under `--heap-limit 1G`, with 768M beside — the
+ceiling at which 0591a8e1 never returned (ADR-034's notes of this slice) —, three runs each, every
+record from `gc-log` (b9cc851e…). Per executor, the three runs' ranges:
+
+| ceiling | executor | collections (compactions) | the switch: its pause, ms; given back, M words, in ms | the return: its copy's pause, ms | the next copy, ms |
+|---|---|---|---|---|---|
+| 1G | reference | 160 to 172 (5 to 23) | 20.1 to 40.5; 67.0 to 67.3 in 1.9 to 2.9 | 1.30 to 1.44 | 0.97 to 1.23 |
+| 1G | 15 workers | 157 to 161 (5) | 25.5 to 25.9; 66.2 in 2.0 to 2.3 | 1.11 to 1.33 | 0.96 to 1.06 |
+| 768M | reference | 187 to 189 (30) | 29.1 to 29.3; 50.5 in 1.5 to 1.6 | 1.40 to 1.68 | 0.95 to 1.03 |
+| 768M | 15 workers | 128 to 132 (13) | 18.9 to 20.3; 49.4 in 1.5 to 2.6 | 1.07 to 2.00 | 0.94 to 1.03 |
+
+Every run switches once and returns once, both ceilings, both executors: on 36699b0d 768M returns (n
+= 57 to 59 at the reference executor, where 0591a8e1 compacted to the sample's end). The switch's
+give-back of the idle semispace takes 1.5 to 2.9 ms inside its pause; the return's first copy writes
+the dropped live set (1.65 M words, 13 MB) into the semispace given back at the switch, 1.1 to 2.0
+ms against the next copy's 0.9 to 1.2: its first touch is a fraction of a millisecond here, the live
+set being small after the drop. No compaction followed a return in these runs, so the remade side
+tables (the finding) do not show in this row. The third 768M run at 15 workers was read twice (its
+first try marked and repeated), and its record holds both tries; each switched and returned once.
+
+**The first copy after a requested compaction** (B.4), on 0591a8e1: rung 10's retained heap built
+and held, three requested collections, `collectGarbageCompacting`, three requested collections
+again, at the reference executor with the count-up and at `--gc-threads 15`, three runs each (ms;
+the steady copy before, the requested compaction with its give-back, the first copy after it, the
+second):
+
+| retained heap | threads | steady copy | the requested compaction (its give-back) | the first copy after it | the next copy |
+|---|---|---|---|---|---|
+| 128 MiB | the count-up | 5.2 to 7.0 | 13.2 to 18.0 (0.63) | 6.3 to 8.6 | 5.4 to 7.0 |
+| 128 MiB | 15 | 5.3 to 5.4 | 10.2 to 10.6 (0.63) | 6.2 | 5.2 to 5.6 |
+| 512 MiB | the count-up | 18.5 to 18.8 | 42.6 to 44.0 (2.2 to 2.3) | 22.4 to 23.2 | 18.4 to 18.8 |
+| 512 MiB | 15 | 18.1 to 18.9 | 30.7 to 31.3 (2.2) | 22.9 to 23.1 | 18.2 to 18.8 |
+| 1 GiB | the count-up | 32.9 to 50.0 | 82.9 to 116.1 (4.4 to 4.5) | 42.4 to 62.7 | 33.1 to 50.2 |
+| 1 GiB | 15 | 33.2 to 33.3 | 58.6 to 59.8 (4.5) | 41.4 to 45.0 | 33.1 to 33.4 |
+
+The first copy after a requested compaction pays first touch over the live set: about 1.5 ms more
+at 128 MiB, 4 to 5 ms at 512 MiB and 8 to 12 ms at 1 GiB (about 10 ms per GiB live, where B.4
+derived about 52 from ADR-025 S4's first-touch rate: the pages given back are taken back faster
+than fresh ones); the copy after it is steady again. The requested compaction itself (a dense heap,
+nothing moves) takes 2 to 2.5 times a steady copy, its give-back 0.6 to 4.5 ms of it.
+
+### `shapes` under `always` (ADR-032 G.2's shapes; H4)
+
+`gc_costs --only shapes --gc-grid 1,15 --doit-flags "--gc-compact always"`: each shape at the
+count-up's choice and at 1 and 15 threads, three timed runs of five requested collections, and one
+`gc-log` run for the phases. Every collection compacted; the heaps are steady (the shapes' objects
+live), so the dense prefix covers nearly every live word and the work is the mark and the slots'
+rewrite. The copy's readings beside are this build's family's: WS-P9.1's (0.4.0's code) and, for
+one attempt's graph, WS-R1P.10's after batch claims (on main since 0.4.0).
+
+| shape | `always`, ms: the count-up / 1 thread / 15 threads | the mark, the slide (gc-log, ms): 1 / 15 threads | rescans | the copy (WS-P9.1, WS-R1P.10), ms |
+|---|---|---|---:|---|
+| chain | 50.18 / 74.82 / 51.10 | 47.6, 29.7 / 45.9, 4.5 | 0 | 45 to 50 at any count |
+| chain's control: pages | 23.83 / 89.12 / 18.65 | 52.3, 36.1 / 14.2, 5.6 | 0 | - |
+| weak and ephemerons | 14.20 / 24.31 / 13.38 | 15.3, 8.8 / 11.4, 1.3 | 1 | - |
+| IDs | 9.86 / 46.93 / 9.21 | 27.9, 18.9 / 6.0, 3.0 | 0 | - |
+| IDs' control: no ID | 10.31 / 47.01 / 7.15 | 28.0, 20.1 / 7.1, 3.0 | 0 | - |
+| attempts open | 5.83 / 12.75 / 5.77 | 7.1, 5.5 / 4.3, 1.4 | 0 | - |
+| attempts' control: committed | 5.58 / 12.16 / 4.80 | 6.9, 5.3 / 3.6, 1.0 | 0 | - |
+| one attempt's graph, inside | 13.93 / 72.20 / 12.52 | 42.3, 30.1 / 8.6, 4.8 | 0 | 65.9 / 5.19 (1 / 15 threads) |
+| one attempt's graph, committed | 13.87 / 72.63 / 12.64 | 42.7, 30.3 / 7.6, 4.6 | 0 | 50.7 / 5.21 |
+
+**What compaction changes in the shapes**: a long chain marks in sequence whatever the threads
+(the mark 46 ms at 1 and at 15 threads; the copy's chain, 45 to 50 ms at any count, is its own worst
+shape too), and with its stack never past one item it needs no rescan; a rescan came only in the
+weak objects and ephemerons, one a collection. IDs cost nothing beside their control at 15 threads
+(9.2 against 7.2 ms; at one thread 46.9 against 47.0). A thousand open attempts compact in 5.8 ms
+against 5.6 committed at the count-up; one attempt's 128 MiB graph compacts as fast inside its
+attempt as committed (12.5 against 12.6 ms at 15 threads, 72.2 against 72.6 at one), where the copy
+after WS-R1P.10's batch claims takes 5.2 ms at 15 threads and 65.9 at one: the slide of a dense
+heap is the rewrite of every slot, about 5 ms here at 15 threads, on top of a mark as long as the
+copy's whole trace.
+
+### `idle`: an idle `serve` for 60 s (H4)
+
+Four throw-away servers side by side on `--port 0`, two rounds of 60 s, stopped by their stop line:
+the processor time over the idle minute, median of the rounds.
+
+| server | processor time, ms | threads |
+|---|---:|---:|
+| the build, the count-up | 210 | 13 to 20 |
+| the build, `--gc-threads 1` | 200 | 6 |
+| the build, `--gc-threads 15` (the copy threads made with the heap) | 200 | 20 |
+| the base, 0.4.0 | 200 | 13 |
+
+Nothing added: the build's idle servers spend what the base's spends (WS-P9.1 read 190 to 220 ms).
+
+### `guard`: ADR-032 G.3's guard rows at two layouts, the build against its base
+
+Holds G1 (interp under the reference executor and on one worker, the reference suite) and G2
+(`tx_costs --only plain,rollback`, the scaling at 1 and 15 workers with the 10 µs body; D5): the
+`lever-heap` set of `tools/platform_study.py`, the base (0.4.0) and the build (0591a8e1) each at L0
+and L1 (`-C metadata=placement-1`), the builds alternating run by run, three rounds; ρ₀ and ρ₁ the
+build's median over the base's at each layout, σ the rounds' spread (`platform_study.py keep`).
+G2 ran twice: its first start (00:36) was voided at 00:54 by a disturbance (`siriactionsd` at about
+one core, the 15-worker scaling's runs read at 12 to 26 % and repeated, the hold set to pass its
+bound); its records are kept apart and not read.
+
+**At the default, nothing compacts, so only the layout moves these rows**:
+
+- *interp* (both executors, nine rows each): ρ₀ 0.974 to 1.004, ρ₁ 0.988 to 1.007, the geometric
+  mean 0.990 / 1.000 (σ 0.014); no row above 1 + σ.
+- *The reference suite*: 0.998 / 0.996 (σ 0.017).
+- *`tx_costs`* (the C.1 loop and the attempt rows): ρ₀ 0.973 to 1.021, ρ₁ 0.977 to 1.007; one row at
+  1 + σ, the empty transaction outside an attempt (ρ₀ 1.021, σ 0.021; ρ₁ 1.000).
+- *The scaling at 10 µs*: ρ₀ 0.875 to 1.012, ρ₁ 0.913 to 1.001, the build within 1.2 % above or
+  faster in every row (inside a transaction at 15 workers, window 16: 0.875 / 0.925 on the elapsed,
+  1.009 / 1.000 on the inline loop).
+
+So at the default the build's guard rows lie within the base's layout range: the one row read at
+1 + σ is at L0 alone and level at L1.
+
+**Under `always`** (holds G3a and G3b; the same set with `MANYTALK_GC_COMPACT=always` in its
+environment, which 0.4.0 ignores, so the base copies and the build compacts every collection; the
+rows that collect): the slide's order against the copy's, a layout effect reported, no tolerance.
+
+- *The reference suite*: ρ₀ 1.017, ρ₁ 1.002 (σ 0.022). The first compaction after the suite's one
+  requested compaction remakes the side tables (this slice's finding), about 30 ms at the default
+  ceiling, inside this row.
+- *`tx_costs`*: ρ₀ 0.976 to 1.016, ρ₁ 0.986 to 1.008; no row above 1 + σ.
+- *The scaling at 10 µs*: ρ₀ 0.888 to 1.034, ρ₁ 0.884 to 1.057, no row above 1 + σ; the largest, the
+  15 workers outside a transaction, 1.034 / 1.057 (σ 0.057), the inline loop beside it 0.985 /
+  0.994.
+
+So under `always` too the rows lie within their spread; the suite's 1.017 at L0 holds the remade
+tables' one pass.
+
+### The suite under `--heap-limit 48M` at 15 workers, 21 times (untimed)
+
+The brief's series (WS-RC2 saw `ActorReclamationTest>>testATableFullOfBusyActorsRefusesASpawn`
+fail in 2 of 21 runs before the leader's race was fixed): the build's release binary (e1d76dcc…)
+over its image, `test --heap-limit 48M --workers 15`, the default `auto`, 2026-11-18 07:38 to 07:50,
+outside any hold. **21 of 21 runs passed**: 1 729 passed, 0 failed, 0 errors, 130 skipped each;
+the actor test passed every time.
+
+### What these readings say, in E.5's form, and what they do not
+
+- **(ii)** At the default nothing compacts in any counted sample, and D92's numbers and the guard
+  rows lie within the base's spread or layout range, within a few per cent where three or five runs
+  leave the base's range narrow (above); every pass and fail against D92 is the base's.
+- **(iii)** Every cell of the tight grid is stated, timed at the reference executor and untimed at
+  15 workers. The build runs every cell from 1.25 times the peak live words; the base none below
+  three times.
+- **What compaction changes against the copy**: at the same collection points it pauses 2.0 to 2.9
+  times the copy at the count-up's threads and about 1.6 times at one thread, and holds about half
+  the memory; on rung 11's small heaps a compaction's longest pause is 5 to 7 ms; under a tight
+  ceiling memory is paid with pause, as ADR-034's consequences say.
+- **They do not say** how the slide meets the memory bandwidth on the x86-64 machines (E.3,
+  WS-P10.2), nor what a fixed give-back of the side tables reads (S under `always`, the suite under
+  `always` and the switch row's compactions after a return hold the remade tables' pass); the
+  default's intermittently slow loop (H1, H8) is not explained.
+
 ## Commands
 
 ```
