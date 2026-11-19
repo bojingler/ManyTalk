@@ -2,13 +2,13 @@
 
 Status: Accepted (2026-11-02) as built, with the departures in its implementation notes and the
 amendments made at the merges (D49, D53), and closed with M8 on 2026-11-02 ("Verification at M8's
-close" at the end); its twelve questions decided by the owner on 2026-10-29 (D40), every one as the
-record proposed or recommended, the stream defaults 13 to 16 standing ("Owner decisions" at the
-end); the go/no-go taken on 2026-10-31 (D49): the flag is kept, off by default, and the record is
-accepted as built at M8's close ("Owner decisions (D49, D50, 2026-10-31)"); the corpus review's
-question decided on 2026-11-01 (D51): no hint and no compiler analysis, the runtime's levers instead
-("Owner decisions (D51, 2026-11-01)"). Written as the design round of milestone M8, as ADR-021 was
-M7's, ADR-020 M6's, ADR-019 M5's,
+close" at the end); its twelve questions decided by the administrator on 2026-10-29 (D40), every one
+as the record proposed or recommended, the stream defaults 13 to 16 standing ("The administrator's
+decisions" at the end); the go/no-go taken on 2026-10-31 (D49): the flag is kept, off by default,
+and the record is accepted as built at M8's close ("The administrator's decisions (D49, D50,
+2026-10-31)"); the corpus review's question decided on 2026-11-01 (D51): no hint and no compiler
+analysis, the runtime's levers instead ("The administrator's decisions (D51, 2026-11-01)"). Written
+as the design round of milestone M8, as ADR-021 was M7's, ADR-020 M6's, ADR-019 M5's,
 ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. M8 is specification stage 7, **restricted Level 0**
 (§34: "pure or otherwise readily validated computations and deferred references"), built **as a
 flagged experiment** (roadmap "After the first outcome", decision D3): a session switch, off by
@@ -16,11 +16,12 @@ default, under which a send whose checked effect summary is pure or immutable-re
 resolved operands may run on a helper worker, its result a deferred reference (§25) that the
 continuation observes later (§22.4), a failed speculation dropped and its send re-executed inline at
 its own position (§23.2, §23.7.3). Its gate is a **measured §34.4 win, or the flag stays off**, and
-nothing of it changes the reference language's behaviour with the flag off (the owner's standing
-rule). This record fixes the interfaces, layouts, protocols, tests, measurements and work streams so
-that M8's streams can build in parallel worktrees, and it decides every hand-over M7 left to M8
-(section J), none of which is Level 0. It completes ADR-006's "Level 0 staging", the last Proposed
-section of the accepted records, and leaves M9 (broader Level 0, stage 8) and M10 (extensions, stage
+nothing of it changes the reference language's behaviour with the flag off (the administrator's
+standing rule). This record fixes the interfaces, layouts, protocols, tests, measurements and work
+streams so that M8's streams can build in parallel worktrees, and it decides every hand-over M7 left
+to M8 (section J), none of which is Level 0. It completes ADR-006's "Level 0 staging", the last
+Proposed section of the accepted records, and leaves M9 (broader Level 0, stage 8) and M10
+(extensions, stage
 9) open. Revised on 2026-10-29 after the independent review, whose eight findings the integrator
 accepted, and after its re-check's six minor items ("Review and revision" at the end). Date:
 2026-10-28, revised 2026-10-29 Spec: Part VI entirely — §21.1 (the reference language), §21.2–21.3
@@ -309,7 +310,7 @@ with Level 0 off (§34.2), and the committed projection a permitted reference tr
 the differential oracle checks (F).
 
 **The hand-overs M7 left to M8** (ADR-021 "Verification at M7's close"; the roadmap's "After the
-first outcome"), none of them Level 0, decided one by one in J: D38's levers for the owner's
+first outcome"), none of them Level 0, decided one by one in J: D38's levers for the administrator's
 target row (the drivers' supply, the members' wait for their turn, lock-free claims — the family's
 serial establishment that binds the row at about 12 busy workers), the checks measured warm over
 several operations of one process (D39), a literal `under:` plan built once (D39, question 3),
@@ -1095,8 +1096,8 @@ the second sample of `top -l 2 -n 0 -s 2`, read by the bench and marked for a re
 the measuring lock, the same binary with the flag on and off **alternating run by run** (two builds
 alternate the same way where a build comparison is needed), rows that move on identical code
 measured over several environment sizes, every table naming the commit, the binary, the command and
-the conditions. A second machine when studio1 is available (the owner's): its numbers published
-beside the release machine's and binding nothing (D39). The idle-wait stats of the branch
+the conditions. A second machine when studio1 is available (the administrator's): its numbers
+published beside the release machine's and binding nothing (D39). The idle-wait stats of the branch
 `a11.6-idle-switches` (`MT_SCHED_STATS`) may be rebuilt as a scratch measuring aid to see where the
 helpers run; nothing of it merges.
 
@@ -1114,13 +1115,13 @@ to fix or to explain before the gate) and the three regression checks at or abov
 the release machine (D39), which `baseline_check.py` enforces; the suite's outcomes and the scripted
 tests' pass traces under `--reference` without the flag equal to the release tree's (F.6).
 
-**G.5 The rule** (proposed; the owner decides it, and the flag's default if kept). **The flag is
-kept, off by default, when all of these hold on the release machine: (i) the 4-way kernel with 100
-µs bodies reaches at least 2× and the 8-way at least 3× on 15 workers (medians of 5, the flag on
-against the flag off); (ii) the idle cost of the candidacy test is at most 2 % of the `Plain` loop;
-(iii) the thrash workload, its long-prefix row included, runs within 1.5× of the flag-off time, with
-suppression visible; (iv) the flag-off rows hold (G.4) and the suite's flag-off outcomes and traces
-are unchanged (F.6).** Otherwise the
+**G.5 The rule** (proposed; the administrator decides it, and the flag's default if kept). **The
+flag is kept, off by default, when all of these hold on the release machine: (i) the 4-way kernel
+with 100 µs bodies reaches at least 2× and the 8-way at least 3× on 15 workers (medians of 5, the
+flag on against the flag off); (ii) the idle cost of the candidacy test is at most 2 % of the
+`Plain` loop; (iii) the thrash workload, its long-prefix row included, runs within 1.5× of the
+flag-off time, with suppression visible; (iv) the flag-off rows hold (G.4) and the suite's flag-off
+outcomes and traces are unchanged (F.6).** Otherwise the
 branch `m8-level0` keeps every slice of WS-L, and slice L1.3 removes the flag from main — the
 `--level0` option, the `Level0` and `Speculative` modes' dispatch and their modules,
 `Conformance-LevelZero`, the stage-7 plan and gate step —, the statement returning to 0.1's with one
@@ -1133,9 +1134,9 @@ flag nobody would turn on is not worth its code. 10 µs bodies are not in the ru
 cannot repay a 7–13 µs wake — and 1 000 µs bodies are expected near the ideal and reported. The
 alternative rule, relative to the explicit form (at least half of what `{ [ f ] future. [ g ] future
 }` reaches on the same bodies), is recorded and not proposed: it moves with M4's numbers. A default
-of **on** — every execution speculative — is the owner's to choose should the win be large and every
-oracle hold; it is not recommended for 0.2, since the statement would then say that the default
-execution is a refinement rather than a reference execution.
+of **on** — every execution speculative — is the administrator's to choose should the win be large
+and every oracle hold; it is not recommended for 0.2, since the statement would then say that the
+default execution is a refinement rather than a reference execution.
 
 **G.6 What the baseline's re-establishment costs.** Every `*.rs` change makes `baseline_check.py`
 ask for a re-measure, so M8's close re-measures every category with the flag off on the release
@@ -1233,19 +1234,19 @@ none dropped):
 
 | # | Hand-over | Source | Decision |
 |---|---|---|---|
-| 1 | D38's levers for the owner's target row — the operation's supply of drivers (about 11 live of 15), the members' wait for their turn (an established member that need not run again to settle), lock-free claims: the family's serial establishment, which binds the row at about 12 busy workers whatever the pool and under its check on the two-die M3 Ultra | ADR-021 "Owner decision D38", A11.4's notes (~6453), A11.6's notes (~8272), RESULTS.md "What binds" | **slice WS-A12.1** (round 1, size L): three measured levers, each kept by the rule "D38's row moves on 15 workers and no row of `family_costs`, `tx_costs` or `sched_costs` is slower" — (a) the drivers' supply: `request_drivers` for a family raised from `min(window + 1, pool_workers)` toward the pool's workers, and a driver that finds no ready position waiting briefly on the family instead of retiring; (b) an established member settled in the owner's establishment step without running again (its process retired by the owner, `Slot::Established` consumed there): fewer cross-core crossings per member; (c) lock-free claims: `Ledger::claim_positions` over an atomic claim word per operation instead of the scope slab's lock. Round 1, beside L1.1: its functions (`request_drivers`, `requeue_driver`, `retire_driver`, the drivers' arms, the ledger's claims, `establish_member`) are disjoint from L1.1's helper entry, which M8.0 lands as code called by nothing (L.3); the kernels are read on the final scheduler by P2.2, whose concern that is. The target stays the owner's 8× by the number (D38): the check stays at 5× unless the owner re-sets it on A12.1's numbers (Open questions) |
-| 2 | the checks measured warm, over several operations of one process: the doit's shape moves the row by 10–20 % on both machines, a process's first operation is the slowest | D39; A11.6's notes; RESULTS.md "Beside the experiment" | **slice WS-P2.1** (round 1, size S): `family_costs --only scaling` gains `--warm` (three operations in one process, the first discarded, medians of the rest), and `baseline_check.py` reports the warm number beside the cold one; the check's criterion stays the cold shape's recorded number until the owner decides whether the warm measurement redefines the check (Open questions) |
+| 1 | D38's levers for the administrator's target row — the operation's supply of drivers (about 11 live of 15), the members' wait for their turn (an established member that need not run again to settle), lock-free claims: the family's serial establishment, which binds the row at about 12 busy workers whatever the pool and under its check on the two-die M3 Ultra | ADR-021 "The administrator's decision D38", A11.4's notes (~6453), A11.6's notes (~8272), RESULTS.md "What binds" | **slice WS-A12.1** (round 1, size L): three measured levers, each kept by the rule "D38's row moves on 15 workers and no row of `family_costs`, `tx_costs` or `sched_costs` is slower" — (a) the drivers' supply: `request_drivers` for a family raised from `min(window + 1, pool_workers)` toward the pool's workers, and a driver that finds no ready position waiting briefly on the family instead of retiring; (b) an established member settled in the owner's establishment step without running again (its process retired by the owner, `Slot::Established` consumed there): fewer cross-core crossings per member; (c) lock-free claims: `Ledger::claim_positions` over an atomic claim word per operation instead of the scope slab's lock. Round 1, beside L1.1: its functions (`request_drivers`, `requeue_driver`, `retire_driver`, the drivers' arms, the ledger's claims, `establish_member`) are disjoint from L1.1's helper entry, which M8.0 lands as code called by nothing (L.3); the kernels are read on the final scheduler by P2.2, whose concern that is. The target stays the administrator's 8× by the number (D38): the check stays at 5× unless the administrator re-sets it on A12.1's numbers (Open questions) |
+| 2 | the checks measured warm, over several operations of one process: the doit's shape moves the row by 10–20 % on both machines, a process's first operation is the slowest | D39; A11.6's notes; RESULTS.md "Beside the experiment" | **slice WS-P2.1** (round 1, size S): `family_costs --only scaling` gains `--warm` (three operations in one process, the first discarded, medians of the rest), and `baseline_check.py` reports the warm number beside the cold one; the check's criterion stays the cold shape's recorded number until the administrator decides whether the warm measurement redefines the check (Open questions) |
 | 3 | a literal `under:` plan built once: the plan built in Smalltalk at every establishment, 14 to 263 µs against `childCreate`'s 1.7 µs | D39 question 3; ADR-021's P1.1 notes (~6254) | **slice WS-B8.1** (round 1, size M): a literal plan (`#()`, `#(total)`) compiles to a `CapturePlan` **literal** built once — the standard form `under: (CapturePlan names: #(total))` unchanged in meaning, the literal array its shortcut (D6) — in both compilers, the fixpoint proving them equal, and `asCapturePlan` on a `CapturePlan` answering itself so the `under:` façades skip the 343–8 432 bytecodes; verified by `sched_costs --only contexts` (a fork under an empty plan within 2 µs of `childCreate`) and the golden tests; ADR-013 amended (Amendments) |
 | 4 | `parks`' growth with the family: every access walks the family's grants and the admission validates them in pairs | ADR-021's P1.2 notes (~6763) | **slice WS-A12.2** (round 1, size M): `crates/mt-authority/src/grants.rs` — range grants kept apart from a region's subtree grants, an object's range grants ordered by first slot (O(log n), as A11.1 made the registrations), `validate_grants` and `coverages_overlap` over the same index; measured by `family_costs --only parks --parks-members 2000,10000`: the cost a member at 10 000 within the 2 000 members' |
 | 5 | the tag census and the reissue of retired tags: the census in `Heap::collect` over the issued range, the tables reissuing the tags it proves absent at the stop with every per-worker cache flushed, never before such a proof; the horizon 1.3 h of allocating callbacks on 15 workers | D37 question 10; ADR-018 G.3 / open question 6; ADR-021 E.4 (h), ~958–966 | **slice WS-A12.3** (round 2, size M): a bitmap over the issued range filled as the full collection visits every live object's H1 tag, handed to the authority tables at the stop; the tables reissue the retired tags the census proves absent, with fresh records, every per-worker cache flushed inside the round (`flush_every_cache_in_round`); `tagBudget` gains `reissued`; `tx_grants`' alias tests extended to a reissued tag (a retained alias must still fail); the statement's known limit becomes the collection interval's, measured by `sched_costs --only horizon` |
 | 6 | A11.5's batches: a retirement batch scans the taken slots of every batch that still answers for a record (long-lived children pin their batches; an index by holder if a workload shows it); unused batch tags come back only at an image save | ADR-021's A11.5 notes (~7339) | **folded into A12.3**: the census makes a retired slot's tag reissuable by proof instead of by scan, so A12.3 decides whether the scan and its index are still needed; otherwise **recorded** — no workload shows it |
-| 7 | `inspect` rebuilds the primitive registry for every primitive name it prints; a selector→implementors index would serve the browser's senders and implementors | ADR-021's K7 notes (~6600) | **slice WS-E9.1** (round 2, size M): `cli.rs`'s `primitive_is_implemented` over one registry built once per `inspect` (a small change to the integrator's file, sent by E9); the index — a selector→implementors map of the image maintained by `PackageManager` at every install and removal, the one writer — behind the tool operations `code.implementors` and `code.senders` (senders by the methods' literal selectors) and a browser menu; the index may be cut to M10 by the owner (Open questions) |
-| 8 | the test runner: a test's wall time on its soak line, a per-test budget in a soak, a check for leftover actor turns | ADR-021's K8 notes (~7660) | **slice WS-D8.1** (round 1, size S): the soak's line and the results file's entry carry the test's wall time; `--seeds` takes a per-test budget — the remaining seeds stopped and the test failed once its seeds have used `k` times the per-test limit, `k` a policy with the default 20 —; the leftover-turn check **built as a report** (counted and named in the runner's summary), not a failure, until the owner decides what a turn outliving a passing test means (Open questions) |
-| 9 | the cuts to 0.1.x: `diag.workers`, `lifecycle.actors` with `lifecycle.closeActor`, `inspect.elements`' paging (`unavailable` today), the browser check's `--cancel` leg | D37 question 6 | **slice WS-E9.2** (round 2, size M) ships them with M8's release; whether a 0.1.1 goes out before M8's close is the owner's (M.3; default: no) |
+| 7 | `inspect` rebuilds the primitive registry for every primitive name it prints; a selector→implementors index would serve the browser's senders and implementors | ADR-021's K7 notes (~6600) | **slice WS-E9.1** (round 2, size M): `cli.rs`'s `primitive_is_implemented` over one registry built once per `inspect` (a small change to the integrator's file, sent by E9); the index — a selector→implementors map of the image maintained by `PackageManager` at every install and removal, the one writer — behind the tool operations `code.implementors` and `code.senders` (senders by the methods' literal selectors) and a browser menu; the index may be cut to M10 by the administrator (Open questions) |
+| 8 | the test runner: a test's wall time on its soak line, a per-test budget in a soak, a check for leftover actor turns | ADR-021's K8 notes (~7660) | **slice WS-D8.1** (round 1, size S): the soak's line and the results file's entry carry the test's wall time; `--seeds` takes a per-test budget — the remaining seeds stopped and the test failed once its seeds have used `k` times the per-test limit, `k` a policy with the default 20 —; the leftover-turn check **built as a report** (counted and named in the runner's summary), not a failure, until the administrator decides what a turn outliving a passing test means (Open questions) |
+| 9 | the cuts to 0.1.x: `diag.workers`, `lifecycle.actors` with `lifecycle.closeActor`, `inspect.elements`' paging (`unavailable` today), the browser check's `--cancel` leg | D37 question 6 | **slice WS-E9.2** (round 2, size M) ships them with M8's release; whether a 0.1.1 goes out before M8's close is the administrator's (M.3; default: no) |
 | 10 | step 5's machine rule — "the checks bind the release machine" (D39) — lives in `docs/conformance.md` only; `baseline_check.py --with-benches` on another machine reports a failure | D39 | **slice WS-D8.1**: the baseline section gains a `**Machine:**` line (the model and core count the bench reads from `sysctl`), which `baseline_check.py` compares with the machine it runs on: elsewhere the rerun's numbers are reported as data and the step passes with the note "not the release machine", as D39 decided; `test_baseline_check.py` covers both |
 | 11 | WS-A10.2's departures 1 and 7 | D36 | **recorded**: kept as built; A12.1 measures departure 1 while it is in the family's path, and a row asks for the rest |
-| 12 | `F-34.3-194`'s broken reference ("§3.1 item 3") | D35, D36 | **recorded**: the owner's, with the next Foundation revision |
-| 13 | the security contact and the public repository | D37 question 7; decision queue item 12 | **recorded**: the repository stays private past 0.2 unless the owner decides otherwise (M.4); the security contact named by the owner on 2026-10-29 (D41) |
+| 12 | `F-34.3-194`'s broken reference ("§3.1 item 3") | D35, D36 | **recorded**: the administrator's, with the next Foundation revision |
+| 13 | the security contact and the public repository | D37 question 7; decision queue item 12 | **recorded**: the repository stays private past 0.2 unless the administrator decides otherwise (M.4); the security contact named by the administrator on 2026-10-29 (D41) |
 | 14 | ADR-006's "Level 0 staging", Proposed, and the hooks it names | ADR-006 | **this record** (A–I; Amendments) |
 
 Fourteen items: nine in a slice (1, 2, 3, 4, 5, 7, 8, 9, 10), one folded into a slice (6), three
@@ -1357,8 +1358,8 @@ categories (C.4), the attempt table, the shell and the slot protocol with its mo
 K.3), the hand-off and the claim, acceptance, the rewind, fifteen barrier rows —, WS-A12.1 is L
 (three measured levers in the family's path), the rest M and S. Larger if heap-slot deferred
 references, speculation inside transactions or borrowed storage under validation are pulled in
-(each M to L, and each M9's); smaller if the owner cuts A12.1's levers (the row already has its
-check), E9.1's index or E9.2's cuts.
+(each M to L, and each M9's); smaller if the administrator cuts A12.1's levers (the row already has
+its check), E9.1's index or E9.2's cuts.
 
 **L.2 The stream letter is `WS-L` — Level 0.** It owns `mt-interp`'s `Level0` and `Speculative`
 modes (`exec.rs`, `send.rs`, `lib.rs`'s `run_for`, `transactions.rs`'s `Mode` impls, a new
@@ -1436,21 +1437,21 @@ baseline rows re-measured on the M8.0 base as M8's pass 1); **WS-H2.1** (the doc
 `development.md`'s rows, the glossary).
 
 *Added 2026-10-29 (D42):* **WS-E9.0** joins round 1 beside the seven: durable tool sessions, size M.
-The owner reported that a long evaluation in the workspace leaves the tab's tools unresponsive while
-its menu still switches views, that a reload starts a new session and leaves the old one
-unreachable, and that the `web server` row's pid keeps changing; they decided, in their words: "I
-follow your proposals regarding the Browser changes with one change: the workspace should not get
-the cancel button, but stay unreactive with a cursor icon indicating this. The cancel button should
-appear in the process tab, similar to ending another connection." The slice gives a session an id
-the tab keeps in its session storage, so that a reload reattaches to its session and only a missing
-or unknown id starts a new one, a detached session living for a grace period and while an evaluation
-runs, and a newer tab presenting the same id taking the session over while the older one says so; it
-splits a session into two processes, one serving the socket and the tools, the other the evaluations
-and the inspector's objects; it keeps the workspace text and the browser's selection across a
-reload; during an evaluation the workspace and the inspector stay unresponsive with a busy cursor,
-and the evaluation is cancelled from the Processes tab, as another connection is ended. It amends
-ADR-008's "A reconnection is a new session" and "during which its session answers nothing", owns
-`corpus/Web-Server`'s connection table and upgrade, `corpus/Web-Tools`' `ToolSession`, `web/`,
+The administrator reported that a long evaluation in the workspace leaves the tab's tools
+unresponsive while its menu still switches views, that a reload starts a new session and leaves the
+old one unreachable, and that the `web server` row's pid keeps changing; they decided, in their
+words: "I follow your proposals regarding the Browser changes with one change: the workspace should
+not get the cancel button, but stay unreactive with a cursor icon indicating this. The cancel button
+should appear in the process tab, similar to ending another connection." The slice gives a session
+an id the tab keeps in its session storage, so that a reload reattaches to its session and only a
+missing or unknown id starts a new one, a detached session living for a grace period and while an
+evaluation runs, and a newer tab presenting the same id taking the session over while the older one
+says so; it splits a session into two processes, one serving the socket and the tools, the other the
+evaluations and the inspector's objects; it keeps the workspace text and the browser's selection
+across a reload; during an evaluation the workspace and the inspector stay unresponsive with a busy
+cursor, and the evaluation is cancelled from the Processes tab, as another connection is ended. It
+amends ADR-008's "A reconnection is a new session" and "during which its session answers nothing",
+owns `corpus/Web-Server`'s connection table and upgrade, `corpus/Web-Tools`' `ToolSession`, `web/`,
 `docs/web-tools.md`'s protocol and process model and `SECURITY.md`'s paragraph on the session id,
 and touches no file of the other round-1 slices. Slice WS-E9.2 builds on its rows: the listener
 shown as one actor row with its current turn's pid, part of `lifecycle.actors`, and the `--cancel`
@@ -1466,12 +1467,12 @@ index with `code.implementors` and `code.senders`; M); **WS-E9.2** (the cuts —
 `lifecycle.actors` with `lifecycle.closeActor`, `inspect.elements`' paging, `--cancel` —, Level 0
 attempts in the provisional-attempts view with the badge *Level 0* and `browser_check.py
 --attempts`'s leg `attempts.level0`; M); **WS-P2.2** (the win: every row of G.1 with the flag on,
-the predictor's defaults set by the numbers, the go/no-go table for the owner; M); **WS-H2.2** (the
-documents for the release: `README.md`, the CHANGELOG's section, `docs/getting-started.md`'s Level 0
-paragraph, `docs/web-tools.md`, the statement's final text; M).
+the predictor's defaults set by the numbers, the go/no-go table for the administrator; M);
+**WS-H2.2** (the documents for the release: `README.md`, the CHANGELOG's section,
+`docs/getting-started.md`'s Level 0 paragraph, `docs/web-tools.md`, the statement's final text; M).
 
 *Added 2026-10-29 (D43):* WS-E9.2 also builds the processes tool's **Workers** column, at the
-owner's request that "Processes of the scheduler" show the number of workers active for each
+administrator's request that "Processes of the scheduler" show the number of workers active for each
 process, decided as the integrator recommended: for each process, the workers running it, its
 speculative attempts and the members of its structured operations, so that a workspace evaluation
 running a `parallelCollect:` over 15 workers shows 15; a line above the table with the busy workers
@@ -1480,36 +1481,38 @@ where today its worker holds the record and the row shows neither. It needs a sm
 change, each worker publishing the process it runs, and WS-L1.1's attempts; §31 allows diagnostics
 to expose physical workers, and `ProcessInfo` keeps no worker identity, only the count.
 
-*Added 2026-10-29 (D44):* **weak references** join M8, in the owner's words "still for M8 (not
-necessarily in round 2 - I'll leave that to you)", possibly "in two steps (full corpus concept, but
-still not weak in the first step)", with the corpus using the concept "where necessary or useful
+*Added 2026-10-29 (D44):* **weak references** join M8, in the administrator's words "still for M8
+(not necessarily in round 2 - I'll leave that to you)", possibly "in two steps (full corpus concept,
+but still not weak in the first step)", with the corpus using the concept "where necessary or useful
 right now to avoid major revisions of the corpus". ADR-023 designs them in a design round during
 round 1: W1, the full corpus concept with its contracts final, and W2, the runtime that makes every
 part of it weak — ephemerons, the symbol table, the reclamation of unreachable idle actors that
 ADR-017's D17 amendment left waiting —, with the slices' rounds proposed there.
 
-**L.6 Round 3** (integrator): the merges; **the owner's go/no-go on P2.2's table** (G.5); if the
-flag is kept: P2.3 (the flag-off baseline on the candidate), `scripts/release-gate.sh --seeds 1000
---with-benches` with step 1b, the version `0.2.0` and the CHANGELOG's section, the tag `v0.2.0`
-after the owner accepts this record as built; if not: L1.3 (the flag and its modes removed, the
-branch `m8-level0` kept), P2.3, the gate, `0.1.1`. *Amended on 2026-10-30 (D47, ADR-023 question
+**L.6 Round 3** (integrator): the merges; **the administrator's go/no-go on P2.2's table** (G.5); if
+the flag is kept: P2.3 (the flag-off baseline on the candidate), `scripts/release-gate.sh --seeds
+1000 --with-benches` with step 1b, the version `0.2.0` and the CHANGELOG's section, the tag `v0.2.0`
+after the administrator accepts this record as built; if not: L1.3 (the flag and its modes removed,
+the branch `m8-level0` kept), P2.3, the gate, `0.1.1`. *Amended on 2026-10-30 (D47, ADR-023 question
 11):* that branch ends in `0.2.0` as well — L1.3, P2.3, the gate, the version `0.2.0` and its
 CHANGELOG section.
 
-*Amended on 2026-10-31 (D48):* before P2.3 and the gate, round 3 takes two more items the owner
-earmarked for 0.2.0 — a review of the corpus with regard to restricted Level 0 and a Windows
-version of `manytalk`, designed in ADR-024 before it is built —; the go/no-go on P2.2's table needs
-neither and may come first (it came first: D49). The review has the owner's two targets — the corpus
-making use of Level 0 where it gains (the shape G.3 names: independent pure sends of 100 µs or more
-inside one method), and the flag's penalties lowered where it does not (the candidates the static
-summary admits and the guards drop or rewind again and again) —, both measured as the code's
-efficiency with the flag on and off, and answers one question from its findings: whether hints to
-speculation (a pragma, standard syntax by D6) or a compiler with data-flow analysis would gain more.
+*Amended on 2026-10-31 (D48):* before P2.3 and the gate, round 3 takes two more items the
+administrator earmarked for 0.2.0 — a review of the corpus with regard to restricted Level 0 and a
+Windows version of `manytalk`, designed in ADR-024 before it is built —; the go/no-go on P2.2's
+table needs neither and may come first (it came first: D49). The review has the administrator's two
+targets — the corpus making use of Level 0 where it gains (the shape G.3 names: independent pure
+sends of 100 µs or more inside one method), and the flag's penalties lowered where it does not (the
+candidates the static summary admits and the guards drop or rewind again and again) —, both measured
+as the code's efficiency with the flag on and off, and answers one question from its findings:
+whether hints to speculation (a pragma, standard syntax by D6) or a compiler with data-flow analysis
+would gain more.
 
 *Amended on 2026-11-01 (D51):* round 3 also takes slice WS-L1.6 before P2.3 — the review's row 5,
 the summary counting a push of `self` as a read of the receiver —; rows 3 and 2 (the predictor's
 lessons kept until the method changes and shared by the workers; a constant-time `Attempt::owns`)
-are slice WS-L1.7 of a 0.2.x release after the tag `v0.2.0` ("Owner decisions (D51, 2026-11-01)").
+are slice WS-L1.7 of a 0.2.x release after the tag `v0.2.0` ("The administrator's decisions (D51,
+2026-11-01)").
 
 **L.7 Shared files and the order of integration.** `crates/manytalk/src/cli.rs` is the integrator's
 (M8.0 the flag, D8.1 the help texts, E9.1 `inspect`'s registry, each sent as a small change);
@@ -1532,11 +1535,11 @@ is ever attached, nor owns undecided chunks, at a save;
 benches/*` P2's; `docs/*` H2's, every stream sending its rows; `Transaction.class.st` and `mt-tx`
 untouched.
 
-**L.8 The critical path**: M8.0 → L1.1 → L1.2 → D8.2 (the gate) → P2.2 (the win) → the owner's
-go/no-go → P2.3 → the release gate → the release. The other chains: M8.0 → A12.1 → P2.2 (the kernels
-read on the final scheduler); M8.0 → D8.1 → D8.2; M8.0 → P2.1 → P2.2 → P2.3; M8.0 → B8.1; M8.0 →
-A12.2; A12.1 → A12.3; M8.0 → E9.1; L1.2 → E9.2's view leg; H2.1 → H2.2. Round 1 is wide — L1.1,
-A12.1, A12.2, B8.1, D8.1, P2.1 and H2.1 all start with M8.0 —, round 2 narrower.
+**L.8 The critical path**: M8.0 → L1.1 → L1.2 → D8.2 (the gate) → P2.2 (the win) → the
+administrator's go/no-go → P2.3 → the release gate → the release. The other chains: M8.0 → A12.1 →
+P2.2 (the kernels read on the final scheduler); M8.0 → D8.1 → D8.2; M8.0 → P2.1 → P2.2 → P2.3; M8.0
+→ B8.1; M8.0 → A12.2; A12.1 → A12.3; M8.0 → E9.1; L1.2 → E9.2's view leg; H2.1 → H2.2. Round 1 is
+wide — L1.1, A12.1, A12.2, B8.1, D8.1, P2.1 and H2.1 all start with M8.0 —, round 2 narrower.
 
 **L.9 What each slice verifies**, beside its unit tests and `scripts/check.sh`:
 
@@ -1560,18 +1563,18 @@ A12.1, A12.2, B8.1, D8.1, P2.1 and H2.1 all start with M8.0 —, round 2 narrowe
 | H2.1 | `docs_check.py` green; `development.md`'s table and rows |
 | H2.2 | `docs_check.py` green; the quickstart under `quickstart-check.sh --warm`; the statement's text final |
 
-**L.10 The session rules** (the owner's, the local `CLAUDE.md`) apply to every slice: no fixed
-`sleep` waits — a long command runs in the foreground under a time limit or in the background until
-its completion is notified —; a machine is quiet for a measurement when total CPU usage (user plus
-system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average;
-measurements run under the measuring lock; the owner's server on port 8790 is never touched; a
-throw-away server uses another port and is stopped by its exact pid; one worktree per slice.
+**L.10 The session rules** (the administrator's, the local `CLAUDE.md`) apply to every slice: no
+fixed `sleep` waits — a long command runs in the foreground under a time limit or in the background
+until its completion is notified —; a machine is quiet for a measurement when total CPU usage (user
+plus system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average;
+measurements run under the measuring lock; the administrator's server on port 8790 is never touched;
+a throw-away server uses another port and is stopped by its exact pid; one worktree per slice.
 
 ### M. Versions and the release
 
-**M.1 What M8 produces** (the owner's; the recommendation): the flag in `main`, and at M8's close
-**one release through the extended gate**: **ManyTalk 0.2.0** if the flag is kept — a new facility
-behind a flag is a minor version, and the statement changes —, **0.1.1** if it is not — the
+**M.1 What M8 produces** (the administrator's; the recommendation): the flag in `main`, and at M8's
+close **one release through the extended gate**: **ManyTalk 0.2.0** if the flag is kept — a new
+facility behind a flag is a minor version, and the statement changes —, **0.1.1** if it is not — the
 hand-overs (D38's levers, the plan literal, the `parks` index, the census, the cuts, the runner) are
 worth a maintenance release, and it exercises the release process. No release without the gate.
 
@@ -1587,29 +1590,29 @@ bit is taken (the attempt's allocations are told by chunk range, and H0 bits 6�
 and `AttemptKind`, `Level0Table` and `ProcessKind` are runtime-internal. So `manytalk 0.2.0 (image
 format 1, bytecode 2, runtime layout 9)`. A12.3's census reads H1's tag and needs no header mark.
 
-*Amended on 2026-10-30 (ADR-023 D.2, the owner's decision D47 on its question 3; slice WS-W2.1):*
-the release's line is `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)`. Restricted
-Level 0 still changes no layout; the collector's weak policy does — it changes what the weak format,
-kind 4, means in an image (ADR-005's notes "runtime layout version 10") —, so M8 makes one layout
-change, with slice WS-W2.1; ephemerons' kind 5 shares it if WS-W2.2 merges before the release.
-Images of layout 9 are rebuilt with `manytalk build`, and a server's binary is swapped only with a
-fresh image (ADR-023 G.8). C.4 needs no new guard for weak objects: one is never tag 1, so the
-`Speculative` mode's guard drops an attempt that touches a weak object it did not allocate (ADR-023
-C.4). One interplay the weak suites met: a resolved attempt's result stays in its owner's table
-until the owner's next candidate send after the issuing frame returned (D.5, freed lazily by
+*Amended on 2026-10-30 (ADR-023 D.2, the administrator's decision D47 on its question 3; slice
+WS-W2.1):* the release's line is `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)`.
+Restricted Level 0 still changes no layout; the collector's weak policy does — it changes what the
+weak format, kind 4, means in an image (ADR-005's notes "runtime layout version 10") —, so M8 makes
+one layout change, with slice WS-W2.1; ephemerons' kind 5 shares it if WS-W2.2 merges before the
+release. Images of layout 9 are rebuilt with `manytalk build`, and a server's binary is swapped only
+with a fresh image (ADR-023 G.8). C.4 needs no new guard for weak objects: one is never tag 1, so
+the `Speculative` mode's guard drops an attempt that touches a weak object it did not allocate
+(ADR-023 C.4). One interplay the weak suites met: a resolved attempt's result stays in its owner's
+table until the owner's next candidate send after the issuing frame returned (D.5, freed lazily by
 `Interpreter::level0_sweep`), a root like any other (since slice L1.5 the slot is freed at the
 acceptance, and the result is no root after it), so under `--level0` a referent only such a result
 reaches survives a forced collection — which ADR-023 A.4 allows — and the suites' clearing legs
 make what they drop with candidacy off (ADR-023's notes of slice W2.1, departure 7).
 
 **M.3 The 0.1.x cuts** ship with M8's release (E9.2); no 0.1.1 before M8's close by default — the
-owner's question.
+administrator's question.
 
-**M.4 The repository stays private** (D37, question 7). The owner named the security contact on
-2026-10-29 while it stays private: `incident@hyper-go.com`, in `SECURITY.md` (D41).
+**M.4 The repository stays private** (D37, question 7). The administrator named the security contact
+on 2026-10-29 while it stays private: `incident@hyper-go.com`, in `SECURITY.md` (D41).
 
-*Added 2026-10-29 (D45):* only the current series is supported, as the owner decided when slice
-H2.1's documents' plan asked ("support only the current series"). When M8 ends with 0.2.0,
+*Added 2026-10-29 (D45):* only the current series is supported, as the administrator decided when
+slice H2.1's documents' plan asked ("support only the current series"). When M8 ends with 0.2.0,
 `SECURITY.md`'s "Supported versions" names 0.2.x alone and 0.1.x leaves support; if it ends with
 0.1.1 (D40, question 3), 0.1.x stays the current series. H2.2 writes the table at the cut. *Amended
 on 2026-10-30 (D47):* M8 ends with 0.2.0 either way, so 0.2.x alone is supported after the cut and
@@ -1679,9 +1682,9 @@ attempt (§4.16.7's second treatment, as ADR-019 N has it).
 - M9 keeps every lever: heap-slot deferred references, an undo log of the prefix (stores allowed),
   borrowed storage under validation, speculation inside transactions, per-site prediction,
   cluster-aware helpers, segments and the irrevocable prefix.
-- The hand-overs land whatever the flag's fate; D38's row may move by A12.1, and the owner's 8×
-  stays its target by the number. *Decided on 2026-10-30 (D46): the target closed for 0.2, the check
-  at least 5× cold.*
+- The hand-overs land whatever the flag's fate; D38's row may move by A12.1, and the administrator's
+  8× stays its target by the number. *Decided on 2026-10-30 (D46): the target closed for 0.2, the
+  check at least 5× cold.*
 - The costs: four interpreter mode instantiations instead of two (code size; the `Plain` loop
   measured at M8.0 and at every merge of WS-L), one bench, one gate script and a longer release
   gate.
@@ -1771,7 +1774,7 @@ M8.0 base before any attempt runs.
 
 ## Open questions (defaults apply until decided)
 
-The owner's:
+The administrator's:
 
 1. **The go/no-go rule's threshold, and the flag's default if kept** (G.5): default — the flag kept,
    off by default, when the 4-way kernel of 100 µs bodies reaches 2× and the 8-way 3× on 15 workers,
@@ -1783,20 +1786,21 @@ The owner's:
 3. **The release** (M.1, M.3): default 0.2.0 if the flag is kept, 0.1.1 if not, the 0.1.x cuts with
    it and no 0.1.1 before M8's close.
 4. **D38's row** (J rows 1 and 2): default — the check stays 5× on the release machine in the cold
-   shape, the owner's 8× the target by the number; after A12.1's and P2.1's numbers the owner may
-   re-set the check, redefine it to the warm multi-operation shape, or close the target.
+   shape, the administrator's 8× the target by the number; after A12.1's and P2.1's numbers the
+   administrator may re-set the check, redefine it to the warm multi-operation shape, or close the
+   target.
 5. **The hand-overs' placement** (J): default as tabled — the scheduler slices first, the census in
-   round 2, the tool and runner slices beside Level 0; the owner may cut E9.1's index and E9.2's
-   cuts to M10 or a 0.1.x.
+   round 2, the tool and runner slices beside Level 0; the administrator may cut E9.1's index and
+   E9.2's cuts to M10 or a 0.1.x.
 6. **The stream letter** (L.2): default `WS-L`; alternatives `WS-Z` (level zero), or folding Level 0
    into `WS-A`.
 7. **Tools in M8** (J rows 7 and 9): default E9.1 and E9.2 as tabled.
 8. **The leftover-turn check** (J row 8): default a report in the runner's summary, not a failure,
    until a turn outliving a passing test has a meaning.
 
-Questions 9 to 12 are the brief's owner questions too: each stands below as a proposed default
-the streams build on, and **the owner overrules any of them by a word**, before M8.0 at no cost and
-later at the slice's.
+Questions 9 to 12 are the brief's questions for the administrator too: each stands below as a
+proposed default the streams build on, and **the administrator overrules any of them by a word**,
+before M8.0 at no cost and later at the slice's.
 
 9. **The summary's route** (B.1): runtime guards with a static candidacy summary computed at the
    method cache; the compiler and installation routes recorded.
@@ -1816,10 +1820,11 @@ Stream defaults, standing unless a slice's measurement or test says otherwise:
     without them no kernel or class-side send ever speculates —; narrowed to tag-1 receivers if
     their guard drops dominate P2.2's rows.
 
-Corpus choices, marked where they appear and open to the owner's taste without changing the design:
-`RuntimeDiagnostics levelZero`, `levelZeroMode` and `withoutLevelZeroDo:` with the record's fields,
-the checkpoint names `#level0…`, `Conformance-LevelZero`'s class names and `Level0Workload`, the
-`attempts` listing's kind `#level0`, the badge *Level 0*, `code.implementors` and `code.senders`.
+Corpus choices, marked where they appear and open to the administrator's taste without changing the
+design: `RuntimeDiagnostics levelZero`, `levelZeroMode` and `withoutLevelZeroDo:` with the record's
+fields, the checkpoint names `#level0…`, `Conformance-LevelZero`'s class names and `Level0Workload`,
+the `attempts` listing's kind `#level0`, the badge *Level 0*, `code.implementors` and
+`code.senders`.
 
 ## Review and revision (2026-10-29)
 
@@ -1864,7 +1869,7 @@ stand as written.
    `AttemptAccess` is the trait's implementation; `statement.rs:79–130` with per-command messages;
    191 `runSchedule:…during:` sends; the stage-6 gate's six numbered steps over sixteen commands.
 8. *Minor — house rules and completeness*: "Level 0 adds no syntax" stated (A.5, D6); amendments
-   for ADR-008 and ADR-017 added; open questions 9–12 marked the owner's to overrule.
+   for ADR-008 and ADR-017 added; open questions 9–12 marked the administrator's to overrule.
 
 **The re-check** (2026-10-29, of 834b8b7): every finding resolved, the record mergeable as Proposed,
 with six minor items folded in here: N1 the cancellation path arrives at `#level0Dropped` per slot
@@ -1877,9 +1882,9 @@ and a trace naming one process, or an explicit list (F.2, K.4); N5 the `Speculat
 `read_binding` and `write_binding` reach the mode without `dispatch` (C.4); N6 H.1 names `Preempted`
 beside `Issued`, and L.7's `Heap::save` sentence says what it means.
 
-## Owner decisions (D40, 2026-10-29)
+## The administrator's decisions (D40, 2026-10-29)
 
-The owner decided the twelve questions on 2026-10-29 (D40), after this record was merged as
+The administrator decided the twelve questions on 2026-10-29 (D40), after this record was merged as
 Proposed (main f5e4d39), every one as the record proposed or recommended; the stream defaults 13 to
 16 stand. The sections named read with these decisions; the integrator applies them to the slices'
 briefs.
@@ -1895,13 +1900,13 @@ briefs.
    2026-10-30 (D47, ADR-023 question 11): 0.2.0 whether or not the flag is kept, weak references
    alone being a new facility with a layout change; K, L.6, M.1 and M.4 carry the note.*
 4. **D38's row** (J rows 1 and 2). *Decided*: the check stays 5× on the release machine in the cold
-   shape and the owner's 8× stays the target by the number; the owner re-decides the check's shape
-   and value when A12.1's and P2.1's numbers are in. *Decided on 2026-10-30 (D46), with A12.1's and
-   P2.1's numbers in, as the integrator recommended: the check stays at least 5× in the cold shape
-   on the release machine (the warm shape reads the same 5.76×), and the owner's 8× target is closed
-   for 0.2; A12.1's three changes to the establishment's shared structures — the relabel without the
-   chunk table's lock, member starts off the acceptor's lines, parked wakes off its tenure — are
-   recorded for after M8.*
+   shape and the administrator's 8× stays the target by the number; the administrator re-decides the
+   check's shape and value when A12.1's and P2.1's numbers are in. *Decided on 2026-10-30 (D46),
+   with A12.1's and P2.1's numbers in, as the integrator recommended: the check stays at least 5× in
+   the cold shape on the release machine (the warm shape reads the same 5.76×), and the
+   administrator's 8× target is closed for 0.2; A12.1's three changes to the establishment's shared
+   structures — the relabel without the chunk table's lock, member starts off the acceptor's lines,
+   parked wakes off its tenure — are recorded for after M8.*
 5. **The hand-overs' placement** (J). *Decided*: as tabled — all nine slices in M8, the scheduler
    slices first, the census in round 2, the tool and runner slices beside Level 0.
 6. **The stream letter** (L.2). *Decided*: `WS-L`.
@@ -1917,12 +1922,13 @@ briefs.
 *Consequence*: slice M8.0 (L.3), then round 1 — WS-L1.1, WS-A12.1, WS-A12.2, WS-B8.1, WS-D8.1,
 WS-P2.1 and WS-H2.1 — as L.4 tables it. The design round's worktree was removed after the merge.
 
-## Owner decisions (D49, D50, 2026-10-31)
+## The administrator's decisions (D49, D50, 2026-10-31)
 
-After round 2's report, the integrator asked the owner for the go/no-go on P2.2's table, proposing
-to take this record's acceptance as built — and ADR-023's — at M8's close, after the corpus review
-and the Windows version (D48) add their notes, and recommended keeping ADR-017 E.2's rule for E9.2's
-departure 1. The owner answered: "Regarding my decisions 1. and 2.: approved".
+After round 2's report, the integrator asked the administrator for the go/no-go on P2.2's table,
+proposing to take this record's acceptance as built — and ADR-023's — at M8's close, after the
+corpus review and the Windows version (D48) add their notes, and recommended keeping ADR-017 E.2's
+rule for E9.2's departure 1. The administrator answered: "Regarding my decisions 1. and 2.:
+approved".
 
 1. **The go/no-go** (G.5, L.6; D49). *Decided*: the flag is kept, off by default. All four of
    G.5's criteria are met on P2.2's table (the notes of slice P2.2, on c28a66e): (i) the 4-way
@@ -1935,11 +1941,11 @@ departure 1. The owner answered: "Regarding my decisions 1. and 2.: approved".
    or by its own turns; the processes tool lists it and says so. The documents describe it as
    built.
 
-## Owner decisions (D51, 2026-11-01)
+## The administrator's decisions (D51, 2026-11-01)
 
-After slice C9.1's merge, the integrator put its D-question to the owner (the notes of slice C9.1,
-"The D-question for the owner"), recommending option 1 with the timing (ii). The owner answered: "I
-follow your recommendations (1). Please plan changes as they best fit."
+After slice C9.1's merge, the integrator put its D-question to the administrator (the notes of slice
+C9.1, "The D-question for the administrator"), recommending option 1 with the timing (ii). The
+administrator answered: "I follow your recommendations (1). Please plan changes as they best fit."
 
 1. **A hint, a richer summary, or the runtime** (A.5, B.1, question 9; D51). *Decided*: option 1 —
    no hint pragma and no compiler analysis. A.5 stands: Level 0 adds no syntax, no pragma, no
@@ -1965,8 +1971,8 @@ follow your recommendations (1). Please plan changes as they best fit."
 
 Slice M8.0 (L.3, "Slice M8.0, the vocabulary") on main 48131c4 (D40), the commit every round-1
 stream branches from — nothing of it speculates. A first agent began it and paused it for the
-owner's restart (58b44e5, the lower crates and the attempt table); a second completed it on the same
-branch after reviewing that commit (the fixes below). What landed, with the exact names as
+administrator's restart (58b44e5, the lower crates and the attempt table); a second completed it on
+the same branch after reviewing that commit (the fixes below). What landed, with the exact names as
 registered:
 
 - **The flag (A.1–A.2).** `--level0` and `--level0=restricted`, parsed by `cli.rs`'s
@@ -2165,13 +2171,13 @@ with the flag and `#disabled` without; `--level0=broad`, `--level-0`, `build --l
 build` exit with status 2.
 
 **Costs** (step 5; one hold of the measuring lock, 11:31–11:45, on the machine the benches report as
-an Apple M4 Max with 16 hardware threads, quiet by the owner's rule — readings of 3.4 to 4.8 %,
-every run bracketed by two and a run read at 5 % or more repeated —; release builds of the base, an
-export of 48131c4, and of the slice, 57a9ecf, each image built by its own binary). The `Plain` loop
-of `plans/m5/bench` (the whole command: start, image load and 10⁶ iterations), alternating, 5 runs
-each, medians: 2799 ms for the base against 2851 ms for the slice on their own images (+1.9 %), 2825
-against 2846 ms with both binaries over the base's image (+0.7 %) and 2791 against 2825 ms over the
-slice's (+1.2 %). `tx_costs --only plain,rollback --runs 5`: its `plain` loop, timed inside the
+an Apple M4 Max with 16 hardware threads, quiet by the administrator's rule — readings of 3.4 to 4.8
+%, every run bracketed by two and a run read at 5 % or more repeated —; release builds of the base,
+an export of 48131c4, and of the slice, 57a9ecf, each image built by its own binary). The `Plain`
+loop of `plans/m5/bench` (the whole command: start, image load and 10⁶ iterations), alternating, 5
+runs each, medians: 2799 ms for the base against 2851 ms for the slice on their own images (+1.9 %),
+2825 against 2846 ms with both binaries over the base's image (+0.7 %) and 2791 against 2825 ms over
+the slice's (+1.2 %). `tx_costs --only plain,rollback --runs 5`: its `plain` loop, timed inside the
 doit, 2978 against 3053 ms (+2.5 %); crossed over 7 runs alternating, 3021 ms base on its image,
 3043 ms slice on the base's image (+0.7 %), 3038 ms base on the slice's image (+0.6 %) and 3077 ms
 slice on its own (+1.9 %); the `rollback` section's owned rows outside an attempt within noise
@@ -2263,31 +2269,31 @@ keeps what it says about the flag and reads 0.2.0 where it says 0.1.1.
 
 | Document | What changes | Facts from | The sentence H2.2 writes | Gate |
 |---|---|---|---|---|
-| `README.md` | The M8 row: the integrator's at every merge (the entries below the table), `done` with M8's summary at the close. The paragraph under the table becomes 0.2's statement pointer — the reference language in every execution without `--level0`, restricted Level 0 behind it, broader Level 0 (stage 8) among what 0.2 leaves out (A.3) —, its link following the statement's heading; G.3's honest expectation, one sentence after the pointer; the baseline pointer naming P2.3's flag-off section and the sibling section of the flag's numbers (G.1). The quickstart block gets **no `--level0` line**: the flag is off by default, and every line of the block must run unattended on a fresh clone and say what it shows (ADR-021 G.5); at most one sentence in the prose after the block points to getting-started's Level 0 section. The archive section: `0.2.0` in the archive's name, the tag `v0.2.0`, the version line `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 9)` (M.2). "What is different": Level 0 among the four levels, restricted and behind the flag. The documentation list: the conformance line's statement of 0.2. The prose after the block names a reload keeping the tab's session, its workspace text and the browser's selection (E9.0, D42) only if H2.2 judges it a first user's fact. *With 0.1.1*: the pointer stays 0.1's with one sentence on the experiment and its numbers (A.4), `0.1.1` in the archive section | the integrator (the row); D8.1, D8.2 (the statement); E9.0 (the reload); P2.2 and the owner's go/no-go (the numbers, the flag's fate); P2.3 (the baseline's section); round 3 (the version) | "ManyTalk 0.2 implements the reference language — stages 1 to 6 under both executors, Level 0 disabled — in every execution without `--level0`, and with `--level0`, off by default, restricted Level 0 (stage 7): sends of pure methods run ahead on helper workers, their results deferred references the caller resolves at first use, checked by the differential oracle and the two stage-7 rows. Its gain is on several independent pure sends of 100 µs or more inside one method — ⟨P2.2's 4-way⟩× and ⟨8-way⟩× on 15 workers —, while loops, collections and transaction-heavy code gain nothing in 0.2 (ADR-022 G.3)." | `scripts/quickstart-check.sh` (the block unchanged); `tools/docs_check.py`; the release gate's step 8 for the version |
+| `README.md` | The M8 row: the integrator's at every merge (the entries below the table), `done` with M8's summary at the close. The paragraph under the table becomes 0.2's statement pointer — the reference language in every execution without `--level0`, restricted Level 0 behind it, broader Level 0 (stage 8) among what 0.2 leaves out (A.3) —, its link following the statement's heading; G.3's honest expectation, one sentence after the pointer; the baseline pointer naming P2.3's flag-off section and the sibling section of the flag's numbers (G.1). The quickstart block gets **no `--level0` line**: the flag is off by default, and every line of the block must run unattended on a fresh clone and say what it shows (ADR-021 G.5); at most one sentence in the prose after the block points to getting-started's Level 0 section. The archive section: `0.2.0` in the archive's name, the tag `v0.2.0`, the version line `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 9)` (M.2). "What is different": Level 0 among the four levels, restricted and behind the flag. The documentation list: the conformance line's statement of 0.2. The prose after the block names a reload keeping the tab's session, its workspace text and the browser's selection (E9.0, D42) only if H2.2 judges it a first user's fact. *With 0.1.1*: the pointer stays 0.1's with one sentence on the experiment and its numbers (A.4), `0.1.1` in the archive section | the integrator (the row); D8.1, D8.2 (the statement); E9.0 (the reload); P2.2 and the administrator's go/no-go (the numbers, the flag's fate); P2.3 (the baseline's section); round 3 (the version) | "ManyTalk 0.2 implements the reference language — stages 1 to 6 under both executors, Level 0 disabled — in every execution without `--level0`, and with `--level0`, off by default, restricted Level 0 (stage 7): sends of pure methods run ahead on helper workers, their results deferred references the caller resolves at first use, checked by the differential oracle and the two stage-7 rows. Its gain is on several independent pure sends of 100 µs or more inside one method — ⟨P2.2's 4-way⟩× and ⟨8-way⟩× on 15 workers —, while loops, collections and transaction-heavy code gain nothing in 0.2 (ADR-022 G.3)." | `scripts/quickstart-check.sh` (the block unchanged); `tools/docs_check.py`; the release gate's step 8 for the version |
 | `CHANGELOG.md` | `## [0.2.0] - <date>` cut from `[Unreleased]` in round 3, an empty `[Unreleased]` above it (ADR-021 G.6, as M7's close cut 0.1.0 in 4f3c8d6), with the subsections listed after this table; the slice-level detail of `[Unreleased]` is not carried over. H2.2 drafts the section from `[Unreleased]`; the integrator cuts it. *With 0.1.1*: `## [0.1.1] - <date>`, restricted Level 0 under *Known limits* as an experiment built, measured and left out (its numbers, the branch `m8-level0`) | every slice's entry under `[Unreleased]`; P2.2's table and the go/no-go; round 3 (the date, `rustc --version`) | The section's first line: "ManyTalk 0.2 (milestone M8): the reference language as in 0.1, and restricted Level 0 (specification stage 7) behind `--level0`, off by default; macOS on Apple Silicon, built with ⟨`rustc --version`⟩." *With 0.1.1*: "ManyTalk 0.1.1 (milestone M8): M7's hand-overs; restricted Level 0 was built behind a flag, measured and left out (ADR-022 G.5)." | the release gate's step 8 (`## [<version>]`, the version `manytalk --version` prints; K.4) |
 | `docs/getting-started.md` | A section "11. Restricted Level 0" before "What 0.2 leaves out" (12) and "Where to look next" (13): how to turn it on (`run --level0 --eval`, `test --level0`, `serve --level0`; `RuntimeDiagnostics levelZeroMode`); what gains (a method with several independent pure sends of 100 µs or more, written as standard Smalltalk with nothing to change — Level 0 adds no syntax, A.5); what does not (loops, `collect:`, `inject:into:`, work inside `Transaction atomic:`; a method that stores into mutable state, never tried, or reads it, dropped once and then suppressed; sends under the predictor's floor); that the answers are the same with and without the flag (§21.4); and §21.6 for `levelZero`, `levelZeroMode` and `withoutLevelZeroDo:`. Section 11 becomes "What 0.2 leaves out": broader Level 0 (stage 8) where it says Level 0; `StagedConformance current levelZero` shown with both answers; the known limits without the web tools' cuts (E9.2 ships them), with the tag budget as A12.3 leaves it and restricted Level 0's own limits (G.3, D.2, C.9, B.2). Sections 6 and 7 (the browser tools, editing in the browser): a reload reattaching to its session with the workspace text and the browser's selection, the workspace's busy cursor during an evaluation, the evaluation cancelled from the Processes tab (E9.0, D42). *With 0.1.1*: no new section; section 11 names the experiment | L1.1, L1.2 (what speculates, the predictor, `withoutLevelZeroDo:`); P2.2 (the numbers); D8.1, D8.2 (the statement); E9.0 (the durable sessions); E9.2 (the cuts); A12.3 (the census); the go/no-go | "`manytalk run --level0` (and `test` and `serve`) turns on restricted Level 0, off by default: a send of a pure method may run ahead on another worker while the method that sent it goes on, its result waited for where it is first used. The answers are the reference language's, with the flag or without (§21.4); what changes is the time — ⟨P2.2's numbers⟩ on several independent pure sends of 100 µs or more inside one method —, and loops, collections and work inside `Transaction atomic:` gain nothing. `RuntimeDiagnostics levelZero` counts what speculated: an implementation observation that no application decision may depend on (§21.6)." | `scripts/quickstart-check.sh` for the commands it shares with the README (none new); `tools/docs_check.py` |
 | `docs/web-tools.md` | The processes tool's *Provisional attempts* lists Level 0 attempts beside the transactions — the owner's pid, the state, the method's class and selector — with the badge *Level 0* beside *diagnostics*, and shows `diag.levelZero`'s record while the mode is `#restricted` (N.1, N.3); the protocol section gains `diag.levelZero` and the attempts' Level 0 fields; "Verifying" gains `--attempts`' leg `attempts.level0`; E9.2's cuts — `diag.workers` (counts only), `lifecycle.actors` with `lifecycle.closeActor`, `inspect.elements`' paging, `--cancel` —, their "cut from 0.1" notes becoming "since slice WS-E9.2"; E9.2's Workers column (D43) — per process the workers running it, its speculative attempts and its structured operations' members, the busy workers of the total above the table, a running process listed with its name and steps under the parallel executor —; E9.1's `code.implementors`, `code.senders` and the browser's menu. **What E9.0 supplies** (L.4 as amended, D42), written as it merges: the protocol of a durable session — the session id kept in the tab's session storage, a reload reattaching to its session and only a missing or unknown id starting a new one, a newer tab presenting the same id taking the session over while the older one says so, a detached session living for a grace period and while an evaluation runs —; the process model's section, a session now two processes (the socket and the tools; the evaluations and the inspector's objects); the workspace and the inspector unresponsive with a busy cursor during an evaluation, and the evaluation cancelled from the Processes tab as another connection is ended; the workspace text and the browser's selection kept across a reload; `browser_check.py`'s new legs (L.9's row E9.0). The E9 slices write their operations' sections as they merge (every stream sending its rows, L.7); at the release H2.2 checks the introduction's list of tools, the tools' table, the README's documentation line, and that the process model's section and `SECURITY.md` tell one story. *With 0.1.1*: no Level 0 badge or leg; the cuts and the index stay | E9.0; E9.1; E9.2; L1.2 (Level 0 attempts in `attemptsSnapshot`, N.1) | "Since M8 *Provisional attempts* also lists the speculative attempts of restricted Level 0 under `--level0` — the owner's pid, the state, the method's class and selector — with the badge *Level 0*, and the view shows `diag.levelZero`'s counts while the session runs restricted Level 0: counts and names, never a value (§31, §21.6)." | `tools/tests/test_browser_check.py`; the release gate's step 4 (`--attempts` with `attempts.level0`; `--cancel` once E9.2 ships it, D8.2's step list) |
-| `SECURITY.md` | "Supported versions" names the series at the cut, 0.2.x on `main` (0.1.x with 0.1.1), as CONTRIBUTING's release step 2 says; whether 0.1.x keeps its support beside 0.2.x is a question for the owner (default: the current series only, the table's rule for the states before 0.1). The diagnostics bullet gains `diag.levelZero` (the mode and counts) and the Level 0 attempts of `diag.attempts` (the owner's pid, the state, the method's class and selector) — never a value, a location or a worker —, and E9.2's `diag.workers` (counts), the Workers column (a count per process, no worker identity; D43), `lifecycle.actors` with `lifecycle.closeActor` (the session's own actors) and `inspect.elements` (under the task's authority). `serve --level0` (A.1) **needs one sentence**: the flag changes how a doit executes, not what it may do, so the threat model stands. "As implemented in milestones M1 to M7" gains M8. **What E9.0 supplies** (L.4 as amended, D42): the paragraph on the session id — kept in the tab's session storage, as the token is; a reload or a newer tab presenting it reattaching to its session or taking it over; a detached session living for a grace period and while an evaluation runs —, which H2.2 reads at the release beside the bullet "The token is shown once". *With 0.1.1*: no Level 0 sentence; the rest stands | E9.0 (the session id); E9.2 (the diagnostics' fields); L1.1 (what an attempt may do); round 3 (the series) | "`manytalk serve --level0` runs restricted Level 0 in every connection's doit (ADR-022 A.1): an execution strategy, not an authority — a speculative attempt reads only immutable data and its own allocations, publishes nothing and performs no effect before it is accepted, and every execution's committed projection is a permitted reference trace (§21.4) —, so the flag grants nothing that evaluation does not already grant." | — |
+| `SECURITY.md` | "Supported versions" names the series at the cut, 0.2.x on `main` (0.1.x with 0.1.1), as CONTRIBUTING's release step 2 says; whether 0.1.x keeps its support beside 0.2.x is a question for the administrator (default: the current series only, the table's rule for the states before 0.1). The diagnostics bullet gains `diag.levelZero` (the mode and counts) and the Level 0 attempts of `diag.attempts` (the owner's pid, the state, the method's class and selector) — never a value, a location or a worker —, and E9.2's `diag.workers` (counts), the Workers column (a count per process, no worker identity; D43), `lifecycle.actors` with `lifecycle.closeActor` (the session's own actors) and `inspect.elements` (under the task's authority). `serve --level0` (A.1) **needs one sentence**: the flag changes how a doit executes, not what it may do, so the threat model stands. "As implemented in milestones M1 to M7" gains M8. **What E9.0 supplies** (L.4 as amended, D42): the paragraph on the session id — kept in the tab's session storage, as the token is; a reload or a newer tab presenting it reattaching to its session or taking it over; a detached session living for a grace period and while an evaluation runs —, which H2.2 reads at the release beside the bullet "The token is shown once". *With 0.1.1*: no Level 0 sentence; the rest stands | E9.0 (the session id); E9.2 (the diagnostics' fields); L1.1 (what an attempt may do); round 3 (the series) | "`manytalk serve --level0` runs restricted Level 0 in every connection's doit (ADR-022 A.1): an execution strategy, not an authority — a speculative attempt reads only immutable data and its own allocations, publishes nothing and performs no effect before it is accepted, and every execution's committed projection is a permitted reference trace (§21.4) —, so the flag grants nothing that evaluation does not already grant." | — |
 | `CONTRIBUTING.md` | "Gates": `scripts/check.sh`'s new line `manytalk test --level0 --filter Conformance-LevelZero` under both executors and `spec_matrix.py --check`'s stage-7 rule (K.5). "The release", step 1: the gate's step 1b, `scripts/stage7-gate.sh` with `tools/level0_diff.py` its differential check, and step 3's statement legs with and without the flag (K.4); a paragraph on the measuring rules (G.2; ADR-021 E.2): a quiet machine (total CPU below 5 % in the second sample of `top -l 2 -n 0 -s 2`), the measuring lock, medians of 5, the same binary with the flag on and off alternating run by run, every table naming its commit, binary, command and conditions, the checks binding the release machine (D39); step 2's ADR accepted at the close is ADR-022; "the first is ManyTalk 0.1" with 0.2 beside it. *With 0.1.1*: no stage-7 gate or Level 0 line (A.4); the measuring rules stay | D8.1, D8.2 (the gates and the scripts); P2.2, P2.3 (the method as run) | "The stage-7 gate, `scripts/stage7-gate.sh` (ADR-022 K.4), runs every row of stages 1 to 6 with the flag off, the suite and `Conformance-LevelZero` with `--level0` under both executors, and `tools/level0_diff.py`, which fails when a test's outcome or failure message under the flag differs from the reference executor's without it." | — (`tools/tests/test_stage7_gate.py` and `test_release_gate.py` hold the scripts, D8.2) |
 | `docs/conformance.md` | The statement's final text, H2.2's with D8.2 (A.3): the heading "The staged-conformance statement of ManyTalk 0.2" — the README's and getting-started's links carry its anchor, which `docs_check.py` does not check, so H2.2 changes them with it —, A.3's paragraph, the Level 0 row as D8.1 rewrote it. "Reference mode": H2.1's *in progress* marks removed. D8.1's "The stage-7 plan" and D8.2's "The stage-7 gate" checked against the code; "The release gate": step 1b, step 3's two legs and the step count; "The baseline check": the machine line (D8.1) and the warm number (P2.1). *With 0.1.1*: the statement 0.1's with one sentence on the experiment and its numbers, the two rows `missing` again, `STATEMENT_STAGE` 7 (A.4) | D8.1, D8.2, P2.1; the go/no-go | A.3's paragraph, verbatim ("ManyTalk 0.2 is a conforming implementation of the reference language; every execution without `--level0` is a reference execution, as 0.1's were. …"), its "(F)" written as "(ADR-022 F)" | `tools/spec_matrix.py --check` (`STATEMENT_STAGE`, the two lists); `tools/docs_check.py` |
 | `docs/architecture.md` | Section 7's and section 3's *in progress* marks removed by the integrator at M8's close (L.6), each paragraph checked against its slice's notes (the constants as P2.2 sets them, the departures); the baseline pointer of section 8 gains P2.1's two sections at P2.1's merge — one sentence, P2.1's — and P2.3's at the close; section 9 gains E9.0's durable sessions (a session's two processes, the reattachment of a reload), E9.1's operations, and the Level 0 attempts, `diag.levelZero` and the Workers column among the diagnostics (E9.2; D43). *With 0.1.1*: section 7 says the restricted form was built, measured and removed, with its numbers and the branch `m8-level0` (A.4, G.5) | every slice's notes; the integrator | P2.1's, in the baseline pointer: "M8 measures it again: "ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0 base (9e0b819)" re-measures every category with the flag off on M8.0's base (slice WS-P2.1), and the sibling section "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on 9e0b819)" holds the flag's numbers, its heading not naming the baseline, which stays the flag-off one (ADR-022 G.1)." | `tools/docs_check.py`; a review item for the prose |
 | `docs/development.md` | The command rows the slices send: P2.1's `level0_costs` and `family_costs --warm`, D8.1's per-test budget and soak line in the `test` row, B8.1's census line in the `inspect` row, D8.2's `scripts/stage7-gate.sh`, `tools/level0_diff.py`, the release gate's step 1b and `check.sh`'s new line, E9.1's `inspect` timing; the repository map's `corpus/Conformance-LevelZero` (D8.1) and `tools/level0_diff.py` (D8.2); the debugging note's *in progress* marks; the stream table at the close (M9's streams, the integrator's) | the slices' reports | — (the rows as the slices send them) | `tools/docs_check.py` |
 | `docs/glossary.md` | The *in progress* marks; the staged-conformance statement's and the baseline's entries as 0.2 has them; the tag budget and its horizon after A12.3's census and reissue. *With 0.1.1*: the Level 0 terms say "built in M8 and removed (ADR-022 G.5), kept on the branch `m8-level0`" | L1.1, L1.2, D8.1, D8.2, A12.3, P2.2 | — | — |
-| `docs/roadmap.md` | M8's row and section done at the close, every slice's line; the go/no-go as a decision of the table; "After the first outcome" with M9's levers as the Consequences list them (heap-slot deferred references, an undo log of the prefix, borrowed storage under validation, speculation inside transactions, per-site prediction, cluster-aware helpers) | the integrator; the owner | — | — |
-| `docs/adr/README.md` | ADR-022's status at the close — "Accepted (<date>) as built, with the departures in its implementation notes and the amendments made at the merges (D4x)" — and ADR-006's "Level 0 staging Proposed until M8" replaced; the integrator's in round 3 (L.6), H2.2 drafting the two lines in its report | the owner's acceptance | ADR-006's: "…; Level 0 staging as ADR-022 built it (⟨date⟩): restricted Level 0, broader Level 0 M9's" | — |
+| `docs/roadmap.md` | M8's row and section done at the close, every slice's line; the go/no-go as a decision of the table; "After the first outcome" with M9's levers as the Consequences list them (heap-slot deferred references, an undo log of the prefix, borrowed storage under validation, speculation inside transactions, per-site prediction, cluster-aware helpers) | the integrator; the administrator | — | — |
+| `docs/adr/README.md` | ADR-022's status at the close — "Accepted (<date>) as built, with the departures in its implementation notes and the amendments made at the merges (D4x)" — and ADR-006's "Level 0 staging Proposed until M8" replaced; the integrator's in round 3 (L.6), H2.2 drafting the two lines in its report | the administrator's acceptance | ADR-006's: "…; Level 0 staging as ADR-022 built it (⟨date⟩): restricted Level 0, broader Level 0 M9's" | — |
 | `corpus/README.md`, `corpus/PRIMITIVES.md` | The slices write their rows: L1.1 the `Speculative` column of every primitive row, L1.2 `level0WithoutDo`'s façade with its placeholder mark removed, D8.1 `Conformance-LevelZero`'s line; H2.2 checks every package of `corpus/` against `corpus/README.md`'s table | L1.1, L1.2, D8.1 | — | `crates/mt-syntax/tests/corpus_syntax.rs` (the primitives' cross-check) |
 | `docs/programming-model/README.md` | Unchanged: example 20 (`E-33.6-20`, nontransactional Level 0 suffix recovery) stays stage 8's, M9's | — | — | — |
 
-**Weak references** (the owner's decision D44, from main ccc8cf1, merged here): ADR-023 designs them
-in a design round during round 1 and proposes the slices — W1, the corpus concept with its contracts
-final; W2, the runtime that makes every part of it weak (ephemerons, the symbol table, the
-reclamation of unreachable idle actors) —, their rounds the integrator's. The rows above gain their
-facts once ADR-023 names the slices, and H2.2 writes them only after their reports: the stream table
-their streams' rows; the glossary *weak reference* and *ephemeron*; the architecture a paragraph
-beside the collector's; `SECURITY.md`'s known limit on an actor spawned from the workspace and never
-closed ("reclaiming those needs weak references"), rewritten or kept as W2 leaves it; the README's
-M8 row and the CHANGELOG's *Added* their clause; `docs/getting-started.md` the concept, if the
-corpus's protocol gives a user one to call.
+**Weak references** (the administrator's decision D44, from main ccc8cf1, merged here): ADR-023
+designs them in a design round during round 1 and proposes the slices — W1, the corpus concept with
+its contracts final; W2, the runtime that makes every part of it weak (ephemerons, the symbol table,
+the reclamation of unreachable idle actors) —, their rounds the integrator's. The rows above gain
+their facts once ADR-023 names the slices, and H2.2 writes them only after their reports: the stream
+table their streams' rows; the glossary *weak reference* and *ephemeron*; the architecture a
+paragraph beside the collector's; `SECURITY.md`'s known limit on an actor spawned from the workspace
+and never closed ("reclaiming those needs weak references"), rewritten or kept as W2 leaves it; the
+README's M8 row and the CHANGELOG's *Added* their clause; `docs/getting-started.md` the concept, if
+the corpus's protocol gives a user one to call.
 
 **The README's M8 row, merge by merge** (the integrator's; one clause per merge, in the voice of the
 rows above it). Round 1: L1.1 — restricted Level 0 built behind the flag, candidate sends run as
@@ -2304,10 +2310,10 @@ in the diagnostics; A12.3 — the tag census and the reissue of retired tags; D8
 with the differential oracle, both stage-7 rows passing behind the flag; E9.1 — the implementors
 index; E9.2 — the 0.1.x cuts, the processes tool's Workers column (D43) and Level 0 attempts in the
 web tools; P2.2 — the win measured, the go/no-go table; H2.2 — the documents of the release. Round
-3: the owner's go/no-go, P2.3's baseline, the release gate with step 1b, the tag. At the close the
-row reads `done (<date>)` with M8's summary as M7's row has its own: what M8 brought, the suite's
-counts under each executor with and without the flag, the stage-7 gate's rows over 1000 seeds, G.3's
-numbers, the release.
+3: the administrator's go/no-go, P2.3's baseline, the release gate with step 1b, the tag. At the
+close the row reads `done (<date>)` with M8's summary as M7's row has its own: what M8 brought, the
+suite's counts under each executor with and without the flag, the stage-7 gate's rows over 1000
+seeds, G.3's numbers, the release.
 
 **The CHANGELOG's section, planned and not yet cut** (the structure of ADR-021 G.6, as 0.1.0's):
 
@@ -2327,7 +2333,7 @@ numbers, the release.
   what a slice names as removed.
 - *Fixed*: the defects the slices name as such.
 - *Specification*: none consumed unless a slice proposes a revision; `F-34.3-194`'s reference stays
-  the owner's (J row 12).
+  the administrator's (J row 12).
 - *Known limits*: the statement's refusals, broader Level 0 among them; what restricted Level 0
   does not gain (G.3) and why — deferred references stack-only (D.2), no speculation inside
   transactions (C.9), borrowed storage out (B.2), each M9's lever —; the predictor's defaults as
@@ -2362,33 +2368,33 @@ numbers, the release.
 8. **Beyond section 7**, three statements of the architecture that M8 made inexact are corrected
    (H0's bits 6–7, the tag `110`, the sequential fold), and "Reference mode"'s first sentence says
    that `--reference` runs Level 0 off unless `--level0` is given.
-9. **WS-E9.0, the Workers column and weak references**, which the owner's decisions D42 to D44 added
-   to round 1, to WS-E9.2 and to M8 after this slice began (main 366a70a, e21c516 and ccc8cf1, all
-   merged here), are in the plan, the first two in the stream table's E row too: by L.4 as amended,
-   `docs/web-tools.md`'s protocol and process model and `SECURITY.md`'s paragraph on the session id
-   are E9.0's to write, which the H row and the plan's rows say; weak references wait for ADR-023's
-   slices (the paragraph after the table).
+9. **WS-E9.0, the Workers column and weak references**, which the administrator's decisions D42 to
+   D44 added to round 1, to WS-E9.2 and to M8 after this slice began (main 366a70a, e21c516 and
+   ccc8cf1, all merged here), are in the plan, the first two in the stream table's E row too: by L.4
+   as amended, `docs/web-tools.md`'s protocol and process model and `SECURITY.md`'s paragraph on the
+   session id are E9.0's to write, which the H row and the plan's rows say; weak references wait for
+   ADR-023's slices (the paragraph after the table).
 
-**A question for the owner, raised and not decided:** whether 0.1.x keeps its support beside 0.2.x
-after the cut (`SECURITY.md`'s "Supported versions"); the default is the table's rule, the current
-series only.
+**A question for the administrator, raised and not decided:** whether 0.1.x keeps its support beside
+0.2.x after the cut (`SECURITY.md`'s "Supported versions"); the default is the table's rule, the
+current series only.
 
 **Verification** (on 9e0b819, with main merged three times, 366a70a, e21c516 and ccc8cf1, the
-owner's decisions D42 to D44 in documents only): every line this slice added to a Markdown file is
-at most 100 characters by Python's `len()` outside tables and fenced code, no continuation line
-begins a block and no line begins with `>>` (a scratch check over the diff against 9e0b819), and
-every row of the tables touched keeps its column count; every claim checked against this record and
-against the code on 9e0b819 — `cli.rs`'s help texts and `parse_verify`, `test.rs`'s results file (no
-flag recorded), `RuntimeDiagnostics`' comments, M8.0's notes for what is built —; `scripts/check.sh`
-green on the tree with 366a70a merged (about 15 minutes beside the other slices' builds), again with
-e21c516 merged, and on the final tree with ccc8cf1 merged.
+administrator's decisions D42 to D44 in documents only): every line this slice added to a Markdown
+file is at most 100 characters by Python's `len()` outside tables and fenced code, no continuation
+line begins a block and no line begins with `>>` (a scratch check over the diff against 9e0b819),
+and every row of the tables touched keeps its column count; every claim checked against this record
+and against the code on 9e0b819 — `cli.rs`'s help texts and `parse_verify`, `test.rs`'s results file
+(no flag recorded), `RuntimeDiagnostics`' comments, M8.0's notes for what is built —;
+`scripts/check.sh` green on the tree with 366a70a merged (about 15 minutes beside the other slices'
+builds), again with e21c516 merged, and on the final tree with ccc8cf1 merged.
 
 **For WS-H2.2, the round-1 slices and the integrator:**
 
 - *WS-H2.2*: the table above is the work list; write about a facility only after its slice's
   report; draft the CHANGELOG's section with the structure above, the date and the toolchain line
   left to round 3; rename the statement's heading with its two anchor links; raise the support
-  question in the report if the owner has not answered it.
+  question in the report if the administrator has not answered it.
 - *The integrator*: remove the *in progress* marks at M8's close — section 7 and section 3's
   "Attempt modes" of the architecture, the glossary's Level 0 entries, the development guide's
   debugging note and its `test`, `serve` and `verify` rows, conformance's "Reference mode" —; at
@@ -2645,8 +2651,8 @@ the debug build under both executors with and without it: 10 passed, 43 skipped;
 `baseline_check.py` as above.
 ## Implementation notes of slice E9.0 (WS-E9, round 1)
 
-Slice WS-E9.0 (2026-10-29) builds the owner's decision D42 — durable tool sessions in the browser
-(L.4 as amended, L.9's row) — in `corpus/Web-Server`, `corpus/Web-Tools`, `web/`,
+Slice WS-E9.0 (2026-10-29) builds the administrator's decision D42 — durable tool sessions in the
+browser (L.4 as amended, L.9's row) — in `corpus/Web-Server`, `corpus/Web-Tools`, `web/`,
 `tools/browser_check.py` with `tools/tests/test_browser_check.py`, `crates/manytalk/tests/serve.rs`
 and the documents. It touches no runtime crate, no file of the other round-1 slices and no option
 of `serve`. ADR-008's "Implementation notes (M8, durable tool sessions, WS-E9.0)" record the design
@@ -2746,8 +2752,8 @@ should name a `session <n>` row; `browser_check.py`'s `processes_view` answers e
 ## Implementation notes of slice B8.1 (WS-B8, round 1, 2026-10-29)
 
 Slice WS-B8.1 (J row 3; B.4; L.4 and L.9's row B8.1; D39 question 3) on main 9e0b819, merged with
-main ccc8cf1 (the owner's decisions D42 to D44) and 6bc9e11 (slice WS-H2.1's documents and D45),
-documents only, and with 698a839 (slices WS-D8.1 and WS-E9.0: the runner, the statement, the
+main ccc8cf1 (the administrator's decisions D42 to D44) and 6bc9e11 (slice WS-H2.1's documents and
+D45), documents only, and with 698a839 (slices WS-D8.1 and WS-E9.0: the runner, the statement, the
 sessions and the web tools, no code on a plan's path) before its final verification: the literal
 `under:` plan built once, in both compilers, and `inspect`'s census line. Nothing of it
 speculates; bytecode 2, image format 1 and runtime layout 9 are unchanged (M.2): no opcode, no
@@ -2882,11 +2888,11 @@ kind, 2020 literal Arrays, 44 capture plans and `speculable methods: 5607 of 657
 verify` green; `manytalk --version` unchanged.
 
 **The numbers** (one hold of the measuring lock, 17:46–18:27, on the machine the benches report as
-an Apple M4 Max with 16 hardware threads; quiet by the owner's rule — every run bracketed by two
-readings, a run read at 5 % or more repeated, the kept runs' readings 3.1 to 4.9 %; release builds
-of the base, an export of 9e0b819, and of the slice, b17d17f, each image built by its own binary).
-`sched_costs --only contexts`, the builds alternating run by run (`--runs 1` each), medians of 5, µs
-per establishment on 4 workers:
+an Apple M4 Max with 16 hardware threads; quiet by the administrator's rule — every run bracketed by
+two readings, a run read at 5 % or more repeated, the kept runs' readings 3.1 to 4.9 %; release
+builds of the base, an export of 9e0b819, and of the slice, b17d17f, each image built by its own
+binary). `sched_costs --only contexts`, the builds alternating run by run (`--runs 1` each), medians
+of 5, µs per establishment on 4 workers:
 
 | establishment | 9e0b819 | B8.1 |
 |---|---:|---:|
@@ -3449,12 +3455,12 @@ Slice WS-A12.1 (J row 1, L.4, L.9's row A12.1; D38, D39, D40 question 4), 2026-1
 main 9e0b819 (slice M8.0), merged with main 366a70a, 6bc9e11 and 698a839 (D42, slices WS-H2.1,
 WS-D8.1 and WS-E9.0, D43 to D45), b6ca973 (ADR-023), eea7c16 (slice WS-B8.1), fce6c08 (slice
 WS-L1.1) and e5922af (slice WS-A12.2), and measured on e5922af. It built D38's three levers for the
-owner's target row — G.5's 10 µs bodies inside one transaction on 15 workers under the default
-window 16 — in J row 1's order, measured each by the rule (the row moves on 15 workers, medians of
-5, alternating; no row of `family_costs`, `tx_costs` or `sched_costs` slower beyond its spread),
-and **keeps none**: none moves the row beyond its spread, and the forms that start more members at
-once make it slower. Nothing of the runtime changes; D38's row stays at its check, at least 5×
-(D40), measured at 5.74× on e5922af. The levers' code stays outside main on the branch
+administrator's target row — G.5's 10 µs bodies inside one transaction on 15 workers under the
+default window 16 — in J row 1's order, measured each by the rule (the row moves on 15 workers,
+medians of 5, alternating; no row of `family_costs`, `tx_costs` or `sched_costs` slower beyond its
+spread), and **keeps none**: none moves the row beyond its spread, and the forms that start more
+members at once make it slower. Nothing of the runtime changes; D38's row stays at its check, at
+least 5× (D40), measured at 5.74× on e5922af. The levers' code stays outside main on the branch
 `a12.1-lever-switches` (f0dc5d6, the slice's tree merged with e5922af), as WS-A11.6's switches
 stayed on `a11.6-idle-switches`.
 
@@ -3704,17 +3710,17 @@ within 25 minutes, every command from a quiet reading of its own, a command repe
 times a hold when a section was marked, at most 60 minutes a hold by the commands' estimates, ten
 minutes between holds). The first day's holds were cut short by the machine's load (the first found
 no quiet reading in 25 minutes), shared with the slices measuring beside this one, and stopped for
-the owner's account switch; the restart wiped the scratch directory, so every number not yet in
-`RESULTS.md` was measured again on the second day, on the same trees built again byte for byte. The
-builds: 9e0b819 (M8.0's merge) and 9b2c121 (the release tree) as release builds of `git archive`s in
-target directories of their own, each over the image it built; e4b4bfb as C.1's base; e773b04's
-benches (this slice's, over 9e0b819's crates). Nothing merged into the branch after 9e0b819 is in a
-measured binary, as `RESULTS.md`'s section says.
+the administrator's account switch; the restart wiped the scratch directory, so every number not yet
+in `RESULTS.md` was measured again on the second day, on the same trees built again byte for byte.
+The builds: 9e0b819 (M8.0's merge) and 9b2c121 (the release tree) as release builds of `git
+archive`s in target directories of their own, each over the image it built; e4b4bfb as C.1's base;
+e773b04's benches (this slice's, over 9e0b819's crates). Nothing merged into the branch after
+9e0b819 is in a measured binary, as `RESULTS.md`'s section says.
 
 **The holds** (each one's commands, readings and repeats in `RESULTS.md`'s holds table): 1,
 2026-10-29 14:25–14:50, no quiet reading in 25 minutes; 2, 15:40–15:58, the checks and `scaling
 --warm` marked; 3, 16:57–17:47, the `idle` row, C.1's loop at 0 and 2 560 bytes and one check's row;
-4, 18:27–18:46, `tx_costs` and `g5`, stopped for the owner's account switch; 5, 2026-10-30
+4, 18:27–18:46, `tx_costs` and `g5`, stopped for the administrator's account switch; 5, 2026-10-30
 03:57–04:20, the checks cold and warm, the loop at 1 280 bytes, `scaling --warm`, `tm_costs` on both
 trees, `commit_clock` but one section, the families' conflict, recovery and tm-level rows; 6,
 04:41–05:08, that section, the families' layers, members, reads and parks, `sched_costs`' seven
@@ -5044,9 +5050,9 @@ by the slice's guard inside their `cargo test` when WS-L1.2 took the measuring l
 
 ## Implementation notes of slice E9.2 (WS-E9, round 2)
 
-Slice WS-E9.2 (2026-10-30, on main cfc388f) ships J row 9 — the owner's cuts to 0.1.x (D37,
-question 6) — and the processes tool's Workers column (L.5 as amended by the owner's decision D43),
-in `corpus/Web-Tools`, `corpus/Web-Server`, `web/`, `tools/browser_check.py` with
+Slice WS-E9.2 (2026-10-30, on main cfc388f) ships J row 9 — the administrator's cuts to 0.1.x (D37,
+question 6) — and the processes tool's Workers column (L.5 as amended by the administrator's
+decision D43), in `corpus/Web-Tools`, `corpus/Web-Server`, `web/`, `tools/browser_check.py` with
 `tools/browser_legs.py` and their tests, over a small runtime change; ADR-008's notes "M8, the 0.1.x
 cuts and the Workers column" record it in the protocol's terms, `docs/web-tools.md` the shapes.
 What landed, with the exact names:
@@ -5133,7 +5139,7 @@ What landed, with the exact names:
    (`OwnershipError`). A session evaluating in its own process (a test's) closes its evaluations'
    actors. Letting a later turn of the spawning turn's actor speak for the control — the actor
    being the turn's principal for its regions already (ADR-017 A.3) — would change ADR-017's
-   authorization rule, not the tools; it is a question for the owner, not built.
+   authorization rule, not the tools; it is a question for the administrator, not built.
    *Decided on 2026-10-31 (D50):* the rule stays as built.
 2. **Two more words beside the per-worker word**: the parked object and steps, written only at a
    safepoint's park. Naming a running process needs its object, which only its worker holds; a
@@ -5505,8 +5511,8 @@ measured one tree: **c28a66e**, whose `manytalk` is c4cf6df's runtime — this s
 runtime code; main moved on during the pass (slices WS-W2.1 and WS-W2.2, runtime layout 10) and
 the pass stayed on c28a66e, as the integrator ruled. It measured every row of G.1 with the flag on
 against the flag off in seven holds of the measuring lock (2026-10-30 19:03 to 2026-10-31 04:32),
-tried the predictor's defaults the numbers pointed at, and gives the owner G.5's go/no-go table for
-round 3. What landed, with the exact names:
+tried the predictor's defaults the numbers pointed at, and gives the administrator G.5's go/no-go
+table for round 3. What landed, with the exact names:
 
 - **`crates/mt-conformance/benches/support/mod.rs`**: `Bracket` (a timed run's two CPU readings
   and its tries; `marked`, `shown`), `Bracketer` (`from_args`: `--tries N`, default 2, and
@@ -5601,7 +5607,7 @@ Level 0 behind `--level0` (pass 2, every row of G.1 on c28a66e)"):
 - *The flag-off rows* (G.4): the checks **10.19×, 9.10× and 5.81×** (warm 10.21×, 8.87×, 5.89×), the
   release tree beside them within 4 %; C.1's loop within 2 % of M8.0's and the release tree's.
 
-**The go/no-go table (G.5)** — the owner's in round 3; c28a66e, the release machine:
+**The go/no-go table (G.5)** — the administrator's in round 3; c28a66e, the release machine:
 
 | G.5 | criterion | measured | met? |
 |---|---|---|---|
@@ -6209,8 +6215,8 @@ No lock is held and no process of the slice is running at its end.
 ## Implementation notes of slice C9.1 (WS-C, round 3)
 
 Slice WS-C9.1 (2026-10-31), on main 4e974f83 (slice WS-L1.5 merged with its rows), reviewed the
-corpus for restricted Level 0 by the owner's decision D48. The owner set two targets and one
-question:
+corpus for restricted Level 0 by the administrator's decision D48. The administrator set two targets
+and one question:
 - use Level 0's features where the corpus can gain;
 - lower the flag's penalties where it cannot;
 - would a language mechanism (a pragma's hints) or a better compiler (data-flow analysis) help
@@ -6383,9 +6389,9 @@ would give it, and found none worth a change:
 What would open the corpus to Level 0 is M9's, not a rewrite's: deferred references in owned
 storage (D.2's alternative) and reads under validation (B.2's "in under validation").
 
-**The owner's question: hints, a better compiler, or the predictor.** Each remaining finding is a
-method the static summary admits and something at run time drops or finds overlapping nothing. The
-four ways to keep such a method out, each prototyped in a scratch tree on this slice's (never
+**The administrator's question: hints, a better compiler, or the predictor.** Each remaining finding
+is a method the static summary admits and something at run time drops or finds overlapping nothing.
+The four ways to keep such a method out, each prototyped in a scratch tree on this slice's (never
 merged; `git archive`s at paths of equal length; Hold B measures them):
 
 - **(b) A method pragma**, `<levelZero: #never>` (and `#always`, which lifts the cost hint),
@@ -6471,33 +6477,33 @@ parallel executor, medians of 5, and the reference executor, 3 rounds):
   it is a whole-image analysis, stale at every code modification, either too wide or too narrow
   (above).
 
-So the answer to the owner's question is: **a better runtime, not a language mechanism**. Of the
-two the owner named, the cheap intraprocedural kind of "a better compiler" helps (3 %), the hint
-pragma helps less (1.7–3 %) and costs language surface; the predictor that keeps what it learnt
-helps most (4 %). Measured one at a time, (c) and (d) each remove about half of the flag's
+So the answer to the administrator's question is: **a better runtime, not a language mechanism**. Of
+the two the administrator named, the cheap intraprocedural kind of "a better compiler" helps (3 %),
+the hint pragma helps less (1.7–3 %) and costs language surface; the predictor that keeps what it
+learnt helps most (4 %). Measured one at a time, (c) and (d) each remove about half of the flag's
 remaining cost on the corpus's tests; together they overlap (a refusal (c) makes is a lesson (d)
 keeps) and were not measured together. With the rewrites, the corpus's flag cost would fall from
 10.6 % toward 3 % or less, the rest of it the fixed costs of attempts that overlap nothing.
 
-**The D-question for the owner** (D48's question; ADR-022 A.5 and open question 9): *should
+**The D-question for the administrator** (D48's question; ADR-022 A.5 and open question 9): *should
 restricted Level 0 gain a hint — a method pragma — or a richer static summary, or should the
 runtime learn what a hint would say?*
 1. **Recommended: no hint and no compiler analysis.** A.5 stands. A WS-L slice takes rows 3, 5
    and 2 below — the predictor's lessons kept across epochs and shared by the workers, the
    summary's `NO_RECEIVER_READ` cleared by sends to `self`, a constant-time `Attempt::owns` —,
    measured together before they are kept. When:
-   - (i) in round 3, beside the Windows slices, which wait for the owner's answers and the x86_64
-     machine, before P2.3 and 0.2.0's cut;
+   - (i) in round 3, beside the Windows slices, which wait for the administrator's answers and the
+     x86_64 machine, before P2.3 and 0.2.0's cut;
    - (ii) **recommended:** a 0.2.x slice after 0.2.0;
    - (iii) M9.
 
    Why (ii): the flag is off by default (D49), so no user of 0.2.0 pays for the rows' absence, and
-   P2.3's baseline and the 1000-seed gate then measure the mechanism the owner accepted as built.
-   Row 3 changes H.2's rule and adds a diagnostics primitive and the mechanism tests' use of it,
-   too much to fit between the Windows slices and the cut. The rows are small and measured, and
+   P2.3's baseline and the 1000-seed gate then measure the mechanism the administrator accepted as
+   built. Row 3 changes H.2's rule and adds a diagnostics primitive and the mechanism tests' use of
+   it, too much to fit between the Windows slices and the cut. The rows are small and measured, and
    need nothing of M9's redesign (per-site records, reads under validation), so M9 is later than
-   they need. Should the owner want a step inside 0.2.0, row 5 alone fits (i): a few lines, and
-   it can only refuse.
+   they need. Should the administrator want a step inside 0.2.0, row 5 alone fits (i): a few lines,
+   and it can only refuse.
 
    What the slice touches:
    - *Row 5*: `mt-bytecode/src/summary.rs` alone, with its unit tests, and B.3's text. The summary
@@ -6520,7 +6526,7 @@ runtime learn what a hint would say?*
    matter more.
 
 *Decided on 2026-11-01 (D51):* option 1. Row 5 is slice WS-L1.6 in round 3, before P2.3. Rows 3
-and 2 are slice WS-L1.7 after 0.2.0 ("Owner decisions (D51, 2026-11-01)").
+and 2 are slice WS-L1.7 after 0.2.0 ("The administrator's decisions (D51, 2026-11-01)").
 
 **Rows for WS-L** (the mechanism is WS-L's; each row with the share of the corpus's flag cost it
 would remove, measured in Hold B or estimated):
@@ -6736,9 +6742,9 @@ No lock is held and no process of the slice is running at its end.
 ## Implementation notes of slice L1.6 (WS-L, round 3)
 
 Slice WS-L1.6 (2026-11-01), on main f0083a22 (C9.1 merged, D51 and D52 recorded), builds C9.1's
-row 5 by the owner's decision D51: the summary counts a push of `self` as a read of the receiver.
-It decides one point with tests — whether the method's own `^ self` counts too — and keeps the
-rule by the brief's measurement. C9.1's rows 1 to 4 are WS-L1.7's, after the tag `v0.2.0`.
+row 5 by the administrator's decision D51: the summary counts a push of `self` as a read of the
+receiver. It decides one point with tests — whether the method's own `^ self` counts too — and keeps
+the rule by the brief's measurement. C9.1's rows 1 to 4 are WS-L1.7's, after the tag `v0.2.0`.
 
 **The rule as built** (`mt-bytecode::summary`; B.3 and C.1 item 2 amended). A `PushSelf` 0x05 in
 the method or any of its blocks clears `NO_RECEIVER_READ` unless a `ReturnMethod` 0x40 follows it
@@ -7295,10 +7301,10 @@ section, removed). Every table's rows come from bracketed runs, every hold's rea
 ## Verification at M8's close (integrator, 2026-11-02)
 
 Main 32857e12, pushed, on the release machine (Mac16,6: 12 performance and 4 efficiency cores, the
-machine of ADR-021 E.6, whose checks bind by D39) and on the owner's x86_64 Windows machine
+machine of ADR-021 E.6, whose checks bind by D39) and on the administrator's x86_64 Windows machine
 (ADR-024, D52). It holds the merges of:
 - this record (f5e4d390), its questions decided (D40, 48131c41) and slice M8.0 (9e0b819d);
-- round 1: WS-H2.1, WS-D8.1, WS-E9.0 (the owner's decision D42), WS-B8.1, WS-L1.1, WS-A12.2,
+- round 1: WS-H2.1, WS-D8.1, WS-E9.0 (the administrator's decision D42), WS-B8.1, WS-L1.1, WS-A12.2,
   WS-A12.1 and WS-P2.1, with D41 to D45 and ADR-023 merged Proposed (b6ca9734);
 - round 2: WS-B8.2, WS-W1.1, WS-E9.1, WS-L1.2, WS-A12.3, WS-E9.2, WS-D8.2, WS-L1.3, WS-W2.1,
   WS-W2.2, WS-P2.2, WS-L1.4, WS-W2.3 and WS-H2.2, with D46 and D47 (cfc388f9);
@@ -7328,29 +7334,30 @@ M8's exit is met:
   beside them), the bench's rerun reading 9.79×, 8.86× and 5.63×; step 6 the clean-machine
   quickstart (67 s); step 7 `scripts/check.sh` (1 626 s); step 8 the version; step 9 the archive
   (9 375 818 bytes, its smoke test passing). No log held a session token.
-- **The release gate on the owner's machine** (ADR-024's "verified", D52): a `git clone` of a bundle
-  of 32857e12 into a fresh work directory, then the same command at 63 workers and 47 test threads,
-  in 5 h 47 min (ADR-024 "Verification on the owner's machine"). Every step passed but step 4: step
-  1 the stage-6 gate in 9 556 s, where the first run had failed; step 1b the stage-7 gate in 9 127
-  s, its differential check of 3 259 test outcomes, 65 traces and 400 workload runs disagreeing
-  nowhere; the fixpoint at 0 differences, the statement, the baseline as information (the bench data
-  10.43×, 11.09× and 4.81×, not the release machine's, D39), the quickstart, `scripts/check.sh` (1
-  500 s), the version and the archive `manytalk-0.2.0-windows-x86_64.zip` (9 674 868 bytes). Step 4
-  failed on one of its thirteen legs: `--cancel` passed all six of its checks, but the page logged
-  one console error, `Failed to load resource: net::ERR_NO_BUFFER_SPACE` (Windows' report of a
-  passing shortage of socket resources), and any console error fails a leg. Step 4, rerun alone on
-  the same clone, binary and image, passed all thirteen legs without a console error. The owner
-  counts D52's "verified" as met by the run and the rerun (D53).
+- **The release gate on the administrator's machine** (ADR-024's "verified", D52): a `git clone` of
+  a bundle of 32857e12 into a fresh work directory, then the same command at 63 workers and 47 test
+  threads, in 5 h 47 min (ADR-024 "Verification on the administrator's machine"). Every step passed
+  but step 4: step 1 the stage-6 gate in 9 556 s, where the first run had failed; step 1b the
+  stage-7 gate in 9 127 s, its differential check of 3 259 test outcomes, 65 traces and 400 workload
+  runs disagreeing nowhere; the fixpoint at 0 differences, the statement, the baseline as
+  information (the bench data 10.43×, 11.09× and 4.81×, not the release machine's, D39), the
+  quickstart, `scripts/check.sh` (1 500 s), the version and the archive
+  `manytalk-0.2.0-windows-x86_64.zip` (9 674 868 bytes). Step 4 failed on one of its thirteen legs:
+  `--cancel` passed all six of its checks, but the page logged one console error, `Failed to load
+  resource: net::ERR_NO_BUFFER_SPACE` (Windows' report of a passing shortage of socket resources),
+  and any console error fails a leg. Step 4, rerun alone on the same clone, binary and image, passed
+  all thirteen legs without a console error. The administrator counts D52's "verified" as met by the
+  run and the rerun (D53).
 - **The first runs.** The release gate's first runs over 1000 seeds, on the candidate 4fe50c8b,
   failed on both machines, each a finding fixed since. On the release machine step 7 failed alone:
   two tool tests pinned the stage-7 rows at `planned`, which the gate's own step 1b had just
   recorded `passing` (36c8d8e2 records the rows and updates the pins; the second run, on 36c8d8e2,
-  passed every step in 3 h 17 min). On the owner's machine steps 1 and 1b failed: at 63 workers two
-  `ParallelCollectionTest` tests found endpoint records an earlier test had left `Abandoned` for
-  good, a window between a producer's endpoint step and its settlement that a terminating recipient
-  could fall into (slice WS-K11; ADR-024 "Implementation notes of slice K11"; ADR-011 "Fix notes
-  (WS-K11, M8)"). WS-P2.3 re-checked the baseline's three checks after the fix (b34b22df), every
-  one holding.
+  passed every step in 3 h 17 min). On the administrator's machine steps 1 and 1b failed: at 63
+  workers two `ParallelCollectionTest` tests found endpoint records an earlier test had left
+  `Abandoned` for good, a window between a producer's endpoint step and its settlement that a
+  terminating recipient could fall into (slice WS-K11; ADR-024 "Implementation notes of slice K11";
+  ADR-011 "Fix notes (WS-K11, M8)"). WS-P2.3 re-checked the baseline's three checks after the fix
+  (b34b22df), every one holding.
 - **The suite.** 1817 SUnit tests, 1726 passing and 91 skipped, under each executor; 1773 passing
   and 44 skipped with `--level0`; the fault-injection build 1770 passing and 47 skipped, all 1817
   passing with the flag; a fresh image of 580 classes and 6 964 methods (runtime layout version
@@ -7367,8 +7374,8 @@ M8's exit is met:
   `manytalk-0.2.0-windows-x86_64.zip`, each with its `.sha256`; the tag's archives are built again
   on the tagged commit, since they carry the documents this close changes.
 
-The owner's decisions at the close (D53; the owner, 2026-11-02: "I consider D52 as 'verified' and
-accept ADR-022 to ADR-024 'as built'. You may clean up as you suggest."):
+The administrator's decisions at the close (D53; the administrator, 2026-11-02: "I consider D52 as
+'verified' and accept ADR-022 to ADR-024 'as built'. You may clean up as you suggest."):
 
 1. **This record and ADR-023** accepted as built, with the departures in their implementation notes
    and the amendments made at the merges, as D49 decided for M8's close; 0.2.0 released — the
@@ -7376,12 +7383,12 @@ accept ADR-022 to ADR-024 'as built'. You may clean up as you suggest."):
    in the repository (`CONTRIBUTING.md`, "The release").
 2. **ADR-024** accepted as built, with the departures in its implementation notes, ADR-007's
    amendment (`mt-platform`) and ADR-021's (the archive, the quickstart and the release gate on
-   Windows) accepted with it; D52's "verified" met by the run on the owner's machine and its step 4
-   rerun alone.
+   Windows) accepted with it; D52's "verified" met by the run on the administrator's machine and its
+   step 4 rerun alone.
 3. **M8's worktrees**: the slice worktrees of M8's three rounds and their branches removed once the
    tag and the archives are out.
-4. **The owner's machine**: the work directories of the gate's runs and slices there and the share's
-   transfer folders removed by the integrator once the Windows archive of the tag is built.
+4. **The administrator's machine**: the work directories of the gate's runs and slices there and the
+   share's transfer folders removed by the integrator once the Windows archive of the tag is built.
 
 Follow-ups recorded in the notes, none needed for 0.2:
 - WS-L1.7: D51's rows 2 and 3, the runtime's next levers for restricted Level 0 (D51).
@@ -7397,25 +7404,25 @@ Follow-ups recorded in the notes, none needed for 0.2:
   "Ledger watch" could name the window.
 - `ActorDiagnosticsTest` fails when it runs a second time in one image, as on M8.0 (WS-P2.3's
   notes); `ObjectBranchesTest`'s class comment could name the second root (WS-K10);
-  `PackageManagerTest` grows slowly with the soak's seeds, 443 s of 1000 seeds on the owner's
-  machine.
+  `PackageManagerTest` grows slowly with the soak's seeds, 443 s of 1000 seeds on the
+  administrator's machine.
 - The browser check: a console error about a resource that failed to load could name the resource's
-  path, without its token; step 4's on the owner's machine named none.
+  path, without its token; step 4's on the administrator's machine named none.
 
 ## Amendment (ADR-028: `broad` beside `restricted`, the chain, the follow-ups placed, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: A.1's reserved value `broad` is
-built (ADR-028 A.2), `World.level0` becoming the session's form; A.3's lists split as ADR-028 A.4
-says; C.6 and D.5 under `broad`: every resolution is whole-chain, the issuing frame's return
-included (D.1); C.7's rewind is a recovery's step 4 (D.4); under `broad` an accepted slot is held
-until its segment's release (D.1), slice L1.5's freeing at the acceptance applying after it; E.1 row
-11 is every `CreateBlock`, as built; C.8's cancellation rewinds to the earliest unreleased live send
-(D.8); E.1 row 10 is logged or buffered under `broad` (I.1); E.3 holds; F.1's recorder is built
-(K.2); H.2 gains per-site records, recovery lessons and lessons kept until the method changes (J.4;
-WS-L1.7's row 3), and WS-L1.7's row 2 is slice WS-L2.2; D.2, B.2 and C.9 stand, their alternatives
-deferred (ADR-028 H.2, I.3, I.4) — D40's placements of questions 10 to 12 changed by D74, items 4 to
-6 —; the follow-ups of "Verification at M8's close" are placed by ADR-028 M.
+recommended by the administrator on 2026-11-08, D74) amends this record: A.1's reserved value
+`broad` is built (ADR-028 A.2), `World.level0` becoming the session's form; A.3's lists split as
+ADR-028 A.4 says; C.6 and D.5 under `broad`: every resolution is whole-chain, the issuing frame's
+return included (D.1); C.7's rewind is a recovery's step 4 (D.4); under `broad` an accepted slot is
+held until its segment's release (D.1), slice L1.5's freeing at the acceptance applying after it;
+E.1 row 11 is every `CreateBlock`, as built; C.8's cancellation rewinds to the earliest unreleased
+live send (D.8); E.1 row 10 is logged or buffered under `broad` (I.1); E.3 holds; F.1's recorder is
+built (K.2); H.2 gains per-site records, recovery lessons and lessons kept until the method changes
+(J.4; WS-L1.7's row 3), and WS-L1.7's row 2 is slice WS-L2.2; D.2, B.2 and C.9 stand, their
+alternatives deferred (ADR-028 H.2, I.3, I.4) — D40's placements of questions 10 to 12 changed by
+D74, items 4 to 6 —; the follow-ups of "Verification at M8's close" are placed by ADR-028 M.
 
 *Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* `--level0=broad`
 parsed beside `--level0` (`RuntimeOptions.level0: Level0Form`, `World::level0_form` and

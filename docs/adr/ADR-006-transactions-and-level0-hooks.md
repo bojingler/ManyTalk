@@ -1,8 +1,8 @@
 # ADR-006: Transaction design and day-one hooks for transactions and Level 0
 
-Status: Accepted in part (owner approval 2026-10-18 after the acceptance review: "ADR-006
-accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed
-until M5; open questions as recommended"). "Instrumentation follows authority" and "Day-one
+Status: Accepted in part (the administrator's approval 2026-10-18 after the acceptance review:
+"ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays
+Proposed until M5; open questions as recommended"). "Instrumentation follows authority" and "Day-one
 hooks" are Accepted and bind stages 1–4; "TL2-hybrid transactional memory", "Closed children",
 "Failure export" and "Level 0 staging" stay Proposed until M5's design round (defaults apply).
 Evidence from spike `spikes/versioned-cell` recorded below. Since 2026-10-28 (D39) the transaction
@@ -284,28 +284,28 @@ and M6's; this record's transaction design takes them up when it is completed:
 ## Note (2026-10-20): ADR-019 proposes how to complete the transaction design
 
 M5's design round, ADR-019 (Proposed, revised the same day after an independent review; nothing
-in it is decided by the owner yet, and its defaults apply until the owner decides), proposes how
-to complete this record's Proposed sections "TL2-hybrid transactional memory" and "Failure
-export". It proposes answers to open questions 1 and 4 below — wait on the grant, with
+in it is decided by the administrator yet, and its defaults apply until the administrator decides),
+proposes how to complete this record's Proposed sections "TL2-hybrid transactional memory" and
+"Failure export". It proposes answers to open questions 1 and 4 below — wait on the grant, with
 `pending_external` blocking re-grants (ADR-019 F.3), and one clock ticking at writing commits
 until M5's measurement decides (D.8) —; it notes that question 2 is M6's, M5 having no closed
 children and so no recovery but the whole attempt's retry (B.6), and that question 3 is answered by
 the specification, whose §3.4.1 and §4.9.1 make mutable global and class-side bindings shared
 storage with conflict detection and validation (D.7). It proposes changes in four places, each
-open to the owner: every shared location but a `SharedStorage` cell takes its orec from a striped
-table keyed by identity hash instead of a word of its own, subject to a measurement before M5's
-first slice (ADR-019 D.1, its open question 7); a read-version extension samples the clock before
-it revalidates (D.3); a commit releases `Unlocked(max(wv, v + 1))` (D.5); and one TM runs in both
-executors instead of a global-mutex reference TM (E, its open question 3). Hook 4 would become the
-mode-specialised dispatch of ADR-015 §4 (ADR-019 C.1); hook 1's padding of class-side state
+open to the administrator: every shared location but a `SharedStorage` cell takes its orec from a
+striped table keyed by identity hash instead of a word of its own, subject to a measurement before
+M5's first slice (ADR-019 D.1, its open question 7); a read-version extension samples the clock
+before it revalidates (D.3); a commit releases `Unlocked(max(wv, v + 1))` (D.5); and one TM runs in
+both executors instead of a global-mutex reference TM (E, its open question 3). Hook 4 would become
+the mode-specialised dispatch of ADR-015 §4 (ADR-019 C.1); hook 1's padding of class-side state
 follows only if the measurement shows false sharing; the reserved failure replaces a
 `MinimalFailure` in every checkpoint (L.7); the read-set datum waits for M6's witnesses. "Closed
 children" stays M6's and "Level 0 staging" M8's.
 
 ## Amendment (ADR-019: the completion of this design, 2026-10-20)
 
-The owner decided ADR-019's questions on 2026-10-20 (roadmap D32, D33), so its proposals for this
-record stand as amendments, to be built by M5's streams:
+The administrator decided ADR-019's questions on 2026-10-20 (roadmap D32, D33), so its proposals for
+this record stand as amendments, to be built by M5's streams:
 
 - **Hook 3's remainder**, the abort boundary's interception, is §18.1's rule as revised: an
   exception that no handler inside the transaction accepts crosses the boundary, but a `Warning`
@@ -348,7 +348,7 @@ alternative, `tm::NoTick`, stays measurable behind `mt-authority`'s feature `com
 
 ## Note (2026-10-21): ADR-020 proposes how to complete "Closed children"
 
-M6's design round, ADR-020 (Proposed; its questions decided by the owner, D35, 2026-10-21),
+M6's design round, ADR-020 (Proposed; its questions decided by the administrator, D35, 2026-10-21),
 completes the section "Closed children (§20)" above, which stays Proposed until then. It keeps the
 nested attempt per child — its own undo segment, redo layer, read set and chunks — and adds a second
 form for `atomicNested:`, a layer of the invoking process's record (D24). Instead of "sharing the
@@ -360,20 +360,20 @@ read time (ADR-020 C.3). The acceptor runs in the owner's join (D.1); a candidat
 validated against its predecessors' writes by datum identity and every member's base reads against
 the current versions (D.2); the minimum witness keeps the code-modification epoch and replaces the
 authority-plan epoch with an entry per authority verdict, validated against the child's actual entry
-state at its establishment — the owner's answer to ADR-020's question 10 (D35), which also replaces
-ADR-020's earlier "no epoch" (D.3). Invalid candidates are re-executed with the same `Process`,
-failures are encoded before the discard, and derived cancellation follows establishment, as proposed
-above. Open question 2 below is answered yes (ADR-020 E.3; decided by D35, its question 1).
-"Transaction-local grants set `Granted(lease)`" no longer holds for shared storage, whose cells keep
-their class (ADR-020 I.3), and "an external transaction uses its own retry (older attempt wins)"
-becomes a retry and wait in which a transaction that meets a grant never dooms its holder and an
-older waiting transaction keeps younger ones from re-granting the footprint (I.5; decided by D35,
+state at its establishment — the administrator's answer to ADR-020's question 10 (D35), which also
+replaces ADR-020's earlier "no epoch" (D.3). Invalid candidates are re-executed with the same
+`Process`, failures are encoded before the discard, and derived cancellation follows establishment,
+as proposed above. Open question 2 below is answered yes (ADR-020 E.3; decided by D35, its question
+1). "Transaction-local grants set `Granted(lease)`" no longer holds for shared storage, whose cells
+keep their class (ADR-020 I.3), and "an external transaction uses its own retry (older attempt
+wins)" becomes a retry and wait in which a transaction that meets a grant never dooms its holder and
+an older waiting transaction keeps younger ones from re-granting the footprint (I.5; decided by D35,
 its question 5).
 
 ## Amendment (ADR-020: the completion of "Closed children", 2026-10-22)
 
-The owner decided ADR-020's questions on 2026-10-21 (D35), so its proposals for this record, which
-the note above summarises, stand as amendments, to be built by M6's streams. "Closed children
+The administrator decided ADR-020's questions on 2026-10-21 (D35), so its proposals for this record,
+which the note above summarises, stand as amendments, to be built by M6's streams. "Closed children
 (§20)" is completed by ADR-020: a nested attempt per child with its own undo segment, redo layer,
 read set and chunks, as that section proposed, but with an `rv` per member instead of "sharing the
 family `rv`" — each member's starts from the family's, which only an extension that revalidated the
@@ -400,7 +400,7 @@ WS-T3.1 and WS-F4.1.
 
 ## Note (2026-10-23): ADR-021 and the Level 0 hooks
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) lists this record among those it amends, with none in substance: 0.1 changes no
 Level 0 hook — Level 0 (stages 7–8, §21–26) stays deferred past the first outcome (D3) — and the
 staged-conformance statement of ADR-021 A.2 names it as disabled, hook 9's effect categories being
@@ -408,11 +408,11 @@ the native surface the statement lists. Slice M7.0 (2026-10-23) changed nothing 
 
 ## Note (2026-10-28): ADR-022 proposes how to complete "Level 0 staging"
 
-M8's design round, ADR-022 (Proposed; its open questions the owner's, defaults applying until
-then), proposes how to complete this record's last Proposed section, "Level 0 staging": restricted
-Level 0 (stage 7) as a flagged experiment — `--level0`, a session switch off by default — built as
-the section sketches it. A send whose checked effect summary is pure or immutable-read, with
-resolved operands, runs on a helper worker as a speculative attempt; its result is a deferred
+M8's design round, ADR-022 (Proposed; its open questions the administrator's, defaults applying
+until then), proposes how to complete this record's last Proposed section, "Level 0 staging":
+restricted Level 0 (stage 7) as a flagged experiment — `--level0`, a session switch off by default —
+built as the section sketches it. A send whose checked effect summary is pure or immutable-read,
+with resolved operands, runs on a helper worker as a speculative attempt; its result is a deferred
 reference carried only on the issuing frame's operand stack and temporaries; the continuation
 observes it at the first use or barrier, where an accepted attempt's chunks join the committed
 state and a dropped one is rewound to the send and re-executed inline there; the
@@ -426,18 +426,18 @@ The section's status follows ADR-022's.
 
 ## Amendment (ADR-022: the completion of "Level 0 staging", 2026-10-29)
 
-The owner decided ADR-022's twelve questions on 2026-10-29 (D40), every one as the record proposed,
-so its proposals for this record, which the note above summarises, stand as amendments, to be built
-by M8's streams. "Level 0 staging" is completed by ADR-022 (A–I): restricted Level 0 (stage 7)
-behind the session flag `--level0`, off by default, kept only with a measured §34.4 win (G.5; D40,
-question 1). The hooks spent: 2 — the deferred tag gains its payload, a slot of the issuing
-process's attempt table and the generation it had (D.1) —; 3 — the attempt's frames carry the epoch
-and its safepoints are the drop points —; 8 — the code epoch recorded at issue, polled by the
-helper, validated at acceptance (I) —; 9 — the effect categories as the helper's gate, `L0Class::of`
-beside `TxClass::of` (C.4) —; 11 — per-attempt chunks under a Level 0 label, relabelled into
-committed state at acceptance and discarded at a drop (C.4, C.5). Hook 10 holds: no primitive
-exposes a worker or an address, a payload being a slot and a generation. H0's bits 6–7 stay reserved
-and unused. The section's status follows ADR-022's.
+The administrator decided ADR-022's twelve questions on 2026-10-29 (D40), every one as the record
+proposed, so its proposals for this record, which the note above summarises, stand as amendments, to
+be built by M8's streams. "Level 0 staging" is completed by ADR-022 (A–I): restricted Level 0
+(stage 7) behind the session flag `--level0`, off by default, kept only with a measured §34.4 win
+(G.5; D40, question 1). The hooks spent: 2 — the deferred tag gains its payload, a slot of the
+issuing process's attempt table and the generation it had (D.1) —; 3 — the attempt's frames carry
+the epoch and its safepoints are the drop points —; 8 — the code epoch recorded at issue, polled by
+the helper, validated at acceptance (I) —; 9 — the effect categories as the helper's gate,
+`L0Class::of` beside `TxClass::of` (C.4) —; 11 — per-attempt chunks under a Level 0 label,
+relabelled into committed state at acceptance and discarded at a drop (C.4, C.5). Hook 10 holds: no
+primitive exposes a worker or an address, a payload being a slot and a generation. H0's bits 6–7
+stay reserved and unused. The section's status follows ADR-022's.
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* hook 2's constructor
 and accessors (`Oop::deferred`, `deferred_slot`, `deferred_generation`; produced by nothing), hook
@@ -450,28 +450,28 @@ runs inline as without it.
 ## Note (2026-11-07): ADR-028 continues "Level 0 staging" for stage 8
 
 M9's design round, [ADR-028](ADR-028-m9-broader-level0.md) (Proposed; its open questions the
-owner's, defaults applying until then), continues "Level 0 staging" for stage 8, broader Level 0,
-behind `--level0=broad` beside restricted Level 0's `--level0`, off by default: the continuation of
-a process with live speculative attempts runs as a chain of segments whose owned stores are
-undo-logged in place and whose shared accesses are recorded and buffered, released at resolution
-segment by segment under coordination or recovered, the irrevocable prefix preserved (§23.7). For
-stage 8 the section's "Both ship only with a measured §34.4 win" would read as ADR-028 L.5's rule
-decides it (proposed: conformance and no harm binding, the win published). It uses hooks 4 (the
-store hooks log a segment's stores), 8 (the code epoch as the chain's metadata dependency) and 11
-(a label per segment); hook 10 holds. The section stays accepted as ADR-022 built it; this note's
-part follows ADR-028's status.
+administrator's, defaults applying until then), continues "Level 0 staging" for stage 8, broader
+Level 0, behind `--level0=broad` beside restricted Level 0's `--level0`, off by default: the
+continuation of a process with live speculative attempts runs as a chain of segments whose owned
+stores are undo-logged in place and whose shared accesses are recorded and buffered, released at
+resolution segment by segment under coordination or recovered, the irrevocable prefix preserved
+(§23.7). For stage 8 the section's "Both ship only with a measured §34.4 win" would read as ADR-028
+L.5's rule decides it (proposed: conformance and no harm binding, the win published). It uses hooks
+4 (the store hooks log a segment's stores), 8 (the code epoch as the chain's metadata dependency)
+and 11 (a label per segment); hook 10 holds. The section stays accepted as ADR-022 built it; this
+note's part follows ADR-028's status.
 
 ## Amendment (ADR-028: "Level 0 staging" for stage 8, the measured-win rule amended, 2026-11-08)
 
-The owner decided ADR-028's ten questions as recommended on 2026-11-08 (D74), so the note above
-stands as an amendment, to be built by M9's streams: "Level 0 staging" is continued for stage 8 by
-ADR-028 (A–K), broader Level 0 behind `--level0=broad` beside restricted Level 0's `--level0`, off
-by default. **For stage 8 the section's sentence "Both ship only with a measured §34.4 win" reads
-as ADR-028 L.5's rule** (D74, item 2): `--level0=broad` is kept, off by default, when the stage-8
-gate passes and L.5's no-harm criteria hold, the win measured and published but not required, so
-that M9 can close on conformance alone; for stage 7 the sentence stands as ADR-022 G.5 and D49
-applied it. The hooks used: 3 — frames with epochs; in a segment the running frame is *not* the
-record's own: its stack temporaries are restored by the rewind point, and a store into a
+The administrator decided ADR-028's ten questions as recommended on 2026-11-08 (D74), so the note
+above stands as an amendment, to be built by M9's streams: "Level 0 staging" is continued for stage
+8 by ADR-028 (A–K), broader Level 0 behind `--level0=broad` beside restricted Level 0's `--level0`,
+off by default. **For stage 8 the section's sentence "Both ship only with a measured §34.4 win"
+reads as ADR-028 L.5's rule** (D74, item 2): `--level0=broad` is kept, off by default, when the
+stage-8 gate passes and L.5's no-harm criteria hold, the win measured and published but not
+required, so that M9 can close on conformance alone; for stage 7 the sentence stands as ADR-022 G.5
+and D49 applied it. The hooks used: 3 — frames with epochs; in a segment the running frame is *not*
+the record's own: its stack temporaries are restored by the rewind point, and a store into a
 materialised frame's temporary and every block creation stay barriers (ADR-028 C.1) —; 4 — the
 store hooks, captured cells and outer temporaries, log a segment's stores (C.1) —; 8 — the code
 epoch as the chain's metadata dependency (C.3) —; 11 — a label per segment, relabelled at its

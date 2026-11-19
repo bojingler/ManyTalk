@@ -1,8 +1,8 @@
 # ADR-019: M5 runtime interfaces — transactions: attempts and rollback coverage, the shared-memory protocol, failure export, suspended and waiting access, shared regions of ordinary objects
 
-Status: Accepted (owner approval 2026-10-21 after the acceptance review, roadmap D34: accepted as
-built, with the departures in its implementation notes and the amendments made at the merges).
-The owner decided all nine open questions on 2026-10-20 ("Owner
+Status: Accepted (the administrator's approval 2026-10-21 after the acceptance review, roadmap D34:
+accepted as built, with the departures in its implementation notes and the amendments made at the
+merges). The administrator decided all nine open questions on 2026-10-20 ("The administrator's
 decisions"), the ninth through a revision of the Foundation's §18.1 (roadmap D33); slice M5.0
 built A's vocabulary the same day ("Implementation notes (M5.0, integrator, 2026-10-20)"). M5's
 streams built the rest, with the departures in their implementation notes, and M5 closed on
@@ -330,8 +330,8 @@ registration table of O's primitives — implemented in `mt_interp::transactions
 `tools/stage_plan.py` gains `STAGES[5]` with an empty `conformance/stage5-plan.toml`, and
 `tools/tests/test_stage_plan.py`, which pins the stages as `[2, 3, 4]`, pins `[2, 3, 4, 5]`
 (Q.5); `run`, `test` and `serve` take `--orec-stripes N` (a power of two, default 2¹⁸, D.1); and,
-once the owner has decided F's question, the matrix's hand-maintained `stage` and `notes` of the
-rows that move.
+once the administrator has decided F's question, the matrix's hand-maintained `stage` and `notes` of
+the rows that move.
 
 ### B. Attempts and control (§16.1, §16.5, §17.1, §17.5, §18.1, §18.4, §8.7)
 
@@ -762,8 +762,8 @@ objects as well as shared regions'.
   other shared location but a `SharedStorage` cell keeps its orec in the striped table at the
   default 2¹⁸: slots of region-0 objects, of shared regions' objects, and class-side `var` slots,
   which the fallback does not cover and which measure like striped bindings (2.47 ns with 16
-  readers). The owner confirmed the same day that class-side `var` slots stay striped ("Owner
-  decisions", item 7).
+  readers). The administrator confirmed the same day that class-side `var` slots stay striped ("The
+  administrator's decisions", item 7).
 - Hook 1's padding of hot class-side state onto a line of its own follows only if the measurement
   shows false sharing. WS-T2.0's probe shows it for writers whose locations share a line — 12 ns
   to 1.4 µs per write instead of 2.4 ns, for neighbouring inline cells and for an object's
@@ -963,7 +963,7 @@ replays from its seed.
   bytecode park (F.3), projections in the attempt's view, the measurements (D.8, D.9) and the
   attempts pane (N). Each half passes, under both executors, the rows it owns (Q.1, R).
 
-### F. Transaction-local grants: the staging (the owner's question) and the mechanism
+### F. Transaction-local grants: the staging (the administrator's question) and the mechanism
 
 **F.1 Why the group cannot pass as staged.** §4.11.5 and §4.16.5 establish a transaction-local
 grant only through the structured transaction-compatible machinery — parallel collections and
@@ -1010,8 +1010,8 @@ closed child transactions, which are stage 6 (M6a). No transaction-local grant c
 **Recommendation: (a).** A row should pass on the product's own path; M6a is where
 transaction-local grants first exist; M5 retires the mechanism's risk all the same, and F.3's
 harness is M6's starting point. (b) moves M6a into M5 and doubles it; (c) claims conformance that
-M6 must re-earn. The owner decides (open question 1); everything else in this record holds under
-each option.
+M6 must re-earn. The administrator decides (open question 1); everything else in this record holds
+under each option.
 
 **F.3 What M5 builds anyway** (WS-A9.3), with a proposed answer to ADR-006's open question 1:
 
@@ -1021,7 +1021,7 @@ each option.
   attempt (§4.16.6's option 2) is not used. Transactions never wait on application events (§16.6),
   so a granting attempt settles in bounded time unless a test holds it at a checkpoint, and
   fairness bounds reacquisition. ADR-006 open question 1: wait, as that record recommended (open
-  question 4 here, the owner's).
+  question 4 here, the administrator's).
 - **Verdicts.** A conflict caused solely by a transaction-local grant gives the external execution
   the verdict `Coordinate(lease)` — never `OwnershipError`, `AccessSuspended` or `BorrowConflict`
   (§4.16.6) —, while an independent reason refuses first: a write through a read-only capability,
@@ -1434,7 +1434,7 @@ to a concurrent writer costs a recomputation, which the cache's contract allows.
 
 **L.1 Interception (§18.1–18.2 as revised on 2026-10-20; hook 3's remainder).** Inside an attempt
 `step_handler_search` ends the in-scope search at the abort boundary (its break at
-`Marker::AbortBoundary`, `unwind.rs`). What happens there is §18.1's rule, which the owner's
+`Marker::AbortBoundary`, `unwind.rs`). What happens there is §18.1's rule, which the administrator's
 decision on open question 9 added to the Foundation (roadmap D33):
 
 - **A `Warning` or `Notification` stays inside unless forwarded.** The search reaches the marker
@@ -1711,10 +1711,10 @@ retried attempt arrives again, and a script binds the *n*-th arrival with
 
 #### Q.1 The rows
 
-Under F's option (a), the owner's choice, 37 rows stayed at stage 5, and the Foundation's revision
-of 2026-10-20 added two (F-34.3-229, F-34.3-230): 39. The conformance packages' tests are WS-D5's,
-the examples WS-C6's; the stream named is the one whose code makes the row pass; an interleaving row
-names its orders, one test method each.
+Under F's option (a), the administrator's choice, 37 rows stayed at stage 5, and the Foundation's
+revision of 2026-10-20 added two (F-34.3-229, F-34.3-230): 39. The conformance packages' tests are
+WS-D5's, the examples WS-C6's; the stream named is the one whose code makes the row pass; an
+interleaving row names its orders, one test method each.
 
 **Conformance-Transactions** (new, 13):
 
@@ -1940,12 +1940,12 @@ slot, the `TxHooks` type, the `transactions` stubs, the signature of `retry_atte
 `sharedAtPut` routed through the mode, behaviour unchanged), `mt-tx` (the registration table,
 `install`), the corpus skeletons with class comments, `corpus/PRIMITIVES.md`, `STAGES[5]` with an
 empty `stage5-plan.toml` and `test_stage_plan.py` pinning `[2, 3, 4, 5]`, `--orec-stripes` and the
-amendments below. The matrix's re-staging, which F's question decided, landed before M5.0 ("Owner
-decisions"). What M5.0 leaves out belongs to the slice that first needs it: the interim `TxHooks`
-bodies and the `InAttempt` mode to WS-T1.1, the recipient's body to WS-X1.1, the bytecode park
-(`Denied::Wait`, `ReExecute`) to WS-A9.3. *Verifies*: `scripts/check.sh` green; both suites with
-unchanged counts; the image rebuilt at layout version 7 and `manytalk inspect` otherwise unchanged;
-the `Plain` benchmark within noise (C.1).
+amendments below. The matrix's re-staging, which F's question decided, landed before M5.0 ("The
+administrator's decisions"). What M5.0 leaves out belongs to the slice that first needs it: the
+interim `TxHooks` bodies and the `InAttempt` mode to WS-T1.1, the recipient's body to WS-X1.1, the
+bytecode park (`Denied::Wait`, `ReExecute`) to WS-A9.3. *Verifies*: `scripts/check.sh` green; both
+suites with unchanged counts; the image rebuilt at layout version 7 and `manytalk inspect` otherwise
+unchanged; the `Plain` benchmark within noise (C.1).
 
 **Round 1** (M5a, E.1) — four streams branching from M5.0, and the harness:
 
@@ -2128,8 +2128,8 @@ CHANGELOG line and the roadmap's progress.
   shared-access cost, with compound updates under `atomic:`.
 - The runtime layout version advances to 7 and images are rebuilt; an image keeps region 0 as its
   only shared region.
-- Under F's option (a), the owner's choice, M5's exit gives twelve rows to M6, whose 38 live rows
-  become 50.
+- Under F's option (a), the administrator's choice, M5's exit gives twelve rows to M6, whose 38 live
+  rows become 50.
 
 ## Evidence
 
@@ -2295,7 +2295,7 @@ takes them over):
 
 ## Open questions (defaults apply)
 
-The owner's:
+The administrator's:
 
 1. **Staging of the transaction-local-grant group** (F): (a) re-stage F-34.3-080 to F-34.3-089,
    F-34.3-091 and R-34.3-01 to stage 6 and build the mechanism in M5 (recommended, the default);
@@ -2329,8 +2329,8 @@ The owner's:
    ending the process, its `origin` being `#nonError` (L.6); under (b) a resumable exception never
    crosses. And `outer` or `pass` of an exception handled below the boundary: refused inside the
    attempt with `TransactionEffectError` (default), or a crossing. *Decided 2026-10-20: a
-   combination of (a) and (b), stated by a revision of §18.1 ("Owner decisions", item 9); the
-   second half's default.*
+   combination of (a) and (b), stated by a revision of §18.1 ("The administrator's decisions", item
+   9); the second half's default.*
 
 Questions with defaults that need no decision unless a stream raises them:
 
@@ -2343,12 +2343,12 @@ Questions with defaults that need no decision unless a stream raises them:
 13. A resumed attempt opens a fresh chunk (B.8), and the undo filter has 64 entries (C.2): both
     stay simple until D.9 measures them.
 
-Corpus choices, marked where they appear and open to the owner's taste without changing the
+Corpus choices, marked where they appear and open to the administrator's taste without changing the
 design: `Transaction` as the receiver and its `isActive` and `afterCommit:` (B.1), `SharedRegion >>
 control` (J.1), `RuntimeDiagnostics attempts` and its fields (N), `TransactionFailure`'s
 accessors (L.6).
 
-## Owner decisions (2026-10-20)
+## The administrator's decisions (2026-10-20)
 
 1. **Staging** (open question 1): option (a). F-34.3-080 to F-34.3-089, F-34.3-091 and R-34.3-01
    are re-staged to stage 6 in `conformance/matrix.toml`, each with a note naming this decision,
@@ -2356,9 +2356,9 @@ accessors (L.6).
    them; stage 6 has 50 live rows. M5 still builds F.3's coordination mechanism and tests it in
    the Rust harness; M6a links the in-image tests.
 2. **The receiver of `atomic:`** (open question 2): `Transaction atomic:`, as B.1 proposes.
-3. **One TM in both executors** (open question 3), after the owner asked how the choice affects
-   machines with few and with many cores. The integrator's answer: the parallel executor runs
-   D's TL2-hybrid under either option — the plan's global mutex was only ever meant for the
+3. **One TM in both executors** (open question 3), after the administrator asked how the choice
+   affects machines with few and with many cores. The integrator's answer: the parallel executor
+   runs D's TL2-hybrid under either option — the plan's global mutex was only ever meant for the
    one-worker reference executor —, so the choice changes no production cost on any machine; it
    decides whether reference mode produces conflicts, retries and extensions under seeded
    preemption, which a mutex there never would. The core-count profile of the TL2-hybrid itself
@@ -2374,14 +2374,15 @@ accessors (L.6).
 7. **The orec layout** (open question 7): the striped table, subject to WS-T2.0's measurement,
    with the inline orec for `var` bindings as the fallback (D.1). The measurement took the
    fallback the same day (Evidence). Asked whether class-side `var` slots, which the fallback does
-   not cover, should take an inline orec too, the owner kept them in the striped table, the
+   not cover, should take an inline orec too, the administrator kept them in the striped table, the
    integrator's recommendation: only test fixtures declare such state.
 8. **Services inside transactions** (open question 8): `afterCommit:`, the `Transcript`
    deferring through it (H.4).
-9. **Exceptions at the abort boundary** (open question 9). The owner proposed a combination of
-   (a) and (b): handlers for a `Warning` inside and outside the transaction both have a meaning,
-   and the outer one fires only for a warning that an inner handler sends on. The owner approved
-   the integrator's assessment and the revision of the Foundation that states it (roadmap D33).
+9. **Exceptions at the abort boundary** (open question 9). The administrator proposed a combination
+   of (a) and (b): handlers for a `Warning` inside and outside the transaction both have a meaning,
+   and the outer one fires only for a warning that an inner handler sends on. The administrator
+   approved the integrator's assessment and the revision of the Foundation that states it (roadmap
+   D33).
    - §18.1 now says that a `Warning` or `Notification` that no handler within the transaction
      accepts does not cross: its default action runs at the signal point within the
      transaction. A handler within the transaction may forward the exception it handles with
@@ -2398,7 +2399,7 @@ accessors (L.6).
 
 An independent review of the first draft (commit eb0d2a7) found two blocking, ten major and twelve
 minor issues; the integrator confirmed both blocking ones. Each is listed with the change made.
-Nothing in this record is decided by the owner; every open question above stays open.
+Nothing in this record is decided by the administrator; every open question above stays open.
 
 **Blocking**
 
@@ -2455,8 +2456,8 @@ Nothing in this record is decided by the owner; every open question above stays 
    owner's probes of a node under a live lease, are added.
 10. *Non-`Error` exceptions at the boundary are a language decision.* L.1's default is now §18.2's
     literal reading — every exception unhandled in scope crosses —, the first draft's rule its
-    alternative, and the choice is the owner's (open question 9). L.1, H.4 and the gate land in one
-    slice, WS-T1.3 (R).
+    alternative, and the choice is the administrator's (open question 9). L.1, H.4 and the gate land
+    in one slice, WS-T1.3 (R).
 11. *Schedule.* WS-T2.0's stripe measurement runs before M5.0, so its fallback can still shape
     `global_binding` (A, D.1, R); TL2 inside attempts is T1.2, paired with T2.1 in round 1, which
     owns F-34.3-090 and F-34.3-198; the critical path M5.0 → T2.1 → T1.2 → T1.3 is stated; E's
@@ -4001,8 +4002,8 @@ The slice ran in two phases: the code beside round 2's other streams (phase 1, a
    logs are reused across transactions. The rule is evaluated on cells with ages drawn in blocks,
    so that the clock is measured alone. Stripes, a per-attempt id draw and a 1 M-location mix were
    added.
-2. Quiet means total CPU usage under 5 %, the owner's definition, given during phase 2. The first
-   three `commit_clock` runs were bracketed by the load average and `ps` instead. macOS's
+2. Quiet means total CPU usage under 5 %, the administrator's definition, given during phase 2. The
+   first three `commit_clock` runs were bracketed by the load average and `ps` instead. macOS's
    `mediaanalysisd` held about 3.3 cores from 12:50 to 13:18, and the sections it overlapped were
    repeated. Two measurements stayed marked through four runs each and are reported as marked:
    the image-level detection loops and thin LTO's transactional costs. Their runs agree with each
@@ -4065,7 +4066,7 @@ M5's exit (Q.6) is met:
   stripes for the rest (D.1), one `GVC` ticked by writing commits (D.8), and §34.4's costs of
   transactions (D.9), which M7's baseline takes over.
 
-The owner's questions at the close; defaults apply until they are decided:
+The administrator's questions at the close; defaults apply until they are decided:
 
 1. **This record's acceptance**: as built, with the departures in its implementation notes and
    the amendments made at the merges (default), as for ADR-017 and ADR-018. *Decided 2026-10-21:
@@ -4076,10 +4077,10 @@ The owner's questions at the close; defaults apply until they are decided:
    is those accessors. *Decided 2026-10-21: the default; M7 measures both (D34).* *Measured by
    slice WS-P1.2 (2026-10-27; ADR-021 E.4 c): `#[inline]` recovers 109 % of thin LTO's gain on
    the shared-read rows — adopted; thin LTO not (Evidence, "Inlining").*
-3. **The reference executor's clear of a moot wake** (ADR-011 "Fix notes (WS-K4, M5)", owner
-   question 1). Leave `wake_pending` set for a wake from the blocking-service pool, as parallel mode
-   does (recommended; a small slice), or keep the clear (the default until decided). *Decided
-   2026-10-21: the recommendation, built as fix slice WS-K5 before M6 (D34).*
+3. **The reference executor's clear of a moot wake** (ADR-011 "Fix notes (WS-K4, M5)",
+   question 1 for the administrator). Leave `wake_pending` set for a wake from the blocking-service
+   pool, as parallel mode does (recommended; a small slice), or keep the clear (the default until
+   decided). *Decided 2026-10-21: the recommendation, built as fix slice WS-K5 before M6 (D34).*
 4. **The five ambiguities WS-D5's round 2 left open** for M6 and M7 (docs/conformance.md, stage 5's
    "Rows ambiguous or only partly testable as written"): M6 and M7 take them up (D34).
 
@@ -4094,7 +4095,7 @@ Follow-ups recorded in the notes, none needed for stage 5:
 
 ## Amendment (ADR-020: closed children over the attempt record, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record:
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record:
 
 - **B.3**: the record's new fields (ADR-020 A.2). **B.5** step 1 is built (C.6). **B.6**'s triggers
   gain the doom (E.3), and its retry performs the root's `wait` (A.2). **B.6 and B.7**: a rollback
@@ -4173,7 +4174,7 @@ the boundary applies at the innermost open abort boundary, an `atomicNested:` la
 
 ## Amendment (ADR-021: D.9 in the baseline, K.1 as the `WriteOnce` facility, K.2, inlining, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: D.9's measurements are taken over by the §34.4 baseline
 (ADR-021 E.1: `tx_costs`, `tm_costs` and `commit_clock` rerun as M5's part beside `family_costs`,
 `sched_costs` and `gc_costs`, under E.2's method; D34); K.1's rules for `once` bindings are realised
@@ -4216,10 +4217,10 @@ the release profile, written out in `Cargo.toml`, keeps `lto = false` (Evidence,
 ## Amendment (ADR-022: `AttemptKind`, two more modes, `L0Class`, N.2's checkpoints, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: `Attempt` gains `kind: AttemptKind { Transaction,
-Level0 }`; the `Mode` trait gains two implementations; `TxClass` is unchanged, with `L0Class::of`
-beside it; no Level 0 attempt exists inside a transaction (C.9); the checkpoints of P gain N.2's
-seven.
+the administrator on 2026-10-29, D40) amends this record: `Attempt` gains `kind: AttemptKind {
+Transaction, Level0 }`; the `Mode` trait gains two implementations; `TxClass` is unchanged, with
+`L0Class::of` beside it; no Level 0 attempt exists inside a transaction (C.9); the checkpoints of P
+gain N.2's seven.
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* `AttemptKind` (every
 constructor `Transaction`); `transactions::Level0` and `transactions::Speculative`, skeletons with
@@ -4229,11 +4230,11 @@ constructor `Transaction`); `transactions::Level0` and `transactions::Speculativ
 
 ## Amendment (ADR-023: weak slots in attempts, the policy's attempt rule, 2026-10-30)
 
-ADR-023 (weak references in M8, Proposed; the owner's decisions D47), built for weak slots by slice
-WS-W2.1, amends C.2 and adds a rule to M's roots. **A weak slot is an owned slot** for C.2: written
-inside an attempt into an object older than the attempt, it is undo-logged as any owned slot, the
-log — a root — holding the old referent, so an abort or a retry restores it; written into the
-attempt's own allocation it is written in place; a weak object of region 0 or a shared region is
+ADR-023 (weak references in M8, Proposed; the administrator's decisions D47), built for weak slots
+by slice WS-W2.1, amends C.2 and adds a rule to M's roots. **A weak slot is an owned slot** for C.2:
+written inside an attempt into an object older than the attempt, it is undo-logged as any owned
+slot, the log — a root — holding the old referent, so an abort or a retry restores it; written into
+the attempt's own allocation it is written in place; a weak object of region 0 or a shared region is
 read and written through the mode as every shared location is, and is never cleared (ADR-023 C.2).
 **The policy's attempt rule** (C.3 a): owner-only reads are not validated, so a clear between two
 reads of one weak slot within an attempt would show it a state no serialization explains (§16.3);
@@ -4250,16 +4251,16 @@ transaction has no attempt and its regions are private again: the next attempt r
 ## Amendment (ADR-028: `Level0Chain`, a fifth mode, the release, R.2's checkpoints, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: `AttemptKind` gains `Level0Chain`,
-the record of a process's chain of segments under `--level0=broad`, held in `Process.attempt` with
-`txn` `None` (ADR-028 B.2); the `Mode` trait gains a fifth implementation, the `Level0Chain` mode,
-and the constant `CHAIN` (B.5); C.3's "the running frame is the attempt's own" does not hold for a
-chain, whose issuing frame is older, so a store into a materialised frame's temporary stays a
-barrier (C.1); J.7's owner-only shortcut for the record's own allocations applies in a chain to the
-innermost layer's label only (C.2); `mt-authority::tm` gains `Tx::release_level0` beside
-`commit_with` (D.3: no tick, always validating the reads made after the chain's first buffered
-write, ordinary versions); the undo log and the layers serve a nontransactional chain, one layer per
-segment; the checkpoints of P gain R.2's three. `TxClass` is unchanged.
+recommended by the administrator on 2026-11-08, D74) amends this record: `AttemptKind` gains
+`Level0Chain`, the record of a process's chain of segments under `--level0=broad`, held in
+`Process.attempt` with `txn` `None` (ADR-028 B.2); the `Mode` trait gains a fifth implementation,
+the `Level0Chain` mode, and the constant `CHAIN` (B.5); C.3's "the running frame is the attempt's
+own" does not hold for a chain, whose issuing frame is older, so a store into a materialised frame's
+temporary stays a barrier (C.1); J.7's owner-only shortcut for the record's own allocations applies
+in a chain to the innermost layer's label only (C.2); `mt-authority::tm` gains `Tx::release_level0`
+beside `commit_with` (D.3: no tick, always validating the reads made after the chain's first
+buffered write, ordinary versions); the undo log and the layers serve a nontransactional chain, one
+layer per segment; the checkpoints of P gain R.2's three. `TxClass` is unchanged.
 
 *Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):*
 `AttemptKind::Level0Chain`, of which no record is made; `Mode::CHAIN`, false on `Plain`,

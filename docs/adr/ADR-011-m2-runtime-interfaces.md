@@ -1,9 +1,9 @@
 # ADR-011: M2 runtime interfaces — reference executor, wait protocol, facilities, shared storage, boundary validation, failure publication, ledger
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended").
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended").
 Written as the design round of milestone M2 (2026-10-17), implemented by its streams (see the
-implementation notes) and closed with M2 on 2026-10-18 (see "Owner decisions at M2's close")
-Date: 2026-10-17
+implementation notes) and closed with M2 on 2026-10-18 (see "The administrator's decisions at M2's
+close") Date: 2026-10-17
 Spec: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage protocol),
 §4.17–4.20 (transfer units, endpoints, claim, abandonment), §5.3 (physical workers), §6.1–6.2
 (creation is a semantic boundary, inheritance), §6.8 (closures and execution boundaries), §6.9
@@ -1179,8 +1179,8 @@ Adjustments to A.2 these numbers imply (applied above where they change a senten
   copy, not the handshake; 15 workers idle during 65 ms);
 - **batch stealing** (half the victim's queue) and **bulk spawn** into the stealers' deques or the
   injector before promising scaling for ~1 µs futures; the M2 exit criterion states the task
-  granularity (≥ 10 µs, or ≥ 1 µs with batch stealing; restated at M2's close, see "Owner
-  decisions at M2's close");
+  granularity (≥ 10 µs, or ≥ 1 µs with batch stealing; restated at M2's close, see "The
+  administrator's decisions at M2's close");
 - the A.2 step list stays; step 3 becomes `WorkerHeap { Arc<Heap>, slot, state, tlab }` replacing
   `&mut Heap`/`Allocator<'h>`, and step 6 adopts the per-slot state protocol.
 
@@ -2620,7 +2620,7 @@ What bounds those is the cost of a future itself — about 3.9 µs of overhead p
 worker, unchanged by this work — and the extra CPU time the same work takes on 15 workers, not
 the scheduler. The figures are in Evidence ("M2 exit measurements"). Reaching the spike's
 12–14× for 10 µs bodies would need a future that costs well under a microsecond, which is
-interpreter and primitive work beyond M2's exit (owner question).
+interpreter and primitive work beyond M2's exit (a question for the administrator).
 
 **`Task priority:` (C.4 `taskPriority`, `taskSetPriority`; §6.2, §6.6, §8.11.6).**
 
@@ -2668,12 +2668,12 @@ interpreter and primitive work beyond M2's exit (owner question).
   configuration is rejected, never silently accepted).
 - `RuntimeDiagnostics processes` reports each process's pool as a seventh element.
 - *How the secondary pool gets its workers* is a decision the record left open. It is made as
-  the smallest one the specification allows, and is an owner question: `--secondary-pool N`
-  starts N worker threads of its own beside the default pool's N (ADR-003: "one default pool of
-  cores − 1 workers plus a flag-configured second pool"). They have their own deques and their
-  own injection queue, so eligibility is structural: a default worker never holds a secondary
-  process, and helping is pool-checked. The reference executor's one worker serves every pool;
-  a single physical worker is eligible for both, which keeps the pool's service promise.
+  the smallest one the specification allows, and is a question for the administrator:
+  `--secondary-pool N` starts N worker threads of its own beside the default pool's N (ADR-003: "one
+  default pool of cores − 1 workers plus a flag-configured second pool"). They have their own deques
+  and their own injection queue, so eligibility is structural: a default worker never holds a
+  secondary process, and helping is pool-checked. The reference executor's one worker serves every
+  pool; a single physical worker is eligible for both, which keeps the pool's service promise.
 - A `Pool` class with a creation protocol still waits for M4's task scopes.
 
 **Parallel safety of the code paths that change runtime tables.**
@@ -2731,9 +2731,10 @@ reference,parallel --require-soak 1000` 87 of 87 rows, `stage2_plan --check` and
 change; both browser checks pass on a private server (the second tab answered in 7 ms while the
 first evaluated for 3.5 s).
 
-## Owner decisions at M2's close (2026-10-18)
+## The administrator's decisions at M2's close (2026-10-18)
 
-The owner accepted the integrator's recommendations on the five questions of the M2 exit notes.
+The administrator accepted the integrator's recommendations on the five questions of the M2 exit
+notes.
 
 1. **The exit criterion for futures** is met as restated: futures scale on 16 cores for bodies of
    100 µs and more (10.3× and 12.0× on 15 workers) and for 10 µs bodies created by several
@@ -2836,7 +2837,7 @@ clock that measures a sleep is the host's choice, not the program's.
   services are pending. It would still end `run`'s sleeps at once when nothing is pending. It
   would also keep nothing deterministic for `serve`, whose service completions are not.
 
-No flag selects the clock (owner question 2).
+No flag selects the clock (question 2 for the administrator).
 
 ### Fix
 
@@ -2868,8 +2869,8 @@ No flag selects the clock (owner question 2).
 - **Deadlock reports.** A deadlock is reported only once no timer is pending, as before. A timer
   outlives a sleep that ended otherwise (a cancellation delivered at its park). Under `run`, as
   under `--parallel` before, a deadlock beside a sleep cancelled with 3 s left is therefore
-  reported 3 s later (measured; owner question 1). The virtual clock jumps over such a timer at
-  once.
+  reported 3 s later (measured; question 1 for the administrator). The virtual clock jumps over such
+  a timer at once.
 - **A clean stop of `serve`.** A task that an evaluation left sleeping no longer finishes at once
   after the stop: it is abandoned when the grace period (5 s) ends.
 
@@ -2902,7 +2903,7 @@ wrote `slept 203` after 0.22 s, the sleeping evaluation answered `206` after 0.2
 run` measured 1006 ms for a 1000 ms sleep (1000 ms with `--parallel`). No browser check was
 needed: the page is unchanged.
 
-### Owner questions
+### Questions for the administrator
 
 1. **Cancelled sleeps.** Should a sleep that ends otherwise (a cancellation at its park) drop its
    timer, so that a deadlock beside it is reported at once on every clock? This needs a
@@ -2913,7 +2914,7 @@ needed: the page is unchanged.
 *Decided at ADR-018's acceptance review (2026-10-19; roadmap D18):* a cancelled sleep will drop
 its timer in a later small fix; `manytalk run` gets no virtual-clock flag.
 
-### Note (2026-11-04; ADR-026 B.4, the owner's decision D62; slice WS-N3.2): sleeps on Windows
+### Note (2026-11-04; ADR-026 B.4, the administrator's decision D62; slice WS-N3.2): sleeps on Windows
 
 Windows ends the standard library's `park_timeout` and `Condvar::wait_timeout` on its 15.6 ms
 tick, so a sleep on the monotonic clock ended up to a tick late there: the parallel executor's idle
@@ -2954,9 +2955,9 @@ wait yield the same way.
 
 ## Amendment (2026-10-19): observing a cancelled producer
 
-Status: Accepted as built (owner approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved"), its implementation notes part of
-the record. Built as the integrator's slice A11 after the owner's review of cancellation
-contagion (2026-10-19) and the Foundation revision drafted with it, which the owner approved
+Status: Accepted as built (the administrator's approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved"), its implementation notes part of
+the record. Built as the integrator's slice A11 after the administrator's review of cancellation
+contagion (2026-10-19) and the Foundation revision drafted with it, which the administrator approved
 (2026-10-19: "Foundation amendments approved"; §4.19.3, §8.8, §9.3, §9.8.1; §34.3 F-34.3-213 and
 F-34.3-214).
 
@@ -3066,8 +3067,8 @@ park: 80 MB live copied in 65 ms under 16 workers, the stop itself 4.9 µs):
 
 ## Amendment (ADR-019: transactions over M2's machinery, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-amends this record:
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) amends this record:
 
 - **A.1 and B.2**: a hold at a checkpoint that follows an effect — the six `#atomic…` checkpoints
   of a transaction's boundary — resumes the frame that arrived (`frame_checkpoint`) instead of
@@ -3186,7 +3187,7 @@ serving listener never does.
   its swap of the flag. That would be a lost wake, not a report: the process would wait on a
   completed operation. A scratch probe ran 3 000 000 such races at load 74, 283 791 of them
   completing before the park, and lost none, since the window is two adjacent instructions of the
-  park. It is left as it is (owner question 1).
+  park. It is left as it is (question 1 for the administrator).
 
 ### Tests
 
@@ -3218,7 +3219,7 @@ then stayed alive for 5 minutes, answering a request every 10 s, with nothing on
 The tenth then passed the single check, `--two-tabs`, `--regions` and `--attempts`, every `ok`
 true and no browser problems, and was still serving afterwards.
 
-### Owner questions
+### Questions for the administrator
 
 1. **The reference executor's clear of a moot wake.** Should a wake from a thread that is not the
    executor's (a service completion) leave `wake_pending` for the next park, as the parallel
@@ -3235,21 +3236,21 @@ in the fault-injection build under each; in release, `-p mt-sched` 41 tests, `-p
 executor` 35 and `-p manytalk --test serve` 11 in each of three runs; the web suites (`Web-` and
 `ToolSessionTest`, 119 tests) over 20 seeds under each executor, and the stage-5 soak selection
 (302 tests, 297 passing and 5 skipped) over 20 parallel seeds, without a failed seed; the stage-4
-gate's 188 rows and stage 5's 39 passing in a dry run, no row changed. Owner question 1 is put to
-the owner at this merge. The owner's own server (port 8790) runs a binary built before the fix:
-it is exposed only while an evaluation it ran has left work parked for good, and a restart on a
-binary built from this merge closes the gap.
+gate's 188 rows and stage 5's 39 passing in a dry run, no row changed. Question 1 for the
+administrator is put to the administrator at this merge. The administrator's own server (port 8790)
+runs a binary built before the fix: it is exposed only while an evaluation it ran has left work
+parked for good, and a restart on a binary built from this merge closes the gap.
 
 ## Fix notes (WS-K5, M5): a completion's wake keeps its flag in reference mode (2026-10-21)
 
 WS-K4 left a theoretical lost wake in place ("Fix notes (WS-K4, M5)", "Not changed", third
-bullet), and the owner decided to close it (its owner question 1; roadmap D34). In reference mode
-`Scheduler::wake` cleared `wake_pending` when its transition from `Waiting` failed and the slot was
-not `Running`. That is safe for the reference worker's own wakes, since that worker alone parks.
-A completion's wake from the blocking-service pool (§27.1) is not the worker's. Arriving while
-its process ran, between the registration and the park, it failed its transition on `Running`;
-reading the slot after the park's `set_state(Waiting)`, it cleared the flag, and when the clear
-came before the park's swap of the flag, the park found no wake remembered. The process then
+bullet), and the administrator decided to close it (its question 1 for the administrator; roadmap
+D34). In reference mode `Scheduler::wake` cleared `wake_pending` when its transition from `Waiting`
+failed and the slot was not `Running`. That is safe for the reference worker's own wakes, since that
+worker alone parks. A completion's wake from the blocking-service pool (§27.1) is not the worker's.
+Arriving while its process ran, between the registration and the park, it failed its transition on
+`Running`; reading the slot after the park's `set_state(Waiting)`, it cleared the flag, and when the
+clear came before the park's swap of the flag, the park found no wake remembered. The process then
 waited for ever on a completed operation: a hang, not a deadlock report, since a process waiting
 on a service operation counts as progress (A.1). The same clear, delayed by a pool thread
 descheduled after it had read the slot `Runnable`, could also erase a wake remembered later for
@@ -3315,7 +3316,7 @@ the timings and the results file's name, equal the base build's, and so do the i
 packages' 53 tests over reference seeds 1..300. The fixed build boots an image byte for byte equal
 to the base build's.
 
-### Owner question
+### Question for the administrator
 
 1. **Early completions of synchronous operations.** `netListen`, `netLocalPort`, `netShutdown`
    and `netClose` run synchronously through the same pool (`SyncNet`), whose waker calls
@@ -3336,8 +3337,8 @@ web suites' 119 over 20 parallel seeds, without a failure.
 
 ## Fix notes (WS-K6, M5): synchronous service operations bypass the completion waker (2026-10-21)
 
-WS-K5's audit found a slow leak, and the owner decided that synchronous operations bypass the
-waker (its owner question 1, 2026-10-21). A session's one blocking-service pool
+WS-K5's audit found a slow leak, and the administrator decided that synchronous operations bypass
+the waker (its question 1 for the administrator, 2026-10-21). A session's one blocking-service pool
 (`manytalk::host::NetPool`, §27.1) called its completion waker, `Scheduler::service_completed`,
 for every operation it completed. The synchronous externals of B.3 run through `mt_net::SyncNet`,
 whose `run` submits and then blocks the calling worker on the completion queue. No process
@@ -3426,7 +3427,7 @@ reference seeds 1..300 and the web suites' 119 over 20 parallel seeds, without a
 
 ## Amendment (ADR-020: closed children's checkpoints and waits, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: A.1's runtime-internal checkpoints gain ADR-020 P's eight
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record: A.1's runtime-internal checkpoints gain ADR-020 P's eight
 (`nestedEntered`, `nestedMerged`, `nestedRolledBack`, `childCompleted`, `childEstablished`,
 `childInvalidated`, `childPromoted`, `familyDoomed`); B.1's wait reasons gain `Turn`, which a
 candidate's access also waits on (J.3); F.3's non-resumable kind `Boundary` covers a layer's
@@ -3438,7 +3439,7 @@ reconstruction; the reference executor's seeded decisions order members as any p
 
 ## Amendment (ADR-021: the structured-op lock, the snapshot primitives, the collection baseline, E.3, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: the **structured-op lock** of the implementation notes ("a
 change made of several primitives, such as a class definition: the structured-op lock of the
 editing tools (M7) groups those") is the `PackageManager` actor's turn (ADR-021 C.1) — one writer,
@@ -3451,10 +3452,10 @@ primitives `behaviorMethodDictionary` and `behaviorSubclasses` take the publishe
 reference once, before their first allocation, and read only it, with a parallel test (A11.1,
 L.12); and **E.3 is unchanged in its rule** — the objects it admits into class-side bindings gain
 those the declaration path allocates into region 0 for a run-time class's forms (C.8, alternative
-(a′); the owner's decision D37, question 16); under alternative (a) the rule itself would have been
-amended to let the manager's turn run `initialize` with the boot process's allocation privilege,
-which the owner did not choose, so a hand-written class-side `initialize` of a run-time class
-stays under E.3 exactly as today.
+(a′); the administrator's decision D37, question 16); under alternative (a) the rule itself would
+have been amended to let the manager's turn run `initialize` with the boot process's allocation
+privilege, which the administrator did not choose, so a hand-written class-side `initialize` of a
+run-time class stays under E.3 exactly as today.
 
 *Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* nothing of the
 runtime's rules changed; the placeholders of C.3 (`classDefine`, `classSeal`, `classBind`,
@@ -3514,7 +3515,7 @@ a run-time class's class-side `initialize` that stores a fresh identity object i
 ## Amendment (ADR-022: helper entries, the slot protocol, `run_for`'s dispatch, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: a Level 0 attempt is a schedulable entry
+the administrator on 2026-10-29, D40) amends this record: a Level 0 attempt is a schedulable entry
 (`SlotKind::Helper(Level0Ref)`, a token with ids beside the drivers'), offered to the issuing
 worker's deque and taken by a thief or by the continuation itself (helping as a `prefer`-like claim,
 H.1); its slot protocol is a new hand-over primitive with a model check (H10, K.3);
@@ -3548,21 +3549,21 @@ owner's name.
 
 ## Amendment (ADR-023: the world's weak tables under the runtime policy, 2026-10-30)
 
-ADR-023 (weak references in M8, Proposed; the owner's decisions D47) gives the collector a weak
-policy by the weak object's own H1 tag (B.2), built by slice WS-W2.1 at runtime layout version 10.
-The world's two weak tables of WS-F3.6 — `World::non_resumable` and `boundary_non_resumable`,
-runtime-protected objects of the weak format allocated outside every attempt — carry tag 0 and get
-the **runtime's treatment**, allocation-weak: every entry nothing else reaches is cleared, exactly
-what the format did before the policy, so a reconstructed exception still lasts as long as the
-exception does and a long run keeps only the reachable ones. Nothing about the tables changed; the
-hooks that answer the policy (`mt_authority::TagReissue`, `SessionWeakPolicy`) are installed by the
-session as it is wired, beside the tag census, and a collection's leader asks them once the roots —
-among them every process, which reports itself when it is inside a transaction attempt — are
-traced (ADR-023's notes of slice W2.1).
+ADR-023 (weak references in M8, Proposed; the administrator's decisions D47) gives the collector a
+weak policy by the weak object's own H1 tag (B.2), built by slice WS-W2.1 at runtime layout
+version 10. The world's two weak tables of WS-F3.6 — `World::non_resumable` and
+`boundary_non_resumable`, runtime-protected objects of the weak format allocated outside every
+attempt — carry tag 0 and get the **runtime's treatment**, allocation-weak: every entry nothing else
+reaches is cleared, exactly what the format did before the policy, so a reconstructed exception
+still lasts as long as the exception does and a long run keeps only the reachable ones. Nothing
+about the tables changed; the hooks that answer the policy (`mt_authority::TagReissue`,
+`SessionWeakPolicy`) are installed by the session as it is wired, beside the tag census, and a
+collection's leader asks them once the roots — among them every process, which reports itself when
+it is inside a transaction attempt — are traced (ADR-023's notes of slice W2.1).
 
 ## Fix notes (WS-K11, M8): an endpoint record its producer kept outlived its recipient (2026-11-01)
 
-The release gate of 0.2.0 found it on the owner's x86_64 machine at 63 workers; ADR-024's
+The release gate of 0.2.0 found it on the administrator's x86_64 machine at 63 workers; ADR-024's
 "Implementation notes of slice K11" have the finding and every run. C.1's rule for endpoint
 records — the record lives until the endpoint is terminal *and* its producer has settled, and the
 side that makes both true frees it (§4.20.4) — was kept by every side but the producer, in one
@@ -3635,15 +3636,15 @@ second, each with the recipient's termination between the producer's step and it
 
 *Follow-up (ADR-028 M row 3f, 2026-11-08):* the rows these notes left for the integrator are slice
 WS-K12's (ADR-028 O.4): the sweep reading the producer's child record inside the endpoint slab's
-lock, against ADR-018 D.1's order, by the owner's decision D73 (item 1); a transfer-mode child
-refused by fault injection leaving its endpoint `Pending`, and the documents naming the window
+lock, against ADR-018 D.1's order, by the administrator's decision D73 (item 1); a transfer-mode
+child refused by fault injection leaving its endpoint `Pending`, and the documents naming the window
 (items 4 and 5). The amendment below records them.
 
 ## Amendment (ADR-028: the chain's checkpoints, the step budget, the sweep's order, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: the reference executor's seeded
-decisions include the arrivals at its three runtime-internal checkpoints of R.2 —
+recommended by the administrator on 2026-11-08, D74) amends this record: the reference executor's
+seeded decisions include the arrivals at its three runtime-internal checkpoints of R.2 —
 `#level0Validated`, `#level0Published`, `#level0Recovered`, each before or after an effect,
 recorded and never rolled back (A.1 rule 5) —, through which seeds and scripts interleave a writer
 with a chain (ADR-028 K.2, K.4); `run --eval`'s step budget (`STEP_BUDGET`) counts the doit
@@ -3692,8 +3693,8 @@ trace with the flag off among them, is the one ring's, pass for pass.
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
   alternative — the host delivering transcript text to browser sessions directly — was rejected
-  because it moves tool logic into Rust (ADR-008 "Rust serves bytes only"). The owner may prefer
-  to pull the Transcript actor forward into M2's tail instead. (Implemented as the interim by
+  because it moves tool logic into Rust (ADR-008 "Rust serves bytes only"). The administrator may
+  prefer to pull the Transcript actor forward into M2's tail instead. (Implemented as the interim by
   WS-E: the event follows the evaluation's reply instead of preceding it as the M1 listener did.)
   *Assigned to M3 (acceptance review, 2026-10-18):* the Transcript actor of ADR-014 replaces it.
 - ~~**Settled children keep their scheduler slots** (WS-E's implementation notes): a long-running
@@ -3703,10 +3704,10 @@ trace with the flag off among them, is the one ring's, pass for pass.
 - **Pools in M2**: one default pool plus a flag-configured second pool is the minimum that lets
   `Task execute:on:` exist; a `Pool` class with creation protocol is deferred to M4's task scopes.
   M2's exit implements it with `--secondary-pool N` starting N workers of its own beside the
-  default pool's (notes "M2 exit"). ~~Owner question: should the secondary pool's workers
-  instead be carved out of the default pool's cores − 1, so that the two pools never
-  oversubscribe the cores?~~ Decided at M2's close: workers of their own ("Owner decisions at
-  M2's close", item 2).
+  default pool's (notes "M2 exit"). ~~Question for the administrator: should the secondary pool's
+  workers instead be carved out of the default pool's cores − 1, so that the two pools never
+  oversubscribe the cores?~~ Decided at M2's close: workers of their own ("The administrator's
+  decisions at M2's close", item 2).
 - **`SharedDictionary` single-writer discipline** is convention, not enforcement; an
   owner-bound write path (`SharedStorageControl` as the only writer) would enforce it at the cost
   of making the control a non-bearer argument of every `at:put:`. *Assigned to M3 (acceptance
@@ -3727,12 +3728,12 @@ trace with the flag off among them, is the one ring's, pass for pass.
   *Assigned to M10.* Until then the virtual clock, which waits for every pending service
   operation, is the clock of `manytalk test` only; `manytalk run` and `manytalk serve` sleep on
   the monotonic clock ("Fix notes (WS-K3, M4)").
-- ~~**Short futures from one producer** (M2 exit; owner question).~~ Decided at M2's close: the
-  criterion is met as restated and cheaper futures move to M4 ("Owner decisions at M2's close",
-  item 1); the levers below are M4's starting points. The scheduler no longer limits
-  them; the cost of a future does: about 3.9 µs of overhead on one worker and about 5 µs of the
-  producer's own time per future on 15 workers. The levers, with their share of the samples on
-  15 workers: the work of creation itself (`childCreate`'s capture and boundary work, 13 %),
-  parallel copying by the parked workers (the collection, 7 %), the ledger's child shards (3 %;
+- ~~**Short futures from one producer** (M2 exit; a question for the administrator).~~ Decided at
+  M2's close: the criterion is met as restated and cheaper futures move to M4 ("The administrator's
+  decisions at M2's close", item 1); the levers below are M4's starting points. The scheduler no
+  longer limits them; the cost of a future does: about 3.9 µs of overhead on one worker and about 5
+  µs of the producer's own time per future on 15 workers. The levers, with their share of the
+  samples on 15 workers: the work of creation itself (`childCreate`'s capture and boundary work, 13
+  %), parallel copying by the parked workers (the collection, 7 %), the ledger's child shards (3 %;
   more shards or a per-worker reservation) and the authority tables' lock taken by every
   child's region (2 %).

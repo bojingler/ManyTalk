@@ -1,6 +1,6 @@
 # ADR-008: Web protocol and security model
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
 Date: 2026-10-17
 Spec: §28.1 (logical reflection), §28.3 (code modification is a synchronisation boundary),
 §28.6.1 (edit classification), §31 (diagnostics are not lifecycle APIs), §30 (external effects)
@@ -60,8 +60,8 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   the server binds the loopback address only, and no command, option or primitive can make it
   bind another (accepted 2026-10-18). The `allow_remote` switch the first draft described
   survived only as an internal parameter of `mt-net`'s listen operation that no caller passed;
-  it was removed on 2026-10-18 at the owner's request, so `mt-net` refuses every address other
-  than loopback unconditionally (SECURITY.md); remote use returns with the TLS question below.
+  it was removed on 2026-10-18 at the administrator's request, so `mt-net` refuses every address
+  other than loopback unconditionally (SECURITY.md); remote use returns with the TLS question below.
   (Amended 2026-10-17: the original text carried the token in the URL fragment, which the server
   never sees; moving it to the query lets the server gate the page as well.)
   *Amendment (D42, slice WS-E9.0, 2026-10-29):* besides the token, every tool session has an
@@ -84,7 +84,7 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   `lifecycle.*` (processes, actors, regions as the logical lifecycle APIs expose them) versus
   `diag.*` (workers, attempts, grants, ledger, actors and wait chains — labelled diagnostics in
   the UI); `server.*` (since M3: `server.stop`) controls the server itself.
-  *Amendment (slice WS-E9.2, 2026-10-30; ADR-022 J row 9, the owner's decision D43):* the
+  *Amendment (slice WS-E9.2, 2026-10-30; ADR-022 J row 9, the administrator's decision D43):* the
   namespaces gain the names D37 cut from 0.1 — `diag.workers` (the executor's workers by pool,
   counts only: busy, running a speculative attempt, polling, asleep), `lifecycle.actors` (the actors
   the session holds a handle for as their holders see them, each one row with its current turn's
@@ -108,7 +108,8 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   through the listener actor, which hands that session the cancel —, the evaluation's reply then
   the new error tag `evaluationCancelled`. `eval.evaluate` takes an optional `purpose`, which the
   session hands back with an `eval.completed`. The workspace answers no input while an evaluation
-  of its session runs (the busy cursor; no Cancel there, the owner's change to the proposal).
+  of its session runs (the busy cursor; no Cancel there, the administrator's change to the
+  proposal).
 - **Assets.** Vanilla HTML, CSS and ES modules; custom elements `<mt-transcript>`,
   `<mt-workspace>`, `<mt-browser>`, `<mt-inspector>`, `<mt-processes>`, `<mt-debugger>`. No
   build step and no external CDN; a strict `Content-Security-Policy` (`default-src 'self';
@@ -196,7 +197,7 @@ What landed with `manytalk serve` (work stream E2), and the interim it records:
 
 ## Implementation notes (view-only browser, 2026-10-17)
 
-The read half of `<mt-browser>` landed after M1 closed (work stream E3), with the owner's
+The read half of `<mt-browser>` landed after M1 closed (work stream E3), with the administrator's
 decision of 2026-10-17 to build it in the corpus over logical reflection (§28.1) rather than as
 a stand-alone file viewer:
 
@@ -280,7 +281,7 @@ M2; where the code departs from H.5, the departure and its reason:
   scheduler: releasing a child's slot after settlement, since the handle carries the outcome).
   *Since M2's close (2026-10-18):* the scheduler forgets a settled child (ADR-011 A.2), so served
   requests no longer accumulate, and every row also carries the process's pool (`pool`, §6.6;
-  `default`, or `secondary` under `--secondary-pool N`), at the owner's request.
+  `default`, or `secondary` under `--secondary-pool N`), at the administrator's request.
 - **Verification.** `HttpServerTest` (16 tests: routing, whole connections, the
   `ConnectionTask` over a `MemorySocket`, a real `Task` spawned for a handle no socket answers
   to, the device's take protocol, the fan-out records), `ToolSessionTest` (the fan-out driven
@@ -433,15 +434,15 @@ decisions the stream had to make:
   (`regions.complete` false) and watches a plain scope instead. Every mode now waits for the tool
   elements to be defined after connecting: with a sixth module the page connected before its last
   modules ran often enough to fail `--actor-cycle`'s first click.
-- **Sleeps under `serve` (an observation for the owner).** `manytalk serve` runs the reference
-  executor, whose `clockSleepMillis` ends on a virtual clock that advances only while no service
-  operation is pending; a served image nearly always has one (the listener's accept, every
+- **Sleeps under `serve` (an observation for the administrator).** `manytalk serve` runs the
+  reference executor, whose `clockSleepMillis` ends on a virtual clock that advances only while no
+  service operation is pending; a served image nearly always has one (the listener's accept, every
   connection's read poll), so `SystemClock sleepMillis:` evaluated from the workspace, or in a
   child it forks, can wait until the server stops — three scope children parked on `sleep` for
   minutes while the check was built. The tests and the check hold on the monotonic clock instead.
   Not changed here (the executor and the clock are WS-A's): timers on the real clock under
   `serve`, or a virtual clock that catches up with the real one while services are pending, is a
-  question for the owner.
+  question for the administrator.
   *Answered (WS-K3, 2026-10-18; ADR-011 "Fix notes (WS-K3, M4)"):* `manytalk serve` and
   `manytalk run` sleep on the monotonic clock, so a sleep in a served image lasts its duration
   while the listener waits for connections; the virtual clock stays `manytalk test`'s. After a
@@ -484,13 +485,13 @@ name alone.
 
 ## Amendment (ADR-019 N: the provisional attempts view, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-adds `diag.attempts` to the diagnostics namespace: it answers `RuntimeDiagnostics attempts` — the
-live attempts with their pid, process name, retries, state, wait kind and log sizes; counts and
-pids, never contents — and `<mt-processes>` gains a section *Provisional attempts* under the badge
-*diagnostics*, rendered generically like `diag.grants` (ADR-018 K). `lifecycle.*` shows no attempt
-and, from M6, no transaction-local grant (§4.16.7's second treatment). `lifecycle.regions` lists
-shared regions and `diag.waitChains` shows `#access` edges (ADR-019 J.9, I.4).
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) adds `diag.attempts` to the diagnostics namespace: it answers `RuntimeDiagnostics
+attempts` — the live attempts with their pid, process name, retries, state, wait kind and log sizes;
+counts and pids, never contents — and `<mt-processes>` gains a section *Provisional attempts* under
+the badge *diagnostics*, rendered generically like `diag.grants` (ADR-018 K). `lifecycle.*` shows no
+attempt and, from M6, no transaction-local grant (§4.16.7's second treatment). `lifecycle.regions`
+lists shared regions and `diag.waitChains` shows `#access` edges (ADR-019 J.9, I.4).
 `tools/browser_check.py --attempts` checks the view against a throw-away server.
 
 *Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the corpus side's
@@ -642,7 +643,7 @@ no primitive and changes no runtime file. What landed, with the decisions the st
 
 ## Amendment (ADR-020 I.8, N: families in the diagnostics, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: `diag.attempts` gains the families and ADR-020 N.1's fields, and
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record: `diag.attempts` gains the families and ADR-020 N.1's fields, and
 `diag.grants` the `#transactionLocal` mark (I.8); `lifecycle.*` still shows no attempt, member or
 transaction-local grant (N.2).
 
@@ -703,7 +704,7 @@ operations, and its answers gain fields:
 
 ## Amendment (ADR-021: the editing half, the inspector, the inspectors completed, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: the **editing half** of the browser is built — the `code.*`
 operations `code.save`, `code.removeMethod`, `code.classify`, `code.defineClass`,
 `code.removeClass`, `code.definePackage`, `code.removePackage`, `code.export`, `code.subscribe` and
@@ -816,7 +817,7 @@ changes no runtime file. What landed, with the decisions the stream had to make:
   fully covered by `ToolSessionTest` over `RecordingConnection` (which does not frame);
   `crates/manytalk/tests/serve.rs`'s save/stale round trip is written and `#[ignore]`d pending the
   fix, and the `--edit` browser leg's Chrome run meets the same defect on the steps that send longer
-  or error replies. WS-A / the owner should fix the primitive; then the serve test runs with
+  or error replies. WS-A / the administrator should fix the primitive; then the serve test runs with
   `-- --ignored` and the `--edit` leg passes unchanged.
   *Integrator's correction at the merge (2026-10-24):* not a runtime defect. A size sweep over a
   real socket failed at a request of exactly 127 bytes and nowhere else, on main and before C8.0:
@@ -1038,10 +1039,10 @@ nothing). No new surface, no new asset, the CSP and the token flow as they were.
 ## Amendment (ADR-022: `diag.levelZero`, Level 0 attempts in the tools, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: the diagnostics namespace gains `diag.levelZero`,
-the provisional-attempts view (`diag.attempts`) lists Level 0 attempts with the badge *Level 0*, and
-`tools/browser_check.py --attempts` gains the leg `attempts.level0` (N.3; slice E9.2); no operation
-grants anything new, and `lifecycle.*` is unchanged.
+the administrator on 2026-10-29, D40) amends this record: the diagnostics namespace gains
+`diag.levelZero`, the provisional-attempts view (`diag.attempts`) lists Level 0 attempts with the
+badge *Level 0*, and `tools/browser_check.py --attempts` gains the leg `attempts.level0` (N.3; slice
+E9.2); no operation grants anything new, and `lifecycle.*` is unchanged.
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the readers
 `diag.levelZero` will answer — `RuntimeDiagnostics levelZero` (the record of the session's mode and
@@ -1056,16 +1057,17 @@ served image inheriting the session's flag (A.1). No tool operation changed.
 
 ## Amendment (D42, slice WS-E9.0, 2026-10-29): durable tool sessions
 
-The owner's decision D42 (2026-10-29; ADR-022 L.4 as amended, the roadmap's D42 row) amends this
-record after the owner found that a long evaluation left a tab's tools unresponsive while its menu
-still switched views, and that a reload started a new session and left the old one unreachable —
-its evaluation's result going to a closed socket, the workspace's text, the browser's selection and
-the inspector's objects lost. Their words: "I follow your proposals regarding the Browser changes
-with one change: the workspace should not get the cancel button, but stay unreactive with a cursor
-icon indicating this. The cancel button should appear in the process tab, similar to ending another
-connection." Built by slice WS-E9.0; the amendment notes in the Decision and in the M5 and M7 notes
-above mark the sentences it reverses ("A reconnection is a new session", "during which its session
-answers nothing"). The listener's own row (one actor row with its current turn's pid) is WS-E9.2's.
+The administrator's decision D42 (2026-10-29; ADR-022 L.4 as amended, the roadmap's D42 row) amends
+this record after the administrator found that a long evaluation left a tab's tools unresponsive
+while its menu still switched views, and that a reload started a new session and left the old one
+unreachable — its evaluation's result going to a closed socket, the workspace's text, the browser's
+selection and the inspector's objects lost. Their words: "I follow your proposals regarding the
+Browser changes with one change: the workspace should not get the cancel button, but stay unreactive
+with a cursor icon indicating this. The cancel button should appear in the process tab, similar to
+ending another connection." Built by slice WS-E9.0; the amendment notes in the Decision and in the
+M5 and M7 notes above mark the sentences it reverses ("A reconnection is a new session", "during
+which its session answers nothing"). The listener's own row (one actor row with its current turn's
+pid) is WS-E9.2's.
 
 ## Implementation notes (M8, durable tool sessions, WS-E9.0, 2026-10-29)
 
@@ -1168,8 +1170,8 @@ changes no runtime file. What landed, with the decisions the stream had to make:
 
 ## Amendment (ADR-022 J row 7, slice WS-E9.1, 2026-10-30): implementors and senders
 
-ADR-022's hand-over row 7 (decided as tabled by the owner, D40 question 7) gives the browser a
-method menu over a selector index that `PackageManager`, the one writer of code modification,
+ADR-022's hand-over row 7 (decided as tabled by the administrator, D40 question 7) gives the browser
+a method menu over a selector index that `PackageManager`, the one writer of code modification,
 maintains. The `code.*` namespace gains two read-only operations, answered by a session's front
 process (they read no object of the session; ADR-008's split as amended by D42):
 
@@ -1192,8 +1194,8 @@ design in ADR-022's notes of slice E9.1.
 
 ## Implementation notes (M8, the 0.1.x cuts and the Workers column, WS-E9.2, 2026-10-30)
 
-Slice WS-E9.2 (ADR-022 J row 9 and L.5 as amended by the owner's decision D43) ships the names D37
-cut from 0.1 and the processes tool's Workers column, in `corpus/Web-Tools`, `web/`,
+Slice WS-E9.2 (ADR-022 J row 9 and L.5 as amended by the administrator's decision D43) ships the
+names D37 cut from 0.1 and the processes tool's Workers column, in `corpus/Web-Tools`, `web/`,
 `tools/browser_check.py` with `tools/browser_legs.py`, and a small runtime change (the shapes in
 `docs/web-tools.md`, the account in ADR-022's notes of the slice). What landed, with the decisions
 the stream had to make:
@@ -1213,7 +1215,7 @@ the stream had to make:
   member of its structured operations at any depth, read through the ledger's structured ancestry
   (a fork's parent is its scope's owner, an invocation's its operation's). **Decided here:** the
   count is inclusive — an evaluation's row counts its members' workers and each member's row its
-  own —, so the column answers the owner's question ("how many workers are active for this
+  own —, so the column answers the administrator's question ("how many workers are active for this
   process") rather than partitioning the busy workers, which the line above the table counts. And
   the snapshot names a process another worker runs: under the parallel executor it is read while
   the world is stopped for a moment whenever another worker runs anything, each running worker
@@ -1227,15 +1229,15 @@ the stream had to make:
   evaluations answered — an `ActorControl` (kept with its reference, taken in the evaluating
   process, the control's principal) or an `ActorReference`, at most 16 —, each with the pid of the
   turn it runs now, so that the listener and each evaluator are one row whose turn changes (the
-  owner's complaint in D42). **Decided here:** the close goes through the control only when the
-  asking process is its principal (`ActorControl >> close`, ADR-017 E.2) — and a durable session's
-  evaluations run in turns of its evaluator, each a fresh process, so an actor an earlier evaluation
-  spawned is listed but not closable from the page: its evaluator keeps the control, hands the
-  front process the reference through a queue (`ToolEvaluator >> shareActorsThrough:`), and the row
-  says why. Making a later turn of the spawning turn's actor speak for such a control would be a
-  change of ADR-017's authorization rule, not of the tools (ADR-022's notes of the slice). The
-  session's own evaluator is not offered either (it closes with its session; Cancel… cancels its
-  evaluation), nor the listener (Stop server…).
+  administrator's complaint in D42). **Decided here:** the close goes through the control only when
+  the asking process is its principal (`ActorControl >> close`, ADR-017 E.2) — and a durable
+  session's evaluations run in turns of its evaluator, each a fresh process, so an actor an earlier
+  evaluation spawned is listed but not closable from the page: its evaluator keeps the control,
+  hands the front process the reference through a queue (`ToolEvaluator >> shareActorsThrough:`),
+  and the row says why. Making a later turn of the spawning turn's actor speak for such a control
+  would be a change of ADR-017's authorization rule, not of the tools (ADR-022's notes of the
+  slice). The session's own evaluator is not offered either (it closes with its session; Cancel…
+  cancels its evaluation), nor the listener (Stop server…).
 - **`inspect.elements { ref, from, limit }`** pages an object's indexed elements through
   `basicSize` and `basicAt:` under the session's authority, at most 256 a request (D.3), 64 by
   default, each described as a field; a protocol object answers none.

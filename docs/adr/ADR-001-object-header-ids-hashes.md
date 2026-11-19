@@ -1,6 +1,6 @@
 # ADR-001: Object header, formats, object IDs and identity hashes
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
 evidence from spike `spikes/toy-heap` recorded below)
 Date: 2026-10-17
 Spec: §1 (object model), §1.7.5 (derived hashing), §2 (identity objects and hashing), §4.13.1
@@ -169,7 +169,7 @@ Both closed at the acceptance review (2026-10-18):
 
 ## Amendment (ADR-016: reference-free values, 2026-10-18)
 
-Approved by the owner on 2026-10-18 ("ADR-016 and the amendment to ADR-001 approved").
+Approved by the administrator on 2026-10-18 ("ADR-016 and the amendment to ADR-001 approved").
 
 - **FORMAT bit 14 is `REFERENCE_FREE`.** The format kind narrows from bits 8–14 to bits 8–13
   (64 kinds; five are used), and bit 15 stays `OVERFLOW_LENGTH`. The H0 bits 6–7 remain reserved
@@ -201,8 +201,8 @@ ADR-018 (M4's runtime interfaces, Proposed; G.3, A.1) keeps H1's ownership tag a
 names its consequence: tags are never reissued and the high-water mark travels with a saved image,
 so the tag space — not the pid space, nor the object-ID counter — is the long-run limit of an image
 lineage. M7 may reissue retired tags that a full collection proves absent (ADR-018 open question
-6, the owner's); reissuing earlier would let a retained alias gain a new owner's authority, and
-widening the tag is a header change of this record.
+6, the administrator's); reissuing earlier would let a retained alias gain a new owner's authority,
+and widening the tag is a header change of this record.
 
 *Built in slice M4.0 (2026-10-18; ADR-018 "Implementation notes (M4.0)"):* the tag budget of the
 authority tables counts the tags issued and the tag credits admissions hold. A lineage issues at
@@ -218,7 +218,7 @@ space is a `ResourceExhausted`, never a wrapped or reissued tag.
 
 ## Amendment (the Foundation's revision of 2026-10-19: representation identity, §1.8.4)
 
-The owner revised Foundation §1.1, §1.2, §1.5, §1.7.1 and added §1.8.4, the baseline numeric
+The administrator revised Foundation §1.1, §1.2, §1.5, §1.7.1 and added §1.8.4, the baseline numeric
 domain. No header word or format changes; what changes is what the runtime answers:
 
 - **`==` on values is representation identity** (§1.1–1.2): the same class with identical
@@ -240,10 +240,10 @@ domain. No header word or format changes; what changes is what the runtime answe
 
 ## Amendment (ADR-019: transactions, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-changes no header word: H0 bits 6–7 stay reserved, and the striped orecs of every shared location
-but a `SharedStorage` cell and a `var` binding's `VALUE` are keyed on `IDENT_HASH` (ADR-019 D.1):
-the hash is fixed at allocation and address-independent, so a stripe survives collections and
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) changes no header word: H0 bits 6–7 stay reserved, and the striped orecs of every shared
+location but a `SharedStorage` cell and a `var` binding's `VALUE` are keyed on `IDENT_HASH` (ADR-019
+D.1): the hash is fixed at allocation and address-independent, so a stripe survives collections and
 saves and a read-set entry for it holds no oop. A hash observed inside an attempt is definitive
 (ADR-019 C.7): the object keeps it after the commit, and a discarded object takes it away.
 
@@ -254,16 +254,16 @@ WS-T2.2. Runtime layout version 7 adds no header bit.
 
 ## Amendment (ADR-021: the object ID observed, an ASCII kind, the tag space, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: `objectId` (ADR-021 D.3; `IdentityObject >> objectId`, a
 corpus choice) **observes the lazy ID** of §2.1 — observing reserves it (§2.5), so the inspector
 asks for it only on request (`inspect.id`) and a value, which has no allocation identity, is refused
 before any reservation —; a format kind for ASCII-only byte values (`variableByteAscii`, among the
 kinds of FORMAT bits 8–13), set at completion only (ADR-015 §5.1), joins the header if E.4 (b)'s
 rule adopts it (slice A11.2, under the same runtime layout version); and the tag space's reissue of
-retired tags is decided per the owner's question 10: the budget's horizon measured and published as
-a known limit in 0.1 (`RuntimeDiagnostics tagBudget`, E.4 h), the census and the reissue built in
-M8.
+retired tags is decided per the administrator's question 10: the budget's horizon measured and
+published as a known limit in 0.1 (`RuntimeDiagnostics tagBudget`, E.4 h), the census and the
+reissue built in M8.
 
 *Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `objectId` is
 registered as an always-failing placeholder with its row in `corpus/PRIMITIVES.md`, built by
@@ -322,14 +322,14 @@ rule having adopted it (slice WS-P1.2: the prefix check 18.3 % of the ASCII loop
 ## Amendment (ADR-022: the deferred payload, a helper's hashes, `objectId`, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: the deferred reference's payload (D.1) — the word
-`(generation << 11) | (slot << 3) | TAG_DEFERRED`, the slot and the generation of the issuing
-process's attempt table, never an address, never in a heap slot or an image —; the hashes a helper
-worker's stream draws inside a speculative attempt are definitive (§2.2; B.2: the per-worker streams
-are address-independent, so an accepted identity result keeps the hash it was observed with);
-`objectId` is a guard inside an attempt and a barrier in the continuation (§2.5: observing an ID
-reserves it, which an attempt must not; E row 15). No header change: H0's bits 6–7 stay reserved and
-unused.
+the administrator on 2026-10-29, D40) amends this record: the deferred reference's payload (D.1) —
+the word `(generation << 11) | (slot << 3) | TAG_DEFERRED`, the slot and the generation of the
+issuing process's attempt table, never an address, never in a heap slot or an image —; the hashes a
+helper worker's stream draws inside a speculative attempt are definitive (§2.2; B.2: the per-worker
+streams are address-independent, so an accepted identity result keeps the hash it was observed
+with); `objectId` is a guard inside an attempt and a barrier in the continuation (§2.5: observing an
+ID reserves it, which an attempt must not; E row 15). No header change: H0's bits 6–7 stay reserved
+and unused.
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
 `mt_core::Oop::deferred(slot, generation)`, `deferred_slot` and `deferred_generation` with their
@@ -352,54 +352,54 @@ runtime layout version stays 9.
 
 ## Note (ADR-023, Proposed, 2026-10-29): ephemerons and the weak policy
 
-ADR-023 (weak references in M8, by the owner's decision D44) proposes, with its slice WS-W2.1, a
-weak policy the collector applies by the weak object's own H1 tag: a runtime-protected weak object
-clears every dead referent; a private one clears dead identity referents and keeps values, which
-have no allocation lifetime (§1.2); and one in region 0 or a shared region, in a lease's fresh
-storage, or in a region that is lent or whose owning domain is inside a transaction at the stop,
-holds strongly (ADR-023 B.2). The policy changes what kind 4 means in an image, so it comes at
-runtime layout version 10 (its question 3). With its slice WS-W2.2 the record proposes a sixth
-format kind, `ephemeron` — FORMAT kind 5: the first body word the key, the rest the value part,
-which the collector traces only once the key is reached from elsewhere; never a value's, never
+ADR-023 (weak references in M8, by the administrator's decision D44) proposes, with its slice
+WS-W2.1, a weak policy the collector applies by the weak object's own H1 tag: a runtime-protected
+weak object clears every dead referent; a private one clears dead identity referents and keeps
+values, which have no allocation lifetime (§1.2); and one in region 0 or a shared region, in a
+lease's fresh storage, or in a region that is lent or whose owning domain is inside a transaction at
+the stop, holds strongly (ADR-023 B.2). The policy changes what kind 4 means in an image, so it
+comes at runtime layout version 10 (its question 3). With its slice WS-W2.2 the record proposes a
+sixth format kind, `ephemeron` — FORMAT kind 5: the first body word the key, the rest the value
+part, which the collector traces only once the key is reached from elsewhere; never a value's, never
 reference-free (ADR-023 D.1). No header bit: H0's bits 6–7 stay reserved.
 
 ## Amendment (ADR-023 slice WS-W2.1: the weak policy at runtime layout version 10, 2026-10-30)
 
-Slice WS-W2.1 built the note's first half (ADR-023 B.2, D.2; the owner's decisions D47). The weak
-format, kind 4, keeps its number and its body — every word an oop the object does not keep alive —,
-and what a collection does with a weak object's referents is now decided by **that object's own H1
-tag**, read from the header the copy moves anyway: tag 0 (the runtime's tables) allocation-weak,
-every referent nothing else reaches cleared, a value's allocation included; tag 1, region 0's tag
-2 and every tag of a shared region strong; a process's or an actor's tag strong while a grant or a
-default allocation lease lends its region or its owning domain is inside a transaction attempt at
-the stop, application-weak otherwise — an identity referent nothing else reaches cleared, a value
-referent kept, since a value has no allocation identity to end (§1.2) —; an escrowed, discarded or
-retired tag application-weak (`mt_heap::weak`). The H1 tag carries no new meaning: it names the
-subdivision as before, and the policy reads it, never writes it. Because the policy changes what
-kind 4 means in an image — a binary of layout 9 would clear a region-0 weak object's slots and its
-values, and would load an image of layout 10 without a word, the loader comparing the image format
-only — the runtime layout version is **10** (`mt_core::layout::RUNTIME_LAYOUT_VERSION`; ADR-005's
-notes). No header bit, no slot index and no well-known class changed; H0's bits 6–7 stay reserved,
-and kind 5, the ephemeron, is WS-W2.2's.
+Slice WS-W2.1 built the note's first half (ADR-023 B.2, D.2; the administrator's decisions D47). The
+weak format, kind 4, keeps its number and its body — every word an oop the object does not keep
+alive —, and what a collection does with a weak object's referents is now decided by **that object's
+own H1 tag**, read from the header the copy moves anyway: tag 0 (the runtime's tables)
+allocation-weak, every referent nothing else reaches cleared, a value's allocation included; tag 1,
+region 0's tag 2 and every tag of a shared region strong; a process's or an actor's tag strong while
+a grant or a default allocation lease lends its region or its owning domain is inside a transaction
+attempt at the stop, application-weak otherwise — an identity referent nothing else reaches cleared,
+a value referent kept, since a value has no allocation identity to end (§1.2) —; an escrowed,
+discarded or retired tag application-weak (`mt_heap::weak`). The H1 tag carries no new meaning: it
+names the subdivision as before, and the policy reads it, never writes it. Because the policy
+changes what kind 4 means in an image — a binary of layout 9 would clear a region-0 weak object's
+slots and its values, and would load an image of layout 10 without a word, the loader comparing the
+image format only — the runtime layout version is **10** (`mt_core::layout::RUNTIME_LAYOUT_VERSION`;
+ADR-005's notes). No header bit, no slot index and no well-known class changed; H0's bits 6–7 stay
+reserved, and kind 5, the ephemeron, is WS-W2.2's.
 
 ## Amendment (ADR-023 slice WS-W2.2: format kind 5, the ephemeron, 2026-10-31)
 
-Slice WS-W2.2 built the note's second half (ADR-023 D.1, D.2, D.6; the owner's decisions D47).
-FORMAT bits 8–13 take a seventh assigned kind, **5, the ephemeron** (`mt_core::Format::Ephemeron`):
-every body word an oop, the first the key and the rest the value part, which the object keeps only
-while its key is reached from somewhere other than ephemerons' value parts. It holds oops
-(`holds_oops`), and `Header0::live_format` decodes it with the bounds test the five formats had, one
-higher, so no access path pays for the kind; it is never a value's — completion refuses it and the
-loader refuses one in the value branch — and never reference-free. No header bit marks an
-ephemeron: H0's bits 6–7 stay reserved (ADR-006 hook 2). The collector decides an ephemeron by its
-own H1 tag, as it decides a weak object (ADR-001's amendment of slice WS-W2.1), and its fixpoint
-(ADR-023 D.1) uses **H0's GC mark bit (bit 0)**, which nothing used before, on a *from-space* key
-that deferred ephemerons wait on, threading their list through that key's from-space H1 for the
-length of the copy — the true H1, identity hash and tag, saved by the collector and the one `fwd`
-copies, so no hash and no tag is lost or seen changed. To-space headers are written without the
-collector's bits as before, and the image loader refuses a saved header carrying the mark, as it
-refuses a forwarded one. The kind shares runtime layout version 10 with the weak policy (ADR-023
-D.2: no binary of layout 10 had been released when it merged).
+Slice WS-W2.2 built the note's second half (ADR-023 D.1, D.2, D.6; the administrator's decisions
+D47). FORMAT bits 8–13 take a seventh assigned kind, **5, the ephemeron**
+(`mt_core::Format::Ephemeron`): every body word an oop, the first the key and the rest the value
+part, which the object keeps only while its key is reached from somewhere other than ephemerons'
+value parts. It holds oops (`holds_oops`), and `Header0::live_format` decodes it with the bounds
+test the five formats had, one higher, so no access path pays for the kind; it is never a value's —
+completion refuses it and the loader refuses one in the value branch — and never reference-free. No
+header bit marks an ephemeron: H0's bits 6–7 stay reserved (ADR-006 hook 2). The collector decides
+an ephemeron by its own H1 tag, as it decides a weak object (ADR-001's amendment of slice WS-W2.1),
+and its fixpoint (ADR-023 D.1) uses **H0's GC mark bit (bit 0)**, which nothing used before, on a
+*from-space* key that deferred ephemerons wait on, threading their list through that key's
+from-space H1 for the length of the copy — the true H1, identity hash and tag, saved by the
+collector and the one `fwd` copies, so no hash and no tag is lost or seen changed. To-space headers
+are written without the collector's bits as before, and the image loader refuses a saved header
+carrying the mark, as it refuses a forwarded one. The kind shares runtime layout version 10 with the
+weak policy (ADR-023 D.2: no binary of layout 10 had been released when it merged).
 
 ## Amendment (ADR-023 slice WS-W2.3: the weak symbol table, 2026-10-31)
 
@@ -417,7 +417,7 @@ which allocation a Symbol was.
 ## Amendment (ADR-028: no change; a recovered segment's hashes, `objectId`, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) changes nothing here: the hashes of a recovered
+recommended by the administrator on 2026-11-08, D74) changes nothing here: the hashes of a recovered
 segment's allocations are never observed outside their process (§2.3) — a segment's objects are its
 own process's, discarded with its label at its recovery (ADR-028 C.1, D.4) —, and `objectId` stays a
 barrier of the continuation (§2.5; ADR-028 I.1 row 15: a recovery would abandon a reservation). No

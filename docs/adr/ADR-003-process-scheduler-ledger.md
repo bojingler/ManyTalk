@@ -1,6 +1,6 @@
 # ADR-003: Logical process, continuation, scheduler and admission ledger
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
 evidence from spike `spikes/flat-loop` recorded below)
 Date: 2026-10-17
 Spec: §5 (logical processes and workers), §6 (child creation), §8 (cancellation), §8.11
@@ -338,10 +338,10 @@ Admission is unchanged: no record, no write lock and one tag credit per allocati
 
 ## Amendment (ADR-019: attempts, their frames and the mode switch, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-amends the process and frame model for transactions. A process inside a transaction carries its
-**attempt record** (`Process.attempt`, B.3: ids, read version, undo log, read set, redo buffer,
-entry checkpoint, chunks, quota charges, deferred blocks) beside `Process.txn`, the one-load
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) amends the process and frame model for transactions. A process inside a transaction
+carries its **attempt record** (`Process.attempt`, B.3: ids, read version, undo log, read set, redo
+buffer, entry checkpoint, chunks, quota charges, deferred blocks) beside `Process.txn`, the one-load
 test, and the receiving domain's **reserved `TransactionFailure`** (`Process.reserved_failure`,
 L.7); both move with the process and are traced with it. New native frames: the transaction's
 **boundary frame** (`NativeKind::AtomicBoundary`, marked `Marker::AbortBoundary` while the body
@@ -378,7 +378,7 @@ The frame record's size is unchanged.
 
 ## Amendment (ADR-020: closed children in the ledger, the frames and the waits, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends the process and ledger model for closed child transactions. The ledger still keeps
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends the process and ledger model for closed child transactions. The ledger still keeps
 no attempt record. `ScopeRecord` gains `transactional` and the derived decision (ADR-020 E.4), its
 per-position states `complete` (an outcome handed in, not yet established) and `reexecuting`, its
 oops the Array of the members' `Process` objects, allocated at admission (A.4, B.5);
@@ -403,7 +403,7 @@ layers (WS-T3.1), families, members and the turn (WS-F4.1, WS-F4.2), the pending
 ## Amendment (ADR-022: helper entries, the slot protocol, `#level0`, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: a Level 0 attempt is a schedulable entry
+the administrator on 2026-10-29, D40) amends this record: a Level 0 attempt is a schedulable entry
 (`SlotKind::Helper(Level0Ref)`, a token with ids beside the drivers'), offered to the issuing
 worker's deque and taken by a thief or by the continuation itself (helping as a `prefer`-like claim,
 H.1); its slot protocol — `Issued`, `Running`, `Preempted`, `Held`, `Done`, `Dropped` with

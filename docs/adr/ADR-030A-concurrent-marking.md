@@ -1,9 +1,9 @@
 # ADR-030A: Concurrent marking by ragged handshakes, mark-region reclamation, one coordinator, and the compactor
 
-Status: Proposed (2026-11-10); defaults apply until the owner decides. Written by the owner's
-decision D84 ("Let us park ADR-030 and have an alternative approach ADR-030A to compare afterwards")
-as a real alternative, independently of ADR-030. Documents only; no code changed. An independent
-review follows; then the owner compares the two records.
+Status: Proposed (2026-11-10); defaults apply until the administrator decides. Written by the
+administrator's decision D84 ("Let us park ADR-030 and have an alternative approach ADR-030A to
+compare afterwards") as a real alternative, independently of ADR-030. Documents only; no code
+changed. An independent review follows; then the administrator compares the two records.
 Date: 2026-11-10.
 Spec: §29, §29.1, §1.1–1.3, §1.7.5, §2.1–2.5, §3.2–3.4, §4.1, §4.10, §4.13–4.16, §9, §14.1, §16.3,
 §16.7, §17.2, §19, §22–§26 (Level 0), §27.6.8, §28.3–28.5, §34.2, §34.4; Companion §1, §4, §5.
@@ -19,17 +19,17 @@ counted among the workers.
 
 ## Context
 
-The owner's request (2026-11-10, D84), verbatim: "Please try something around: tri-color marking,
-Incremental-update marking, Snapshot-at-the-beginning marking (freeze the object graph, then inspect
-it), roots protocol, coordinator for allocation and reclamation (e.g. treat newly allocated objects
-(nursery) as live for the current cycle) and GC barriers for certain objects. Coordinate sweeping
-with the allocator so they cannot disagree about whether storage is available. Before declaring
-marking complete, ensure that roots, marking queues, and pending barrier records have all been
-accounted for." And, the same day at 12:05: "Please still add: forwarding information and read/load
-barriers for the compactor."
+The administrator's request (2026-11-10, D84), verbatim: "Please try something around: tri-color
+marking, Incremental-update marking, Snapshot-at-the-beginning marking (freeze the object graph,
+then inspect it), roots protocol, coordinator for allocation and reclamation (e.g. treat newly
+allocated objects (nursery) as live for the current cycle) and GC barriers for certain objects.
+Coordinate sweeping with the allocator so they cannot disagree about whether storage is available.
+Before declaring marking complete, ensure that roots, marking queues, and pending barrier records
+have all been accounted for." And, the same day at 12:05: "Please still add: forwarding information
+and read/load barriers for the compactor."
 
-The owner's standing words on the collector, which this record takes as binding unless shown not to
-hold (D82): "one other goal still is to have a concurrent GC"; "the basic idea is to have a
+The administrator's standing words on the collector, which this record takes as binding unless shown
+not to hold (D82): "one other goal still is to have a concurrent GC"; "the basic idea is to have a
 collector that is working independent and does not need to stop the world. The only stop would occur
 if the heap allocator runs out of space (forced collection)"; "The collector does not need to
 collect everything in one cycle"; "the concurrent gc does not replace the existing one and we still
@@ -37,8 +37,9 @@ have to figure out when it will be engaged. Obviously, it does not make sense on
 may not even below 4 cores"; "we may abstain from still testing the old GC while building the new
 one"; "the collector does not need to change anything the world can see (and can have its own data
 stuctures) and that garbage is irrelevant (and can thus be recycled)"; "I don't see any reason why
-there should be a special treatment for weak references". The owner has not said whether per-worker
-waits are compatible with "does not stop the world"; so section D states exactly who waits for whom.
+there should be a special treatment for weak references". The administrator has not said whether
+per-worker waits are compatible with "does not stop the world"; so section D states exactly who
+waits for whom.
 
 Section titles name the item of this round's design brief they settle. The eleven facts of the code
 this design must answer are verified on main e3851161 at their sources (the citations hold). They
@@ -187,14 +188,14 @@ Class C's holders (about fifteen kinds) are the one place where the design asks 
 the runtime's data structures: F.4 is the audit list. The compactor (I) adds healing at the same
 points.
 
-**D.3 The handshakes: what each worker does at its own next boundary.** The owner, 2026-11-10: "we
-may still assume that a context parks once or hits a forced GC": the collector does not interrupt a
-running context. A **boundary** is `Interpreter::run_for`'s entry, which every run of a process
-passes at the start of each quantum (`run_quanta`; 1 024 steps by default), or the top of `run_one`
-for a worker with no process; and at most 64 quanta (`RUN_ON_QUANTA`) later a running process
-returns to the scheduler or parks (`end_run`, `requeue`: verified). A handshake is a phase word the
-coordinator publishes (`SeqCst`); each worker reads it at its boundaries (one relaxed load per
-quantum, not per bytecode), does its part and acknowledges. No attention bit is raised and no
+**D.3 The handshakes: what each worker does at its own next boundary.** The administrator,
+2026-11-10: "we may still assume that a context parks once or hits a forced GC": the collector does
+not interrupt a running context. A **boundary** is `Interpreter::run_for`'s entry, which every run
+of a process passes at the start of each quantum (`run_quanta`; 1 024 steps by default), or the top
+of `run_one` for a worker with no process; and at most 64 quanta (`RUN_ON_QUANTA`) later a running
+process returns to the scheduler or parks (`end_run`, `requeue`: verified). A handshake is a phase
+word the coordinator publishes (`SeqCst`); each worker reads it at its boundaries (one relaxed load
+per quantum, not per bytecode), does its part and acknowledges. No attention bit is raised and no
 context stopped; the coordinator waits, no worker does.
 
 | Handshake | The worker's action at its next boundary | Its cost |
@@ -239,7 +240,7 @@ no heap allocation, no Rust allocation (a debug global allocator check enforces 
 `NoAllocZone`, `mt_core::no_alloc`), and no wait on any other thread. A handshake cannot complete
 through such a path and a barrier in it cannot delay one.
 
-**D.5 What waits for what (the owner's open question).**
+**D.5 What waits for what (the administrator's open question).**
 
 | Waiter | Waits for | Bound |
 |---|---|---|
@@ -309,7 +310,7 @@ per-object store of any new kind. The slow path, `reserve`/`open_chunk`, becomes
   free (a frame's top is published as `publish_tlab` does today).
 - **After the capture, until the transition to Reclaiming**: a black grant: the lines become `New`,
   and everything allocated in them is **live for the current cycle**: never scanned, never a
-  barrier's business, never reclaimed by this cycle's sweep. This is the owner's "nursery".
+  barrier's business, never reclaimed by this cycle's sweep. This is the administrator's "nursery".
 - **From Reclaiming on**: `Occupied` again, and only from a claimed block (the untouched frontier's
   carve counts as its claim). The colour is read under the grant lock from the phase and the
   worker's capture state, so no grant straddles the transition, no `New` line survives into the next
@@ -435,11 +436,11 @@ available in `NoAllocZone`). The overflow path is exercised on purpose by the st
 **F.6 Candidate barriers priced as compiled code would pay them (evidence row E.3 of J).** The
 candidates: (a) flag test, out-of-line slow path (recommended); (b) flag test with inlined old-value
 load and filter; (c) a card table (for comparison, no recommendation); (d) no barrier and a STW
-window (the control). Each is measured on the release machine's arm64 and the owner's Windows
-machine's x86-64 as compiled code pays (E.3: a release-build spike with `black_box` boundaries, on
-ADR-002's shape, whose interpreter reading was 2.2 to 2.4 % dispatch-bound and +28 % in a tight
-loop). (a) stands by default: **one byte load of the per-worker flag and one conditional branch**,
-the store unchanged, the test never on addresses.
+window (the control). Each is measured on the release machine's arm64 and the administrator's
+Windows machine's x86-64 as compiled code pays (E.3: a release-build spike with `black_box`
+boundaries, on ADR-002's shape, whose interpreter reading was 2.2 to 2.4 % dispatch-bound and +28 %
+in a tight loop). (a) stands by default: **one byte load of the per-worker flag and one conditional
+branch**, the store unchanged, the test never on addresses.
 
 ### G. Sweeping, coordinated with the allocator (item 6)
 
@@ -677,14 +678,14 @@ access go through one code-generation helper per kind. Loads pay nothing until a
 compactor.
 
 **I.10 What remains of the forced collection's role.** It stays the only stop, and it stays with
-these uses: (a) the allocator truly out of space (the owner's words): the reservation, or a commit
-refused, or no hole and no room at the frontier; (b) the reference executor's collector, always (Q);
-(c) a compaction of last resort, when fragmentation defeats the concurrent compactor or it is not
-built (the first build); (d) image save (L.4). Its cost is what it is today.
+these uses: (a) the allocator truly out of space (the administrator's words): the reservation, or a
+commit refused, or no hole and no room at the frontier; (b) the reference executor's collector,
+always (Q); (c) a compaction of last resort, when fragmentation defeats the concurrent compactor or
+it is not built (the first build); (d) image save (L.4). Its cost is what it is today.
 
-**I.11 Treating the load barrier's cost (the owner's six, 2026-11-10 12:34), each in turn.** Other
-collectors' experience is a reason to measure here, not a number this record relies on: E.3 prices
-what follows.
+**I.11 Treating the load barrier's cost (the administrator's six, 2026-11-10 12:34), each in turn.**
+Other collectors' experience is a reason to measure here, not a number this record relies on: E.3
+prices what follows.
 
 1. **The smallest fast path this word format allows.** A reference is `base + 8 · index` with tag
    `000`; the word carries no colour and `==` compares words, so a colour in spare high bits would
@@ -727,8 +728,8 @@ during a relocation; every stale form is gone before the from-blocks are freed (
    specialisation**; it is adopted only if E.3's interpreter row misses S's limit and the doubled
    code passes V's rules. Twin bodies for compiled code are stream J's, allowed by (3).
 
-5. **Moving work away from reads.** Already done, and it is the shape the owner cites: the load
-   barrier handles **relocation only** (translate, and heal under (2)). Marking is entirely the
+5. **Moving work away from reads.** Already done, and it is the shape the administrator cites: the
+   load barrier handles **relocation only** (translate, and heal under (2)). Marking is entirely the
    store barrier's (SATB, F.1); there is no remembered set because there is no generation; a load
    barrier does nothing for marking, not even during a cycle (weak reads are a format-specific path,
    O.3); and even the copying is on stores and collector threads (I.6), never on loads.
@@ -751,9 +752,9 @@ B;** B then costs one flag test per load (E.3, S). Either way everything else in
 
 Evidence here is real time on real code (ADR-029's lesson): no modelled clock, thresholds fixed
 before the numbers, each labelled measured, argued or judged. **Every row is read per named code
-sample, never as one aggregate**, and no go/no-go rests on one figure (the owner, 2026-11-10: "I
-would expect that most garbage is coming from intermediate objects and the code sample will have
-more impact than anything else", a hypothesis E.2's census tests).
+sample, never as one aggregate**, and no go/no-go rests on one figure (the administrator,
+2026-11-10: "I would expect that most garbage is coming from intermediate objects and the code
+sample will have more impact than anything else", a hypothesis E.2's census tests).
 
 | Row | What is measured | How | Independent of this design? |
 |---|---|---|---|
@@ -763,19 +764,19 @@ more impact than anything else", a hypothesis E.2's census tests).
 | E.4 | Concurrent mark and sweep rate on real heaps, mutators idle and running | A prototype marker over a saved heap and over a running one | Partly: other designs may reuse the workloads |
 | E.5 | The crossover in cores: workers × marker threads, 1 to the machine's count, against stop-the-world, per workload | The R1 prototype | Partly |
 | E.6 | Fragmentation over a whole run, cycle by cycle, per code sample: how much fragmented space lay in selectable blocks, what pinned the rest, by the state of the context holding it (running, parked, lent, in an attempt); hole-fit failures; forced collections by cause | The R1 prototype, long workloads | Partly |
-| E.7 | **The pauses the owner cares about**: forced stops per hour by cause, each stop's length; the capture of a context, its one own pause (p50, p99, max). Beside them, **a cycle's length, not a pause**: how long a cycle takes for every context to have been captured once and for marking to finish, with the floating garbage it leaves | The R1 prototype, E.1's workloads | Partly |
+| E.7 | **The pauses the administrator cares about**: forced stops per hour by cause, each stop's length; the capture of a context, its one own pause (p50, p99, max). Beside them, **a cycle's length, not a pause**: how long a cycle takes for every context to have been captured once and for marking to finish, with the floating garbage it leaves | The R1 prototype, E.1's workloads | Partly |
 
-**Stop rule (thresholds proposed; argued or judged, for the owner to set):**
+**Stop rule (thresholds proposed; argued or judged, for the administrator to set):**
 
 | After | Rule |
 |---|---|
-| E.1, pauses first | **The pause rows are read first, and the owner sets their numbers.** `RESULTS.md` already reads 0.35 ms of pause per MB live (352 ms at 1 GB), so a number alone is foregone: what decides is **which workloads at which live heaps count**. Proposed: the compiler's parallel fixpoint at its own heap; the parallel callbacks at 8 and 15 workers; the service-shaped workload at 100 MB and 500 MB live; each at **steady state** (after the first 60 s, the live heap within 10 % over three collections). **Go** if a p99 pause on one that counts exceeds the owner's number for it (proposed 10 ms), or the collection share of wall time is at least 8 % at 8 workers or more on two of the families. **Stop** only if every pause row is below the owner's number *and* the share is below 3 % at every worker count on all families. **Between, the owner decides**, no automatic narrowing (today's 4.98 % of the suite's time, WS-P6.3, falls here). A share alone never stops the round |
-| E.2, per sample | The census is read per sample against E.7's forced stops and S's memory limit: a sample whose garbage dies mostly with its activation floats the most for a cycle and states the headroom it needs. A sample the design cannot keep within the limit is named; the owner decides whether it counts. No sample's figure decides alone |
+| E.1, pauses first | **The pause rows are read first, and the administrator sets their numbers.** `RESULTS.md` already reads 0.35 ms of pause per MB live (352 ms at 1 GB), so a number alone is foregone: what decides is **which workloads at which live heaps count**. Proposed: the compiler's parallel fixpoint at its own heap; the parallel callbacks at 8 and 15 workers; the service-shaped workload at 100 MB and 500 MB live; each at **steady state** (after the first 60 s, the live heap within 10 % over three collections). **Go** if a p99 pause on one that counts exceeds the administrator's number for it (proposed 10 ms), or the collection share of wall time is at least 8 % at 8 workers or more on two of the families. **Stop** only if every pause row is below the administrator's number *and* the share is below 3 % at every worker count on all families. **Between, the administrator decides**, no automatic narrowing (today's 4.98 % of the suite's time, WS-P6.3, falls here). A share alone never stops the round |
+| E.2, per sample | The census is read per sample against E.7's forced stops and S's memory limit: a sample whose garbage dies mostly with its activation floats the most for a cycle and states the headroom it needs. A sample the design cannot keep within the limit is named; the administrator decides whether it counts. No sample's figure decides alone |
 | E.3 | The flag-test barrier must read at most 1 % on the dispatch-bound row and 5 % on the tight-loop row of the compiled spike, on each platform; otherwise variant (b) of F.6, or **stop**. Argued from ADR-002's reading |
-| R1 prototype, pauses first | Read E.7, against numbers the owner sets (proposed: no forced stop per hour at steady state on the realistic workloads, capture p99 ≤ 100 µs). A cycle's length is no pause and has no limit of its own: it reads through the floating garbage it leaves and the forced stops it provokes. Then wall time equal or better than stop-the-world at some worker count K ≤ the machine's cores, no row worse by more than 5 %. Otherwise **stop**, or engage only above K. Judged |
-| E.6, per sample, over a whole run | No single gate: the owner reads, cycle by cycle, how much fragmented space was selectable and what pinned the rest, by the state of the context holding it ("This depends much on what is going on in the Context and cannot be judged by a simple A/B test", the owner). A sample whose fragmentation is mostly pinned points at allocating unmovable objects apart (question 8), not at the compactor. The compactor stays designed and unbuilt until that reading calls for it |
+| R1 prototype, pauses first | Read E.7, against numbers the administrator sets (proposed: no forced stop per hour at steady state on the realistic workloads, capture p99 ≤ 100 µs). A cycle's length is no pause and has no limit of its own: it reads through the floating garbage it leaves and the forced stops it provokes. Then wall time equal or better than stop-the-world at some worker count K ≤ the machine's cores, no row worse by more than 5 %. Otherwise **stop**, or engage only above K. Judged |
+| E.6, per sample, over a whole run | No single gate: the administrator reads, cycle by cycle, how much fragmented space was selectable and what pinned the rest, by the state of the context holding it ("This depends much on what is going on in the Context and cannot be judged by a simple A/B test", the administrator). A sample whose fragmentation is mostly pinned points at allocating unmovable objects apart (question 8), not at the compactor. The compactor stays designed and unbuilt until that reading calls for it |
 
-The owner keeps the go/no-go: §29 does not ask for this (engine plan section 5).
+The administrator keeps the go/no-go: §29 does not ask for this (engine plan section 5).
 
 ### K. The honest expectation (item 9, in words the README can carry)
 
@@ -975,10 +976,10 @@ proposal once R has its numbers. A user can always override `auto`.
 `auto` reads: the worker count requested, the machine's performance cores
 (`hw.perflevel0.physicalcpu` on macOS, `GetLogicalProcessorInformationEx` on Windows, as
 `tools/machine.py` does), and the total cores. **The crossover is measured**, not assumed (J row
-E.5): "may not even below 4 cores" (the owner) is the hypothesis. Rule shape, parameters from E.5:
-concurrent when workers ≥ K and spare cores ≥ M, else stop-the-world. The release machine cannot pin
-threads, so E.5 on it reads workers and marker-thread counts, not placements; the owner's Windows
-machine reads placements too (ADR-025's kit).
+E.5): "may not even below 4 cores" (the administrator) is the hypothesis. Rule shape, parameters
+from E.5: concurrent when workers ≥ K and spare cores ≥ M, else stop-the-world. The release machine
+cannot pin threads, so E.5 on it reads workers and marker-thread counts, not placements; the
+administrator's Windows machine reads placements too (ADR-025's kit).
 
 Mode specialisation: none added (I.11 item 4). `step::<M>` is not duplicated; the flag test is one
 branch in the physical accessors, the slow paths out of line, and what that does to code layout is
@@ -986,11 +987,12 @@ measured (S, V; fact 11).
 
 ### S. What it costs, engaged and not engaged (item 17)
 
-Proposed limits for the owner to set (fact 11: single-layout readings move by more than these):
+Proposed limits for the administrator to set (fact 11: single-layout readings move by more than
+these):
 
 | Scenario | Measure | Proposed limit |
 |---|---|---|
-| Not engaged (`--gc=stw`), the guard rows | Flag test on every reference store; layout | The geometric mean over five placements (ADR-029's manner), at the owner's tolerance (proposed 1 %) |
+| Not engaged (`--gc=stw`), the guard rows | Flag test on every reference store; layout | The geometric mean over five placements (ADR-029's manner), at the administrator's tolerance (proposed 1 %) |
 | Engaged, no cycle running | Flag test + side tables | at most 2 % |
 | Engaged, cycle running | Throughput during the cycle | at most 10 %; report the fraction of time in a cycle |
 | Memory | Peak resident against `stw`, equal live | at most 1.3× |
@@ -1042,8 +1044,8 @@ their shape.
 - **A round's keep** (R1, R2, R3): the concurrent build against `stw` on E.1's workloads and S's
   rows, three runs, quiet machine rule; recorded in `RESULTS.md`.
 - **Off-ramps**: J's go/no-go; R1's crossover; E.6. A slice that misses its limit is reworked once,
-  then the owner decides (D75). "Not engaged costs nothing" is never claimed from a listing (fact
-  11): the guard rows at five placements are the evidence.
+  then the administrator decides (D75). "Not engaged costs nothing" is never claimed from a listing
+  (fact 11): the guard rows at five placements are the evidence.
 
 ### W. Streams, rounds, slices, critical path, size, off-ramps, gates (item 21)
 
@@ -1054,7 +1056,7 @@ Stream R, with the engine plan's steps R1 to R4 re-read if this design is chosen
 | R0 | WS-R0.1 | E.1, E.2: the realistic workloads and their census | S | ADR accepted |
 | R0 | WS-R0.2 | E.3: the barrier spike, both platforms | S | none |
 | R0 | WS-R0.3 | E.4: a prototype marker (a branch, thrown away) | M | none |
-| go/no-go | | The owner, on J's rows | | R0 |
+| go/no-go | | The administrator, on J's rows | | R0 |
 | R1 | WS-R1.0 | Vocabulary: `Roots::scan`, `Held`, flags, the physical-store layer, `--gc` (off), the boundary check | M | go |
 | R1 | WS-R1.1 | Coordinator, line map, grants, the claim sweep, side tables, Windows commit | L | R1.0 |
 | R1 | WS-R1.2 | Handshakes and captures (Arm, Capture, `run_for`, idle workers) | L | R1.0 |
@@ -1073,27 +1075,28 @@ compactor) is about L to XL; the compactor, one more L. **Off-ramps**: after R0 
 (crossover or the keep rule); R3 not built (the compactor stays designed); R2 ending at transactions
 with Level 0 gated. Each leaves the product shippable: `--gc=stw` is untouched.
 
-**The gates** under the owner's word ("we may abstain from still testing the old GC while building
-the new one"): during R1 and R2 the parallel forms run under `--gc=concurrent`; the reference
-executor's forms always exercise the old collector, by construction; a parallel Level 0 form stays
-gated on `--gc=stw` until R2 has Level 0 under the new collector; the release gate at the end covers
-each collector in full once.
+**The gates** under the administrator's word ("we may abstain from still testing the old GC while
+building the new one"): during R1 and R2 the parallel forms run under `--gc=concurrent`; the
+reference executor's forms always exercise the old collector, by construction; a parallel Level 0
+form stays gated on `--gc=stw` until R2 has Level 0 under the new collector; the release gate at the
+end covers each collector in full once.
 
 ### X. Versions, machines, documents, amendments (item 22)
 
 **Version.** ManyTalk 0.4.0 carries the concurrent collector behind `--gc=concurrent` (off by
-default) if R1 and R2 are kept; the default's change is a later release, by the owner. Runtime
-layout 11 from WS-R1.4 (M), image format 1, bytecode 2.
+default) if R1 and R2 are kept; the default's change is a later release, by the administrator.
+Runtime layout 11 from WS-R1.4 (M), image format 1, bytecode 2.
 
-**Machines.** The owner's Windows machine, told a day ahead: E.3's x86-64 leg and E.5 (about 2
-hours, one window) in R0/R1; the release gate (about 5.5 hours) at the end. The owner's Linux
-machine is optional (E.3 cross-check, about 1 hour, only if the owner offers it). Everything else on
-the release machine, under the measuring lock and quiet-machine rule (D39).
+**Machines.** The administrator's Windows machine, told a day ahead: E.3's x86-64 leg and E.5 (about
+2 hours, one window) in R0/R1; the release gate (about 5.5 hours) at the end. The administrator's
+Linux machine is optional (E.3 cross-check, about 1 hour, only if the administrator offers it).
+Everything else on the release machine, under the measuring lock and quiet-machine rule (D39).
 
-**Documents** (the owner's standing rule): `README.md` status with K's words; `CHANGELOG.md`;
-`docs/roadmap.md`; `docs/architecture.md`; `docs/engine-plan.md` section 6; `docs/development.md`;
-`docs/conformance.md`; `CONTRIBUTING.md`; `SECURITY.md`; the glossary; `getting-started`;
-`web-tools`; `corpus/PRIMITIVES.md`; rustdoc. `docs/history.md` is the owner's.
+**Documents** (the administrator's standing rule): `README.md` status with K's words;
+`CHANGELOG.md`; `docs/roadmap.md`; `docs/architecture.md`; `docs/engine-plan.md` section 6;
+`docs/development.md`; `docs/conformance.md`; `CONTRIBUTING.md`; `SECURITY.md`; the glossary;
+`getting-started`; `web-tools`; `corpus/PRIMITIVES.md`; rustdoc. `docs/history.md` is the
+administrator's.
 
 **Amendments to earlier ADRs** (to be made by the slices that build them):
 
@@ -1120,43 +1123,44 @@ the release machine, under the measuring lock and quiet-machine rule (D39).
 - The collector can be turned off (`--gc=stw` everywhere), and the design can stop after any round.
 - Runtime data structures gain a typed reference field (`Held`) and one trait method; about fifteen
   holder kinds change type.
-- Several limits are judged numbers; the owner sets them.
+- Several limits are judged numbers; the administrator sets them.
 
-## Open questions (defaults apply until decided; the owner's are marked)
+## Open questions (defaults apply until decided; the administrator's are marked)
 
-1. **Owner.** Whether per-worker handshakes and captures are compatible with "does not stop the
-   world": each worker does its part at a boundary it reaches anyway, captures are a context's own
-   short pause, none waits on another, no context is interrupted (D.3, D.5; the owner's word of
-   2026-11-10 12:58 read as D.3 reads it). Default: yes; the capture's p99 is read (E.7).
-2. **Owner.** Which code samples (J reads each by name, never as an aggregate) and live heaps count
-   for J's pause rows (proposed: J's three families, with the service-shaped workload at 100 MB and
-   500 MB live), the numbers there (a p99 pause, forced stops per hour, capture p99), and the other
-   go/no-go thresholds (defaults as written).
-3. **Owner.** The tolerance for the not-engaged cost (S; default 1 % over five placements) and for
-   the engaged rows.
-4. **Owner.** The default of the first release: `stw` (default), or `auto` once E.5 reads.
-5. **Owner.** The compactor: built only on E.6's reading (default), or always; with its load
+1. **Administrator.** Whether per-worker handshakes and captures are compatible with "does not stop
+   the world": each worker does its part at a boundary it reaches anyway, captures are a context's
+   own short pause, none waits on another, no context is interrupted (D.3, D.5; the administrator's
+   word of 2026-11-10 12:58 read as D.3 reads it). Default: yes; the capture's p99 is read (E.7).
+2. **Administrator.** Which code samples (J reads each by name, never as an aggregate) and live
+   heaps count for J's pause rows (proposed: J's three families, with the service-shaped workload at
+   100 MB and 500 MB live), the numbers there (a p99 pause, forced stops per hour, capture p99), and
+   the other go/no-go thresholds (defaults as written).
+3. **Administrator.** The tolerance for the not-engaged cost (S; default 1 % over five placements)
+   and for the engaged rows.
+4. **Administrator.** The default of the first release: `stw` (default), or `auto` once E.5 reads.
+5. **Administrator.** The compactor: built only on E.6's reading (default), or always; with its load
    barrier's limit (S) the same as the store's.
-6. **Owner.** Whether the owner's Windows machine (about 2 hours in R0/R1, 5.5 at the end) and,
-   optionally, the Linux machine are offered as in X.
+6. **Administrator.** Whether the administrator's Windows machine (about 2 hours in R0/R1, 5.5 at
+   the end) and, optionally, the Linux machine are offered as in X.
 7. The corpus change (O.3): `Ephemeron >> key` and `value` through a primitive, the field read
    refused at code install (default: yes).
-8. **Owner.** Whether `Context`s and other unmovable objects should be allocated apart from movable
-   ones, so that they stop pinning blocks (default: not in the first build; asked on E.6's reading).
+8. **Administrator.** Whether `Context`s and other unmovable objects should be allocated apart from
+   movable ones, so that they stop pinning blocks (default: not in the first build; asked on E.6's
+   reading).
 
 ## Review and revision (2026-11-10)
 
 The first review (commit 29bd8d0f) found five blocking and six major findings, all accepted, and
-this record was revised for them, with two further inputs of the owner (the load barrier's cost,
-I.11; "a context parks once or hits a forced GC", D.3). In short: the sweep's hand-off (the block
-handed back at Done, grants `Occupied` from the transition on, no `New` line at Arm; G, P.2); a
-waking worker completing its capture (D.6); the copier's `fwd` and the `discarded` entries (E.5,
+this record was revised for them, with two further inputs of the administrator (the load barrier's
+cost, I.11; "a context parks once or hits a forced GC", D.3). In short: the sweep's hand-off (the
+block handed back at Done, grants `Occupied` from the transition on, no `New` line at Arm; G, P.2);
+a waking worker completing its capture (D.6); the copier's `fwd` and the `discarded` entries (E.5,
 G.1); one weak accessor enforced at the install boundary (O.3); Section I rebuilt (V narrowed to
 values, translation on every physical access, stores claiming first, no destination header before a
 copy, selection at Reclaiming, weak slots healed); a monotone counter for termination (H); `Held` as
-the scan's type (F.4); the stop rule reading the pauses first, the owner setting the numbers (J);
-five placements for the not-engaged cost (S); "the only stop" narrowed to the collector's (E.6, K);
-the handshakes at quantum boundaries, no attention bit (D.3).
+the scan's type (F.4); the stop rule reading the pauses first, the administrator setting the numbers
+(J); five placements for the not-engaged cost (S); "the only stop" narrowed to the collector's (E.6,
+K); the handshakes at quantum boundaries, no attention bit (D.3).
 
 ## Summary for comparison
 
@@ -1177,17 +1181,18 @@ forwarding with a load barrier; built only on evidence (E.6).
 | What a JIT must compile | Store: flag test, out-of-line slow path. Load: plain in the first build, through one helper. Allocation: the bump as today. Polls: as today. Frames: stack maps at polls and calls |
 | Size of the build | R0 S–M, R1 L, R2 M, R4 S–M; the compactor one more L; about six to ten slices without the compactor |
 
-## Owner decisions (D85, 2026-11-10)
+## The administrator's decisions (D85, 2026-11-10)
 
 Open question 1 is answered: per-worker handshakes and captures are compatible with "does not stop
-the world" as D.3 reads the owner's words of 12:58, a context never interrupted and captured at its
-next park (the owner, asked whether that reading is right: "yes, that is true."). The base design is
-not chosen: a synthesis of this record and ADR-030 plans one shared evidence round (ADR-031).
+the world" as D.3 reads the administrator's words of 12:58, a context never interrupted and captured
+at its next park (the administrator, asked whether that reading is right: "yes, that is true."). The
+base design is not chosen: a synthesis of this record and ADR-030 plans one shared evidence round
+(ADR-031).
 
 ## Note (ADR-033, slice WS-Z0, 2026-11-18): the store site
 
-ADR-033 B (the owner's decision D101) fixes the store barrier's contract and ships its site as a
-no-op. F.1's physical layer is where the site sits: the three `SharedHeap` accessors
+ADR-033 B (the administrator's decision D101) fixes the store barrier's contract and ships its site
+as a no-op. F.1's physical layer is where the site sits: the three `SharedHeap` accessors
 `set_slot`, `set_slot_seqcst` and a `compare_exchange_slot` that takes call
 `SharedHeap::store_site` (`mt-heap`'s `store_site.rs`). F.1's shadowing `Heap::set_slot` is not
 taken: the paths that hold only `&SharedHeap` would need a thread-local anyway, and shadowing

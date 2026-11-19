@@ -1,6 +1,6 @@
 # ADR-017: M3 runtime interfaces — actors: identity and regions, acceptance, turns, mailboxes, requests, lifecycle, wait-chain diagnostics, system services
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-017 accepted as built, with the departures in its implementation notes; open questions as recommended; freeing actor records is M4's first slice; no priority band reserved for system services").
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-017 accepted as built, with the departures in its implementation notes; open questions as recommended; freeing actor records is M4's first slice; no priority band reserved for system services").
 Written as the design round of milestone M3 (2026-10-18), implemented by its streams (see the
 implementation notes, whose departures are part of the accepted record) and closed with M3 on
 2026-10-18 (see "Verification at M3's close"); amended by M4's first slice, freeing actor records
@@ -833,9 +833,9 @@ Departures and findings:
   300 seeds spawns about 23 actors per seed, 6 900 in all, and exhausts it (`ResourceExhausted`
   from `Actor spawn:`).
   The default is kept; a soak passes `--ledger-actors` (100 000 for the runs above, about 300
-  bytes of record each plus the behaviours they keep reachable). Owner question: reclaim idle
-  actors whose reference is unreachable — the weak reference of open question 4 — before the
-  services of WS-E4 make `manytalk serve` spawn actors per connection.
+  bytes of record each plus the behaviours they keep reachable). Question for the administrator:
+  reclaim idle actors whose reference is unreachable — the weak reference of open question 4 —
+  before the services of WS-E4 make `manytalk serve` spawn actors per connection.
 
 ### A4.3 mailboxes and lifecycle
 
@@ -995,7 +995,8 @@ Departures:
 - **More regions are refused** than H names: besides registered subregions or ranges, a sealed or
   escrowed region and one made by `OwnedRegion create` (its descriptor and control name it by an
   id the restore does not keep) — so a turn's `TransferResult build:` region or a received
-  envelope still sealed refuses the save. Owner question: persist region ids and units instead?
+  envelope still sealed refuses the save. Question for the administrator: persist region ids and
+  units instead?
 - **A terminated actor travels without behaviour, reporter or regions**: its reference keeps it
   identifiable and every send fails `ActorUnavailable` as before the save.
 - **A restored actor has no spawner** (`Pid(0)`): `actorClose` and `actorControlReference` now
@@ -1295,7 +1296,7 @@ documentation. The suite grows to 665 tests, 656 passed and 9 skipped under each
   `ToolSessionTest >> testListsProcessesAsDiagnostics` see a foreign running row; the parallel
   figure above is from `--timeout 120`, under which all 665 pass or skip.
 
-### Owner questions
+### Questions for the administrator
 
 1. Should `manytalk serve` offer a flag that ignores a terminal on standard input (for a
    background job of an interactive shell), instead of the documented `< /dev/null`?
@@ -1319,7 +1320,8 @@ tests over 1000 seeds, and the stage-3 gate at `--require-soak 1000`: 98 of 98 r
 of 87). The image carries three idle actors (`Transcript`, `SystemChangeNotifier` and
 `Kernel-Tests`' `'persisted'`).
 
-The owner questions the streams raised, beside the open questions below (defaults apply):
+The questions the streams raised for the administrator, beside the open questions below (defaults
+apply):
 
 - **Actor records** (open question 4; WS-A4, WS-D3, WS-E4): records are never freed, so a session
   spawns at most `--ledger-actors` actors (4096 by default), `RuntimeDiagnostics actors` grows
@@ -1343,8 +1345,8 @@ deadlock report keeps its wording; the `'persisted'` fixture stays in the kernel
 `STATE` slot goes at the next runtime layout bump; `#actorClosed` and per-turn roles go to M4's
 design round; `manytalk serve` gets no terminal-input flag (`< /dev/null`, as documented); the
 listener keeps its 250 ms slices; no runtime default reporter. ADR-011's question deferred to M3
-("Owner decisions at M2's close", item 3) is closed: no priority band is reserved for system
-services, which run in the default band (§27.2: base priority affects latency only).
+("The administrator's decisions at M2's close", item 3) is closed: no priority band is reserved for
+system services, which run in the default band (§27.2: base priority affects latency only).
 
 ## Amendment (M4 slice 0, D17): freeing actor records (2026-10-18)
 
@@ -1427,9 +1429,9 @@ below; the protocol of sections B to E and G is unchanged, and one diagnostic pr
 
 ### The test runner (departure)
 
-*Ended by slice WS-W2.3 (ADR-023 D.4; the owner's decision D47, question 6): the runner no longer
-closes a test's idle actors; collections reclaim those nothing reaches ("Amendment (ADR-023, slice
-WS-W2.3)" below).* As built in M4 slice 0:
+*Ended by slice WS-W2.3 (ADR-023 D.4; the administrator's decision D47, question 6): the runner no
+longer closes a test's idle actors; collections reclaim those nothing reaches ("Amendment (ADR-023,
+slice WS-W2.3)" below).* As built in M4 slice 0:
 
 Idle actors that nobody can reach are not reclaimed (that needs weak references, D17), and the
 suites leave their actors idle: the stage-3 selection spawns about 90 actors per seed and closes few.
@@ -1521,7 +1523,7 @@ The 200-seed soak of the stage-3 selection took 586.6 s with a peak of 321 MB be
 with 183 MB after; its other suites dominate its time, and its peak no longer grows with the
 actors spawned.
 
-### Owner questions
+### Questions for the administrator
 
 1. **The test runner's cleanup.** `manytalk test` closes the idle actors a test leaves behind, so
    the suites need no change and a soak stays linear. Keep it, or make every harness close its
@@ -1544,15 +1546,15 @@ idle actors a test leaves; ADR-018 G.3 retires the region records; endpoints kee
 actor records; `actorCounts` stays beside `ledgerCounts`.
 
 *Note (2026-10-29): ADR-023 (Proposed) designs the weak references this amendment waits for*, by
-the owner's decision D44. Its slice WS-W2.3 traces an accepting, idle record that nothing holds as
-an ephemeron root — its `ActorReference` the key, its behaviour, name, reporter and environment
-the value part —, so that an actor whose reference only its own state reaches is reclaimed at the
-collection that finds it so: a reclamation (Companion §1.4, §15.8), not a termination request, the
-record passing to `Terminated` with nothing to drain and reclaimed as above. A spawn that finds the
-table full collects once before `ResourceExhausted` when idle, unheld records exist; and the
-runner's close stays unless the owner decides otherwise (ADR-023 D.4, open question 6). *The owner
-decided otherwise on 2026-10-30 (D47, question 6): the runner relies on weak references, and slice
-WS-W2.3 ends the close (the amendment below).*
+the administrator's decision D44. Its slice WS-W2.3 traces an accepting, idle record that nothing
+holds as an ephemeron root — its `ActorReference` the key, its behaviour, name, reporter and
+environment the value part —, so that an actor whose reference only its own state reaches is
+reclaimed at the collection that finds it so: a reclamation (Companion §1.4, §15.8), not a
+termination request, the record passing to `Terminated` with nothing to drain and reclaimed as
+above. A spawn that finds the table full collects once before `ResourceExhausted` when idle, unheld
+records exist; and the runner's close stays unless the administrator decides otherwise (ADR-023 D.4,
+open question 6). *The administrator decided otherwise on 2026-10-30 (D47, question 6): the runner
+relies on weak references, and slice WS-W2.3 ends the close (the amendment below).*
 
 ## Fix notes (WS-K2, M4): the soak's quadratic growth (2026-10-18)
 
@@ -1648,8 +1650,8 @@ passes under `--parallel` at the default 10 s per test.
   test filling its buffer up to the bound (0.21 s, 1.7 s), these four tests are 14.4 s of the
   200-seed soak's 112.7 s; the other 293 scale by 5.0 from 40 to 200 seeds. `RuntimeTablesTest`
   inserts fresh names on purpose.
-- **Region records** grow by about 1440 per seed of the soak (owner question 2 of the M4 slice 0
-  amendment), without a measurable cost here.
+- **Region records** grow by about 1440 per seed of the soak (question 2 for the administrator of
+  the M4 slice 0 amendment), without a measurable cost here.
 - **`stringAt` is O(index)**: the ASCII check up to the index, a decode for a non-ASCII prefix.
   Under 0.3 µs for 16 KB, 8 µs at the end of 1 MB.
 - **`ConformanceExhaustionTest >> testResourceFailureBeforeEscrowPublicationFailsSafely`** timed
@@ -1685,7 +1687,7 @@ tests over 200 seeds (16.4 s) and 1000 (84.4 s); the Rust rows with `MT_SOAK_SEE
 checkpoint trace included; `manytalk verify`, `lint corpus` (no finding) and `convert corpus`
 (nothing to change).
 
-### Owner questions
+### Questions for the administrator
 
 1. **Constant-time string indexing.** `at:` is O(index) with a small constant. A constant-time
    `at:` and `size` for ASCII strings of any length needs the fact recorded once: an ASCII mark set
@@ -1713,16 +1715,16 @@ right after `Closing` is linearized, the queue drained and the waiting senders w
 WS-D3's notes, built by WS-D4 (ADR-018 I); **structured work in turns** (H): a turn owns scopes and
 collections like any process, its structured descendants settle before the turn does — a fatal end
 of the turn's process included, which keeps the turn active until ADR-018 D.6's structured
-settlement ends — so E.2's step 6 holds by construction; **WS-A5's owner question 2** is answered:
-a reclaimed actor's unsealed regions are retired without changing a verdict, one kind bit per tag
-(ADR-018 G.3); and **a spawn reserves its home region's tag** with its record (G.3, WS-A7). Slice
-M4.0 (2026-10-18) built the tables' storage for that retirement — regions held by id, retired tags
-with their kind bits — and the 48-bit pids a turn's process takes; nothing retires before WS-A7.
-WS-A7's slice A7.1 (2026-10-18) built both: `actorSpawn` reserves a tag credit with the actor and
-child records and creates the home region from it, and a retirement batch retires every unsealed
-region of `Domain::Actor(id)` once the actor's record is gone — units claimed into the actor
-included — each tag keeping the actor kind bit (ADR-018 "Implementation notes (WS-A7, slice
-A7.1)"). A turn's `Process` object is runtime-protected (G.2).
+settlement ends — so E.2's step 6 holds by construction; **WS-A5's question 2 for the
+administrator** is answered: a reclaimed actor's unsealed regions are retired without changing a
+verdict, one kind bit per tag (ADR-018 G.3); and **a spawn reserves its home region's tag** with its
+record (G.3, WS-A7). Slice M4.0 (2026-10-18) built the tables' storage for that retirement — regions
+held by id, retired tags with their kind bits — and the 48-bit pids a turn's process takes; nothing
+retires before WS-A7. WS-A7's slice A7.1 (2026-10-18) built both: `actorSpawn` reserves a tag credit
+with the actor and child records and creates the home region from it, and a retirement batch retires
+every unsealed region of `Domain::Actor(id)` once the actor's record is gone — units claimed into
+the actor included — each tag keeping the actor kind bit (ADR-018 "Implementation notes (WS-A7,
+slice A7.1)"). A turn's `Process` object is runtime-protected (G.2).
 
 ## Fix note (WS-K3, M4): sleeps beside the listener actor (2026-10-18)
 
@@ -1748,11 +1750,11 @@ cancelled producer"). Withdrawal before the turn starts and cooperative delivery
 
 ## Amendment: default-bounded mailboxes (slice A14, 2026-10-19) — Accepted
 
-Status: Accepted as built (owner approval 2026-10-20: "ADR-013-A13 and ADR-017-A14 approved"), its implementation notes part of
-the record. Built as the integrator's slice A14 after the owner's review of mailbox admission
-(2026-10-19: option (a), "I follow your recommendation for (a)") against the Foundation and
-Companion revision D30 (§15.10, §27.6.2, §27.6.10; Companion §3.1, §3.6, §3.7, §6), which the owner
-approved the same day.
+Status: Accepted as built (the administrator's approval 2026-10-20: "ADR-013-A13 and ADR-017-A14 approved"), its implementation notes part of
+the record. Built as the integrator's slice A14 after the administrator's review of mailbox
+admission (2026-10-19: option (a), "I follow your recommendation for (a)") against the Foundation
+and Companion revision D30 (§15.10, §27.6.2, §27.6.10; Companion §3.1, §3.6, §3.7, §6), which the
+administrator approved the same day.
 
 **Context.** Companion §3 specified bounded mailboxes, rejecting and waiting, but a mailbox spawned
 without a declaration was unbounded, and every accepted message is a child record of the one
@@ -1795,11 +1797,11 @@ mailbox") now concerns actors declared `#unbounded`.
 
 ## Amendment (ADR-019 I.4: `#access` edges, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-adds a wait kind: a waiting shared-storage access queued under a suspending ordinary grant, or an
-external access waiting on a transaction-local grant, parks on `WaitReason::Access` (kind
-`#access`). `waitChains` follows an `#access` edge as a known edge to the holders of the ordinary
-grants that suspend the access and names a cycle through it; a transparent wait on a
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) adds a wait kind: a waiting shared-storage access queued under a suspending ordinary
+grant, or an external access waiting on a transaction-local grant, parks on `WaitReason::Access`
+(kind `#access`). `waitChains` follows an `#access` edge as a known edge to the holders of the
+ordinary grants that suspend the access and names a cycle through it; a transparent wait on a
 transaction-local grant is an `#access` edge to the granting attempt's process, reported only as
 diagnostics (§4.16.7; ADR-019 I.4).
 
@@ -1809,13 +1811,13 @@ follow until WS-A9.2 builds the queues and the edge.
 
 ## Note (2026-10-22): ADR-020 and actor turns
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) lists this record among those it amends, with none in substance: a turn's transaction runs
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) lists this record among those it amends, with none in substance: a turn's transaction runs
 transaction-compatible operations as any process does (ADR-020 H), and §14.4's rules hold through
 H.2 and I.6. Slice M6.0 changes nothing here.
 
 ## Amendment (ADR-021: `SystemChange`'s kinds, the third service actor, string indexing, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: `SystemChange` (J, the notifier's value) gains the kinds
 `#classDefined`, `#classChanged`, `#classVersioned`, `#classRemoved`, `#packageDefined` and
 `#packageRemoved` (ADR-021 C.7), each a reference-free value as today, published by the slices
@@ -1850,8 +1852,8 @@ nothing).
 ## Amendment (ADR-022: attempts inside turns, the `#level0` wait in `waitChains`, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: an attempt inside an actor turn belongs to the
-turn's process and reads no actor-owned storage; a helper never starts a turn, the turn's end
+the administrator on 2026-10-29, D40) amends this record: an attempt inside an actor turn belongs to
+the turn's process and reads no actor-owned storage; a helper never starts a turn, the turn's end
 resolves the turn's live attempts (H.4, E row 14), and the turn's `#level0` wait is a wait of the
 turn in `waitChains`; turn authority (§14.1) is untouched.
 
@@ -1903,11 +1905,11 @@ and the amendment of M4 slice 0). ADR-023 D.4 as built by slice WS-W2.3:
   no later test's footprint check sees an earlier test's actors' regions go; an actor something
   reaches lives on. What it keeps about a test's actors —
   that mark and the leftover-turn report of ADR-022 J row 8 — it keeps by serial, pid and text.
-  D18's decision to keep the clean-up is superseded by the owner's D47. Measured in the slice's
-  hold (ADR-023's notes of slice W2.3): the stage-3 soak selection over 200 parallel seeds takes
-  273 s against 259 s with the close — 10 s of it the slice's two new `RuntimeTablesTest` legs, 4 s
-  the collections between tests —, with at most 22 actor records at once against 7, no test near
-  its budget.
+  D18's decision to keep the clean-up is superseded by the administrator's D47. Measured in the
+  slice's hold (ADR-023's notes of slice W2.3): the stage-3 soak selection over 200 parallel seeds
+  takes 273 s against 259 s with the close — 10 s of it the slice's two new `RuntimeTablesTest`
+  legs, 4 s the collections between tests —, with at most 22 actor records at once against 7, no
+  test near its budget.
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 

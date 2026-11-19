@@ -1,9 +1,9 @@
-# ADR-031: The concurrent collector's synthesis: what ADR-030 and ADR-030A have in common, which reading decides each difference, and one shared evidence round whose first code sample is the owner's buffer loop
+# ADR-031: The concurrent collector's synthesis: what ADR-030 and ADR-030A have in common, which reading decides each difference, and one shared evidence round whose first code sample is the administrator's buffer loop
 
-Status: Accepted as built (2026-11-17, the owner's decision D111, at release 0.4.0; proposed
-2026-11-10). Written by the owner's decision D85 ("Yes, have an agent make a synthesis and have it
-reviewed."). An independent review has been applied ("Review and revision", at the end). Documents
-only; no code changed. This record is not a third design: it takes
+Status: Accepted as built (2026-11-17, the administrator's decision D111, at release 0.4.0; proposed
+2026-11-10). Written by the administrator's decision D85 ("Yes, have an agent make a synthesis and
+have it reviewed."). An independent review has been applied ("Review and revision", at the end).
+Documents only; no code changed. This record is not a third design: it takes
 [ADR-030](ADR-030-concurrent-collector.md) (parked by D84) and
 [ADR-030A](ADR-030A-concurrent-marking.md) (Proposed) as they stand on main 39442f3f, and it chooses
 no base. Date: 2026-11-10. Spec: §29, §29.1, §34.4. ADR-002, -012, -023, -026, -028, -029; roadmap
@@ -11,8 +11,8 @@ decisions D31, D39, D75, D81 to D85; [the engine plan](../engine-plan.md).
 
 ## Context
 
-**The owner's words for this step, verbatim (D85).** On the code samples: "we should first try
-something simple, like" the loop of G.1 "and vary the buffer size." On a context never being
+**The administrator's words for this step, verbatim (D85).** On the code samples: "we should first
+try something simple, like" the loop of G.1 "and vary the buffer size." On a context never being
 interrupted but captured at its next park: "yes, that is true." Earlier the same day: "I would
 expect that most garbage is coming from intermediate objects and the code sample will have more
 impact than anything else." And, on movability: "This depends much on what is going on in the
@@ -20,14 +20,14 @@ Context and cannot be judged by a simple A/B test." And, at 13:51: "We may need 
 size limit (CLI) to effectively test the collector." (J.2.) The standing words on the collector are
 quoted in both records and are not repeated here.
 
-**The asymmetry of the two records.** ADR-030 was written from the owner's two-level shape and
-parked before the owner's inputs of 12:05, 12:34 and 12:58 (forwarding and load barriers, their
-cost, a context captured at its next park). ADR-030A was free to use one level and has those inputs.
-A difference that exists only for that reason is marked below and treated as what the other design
-could take over. ADR-030 had three review passes and an integrator's check; ADR-030A one review, a
-re-check and its later amendments. **The composition of the two (level one in front of ADR-030A's
-marking) has been reviewed by no one as a design**, and is treated here only as far as the evidence
-needs it.
+**The asymmetry of the two records.** ADR-030 was written from the administrator's two-level shape
+and parked before the administrator's inputs of 12:05, 12:34 and 12:58 (forwarding and load
+barriers, their cost, a context captured at its next park). ADR-030A was free to use one level and
+has those inputs. A difference that exists only for that reason is marked below and treated as what
+the other design could take over. ADR-030 had three review passes and an integrator's check;
+ADR-030A one review, a re-check and its later amendments. **The composition of the two (level one in
+front of ADR-030A's marking) has been reviewed by no one as a design**, and is treated here only as
+far as the evidence needs it.
 
 **What is on record, and what is not.** `RESULTS.md` reads pauses on synthetic live heaps (0.30 to
 0.34 ms per MB live) and the pauses' share under allocating callbacks (13.2 % on 15 workers). No
@@ -42,8 +42,8 @@ numbers.
 It says once what the two records share (B) and what they both owe (C); for each difference, which
 reading decides it (D); how numbers lead to a base (E); what numbers cannot decide (F); and it lays
 out one evidence round that serves every outcome, simple sample first (G to N). **Only rung 1 is
-committed, with the small slice it needs (J.2). Each later rung is chosen by the owner after reading
-the one before.**
+committed, with the small slice it needs (J.2). Each later rung is chosen by the administrator after
+reading the one before.**
 
 ### B. What is common, whichever base is taken
 
@@ -64,22 +64,22 @@ Each row was checked against both records' current text.
 | 11 | The weak contract of ADR-023 A.4 is kept; weak slots ordinary in marking; ephemeron fixpoint; idle actors and the tag census settled by an ordinary cycle | N | O |
 | 12 | Attempts' chunks labelled, not reclaimed before the attempt ends, `discarded` state handled explicitly; deferred references never followed; Level 0 under the new collector is a later stage | M | N, W |
 | 13 | A model check with seeded defects, a race stress mode, a heap verifier, an independent review that stops a merge | O | P |
-| 14 | The not-engaged cost is measured at five placements against the owner's tolerance, never claimed from a listing | J.4, R | S, V |
-| 15 | The crossover in cores is measured, not assumed; the user can override; low-core rows by affinity on the owner's other machines | B.4, H.2 | J row E.5, R |
-| 16 | The test forms under the owner's word: the reference executor exercises the old collector throughout; the release gate covers both once | X.2 | W |
+| 14 | The not-engaged cost is measured at five placements against the administrator's tolerance, never claimed from a listing | J.4, R | S, V |
+| 15 | The crossover in cores is measured, not assumed; the user can override; low-core rows by affinity on the administrator's other machines | B.4, H.2 | J row E.5, R |
+| 16 | The test forms under the administrator's word: the reference executor exercises the old collector throughout; the release gate covers both once | X.2 | W |
 
-**Row 2 amended (slice WS-R1P.1, 2026-11-12; ADR-032 C.3, the owner's decision D94 question 2).**
-D93 chose parallel copying alone and parked both concurrent designs, so no second collector exists
-to refuse. The existing collector's copy is now parallel under both executors: the reference
+**Row 2 amended (slice WS-R1P.1, 2026-11-12; ADR-032 C.3, the administrator's decision D94 question
+2).** D93 chose parallel copying alone and parked both concurrent designs, so no second collector
+exists to refuse. The existing collector's copy is now parallel under both executors: the reference
 executor's collection copies with the heap's copy threads, its collection points kept per seed by
 exact counts (the threshold, the TLAB size and the diagnostics read the words the copy copied), so
 the gates' reference seeds and checkpoint traces repeat at any thread count (ADR-032's notes of
 slice WS-R1P.1). The image's save and load copy at one thread.
 
-**Roots at each worker's own boundary** are now common too: the owner's "yes, that is true" (D85)
-answers ADR-030's question 3 and ADR-030A's question 1 alike. A worker does its part at a boundary
-it reaches anyway, and no context is interrupted from outside. ADR-030A already works this way
-(D.3); ADR-030 can (its stamp already scans at park, pick-up and quantum end), by moving its
+**Roots at each worker's own boundary** are now common too: the administrator's "yes, that is true"
+(D85) answers ADR-030's question 3 and ADR-030A's question 1 alike. A worker does its part at a
+boundary it reaches anyway, and no context is interrupted from outside. ADR-030A already works this
+way (D.3); ADR-030 can (its stamp already scans at park, pick-up and quantum end), by moving its
 handshake bits from the attention poll to `run_for`'s entry, which every run of a process passes
 (`run_quanta` in `crates/mt-interp/src/executor.rs`). That is an edit, not a redesign (asymmetry).
 A level-one trace is the context's own work at an allocation it reaches anyway: it pauses only that
@@ -117,7 +117,7 @@ are the record, but two levels write them and per-worker pools hold pieces (I.2)
 
 | # | Difference | ADR-030 | ADR-030A | Decided by |
 |---|---|---|---|---|
-| 1 | A level per execution context | Level one (D): recycles at the budget or the domain's end, a default `Freeze` on unaudited paths | None: every object waits for a whole-heap cycle (E.3, K) | Reading: the census per sample (P8.1), then the marker's and level one's prototypes (E). Then the owner (F) |
+| 1 | A level per execution context | Level one (D): recycles at the budget or the domain's end, a default `Freeze` on unaudited paths | None: every object waits for a whole-heap cycle (E.3, K) | Reading: the census per sample (P8.1), then the marker's and level one's prototypes (E). Then the administrator (F) |
 | 2 | The store's fast path, engaged | A kind-table test; every holder not plain level one takes the slow path always (J.3) | A per-worker flag test; slow path only during a cycle (F.6) | Reading: the barrier spike (P8.3), and the store census by holder per sample, which says how often the slow path runs |
 | 3 | Not engaged | Mode twins, no added instruction in `Plain`, up to ten instantiations (J.4) | The same flag test (I.11 item 4) | Reading, late: five placements on whichever is built. ADR-030A may adopt twins |
 | 4 | Rust-memory holders and the insertion half | Shaded on put and removal, hybrid shading for the whole cycle (E.2) | Scanned between Arm and capture; insertion half only until capture (C.3, D.3) | Review. ADR-030A's order removes work by argument, and ADR-030 can take it |
@@ -147,34 +147,35 @@ will), but a decision waits for its reading on every counted sample and for the 
 | **ADR-030 with the five parts** | Two levels, level one built first | Parts reviewed separately, the whole not |
 
 1. **Pauses first (K row 3, at held heaps).** If every counted sample's pause per collection and
-   time in pauses are below the owner's numbers as the runtime stands: **stop**. If they are below
-   them only at a larger held heap, and the owner accepts the memory: **the threshold rule alone**.
+   time in pauses are below the administrator's numbers as the runtime stands: **stop**. If they are
+   below them only at a larger held heap, and the administrator accepts the memory: **the threshold
+   rule alone**.
 2. **A shorter stop (K row 6).** If parallel copying brings the counted samples within the numbers
-   and the owner accepts a shorter stop in place of none: **parallel copying alone**.
-3. **The barrier spike (K row 4).** It is read first, and the owner then sets a limit per form,
-   applied per sample and weighted by that sample's store rate from the census (a derived figure,
-   labelled so: stores per step times cost per store). A form outside the limit on the counted
-   samples closes the outcomes that need it. If no form is left, the owner chooses among stop, the
-   threshold rule and parallel copying. Nothing here stops automatically.
+   and the administrator accepts a shorter stop in place of none: **parallel copying alone**.
+3. **The barrier spike (K row 4).** It is read first, and the administrator then sets a limit per
+   form, applied per sample and weighted by that sample's store rate from the census (a derived
+   figure, labelled so: stores per step times cost per store). A form outside the limit on the
+   counted samples closes the outcomes that need it. If no form is left, the administrator chooses
+   among stop, the threshold rule and parallel copying. Nothing here stops automatically.
 4. **The census, per sample, against the fixed `Safe` list (K row 2).** Level one is a **candidate**
    on a sample where most allocation is free at line granularity at its boundary, freezes counted,
-   by the owner's number. The ranking of freeze causes says what a longer list would buy; a longer
-   list is a new fixed list, dated, before the next census run. **This step waits for open question
-   2**: if the two-level shape binds, the outcomes without level one close.
+   by the administrator's number. The ranking of freeze causes says what a longer list would buy; a
+   longer list is a new fixed list, dated, before the next census run. **This step waits for open
+   question 2**: if the two-level shape binds, the outcomes without level one close.
 5. **Read the marker, and read level one too where it is a candidate.** Neither is privileged.
    (a) *The marker*: first a derived reading, labelled so: from WS-R0.3's mark rate, a sample's
    allocation rate and the free space at its held heap, the words a cycle floats. It can only rule
    a marker out (it ignores pacing and fragmentation). What it does not rule out is read on the
    running prototype WS-R0.4 (K row 8), which reads forced stops by cause, floating words and
-   capture time. "Holds" means within the owner's memory and forced-stop numbers.
+   capture time. "Holds" means within the administrator's memory and forced-stop numbers.
    (b) *Level one*, where the census made it a candidate: the prototype P8.4 (K row 9). "Pays" means
-   the owner's numbers on its pause share and pause length.
+   the administrator's numbers on its pause share and pause length.
 
 | Census | Marker holds | Level one pays | Outcome |
 |---|---|---|---|
 | Not a candidate on any counted sample | yes | not read | **ADR-030A** |
-| Not a candidate on any counted sample | no | not read | No base: **stop**, **the threshold rule alone** or **parallel copying alone**, the owner's with the numbers |
-| Candidate | yes | yes | Either two-level outcome: they differ in the order of building, which the evidence does not settle (the owner's) |
+| Not a candidate on any counted sample | no | not read | No base: **stop**, **the threshold rule alone** or **parallel copying alone**, the administrator's with the numbers |
+| Candidate | yes | yes | Either two-level outcome: they differ in the order of building, which the evidence does not settle (the administrator's) |
 | Candidate | yes | no | **ADR-030A** |
 | Candidate | no | yes | **ADR-030 with the five parts** |
 | Candidate | no | no | As the second row |
@@ -186,21 +187,21 @@ confinement audit (I1), a capture that traces the domain's live objects, a secon
 lines beside a single map, and allocation colouring that excludes level-one space. The census and
 prototypes can price those; they cannot make the design sound.
 
-### F. What the evidence cannot answer, and what is simply the owner's
+### F. What the evidence cannot answer, and what is simply the administrator's
 
 Numbers cannot decide: whether a design is sound (reviews and the model check do); the form of the
 weak read; how much audit risk is acceptable; the composition's correctness.
 
-The owner's, whatever the numbers: whether the two-level shape binds regardless of the census
-(open question 2); whether a shorter stop would ever do; which samples count; what numbers they are
-held to; the default engagement. **Already answered by D85:** a context is never interrupted from
-outside, and does its part at a boundary it reaches anyway.
+The administrator's, whatever the numbers: whether the two-level shape binds regardless of the
+census (open question 2); whether a shorter stop would ever do; which samples count; what numbers
+they are held to; the default engagement. **Already answered by D85:** a context is never
+interrupted from outside, and does its part at a boundary it reaches anyway.
 
 ### G. The first sample
 
-**G.1 The sample.** As the owner wrote it, it does not run in ManyTalk, for two reasons. A temporary
-assigned inside a block must be declared `var` (ADR-012 §2), and `ByteArray` is an immutable value
-here (§1.8, ADR-004), mutable bytes being `ByteBuffer`. The runnable form:
+**G.1 The sample.** As the administrator wrote it, it does not run in ManyTalk, for two reasons. A
+temporary assigned inside a block must be declared `var` (ADR-012 §2), and `ByteArray` is an
+immutable value here (§1.8, ADR-004), mutable bytes being `ByteBuffer`. The runnable form:
 
 ```smalltalk
 | iterations var buffer var checksum |
@@ -239,11 +240,11 @@ holds the heap with `--heap-limit` (J.2).
 
 | Variable | Values | Why |
 |---|---|---|
-| Buffer bytes (A) | 32, 256, 1 024, 8 192, 65 536, 1 048 576 | The owner's size; a line in ADR-030A; the smoke's; a size between; a quarter of both records' 256 KiB unit; above today's 512 KiB chunk (a dedicated chunk, large in both records) |
+| Buffer bytes (A) | 32, 256, 1 024, 8 192, 65 536, 1 048 576 | The administrator's size; a line in ADR-030A; the smoke's; a size between; a quarter of both records' 256 KiB unit; above today's 512 KiB chunk (a dedicated chunk, large in both records) |
 | Iterations (A) | 20 000, 200 000, 2 000 000 | The owner's count collects nothing at small sizes (G.4). A cell allocating over 32 GiB is left out: 15 cells remain |
 | Heap limit (B) | 32, 64, 128, 512, 2 048 MiB | From about 2.5× the image to the default reservation |
 | Buffer and iterations (B) | 32 and 1 024 bytes at 2 000 000; 65 536 bytes at 200 000 | Three allocation rates; 15 cells |
-| Executor (A, B) | reference; parallel at 1, 2, 4, 8, 15 workers | As the owner asked (one context runs: G.5) |
+| Executor (A, B) | reference; parallel at 1, 2, 4, 8, 15 workers | As the administrator asked (one context runs: G.5) |
 | Control (A) | The same loop allocating one buffer before it | Separates the loop's own time from allocation |
 
 **What the heap axis shows that the buffer and iteration axes cannot.** Those two change only the
@@ -267,10 +268,10 @@ each collection 1 638 400 words (the image).
 | 2 000 000 | 1 024 | reference | 2.12 s | 158 | 550 |
 | 2 000 000 | 1 024 | parallel | 1.67 s | 27 | 101 |
 
-**G.5 What it already suggests, to be measured properly.** At the owner's size and count nothing is
-collected at all. A pause is about 3.5 ms whatever the buffer size, because a copying collector's
-cost is what survives (the image) and dead buffers cost nothing; the buffer's size sets only how
-often a pause comes.
+**G.5 What it already suggests, to be measured properly.** At the administrator's size and count
+nothing is collected at all. A pause is about 3.5 ms whatever the buffer size, because a copying
+collector's cost is what survives (the image) and dead buffers cost nothing; the buffer's size sets
+only how often a pause comes.
 
 **The two executors differ because of the threshold rule, not the collector.** After a load the
 threshold is twice the image, 25 MiB (12.5 MiB free), and `gc.rs`'s rule grows it only under `busy`
@@ -306,16 +307,16 @@ says how much there is to win, not which base wins it.**
 ### H. The ladder: simple first
 
 Only rung 1 is committed. **Rungs do not accumulate**: each is rung 1 plus **one** property, except
-where a property needs another, named in the row. This is the order proposed; the owner chooses each
-next rung after reading the one before, and may skip or reorder.
+where a property needs another, named in the row. This is the order proposed; the administrator
+chooses each next rung after reading the one before, and may skip or reorder.
 
 | Rung | The one property added | What it would separate |
 |---:|---|---|
-| 1 | The owner's loop (G): allocation and immediate death | The ceiling, the threshold's effect, what the collector to beat costs |
+| 1 | The administrator's loop (G): allocation and immediate death | The ceiling, the threshold's effect, what the collector to beat costs |
 | 2 | One reference store per iteration, into an old holder | The first thing a barrier sees. ADR-030: the buffer escapes, its closure walked; ADR-030A: a flag test and, in a cycle, a record |
 | 3 | Survivors over a sliding window of buffers (uses rung 2's store) | Copying pays for survivors; lines are pinned; the first fragmentation |
 | 4 | Real blocks: a frame that creates a block, `Context`s, a captured binding | Where `Context`s die; ADR-030's one exception to its global route; what pins a block in ADR-030A |
-| 5 | Boxed Floats | Intermediates from a routed site, made and dropped in the using frame: the owner's 13:20 hypothesis at its simplest |
+| 5 | Boxed Floats | Intermediates from a routed site, made and dropped in the using frame: the administrator's 13:20 hypothesis at its simplest |
 | 6 | `collect:` results | Intermediates through sends and block activations |
 | 7 | String building | Intermediates a non-routed primitive allocates: global from birth in ADR-030 |
 | 8 | Objects that escape to another process (fork, future, result) | ADR-030's freeze and escape cost; ADR-030A indifferent |
@@ -339,14 +340,14 @@ holder's and the value's kind, as ADR-030's store census has it. Freeze causes r
 with the words each retained. Weak reads counted. Free space at lines of 64, 128 and 256 bytes.
 
 **I.3 The death point: three axes, fixed before the census runs.** ADR-030's bucket "dies with its
-allocating activation" (the owner's 11:19), taken literally, is empty for anything made by `new`:
-`new:` returns what it allocates, so the object leaves its allocating activation at once. So the
-census records an object's **home activation**, the oldest frame it has been returned to, and reads
-three independent axes, on each of which every object counts once:
+allocating activation" (the administrator's 11:19), taken literally, is empty for anything made by
+`new`: `new:` returns what it allocates, so the object leaves its allocating activation at once. So
+the census records an object's **home activation**, the oldest frame it has been returned to, and
+reads three independent axes, on each of which every object counts once:
 
 - **Against its home activation:** unreachable when it returns, or not. Reclamation at return would
-  take everything unreachable then, what died earlier as well, which is the owner's 11:19 case.
-  Rung 1's buffers are unreachable long before it.
+  take everything unreachable then, what died earlier as well, which is the administrator's 11:19
+  case. Rung 1's buffers are unreachable long before it.
 - **At a level-one boundary** (64 KiB, 256 KiB, 1 MiB of the domain's allocation, and its end): free
   at line granularity, or not. This axis is `dead`; rung 1's buffers count here too.
 - **By escape and by age:** never left the domain, escaped (naming the channel) or frozen (naming
@@ -356,15 +357,15 @@ three independent axes, on each of which every object counts once:
 per return needs reachability at every return (general knowledge: Merlin-style tracing), beyond size
 M. So the first axis reads **a lower bound, labelled so**: objects that a store-and-hand-over hook
 shows never left their home activation, which are certainly unreachable at its return. An exact
-reading is a later upgrade (size L), only if the bound proves inconclusive. The owner's expectation
-that most garbage is intermediates is **a hypothesis these test**, sample by sample; nothing on
-record measures it. WS-P8.1 states the rule for "left its home" before its first run.
+reading is a later upgrade (size L), only if the bound proves inconclusive. The administrator's
+expectation that most garbage is intermediates is **a hypothesis these test**, sample by sample;
+nothing on record measures it. WS-P8.1 states the rule for "left its home" before its first run.
 
 **I.4 Design-specific, only with a prototype.** Level one: pause length, re-traced words, waste.
 Marker: cycle length, the marker's CPU, floating words per cycle, capture time, forced stops by
 cause. Compaction, over a whole run and per sample: how much fragmented space was selectable and
 what pinned the rest, by the state of the context holding it (running, parked, lent, in an attempt),
-as ADR-030A's E.6 now reads it, the owner's 13:16 being why.
+as ADR-030A's E.6 now reads it, the administrator's 13:16 being why.
 
 ### J. The instruments
 
@@ -380,8 +381,8 @@ as ADR-030A's E.6 now reads it, the owner's 13:16 being why.
 | `gc-census` | new (M) | Per allocation and store (I.2, I.3); never shipped. **Timing is never read from it** |
 | Barrier spikes | new (S) | `spikes/`, compiled shape, `black_box`, the ADR-002 spike's form |
 
-**J.2 The heap limit (the owner, 13:51; slice WS-K15, size S, before rung 1).** Today no option
-reaches `HeapConfig`.
+**J.2 The heap limit (the administrator, 13:51; slice WS-K15, size S, before rung 1).** Today no
+option reaches `HeapConfig`.
 
 - **Form.** A runtime option `--heap-limit SIZE`, for `run`, `test`, `serve` and `verify
   --fixpoint`, before or after the command as `--zeroed-semispaces` is, under both executors. `SIZE`
@@ -425,7 +426,7 @@ reaches `HeapConfig`.
 - **Documents.** The CLI's usage text; `docs/getting-started.md` beside the runtime options;
   `docs/development.md`'s `manytalk run` row; rustdoc of `HeapConfig`; `CHANGELOG.md`.
 
-*Amended 2026-11-12 (ADR-032 E.8, E.9; slice WS-R1P.3; the owner's decisions D92 and D94):*
+*Amended 2026-11-12 (ADR-032 E.8, E.9; slice WS-R1P.3; the administrator's decisions D92 and D94):*
 `--heap-limit SIZE` is now the heap's **ceiling**, its memory over both semispaces, the heap rule
 (ADR-032 E.2) adapting the threshold below half of it, a quarter of physical memory by default,
 any size below 4 096 GiB (`SPACE_STRIDE` is 2⁴² since then); the hold this section describes is
@@ -456,7 +457,7 @@ so it needs neither.
 | 0 | The heap limit (J.2) | new | new | S | First; committed |
 | 1 | The ladder runner, `gc-log` and rung 1 | new | new | S | After row 0; committed |
 | 2 | The census, per sample, by class, site and the axes of I.3 | P8.1 | E.2 | M | When the first rung needing it is chosen; decided at E step 4 |
-| 3 | Pauses on realistic heaps, per sample, at held heaps, pause rows first | P8.2 | E.1 | S to M | At the large-heap rung, or on the samples the owner counts; decided at E step 1 |
+| 3 | Pauses on realistic heaps, per sample, at held heaps, pause rows first | P8.2 | E.1 | S to M | At the large-heap rung, or on the samples the administrator counts; decided at E step 1 |
 | 4 | The barrier spike, every form: kind, header bit, flag, flag with inlined old value, a flag per physical access; arm64 and x86-64 | P8.3 | E.3 | S | Any time after rung 1; decided at E step 3 |
 | 5 | The OS fault-cost spike | P8.3b | none | S | With row 4. It stands by the ruling on S12 unless the owner drops it |
 | 6 | Parallel copying on a branch | P8.5 | none | S to M | After row 3 |
@@ -490,17 +491,17 @@ notes at the end of ADR-033.
 | The definitions: pause, time in pauses, the axes of I.3, `dead` and `retained` at line granularity with the freezes counted | They define the reading |
 | The `Safe` list the census assumes, named before it runs (ADR-030's S10 a) | Otherwise the yield can be tuned afterwards |
 | The method (J.4), and that pauses are read before share | The review's T8; a share alone cannot stop a round |
-| No go/no-go on one aggregate figure | The owner's 13:20 and 13:16 |
-| The not-engaged method (five placements) and a proposed tolerance of 1 % | Both records; WS-P7.2 showed what layout alone does. The value is the owner's |
+| No go/no-go on one aggregate figure | The administrator's 13:20 and 13:16 |
+| The not-engaged method (five placements) and a proposed tolerance of 1 % | Both records; WS-P7.2 showed what layout alone does. The value is the administrator's |
 | No model that needs calibrating | ADR-029 |
 
-**L.2 Set by the owner after reading, and how they cannot be chosen to suit.** The pause number for
-each counted sample; the share; a floor for `dead` and a ceiling for `retained`; the memory limit;
-the forced-stop rate; capture time; **the barrier spike's limit**, read first and weighted per
-sample (E step 3). No reading of these kinds exists on the costs that matter, so a number today
-would be arbitrary: ADR-002's 2.2 to 2.4 % and +28 % read another barrier under an interpreter.
-ADR-030's 70 % and 30 %, its 3 % and 5 %, and ADR-030A's 10 ms, 8 %, 3 %, 100 µs, 1 % and 5 % stand
-as proposals only.
+**L.2 Set by the administrator after reading, and how they cannot be chosen to suit.** The pause
+number for each counted sample; the share; a floor for `dead` and a ceiling for `retained`; the
+memory limit; the forced-stop rate; capture time; **the barrier spike's limit**, read first and
+weighted per sample (E step 3). No reading of these kinds exists on the costs that matter, so a
+number today would be arbitrary: ADR-002's 2.2 to 2.4 % and +28 % read another barrier under an
+interpreter. ADR-030's 70 % and 30 %, its 3 % and 5 %, and ADR-030A's 10 ms, 8 %, 3 %, 100 µs, 1 %
+and 5 % stand as proposals only.
 
 **The rules.** A number is set after a reading of its kind exists and before the reading it judges
 exists, recorded in the roadmap's decision table with its date. **A sample's status, counted or not,
@@ -510,12 +511,12 @@ outcome is a statement of which samples pass.
 
 **L.3 Each record's single-figure gates, replaced.** ADR-030's B.3 required `dead` at 70 % on four
 workloads at once, and read real time on W3, and fragmentation and `y` on W8 alone. ADR-030A's E.1
-reads per family, its E.3 is a pass or fail per platform (here read first and set by the owner), and
-its E.6 and E.2 have been amended to per-sample readings. Those gates are read here as per-sample
-statements, and neither record's outcome table applies as written.
+reads per family, its E.3 is a pass or fail per platform (here read first and set by the
+administrator), and its E.6 and E.2 have been amended to per-sample readings. Those gates are read
+here as per-sample statements, and neither record's outcome table applies as written.
 
-**L.4 A reading between numbers is not "close enough"**; the owner may decide otherwise with the
-readings before them.
+**L.4 A reading between numbers is not "close enough"**; the administrator may decide otherwise with
+the readings before them.
 
 ### M. The honest limits
 
@@ -525,8 +526,8 @@ what a pause costs and what sets its frequency, separate the threshold from the 
 the most any design could save on that sample. It **cannot** say anything about level two's yield,
 fragmentation, a barrier's cost, escapes, parallel allocation or a base. It favours copying by
 construction, and it favours level one by construction as well. Later rungs each lift one of those
-limits. Even rung 11 is the corpus's code, which may not resemble the programs the owner has in
-mind.
+limits. Even rung 11 is the corpus's code, which may not resemble the programs the administrator has
+in mind.
 
 ### N. Slices, order, off-ramps
 
@@ -534,20 +535,20 @@ mind.
 |---|---|---|---|---|
 | **WS-K15** | `--heap-limit` (J.2) | S | This record merged | **Yes** |
 | **WS-P8.0** | `gc_costs --only ladder`, `gc-log`, rung 1's grids, the disassembly check of G.2; its `RESULTS.md` section | S | WS-K15 | **Yes** |
-| Rung slices | Each next rung's samples in `ladder` | S each | The owner's choice after the last | On the owner's word |
-| WS-P8.1 | The census (K row 2), rung 1 as its test | M | The first rung needing it | On the owner's word |
-| WS-P8.2 | Realistic heaps (K row 3) | S to M | The large-heap rung | On the owner's word |
-| WS-P8.3, WS-P8.3b | The barrier spike and the OS fault spike (K rows 4, 5) | S each | Any time after rung 1 | On the owner's word |
-| WS-P8.5 | Parallel copying (K row 6) | S to M | K row 3 | On the owner's word |
-| WS-R0.3 | The marker's rates (K row 7) | M | K rows 2 to 4 | On the owner's word |
-| WS-R0.4 | The running marker (K row 8) | L | E step 5 (a) | On the owner's word |
-| WS-P8.4 | The level-one prototype (K row 9) | L | E step 5 (b) | On the owner's word |
-| The composition | A design and then its review, if E reaches it | Not estimated: no design exists | E's last table | On the owner's word |
+| Rung slices | Each next rung's samples in `ladder` | S each | The administrator's choice after the last | On the administrator's word |
+| WS-P8.1 | The census (K row 2), rung 1 as its test | M | The first rung needing it | On the administrator's word |
+| WS-P8.2 | Realistic heaps (K row 3) | S to M | The large-heap rung | On the administrator's word |
+| WS-P8.3, WS-P8.3b | The barrier spike and the OS fault spike (K rows 4, 5) | S each | Any time after rung 1 | On the administrator's word |
+| WS-P8.5 | Parallel copying (K row 6) | S to M | K row 3 | On the administrator's word |
+| WS-R0.3 | The marker's rates (K row 7) | M | K rows 2 to 4 | On the administrator's word |
+| WS-R0.4 | The running marker (K row 8) | L | E step 5 (a) | On the administrator's word |
+| WS-P8.4 | The level-one prototype (K row 9) | L | E step 5 (b) | On the administrator's word |
+| The composition | A design and then its review, if E reaches it | Not estimated: no design exists | E's last table | On the administrator's word |
 
 Every prototype stays on a branch and never merges. **Off-ramps**: after rung 1 and after any later
-rung the owner may stop or change course, and every rung leaves the product as it is. Then E's
-outcomes, in its order: stop or the threshold rule alone after K row 3; parallel copying alone after
-K row 6; after step 5 the last table. Only WS-K15 changes the shipped runtime, by one option;
+rung the administrator may stop or change course, and every rung leaves the product as it is. Then
+E's outcomes, in its order: stop or the threshold rule alone after K row 3; parallel copying alone
+after K row 6; after step 5 the last table. Only WS-K15 changes the shipped runtime, by one option;
 nothing here adds a barrier or changes a layout.
 
 ### O. The machines
@@ -555,9 +556,9 @@ nothing here adds a barrier or changes a layout.
 | When | Machine | Why | How long |
 |---|---|---|---|
 | WS-P8.0, and the ladder's rungs | The release machine | D39 binds there; under the measuring lock | Rung 1's two grids, two holds of under an hour each; the slice's smoke run confirms |
-| WS-P8.3, WS-P8.3b | The owner's Windows machine, and the owner's Linux machine for the fault cost | The spikes on x86-64 and the OS fault paths (binary runs, no build); told a day ahead | About 30 minutes to an hour each |
-| Rung 1 again, if the owner wants it | The owner's Windows machine | The allocation path differs there (ADR-027) | About an hour; told a day ahead |
-| With a prototype | The owner's Windows machine by `start /affinity`, the owner's Linux machine by `taskset` | Low-core rows; the release machine cannot pin threads | About 2 hours each; told a day ahead |
+| WS-P8.3, WS-P8.3b | The administrator's Windows machine, and the administrator's Linux machine for the fault cost | The spikes on x86-64 and the OS fault paths (binary runs, no build); told a day ahead | About 30 minutes to an hour each |
+| Rung 1 again, if the administrator wants it | The administrator's Windows machine | The allocation path differs there (ADR-027) | About an hour; told a day ahead |
+| With a prototype | The administrator's Windows machine by `start /affinity`, the administrator's Linux machine by `taskset` | Low-core rows; the release machine cannot pin threads | About 2 hours each; told a day ahead |
 
 ### P. The documents
 
@@ -577,19 +578,19 @@ usual entries.
 - The composition stays undesigned and unreviewed until the evidence reaches it.
 - The one change to the shipped runtime is an owner-visible option, `--heap-limit`, off by default.
 
-## Open questions (defaults apply until decided; all the owner's)
+## Open questions (defaults apply until decided; all the administrator's)
 
 1. **Rung 1's two grids** (G.3), including the heap axis, the control and no second form of the
    loop; and the form of the limit (J.2). Default: as written.
 2. **Is the two-level shape binding whatever the census says?** ("The collector is two level", the
-   owner's 10:01; D84 parked that design and D85 chooses no base.) No default: while it is
+   administrator's 10:01; D84 parked that design and D85 chooses no base.) No default: while it is
    unanswered, E's step 4 waits. If it binds, the outcomes without level one close.
 3. **Would parallel copying alone, or a larger heap alone, ever be an acceptable end**, a shorter or
-   rarer stop in place of none? Default: only if the owner says so when E reaches it.
-4. **The OS fault-cost spike (P8.3b)** stands by the ruling on S12, the owner wanting the decoupling
-   complete. Default: it stays, unless the owner drops it.
-5. **The owner's machines**: as in O. Default: the Windows machine for the spikes, the Linux machine
-   for the fault cost, told a day ahead.
+   rarer stop in place of none? Default: only if the administrator says so when E reaches it.
+4. **The OS fault-cost spike (P8.3b)** stands by the ruling on S12, the administrator wanting the
+   decoupling complete. Default: it stays, unless the owner drops it.
+5. **The administrator's machines**: as in O. Default: the Windows machine for the spikes, the Linux
+   machine for the fault cost, told a day ahead.
 
 After rung 1, and after each rung: which rung next, which samples count, and the numbers (L.2).
 
@@ -598,12 +599,13 @@ After rung 1, and after each rung: which rung next, which samples count, and the
 An independent review of the first version (commit 27d05595) found three blocking, five major and
 four minor findings, all accepted. Disposition: U1, WS-R0.3 kept for rates, the running marker
 WS-R0.4 added at size L, and a derived reading labelled as ruling out only (E step 5, K). U2, the
-owner's `--heap-limit` (J.2) and a sixth outcome. U3, E as an order of decisions agreeing with K and
-N, both prototypes read where level one is a candidate, and the branch where the marker does not
-hold. U4, the spike read first and its limit the owner's (E step 3, L). U5, a sample's status before
-its reading, and the fixed `Safe` list (L, E step 4). U6, I.3's three axes and a lower bound. U7,
-`gc-log` (I.1). U8, G.5's contrasts. U9, rungs split and not accumulating. U10, B rows 4 and 6. U11,
-the composition unsized. U12, question 2 holds step 4, D85's answer stated, the fault spike kept.
+administrator's `--heap-limit` (J.2) and a sixth outcome. U3, E as an order of decisions agreeing
+with K and N, both prototypes read where level one is a candidate, and the branch where the marker
+does not hold. U4, the spike read first and its limit the administrator's (E step 3, L). U5, a
+sample's status before its reading, and the fixed `Safe` list (L, E step 4). U6, I.3's three axes
+and a lower bound. U7, `gc-log` (I.1). U8, G.5's contrasts. U9, rungs split and not accumulating.
+U10, B rows 4 and 6. U11, the composition unsized. U12, question 2 holds step 4, D85's answer
+stated, the fault spike kept.
 
 ## Implementation notes of slice WS-K15 (ADR-031 J.2, 2026-11-10)
 
@@ -657,8 +659,8 @@ verify corpus <image> --fixpoint --package Kernel-Objects` gave 0 differences.
   amended above (the integrator's ruling: option (c)). No new path was built.
 - J.2's guard rows at two layouts are not run in this slice (the integrator's ruling): the change
   is off by default and in slow paths only, WS-P7.2 showed those rows move by more than this could
-  through code layout alone, and the owner has said old-collector testing may wait while the new
-  one is built. The next baseline reads them.
+  through code layout alone, and the administrator has said old-collector testing may wait while the
+  new one is built. The next baseline reads them.
 
 **An observation, not a change.** Heap exhaustion in plain code is fatal today, with or without a
 limit: `primitive_error` leaves `VmError::Allocation(OutOfMemory)` a `Step::Error`, and a bytecode's
@@ -747,9 +749,9 @@ returns under `MANYTALK_GC_LOG`; nothing per allocation, never shipped. `scripts
 and runs its unit test, and `docs/development.md` has its row. The default build's machine code is
 main's: `__TEXT,__text` of main c91edf66's binary and of this tree's (a4ee93cf), built from archives
 at paths of the same length, 3 321 916 bytes, SHA-256 of `otool -t`'s dump 9107d897…, equal.
-`gc_costs --only ladder` (K row 1): G.3's grids A and B, the owner's widening (below) as grids T and
-C, G.2's disassembly check, the medians of five runs of the shipped binary and the separate `gc-log`
-runs, each run's readings printed. It reads and decides nothing;
+`gc_costs --only ladder` (K row 1): G.3's grids A and B, the administrator's widening (below) as
+grids T and C, G.2's disassembly check, the medians of five runs of the shipped binary and the
+separate `gc-log` runs, each run's readings printed. It reads and decides nothing;
 `crates/mt-conformance/benches/RESULTS.md`, "The collector study's ladder, rung 1", has the
 readings, measured on b75e0fc2 in three holds.
 
@@ -766,10 +768,10 @@ basicNew:`'s primitive `basicNewSize`, `at:` the primitive `basicAt`, `bitAnd:` 
 and its three callee frames and confirmed by `run`'s budget: 5 100 000 iterations pass, 5 200 000
 exhaust 200 million steps.
 
-**The owner's widening** (2026-11-10 15:40, "My sample was meant to show level one effects, you may
-change it to cover the full spectrum"; the integrator's reading, approved with the revised plan):
-grids A and B as G.3 fixes them; grid T, the heap axis's full range past `run`'s step budget, the
-loop in a forked `Task` with one overlap cell in both forms; grid C, a star of single properties
+**The administrator's widening** (2026-11-10 15:40, "My sample was meant to show level one effects,
+you may change it to cover the full spectrum"; the integrator's reading, approved with the revised
+plan): grids A and B as G.3 fixes them; grid T, the heap axis's full range past `run`'s step budget,
+the loop in a forked `Task` with one overlap cell in both forms; grid C, a star of single properties
 around one base cell (1 024 B × 3 000 000 at `--heap-limit 1024M`, at 1, 8 and 15 workers): what
 survives (a sliding window of 1, 10 and 50 % of the space between collections), a retained live heap
 of 100 and 500 MiB, an escape into a shared cell, and an escape as a future's result, which is a

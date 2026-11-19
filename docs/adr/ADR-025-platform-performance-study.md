@@ -1,49 +1,49 @@
 # ADR-025: The platform performance study — one measurement set on three machines, measuring only
 
 Status: Accepted (2026-11-04) as built, with its amendment "placement" and the departures in its
-slices' implementation notes (D60, "Owner decisions at the close" at the end); Proposed 2026-11-02.
-Written in a design round between M8 and M9 by the owner's decision D54, a round that measures and
-ships nothing. The owner settled the Linux machine's toolchain, the
+slices' implementation notes (D60, "The administrator's decisions at the close" at the end);
+Proposed 2026-11-02. Written in a design round between M8 and M9 by the administrator's decision
+D54, a round that measures and ships nothing. The owner settled the Linux machine's toolchain, the
 status of a timing on either machine and the reading of both before it was written ("Decided before
-this record"); its two open questions decided by the owner the same day (D55, "Owner decisions" at
-the end). It decides the questions the study answers and what counts as explained, the measurement
-set, its variants, the protocol on each machine, where the results live and the slices. Date:
-2026-11-02. Spec: §34.4 (each cost measured separately), §27 (the scheduler; blocking services on
-their own facility), §29.1 (collection against live heap, roots and workers); ADR-021 E (the §34.4
-baseline and its method), ADR-022 G.2 and J rows 2 and 10 (the measurement rules, the warm checks,
-the machine line), ADR-024 B.6, B.8, F and its notes of slices N1.1 to N2.1 and K11, CONTRIBUTING.md
-"The release" item 1; roadmap decisions D39 (the checks bind the release machine), D52 (the platform
-crate), D53 and D54.
+this record"); its two open questions decided by the administrator the same day (D55, "The
+administrator's decisions" at the end). It decides the questions the study answers and what counts
+as explained, the measurement set, its variants, the protocol on each machine, where the results
+live and the slices. Date: 2026-11-02. Spec: §34.4 (each cost measured separately), §27 (the
+scheduler; blocking services on their own facility), §29.1 (collection against live heap, roots and
+workers); ADR-021 E (the §34.4 baseline and its method), ADR-022 G.2 and J rows 2 and 10 (the
+measurement rules, the warm checks, the machine line), ADR-024 B.6, B.8, F and its notes of slices
+N1.1 to N2.1 and K11, CONTRIBUTING.md "The release" item 1; roadmap decisions D39 (the checks bind
+the release machine), D52 (the platform crate), D53 and D54.
 
-Amended on 2026-11-03 at the owner's request: "Amendment: placement" at the end designs a follow-up
-that measures code, data and stack placement and the cores' clock on the three machines (Proposed;
-its open questions 3 to 7 with their defaults).
+Amended on 2026-11-03 at the administrator's request: "Amendment: placement" at the end designs a
+follow-up that measures code, data and stack placement and the cores' clock on the three machines
+(Proposed; its open questions 3 to 7 with their defaults).
 
 ## Context
 
-**The owner's question** (2026-11-02 13:17): "Next, I would like to look into the performance
-differences between the Windows and the Mac build. For this purpose, I suggest to do a Linux build
-on similar hardware first to evaluate processor specific aspects and then turn back to Windows to
-evaluate OS specific aspects. What do you think?" The integrator's answer: the same processor
-under Linux is the pivot — it shares the Windows build's hardware and x86-64 code generation and
-the Mac build's code paths, the runtime's platform code being split `cfg(unix)`/`cfg(windows)` with
-no macOS-only arm —, so Mac against Linux shows mostly the processor's share and Linux against
-Windows the operating system's; one fixed measurement set run identically on all three; two cheap
-Windows-only experiments (the timer resolution raised for the process; `--workers` 15, 63 and 127
-for the processor groups); a measuring round only. 13:27: "There is a separate Linux machine
-available for you [...] (sorry, no mount this time). The hardware on this machine differs only in
-the amount and type of RAM installed. The Windows machine stays available at the same time (still
-accessible via mount and ssh, but the link is currently slower). I agree to a measuring only round
-and we'll decide on builds and what learnings to carry over to the next relase later on." That is
-D54.
+**The administrator's question** (2026-11-02 13:17): "Next, I would like to look into the
+performance differences between the Windows and the Mac build. For this purpose, I suggest to do a
+Linux build on similar hardware first to evaluate processor specific aspects and then turn back to
+Windows to evaluate OS specific aspects. What do you think?" The integrator's answer: the same
+processor under Linux is the pivot — it shares the Windows build's hardware and x86-64 code
+generation and the Mac build's code paths, the runtime's platform code being split
+`cfg(unix)`/`cfg(windows)` with no macOS-only arm —, so Mac against Linux shows mostly the
+processor's share and Linux against Windows the operating system's; one fixed measurement set run
+identically on all three; two cheap Windows-only experiments (the timer resolution raised for the
+process; `--workers` 15, 63 and 127 for the processor groups); a measuring round only. 13:27: "There
+is a separate Linux machine available for you [...] (sorry, no mount this time). The hardware on
+this machine differs only in the amount and type of RAM installed. The Windows machine stays
+available at the same time (still accessible via mount and ssh, but the link is currently slower). I
+agree to a measuring only round and we'll decide on builds and what learnings to carry over to the
+next relase later on." That is D54.
 
-**Decided before this record** (the owner, 2026-11-02):
+**Decided before this record** (the administrator, 2026-11-02):
 
 1. *The Linux machine's toolchain* (13:33: "Rust has been intalled on [the Linux machine] now. Both
-   machines are otherwise idel and at your disposition."). rustup 1.29.2 in the owner's default
-   places; its `stable` is rustc 1.99.1 (58cf8f9c3 2026-10-13), the Mac's, with clippy and
+   machines are otherwise idel and at your disposition."). rustup 1.29.2 in the administrator's
+   default places; its `stable` is rustc 1.99.1 (58cf8f9c3 2026-10-13), the Mac's, with clippy and
    rustfmt, which `rust-toolchain.toml` selects; crates.io is reachable. Agents never change the
-   owner's rustup (no update, toolchain, component, override or default); every command puts
+   administrator's rustup (no update, toolchain, component, override or default); every command puts
    `~/.cargo/bin` first on `PATH` and sets `RUSTUP_AUTO_INSTALL=0`, `CARGO_HOME` inside the work
    directory.
 2. *A timing's status* (13:33). Both machines are idle but for this round's work, and inside the
@@ -52,19 +52,20 @@ D54.
    machine's checks alone bind (D39).
 3. *Reading and changing* (13:36): "Both machines are bare metal and you may read anything your
    need, but please ask before changing any configurations." The integrator read both at 13:37
-   (the table below); every configuration change is the owner's to approve (C.2, question 1).
+   (the table below); every configuration change is the administrator's to approve (C.2, question
+   1).
 4. *The Linux machine's memory* (13:40): "Memory configuration on Linux is actually 7 x 128GB at
    6400 MT/s".
 
 **The three machines** (the repository's records and the integrator's readings of 13:37):
 
-| | the release machine | the owner's Linux machine | the owner's Windows machine |
+| | the release machine | the administrator's Linux machine | the administrator's Windows machine |
 |---|---|---|---|
 | processor | Apple M4 Max (`Mac16,6`): 12 performance and 4 efficiency cores | AMD Ryzen Threadripper PRO 9985WX: 64 cores, 128 logical CPUs (cpu N and N+64 one core's two threads), 8 L3 slices of 32 MB (cpus 8k–8k+7 with 64+8k–64+8k+7), one NUMA node | the same processor; 128 logical processors in two processor groups of 64 |
 | memory | 128 GB | 7 × 128 GB registered DDR5 at 6400 MT/s, one module on 7 of the 8 channels: about 0.78 of the Windows machine's peak bandwidth | 8 × 32 GB DDR5 at 7200 MT/s (rated 4800), one module on each of the 8 channels |
 | system | macOS 27.2 (26B123); 16 KiB pages | Ubuntu 26.04.1 LTS, kernel 7.0 (`HZ` 1000, `NO_HZ_FULL`, `PREEMPT_DYNAMIC` lazy), bare metal, clocksource tsc; amd-pstate-epp, governor powersave, EPP balance_performance, boost on; transparent huge pages `madvise`; the default mitigations (Enhanced/Automatic IBRS, STIBP always on, SRSO reduced speculation); `perf_event_paranoid` 4; 4 KiB pages | Windows 11 Pro 10.0.26300, German display language; a hypervisor present — virtualization-based security with HVCI running, so the kernel runs as Hyper-V's root partition; Defender's real-time protection on; power plan High performance, core parking off; 4 KiB pages |
 | default workers (`available_parallelism` − 1) | 15 | 127 | 63 (one group's 64) |
-| toolchain | rustc 1.99.1 | rustc 1.99.1, the owner's `stable` | rustc 1.99.1, the work directory's override |
+| toolchain | rustc 1.99.1 | rustc 1.99.1, the administrator's `stable` | rustc 1.99.1, the work directory's override |
 
 **What is known** (ADR-024's notes; every figure there data, not a measurement):
 - *The suites* took 42.4 s and 44.5 s on the Windows machine (the reference executor; the parallel
@@ -133,7 +134,7 @@ a worker count:
   unpark), thread spawn, process start and image load, commit and first touch, the groups'
   placement, the allocator, the hypervisor's root partition, ManyTalk's Windows arms (Found 1).
 - **S5** *The processor's parts*: one core's interpreter throughput, code generation, page size,
-  the hand-off within a core, within an L3 slice and across slices, SMT — since the owner's
+  the hand-off within a core, within an L3 slice and across slices, SMT — since the administrator's
   addition D56 a named part: its yield per workload class, and how much of a parallel row's cost
   at a worker count comes from sharing cores.
 - **S6** *Scaling*: where each row stops scaling on each machine, and what bounds it there.
@@ -171,7 +172,7 @@ remainder beyond its spread is an open finding, never forced into a part.
 named parts and a remainder; (c) a cost model of every row from counted primitives, which needs
 counts the runtime does not keep, and profiles there are none (no `perf` for the account, no
 Windows profiler without elevation). *Recommended: (b)*, with (c)'s arithmetic where counts exist:
-it answers the owner's two aspects with a stated remainder rather than a story.
+it answers the administrator's two aspects with a stated remainder rather than a story.
 
 ### B. The measurement set
 
@@ -213,7 +214,7 @@ The sets, the same commands on every machine:
 | `process` | `manytalk --version`, and `manytalk run --eval '0'` with its image's load, from start to exit | ms per start (S4) |
 | `commit` | first touch per MB through the heap's own semispace (the zeroed allocation; on Windows the reservation committed 16 MiB at a time) and through the system allocator; a small allocation and its free through the system allocator on one thread and on 15 | µs per MB; ns per allocation (S4) |
 | `memory` | required on both x86 machines (the third factor): a dependent-load chase over 16 KiB to 4 GiB (one random cycle); a streaming read and a copy on one thread, on 8 and on one per core | ns per load; GB/s (S3) |
-| `smt` | the owner's addition D56, on both x86 machines (on macOS not applicable: no SMT, no core affinity): (i) `interp`'s monomorphic send loop through `manytalk run` under the reference executor, (ii) a pure integer loop in Rust, (iii) the chase over a working set past an L3 slice, (iv) a streaming read, each (A) alone on a core, its sibling idle, (B) twice on one core's two hardware threads, (C) twice on two cores of one L3 slice, placements from `topology`; the interpreter's loop beside a sibling running (iii), and one running (iv) | per-copy time and total throughput; the SMT yield, throughput (B) / (A), and the per-thread slowdown, time (B) / (A), per workload class; (C) the core-against-core reference (S5) |
+| `smt` | the administrator's addition D56, on both x86 machines (on macOS not applicable: no SMT, no core affinity): (i) `interp`'s monomorphic send loop through `manytalk run` under the reference executor, (ii) a pure integer loop in Rust, (iii) the chase over a working set past an L3 slice, (iv) a streaming read, each (A) alone on a core, its sibling idle, (B) twice on one core's two hardware threads, (C) twice on two cores of one L3 slice, placements from `topology`; the interpreter's loop beside a sibling running (iii), and one running (iv) | per-copy time and total throughput; the SMT yield, throughput (B) / (A), and the per-thread slowdown, time (B) / (A), per workload class; (C) the core-against-core reference (S5) |
 
 Beside it: the benches' readings through `tools/machine.py` on every system but macOS, which
 mends Found 4 for every bench; `tools/machine.py topology` — the cores, each core's logical
@@ -247,9 +248,9 @@ run by run on the machine named, on the rows it can move:
 On Windows `RUSTFLAGS` replaces `.cargo/config.toml`'s flags (ADR-024 A.4), so a `target-cpu`
 build there would repeat them; V5 stays on Linux, where the processor's share is measured.
 
-**C.2 Optional configuration experiments**, each only with the owner's approval (question 1), the
-owner changing the setting and restoring it, each a session of its own between default sessions,
-last in P3.3:
+**C.2 Optional configuration experiments**, each only with the administrator's approval (question
+1), the administrator changing the setting and restoring it, each a session of its own between
+default sessions, last in P3.3:
 - **O1** *VBS with HVCI off* (a restart). Expected to move the wake, the timers, process start and
   the rows whose loads miss the TLB (the chase past its reach, the collector's large heaps): the
   hypervisor's share is the one part of O that neither a variant nor a primitive separates from
@@ -265,28 +266,29 @@ difference beyond the session spread counts. The Linux governor, EPP, boost and 
 as they are.
 
 *Options*: (a) V1 to V6; (b) the integrator's two only (V2, V3); (c) (a) with the optional
-experiments by default. *Recommended: (a)*, the optional ones as the owner decides: each variant is
-a run option or a feature of a few lines, runs only the rows it can move and prices a part A.3
-needs — without V1 and V4, O could not tell the groups and ManyTalk's own arm from the system.
+experiments by default. *Recommended: (a)*, the optional ones as the administrator decides: each
+variant is a run option or a feature of a few lines, runs only the rows it can move and prices a
+part A.3 needs — without V1 and V4, O could not tell the groups and ManyTalk's own arm from the
+system.
 
 ### D. The protocol per machine
 
 - **D.1 The same commit and toolchain.** The study's commit S is the kit's merge on main, carried
   to each machine as a `git bundle` (to the Linux machine by `scp`, to the Windows machine through
   its share), the clone's `HEAD` checked against S. rustc 1.99.1 (58cf8f9c3 2026-10-13) is checked
-  before each build and recorded; on Linux it is the owner's `stable`, and should it move, the arm
-  stops and asks. The release profile as shipped; the benches in the bench profile. Each machine
-  builds its image from S's corpus, and the three images are compared by SHA-256 (the Windows
-  machine's was the Mac's byte for byte).
+  before each build and recorded; on Linux it is the administrator's `stable`, and should it move,
+  the arm stops and asks. The release profile as shipped; the benches in the bench profile. Each
+  machine builds its image from S's corpus, and the three images are compared by SHA-256 (the
+  Windows machine's was the Mac's byte for byte).
 - **D.2 Builds compared on one machine** (the variants): each from a `git archive` of S in a
   directory of its own, sources and targets at paths of the same length (CONTRIBUTING.md), the
   builds alternating run by run.
 - **D.3 Workers named**: every run names `--workers` or the reference executor; each machine's
   default (15, 127, 63) is a row of its own.
-- **D.4 Quiet**: the owner's rule, total CPU below 5 % over two seconds, each system's reading
-  through `tools/machine.py cpu` (`top`'s second sample on the Mac, two `/proc/stat` samples on
-  Linux, `GetSystemTimes` summed over the groups on Windows). Every run is bracketed; a run read at
-  5 % or more is repeated once and kept marked when both tries read so. On 128 hardware threads
+- **D.4 Quiet**: the administrator's rule, total CPU below 5 % over two seconds, each system's
+  reading through `tools/machine.py cpu` (`top`'s second sample on the Mac, two `/proc/stat` samples
+  on Linux, `GetSystemTimes` summed over the groups on Windows). Every run is bracketed; a run read
+  at 5 % or more is repeated once and kept marked when both tries read so. On 128 hardware threads
   5 % lets about six busy threads pass, so every reading is also recorded in busy threads, each
   hold opens with ten readings of the machine's idle floor, and question 2 asks whether a run read
   above that floor repeats.
@@ -319,8 +321,8 @@ sizes where a part is named.
 ### E. Where the results live
 
 - **`crates/mt-conformance/benches/RESULTS.md`**, four sections in this order: "The platform study
-  (ADR-025): the release machine", "…: the owner's Linux machine", "…: the owner's Windows machine"
-  and "…: the three machines compared". No heading names the §34.4 baseline, so
+  (ADR-025): the release machine", "…: the administrator's Linux machine", "…: the administrator's
+  Windows machine" and "…: the three machines compared". No heading names the §34.4 baseline, so
   `tools/baseline_check.py` keeps reading the release tree's section. Each section names its
   commit, binaries, toolchain, machine (as `machine.py` describes it, never by a host's name),
   holds and commands, as RESULTS.md's sections do, the run medians and their ranges in tables.
@@ -345,8 +347,8 @@ them, the gate's heading rule keeps them apart, and (c) would publish paths that
 | slice | where | size | files | after |
 |---|---|---|---|---|
 | WS-P3.1, the kit | the release machine; a smoke run of each set on both x86 machines, data | M | `benches/platform_costs.rs` (new) and its `[[bench]]` entry; `benches/support/mod.rs` (Found 4); `tools/platform_study.py` (new) and its tests; `tools/machine.py`'s `topology` and its tests (WS-N's file); the feature `timer-period` (`mt-platform`, `manytalk`, the bench) and the feature `zeroed-semispaces` (`mt-heap`'s `space.rs`, WS-A's file), each a separate commit; ADR-007's note (Amendments); the CHANGELOG; rows for `docs/development.md` to the integrator | this record merged, defaults applying |
-| WS-P3.2, Linux | the owner's Linux machine | M | RESULTS.md's Linux section; its notes | P3.1 merged |
-| WS-P3.3, Windows | the owner's Windows machine | M | RESULTS.md's Windows section; its notes; O1 to O3 last, if approved | P3.1 merged |
+| WS-P3.2, Linux | the administrator's Linux machine | M | RESULTS.md's Linux section; its notes | P3.1 merged |
+| WS-P3.3, Windows | the administrator's Windows machine | M | RESULTS.md's Windows section; its notes; O1 to O3 last, if approved | P3.1 merged |
 | WS-P3.4, the Mac | the release machine | S | RESULTS.md's Mac section; its notes | P3.1 merged |
 | WS-P3.5, the analysis | the release machine, documents only | S | RESULTS.md's comparison; the answers in ADR-025; `docs/architecture.md`'s sentence on the sections; the roadmap and the CHANGELOG | P3.2 to P3.4 merged |
 
@@ -360,23 +362,23 @@ holds on each x86 machine (sets A to C in two sessions, the additions, the varia
 the Mac. P3.2 to P3.4 change no code and only their own sections, which the integrator merges in
 any order; a finding that needs code goes to the integrator, not into the slice.
 
-**F.4 What P3.5 hands the owner**: the decomposition table (A.2, A.3), the answers to S1–S6, and
-the levers the numbers name with their measured effect — the timer request, the workers over both
-groups and the default worker count, the x86 builds' code-generation level, the heap's Windows
-arm, huge pages — for the owner's decision on builds after the round (D54). It decides none.
+**F.4 What P3.5 hands the administrator**: the decomposition table (A.2, A.3), the answers to S1–S6,
+and the levers the numbers name with their measured effect — the timer request, the workers over
+both groups and the default worker count, the x86 builds' code-generation level, the heap's Windows
+arm, huge pages — for the administrator's decision on builds after the round (D54). It decides none.
 
 ### G. What the round does not do
 
 Nothing ships: no default, archive or check changes, and no feature is on by default. No finding
 is fixed in the round: it is recorded, reported and left to the integrator. No Linux version is
-built (M10's). No configuration changes but those the owner approves and restores (C.2). No host
-name, alias or account appears in anything committed.
+built (M10's). No configuration changes but those the administrator approves and restores (C.2). No
+host name, alias or account appears in anything committed.
 
 ## Consequences
 
-- The owner gets each category's cost on three machines in absolute terms, its ratio split into
-  the processor's and the system's share with the memory's apart, each part with its remainder and
-  spread, and the levers' measured effects for the decision on builds.
+- The administrator gets each category's cost on three machines in absolute terms, its ratio split
+  into the processor's and the system's share with the memory's apart, each part with its remainder
+  and spread, and the levers' measured effects for the decision on builds.
 - From the kit's merge on, `tools/baseline_check.py` answers "re-measure" on main, as every change
   to `*.rs` does (ADR-022 G.6); the next release re-measures its baseline anyway, and nothing the
   study measures is a check (D39).
@@ -387,8 +389,8 @@ name, alias or account appears in anything committed.
 
 ## Alternatives
 
-- *Windows against the Mac alone*: the processor and the system stay unseparated; the owner's
-  proposal is the pivot.
+- *Windows against the Mac alone*: the processor and the system stay unseparated; the
+  administrator's proposal is the pivot.
 - *WSL 2, or a Linux guest on the Windows machine*: Linux under the hypervisor, not on the bare
   machine; it would measure a guest.
 - *Profiles instead of variants*: no `perf` for the account (`perf_event_paranoid` 4), no Windows
@@ -407,28 +409,29 @@ name, alias or account appears in anything committed.
 
 ## Open questions (defaults apply until decided)
 
-*Both decided by the owner on 2026-11-02 (D55, "Owner decisions" below).*
+*Both decided by the administrator on 2026-11-02 (D55, "The administrator's decisions" below).*
 
 1. **The optional configuration experiments** (C.2): O1, VBS with HVCI off for one session; O2, a
    Defender exclusion of the work directory for one session; O3, a session-wide 1 ms timer, only on
-   V3's outcome — each changed and restored by the owner, last in P3.3. *Default and
-   recommendation*: none for the round's answers. If the owner wants one, O1 after P3.3's default
-   sessions: the hypervisor's share is the one part of the Windows share nothing else separates.
-   O2 only if the `process` rows leave a gap the rest does not explain; O3 only on V3's outcome.
+   V3's outcome — each changed and restored by the administrator, last in P3.3. *Default and
+   recommendation*: none for the round's answers. If the administrator wants one, O1 after P3.3's
+   default sessions: the hypervisor's share is the one part of the Windows share nothing else
+   separates. O2 only if the `process` rows leave a gap the rest does not explain; O3 only on V3's
+   outcome.
 2. **The quiet rule on 128 hardware threads** (D.4): (a) 5 % as it stands, which about six busy
    threads pass; (b) 5 % for a hold to begin, and a run read more than 0.8 % — one busy thread of
    128 — above the hold's idle floor repeated as a marked run is; (c) a flat 0.625 %, the Mac's 5 %
-   of 16 hardware threads scaled to 128. *Default and recommendation: (b)*: it keeps the owner's
-   definition and holds the two big machines to about the background the Mac's rule allows (0.8 of
-   a thread), without failing on Windows' own idle floor.
+   of 16 hardware threads scaled to 128. *Default and recommendation: (b)*: it keeps the
+   administrator's definition and holds the two big machines to about the background the Mac's rule
+   allows (0.8 of a thread), without failing on Windows' own idle floor.
 
-The choices left to the owner's taste stand as proposed: the stream letter `WS-P3` and the
+The choices left to the administrator's taste stand as proposed: the stream letter `WS-P3` and the
 sections' headings.
 
-## Owner decisions (D55, 2026-11-02)
+## The administrator's decisions (D55, 2026-11-02)
 
-The owner answered both questions (15:30): "Please consider either machine (Windows / Linux) as
-quite below 1% CPU. I am not sure about the system wide 1 ms timer on windows. We should consider
+The administrator answered both questions (15:30): "Please consider either machine (Windows / Linux)
+as quite below 1% CPU. I am not sure about the system wide 1 ms timer on windows. We should consider
 standard installations. However, we may later still do A/B tests for Hyper-Visor influence and add
 specific notes on what can still be optimized on specific platforms. Maybe we'll have first hints
 out of this test."
@@ -437,22 +440,22 @@ out of this test."
    measured as standard installations — the Windows machine with its hypervisor,
    virtualization-based security and HVCI, Defender's real-time protection and the system's timer as
    they are. O3, a session-wide timer, is dropped; O1 (VBS and HVCI off) and O2 (a Defender
-   exclusion) are left to a later A/B test of the hypervisor's influence, which the owner may still
-   ask for. V3, our own process's timer request, stays: it changes no configuration, and a shipped
-   build could make the same request on a standard installation. P3.5 reports what the round hints
-   about the hypervisor's share — the wake, the timers, process start — and notes per platform what
-   could still be optimized.
+   exclusion) are left to a later A/B test of the hypervisor's influence, which the administrator
+   may still ask for. V3, our own process's timer request, stays: it changes no configuration, and a
+   shipped build could make the same request on a standard installation. P3.5 reports what the round
+   hints about the hypervisor's share — the wake, the timers, process start — and notes per platform
+   what could still be optimized.
 2. **The quiet rule on the two x86 machines** (question 2; D.4): quiet means total CPU below 1 %
-   (the integrator reads the owner's "quite" as "quiet"), about 1.3 of 128 hardware threads, in
-   place of 5 %, for a hold to begin and for every run; a run read at 1 % or more is repeated once
-   and kept marked when both tries read so. The hold's idle floor (ten readings) and every reading
-   in busy threads are still recorded. The release machine keeps its 5 %.
+   (the integrator reads the administrator's "quite" as "quiet"), about 1.3 of 128 hardware threads,
+   in place of 5 %, for a hold to begin and for every run; a run read at 1 % or more is repeated
+   once and kept marked when both tries read so. The hold's idle floor (ten readings) and every
+   reading in busy threads are still recorded. The release machine keeps its 5 %.
 
-## The owner's addition (D56, 2026-11-02)
+## The administrator's addition (D56, 2026-11-02)
 
-The owner added a test to the round (15:48): "We should also consider some test to distinguish
-timings on hyper-threading vs. real cores." The integrator recorded it as D56; slice WS-P3.1
-builds it into the kit:
+The administrator added a test to the round (15:48): "We should also consider some test to
+distinguish timings on hyper-threading vs. real cores." The integrator recorded it as D56; slice
+WS-P3.1 builds it into the kit:
 
 1. **A section `smt` of `platform_costs`** (B.2's table), on both x86 machines — on macOS it says
    "not applicable": the Mac has no SMT, and macOS pins no thread to a core. Four workloads: (i)
@@ -479,9 +482,9 @@ builds it into the kit:
 ## Implementation notes of slice P3.1 (WS-P3, 2026-11-02)
 
 Slice WS-P3.1 built the kit of F.2's row on main fd0bcabd, this record's defaults applying until
-the owner's decisions D55 (15:30) and D56 (15:48), each part in commits of its own: the benches'
-readings on Linux (Found 4); `tools/machine.py topology`; the bench `platform_costs`; the measuring
-feature `timer-period` with ADR-007's note (Amendments); the measuring feature
+the administrator's decisions D55 (15:30) and D56 (15:48), each part in commits of its own: the
+benches' readings on Linux (Found 4); `tools/machine.py topology`; the bench `platform_costs`; the
+measuring feature `timer-period` with ADR-007's note (Amendments); the measuring feature
 `zeroed-semispaces`; the driver `tools/platform_study.py`; D55's quiet limit; D56's placements and
 the section `smt`; these notes and the CHANGELOG, main's D55 record merged between them. Nothing
 ships: the default build compiles neither feature, the image built from the slice's tree is main's
@@ -494,7 +497,7 @@ a measurement: the slice's runs on the three machines were smoke runs, without h
   `/proc/loadavg`; before the slice every reading on Linux was NaN. Two additions for the driver,
   each inert unless used: `--mark-at P`, read by `Args::parse` for the whole process, lowers the
   level at which a reading marks a run, a section or the start's settling (`mark_at`, never above
-  the owner's 5 %; the header names it when given); and `image::Cli::run` grows a doit's
+  the administrator's 5 %; the header names it when given); and `image::Cli::run` grows a doit's
   environment by the bench's own `MT_PAD` (`inherited_pad`), so the driver's environment size
   reaches the doits of `sched_costs`, `gc_costs` and `platform_costs` (D.6), as it reached
   `tx_costs`' already.
@@ -512,13 +515,13 @@ a measurement: the slice's runs on the three machines were smoke runs, without h
   `taskset -c`'s list and on Windows as the group and mask `start /affinity` takes. macOS pins no
   thread of a user process: no placement there. Read on the two x86 machines (read only), each
   system's own
-  numbering: on the owner's Linux machine 64 cores of two threads (cpu N and N + 64), eight L3
-  slices of 32 MiB (`0-7,64-71` to `56-63,120-127`), one group — `pair-smt` `0,64`,
+  numbering: on the administrator's Linux machine 64 cores of two threads (cpu N and N + 64), eight
+  L3 slices of 32 MiB (`0-7,64-71` to `56-63,120-127`), one group — `pair-smt` `0,64`,
   `pair-slice` `0-1`, `pair-cross` `0,8`, `w15-smt` `0-7,64-71`, `w63-smt` `0-31,64-95` —; on the
-  owner's Windows machine a core's two threads next to each other, eight L3 slices of 16 logical
-  processors, two groups of 64 — `pair-smt` `0-1`, `w15-cores` group 0 mask `55555555`, `w15-smt`
-  mask `ffff`, `w63-smt` mask `ffffffffffffffff`, `w15-spread` and `w63-cores` spanning the
-  groups —, the shapes of the tests' stand-ins of the two machines.
+  administrator's Windows machine a core's two threads next to each other, eight L3 slices of 16
+  logical processors, two groups of 64 — `pair-smt` `0-1`, `w15-cores` group 0 mask `55555555`,
+  `w15-smt` mask `ffff`, `w63-smt` mask `ffffffffffffffff`, `w15-spread` and `w63-cores` spanning
+  the groups —, the shapes of the tests' stand-ins of the two machines.
 - `benches/platform_costs.rs`, B.2's seven sections, every timed run bracketed by the support's
   `Bracketer` (a warm-up first, then `--runs` runs):
   - `interp`: eight loops through `manytalk run` under the reference executor and on one worker
@@ -582,7 +585,7 @@ a measurement: the slice's runs on the three machines were smoke runs, without h
   V2's rows under the placements of their worker counts, D56's at 8, 16, 32 and 64 workers —,
   each command a process tree under `--limit`, its environment grown by `--pad` bytes, one JSON
   line a run in `DIR/runs.jsonl`, every `token=` redacted. **The quiet limit**
-  is the named setting `QUIET_LIMITS` — 1 % on Linux and Windows, 5 % on macOS, the owner's
+  is the named setting `QUIET_LIMITS` — 1 % on Linux and Windows, 5 % on macOS, the administrator's
   decision D55 — (`--quiet-limit P` for one run): a hold begins only when its floor lies under
   it, a command waits up to `--settle` seconds for a reading under it, every bench gets it as
   `--mark-at`, and a suite run read at it or above is repeated once and kept marked when both
@@ -614,16 +617,16 @@ a measurement: the slice's runs on the three machines were smoke runs, without h
   byte on all three machines (SHA-256 `469685d6…bfe8`, 12 810 920 bytes, the release tree's), and
   the suites' counts are main's on all three: 1 817 tests, 1 726 passed and 91 skipped under the
   reference executor and at 15 workers, and at the x86 machines' defaults, 127 and 63.
-  `cargo test --workspace --release`: 1 193 passed, 5 ignored, none failed, on the owner's Linux
-  machine (117 s) and on the release machine (143 s).
+  `cargo test --workspace --release`: 1 193 passed, 5 ignored, none failed, on the administrator's
+  Linux machine (117 s) and on the release machine (143 s).
 
 **The smoke runs** (data, never measurements; `--no-hold`, `--runs 1`; each x86 machine from a
-clone of a bundle of the branch, its toolchain rustc 1.99.1, the owner's `stable` on Linux and the
-work directory's override on Windows). On the owner's Linux machine D.8's first run came first —
-the build (9 s), `cargo test --workspace --release`, the image's hash, both suites at 15 workers —
-and passed whole, so the Linux arm went on; then each set once:
+clone of a bundle of the branch, its toolchain rustc 1.99.1, the administrator's `stable` on Linux
+and the work directory's override on Windows). On the administrator's Linux machine D.8's first run
+came first — the build (9 s), `cargo test --workspace --release`, the image's hash, both suites at
+15 workers — and passed whole, so the Linux arm went on; then each set once:
 
-| set, at 568f67cc | the owner's Linux machine | the owner's Windows machine | the release machine |
+| set, at 568f67cc | the administrator's Linux machine | the administrator's Windows machine | the release machine |
 |---|---:|---:|---:|
 | the additions (`platform_costs`, the String rows) | 424 s | 450 s | 610 s |
 | C, the suites (reference / 15 / the default) | 162 s (38.2 / 44.7 / 46.7 s) | 165 s (42.6 / 43.4 / 44.8 s) | 89 s |
@@ -649,9 +652,9 @@ and 1.12×, of the integer loop 1.45× and 1.44×, of the chase 1.91× and 1.75�
 1.11×; the interpreter's loop beside a sibling's chase 1.19× and 1.60× slower, beside a streaming
 read 1.50× and 2.43×. On the Mac the section says not applicable.
 
-Probes on the owner's Windows machine (data): the `timer-period` test passed there; 200 sleeps of
-1 ms (N2.1's probe) took 3 102 ms under the reference executor and 3 141 ms on one worker with
-the default build, 502 and 498 ms with `timer-period`, so Windows grants our own process's
+Probes on the administrator's Windows machine (data): the `timer-period` test passed there; 200
+sleeps of 1 ms (N2.1's probe) took 3 102 ms under the reference executor and 3 141 ms on one worker
+with the default build, 502 and 498 ms with `timer-period`, so Windows grants our own process's
 request though `manytalk` runs without a window, over SSH and through WMI; `run --eval '3 + 4'`
 peaked at 118 MB of committed memory with the default build and 4 209 MB with
 `zeroed-semispaces`, its two semispaces committed at once; `cmd /c start /b /wait /affinity
@@ -665,9 +668,9 @@ peaked at 118 MB of committed memory with the default build and 4 209 MB with
    to 3.0 % (median 2.15 %) and 1.3 to 2.9 % (median 1.85 %); in that run every bench waited its
    60 s settling for a reading under 1 % that never came, and every run was marked. The Linux
    machine reads 0.00 to 0.01 %. Under D55 every hold on Windows would be refused as it stands
-   (`not quiet`): the owner's or the integrator's call — what the background is, which the conduct
-   rules leave unread, or a limit for Windows (`--quiet-limit` takes one per run; `QUIET_LIMITS`
-   is the setting).
+   (`not quiet`): the administrator's or the integrator's call — what the background is, which the
+   conduct rules leave unread, or a limit for Windows (`--quiet-limit` takes one per run;
+   `QUIET_LIMITS` is the setting).
 2. *`start /affinity` does not choose the processor group* (V2, D56 on Windows): the probe's
    processes ran in group 1, not group 0. The two groups have the same shape (32 cores, four L3
    slices), so a placement keeps its shape; the driver's records give the mask and say the group
@@ -704,9 +707,10 @@ peaked at 118 MB of committed memory with the default build and 4 209 MB with
   placements on the machine at hand; `--dry-run` lists a run's commands.
 - V3, V4 and V5 build from `git archive` under `--builds DIR` (`b0` the default's); V5's
   `RUSTFLAGS` stay on Linux (A.4); V1, V2 and V6 use the checkout's build.
-- On the owner's Linux machine a detached run is `setsid nohup timeout … &` on its own (after `cd
-  …;`, not `&&`, or the job is the whole list) with its pid in a file, followed by `tail --pid`.
-- On the owner's Windows machine a run is Git Bash by its full path, started through WMI
+- On the administrator's Linux machine a detached run is `setsid nohup timeout … &` on its own
+  (after `cd …;`, not `&&`, or the job is the whole list) with its pid in a file, followed by `tail
+  --pid`.
+- On the administrator's Windows machine a run is Git Bash by its full path, started through WMI
   (`Invoke-CimMethod Win32_Process Create`), followed by `Wait-Process` (its `-Timeout` takes at
   most 32 767 s), scripts calling the interpreter by its own path (`python3 -c 'import sys;
   print(sys.executable)'`); the records leave the machine through the share with every `token=`
@@ -786,12 +790,12 @@ against the default `apple-m1`, five rounds, all completed). The holds' floors r
 
 ## Implementation notes of slice P3.3 (WS-P3, 2026-11-02 and 2026-11-03)
 
-Slice WS-P3.3 measured this record's set on the owner's Windows machine at S (main 1d72e355),
-measuring only (D54): no code changed. The numbers are in
-`crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025): the owner's
-Windows machine"; the run records — one `runs.jsonl` a hold, every bench's output and set C's
-results files beside it — stay in the round's scratch directory on the release machine (E), every
-`token=` redacted on the machine.
+Slice WS-P3.3 measured this record's set on the administrator's Windows machine at S (main
+1d72e355), measuring only (D54): no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025): the
+administrator's Windows machine"; the run records — one `runs.jsonl` a hold, every bench's output
+and set C's results files beside it — stay in the round's scratch directory on the release machine
+(E), every `token=` redacted on the machine.
 
 **The preparation** (2026-11-02, 17:58 to 18:35, data, no hold). D.1: a `git bundle` of S through
 the machine's share, cloned into the work directory, `HEAD` S; rustc 1.99.1 (58cf8f9c3 2026-10-13);
@@ -804,11 +808,12 @@ and `--dry-run` of every hold, P3.1's finding 8 probed (finding 2 below), and th
 at 18:35: no hold could begin while the idle floor read 1.69 to 1.82 % (P3.1's finding 1) and
 Process Lasso's ProBalance was on.
 
-**The owner's decision** (2026-11-02, 18:55): "ProBalance has been switched off and noteburner has
-terminated." D55's 1 % stood (no `--quiet-limit`); the integrator ruled V2 at three rounds, as V1's
-on the owner's Linux machine. ProBalance was on during slice P3.1's smoke runs and this slice's
-preparation, and off from 18:39:55 for every hold: `prolasso.ini` read `OocOn=false` before each,
-and its log names none of the holds' processes (no entry at all in any hold's window).
+**The administrator's decision** (2026-11-02, 18:55): "ProBalance has been switched off and
+noteburner has terminated." D55's 1 % stood (no `--quiet-limit`); the integrator ruled V2 at three
+rounds, as V1's on the administrator's Linux machine. ProBalance was on during slice P3.1's smoke
+runs and this slice's preparation, and off from 18:39:55 for every hold: `prolasso.ini` read
+`OocOn=false` before each, and its log names none of the holds' processes (no entry at all in any
+hold's window).
 
 **What ran.** Twenty holds back to back from 18:57 to 06:02 on 2026-11-03, 10 h 57 min in all, one
 at a time under the work directory's `MEASURING`, each started detached through WMI as one process
@@ -818,9 +823,9 @@ rounds; H09 to H12 V2, three rounds), the additions at 1 280 and 2 560 bytes (H1
 in the same order (H15 to H20). The holds' floors read 0.29 to 0.60 % (single readings 0.15 to 1.69
 %), all under 1 %; the longest hold under the 60 minutes' rule took 44 minutes, and B's
 `level0_costs` 79 minutes in each session under the 90-minute grant. During H20 the link to the
-machine was down from about 05:00 to 09:08, the owner's Linux machine's at the same time (the cause
-on the machines' side): the hold, started detached, ran on to its end, and the machine did not
-reboot (its boot time, 2026-11-01, lies before the hold's start).
+machine was down from about 05:00 to 09:08, the administrator's Linux machine's at the same time
+(the cause on the machines' side): the hold, started detached, ran on to its end, and the machine
+did not reboot (its boot time, 2026-11-01, lies before the hold's start).
 
 **Departures**, each recorded in the slice's plan and progress files:
 
@@ -829,7 +834,7 @@ reboot (its boot time, 2026-11-01, lies before the hold's start).
    2026-11-02 18:15 (a single command the driver cannot split, at most 90 minutes): the hold's limit
    5 600 s and `--limit 5400`.
 2. *V2 without its `level0_costs` rows* (`V2.level0_costs-15`, `-63`, `-127`), as V1's are left out
-   on the owner's Linux machine: the placements are priced by `family_costs`, `sched_costs`,
+   on the administrator's Linux machine: the placements are priced by `family_costs`, `sched_costs`,
    `gc_costs` and `platform_costs`' `wake`, and Level 0 is off by default (the integrator).
 3. *V2 at three rounds* (the integrator, 18:57, to match P3.2's V1); V3 and V4 at five.
 4. *The variants in one session each* (D.6 asks two of every row): their rows alternate with the
@@ -918,16 +923,16 @@ reboot (its boot time, 2026-11-01, lies before the hold's start).
 
 ## Implementation notes of slice P3.2 (WS-P3, 2026-11-02 and 2026-11-03)
 
-Slice WS-P3.2 measured this record's sets on the owner's Linux machine and wrote its section of
-`crates/mt-conformance/benches/RESULTS.md`, "The platform study (ADR-025): the owner's Linux
-machine"; it changed no code (D54). The numbers are in that section; these notes say what ran, how
-it departed from the plan, and what was found. Every figure is data, never a check (D39).
+Slice WS-P3.2 measured this record's sets on the administrator's Linux machine and wrote its section
+of `crates/mt-conformance/benches/RESULTS.md`, "The platform study (ADR-025): the administrator's
+Linux machine"; it changed no code (D54). The numbers are in that section; these notes say what ran,
+how it departed from the plan, and what was found. Every figure is data, never a check (D39).
 
 **What ran.** D.1 first, without a hold: the clone of S (1d72e355) from a `git bundle`, its `HEAD`
-S; rustc 1.99.1 (58cf8f9c3 2026-10-13), the owner's `stable`, which `rust-toolchain.toml` selects;
-`cargo build --release -p manytalk` in 9 s from a fresh `CARGO_HOME` and the benches in 4 s; the
-image built from S's corpus, 12 810 920 bytes, SHA-256 `469685d6…bfe8`, main's (P3.1's binary on
-that machine, `d74747c7…`, byte for byte). Then the slice's plan (calibrated on P3.1's smoke
+S; rustc 1.99.1 (58cf8f9c3 2026-10-13), the administrator's `stable`, which `rust-toolchain.toml`
+selects; `cargo build --release -p manytalk` in 9 s from a fresh `CARGO_HOME` and the benches in 4
+s; the image built from S's corpus, 12 810 920 bytes, SHA-256 `469685d6…bfe8`, main's (P3.1's binary
+on that machine, `d74747c7…`, byte for byte). Then the slice's plan (calibrated on P3.1's smoke
 records) and the integrator's decisions on it (below), and 21 holds back to back from 2026-11-02
 18:10 to 2026-11-03 09:59, each one `tools/platform_study.py run` under the work directory's lock
 `MEASURING`, started detached (`setsid nohup timeout`) and followed by its pid: session 1 of the
@@ -1012,8 +1017,8 @@ machines compared"; every number there and here is computed from the three secti
 for set C's sums, from the run records' results files (E), by the slice's scratch scripts, kept
 with the round's records outside the repository and reproducible from them. The round decides
 nothing (D54, F.4): these notes answer S1 to S6 (A.1), name each of F.4's levers with its measured
-effect for the owner's decision on builds after the round, give the first hints on the
-hypervisor's influence the owner asked for with D55, note what each platform could still
+effect for the administrator's decision on builds after the round, give the first hints on the
+hypervisor's influence the administrator asked for with D55, note what each platform could still
 optimize, and collect the round's open findings for the integrator. A factor below is a ratio of
 times; P is the Linux machine over the release machine, O the Windows machine over the Linux
 machine (A.2).
@@ -1100,7 +1105,7 @@ machine (A.2).
   machines at equal worker counts (D56, S5).
 
 **F.4's levers, with their measured effects** — each the variant's time over the default's on the
-rows it ran, the range over those rows and, for a headline row, its spread; for the owner's
+rows it ran, the range over those rows and, for a headline row, its spread; for the administrator's
 decision on builds after the round (D54), none recommended here:
 
 1. *The timer request* (V3, `timer-period`, `timeBeginPeriod(1)` for our own process, Windows):
@@ -1150,12 +1155,13 @@ remainders and the system's parts, not measurements, and the question remains op
   at 1 GB on one worker —, a pattern a cost per TLB miss under the root partition's nested paging
   would make, though the chase shows none.
 - *What would answer it.* An A/B session with VBS and HVCI off (O1, a restart, changed and
-  restored by the owner, as C.2 has it) against the standard installation, on the rows above:
-  `process`, `spawn`, `gc_costs --only heap`, the `memory` chase past 64 MiB and set C. C.2's
+  restored by the administrator, as C.2 has it) against the standard installation, on the rows
+  above: `process`, `spawn`, `gc_costs --only heap`, the `memory` chase past 64 MiB and set C. C.2's
   expectation stands: the in-cache interpreter loops should not move. O2 (a Defender exclusion of
   the work directory) would take the process start's share apart.
 
-**What can still be optimized, by platform** (from the measured effects above; for the owner):
+**What can still be optimized, by platform** (from the measured effects above; for the
+administrator):
 
 - *Windows.* The heap's arm is the largest measured lever (V4: the reference suite 0.82, the
   collector's pauses 0.43 to 0.50), at 4 GiB of commit per process; the system allocator, 4.32
@@ -1176,7 +1182,7 @@ remainders and the system's parts, not measurements, and the question remains op
   firmware (boost and power limits, Precision Boost Overdrive, the memory profile; never read, the
   Windows machine's not at its defaults), or both. What would tell them apart: a read-only reading
   of the cores' frequency under a single-threaded load on both machines, or a session with Linux's
-  EPP at `performance` (a configuration change, the owner's, C.2).
+  EPP at `performance` (a configuration change, the administrator's, C.2).
 - *The release machine.* A timed wait overshoots by half the time asked (P3.4's finding 1), so the
   parallel executor's 2 ms idle park lasts about 3 ms; `native` changes nothing (V5); the wake is
   bimodal (P3.4's finding 3).
@@ -1192,9 +1198,9 @@ slices' notes stand as they are, and corrections are made here):
    ProBalance's state unrecorded: ADR-024's notes of slice N2.1 (the suites' 42.4 and 44.5 s and
    their `--level0` and fault-injection runs, `scripts/check.sh` 25 min 4 s, the groups' fixed
    workload 6.48 to 3.16 s, B.8's 200 sleeps in 3 154 ms, the release gate's rehearsal and the
-   soak's 4.25 s a seed) and ADR-024's "Verification on the owner's machine" (the 0.2.0 gate's
-   5 h 47 min, its steps' seconds, step 5's 10.43×, 11.09× and 4.81×, `scripts/check.sh` 1 500 s),
-   which this record's Context cites. The holds since read, for the suites, 42.1 and 42.9 s
+   soak's 4.25 s a seed) and ADR-024's "Verification on the administrator's machine" (the 0.2.0
+   gate's 5 h 47 min, its steps' seconds, step 5's 10.43×, 11.09× and 4.81×, `scripts/check.sh` 1
+   500 s), which this record's Context cites. The holds since read, for the suites, 42.1 and 42.9 s
    (reference, 63 workers) where N2.1 read 42.4 and 44.5 on an earlier commit.
 2. *`tx_costs` prints the build's absolute path in its `Plain` table* (P3.4's review; P3.2's
    finding 2, P3.3's departure 8): every section rewrites it, as a bench printing the build's name
@@ -1260,61 +1266,62 @@ slices' notes stand as they are, and corrections are made here):
 notes; `docs/architecture.md`'s sentence on the platform study's sections (F.2); the roadmap's
 bullet of the platform study, the analysis done and the round complete; the CHANGELOG's line. No
 code, no check and no other section changed; this record stays Proposed, its acceptance the
-owner's.
+administrator's.
 
-## Amendment: placement (the owner's request, 2026-11-03)
+## Amendment: placement (the administrator's request, 2026-11-03)
 
 Status: Proposed (2026-11-03). Written by the design slice WS-P3.6 after the round's report,
 documents only; its open questions are at the end, numbered after this record's two, and their
-defaults apply until the owner decides. A follow-up of the round, measuring only (D54): it ships
-nothing and changes no default, archive or check (G), and no system setting but those the owner
-makes and restores (C.2; questions 4 and 7).
+defaults apply until the administrator decides. A follow-up of the round, measuring only (D54): it
+ships nothing and changes no default, archive or check (G), and no system setting but those the
+administrator makes and restores (C.2; questions 4 and 7).
 
-**The owner's request** (2026-11-03): "The report does not say anything about code and data
+**The administrator's request** (2026-11-03): "The report does not say anything about code and data
 alignments. Significant variations in past runs/tests were supposedly connected to "differences in
 alinment". We still should check that."
 
-**The owner's answers on the two x86 machines** (2026-11-03, to the integrator's questions while
-this amendment was written). At 12:34: "There is an EXPO memory profile active on the Windows'
+**The administrator's answers on the two x86 machines** (2026-11-03, to the integrator's questions
+while this amendment was written). At 12:34: "There is an EXPO memory profile active on the Windows'
 machine BIOS, but this should not affect CPU clock. As far as I know, there is no Precision Boost
 Overdrive active on either machine." At 12:36: "Windows memory is indeed faster as also all memory
 banks are occupied which allows the CPU faster prefetchs as well." EXPO explains the Windows
 machine's memory at 7 200 MT/s on modules rated 4 800 and may set its memory and fabric clocks, not
 the cores'. With all eight channels populated there against seven of eight on the Linux machine
-(registered DDR5 at 6 400), it is the owner's explanation of P3.5's finding that Windows' streams
-beat the channels' prediction — 1.37× on one thread, 1.93× and 3.37× on one thread a core, against
-the 1.29× of speed times channels —: a balanced eight-channel interleave helps the prefetchers. That
-is hardware and firmware, not the systems; it stays in O's memory part (H.9). With Precision Boost
-Overdrive ruled out as far as the owner knows, the core clock's candidates were the systems' power
-management, the cores each system picks (preferred cores) and firmware settings never read.
+(registered DDR5 at 6 400), it is the administrator's explanation of P3.5's finding that Windows'
+streams beat the channels' prediction — 1.37× on one thread, 1.93× and 3.37× on one thread a core,
+against the 1.29× of speed times channels —: a balanced eight-channel interleave helps the
+prefetchers. That is hardware and firmware, not the systems; it stays in O's memory part (H.9). With
+Precision Boost Overdrive ruled out as far as the administrator knows, the core clock's candidates
+were the systems' power management, the cores each system picks (preferred cores) and firmware
+settings never read.
 
 **The clock, read** (2026-11-03). The integrator's probe, 12:40 to 12:47 — a single-threaded busy
-loop of our own after 3 s idle, the loaded core's clock read without elevation. On the owner's Linux
-machine (`amd-pstate` active, prefcore enabled, `scaling_cur_freq` every 100 ms) the default EPP
-`balance_performance` holds the core at 4.1 to 4.2 GHz for about 2.1 s, then at 5.4 GHz
-(`amd_pstate_max_freq` 5 476 MHz) — pinned to the best-ranked CPU, pinned elsewhere and unpinned
-alike; EPP `performance`, which the owner set at about 12:43 for the integrator's holds H22 (the
-additions) and H23 (set C), to be restored after them, gives 5.4 GHz from the first sample. On the
-owner's Windows machine (High performance) about 5.0 GHz from the first half second, steady: the raw
-counters `Win32_PerfRawData_Counters_ProcessorInformation`, `PercentProcessorPerformance` over its
-`_Base` times `ProcessorFrequency` (3 200 MHz nominal), over 0.5 s; the instances are named "0,N",
-N = 0 to 127 (node, processor), not by group, and `Get-Counter`'s names are localized (German), so
-the CIM class is the way. On the release machine the owner ran `sudo powermetrics --samplers
-cpu_power -i 100 -n 50` at 12:55 around a single-threaded busy loop of 3 s after 1 s idle, unpinned
-(macOS pins no thread): the first 100 ms sample with the loop read 4 126 MHz, every later one 4 512
-MHz, the P-core's top frequency, macOS moving the thread among the six cores of one P cluster about
-every 100 ms while the other cluster stayed powered down; the clock fell within about 0.2 s of the
-loop's end.
+loop of our own after 3 s idle, the loaded core's clock read without elevation. On the
+administrator's Linux machine (`amd-pstate` active, prefcore enabled, `scaling_cur_freq` every 100
+ms) the default EPP `balance_performance` holds the core at 4.1 to 4.2 GHz for about 2.1 s, then at
+5.4 GHz (`amd_pstate_max_freq` 5 476 MHz) — pinned to the best-ranked CPU, pinned elsewhere and
+unpinned alike; EPP `performance`, which the administrator set at about 12:43 for the integrator's
+holds H22 (the additions) and H23 (set C), to be restored after them, gives 5.4 GHz from the first
+sample. On the administrator's Windows machine (High performance) about 5.0 GHz from the first half
+second, steady: the raw counters `Win32_PerfRawData_Counters_ProcessorInformation`,
+`PercentProcessorPerformance` over its `_Base` times `ProcessorFrequency` (3 200 MHz nominal), over
+0.5 s; the instances are named "0,N", N = 0 to 127 (node, processor), not by group, and
+`Get-Counter`'s names are localized (German), so the CIM class is the way. On the release machine
+the administrator ran `sudo powermetrics --samplers cpu_power -i 100 -n 50` at 12:55 around a
+single-threaded busy loop of 3 s after 1 s idle, unpinned (macOS pins no thread): the first 100 ms
+sample with the loop read 4 126 MHz, every later one 4 512 MHz, the P-core's top frequency, macOS
+moving the thread among the six cores of one P cluster about every 100 ms while the other cluster
+stayed powered down; the clock fell within about 0.2 s of the loop's end.
 
 | machine | setting | a loaded thread's clock |
 |---|---|---|
 | the release machine | — | 4.51 GHz within 0.2 s |
-| the owner's Windows machine | High performance | about 5.0 GHz at once |
-| the owner's Linux machine | EPP `balance_performance` (the default) | 4.15 GHz for about 2.1 s, then 5.42 GHz |
-| the owner's Linux machine | EPP `performance` | 5.42 GHz at once |
+| the administrator's Windows machine | High performance | about 5.0 GHz at once |
+| the administrator's Linux machine | EPP `balance_performance` (the default) | 4.15 GHz for about 2.1 s, then 5.42 GHz |
+| the administrator's Linux machine | EPP `performance` | 5.42 GHz at once |
 
-**The interpreter's code against the caches.** The owner asked at 13:01: "What is roughly the
-memory footprint of the interpreter core code on every machine and in relation to the respective
+**The interpreter's code against the caches.** The administrator asked at 13:01: "What is roughly
+the memory footprint of the interpreter core code on every machine and in relation to the respective
 processor L1 caches?" The integrator's static sizes, from a release build of main on the release
 machine and a cross-build of `mt-interp` for `x86_64-pc-windows-msvc` (objects, `objdump -d`;
 nothing ran on the x86 machines, and the Linux build's code differs from the Windows target's in its
@@ -1341,8 +1348,8 @@ either x86 machine as configured: `perf` is installed on the Linux machine (7.0.
 `kernel.perf_event_paranoid` is 4, Ubuntu's default, so `perf stat … -- true` fails for the account
 with the advice to adjust it (read at 13:23) — "no `perf` for the account" holds as configured —,
 and Windows has no profiler without elevation. So the dynamic hot set stays unmeasured, static sizes
-and the layout controls below being what the follow-up has, unless the owner lowers the setting for
-the Linux machine's holds (question 7).
+and the layout controls below being what the follow-up has, unless the administrator lowers the
+setting for the Linux machine's holds (question 7).
 
 ### The method finding: an idle bracket before a timed run lets the clock fall
 
@@ -1474,9 +1481,9 @@ read through its report (H.4).
   clock), 2 (`Float` 1.53) and 7 (the suites' 1.22 to 1.26), and the parts V3 to V5 price; the other
   items go to the controls their candidates name (H.9).
 - **Q4** *Whether pinned placement becomes the measuring rule* of the §34.4 baseline and of the
-  study (A11.1's note): the owner's, after the data (question 3); the data are the reshuffles'
-  spread under the default code generation against under each pin (H.3), beside the session
-  spreads.
+  study (A11.1's note): the administrator's, after the data (question 3); the data are the
+  reshuffles' spread under the default code generation against under each pin (H.3), beside the
+  session spreads.
 
 The machines run different code (the table above), so every range is a machine's own. A range is a
 minimum and a maximum over named configurations and grows with their number: the sets are fixed
@@ -1502,8 +1509,8 @@ cent apart, so the clock must not differ between them.
   of the peak), the clock after it, the CPUs used, and the cycles per load (time times clock),
   which must agree between the two installations of one core — a check of the two systems'
   readings. Every hold opens with its short form (unpinned and the best-ranked CPU, about 30 s). On
-  the release machine the probe is the owner's, `sudo powermetrics --samplers cpu_power`, at the
-  follow-up's first hold there and whenever the owner runs it: agents never take `sudo`.
+  the release machine the probe is the administrator's, `sudo powermetrics --samplers cpu_power`, at
+  the follow-up's first hold there and whenever the administrator runs it: agents never take `sudo`.
 - **Once on the Linux machine**, under the default EPP: the ramp after idle gaps of 0.1, 0.5, 1, 2
   and 3 s — how short an idle resets it, and whether the bracket's two seconds do.
 - **The warm test**, in each machine's first hold: the `interp` rows on the reference executor with
@@ -1518,8 +1525,8 @@ the ramp — the readings stay where D.4 has them, outside the timed part and no
 and each run costs the warm-up more; (c) block brackets, a reading before and after a block of runs
 back to back, the block's first run discarded — the ramp paid once a block if a pin keeps the runs
 on one core, but a background burst marks the whole block and D.4's repeat of one run is lost; (d)
-**EPP `performance`** for the Linux machine's holds, a configuration change the owner makes and
-restores (C.2): the ramp gone at its source and no time added, but not the standard installation
+**EPP `performance`** for the Linux machine's holds, a configuration change the administrator makes
+and restores (C.2): the ramp gone at its source and no time added, but not the standard installation
 D55 asked for; (e) a keeper, our own spinner on the next run's CPU through the reading, its share
 subtracted from it and every run pinned there: no time added, but D.4's reading changes meaning.
 *Recommended: (b) as the rule*, on every machine, the warm-up the machine's ramp and half again as
@@ -1527,8 +1534,8 @@ its probe and warm test read it — on the Linux machine under the default EPP 3
 machine 0.3 s, on the Windows machine none —, and on Linux each timed run's clock read during the
 run (the child's CPU and its `scaling_cur_freq`, every 100 ms), a run below 95 % of the hold's peak
 marked and repeated once, as D.4 repeats a busy run; **and (d)** for the Linux machine's holds 2 to
-6 if the owner approves (question 4), its warm-up then none: the same fixed clock without the
-warm-up's minutes, which on that machine add about half its lock time (H.7).
+6 if the administrator approves (question 4), its warm-up then none: the same fixed clock without
+the warm-up's minutes, which on that machine add about half its lock time (H.7).
 
 **H.3 Code placement: the code set.** Builds of the follow-up's commit S′, each a `git archive` in a
 directory of the same length with its own target directory (D.2), alternating between invocations
@@ -1641,7 +1648,7 @@ machine by the environment's size as well, where it is a control — one more ho
 
 | set | rows | machines |
 |---|---|---|
-| the clock (H.2) | the probe; the ramp against the idle gap; the warm test on `interp`, reference executor | the probe on the x86 machines (on the release machine the owner's); the gaps Linux; the warm test all three |
+| the clock (H.2) | the probe; the ramp against the idle gap; the warm test on `interp`, reference executor | the probe on the x86 machines (on the release machine the administrator's); the gaps Linux; the warm test all three |
 | the code set (H.3) | `interp` on the reference executor, every build; the reference suite on `default`, `meta-1` and `fn-64`; `tx_costs --only rollback,plain` (M6.0's empty transaction, M7.0's `plain`) and `family_costs --only scaling --workers 1` (WS-T4.2's and A11.1's inline loop) on `default`, `meta-1`, `meta-2`, `fn-64` and `cgu-1`; on the x86 machines `smt`'s interpreter pair, (A) and (B), on the same five | all three |
 | its second session | `default`, the line's build (`fn-64`, `fn-128` on the release machine), `cgu-1`, and the first session's slowest and fastest builds: `interp` under both executors, the reference suite | all three |
 | the pinned variants (H.3) | `interp` on the reference executor and the reference suite (V5, V4); the suites at 15 and 63 workers (V3) | Linux (V5), Windows (V3, V4) |
@@ -1663,9 +1670,9 @@ follow-up stays small.
   is main's, `469685d6…bfe8`.
 - *The clock* (H.2): the probe's short form opens every hold on the x86 machines; the warm rule
   applies from each machine's second hold, the first hold's warm test setting the warm-up; on the
-  Linux machine every placement set runs at a fixed clock — at EPP `performance` if the owner
-  approves (question 4: set before hold 2, restored after hold 6, the driver's `state` reading it at
-  every hold), under the warm rule otherwise.
+  Linux machine every placement set runs at a fixed clock — at EPP `performance` if the
+  administrator approves (question 4: set before hold 2, restored after hold 6, the driver's `state`
+  reading it at every hold), under the warm rule otherwise.
 - *Alternation*: run options alternate run by run inside one bench invocation (`--placements`),
   builds between invocations, the order reversed every other round (D.2).
 - *Repeats*: five rounds for the pinned variants, stage 2 and the code set's second session; three
@@ -1685,18 +1692,18 @@ calibrating them:
 
 | machine | hold | contents | minutes |
 |---|---:|---|---:|
-| the owner's Linux machine | 1 | the clock: the probe on ten placements, the idle gaps, the warm test (the default EPP) | 19 |
+| the administrator's Linux machine | 1 | the clock: the probe on ten placements, the idle gaps, the warm test (the default EPP) | 19 |
 | | 2 | the code set | 52 |
 | | 3 | the pinned V5 | 44 |
 | | 4 | the stack | 54 |
 | | 5 | the data; randomization off against on | 45 |
 | | 6 | the code set's second session | 53 |
-| the owner's Windows machine | 1 | the clock (the probe, the warm test); the data; randomization as it is | 49 |
+| the administrator's Windows machine | 1 | the clock (the probe, the warm test); the data; randomization as it is | 49 |
 | | 2 | the code set | 52 |
 | | 3 | the pinned V4 and V3 | 48 |
 | | 4 | the stack | 47 |
 | | 5 | the code set's second session | 54 |
-| the release machine | 1 | the owner's probe; the warm test; the code set | 50 |
+| the release machine | 1 | the administrator's probe; the warm test; the code set | 50 |
 | | 2 | the stack | 53 |
 | | 3 | the data; randomization as it is | 33 |
 | | 4 | the code set's second session | 46 |
@@ -1730,8 +1737,8 @@ cache's slots and the hardware's view of the heap (H.4), the stack (H.5), and th
 core clock read on all three machines, the ramp priced row by row, preferred cores by the pinned
 probes. It cannot separate:
 - *the two memories*: the Windows machine's eight channels at 7 200 MT/s under EXPO against the
-  Linux machine's seven at 6 400, the owner's explanation of the streams beyond the channels'
-  prediction — hardware and firmware, kept in O's memory part and not removed;
+  Linux machine's seven at 6 400, the administrator's explanation of the streams beyond the
+  channels' prediction — hardware and firmware, kept in O's memory part and not removed;
 - *the collector over 1 GB*: its remainder on Windows after the clock and the arm grows with the
   heap — 1.00, 1.04 and 1.34 on one worker at 10 MB, 100 MB and 1 GB — though Windows' memory is
   the faster, which leaves the heap arm and the hypervisor's nested paging as the candidates there;
@@ -1760,10 +1767,10 @@ the comparison finds its update at its end.
 | slice | where | size | files | after |
 |---|---|---|---|---|
 | WS-P3.7, the placement kit | the release machine; a smoke run of each new set on both x86 machines, data | M | the measuring feature `placement`, each crate a commit of its own: `crates/manytalk` (`MT_PLACEMENT` read once; the virtual base where the session opens the image; the pad at each executor's entry, `session.rs`; the report under `MANYTALK_PLACEMENT_REPORT`), `mt-interp`'s `send.rs` and `lib.rs` (the evictions; the counts per worker — WS-L's files in M8, ADR-022 L.7), `mt-heap`'s `space.rs` (the offset in the zeroed arm; WS-A's file), `mt-platform`'s `Reservation` (lent from the offset; WS-N's file; no foreign function added); `benches/platform_costs.rs` (`interp`'s `--rows`, `--placements` and `--warm-ms`; `smt`'s interpreter pair alone; the section `clock`) and `benches/support/mod.rs` (the doits' warm-up and report lines; the runs' clock on Linux; each doit under `perf stat -x,` when asked, question 7); `tools/platform_study.py` and its tests (the sets; a build's Cargo variables; Windows' `RUSTFLAGS` from `.cargo/config.toml`, its builds' imports and stack checked; `setarch -R` as a Linux placement; stage 2's choice; the Windows clock sampler; the counts into the records when asked); `tools/machine.py describe`'s caches (WS-N's file); one clippy line in `scripts/check.sh` for the feature (its Windows steps' `--all-features` lint it already); ADR-007's note on `mt-platform` (the feature, no new function); its notes; the CHANGELOG; rows for `docs/development.md` to the integrator | this amendment merged, its defaults applying |
-| WS-P3.8, Linux | the owner's Linux machine | M | its subsection; its notes | P3.7 merged |
-| WS-P3.9, Windows | the owner's Windows machine | M | its subsection; its notes | P3.7 merged |
+| WS-P3.8, Linux | the administrator's Linux machine | M | its subsection; its notes | P3.7 merged |
+| WS-P3.9, Windows | the administrator's Windows machine | M | its subsection; its notes | P3.7 merged |
 | WS-P3.10, the Mac | the release machine | S | its subsection; its notes | P3.7 merged |
-| WS-P3.11, the analysis | the release machine, documents only | S | the comparing subsection; the comparison section's update (H.8, Q3); Q1 to Q3 answered in its notes, Q4's data for the owner; the roadmap's and the CHANGELOG's lines | P3.8 to P3.10 merged |
+| WS-P3.11, the analysis | the release machine, documents only | S | the comparing subsection; the comparison section's update (H.8, Q3); Q1 to Q3 answered in its notes, Q4's data for the administrator; the roadmap's and the CHANGELOG's lines | P3.8 to P3.10 merged |
 
 The order: P3.7 first; P3.8 and P3.9 side by side, each machine's holds one at a time in the
 integrator's windows; P3.10 whenever the release machine is quiet and no agent builds there; P3.11
@@ -1773,9 +1780,9 @@ integrator's to give.
 **H.11 What the follow-up does not do.** Nothing ships: the feature `placement` is in no default
 build and no archive (the kit checks `default` byte for byte), no default and no check changes, and
 no finding is fixed in it. No system setting changes but the Linux machine's EPP and its
-`perf_event_paranoid`, should the owner approve and make them (questions 4 and 7); `setarch -R`,
-`perf stat`, every run option and every build are our own process's. No host name, alias, account
-or absolute path appears in anything committed.
+`perf_event_paranoid`, should the administrator approve and make them (questions 4 and 7); `setarch
+-R`, `perf stat`, every run option and every build are our own process's. No host name, alias,
+account or absolute path appears in anything committed.
 
 ### Open questions of the amendment (defaults apply until decided)
 
@@ -1789,12 +1796,12 @@ Numbered after this record's two, which D55 decided.
    range beside it. *Default*: (a). *Recommendation*, by the data: (b) if `line-meta-1` stays
    within the line's build's session spread on every machine where `meta-1` leaves `default`'s; (d)
    if no pin holds.
-4. **EPP `performance` for the Linux machine's holds 2 to 6** (C.2), set by the owner before hold 2
-   and restored after hold 6, as for H22 and H23. *Default*: not changed — the warm rule alone
-   (H.2), about eleven holds there. *Recommendation*: changed — the same fixed clock without the
-   warm-up's minutes, six holds, the probe reading it at every hold. The integrator's question
+4. **EPP `performance` for the Linux machine's holds 2 to 6** (C.2), set by the administrator before
+   hold 2 and restored after hold 6, as for H22 and H23. *Default*: not changed — the warm rule
+   alone (H.2), about eleven holds there. *Recommendation*: changed — the same fixed clock without
+   the warm-up's minutes, six holds, the probe reading it at every hold. The integrator's question
    whether a lower Linux clock should be confirmed by such a session (its default "not run") was
-   answered by the owner's switch for H22 and H23 at 12:43.
+   answered by the administrator's switch for H22 and H23 at 12:43.
 5. **The study's Linux rows measured again at boost** (the integrator's question): (a) no — H22 and
    H23 re-read the one-core rows and the suites, and sets A and B stand with the ramp named (H.8);
    (b) set A once more at boost, two holds at EPP `performance` or under the warm rule; (c) sets A
@@ -1808,7 +1815,7 @@ Numbered after this record's two, which D55 decided.
    (six holds there). *Default*: not run. *Recommendation*: run: the same builds in the same hold
    price the arm where P3.5's remainders are of its size.
 7. **`perf` for the Linux machine's holds** (C.2; the Alternatives' "lower setting", proposed by the
-   integrator at 13:23): the owner sets `kernel.perf_event_paranoid` to 2 — `sudo sysctl
+   integrator at 13:23): the administrator sets `kernel.perf_event_paranoid` to 2 — `sudo sysctl
    kernel.perf_event_paranoid=2`, upstream's default, under which an account counts its own
    processes in user space — before hold 1, and back to 4 after the last (a reboot restores it,
    unless it is written to `sysctl.d`). Each run of the code, stack and data sets then records its
@@ -1825,36 +1832,36 @@ Numbered after this record's two, which D55 decided.
 The choices left to taste stand as proposed: the slices' numbers, the feature's, the builds' and
 the sets' names, and the new section's heading.
 
-### Owner decisions on the amendment (D58, 2026-11-03)
+### The administrator's decisions on the amendment (D58, 2026-11-03)
 
 - **The follow-up itself** (12:24): "We still should check that." — this amendment, Proposed.
 - **Questions 4 and 7: changed** (13:25): "kernel.perf_event_paranoid = 2 done. As I am fine with
-  continuing with EPP performance, I'll leave it as it is." The owner's Linux machine stays at EPP
-  `performance` on every CPU (set at about 12:43 for the integrator's holds H22 and H23) and at
-  `kernel.perf_event_paranoid` 2 through the follow-up, each to be restored by the owner after its
-  last hold there. Consequences: every Linux hold of the follow-up runs at a fixed clock, without
-  the warm-up (H.2's warm rule applies on the two other machines); H.2's measurements under the
-  default EPP on the Linux machine — the idle gaps and the warm test — run only should the owner
-  set the default back for them, H22 and H23 against the study's sessions pricing the ramp
-  meanwhile on the additions and the suites; question 7's counts are recorded on every Linux run of
-  the code, stack and data sets; each hold's `state` reads both settings.
+  continuing with EPP performance, I'll leave it as it is." The administrator's Linux machine stays
+  at EPP `performance` on every CPU (set at about 12:43 for the integrator's holds H22 and H23) and
+  at `kernel.perf_event_paranoid` 2 through the follow-up, each to be restored by the administrator
+  after its last hold there. Consequences: every Linux hold of the follow-up runs at a fixed clock,
+  without the warm-up (H.2's warm rule applies on the two other machines); H.2's measurements under
+  the default EPP on the Linux machine — the idle gaps and the warm test — run only should the
+  administrator set the default back for them, H22 and H23 against the study's sessions pricing the
+  ramp meanwhile on the additions and the suites; question 7's counts are recorded on every Linux
+  run of the code, stack and data sets; each hold's `state` reads both settings.
 - **Questions 3, 5 and 6** stay open, their defaults applying until decided.
 - **Questions 5 and 6: as recommended** (D59, 14:56): "Questions 5 and 6 approved (re-measure Linux
   main and exteded memory-handling comparison in Windows)." Question 5 (b): set A once more on the
-  owner's Linux machine at boost, two holds at EPP `performance` (D58), read against the study's two
-  sessions; question 6: V4's pinned builds also over the rows V4 did not run — set A's one-worker
-  image-level rows and the rollback of 10 001 undo entries —, the Windows machine's hold 3 split in
-  two, six holds there. Question 3 stays open until the data.
+  administrator's Linux machine at boost, two holds at EPP `performance` (D58), read against the
+  study's two sessions; question 6: V4's pinned builds also over the rows V4 did not run — set A's
+  one-worker image-level rows and the rollback of 10 001 undo entries —, the Windows machine's hold
+  3 split in two, six holds there. Question 3 stays open until the data.
 
 ## Implementation notes of slice P3.7 (WS-P3, 2026-11-03)
 
 Slice WS-P3.7 built the placement follow-up's kit, H.10's row, on main b5791519 (rebased onto
-bb85cda6, D59's record), measuring only (D54): the owner's decision D58 applying (the owner's Linux
-machine at EPP `performance` and `kernel.perf_event_paranoid` 2), D59 folded in as it came
-(questions 5 and 6, question 6's rows as the integrator ruled them on the smoke run's price,
-departure 8), question 3 open. Each part is a commit of its own: the measuring feature `placement`
-in `mt-platform`, `mt-heap`, `mt-interp` and `manytalk`; the bench `platform_costs` with the
-support; `tx_costs`' and `family_costs`' doit runners; `tools/machine.py`;
+bb85cda6, D59's record), measuring only (D54): the administrator's decision D58 applying (the
+administrator's Linux machine at EPP `performance` and `kernel.perf_event_paranoid` 2), D59 folded
+in as it came (questions 5 and 6, question 6's rows as the integrator ruled them on the smoke run's
+price, departure 8), question 3 open. Each part is a commit of its own: the measuring feature
+`placement` in `mt-platform`, `mt-heap`, `mt-interp` and `manytalk`; the bench `platform_costs` with
+the support; `tx_costs`' and `family_costs`' doit runners; `tools/machine.py`;
 `tools/platform_study.py`; `scripts/check.sh`; then D59's rows, the perf default, the rows' ruling,
 the Windows sampler's fix, the pad test's fix and these documents. Nothing ships: the default
 `manytalk` is S's byte for byte on all three machines (Verification), the image built from the
@@ -1933,8 +1940,8 @@ data, never a measurement: the slice's runs were smoke runs, without holds.
    every doit on Linux, so that without the follow-up's options the benches' output stays as it was
    (the integrator's condition for departure 1); the driver passes the short probe's peak.
 6. *`--perf default` is five events*: the NMI watchdog holds one of Zen 5's six general counters on
-   the owner's Linux machine, so six events or more are multiplexed; the iTLB's misses go to an
-   explicit list (Verification).
+   the administrator's Linux machine, so six events or more are multiplexed; the iTLB's misses go to
+   an explicit list (Verification).
 7. *`clock` runs only when `--only` names it*, so that the study's sets, which run the bench whole,
    stay as they were; *`--clock-places short`* is the hold's short form (a bare flag would take the
    next option as its value in the support's parser).
@@ -1949,8 +1956,8 @@ data, never a measurement: the slice's runs were smoke runs, without holds.
    lives, in-process; `--only rollback` holds the empty transaction —, three rounds of the set's
    five: about 38 minutes (764 s a round in the smoke run; five rounds about 64), so that the
    Windows machine's hold 3 splits in two as D59 approved (the recalibration splits two more there,
-   below). `run pinned-V4 --runs 5` gives them five rounds, in two holds, should the owner want it
-   (a command's `rounds`, which `--runs` overrides).
+   below). `run pinned-V4 --runs 5` gives them five rounds, in two holds, should the administrator
+   want it (a command's `rounds`, which `--runs` overrides).
 9. *The best-ranked processor on Windows* is the highest `SchedulingClass` of
    `GetSystemCpuSetInformation` within group 0 (read only), where H.2 names Linux's ranking alone.
 10. *The second session's slowest and fastest builds* are those of the largest and smallest
@@ -2001,16 +2008,16 @@ data, never a measurement: the slice's runs were smoke runs, without holds.
   performance's delta over its base's (a percentage) times `ProcessorFrequency` over 100, about
   3 830 to 4 410 MHz on processors mostly idle in an eight-second test; the busiest processor is the
   one with the largest utility delta. The smoke run's sampler wrote no line (finding 9).
-- *Zen 5's events in `perf list`* (perf 7.0.14 at `perf_event_paranoid` 2, read on the owner's Linux
-  machine, which D58 left at it): `op_cache_hit_miss.all_op_cache_accesses`, `.op_cache_hit` and
-  `.op_cache_miss`, `de_src_op_disp.op_cache`, the iTLB's misses `bp_l1_tlb_miss_l2_tlb_hit` and
-  `bp_l1_tlb_miss_l2_tlb_miss` (by page size) and the generic `iTLB-load-misses`; `:u` counts our
-  own process in user space. The NMI watchdog (`kernel.nmi_watchdog` 1) holds one of Zen 5's six
-  general counters, so six events or more are multiplexed (80 to 85 % of the time each) and five
-  count whole (departure 6).
-- *`perf stat`'s cost stays within the rounds' spread* (`perf-check`, five rounds, the owner's Linux
-  machine, data): within — 16 of 16 rows inside both configurations' ranges, the counted runs'
-  medians 0.904 to 1.017 of the plain runs' (median 0.991).
+- *Zen 5's events in `perf list`* (perf 7.0.14 at `perf_event_paranoid` 2, read on the
+  administrator's Linux machine, which D58 left at it): `op_cache_hit_miss.all_op_cache_accesses`,
+  `.op_cache_hit` and `.op_cache_miss`, `de_src_op_disp.op_cache`, the iTLB's misses
+  `bp_l1_tlb_miss_l2_tlb_hit` and `bp_l1_tlb_miss_l2_tlb_miss` (by page size) and the generic
+  `iTLB-load-misses`; `:u` counts our own process in user space. The NMI watchdog
+  (`kernel.nmi_watchdog` 1) holds one of Zen 5's six general counters, so six events or more are
+  multiplexed (80 to 85 % of the time each) and five count whole (departure 6).
+- *`perf stat`'s cost stays within the rounds' spread* (`perf-check`, five rounds, the
+  administrator's Linux machine, data): within — 16 of 16 rows inside both configurations' ranges,
+  the counted runs' medians 0.904 to 1.017 of the plain runs' (median 0.991).
 - *The measuring build at all-zero `MT_PLACEMENT` against `default` on `interp`* (`zero`, five
   rounds): not within the rounds' spread on the release machine — the measuring build 2.1 % over
   `default` (the median of 16 rows, 1.000 to 1.043), 6 rows outside both builds' ranges, its run
@@ -2029,11 +2036,12 @@ data, never a measurement: the slice's runs were smoke runs, without holds.
 **The smoke runs** (data, never measurements; `--no-hold`, `--runs 1`, each set end to end; each x86
 machine from a clone of a bundle of the branch at 00722966 (c30fd574 after the slice's rebase onto
 main), the Windows machine's arm rows as ruled at 58c3dacb and its clock again at 0e232f99, rustc
-1.99.1; the owner's Linux machine read at EPP `performance` and `kernel.perf_event_paranoid` 2
-before and after, neither changed, its code, stack and data sets under `--perf default`; the release
-machine's sets at the same commit, the machine busy with other work, its readings up to 17 %):
+1.99.1; the administrator's Linux machine read at EPP `performance` and `kernel.perf_event_paranoid`
+2 before and after, neither changed, its code, stack and data sets under `--perf default`; the
+release machine's sets at the same commit, the machine busy with other work, its readings up to 17
+%):
 
-| set, wall seconds with its builds | the owner's Linux machine | the owner's Windows machine | the release machine |
+| set, wall seconds with its builds | the administrator's Linux machine | the administrator's Windows machine | the release machine |
 |---|---:|---:|---:|
 | `clock` (the probe; the warm test) | 337 | 286 | 259 |
 | `clock-gaps` (Linux) | 133 | – | – |
@@ -2064,8 +2072,8 @@ the records show (data; each machine's slice measures):
   unpinned the load ran at 5 268 to 5 275 MHz after a ramp of 0.0 to 0.6 s (peaks 5 332 to 5 337),
   on the slices and on `best`'s processor of group 1 at 5 002 to 5 033 MHz, on processor 6 of group
   0 (the short probe's `best`) at 5 293 MHz, 1.13 to 1.21 ns a load (finding 10). On the release
-  machine the probe's loads took 1.38 to 1.40 ns after its first 0.1 s; its clock is the owner's
-  `powermetrics` to read.
+  machine the probe's loads took 1.38 to 1.40 ns after its first 0.1 s; its clock is the
+  administrator's `powermetrics` to read.
 - *The code set* (H.3): on the Linux machine `cgu-1` ran `interp`'s rows 23 to 27 % under
   `default`'s in both sessions and under both executors (`loop` 490 and 507 ms against 669 and 682),
   with 9 % fewer instructions and an IPC of 5.9 against 4.7 — code generation, not placement, which
@@ -2190,14 +2198,14 @@ the probe's short form, 39 s, beside them), each split by `--only` where it reac
 
 | machine | hold | `run SET`, `--only` where a set is split | minutes |
 |---|---:|---|---:|
-| the owner's Linux machine | 1 | `clock --only probe` (the probe on ten placements; the warm test and `clock-gaps` run under the default EPP alone, D58: 8 minutes more), `code --only interp,suite` | 36 |
+| the administrator's Linux machine | 1 | `clock --only probe` (the probe on ten placements; the warm test and `clock-gaps` run under the default EPP alone, D58: 8 minutes more), `code --only interp,suite` | 36 |
 | | 2 | `code --only tx_costs,family_costs,smt` | 43 |
 | | 3 | `pinned-V5` | 45 |
 | | 4 | `stack1`, `stack2 --stage1 DIR`, `stack2-chase` | 48 |
 | | 5 | `data-counts`, `data-layout`, `data-random` | 52 |
 | | 6 | `code2 --code-from DIR` | 53 |
 | | 7, 8 | set A at boost (D59, question 5): `A --only A.sched_costs,A.family_costs,A.tx_costs,A.tm_costs,A.commit_clock,A.gc_costs` and `A --only A.level0_costs` (P3.2's H3 and H4) | 24, 39 |
-| the owner's Windows machine | 1 | `clock` (the probe, the warm test), `data-counts`, `data-layout`, `data-random` | 48 |
+| the administrator's Windows machine | 1 | `clock` (the probe, the warm test), `data-counts`, `data-layout`, `data-random` | 48 |
 | | 2 | `code --only interp,suite` | 35 |
 | | 3 | `code --only tx_costs,family_costs,smt` | 46 |
 | | 4 | `pinned-V4 --only interp,suite`, `pinned-V3` | 50 |
@@ -2288,9 +2296,9 @@ floors read 2.10 to 4.25 %, under the release machine's 5 %; the 46 suite runs e
    difference —, which re-projected it at about 58 minutes; stopped at 23:46:53 (4.0 minutes), the
    session ran as two holds split by `--only` (P3.4's rule). Neither void attempt's records are
    read.
-4. *The clock*: the owner took no `powermetrics` reading during the slice's holds (the integrator,
-   on the slice's message at hold 1's start), so the amendment's reading of 12:55 stands as the
-   release machine's clock (H.2); the probe's loads are read against it.
+4. *The clock*: the administrator took no `powermetrics` reading during the slice's holds (the
+   integrator, on the slice's message at hold 1's start), so the amendment's reading of 12:55 stands
+   as the release machine's clock (H.2); the probe's loads are read against it.
 5. *The worktree detached at S′, and a scratch wrapper around each hold* (P3.4's departures 4 and
    5): the wrapper waited outside the lock until the lock was free, no `rustc` or `cargo` process
    ran on the Mac and three readings in a row read below 5 %, ran the hold's driver runs back to
@@ -2332,10 +2340,11 @@ P3.11 reads them):
    worker, the suite at 0.997 and 1.000, `tx_costs`' two rows at 0.989 and 0.991; `family_costs`'
    rows, uncorrected, 0.964 to 1.025.
 7. *The clock and the method cache*: the probe's loads 1.334 ns after 0.1 s, 6.02 cycles at the
-   owner's 4 512 MHz, and the warm test's unwarmed `loop` and `send` 1.3 and 0.9 % slower, as a
-   ramp of about 0.1 s would make them. Under the warm rule the cache's hits carry the warm-up's
-   own sends (some 58 000 a doit), while its misses and evictions repeat run to run as Found 1 has
-   them; the suite's misses ranged 3.35 to 3.64 million over nine runs, 95 % of them evictions.
+   administrator's 4 512 MHz, and the warm test's unwarmed `loop` and `send` 1.3 and 0.9 % slower,
+   as a ramp of about 0.1 s would make them. Under the warm rule the cache's hits carry the
+   warm-up's own sends (some 58 000 a doit), while its misses and evictions repeat run to run as
+   Found 1 has them; the suite's misses ranged 3.35 to 3.64 million over nine runs, 95 % of them
+   evictions.
 8. *A hold that begins quiet can still be disturbed* by the Mac's own scans (departure 3; P3.4's
    finding 6 saw `mediaanalysisd` and `IntelligencePlatform`): the wrapper's pre-wait guards only
    the start, the driver's settling and the benches' repeats the rest, which a scan of minutes
@@ -2346,29 +2355,30 @@ This record stays Proposed.
 
 ## Implementation notes of slice P3.8 (WS-P3, 2026-11-03 and 2026-11-04)
 
-Slice WS-P3.8 measured the placement follow-up on the owner's Linux machine (H.1 to H.7; the owner's
-decisions D58 and D59, question 3 open) and wrote its subsection of
-`crates/mt-conformance/benches/RESULTS.md`, "The platform study (ADR-025): placement" → "The owner's
-Linux machine"; it changed no code (D54). The numbers are in that subsection; these notes say what
-ran, how it departed from slice P3.7's plan, and what was found. Every figure is data, never a check
-(D39).
+Slice WS-P3.8 measured the placement follow-up on the administrator's Linux machine (H.1 to H.7; the
+administrator's decisions D58 and D59, question 3 open) and wrote its subsection of
+`crates/mt-conformance/benches/RESULTS.md`, "The platform study (ADR-025): placement" → "The
+administrator's Linux machine"; it changed no code (D54). The numbers are in that subsection; these
+notes say what ran, how it departed from slice P3.7's plan, and what was found. Every figure is
+data, never a check (D39).
 
 **What ran.** S' (5fbd77b1, the kit's merge, H.7's D.1) from a `git bundle`, the clone's `HEAD`
-checked; rustc 1.99.1 (58cf8f9c3 2026-10-13), the owner's `stable`. Before the first hold the driver
-itself built every build of the holds (`run SET --no-hold --no-clock-probe --floor-readings 0`, its
-`--only` naming no command, for `clock`, `code`, `pinned-V5` and `stack1`): the default `manytalk` —
-the checkout's and `p00`'s — is S's `d74747c7…` byte for byte (`--expect-default`), every image
-main's `469685d6…bfe8`, and every build P3.7's smoke build of the same name on this machine byte for
-byte. Then nine holds back to back, 2026-11-03 20:35 to 2026-11-04 02:35, each one or more driver
-runs under the work directory's lock, started detached (`setsid nohup timeout 3600`) and followed by
-its pid: h1 the probe on ten placements and the code set's first session on `interp` and the suite,
-h2 its other benches, h3 V5 pinned, h4 the stack's two stages, h5 the chase at D.6's sizes, the
-cache's counts and the data's shifts and offsets, h6 the code set's second session on `interp`, h7
-randomization and the second session's suite, h8 and h9 set A at boost (D59). Before and after every
-hold the slice read D58's settings — EPP `performance` on all 128 CPUs, `kernel.perf_event_paranoid`
-2 — and the boot time: the same each time, no reboot (up since 2026-11-02 07:53). Every floor read
-0.00 to 0.03 % (single readings at most 0.96 %), no command or bench run was repeated or kept marked
-for a reading, every command exited 0.
+checked; rustc 1.99.1 (58cf8f9c3 2026-10-13), the administrator's `stable`. Before the first hold
+the driver itself built every build of the holds (`run SET --no-hold --no-clock-probe
+--floor-readings 0`, its `--only` naming no command, for `clock`, `code`, `pinned-V5` and `stack1`):
+the default `manytalk` — the checkout's and `p00`'s — is S's `d74747c7…` byte for byte
+(`--expect-default`), every image main's `469685d6…bfe8`, and every build P3.7's smoke build of the
+same name on this machine byte for byte. Then nine holds back to back, 2026-11-03 20:35 to
+2026-11-04 02:35, each one or more driver runs under the work directory's lock, started detached
+(`setsid nohup timeout 3600`) and followed by its pid: h1 the probe on ten placements and the code
+set's first session on `interp` and the suite, h2 its other benches, h3 V5 pinned, h4 the stack's
+two stages, h5 the chase at D.6's sizes, the cache's counts and the data's shifts and offsets, h6
+the code set's second session on `interp`, h7 randomization and the second session's suite, h8 and
+h9 set A at boost (D59). Before and after every hold the slice read D58's settings — EPP
+`performance` on all 128 CPUs, `kernel.perf_event_paranoid` 2 — and the boot time: the same each
+time, no reboot (up since 2026-11-02 07:53). Every floor read 0.00 to 0.03 % (single readings at
+most 0.96 %), no command or bench run was repeated or kept marked for a reading, every command
+exited 0.
 
 **Departures**, the first three the slice's within the brief's rules, the fourth the integrator's:
 1. *Nine holds, not P3.7's eight.* In a hold a doit whose clock reads below 95 % of the short
@@ -2453,10 +2463,10 @@ for a reading, every command exited 0.
 
 ## Implementation notes of slice P3.9 (WS-P3, 2026-11-03 and 2026-11-04)
 
-Slice WS-P3.9 measured the amendment "placement" on the owner's Windows machine at S′ (main
+Slice WS-P3.9 measured the amendment "placement" on the administrator's Windows machine at S′ (main
 5fbd77b1, the kit's merge), measuring only (D54): no code changed. The numbers are in
-`crates/mt-conformance/benches/RESULTS.md`'s subsection "The owner's Windows machine" under "The
-platform study (ADR-025): placement"; the run records — a directory for each part of each hold,
+`crates/mt-conformance/benches/RESULTS.md`'s subsection "The administrator's Windows machine" under
+"The platform study (ADR-025): placement"; the run records — a directory for each part of each hold,
 every bench's output, the sampler's samples and the suites' results files beside them — stay in the
 slice's scratch directory on the release machine (E), every `token=` redacted on the machine.
 
@@ -2522,9 +2532,9 @@ reboot. The default build checked S's in every part that ran it.
    21:25:05 for its first reading under 1 % (1.1 to 2.3 % until then), H4's V4 part was refused at a
    median of 1.08 % (its first reading under 1 % 22 s after the builds) and H4b's first try at a
    median of 1.00 %. The machine's background stood near 1 % that evening (an application of the
-   owner's its largest share, read at 23:22; the integrator told the owner), so the rebuild's burst
-   decided it. Not this slice's to fix; the in-hold retry with `--no-build` (departure 3) went
-   around it.
+   administrator's its largest share, read at 23:22; the integrator told the administrator), so the
+   rebuild's burst decided it. Not this slice's to fix; the in-hold retry with `--no-build`
+   (departure 3) went around it.
 3. *The clock is the processor's, and `best` is a mask.* A single-threaded load runs at 5.27 to 5.30
    GHz on group 0's rank-15 processors (6 to 8; 1.131 ns a chase load) and at 4.97 to 5.03 GHz on
    every other processor read, rank 0 or 7 in either group (1.198 to 1.207 ns): 6 % apart, 6.0
@@ -2561,8 +2571,9 @@ reboot. The default build checked S's in every part that ran it.
    value a median of 15 rollbacks in one process — for P3.5's item 4, whose remainder (3.81) rests
    on the slow mode.
 9. *The machine's background rose to about 1 % from 23:00* on 2026-11-03 (an application of the
-   owner's its largest share): H4b kept 88 of its 162 timed runs marked, H6 112 of 394, against 76
-   of 638 in H1; the marked values stand in the tables, as the protocol says (the integrator).
+   administrator's its largest share): H4b kept 88 of its 162 timed runs marked, H6 112 of 394,
+   against 76 of 638 in H1; the marked values stand in the tables, as the protocol says (the
+   integrator).
 10. *The code's layout moves three `interp` rows beyond the sessions' spread here* (0.979 to 1.026):
     `Plain` runs 1 to 6 % under `default` on every other build in both sessions — `default` the
     slowest of the ten, `tx_costs`' own `Plain` path likewise —, the garbage loop 5 to 9 % over on
@@ -2577,9 +2588,9 @@ reboot. The default build checked S's in every part that ran it.
     at 15 at `fn-64` (P3.3's 1.063 and 1.002). Q2's reading against the default build's code spread
     is P3.11's.
 
-**What the slice changed.** RESULTS.md's subsection "The owner's Windows machine" and these notes;
-no code, no default, no check. The work directory stays on the machine (its trees, builds and run
-records); nothing of the slice runs there and no lock is left. This record stays Proposed.
+**What the slice changed.** RESULTS.md's subsection "The administrator's Windows machine" and these
+notes; no code, no default, no check. The work directory stays on the machine (its trees, builds and
+run records); nothing of the slice runs there and no lock is left. This record stays Proposed.
 
 ## Implementation notes of slice P3.11 (WS-P3, 2026-11-04)
 
@@ -2591,9 +2602,9 @@ against placement" (H.8, H.10), P3.5's tables standing. Every number there and h
 the three subsections' t (lo–hi) and ratios or, where they print none, from the run records (E) —
 the stack runs' reports, the data sets' configurations, the integrator's H22 and H23 —, by the
 slice's scratch scripts, kept with the records outside the repository. The follow-up decides nothing
-(D54, H.11): these notes answer Q1 to Q3, give question 3's data for the owner and collect the
-follow-up's open findings. M, L and W are the release machine, the owner's Linux machine and the
-owner's Windows machine.
+(D54, H.11): these notes answer Q1 to Q3, give question 3's data for the administrator and collect
+the follow-up's open findings. M, L and W are the release machine, the administrator's Linux machine
+and the administrator's Windows machine.
 
 **The answers (H.1).**
 
@@ -2649,12 +2660,12 @@ owner's Windows machine.
   rows (D59, question 6) leave 0.87 to 1.03 on twelve of them, the failed future's typed
   reconstruction 1.32.
 
-**Q4's data for the owner (question 3)** — the reshuffles' spread under the default code generation
-against under the line's pin, beside the session spreads, `interp` on the reference executor (each
-value the range over the eight rows; the subsections' Q4 tables, the x86 machines' pinned variants'
-tables for the second hold of the pin):
+**Q4's data for the administrator (question 3)** — the reshuffles' spread under the default code
+generation against under the line's pin, beside the session spreads, `interp` on the reference
+executor (each value the range over the eight rows; the subsections' Q4 tables, the x86 machines'
+pinned variants' tables for the second hold of the pin):
 
-| | the release machine | the owner's Linux machine | the owner's Windows machine |
+| | the release machine | the administrator's Linux machine | the administrator's Windows machine |
 |---|---|---|---|
 | the line's build | `fn-128` | `fn-64` | `fn-64` |
 | the reshuffles under the default code generation: `meta-1`; `meta-2` over `default` | 0.996 to 1.052; 0.992 to 1.017 | 0.921 to 1.026; 0.948 to 1.056 | 0.942 to 1.016; 0.980 to 1.024 |
@@ -2671,8 +2682,8 @@ leaves `default`'s session spread on all three machines, and on none does `line-
 the line's build's on every row — the release machine fails on `Plain`, the Linux machine on `Float`
 (and, against its two code-set sessions alone, on `object` and `Array`), the Windows machine on six
 rows, four of them in both holds. So (b)'s condition is not met, and by the rule as written no pin
-holds: **(d)**. For the owner beside it: the pin narrows the reshuffle on every machine (its largest
-move 2.7 % against `meta-1`'s 5.2 % on the release machine, 4.6 % against 7.9 % on the Linux
+holds: **(d)**. For the administrator beside it: the pin narrows the reshuffle on every machine (its
+largest move 2.7 % against `meta-1`'s 5.2 % on the release machine, 4.6 % against 7.9 % on the Linux
 machine, 3.6 % against 5.8 % on the Windows machine); on the Linux machine its moves change sign
 between its two holds (`Array` 1.045 and 0.954) and stay within the line's build's three holds on
 seven of eight rows, while on the Windows machine five rows keep one direction in both holds,
@@ -2687,7 +2698,7 @@ whether aligning every function to the line makes the dispatch loop's place imma
 Windows machine's rows deny there —, not whether the pin keeps the hot code where it was. Only on
 the Linux machine does it test a reshuffle of the rest with both hot functions in place. A pin that
 holds the hot functions' addresses (H.3's option (c), a symbol order) was not run. Question 3 is the
-owner's; nothing here decides it.
+administrator's; nothing here decides it.
 
 **The follow-up's open findings, collected** (recorded for the integrator, none fixed; the earlier
 slices' notes stand as they are, and corrections are made here):
@@ -2725,8 +2736,8 @@ slices' notes stand as they are, and corrections are made here):
    Linux machine: the stack sets once more with other events of its PMU in `--perf`'s list — P3.8's
    finding 3 names `ls_misal_loads.ma4k`, the L1d's and the TLB's —, five at a time beside the NMI
    watchdog's counter (P3.7's departure 6); it would take `kernel.perf_event_paranoid` 2 again, the
-   owner's setting under D58, to be restored after the follow-up, and a hold there. The release and
-   the Windows machines count nothing without elevation (H.9). Nothing is proposed here.
+   administrator's setting under D58, to be restored after the follow-up, and a hold there. The
+   release and the Windows machines count nothing without elevation (H.9). Nothing is proposed here.
 6. *The reference suite's cache counts take two modes* (P3.9's finding 7): misses 3.40 million in
    six of seven runs on the Windows machine and 3.69 million in one, the evictions with them, the
    clears and collections always the same; the release machine's ranged 3.35 to 3.64 million over
@@ -2779,12 +2790,12 @@ slices' notes stand as they are, and corrections are made here):
 placement section, in place of its placeholder, and the comparison section's update at its end;
 these notes; the roadmap's bullet of the platform study (the follow-up's analysis done); the
 CHANGELOG's line. No code, no check and no other section changed; this record stays Proposed, its
-acceptance and question 3 the owner's.
+acceptance and question 3 the administrator's.
 
-## Owner decisions at the close (D60, 2026-11-04)
+## The administrator's decisions at the close (D60, 2026-11-04)
 
-The owner, after the follow-up's report: "Thank you. We can close ADR-025 then. What should we carry
-forward for the next round? I suggest: zeroing out the pages on Windows and compiling the
+The administrator, after the follow-up's report: "Thank you. We can close ADR-025 then. What should
+we carry forward for the next round? I suggest: zeroing out the pages on Windows and compiling the
 interpreter in one unit. We should leave the stack alignment out for the moment and revert on these
 optimizations when the JIT compiler arrives. What else do you suggest? You may also clean up all
 machines."
@@ -2799,22 +2810,22 @@ machines."
     thread can exhaust. The round's design settles it: zeroed semispaces for the `manytalk` binary
     alone, or memory committed as the allocator advances, so that no access pays the arm's check.
   - *The interpreter compiled in one codegen unit* (P3.7's finding 8; the follow-up's `cgu-1`):
-    the `interp` rows but `garbage` at 0.72 to 0.82 of the default's time on the owner's Linux
-    machine (`garbage` 0.92 to 0.96), 0.92 to 0.98 on the release machine (`garbage` 1.00 to 1.02)
-    and 0.96 to 1.02 on the owner's Windows machine; measured there as the whole build in one unit
-    and as the interpreter's crate alone.
+    the `interp` rows but `garbage` at 0.72 to 0.82 of the default's time on the administrator's
+    Linux machine (`garbage` 0.92 to 0.96), 0.92 to 0.98 on the release machine (`garbage` 1.00 to
+    1.02) and 0.96 to 1.02 on the administrator's Windows machine; measured there as the whole build
+    in one unit and as the interpreter's crate alone.
 - **The stack band** (H.5; the follow-up's subsections and P3.11's notes) **is left out for now**:
   no further measurement of its mechanism.
 - **These optimizations are revisited when a JIT compiler arrives.**
 - **The amendment's question 3** (pinned placement as the measuring rule; its data in P3.11's notes,
   its rule giving (d)) goes to the next round's design, its default (a) applying until then.
-- **Question 3 decided (D61, the same day)**: the owner, "We should leave x86-64-v3 to specific
-  builds and not release this as baseline. I agree to all other suggestions you made." — (d): every
-  baseline row with a reshuffle's range beside it, each change the next round carries measured over
-  two code layouts. The same decision leaves `x86-64-v3` (V5) to specific builds, not the released
-  baseline, and gives the next round the integrator's further candidates: the segment heap on
-  Windows, a high-resolution timer for the runtime's own timed waits there, a larger or two-way
-  method cache, and the measuring kit's three findings fixed.
+- **Question 3 decided (D61, the same day)**: the administrator, "We should leave x86-64-v3 to
+  specific builds and not release this as baseline. I agree to all other suggestions you made." —
+  (d): every baseline row with a reshuffle's range beside it, each change the next round carries
+  measured over two code layouts. The same decision leaves `x86-64-v3` (V5) to specific builds, not
+  the released baseline, and gives the next round the integrator's further candidates: the segment
+  heap on Windows, a high-resolution timer for the runtime's own timed waits there, a larger or
+  two-way method cache, and the measuring kit's three findings fixed.
 - **Clean-up**: the study's work directories on both x86 machines, the share's transfer folders and
   the slices' worktrees and branches are removed; the run records stay in the slices' scratch
   directories on the release machine (E).

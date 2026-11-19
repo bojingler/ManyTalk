@@ -1,6 +1,6 @@
 # ADR-002: Ownership representation and the access barrier
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
 evidence from spike `spikes/authority-barrier` recorded below)
 Date: 2026-10-17
 Spec: §4 (ownership and access authority, §4.11–4.23 minimum protocols), §7 (boundary
@@ -225,8 +225,8 @@ single total order that sequentially consistent operations give.
 
 ## Amendment (regions are logical ownership domains, 2026-10-17)
 
-Confirmed by the owner on 2026-10-17. A region, and a transfer unit made from one, is a logical
-ownership domain, never a root set.
+Confirmed by the administrator on 2026-10-17. A region, and a transfer unit made from one, is a
+logical ownership domain, never a root set.
 
 - **Membership is a label.** Every object's H1 carries its subdivision tag, written at allocation
   from the current allocation domain (§4.12.2: membership is part of each allocation's
@@ -515,22 +515,23 @@ object, the region kind in the tables) and amends this record.
 
 ## Amendment (ADR-019: access modes, suspended access and shared regions, 2026-10-20)
 
-ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
-amends this record for transactions. **Rule 3 restated** (ADR-019 D.1, D.2, J.3): region 0 and the
-shared regions of ordinary objects follow the versioned protocol — region-0 objects' slots,
-shared regions' objects and class-side `var` slots over striped orecs, `var` bindings over their
-own inline orec —; a shared region's tags never enter `cache_rd` or `cache_wr` and are recognised
-through a third set, `cache_sh`. **The barrier is generic over the access mode** (C.1): ordinary
-execution's `Plain` keeps every function as it was, an attempt's mode undo-logs owned writes and
-runs TL2 for shared accesses. **Two refusals are told apart** (I.1): `AccessFault::Ownership` for
-missing or revoked authority and `AccessFault::Suspended` for authority a live ordinary grant
-suspends, which the interpreter signals as `AccessSuspended`, an `OwnershipError`; an external
-access that meets only a transaction-local grant waits instead (`Denied::Wait` and a `ReExecute`
-frame for a bytecode, F.3). `resolve_object` answers `Resolution::Shared` for a shared region's
-object, which a primitive then accesses slot by slot through the mode (J.3). The implementation
-note's three quiescence steps (M2 slice 2) gain an install step inside the round: a registration
-or a grant over a shared region is installed, and the parked and queued processes' caches are
-flushed, before the world is released (J.6). The note on D25 is answered by ADR-019 J.
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the administrator on
+2026-10-20) amends this record for transactions. **Rule 3 restated** (ADR-019 D.1, D.2, J.3): region
+0 and the shared regions of ordinary objects follow the versioned protocol — region-0 objects'
+slots, shared regions' objects and class-side `var` slots over striped orecs, `var` bindings over
+their own inline orec —; a shared region's tags never enter `cache_rd` or `cache_wr` and are
+recognised through a third set, `cache_sh`. **The barrier is generic over the access mode** (C.1):
+ordinary execution's `Plain` keeps every function as it was, an attempt's mode undo-logs owned
+writes and runs TL2 for shared accesses. **Two refusals are told apart** (I.1):
+`AccessFault::Ownership` for missing or revoked authority and `AccessFault::Suspended` for authority
+a live ordinary grant suspends, which the interpreter signals as `AccessSuspended`, an
+`OwnershipError`; an external access that meets only a transaction-local grant waits instead
+(`Denied::Wait` and a `ReExecute` frame for a bytecode, F.3). `resolve_object` answers
+`Resolution::Shared` for a shared region's object, which a primitive then accesses slot by slot
+through the mode (J.3). The implementation note's three quiescence steps (M2 slice 2) gain an
+install step inside the round: a registration or a grant over a shared region is installed, and the
+parked and queued processes' caches are flushed, before the world is released (J.6). The note on D25
+is answered by ADR-019 J.
 
 *Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):*
 
@@ -577,7 +578,7 @@ the epoch. Owned regions keep the three steps as they were.
 
 ## Amendment (ADR-020: verdicts with the family, and their deciders, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record for closed child transactions. **Every verdict takes the accessing
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record for closed child transactions. **Every verdict takes the accessing
 context's family** (`AuthorityContext.family`, ADR-020 I.1): a transaction-local grant admits its
 holder and its delegates, answers `OwnershipError` to the rest of its transaction and `Coordinate`
 to external executions. **A transaction-local exclusive grant over a `SharedStorage`** marks its
@@ -603,23 +604,23 @@ count (I.1, I.3–I.5, I.7); WS-A10.2 the deferred return (H.7). The barrier's f
 
 ## Amendment (ADR-021: the baseline's rules, `ownerOf`, a run-time class's region-0 facilities, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on 2026-10-23,
-D37) amends this record: the cache placement and the per-method home-tag flag of the open questions
-below are decided by ADR-021 E.4 (a)'s rules in slice P1.2 — the cargo feature `barrier-stats`, a
-measuring build, counts slow-path entries by cause over the suite, G.5's program, the soak's
-selection and a browser session; more than 0.5 % misses from collisions hash the tag into the slot
-(`(tag * K) >> 28`) or go 2-way, the cheaper that brings collisions under 0.5 %; the flag is adopted
-at 2 % on dispatch-bound code or 10 % on the tight owned loop without a loss elsewhere —; the
-registration of a region's ranges becomes O(log n) (E.4 e, a defect fixed in A11.1); worker-local
-batches of subdivision records and tag credits join the tables' storage if E.4 (f)'s rule adopts
-them (A11.2); `ownerOf` (D.3, `RuntimeDiagnostics ownerOf:`) answers an owner's kind and pid, never
-a tag; and the **declaration path allocates a run-time class's form facilities into region 0** (C.8,
-alternative (a′), the owner's decision D37, question 16): `classDefine` allocates one
-`ProcessLocal`, `DynamicBinding` or `WriteOnce` per declared `local`, `dynamic` or `once` binding
-into the image-shared region (`IMAGE_SHARED_TAG`) — the only path that allocates there beside the
-boot process, reachable only through the one writer, as the primitive's class objects are
-runtime-protected today — and stores them into the fresh bindings before answering, while a
-hand-written class-side `initialize` stays under ADR-011 E.3.
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
+2026-10-23, D37) amends this record: the cache placement and the per-method home-tag flag of the
+open questions below are decided by ADR-021 E.4 (a)'s rules in slice P1.2 — the cargo feature
+`barrier-stats`, a measuring build, counts slow-path entries by cause over the suite, G.5's program,
+the soak's selection and a browser session; more than 0.5 % misses from collisions hash the tag into
+the slot (`(tag * K) >> 28`) or go 2-way, the cheaper that brings collisions under 0.5 %; the flag
+is adopted at 2 % on dispatch-bound code or 10 % on the tight owned loop without a loss elsewhere —;
+the registration of a region's ranges becomes O(log n) (E.4 e, a defect fixed in A11.1);
+worker-local batches of subdivision records and tag credits join the tables' storage if E.4 (f)'s
+rule adopts them (A11.2); `ownerOf` (D.3, `RuntimeDiagnostics ownerOf:`) answers an owner's kind and
+pid, never a tag; and the **declaration path allocates a run-time class's form facilities into
+region 0** (C.8, alternative (a′), the administrator's decision D37, question 16): `classDefine`
+allocates one `ProcessLocal`, `DynamicBinding` or `WriteOnce` per declared `local`, `dynamic` or
+`once` binding into the image-shared region (`IMAGE_SHARED_TAG`) — the only path that allocates
+there beside the boot process, reachable only through the one writer, as the primitive's class
+objects are runtime-protected today — and stores them into the fresh bindings before answering,
+while a hand-written class-side `initialize` stays under ADR-011 E.3.
 
 *Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `ownerOf` as an
 always-failing placeholder with its row in `corpus/PRIMITIVES.md`, built by WS-A11.1. The barrier
@@ -705,14 +706,14 @@ terms:
 ## Amendment (ADR-022: the barrier's `GUARDED` test and `ModeFault::Guard`, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: the barrier changes in two places — `AccessMode`
-gains `const GUARDED: bool`, which `dispatch` tests before the region-0 branch and the cache probe
-(a guarded mode admits tag 1 for reads and the attempt's own chunks for reads and writes and faults
-on everything else; the compiler removes the branch from `Plain` and `InAttempt`, and the `Plain`
-loop is measured), and `ModeFault` gains `Guard` —; a helper's `AuthorityContext` holds the owner's
-home tag only, its caches empty and never consulted, the probe and the slow path never reached; the
-quiescence handshake reaches helpers as workers and finds nothing to flush; the two new modes
-implement the trait in `mt-interp` (C.4).
+the administrator on 2026-10-29, D40) amends this record: the barrier changes in two places —
+`AccessMode` gains `const GUARDED: bool`, which `dispatch` tests before the region-0 branch and the
+cache probe (a guarded mode admits tag 1 for reads and the attempt's own chunks for reads and writes
+and faults on everything else; the compiler removes the branch from `Plain` and `InAttempt`, and the
+`Plain` loop is measured), and `ModeFault` gains `Guard` —; a helper's `AuthorityContext` holds the
+owner's home tag only, its caches empty and never consulted, the probe and the slow path never
+reached; the quiescence handshake reaches helpers as workers and finds nothing to flush; the two new
+modes implement the trait in `mt-interp` (C.4).
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* `AccessMode::GUARDED`,
 a required constant, `false` on `Plain`, `AttemptAccess` and the barrier's test modes;
@@ -804,12 +805,12 @@ full collection has proved that no live object carries it, never before.**
 ## Amendment (ADR-028: no change to the barrier, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) changes nothing here: the access of its `Level0Chain`
-mode is `AttemptAccess`, the `InAttempt` mode's, over the chain's record outside a transaction, so
-no access type is added (ADR-028 B.5); `dispatch` and its cache are the release's; the refusals
-the access raises for a transaction (`REGION_ZERO_OWNED_STORE`, `COMPLETION_OF_OLDER_STORAGE`) are
-barriers of the chain — resolved first, the instruction run again in the `Level0` mode —, never a
-`TransactionEffectError` outside a transaction.
+recommended by the administrator on 2026-11-08, D74) changes nothing here: the access of its
+`Level0Chain` mode is `AttemptAccess`, the `InAttempt` mode's, over the chain's record outside a
+transaction, so no access type is added (ADR-028 B.5); `dispatch` and its cache are the release's;
+the refusals the access raises for a transaction (`REGION_ZERO_OWNED_STORE`,
+`COMPLETION_OF_OLDER_STORAGE`) are barriers of the chain — resolved first, the instruction run again
+in the `Level0` mode —, never a `TransactionEffectError` outside a transaction.
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; the mode
 constant `Mode::CHAIN` is declared in `mt-interp`, false on the four modes.

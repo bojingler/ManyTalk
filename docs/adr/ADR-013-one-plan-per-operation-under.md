@@ -1,7 +1,7 @@
 # ADR-013: One capture-and-authority plan per operation, passed with `under:`
 
-Status: Accepted (owner approval 2026-10-17: the keyword `under:` confirmed, "please record
-ADR-013 accordingly"; the two remaining choices — the combined value keeps the spec name
+Status: Accepted (the administrator's approval 2026-10-17: the keyword `under:` confirmed, "please
+record ADR-013 accordingly"; the two remaining choices — the combined value keeps the spec name
 `CapturePlan`, and the specification's illustrative combinatorial selectors survive only as
 aliases in the compatibility parcel — were recorded as recommended and stay overturnable until
 the implementing stream lands); implemented for M2 on 2026-10-17 by the corpus and tooling stream
@@ -373,8 +373,8 @@ key unchanged in kind.
 
 ## Amendment: boundary-capture warnings (slice A13, 2026-10-19) — Accepted
 
-Status: Accepted as built (owner approval 2026-10-20: "ADR-013-A13 and ADR-017-A14 approved"), its implementation notes part of
-the record. Built as the integrator's slice A13 after the owner's review of lexical `self`
+Status: Accepted as built (the administrator's approval 2026-10-20: "ADR-013-A13 and ADR-017-A14 approved"), its implementation notes part of
+the record. Built as the integrator's slice A13 after the administrator's review of lexical `self`
 and futures (§6.8.4) on 2026-10-19 ("I follow your recommendations and leave transfer for later":
 warnings rather than errors, slice A13 before M5's design round, input transfer deferred; roadmap
 D27). No specification change: the Foundation decides admissibility at boundary setup and says
@@ -458,7 +458,7 @@ would be warned about if a method of it captured `self` in a future; no such met
 
 ## Amendment (ADR-020 H.2: plans inside attempts, 2026-10-22)
 
-ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: a plan admitted inside an attempt grants transaction-locally (ADR-020
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the administrator on 2026-10-21, D35) amends this record: a plan admitted inside an attempt grants transaction-locally (ADR-020
 H.2); one `under:` per operation is unchanged.
 
 *Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* `validate_grants` answers its verdict with its decider (`Decided`; `Own` for an admission
@@ -469,7 +469,7 @@ before WS-F4.1 and WS-A10.2.
 
 ## Amendment (ADR-021: `Recompiler`'s plain `parallelCollect:`, the warning over the re-parented classes, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: `Recompiler` compiles the methods of a package as the
 callbacks of one **plain** `parallelCollect:` (ADR-021 B.5, the row ADR-018 F.7 moved to M7) — each
 callback reads values (the source String, the policy Symbol) and the class object (shared,
@@ -487,7 +487,7 @@ conservative report recorded).
 ## Amendment (ADR-022: a literal `under:` plan built once, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: a literal `under:` argument compiles to a
+the administrator on 2026-10-29, D40) amends this record: a literal `under:` argument compiles to a
 `CapturePlan` literal built once (J row 3, slice B8.1): the standard form `under: (CapturePlan
 names: #(…))` unchanged in meaning, the literal array its shortcut (D6); `asCapturePlan` on a
 `CapturePlan` answers itself.

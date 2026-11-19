@@ -1,6 +1,6 @@
 # ADR-004: Syntax policy, Tonel sources, declarative forms and literals
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
 Date: 2026-10-17
 Spec: §1.7.1 (value declarations), §1.8 (exceptional domains), §6.8.3–6.8.6 (capture manifests
 and plans), §6.8.4 (enforced immutable-binding form), §6.9 (safe callables), §19.11.1 (escape
@@ -207,15 +207,15 @@ not built); a header that declares it keeps the key as unknown data.
 
 ## Amendment (ADR-021: the class-side forms as markers, the in-image header reader, the two roots, 2026-10-23)
 
-ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the administrator on
 2026-10-23, D37) amends this record: the class-side forms `local`, `dynamic` and `once` of §4.9.1
 are **markers inside declaration strings** beside ADR-012's `var` — `'local Cache := [ Dictionary
 new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'` in `#classVars` and
 `#classInstVars` alike, and in the classic definition string (`tonel::parse_variable_names`'s
-contract) — with an optional `:= rule` as a block or a literal (ADR-021 F.1; the owner's decision
-D37, question 4), the standard form stated first (D6): a constant binding holding a `ProcessLocal`,
-a `DynamicBinding` or a `WriteOnce` initialised in the class-side `initialize`, read `value` and
-stored `value:`, the marker a shortcut the compiler desugars to it (WS-B7.1; mirrored by
+contract) — with an optional `:= rule` as a block or a literal (ADR-021 F.1; the administrator's
+decision D37, question 4), the standard form stated first (D6): a constant binding holding a
+`ProcessLocal`, a `DynamicBinding` or a `WriteOnce` initialised in the class-side `initialize`, read
+`value` and stored `value:`, the marker a shortcut the compiler desugars to it (WS-B7.1; mirrored by
 `Kernel-Compiler`, WS-B6.3). `ClassDefinitionReader` (`Kernel-Compiler`, WS-B6.1) is the in-image
 reader of the Tonel class header as a `ClassDefinition` value, headers only, the unknown keys kept
 as data; `#exportDescriber` is read and kept as data. The boot planner refuses a third direct

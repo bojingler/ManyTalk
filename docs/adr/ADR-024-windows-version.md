@@ -1,44 +1,46 @@
 # ADR-024: The Windows version — x86_64 shipped and verified, ARM64 kept compiling
 
 Status: Accepted (2026-11-02) as built, with the departures in its implementation notes (D53),
-verified on the owner's x86_64 machine by a `git clone` and the release gate over 1000 seeds, its
-browser step rerun alone after one console error ("Verification on the owner's machine" at the end),
-and closed with M8 on 2026-11-02 (ADR-022, "Verification at M8's close"); Proposed on 2026-10-31
-(revised the same day after the independent review, its four major findings and every minor one
-accepted — "Review and revision" at the end); its five questions decided by the owner on 2026-11-01
-(D52): a platform crate for the foreign calls, the archive unsigned, a clone and the full release
-gate on the owner's machine, the owner's own access, the baseline as information ("Owner decisions
-(D52, 2026-11-01)" at the end). Written in a design round of milestone M8's round 3 by the owner's
-decision D48, beside slices WS-C9.1 (the corpus review) and WS-L1.5, neither of which touches the
-platform code; nothing of it is built before the owner decides its five questions ("Open
-questions"). It decides the targets and the toolchain, the platform layer — every difference between
-macOS and Windows that the code meets, each answered by the smallest change that keeps macOS as it
-is —, how the scripts and gates run on Windows, what the owner's machine must provide and when, what
-"verified" means for 0.2.0 and what "ensure as much as possible (without having tested)" means for
-ARM64, the release's second archive, and the slices. Date: 2026-10-31. Spec: §30.4 (external entropy
-is an external-effect interface), §30.1 (effect categories), §27.1 (blocking native service on a
-separately bounded facility), §29 (one heap, one tracing domain), §34 and §34.4 (the stages;
-performance validation); ADR-007 (dependencies and `unsafe`), ADR-008 (loopback, the session token),
-ADR-011 A.2 (the shared heap's reservation, the workers), ADR-021 G and J.1 (the archive, `--open`,
-the quickstart, the release gate), ADR-022 L.6, L.7 and M (round 3, the shared files, the release);
-roadmap decisions D37 (question 15, the unsigned archive), D39 (the checks bind the release
-machine), D45, D48 and D49.
+verified on the administrator's x86_64 machine by a `git clone` and the release gate over 1000
+seeds, its browser step rerun alone after one console error ("Verification on the administrator's
+machine" at the end), and closed with M8 on 2026-11-02 (ADR-022, "Verification at M8's close");
+Proposed on 2026-10-31 (revised the same day after the independent review, its four major findings
+and every minor one accepted — "Review and revision" at the end); its five questions decided by the
+administrator on 2026-11-01 (D52): a platform crate for the foreign calls, the archive unsigned, a
+clone and the full release gate on the administrator's machine, the administrator's own access, the
+baseline as information ("The administrator's decisions (D52, 2026-11-01)" at the end). Written in a
+design round of milestone M8's round 3 by the administrator's decision D48, beside slices WS-C9.1
+(the corpus review) and WS-L1.5, neither of which touches the platform code; nothing of it is built
+before the administrator decides its five questions ("Open questions"). It decides the targets and
+the toolchain, the platform layer — every difference between macOS and Windows that the code meets,
+each answered by the smallest change that keeps macOS as it is —, how the scripts and gates run on
+Windows, what the administrator's machine must provide and when, what "verified" means for 0.2.0 and
+what "ensure as much as possible (without having tested)" means for ARM64, the release's second
+archive, and the slices. Date: 2026-10-31. Spec: §30.4 (external entropy is an external-effect
+interface), §30.1 (effect categories), §27.1 (blocking native service on a separately bounded
+facility), §29 (one heap, one tracing domain), §34 and §34.4 (the stages; performance validation);
+ADR-007 (dependencies and `unsafe`), ADR-008 (loopback, the session token), ADR-011 A.2 (the shared
+heap's reservation, the workers), ADR-021 G and J.1 (the archive, `--open`, the quickstart, the
+release gate), ADR-022 L.6, L.7 and M (round 3, the shared files, the release); roadmap decisions
+D37 (question 15, the unsigned archive), D39 (the checks bind the release machine), D45, D48 and
+D49.
 
 ## Context
 
-**The owner's decision (D48, 2026-10-31).** After round 2's report: "Please earmark still for
-version 0.2.0: 1. a code review of the corpus with regard to a Level 0 optimization and 2. a
+**The administrator's decision (D48, 2026-10-31).** After round 2's report: "Please earmark still
+for version 0.2.0: 1. a code review of the corpus with regard to a Level 0 optimization and 2. a
 Windows version/port." And the same day: "Regarding the windows port: I will provide access to a
 x86_64 machine. Just tell me when the time comes. For the time beeing, we do not provide binaries
 for Win11 ARM64, but should ensure as much as possible (without having tested) that the Windows
 version will also compile and run on ARM64."
 
 So **ManyTalk 0.2.0 ships a Windows version for x86_64** beside the macOS one, verified on a machine
-the owner provides when the port needs it — the integrator asks the owner for access at that time,
-and nobody handles a password: access is the owner's to set up —; **ARM64 Windows gets no
-binaries**, but the code is kept compiling for it, and running as far as can be ensured without a
-test. 0.2.0's cut, P2.3's baseline and the release gate over 1000 seeds wait for the port (ADR-022
-L.6 as amended by D48; D49 kept the Level 0 flag, so round 3 follows L.6's kept branch).
+the administrator provides when the port needs it — the integrator asks the administrator for access
+at that time, and nobody handles a password: access is the administrator's to set up —; **ARM64
+Windows gets no binaries**, but the code is kept compiling for it, and running as far as can be
+ensured without a test. 0.2.0's cut, P2.3's baseline and the release gate over 1000 seeds wait for
+the port (ADR-022 L.6 as amended by D48; D49 kept the Level 0 flag, so round 3 follows L.6's kept
+branch).
 
 **What exists on main** (c81b0a8; its code is e57cb04's, the base of the cross-check below), each
 item of the integrator's survey verified in the code, with what the survey missed.
@@ -120,7 +122,7 @@ item of the integrator's survey verified in the code, with what the survey misse
     library only. The benches read `sysctl` and `top`. The survey's details, and those it missed,
     are in C.1.
 14. *The compile check from this Mac* (2026-10-31, rustc 1.99.1, the targets the integrator
-    installed with the owner's consent; no linking, no Windows toolchain):
+    installed with the administrator's consent; no linking, no Windows toolchain):
 
     | Command, `--target` each of the two (`--workspace --all-targets`) | Result |
     |---|---|
@@ -175,13 +177,13 @@ D.4 closes that gap.
 ### A. Targets and toolchain
 
 **A.1 Shipped: `x86_64-pc-windows-msvc`.** The Windows archive's binary (E.1), built on the
-owner's machine from the release commit. The supported platform is **Windows 11 on x86_64**.
+administrator's machine from the release commit. The supported platform is **Windows 11 on x86_64**.
 Windows 10, the floor of Rust's Windows targets, is neither tested nor claimed: it left
 Microsoft's support in October 2025.
 
 **A.2 Kept compiling: `aarch64-pc-windows-msvc`, no binary.** Compiled and linted from the Mac by
-every `scripts/check.sh` (A.5) and linked on the owner's machine at each verification (D.4); no
-archive, and no claim beyond "builds from source; not tested". The x86_64 archive run under
+every `scripts/check.sh` (A.5) and linked on the administrator's machine at each verification (D.4);
+no archive, and no claim beyond "builds from source; not tested". The x86_64 archive run under
 Windows on ARM's x64 emulation is not supported (D.4).
 
 **A.3 MSVC, not GNU.** Both MSVC targets are Tier 1 with host tools (`aarch64-pc-windows-msvc`
@@ -229,9 +231,9 @@ download both standard libraries onto every machine that builds ManyTalk, the qu
 machine and every user's included, for a check only contributors run. The step runs on the Windows
 machine too, with the Mac's toolchain version (D.2).
 
-**A.6 What the gate cannot see**, and who sees it: linking and running (the owner's machine, D),
-and code that a later change puts behind `target_arch` — D.4's rule keeps both arms of every such
-`cfg` compiled by A.5.
+**A.6 What the gate cannot see**, and who sees it: linking and running (the administrator's machine,
+D), and code that a later change puts behind `target_arch` — D.4's rule keeps both arms of every
+such `cfg` compiled by A.5.
 
 ### B. The platform layer
 
@@ -243,7 +245,7 @@ locations carry them). The platform's foreign calls live in two places (question
 Windows-only module of `mt-net`, `mt_net::windows`, for the entropy, standard input's kind, a
 socket's readability (B.12) and — only if B.8's measurement asks for it — the timer's resolution;
 and `mt-heap`, which may hold `unsafe` already, for the reservation's virtual memory (B.6).
-*Amendment 2026-11-12 (ADR-032 D.8, the owner's decision D94, question 13; slice WS-R1P.4):*
+*Amendment 2026-11-12 (ADR-032 D.8, the administrator's decision D94, question 13; slice WS-R1P.4):*
 the platform crate `mt-platform` (D52) is no longer Windows' alone and empty elsewhere: it gains
 a `macos` and a `linux` module and portable ones beside `windows` — the machine's memory for the
 heap's default ceiling (ADR-032 E.8), its cores by L3 slice for the copy threads' count-up (D.4),
@@ -253,15 +255,15 @@ behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12
 arms stay under `cfg(windows)`. What macOS and Linux now compile of `mt-platform` is ADR-032's
 build, and the outputs it changes on macOS (the count-up at each start, the copy threads' QoS
 class) are that record's, not a Windows arm's.
-*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
+*Verified 2026-11-13 on the administrator's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
 processor records read two groups of 64 processors, 64 cores in eight L3 slices of eight (32 MiB
 each), and 63 copy threads placed through their handles all took their processors, 31 of them in
 the second group, where they ran; `GlobalMemoryStatusEx` and a Job Object's process limit answer
 the heap's default ceiling. The processor groups' handling is unchanged.
-*Amendment 2026-11-13 (ADR-032 D.3, D.8; the owner's decision D98; slice WS-R1P.6):* the owner:
-"Ok for GetCurrentProcessorNumberEx on Windows." `mt-platform`'s `windows` module gains
-`GetCurrentProcessorNumberEx` (`kernel32`, `raw-dylib`), the processor the calling thread runs on
-by its group and its number in the group, so that the copy threads' order is made around the
+*Amendment 2026-11-13 (ADR-032 D.3, D.8; the administrator's decision D98; slice WS-R1P.6):* the
+administrator: "Ok for GetCurrentProcessorNumberEx on Windows." `mt-platform`'s `windows` module
+gains `GetCurrentProcessorNumberEx` (`kernel32`, `raw-dylib`), the processor the calling thread runs
+on by its group and its number in the group, so that the copy threads' order is made around the
 processor of the thread that leads their copies, as on Linux (ADR-007's note of the same day). It
 stays under `cfg(windows)`, as B.0 asks; macOS's and Linux's builds are unchanged by it.
 
@@ -378,16 +380,16 @@ call per 16 MiB. Verified by `mt-heap`'s tests and `MANYTALK_GC_STRESS` on the m
 Alternatives: a smaller reservation on Windows (a 512 MiB semispace would still charge 1 GiB per
 heap and refuse `gc_costs`' 1 GB heaps); fewer test threads on Windows (`RUST_TEST_THREADS`), which
 hides the charge from `cargo test` and leaves every `manytalk` process at 4 GiB.
-*Note 2026-11-06 (ADR-027 B.2, the owner's decisions D62 and D69; slice WS-N4.1):* the run-time
-option `--zeroed-semispaces` of the Windows build alone (`HeapConfig::zeroed_semispaces`, off by
-default) gives a process both semispaces as zeroed allocations instead of reservations — the arm
-the loader's from-space takes, `Words::Plain`, which the process heap commits when it makes it and
-whose carves and copies commit nothing ahead —: this item's 4 GiB of commit at the default
+*Note 2026-11-06 (ADR-027 B.2, the administrator's decisions D62 and D69; slice WS-N4.1):* the
+run-time option `--zeroed-semispaces` of the Windows build alone (`HeapConfig::zeroed_semispaces`,
+off by default) gives a process both semispaces as zeroed allocations instead of reservations — the
+arm the loader's from-space takes, `Words::Plain`, which the process heap commits when it makes it
+and whose carves and copies commit nothing ahead —: this item's 4 GiB of commit at the default
 reservation from the heap's creation, the process's choice, for `run`, `test`, `serve` and `verify
 --fixpoint`; `build` and `inspect` keep the reservation, and so does the image `run`, `test` and
 `serve` build when none is found. Every item of it is `cfg(windows)`: the macOS build does not
 know the option (a usage error, exit 2), so the Mac's code stays as it was (ADR-027 C.7).
-*Note 2026-11-06 (ADR-027 B.1 (ii), the owner's decision D69; slice WS-N4.1):* "so no access
+*Note 2026-11-06 (ADR-027 B.1 (ii), the administrator's decision D69; slice WS-N4.1):* "so no access
 path changes" held for the code, not for its cost. Every word access through the committed prefix
 was a call into `mt-platform` — `Reservation::committed_words`, neither `#[inline]` nor generic,
 under a release profile without LTO, where one codegen unit a crate changes no call into another —:
@@ -408,7 +410,7 @@ item built it, the commit charge unchanged. On macOS the heap's code is what it 
 `platform_study.py same-code` (ADR-027 C.7).
 *Amended 2026-11-12 (ADR-032 E.3, E.8, E.9; slice WS-R1P.3; the parallel copy's commit bound is
 WS-R1P.2's):* a session's reservation follows its ceiling — each semispace reserves the ceiling, a
-quarter of the machine's memory by default (the owner's Windows machine: about 64 GiB a
+quarter of the machine's memory by default (the administrator's Windows machine: about 64 GiB a
 semispace, address space alone), its commit charge what the ceiling counts there —, the 16 MiB
 steps ahead of the carves unchanged; a reservation the system refuses is answered
 (`SharedHeap::try_new`), never the process's out-of-memory report. After a shrink the idle
@@ -428,7 +430,7 @@ report, and a carve past the bound commits on demand, several copying threads ca
 (`Reservation::carve`). Each copying thread reads the to-space through a view of its own
 (ADR-027 B.1 (ii) as amended). The serial copier's bound, one chunk a label and one for
 committed state, stays the tests' oracle's.
-*Verified 2026-11-13 on the owner's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
+*Verified 2026-11-13 on the administrator's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
 items of both amendments above ran there — the reservation the system refuses answered as
 `ReservationRefused` (the process's own address space taken first), the touch's commit, the
 decommit after a shrink and its recommit, the default ceiling from `GlobalMemoryStatusEx` and a
@@ -466,8 +468,8 @@ raises the timer resolution for the session (`timeBeginPeriod(1)`, one more fore
 `mt_net::windows`), which Windows 11 honours only for a process the user can see. Restricted Level
 0 needs nothing: its floor compares a measured duration, and a helper is woken by an unpark, never
 by a timeout.
-*Note 2026-11-04 (ADR-026 B.4, the owner's decision D62; slice WS-N3.2):* a sleep's deadline on
-the monotonic clock — `run`, `serve`, the parallel executor — ends through a timer thread of the
+*Note 2026-11-04 (ADR-026 B.4, the administrator's decision D62; slice WS-N3.2):* a sleep's deadline
+on the monotonic clock — `run`, `serve`, the parallel executor — ends through a timer thread of the
 scheduler's own, which waits on a high-resolution waitable timer for the earliest pending deadline
 and fires the due ones itself: `mt_platform::HighResolutionTimer`, `CreateWaitableTimerExW` with
 `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, which Microsoft documents from Windows 10 version 1803
@@ -672,10 +674,10 @@ macOS gate re-verified against its records days before the cut — a later recor
 become a platform people develop ManyTalk on. The gates in WSL: that would test Linux, not
 Windows.
 
-### D. Verification on the owner's machine
+### D. Verification on the administrator's machine
 
-**D.1 What "verified" means for 0.2.0** — on the owner's x86_64 machine, at the release candidate
-the macOS gate runs on:
+**D.1 What "verified" means for 0.2.0** — on the administrator's x86_64 machine, at the release
+candidate the macOS gate runs on:
 
 1. The README's quickstart on a clean clone, every line exit status 0
    (`scripts/quickstart-check.sh`, the block through PowerShell, C.2).
@@ -689,37 +691,37 @@ the macOS gate runs on:
 4. The image that the Windows binary builds is byte for byte the image the macOS binary builds
    from the same commit (their SHA-256) — the boot, the compiler and the image writer free of the
    platform —, or every difference is explained (B.13).
-5. The archive's executable imports no Visual C++ runtime (E.1); and if the owner's edition has
-   Windows Sandbox, the archive's smoke test passes inside one — a clean Windows without Visual
-   Studio or Rust —, which the owner starts at the desktop with item 7.
+5. The archive's executable imports no Visual C++ runtime (E.1); and if the administrator's edition
+   has Windows Sandbox, the archive's smoke test passes inside one — a clean Windows without Visual
+   Studio or Rust —, which the administrator starts at the desktop with item 7.
 6. ARM64: a release build of `manytalk` for `aarch64-pc-windows-msvc` links on the machine with
    Visual Studio's ARM64 build tools, and the executable's header names ARM64 (D.4); nothing runs.
-7. The owner's ten minutes at the desktop, which an SSH session cannot do: `serve --open` opens the
-   default browser on the tools; a method saved in the browser under `serve --sources-dir` lands in
-   its Tonel file; the archive downloaded through a browser behaves as E.2's documents say; `serve`
-   raises no firewall prompt; a `run --eval` that prints non-ASCII text shows it correctly in
-   Windows Terminal.
+7. The administrator's ten minutes at the desktop, which an SSH session cannot do: `serve --open`
+   opens the default browser on the tools; a method saved in the browser under `serve --sources-dir`
+   lands in its Tonel file; the archive downloaded through a browser behaves as E.2's documents say;
+   `serve` raises no firewall prompt; a `run --eval` that prints non-ASCII text shows it correctly
+   in Windows Terminal.
 
 A finding in items 1 to 6 is fixed before the cut — as a Windows arm (B.0) — and its step run
-again; a finding in item 7 is fixed or documented as the owner decides.
+again; a finding in item 7 is fixed or documented as the administrator decides.
 
-**D.2 What the machine must provide, and when.** The owner said: "Just tell me when the time
-comes." So the integrator sends this list now, as information for the owner's planning, and asks
-for the access itself when the time comes (below):
+**D.2 What the machine must provide, and when.** The administrator said: "Just tell me when the time
+comes." So the integrator sends this list now, as information for the administrator's planning, and
+asks for the access itself when the time comes (below):
 
 | Need | What |
 |---|---|
 | Windows | Windows 11 on x86_64, a current feature update (24H2 or later); Pro or higher for D.1's sandbox (optional) |
 | Processor | 8 or more hardware threads (the parallel soaks run on cores − 1 workers) |
 | Memory | 16 GB for the build and the suites. The release gate runs its steps one after another, so it needs its largest step's peak: the Rust rows and the exit tests take about 4 GB per test thread (`docs/conformance.md`: the Rust rows peaked at 16.8 GB and the exit tests at 64.4 GB on the release machine's 16 threads), and cargo starts as many test threads as the machine has hardware threads; the model check at its full bound takes about 17 GB whatever the threads (`docs/development.md`). At the defaults that is about 32 GB on 8 hardware threads; with less memory the gate runs the Rust rows and the exit tests on fewer test threads, down to the model check's 17 GB (question 3) |
-| Disk | 60 GB free for the debug, release and fault-injection builds; a Dev Drive, or a Defender exclusion for the work directory, if the owner allows (real-time scanning slows a build) |
-| Installed by the owner (administrator rights; an agent never elevates) | Git for Windows (Git Bash); Visual Studio Build Tools 2022 or later with "Desktop development with C++" and the MSVC ARM64 build tools component; rustup (`rustup-init.exe`, default host `x86_64-pc-windows-msvc`); Python 3.15 or later answering as `python3` in Git Bash and PowerShell; Microsoft Edge (Windows' own), Google Chrome optional |
+| Disk | 60 GB free for the debug, release and fault-injection builds; a Dev Drive, or a Defender exclusion for the work directory, if the administrator allows (real-time scanning slows a build) |
+| Installed by the administrator (administrator rights; an agent never elevates) | Git for Windows (Git Bash); Visual Studio Build Tools 2022 or later with "Desktop development with C++" and the MSVC ARM64 build tools component; rustup (`rustup-init.exe`, default host `x86_64-pc-windows-msvc`); Python 3.15 or later answering as `python3` in Git Bash and PowerShell; Microsoft Edge (Windows' own), Google Chrome optional |
 | Rust | the Mac's toolchain version, 1.99.1 today (`rustup toolchain install 1.99.1` with the `aarch64-pc-windows-msvc` target), set for the work directory (`rustup override set 1.99.1`): `rust-toolchain.toml` names the `stable` channel, and a newer stable's lints would fail `-D warnings` on Windows alone; both gates' summaries name `rustc --version` |
 | Access | Windows' OpenSSH Server, an account, a key and a scheduled task (D.3; question 4) |
 | Network | reachable from the integrator's Mac over SSH; outbound HTTPS to crates.io and static.rust-lang.org for the first build |
 | Unattended runs | the machine stays awake through a gate (its power settings) |
 
-And when — each time the integrator asks the owner first:
+And when — each time the integrator asks the administrator first:
 
 1. **When slices WS-N1.1 to WS-N1.3 have merged** (G): the first visit, WS-N2.1 — about one
    working day with the machine reachable, mostly builds and suites the agent runs; fixes follow on
@@ -729,24 +731,24 @@ And when — each time the integrator asks the owner first:
    0.2.0 — 0.1.0's took 1 h 44 min, and step 1b adds a Level 0 soak of 263 s per 100 seeds
    (ADR-022's notes of slice D8.2) beside the stage-6 soak's 232 s —, and on a desktop with fewer
    workers, Windows' process start-up and the tick in parallel sleeps, 6 to 10 hours are as
-   plausible as 3 to 6. It runs detached from SSH (D.3); the owner's ten minutes (D.1, item 7) fit
-   beside it.
+   plausible as 3 to 6. It runs detached from SSH (D.3); the administrator's ten minutes (D.1,
+   item 7) fit beside it.
 3. **The archive at the tag**: about 15 minutes.
 
 **D.3 How the agent reaches the machine** (question 4). SSH with a key; no agent types, stores or
 sends a password.
 
-- **The machine**: the owner enables Windows' OpenSSH Server (an optional feature), creates or
-  names a standard (not an administrator) account for the work and installs the integrator's
+- **The machine**: the administrator enables Windows' OpenSSH Server (an optional feature), creates
+  or names a standard (not an administrator) account for the work and installs the integrator's
   public key in that account's `.ssh\authorized_keys`. For that account the server takes keys only
   — a `Match User` block in `sshd_config` with `PasswordAuthentication no` and
   `AuthenticationMethods publickey` —, so no password of it can be tried over the network. The Mac
-  reaches port 22 over the local network, or a tunnel or VPN of the owner's choice. The owner
-  revokes the access by deleting the key's line.
+  reaches port 22 over the local network, or a tunnel or VPN of the administrator's choice. The
+  owner revokes the access by deleting the key's line.
 - **The key**: a dedicated pair, made for this machine alone. Its private half lives on the
   integrator's Mac, `~/.ssh/manytalk-windows` with mode 600 and no passphrase, since no agent may
-  type one — or, if the owner wants a passphrase, in the owner's own `ssh-agent`, which the owner
-  unlocks for a visit.
+  type one — or, if the administrator wants a passphrase, in the administrator's own `ssh-agent`,
+  which the owner unlocks for a visit.
 - **The shell**: OpenSSH's default shell on Windows is `cmd.exe`, where a bare `bash` is WSL's;
   the agent starts Git Bash by its full path in every command,
   `"C:\Program Files\Git\bin\bash.exe" -lc '…'`, inside which the scripts' own `bash` and
@@ -763,12 +765,12 @@ sends a password.
   the first visit's builds fill.
 - **Conduct**: the agent works in one directory of that account (`%USERPROFILE%\manytalk-verify`),
   starts and stops only its own processes (by exact process id; `tools/proctree.py` stops a whole
-  tree, C.2), never touches the owner's other files or processes, leaves nothing running, redacts
-  every `token=` in a log before it leaves the machine, and copies back only logs and the archive
-  with its `.sha256`.
+  tree, C.2), never touches the administrator's other files or processes, leaves nothing running,
+  redacts every `token=` in a log before it leaves the machine, and copies back only logs and the
+  archive with its `.sha256`.
 
 Alternatives: a remote desktop session (which an agent cannot use from here), or a written runbook
-the owner runs, returning the logs (a round trip per finding).
+the administrator runs, returning the logs (a round trip per finding).
 
 **D.4 ARM64: "ensure as much as possible (without having tested)".** Eight things; one of them is
 a run, on the Mac, and none runs on Windows' ARM64:
@@ -812,8 +814,8 @@ a run, on the Mac, and none runs on Windows' ARM64:
 6. **The OS layer is exercised on x86_64 Windows**: the standard library's Windows code (threads,
    `WaitOnAddress` parks, slim reader/writer locks, condition variables, sockets, files, the
    console) is the same on both Windows architectures, and so is every arm of B.
-7. **A release build linked for ARM64** on the owner's machine at each verification (D.1, item 6):
-   link errors are found, and the header names the machine.
+7. **A release build linked for ARM64** on the administrator's machine at each verification (D.1,
+   item 6): link errors are found, and the header names the machine.
 8. **Rust's own guarantee**: `aarch64-pc-windows-msvc` is Tier 1, so the compiler's and the
    standard library's test suites run on it for every change of them — the standard library's
    atomics, precompiled with the target's defaults, included.
@@ -861,11 +863,11 @@ the Smart App Control case as it stands.
 
 **E.3 The release gate per platform.** macOS: as today, on the release machine (ADR-021 J.1,
 ADR-022 K.4 and M: steps 0 to 9 over 1000 seeds, step 5's checks binding, D39). Windows: the same
-script on the owner's machine over the seeds question 3 decides, on the same candidate commit,
-step 5 information only and every other step binding; its summary recorded beside the macOS run's
-in `docs/conformance.md` ("The release gate"). Both pass before the owner accepts ADR-022, ADR-023
-and this record as built (D49); each archive is then built again on the tagged commit on its own
-platform, and both go to the GitHub release with their `.sha256` files.
+script on the administrator's machine over the seeds question 3 decides, on the same candidate
+commit, step 5 information only and every other step binding; its summary recorded beside the macOS
+run's in `docs/conformance.md` ("The release gate"). Both pass before the administrator accepts
+ADR-022, ADR-023 and this record as built (D49); each archive is then built again on the tagged
+commit on its own platform, and both go to the GitHub release with their `.sha256` files.
 
 **E.4 Versions.** `manytalk.exe --version` prints the macOS line, `manytalk 0.2.0 (image format 1,
 bytecode 2, runtime layout 10)`: the image format is the same on both platforms (64-bit
@@ -896,11 +898,11 @@ little-endian words), and D.1's item 4 checks that the two images are the same b
 ### F. Performance
 
 **F.1 No §34.4 check binds on Windows.** D39 binds the three regression checks to the release
-machine — the baseline is that machine's numbers —, and the owner's machine is another processor,
-another scheduler and another timer; `tools/baseline_check.py` already passes on any other machine
-with "not the release machine (D39)". A regression on Windows shows as a failure of the suites or
-as a user's report, not as a check; the soaks' per-test budget (`--test-budget`) still bounds a
-pathological slowdown.
+machine — the baseline is that machine's numbers —, and the administrator's machine is another
+processor, another scheduler and another timer; `tools/baseline_check.py` already passes on any
+other machine with "not the release machine (D39)". A regression on Windows shows as a failure of
+the suites or as a user's report, not as a check; the soaks' per-test budget (`--test-budget`) still
+bounds a pathological slowdown.
 
 **F.2 The baseline as information** (question 5). Once, after the release gate on the candidate,
 in one hold of at most 60 minutes on the quiet machine: the regression rows (`family_costs --only
@@ -968,8 +970,8 @@ if both change `space.rs`. It verifies on the Mac `mt-heap`'s tests and clippy f
 and on the machine (N2.1) the commit charge and `cargo test --workspace` at the default thread
 count.
 
-**G.5 WS-N2.1 — the first visit: verification and fixes** (size M, on the owner's machine), after
-N1.1 to N1.3 have merged: D.1's items 1 to 6 at a rehearsal size — the release gate over 100
+**G.5 WS-N2.1 — the first visit: verification and fixes** (size M, on the administrator's machine),
+after N1.1 to N1.3 have merged: D.1's items 1 to 6 at a rehearsal size — the release gate over 100
 seeds, through the scheduled task (D.3), whose wall time sets the candidate's run's (D.2) —,
 B.6's commit charge, B.8's timer probe, B.12's two tests — "a close during a blocked send" (a send
 to a peer that does not read, closed from another thread: does `close` wake it, or does it wait
@@ -983,8 +985,8 @@ to WS-H2's files; its notes in this record.
 **G.6 The integrator's steps** (ADR-022 L.6 as amended): the release candidate once WS-C9.1,
 WS-L1.5 and WS-N2.1 have merged; P2.3's baseline on it (macOS); D.4's run without the ARMv8.1
 atomics on it (macOS, under the measuring lock); the release gate on both platforms (E.3) and
-F.2's hold if question 5 says so; the owner's acceptance of ADR-022, ADR-023 and this record as
-built; the tag `v0.2.0`; both archives built on the tag and attached.
+F.2's hold if question 5 says so; the administrator's acceptance of ADR-022, ADR-023 and this record
+as built; the tag `v0.2.0`; both archives built on the tag and attached.
 
 **G.7 Shared files**: ADR-022 L.7 stays as it is — `cli.rs` the integrator's, `scripts/*` and
 `tools/*` WS-D8's, `browser_check.py` WS-E9's, the benches WS-P's, `docs/*` WS-H2's, every change to
@@ -995,7 +997,7 @@ the corpus's code — one row of `corpus/Web-Server/PRIMITIVES.md` is its only f
 WS-C9.1 and WS-N do not meet.
 
 **G.8 The order against 0.2.0's cut.** N1.1, N1.2 and N1.3 start now, beside WS-C9.1 and WS-L1.5;
-N2.1 starts when the three have merged and the owner's machine is ready (D.2); the candidate
+N2.1 starts when the three have merged and the administrator's machine is ready (D.2); the candidate
 follows WS-C9.1, WS-L1.5 and N2.1; then G.6. The critical path runs through the machine: N1.x →
 N2.1 → the candidate → the two gates → the tag. A defect of the runtime itself that the machine
 finds — not of the platform layer — is fixed on main, and the macOS gate runs on the fixed
@@ -1016,8 +1018,8 @@ candidate too.
   platform crate (question 1) —, and `mt-heap`'s list a Windows-only item.
 - A source build for Windows on ARM uses the ARMv8.1 atomics, which every processor Windows 11
   supports has (D.4).
-- Each release needs the owner's machine twice — the gate on the candidate, the archive at the
-  tag — and one more run on the Mac, D.4's without the ARMv8.1 atomics.
+- Each release needs the administrator's machine twice — the gate on the candidate, the archive at
+  the tag — and one more run on the Mac, D.4's without the ARMv8.1 atomics.
 - The gates keep one text; their Windows arms run only when the Windows machine runs them, so drift
   between releases is found at the next verification, not at the commit that caused it.
 
@@ -1045,9 +1047,9 @@ candidate too.
   platform people develop on.
 - *The two targets in `rust-toolchain.toml`* (A.5): every machine that builds ManyTalk would
   download both standard libraries.
-- *A hosted Windows CI* (GitHub Actions): the owner chose their own machine; hosted Windows runners
-  would bill the private repository's minutes, and GitHub's hosted Windows ARM64 runners serve
-  public repositories — an option, for x86_64 and ARM64 alike, once the repository is public
+- *A hosted Windows CI* (GitHub Actions): the administrator chose their own machine; hosted Windows
+  runners would bill the private repository's minutes, and GitHub's hosted Windows ARM64 runners
+  serve public repositories — an option, for x86_64 and ARM64 alike, once the repository is public
   (D37, question 7).
 - *Signing* (E.2, question 2).
 
@@ -1069,9 +1071,9 @@ Pointers, each written by the slice that builds it:
 
 ## Open questions (defaults apply until decided)
 
-*Decided on 2026-11-01 (D52)*: "Owner decisions (D52, 2026-11-01)" at the end.
+*Decided on 2026-11-01 (D52)*: "The administrator's decisions (D52, 2026-11-01)" at the end.
 
-The owner's:
+The administrator's:
 
 1. **`unsafe` for the platform's foreign calls** (B.0, B.1, B.2, B.6, B.8; ADR-007;
    `CONTRIBUTING.md`). Default: two homes of Windows-only `unsafe`, each block with its
@@ -1092,12 +1094,13 @@ The owner's:
    machine with Smart App Control on, Windows refuses an unsigned program it does not know, so the
    archive may not run there at all — its user can only turn Smart App Control off, which Windows
    may not let them turn back on without a reinstall. Alternative: Authenticode — a code-signing
-   certificate in the owner's or their company's name (a yearly cost and an identity check; or
-   Microsoft's hosted signing service where its eligibility rules admit the owner), the signature
-   made on the owner's machine at the tag, which no gate can test; a valid signature lets Smart App
-   Control admit the program, while SmartScreen's reputation still builds over time.
+   certificate in the administrator's or their company's name (a yearly cost and an identity check;
+   or Microsoft's hosted signing service where its eligibility rules admit the administrator), the
+   signature made on the administrator's machine at the tag, which no gate can test; a valid
+   signature lets Smart App Control admit the program, while SmartScreen's reputation still builds
+   over time.
 3. **What "verified" means for 0.2.0 on Windows** (D.1, D.2, E.3). Default: the release gate over
-   1000 seeds on the owner's machine on the candidate — every step but step 5's checks,
+   1000 seeds on the administrator's machine on the candidate — every step but step 5's checks,
    information there (D39) —, as the second macOS machine did before 0.1.0 (WS-P1.5), with D.1's
    items 4 to 7, run as D.3's scheduled task; its length is unknown until the 100-seed rehearsal
    measures it (6 to 10 hours are plausible). Memory: the gate needs its largest step's peak — the
@@ -1107,22 +1110,23 @@ The owner's:
    gates' switch, G.3), down to the model check's 17 GB, and a step that does not fit even then
    runs on macOS alone, named in the summary.
    Alternative: 100 seeds, the rehearsal size every M8 slice used, if the rehearsal shows the 1000
-   seeds taking longer than the owner wants to give the machine.
+   seeds taking longer than the administrator wants to give the machine.
 4. **Access to the machine** (D.3). Default: SSH with a dedicated key pair the integrator generates
    on the Mac for this machine alone — its private half in `~/.ssh/manytalk-windows`, mode 600,
-   without a passphrase, since no agent may type one —, the public half installed by the owner in a
-   standard account's `authorized_keys`; the server taking keys only for that account (a `Match
-   User` block with `PasswordAuthentication no`); Git Bash started by its full path in every
-   command, since OpenSSH's default shell is `cmd.exe`, where a bare `bash` is WSL's; long runs as
-   a scheduled task the owner creates once, storing no password; the repository as a `git bundle`.
-   The owner revokes the access by deleting the key's line. Alternatives: a key with a passphrase
-   held in the owner's `ssh-agent`, which the owner unlocks for each visit; a key the owner
-   provides; no remote access — the owner runs a written runbook and returns the logs.
+   without a passphrase, since no agent may type one —, the public half installed by the
+   administrator in a standard account's `authorized_keys`; the server taking keys only for that
+   account (a `Match User` block with `PasswordAuthentication no`); Git Bash started by its full
+   path in every command, since OpenSSH's default shell is `cmd.exe`, where a bare `bash` is WSL's;
+   long runs as a scheduled task the owner creates once, storing no password; the repository as a
+   `git bundle`. The owner revokes the access by deleting the key's line. Alternatives: a key with a
+   passphrase held in the administrator's `ssh-agent`, which the owner unlocks for each visit; a key
+   the administrator provides; no remote access — the administrator runs a written runbook and
+   returns the logs.
 5. **The baseline on Windows as information** (F.2). Default: yes, once on the candidate after the
    gate, one hold of at most 60 minutes, published as data and binding nothing. Alternative: none
    for 0.2.0.
 
-Choices open to the owner's taste without changing the design: the archive's name
+Choices open to the administrator's taste without changing the design: the archive's name
 (`windows-x86_64`, or Microsoft's `x64`), the stream letter `WS-N`, Edge as the browser legs'
 default on Windows.
 
@@ -1159,10 +1163,10 @@ the revision, none disputed.
 **Minor**, each resolved where named: B.6 (the collector's copy `expect`s its carve: the to-space
 is committed before a collection's or a load's copy and a refusal reported as out-of-memory; the
 class table's 40 MiB stays a plain allocation); B.5 (the rename retried on the raw codes 5 and 32;
-device names refused on Windows); D.2 (the Mac's toolchain version pinned on the owner's machine,
-both gates naming `rustc --version`; the list sent now as information and the access asked for when
-the time comes); A.5 and G.2 (the step's commit after B.2's arm; the measured cost); B.0, E.5 and
-question 1 (two homes of `unsafe`, `timeBeginPeriod` among the calls if B.8 asks for it,
+device names refused on Windows); D.2 (the Mac's toolchain version pinned on the administrator's
+machine, both gates naming `rustc --version`; the list sent now as information and the access asked
+for when the time comes); A.5 and G.2 (the step's commit after B.2's arm; the measured cost); B.0,
+E.5 and question 1 (two homes of `unsafe`, `timeBeginPeriod` among the calls if B.8 asks for it,
 `CONTRIBUTING.md`'s line 115, the platform crate as the alternative); question 2, E.2 and B.3
 (Smart App Control's consequence; process-creation auditing keeping `--open`'s command line);
 D.3 and question 4 (where the key lives, key-only `sshd`, Git Bash by its full path); F.3 and C.2
@@ -1195,13 +1199,13 @@ after a sequentially consistent read-modify-write (Context, item 14, too); A.4 s
 workspace's atomics, the standard library's staying the default; and B.6 says that a copy past the
 pre-committed bound still commits on demand and meets the `.expect` on a refusal.
 
-## Owner decisions (D52, 2026-11-01)
+## The administrator's decisions (D52, 2026-11-01)
 
-The integrator put the five questions to the owner after the record's merge as Proposed. The owner
-answered on 2026-11-01: "ADR-024: you have a high-speed mount under […]. You may SSH into a
-PowerShell via "ssh […]". Do the small separate platform crate for Windows support. "verified"
-shall mean: git clone and full release gate. Otherwise, I follow your recommendations." The
-elisions are a path and a host name of the owner's network, kept out of the record.
+The integrator put the five questions to the administrator after the record's merge as Proposed. The
+administrator answered on 2026-11-01: "ADR-024: you have a high-speed mount under […]. You may SSH
+into a PowerShell via "ssh […]". Do the small separate platform crate for Windows support.
+"verified" shall mean: git clone and full release gate. Otherwise, I follow your recommendations."
+The elisions are a path and a host name of the administrator's network, kept out of the record.
 
 1. **`unsafe` for the platform's foreign calls** (B.0, B.1, B.2, B.6, B.8, B.12; ADR-007).
    *Decided*: the alternative, a small platform crate. A new workspace crate, `mt-platform`, holds
@@ -1212,7 +1216,7 @@ elisions are a path and a host name of the owner's network, kept out of the reco
    - `WSAPoll`, a socket's readability (B.12);
    - `VirtualAlloc` and `VirtualFree`, the heap's reservation (B.6);
    - `timeBeginPeriod`, only if WS-N2.1's timer probe asks for it (B.8);
-   - since the owner's decision D62 (2026-11-04; ADR-026 B.4, its question 5, (a)):
+   - since the administrator's decision D62 (2026-11-04; ADR-026 B.4, its question 5, (a)):
      `CreateWaitableTimerExW`, `CreateEventW`, `SetWaitableTimer`, `SetEvent`,
      `WaitForMultipleObjects` and `CloseHandle` (`kernel32`), the scheduler's timer thread
      (`HighResolutionTimer`; B.8's note, slice WS-N3.2).
@@ -1225,18 +1229,18 @@ elisions are a path and a host name of the owner's network, kept out of the reco
    - WS-N1.3 uses its virtual-memory wrappers, after N1.1 (G.4).
 2. **Signing** (E.2). *Decided*: as recommended — unsigned, as the macOS archive is, with the
    digest and `Unblock-File` in the README.
-3. **What "verified" means** (D.1, D.2, E.3). *Decided*: on the owner's machine, a `git clone` of
-   the candidate and the full release gate over it, `scripts/release-gate.sh --seeds 1000
+3. **What "verified" means** (D.1, D.2, E.3). *Decided*: on the administrator's machine, a `git
+   clone` of the candidate and the full release gate over it, `scripts/release-gate.sh --seeds 1000
    --with-benches`. Every step runs. Step 5's checks read as on every machine but the release
    machine (D39). D.1's other items stay as recommended:
    - the image compared with the Mac's (item 4);
    - the archive's imports (item 5);
    - the ARM64 link (item 6);
-   - the owner's minutes at the desktop (item 7).
-4. **Access to the machine** (D.3). *Decided otherwise*: the owner's own access, the alternative
-   "a key the owner provides". D.3 changes as follows:
-   - **Login.** The integrator's Mac reaches the machine through an SSH host the owner
-     configured, into the owner's account. Its shell is PowerShell 7, not `cmd.exe`. In
+   - the administrator's minutes at the desktop (item 7).
+4. **Access to the machine** (D.3). *Decided otherwise*: the administrator's own access, the
+   alternative "a key the owner provides". D.3 changes as follows:
+   - **Login.** The integrator's Mac reaches the machine through an SSH host the administrator
+     configured, into the administrator's account. Its shell is PowerShell 7, not `cmd.exe`. In
      PowerShell a bare `bash` is WSL's too, so the agent starts Git Bash by its full path:
      `& 'C:\Program Files\Git\bin\bash.exe' -lc '…'`.
    - **Transfer.** A share of one of the machine's disks is mounted on the Mac over a fast
@@ -1250,13 +1254,13 @@ elisions are a path and a host name of the owner's network, kept out of the reco
      - no elevation and no setting changed;
      - every `token=` redacted before a log leaves the machine.
    - **Long runs.** A run longer than a session is started as D.3 says, or by the means the
-     first visit finds the session allows. The integrator asks the owner before anything
+     first visit finds the session allows. The integrator asks the administrator before anything
      persistent is created on the machine, a scheduled task included.
 5. **The baseline on Windows as information** (F.2). *Decided*: as recommended — once on the
    candidate after the gate, one hold of at most 60 minutes, published as data and binding
    nothing.
 
-The choices left to the owner's taste stand as proposed:
+The choices left to the administrator's taste stand as proposed:
 - the archive's name, `windows-x86_64`;
 - the stream letter, `WS-N`;
 - Edge as the browser legs' default on Windows.
@@ -1266,8 +1270,8 @@ x86_64. An AMD Ryzen Threadripper PRO 9985WX: 64 cores, 128 hardware threads, 25
 terabytes free. Already installed: Git for Windows 2.55 with Git Bash, Python 3.15.2 answering as
 `python3`, rustup with the stable x86_64 toolchain, and Visual Studio Community 2026 with the x64
 C++ build tools but not the ARM64 ones. Four consequences follow:
-- **The ARM64 link** (D.1, item 6) needs Visual Studio's MSVC ARM64 build tools, which the owner
-  installs (administrator rights).
+- **The ARM64 link** (D.1, item 6) needs Visual Studio's MSVC ARM64 build tools, which the
+  administrator installs (administrator rights).
 - **The toolchain**: Rust 1.99.1 with the `aarch64-pc-windows-msvc` target, installed in the
   account with rustup (D.2) and set for each work directory.
 - **Memory.** The Rust rows and the exit tests at about 4 GB per test thread would ask about
@@ -1367,8 +1371,9 @@ crate's `unsafe` items.
   byte as before; Windows' "a console", `NUL` and `cmd /c start`); the row says that a Windows send
   that times out fails and that `nil` means 30 s.
 
-**What ran on the owner's machine** (data, no measurement), from a clone of a bundle of the branch
-in a work directory of the slice's own, Rust 1.99.1 set for it, every command under a time limit:
+**What ran on the administrator's machine** (data, no measurement), from a clone of a bundle of the
+branch in a work directory of the slice's own, Rust 1.99.1 set for it, every command under a time
+limit:
 - at N1.1 (6dea980): `cargo build --workspace --all-targets`; the tests of `mt-platform` (5),
   `mt-net` (17, `pool` 7, `sync_net` 8) and `mt-heap` (35, 1 and 35); the CLI's tests of the arms
   (`manytalk`'s unit tests 45, `cli` 4, `lookup` 2, `serve` 19, `test_cmd` 5, `statement` 5);
@@ -1448,16 +1453,17 @@ release commit eccfd2cb, whose code is its candidate's, the run passed every ste
 - The processor groups: `ProcessorCount` 128 is .NET's answer; what
   `std::thread::available_parallelism` and the runtime answer is WS-N2.1's to establish.
 - B.2's console path (the hint) and B.9's console encoding need a console, which a command over
-  SSH without a terminal does not have: the owner's minutes at the desktop (D.1, item 7) see them.
+  SSH without a terminal does not have: the administrator's minutes at the desktop (D.1, item 7) see
+  them.
 
 ## Implementation notes of slice N1.2 (WS-N, round 3, 2026-11-01)
 
-Slice WS-N1.2 (G.3; C.1 to C.3, B.7, E.1, F.3; the owner's decision D52), on main f0083a22 beside
-WS-N1.1, made the scripts and tools that the gates, the archive and the quickstart run work under
-Git Bash on Windows as they work on macOS. No runtime code changed, and on macOS every script runs
-what it ran: the same commands, the same perl runner, the same archive. The tools' tests went from
-307 to 358; they pass on the Mac (three Windows-only tests skipped) and on the owner's machine
-under Windows' Python 3.15.2 and Git Bash (the macOS archive's test skipped).
+Slice WS-N1.2 (G.3; C.1 to C.3, B.7, E.1, F.3; the administrator's decision D52), on main f0083a22
+beside WS-N1.1, made the scripts and tools that the gates, the archive and the quickstart run work
+under Git Bash on Windows as they work on macOS. No runtime code changed, and on macOS every script
+runs what it ran: the same commands, the same perl runner, the same archive. The tools' tests went
+from 307 to 358; they pass on the Mac (three Windows-only tests skipped) and on the administrator's
+machine under Windows' Python 3.15.2 and Git Bash (the macOS archive's test skipped).
 
 **What landed, by file.**
 
@@ -1490,7 +1496,7 @@ under Windows' Python 3.15.2 and Git Bash (the macOS archive's test skipped).
   logical processors, the processor groups, and the parallelism `available_parallelism` answers
   (on Windows the largest group's logical processors) —, the memory, the total CPU usage as
   `top`'s second sample reads it (departure 1), and the stage gates' test threads (below).
-  `machine.py describe` on the owner's machine: "AMD Ryzen Threadripper PRO 9985WX 64-Cores
+  `machine.py describe` on the administrator's machine: "AMD Ryzen Threadripper PRO 9985WX 64-Cores
   (Windows): 64 cores, 128 logical processors in 2 processor groups of up to 64
   (available_parallelism 64); 255 GiB of memory".
 - **`tools/package_zip.py`** (new; E.1, C.2 item 2): the zip of `ROOT/NAME` (one top directory,
@@ -1552,17 +1558,17 @@ under Windows' Python 3.15.2 and Git Bash (the macOS archive's test skipped).
 not to the model checks, which take about 17 GB whatever the threads. Its default is
 `machine.py test-threads`: cargo's own — `RUST_TEST_THREADS` where set, else the parallelism —
 wherever that many threads at about 4 GiB each fit in three quarters of the physical memory (the
-rest the system's and the desktop's, the owner's machine being a workstation), else
+rest the system's and the desktop's, the administrator's machine being a workstation), else
 `⌊0.75 × memory / 4 GiB⌋`; it prints nothing where cargo's own fits, so that no gate passes the
 switch there. The release gate takes the same switch, chooses the same way, and passes its choice
 to steps 1 and 1b; the stage-7 gate passes it to the stage-6 gate inside. On the release machine
-(128 GiB, a parallelism of 16) 24 would fit, so the Mac's commands are unchanged. On the owner's
-machine (255 GiB, a parallelism of 64) cargo's 64 would ask about 256 GiB: 47, which the dry run
-lists (`scripts/stage6-gate.sh --seeds 3 --out C:/…/build/release-gate/stage6 --no-build
+(128 GiB, a parallelism of 16) 24 would fit, so the Mac's commands are unchanged. On the
+administrator's machine (255 GiB, a parallelism of 64) cargo's 64 would ask about 256 GiB: 47, which
+the dry run lists (`scripts/stage6-gate.sh --seeds 3 --out C:/…/build/release-gate/stage6 --no-build
 --test-threads 47 --dry-run`).
 
-**What ran on the owner's machine** (2026-11-01, Git Bash started by its full path; nothing of the
-workspace built there):
+**What ran on the administrator's machine** (2026-11-01, Git Bash started by its full path; nothing
+of the workspace built there):
 - read-only probes: the shell (`MINGW64_NT-10.0-26300`, bash 5.3), Python 3.15.2 in UTF-8 mode
   (`python3` is an app execution alias in `WindowsApps`), WSL's `bash.exe` in `System32`, Edge
   (Chrome absent), Windows PowerShell 5.1 and PowerShell 7.6, two processor groups of 64,
@@ -1586,12 +1592,12 @@ Nothing of it runs any more; the work directory stays for WS-N2.1.
 **Departures**, each decided conservatively:
 
 1. *The CPU reading sums `GetSystemTimes` over the processor groups* (C.2 item 5, F.3 named one
-   reading). `GetSystemTimes` counts only the calling thread's group: on the owner's machine 127 s
-   of time over a 2 s interval, 64 processors' worth of 128, and with eight processes busy on group
-   1 it read 1.81 % where the groups summed read 7.36 % (PDH's `\Processor Information(_Total)`
-   7.65 %, its `\Processor(_Total)` 1.83 %: group 0 alone). `machine.py` moves the reading
-   thread into each group in turn (`SetThreadGroupAffinity`), reads, sums, and restores the
-   thread's affinity; if one call ever spans every group, the sum counts each processor twice
+   reading). `GetSystemTimes` counts only the calling thread's group: on the administrator's machine
+   127 s of time over a 2 s interval, 64 processors' worth of 128, and with eight processes busy on
+   group 1 it read 1.81 % where the groups summed read 7.36 % (PDH's `\Processor
+   Information(_Total)` 7.65 %, its `\Processor(_Total)` 1.83 %: group 0 alone). `machine.py` moves
+   the reading thread into each group in turn (`SetThreadGroupAffinity`), reads, sums, and restores
+   the thread's affinity; if one call ever spans every group, the sum counts each processor twice
    and the share stays right. PDH's English counter names, also free of the display language, are
    not used: one of its readings answered 0.00 %.
 2. *The quickstart's line goes to PowerShell as an encoded command* (`-EncodedCommand`, UTF-16
@@ -1606,11 +1612,11 @@ Nothing of it runs any more; the work directory stays for WS-N2.1.
    `msys-2.0.dll` (or `cygwin1.dll`) lies, every backslash doubled and every quote escaped: 28
    hard arguments reached bash unchanged. The gates hand bash only plain arguments, and their own
    redaction (bash running perl) was never affected; two tests were.
-4. *The scripts call Python by its own path on Windows* (new). `python3` on the owner's machine is
-   an app execution alias, and the interpreter it starts runs outside the job of the process that
-   started it: one started by PowerShell outlived its tree's stop and kept the test's directory in
-   use. The gates' Windows step runners, `package.sh` and `quickstart-check.sh` call the
-   interpreter `python3 -c 'import sys; print(sys.executable)'` names, so a nested step runner
+4. *The scripts call Python by its own path on Windows* (new). `python3` on the administrator's
+   machine is an app execution alias, and the interpreter it starts runs outside the job of the
+   process that started it: one started by PowerShell outlived its tree's stop and kept the test's
+   directory in use. The gates' Windows step runners, `package.sh` and `quickstart-check.sh` call
+   the interpreter `python3 -c 'import sys; print(sys.executable)'` names, so a nested step runner
    stays inside its parent step's job; `proctree` itself runs `python3` as `sys.executable`.
 5. *The switch's default passes nothing where cargo's own fits*, rather than always a number, so
    that the macOS gates' commands and their records stay as they were; the model checks keep
@@ -1660,19 +1666,19 @@ Nothing of it runs any more; the work directory stays for WS-N2.1.
   the exit tests: cargo's default`;
 - `scripts/check.sh` green.
 
-On the owner's machine the tools' tests and the dry runs above.
+On the administrator's machine the tools' tests and the dry runs above.
 
 ## Implementation notes of slice N2.1 (WS-N, round 3, 2026-11-01)
 
-Slice WS-N2.1 (G.5, as D52 amends it) made the first visit to the owner's machine, on main
-59d89fe3 (slices WS-N1.1 to WS-N1.3, WS-L1.6 and WS-K10's fix), the owner having said "Please go
-on." Its builds, suites and probes ran on its own; the processor-group probe and the release
-gate's rehearsal ran in the integrator's windows, one at a time. Every timing below was taken on
-the owner's workstation and is data, not a measurement. Commits: B.12's two tests and the finding
-in `pool.rs`; `SECURITY.md`'s and the README's Windows lines (WS-H2's files, separate commits); the
-rehearsal's two fixes, `tools/proctree.py`'s and `tools/browser_check.py`'s (WS-E9's file, a
-separate commit); these notes, the roadmap and the CHANGELOG. Rows for `docs/*` go to the
-integrator.
+Slice WS-N2.1 (G.5, as D52 amends it) made the first visit to the administrator's machine, on main
+59d89fe3 (slices WS-N1.1 to WS-N1.3, WS-L1.6 and WS-K10's fix), the administrator having said
+"Please go on." Its builds, suites and probes ran on its own; the processor-group probe and the
+release gate's rehearsal ran in the integrator's windows, one at a time. Every timing below was
+taken on the administrator's workstation and is data, not a measurement. Commits: B.12's two tests
+and the finding in `pool.rs`; `SECURITY.md`'s and the README's Windows lines (WS-H2's files,
+separate commits); the rehearsal's two fixes, `tools/proctree.py`'s and `tools/browser_check.py`'s
+(WS-E9's file, a separate commit); these notes, the roadmap and the CHANGELOG. Rows for `docs/*` go
+to the integrator.
 
 **The machine** (read-only probes and the runs below):
 - Windows 11 Pro, build 26300, German display language (Windows' own messages in the logs are
@@ -1855,22 +1861,22 @@ getting-started's PowerShell form of a server in the background (`Start-Process 
 - **The baseline**: step 5 passes once WS-P2.3's baseline on the candidate is in `RESULTS.md`,
   reading "not the release machine (D39)" there; and step 8 once the version is 0.2.0.
 - **The machine**: Edge for step 4 (no window is needed; it runs headless), the account's
-  `CARGO_HOME` warm for the offline build, and nothing else of the owner's running heavily for
-  the run's hours.
+  `CARGO_HOME` warm for the offline build, and nothing else of the administrator's running heavily
+  for the run's hours.
 
 ## Implementation notes of slice K11 (WS-K11, round 3, 2026-11-01)
 
 Slice WS-K11, a fix before the tag of 0.2.0, took up the finding of the release gate's 1000-seed
-run on the owner's machine. Its base was main 36c8d8e2, the release tree 4fe50c8b with the gate's
-record. Commits: the fix with its tests (31ce1933: `mt-ledger`, `mt-interp`'s executor and actors,
-`mt-facilities`' endpoints), then these notes, ADR-011's fix notes, the CHANGELOG and the roadmap.
-Rows for `docs/*` went to the integrator. The runs on the owner's machine ran in the slice's
-window, one at a time, each under two minutes in an SSH session, from a clone of the slice's
-bundle in its own work directory; every timing taken there is data, not a measurement.
+run on the administrator's machine. Its base was main 36c8d8e2, the release tree 4fe50c8b with the
+gate's record. Commits: the fix with its tests (31ce1933: `mt-ledger`, `mt-interp`'s executor and
+actors, `mt-facilities`' endpoints), then these notes, ADR-011's fix notes, the CHANGELOG and the
+roadmap. Rows for `docs/*` went to the integrator. The runs on the administrator's machine ran in
+the slice's window, one at a time, each under two minutes in an SSH session, from a clone of the
+slice's bundle in its own work directory; every timing taken there is data, not a measurement.
 
 **The finding.** `scripts/release-gate.sh --seeds 1000 --with-benches` on 4fe50c8b passed every
-soak on the release machine (15 workers). On the owner's machine (63 workers, the default there)
-steps 1 and 1b failed on the same two tests in both soaks:
+soak on the release machine (15 workers). On the administrator's machine (63 workers, the default
+there) steps 1 and 1b failed on the same two tests in both soaks:
 `ParallelCollectionTest>>testAFailedTransferCollectionDiscardsEverySuccessfulUnit` and
 `ParallelCollectionTest>>testCollectTransferHandsEveryUnitToTheInvoker`. Their
 `assertNoEndpointRecordIsLeft` counts the live endpoint records of the ledger the run shares, and
@@ -1895,17 +1901,17 @@ each a recipient that ends as its producer publishes: `ConformanceTransferTest`'
 `testPublicationBeforeRecipientTermination`, `testProducerPublishesBeforeRecipientTerminates` and
 `testCancellationBeforeClaimAcceptance`, and
 `ConcurrencyFacilitiesTest>>testRecipientTerminationDiscardsAReadyUnit`. Over the stage-6 soak's
-selection at 20 seeds (52 s) the two tests above fail as on the owner's machine, "endpoint records
-live: 80 (pending 0, ready 0, abandoned 80)": 993 tests, 900 passed, 2 failed, 91 skipped. With the
-fix the same diagnostic build leaves no record and nothing fails (902 passed).
+selection at 20 seeds (52 s) the two tests above fail as on the administrator's machine, "endpoint
+records live: 80 (pending 0, ready 0, abandoned 80)": 993 tests, 900 passed, 2 failed, 91 skipped.
+With the fix the same diagnostic build leaves no record and nothing fails (902 passed).
 
 *The unmodified base* (36c8d8e2), the four tests and the two that detect, at each machine's
 default workers, with the ledger watch:
 
 | Machine | Seeds | Without the flag | With `--level0` |
 |---|---|---|---|
-| the owner's, 63 workers | 1000 | no record; 6 passed (11 s) | no record; 6 passed (10 s) |
-| the owner's, 63 workers | 10,000 | 4 records; 2 failed (109 s) | 6 records; 2 failed (108 s) |
+| the administrator's, 63 workers | 1000 | no record; 6 passed (11 s) | no record; 6 passed (10 s) |
+| the administrator's, 63 workers | 10,000 | 4 records; 2 failed (109 s) | 6 records; 2 failed (108 s) |
 | the Mac, 15 workers | 1000 | no record; 6 passed (5 s) | no record; 6 passed (5 s) |
 | the Mac, 15 workers | 10,000 | 1 record; 2 failed (51 s) | 1 record; 2 failed (51 s) |
 
@@ -1939,12 +1945,12 @@ the producer's step and its child's settlement. They are deterministic: no check
 settlement between its endpoint step and its child's settlement, where nothing parks, so the
 tests drive the ledger's calls in the executor's order instead.
 
-**After the fix** (31ce1933; built in 12 s on the owner's machine), the same selection:
+**After the fix** (31ce1933; built in 12 s on the administrator's machine), the same selection:
 
 | Machine | Seeds | Without the flag | With `--level0` |
 |---|---|---|---|
-| the owner's, 63 workers | 1000 | no record; 6 passed (11 s) | no record; 6 passed (11 s) |
-| the owner's, 63 workers | 10,000 | no record; 6 passed (110 s) | no record; 6 passed (106 s) |
+| the administrator's, 63 workers | 1000 | no record; 6 passed (11 s) | no record; 6 passed (11 s) |
+| the administrator's, 63 workers | 10,000 | no record; 6 passed (110 s) | no record; 6 passed (106 s) |
 | the Mac, 15 workers | 1000 | no record; 6 passed (5 s) | no record; 6 passed (5 s) |
 | the Mac, 15 workers | 10,000 | no record; 6 passed (49 s) | no record; 6 passed (48 s) |
 
@@ -1974,14 +1980,14 @@ untouched.
 3. `docs/conformance.md`'s slice A11 paragraph and `docs/development.md`'s "Ledger watch" could
    name this window.
 
-## Verification on the owner's machine (integrator, 2026-11-02)
+## Verification on the administrator's machine (integrator, 2026-11-02)
 
 D52 defines "verified" for 0.2.0: a `git clone` of the candidate and the full release gate over 1000
-seeds on the owner's x86_64 machine. On the release tree 32857e12 every step passed but step 4,
-which passed when rerun alone, and the owner counts "verified" as met (D53, 2026-11-02):
+seeds on the administrator's x86_64 machine. On the release tree 32857e12 every step passed but step
+4, which passed when rerun alone, and the administrator counts "verified" as met (D53, 2026-11-02):
 - **The clone.** A bundle of main at 32857e12, carried over the share, cloned into a fresh work
-  directory in the owner's profile, `rustup override set 1.99.1` there, the clone's `HEAD` checked
-  against the commit before the run.
+  directory in the administrator's profile, `rustup override set 1.99.1` there, the clone's `HEAD`
+  checked against the commit before the run.
 - **The run.** `scripts/release-gate.sh --seeds 1000 --with-benches` under Git Bash, detached
   through WMI as one `tools/proctree.py` tree under an 8-hour limit (slice N2.1's notes, "Long
   runs"), `TMPDIR` in the work directory, 63 workers (the runtime's default there) and 47 test
@@ -2012,7 +2018,7 @@ which passed when rerun alone, and the owner counts "verified" as met (D53, 2026
   leg took 22 s against 7 s in the first run. Nothing the gate runs just before step 4 opens sockets
   (the socket tests run in step 7), the page backs off between reconnects (0.5 s doubling to 10 s),
   and the server created no extra session; the machine's socket table and event log were not read
-  (the owner's conduct rules). Step 4, rerun alone on the same clone, binary and image
+  (the administrator's conduct rules). Step 4, rerun alone on the same clone, binary and image
   (`tools/browser_legs.py`), passed all thirteen legs in 131 s without a console error, `--cancel`
   in 8 s.
 - **The image** is the release machine's byte for byte (SHA-256
@@ -2024,14 +2030,14 @@ which passed when rerun alone, and the owner counts "verified" as met (D53, 2026
 ## Amendment (ADR-028: K11's rows and N2.1's findings placed, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: slice K11's three rows for the
-integrator are answered by the fix slice WS-K12 (ADR-028 O.4, items 1, 4 and 5: the termination's
-sweep in ADR-018 D.1's order, a transfer-mode child refused by fault injection taking its endpoint
-step, the documents naming the window); slice N2.1's finding 6, `run --eval`'s step budget counting
-a helper's steps, by item 3, its processor groups deferred to a later Windows round (ADR-028 M row
-3b: a foreign function D52 did not list, and the owner's Windows machine to measure); its findings 4
-and 5 recorded (M rows 3d and 3e: the integrator's rulings stand, and M9's Windows gate reports the
-quickstart's times).
+recommended by the administrator on 2026-11-08, D74) amends this record: slice K11's three rows for
+the integrator are answered by the fix slice WS-K12 (ADR-028 O.4, items 1, 4 and 5: the
+termination's sweep in ADR-018 D.1's order, a transfer-mode child refused by fault injection taking
+its endpoint step, the documents naming the window); slice N2.1's finding 6, `run --eval`'s step
+budget counting a helper's steps, by item 3, its processor groups deferred to a later Windows round
+(ADR-028 M row 3b: a foreign function D52 did not list, and the administrator's Windows machine to
+measure); its findings 4 and 5 recorded (M rows 3d and 3e: the integrator's rulings stand, and M9's
+Windows gate reports the quickstart's times).
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.
 

@@ -1,6 +1,6 @@
 # ADR-005: Bytecode set and image format
 
-Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
+Status: Accepted (the administrator's approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
 Date: 2026-10-17
 Spec: §2.1 (image identity domain), §1.7–1.8 (descriptors and domains persist), §19.11.2
 (schema tag identity persists), §28.3 (code-modification epoch), §29 (relocation), §33 (corpus
@@ -546,11 +546,11 @@ slice WS-A11.3 built it as a format kind (ADR-001's amendment):
 ## Amendment (ADR-022: no opcode, no image change, the candidacy summary runtime-side, 2026-10-29)
 
 ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
-the owner on 2026-10-29, D40) amends this record: no opcode, no verifier change and no image change;
-`mt_bytecode::summary::candidacy` is runtime-side and stored nowhere; bytecode 2, image format 1 and
-runtime layout 9 are unchanged (M.2): a new use of the oop tag reserved since layout 1, which every
-reader already classifies as `OopKind::Deferred`, is no layout change, and `AttemptKind`,
-`Level0Table` and `ProcessKind` are runtime-internal.
+the administrator on 2026-10-29, D40) amends this record: no opcode, no verifier change and no image
+change; `mt_bytecode::summary::candidacy` is runtime-side and stored nowhere; bytecode 2, image
+format 1 and runtime layout 9 are unchanged (M.2): a new use of the oop tag reserved since layout 1,
+which every reader already classifies as `OopKind::Deferred`, is no layout change, and
+`AttemptKind`, `Level0Table` and `ProcessKind` are runtime-internal.
 
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the module
 `mt_bytecode::summary` — `candidacy(&CompiledMethod) -> Candidacy`, B.3's bits `NO_MANAGED_STORE`,
@@ -573,8 +573,8 @@ methods' bytecodes.
 
 ## Note (ADR-023, Proposed, 2026-10-29): `#ephemeron`, layout 10 and the symbol table
 
-ADR-023 (weak references in M8, by the owner's decision D44) proposes to supersede this record's
-note of M1b that "`#ephemeron` has no heap format and is rejected until a non-moving space
+ADR-023 (weak references in M8, by the administrator's decision D44) proposes to supersede this
+record's note of M1b that "`#ephemeron` has no heap format and is rejected until a non-moving space
 exists": its slice WS-W2.2 gives ephemerons FORMAT kind 5, cleared by a fixpoint that runs inside
 the copy (ADR-023 D.1). Its slice WS-W2.1 moves the runtime layout version to 10, because its weak
 policy changes what kind 4 means in an image while the loader compares only the image format

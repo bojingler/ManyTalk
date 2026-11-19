@@ -3,36 +3,36 @@
 Status: Accepted (2026-11-02) as built, with the departures in its implementation notes (D49, D53),
 and closed with M8 on 2026-11-02 (ADR-022, "Verification at M8's close"); Proposed on 2026-10-29
 (revised the same day after the independent review, its blocking and four major findings and every
-minor one accepted — "Review and revision" at the end); its eleven questions decided by the owner on
-2026-10-30 (D47), nine as proposed and two otherwise: values are refused at the store, and the test
-runner's close of idle actors ends with W2.3 ("Owner decisions" at the end). Written in a design
-round during milestone M8's round 1, beside its eight slices, none of which touches weak references,
-after the owner's decision D44 scheduled them for M8 (roadmap D44; ADR-022 L.5 as amended). It
-designs the corpus concept — weak arrays, weak identity sets, ephemerons and ephemeron-keyed
-identity dictionaries — with a contract final from the first step, the collector's weak policy,
-ephemerons as a heap format, the weak symbol table and the reclamation of unreachable idle actors,
-and it proposes the slices and their rounds. Date: 2026-10-29 Spec: §28.4 (instance enumeration,
-weak references and finalization expose no provisional or discarded allocation; a legal reference
-explanation), §29 and §29.1 (one tracing domain; the roots; pauses), §32.6 (replay excludes
-weak-reference observations), §1.1–1.2 and §1.4 (`==` on values is representation identity; a value
-has no observable allocation identity; embedded references), §2.1–2.2 (IDs and hashes survive
-relocation), §3.3–3.4.1 (shared locations; instrumentation follows authority), §4.1 (a reference
-grants no access), §4.14–4.15 (shared storage; borrows), §15.7–15.8 (actor lifecycle; ownership
-after termination), §16.2–16.3 (covered state; opacity), §20.13 (lent storage keeps its class),
-§21.6 and §22–25 (diagnostics; Level 0's guards and barriers), §30.1 (effect categories), §31, §34
-(the stages); Companion §1.1, §1.2 and §1.4 (termination's cleanup; reclamation; no finalizer with
-revived authority); ADR-001, -002, -005, -009, -010, -011, -015, -017, -018, -019, -020, -021 and
--022 with their amendments; roadmap decisions D1–D45.
+minor one accepted — "Review and revision" at the end); its eleven questions decided by the
+administrator on 2026-10-30 (D47), nine as proposed and two otherwise: values are refused at the
+store, and the test runner's close of idle actors ends with W2.3 ("The administrator's decisions" at
+the end). Written in a design round during milestone M8's round 1, beside its eight slices, none of
+which touches weak references, after the administrator's decision D44 scheduled them for M8 (roadmap
+D44; ADR-022 L.5 as amended). It designs the corpus concept — weak arrays, weak identity sets,
+ephemerons and ephemeron-keyed identity dictionaries — with a contract final from the first step,
+the collector's weak policy, ephemerons as a heap format, the weak symbol table and the reclamation
+of unreachable idle actors, and it proposes the slices and their rounds. Date: 2026-10-29 Spec:
+§28.4 (instance enumeration, weak references and finalization expose no provisional or discarded
+allocation; a legal reference explanation), §29 and §29.1 (one tracing domain; the roots; pauses),
+§32.6 (replay excludes weak-reference observations), §1.1–1.2 and §1.4 (`==` on values is
+representation identity; a value has no observable allocation identity; embedded references),
+§2.1–2.2 (IDs and hashes survive relocation), §3.3–3.4.1 (shared locations; instrumentation follows
+authority), §4.1 (a reference grants no access), §4.14–4.15 (shared storage; borrows), §15.7–15.8
+(actor lifecycle; ownership after termination), §16.2–16.3 (covered state; opacity), §20.13 (lent
+storage keeps its class), §21.6 and §22–25 (diagnostics; Level 0's guards and barriers), §30.1
+(effect categories), §31, §34 (the stages); Companion §1.1, §1.2 and §1.4 (termination's cleanup;
+reclamation; no finalizer with revived authority); ADR-001, -002, -005, -009, -010, -011, -015,
+-017, -018, -019, -020, -021 and -022 with their amendments; roadmap decisions D1–D45.
 
 ## Context
 
-**The owner's decision (D44, 2026-10-29).** Asked whether weak references exist and are in place
-where needed, the integrator reported that they exist only inside the runtime and asked whether to
-schedule them. The owner answered: "Yes, please schedule weak references still for M8 (not
-necessarily in round 2 - I'll leave that to you). Weak refrences may also come in two steps (full
-corpus concept, but still not weak in the first step) if useful. However, we should use this
-concept for corpus work where necessary or useful right now to avoid major revisions of the
-corpus." So weak references ship with M8's release, whose number is the owner's question 11,
+**The administrator's decision (D44, 2026-10-29).** Asked whether weak references exist and are in
+place where needed, the integrator reported that they exist only inside the runtime and asked
+whether to schedule them. The administrator answered: "Yes, please schedule weak references still
+for M8 (not necessarily in round 2 - I'll leave that to you). Weak refrences may also come in two
+steps (full corpus concept, but still not weak in the first step) if useful. However, we should use
+this concept for corpus work where necessary or useful right now to avoid major revisions of the
+corpus." So weak references ship with M8's release, whose number is the administrator's question 11,
 possibly in two steps — **W1**, the full corpus concept with its classes and contract final even
 where the runtime does not clear yet, and **W2**, the runtime that makes every part of it weak —,
 and the corpus adopts the concept now wherever it is necessary or useful (section E). The round
@@ -116,7 +116,7 @@ placement is the integrator's to propose (G.6).
   terminated-process storage"; §4.20.1's managed discard runs no finalizer either. No other passage
   names weak references, ephemerons or finalization
   (`grep -n -i -E 'weak|ephemeron|finaliz' spec/*.md`).
-- *The familiar names* (the owner's local oracles). Pharo 12 has `WeakArray`, `WeakSet`,
+- *The familiar names* (the administrator's local oracles). Pharo 12 has `WeakArray`, `WeakSet`,
   `WeakIdentitySet`, `WeakKeyDictionary` and `WeakIdentityKeyDictionary` — whose keys it holds
   through ephemerons that its finalization process mourns —, `WeakValueDictionary` and
   `FinalizationRegistry`; VisualWorks 7 has `WeakArray`, `WeakDictionary`, `Ephemeron`,
@@ -169,12 +169,12 @@ the weak-valued ones (`WeakValueDictionary`, `WeakIdentityValueDictionary`),
   when its key is `nil`. A `WeakArray` slot may hold `nil`, and a cleared slot reads like one
   written `nil` (an array has positions, not a history).
 - *Decided otherwise on 2026-10-30 (D47, question 2): every class refuses a value at the store, for
-  the reasons this bullet gives ("Owner decisions").* As proposed: **values are held strongly**, by
-  every class and in both steps: an immediate, `nil`, `true`, `false`, a String, a Symbol, any
-  completed value. A value has no allocation lifetime to end (§1.2), and because `==` on values is
-  representation identity, clearing one allocation while an identical value lives would expose
-  allocation identity — as would clearing a value the runtime copied (§1.2: "A value and any copy
-  the runtime makes of it, for transfer, failure export, image save and restore, or physical
+  the reasons this bullet gives ("The administrator's decisions").* As proposed: **values are held
+  strongly**, by every class and in both steps: an immediate, `nil`, `true`, `false`, a String, a
+  Symbol, any completed value. A value has no allocation lifetime to end (§1.2), and because `==` on
+  values is representation identity, clearing one allocation while an identical value lives would
+  expose allocation identity — as would clearing a value the runtime copied (§1.2: "A value and any
+  copy the runtime makes of it, for transfer, failure export, image save and restore, or physical
   coalescing, are `==`"). A value keeps the identity objects it embeds (§1.4): a weak structure is
   keyed by the identity object itself, not by a value naming it. An ephemeron whose key is a value
   is never cleared.
@@ -265,10 +265,10 @@ else holds survives.
 comments and protocols, their tests, the readers' refusals of `#weak`, `#ephemeron` and subclasses
 of `WeakArray` and `Ephemeron` (A.6; a small Rust change beside the corpus), the rule for corpus
 work (E.2), the compatibility rows (E.3) and ADR-010's row. `WeakArray` is an ordinary pointer
-object and `Ephemeron` an ordinary pair, so nothing is cleared yet — the owner's "still not weak in
-the first step". Code written against W1 relies on A.4 alone and needs no change at W2. W2 changes
-no protocol of the four classes: besides their two `#type` lines it changes the readers' admission
-of the shapes (`ClassDefinitionReader`, `PackageManager`), the tools' rendering of them
+object and `Ephemeron` an ordinary pair, so nothing is cleared yet — the administrator's "still not
+weak in the first step". Code written against W1 relies on A.4 alone and needs no change at W2. W2
+changes no protocol of the four classes: besides their two `#type` lines it changes the readers'
+admission of the shapes (`ClassDefinitionReader`, `PackageManager`), the tools' rendering of them
 (`Behavior >> instanceShape`, `ToolSession`), adds a diagnostic
 (`RuntimeDiagnostics weakReferences` and its row in `corpus/PRIMITIVES.md`), and widens
 `ActorReference`'s contract (D.4: an actor closed by W1's code is closed as before; one left idle
@@ -434,7 +434,8 @@ without kind 5 would read a W2.2 image as corrupt while `verify` answers "ok", w
 only while no binary of layout 10 has been released — images are rebuilt with `manytalk build`
 across that window, as at every layout change in a milestone —; should W2.2 come after a release
 that ships W2.1, kind 5 takes **layout 11**. Image format 1 and bytecode 2 stay. ADR-022 M.2 fixed
-layout 9 for M8 and made a change the owner's (question 3); the release's number is question 11.
+layout 9 for M8 and made a change the administrator's (question 3); the release's number is
+question 11.
 
 **D.3 The weak symbol table** (W2.3).
 
@@ -490,11 +491,11 @@ layout 9 for M8 and made a change the owner's (question 3); the release's number
   before it signals `ResourceExhausted` — only when the table holds idle, unheld records, a count
   the ledger keeps, so a table full of busy actors refuses at once as today.
 - *Decided otherwise on 2026-10-30 (D47, question 6): the runner relies on weak references, and W2.3
-  ends the close ("Owner decisions").* As proposed: `manytalk test`'s close stays (question 6): it
-  is the runner's deterministic clean-up of each test's idle actors, reachable ones included, and
-  D18's decision; W2.3 measures the stage-3 soak without it once, as data. `ActorReference`'s class
-  comment states the new contract, and a long `serve` no longer keeps the idle actors its
-  evaluations dropped.
+  ends the close ("The administrator's decisions").* As proposed: `manytalk test`'s close stays
+  (question 6): it is the runner's deterministic clean-up of each test's idle actors, reachable ones
+  included, and D18's decision; W2.3 measures the stage-3 soak without it once, as data.
+  `ActorReference`'s class comment states the new contract, and a long `serve` no longer keeps the
+  idle actors its evaluations dropped.
 - The interface, which W2.2 builds and W2.3 uses: a root holder may name ephemeron roots — per pair
   a key it does not trace and a value part traced only once the key is reached —, and after the
   fixpoint, the world still stopped, it is told which keys were not reached.
@@ -828,7 +829,7 @@ ADR-021 (the run-time refusal of `#weak` and `#ephemeron`, slice A11.1's notes f
 
 ## Open questions (defaults apply until decided)
 
-The owner's:
+The administrator's:
 
 1. **The two steps' split** (B.1). Default: W1 holds every entry strongly and adds only A.6's
    refusals in Rust; W2 makes every part weak. Alternative: W1 truly weak for `WeakArray` and
@@ -872,7 +873,7 @@ The owner's:
     shipping a new facility and a layout change in a patch release; or weak references held back
     from a 0.1.1 to the next minor release.
 
-Corpus choices, open to the owner's taste without changing the design: the class names,
+Corpus choices, open to the administrator's taste without changing the design: the class names,
 `isCleared`, `RuntimeDiagnostics weakReferences` with its fields and the primitive `weakStats`, the
 test classes' names, and the rows' group `reflection`.
 
@@ -921,39 +922,39 @@ changes: ADR-022 M.1 and L.6's 0.1.1 branch, D45's conditional and WS-D8.2's ver
 cross-references renumbered with the split, question 1's alternative bringing layout 10 into W1,
 and E.2's strong hold marked as M8's, not promised.
 
-## Owner decisions (D47, 2026-10-30)
+## The administrator's decisions (D47, 2026-10-30)
 
-The owner decided the eleven questions on 2026-10-30 (D47), after this record was merged as Proposed
-(main b6ca973) and M8's round 1 had closed (main c75a80c): nine as the record proposed or
+The administrator decided the eleven questions on 2026-10-30 (D47), after this record was merged as
+Proposed (main b6ca973) and M8's round 1 had closed (main c75a80c): nine as the record proposed or
 recommended, questions 2 and 6 otherwise, in their words below; the corpus choices stand as written.
 The sections named read with these decisions: each slice amends the text it builds (G), and the
 integrator applies the decisions to the slices' briefs.
 
 1. **The two steps' split** (B.1). *Decided*: as proposed — W1 holds every entry strongly and adds
    only A.6's refusals in Rust; W2 makes every part weak.
-2. **Values in weak structures** (A.3). *Decided otherwise: refused at the store.* The owner: "there
-   is no use in having weak references to values in ManyTalk. We should refuse them and take a note
-   for the compatibility package." No weak position ever holds a value. A store that would make a
-   value the referent of one fails before any change, as `add: nil` does (A.3; W1.1 words the
-   message): `WeakArray >> at:put:`, `with:`… and `withAll:` refuse every value but `nil`, a slot
-   written `nil` being empty as a cleared one reads; `WeakIdentitySet >> add:` and `withAll:` refuse
-   a value; `Ephemeron key:value:` refuses a value key, and `WeakIdentityKeyDictionary >> at:put:`
-   and `at:ifAbsentPut:` a value key. A value that embeds an identity object is refused like any
-   other: the structure holds the identity object itself. Those positions alone are weak: an
-   ephemeron's value part and a dictionary's values take any object, a value included, held while
-   the key lives. A lookup takes any object and answers as for one never stored (`includes: 3` is
-   false, `at: #a ifAbsent:` evaluates the block). In W1, where `WeakArray` and `Ephemeron` have
-   ordinary shapes, the classes' methods refuse; from W2.1 the store primitives on a `#weak` object,
-   and from W2.2 a store into an `Ephemeron`'s key, refuse a value as well, so that reflection
-   (`basicAt:put:`, `instVarAt:put:`) cannot place one either. B.2's "a value referent kept" and
-   D.1's key that is "an immediate, `nil` or a value" stay as the collector's defence and the
-   runtime tables' case, never reached through the corpus. Read with it: A.3's third bullet, refused
-   for the reasons it gives (a value has no allocation lifetime, and clearing one would expose
-   allocation identity, §1.2); A.2's protocols with the refusals; F.1's rows, `R-28.4-03` stating
-   that a store into a weak slot refuses a value and `R-28.4-04` that an ephemeron's key is never a
-   value; F.2's tests (each store and constructor refusing a value, `nil`'s two cases, an
-   ephemeron's value part and a dictionary's value of every kind accepted, the lookups); E.2's
-   paragraph, as amended; E.3's row 37. The note for the compatibility package is
+2. **Values in weak structures** (A.3). *Decided otherwise: refused at the store.* The
+   administrator: "there is no use in having weak references to values in ManyTalk. We should refuse
+   them and take a note for the compatibility package." No weak position ever holds a value. A store
+   that would make a value the referent of one fails before any change, as `add: nil` does (A.3;
+   W1.1 words the message): `WeakArray >> at:put:`, `with:`… and `withAll:` refuse every value but
+   `nil`, a slot written `nil` being empty as a cleared one reads; `WeakIdentitySet >> add:` and
+   `withAll:` refuse a value; `Ephemeron key:value:` refuses a value key, and
+   `WeakIdentityKeyDictionary >> at:put:` and `at:ifAbsentPut:` a value key. A value that embeds an
+   identity object is refused like any other: the structure holds the identity object itself. Those
+   positions alone are weak: an ephemeron's value part and a dictionary's values take any object, a
+   value included, held while the key lives. A lookup takes any object and answers as for one never
+   stored (`includes: 3` is false, `at: #a ifAbsent:` evaluates the block). In W1, where `WeakArray`
+   and `Ephemeron` have ordinary shapes, the classes' methods refuse; from W2.1 the store primitives
+   on a `#weak` object, and from W2.2 a store into an `Ephemeron`'s key, refuse a value as well, so
+   that reflection (`basicAt:put:`, `instVarAt:put:`) cannot place one either. B.2's "a value
+   referent kept" and D.1's key that is "an immediate, `nil` or a value" stay as the collector's
+   defence and the runtime tables' case, never reached through the corpus. Read with it: A.3's third
+   bullet, refused for the reasons it gives (a value has no allocation lifetime, and clearing one
+   would expose allocation identity, §1.2); A.2's protocols with the refusals; F.1's rows,
+   `R-28.4-03` stating that a store into a weak slot refuses a value and `R-28.4-04` that an
+   ephemeron's key is never a value; F.2's tests (each store and constructor refusing a value,
+   `nil`'s two cases, an ephemeron's value part and a dictionary's value of every kind accepted, the
+   lookups); E.2's paragraph, as amended; E.3's row 37. The note for the compatibility package is
    `docs/compatibility-plan.md`'s row 36, written with this decision, so E.3's rows are numbered 37
    to 41. The Alternatives' *Values refused* is the choice, holding values strongly the alternative
    not taken.
@@ -965,8 +966,8 @@ integrator applies the decisions to the slices' briefs.
    while its owner is inside an attempt or its region is lent, computed once per collection, no
    access path changed.
 6. **The runner's close of idle actors** (D.4). *Decided otherwise: the runner relies on weak
-   references.* The owner: "the test runner should use weak references here so that actors will be
-   collected once the weak feature is fully implemented." `manytalk test`'s close
+   references.* The administrator: "the test runner should use weak references here so that actors
+   will be collected once the weak feature is fully implemented." `manytalk test`'s close
    (`Ledger::close_idle_actors_since` after each test, `crates/manytalk/src/test.rs`) stands in for
    what its own comment says "needs weak references", and W2.3 ends it. From W2.3 on, a finished
    test's idle actors that nothing reaches are reclaimed by collections (D.4), the soak's actor
@@ -992,7 +993,7 @@ integrator applies the decisions to the slices' briefs.
     ADR-022 M.1 and L.6's branch for a removed flag end in 0.2.0, not 0.1.1; D45's case of a 0.1.1
     no longer arises, so 0.2.x alone is supported after the cut; WS-D8.2's version step of the
     release gate (ADR-022 K, step 8) expects 0.2.0 in both cases. ADR-022 carries the notes (its
-    "Owner decisions", K, L.6, M.1 and M.4).
+    "The administrator's decisions", K, L.6, M.1 and M.4).
 
 *Consequence*: round 2 starts with WS-W1.1 beside ADR-022's round-2 slices (its L.5); WS-W2.1
 follows WS-A12.3's merge.
@@ -2031,9 +2032,9 @@ drops those nothing uses.
 ## Amendment (ADR-028: C.3 (a) covers a process with an open chain, 2026-11-08)
 
 ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
-recommended by the owner on 2026-11-08, D74) amends this record: C.3 (a) covers a process with an
-open chain under `--level0=broad` (ADR-028 I.5) — a weak slot a segment writes is undo-logged as any
-owned slot, the log a root holding the old referent, and the collector's report
+recommended by the administrator on 2026-11-08, D74) amends this record: C.3 (a) covers a process
+with an open chain under `--level0=broad` (ADR-028 I.5) — a weak slot a segment writes is
+undo-logged as any owned slot, the log a root holding the old referent, and the collector's report
 `mt_heap::note_inside_attempt`, made today when `txn` is set, is extended by slice WS-L2.1 to a
 `Level0Chain` record, so that the process's weak structures hold strongly for each collection during
 the chain —; C.4 is unchanged.
