@@ -791,9 +791,13 @@ fn the_bitmap_not_cleared_is_caught_at_the_next_compaction() {
     assert!(what.contains("the bitmap's word"), "{what}");
 }
 
-/// Slice WS-RC2c (ADR-034 C.5): a stale first-object record — a region's start left inside the
-/// object that covered it — is caught before the next compaction's mark, which would otherwise
-/// start the region's objects past its first.
+/// Slice WS-RC2c (ADR-034 C.5): first-object records the clear left as they were are caught before
+/// the next compaction's mark, which needs every record zero. The check finds any record that is
+/// not zero, whether or not its value would mislead the count: here region 1's, 2 050, the end of
+/// the object that covered the region's start, which misleads the count only where the next
+/// compaction's first object of that region starts below it and no object covers the region's
+/// start again — the harm the record's staleness can do, a slide that starts past the region's
+/// first object. The test shows the check, not that harm (the review's n7).
 #[test]
 fn a_region_start_not_cleared_is_caught_at_the_next_compaction() {
     let what = caught_against_the_oracle(Defect::StartNotCleared, 1);

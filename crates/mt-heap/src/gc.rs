@@ -1823,7 +1823,7 @@ impl SharedHeap {
         self.place_threshold(target, top.saturating_sub(live), placed.bound);
         self.live.store(live, Ordering::Release);
         // C.5: on the return the side tables' pages are given back, in the pause's note (slice
-        // WS-RC2c: off Windows the tables kept, on Windows freed).
+        // WS-RC2c: on macOS and Linux the tables kept, elsewhere freed).
         let mut placed = placed;
         if placed.drop_side {
             let (words, ns) = self.give_back_side_tables();

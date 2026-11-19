@@ -31,10 +31,10 @@
 //!   compaction's side tables (`crate::compact::SideTables`) are touched ahead between rounds as
 //!   the threshold grows, their share of the heap's words, as a semispace's are; the idle
 //!   semispace is not touched ahead then. The tables change only inside a compaction's pause, and
-//!   are given back — their pages, the tables kept, off Windows (slice WS-RC2c), freed on Windows
-//!   — only inside a collection's pause or by the heap's drop, after the task was cancelled and
-//!   joined. A touch ahead takes back first what a give-back gave back of its share
-//!   (`SideTables::touch`).
+//!   are given back — their pages, the tables kept, on macOS and Linux (slice WS-RC2c); the tables
+//!   freed elsewhere or where the system refuses that — only inside a collection's pause, or freed
+//!   by the heap's drop, after the task was cancelled and joined. A touch ahead takes back first
+//!   what a give-back gave back of its share (`SideTables::touch`).
 //! - *Who runs it*: copy thread 0 of the heap's `CopyThreads` (ADR-032 B.4), created after the
 //!   round when none exists — also when the collection copies at one thread (`--gc-threads 1`, or
 //!   a count-up whose knee is 1): such a thread takes no seat of a copy, since a round wakes only
@@ -131,8 +131,9 @@ impl Step {
     }
 
     /// A touch ahead of `side`'s share of the heap words `from..to` (ADR-034 C.5). The heap that
-    /// owns the tables cancels and joins every task before a compaction's round, the only place
-    /// they are replaced or freed, and before its drop.
+    /// owns the tables cancels and joins every task before every collection's round — the only
+    /// place they are replaced, freed or their pages given back (slice WS-RC2c) — and before its
+    /// drop.
     pub(crate) fn side(side: &SideTables, from: usize, to: usize) -> Step {
         Step {
             chore: Chore::TouchSide,
