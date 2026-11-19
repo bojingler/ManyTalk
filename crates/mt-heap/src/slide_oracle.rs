@@ -47,6 +47,24 @@
 //! an image's save and the count-up's copies still copy (A.8) —, for `manytalk --features
 //! heap-verify` under `MANYTALK_SLIDE_ORACLE=1`. Serial and in debug builds slow: a test's tool, as
 //! `Copier` is.
+//!
+//! **What it counts** (ADR-034 B.4, E.4; slice WS-K24, the WS-RC2d review's n3): a collection, and
+//! a compaction as the compaction's are counted, so that `RuntimeDiagnostics compactions` reads
+//! under `MANYTALK_SLIDE_ORACLE=1` what it reads of the compaction's: the count
+//! ([`GcStats::compactions`](crate::GcStats::compactions)), every full and requested collection
+//! compacting as under `--gc-compact always`; the live words; the words moved, those of the
+//! objects whose destination is not their source, the dense prefix's never (new(A) is A below the
+//! first dead word), so the compaction's count; the dense prefix, the regions below the first dead
+//! word, as the compaction reads it (question 5) though the oracle uses none; the stop's pause, the
+//! oracle's and the pages the rule step gave back in it, for the compaction's pauses and the
+//! collections' alike — the serial oracle's time, not the compaction's —; 1 thread, the leader;
+//! `auto`'s switches and returns, and the side tables' words, as the rule step after it placed
+//! them (the oracle has no side tables of its own: its bitmap and summary are dropped at its end).
+//! Left as they are: `mark_rescans` (the oracle's marking stack never overflows) and the setting,
+//! which `RuntimeDiagnostics compactions` reads from the session's configuration — under
+//! `MANYTALK_SLIDE_ORACLE=1` it still names `--gc-compact`'s setting, though the oracle compacts
+//! every full and requested collection whatever it says, `never` included. No `gc-log` record, as
+//! before.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -179,6 +197,17 @@ impl Bitmap {
         for i in from..to {
             self.set(i);
         }
+    }
+
+    /// The first clear bit below `to`, or `to` where every word below it is set: A.4's first dead
+    /// word, where the dense prefix ends (question 5).
+    pub(crate) fn first_clear(&self, to: usize) -> usize {
+        self.words
+            .iter()
+            .position(|&bits| bits != !0)
+            .map_or(to, |w| {
+                (w * BLOCK_WORDS + (!self.words[w]).trailing_zeros() as usize).min(to)
+            })
     }
 
     /// The first set bit at or after `from`, below `to`.
@@ -855,6 +884,10 @@ impl SharedHeap {
         // rewritten from the tables alone.
         let mut expected = 0;
         let mut starts = Bitmap::new(live);
+        // The words moved, as the compaction counts them (`GcStats::words_moved`; slice WS-K24):
+        // an object whose destination is not its source. The dense prefix's are not, new(A)
+        // being A below the first dead word, so the oracle's count is the compaction's.
+        let mut moved = 0u64;
         #[cfg(test)]
         let mut skipped_slot = !seeded(Defect::SlotNotRewritten);
         for &at in &objects {
@@ -872,6 +905,7 @@ impl SharedHeap {
                 for k in 0..n {
                     space.store(dst + k, space.load(at + k));
                 }
+                moved += n as u64;
             }
             if shape.format.holds_oops() {
                 for s in dst + shape.body_offset..dst + n {
@@ -894,6 +928,12 @@ impl SharedHeap {
             }
         }
         assert_eq!(expected, live, "the slide moved the live words");
+        // A.4's dense prefix as the compaction reads it (question 5; slice WS-K24): its regions
+        // (the measuring build `compact-regions` may size them) below the first dead word, whose
+        // objects did not move here either.
+        let regions = crate::compact::REGION_WORDS;
+        let dense_prefix_words =
+            (marker.bits.first_clear(top) / regions * regions).min(live) as u64;
         // Step 6, the install: no flip; the top lowered to the live words.
         active.lower_top(live);
         lock(&self.chunks).replace(chunks);
@@ -926,9 +966,13 @@ impl SharedHeap {
         self.live.store(live, Ordering::Release);
         // ADR-034 C.5, B.4 (the review's n6): the compactor's side tables given back where the
         // rule step says so, as after a compaction's.
+        let mut given_back_ns = placed.given_back.1;
         if placed.drop_side {
-            self.give_back_side_tables();
+            given_back_ns += self.give_back_side_tables().1;
         }
+        // The stop's pause, as the copy's and the compaction's: the oracle's and the pages given
+        // back in it; the rule read the oracle's alone (slice WS-K24).
+        let stop = pause + std::time::Duration::from_nanos(given_back_ns);
         {
             let mut stats = lock(&self.stats);
             stats.collections += 1;
@@ -941,14 +985,29 @@ impl SharedHeap {
             stats.ephemerons_deferred += marker.ephemerons_deferred;
             stats.discarded_refs_cleared += marker.discarded_cleared + discarded_roots;
             stats.symbols_dropped += marker.symbols_dropped;
-            stats.last_pause = pause;
-            stats.total_pause += pause;
-            stats.max_pause = stats.max_pause.max(pause);
+            stats.last_pause = stop;
+            stats.total_pause += stop;
+            stats.max_pause = stats.max_pause.max(stop);
             stats.last_live_words = marker.live_words;
             stats.last_roots = mark_record.count();
             stats.last_copy_threads = 1;
             stats.last_planned_threads = 1;
             stats.censuses += u64::from(censused);
+            // ADR-034 B.4, E.4 (slice WS-K24; the WS-RC2d review's n3): a compaction counted as
+            // the compaction's are, `RuntimeDiagnostics compactions`' readings among them (see
+            // the module documentation's "What it counts"). `mark_rescans` stays: the oracle's
+            // marking stack is unbounded and never overflows.
+            stats.compactions += 1;
+            stats.words_moved += moved;
+            stats.last_dense_prefix_words = dense_prefix_words;
+            stats.last_compaction_pause = stop;
+            stats.max_compaction_pause = stats.max_compaction_pause.max(stop);
+            stats.last_compaction_live_words = marker.live_words;
+            stats.last_words_moved = moved;
+            stats.last_compaction_threads = 1;
+            stats.compaction_switches += u64::from(placed.switched);
+            stats.compaction_returns += u64::from(placed.returned);
+            stats.side_table_words = placed.side_words as u64;
         }
         self.collections.fetch_add(1, Ordering::Release);
         // The test builds' third visit (A.5): read-only, the rewrite's mapping of the first visit's

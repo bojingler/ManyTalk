@@ -17,13 +17,13 @@ use mt_core::layout::{special_objects, symbol_table};
 use mt_core::{AttemptId, Branch, ClassIndex, ObjectId, Oop, WorkerId};
 
 use crate::copy_tests::{
-    Collection, KEPT, ORACLE, Rng, assert_partition, assert_walkable, build_into, classes, delta,
-    fingerprint, workload_under,
+    Collection, KEPT, ORACLE, Rng, assert_partition, assert_walkable, build_into, classes, config,
+    delta, fingerprint, workload_under,
 };
 use crate::slide_oracle::{
     BLOCK_WORDS, Bitmap, Defect, REGION_WORDS, Summary, compact_here, seed_defect,
 };
-use crate::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet, Roots, Visit};
+use crate::{AllocRequest, ClassRecord, GcStats, Heap, HeapConfig, RootSet, Roots, Visit};
 
 #[test]
 fn the_summary_answers_every_words_new_index_by_regions_and_blocks() {
@@ -370,6 +370,117 @@ fn collections_fall_at_the_same_allocations_whichever_method_runs() {
     compact_here(false);
     assert!(copies.len() > 5, "the workload collects");
     assert_eq!(compactions, copies);
+}
+
+/// A heap made as `config` says whose survivors fill its first two regions and more from the base,
+/// then a dead object, then forty survivors that move: A.4's dense prefix two regions (slice
+/// WS-K24).
+fn dense_prefix_then_garbage(config: HeapConfig) -> (Heap, RootSet) {
+    let mut heap = Heap::new(config);
+    let pointers = classes(&heap).pointers;
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    let index = |heap: &Heap, o: Oop| heap.shared().locate(o).1;
+    loop {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(pointers, 5))
+            .unwrap();
+        roots.push(o);
+        if index(&heap, o) > 2 * crate::compact::REGION_WORDS {
+            break;
+        }
+    }
+    let _garbage = heap
+        .alloc(w, &mut roots, AllocRequest::pointers(pointers, 300))
+        .unwrap();
+    for _ in 0..40 {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(pointers, 5))
+            .unwrap();
+        roots.push(o);
+    }
+    (heap, roots)
+}
+
+/// ADR-034 B.4, E.4 (slice WS-K24; the WS-RC2d review's n3): the layout oracle's compactions are
+/// counted as the compaction's are, so that `RuntimeDiagnostics compactions` reads under
+/// `MANYTALK_SLIDE_ORACLE=1` what it reads of the compaction's. One heap built twice, compacted
+/// twice by the oracle and twice by the compaction at one thread — the fixture, whose survivors
+/// move, and a heap whose first two regions are all live —: each round the same count, live words,
+/// words moved and dense prefix (A.4, question 5); the oracle's one thread, its pauses the
+/// collections', no side tables of its own.
+#[test]
+fn the_layout_oracles_compactions_are_counted_as_the_compactions_are() {
+    let always = HeapConfig {
+        compaction: crate::Compaction::Always,
+        ..config(1)
+    };
+    type Built = (Heap, RootSet);
+    let counted = |what: &str, (mut oracle, mut oroots): Built, (mut heap, mut roots): Built| {
+        let mut rounds: Vec<GcStats> = Vec::new();
+        for round in 1..=2 {
+            let what = format!("{what}, round {round}");
+            let before = oracle.stats();
+            oracle.collect_by_slide_oracle(&mut [&mut oroots]);
+            let o = oracle.stats();
+            heap.collect(&mut [&mut roots]);
+            let c = heap.stats();
+            assert_eq!(
+                o.compactions,
+                before.compactions + 1,
+                "{what}: the oracle's compaction counted"
+            );
+            assert_eq!(o.collections, before.collections + 1, "{what}");
+            assert_eq!(
+                o.compactions, c.compactions,
+                "{what}: the compaction's count"
+            );
+            assert_eq!(
+                (
+                    o.last_compaction_live_words,
+                    o.last_words_moved,
+                    o.words_moved,
+                    o.last_dense_prefix_words
+                ),
+                (
+                    c.last_compaction_live_words,
+                    c.last_words_moved,
+                    c.words_moved,
+                    c.last_dense_prefix_words
+                ),
+                "{what}: the live words, the words moved, the dense prefix"
+            );
+            assert_eq!(o.last_compaction_live_words, o.last_live_words, "{what}");
+            assert_eq!(o.last_compaction_threads, 1, "{what}: the oracle is serial");
+            assert_eq!(o.last_compaction_pause, o.last_pause, "{what}");
+            assert!(o.max_compaction_pause >= o.last_compaction_pause, "{what}");
+            assert!(o.max_compaction_pause <= o.max_pause, "{what}");
+            assert_eq!(o.side_table_words, 0, "{what}: no side tables of its own");
+            rounds.push(o);
+        }
+        rounds
+    };
+    let strip = |(heap, roots, _): (Heap, RootSet, Vec<(usize, ObjectId)>)| (heap, roots);
+    let moving = counted(
+        "the fixture",
+        strip(fixture(1)),
+        strip(fixture_with(always)),
+    );
+    assert!(
+        moving[0].last_words_moved > 0,
+        "the fixture's survivors move"
+    );
+    let dense = counted(
+        "a dense prefix",
+        dense_prefix_then_garbage(config(1)),
+        dense_prefix_then_garbage(always),
+    );
+    assert!(dense[0].last_dense_prefix_words >= 2 * crate::compact::REGION_WORDS as u64);
+    assert!(
+        dense[0].last_words_moved > 0,
+        "the survivors after the dead object move"
+    );
+    assert_eq!(dense[1].last_words_moved, 0, "nothing moves a second time");
 }
 
 /// A holder of plain roots, handed in order (the tests' holders below vary it).
