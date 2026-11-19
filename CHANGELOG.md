@@ -113,6 +113,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   WS-P10.1's finding); elsewhere they are freed, as before. On the release machine that compaction
   takes 1.5 to 2.5 ms instead of 31 to 44, and the process's footprint stays at 45 MiB instead of
   763 MiB; the image suite under `--gc-compact always` peaks at 81 to 85 MiB instead of 811 to 818.
+- A member of a sequential lending inside a transaction always starts as the head again (ADR-020
+  H.5, C.3, J.2): the ledger made its position ready at its predecessor's establishment before the
+  acceptor moved the family's frontier, and a driver that claimed it in between started it as a
+  candidate, which read past its predecessor's write and was re-executed (E.1). The commit was
+  right, but `TransactionLocalGrantTest>>testASequentialLendingInsideATransaction` counted five
+  `#leaseGranted` where it expects four, about one seed in 5 000 to 10 000 under the parallel
+  executor at 15 workers, with Level 0 off or on, since 0.1.0. Under a window of 0 — every
+  operation a sequential lending chains — a starting member is now the head. The test is
+  unchanged; 600 000 seeds under `--level0`, `--level0=broad` and the flag off passed after the
+  fix, where 18 of 27 chunks of 20 000 had failed before (slice WS-K23).
 
 ## [0.4.0] - 2026-11-17
 
