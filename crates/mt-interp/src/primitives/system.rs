@@ -2812,10 +2812,11 @@ pub fn collection_stats(
 /// `#always`), `auto`'s switches so far (B.2 as the administrator's decision D116 left it: the
 /// collections whose pause placed E's threshold, or the live words and the request that led the
 /// round, past the copying bound, the heap's pages a compacting heap's from them until a
-/// return; the threshold's bound is C′ from the start), and the words of the side
-/// tables' pages the heap holds now (A.3, C.5: 0 before the first compaction and after they are
-/// given back). Counts only, never an address. Diagnostics: runs inside a transaction unrolled
-/// back. `collections` is unchanged: its count and longest pause span both methods.
+/// return, and one for a heap loaded so; the threshold's bound is C′ from the start), and the
+/// words of the side tables' pages the heap holds now (A.3, C.5: 0 before the first compaction and
+/// after they are given back). Counts only, never an address. Diagnostics: runs inside a
+/// transaction unrolled back. `collections` is unchanged: its count and longest pause span both
+/// methods.
 pub fn compaction_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
