@@ -600,7 +600,9 @@ RuntimeDiagnostics class >> compactions [
 	force, #never, #auto (the default) or #always — the session's, or what compactionSetting: set
 	since (slice WS-E10.2) —; auto's switches so far, the collections after
 	which the heap compacts because its next threshold, or a request, passed what a copy fits under
-	the ceiling (ADR-034 B.2, D116), and one for a heap loaded so; and the words of the side
+	the ceiling (ADR-034 B.2, D116), one for a heap loaded so, and since slice WS-E10.2 one for each
+	change of compactionSetting: or copyThreads: that switched the heap (a switch that a change to
+	#always ended counts no return); and the words of the side
 	tables' pages the heap holds now (0 before the first compaction and after they are given
 	back). collections stays as it is: its count and longest pause span both methods. Counts only,
 	never an address."

@@ -2463,6 +2463,14 @@ The first build refused it there, against `auto`'s copying bound, a few MiB belo
 with a message saying the copy "would not fit" of a heap that was copying. A fixed heap and a heap
 without a ceiling take `never` at once: their bound is the copy's already.
 
+**The choice this admission makes** (the re-check's request, 2026-11-19): `never`'s admission
+accepts `never`'s own steady state, not B.2's strict test. In that steady state, a threshold near
+half the ceiling with a copy's tails above it in each semispace, B.2's worst case reads 1.04 to
+1.075 C, so B.2's test would refuse heaps that `never` from the start runs as a matter of course.
+The admission instead bounds what each semispace holds by what `never` itself places there, and in
+the review's probes no heap it took went past what `never` from the start holds. A heap a compaction
+touched beyond that is refused (`TouchedPages`) until `auto` returns it to the copy.
+
 **The switch, one rule** (the review's M1 and n1). After every setting change, of either setter,
 `SharedHeap::redecide_switch` decides `auto`'s switch again, the world still stopped:
 - under `auto`, with a ceiling and no fixed heap, the heap is switched where its logical
@@ -2488,8 +2496,11 @@ the idle semispace's pages back before the side tables are touched, as a request
 (B.4). From the start that is a no-op, every pause having given them back already. After `always`
 was set on a copying heap whose idle semispace was touched ahead (the review's probe: 1.027 C in
 B.2's unit before the first compaction, against 1.016 C for `never` alone), the first compaction now
-gives that semispace back first: the probe reads its marks at 0 after the compaction, where the
-first build kept them.
+gives that semispace back before it begins, so that its marks and the side tables are never held
+together. After the compaction the marks are 0 in either build: the first build gave the semispace
+back in the compaction's rule step, a compacting heap's pause, after the side tables were touched
+(the re-check's correction of what these notes first said). WS-E10.2b's test pins the order: the
+idle semispace's marks are 0 as the compaction begins.
 
 **Who may set it** (the administrator's decision D120): any code of the image, as VisualWorks'
 `ObjectMemory` settings are open; `SECURITY.md` says so, and no capability guards the setters.
@@ -2507,5 +2518,9 @@ reports `switched`, and its touched words count the plans as B.2's test does (th
 - a fixed heap and a heap without a ceiling under `never`;
 - the review's M1 probe as a regression test (it fails without the touched pages in the rule);
 - the pages in B.2's unit after every setting change, a few collections later, within what `auto`
-  from the start holds (1.013 C for that heap with no setting changed).
+  from the start holds (1.013 C for that heap with no setting changed);
+- since slice WS-E10.2b, four rules each pinned by a test that fails without it: the copy-thread
+  setter deciding the switch again, the start's count taken above the cap, the idle semispace given
+  back before a compaction under `always` begins (a test-only reading of its marks then), and
+  `touched_words` counting the plans.
 

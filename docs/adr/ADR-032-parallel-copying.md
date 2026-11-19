@@ -581,12 +581,12 @@ take more than some ms and prelude is not critical.").
 
 *Amended 2026-11-19 (the administrator's choice of the System reporter's collector knobs; slice
 WS-E10.2; D120):* the count is no longer fixed for the session. `RuntimeDiagnostics copyThreads: N`
-(the web tools' *Tunables* row, `system.set`) sets it while the session runs, with `--gc-threads N`'s
-meaning: 1 to the processors the process may use less one (the start's count always taken), V₀'s
-rule off. The world is stopped for the change, so it applies from the
-next collection on, never inside one. The start's count again brings the start's V₀ back. It is
-refused under the reference executor with a Level 0 form (question 2's scope as amended: every
-copy at one thread, so that a seed repeats). The knee stays what the start found, reported by
+(the web tools' *Tunables* row, `system.set`) sets it while the session runs, with `--gc-threads
+N`'s meaning: 1 to the processors the process may use less one (the start's count always taken),
+V₀'s rule off. The world is stopped for the change, so it applies from the next collection on,
+never inside one. The start's count again brings the start's V₀ back. It is refused under the
+reference executor with a Level 0 form (question 2's scope as amended: every copy at one thread,
+so that a seed repeats). The knee stays what the start found, reported by
 `copyThreads`; `RuntimeDiagnostics heap` reports the count in force (the notes of slice WS-E10.2).
 
 **D.5 Online: observation only.** The alternative, tuning from the first real collections (trying
