@@ -753,6 +753,17 @@ impl RuleCell {
         state.refused = true;
     }
 
+    /// Counts `words` given back in `ns` nanoseconds in this pause's note, outside the give-backs
+    /// the rule step makes itself: on Windows' reservation arm the side tables' pages a round
+    /// gives back when their commit ahead was refused (ADR-034 C.4; slice WS-RC3, its review's
+    /// n2), which the copy's rule step then reports with the pause (`Placed::given_back`).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn note_given_now(&self, words: usize, ns: u64) {
+        let mut state = lock(&self.state);
+        state.given_now.0 += words;
+        state.given_now.1 += ns;
+    }
+
     /// Whether `auto` has switched (the tests).
     #[cfg(test)]
     pub(crate) fn switched(&self) -> bool {
@@ -1096,6 +1107,10 @@ impl SharedHeap {
     /// ([`copy_commit_granted`](Self::copy_commit_granted)), and a refusal — the system's commit
     /// limit reached, which the counts cannot see — sends the collection to the compaction, whose
     /// side tables ask about a fiftieth of it, instead of the process's out-of-memory report.
+    /// There it is no query: it commits, and is asked at a collection's start inside its pause
+    /// alone (`method_for`), the work between rounds cancelled and joined, the commit being what
+    /// the copy that follows makes first (WS-RC3's review n3; a test's call outside a pause,
+    /// `auto_tests`, commits what that copy would).
     pub(crate) fn copy_fits(&self, threads: usize) -> bool {
         let Some(ceiling) = self.config.ceiling_words else {
             return true;
@@ -2203,7 +2218,8 @@ impl SharedHeap {
         self.place_threshold(target, top.saturating_sub(live), placed.bound);
         self.live.store(live, Ordering::Release);
         // C.5: on the return the side tables' pages are given back, in the pause's note (slice
-        // WS-RC2c: on macOS and Linux the tables kept, elsewhere freed).
+        // WS-RC2c: on macOS and Linux the tables kept; slice WS-RC3: on Windows' reservation arm
+        // decommitted, the reservations kept; elsewhere freed).
         let mut placed = placed;
         if placed.drop_side {
             let (words, ns) = self.give_back_side_tables();

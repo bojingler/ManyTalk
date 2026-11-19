@@ -57,19 +57,22 @@
 //!
 //! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
 //! the block offsets (16 bits per block) and the region records (40 bytes), 360 bytes per region
-//! of 16 KiB, three zeroed allocations made at the heap's first compaction and backed as touched.
-//! Off Windows' reservation arm they cover the semispace's reservation; on the arm, until WS-RC3
-//! gives them a reservation of their own committed ahead (A.9, C.4), they cover the carved words
-//! and grow with them. A refusal leaves the compaction impossible: the collection copies within
-//! its reservation, the round at the copying bound (C.4; slice WS-RC2,
+//! of 16 KiB, made at the heap's first compaction over the semispace's reservation's share: off
+//! Windows' reservation arm three zeroed allocations backed as touched; on the arm (slice WS-RC3;
+//! A.9, C.4) three reservations of their own, nothing committed, whose share of the carved words
+//! each compaction commits ahead of its mark (`SideTables::take_up`); under `--zeroed-semispaces`
+//! three zeroed allocations committed whole. A refusal — of the tables, or on the arm of that
+//! commit, whose pages are then given back — leaves the compaction impossible: the collection
+//! copies within its reservation, the round at the copying bound (C.4; slice WS-RC2,
 //! `SharedHeap::side_tables_refused`). Since slice WS-RC2 they are held while the heap compacts
 //! alone, and given back on `auto`'s return, after a requested compaction and after any collection
-//! that leaves the heap at the copying bound: since slice WS-RC2c, on macOS and Linux, by giving
-//! the pages of their share in use back and keeping the tables, the next compaction taking back
-//! what it uses (C.5; `SideTables`' documentation says what each table holds between compactions
-//! and why a page given back may hold its words' values or zero); elsewhere, and where the system
-//! refuses the give-back, by freeing them, as WS-RC2 did everywhere
-//! (`SharedHeap::give_back_side_tables`).
+//! that leaves the heap copying: since slice WS-RC2c, on macOS and Linux, by giving the pages of
+//! their share in use back and keeping the tables, the next compaction taking back what it uses
+//! (C.5; `SideTables`' documentation says what each table holds between compactions and why a
+//! page given back may hold its words' values or zero); on the arm by decommitting every page and
+//! keeping the reservations (slice WS-RC3); elsewhere — under `--zeroed-semispaces` and in the
+//! measuring build `zeroed-semispaces` — and where the system refuses the give-back, by freeing
+//! them, as WS-RC2 did everywhere (`SharedHeap::give_back_side_tables`).
 //!
 //! **A departure, said here** (A.6's last row): the bitmap and the first-object records are
 //! cleared by the job's threads at the compaction's end, inside its pause, not between rounds by
@@ -521,9 +524,11 @@ impl<T: mt_platform::Atomics> Table<T> {
 
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
 thread_local! {
-    /// The heap words whose share the side tables this thread makes may commit
-    /// ([`side_commit_limit_here`]).
-    static SIDE_COMMIT_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The heap words whose share each side table this thread makes may commit — the bitmap, the
+    /// block offsets, the region records — or `None` for no limit
+    /// ([`side_commit_limit_here`], [`side_table_commit_limits_here`]).
+    static SIDE_COMMIT_LIMITS: std::cell::Cell<[Option<usize>; 3]> =
+        const { std::cell::Cell::new([None; 3]) };
 }
 
 /// Has the side tables this thread makes on the reservation's arm refuse every commit past the
@@ -531,7 +536,15 @@ thread_local! {
 /// of C.4's refusal on the arm (ADR-034 C.4, A.9; WS-RC2's review n2; slice WS-RC3).
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
 pub(crate) fn side_commit_limit_here(words: Option<usize>) {
-    SIDE_COMMIT_LIMIT.with(|l| l.set(words));
+    side_table_commit_limits_here([words; 3]);
+}
+
+/// [`side_commit_limit_here`] for each table of its own — the bitmap, the block offsets, the
+/// region records —, so that a commit ahead may be granted for one table and refused for a later
+/// one (WS-RC3's review m3).
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+pub(crate) fn side_table_commit_limits_here(words: [Option<usize>; 3]) {
+    SIDE_COMMIT_LIMITS.with(|l| l.set(words));
 }
 
 /// `n` zeroed elements, or `None` when the system refuses them (ADR-032 E.9's form, as
@@ -858,19 +871,18 @@ impl SideTables {
     pub(crate) fn try_new(words: usize, plain: bool) -> Option<SideTables> {
         let blocks = words / BLOCK_WORDS + 1;
         let regions = words / REGION_WORDS + 1;
-        // The tests of a refused commit (`side_commit_limit_here`): the share of so many words.
+        // The tests of a refused commit (`side_table_commit_limits_here`): each table's share of
+        // so many words.
         #[cfg(test)]
-        let limit = SIDE_COMMIT_LIMIT.with(std::cell::Cell::get);
+        let limits = SIDE_COMMIT_LIMITS.with(std::cell::Cell::get);
         #[cfg(not(test))]
-        let limit: Option<usize> = None;
-        let (block_limit, region_limit) = match limit {
-            Some(w) => (Some(w / BLOCK_WORDS + 1), Some(w / REGION_WORDS + 1)),
-            None => (None, None),
-        };
+        let limits: [Option<usize>; 3] = [None; 3];
+        let [bits_limit, offsets_limit, regions_limit] = limits;
+        let blocks_of = |w: usize| w / BLOCK_WORDS + 1;
         Some(SideTables {
-            bits: Table::new(blocks, plain, block_limit)?,
-            offsets: Table::new(blocks, plain, block_limit)?,
-            regions: Table::new(regions, plain, region_limit)?,
+            bits: Table::new(blocks, plain, bits_limit.map(blocks_of))?,
+            offsets: Table::new(blocks, plain, offsets_limit.map(blocks_of))?,
+            regions: Table::new(regions, plain, regions_limit.map(|w| w / REGION_WORDS + 1))?,
             words,
             used: AtomicUsize::new(0),
             given: AtomicUsize::new(0),
@@ -2660,9 +2672,10 @@ impl SharedHeap {
         (0, 0)
     }
 
-    /// Frees the side tables (B.4, C.5): elsewhere than on macOS and Linux, or after a give-back
-    /// the system refused, where a compaction's rule step gave them back; the caller holds no lock
-    /// of theirs ([`give_back_side_tables`](Self::give_back_side_tables)).
+    /// Frees the side tables (B.4, C.5): elsewhere than on macOS, Linux and Windows' reservation
+    /// arm, or after a give-back the system refused, where a compaction's rule step gave them
+    /// back; the caller holds no lock of theirs
+    /// ([`give_back_side_tables`](Self::give_back_side_tables)).
     fn free_side_tables(&self) {
         *lock(&self.rule.compactor.side) = None;
         lock(&self.stats).side_table_words = 0;
@@ -2754,8 +2767,12 @@ impl SharedHeap {
                 // SAFETY: inside the pause, the work between rounds cancelled and joined before
                 // the round opened, the collection's threads not yet started: no other thread
                 // uses the tables, and no borrow of them exists (`compact` has not run).
-                if unsafe { side.give_back() }.is_none() {
-                    *held = None;
+                match unsafe { self.side_tables_given_back(side) } {
+                    // Counted with the pages the pauses give back, and in this pause's note: the
+                    // copy's rule step takes it (`RuleState::given_now`; WS-RC3's review n2).
+                    // The order of the locks is `compact`'s, whose rule step runs under `held`.
+                    Some((words, ns)) => self.rule.note_given_now(words, ns),
+                    None => *held = None,
                 }
             }
             return false;

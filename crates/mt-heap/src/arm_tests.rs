@@ -9,7 +9,9 @@
 
 use mt_core::{Branch, ClassIndex, Format, Oop};
 
-use crate::compact::{REGION_WORDS, side_commit_limit_here, side_table_bytes};
+use crate::compact::{
+    REGION_WORDS, side_commit_limit_here, side_table_bytes, side_table_commit_limits_here,
+};
 use crate::space::{SPACE_STRIDE, limit_commits_here};
 use crate::{
     AllocError, AllocRequest, ClassRecord, Compaction, Heap, HeapConfig, RootSet, RuleClock,
@@ -183,6 +185,60 @@ fn a_refused_commit_of_the_side_tables_copies_and_gives_them_back() {
     let again = heap.stats();
     assert_eq!(again.compactions, 2, "asked for again, compacted");
     assert!(heap.shared.rule.compactor.side_table_committed() > 0);
+    for (i, &o) in roots.iter().enumerate() {
+        assert_eq!(heap.len(o), 30, "survivor {i}");
+    }
+}
+
+/// WS-RC2's review n2 as WS-RC3's review m3 pins it (ADR-034 C.4, A.9): at the heap's first
+/// compaction the bitmap's and the block offsets' commit ahead is granted and the region records'
+/// refused — past the share of one region (`side_table_commit_limits_here`). The tables' marks are
+/// 0 then, so the refused round's copy gives nothing of theirs back in its rule step: the
+/// compaction itself gives back what the refused call committed, counted with the pages the
+/// pauses give back (the review's n2), and keeps the tables. Without that give-back the bitmap's
+/// and the offsets' pages would stay committed with no mark counting them.
+#[test]
+fn a_later_tables_refused_commit_gives_back_what_the_earlier_ones_committed() {
+    let (mut heap, class) = heap_of(HeapConfig {
+        compaction: Compaction::Always,
+        ..HeapConfig::fixed(1 << 22)
+    });
+    let mut roots = RootSet::new();
+    for _ in 0..6000 {
+        alloc(&mut heap, class, &mut roots, 30, true);
+    }
+    let top = heap.shared.active_space().top();
+    let regions = (top + 1).div_ceil(REGION_WORDS);
+    assert!(regions > 1);
+    let given_before = heap.shared.pages_counts().2;
+    // The tables are made at this collection, its leader this thread, and keep the limits.
+    side_table_commit_limits_here([None, None, Some(1)]);
+    heap.collect(&mut [&mut roots]);
+    side_table_commit_limits_here([None; 3]);
+    let st = heap.stats();
+    assert_eq!(
+        (st.collections, st.compactions),
+        (1, 0),
+        "a copy (C.4): {st:?}"
+    );
+    let compactor = &heap.shared.rule.compactor;
+    assert_eq!(compactor.side_tables_made(), 1, "the tables kept");
+    assert_eq!(
+        compactor.side_table_committed(),
+        0,
+        "the bitmap's and the offsets' pages given back"
+    );
+    assert_eq!(compactor.side_table_marks().0, 0);
+    assert_eq!(heap.shared.rule.touched().1, 0, "no mark counts them");
+    assert_eq!(st.side_table_words, 0);
+    // The bitmap's and the offsets' share of the carved words, counted when given back.
+    let blocks = regions * (REGION_WORDS / 64);
+    let committed = blocks * 8 + blocks * 2;
+    assert!(
+        heap.shared.pages_counts().2 - given_before >= (committed / 8) as u64,
+        "counted with the pauses' pages: {} words, {committed} bytes committed",
+        heap.shared.pages_counts().2 - given_before
+    );
     for (i, &o) in roots.iter().enumerate() {
         assert_eq!(heap.len(o), 30, "survivor {i}");
     }
