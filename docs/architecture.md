@@ -286,7 +286,12 @@ its implementation notes):
   lock (at M2's exit the queue locks took about 1 % of the samples, so it is not adopted).
 - Cancellation reaches a parked target by a wake, not through the attention word.
 - `--reference` stays the default.
-- `--parallel`/`--workers N` select the parallel executor.
+- `--parallel`/`--workers N` select the parallel executor. On Windows the default is one processor
+  group's processors less one, and workers past what one group holds are each given their whole
+  group, the groups' shares proportional to their processors (`mt_platform::WorkerPlacement`;
+  ADR-024's section "Windows' processor groups for the workers", slice WS-N5); which default the
+  administrator's Windows machine runs — 63 packed, 127 or 63 spread — is the administrator's
+  decision (`session::WORKER_DEFAULT`).
 - Sleeps end on the scheduler's clock (`mt_sched::Clock`, ADR-011 notes "WS-K3"). The parallel
   executor's clock is the monotonic one. The reference executor's is a virtual clock under
   `manytalk test` and the boot phase: it jumps to the earliest deadline once nothing is runnable

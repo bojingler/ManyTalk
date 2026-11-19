@@ -102,6 +102,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   WS-K25): a runtime option before `build`, `inspect`, `convert` or `lint`, or given to `verify`
   without `--fixpoint`; `--seeds` or `--timeout` given to `run`, `serve` or `verify --fixpoint`;
   `test -o <file>` without `--coverage`. Each message names the option and where it applies.
+- On Windows, more parallel workers than one processor group holds are spread over the groups
+  (ADR-024's section "Windows' processor groups for the workers"; ADR-028 M row 3b; slice WS-N5):
+  each worker but the first is given its whole group, the groups' shares proportional to their
+  processors, so that `--workers 127` on a machine of two groups of 64 runs 64 and 63 workers in
+  them instead of where Windows prefers; a secondary pool's workers count and spread with them.
+  The default worker count is unchanged (one group's processors less one, 63 there, which Windows
+  packs into one group) until the administrator decides between it, 127 spread and 63 spread.
+  The measuring build `worker-groups` names the rule (`MANYTALK_WORKER_GROUPS`) for the readings.
 
 ### Fixed
 

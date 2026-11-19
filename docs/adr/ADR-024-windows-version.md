@@ -266,6 +266,10 @@ gains `GetCurrentProcessorNumberEx` (`kernel32`, `raw-dylib`), the processor the
 on by its group and its number in the group, so that the copy threads' order is made around the
 processor of the thread that leads their copies, as on Linux (ADR-007's note of the same day). It
 stays under `cfg(windows)`, as B.0 asks; macOS's and Linux's builds are unchanged by it.
+*Amendment 2026-11-19 (slice WS-N5; this record's section "Windows' processor groups for the
+workers"):* `SetThreadGroupAffinity`, listed by ADR-032 D.8 and approved by D94, also gives a
+parallel executor's worker its whole processor group (`mt_platform::WorkerPlacement`) once the
+workers outnumber what one group holds; no function is added, and macOS and Linux set nothing.
 
 **B.1 The entropy source** (item 2; §30.4). `mt_net::entropy::fill` gains a `#[cfg(windows)]` arm
 that calls `ProcessPrng` in `bcryptprimitives.dll` — on Windows 10 and later "the primary
@@ -2051,10 +2055,11 @@ transfer-mode child refused at its materialisation takes its endpoint step (row 
 
 Status: Proposed by slice WS-N5 on 2026-11-19 (13:49), ADR-028 M row 3b's item, prepared on the
 release machine at the administrator's word of 2026-11-19 13:37 ("Yes, please still start what can
-be prepared."). The default worker count stays as it is until the administrator decides it (item 5);
-the readings on the administrator's Windows machine come later (item 6). Spec: §29 (one heap, its
-workers); ADR-011 A.2 (the parallel executor's workers), ADR-032 B, D.3, D.6 and D.8 (the copy
-threads, their placement and the foreign functions).
+be prepared."), revised the same day by the integrator's word (option (c) of item 5 made explicit,
+ADR-032 D.3's statement as built). The default worker count stays as it is until the administrator
+decides it (item 5); the readings on the administrator's Windows machine come later (item 6). Spec:
+§29 (one heap, its workers); ADR-011 A.2 (the parallel executor's workers), ADR-032 B, D.3, D.6 and
+D.8 (the copy threads, their placement and the foreign functions).
 
 **1. The function is listed; its use for the workers needs one line.** ADR-028 M row 3b deferred the
 spread because `SetThreadGroupAffinity` was not on D52's list. ADR-032 D.8 has since listed it,
@@ -2107,11 +2112,19 @@ workers for good: that is the runtime's to do.
   (`current_processor`, D98). A call Windows refuses leaves that worker where Windows puts it, and
   is counted. The price of a hard group: a worker can no longer move to the other group when another
   process loads its own; at more workers than a group holds, the even split weighs more.
-- *When.* Only when the worker threads — the default pool's and a secondary pool's together —
-  outnumber the processors of worker 0's group, on the administrator's machine `--workers 65` and
-  above (`--workers 127`): where Windows' preference cannot hold anyway. With N ≤ 64 workers, the
-  default 63 among them, nothing is called and nothing changes. One group (macOS, Linux, a machine
-  of at most 64 processors) or groups unknown (the topology's fallback): no spread.
+- *When* (`mt_platform::GroupSpread`). As built, only when the worker threads — the default
+  pool's and a secondary pool's together — outnumber the processors of worker 0's group, on the
+  administrator's machine `--workers 65` and above (`--workers 127`): where Windows' preference
+  cannot hold anyway (`PastProcessors`). With N ≤ 64 workers, the default 63 among them, nothing is
+  called and nothing changes. Under option (c) of item 5 the trigger is one group's *cores*
+  (`PastCores`): from 33 workers on there, so that 63 spread 32 and 31, each group holding no more
+  workers than cores. One group (macOS, Linux, a machine of at most 64 processors) or groups
+  unknown (the topology's fallback): no spread under either rule.
+- *One to a core where the topology allows* (option (c)): a group's mask, not its cores' first
+  processors. Windows places the group's workers within it and prefers an idle core to an idle
+  sibling (a judgement: the pages read do not say it); the readings read each processor's busy
+  share to see it. A mask of the cores' first processors would force one to a core, and would leave
+  the siblings unusable to a worker whose core another process takes: not built.
 - *Which group, by index: proportional and interleaved.* Each group's share of the threads is
   proportional to its processors (largest remainders, worker 0's group first on a tie), and the
   indices are dealt by a smooth weighted round-robin from worker 0's group, so that every prefix of
@@ -2127,10 +2140,10 @@ workers for good: that is the runtime's to do.
 - *`--secondary-pool N`* (ADR-011 H.1): its threads, numbered after the default pool's, count in the
   trigger and are dealt in the same interleave, so each pool spreads over the groups.
 - *The reference executor* has one worker: nothing changes.
-- *A measuring build, never shipped* (`worker-groups`): `MANYTALK_WORKER_GROUPS=spread` spreads
-  whenever the machine has several groups (the readings' 63 spread), `none` sets nothing (today's
-  behaviour at any count: at 127, Windows' own), `auto` the shipped rule; it reports the assignment
-  on standard error.
+- *A measuring build, never shipped* (`worker-groups`): `MANYTALK_WORKER_GROUPS` names the rule
+  in place of the build's — `processors` (as built), `cores` (option (c)'s: the readings' 63
+  spread) or `none` (no group set at any count: at 127, Windows' own) — and a line on standard
+  error reports the assignment.
 
 **4. The copy threads** (ADR-032 B, D.3, D.6).
 - *Under the parallel executor no copy thread copies at these counts.* A collection offers k − 1
@@ -2141,7 +2154,8 @@ workers for good: that is the runtime's to do.
   one group, on 32 cores' sibling pairs, reaching four of the eight L3 slices' links (D.2: 66 to 78
   GB/s each). Spread, the stopped workers sit in both groups and a collection reaches all eight:
   D.3's aim — the second group's bandwidth — met by the workers rather than by copy threads.
-- *D.3's premise does not hold as built* (a finding, read in the code): under the parallel executor
+- *D.3's premise does not hold as built* (a finding, read in the code; recorded under ADR-032 D.3
+  as built): under the parallel executor
   the copy threads are not woken (above), and under the reference executor — `run`'s default — no
   workers occupy either group. Under `compact`, the count-up's default, the knee of 8 or 16 that
   WS-P9.2 read in 46 of 48 starts places every copy thread in the leader's group (the leader's
@@ -2160,44 +2174,58 @@ workers for good: that is the runtime's to do.
   13 % longer with 63 − k waiting). Whether the knee's undercount on Windows (63 threads copy
   fastest, the knee is 8 or 16) costs more or less once spread is the readings' to show.
 
-**5. The default worker count: the administrator's decision.** Two options:
+**5. The default worker count and the groups: the administrator's decision.** Three options, one
+named setting (`WORKER_DEFAULT` in `crates/manytalk/src/session.rs`, a `WorkerDefault`), (a) as
+built:
 
-| | (a) one group's processors less one: 63, packed (today) | (b) all processors less one: 127, spread |
-|---|---|---|
-| gives | the count every Windows gate, soak and suite has run since 0.2.0; 1.45 ms of thread creation at a parallel start (ADR-025 S4) | the rule as `default_workers` states it (the processors less one), as on macOS and on the administrator's Linux machine, whose identical processor runs 127 by default; every core and its sibling |
-| costs | the packing: ADR-025 V2 read 64 workers on one group's 32 cores at 1.15 to 1.36 times Windows' own placement, and k workers on k/2 cores at 1.13 to 1.76 times k cores' time; half the cores idle in a long run | 3.0 ms of thread creation (S4); a stop over 126 workers; 127 workers in every parallel soak and gate on Windows, a count no Windows gate has run (the Linux machine's have); V2's 127 against 63 read 0.96 to 1.17, the 1 ms futures faster, the allocating rows slower |
+| | (a) one group's processors less one: 63, packed (today) | (b) all processors less one: 127, spread | (c) 63, spread over both groups |
+|---|---|---|---|
+| as built | `OneGroupPacked`: the spread past a group's processors (`--workers 65` on) | `AllGroupsSpread`: the count from `GetActiveProcessorCount` over every group, (a)'s rule | `OneGroupSpread`: (a)'s count, the spread past a group's cores (`--workers 33` on): 32 and 31, one to a core where the topology allows |
+| gives | the count every Windows gate, soak and suite has run since 0.2.0; 1.45 ms of thread creation at a parallel start (ADR-025 S4) | the rule as `default_workers` states it (the processors less one), as on macOS and on the administrator's Linux machine, whose identical processor runs 127 by default; every core and its sibling | (a)'s count and thread cost; a core for each worker, so the packing's price won back; a collection under `--parallel` copies over both groups' eight L3 slices (item 4) |
+| costs | the packing: ADR-025 V2 read 64 workers on one group's 32 cores at 1.15 to 1.36 times Windows' own placement, and k workers on k/2 cores at 1.13 to 1.76 times k cores' time; half the cores idle in a long run | 3.0 ms of thread creation (S4); a stop over 126 workers; 127 workers in every parallel soak and gate on Windows, a count no Windows gate has run (the Linux machine's have); V2's 127 against 63 read 0.96 to 1.17, the 1 ms futures faster, the allocating rows slower | the default's workers held in their groups (a busy group's cannot move); the siblings left to the system, 63 of 128 processors busy in a CPU-bound run; no reading of 63 spread exists yet |
 
-What the readings would have to show for (b): 127 spread faster than 63 on the §34.4 parallel rows
-and the parallel suite by more than the start's cost, with the copy's pauses (D92's pause number on
-rung 10's 1 GiB churn) no longer. They also separate the count from the spread: **63 spread** —
-(a)'s count, a core each — is expected to win back most of the packing's price at no thread cost
-(V2's 1.13 to 1.76), and 127 to add at most the siblings' yield over it (1.03 on a streaming read
-there, ADR-032 D.1). Should 63 spread win, the trigger moves from a group's processors to its cores,
-a one-line change of the rule and a question of its own after the readings.
+What the readings would have to show:
+- *(c) over (a)*: 63 spread faster than 63 packed on the §34.4 parallel rows and the parallel suite,
+  with the copy's pauses (D92's pause number on rung 10's 1 GiB churn) no longer;
+- *(b) over (c)*: 127 spread faster than 63 spread by more than its costs — the start's 1.5 ms more
+  and the stop over 126 workers —, its pauses no longer: 127 adds at most the siblings' yield over
+  (c) (1.03 on a streaming read there, ADR-032 D.1; the interpreter's, not read);
+- (a) stays where neither holds.
 
-*Recommendation* (the slice's, not a decision): **(a)**, the default as today, until the readings
-are in; then (b) only if 127 spread beats 63 spread by more than 5 % on the parallel rows without
-longer pauses. The evidence so far (ADR-025 V2, N2.1's 1.07× for 127 over 63) puts the gain in the
-spread, not in the count. Option (b) is built as one named change, `WORKERS_FROM_ALL_GROUPS` in
-`crates/manytalk/src/session.rs` (`false`), its test ready.
+*How the readings tell (c) from (b)*: both on one binary, back to back in the same holds, at
+`w63-cores` and `w127-processors`: the throughput from set B's parallel rows and the suite, the
+copy's pauses from `gc-log` on the 512 MiB and 1 GiB churn, at the count-up's knee and at
+`--gc-threads 63` — the seats taken from both groups in each, with 63 − k workers waiting under (c)
+against 127 − k under (b).
+
+*Recommendation* (the slice's, not a decision): **(c)**, once the readings confirm it over (a): it
+keeps the count every Windows gate has run and its thread cost and ends the packing, where the
+evidence so far puts the gain (ADR-025 V2: packing at 1.15 to 1.36; 127 against 63 at 0.96 to
+1.17; N2.1's 1.07× for 127 over 63). (b) only if 127 spread beats 63 spread by more than 5 % on the
+parallel rows without longer pauses. Until the administrator decides, (a) as built. Each option is
+the one line `WORKER_DEFAULT`; the tests `the_worker_default_options` (each option's count and
+spread on 64 + 64) and `the_default_workers_follow_the_decision` are ready for any, and
+`docs/cli.md`'s `--parallel` row, the CHANGELOG and this section follow the change.
 
 **6. The readings** on the administrator's Windows machine, after WS-P10.2's Windows part, on the
-slice's last commit (or main after its merge), built there from a `git archive`: the shipped build
-and `--features worker-groups,gc-log`. The conditions: `w63-none` (today), `w63-spread`,
-`w127-auto` (the shipped spread) and `w127-none` (Windows' own).
+slice's last commit (or main after its merge), built there from a `git archive`: the shipped build,
+`--features worker-groups` and `--features worker-groups,gc-log`. The conditions, each through
+`MANYTALK_WORKER_GROUPS` on the `worker-groups` build: `w63-processors` (a), `w63-cores` (c),
+`w127-processors` (b's placement) and `w127-none` (Windows' own).
 - *Data outside holds* (about 25 minutes with the builds): `cargo test -p mt-platform -p manytalk`
   there (the assignment, the Windows calls); N2.1's probe — a CPU-bound `parallelCollect:` for
-  20 s, each group's busy share read once a second — at the four conditions, which shows the
-  spread held (expected: 63 + 0 after the first seconds, 32 + 31, 64 + 63, and both groups busy).
+  20 s, each group's busy share read once a second, and each processor's once, so that one worker a
+  core shows — at the four conditions, with the build's own line on standard error (expected: 63 +
+  0 after the first seconds, 32 + 31, 64 + 63, both groups busy).
 - *H1* (planned 40 minutes): set B's parallel rows at the four conditions, at 63 and 127 workers:
   `family_costs --runs 3 --only scaling`, `sched_costs` (futures, subdivisions), `gc_costs --only
   rate`.
-- *H2* (planned 45 minutes): the parallel suite three times at `w63-none`, `w63-spread` and
-  `w127-auto`; rung 10's 512 MiB and 1 GiB churn under `--parallel` at the same three, at the
-  count-up's knee and at `--gc-threads 63`, five timed runs and three `gc-log` runs each (the
-  copy's pauses).
-- *H3* (40 minutes, only if H1 and H2 leave the decision open): rung 11's S, T1 to T5 and F1 at
-  the same three.
+- *H2* (planned 45 minutes): the parallel suite three times at `w63-processors`, `w63-cores` and
+  `w127-processors`; rung 10's 512 MiB and 1 GiB churn under `--parallel` at the same three, at the
+  count-up's knee and at `--gc-threads 63`, five timed runs and three `gc-log` runs each (the copy's
+  pauses).
+- *H3* (40 minutes, only if H1 and H2 leave the decision open): rung 11's S, T1 to T5 and F1 at the
+  same three.
 
 The machine time: about 2 hours with the quiet starts (D55's 1 %), 2¾ hours with H3.
 
@@ -2205,3 +2233,22 @@ The machine time: about 2 hours with the quiet starts (D55's 1 %), 2¾ hours wit
 set over every processor), `available_parallelism` answers 128 on the administrator's Linux machine,
 whose default is therefore 127 workers already, and its scheduler spreads them over the cores
 itself. Linux ships nothing (ADR-034's notes), and the assignment answers no spread for one group.
+
+**8. What the slice built on the release machine** (Part 2, 2026-11-19; nothing run on Windows yet):
+- `mt-platform`'s `groups` module: `assign_groups`, the pure assignment of item 3, and
+  `GroupSpread` (`PastProcessors` as built, `PastCores` for option (c), `Never`), tested on every
+  platform on groups of 64 and 64, 64 and 0, 48 and 16 and one group, a secondary pool's threads
+  among them; `Topology::groups`, each group's mask, processors and cores from the topology's
+  records; `WorkerPlacement`, whose `on_spawn` gives a worker its group through its handle on
+  Windows and counts what Windows took and refused, nothing elsewhere; `active_processors`.
+- `windows::set_group_affinity`, the second wrapper of `SetThreadGroupAffinity` (`pin_thread`
+  calls it with one processor's bit); its Windows test gives a thread each group in turn and reads
+  its processor back there (`a_thread_given_a_group_runs_in_it`), compiled for both Windows
+  targets and run on the machine with the readings.
+- `manytalk`'s session gives each spawned worker its group on Windows (`#[cfg(windows)]`, so
+  macOS's and Linux's code is as it was); `WORKER_DEFAULT`, item 5's decision as one line, (a)
+  until it is made; the measuring feature `worker-groups`.
+- Documents: B.0's amendment, ADR-007's note, ADR-032 D.3's statement as built, ADR-028 M row 3b's
+  status, `docs/cli.md`'s `--parallel` and `--workers` rows and the executors' paragraph, the
+  variable and the feature, `docs/development.md`, `docs/architecture.md` and a CHANGELOG line
+  (`--workers 127` and above now spread on Windows).
