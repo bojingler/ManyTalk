@@ -2174,11 +2174,11 @@ build` exit with status 2.
 an Apple M4 Max with 16 hardware threads, quiet by the administrator's rule — readings of 3.4 to 4.8
 %, every run bracketed by two and a run read at 5 % or more repeated —; release builds of the base,
 an export of 48131c4, and of the slice, 57a9ecf, each image built by its own binary). The `Plain`
-loop of `plans/m5/bench` (the whole command: start, image load and 10⁶ iterations), alternating, 5
-runs each, medians: 2799 ms for the base against 2851 ms for the slice on their own images (+1.9 %),
-2825 against 2846 ms with both binaries over the base's image (+0.7 %) and 2791 against 2825 ms over
-the slice's (+1.2 %). `tx_costs --only plain,rollback --runs 5`: its `plain` loop, timed inside the
-doit, 2978 against 3053 ms (+2.5 %); crossed over 7 runs alternating, 3021 ms base on its image,
+loop of the local M5.0 bench (the whole command: start, image load and 10⁶ iterations), alternating,
+5 runs each, medians: 2799 ms for the base against 2851 ms for the slice on their own images (+1.9
+%), 2825 against 2846 ms with both binaries over the base's image (+0.7 %) and 2791 against 2825 ms
+over the slice's (+1.2 %). `tx_costs --only plain,rollback --runs 5`: its `plain` loop, timed inside
+the doit, 2978 against 3053 ms (+2.5 %); crossed over 7 runs alternating, 3021 ms base on its image,
 3043 ms slice on the base's image (+0.7 %), 3038 ms base on the slice's image (+0.6 %) and 3077 ms
 slice on its own (+1.9 %); the `rollback` section's owned rows outside an attempt within noise
 (writes 941 and 928 against 927 and 918 ms, reads 818 against 822 ms), the empty transaction 822.5
@@ -3192,8 +3192,8 @@ Apple M4 Max of 16 hardware threads; readings of total CPU 2.8 to 5.5 % around m
 3.9 %, 55 of 252 at 5 % or more — the runs after a parallel kernel most of them — and not repeated
 within the one hold; medians of 5, the builds alternating run by run):
 
-- The `Plain` loop of `plans/m5/bench` (the whole command), each build over its own image, at two
-  environment sizes (a variable of 1 byte and of 3 000): the slice 2883 and 2859 ms against
+- The `Plain` loop of the local M5.0 bench (the whole command), each build over its own image, at
+  two environment sizes (a variable of 1 byte and of 3 000): the slice 2883 and 2859 ms against
   eea7c16's 2851 and 2808 (+1.1 and +1.8 %), 9e0b819's 2854 and 2840 (+1.0 and +0.7 %) and
   48131c4's 2842 and 2816 (+1.4 and +1.5 %). `tx_costs --only plain` (timed inside the doit):
   3082 ms against 3047 (eea7c16, +1.1 %), 3075 (9e0b819, +0.2 %) and 3022 (48131c4, +2.0 %).

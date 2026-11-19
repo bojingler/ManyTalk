@@ -2022,7 +2022,7 @@ and under `MANYTALK_GC_STRESS=7` (debug and release). The interleaving packages 
 seeds 1..100 under both executors: 152 of 152, identical per test against the base.
 
 **Costs** (a quiet machine, user plus system below 5 %; release builds of 3c0e598 and of the
-slice alternating, 5 runs each). The `Plain` loop of `plans/m5/bench` has medians of 3161, 3199
+slice alternating, 5 runs each). The `Plain` loop of the local M5.0 bench has medians of 3161, 3199
 and 3200 ms for the base against 3224, 3206 and 3212 ms for the slice over three passes (+2.0,
 +0.2 and +0.4 %; the third pass with both binaries built at 64-byte function alignment): within
 noise. `tx_costs`' own `plain` section — a loop with `\\`, `size` and `>` beside the sends
@@ -2783,9 +2783,9 @@ there.
 
 ## Implementation notes of slice B6.1 (the in-image compiler's front end, 2026-10-24)
 
-Slice WS-B6.1 (K "WS-B6"; B.1, B.6; the brief `plans/m7/ws-b6.1-brief.md`) on main 86f2c41, with
-main 270a85f (slice C8.0) and then main 66cce20 (slice D7.1) merged before the final verification.
-What landed, in `corpus/Kernel-Compiler` (44 classes, 542 methods) and
+Slice WS-B6.1 (K "WS-B6"; B.1, B.6; the slice's brief (kept outside the repository)) on main
+86f2c41, with main 270a85f (slice C8.0) and then main 66cce20 (slice D7.1) merged before the final
+verification. What landed, in `corpus/Kernel-Compiler` (44 classes, 542 methods) and
 `corpus/Kernel-Compiler-Tests` (6 classes, 101 methods, 74 tests):
 
 - **`Scanner`** (`mt_syntax::lexer`): the token classes `#identifier #keyword #binary #integer
@@ -3335,7 +3335,7 @@ a defect (the same on every base this slice met; recorded for whoever tunes the 
 they changed `Web-Server`'s frame decoder, `Web-Tools`, `web/` and `manytalk serve`'s `--open`,
 nothing the loop runs, and the machine was busy with other slices' runs — 96 % CPU — when this
 record was written; a quiet machine — CPU below 5 % at the start of every pass, the reading after
-the last pass 7.7 % user, the run's own tail —; `plans/m5/bench/run.sh`, the base 270a85f's release
+the last pass 7.7 % user, the run's own tail —; a local bench script, the base 270a85f's release
 binary over its own image against the slice's release binary over its image, alternating, 5 runs
 each, medians): the `Plain` loop measured 3268 and 3270 ms for the base against 3248 and 3251 ms for
 the slice over two passes with the slice's image of the pre-merge corpus (−0.6 %), and 3284 and 3305
@@ -3346,10 +3346,10 @@ declared facility's binding is a sealed constant read like any other constant.
 
 ## Implementation notes of slice B6.2 (the in-image compiler's back end, 2026-10-24)
 
-Slice WS-B6.2 (K "WS-B6"; B.1, B.2, B.4, B.5 in part; the brief `plans/m7/ws-b6.2-brief.md`) on
-main 6b60462, with main 6ab4dfa (slice E8.1 on top of the frame decoder's fix 4293e1b) and then
-main 2f262c8 (slice B7.1: the class-side forms' compiler half and the package records) merged before
-the final verification. What landed, and where:
+Slice WS-B6.2 (K "WS-B6"; B.1, B.2, B.4, B.5 in part; the slice's brief (kept outside the
+repository)) on main 6b60462, with main 6ab4dfa (slice E8.1 on top of the frame decoder's fix
+4293e1b) and then main 2f262c8 (slice B7.1: the class-side forms' compiler half and the package
+records) merged before the final verification. What landed, and where:
 
 - **`corpus/Kernel-Compiler`** (48 classes, 858 methods; B6.1 left 44 and 542): **`ScopeAnalyser`**
   (`mt_compiler::scope` with `mt_boot::live::class_context`: the instance variables of the chain
@@ -3921,9 +3921,9 @@ marked pair stands as this slice's check, not as a baseline row (P1.3's).
 
 ## Implementation notes of slice B6.3 (the whole-corpus fixpoint, the forms in the image, the browser's save in the image, 2026-10-24)
 
-Slice WS-B6.3 (K "WS-B6", round 2; B.1, B.4, B.5, F.1; the brief `plans/m7/ws-b6.3-brief.md`) on
-main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices), merged with main
-4ff745d (slice C8.1) before the final verification. What landed:
+Slice WS-B6.3 (K "WS-B6", round 2; B.1, B.4, B.5, F.1; the slice's brief (kept outside the
+repository)) on main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices), merged
+with main 4ff745d (slice C8.1) before the final verification. What landed:
 
 - **The forms' desugaring in the image (F.1, mirroring B7.1).** A new immutable-read primitive,
   **`classSideDeclarations`** (`Class >> classSideDeclarations`; `objects.rs`, one row of B6's):
@@ -4771,9 +4771,9 @@ at once on `--port 0` with DevTools ports 9347 and 9348), each stopped by its pi
 
 ## Implementation notes of slice D7.2 (WS-D7, round 2, 2026-10-27)
 
-Slice WS-D7.2 (K "WS-D7", D7.2; J.1, G.5 as amended, E.1, E.3, E.6, I, A.2; the brief
-`plans/m7/ws-d7.2-brief.md`) on main 1919179 (round 1 merged, `shared_cells`' clock race fixed),
-with main 2fbb428 (slice WS-E8.3, the inspector and `--inspect`) merged before its final
+Slice WS-D7.2 (K "WS-D7", D7.2; J.1, G.5 as amended, E.1, E.3, E.6, I, A.2; the slice's
+brief (kept outside the repository)) on main 1919179 (round 1 merged, `shared_cells`' clock race
+fixed), with main 2fbb428 (slice WS-E8.3, the inspector and `--inspect`) merged before its final
 verification. The release gate is complete: every step runs its command, none is a stub, and a
 step that cannot pass yet fails for a named reason. What landed, and where:
 
@@ -5315,8 +5315,8 @@ B6.3's `--fixpoint`.
 ## Implementation notes of slice C8.2 (class definition, the classifier, new versions, `lint`'s comment checks, 2026-10-27)
 
 Slice WS-C8.2 (K "WS-C8", round 2; C.2–C.6, C.8, F.3, F.5, F.6; spec §28.3, §28.6.1–28.6.6, §1.10,
-§19.11.12; ADR-014 §3, §5; the brief `plans/m7/ws-c8.2-brief.md`) on main 1919179 (round 1 merged).
-What landed, and where:
+§19.11.12; ADR-014 §3, §5; the slice's brief (kept outside the repository)) on main 1919179 (round 1
+merged). What landed, and where:
 
 - **`PackageManager`** (`corpus/System/PackageManager.class.st`) applies the three class changes
   WS-C8.1 declared. *A `ClassSave`* (`applyClassSave:`): the header read by `ClassDefinitionReader`

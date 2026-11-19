@@ -7186,7 +7186,7 @@ throughout; macOS's `mediaanalysisd` at about 3.4 cores until 19:00, the machine
 21:20 (h06's marks).
 
 **The protocol** (D.4, D.5, D.7; P3.1's "What P3.2 to P3.4 need"). Each hold is one invocation of
-`python3 -B tools/platform_study.py run SET --runs N --out DIR --lock tmp/locks/MEASURING [--only
+`python3 -B tools/platform_study.py run SET --runs N --out DIR --lock LOCK [--only
 IDS] [--pad N] --limit 3300` from the worktree, started by the slice's scratch wrapper once the
 lock was free and three readings in a row read below 5 %, outside the lock, and bounded by it to
 60 minutes of the lock (SIGTERM to the driver's own pid at 3 590 s; never needed). The driver takes
@@ -13655,7 +13655,7 @@ sets) has a layout of its own (P3.7's finding 2), so its configurations are read
 
 **The protocol** (H.7: D.4, D.5 and D.7 as before). Each hold is one or more invocations of
 `python3 -B tools/platform_study.py run SET [--only IDS] [--warm-ms 300] [--stage1 DIR |
---code-from DIR] [--expect-default 0f84688a] --out DIR --lock tmp/locks/MEASURING --builds DIR
+--code-from DIR] [--expect-default 0f84688a] --out DIR --lock LOCK --builds DIR
 --limit 3300` from the worktree, back to back, started by the slice's scratch wrapper once the lock
 was free, no `rustc` or `cargo` process ran on the Mac (no build beside a hold) and three readings
 in a row read below 5 %, outside the lock, and bounded to 60 minutes from the hold's first taking of
@@ -16744,7 +16744,7 @@ their offsets in a 16 KiB page:
 **The protocol** (C.3; ADR-025 D.4, D.5 and D.7 as the kit runs them, B.6). Each hold is one
 invocation of `python3 tools/platform_study.py run SET --only IDS --seed 1 --warm-ms 300
 --expect-default 0f84688a48795cbf --build base=K --build ROLE=COMMIT … [--extra heap-c=…] --out DIR
---lock tmp/locks/MEASURING --builds DIR`, run from the slice's worktree at the kit's D63 commit
+--lock LOCK --builds DIR`, run from the slice's worktree at the kit's D63 commit
 774f9929, whose driver main carries. H12 adds `--runs 5` and drops the `heap-c` pair. The slice's
 scratch wrapper started each one outside the lock, once the lock was free, no `rustc` or `cargo`
 process ran on the Mac, and the Mac read quiet:
@@ -20376,16 +20376,16 @@ repeats from WS-P4.2's ten holds: 5 holds, 198.8 projected minutes, the largest 
 hold is one invocation of `python3 tools/platform_study.py run lever-lto --only IDS` with
 `--seed 1 --warm-ms 300 --expect-default 096a6a305cb31cab`, `--build base=K′`,
 `--build lto=measure/lto`, `--build lto-fat=measure/lto-fat`, `[--build v0.2.0=v0.2.0]`,
-`--out DIR`, `--lock tmp/locks/MEASURING` and `--builds DIR` (the run line of P5.1's notes), run
-from the slice's worktree at K′, whose driver is main's; the `v0.2.0` role is named in H4 alone, the
-hold of `diag.inline-gap`. The slice's scratch wrapper (WS-P4.2's) started each one outside the lock
-once the lock was free, no `rustc` or `cargo` process ran on the Mac, the round's commits resolved
-as recorded, and every reading read below 5 % for 60 s in a row (WS-P4.2's start rule, D.3; a
-reading every 2.3 s, `top`'s second sample; from 19:47, at the integrator's word, one reading every
-90 s while the Mac read 5 % or more). It bounded each hold to 60 minutes from the driver's taking of
-the lock (never needed) and re-projected it once, after its first round, from that round's own
-times, to stop it at 57 minutes or more for a split by `--only` (none was split). The driver takes
-the lock (its pid inside), checks the toolchain, finds the builds fresh and checks the default
+`--out DIR`, `--lock LOCK` (the measuring lock) and `--builds DIR` (the run line of P5.1's notes),
+run from the slice's worktree at K′, whose driver is main's; the `v0.2.0` role is named in H4 alone,
+the hold of `diag.inline-gap`. The slice's scratch wrapper (WS-P4.2's) started each one outside the
+lock once the lock was free, no `rustc` or `cargo` process ran on the Mac, the round's commits
+resolved as recorded, and every reading read below 5 % for 60 s in a row (WS-P4.2's start rule, D.3;
+a reading every 2.3 s, `top`'s second sample; from 19:47, at the integrator's word, one reading
+every 90 s while the Mac read 5 % or more). It bounded each hold to 60 minutes from the driver's
+taking of the lock (never needed) and re-projected it once, after its first round, from that round's
+own times, to stop it at 57 minutes or more for a split by `--only` (none was split). The driver
+takes the lock (its pid inside), checks the toolchain, finds the builds fresh and checks the default
 build. It reads the hold's floor: ten readings of the total CPU usage, user + sys of
 `top -l 2 -n 0 -s 2`'s second sample, whose median must lie below the release machine's 5 % (D55); a
 part whose floor is refused retries once with `--no-build` (ADR-026 B.6 item 2). It runs its
@@ -23270,7 +23270,7 @@ medians of 3; `gc_costs --only soak` one pass), no warm rule (ADR-025 H.2's `--w
 
 **The holds** (the release machine's quiet rule, the round's `HOLD` protocol of 02:40 and the
 integrator's orders between the slices that measured; ADR-026 C.3). The slice's scratch `hold.py`
-(WS-P5.5's) took the measuring lock (`O_EXCL`, its pid inside) and with it `tmp/locks/HOLD`, so that
+(WS-P5.5's) took the measuring lock (`O_EXCL`, its pid inside) and with it the hold file, so that
 the other slices started no build, test or check while a hold ran, and released both at the hold's
 end; its next hold waited 300 s after the last one's end, so that the others' jobs ran between. S
 and I1 began from 60 s of readings below 5 % (total CPU, user + sys of the second sample of `top -l
@@ -24355,7 +24355,7 @@ medians of 3; `gc_costs --only soak` one pass), no warm rule (ADR-025 H.2's `--w
 
 **The holds** (the release machine's quiet rule, the `HOLD` protocol of 2026-11-08 and the round's
 rules; ADR-026 C.3). The slice's scratch `hold.py` (WS-P5.5's and WS-P6.1's, with `--start-inside`)
-took the measuring lock (`O_EXCL`, its pid inside) and `tmp/locks/HOLD` as soon as the lock was free
+took the measuring lock (`O_EXCL`, its pid inside) and the hold file as soon as the lock was free
 and macOS's `mediaanalysisd` read below 30 %, waited inside the hold for 60 s of readings below 5 %
 (at most 15 minutes, total CPU, user + sys of the second sample of `top -l 2 -n 0 -s 2`), read its
 floor (ten readings, their median below 5 %), and ran each command from a quiet reading of its own,
@@ -25482,7 +25482,7 @@ medians of 3; `gc_costs --only soak` one pass), no warm rule (ADR-025 H.2's `--w
 
 **The holds** (the release machine's quiet rule, the `HOLD` protocol and the round's rules; ADR-026
 C.3). The slice's scratch `hold.py` (WS-P5.5's and WS-P6.2's, `--start-inside`) took the measuring
-lock (`O_EXCL`, its pid inside) and `tmp/locks/HOLD` as soon as the lock was free and macOS's
+lock (`O_EXCL`, its pid inside) and the hold file as soon as the lock was free and macOS's
 `mediaanalysisd` read below 30 %, waited inside the hold for 60 s of readings below 5 % (at most 15
 minutes, total CPU, user + sys of the second sample of `top -l 2 -n 0 -s 2`), read its floor (ten
 readings, their median below 5 %), and ran each command from a quiet reading of its own, waited for
@@ -36165,7 +36165,7 @@ C.3). The slice's scratch `hold.py` (WS-P6.3's, WS-P5.5's before it) waited outs
 it was free, no `rustc` or `cargo` ran, no `HOLD` existed and 300 s had passed since the slice's
 last hold, and until 60 s of readings read below 5 % (total CPU, user + sys of the second sample of
 `top -l 2 -n 0 -s 2`; one reading every 90 s while the Mac read 5 % or more), then took the
-measuring lock (`O_EXCL`, its pid inside) and `tmp/locks/HOLD`, read its floor (ten readings, their
+measuring lock (`O_EXCL`, its pid inside) and the hold file, read its floor (ten readings, their
 median below 5 %), and ran each command from a quiet reading of its own, waited for up to 60 s, as a
 process group under its time limit; a bench command one of whose sections the bench marked ran again
 once. Idle sleep was held off by `caffeinate -i -w` on the wrapper's pid. The records stay in the
@@ -37308,7 +37308,7 @@ C.3). The slice's scratch `hold.py` (WS-P6.3's, WS-P5.5's before it) waited outs
 it was free, no `rustc` or `cargo` ran, no `HOLD` existed and 300 s had passed since the slice's
 last hold, and until 60 s of readings read below 5 % (total CPU, user + sys of the second sample of
 `top -l 2 -n 0 -s 2`; one reading every 90 s while the Mac read 5 % or more), then took the
-measuring lock (`O_EXCL`, its pid inside) and `tmp/locks/HOLD`, read its floor (ten readings, their
+measuring lock (`O_EXCL`, its pid inside) and the hold file, read its floor (ten readings, their
 median below 5 %), and ran each command from a quiet reading of its own, waited for up to 60 s, as a
 process group under its time limit; a bench command one of whose sections the bench marked ran again
 once. Idle sleep was held off by `caffeinate -i -w` on the wrapper's pid. The records stay in the

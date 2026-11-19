@@ -1430,29 +1430,29 @@ not on this record's expectations.*
 ## Review and revision (2026-11-10)
 
 An independent review of the first version (commit 9d256449) found five blocking and nine major
-findings, all accepted (`plans/r/review-findings.md`); the administrator's governing idea of 11:01
-then replaced the copying level one by a non-moving one. Disposition: R1 and R2 by D.1's
-default-global routing, D.2's default `Freeze` and `Context` classified; R3 dissolved (nothing is
-copied, no new GC points); R4 (a) to (d) in E.2 with `collector_model`'s seeded defects; R5
-withdrawn (J.4, R, open question 8); R6 J.2's table; R7, R8, R9 mostly dissolved (nothing moves:
+findings, all accepted (the review's findings, kept outside the repository); the administrator's
+governing idea of 11:01 then replaced the copying level one by a non-moving one. Disposition: R1 and
+R2 by D.1's default-global routing, D.2's default `Freeze` and `Context` classified; R3 dissolved
+(nothing is copied, no new GC points); R4 (a) to (d) in E.2 with `collector_model`'s seeded defects;
+R5 withdrawn (J.4, R, open question 8); R6 J.2's table; R7, R8, R9 mostly dissolved (nothing moves:
 L.1, D.4, M.2, I.2); R10 N; R11 B.3; R12 X.2; R13 E.5 and E.2; R14 S; R15 D.5 and open question 2;
 R16 J.3; R17 E.2's trigger, N.5, H.3.
 
 ## Second review and revision (2026-11-10)
 
 A second review of the revised record (commit 71278ef2) found five blocking and ten further
-findings, all accepted (`plans/r/review-findings-2.md`); the administrator's 11:19 and 11:28 inputs
-arrived with them. S1: a pending slot state `R†` with readers helping, no wait on either side, after
-re-checks found a wait a deadlock and an undo of `nil` a violation of ADR-023 A.4 (E.2 step 7, N.1).
-S2: the marker writes `nil` into dead weak slots before recycling, and dead means global or escaped,
-unmarked and outside recorded black holes (E.2 step 7); no `cleared` bits (K.1). S3: level-one
-ephemeron fixpoint; the escape walk follows weak slots (D.4, D.2). S4: `L1X` filtered only, holes
-retired at the fourth handshake, an escape marks until recycling ends. S5: `discarded` labels reset,
-the marker's count keeps a chunk (E.2 step 8, F.2, M.2). S6: the live bound. S7:
-`write_ref`/`RootOop::set` test the value's kind; `atomicRun` freezes (M.1). S8: `RootOop` is the
-type of a shared structure's `trace`, so an unconverted `Oop` no longer compiles; R2.1's audit
-stated as a rule (no walk writes). S9: J.1's full list. S10, S11, S12 (P8.3b), S13, S14, S15 as
-noted in their sections. The administrator's 11:28 compaction: D.6.
+findings, all accepted (the second review's findings, kept outside the repository); the
+administrator's 11:19 and 11:28 inputs arrived with them. S1: a pending slot state `R†` with readers
+helping, no wait on either side, after re-checks found a wait a deadlock and an undo of `nil` a
+violation of ADR-023 A.4 (E.2 step 7, N.1). S2: the marker writes `nil` into dead weak slots before
+recycling, and dead means global or escaped, unmarked and outside recorded black holes (E.2 step 7);
+no `cleared` bits (K.1). S3: level-one ephemeron fixpoint; the escape walk follows weak slots (D.4,
+D.2). S4: `L1X` filtered only, holes retired at the fourth handshake, an escape marks until
+recycling ends. S5: `discarded` labels reset, the marker's count keeps a chunk (E.2 step 8, F.2,
+M.2). S6: the live bound. S7: `write_ref`/`RootOop::set` test the value's kind; `atomicRun` freezes
+(M.1). S8: `RootOop` is the type of a shared structure's `trace`, so an unconverted `Oop` no longer
+compiles; R2.1's audit stated as a rule (no walk writes). S9: J.1's full list. S10, S11, S12
+(P8.3b), S13, S14, S15 as noted in their sections. The administrator's 11:28 compaction: D.6.
 
 ## The administrator's decisions (D84, 2026-11-10)
 
