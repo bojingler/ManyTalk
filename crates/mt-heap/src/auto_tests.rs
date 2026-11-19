@@ -1,8 +1,9 @@
 //! When the compaction runs and its memory (ADR-034 B, C; slices WS-RC2, WS-RC2d): `auto`'s test,
 //! its bound C′ from the start (B.3, the administrator's decision D116), its switch and return,
 //! the requested compaction and what it gives back, `--heap-fixed` under `always`, ĉ per
-//! method's effect on the bound, and the longest chain of waits. `auto`'s run past half the ceiling and its load already switched are
-//! `lib.rs`' tests (`under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime`,
+//! method's effect on the bound, and the longest chain of waits. `auto`'s run past half the
+//! ceiling and its load already switched are `lib.rs`' tests
+//! (`under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime`,
 //! `a_loaded_heap_takes_its_ceiling_or_fixed_heap_and_is_refused_below_its_image`).
 
 use std::sync::atomic::Ordering;

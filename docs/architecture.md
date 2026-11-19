@@ -413,9 +413,9 @@ the engine plan's rows RZ and RC).*
   bound **returns**; the side tables are given back on the return and whenever a collection leaves
   the heap copying, and where they are refused the collection copies within its reservation, its
   round at the copying bound. `never` keeps the copy under half the ceiling, `always` compacts
-  every full collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives
-  the idle semispace's pages, the active one's above the threshold and the side tables' back, and
-  `RuntimeDiagnostics compactions` reports the compactions (B.4).
+  every full collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on
+  request and gives the idle semispace's pages, the active one's above the threshold and the side
+  tables' back, and `RuntimeDiagnostics compactions` reports the compactions (B.4).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
   and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
   read from its own readings, nothing counted on the allocation path: the full collections'

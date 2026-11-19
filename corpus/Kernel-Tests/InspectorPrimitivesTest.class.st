@@ -121,10 +121,11 @@ InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserv
 InspectorPrimitivesTest >> testCollectGarbageCompactingCompactsAndCompactionsReportIt [
 	"ADR-034 B.4 (slice WS-RC2): collectGarbageCompacting runs a collection led here and answers
 	the collection count, as collectGarbage does; compactions answers ten fields, the setting one of
-	the three (slice WS-RC2d retired the measuring setting budget, D116). Under every setting but never the collection compacted: the count of compactions
-	grew, its pauses are Floats of milliseconds, the longest no less than the last, the live words
-	set, the words moved and the dense prefix no more than them, at least one thread. Under never it
-	copied and the count stayed. Collections stays five fields, counting both methods."
+	the three (slice WS-RC2d retired the measuring setting budget, D116). Under every setting but
+	never the collection compacted: the count of compactions grew, its pauses are Floats of
+	milliseconds, the longest no less than the last, the live words set, the words moved and the
+	dense prefix no more than them, at least one thread. Under never it copied and the count
+	stayed. Collections stays five fields, counting both methods."
 	| before count after |
 	before := RuntimeDiagnostics compactions.
 	self assert: 10 equals: before size.
