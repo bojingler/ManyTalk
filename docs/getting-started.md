@@ -364,8 +364,9 @@ Open that URL in Safari or Chrome — or start the server with `--open`, which h
 browser (`/usr/bin/open`; off by default, since the URL carries the token, `SECURITY.md`). On
 Windows `--open` hands the URL to `cmd`'s `start`, which opens the default browser (Edge unless you
 chose another); see `SECURITY.md` on machines that log process command lines. The main menu at the
-top has six items — **Browser**, **Workspace**, **Transcript**, **Processes**, **Regions** and
-**Inspector** —, and the Browser is selected when the page opens. It is the system browser of the
+top has seven items — **Browser**, **Workspace**, **Transcript**, **Processes**, **Regions**,
+**Inspector** and **System** (the System reporter: what the session runs with and what its heap
+does now, [web-tools.md](web-tools.md)) —, and the Browser is selected when the page opens. It is the system browser of the
 live image: pick a package (say `Kernel-Numbers`), then a class (`Integer`) — the pane below shows
 the class definition as a Tonel header and the class comment — then a protocol (`arithmetic`) and a
 selector (`+`), and the pane shows the method source with its category, primitive and pragmas. The
