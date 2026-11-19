@@ -474,17 +474,17 @@ target/release/manytalk build corpus -o build/kernel.mtimage
 target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/ --open
 ```
 
-- **Save a method:** pick a class and a method, edit, **Save** (Ctrl/Cmd-S); **New method…** in the
-  selectors' tool bar opens a template, **Revert** reloads. A compile error is marked under the
+- **Save a method:** pick a class and a method, edit, **Save** (Ctrl/Cmd-S); **New method…** in
+  **Method ▾** opens a template, **Revert** reloads. A compile error is marked under the
   editor at its line and column, and the image keeps the method it had; a boundary-capture warning
   (section 4, "Work over a receiver") is listed under the editor. Ctrl/Cmd-I inspects the
   selection. A save is refused as stale when the method changed elsewhere since you loaded it:
   Revert, or save again on purpose.
-- **New package… / New class…:** **New package…** asks for the name, the packages it requires and a
-  comment, and **Define** adds it. **New class…** opens a header template in the selected package,
-  an identity class `MyClass` under `IdentityObject`: fill in the name, the superclass and the
-  instance variables — for a value class `#kind : #value` and its `#fields` —, replace the comment,
-  and **Save**.
+- **New package… / New class…:** in **Package ▾** and **Class ▾**. **New package…** asks for the
+  name, the packages it requires and a comment, and **Define** adds it. **New class…** opens a
+  header template in the selected package, an identity class `MyClass` under `IdentityObject`: fill
+  in the name, the superclass and the instance variables — for a value class `#kind : #value` and
+  its `#fields` —, replace the comment, and **Save**.
 - **Change a class:** edit its header or comment and **Save**. Save classifies first and changes
   nothing until it knows what kind of change it is. An ordinary change — the comment, the category,
   the package under equal policies, a class variable added — applies in place. A
@@ -496,16 +496,23 @@ target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
   with subclasses gets no new version in 0.1 to 0.4 (D37, question 12), and the pane names them. A
   rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
   class are refused.
-- **Remove…:** removes the selected class or package after a confirmation; a package goes once its
-  classes are gone, and a kernel class or a class with subclasses is refused. Files are never
-  deleted: under `--sources-dir` a warning names what to delete by hand.
+- **Remove class… / Remove package…:** removes the selected class or package after a confirmation;
+  a package goes once its classes are gone, and a kernel class or a class with subclasses is
+  refused. Files are never deleted: under `--sources-dir` a warning names what to delete by hand.
 - **Export as Tonel:** the class's or the package's text, to paste into `corpus/` when the server
   runs without `--sources-dir`.
-- **Implementors and Senders** (since slice WS-E9.1): **Method ▾** in the selectors' tool bar, or
+- **Implementors and Senders** (since slice WS-E9.1): **Method ▾** in the selectors' head, or
   a selector's context menu, lists the classes that define the selector or the methods that send
   it, above the source pane, a hundred at a time with **More**; choosing one browses it. A selector
   the compiler inlines or sends by a special bytecode (`ifTrue:`, `+`) is named as such, since no
   literal of a method records its sends.
+- **The menus** (since slice WS-E10.1): every list has one, its **▾** button in the column's head or
+  its context menu (the right button, Shift+F10); an entry that does not apply is greyed.
+  **Find class…** (**Package ▾**) finds a class as you type — `OC` finds `OrderedCollection` —
+  and browses it in its package; **Class references** (**Class ▾**) lists the methods that name the
+  class; **Hierarchy** in the classes' head indents the classes under their superclasses; **New
+  protocol…** adds an empty protocol, kept by the tab until a method is saved into it, and **Remove
+  protocol…** removes a protocol with its methods after a confirmation.
 
 Then `git diff corpus/` shows what the browser wrote, a rebuild takes it in, and `verify` proves
 that the image and the sources agree:

@@ -141,7 +141,7 @@ server's sessions are unknown to the new one.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
@@ -168,24 +168,24 @@ ADR-021 C.5's rule as written and is shown read-only.
 Since M7 (slice WS-E8.1, ADR-021 D.1, D.4) the source pane edits methods. Selecting a method shows
 its source in a `<textarea>` (monospace, Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D and
 Ctrl/Cmd-P evaluate the selection as the workspace does) with **Save**, **Revert** and a
-**Protocol** field; **New method…** in the selectors' tool bar opens a template for the selected
-class, side and protocol; **Remove method…** removes the selected method after a confirmation;
-**Export as Tonel** in the packages' and the classes' tool bars shows the Tonel text in a read-only
-pane with a Copy button. **Save** compiles through `code.save` and installs through the §28.3 path;
-a compile error is marked under the editor at its line and column, the stale check refuses a save of
-a method that changed since it was loaded (the marker says to Revert or save again with the answered
-epoch), a protected selector of a value class is refused, and the compiler's boundary-capture
-warnings are listed as the workspace lists them. Under `manytalk serve --sources-dir` (since
-WS-E8.4) the status line of a save or a removal also names the Tonel files it rewrote ("Saved Foo >>
-bar (epoch 12) — wrote My-Package/Foo.class.st"), and a file that could not be written is listed
-among the warnings while the image keeps the change ("Writing the sources: `--sources-dir`", below).
-The lists refresh on `code.changed` events, so another tab's save shows here, and a method shown
-while it changes elsewhere is reloaded or, with unsaved edits, marked "changed elsewhere".
-Ctrl/Cmd-I in the editor evaluates the selection and opens the result in the Inspector, as the
-workspace's Inspect it does. The class side's `initializeDeclaredBindings` that a header's `local`,
-`dynamic` and `once` declarations generate (ADR-021 F.1) is shown **derived**: read-only, without
-Save, Revert or Remove method…, a note saying to edit the header instead (`code.source` answers
-`generated`). The inspector, slice E8.3, has a view of its own (below).
+**Protocol** field; **New method…** (in the selectors' menu, a button of their tool bar until slice
+WS-E10.1) opens a template for the selected class, side and protocol; **Remove method…** removes the
+selected method after a confirmation; **Export as Tonel** in the packages' and the classes' menus
+shows the Tonel text in a read-only pane with a Copy button. **Save** compiles through `code.save`
+and installs through the §28.3 path; a compile error is marked under the editor at its line and
+column, the stale check refuses a save of a method that changed since it was loaded (the marker says
+to Revert or save again with the answered epoch), a protected selector of a value class is refused,
+and the compiler's boundary-capture warnings are listed as the workspace lists them. Under `manytalk
+serve --sources-dir` (since WS-E8.4) the status line of a save or a removal also names the Tonel
+files it rewrote ("Saved Foo >> bar (epoch 12) — wrote My-Package/Foo.class.st"), and a file that
+could not be written is listed among the warnings while the image keeps the change ("Writing the
+sources: `--sources-dir`", below). The lists refresh on `code.changed` events, so another tab's save
+shows here, and a method shown while it changes elsewhere is reloaded or, with unsaved edits, marked
+"changed elsewhere". Ctrl/Cmd-I in the editor evaluates the selection and opens the result in the
+Inspector, as the workspace's Inspect it does. The class side's `initializeDeclaredBindings` that a
+header's `local`, `dynamic` and `once` declarations generate (ADR-021 F.1) is shown **derived**:
+read-only, without Save, Revert or Remove method…, a note saying to edit the header instead
+(`code.source` answers `generated`). The inspector, slice E8.3, has a view of its own (below).
 
 Since slice WS-E8.2 (ADR-021 D.1, D.2, C.3–C.6; §28.6) the browser edits **classes and packages**.
 Selecting a class without a selector shows its **class pane**: the Tonel header (`code.class`'s
@@ -207,18 +207,19 @@ keeping it), or, when no new version is possible, says why: a class with subclas
 new class and remove the old —, `Object` as the superclass, a privileged `#domain`, an unknown
 package, anything beyond the comment and the category of a class of `Kernel-*`, `System` or
 `SUnit`), with the reason. A header that does not read is marked under the pane at its line and
-column, as a method's compile error is. **New class…** in the classes' tool bar opens the class pane
+column, as a method's compile error is. **New class…** in the classes' menu opens the class pane
 on a header template for the selected package (an identity class `MyClass` under `IdentityObject`,
 the package as its category, and a comment to replace); Save defines it (`code.defineClass`) and
-selects it. **New package…** in the packages' tool bar opens a small pane — the name, the packages
+selects it. **New package…** in the packages' menu opens a small pane — the name, the packages
 it requires (prefilled with `Kernel-Objects`, the package of the two roots `IdentityObject` and
 `ValueObject`; any packages the image's registry holds, separated by spaces or commas), the
 comment —, and
-**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Remove…** in
-the packages' and in the classes' tool bars removes the selected package or class after a
-confirmation (`code.removePackage`, `code.removeClass`): a package with classes is refused until
-they are removed, a kernel class and a class with subclasses are refused. **Export as Tonel** stays
-in both tool bars. A **retired** class — a version a new version replaced, or a removed class: its
+**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Remove
+package…** and **Remove class…** in the packages' and the classes' menus (**Remove…** in their tool
+bars until slice WS-E10.1) remove the selected package or class after a confirmation
+(`code.removePackage`, `code.removeClass`): a package with classes is refused until they are
+removed, a kernel class and a class with subclasses are refused. **Export as Tonel** is in both
+menus. A **retired** class — a version a new version replaced, or a removed class: its
 name no longer finds it (ADR-021 C.5, §28.6.6) — stays listed beside the class bound to its name,
 marked *retired* with its version (`v1 retired`, in italics; a later version shows `v2`), and opens
 read-only: its header and comment with a sentence saying what retired means, its protocols and
@@ -231,7 +232,8 @@ they changed themselves.
 Since slice WS-E9.1 (ADR-022 J row 7) a method has a **menu**: **Method ▾** in the selectors' tool
 bar — or a selector's context menu, the right button on it, Shift+F10 or the context-menu key on the
 list — offers **Implementors** and **Senders** of the selected method's selector, for a retired
-version's method and a derived one too (the menu reads, it changes nothing). The menu is the
+version's method and a derived one too (they read, they change nothing), and since slice WS-E10.1
+**New method…** and **Remove method…** after them (below). The menu is the
 WAI-ARIA menu button: Enter, Space or Down on the button opens it with the focus on its first entry,
 Up and Down move, Enter chooses, Escape closes it and gives the focus back, a click elsewhere closes
 it. An entry opens a **list above the source pane**: its heading names what it lists and how many
@@ -245,6 +247,74 @@ method marked. The list is asked for again after every method or class change, t
 another's, so that it stays the image's answer; Implementors lists the classes bound to their names
 that define the selector themselves (a retired version implements nothing), Senders the methods
 whose literal frame or one of their blocks' holds it.
+
+Since slice WS-E10.1 (ADR-021 D) **every list has a menu**, the method menu's kind: its **▾**
+button in the column's head — **Package ▾**, **Class ▾**, **Protocol ▾**, **Method ▾** — or the
+list's context menu, the right button on an item (which selects it first; a greyed superclass is
+not selected), Shift+F10 or the context-menu key on the list (at the selected item). Each is the
+WAI-ARIA menu button: Enter, Space or Down on the button opens it on its first entry, Up on its
+last, Up and Down move, a letter moves to the next entry it begins, Enter or Space chooses, Escape
+closes it and gives the focus back, a click elsewhere closes it, and one menu is open at a time. An
+entry that does not apply to the selection is shown **disabled** — reachable by the keys, never
+chosen —: what reads a class or a method (Export as Tonel, Class references, Implementors, Senders)
+wants a class bound to its name or a selector, the reading entries of a selector serving a retired
+version's or a derived method too; what changes a class (New and Remove protocol, New method,
+Remove class) a class bound to its name, never a retired version; what changes a package (Remove
+package, New class) a package of the registry, never `(unpackaged)`; Remove method… is off for a
+derived or retired method. The tool bars' buttons moved into the menus, none lost: **Package ▾**
+holds Find class…, New package…, Remove package… (the packages' Remove… before) and Export as
+Tonel; **Class ▾** Class references, New class…, Remove class… (the classes' Remove…) and Export as
+Tonel; **Protocol ▾** New protocol… and Remove protocol…; **Method ▾** Implementors, Senders, New
+method… and Remove method…. None of the buttons had a keyboard shortcut; the editors' own bars —
+the method's Save and Revert, the class pane's Save, Revert and Create new version, the package
+pane's Define and Cancel, the export's Copy and Close — stay with their panes, and what changes the
+view stays in the column's head: the protocols' **Instance**/**Class** switch and the classes'
+**Flat**/**Hierarchy** switch.
+
+**Find class…** opens a dialog in the page — a modal `<dialog>`, never a browser prompt —, whose
+field matches class names as one types (`code.findClass`, asked once typing pauses for 120 ms),
+case-insensitively: exactly, as a prefix, by its **capitals** — each part of the pattern that
+begins at an uppercase letter begins one of the name's humps, in order, those between skipped: `OC`
+and `OrdCol` find `OrderedCollection`, as Pharo and VisualWorks find a class — or as a substring,
+in that order and then by name, at most 50 with how many there are. Each class is listed with its
+package; Up and Down choose, Enter or **Browse** (or a click) selects its package and then the
+class, keeping the side, the focus on the classes list; Escape, **Cancel** or a click outside
+closes it. A retired version is not found: Find class finds the class a name is bound to.
+
+**Class references** lists, in the list above the source pane where Implementors and Senders are
+listed (*References to Foo · 3 methods*), the methods that refer to the selected class: those whose
+literal frame, or one of their blocks', holds the class's global binding (`code.references`) — on
+the class side too, the references being the class's —; a line browses its method, More pages, the
+list is asked for again after every change, as the method menu's lists are.
+
+The classes' **Hierarchy** shows the package's classes indented under their superclasses; a
+superclass of another package is shown **greyed**, with its package, where it places its
+subclasses, and is **not selectable** (a click, the keys and the context menu pass it over: browse
+it in its own package, through Find class…), so that the list stays the package's classes.
+A class without a superclass comes first; a retired version is listed under its superclass and takes
+no subclass, the classes naming their superclass by name, which finds the class bound to it.
+`code.classes` answers each class's `superclassPackage` for it (additively: an older page ignores
+it). The choice is kept in the tab's `sessionStorage` with the selection, so a reload shows the
+same view.
+
+**New protocol…** asks, in the same kind of dialog, for a protocol's name and adds it, **empty**, to
+the selected class and side, selected (an existing name is selected instead). A protocol exists
+through its methods' categories (ADR-005), and Tonel stores no empty protocol, so an empty protocol
+lives in the tab's session state — its `sessionStorage` (`manytalk.browser.protocols`), listed in
+italics with 0 methods — until a method is saved into it: New method… takes the selected protocol
+as its template's, and once the save files the method under it the protocol is the image's and the
+tab keeps it no more. The dialog's hint says so. **Remove protocol…** removes an empty protocol at
+once, without asking; a protocol with methods after a confirmation that names how many (*Remove the
+protocol accessing of Foo and its 3 methods from the image?*), its methods removed with it, as
+VisualWorks and Pharo do: `code.removeProtocol` removes each through `code.removeMethod`'s path —
+one `PackageManager apply:` of a `MethodRemoval` each, its change record (`#methodRemoved`) and,
+under `serve --sources-dir`, the class's Tonel file rewritten —, after every check: a retired
+version, a protocol holding the class side's generated `initializeDeclaredBindings` (the header
+derives it; `code.removeMethod` refuses it) and a protocol whose methods are no longer those the
+confirmation counted (another tab changed it: *stale*, asked again) are refused before the first
+removal, so the refusal reaches the status line with every method in place, never a half-removed
+protocol. Method removal itself is not refused for a class of the kernel's packages, so neither is
+a protocol's.
 
 The class pane's header and comment share its height through a **divider** (slice WS-K9): the
 *Comment* row between them is a separator, the WAI-ARIA window splitter, which the pointer drags —
@@ -1127,7 +1197,10 @@ superclass, kind, category, retired, version }]` sorted by name, `kind` being `i
 concrete value class) or `abstract` (a value class without a descriptor), `retired` whether the
 class's name is no longer bound to it (ADR-021 C.5's rule: a version a new one replaced, a removed
 class, a class declared at run time and never bound) and `version` its number among the versions of
-its name (`PackageManager versionOf:`; 1 for a class the image was built with or first defined); a
+its name (`PackageManager versionOf:`; 1 for a class the image was built with or first defined) —
+since slice WS-E10.1 also `superclassPackage`, the package the browser lists the superclass under
+(`null` without one), which the classes' hierarchy shows for a superclass of another package; an
+older page ignores it —; a
 retired class also answers `identityHash`, by which `code.class`, `code.protocols` and `code.source`
 reach it (an optional `identityHash` argument of each); under one name the class bound to it comes
 first, then its retired versions, the latest first; `[]` for a package the registry holds without a
@@ -1215,6 +1288,70 @@ protocol of the method (`as yet unclassified` for none), read through the logica
 other `code.*` operations read (§28.1), `null` for a method that went since the manager answered.
 `badRequest` for a missing or empty selector or a mistyped `from` or `limit`; `refused { reason,
 properties }` when the manager cannot be asked (inside a transaction, `TransactionEffectError`).
+
+The pane menus' operations (since slice WS-E10.1):
+
+```json
+{ "id": 21, "op": "code.findClass", "args": { "pattern": "OC", "limit": 3 } }
+{ "id": 21, "result": { "pattern": "OC", "total": 40, "limit": 3, "classes": [
+    { "name": "OrderedCollection", "package": "Kernel-Collections", "match": "capitals" },
+    { "name": "OrderedCollectionIterableTest", "package": "Kernel-Tests", "match": "capitals" },
+    { "name": "OrderedCollectionTest", "package": "Kernel-Tests", "match": "capitals" } ] } }
+
+{ "id": 22, "op": "code.references", "args": { "name": "Fraction", "limit": 2 } }
+{ "id": 22, "result": { "name": "Fraction", "total": 13, "from": 1, "limit": 2,
+                        "methods": [ { "class": "Fraction", "side": "instance", "selector": "*",
+                                       "package": "Kernel-Numbers", "protocol": "arithmetic" },
+                                     { "class": "Fraction", "side": "instance", "selector": "+",
+                                       "package": "Kernel-Numbers", "protocol": "arithmetic" } ] } }
+
+{ "id": 23, "op": "code.removeProtocol", "args": { "class": "Shape", "side": "instance",
+  "protocol": "geometry", "selectors": [ "area", "perimeter" ] } }
+{ "id": 23, "result": { "protocol": "geometry", "removed": [ "area", "perimeter" ],
+  "epoch": 1250 } }
+
+{ "id": 24, "op": "code.removeProtocol", "args": { "class": "ClassSideFormsFixture",
+  "side": "class", "protocol": "class initialization" } }
+{ "id": 24, "error": { "tag": "refused", "reason": null,
+  "properties": [ "initializeDeclaredBindings" ],
+  "text": "the protocol class initialization holds initializeDeclaredBindings, …" } }
+```
+
+Shapes: `code.findClass { pattern, limit? }` answers the classes bound to their names whose name
+matches the pattern, its spaces trimmed, case-insensitively — `match` is `exact`, `prefix`,
+`capitals` (each part of the pattern that begins at an uppercase letter begins one of the name's
+humps — its first character or an uppercase letter —, in order, those between skipped; a capitals
+match from the name's first hump sorts before one further on) or `substring` —, in that order and
+then by name, as `{ pattern, total, limit, classes: [{ name, package, match }] }`: `total` how many
+match, `classes` at most `limit` of them (50 when absent, 1 to 1000), each with the package the
+browser lists it under. A retired version is never found, an empty pattern finds nothing;
+`badRequest` for a missing pattern or a mistyped limit. The names are read in place, character by
+character, about 55 ms a query over the image's 585 classes in a release build.
+`code.references { name, from?, limit? }` answers the methods of the classes bound to their names
+whose literal frame, or the literal frame of one of their blocks, holds the global binding of the
+class bound to `name` (`Smalltalk bindingAt:`, the object a compiled method's frame holds for a
+global, compared by identity; ADR-021 B.2, C.3), as `code.senders` finds a selector's Symbol, but
+by a walk of the session's own bracketed by the code-modification epoch and repeated when a
+modification came between: `{ name, total, from, limit, methods }`, sorted, paged and rendered as
+`code.senders`' are. The binding is the class's whichever side the browser shows; a name used as a
+Symbol (`#Foo`, `Smalltalk at: #Foo`) is no reference. `notFound` for a name no class is bound to (a
+retired version: its name finds another class or none), `badRequest` for a missing or empty name or
+a mistyped `from` or `limit`. `code.removeProtocol { class, side, protocol, selectors? }` removes
+every method of the side filed under the protocol (`Behavior >> selectorsInProtocol:`; `as yet
+unclassified` the methods without a category), in selector order, each one `PackageManager apply:`
+of a `MethodRemoval` as `code.removeMethod` applies it — its `#methodRemoved` change record and
+`code.changed` event, and under `serve --sources-dir` the class's files rewritten, the reply's
+`written` naming each file once and `warnings` the files not written — and answers `{ protocol,
+removed, epoch }`, the last removal's epoch. Every check comes before the first removal, so that a
+refused protocol keeps all its methods: `refused { reason, properties }` for a retired version
+(`retired`), for a protocol holding the class side's generated `initializeDeclaredBindings`
+(`initializeDeclaredBindings`) and inside a transaction (`TransactionEffectError`); `stale {
+selectors }` when `selectors` — the methods the page counted for its confirmation — are not the
+protocol's methods now, `selectors` then answering them. A protocol without a method exists only in
+a browser tab, so `notFound` answers one. The removals are a turn of the manager each: a method
+another writer removed meanwhile is passed over, and a removal refused once others were applied
+stops the walk with `refused`, its `removed` naming the methods removed and its text those kept.
+`code.classes`' entries gain `superclassPackage` (above).
 
 Under `manytalk serve --sources-dir <dir>` (slice WS-E8.4), the second reply a write the host
 refused:
@@ -2009,6 +2146,7 @@ python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=…' 
 python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=…' build/regions.png
 python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=…' build/edit.png
 python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=…' build/inspect.png
+python3 tools/browser_check.py --menus 'http://127.0.0.1:8788/?token=…' build/menus.png
 python3 tools/browser_check.py --reload 'http://127.0.0.1:8788/?token=…' build/reload.png
 python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=…' build/busy.png
 python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=…' build/cancel-evaluation.png
@@ -2160,15 +2298,17 @@ the window's bottom, and every text area's grip as the style sheet means it, the
 comment the only one with a grip —, the second tab's protocols and selectors gaining it, a change
 saved from the second tab reloaded and marked "changed elsewhere" in the first; the method menu
 (since slice WS-E9.1, `edit.references`): a method sending the saved method's selector from a block
-and a class-side method of it saved, a click on **Method ▾** showing the menu with its two entries
-and the focus on the first, Implementors listing the instance side and the class side and a click on
-the class side's line browsing it, Down on the button, Down and Enter choosing Senders, which lists
-the sending method found through its block's literals, Enter in the list browsing it, then a right
-click on `PackageManager >> printOn:` opening the menu as the selector's context menu, Implementors
-answering a page of 100 with More, More the rest, a line of another package browsed there
-(`build/edit-references.png`) and Close; Remove method… taking the saved method from both tabs; the
-second tab opens `ClassSideFormsFixture class >> initializeDeclaredBindings`, shown derived and
-read-only, the method menu offered for it too; an instance of the class kept by the
+and a class-side method of it saved, a click on **Method ▾** showing the menu with its entries
+(Implementors and Senders, and since slice WS-E10.1 New method… and Remove method…, which the leg
+chooses there as it chooses New package…, New class…, Export as Tonel and the removals in the other
+menus) and the focus on the first, Implementors listing the instance side and the class side and a
+click on the class side's line browsing it, Down on the button, Down and Enter choosing Senders,
+which lists the sending method found through its block's literals, Enter in the list browsing it,
+then a right click on `PackageManager >> printOn:` opening the menu as the selector's context menu,
+Implementors answering a page of 100 with More, More the rest, a line of another package browsed
+there (`build/edit-references.png`) and Close; Remove method… taking the saved method from both
+tabs; the second tab opens `ClassSideFormsFixture class >> initializeDeclaredBindings`, shown
+derived and read-only, the method menu offered for it too; an instance of the class kept by the
 workspace's Inspect it; the class pane shown again with the divider's split kept (`edit.panes`
 summarises the panes); the class pane's header gains the field `y` and Save classifies it —
 descriptor-changing (`fields`), never applied, Create new version offered
@@ -2179,8 +2319,8 @@ every kind through its own `renderClassification`, compared with the check's mir
 (`build/edit-version.png`); the retired version opens read-only; `inspect.object` shows the two
 descriptor versions — the old instance retired with the field `x`, a new one with `x` and `y`, their
 nominal domains apart; Export as Tonel of the class and of the package (one file, the bound
-version's; `build/edit-export.png`); Remove… the class, both versions then listed retired, and
-Remove… the package, gone from both tabs. `edit.ok` summarises and `edit.complete` is true (D.9's
+version's; `build/edit-export.png`); Remove class…, both versions then listed retired, and Remove
+package…, the package gone from both tabs. `edit.ok` summarises and `edit.complete` is true (D.9's
 leg whole); a console problem fails it. An instance and the retired classes stay: a throw-away
 server. A doit that holds something open in a served image waits on the monotonic clock with yields
 (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`): written while a sleep in
@@ -2189,6 +2329,35 @@ a served image could last until the server stopped, it works on either clock, an
 cannot see a page that connects but renders nothing: the transcript component once shadowed the
 DOM's `append` with its own text method, so its output element was never attached, and only this
 check caught it.
+
+The menus check (`--menus`, slice WS-E10.1) uses one tab and a package of its own with three
+classes — a shape and a class beside it under `IdentityObject`, a circle under the shape — and three
+methods, two of the circle's in the protocol `geometry`, one naming the shape from its frame, and
+one of the class beside naming it from a block. Each list's ▾ button, a real click, shows its menu
+(role `menu`, the button's `aria-haspopup` and `aria-expanded`) with its entries in order, each
+enabled exactly as the check's mirror of the page's `menuEnabled` says for the selection, the focus
+on the first; a disabled entry clicked leaves the menu open and the selection as it was; Escape
+closes it, the focus back on the button. Down on **Protocol ▾** opens it on its first entry, Up on
+**Class ▾** on its last, a letter moves to the entry it begins, a click outside closes it,
+Shift+F10 on the classes list opens **Class ▾** at the selected class and Escape gives the focus
+back to the list, and the right button on a protocol selects it and opens its menu there. **Find
+class…**, on the class side: the dialog in the page (`window.prompt` watched and never called), `OC`
+typed listing `OrderedCollection` of `Kernel-Collections` (`build/menus-find.png`), Down to it and
+Enter browsing it in its package with the side kept and the focus on the classes list, a lowercase
+part of the circle's name finding it first. **Hierarchy**: the rows the check's mirror of
+`classTree` gives for `code.classes`' answer — `IdentityObject` greyed with its package and not
+selectable, the shape and the class beside under it, the circle under the shape — with the class
+menu open over them (`build/menus-hierarchy.png`), and a reload keeping the view and the selection.
+**Class references** of the shape: the class beside's `shapes` and the circle's `area`
+(`build/menus-references.png`), the same on the class side, a line browsing its method. **New
+protocol…** on the class beside: the dialog's hint that Tonel stores no empty protocol, `drafts`
+listed empty, selected and kept in `sessionStorage` (`build/menus-protocol.png`), New method…'s
+template taking it and its Save making it the image's, no longer kept; an empty `scratch` added
+with **Add** and removed by **Remove protocol…** at once, without a confirmation. **Remove
+protocol…** of the circle's `geometry`: the confirmation naming its 2 methods, both gone; of
+`ClassSideFormsFixture class`'s `class initialization`: refused before any removal, the refusal in
+the status line and every method kept. `menus.ok` summarises; a console problem fails it; what the
+leg made is removed again.
 
 Durable sessions (since slice WS-E9.0, the administrator's decision D42) have four legs, each with a
 throw-away server of its own in the release gate; none of them reads or prints a session id

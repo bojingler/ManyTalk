@@ -608,6 +608,7 @@ class MtBrowser extends HTMLElement {
   #dialogActive = -1;
   #dialogGeneration = 0;
   #dialogTimer = null;
+  #dialogSearch = null;
   #referencesPane = null;
   #referencesHeading = null;
   #referencesNote = null;
@@ -751,6 +752,7 @@ class MtBrowser extends HTMLElement {
   async selectPackage(name, restore = null) {
     this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
     this.#classInfo = null;
+    this.#protocolEntries = [];
     this.#markSelected('packages', name);
     this.#fillList('classes', [], null);
     this.#fillList('protocols', [], null);
@@ -782,6 +784,7 @@ class MtBrowser extends HTMLElement {
   /** Selects a class — the one bound to the name, or the retired version `classHash` names — and shows it with the protocols of the side. */
   async selectClass(name, restore = null, classHash = null) {
     this.#selection = { ...this.#selection, klass: name, protocol: null, selector: null, classHash };
+    this.#protocolEntries = [];
     this.#markSelected('classes', classKey(name, classHash));
     this.#fillList('protocols', [], null);
     this.#fillList('selectors', [], null);
@@ -818,6 +821,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     this.#selection = { ...this.#selection, side, protocol: null, selector: null };
+    this.#protocolEntries = [];
     for (const button of this.#sideButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.side === side));
     }
@@ -2814,6 +2818,7 @@ class MtBrowser extends HTMLElement {
       this.#dialogGeneration += 1;
       clearTimeout(this.#dialogTimer);
       this.#dialogTimer = null;
+      this.#dialogSearch = null;
       this.#dialogMode = null;
     });
     // a click on the backdrop — outside the dialog's box — closes it
@@ -2882,7 +2887,7 @@ class MtBrowser extends HTMLElement {
     clearTimeout(this.#dialogTimer);
     this.#dialogTimer = setTimeout(() => {
       this.#dialogTimer = null;
-      this.#searchClasses();
+      this.#dialogSearch = this.#searchClasses();
     }, FIND_DELAY_MS);
   }
 
@@ -2975,9 +2980,12 @@ class MtBrowser extends HTMLElement {
     if (this.#dialogTimer !== null) {
       clearTimeout(this.#dialogTimer);
       this.#dialogTimer = null;
-      await this.#searchClasses();
+      this.#dialogSearch = this.#searchClasses();
     }
-    if (this.#dialogActive >= 0) {
+    if (this.#dialogSearch !== null) {
+      await this.#dialogSearch;
+    }
+    if (this.#dialogMode === 'find' && this.#dialogActive >= 0) {
       this.#chooseDialogRow(this.#dialogActive);
     }
   }
