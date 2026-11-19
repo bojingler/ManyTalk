@@ -407,6 +407,18 @@ and `budget` is retired: its row, the word in `--gc-compact` and `MANYTALK_GC_CO
 measuring builds `compact-budget`. Before, `auto`'s bound was the copying bound while the heap
 copied and C′ from a switch until a return (B.2).
 
+*Amended 2026-11-19 (the administrator's choice of the System reporter's collector knobs; slice
+WS-E10.2):* the setting is no longer fixed for the session. `RuntimeDiagnostics compactionSetting:`
+(the web tools' *Tunables* row, `system.set`) changes it while the session runs. The world is
+stopped for the change, so the next collection reads it from its start, never a pause that has
+begun. `auto` and `always` are taken both ways. `never` is taken only where the copy fits: refused
+while `auto` has switched, with the ceiling below twice the live words (C.3's rule at the live
+words of now), with the threshold past the copying bound, and where B.2's test fails at the
+threshold the next collection falls at. The switch stays consistent: entering `always` clears it;
+entering `auto` sets it where the threshold or the carved words lie past the copying bound, counted
+as a load's switch, so that the heap leaves it only by B.2's return, in a pause (the notes of slice
+WS-E10.2).
+
 **B.2 `auto`: compaction where the copy cannot run** (the review's M1; the integrator's ruling).
 
 - *The test, at each full collection's start.* Before anything moves, the leader decides, in the
@@ -2425,3 +2437,45 @@ setting, as the layout oracle's tests on `never` heaps need. One line of `gc.rs`
 
 **Not in the CHANGELOG**: the test builds are not shipped, and the shipped binary's behaviour is
 unchanged.
+
+## Implementation notes of slice WS-E10.2 (ADR-034 B.1; 2026-11-19)
+
+**What was built.** The setting in force lives in the boxed `RuleCell` beside the copy threads
+(ADR-032's notes of this slice) and starts as `HeapConfig::compaction`. Every collection reads it
+through `SharedHeap::compaction`: `compacts`, B.2's test (`tests_the_copy`), `method_for`, the rule
+step's bound and pages and the copying bound (`HeapConfig::copying_bound_words_under`).
+`WorldStop::set_compaction` changes it under a quiescence round of the collections' own handshake,
+so a collection reads one setting from its start to its end. The load keeps the start's setting.
+
+**`never`'s test.** It is refused, with the reason named:
+- while `auto` has switched;
+- with the ceiling below twice the live words (C.3);
+- with the logical threshold past `auto`'s copying bound;
+- where B.2's formula, `copy_fits` shared as `fits_under`, fails with the carved words at the
+  threshold's index: the touched and planned marks of both semispaces, the copy's tails and the
+  side tables, without folding the work between rounds, which may run meanwhile.
+
+A fixed heap and a heap without a ceiling take `never` at once: their bound is the copy's already.
+
+**The switch, consistent.**
+- Entering `always` clears `switched`: under `always` it is never read, its pages a compacting
+  heap's from the start.
+- Entering `auto` sets it where the threshold or the carved words lie past the copying bound, as
+  the load does, counted in `switches` as a load's switch.
+- A switched heap leaves the switch only by B.2's return, inside a pause, where the pages above the
+  threshold are given back.
+- Entering `never` needs an unswitched heap.
+
+So no switch ends outside a pause, and a heap under `auto` whose threshold lies past the copying
+bound is always switched. Pages left as a setting's pages, such as the side tables after `always`
+or the idle semispace given back, are put right by the next pause's rule step: C.5's give-backs
+after a collection that leaves the heap copying, and the idle semispace's give-back in a compacting
+heap's pause.
+
+**Readings and tests.** `RuntimeDiagnostics compactions` reports the setting in force; `heap`
+reports `switched`. `mt-heap`'s `settings_tests.rs` covers `always` and `auto` both ways, each the
+next collection's, and a requested compaction copying under `never`. It covers `never` refused while
+switched, past the copying bound after `always` cleared the switch, and by C.3 under `always` with a
+live set past half the ceiling. It also covers `auto` switching such a heap again, with the switch
+counted.
+
