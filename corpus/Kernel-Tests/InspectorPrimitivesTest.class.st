@@ -285,7 +285,7 @@ InspectorPrimitivesTest >> testTheCollectorSettingsChangeAtRunTimeAndRefuseBefor
 	requested collection compacts; the setting is set back. Anything but an Integer from 1 to 4096,
 	or one of the three Symbols, is InvalidArgument, before any change. A session started under
 	never, or in the oracle's builds, leaves the setting or the count unchanged."
-	| start inForce setting count |
+	| start inForce setting |
 	self should: [ RuntimeDiagnostics copyThreads: 0 ] raise: InvalidArgument.
 	self should: [ RuntimeDiagnostics copyThreads: 'two' ] raise: InvalidArgument.
 	self should: [ RuntimeDiagnostics compactionSetting: #sometimes ] raise: InvalidArgument.
@@ -308,7 +308,8 @@ InspectorPrimitivesTest >> testTheCollectorSettingsChangeAtRunTimeAndRefuseBefor
 				self assert: (RuntimeDiagnostics copyThreads at: 2) equals: (RuntimeDiagnostics heap at: 9) ] ].
 	setting := RuntimeDiagnostics compactions at: 8.
 	setting = #never ifFalse: [
-		[	self assert: setting equals: (RuntimeDiagnostics compactionSetting: #always).
+		[	| count |
+			self assert: setting equals: (RuntimeDiagnostics compactionSetting: #always).
 			self assert: #always equals: (RuntimeDiagnostics compactions at: 8).
 			count := RuntimeDiagnostics compactions at: 1.
 			RuntimeDiagnostics collectGarbage.

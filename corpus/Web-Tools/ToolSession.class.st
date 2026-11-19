@@ -2653,10 +2653,11 @@ ToolSession >> collectGarbage: args id: id [
 { #category : #'operations - system' }
 ToolSession >> setSystem: args id: id [
 	"system.set { name, value } (slice WS-E10.2; ADR-032 B, D.4 and ADR-034 B.1 as amended; section 31): change one of the collector's settings at run time and answer { name, value, previous } — the setting in force afterwards and the one it replaced —, from the next collection on (RuntimeDiagnostics copyThreads: and compactionSetting:, each inside a world stop). copyThreads takes an Integer from 1 to copyThreadsMaximum, --gc-threads' meaning (V0's rule off; the start's count brings the start's V0 back); compaction one of compactionSettings. Refusals, before any change: badRequest for another name or a value of the wrong type or range; refused { reason: InvalidArgument, text } when the runtime refuses — the copy threads under the reference executor with a Level 0 form, never while auto has switched, with the ceiling below twice the live words, with the threshold past the copying bound or where B.2's test fails at the threshold —, its text naming why."
-	| name value answer |
+	| name value |
 	name := args at: 'name' ifAbsent: [ nil ].
 	value := args at: 'value' ifAbsent: [ nil ].
 	name = 'copyThreads' ifTrue: [
+		| answer |
 		(value isInteger and: [ value between: 1 and: self class copyThreadsMaximum ]) ifFalse: [
 			^ self replyError: id tag: 'badRequest' text: 'copyThreads takes an Integer from 1 to ', self class copyThreadsMaximum printString ].
 		answer := [ RuntimeDiagnostics copyThreads: value ] on: InvalidArgument do: [ :e | e return: e ].
@@ -2667,6 +2668,7 @@ ToolSession >> setSystem: args id: id [
 			at: 'previous' put: answer;
 			yourself) ].
 	name = 'compaction' ifTrue: [
+		| answer |
 		(self class compactionSettings includes: value) ifFalse: [
 			^ self replyError: id tag: 'badRequest' text: 'compaction takes auto, always or never' ].
 		answer := [ RuntimeDiagnostics compactionSetting: value asSymbol ] on: InvalidArgument do: [ :e | e return: e ].

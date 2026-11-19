@@ -3204,7 +3204,7 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 { #category : #'tests - system' }
 ToolSessionTest >> testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAfter [
 	"system.collectGarbage (slice WS-E10.2; ADR-034 B.4): a requested collection answers the collections so far, one more than before, the pause it took in milliseconds and the heap's words before and after it; compacting true compacts under every setting but never, where it copies (compacted false); compacting that is not a Boolean is a badRequest, nothing collected."
-	| before reply after compacting |
+	| before reply after compacting refusal |
 	before := RuntimeDiagnostics collections at: 1.
 	reply := (self replyTo: '{"id": 1, "op": "system.collectGarbage", "args": {}}') at: 'result'.
 	self assert: #('after' 'before' 'collections' 'compacted' 'compacting' 'pauseMillis') equals: (self keysOf: reply).
@@ -3219,8 +3219,8 @@ ToolSessionTest >> testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAf
 	self assert: (compacting at: 'collections') > (reply at: 'collections').
 	self assert: (RuntimeDiagnostics compactions at: 8) ~= #never equals: (compacting at: 'compacted').
 	after := RuntimeDiagnostics collections at: 1.
-	reply := self replyTo: '{"id": 3, "op": "system.collectGarbage", "args": {"compacting": "yes"}}'.
-	self assert: 'badRequest' equals: ((reply at: 'error') at: 'tag').
+	refusal := self replyTo: '{"id": 3, "op": "system.collectGarbage", "args": {"compacting": "yes"}}'.
+	self assert: 'badRequest' equals: ((refusal at: 'error') at: 'tag').
 	self assert: after equals: (RuntimeDiagnostics collections at: 1)
 ]
 
@@ -3253,10 +3253,11 @@ ToolSessionTest >> testSetsTheCollectorSettingsAtRunTimeAndRefusesBeforeAnyChang
 						ensure: [ RuntimeDiagnostics copyThreads: start ] ] ].
 	setting := (RuntimeDiagnostics compactions at: 8) asString.
 	setting = 'never' ifFalse: [
-		[	reply := (self replyTo: '{"id": 8, "op": "system.set", "args": {"name": "compaction", "value": "always"}}') at: 'result'.
-			self assert: 'compaction' equals: (reply at: 'name').
-			self assert: 'always' equals: (reply at: 'value').
-			self assert: setting equals: (reply at: 'previous').
+		[	| answer |
+			answer := (self replyTo: '{"id": 8, "op": "system.set", "args": {"name": "compaction", "value": "always"}}') at: 'result'.
+			self assert: 'compaction' equals: (answer at: 'name').
+			self assert: 'always' equals: (answer at: 'value').
+			self assert: setting equals: (answer at: 'previous').
 			self assert: #always equals: (RuntimeDiagnostics compactions at: 8) ]
 				ensure: [ RuntimeDiagnostics compactionSetting: setting asSymbol ] ].
 	self assert: setting equals: (RuntimeDiagnostics compactions at: 8) asString
