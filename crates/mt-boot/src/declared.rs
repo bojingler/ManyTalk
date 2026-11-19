@@ -978,7 +978,7 @@ pub fn update_declared_bindings(
 /// WS-AP1) — as `classDefine` builds a run-time class's (ADR-021 C.8 (a′)): one `ProcessLocal`,
 /// `DynamicBinding` or `WriteOnce` per binding of its own class variables and of the class-side
 /// instance variables with a form along its chain, built from the rules its generated
-/// `initializeDeclaredBindings` holds (read back from the method's source, [`generated_rules`]:
+/// `initializeDeclaredBindings` holds (read back from the method's source, `generated_rules`:
 /// an image built without sources refuses), allocated into region 0 and stored into the
 /// class-variable binding or the class-side slot. The generated method never runs: in an
 /// ordinary process its allocations would be the process's, which ADR-011 E.3 refuses to store
