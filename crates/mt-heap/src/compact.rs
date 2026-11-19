@@ -63,8 +63,12 @@
 //! and grow with them. A refusal leaves the compaction impossible: the collection copies within
 //! its reservation, the round at the copying bound (C.4; slice WS-RC2,
 //! `SharedHeap::side_tables_refused`). Since slice WS-RC2 they are held while the heap compacts
-//! alone, and freed on `auto`'s return, after a requested compaction and after any collection that
-//! leaves the heap at the copying bound.
+//! alone, and given back on `auto`'s return, after a requested compaction and after any collection
+//! that leaves the heap at the copying bound: since slice WS-RC2c, off Windows, by giving the pages
+//! of their share in use back and keeping the tables, the next compaction taking back what it
+//! uses (C.5; `SideTables`' documentation says what each table holds between compactions and why
+//! a page given back may hold its words' values or zero); on Windows by freeing them, as WS-RC2
+//! did everywhere (`SharedHeap::give_back_side_tables`).
 //!
 //! **A departure, said here** (A.6's last row): the bitmap and the first-object records are
 //! cleared by the job's threads at the compaction's end, inside its pause, not between rounds by
@@ -148,6 +152,17 @@ const RESCAN_WORDS: usize = 128 << 10;
 
 /// A region record's first object when no marked object starts in it.
 const NO_FIRST: u16 = u16::MAX;
+
+/// The test builds' poison of the side tables' words a compaction writes before it reads them
+/// (`Job::clear`; ADR-034 C.5, slice WS-RC2c): a block offset or first object past every region's
+/// words and not [`NO_FIRST`], waits never reached and ranges past every list, a destination past
+/// every semispace.
+#[cfg(any(test, feature = "heap-verify"))]
+const POISON_16: u16 = 0x7E7E;
+#[cfg(any(test, feature = "heap-verify"))]
+const POISON_32: u32 = 0x7E7E_7E7E;
+#[cfg(any(test, feature = "heap-verify"))]
+const POISON_WORD: usize = 0x7E7E_7E7E_7E7E;
 
 /// A phase word's busy count, its low 16 bits (ADR-032 A.3, `gc_par`'s).
 const BUSY_MASK: u64 = 0xFFFF;
@@ -352,6 +367,8 @@ pub(crate) enum Defect {
     EphemeronNotReleased,
     /// The bitmap is not cleared after the compaction.
     BitmapNotCleared,
+    /// The regions' first-object records are not cleared after the compaction (slice WS-RC2c).
+    StartNotCleared,
     /// A phase that overflowed is not followed by a rescan.
     RescanSkipped,
     /// The `IdTable`'s rekeying drops its first entry.
@@ -394,23 +411,16 @@ fn view(space: &Space) -> View<'_> {
     }
 }
 
-/// Values of which every bit zero is a valid one: the side tables' elements, allocated zeroed.
-///
-/// # Safety
-///
-/// An implementor is valid when all its bytes are zero.
-unsafe trait Zeroed {}
-// SAFETY: an atomic integer's zero is a valid value.
-unsafe impl Zeroed for AtomicU64 {}
-// SAFETY: as above.
-unsafe impl Zeroed for AtomicU16 {}
-// SAFETY: a region record holds atomic integers alone.
-unsafe impl Zeroed for Region {}
+// SAFETY: a region record holds naturally aligned atomic integers alone (`repr(C)`, its padding
+// no value), each valid at zero: zeroed it is valid, and a page given back leaves each of its
+// atomics its value or zero (`mt_platform::Atomics`; ADR-034 C.5, slice WS-RC2c).
+unsafe impl mt_platform::Atomics for Region {}
 
 /// `n` zeroed elements, or `None` when the system refuses them (ADR-032 E.9's form, as
 /// `space::try_zeroed_words`): the allocator's zeroed path, which the operating system backs as
-/// the pages are touched off Windows.
-fn try_zeroed<T: Zeroed>(n: usize) -> Option<Box<[T]>> {
+/// the pages are touched off Windows. The elements are atomics alone (`mt_platform::Atomics`), so
+/// all bytes zero is a valid value of each.
+fn try_zeroed<T: mt_platform::Atomics>(n: usize) -> Option<Box<[T]>> {
     if n == 0 {
         return Some(Vec::new().into_boxed_slice());
     }
@@ -421,7 +431,7 @@ fn try_zeroed<T: Zeroed>(n: usize) -> Option<Box<[T]>> {
         return None;
     }
     // SAFETY: `raw` is a fresh allocation of the global allocator for `Layout::array` of `n`
-    // elements, zeroed — a valid value of every `Zeroed` type —, and the box takes it once with
+    // elements, zeroed — a valid value of every `Atomics` type —, and the box takes it once with
     // that length, so that its drop frees it with the same layout.
     Some(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(raw, n)) })
 }
@@ -482,8 +492,31 @@ pub(crate) struct Region {
 
 /// The side tables of a compaction (A.3; see the module documentation): the bitmap of live words,
 /// the block offsets and the region records, beside the heap and kept from one compaction to the
-/// next, all zero between them but the block offsets and the records' sums, which every summary
-/// writes before it reads them.
+/// next.
+///
+/// **What they hold between compactions** (ADR-034 C.5; slice WS-RC2c), word by word:
+///
+/// - *the bitmap*: zero, every word a compaction set cleared at its end by its job (`Job::clear`,
+///   A.6's departure);
+/// - *the regions' first-object records* (`Region::start`): zero, cleared with the bitmap;
+/// - *the block offsets and the records' other fields* (the destination, the first object, the
+///   waits and the two ranges): the last compaction's values — a poison in the test builds,
+///   written at the clear —, which a compaction writes before it reads them, for every block and
+///   region up to its carved top: the count writes each region's live words, its blocks' offsets
+///   and its first object; the prefix sum its destination; the plan's two sweeps the waits and
+///   ranges of the regions that hold an object, the only ones read.
+///
+/// So the mark needs zero in the first two alone, and a give-back that leaves each word its value
+/// or zero — macOS's `MADV_FREE_REUSABLE`, Linux's zero (`mt_platform::give_back`) — leaves every
+/// table as a compaction may find it. The test builds check the first two at every compaction's
+/// start over the share it uses (`verify_zero`).
+///
+/// **Their pages** (C.5): made zeroed at the heap's first compaction and backed as touched, the
+/// share of the heap words in use (`used`) touched by the compactions and the work between rounds.
+/// Off Windows a give-back keeps the tables and gives the pages of that share back
+/// ([`give_back`](Self::give_back)); the next compaction, or the touch ahead, takes back what it
+/// uses first ([`take_up`](Self::take_up)) and pays its first touch once more. On Windows they are
+/// freed instead (`SharedHeap::give_back_side_tables`).
 pub(crate) struct SideTables {
     /// One bit per word of the covered words and one word more (A.2).
     bits: Box<[AtomicU64]>,
@@ -493,6 +526,34 @@ pub(crate) struct SideTables {
     regions: Box<[Region]>,
     /// The words the tables cover: a semispace's carved words up to it.
     words: usize,
+    /// The heap words whose share of the tables is in use: taken up by a compaction or the touch
+    /// ahead since the tables were made or last given back (C.5).
+    used: AtomicUsize,
+    /// The heap words below which the share was given back: the pages of the share of the words
+    /// from `used` up to it are given back and not yet taken back (none when it is not above
+    /// `used`).
+    given: AtomicUsize,
+}
+
+/// The elements of a table that hold the heap words `from..to`, `per` words an element (a block's
+/// or a region's).
+fn share<T>(table: &[T], per: usize, from: usize, to: usize) -> &[T] {
+    let end = to.div_ceil(per).min(table.len());
+    &table[(from / per).min(end)..end]
+}
+
+/// `part`, a part of `table`, widened to the whole granules (`mt_platform::GRANULE`) it lies on
+/// within `table`, so that a take-back reaches every page a given-back granule shares with it:
+/// a give-back advises only the granules wholly inside what it is handed (C.5).
+fn widened<'t, T>(table: &'t [T], part: &[T]) -> &'t [T] {
+    let size = size_of::<T>().max(1);
+    let base = table.as_ptr() as usize;
+    let start = part.as_ptr() as usize;
+    let low = start / mt_platform::GRANULE * mt_platform::GRANULE;
+    let high = (start + size_of_val(part)).next_multiple_of(mt_platform::GRANULE);
+    let to = (high - base).div_ceil(size).min(table.len());
+    let from = (low.saturating_sub(base) / size).min(to);
+    &table[from..to]
 }
 
 impl SideTables {
@@ -505,6 +566,8 @@ impl SideTables {
             offsets: try_zeroed(blocks)?,
             regions: try_zeroed(regions)?,
             words,
+            used: AtomicUsize::new(0),
+            given: AtomicUsize::new(0),
         })
     }
 
@@ -513,16 +576,105 @@ impl SideTables {
         self.words
     }
 
+    /// Takes the tables' share of the heap words below `to` into use (ADR-034 C.5; slice
+    /// WS-RC2c): the pages of it a give-back gave back are taken back first
+    /// (`mt_platform::take_back`: macOS counts them in the footprint again as they are touched;
+    /// nothing elsewhere), so that whoever touches them pays their first touch alone, and the
+    /// share in use rises to `to`. By a compaction's leader in its pause, before the mark (the
+    /// share of its carved words and the word at its top), and by the work between rounds before
+    /// its touch ahead: never while another thread uses the tables.
+    pub(crate) fn take_up(&self, to: usize) {
+        let to = to.min(self.words + 1);
+        let used = self.used.load(Ordering::Relaxed);
+        if to <= used {
+            return;
+        }
+        let given = self.given.load(Ordering::Relaxed).min(to);
+        if given > used {
+            let _ = mt_platform::take_back(widened(
+                &self.bits,
+                share(&self.bits, BLOCK_WORDS, used, given),
+            ));
+            let _ = mt_platform::take_back(widened(
+                &self.offsets,
+                share(&self.offsets, BLOCK_WORDS, used, given),
+            ));
+            let _ = mt_platform::take_back(widened(
+                &self.regions,
+                share(&self.regions, REGION_WORDS, used, given),
+            ));
+        }
+        self.used.store(to, Ordering::Relaxed);
+    }
+
+    /// Gives the pages of the tables' share in use back to the system and keeps the tables
+    /// (ADR-034 C.5, B.4; slice WS-RC2c): `mt_platform::give_back` over each table's share,
+    /// `madvise(MADV_FREE_REUSABLE)` on macOS and `MADV_DONTNEED` on Linux, the semispaces' own
+    /// path (ADR-032 E.3); nothing is given back where the system has no such function (D.8's
+    /// fallback). Answers the bytes given back. Valid because each word left its value or zero is
+    /// a word a compaction may find (the type's documentation); inside a pause, the work between
+    /// rounds cancelled and joined, the compaction's threads gone.
+    #[cfg(not(windows))]
+    pub(crate) fn give_back(&self) -> usize {
+        let used = self.used.swap(0, Ordering::Relaxed);
+        if used == 0 {
+            return 0;
+        }
+        let bytes = mt_platform::give_back(share(&self.bits, BLOCK_WORDS, 0, used)).unwrap_or(0)
+            + mt_platform::give_back(share(&self.offsets, BLOCK_WORDS, 0, used)).unwrap_or(0)
+            + mt_platform::give_back(share(&self.regions, REGION_WORDS, 0, used)).unwrap_or(0);
+        self.given.fetch_max(used, Ordering::Relaxed);
+        bytes
+    }
+
+    /// The share in use and the words below which it was given back (the tests).
+    #[cfg(test)]
+    pub(crate) fn marks(&self) -> (usize, usize) {
+        (
+            self.used.load(Ordering::Relaxed),
+            self.given.load(Ordering::Relaxed),
+        )
+    }
+
+    /// The test builds' check before a compaction's mark (ADR-034 C.5, E.4; slice WS-RC2c): the
+    /// share of the heap words up to `top` reads zero in the bitmap and in the regions'
+    /// first-object records, whatever left them — the last compaction's clear, a give-back that
+    /// keeps a word its value or zero, a take-back. A fault names the first word that does not.
+    #[cfg(any(test, feature = "heap-verify"))]
+    fn verify_zero(&self, top: usize) -> Result<(), String> {
+        for (b, word) in share(&self.bits, BLOCK_WORDS, 0, top + 1)
+            .iter()
+            .enumerate()
+        {
+            let v = word.load(Ordering::Relaxed);
+            if v != 0 {
+                return Err(format!("the bitmap's word {b} reads {v:#x}, not 0"));
+            }
+        }
+        for (r, region) in share(&self.regions, REGION_WORDS, 0, top + 1)
+            .iter()
+            .enumerate()
+        {
+            let v = region.start.load(Ordering::Relaxed);
+            if v != 0 {
+                return Err(format!("region {r}'s first-object record reads {v}, not 0"));
+            }
+        }
+        Ok(())
+    }
+
     /// Touches the pages of the tables' share of the heap words `from..to` for writing without
     /// changing a value (ADR-034 C.5: the work between rounds touches them ahead as the carved
     /// range grows; ADR-032 F item 3's compare-and-swap of a word with its own value, a word a
-    /// 4 KiB page of each table). Between compactions every value here is zero but the block
-    /// offsets' and the records' sums, which a compare-and-swap with its own value keeps.
+    /// 4 KiB page of each table), what a give-back gave back of it taken back first
+    /// ([`take_up`](Self::take_up)). A compare-and-swap with its own value keeps every value
+    /// (the type's documentation: zero, or a value a compaction writes before it reads).
     pub(crate) fn touch(&self, from: usize, to: usize) {
         let to = to.min(self.words);
         if from >= to {
             return;
         }
+        self.take_up(to);
         let (b0, b1) = (
             from / BLOCK_WORDS,
             to.div_ceil(BLOCK_WORDS).min(self.bits.len()),
@@ -647,6 +799,13 @@ impl Compactor {
     #[cfg(test)]
     pub(crate) fn side_tables_made(&self) -> usize {
         self.made.load(Ordering::Relaxed)
+    }
+
+    /// The side tables' share in use and the heap words below which it was given back
+    /// (`SideTables`' marks), `(0, 0)` while no tables are held (the tests of C.5's give-back).
+    #[cfg(test)]
+    pub(crate) fn side_table_marks(&self) -> (usize, usize) {
+        lock(&self.side).as_ref().map_or((0, 0), SideTables::marks)
     }
 }
 
@@ -1105,17 +1264,41 @@ impl<'a> Job<'a> {
     }
 
     /// Stripe `k` of the side tables cleared (the bitmap and the regions' first-object records),
-    /// so that the next compaction finds them zero.
+    /// so that the next compaction finds them zero. In the test builds the stripe's other words —
+    /// the block offsets, the records' destinations, first objects, waits and ranges, which the
+    /// next compaction writes before it reads them — are given a poison instead of the values
+    /// this one left (`SideTables`' documentation; ADR-034 C.5, slice WS-RC2c), so that a read
+    /// before the write meets a wrong value the oracle and the verifier see.
     fn clear(&self, k: usize) {
         let side = self.side;
         let regions = self.stripe(k);
         let blocks =
             regions.start * REGION_BLOCKS..(regions.end * REGION_BLOCKS).min(side.bits.len());
+        #[cfg(any(test, feature = "heap-verify"))]
+        for offset in &side.offsets[blocks.clone()] {
+            offset.store(POISON_16, Ordering::Relaxed);
+        }
         for word in &side.bits[blocks] {
             word.store(0, Ordering::Relaxed);
         }
         for region in &side.regions[regions] {
-            region.start.store(0, Ordering::Relaxed);
+            if !seeded!(self.switches, StartNotCleared) {
+                region.start.store(0, Ordering::Relaxed);
+            }
+            #[cfg(any(test, feature = "heap-verify"))]
+            {
+                region.dest.store(POISON_WORD, Ordering::Relaxed);
+                region.first.store(POISON_16, Ordering::Relaxed);
+                for field in [
+                    &region.waits,
+                    &region.unblock_from,
+                    &region.unblock_to,
+                    &region.wait_from,
+                    &region.wait_to,
+                ] {
+                    field.store(POISON_32, Ordering::Relaxed);
+                }
+            }
         }
     }
 
@@ -2101,14 +2284,48 @@ impl SharedHeap {
         }
     }
 
-    /// Gives the side tables' pages back (ADR-034 C.5: on `auto`'s return to the copy, B.4: after
-    /// a requested compaction): the tables freed — their allocations are the reservation's share
-    /// of zeroed words, which the next compaction makes again, paying their first touch once
-    /// more. Inside a collection's pause, the work between rounds cancelled and joined, so that no
-    /// step holds them.
-    pub(crate) fn drop_side_tables(&self) {
-        *lock(&self.rule.compactor.side) = None;
+    /// Gives the side tables' pages back (ADR-034 C.5: on `auto`'s return to the copy and after
+    /// any collection that leaves the heap at the copying bound; B.4: after a requested
+    /// compaction) and answers the words given back and the nanoseconds it took, for the pause's
+    /// note (`gc-log`'s `given_back_words`, the stop's pause). Inside a collection's pause, the
+    /// work between rounds cancelled and joined, so that no step holds them; the caller holds no
+    /// lock of theirs.
+    ///
+    /// **Off Windows the tables are kept** (slice WS-RC2c) and the pages of their share in use
+    /// given back ([`SideTables::give_back`]); the next compaction takes back the share it uses
+    /// and pays its first touch alone (C.5). WS-RC2 freed them, and the next compaction made them
+    /// again by the allocator's zeroed path, which on macOS handed back the freed, dirty region and
+    /// zero-filled it whole: about 0.7 GiB at the default ceiling, some 30 ms and as much footprint
+    /// (WS-P10.1's finding).
+    ///
+    /// **On Windows they are freed**, as WS-RC2 built it: `mt_platform::give_back` gives nothing
+    /// back there (the semispaces' arm decommits its own reservation, ADR-032 D.8), so kept tables
+    /// would keep their pages. On the reservation arm the tables cover twice the carved words, not
+    /// the reservation, so their remaking costs a pass over a share of the carved range, not the
+    /// reservation's, until WS-RC3 gives them a reservation of their own (A.9, C.4).
+    pub(crate) fn give_back_side_tables(&self) -> (usize, u64) {
         lock(&self.stats).side_table_words = 0;
+        #[cfg(not(windows))]
+        {
+            lock(&self.rule.compactor.side)
+                .as_ref()
+                .map_or((0, 0), |side| self.side_tables_given_back(side))
+        }
+        #[cfg(windows)]
+        {
+            *lock(&self.rule.compactor.side) = None;
+            (0, 0)
+        }
+    }
+
+    /// [`SideTables::give_back`] inside a pause, timed and counted with the pages the pauses give
+    /// back (`Background::note_given_back`): the words given back and the nanoseconds.
+    #[cfg(not(windows))]
+    fn side_tables_given_back(&self, side: &SideTables) -> (usize, u64) {
+        let started = Instant::now();
+        let words = side.give_back() / 8;
+        self.copiers.background().note_given_back(words);
+        (words, started.elapsed().as_nanos() as u64)
     }
 
     /// The side tables refused at a compaction's start (C.4, as the integrator ruled on the
@@ -2163,6 +2380,9 @@ impl SharedHeap {
             self.rule.compactor.made.fetch_add(1, Ordering::Relaxed);
         }
         let side = held.as_ref().expect("the side tables were made");
+        // C.5 (slice WS-RC2c): the share of the carved words and the word at the top taken into
+        // use, what a give-back gave back of it taken back first; the first touch is the mark's.
+        side.take_up(top + 1);
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_begins();
         let drop_side = or_abort("leader", || {
@@ -2171,15 +2391,20 @@ impl SharedHeap {
             )
         });
         drop(held);
-        // C.5, B.4: the side tables given back after a requested compaction.
+        // C.5, B.4: on Windows the side tables are freed where the rule step gives them back
+        // (off Windows `compact` gave their pages back inside the pause, the tables kept).
+        #[cfg(windows)]
         if drop_side {
-            self.drop_side_tables();
+            self.give_back_side_tables();
         }
+        #[cfg(not(windows))]
+        let _ = drop_side;
         true
     }
 
     /// [`SharedHeap::collect_world_by_compaction`]'s body, under [`or_abort`]; `true` when the
-    /// side tables are to be given back after it (a requested compaction, B.4).
+    /// rule step gave the side tables back (B.4, C.5): off Windows their pages were given back in
+    /// it, on Windows the caller frees them.
     #[allow(clippy::too_many_arguments)]
     fn compact(
         &self,
@@ -2201,6 +2426,12 @@ impl SharedHeap {
             threads == 1 || !UNWIND.with(std::cell::Cell::get),
             "a compaction with helpers never unwinds (ADR-034 A.9)"
         );
+        // ADR-034 C.5, E.4 (the test builds; slice WS-RC2c): the mark finds the bitmap and the
+        // regions' first-object records zero over the share it uses.
+        #[cfg(any(test, feature = "heap-verify"))]
+        if let Err(fault) = side.verify_zero(top) {
+            panic!("heap-verify (ADR-034 C.5) before the mark: {fault}");
+        }
         let space = view(active);
         let switches = Switches::here();
         let from_chunks = lock(&self.chunks).take_chunks();
@@ -2589,11 +2820,25 @@ impl SharedHeap {
             labelled: 0,
             side: Some(side),
         });
+        // C.5, B.4 (slice WS-RC2c): off Windows the side tables' pages are given back inside the
+        // pause where the rule step says so, the tables kept (`give_back_side_tables`); on Windows
+        // the caller frees them once it holds no lock of theirs.
+        #[cfg(not(windows))]
+        let placed = {
+            let mut placed = placed;
+            if placed.drop_side {
+                let (words, ns) = self.side_tables_given_back(side);
+                placed.given_back.0 += words;
+                placed.given_back.1 += ns;
+            }
+            placed
+        };
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);
         self.live.store(live, Ordering::Release);
         // The stop's pause: the compaction's and the pages given back in it (B.2's switch, B.4's
-        // requested compaction, C.5's shrink); the rule read the compaction's alone.
+        // requested compaction, C.5's shrink, the side tables' share); the rule read the
+        // compaction's alone.
         let pause = pause + std::time::Duration::from_nanos(placed.given_back.1);
         {
             let mut stats = lock(&self.stats);

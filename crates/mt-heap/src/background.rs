@@ -30,8 +30,11 @@
 //! - *The side tables touched ahead* (ADR-034 C.5; slice WS-RC2): while the heap compacts, the
 //!   compaction's side tables (`crate::compact::SideTables`) are touched ahead between rounds as
 //!   the threshold grows, their share of the heap's words, as a semispace's are; the idle
-//!   semispace is not touched ahead then. The tables change only inside a compaction's pause and
-//!   are freed only there or by the heap's drop, after the task was cancelled and joined.
+//!   semispace is not touched ahead then. The tables change only inside a compaction's pause, and
+//!   are given back — their pages, the tables kept, off Windows (slice WS-RC2c), freed on Windows
+//!   — only inside a collection's pause or by the heap's drop, after the task was cancelled and
+//!   joined. A touch ahead takes back first what a give-back gave back of its share
+//!   (`SideTables::touch`).
 //! - *Who runs it*: copy thread 0 of the heap's `CopyThreads` (ADR-032 B.4), created after the
 //!   round when none exists — also when the collection copies at one thread (`--gc-threads 1`, or
 //!   a count-up whose knee is 1): such a thread takes no seat of a copy, since a round wakes only
@@ -106,7 +109,7 @@ pub(crate) struct Step {
 
 // SAFETY: a step names a semispace of a `SharedHeap`, which lives behind an `Arc` and never moves,
 // or its side tables, which live in the heap's boxed rule cell and are replaced or freed only
-// inside a compaction's pause or by the heap's drop; it is read on the copy thread through `&Space`
+// inside a collection's pause or by the heap's drop; it is read on the copy thread through `&Space`
 // or `&SideTables` alone (atomics and the platform's calls), and the heap's drop and every
 // collection's leader cancel and join the task before the semispace or the tables can go
 // (`SharedHeap`'s `Drop`, `Heap::lead`).
@@ -261,7 +264,7 @@ impl Background {
                     }
                     Target::Side(side) => {
                         // SAFETY: the tables outlive this run — their heap replaces or frees them
-                        // only inside a compaction's pause, whose leader cancels and joins the
+                        // only inside a collection's pause, whose leader cancels and joins the
                         // task first, or in its drop, which does too —, and are read through
                         // `&SideTables` alone.
                         let side = unsafe { side.as_ref() };

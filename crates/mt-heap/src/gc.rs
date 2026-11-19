@@ -1822,12 +1822,16 @@ impl SharedHeap {
         let target = placed.capacity;
         self.place_threshold(target, top.saturating_sub(live), placed.bound);
         self.live.store(live, Ordering::Release);
-        // C.5: on the return the side tables' pages are given back.
+        // C.5: on the return the side tables' pages are given back, in the pause's note (slice
+        // WS-RC2c: off Windows the tables kept, on Windows freed).
+        let mut placed = placed;
         if placed.drop_side {
-            self.drop_side_tables();
+            let (words, ns) = self.give_back_side_tables();
+            placed.given_back.0 += words;
+            placed.given_back.1 += ns;
         }
-        // The stop's pause: the copy's and the pages given back in it (ADR-034 B.2's switch); the
-        // rule and the observer read the copy's alone.
+        // The stop's pause: the copy's and the pages given back in it (ADR-034 B.2's switch, the
+        // side tables' share on the return); the rule and the observer read the copy's alone.
         let stop = pause + Duration::from_nanos(placed.given_back.1);
         let mut stats = lock(&self.stats);
         stats.compaction_switches += u64::from(placed.switched);
