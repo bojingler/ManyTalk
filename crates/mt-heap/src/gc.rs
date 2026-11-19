@@ -1909,10 +1909,10 @@ impl SharedHeap {
         request: usize,
     ) {
         // ADR-034 E.4 (the test builds): the layout oracle's compaction in place of the copy, when
-        // asked for (`crate::slide_oracle::compacts`: oracle mode copies under `never`), the heap
-        // verifier after it.
+        // asked for (`crate::slide_oracle::compacts`: oracle mode copies under `never`, the setting
+        // in force since slice WS-E10.2), the heap verifier after it.
         #[cfg(any(test, feature = "heap-verify"))]
-        if crate::slide_oracle::compacts(cause, self.config.compaction) {
+        if crate::slide_oracle::compacts(cause, self.compaction()) {
             // ADR-033 B.8 (with the test build `barrier-verify`, both verifiers in one build): the
             // interval that ends here compared before anything moves, the next one's snapshot
             // taken over the compacted space.
