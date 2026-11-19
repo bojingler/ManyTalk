@@ -490,13 +490,14 @@ holds from the start, and is superseded where it read a bound that switched.
   the copying bound gives both semispaces' pages above it and its tails back, so that B.2's test
   can pass and the heap return; it is now how a threshold that falls — the live words dropping
   below about C/4 — leaves the compacting pages.
-- *The hysteresis*: a switch needs E's threshold past the copying bound, a return needs it within
-  by B.2's own margin, the side tables a compacting heap holds and the copy's chunks (about 2 % of
-  C′, WS-RC2b's oscillation test). Before D116 a switch needed the live words themselves past the
-  copying bound, so the margin between a switch and a return was about half the live words; now it
-  is that test's margin, and a live set wiggling across a quarter of the ceiling by more than it
-  can switch and return in turn, each cycle a give-back of the idle semispace and a first touch of
-  the live set (m7's price, without its large request).
+- *The hysteresis*: a switch needs E's threshold past the copying bound, a return a copy with it
+  within, B.2's test passing, whose margin is the side tables a compacting heap holds and the
+  copy's chunks (about 2 % of C′ once the heap has compacted; WS-RC2b's oscillation test). Before
+  D116 a switch needed the live words themselves past the copying bound, about twice what a return
+  needed. Now a threshold that straddles the copying bound in a heap that has not compacted, no
+  side tables held, switches and returns in turn, each cycle a give-back of the idle semispace and
+  its touch ahead again (WS-RC2d's notes: 15 cycles in 40 collections) — at most what `budget`
+  gave back, its idle semispace in every pause.
 - *At the load* the bound is C′ and the heap loads switched where the load's threshold, twice the
   image (E.5), or the image itself passes the copying bound: a `--heap-limit` between about 1.02
   and about four times the image. *At the heap's creation* the initial threshold stays within the
