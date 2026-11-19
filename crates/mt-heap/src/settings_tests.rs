@@ -1,8 +1,8 @@
 //! The collector's two settings at run time (ADR-032 B, D.4 and ADR-034 B.1 as amended by slice
 //! WS-E10.2; `RuntimeDiagnostics copyThreads:` and `compactionSetting:`): each set inside a world
 //! stop and read by the next collection from its start; the copy threads with `--gc-threads N`'s
-//! meaning, V₀'s rule off, a higher count's threads made after the stop and a lower count's left
-//! parked, refused where a seed must repeat, outside 1 to 4 096 and for the oracle's serial copy;
+//! meaning, V₀'s rule off (the start's count bringing the start's V₀ back), a higher count's
+//! threads made after the stop and a lower count's left parked, refused where a seed must repeat, outside 1 to 4 096 and for the oracle's serial copy;
 //! the compaction setting `auto` and `always` both ways, `auto`'s switch kept consistent, `never`
 //! refused while `auto` has switched, with the ceiling below twice the live words and with the
 //! threshold past the copying bound, before any change.
@@ -59,7 +59,7 @@ fn set_compaction(
 /// ADR-032 B, D.4 as amended: a count set at a stop is the next collection's, V₀'s rule off; the
 /// threads a higher count needs are made after the stop (`prepare_copy_threads`, B.4); a lower
 /// count makes and stops nothing, the threads beyond it parked, and the next collection is offered
-/// the lower count.
+/// the lower count; the start's count again brings the start's V₀ back.
 #[test]
 fn copy_threads_set_at_a_stop_apply_from_the_next_collection() {
     let (mut heap, class) = heap_of(HeapConfig {
@@ -90,6 +90,11 @@ fn copy_threads_set_at_a_stop_apply_from_the_next_collection() {
     );
     heap.collect(&mut [&mut roots]);
     assert_eq!(heap.stats().last_planned_threads, 2);
+    // The start's count again: the start's V₀ with it, the small heap copied by one thread.
+    assert_eq!(set_threads(&mut heap, &mut roots, 1), Ok(2));
+    assert_eq!(heap.copy_break_even_words(), 1 << 20);
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(heap.stats().last_planned_threads, 1);
     assert_eq!(roots.len(), 64);
 }
 

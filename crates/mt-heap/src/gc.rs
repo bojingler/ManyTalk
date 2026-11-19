@@ -1113,8 +1113,9 @@ impl SharedHeap {
     }
 
     /// V₀ in force in words (ADR-032 D.4; [`HeapConfig::copy_break_even_words`]): the count-up's,
-    /// 0 without one and once the copy threads were set at run time — every collection then copies
-    /// with [`copy_threads`](Self::copy_threads), as under `--gc-threads`.
+    /// 0 without one and once the copy threads were set at run time to another count than the
+    /// start's — every collection then copies with [`copy_threads`](Self::copy_threads), as under
+    /// `--gc-threads`.
     pub fn copy_break_even_words(&self) -> usize {
         self.rule.settings.break_even_words.load(Ordering::Acquire)
     }
@@ -1150,8 +1151,9 @@ impl SharedHeap {
     /// Sets the copy threads at run time (ADR-032 B, D.4 as amended by slice WS-E10.2), the world
     /// stopped by the caller ([`crate::WorldStop::set_copy_threads`]): `--gc-threads N`'s meaning
     /// — every collection copies with at most `threads`, V₀'s rule off — from the next collection
-    /// on, never inside one, since a collection is a round of the same handshake. Answers the
-    /// count it replaced. Refused, before any change: a count outside 1 to 4 096; the reference
+    /// on, never inside one, since a collection is a round of the same handshake; the start's
+    /// count again brings the start's V₀ back, the count-up's result in force as at the start.
+    /// Answers the count it replaced. Refused, before any change: a count outside 1 to 4 096; the reference
     /// executor with a Level 0 form, where every copy stays at one thread so that a seed repeats
     /// (ADR-032 question 2's scope, `HeapConfig::serial_copies`); the oracle's serial copy (a
     /// start's count 0, the test builds alone).
@@ -1167,7 +1169,15 @@ impl SharedHeap {
         }
         let settings = &self.rule.settings;
         let previous = settings.copy_threads.swap(threads, Ordering::AcqRel);
-        settings.break_even_words.store(0, Ordering::Release);
+        // The start's count again brings the start's V₀ back: the count-up's result in force.
+        let break_even = if threads == self.config.copy_threads {
+            self.config.copy_break_even_words
+        } else {
+            0
+        };
+        settings
+            .break_even_words
+            .store(break_even, Ordering::Release);
         Ok(previous)
     }
 
