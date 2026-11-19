@@ -9,7 +9,7 @@ Class {
 { #category : #routing }
 WebAssets class >> paths [
 	"Every request path served."
-	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/mt-browser.js' '/web/mt-processes.js' '/web/mt-regions.js' '/web/mt-inspector.js' '/web/style.css')
+	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/mt-browser.js' '/web/mt-processes.js' '/web/mt-regions.js' '/web/mt-inspector.js' '/web/mt-system.js' '/web/style.css')
 ]
 
 { #category : #routing }
@@ -24,6 +24,7 @@ WebAssets class >> at: aPath [
 	aPath = '/web/mt-processes.js' ifTrue: [ ^ self mtProcessesJs ].
 	aPath = '/web/mt-regions.js' ifTrue: [ ^ self mtRegionsJs ].
 	aPath = '/web/mt-inspector.js' ifTrue: [ ^ self mtInspectorJs ].
+	aPath = '/web/mt-system.js' ifTrue: [ ^ self mtSystemJs ].
 	aPath = '/web/style.css' ifTrue: [ ^ self styleCss ].
 	^ nil
 ]
@@ -40,6 +41,7 @@ WebAssets class >> contentTypeFor: aPath [
 	aPath = '/web/mt-processes.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-regions.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-inspector.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
+	aPath = '/web/mt-system.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'text/css; charset=utf-8' ].
 	^ nil
 ]
@@ -56,6 +58,7 @@ WebAssets class >> fileNameFor: aPath [
 	aPath = '/web/mt-processes.js' ifTrue: [ ^ 'mt-processes.js' ].
 	aPath = '/web/mt-regions.js' ifTrue: [ ^ 'mt-regions.js' ].
 	aPath = '/web/mt-inspector.js' ifTrue: [ ^ 'mt-inspector.js' ].
+	aPath = '/web/mt-system.js' ifTrue: [ ^ 'mt-system.js' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'style.css' ].
 	^ nil
 ]
@@ -68,7 +71,7 @@ WebAssets class >> join: pieces [
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 6662 bytes."
+	"web/index.html, 7471 bytes."
 	^ '<!doctype html>
 <html lang="en">
 <head>
@@ -103,6 +106,9 @@ WebAssets class >> indexHtml [
       <button type="button" class="mt-menu-item" role="tab" id="menu-inspector" data-view="inspector"
               aria-controls="view-inspector" aria-selected="false" tabindex="-1"
               title="Inspector: an object a workspace evaluation answered (Inspect it, Ctrl/Cmd-I) — its class, kind, hashes, descriptor and fields, read under this connection''s authority (lifecycle), the object ID on request only, and its owner (diagnostics)">Inspector</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-system" data-view="system"
+              aria-controls="view-system" aria-selected="false" tabindex="-1"
+              title="System reporter: the options the session runs with, the heap now, the copy threads'' count-up and the counts (diagnostics), Collect garbage with or without compacting, and the tunable parameters">System</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <div id="session-notice" class="mt-session-notice" role="alert" hidden>
@@ -159,6 +165,12 @@ WebAssets class >> indexHtml [
         <mt-inspector></mt-inspector>
       </section>
     </section>
+    <section id="view-system" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-system" data-view="system" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="system-heading">
+        <h2 id="system-heading" class="mt-pane-title">System reporter</h2>
+        <mt-system></mt-system>
+      </section>
+    </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
@@ -167,6 +179,7 @@ WebAssets class >> indexHtml [
   <script type="module" src="/web/mt-processes.js"></script>
   <script type="module" src="/web/mt-regions.js"></script>
   <script type="module" src="/web/mt-inspector.js"></script>
+  <script type="module" src="/web/mt-system.js"></script>
 </body>
 </html>
 ' utf8Encoded
@@ -174,7 +187,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 21603 bytes, in 3 literals of at most 8192 bytes."
+	"web/app.js, 21707 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -208,20 +221,22 @@ WebAssets class >> appJs [
 // (newSession).
 //
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
-// `mt-regions.js`, `mt-inspector.js`) import `client` from this module (`mt-workspace.js` also
-// `selectView`, to open the Inspector from Inspect it); this module imports none of them, so there
-// is no import cycle (`mt-processes.js` and `mt-inspector.js` also import the generic record
-// helpers of `mt-regions.js`, which imports nothing but this module).
+// `mt-regions.js`, `mt-inspector.js`, since slice WS-E10.2 `mt-system.js`) import `client` from
+// this module (`mt-workspace.js` also `selectView`, to open the Inspector from Inspect it); this
+// module imports none of them, so there is no import cycle (`mt-processes.js` and
+// `mt-inspector.js` also import the generic record helpers of `mt-regions.js`, which imports
+// nothing but this module).
 //
 // The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
 // Browser (first, selected when the page opens), Workspace (workspace and transcript side by
-// side), Transcript (full width), Processes, Regions (the region and lease inspector) or
-// Inspector (the object inspector, ADR-021 D.3; the workspace''s Inspect it opens it). Showing
-// a view dispatches an `mt-view` event on the document with the view''s name, which the
-// Processes and Regions views use to refresh. The selection is remembered per tab in sessionStorage;
-// the menu is keyboard operable as a tablist (Tab reaches the selected item, Left/Right/Home/End
-// move and select). The one <mt-transcript> element is moved into the pane of the view that
-// shows it, so its contents survive switching views.
+// side), Transcript (full width), Processes, Regions (the region and lease inspector),
+// Inspector (the object inspector, ADR-021 D.3; the workspace''s Inspect it opens it) or, since
+// slice WS-E10.2, System (the System reporter). Showing a view dispatches an `mt-view` event on
+// the document with the view''s name, which the Processes, Regions and System views use to
+// refresh. The selection is remembered per tab in sessionStorage; the menu is keyboard operable as
+// a tablist (Tab reaches the selected item, Left/Right/Home/End move and select). The one
+// <mt-transcript> element is moved into the pane of the view that shows it, so its contents
+// survive switching views.
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
@@ -371,12 +386,12 @@ export class MtClient {
   connect(token) {
     if (token !== undefined) {
       this.#token = token;
-      this.#authorized = false;
+'.
+		'      this.#authorized = false;
     }
     clearTimeout(this.#retryTimer);
     this.#dropSocket();
-'.
-		'    if (!this.#token) {
+    if (!this.#token) {
       this.#giveUpEvaluation(''unauthorized'', ''not connected to the image'');
       this.#setState(''unauthorized'');
       return;
@@ -617,10 +632,10 @@ function webSocketUrl() {
 }
 
 /** The one client of this tab. */
-export const client = new MtClient(webSocketUrl());
-
 '.
-		'// ---------------------------------------------------------------------------------------------
+		'export const client = new MtClient(webSocketUrl());
+
+// ---------------------------------------------------------------------------------------------
 // Token handling and page glue.
 
 function tokenFromQuery() {
@@ -8055,8 +8070,925 @@ customElements.define(''mt-inspector'', MtInspector);
 ]
 
 { #category : #assets }
+WebAssets class >> mtSystemJs [
+	"web/mt-system.js, 40255 bytes, in 5 literals of at most 8192 bytes."
+	^ (self join: {
+		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
+// reporter"). What the session runs with and what its heap does now, every number an
+// implementation observation (§31), labelled as such in the page — never a fact to decide on:
+//   diag.system {} → { wordBytes,
+//                      options: { executor, workers, pools, secondaryPool, seed, levelZero,
+//                                 speculationWindow, ledgerCapacities, mailboxCapacity,
+//                                 ceilingWords, fixedWords, copyThreads, breakEvenWords, knee,
+//                                 countedUp, placement, compaction },
+//                      heap: { liveWords, thresholdWords, carvedWords, touchedWords,
+//                              sideTableWords, switched, collections, lastMillis, maxMillis,
+//                              totalMillis, elapsedMillis, pauseShare, compactions,
+//                              compactionLastMillis, compactionMaxMillis, switches },
+//                      collections, compactions, copyThreads, ledger, actors, weakReferences,
+//                      levelZero (null without a Level 0 form),
+//                      tunables: [{ name, value, kind, min, max, choices, settable, reason,
+//                                   option }] }
+//                                         one reply, built from RuntimeDiagnostics workers,
+//                                         seed, levelZeroMode, speculationWindow, ledgerCounts,
+//                                         actorCounts, heap, collections, compactions,
+//                                         copyThreads, weakReferences and levelZero
+//   system.collectGarbage { compacting } → { compacting, compacted, collections, pauseMillis,
+//                                            before, after } — before and after { liveWords,
+//                                            carvedWords, touchedWords, thresholdWords,
+//                                            sideTableWords }: RuntimeDiagnostics
+//                                            collectGarbage or collectGarbageCompacting (ADR-034
+//                                            B.4), the pause it took and the heap around it
+//   system.set { name, value } → { name, value, previous } — a tunable parameter changed at run
+//                                  time (copyThreads: --gc-threads'' meaning, 1 to 4 096;
+//                                  compaction: --gc-compact''s, auto, always or never), applied
+//                                  from the next collection, never inside one; refused { reason,
+//                                  text } where the runtime refuses it (ADR-032 B, D.4 and ADR-034
+//                                  B.1 as amended by slice WS-E10.2)
+// Five sections, each under the diagnostics badge: Options in effect (the session''s runtime
+// options, docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0''s
+// mode, the speculation window, the ledger''s capacities, the mailbox capacity, the heap''s ceiling
+// or fixed size, the copy threads in force with the start''s knee, V₀, the placement and
+// --gc-compact''s setting in force), The heap now (live words, threshold, carved and touched words,
+// the side tables, the collections with their last, longest and total pause and the share of the
+// session''s wall time in pauses, the compactions and auto''s switches), The copy threads'' count-up
+// (RuntimeDiagnostics copyThreads with its steps), Counts (the admission ledger, the actors, the
+// weak references and, under a Level 0 form, Level 0''s counts) and Tunables (one row a parameter:
+// its value in force, its allowed range, a new value and Apply). Words are shown with MiB beside
+// them, times in ms, the share in per cent. Every record is read generically: a key a later runtime
+// adds is listed under its own name.
+// Collect garbage and Collect garbage, compacting run one collection each and show the pause it
+// took and the heap before and after; under --gc-compact never the compacting one is disabled (a
+// requested compaction copies there, ADR-034 B.4).
+// The view settings — auto-refresh, its interval (1, 2, 5 or 10 s) and which sections are shown —
+// are kept per tab in sessionStorage (''manytalk.system''), as the other tools keep theirs; the view
+// refreshes on demand (Refresh), when it is shown, and with auto-refresh on while it is shown and
+// the connection is up.
+
+import { client } from ''./app.js'';
+
+const SETTINGS_KEY = ''manytalk.system'';
+const INTERVALS = [1, 2, 5, 10];
+const MIB = 1024 * 1024;
+
+/** The sections in their order: the key the settings and the DOM use, the heading. */
+export const SECTIONS = [
+  [''options'', ''Options in effect''],
+  [''heap'', ''The heap now''],
+  [''copyThreads'', ''The copy threads\'' count-up''],
+  [''counts'', ''Counts''],
+  [''tunables'', ''Tunables''],
+];
+
+const DEFAULT_SETTINGS = {
+  auto: false,
+  interval: 1,
+  sections: Object.fromEntries(SECTIONS.map(([key]) => [key, true])),
+};
+
+/** An integer grouped by thousands, a float with three decimals, anything else as text. */
+export function formatNumber(value) {
+  if (typeof value !== ''number'' || !Number.isFinite(value)) {
+    return String(value);
+  }
+  return Number.isInteger(value) ? value.toLocaleString(''en-US'') : value.toFixed(3);
+}
+
+/** A generic value: null as a dash, a Boolean as yes or no, an array or object as JSON. */
+export function formatGeneric(value) {
+  if (value === null || value === undefined) {
+    return ''—'';
+  }
+  if (typeof value === ''boolean'') {
+    return value ? ''yes'' : ''no'';
+  }
+  if (typeof value === ''number'') {
+    return formatNumber(value);
+  }
+  if (typeof value === ''string'') {
+    return value;
+  }
+  return JSON.stringify(value);
+}
+
+/** Words with MiB beside them: "1,376,256 words (10.50 MiB)"; a dash for null. */
+export function formatWords(words, wordBytes = 8) {
+  if (typeof words !== ''number'' || !Number.isFinite(words)) {
+    return formatGeneric(words);
+  }
+  return `${formatNumber(words)} words (${formatMiB(words, wordBytes)})`;
+}
+
+/** Words as MiB, two decimals: "10.50 MiB". */
+export function formatMiB(words, wordBytes = 8) {
+  return `${((words * wordBytes) / MIB).toFixed(2)} MiB`;
+}
+
+/** Milliseconds with three decimals: "1.234 ms"; a dash for null. */
+export function formatMillis(millis) {
+  if (typeof millis !== ''number'' || !Number.isFinite(millis)) {
+    return formatGeneric(millis);
+  }
+  return `${millis.toFixed(3)} ms`;
+}
+
+/** A share (0 to 1) in per cent with two decimals: "0.42 %"; a dash for null. */
+export function formatShare(share) {
+  if (typeof share !== ''number'' || !Number.isFinite(share)) {
+    return formatGeneric(share);
+  }
+  return `${(share * 100).toFixed(2)} %`;
+}
+
+/** The heap before and after a collection as one line: live, carved and touched words. */
+export function describeCollection(reply, wordBytes = 8) {
+  if (!reply || typeof reply !== ''object'') {
+    return '''';
+  }
+  const before = reply.before || {};
+  const after = reply.after || {};
+  const change = (key, label) => `${label} ${formatWords(before[key], wordBytes)} → ${formatWords(after[key], wordBytes)}`;
+  const what = reply.compacting
+    ? (reply.compacted ? ''Compacting collection'' : ''Compacting collection (copied: a requested compaction copies under never)'')
+    : ''Collection'';
+  return `${what} ${formatGeneric(reply.collections)}: pause ${formatMillis(reply.pauseMillis)} · `
+    + `${change(''liveWords'', ''live'')} · ${change(''carvedWords'', ''carved'')} · ${change(''touchedWords'', ''touched'')}`;
+}
+
+/** The view settings read from this tab''s sessionStorage, the defaults filled in. */
+function loadSettings() {
+  const settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(SETTINGS_KEY) || ''null'');
+    if (stored && typeof stored === ''object'') {
+      settings.auto = stored.auto === true;
+      if (INTERVALS.includes(stored.interval)) {
+        settings.interval = stored.interval;
+      }
+      if (stored.sections && typeof stored.sections === ''object'') {
+        for (const [key] of SECTIONS) {
+          if (typeof stored.sections[key] === ''boolean'') {
+'.
+		'            settings.sections[key] = stored.sections[key];
+          }
+        }
+      }
+    }
+  } catch {
+    // Storage unavailable or unreadable: the defaults.
+  }
+  return settings;
+}
+
+function saveSettings(settings) {
+  try {
+    sessionStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Storage unavailable: the settings live for this page only.
+  }
+}
+
+/** The labels of the options'' keys, each with a formatter of the value and the record. */
+const OPTION_ROWS = [
+  [''executor'', ''Executor'', (v, r) => `${formatGeneric(v)} (${formatGeneric(r.workers)} worker${r.workers === 1 ? '''' : ''s''})`],
+  [''workers'', ''Worker threads'', (v) => formatGeneric(v)],
+  [''pools'', ''Pools'', (v) => Array.isArray(v) ? v.map((p) => `${formatGeneric(p && p.pool)} ${formatGeneric(p && p.workers)}`).join('' · '') : formatGeneric(v)],
+  [''secondaryPool'', ''Secondary pool (--secondary-pool)'', (v) => (v === null ? ''none'' : `${formatGeneric(v)} workers`)],
+  [''seed'', ''Seed (--seed)'', (v, r) => `${formatGeneric(v)}${r.executor === ''parallel'' ? '' — a label of the repetition under the parallel executor'' : '' — every scheduling decision of the reference executor''}`],
+  [''levelZero'', ''Level 0 (--level0)'', (v) => ({ disabled: ''disabled'', restricted: ''restricted (--level0)'', broad: ''broad (--level0=broad)'' }[v] ?? formatGeneric(v))],
+  [''speculationWindow'', ''Speculation window (--speculation-window)'', (v) => `${formatGeneric(v)} positions`],
+  [''ledgerCapacities'', ''Ledger capacities (--ledger-*)'', (v) => (v && typeof v === ''object'' ? Object.entries(v).map(([k, n]) => `${k} ${formatGeneric(n)}`).join('' · '') : formatGeneric(v))],
+  [''mailboxCapacity'', ''Mailbox capacity (--mailbox-capacity)'', (v) => `${formatGeneric(v)} messages`],
+  [''ceilingWords'', ''Heap ceiling (--heap-limit)'', (v, r, w) => (v === null ? ''none'' : formatWords(v, w))],
+  [''fixedWords'', ''Fixed heap (--heap-fixed)'', (v, r, w) => (v === null ? ''not held'' : formatWords(v, w))],
+  [''copyThreads'', ''Copy threads in force (--gc-threads)'', (v, r) => `${formatGeneric(v)}${v !== r.knee ? ` — set at run time; the start''s ${r.countedUp ? ''knee'' : ''count''} ${formatGeneric(r.knee)}` : ''''}`],
+  [''knee'', ''Copy threads at the start'', (v, r) => `${formatGeneric(v)} (${r.countedUp ? ''the count-up\''s knee'' : ''not counted up: --gc-threads, or one thread where a seed must repeat''})`],
+  [''countedUp'', ''Counted up at the start'', (v) => formatGeneric(v)],
+  [''breakEvenWords'', ''Break-even volume V₀ in force'', (v, r, w) => (v === 0 ? ''0: every collection at the count in force'' : formatWords(v, w))],
+  [''placement'', ''Placement (--gc-placement)'', (v) => formatGeneric(v)],
+  [''compaction'', ''Compaction (--gc-compact)'', (v) => formatGeneric(v)],
+];
+
+const HEAP_ROWS = [
+  [''liveWords'', ''Live after the last collection'', (v, r, w) => formatWords(v, w)],
+  [''thresholdWords'', ''Threshold (the next collection)'', (v, r, w) => formatWords(v, w)],
+  [''carvedWords'', ''Carved in the active semispace'', (v, r, w) => formatWords(v, w)],
+  [''touchedWords'', ''Touched, both semispaces'', (v, r, w) => formatWords(v, w)],
+  [''sideTableWords'', ''Side tables'', (v, r, w) => formatWords(v, w)],
+  [''switched'', ''Auto\''s switch'', (v) => (v ? ''switched: the heap compacts since its switch (ADR-034 B.2)'' : ''not switched'')],
+  [''collections'', ''Collections'', (v) => formatGeneric(v)],
+  [''lastMillis'', ''Last pause'', (v) => formatMillis(v)],
+  [''maxMillis'', ''Longest pause'', (v) => formatMillis(v)],
+  [''totalMillis'', ''Pauses in all'', (v) => formatMillis(v)],
+  [''elapsedMillis'', ''Session\''s wall time'', (v) => (typeof v === ''number'' ? `${(v / 1000).toFixed(1)} s` : formatGeneric(v))],
+  [''pauseShare'', ''Share of the time in pauses'', (v) => formatShare(v)],
+  [''compactions'', ''Compactions'', (v) => formatGeneric(v)],
+  [''compactionLastMillis'', ''Last compaction\''s pause'', (v) => formatMillis(v)],
+  [''compactionMaxMillis'', ''Longest compaction\''s pause'', (v) => formatMillis(v)],
+  [''switches'', ''Auto\''s switches'', (v) => formatGeneric(v)],
+];
+
+const COPY_ROWS = [
+  [''knee'', ''Knee (the most threads a collection copies with at the start)'', (v) => formatGeneric(v)],
+  [''breakEvenWords'', ''Break-even volume V₀'', (v, r, w) => (v === 0 ? ''0: no count-up'' : formatWords(v, w))],
+  [''placement'', ''Placement'', (v) => formatGeneric(v)],
+  [''countUpMicros'', ''Count-up\''s time'', (v) => (v === null ? ''no count-up'' : formatMillis(v / 1000))],
+  [''ended'', ''Why it ended'', (v) => (v === null ? ''no count-up'' : formatGeneric(v))],
+  [''lastThreads'', ''Threads of the last collection'', (v, r) => `${formatGeneric(v)} of ${formatGeneric(r.lastPlanned)} offered`],
+  [''lastPlanned'', ''Threads offered to the last collection'', (v) => formatGeneric(v)],
+  [''observed'', ''Collections the observer compared'', (v) => formatGeneric(v)],
+  [''lastSlowdownPermille'', ''Last slowdown against the count-up'', (v) => (v === null ? ''—'' : `${formatGeneric(v)} ‰`)],
+  [''mismatch'', ''Observer\''s mismatch'', (v) => formatGeneric(v)],
+];
+
+const WORD_KEYS = /Words$/;
+
+/** Rows for a record: the known keys in their order, then every other key under its own name. */
+function rowsOf(record, known, wordBytes, skip = []) {
+  const rows = [];
+  if (!record || typeof record !== ''object'') {
+    return rows;
+  }
+  const seen = new Set(skip);
+  for (const [key, label, format] of known) {
+    if (key in record) {
+      seen.add(key);
+      rows.push({ key, label, text: format(record[key], record, wordBytes), value: record[key] });
+    }
+  }
+  for (const [key, value] of Object.entries(record)) {
+    if (!seen.has(key)) {
+      const text = WORD_KEYS.test(key) && typeof value === ''number'' ? formatWords(value, wordBytes) : formatGeneric(value);
+      rows.push({ key, label: key, text, value });
+    }
+  }
+  return rows;
+}
+
+class MtSystem extends HTMLElement {
+  #settings = loadSettings();
+  #data = null;
+  #lastCollection = null;
+  #generation = 0;
+  #timer = 0;
+  #unsubscribe = [];
+  #status = null;
+  #autoBox = null;
+  #intervalSelect = null;
+  #sectionBoxes = new Map();
+  #sections = new Map();
+  #lists = new Map();
+  #collectButton = null;
+  #compactButton = null;
+  #collectLine = null;
+  #stepsBody = null;
+  #levelZeroPart = null;
+  #tunableRows = null;
+  #tunableState = new Map();
+  #busy = false;
+
+  connectedCallback() {
+    if (this.#status === null) {
+      this.#build();
+    }
+    this.#unsubscribe.push(
+      client.events.on(''client.state'', (state) => {
+        if (state === ''connected'') {
+          if (this.#isShown()) {
+            this.refresh();
+          }
+          this.#schedule();
+        } else {
+          this.#stopTimer();
+        }
+      }),
+    );
+    document.addEventListener(''mt-view'', this.#onView);
+    if (client.isConnected) {
+      if (this.#isShown()) {
+        this.refresh();
+      }
+      this.#schedule();
+    } else {
+      this.#setStatus(''Connecting to the image…'', ''busy'');
+    }
+  }
+
+  disconnectedCallback() {
+    for (const unsubscribe of this.#unsubscribe) {
+      unsubscribe();
+    }
+    this.#unsubscribe = [];
+    document.removeEventListener(''mt-view'', this.#onView);
+    this.#stopTimer();
+  }
+
+  /** The last diag.system answer, a copy, or null before the first. */
+  get data() {
+    return this.#data === null ? null : JSON.parse(JSON.stringify(this.#data));
+  }
+
+  /** The last system.collectGarbage reply, a copy, or null before the first. */
+  get lastCollection() {
+    return this.#lastCollection === null ? null : JSON.parse(JSON.stringify(this.#lastCollection));
+  }
+
+  /** The view settings: { auto, interval (seconds), sections: { key: shown } }, a copy. */
+  get settings() {
+    return JSON.parse(JSON.stringify(this.#settings));
+  }
+
+  /** What each shown section lists: { section: [{ key, label, text }] } and the tunables'' rows. */
+  get shown() {
+    const lists = {};
+    for (const [key, dl] of this.#lists) {
+      lists[key] = [...dl.querySelectorAll(''dd'')].map((dd) => ({
+        key: dd.dataset.key, label: dd.previousElementSibling?.textContent ?? null, text: dd.textContent,
+      }));
+    }
+    const sections = {};
+    for (const [key, section] of this.#sections) {
+      sections[key] = !section.hidden;
+    }
+'.
+		'    const tunables = [...this.#tunableRows.querySelectorAll(''tr[data-name]'')].map((tr) => ({
+      name: tr.dataset.name,
+      value: tr.querySelector(''.mt-system-tunable-value'')?.textContent ?? null,
+      range: tr.querySelector(''.mt-system-tunable-range'')?.textContent ?? null,
+      settable: !(tr.querySelector(''.mt-system-apply'')?.disabled ?? true),
+      result: tr.querySelector(''.mt-system-tunable-result'')?.textContent ?? null,
+      resultKind: tr.querySelector(''.mt-system-tunable-result'')?.dataset.kind ?? null,
+    }));
+    return {
+      lists,
+      sections,
+      tunables,
+      steps: this.#stepsBody ? this.#stepsBody.children.length : 0,
+      levelZero: this.#levelZeroPart ? !this.#levelZeroPart.hidden : false,
+      collectLine: this.#collectLine.textContent,
+      compactDisabled: this.#compactButton.disabled,
+      compactTitle: this.#compactButton.title,
+      status: this.#status.textContent,
+    };
+  }
+
+  /** Asks the image for diag.system and shows the answer. */
+  async refresh() {
+    const generation = ++this.#generation;
+    this.#setStatus(''Refreshing'', ''busy'');
+    try {
+      const data = await client.request(''diag.system'');
+      if (generation !== this.#generation) {
+        return;
+      }
+      this.#data = data && typeof data === ''object'' ? data : {};
+      this.#render();
+      this.#setStatus(`Refreshed ${new Date().toLocaleTimeString()}`, ''idle'');
+    } catch (error) {
+      if (generation !== this.#generation) {
+        return;
+      }
+      this.#setStatus(this.#errorText(error), ''error'');
+    }
+  }
+
+  /** Runs one collection (compacting or not) through system.collectGarbage and shows its reply. */
+  async collect(compacting = false) {
+    if (this.#busy) {
+      return null;
+    }
+    this.#busy = true;
+    this.#collectButton.disabled = true;
+    this.#compactButton.disabled = true;
+    this.#setStatus(compacting ? ''Collecting garbage, compacting…'' : ''Collecting garbage…'', ''busy'');
+    try {
+      const reply = await client.request(''system.collectGarbage'', { compacting: Boolean(compacting) });
+      this.#lastCollection = reply;
+      this.#collectLine.textContent = describeCollection(reply, this.#wordBytes());
+      this.#collectLine.dataset.kind = ''result'';
+      this.#collectLine.dataset.compacting = String(Boolean(compacting));
+      await this.refresh();
+      return reply;
+    } catch (error) {
+      this.#collectLine.textContent = this.#errorText(error);
+      this.#collectLine.dataset.kind = ''error'';
+      this.#setStatus(this.#errorText(error), ''error'');
+      return null;
+    } finally {
+      this.#busy = false;
+      this.#collectButton.disabled = false;
+      this.#applyCompactState();
+    }
+  }
+
+  /**
+   * Sets the tunable parameter `name` to `value` through system.set and refreshes; answers the
+   * reply, or the error ({ tag, text }) when the image refused it.
+   */
+  async apply(name, value) {
+    const row = this.#tunableRows.querySelector(`tr[data-name="${CSS.escape(name)}"]`);
+    const result = row ? row.querySelector(''.mt-system-tunable-result'') : null;
+    if (result) {
+      result.textContent = ''Applying…'';
+      result.dataset.kind = ''busy'';
+    }
+    let answer;
+    try {
+      const reply = await client.request(''system.set'', { name, value });
+      answer = reply;
+      const state = this.#tunableState.get(name);
+      if (state) {
+        state.dirty = false;
+      }
+      if (result) {
+        result.textContent = `Set from ${formatGeneric(reply && reply.previous)} to ${formatGeneric(reply && reply.value)}: it applies from the next collection.`;
+        result.dataset.kind = ''result'';
+      }
+    } catch (error) {
+      answer = { error: { tag: error && error.tag ? error.tag : null, text: error && error.message ? error.message : String(error) } };
+      if (result) {
+        result.textContent = this.#errorText(error);
+        result.dataset.kind = ''error'';
+      }
+    }
+    await this.refresh();
+    return answer;
+  }
+
+  // -------------------------------------------------------------------------------------------
+
+  #onView = (event) => {
+    if (event.detail === ''system'') {
+      if (client.isConnected) {
+        this.refresh();
+      }
+      this.#schedule();
+    } else {
+      this.#stopTimer();
+    }
+  };
+
+  #isShown() {
+    const panel = this.closest(''.mt-view'');
+    return panel === null || !panel.hidden;
+  }
+
+  #schedule() {
+    this.#stopTimer();
+    if (this.#settings.auto && client.isConnected && this.#isShown()) {
+      this.#timer = setInterval(() => {
+        if (client.isConnected && this.#isShown()) {
+          if (!this.#busy) {
+            this.refresh();
+          }
+        } else {
+          this.#stopTimer();
+        }
+      }, this.#settings.interval * 1000);
+    }
+  }
+
+  #stopTimer() {
+    if (this.#timer !== 0) {
+      clearInterval(this.#timer);
+      this.#timer = 0;
+    }
+  }
+
+  #changeSettings(change) {
+    change(this.#settings);
+    saveSettings(this.#settings);
+    this.#applySections();
+    this.#schedule();
+  }
+
+  #wordBytes() {
+    const bytes = this.#data && this.#data.wordBytes;
+    return typeof bytes === ''number'' && bytes > 0 ? bytes : 8;
+  }
+
+  #errorText(error) {
+    const tag = error && error.tag ? ` [${error.tag}]` : '''';
+    return `${error && error.message ? error.message : String(error)}${tag}`;
+  }
+
+  #setStatus(text, kind) {
+    this.#status.textContent = text;
+    this.#status.dataset.kind = kind;
+  }
+
+  #render() {
+    const data = this.#data;
+    const wordBytes = this.#wordBytes();
+    this.#fill(''options'', rowsOf(data.options, OPTION_ROWS, wordBytes));
+    this.#fill(''heap'', rowsOf(data.heap, HEAP_ROWS, wordBytes));
+    this.#fill(''copyThreads'', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, [''steps'']));
+    this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
+    this.#fill(''ledger'', rowsOf(data.ledger, [], wordBytes));
+    this.#fill(''actors'', rowsOf(data.actors, [], wordBytes));
+    this.#fill(''weakReferences'', rowsOf(data.weakReferences, [], wordBytes));
+    const levelZero = data.levelZero && typeof data.levelZero === ''object'' ? data.levelZero : null;
+    this.#levelZeroPart.hidden = levelZero === null;
+    this.#fill(''levelZero'', levelZero === null ? [] : rowsOf(levelZero, [], wordBytes));
+    this.#renderTunables(Array.isArray(data.tunables) ? data.tunables : []);
+    // Sections a later runtime adds to the answer: listed generically under Counts.
+    const known = new Set([''wordBytes'', ''options'', ''heap'', ''collections'', ''compactions'', ''copyThreads'', ''ledger'',
+      ''actors'', ''weakReferences'', ''levelZero'', ''tunables'']);
+    const extra = Object.entries(data).filter(([key]) => !known.has(key))
+      .map(([key, value]) => ({ key, label: key, text: formatGeneric(value), value }));
+    this.#fill(''other'', extra);
+    this.#lists.get(''other'').parentElement.hidden = extra.length === 0;
+    this.#applyCompactState();
+  }
+
+  #fill(key, rows) {
+    const dl = this.#lists.get(key);
+    if (!dl) {
+      return;
+    }
+    const children = [];
+    for (const row of rows) {
+      const dt = document.createElement(''dt'');
+      dt.textContent = row.label;
+      const dd = document.createElement(''dd'');
+      dd.dataset.key = row.key;
+      dd.textContent = row.text;
+      children.push(dt, dd);
+    }
+    dl.replaceChildren(...children);
+    dl.dataset.count = String(rows.length);
+  }
+
+  #renderSteps(steps, wordBytes) {
+    const rows = steps.map((step) => {
+      const tr = document.createElement(''tr'');
+      const words = step && typeof step.words === ''number'' ? step.words : null;
+      const nanos = step && typeof step.nanos === ''number'' ? step.nanos : null;
+      for (const [cls, text] of [
+        [''threads'', formatGeneric(step && step.threads)],
+        [''words'', formatGeneric(words)],
+        [''mib'', words === null ? ''—'' : formatMiB(words, wordBytes)],
+        [''millis'', nanos === null ? ''—'' : formatMillis(nanos / 1e6)],
+      ]) {
+        const td = document.createElement(''td'');
+        td.className = `mt-table-cell mt-system-step-${cls}`;
+        td.textContent = text;
+        tr.append(td);
+      }
+      return tr;
+    });
+'.
+		'    this.#stepsBody.replaceChildren(...rows);
+    this.#stepsBody.dataset.count = String(rows.length);
+  }
+
+  #renderTunables(tunables) {
+    const names = tunables.map((t) => `${t && t.name}:${t && t.kind}`).join('','');
+    if (this.#tunableRows.dataset.shape !== names) {
+      this.#tunableRows.replaceChildren(...tunables.map((t) => this.#tunableRow(t)));
+      this.#tunableRows.dataset.shape = names;
+    }
+    for (const tunable of tunables) {
+      if (!tunable || typeof tunable.name !== ''string'') {
+        continue;
+      }
+      const tr = this.#tunableRows.querySelector(`tr[data-name="${CSS.escape(tunable.name)}"]`);
+      const state = this.#tunableState.get(tunable.name);
+      if (!tr || !state) {
+        continue;
+      }
+      tr.querySelector(''.mt-system-tunable-value'').textContent = formatGeneric(tunable.value);
+      tr.querySelector(''.mt-system-tunable-range'').textContent = tunable.kind === ''choice''
+        ? (Array.isArray(tunable.choices) ? tunable.choices.join('', '') : ''—'')
+        : `${formatGeneric(tunable.min)} to ${formatGeneric(tunable.max)}`;
+      const settable = tunable.settable !== false;
+      state.input.disabled = !settable;
+      state.apply.disabled = !settable;
+      state.apply.title = settable
+        ? `Set ${tunable.option || tunable.name} at run time (system.set): it applies from the next collection, never inside one`
+        : (tunable.reason || ''Not settable in this session'');
+      if (!state.dirty && document.activeElement !== state.input) {
+        state.input.value = String(tunable.value ?? '''');
+      }
+      const result = tr.querySelector(''.mt-system-tunable-result'');
+      if (!settable && result.dataset.kind !== ''error'') {
+        result.textContent = tunable.reason || ''Not settable in this session.'';
+        result.dataset.kind = ''reason'';
+      } else if (settable && result.dataset.kind === ''reason'') {
+        result.textContent = '''';
+        result.dataset.kind = '''';
+      }
+    }
+  }
+
+  #tunableRow(tunable) {
+    const tr = document.createElement(''tr'');
+    const name = tunable && typeof tunable.name === ''string'' ? tunable.name : String(tunable && tunable.name);
+    tr.dataset.name = name;
+    const cell = (cls, text = '''') => {
+      const td = document.createElement(''td'');
+      td.className = `mt-table-cell ${cls}`;
+      td.textContent = text;
+      tr.append(td);
+      return td;
+    };
+    cell(''mt-system-tunable-name'', name);
+    cell(''mt-system-tunable-option'', tunable && tunable.option ? tunable.option : ''—'');
+    cell(''mt-system-tunable-value'');
+    cell(''mt-system-tunable-range'');
+    const inputCell = cell(''mt-system-tunable-input'');
+    let input;
+    if (tunable && tunable.kind === ''choice'' && Array.isArray(tunable.choices)) {
+      input = document.createElement(''select'');
+      for (const choice of tunable.choices) {
+        const option = document.createElement(''option'');
+        option.value = String(choice);
+        option.textContent = String(choice);
+        input.append(option);
+      }
+    } else {
+      input = document.createElement(''input'');
+      input.type = ''number'';
+      if (typeof tunable?.min === ''number'') {
+        input.min = String(tunable.min);
+      }
+      if (typeof tunable?.max === ''number'') {
+        input.max = String(tunable.max);
+      }
+      input.step = ''1'';
+    }
+    input.className = ''mt-system-tunable-field'';
+    input.setAttribute(''aria-label'', `New value of ${name}`);
+    const apply = document.createElement(''button'');
+    apply.type = ''button'';
+    apply.className = ''mt-button mt-button-small mt-system-apply'';
+    apply.textContent = ''Apply'';
+    const state = { input, apply, dirty: false, kind: tunable && tunable.kind };
+    input.addEventListener(''input'', () => {
+      state.dirty = true;
+    });
+    input.addEventListener(''change'', () => {
+      state.dirty = true;
+    });
+    input.addEventListener(''keydown'', (event) => {
+      if (event.key === ''Enter'' && !apply.disabled) {
+        event.preventDefault();
+        apply.click();
+      }
+    });
+    apply.addEventListener(''click'', () => {
+      const raw = input.value;
+      const value = state.kind === ''integer'' ? Number(raw) : raw;
+      this.apply(name, value);
+    });
+    inputCell.append(input);
+    cell(''mt-system-tunable-apply'').append(apply);
+    const result = cell(''mt-system-tunable-result'');
+    result.setAttribute(''role'', ''status'');
+    this.#tunableState.set(name, state);
+    return tr;
+  }
+
+  #applyCompactState() {
+    if (this.#busy) {
+      return;
+    }
+    const setting = this.#data && this.#data.options ? this.#data.options.compaction : null;
+    const never = setting === ''never'';
+    this.#compactButton.disabled = never;
+    this.#compactButton.title = never
+      ? ''Disabled under --gc-compact never: there a requested compaction copies (ADR-034 B.4); Collect garbage runs the same copy''
+      : ''Run one collection that compacts the heap in place and gives memory back (RuntimeDiagnostics collectGarbageCompacting, ADR-034 B.4): the pause and the heap before and after'';
+  }
+
+  #applySections() {
+    for (const [key, section] of this.#sections) {
+      section.hidden = !this.#settings.sections[key];
+    }
+    for (const [key, box] of this.#sectionBoxes) {
+      box.checked = Boolean(this.#settings.sections[key]);
+    }
+    this.#autoBox.checked = this.#settings.auto;
+    this.#intervalSelect.value = String(this.#settings.interval);
+  }
+
+  #checkbox(label, title, onChange) {
+    const wrapper = document.createElement(''label'');
+    wrapper.className = ''mt-check'';
+    wrapper.title = title;
+    const box = document.createElement(''input'');
+    box.type = ''checkbox'';
+    box.addEventListener(''change'', onChange);
+    wrapper.append(box, document.createTextNode(` ${label}`));
+    return [wrapper, box];
+  }
+
+  #button(label, title, onClick) {
+    const button = document.createElement(''button'');
+    button.type = ''button'';
+    button.className = ''mt-button'';
+    button.textContent = label;
+    button.title = title;
+    button.addEventListener(''click'', onClick);
+    return button;
+  }
+
+  #kindBadge(operations) {
+    const badge = document.createElement(''span'');
+    badge.className = ''mt-kind'';
+    badge.dataset.kind = ''diagnostics'';
+    badge.textContent = ''diagnostics'';
+    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations} — never facts to decide on`;
+    return badge;
+  }
+
+  #section(key, title, operations, noteText) {
+    const section = document.createElement(''section'');
+    section.className = ''mt-processes-section mt-system-section'';
+    section.dataset.kind = ''diagnostics'';
+    section.dataset.section = key;
+    const heading = document.createElement(''h3'');
+    heading.className = ''mt-processes-heading'';
+    heading.textContent = title;
+    heading.append('' '', this.#kindBadge(operations));
+    const note = document.createElement(''p'');
+    note.className = ''mt-processes-note'';
+    note.textContent = noteText;
+    section.append(heading, note);
+    this.#sections.set(key, section);
+    return section;
+  }
+
+  #list(key) {
+    const dl = document.createElement(''dl'');
+    dl.className = ''mt-collections-counters mt-system-list'';
+    dl.dataset.list = key;
+    dl.dataset.count = ''0'';
+    this.#lists.set(key, dl);
+    return dl;
+  }
+
+  #part(title, dl) {
+    const part = document.createElement(''div'');
+    part.className = ''mt-system-part'';
+    const heading = document.createElement(''h4'');
+    heading.className = ''mt-processes-subheading'';
+    heading.textContent = title;
+    part.append(heading, dl);
+    return part;
+  }
+
+  #build() {
+    this.classList.add(''mt-tool'', ''mt-system'');
+    const bar = document.createElement(''div'');
+    bar.className = ''mt-toolbar mt-system-toolbar'';
+    const refreshButton = this.#button(''Refresh'',
+      ''Ask the image for diag.system now: the options in effect, the heap, the count-up, the counts and the tunables'',
+      () => this.refresh());
+    const [autoLabel, autoBox] = this.#checkbox(''Auto-refresh every'',
+      ''Ask again at the interval while this view is shown (kept for this tab)'',
+      () => this.#changeSettings((s) => {
+        s.auto = autoBox.checked;
+      }));
+'.
+		'    this.#autoBox = autoBox;
+    const intervalSelect = document.createElement(''select'');
+    intervalSelect.className = ''mt-system-interval'';
+    intervalSelect.setAttribute(''aria-label'', ''Auto-refresh interval'');
+    intervalSelect.title = ''The auto-refresh interval (kept for this tab)'';
+    for (const seconds of INTERVALS) {
+      const option = document.createElement(''option'');
+      option.value = String(seconds);
+      option.textContent = `${seconds} s`;
+      intervalSelect.append(option);
+    }
+    intervalSelect.addEventListener(''change'', () => this.#changeSettings((s) => {
+      s.interval = Number(intervalSelect.value);
+    }));
+    this.#intervalSelect = intervalSelect;
+    autoLabel.append(intervalSelect);
+    this.#collectButton = this.#button(''Collect garbage'',
+      ''Run one stop-the-world collection (RuntimeDiagnostics collectGarbage): the pause it took and the heap before and after'',
+      () => this.collect(false));
+    this.#collectButton.classList.add(''mt-system-collect'');
+    this.#compactButton = this.#button(''Collect garbage, compacting'', '''', () => this.collect(true));
+    this.#compactButton.classList.add(''mt-system-compact'');
+    const show = document.createElement(''fieldset'');
+    show.className = ''mt-system-show'';
+    const legend = document.createElement(''legend'');
+    legend.textContent = ''Show'';
+    show.append(legend);
+    for (const [key, title] of SECTIONS) {
+      const [label, box] = this.#checkbox(title, `Show the section ${title} (kept for this tab)`,
+        () => this.#changeSettings((s) => {
+          s.sections[key] = box.checked;
+        }));
+      box.dataset.section = key;
+      this.#sectionBoxes.set(key, box);
+      show.append(label);
+    }
+    bar.append(refreshButton, autoLabel, this.#collectButton, this.#compactButton, show);
+
+    this.#collectLine = document.createElement(''p'');
+    this.#collectLine.className = ''mt-processes-note mt-system-collect-line'';
+    this.#collectLine.setAttribute(''role'', ''status'');
+    this.#collectLine.textContent = ''Collect garbage runs one collection and shows the pause it took and the heap before and after it.'';
+
+    const body = document.createElement(''div'');
+    body.className = ''mt-processes-body mt-system-body'';
+
+    const options = this.#section(''options'', ''Options in effect'',
+      ''diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions; Actor defaultMailboxCapacity)'',
+      ''Diagnostics (§31): what the session runs with — its runtime options as docs/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\'' and --gc-compact\''s, or what Tunables set at run time.'');
+    options.append(this.#list(''options''));
+
+    const heap = this.#section(''heap'', ''The heap now'',
+      ''diag.system (RuntimeDiagnostics heap, collections, compactions)'',
+      ''Diagnostics (§29.1, §31): the live words the last collection left, the threshold the next one falls at, the words carved and the pages touched as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches (ADR-032 E, ADR-034 B). Counts only, never an address.'');
+    heap.append(this.#list(''heap''));
+
+    const copy = this.#section(''copyThreads'', ''The copy threads\'' count-up'',
+      ''diag.system (RuntimeDiagnostics copyThreads)'',
+      ''Diagnostics (ADR-032 D.3 to D.5, §31): the count-up at the session\''s start — its knee, the break-even volume V₀, the placement, its time and why it ended, its steps — and the threads the last collection copied with, with the observer\''s comparison. The start\''s knee stays reported when Tunables sets the count.'');
+    const stepsTable = document.createElement(''table'');
+    stepsTable.className = ''mt-table mt-system-steps'';
+    const stepsHead = document.createElement(''thead'');
+    const stepsHeadRow = document.createElement(''tr'');
+    for (const title of [''Threads'', ''Words'', ''MiB'', ''Time'']) {
+      const th = document.createElement(''th'');
+      th.scope = ''col'';
+      th.className = ''mt-table-head'';
+      th.textContent = title;
+      stepsHeadRow.append(th);
+    }
+    stepsHead.append(stepsHeadRow);
+    this.#stepsBody = document.createElement(''tbody'');
+    this.#stepsBody.className = ''mt-system-step-rows'';
+    this.#stepsBody.dataset.count = ''0'';
+    stepsTable.append(stepsHead, this.#stepsBody);
+    const stepsHeading = document.createElement(''h4'');
+    stepsHeading.className = ''mt-processes-subheading'';
+    stepsHeading.textContent = ''Steps: the copy beyond the caches at each count'';
+    copy.append(this.#list(''copyThreads''), stepsHeading, stepsTable);
+
+    const counts = this.#section(''counts'', ''Counts'',
+      ''diag.system (RuntimeDiagnostics ledgerCounts, actorCounts, weakReferences, levelZero)'',
+      ''Diagnostics (§31, §31.1, §21.6): the admission ledger\''s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\''s counts — implementation observations outside the refinement guarantee.'');
+    this.#levelZeroPart = this.#part(''Level 0'', this.#list(''levelZero''));
+    this.#levelZeroPart.hidden = true;
+    const other = this.#part(''Other readings'', this.#list(''other''));
+    other.hidden = true;
+    const countsGrid = document.createElement(''div'');
+    countsGrid.className = ''mt-system-parts'';
+    countsGrid.append(
+      this.#part(''Admission ledger'', this.#list(''ledger'')),
+      this.#part(''Actors'', this.#list(''actors'')),
+      this.#part(''Weak references'', this.#list(''weakReferences'')),
+      this.#levelZeroPart,
+      other,
+    );
+    counts.append(countsGrid);
+
+    const tunables = this.#section(''tunables'', ''Tunables'',
+      ''diag.system tunables; system.set (RuntimeDiagnostics copyThreads:, compactionSetting:)'',
+      ''Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads where a seed must repeat, never while the heap compacts since auto\''s switch — the row says why. Diagnostics: no decision of an application may depend on them.'');
+    const tunablesTable = document.createElement(''table'');
+    tunablesTable.className = ''mt-table mt-system-tunables'';
+    const tunablesHead = document.createElement(''thead'');
+    const tunablesHeadRow = document.createElement(''tr'');
+    for (const title of [''Parameter'', ''Option'', ''In force'', ''Allowed'', ''New value'', '''', ''Result'']) {
+      const th = document.createElement(''th'');
+      th.scope = ''col'';
+      th.className = ''mt-table-head'';
+      th.textContent = title;
+      tunablesHeadRow.append(th);
+    }
+    tunablesHead.append(tunablesHeadRow);
+    this.#tunableRows = document.createElement(''tbody'');
+    this.#tunableRows.className = ''mt-system-tunable-rows'';
+    tunablesTable.append(tunablesHead, this.#tunableRows);
+    tunables.append(tunablesTable);
+
+    body.append(options, heap, copy, counts, tunables);
+
+    this.#status = document.createElement(''div'');
+    this.#status.className = ''mt-processes-status'';
+    this.#status.setAttribute(''role'', ''status'');
+    this.#status.dataset.kind = ''idle'';
+
+    this.append(bar, this.#collectLine, body, this.#status);
+    this.#applySections();
+    this.#applyCompactState();
+  }
+}
+
+customElements.define(''mt-system'', MtSystem);
+' }) utf8Encoded
+]
+
+{ #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 31825 bytes, in 4 literals of at most 8192 bytes."
+	"web/style.css, 33058 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -9614,6 +10546,78 @@ mt-inspector[data-busy="true"] * {
 
 .mt-inspector-pager {
   margin: 4px 0;
+}
+
+/* System reporter (slice WS-E10.2; shares the .mt-processes-* section, note, status rules, the
+   .mt-collections-counters grid and the .mt-table rules) */
+
+.mt-system-toolbar {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.mt-system-interval {
+  margin-left: 4px;
+  font: inherit;
+}
+
+.mt-system-show {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+}
+
+.mt-system-show legend {
+  padding: 0 4px;
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-system-collect-line {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--mt-border);
+  font-family: var(--mt-mono);
+}
+
+.mt-system-collect-line[data-kind="error"],
+.mt-system-tunable-result[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+.mt-system-list dd {
+  text-align: left;
+  white-space: normal;
+}
+
+.mt-system-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+}
+
+.mt-system-steps {
+  width: auto;
+}
+
+.mt-system-tunable-field {
+  width: 7em;
+  font: inherit;
+}
+
+.mt-system-tunable-result {
+  white-space: normal;
+  font-family: var(--mt-font);
+}
+
+'.
+		'.mt-system-tunable-result[data-kind="reason"] {
+  color: var(--mt-muted);
 }
 
 @media (max-width: 900px) {

@@ -93,7 +93,8 @@ HttpServerTest >> testServesScriptsAndStylesWithoutAToken [
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-processes.js HTTP/1.1')) body equals: WebAssets mtProcessesJs.
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-regions.js HTTP/1.1')) body equals: WebAssets mtRegionsJs.
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-inspector.js HTTP/1.1')) body equals: WebAssets mtInspectorJs.
-	self assert: WebAssets paths size equals: 10
+	self assert: (self server routeRequest: (self request: 'GET /web/mt-system.js HTTP/1.1')) body equals: WebAssets mtSystemJs.
+	self assert: WebAssets paths size equals: 11
 ]
 
 { #category : #tests }

@@ -32,6 +32,9 @@
       <button type="button" class="mt-menu-item" role="tab" id="menu-inspector" data-view="inspector"
               aria-controls="view-inspector" aria-selected="false" tabindex="-1"
               title="Inspector: an object a workspace evaluation answered (Inspect it, Ctrl/Cmd-I) — its class, kind, hashes, descriptor and fields, read under this connection's authority (lifecycle), the object ID on request only, and its owner (diagnostics)">Inspector</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-system" data-view="system"
+              aria-controls="view-system" aria-selected="false" tabindex="-1"
+              title="System reporter: the options the session runs with, the heap now, the copy threads' count-up and the counts (diagnostics), Collect garbage with or without compacting, and the tunable parameters">System</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <div id="session-notice" class="mt-session-notice" role="alert" hidden>
@@ -88,6 +91,12 @@
         <mt-inspector></mt-inspector>
       </section>
     </section>
+    <section id="view-system" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-system" data-view="system" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="system-heading">
+        <h2 id="system-heading" class="mt-pane-title">System reporter</h2>
+        <mt-system></mt-system>
+      </section>
+    </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
@@ -96,5 +105,6 @@
   <script type="module" src="/web/mt-processes.js"></script>
   <script type="module" src="/web/mt-regions.js"></script>
   <script type="module" src="/web/mt-inspector.js"></script>
+  <script type="module" src="/web/mt-system.js"></script>
 </body>
 </html>
