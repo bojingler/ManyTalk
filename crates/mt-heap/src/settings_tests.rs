@@ -527,3 +527,134 @@ fn the_pages_stay_within_the_ceiling_after_every_setting_change() {
         );
     }
 }
+
+/// The re-check of slice WS-E10.2 (WS-E10.2b): the copy-thread setter decides `auto`'s switch
+/// again (the review's n1). A heap that started with 64 copy threads, set to one at run time,
+/// grows unswitched; at each collection the start's 64 are set again, which lowers the copying
+/// bound by 63 lane chunks, and set back. The first time an unswitched heap's threshold, carved
+/// words or touched pages lie past the lowered bound, the setter switches it, with no collection
+/// between, and counts the switch; without `redecide_switch` in the setter the heap grows until a
+/// pause switches it and the test fails.
+#[test]
+fn raising_the_copy_threads_switches_a_heap_the_lowered_bound_leaves_past() {
+    let ceiling = 1 << 22;
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 14,
+        clock: RuleClock::Steps,
+        copy_threads: 64,
+        copy_threads_at_live_words: usize::MAX,
+        ..HeapConfig::with_ceiling(ceiling)
+    });
+    let mut roots = RootSet::new();
+    assert_eq!(set_threads(&mut heap, &mut roots, 1), Ok(64));
+    let mut collections = heap.stats().collections;
+    let mut found = false;
+    while !heap.is_switched() {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+        if heap.stats().collections == collections {
+            continue;
+        }
+        collections = heap.stats().collections;
+        if heap.is_switched() {
+            break;
+        }
+        let switches = heap.stats().compaction_switches;
+        assert_eq!(set_threads(&mut heap, &mut roots, 64), Ok(1));
+        if heap.is_switched() {
+            assert_eq!(
+                heap.stats().collections,
+                collections,
+                "switched by the setter"
+            );
+            assert_eq!(heap.stats().compaction_switches, switches + 1);
+            found = true;
+            break;
+        }
+        assert_eq!(set_threads(&mut heap, &mut roots, 1), Ok(64));
+    }
+    assert!(
+        found,
+        "a pause switched the heap first: the setter decided nothing"
+    );
+}
+
+/// The re-check of slice WS-E10.2: the start's count is taken above the run-time cap (the
+/// processors less one), so that `--gc-threads` keeps its range of 1 to 4 096; any other count
+/// above the cap is refused.
+#[test]
+fn the_starts_count_is_taken_above_the_cap() {
+    let most = crate::Heap::new(HeapConfig::default()).copy_threads_maximum();
+    let start = (most + 5).min(crate::MAX_COPY_THREADS);
+    let (mut heap, _) = heap_of(HeapConfig {
+        copy_threads: start,
+        copy_threads_at_live_words: usize::MAX,
+        ..HeapConfig::default()
+    });
+    let mut roots = RootSet::new();
+    assert_eq!(set_threads(&mut heap, &mut roots, 1), Ok(start));
+    assert_eq!(
+        set_threads(&mut heap, &mut roots, most + 1),
+        Err(SettingRefused::CopyThreadsOutOfRange {
+            threads: most + 1,
+            most
+        })
+    );
+    assert_eq!(set_threads(&mut heap, &mut roots, start), Ok(1));
+    assert_eq!(heap.copy_threads(), start);
+}
+
+/// The re-check of slice WS-E10.2: every compaction under `always` gives the idle semispace's
+/// pages back before it begins (B.4's order; the review's n2). A copying heap (`never`) with its
+/// work between rounds on has its idle semispace touched; `always` is set, and the next full
+/// collection compacts with the idle semispace's marks at 0 as it begins. Without the give-back
+/// first they are given back only in the rule step after the compaction, and the test fails.
+#[test]
+fn a_compaction_under_always_begins_with_the_idle_semispace_given_back() {
+    let (mut heap, class, ceiling) = ceiling_heap(Compaction::Never);
+    let mut roots = RootSet::new();
+    while roots.len() * 102 <= ceiling / 5 {
+        alloc(&mut heap, class, &mut roots, 100, true);
+        heap.add_steps(10);
+    }
+    collect_rounds(&mut heap, class, &mut roots, 2);
+    let idle = 1 - heap.shared.active.load(Ordering::Acquire);
+    let (touched, _) = heap.shared.rule.touched();
+    let planned = heap.shared.rule.planned();
+    assert!(
+        touched[idle].max(planned[idle]) > 0,
+        "a copying heap's idle semispace touched"
+    );
+    assert_eq!(
+        set_compaction(&mut heap, &mut roots, Compaction::Always),
+        Ok(Compaction::Never)
+    );
+    let _ = crate::gc::idle_at_compaction_here();
+    let compactions = heap.stats().compactions;
+    while heap.stats().compactions == compactions {
+        alloc(&mut heap, class, &mut roots, 100, false);
+        heap.add_steps(10);
+    }
+    assert_eq!(crate::gc::idle_at_compaction_here(), Some(0));
+}
+
+/// The re-check of slice WS-E10.2: `touched_words` counts the plans as B.2's test does (the
+/// review's n5): each semispace's touched or planned words, the active one's at least its carved
+/// words. Read over marks set for the test.
+#[test]
+fn touched_words_counts_the_plans() {
+    let (heap, _) = heap_of(HeapConfig::default());
+    let a = heap.shared.active.load(Ordering::Acquire);
+    let top = heap.shared.spaces[a].top();
+    let mut touched = [0; 2];
+    let mut planned = [0; 2];
+    touched[a] = top + 100;
+    planned[a] = top + 300;
+    touched[1 - a] = 1000;
+    planned[1 - a] = 5000;
+    heap.shared.rule.set_marks(touched, planned);
+    assert_eq!(heap.touched_words(), top + 300 + 5000);
+    planned = [0; 2];
+    heap.shared.rule.set_marks(touched, planned);
+    assert_eq!(heap.touched_words(), top + 100 + 1000);
+}
