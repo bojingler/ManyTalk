@@ -2,10 +2,11 @@
 //! WS-E10.2; `RuntimeDiagnostics copyThreads:` and `compactionSetting:`): each set inside a world
 //! stop and read by the next collection from its start; the copy threads with `--gc-threads N`'s
 //! meaning, V₀'s rule off (the start's count bringing the start's V₀ back), a higher count's
-//! threads made after the stop and a lower count's left parked, refused where a seed must repeat, outside 1 to 4 096 and for the oracle's serial copy;
-//! the compaction setting `auto` and `always` both ways, `auto`'s switch kept consistent, `never`
-//! refused while `auto` has switched, with the ceiling below twice the live words and with the
-//! threshold past the copying bound, before any change.
+//! threads made after the stop and a lower count's left parked, refused where a seed must repeat,
+//! outside 1 to 4 096 and for the oracle's serial copy; the compaction setting `auto` and `always`
+//! both ways, `auto`'s switch kept consistent, `never` refused while `auto` has switched, with the
+//! ceiling below twice the live words and with the threshold past the copying bound, before any
+//! change.
 
 use mt_core::{Branch, ClassIndex, Format, Oop};
 

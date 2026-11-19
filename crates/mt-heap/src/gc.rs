@@ -1153,10 +1153,10 @@ impl SharedHeap {
     /// — every collection copies with at most `threads`, V₀'s rule off — from the next collection
     /// on, never inside one, since a collection is a round of the same handshake; the start's
     /// count again brings the start's V₀ back, the count-up's result in force as at the start.
-    /// Answers the count it replaced. Refused, before any change: a count outside 1 to 4 096; the reference
-    /// executor with a Level 0 form, where every copy stays at one thread so that a seed repeats
-    /// (ADR-032 question 2's scope, `HeapConfig::serial_copies`); the oracle's serial copy (a
-    /// start's count 0, the test builds alone).
+    /// Answers the count it replaced. Refused, before any change: a count outside 1 to 4 096; the
+    /// reference executor with a Level 0 form, where every copy stays at one thread so that a seed
+    /// repeats (ADR-032 question 2's scope, `HeapConfig::serial_copies`); the oracle's serial copy
+    /// (a start's count 0, the test builds alone).
     pub(crate) fn set_copy_threads_stopped(&self, threads: u32) -> Result<u32, SettingRefused> {
         if !(1..=MAX_COPY_THREADS).contains(&threads) {
             return Err(SettingRefused::CopyThreadsOutOfRange { threads });

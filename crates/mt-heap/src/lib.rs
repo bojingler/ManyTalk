@@ -2290,8 +2290,8 @@ impl std::fmt::Display for SettingRefused {
                 copying_bound_words,
             } => write!(
                 f,
-                "the threshold, {:.1} MiB, lies past the copying bound, {:.1} MiB: a copy would not \
-                 fit under the ceiling (ADR-034 B.2)",
+                "the threshold, {:.1} MiB, lies past the copying bound, {:.1} MiB: a copy \
+                 would not fit under the ceiling (ADR-034 B.2)",
                 mib(threshold_words),
                 mib(copying_bound_words)
             ),
