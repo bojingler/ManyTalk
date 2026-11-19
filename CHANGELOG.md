@@ -32,8 +32,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   compactions' record `{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords.
   densePrefixWords. lastThreads. setting. switches. sideTableWords }`. `collections` is unchanged.
   The measuring build `gc-log` records each collection's method and a compaction's words moved,
-  dense prefix, longest chain of waits, threads and phases; the measuring build `compact-budget`
-  adds `--gc-compact budget` (B.3), C′ from the start, for the readings that decide it.
+  dense prefix, longest chain of waits, threads and phases.
 - The barrier spike's rows for zoning (ADR-033 D.3, slice WS-Z2; nothing of it ships): parts z and s
   of `spikes/gc-barrier` price ADR-033 B's store site on the release machine and on x86-64 — the
   generational filter in its states, a record through the thread-local, a hand-in, the card marks
@@ -61,24 +60,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   and every test named; the release gate runs its short steps first, the three stage gates' runs
   (`--part runs`) and step 1d side by side, one cargo step at a time, then their judging
   (`--part judge`) in order.
-- `--gc-compact auto` is the default (ADR-034 B, C; the owner's decision D104; slice WS-RC2): a
-  full collection compacts the heap in place where its copy would not fit under the ceiling in
-  touched pages, so that `--heap-limit` holds a live set up to about 0.98 of itself (the ceiling
-  less the compaction's side tables) where the copy held half; while the threshold stays within the
-  copying bound, half the ceiling less a few MiB, the heap copies as before, and it returns to the
-  copy once E's rule brings its threshold back there. A ceiling is refused only below the image and
-  its side tables, about 1.02 times the image, where twice the image was needed; `--heap-fixed`
-  copies under `auto`, and under `always` holds about 1.02 times its size instead of twice.
-  `--gc-compact never` keeps the copy alone.
+- `--gc-compact auto` is the default (ADR-034 B, C; the administrator's decisions D104, D113 and
+  D116; slices WS-RC2, WS-RC2b, WS-RC2d): a full collection compacts the heap in place where its
+  copy would not fit under the ceiling in touched pages, and from the start the threshold may
+  reach the ceiling less the compaction's side tables, about 0.98 of it, so that `--heap-limit`
+  holds a live set up to about 0.98 of itself where the copy held half, and a heap whose live words
+  lie between a quarter and half of the ceiling compacts at twice its live words where the copy
+  collected more often as they grew. While the threshold stays within the copying bound, half the
+  ceiling less a few MiB, the heap copies and keeps its pages as before — every counted sample at
+  the default ceiling does —; past it the idle semispace's pages are given back and the side
+  tables kept, and once the threshold falls back within it (the live words dropping) the pages
+  above it are given back in that pause and the heap copies again, under any ceiling. A ceiling is
+  refused only below the image and its side tables, about 1.02 times the image, where twice the
+  image was needed; `--heap-fixed` copies under `auto`, and under `always` holds about 1.02 times
+  its size instead of twice. `--gc-compact never` keeps the copy alone.
 
 ### Fixed
 
-- A heap that `--gc-compact auto` switched to compaction now returns to the copy after its live
-  words drop, where under `--heap-limit 768M` (and any ceiling below about 256 MiB) it compacted to
-  the end: while it is switched, every pause whose threshold lies within the copying bound gives the
-  pages above it back, so that the return's test can pass (ADR-034 B.2, C.5; the owner's
-  decision D113; slice WS-RC2b). Under 1G the return comes at the collection after the drop instead
-  of four after it.
 - `Level0Case>>assertResolvedIn:`, the check of `Level0OperandTest`'s and the barrier rows' order,
   looks for the resolution after the region's first issue: under `--level0=broad` an attempt a rewind
   abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which

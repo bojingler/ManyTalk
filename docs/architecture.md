@@ -401,17 +401,19 @@ the engine plan's rows RZ and RC).*
   first compaction. An image's save copies. **When it runs** (ADR-034 B, C; slice WS-RC2):
   `--gc-compact auto`, the default, compacts the full collections whose copy would not fit under the
   ceiling — B.2's test at the collection's start in touched pages: the active semispace's, the
-  larger of the idle one's and the carved words with the copy's tails, and the side tables' —, so
-  that a heap copies while its threshold stays within the copying bound (half the ceiling less the
-  chunks' tails, an open label's chunk among them) and compacts past it; the collection whose live
-  words and leading request pass the copying bound **switches** the heap in its pause — the
-  threshold's bound C′, the ceiling less the side tables, about 0.978 of it, the idle semispace's
-  pages given back in every pause while the heap compacts — and a full collection that copies with
-  E's threshold and its request back within the copying bound **returns**; the side tables are held
-  only while the heap compacts, given back on the return and whenever a collection leaves it at the
-  copying bound, and where they are refused the collection copies within its reservation, its round
-  at the copying bound. `never` keeps the copy under half the ceiling, `always` compacts every full
-  collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives
+  larger of the idle one's and the carved words with the copy's tails, and the side tables' —, under
+  a threshold bounded from the start by C′, the ceiling less the side tables, about 0.978 of it
+  (the administrator's decision D116; slice WS-RC2d), so that a heap whose live words pass about a
+  quarter of the ceiling compacts at E's floor of twice them instead of collecting more often. A
+  heap copies while its threshold stays within the copying bound (half the ceiling less the
+  chunks' tails, an open label's chunk among them), its pages ADR-032's; the pause that places
+  E's threshold, or the live words and the leading request, past it **switches** the heap's pages
+  — the idle semispace's given back in every pause while the heap compacts, the side tables kept —
+  and a full collection that copies with E's threshold and its request back within the copying
+  bound **returns**; the side tables are given back on the return and whenever a collection leaves
+  the heap copying, and where they are refused the collection copies within its reservation, its
+  round at the copying bound. `never` keeps the copy under half the ceiling, `always` compacts
+  every full collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives
   the idle semispace's pages, the active one's above the threshold and the side tables' back, and
   `RuntimeDiagnostics compactions` reports the compactions (B.4).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
@@ -427,8 +429,8 @@ the engine plan's rows RZ and RC).*
   executor's rule reads the wall clock. The **ceiling** is the heap's memory over both semispaces,
   a quarter of physical memory by default (`--heap-limit` sets it, above the quarter or below):
   each semispace reserves the ceiling, and the threshold's bound is half of it under
-  `--gc-compact never`, the copying bound a few MiB below it under `auto` while the heap copies,
-  and C′ while it compacts (ADR-034 B.1, C.1), the pause per live word read per method (C.2); at
+  `--gc-compact never` and C′ under `auto` and `always` (ADR-034 B.1, B.3, C.1; D116), the pause
+  per live word read per method (C.2); at
   the bound a request that still does not fit after a collection is out of memory, counted from
   the copy's top. `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
   collection points must not depend on it. Between rounds copy thread 0 touches the idle
@@ -438,7 +440,7 @@ the engine plan's rows RZ and RC).*
   side tables are touched ahead instead, and a shrink's give-back runs inside the pause, as it does
   in every pause of a switched heap whose threshold lies within the copying bound, for the return
   (ADR-034 C.5; D113). On the return, after a requested compaction and after any collection that
-  leaves the heap at the copying bound, the side tables' pages are given back and the tables kept,
+  leaves the heap copying, the side tables' pages are given back and the tables kept,
   so that the next compaction pays the first touch of its share alone (slice WS-RC2c; on macOS and
   Linux, elsewhere they are freed). The rule replaced the threshold's doubling
   when the survivors filled half of it, and its doubling by time under several workers.

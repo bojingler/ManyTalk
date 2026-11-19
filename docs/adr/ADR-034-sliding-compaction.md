@@ -398,9 +398,14 @@ what it measures (ADR-032 D.4).
 | Setting | Which full collections compact | The threshold's bound under a ceiling C |
 |---|---|---|
 | `never` | none (today's heap) | C/2 |
-| `auto` (the default) | those whose copy fails B.2's test | the copying bound (B.2) while the heap copies; C′ from a switch (B.2) until a full collection copies with E's threshold within the copying bound |
+| `auto` (the default) | those whose copy fails B.2's test | C′ from the start (B.3, D116); the copying bound divides its pages (B.2) |
 | `always` | every one, requested ones included; but where its side tables are refused, the copy where B.2's test passes (C.4); the image's save copies (A.8) | C′ |
-| `budget` (measuring builds only, for E) | those whose copy fails B.2's test | C′ from the start (B.3) |
+
+*Amended 2026-11-19 (the administrator's decision D116; slice WS-RC2d):* `auto` takes the meaning of
+the measuring setting `budget` — its threshold's bound C′ from the start, its method B.2's test —,
+and `budget` is retired: its row, the word in `--gc-compact` and `MANYTALK_GC_COMPACT`, the
+measuring builds `compact-budget`. Before, `auto`'s bound was the copying bound while the heap
+copied and C′ from a switch until a return (B.2).
 
 **B.2 `auto`: compaction where the copy cannot run** (the review's M1; the integrator's ruling).
 
@@ -461,6 +466,47 @@ what it measures (ADR-032 D.4).
   past C/2), loads under `auto` already switched, the bound C′, and its first full collection
   compacts by the test.
 
+*Amended 2026-11-19 (the administrator's decision D116; slice WS-RC2d): what remains of the switch
+and the return now that `auto`'s bound is C′ from the start (B.3).* D113's return holds where C′
+holds from the start, and is superseded where it read a bound that switched.
+
+- *The test*: unchanged, at every full collection's start.
+- *The copying bound* bounds no threshold of `auto`'s: E's rule places it under C′ from the heap's
+  first collection, at least twice the live words (E's floor), so a heap whose live words pass
+  about C/4 holds a threshold past C/2 and its full collections compact where its copy squeezed
+  E's budget before. The copying bound divides `auto`'s pages instead, a copying heap's (ADR-032's
+  touch ahead, the side tables given back) or a compacting heap's (C.5), and it bounds the round
+  of a refusal (C.4, as ruled on the review's m1).
+- *The switch* is the pause that places E's threshold past the copying bound — or whose live words
+  and leading request pass it and fit under C′, as before —: in it the idle semispace's pages are
+  given back, no touch ahead of it is planned, and from the next pause (from this one after a
+  switch by the request) the rule reads the compaction's ĉ (C.2). The bound no longer changes in
+  it. B.4's `switches` and `compaction_switches` count these pauses. A request that passes C′ is
+  out of memory, the heap as it was.
+- *The return* is unchanged: a full collection that copied, B.2's test passed, with E's threshold
+  and the round's request within the copying bound; ADR-032's pages from it on, the side tables
+  given back. `compaction_returns` counts it.
+- *D113's give-back* is kept: while the heap is switched, every pause whose E threshold lies within
+  the copying bound gives both semispaces' pages above it and its tails back, so that B.2's test
+  can pass and the heap return; it is now how a threshold that falls — the live words dropping
+  below about C/4 — leaves the compacting pages.
+- *The hysteresis*: a switch needs E's threshold past the copying bound, a return needs it within
+  by B.2's own margin, the side tables a compacting heap holds and the copy's chunks (about 2 % of
+  C′, WS-RC2b's oscillation test). Before D116 a switch needed the live words themselves past the
+  copying bound, so the margin between a switch and a return was about half the live words; now it
+  is that test's margin, and a live set wiggling across a quarter of the ceiling by more than it
+  can switch and return in turn, each cycle a give-back of the idle semispace and a first touch of
+  the live set (m7's price, without its large request).
+- *At the load* the bound is C′ and the heap loads switched where the load's threshold, twice the
+  image (E.5), or the image itself passes the copying bound: a `--heap-limit` between about 1.02
+  and about four times the image. *At the heap's creation* the initial threshold stays within the
+  copying bound, the heap starting as a copying heap (the retired `budget` placed it within C′).
+- *What it changes*: nothing for a heap whose E threshold stays within the copying bound, every
+  counted sample at the default ceiling among them (D116's "below C/4": E's floor is twice the live
+  words; a B* that asks for more than the copying bound now takes up to C′ and compacts where its
+  budget was capped before). Where the live words lie between C/4 and C/2 the heap compacts at E's
+  floor where it copied with a squeezed budget, collecting as often as `always` (WS-RC2d's test).
+
 **B.3 `budget`, read and decided on metrics.** With live words between C/4 and C/2, today's heap
 copies with a budget that the ceiling holds below E's floor and B* (`rule.rs`: min(B, bound − L)),
 collecting more often as L grows until out of memory. `budget`, whose bound is C′ from the start
@@ -471,6 +517,10 @@ measuring builds alone until then.
 *Decided 2026-11-19 by D116* (the owner: "Re 1: auto is approved."): `auto` takes `budget`'s
 meaning, on WS-P10.1's readings of the tight grid; built by slice WS-RC2d, which amends B.1, B.2 and
 C.5 to match and retires the measuring word `budget`.
+*Built 2026-11-19 by slice WS-RC2d:* `Compaction::Budget`, the features `compact-budget` (`mt-heap`,
+`manytalk`), `--gc-compact budget` and `MANYTALK_GC_COMPACT=budget` (now a usage error naming
+`never`, `auto` and `always`), `scripts/check.sh`'s `compact-budget` steps and `gc_costs`' `+budget`
+condition are retired; `--gc-compact never|auto|always` remain.
 
 **B.4 On request: a compacting collection, and its diagnostics.**
 
@@ -509,7 +559,8 @@ copies.
 
 1. *The method* is B.2's physical test at each full collection's start, the switch today's
    out-of-memory point carried into its round, the return E's own rule (B.2); the earlier switch,
-   `budget`, is decided on E.1's tight grid (B.3).
+   `budget`, is decided on E.1's tight grid (B.3). *Decided by D116 (2026-11-19):* the bound C′
+   from the start, the switch E's threshold past the copying bound (B.2's amendment).
 2. *The dense prefix* is exact (A.4); a prefix that leaves dead words to move less is decided on
    its reading, per sample: the words it would not move against the words it would leave dead.
 3. *Under zones*, `always` for the old zone (one semispace's memory against longer full pauses) is
@@ -538,9 +589,10 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 **C.3 `--heap-limit` and `--heap-fixed` no longer need twice the live words.**
 
 - *`--heap-limit C`* runs a live set up to about 0.98 C under `auto`, where today it reports out of
-  memory past C/2. Its usage error moves with it: under `auto`, `always` and `budget` a ceiling is
-  refused below the image and its side tables (about 1.02 times the image), where today it is
-  refused below twice the image (`ImageError::BelowHeapLimit`); under `never` as today.
+  memory past C/2. Its usage error moves with it: under `auto` and `always` (and the retired
+  `budget`) a ceiling is refused below the image and its side tables (about 1.02 times the
+  image), where today it is refused below twice the image (`ImageError::BelowHeapLimit`); under
+  `never` as today.
 - *`--heap-fixed SIZE`* copies under `auto` and `never`, so the study's held cells compare with
   ADR-032's; under `always` each full collection compacts, holding SIZE and its side tables, about
   1.02 SIZE, instead of about twice SIZE, at the same collection points (B = SIZE − L either way).
@@ -551,8 +603,9 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 - *macOS and Linux*: the side tables are one zeroed allocation of the reservation's share (2.2 % of
   `max_words`: about 0.7 GiB of address space beside the release machine's 32 GiB semispaces),
   made at the first compaction and backed as touched. A refusal (ADR-032 E.9: Linux's overcommit
-  heuristic) leaves that compaction impossible: under `auto` and `budget` the collection is out of
-  memory, as today's would be there; under `always` it copies where B.2's test passes, and only
+  heuristic) leaves that compaction impossible: under `auto` (and the retired `budget`) the
+  collection is out of memory, as today's would be there; under `always` it copies where B.2's
+  test passes, and only
   where not is it out of memory (the review's m10; the integrator's ruling). No foreign function.
 - *Windows' reservation arm*: a `Reservation` of their own (ADR-024 B.6), committed ahead of the
   mark up to the carved range's share and decommitted by `Reservation::decommit_from` (D94's
@@ -579,7 +632,8 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   read). *And, while `auto` has switched the heap, in every pause whose E threshold lies within the
   copying bound* (D113; slice WS-RC2b), shrink or none, the same give-back of both semispaces above
   the threshold and its tails, for B.2's return; E.3's numbers do not gate it, the copying bound
-  does; `always` and `budget`, at C′ from the start with no return, keep E.3's trigger alone. Either
+  does; `always` (and the retired `budget`), compacting from the start with no return, keeps E.3's
+  trigger alone. Either
   give-back keeps the words of the round's leading request, which its leader carves from the bump
   pointer in the same round, up to C′ and its tails: it starts at the larger of the threshold's
   index with its tails and the top with that request (the review's n8). Once given back the mutators
@@ -593,6 +647,32 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   compaction both are given back (B.4).
 - *The bitmap is cleared by stores*, never by a give-back: macOS's give-back leaves a word "its
   value or zero" (ADR-032's notes of WS-R1P.3).
+
+*Amended 2026-11-19 (the administrator's decision D116; slice WS-RC2d): what `auto` gives back, and
+when, now that its bound is C′ from the start.*
+
+- *While its E threshold lies within the copying bound* the heap copies and its pages are
+  ADR-032's, unchanged: the idle semispace touched ahead between rounds, E.3's background give-back
+  after a shrink of a quarter and 64 MiB, the side tables given back after any collection that
+  leaves the heap copying.
+- *At the switch* — the pause that places E's threshold, or the live words and the leading
+  request, past the copying bound (B.2's amendment) — the idle semispace's touched pages are given
+  back inside that pause, and in every pause after it while the heap compacts (a copy's from-space
+  among them, the review's M1), so that a threshold up to C′, the active semispace and the side
+  tables stay within the ceiling; nothing is touched ahead of the idle semispace, the side tables
+  are kept and touched ahead as the threshold grows.
+- *When the threshold falls* within the copying bound while the heap compacts — the live words
+  dropping below about C/4, or E's shrink —, both semispaces' pages above it and its tails are given
+  back in that pause (D113's give-back, kept), shrink or none; with a shrink of E.3's quarter and
+  64 MiB the same give-back runs above a threshold still past the copying bound.
+- *On the return* the first copy pays first touch over the live set, the side tables' pages are
+  given back (the tables kept on macOS and Linux, WS-RC2c) and the idle semispace touched ahead
+  again.
+- *What `budget` kept and `auto` gives back*: as built, `budget` gave its idle semispace back in
+  every pause and never touched it ahead, whatever its threshold; the new `auto` does so only while
+  its threshold lies past the copying bound, so a heap within it keeps ADR-032's touch ahead and
+  pays no first touch at each copy. WS-RC2d's notes answer whether `budget` held memory C.5 would
+  give back (WS-P10.1's 244 MiB at three times S's peak): it did not.
 
 ### D. Two zones (ADR-033 E.3)
 
