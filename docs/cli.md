@@ -449,11 +449,11 @@ directory between classic Smalltalk and ManyTalk's defaults, with the compiler's
 [ADR-014 §6](adr/ADR-014-sealed-class-side-state-and-system-services.md)). To `#immutable`, the
 default direction, it marks `var` on every plain temporary that breaks the assign-once rule —
 reassigned, assigned inside a block or an expression, read or captured before its assignment,
-never assigned — or that a closure captures in a loop body the classic compile shares between iterations (a
-re-executed inlined block), and on every class variable or class-side instance variable that a
-method of its class, a subclass or an extension assigns outside a class-side `initialize`; nothing
-else changes. Converting converted code changes nothing; the output is re-read and re-analysed
-before it is written; package manifests are never edited.
+never assigned — or that a closure captures in a loop body the classic compile shares between
+iterations (a re-executed inlined block), and on every class variable or class-side instance
+variable that a method of its class, a subclass or an extension assigns outside a class-side
+`initialize`; nothing else changes. Converting converted code changes nothing; the output is
+re-read and re-analysed before it is written; package manifests are never edited.
 
 | Option | What it does |
 |---|---|
