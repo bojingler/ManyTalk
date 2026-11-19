@@ -16,7 +16,7 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - **Milestones and rounds** follow the specification's own implementation sequence (§34) and
   [the engine plan](docs/engine-plan.md); what comes next, in order, is in
   [docs/roadmap.md](docs/roadmap.md), each one's scope and exit criteria in its ADR, and the
-  owner's decisions, cited by number (D45), in [docs/decisions.md](docs/decisions.md).
+  administrator's decisions, cited by number (D45), in [docs/decisions.md](docs/decisions.md).
 - **Work streams** own crates and corpus packages; see
   [docs/development.md](docs/development.md). Cross-stream interfaces are fixed by ADRs first.
 - **Architecture decision records** in `docs/adr/` record every load-bearing decision with
@@ -24,7 +24,7 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   [docs/architecture.md](docs/architecture.md) requires a new or amended ADR.
 - **Documentation is part of done.** A change that adds behaviour updates the relevant
   documents in the same change: `README.md` status, `CHANGELOG.md`, `docs/roadmap.md`,
-  `docs/decisions.md` for an owner's decision, `docs/architecture.md`, rustdoc, corpus class
+  `docs/decisions.md` for an administrator's decision, `docs/architecture.md`, rustdoc, corpus class
   comments, and `docs/cli.md` for a command, an option, an environment variable or a measuring
   feature's command-line effect. Generated documents
   (`docs/coverage.md`) are never hand-edited.
@@ -65,8 +65,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   staged-conformance statement's rows as the matrix has them, ADR-021 A.2: since M9 its list of the
   rows of stages 7 and 8 exactly those, each `missing`, `planned` or `passing` behind the flag, and
   its list of the rows of stage 9 exactly those, none `passing`; ADR-022 A.3, ADR-028 A.4)
-- `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the owner's links
-  that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
+- `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the administrator's
+  links that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
   begins with `>>`)
 - `tools/cli_doc_check.py` (`docs/cli.md` names every command, option, environment variable and
   feature of the `manytalk` command line, and none it no longer has)
@@ -75,15 +75,16 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 
 ## The release
 
-A release is a milestone's close, or a round's end that the owner names one, turned into a tag and
-an archive (ADR-021 G and J; the first was ManyTalk 0.1, version `0.1.0`, decided by the owner,
-D37; the second ManyTalk 0.2, version `0.2.0`, ADR-022 M as the owner's decision D47 amends it;
-the third ManyTalk 0.2.1, version `0.2.1`, at the end of the round "the platform levers",
-ADR-026 D (a) as the owner's decision D62 chose it; the fourth ManyTalk 0.2.2, version `0.2.2`,
-at the end of the round "the levers' follow-ups", ADR-027 E (a) as the owner's decision D69
-chose it; the fifth at M9's close, ManyTalk 0.3.0, version `0.3.0`, ADR-028 P.1 as the owner's
-decisions D74, item 9, and D76 took it; the sixth at the end of the collector's build, ManyTalk
-0.4.0, version `0.4.0`, ADR-032 H as the owner's decision D94, question 11, took it):
+A release is a milestone's close, or a round's end that the administrator names one, turned into a
+tag and an archive (ADR-021 G and J; the first was ManyTalk 0.1, version `0.1.0`, decided by the
+administrator, D37; the second ManyTalk 0.2, version `0.2.0`, ADR-022 M as the administrator's
+decision D47 amends it; the third ManyTalk 0.2.1, version `0.2.1`, at the end of the round "the
+platform levers", ADR-026 D (a) as the administrator's decision D62 chose it; the fourth ManyTalk
+0.2.2, version `0.2.2`, at the end of the round "the levers' follow-ups", ADR-027 E (a) as the
+administrator's decision D69 chose it; the fifth at M9's close, ManyTalk 0.3.0, version `0.3.0`,
+ADR-028 P.1 as the administrator's decisions D74, item 9, and D76 took it; the sixth at the end of
+the collector's build, ManyTalk 0.4.0, version `0.4.0`, ADR-032 H as the administrator's decision
+D94, question 11, took it):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2; ADR-021
    J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4) passes on the release candidate with every step
@@ -126,21 +127,21 @@ decisions D74, item 9, and D76 took it; the sixth at the end of the collector's 
    paths of the same length (a binary embeds its sources' paths, which alone moved C.1's loop by 0.5
    to 1.4 %, ADR-022's notes of slices L1.3 and P2.2); every table names its commit, binary, command
    and conditions; and the regression checks bind the release machine, a rerun elsewhere being data
-   (the owner's decision D39). Since ADR-026 (C.1; the owner's decision D61) every change a round
-   carries is measured over two code layouts: L0, the commit as Cargo builds it, and L1, the same
-   commit with `-C metadata=placement-N`, N the machine's seed (`tools/platform_study.py seed`: 1 on
-   the release machine and on the owner's Windows machine), the builds alternating run by run; a
-   change is kept by A.1's rule over both layouts (`tools/platform_study.py keep`), and from 0.2.1
-   on every baseline row carries its reshuffle beside it, the checks unchanged (C.2). Every row is
-   measured after the version's bump, which re-lays out the one-unit build (ADR-027's finding
-   P5.5-1; ADR-028 L.3), so the close's baseline is taken on the candidate that carries the
-   release's version. A change confined to Windows is not measured on the release machine:
-   `tools/platform_study.py same-code --build base=MAIN --build lever=BRANCH --builds DIR` shows
-   that the release `manytalk` built from the branch has main's code there — the same code sections,
-   symbols, hot offsets and image (ADR-027 A.1, C.7) —, and should any of them differ the change is
-   not Windows-only: the leak is removed, or the release machine's rows are measured. A measured
-   build contains the measuring kit, since each build's benches are its own commit's. A timing taken
-   outside these rules is data, never a measurement.
+   (the administrator's decision D39). Since ADR-026 (C.1; the administrator's decision D61) every
+   change a round carries is measured over two code layouts: L0, the commit as Cargo builds it, and
+   L1, the same commit with `-C metadata=placement-N`, N the machine's seed
+   (`tools/platform_study.py seed`: 1 on the release machine and on the administrator's Windows
+   machine), the builds alternating run by run; a change is kept by A.1's rule over both layouts
+   (`tools/platform_study.py keep`), and from 0.2.1 on every baseline row carries its reshuffle
+   beside it, the checks unchanged (C.2). Every row is measured after the version's bump, which
+   re-lays out the one-unit build (ADR-027's finding P5.5-1; ADR-028 L.3), so the close's baseline
+   is taken on the candidate that carries the release's version. A change confined to Windows is not
+   measured on the release machine: `tools/platform_study.py same-code --build base=MAIN --build
+   lever=BRANCH --builds DIR` shows that the release `manytalk` built from the branch has main's
+   code there — the same code sections, symbols, hot offsets and image (ADR-027 A.1, C.7) —, and
+   should any of them differ the change is not Windows-only: the leak is removed, or the release
+   machine's rows are measured. A measured build contains the measuring kit, since each build's
+   benches are its own commit's. A timing taken outside these rules is data, never a measurement.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty `[Unreleased]`
    above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the series, `README.md`'s
@@ -159,10 +160,11 @@ decisions D74, item 9, and D76 took it; the sixth at the end of the collector's 
    next to the executable, `./manytalk verify corpus kernel.mtimage`; G.1, J.1 step 9;
    `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
    README's Gatekeeper note tells its user what to do.
-4. **The tag.** After the owner accepts the release's record as built, the integrator tags the
-   release commit `v<version>` and attaches the archive and its `.sha256` to it in the repository,
-   which stays private past 0.1 (D37, question 7): the release is the tag and the archive, with no
-   publication step. `SECURITY.md` names the security contact (D41; G.7 as amended).
+4. **The tag.** After the administrator accepts the release's record as built, the integrator tags
+   the release commit `v<version>` and attaches the archive and its `.sha256` to it in the
+   repository, which stays private past 0.1 (D37, question 7): the release is the tag and the
+   archive, with no publication step. `SECURITY.md` names the security contact (D41; G.7 as
+   amended).
 
 ## Conventions
 

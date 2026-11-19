@@ -9,22 +9,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
-- The store site (ADR-033 B; the owner's decision D101; slice WS-Z0): every store of an oop slot
-  passes one function, `SharedHeap::store_site`, called by `set_slot`, `set_slot_seqcst` and a
+- The store site (ADR-033 B; the administrator's decision D101; slice WS-Z0): every store of an oop
+  slot passes one function, `SharedHeap::store_site`, called by `set_slot`, `set_slot_seqcst` and a
   `compare_exchange_slot` that takes — the contract a young zone or a concurrent marker would fill
   and the JIT takes —, shipped as a no-op, the shipped machine code unchanged; the census's store
   hook moved into it. The test build `barrier-verify` checks at every collection that no oop slot
   changed without passing the site (B.8), and `scripts/check.sh` runs the image suite under it
   with `MANYTALK_GC_STRESS=10000`, under the reference executor and at 15 workers.
-- Sliding compaction behind `--gc-compact always` (ADR-034 A, B.1; the owner's decisions D102 and
-  D104; slice WS-RC1): every full and requested collection compacts the heap in place instead of
-  copying it — a parallel mark into a bitmap of live words on the copy's job, new addresses from
-  prefix sums over regions and blocks (side tables of 2.2 % of the carved words, no forwarding
-  word), the regions slid in the order their waits allow, the roots visited twice and their records
-  compared —, one layout at any thread count; `MANYTALK_GC_COMPACT` when the option is absent, for
-  `run`, `test`, `serve` and `verify --fixpoint`. The shipped default stays `never`, today's copy,
-  until `auto` comes (WS-RC2); an image's save still copies. The release gate's step 1d and
-  `scripts/check.sh` run its checks.
+- Sliding compaction behind `--gc-compact always` (ADR-034 A, B.1; the administrator's decisions
+  D102 and D104; slice WS-RC1): every full and requested collection compacts the heap in place
+  instead of copying it — a parallel mark into a bitmap of live words on the copy's job, new
+  addresses from prefix sums over regions and blocks (side tables of 2.2 % of the carved words, no
+  forwarding word), the regions slid in the order their waits allow, the roots visited twice and
+  their records compared —, one layout at any thread count; `MANYTALK_GC_COMPACT` when the option is
+  absent, for `run`, `test`, `serve` and `verify --fixpoint`. The shipped default stays `never`,
+  today's copy, until `auto` comes (WS-RC2); an image's save still copies. The release gate's step
+  1d and `scripts/check.sh` run its checks.
 - `RuntimeDiagnostics collectGarbageCompacting` and `RuntimeDiagnostics compactions` (ADR-034 B.4;
   slice WS-RC2): a requested collection that compacts the heap in place and gives memory back — the
   idle semispace's pages, the active one's above the threshold and the side tables' — whatever
@@ -49,16 +49,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
-- The documents' history moved out of the way (the owner, 2026-11-17): this file's entries before
-  0.4.0 are compressed, each release's tag holding its full entry; `docs/roadmap.md` now states
-  where things stand and what comes next, the decision log D1 onward is `docs/decisions.md`, and
-  the ManyTalk-native corpus table is in `corpus/README.md` (slice WS-K20).
-- The checks run side by side, the same checks with the same flags (the owner, 2026-11-17; slice
-  WS-K22): `scripts/check.sh` runs its test binaries through `tools/test_binaries.py` within three
-  quarters of the memory, beside its clippy runs, Python checks and reference legs, those that time
-  themselves alone after them, `export.rs`'s `ToolSession` export in `--release`, every step timed
-  and every test named; the release gate runs its short steps first, the three stage gates' runs
-  (`--part runs`) and step 1d side by side, one cargo step at a time, then their judging
+- The documents' history moved out of the way (the administrator, 2026-11-17): this file's entries
+  before 0.4.0 are compressed, each release's tag holding its full entry; `docs/roadmap.md` now
+  states where things stand and what comes next, the decision log D1 onward is `docs/decisions.md`,
+  and the ManyTalk-native corpus table is in `corpus/README.md` (slice WS-K20).
+- The checks run side by side, the same checks with the same flags (the administrator, 2026-11-17;
+  slice WS-K22): `scripts/check.sh` runs its test binaries through `tools/test_binaries.py` within
+  three quarters of the memory, beside its clippy runs, Python checks and reference legs, those that
+  time themselves alone after them, `export.rs`'s `ToolSession` export in `--release`, every step
+  timed and every test named; the release gate runs its short steps first, the three stage gates'
+  runs (`--part runs`) and step 1d side by side, one cargo step at a time, then their judging
   (`--part judge`) in order.
 - `--gc-compact auto` is the default (ADR-034 B, C; the administrator's decisions D104, D113 and
   D116; slices WS-RC2, WS-RC2b, WS-RC2d): a full collection compacts the heap in place where its
@@ -82,7 +82,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   looks for the resolution after the region's first issue: under `--level0=broad` an attempt a rewind
   abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which
   failed `testAReturnIsResolvedFirst` one seed in 1000 in 0.4.0's Windows gate (2 in 20 000 under
-  load; 3 at 0.3.0). The runtime is unchanged (slice WS-K19; the owner's decision D111).
+  load; 3 at 0.3.0). The runtime is unchanged (slice WS-K19; the administrator's decision D111).
 - Tests that could fail while the runtime is right, each made robust with its property unchanged
   (slice WS-K21). Under `--release` three of `mt-heap`'s unit tests failed on the release machine:
   `spaces_hand_out_chunks_below_the_limit`, whose refused reservation the optimiser removed unread
@@ -102,8 +102,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   them in blocks, one compare-and-swap for as many as fit. A label's chunks, ranges and tails are
   as before, `copy_bound` too, and one thread's layout is byte for byte 0.4.0's. On the release
   machine G.2's single-attempt graph of 128 MiB, inside its attempt, pauses 65.9 ms at one copy
-  thread and 5.19 ms at 15, where 0.4.0 paused 64.7 and 375.0 ms; on the owner's x86-64 Windows
-  machine 17 ms at 4 threads and 4.6 ms at 63, where 0.4.0 paused 113 and 53 ms.
+  thread and 5.19 ms at 15, where 0.4.0 paused 64.7 and 375.0 ms; on the administrator's x86-64
+  Windows machine 17 ms at 4 threads and 4.6 ms at 63, where 0.4.0 paused 113 and 53 ms.
 - A request that fitted after the collection its worker led could be out of memory —
   `ResourceExhausted` under a lease, the fatal error in plain code — under several workers near a
   bound, the released workers' TLAB refills taking the room before the request was carved: the
@@ -142,39 +142,40 @@ with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
 `manytalk-0.4.0-macos-arm64.tar.gz` and `manytalk-0.4.0-windows-x86_64.zip`, which replace 0.3.0's
 as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
 `corpus/`, `spec/` and the documents, each with its SHA-256 beside it. The release gate over 1000
-seeds passed every step on the release machine, and on the owner's Windows machine every step but
-one seed of stage 8's broad soak (a test's assumption, below; WS-K19); ADR-031 and ADR-032 accepted
-as built (the owner's decision D111).
+seeds passed every step on the release machine, and on the administrator's Windows machine every
+step but one seed of stage 8's broad soak (a test's assumption, below; WS-K19); ADR-031 and ADR-032
+accepted as built (the administrator's decision D111).
 
 ### Added
 
-- **The parallel copying collector** (ADR-032 A to C; the owner's decisions D93 and D94). Every
-  collection still stops the world; its copy is now made by the stopped workers and the heap's own
-  copy threads together, the copy threads parked between collections, under either executor and on
-  both platforms — on Windows through the reservation's views, one for each copying thread (F item
-  4). The one-thread setting is `--gc-threads 1`, and an image's save and its load copy at one
+- **The parallel copying collector** (ADR-032 A to C; the administrator's decisions D93 and D94).
+  Every collection still stops the world; its copy is now made by the stopped workers and the heap's
+  own copy threads together, the copy threads parked between collections, under either executor and
+  on both platforms — on Windows through the reservation's views, one for each copying thread (F
+  item 4). The one-thread setting is `--gc-threads 1`, and an image's save and its load copy at one
   thread. Allocation, stores and the safepoint poll are as they were: the program pays no barrier.
-  Against the owner's numbers for the counted samples — the longest pause at most 50 ms, the time in
-  pauses at most 5 % of the run (D92) — the build's default passes every counted sample but one on
-  the release machine and on the owner's 64-core Windows and Linux machines (Linux read, not
-  shipped): rung 11's eight programs, the image's suite, five of its test classes and the in-image
-  compiler's fixpoint whole and of one package, pause at most 8.03 ms and spend at most 1.00 % in
-  pauses, and the churn over 512 MiB live pauses 32.87 ms a collection on the release machine, where
-  0.3's serial copy paused 232.67 ms; the churn over 1 GiB live is in the known limits below
-  (`crates/mt-conformance/benches/RESULTS.md`, "The collector's build on the release machine", "… on
-  the owner's Windows machine" and "… on the owner's Linux machine").
-- **The count-up at every start** (ADR-032 D.3 to D.8; the owner's decisions D94 to D98). Without
-  `--gc-threads`, `run`, `test`, `serve` and `verify --fixpoint` copy a scratch heap of their own
-  before the image loads: first at one and two threads to find the break-even volume V₀, the
-  smallest copy two threads make faster than one, then a copy beyond the machine's largest cache at
-  2, 4, 8 threads and on to the cores less one, keeping the knee, the count past which a step gains
-  less than 5 %. Each collection then copies with one thread while its last live words are below V₀,
-  and above it with one thread for every V₀ of them, the knee's at most. The start waits for the
-  count-up within a budget of 100 ms: about 11 ms and 3.5 MiB on the release machine, 27 and 34 ms
-  and 50 and 57 MiB on the owner's Windows and Linux machines; nothing is kept between starts.
-  `--gc-placement compact|spread|none` (or `MANYTALK_GC_PLACEMENT`) places the copy threads, never
-  the workers: on Windows pinned by L3 slice over both processor groups around the processor of the
-  thread that leads the count-up's copies, on macOS at the performance cores' QoS class.
+  Against the administrator's numbers for the counted samples — the longest pause at most 50 ms, the
+  time in pauses at most 5 % of the run (D92) — the build's default passes every counted sample but
+  one on the release machine and on the administrator's 64-core Windows and Linux machines (Linux
+  read, not shipped): rung 11's eight programs, the image's suite, five of its test classes and the
+  in-image compiler's fixpoint whole and of one package, pause at most 8.03 ms and spend at most
+  1.00 % in pauses, and the churn over 512 MiB live pauses 32.87 ms a collection on the release
+  machine, where 0.3's serial copy paused 232.67 ms; the churn over 1 GiB live is in the known
+  limits below (`crates/mt-conformance/benches/RESULTS.md`, "The collector's build on the release
+  machine", "… on the administrator's Windows machine" and "… on the administrator's Linux
+  machine").
+- **The count-up at every start** (ADR-032 D.3 to D.8; the administrator's decisions D94 to D98).
+  Without `--gc-threads`, `run`, `test`, `serve` and `verify --fixpoint` copy a scratch heap of
+  their own before the image loads: first at one and two threads to find the break-even volume V₀,
+  the smallest copy two threads make faster than one, then a copy beyond the machine's largest cache
+  at 2, 4, 8 threads and on to the cores less one, keeping the knee, the count past which a step
+  gains less than 5 %. Each collection then copies with one thread while its last live words are
+  below V₀, and above it with one thread for every V₀ of them, the knee's at most. The start waits
+  for the count-up within a budget of 100 ms: about 11 ms and 3.5 MiB on the release machine, 27 and
+  34 ms and 50 and 57 MiB on the administrator's Windows and Linux machines; nothing is kept between
+  starts. `--gc-placement compact|spread|none` (or `MANYTALK_GC_PLACEMENT`) places the copy threads,
+  never the workers: on Windows pinned by L3 slice over both processor groups around the processor
+  of the thread that leads the count-up's copies, on macOS at the performance cores' QoS class.
   `RuntimeDiagnostics copyThreads` answers what the start chose and its steps, the threads the last
   collection copied with, and an observer's comparison of the full collections over 64 MiB live with
   the count-up, which only reports (D.5).
@@ -185,10 +186,10 @@ as built (the owner's decision D111).
   machine, which counts up as it finds the machine and keeps that count (D107), and live heaps from
   about half a GiB, where the cores less one passed the 1 GiB churn's 50 ms on the three machines
   read (D108, D109; the known limits).
-- **The heap rule and its ceiling** (ADR-032 E; the owner's decisions D92 and D94). Each collection
-  places the next so that pauses take about 2.5 % of the time, a threshold of at least twice the
-  live words, shrinking by at most half after four quiet intervals and giving pages back; a
-  requested collection never grows it; under the reference executor it reads interpreter steps for
+- **The heap rule and its ceiling** (ADR-032 E; the administrator's decisions D92 and D94). Each
+  collection places the next so that pauses take about 2.5 % of the time, a threshold of at least
+  twice the live words, shrinking by at most half after four quiet intervals and giving pages back;
+  a requested collection never grows it; under the reference executor it reads interpreter steps for
   time, so a seed's collections repeat. The ceiling, both semispaces' memory, is a quarter of
   physical memory by default: `--heap-limit SIZE` (`64M`, `2G`, below 4096G) sets it, and
   `--heap-fixed SIZE` holds the heap at SIZE instead, never both, for `run`, `test`, `serve` and
@@ -198,27 +199,27 @@ as built (the owner's decision D111).
   fatal error otherwise. Between collections one copy thread touches the idle semispace ahead of the
   next copy. Under Windows' `--zeroed-semispaces` the ceiling is at most 2 GiB.
 - `mt-platform`'s foreign functions on macOS and Linux, beside Windows' (ADR-032 D.8, ADR-007 and
-  ADR-024 amended; the owner's decisions D94 and D98): the machine's memory, its cores and caches,
-  the copy threads' placement and the pages a heap gives back, each behind a safe wrapper with a
-  `std`-only fallback; on Windows `GetCurrentProcessorNumberEx` joins them.
+  ADR-024 amended; the administrator's decisions D94 and D98): the machine's memory, its cores and
+  caches, the copy threads' placement and the pages a heap gives back, each behind a safe wrapper
+  with a `std`-only fallback; on Windows `GetCurrentProcessorNumberEx` joins them.
 - **The collector's checks in the release gate**, step 1d (ADR-032 G.4; slice WS-H6.2): at the
   machine's copy-thread counts — 1, 4, 8 and 15 on the release machine, 1, 4, 8, 63 and 127 on the
-  owner's Windows machine — the heap's tests, the image suite under both executors, GC stress, the
-  comparison of every collection over the suite and the fixpoint with the serial copy as the oracle
-  (a never-shipped build), C.3's determinism test under the heap rule and a fixed heap, and a soak
-  with more copy threads than processors; a bounded model check of the copy's protocol
+  administrator's Windows machine — the heap's tests, the image suite under both executors, GC
+  stress, the comparison of every collection over the suite and the fixpoint with the serial copy as
+  the oracle (a never-shipped build), C.3's determinism test under the heap rule and a fixed heap,
+  and a soak with more copy threads than processors; a bounded model check of the copy's protocol
   (`copy_model`) runs with `cargo test`.
 - The collector's evidence round and the build's readings, numbers only, in `RESULTS.md` (ADR-030,
-  ADR-030A, ADR-031, ADR-032 G; the owner's decisions D82 to D93 and D105 to D109): a ladder of
-  samples from the owner's buffer loop to real code and to churn over retained heaps of up to 1 GiB,
-  the stores and loads a barrier would see, the barriers' cost in a spike (`spikes/gc-barrier`),
-  0.3's collector against the owner's numbers and parallel copying on a branch; then the build on
-  the three machines. Its outcome (D93): parallel copying alone, a shorter stop in place of no stop,
-  the concurrent collector parked with its designs. The count-up's variants — salt in its scratch
-  graph, its knee copy's length, references and `nil`, and a probe of more threads on a session's
-  own collections — were read in the measuring build `count-up-knobs` and none is shipped (D105,
-  D108, D109). The instruments are never-shipped builds: `gc-log`, `gc-census`, `copier-oracle` and
-  `count-up-knobs`.
+  ADR-030A, ADR-031, ADR-032 G; the administrator's decisions D82 to D93 and D105 to D109): a ladder
+  of samples from the administrator's buffer loop to real code and to churn over retained heaps of
+  up to 1 GiB, the stores and loads a barrier would see, the barriers' cost in a spike
+  (`spikes/gc-barrier`), 0.3's collector against the administrator's numbers and parallel copying on
+  a branch; then the build on the three machines. Its outcome (D93): parallel copying alone, a
+  shorter stop in place of no stop, the concurrent collector parked with its designs. The count-up's
+  variants — salt in its scratch graph, its knee copy's length, references and `nil`, and a probe of
+  more threads on a session's own collections — were read in the measuring build `count-up-knobs`
+  and none is shipped (D105, D108, D109). The instruments are never-shipped builds: `gc-log`,
+  `gc-census`, `copier-oracle` and `count-up-knobs`.
 - The §34.4 baseline of 0.4.0 (slice WS-P9.3), measuring only, in
   `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.4: the §34.4 baseline (release
   candidate 2db0c934)", the one `tools/baseline_check.py` reads: every category with the flag off on
@@ -229,9 +230,9 @@ as built (the owner's decision D111).
   10.95×, 9.09× and 6.01× warm). The baseline was measured twice on the same binaries, a test fix
   between the runs (D110); every reading of the third check, 4.96× to 5.62× at L0, is in that
   section.
-- The Level 0 levers' study, closed without building (ADR-029; the owner's decisions D78 to D81): a
-  census over the never-shipped build `level0-bound` and an eager prototype on a branch read what
-  deferred references in heap slots, borrowed read-only storage, owned reads under validation,
+- The Level 0 levers' study, closed without building (ADR-029; the administrator's decisions D78 to
+  D81): a census over the never-shipped build `level0-bound` and an eager prototype on a branch read
+  what deferred references in heap slots, borrowed read-only storage, owned reads under validation,
   cluster-aware helpers and adaptive precision could give the corpus's loops and collections. The
   prototype's calibration failed, so its numbers are information, not verdicts: no lever is built
   and nothing of it ships; the levers wait for a re-measurement on a larger corpus.
@@ -268,7 +269,8 @@ as built (the owner's decision D111).
 
 - The serial copy as a shipped path: `Copier`, 0.3's copy, is compiled for the tests and the
   never-shipped oracle build alone, where every collection is checked against it (ADR-032 A.2; D94).
-- Support for 0.3.x: only the current series, 0.4.x, is supported (the owner's decision D45).
+- Support for 0.3.x: only the current series, 0.4.x, is supported (the administrator's decision
+  D45).
 
 ### Fixed
 
@@ -297,8 +299,8 @@ as built (the owner's decision D111).
 ### Specification
 
 - None consumed since 0.3.0; the specification and the matrix's 311 rows are 0.3.0's. Pending as
-  then: F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the owner's next
-  revision of the Foundation (D35, D36); the row is tested unconditionally.
+  then: F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the administrator's
+  next revision of the Foundation (D35, D36); the row is tested unconditionally.
 
 ### Known limits
 
@@ -307,21 +309,21 @@ as built (the owner's decision D111).
   rewind abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which
   the test's first-occurrence check does not allow. The runtime's order is correct and 0.3.0 shows
   the same (3 failures in 20 000 seeds under a second soak session; 0.4.0 2; none alone or under
-  `--level0`); the test's fix follows the release (WS-K19; the owner's decision D111).
+  `--level0`); the test's fix follows the release (WS-K19; the administrator's decision D111).
 - **What 0.4 leaves out** (the staged-conformance statement, `docs/conformance.md`), as 0.3, each
   refused before effect with its test: replay, public `become:`, unrestricted native integration,
   describers, persisted non-quiescent images, parcels, a debugger, platforms other than macOS on
   Apple Silicon and Windows on x86_64, and remote access. Stage 9's row stays `missing`.
 - **The count-up's choice on large heaps.** Its knee is read on a copy of some tens of MiB and
-  stopped mostly at 8 threads on the release machine, at 8 or 16 on the owner's Windows machine and
-  at 8, 16 or 32 on the owner's Linux machine, where a heap of a GiB copies faster with more: rung
-  10's churn over 1 GiB live fails the 50 ms pause at the build's default (74.52, 96.43 and 84.29
-  ms) and passes at the cores less one (44.31, 18.83 and 26.85 ms under the reference executor).
-  D94's check, the choice within 10 % of the grid's best, fails on rung 10's heaps on all three
-  machines but for the Linux machine's 512 MiB under the default (1.05 times). From about half a GiB
-  live give `--gc-threads` the cores less one (15 on the release machine, 63 on a 64-core
-  Threadripper; `MANYTALK_GC_THREADS` alike): an advice from three machines' readings, not a
-  default (D108, D109). A start on a busy machine counts up short and keeps that count for the
+  stopped mostly at 8 threads on the release machine, at 8 or 16 on the administrator's Windows
+  machine and at 8, 16 or 32 on the administrator's Linux machine, where a heap of a GiB copies
+  faster with more: rung 10's churn over 1 GiB live fails the 50 ms pause at the build's default
+  (74.52, 96.43 and 84.29 ms) and passes at the cores less one (44.31, 18.83 and 26.85 ms under the
+  reference executor). D94's check, the choice within 10 % of the grid's best, fails on rung 10's
+  heaps on all three machines but for the Linux machine's 512 MiB under the default (1.05 times).
+  From about half a GiB live give `--gc-threads` the cores less one (15 on the release machine, 63
+  on a 64-core Threadripper; `MANYTALK_GC_THREADS` alike): an advice from three machines' readings,
+  not a default (D108, D109). A start on a busy machine counts up short and keeps that count for the
   session: give `--gc-threads` there too (D107).
 - **The probe of more threads is not shipped** (D109): trying the count-up's next step on a
   session's own full collections passed the 1 GiB churn in six of eight starts on the release
@@ -337,13 +339,13 @@ as built (the owner's decision D111).
   8 and 381 ms at 15, where the same graph committed takes 49 ms down to 5 ms; on the x86-64
   machines 1.5 to 2 times one thread's at 4 and 8 threads. The suspected cause is the threads'
   contention on the attempt's shared copy chunk (ADR-032 A.4); not fixed.
-- **Waiting workers beside the copy.** On the owner's Linux machine a collection with 127 − k
-  stopped workers waiting beside k copy threads paused 11 to 46 % longer than with none (B.4's
-  proxy, k workers and k copy threads), on the owner's Windows machine 0 to 13 % at 63 workers. A
-  reading: nothing is built for it, and nothing ships for Linux.
+- **Waiting workers beside the copy.** On the administrator's Linux machine a collection with 127 −
+  k stopped workers waiting beside k copy threads paused 11 to 46 % longer than with none (B.4's
+  proxy, k workers and k copy threads), on the administrator's Windows machine 0 to 13 % at 63
+  workers. A reading: nothing is built for it, and nothing ships for Linux.
 - **The count-up's cost**: every start of `run`, `test`, `serve` and `verify --fixpoint` pays about
-  11 ms on the release machine and 27 and 34 ms on the owner's Windows and Linux machines, and holds
-  3.5, 50 and 57 MiB more before the image loads; `--gc-threads` skips it.
+  11 ms on the release machine and 27 and 34 ms on the administrator's Windows and Linux machines,
+  and holds 3.5, 50 and 57 MiB more before the image loads; `--gc-threads` skips it.
 - **Memory.** A session's heap may grow to its ceiling, a quarter of physical memory by default,
   before an allocation fails; `--heap-limit` bounds it. The reference executor, the default of
   `run` and `test`, sizes its heap for one thread's pause (κ, 0.11 steps per copied word, E.7), so
@@ -374,8 +376,8 @@ as built (the owner's decision D111).
   each by its value's own sign; 38 of the 90 the collector's `gc_costs` rows, all lower), each named
   in `crates/mt-conformance/benches/RESULTS.md`. The build's guard rows read beforehand the
   interpreter within about 2 % of its base, the reference executor's `loop` and `Plain` about 2 %
-  and `send` at L1 3.4 % slower (ADR-032 G.3), accepted as read and not root-caused (the owner's
-  decision D106).
+  and `send` at L1 3.4 % slower (ADR-032 G.3), accepted as read and not root-caused (the
+  administrator's decision D106).
 - The chain's bounds: at most eight segments, 4 096 entries of its logs and 65 536 of its owner's
   steps while it holds a buffered write. No workload measured reached the entries; the bounds are
   constants of the runtime, not options.
@@ -398,7 +400,7 @@ as built (the owner's decision D111).
   still reaches, a busy actor and two actors in a request cycle stay; no TLS.
 - The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
   machine, 5.27× cold on the release candidate (4.93× at L1, and 4.96× to 5.62× over every reading
-  at L0; D110); the owner's 8× target is closed (D46).
+  at L0; D110); the administrator's 8× target is closed (D46).
 
 ## [0.3.0] - 2026-11-10
 
@@ -449,9 +451,9 @@ both machines and not kept. The archives `manytalk-0.2.2-macos-arm64.tar.gz` and
 ### Changed
 
 - On Windows alone the heap's access path: a semispace's reservation lends the words below its bump
-  pointer, so that a word access no longer calls into the platform crate; on the owner's Windows
-  machine the interpreter's loops at 0.726 and 0.723 of the round's base at two code layouts, the
-  reference suite at 0.794 and 0.793. The release machine's code is unchanged.
+  pointer, so that a word access no longer calls into the platform crate; on the administrator's
+  Windows machine the interpreter's loops at 0.726 and 0.723 of the round's base at two code
+  layouts, the reference suite at 0.794 and 0.793. The release machine's code is unchanged.
 
 The release's full entry is in its tag: `git show v0.2.2:CHANGELOG.md`.
 
@@ -467,8 +469,8 @@ heap and a larger method cache were measured and not kept. The archives
 ### Added
 
 - The platform study's kit, `tools/platform_study.py` and the bench `platform_costs`, and its
-  readings on the release machine and the owner's Windows and Linux machines, with the placement
-  follow-up, in `crates/mt-conformance/benches/RESULTS.md` (data, not checks).
+  readings on the release machine and the administrator's Windows and Linux machines, with the
+  placement follow-up, in `crates/mt-conformance/benches/RESULTS.md` (data, not checks).
 - The §34.4 baseline of 0.2.1, for the first time over two code layouts: D39's checks 9.76×, 8.72×
   and 5.52× cold.
 
@@ -535,7 +537,7 @@ runtime layout 9. The archive: `manytalk-0.1.0-macos-arm64.tar.gz`.
 
 - Restricted Level 0 and the Windows version came in 0.2.0, broader Level 0 in 0.3.0; 0.2.0 also
   built the tools cut to 0.1.x, a literal plan built once, the region tags' reissue and a cheaper
-  member of a large structured operation, and closed the owner's 8× target (D46). The limits that
-  still hold are in 0.4.0's entry.
+  member of a large structured operation, and closed the administrator's 8× target (D46). The limits
+  that still hold are in 0.4.0's entry.
 
 The release's full entry is in its tag: `git show v0.1.0:CHANGELOG.md`.
