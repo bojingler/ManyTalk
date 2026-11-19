@@ -44,10 +44,11 @@ import matrixlib
 
 SCRIPT = REPO / "scripts" / "release-gate.sh"
 STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
-# D37's legs, WS-E9.0's four (D42) and WS-E9.2's two — D37's --cancel, cut for 0.1, and D43's
-# --workers —, by their names in tools/browser_check.py.
+# D37's legs, WS-E9.0's four (D42), WS-E9.2's two — D37's --cancel, cut for 0.1, and D43's
+# --workers — and WS-E10.2's --system, by their names in tools/browser_check.py.
 FLAGS = ["", "--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
-         "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"]
+         "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers",
+         "--system"]
 # The steps in their order: J.1's ten with K.4's 1b, N.4's 1c and ADR-032 G.4's 1d.
 STEPS = ["0", "1", "1b", "1c", "1d", "2", "3", "4", "5", "6", "7", "8", "9"]
 # The order the phases first run a step of each number in (slice WS-K22): A the short steps (0, 8,
