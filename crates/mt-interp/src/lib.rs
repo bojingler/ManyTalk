@@ -2003,6 +2003,18 @@ impl Interpreter {
         self.well_known.get(position).copied().flatten()
     }
 
+    /// Seals the class side of the class object `class` from the host, outside every process —
+    /// `bindingsSeal`'s effect on a class, which only the boot process may ask for (ADR-014 §1) —
+    /// for `manytalk build --project`'s load step (ADR-035 B.7, the administrator's decision D119
+    /// question 5 (a); slice WS-AP1): an application's class sides are sealed once their
+    /// class-side `initialize` ran in ordinary processes, so that no application code runs in the
+    /// privileged boot process and none is sent a message by one. The caller runs no process
+    /// meanwhile and has no other worker. A GC point (a metaclass without a declarations record
+    /// gets one).
+    pub fn seal_class_side_by_host(&mut self, heap: &mut Heap, class: Oop) -> Result<(), VmError> {
+        primitives::seal_class_side_by_host(self, heap, class)
+    }
+
     /// Oops the embedder keeps alive across runs (the CLI's or a test's handles); they are
     /// traced with the interpreter and updated in place by every collection.
     pub fn pinned(&mut self) -> &mut Vec<Oop> {
