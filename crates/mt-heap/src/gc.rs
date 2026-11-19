@@ -1089,9 +1089,13 @@ impl SharedHeap {
     /// and the active one's carved words with the copy's tails — a chunk for each of the `threads`
     /// copying threads and one for each label, ADR-032 A.4 —, and the side tables' touched pages
     /// fit under the ceiling: the worst case, every carved word surviving while the from-space's
-    /// pages are held. A physical test from counts, not a threshold fixed before a reading. On
-    /// Windows' reservation arm the copy's commit ahead granted belongs to it too: slice WS-RC3's
-    /// (F.1), not built here.
+    /// pages are held. A physical test from counts, not a threshold fixed before a reading. **On
+    /// Windows' reservation arm the copy's commit ahead granted belongs to it too** (slice
+    /// WS-RC3; F.1's "a refused copy commit compacting"): where the counts pass, the leader
+    /// commits the to-space as the copy would before anything moves
+    /// ([`copy_commit_granted`](Self::copy_commit_granted)), and a refusal — the system's commit
+    /// limit reached, which the counts cannot see — sends the collection to the compaction, whose
+    /// side tables ask about a fiftieth of it, instead of the process's out-of-memory report.
     pub(crate) fn copy_fits(&self, threads: usize) -> bool {
         let Some(ceiling) = self.config.ceiling_words else {
             return true;
@@ -1132,7 +1136,37 @@ impl SharedHeap {
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(state.side_touched);
-        active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
+        let fits = active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling;
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let fits = fits && {
+            drop(state);
+            self.copy_commit_granted(threads)
+        };
+        fits
+    }
+
+    /// Commits the idle semispace ahead of a copy by `threads` threads, up to the bound the copy
+    /// itself commits before anything moves (`gc_par`'s `copy_bound`: the active semispace's
+    /// carved words, a lane chunk's tail for each copying thread over the last collection's live
+    /// words, a copy chunk's for each attempt label; ADR-024 B.6, ADR-032 F item 4), and answers
+    /// whether the system granted it (ADR-034 B.2 on Windows' reservation arm; slice WS-RC3). The
+    /// copy that follows finds its commit made; one refused leaves the to-space as it was. Under
+    /// `serial_copies` a copy runs at one thread, as `collect_world` runs it.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    fn copy_commit_granted(&self, threads: usize) -> bool {
+        let a = self.active.load(Ordering::Acquire);
+        let threads = if self.config.serial_copies {
+            1
+        } else {
+            threads.clamp(1, MAX_COPY_THREADS as usize)
+        };
+        let serial = crate::space::copy_chunk_words_for(self.config.max_words);
+        let live = usize::try_from(lock(&self.stats).last_live_words).unwrap_or(usize::MAX);
+        let lane = crate::gc_par::lane_chunk_words(serial, threads, live);
+        let labels = lock(&self.chunks).label_count();
+        let end = crate::gc_par::copy_bound(self.spaces[a].top(), threads, lane, labels, serial);
+        // The tests of a refused commit (ADR-034 B.2; `space::limit_commits_here`).
+        self.spaces[1 - a].try_commit_for_copy(end)
     }
 
     /// The most threads a collection copies with now, the leader included (ADR-032 B, D.4; slice

@@ -31,10 +31,13 @@
 //!   compaction's side tables (`crate::compact::SideTables`) are touched ahead between rounds as
 //!   the threshold grows, their share of the heap's words, as a semispace's are; the idle
 //!   semispace is not touched ahead then. The tables change only inside a compaction's pause, and
-//!   are given back — their pages, the tables kept, on macOS and Linux (slice WS-RC2c); the tables
-//!   freed elsewhere or where the system refuses that — only inside a collection's pause, or freed
+//!   are given back — their pages, the tables kept, on macOS and Linux (slice WS-RC2c) and on
+//!   Windows' reservation arm (slice WS-RC3); the tables freed elsewhere or where the system
+//!   refuses that — only inside a collection's pause, or freed
 //!   by the heap's drop, after the task was cancelled and joined. A touch ahead takes back first
-//!   what a give-back gave back of its share (`SideTables::touch`).
+//!   what a give-back gave back of its share (`SideTables::touch`); on Windows' reservation arm,
+//!   where each table is a reservation of its own and a give-back decommits it, it commits first
+//!   (slice WS-RC3).
 //! - *Who runs it*: copy thread 0 of the heap's `CopyThreads` (ADR-032 B.4), created after the
 //!   round when none exists — also when the collection copies at one thread (`--gc-threads 1`, or
 //!   a count-up whose knee is 1): such a thread takes no seat of a copy, since a round wakes only
@@ -304,14 +307,17 @@ impl Background {
     }
 
     /// Touches `step`'s share of the side tables a slice of heap words at a time from the bottom
-    /// up (ADR-034 C.5); answers how far.
+    /// up (ADR-034 C.5); answers how far. On Windows' reservation arm each slice is committed
+    /// first, and a commit the system refuses ends the step there (slice WS-RC3).
     fn touch_side(&self, side: &SideTables, step: &Step) -> usize {
         // A slice of the heap's words whose tables' share is about a touch slice's bytes.
         const SLICE: usize = TOUCH_SLICE_WORDS * 45;
         let mut at = step.from;
         while at < step.to && !self.cancelled() {
             let end = (at + SLICE).min(step.to);
-            side.touch(at, end);
+            if !side.touch(at, end) {
+                break;
+            }
             at = end;
         }
         at
