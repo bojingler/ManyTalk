@@ -2356,11 +2356,11 @@ in one run and two in the other (WS-RC2's m4 residual); at 15 workers, where it 
 
 ## Implementation notes of slice WS-K24 (ADR-034 B.2, B.4, E.4; 2026-11-19)
 
-On branch `ws-k24` from main d86c47f5 (the administrator, 2026-11-19 13:37: "Yes, please still
-start what can be prepared."), on the release machine. The WS-RC2d review's n3, a defect of the
-test build `heap-verify`: under `MANYTALK_SLIDE_ORACLE=1` every full and requested collection
-compacts by the layout oracle (E.4), and its statistics never counted a compaction, so
-`RuntimeDiagnostics compactions` read none and
+On branch `ws-k24` from main d86c47f5, rebased on edf474b9 (WS-RC2d's merge), on the release
+machine (the administrator, 2026-11-19 13:37: "Yes, please still start what can be prepared.").
+The WS-RC2d review's n3, a defect of the test build `heap-verify`: under `MANYTALK_SLIDE_ORACLE=1`
+every full and requested collection compacts by the layout oracle (E.4), and its statistics never
+counted a compaction, so `RuntimeDiagnostics compactions` read none and
 `InspectorPrimitivesTest>>testCollectGarbageCompactingCompactsAndCompactionsReportIt` failed in
 that mode, on main as on `ws-rc2d`.
 
@@ -2375,11 +2375,13 @@ they are: `mark_rescans` (the oracle's marking stack never overflows) and the se
 
 **A second defect, which the run before the fix showed.** The oracle handed the rule step no
 request (B.2: 0, where the copy and the compaction hand it the words of the allocation that led
-the round), so under `auto` a request past the copying bound and within C′ made no switch and was
-out of memory. In oracle mode at `--heap-limit 48M` and 15 workers that came to 16 errors in one
-run and 1 in the next, in different tests; the first run's left the actor table full and attempts
-held, 82 errors and 6 failures more. Fixed by one line of `gc.rs` (`collect_world` passes the
-request on), a commit of its own.
+the round), so under `auto` a round that a request past the copying bound led made no switch by
+the request. On d86c47f5, before D116, the bound stayed the copying bound and the request was out
+of memory: in oracle mode at `--heap-limit 48M` and 15 workers 16 errors in one run and 1 in the
+next, in different tests, the first run's leaving the actor table full and attempts held, 82
+errors and 6 failures more. Since WS-RC2d (D116: C′ from the start) the request is served, but the
+switch is neither made nor counted (`switches`) and the idle semispace keeps its pages in that
+pause. Fixed by one line of `gc.rs` (`collect_world` passes the request on), a commit of its own.
 
 **Tests.** `slide_tests`' `the_layout_oracles_compactions_are_counted_as_the_compactions_are`: the
 fixture and a heap with a dense prefix of two regions, each compacted twice by the oracle and twice
@@ -2387,12 +2389,13 @@ by the compaction at one thread, read the same count, live words, words moved an
 each round. `under_the_oracle_a_request_past_the_copying_bound_switches_auto_and_is_served`: a
 request of the copying bound and 8 192 words, through the oracle under `auto` and a 32 MiB ceiling,
 is served and switches. On main's sources the first fails (0 compactions against 1), the second
-is out of memory.
+makes no switch (before D116 it was out of memory).
 
 **The image suite in oracle mode** (`heap-verify`, `MANYTALK_SLIDE_ORACLE=1`, `--heap-limit 48M`,
-`--workers 15`, one image of the corpus): before, on main, 1 625 passed, 5 failed and 100 errors,
-then 1 727 passed, 1 failed (n3's test) and 1 error (out of memory); after, 1 729 passed, 0 failed,
-0 errors, twice.
+`--workers 15`, an image of the corpus): on edf474b9, before 1 728 passed and 1 failed (n3's test,
+WS-RC2d's reading), after 1 729 passed, 0 failed, 0 errors. On d86c47f5 before, 1 625 passed, 5
+failed and 100 errors, then 1 727 passed, 1 failed and 1 error (out of memory); after, 1 729
+passed, twice.
 
 **The gates' exposure.** Neither gate runs the image suite in oracle mode, so neither would have
 failed on either defect. `scripts/check.sh` builds `heap-verify` with `barrier-verify` and runs the

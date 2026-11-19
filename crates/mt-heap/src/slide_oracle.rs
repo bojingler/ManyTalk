@@ -690,9 +690,9 @@ impl SharedHeap {
     /// One collection by the layout oracle (see the module documentation), in place of
     /// [`SharedHeap::copy`] inside `collect_world`'s round: `roots` the leader's holders, `lent` the
     /// stopped workers' slots, `request` the words of the allocation that led the round, which the
-    /// rule step reads for `auto`'s switch (ADR-034 B.2) as after the copy and the compaction
-    /// (slice WS-K24: before it the oracle's rule step read none, so a request past the copying
-    /// bound that the switch would have served was out of memory under `MANYTALK_SLIDE_ORACLE=1`).
+    /// rule step reads for `auto`'s switch by the request (ADR-034 B.2) as after the copy and the
+    /// compaction (slice WS-K24: before it the oracle's rule step read none, so such a round made
+    /// no switch — before D116 its request was out of memory under `MANYTALK_SLIDE_ORACLE=1`).
     pub(crate) fn collect_world_by_slide_oracle(
         &self,
         roots: &mut [&mut dyn Roots],

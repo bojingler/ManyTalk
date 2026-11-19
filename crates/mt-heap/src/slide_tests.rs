@@ -485,10 +485,11 @@ fn the_layout_oracles_compactions_are_counted_as_the_compactions_are() {
 
 /// ADR-034 B.2 under the layout oracle (slice WS-K24): the full collection a request past the
 /// copying bound leads hands the rule step that request, as the copy and the compaction do, so that
-/// `auto` switches to C′ and the request is served. Before it the oracle's rule step read no
-/// request, the bound stayed the copying bound and the request was out of memory — the image
-/// suite's errors under `MANYTALK_SLIDE_ORACLE=1` at `--heap-limit 48M`, which varied with what
-/// the other workers held live.
+/// `auto` switches by the request — counted, the idle semispace's pages given back in the pause —
+/// and the request is served. Before it the oracle's rule step read no request: since D116 (C′
+/// from the start) the request is served without the switch; before D116 the bound stayed the
+/// copying bound and the request was out of memory, the image suite's errors under
+/// `MANYTALK_SLIDE_ORACLE=1` at `--heap-limit 48M`, which varied with what the workers held live.
 #[test]
 fn under_the_oracle_a_request_past_the_copying_bound_switches_auto_and_is_served() {
     let ceiling = 1 << 22;
