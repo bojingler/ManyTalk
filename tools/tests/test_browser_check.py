@@ -19,7 +19,9 @@ and since slice WS-N1.2 (ADR-024 C.2, item 3) the browser it drives on Windows â
 MT_BROWSER naming another â€” and its profile removed; and since slice WS-K12 (ADR-028 O.4 item 8)
 the console problems it reports, a failed resource named by its path, the token redacted; and since
 slice WS-E10.1 the pane menus' mirrors (which entry applies to a selection, the classes' hierarchy,
-the empty protocols merged into the list) and the --menus leg. The browser itself is not started here. Runs from the repository root as
+the empty protocols merged into the list) and the --menus leg; and since slice WS-E10.2 the --system
+leg, offered, and its assessment of a System view's reading. The browser itself is not started
+here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
 ``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
@@ -1296,6 +1298,67 @@ class ConsoleProblemsTest(unittest.TestCase):
             self.assertIn("token=<redacted>", report)
         self.assertEqual("/?token=<redacted>", bc.resource_of("http://127.0.0.1:8796/?token=abc"))
         self.assertEqual("/mt-app.js", bc.resource_of("http://127.0.0.1:8796/mt-app.js"))
+
+
+
+def system_reading() -> dict:
+    """A System view's reading as browser_check.system_view answers it (slice WS-E10.2)."""
+    sections = ("options", "heap", "copyThreads", "counts", "tunables")
+    return {
+        "data": {
+            "wordBytes": 8,
+            "options": {"executor": "reference", "seed": 1, "copyThreads": 1500, "compaction": "auto"},
+            "heap": {"liveWords": 1376256, "thresholdWords": 4194304},
+            "copyThreads": {"steps": [{"threads": 2, "words": 2621440, "nanos": 1200000}]},
+            "levelZero": None,
+        },
+        "shown": {
+            "lists": {
+                "options": [{"key": key, "text": text} for key, text in [
+                    ("executor", "reference (1 worker)"), ("seed", "1"), ("levelZero", "disabled"),
+                    ("speculationWindow", "16 positions"), ("ledgerCapacities", "children 65,536"),
+                    ("mailboxCapacity", "1,024 messages"), ("ceilingWords", "4 words (32.00 MiB)"),
+                    ("copyThreads", "1,500"), ("placement", "spread"), ("compaction", "auto")]],
+                "heap": [{"key": key, "text": text} for key, text in [
+                    ("liveWords", "1,376,256 words (10.50 MiB)"), ("thresholdWords", "4,194,304 words (32.00 MiB)"),
+                    ("touchedWords", "5 words (0.00 MiB)"), ("pauseShare", "0.42 %"), ("lastMillis", "1.234 ms")]],
+            },
+            "sections": {key: True for key in sections},
+            "tunables": [{"name": "copyThreads", "value": "1,500"}, {"name": "compaction", "value": "auto"}],
+            "steps": 1,
+            "levelZero": False,
+        },
+        "badges": [{"section": key, "badge": "diagnostics"} for key in sections],
+    }
+
+
+class SystemLegTest(unittest.TestCase):
+    """The --system leg (slice WS-E10.2): offered, and its assessment of one System view's reading."""
+
+    def test_the_leg_is_offered(self):
+        import browser_legs
+        source = (Path(__file__).resolve().parents[2] / "tools" / "browser_check.py").read_text(encoding="utf-8")
+        self.assertIn("--system", browser_legs.offered_flags(source))
+        self.assertEqual(browser_legs.section_key("--system"), "system")
+        self.assertIn("mt-system", bc.ELEMENTS)
+
+    def test_a_full_reading_passes(self):
+        checks = bc.assess_system_reading(system_reading())
+        self.assertTrue(all(checks.values()), checks)
+
+    def test_each_part_is_checked(self):
+        def broken(change):
+            reading = copy.deepcopy(system_reading())
+            change(reading)
+            return bc.assess_system_reading(reading)
+        self.assertFalse(broken(lambda r: r["shown"]["sections"].update(heap=False))["sections"])
+        self.assertFalse(broken(lambda r: r["badges"].pop())["badges"])
+        self.assertFalse(broken(lambda r: r["shown"]["lists"]["heap"][0].update(text="1,376,256 words"))["heap"])
+        self.assertFalse(broken(lambda r: r["shown"]["lists"]["options"].pop(6))["options"])
+        self.assertFalse(broken(lambda r: r["shown"].update(steps=0))["steps"])
+        self.assertFalse(broken(lambda r: r["data"].update(levelZero={"mode": "restricted"}))["level0"])
+        self.assertFalse(broken(lambda r: r["shown"]["tunables"][0].update(value="2"))["tunables"])
+        self.assertFalse(broken(lambda r: r["data"]["options"].update(copyThreads=None))["tunables"])
 
 
 if __name__ == "__main__":

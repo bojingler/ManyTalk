@@ -18,6 +18,7 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=...' build/cancel.png
     manytalk serve --parallel --port 8789     # the Workers column's leg wants the parallel executor
     python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=...' build/workers.png
+    python3 tools/browser_check.py --system 'http://127.0.0.1:8788/?token=...' build/system.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -360,6 +361,22 @@ turn, waiting on its operation) counting as many workers as members run and its 
 alone, each running member listed with its name and steps and one worker of its own, busy above the
 evaluation's count —; the screenshot; the evaluation answers (`workers.ok`; `workers.complete` false
 with a note against a server under the reference executor).
+
+The System reporter (--system; slice WS-E10.2): one tab opens the System view with a real click on
+its main-menu item — and checks that the menu reaches it from the keyboard too (ArrowRight from the
+Inspector) —, refreshes it and reads its five sections, each under the diagnostics badge: the
+options in effect (the executor, the seed, the copy threads in force, the compaction setting, the
+heap's ceiling with its MiB), the heap now (live, threshold, touched words, the pauses and their
+share), the count-up and the counts, Level 0's part shown exactly when the session runs a Level 0
+form. Collect garbage, pressed for real, adds a collection and shows its pause and the heap before
+and after; Collect garbage, compacting adds a compaction (disabled with its reason under
+`--gc-compact never`). The tunables are applied through their rows for real: the copy threads set
+to 2 and back (or, where a seed must repeat, the row's reason shown and Apply disabled), 0 refused
+with the page's error and the value in force unchanged, the compaction setting to always and back
+to auto, and never — accepted, the compacting button then disabled with its reason, and set back,
+or refused with the image's reason in the row. The view settings — auto-refresh, its interval, a
+section hidden — survive a reload of the tab (sessionStorage). Screenshots of the view
+(<name>.png) and of its tunables (<name>-tunables.png); `system.ok` summarises the checks.
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -710,7 +727,8 @@ def open_tab(page_url):
     cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
     return cdp
 
-ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions", "mt-inspector"]
+ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions", "mt-inspector",
+            "mt-system"]
 
 def wait_connected(cdp, seconds=15):
     """Polls the page's status element until it reports connected, then waits until every tool
@@ -5232,6 +5250,251 @@ def menus_leg(page_url, shot_path):
         pass
     return summary
 
+SYSTEM_VIEW = """
+  (async () => { const s = document.querySelector('mt-system'); %s
+                 return JSON.stringify({ data: s.data, shown: s.shown, settings: s.settings,
+                                         lastCollection: s.lastCollection,
+                                         badges: [...s.querySelectorAll('.mt-system-section')].map((sec) =>
+                                           ({ section: sec.dataset.section,
+                                              badge: (sec.querySelector('.mt-kind[data-kind="diagnostics"]') || {}).textContent ?? null })) }); })()
+"""
+
+def system_view(cdp, refresh=False):
+    """The System view: diag.system's last answer (`data`), what the view shows (`shown`: each
+    list's rows, the sections shown, the tunables' rows, the steps, Level 0's part, the collect
+    line, the compacting button's state, the status), its settings, the last collection's reply
+    and each section's badge; refreshed first when `refresh`."""
+    return json.loads(cdp.evaluate(SYSTEM_VIEW % ("await s.refresh();" if refresh else ""), await_promise=True))
+
+def open_system(cdp):
+    """Clicks the System menu item (DevTools input events) and waits for its view and an answer."""
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"system\"]')")
+    wait_until(cdp, "!document.getElementById('view-system').hidden")
+    wait_until(cdp, "document.querySelector('mt-system').data !== null", 15.0)
+
+def system_idle(cdp, seconds=30.0):
+    """Waits until the System view's status is no longer busy."""
+    return wait_until(cdp, "document.querySelector('mt-system .mt-processes-status').dataset.kind !== 'busy'", seconds)
+
+def system_listed(view, section):
+    """The rows of one of the view's lists as a dict key -> text."""
+    return {row["key"]: row["text"] for row in view["shown"]["lists"].get(section, [])}
+
+def system_tunable(view, name):
+    """A tunables row as the view shows it, or None."""
+    return next((row for row in view["shown"]["tunables"] if row["name"] == name), None)
+
+def system_collect(cdp, compacting):
+    """Presses Collect garbage (compacting or not) for real; waits for its reply and the refresh."""
+    button = ".mt-system-compact" if compacting else ".mt-system-collect"
+    marker = "true" if compacting else "false"
+    cdp.evaluate("(() => { const l = document.querySelector('mt-system .mt-system-collect-line'); l.dataset.compacting = ''; return 'reset'; })()")
+    click_element(cdp, "document.querySelector('mt-system %s')" % button)
+    wait_until(cdp, "document.querySelector('mt-system .mt-system-collect-line').dataset.compacting === '%s'" % marker, 30.0)
+    system_idle(cdp)
+    return system_view(cdp)
+
+def system_apply(cdp, name, value):
+    """Types `value` into the tunable `name`'s field (an input or a select, with the events typing
+    or choosing fires) and presses its Apply for real; waits for the row's result and the refresh."""
+    row = "document.querySelector('mt-system tr[data-name=\"%s\"]')" % name
+    cdp.evaluate("""
+      (() => { const row = %s; const field = row.querySelector('.mt-system-tunable-field');
+               const result = row.querySelector('.mt-system-tunable-result');
+               result.textContent = ''; result.dataset.kind = 'pending';
+               field.focus(); field.value = %s;
+               field.dispatchEvent(new Event('input', { bubbles: true }));
+               field.dispatchEvent(new Event('change', { bubbles: true })); return 'typed'; })()
+    """ % (row, json.dumps(str(value))))
+    click_element(cdp, row + ".querySelector('.mt-system-apply')")
+    wait_until(cdp, row + ".querySelector('.mt-system-tunable-result').dataset.kind !== 'pending'"
+                    " && " + row + ".querySelector('.mt-system-tunable-result').dataset.kind !== 'busy'", 30.0)
+    system_idle(cdp)
+    return system_view(cdp)
+
+def assess_system_reading(view):
+    """The checks of one System view's reading (slice WS-E10.2): the five sections shown, each with
+    the diagnostics badge; the options and the heap listed with their words in MiB and the share in
+    per cent; the count-up's steps rendered as diag.system lists them; Level 0's part shown exactly
+    when the session runs a Level 0 form; the tunables' rows for copyThreads and compaction with
+    their values in force. Answers a dict of named Booleans."""
+    data = view.get("data") or {}
+    options = data.get("options") or {}
+    heap = data.get("heap") or {}
+    shown = view.get("shown") or {}
+    listed_options = system_listed(view, "options")
+    listed_heap = system_listed(view, "heap")
+    sections = ("options", "heap", "copyThreads", "counts", "tunables")
+    badges = {b["section"]: b["badge"] for b in view.get("badges") or []}
+    steps = (data.get("copyThreads") or {}).get("steps") or []
+    copy = system_tunable(view, "copyThreads")
+    compaction = system_tunable(view, "compaction")
+    return {
+        "sections": all((shown.get("sections") or {}).get(key) is True for key in sections),
+        "badges": all(badges.get(key) == "diagnostics" for key in sections),
+        "options": (options.get("executor") in ("reference", "parallel") and isinstance(options.get("seed"), int)
+                    and isinstance(options.get("copyThreads"), int) and options.get("compaction") in ("auto", "always", "never")
+                    and all(key in listed_options for key in ("executor", "seed", "levelZero", "speculationWindow",
+                                                             "ledgerCapacities", "mailboxCapacity", "copyThreads",
+                                                             "placement", "compaction"))
+                    and ("MiB" in listed_options.get("ceilingWords", "") or "MiB" in listed_options.get("fixedWords", ""))),
+        "heap": (isinstance(heap.get("liveWords"), int) and isinstance(heap.get("thresholdWords"), int)
+                 and "MiB" in listed_heap.get("liveWords", "") and "MiB" in listed_heap.get("thresholdWords", "")
+                 and "MiB" in listed_heap.get("touchedWords", "") and listed_heap.get("pauseShare", "").endswith("%")
+                 and listed_heap.get("lastMillis", "").endswith("ms")),
+        "steps": shown.get("steps") == len(steps),
+        "level0": shown.get("levelZero") == (data.get("levelZero") is not None),
+        "tunables": (copy is not None and compaction is not None
+                     and isinstance(options.get("copyThreads"), int)
+                     and copy["value"] == f"{options['copyThreads']:,}"
+                     and compaction["value"] == options.get("compaction")),
+    }
+
+def system_leg(page_url, shot_path):
+    """--system (slice WS-E10.2): the System reporter in one tab — the menu item clicked and reached
+    from the keyboard, the sections read, both GC buttons pressed, each tunable applied through its
+    row, the view settings kept across a reload; two screenshots (the module docstring)."""
+    summary = {"system": {}}
+    result = summary["system"]
+    cdp = open_tab(page_url)
+    checks = {}
+    try:
+        result["attached"] = attach_wait(cdp)
+        open_system(cdp)
+        result["menu"] = json.loads(cdp.evaluate(
+            "JSON.stringify([...document.querySelectorAll('.mt-menu [role=\"tab\"]')].map((b) => b.dataset.view))"))
+        checks["menu"] = "system" in result["menu"] and cdp.evaluate("!document.getElementById('view-system').hidden") is True
+        # The keyboard: from the Inspector's item, ArrowRight selects System (a tablist).
+        click_element(cdp, "document.querySelector('.mt-menu [data-view=\"inspector\"]')")
+        wait_until(cdp, "!document.getElementById('view-inspector').hidden")
+        press_key(cdp, "ArrowRight", "ArrowRight", 39, modifiers=0)
+        checks["keyboard"] = bool(wait_until(cdp, "!document.getElementById('view-system').hidden"
+                                                  " && document.activeElement && document.activeElement.dataset.view === 'system'", 5.0))
+        system_idle(cdp)
+        first = system_view(cdp, refresh=True)
+        reading = assess_system_reading(first)
+        result["reading"] = reading
+        checks.update({f"reading_{key}": value for key, value in reading.items()})
+        options = (first.get("data") or {}).get("options") or {}
+        result["options"] = options
+        # Collect garbage, pressed for real.
+        before = (first.get("data") or {}).get("heap") or {}
+        collected = system_collect(cdp, False)
+        after = (collected.get("data") or {}).get("heap") or {}
+        reply = collected.get("lastCollection") or {}
+        result["collect"] = {"reply": reply, "line": collected["shown"]["collectLine"]}
+        checks["collect"] = (isinstance(after.get("collections"), int) and after["collections"] >= (before.get("collections") or 0) + 1
+                             and reply.get("compacting") is False and isinstance(reply.get("pauseMillis"), (int, float))
+                             and set((reply.get("before") or {}).keys()) >= {"liveWords", "carvedWords", "touchedWords"}
+                             and "pause" in collected["shown"]["collectLine"] and "MiB" in collected["shown"]["collectLine"]
+                             and "words" in collected["shown"]["collectLine"])
+        # Collect garbage, compacting: a compaction, unless the session's setting is never.
+        if options.get("compaction") == "never":
+            checks["compact"] = collected["shown"]["compactDisabled"] and "never" in collected["shown"]["compactTitle"]
+        else:
+            compacted = system_collect(cdp, True)
+            reply = compacted.get("lastCollection") or {}
+            heap_after = (compacted.get("data") or {}).get("heap") or {}
+            result["compact"] = {"reply": reply, "line": compacted["shown"]["collectLine"]}
+            checks["compact"] = (reply.get("compacting") is True and reply.get("compacted") is True
+                                 and heap_after.get("compactions", 0) >= after.get("compactions", 0) + 1
+                                 and "pause" in compacted["shown"]["collectLine"])
+        # The copy threads, through their row.
+        view = system_view(cdp, refresh=True)
+        copy_row = system_tunable(view, "copyThreads")
+        original = ((view.get("data") or {}).get("options") or {}).get("copyThreads")
+        result["copy_threads"] = {"row": copy_row, "original": original}
+        if copy_row is not None and copy_row["settable"]:
+            set_two = system_apply(cdp, "copyThreads", 2)
+            two = ((set_two.get("data") or {}).get("options") or {}).get("copyThreads")
+            row_two = system_tunable(set_two, "copyThreads")
+            back = system_apply(cdp, "copyThreads", original)
+            restored = ((back.get("data") or {}).get("options") or {}).get("copyThreads")
+            result["copy_threads"].update({"set": two, "row_after_set": row_two, "restored": restored})
+            checks["copy_threads"] = (two == 2 and row_two["value"] == "2" and row_two["resultKind"] == "result"
+                                      and restored == original)
+            refused = system_apply(cdp, "copyThreads", 0)
+            row_refused = system_tunable(refused, "copyThreads")
+            result["copy_threads"]["refused"] = row_refused
+            checks["copy_threads_refused"] = (row_refused["resultKind"] == "error"
+                                              and ((refused.get("data") or {}).get("options") or {}).get("copyThreads") == original)
+        else:
+            # Where a seed must repeat (the reference executor with a Level 0 form): the reason, no Apply.
+            checks["copy_threads"] = (copy_row is not None and not copy_row["settable"]
+                                      and copy_row["resultKind"] == "reason" and bool(copy_row["result"]))
+        # The compaction setting: always and back to auto; never accepted or refused with its reason.
+        start_setting = ((view.get("data") or {}).get("options") or {}).get("compaction")
+        always = system_apply(cdp, "compaction", "always")
+        set_always = ((always.get("data") or {}).get("options") or {}).get("compaction")
+        reported = ((always.get("data") or {}).get("compactions") or {}).get("setting")
+        auto = system_apply(cdp, "compaction", "auto")
+        set_auto = ((auto.get("data") or {}).get("options") or {}).get("compaction")
+        result["compaction"] = {"start": start_setting, "always": set_always, "reported": reported, "auto": set_auto}
+        checks["compaction"] = set_always == "always" and reported == "always" and set_auto == "auto"
+        never = system_apply(cdp, "compaction", "never")
+        never_row = system_tunable(never, "compaction")
+        set_never = ((never.get("data") or {}).get("options") or {}).get("compaction")
+        result["compaction"]["never"] = {"setting": set_never, "row": never_row,
+                                         "compactDisabled": never["shown"]["compactDisabled"],
+                                         "compactTitle": never["shown"]["compactTitle"]}
+        if set_never == "never":
+            checks["never"] = (never_row["resultKind"] == "result" and never["shown"]["compactDisabled"]
+                               and "never" in never["shown"]["compactTitle"])
+            restored = system_apply(cdp, "compaction", start_setting or "auto")
+            checks["never_restored"] = (((restored.get("data") or {}).get("options") or {}).get("compaction") == (start_setting or "auto")
+                                        and not restored["shown"]["compactDisabled"])
+        else:
+            checks["never"] = never_row["resultKind"] == "error" and "refused" in (never_row["result"] or "")
+        # The view settings survive a reload: auto-refresh on every 5 s, the count-up's section hidden.
+        cdp.evaluate("""
+          (() => { const s = document.querySelector('mt-system');
+                   const select = s.querySelector('.mt-system-interval'); select.value = '5';
+                   select.dispatchEvent(new Event('change', { bubbles: true })); return 'chosen'; })()
+        """)
+        click_element(cdp, "document.querySelector('mt-system .mt-toolbar .mt-check input')")
+        click_element(cdp, "document.querySelector('mt-system .mt-system-show input[data-section=\"copyThreads\"]')")
+        result["settings_before"] = json.loads(cdp.evaluate("JSON.stringify(document.querySelector('mt-system').settings)"))
+        cdp.call("Page.reload")
+        attach_wait(cdp)
+        wait_until(cdp, "!document.getElementById('view-system').hidden && document.querySelector('mt-system').data !== null", 15.0)
+        system_idle(cdp)
+        reloaded = system_view(cdp)
+        result["settings_after"] = reloaded["settings"]
+        checks["settings"] = (reloaded["settings"].get("auto") is True and reloaded["settings"].get("interval") == 5
+                              and (reloaded["settings"].get("sections") or {}).get("copyThreads") is False
+                              and reloaded["shown"]["sections"].get("copyThreads") is False
+                              and reloaded["shown"]["sections"].get("heap") is True
+                              and reloaded["settings"] == result["settings_before"])
+        # Back to the defaults for the screenshots: auto-refresh off, every section shown.
+        click_element(cdp, "document.querySelector('mt-system .mt-toolbar .mt-check input')")
+        click_element(cdp, "document.querySelector('mt-system .mt-system-show input[data-section=\"copyThreads\"]')")
+        system_collect(cdp, False)
+        cdp.evaluate("document.querySelector('mt-system .mt-processes-body').scrollTop = 0")
+        screenshot(cdp, shot_path)
+        cdp.evaluate("document.querySelector('mt-system .mt-system-section[data-section=\"tunables\"]').scrollIntoView({block: 'start'})")
+        tunables_shot = re.sub(r"\.png$", "", shot_path) + "-tunables.png"
+        screenshot(cdp, tunables_shot)
+        result["screenshots"] = [shot_path, tunables_shot]
+        result["checks"] = checks
+        result["complete"] = True
+        result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["checks"] = checks
+        result["ok"] = False
+        try:
+            screenshot(cdp, shot_path)
+        except Exception:
+            pass
+    cdp.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(cdp)
+    try:
+        cdp.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -5242,7 +5505,8 @@ def devtools_port_in_use():
 
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
-             "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus"}
+             "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus",
+             "--system"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -5258,6 +5522,8 @@ def main():
         mode = cancel_leg
     elif "--workers" in sys.argv[1:]:
         mode = workers_leg
+    elif "--system" in sys.argv[1:]:
+        mode = system_leg
     elif "--actor-cycle" in sys.argv[1:]:
         mode = actor_cycle
     elif "--regions" in sys.argv[1:]:
