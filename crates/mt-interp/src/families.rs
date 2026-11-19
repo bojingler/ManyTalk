@@ -2727,8 +2727,20 @@ impl Interpreter {
 /// order. The frontier is stored after the predecessor's slot is set established and before its
 /// turn is signalled (`signal_turn`), so it tells what the predecessor's slot told under the one
 /// slot lock before slice WS-A11.2.
+///
+/// **Under a window of 0** — M6a's serial readiness, and every operation a sequential lending
+/// chains (H.5) — a member is always the head (slice WS-K23). There a position becomes ready only
+/// at its predecessor's establishment (`Ledger::establish_position`, whose window opens at the
+/// next position alone), which comes after the predecessor's merge into D and the return of its
+/// grants, but before the acceptor stores the frontier (`establish_member`,
+/// `establish_by_member`): a driver that claims the position in between would otherwise read the
+/// old frontier and start a candidate, which reads past D, misses its predecessor's writes and is
+/// re-executed (E.1) — against H.5's "a sequentially lent member therefore always runs as the
+/// head". A re-execution under a window of 0 is the frontier's too. Under a wider window such a
+/// member still starts as a candidate, which the window permits: its turn is signalled after the
+/// frontier's store, and its validation decides.
 fn is_head(family: &TxFamily, position: u32) -> bool {
-    family.frontier.load(Ordering::Acquire) >= position
+    family.window == 0 || family.frontier.load(Ordering::Acquire) >= position
 }
 
 /// A member starting — at its materialisation or a re-execution — at `position` of `family`
@@ -3111,6 +3123,39 @@ mod tests {
             Slot::Established(MemberOutcome::Cancelled)
         ));
         assert!(flag(2), "the next running candidate told of its turn");
+    }
+
+    #[test]
+    fn under_a_window_of_0_a_member_made_ready_starts_as_the_head_before_the_frontier_moves() {
+        // ADR-020 H.5, C.3, J.2 (slice WS-K23): under a window of 0 — every operation a
+        // sequential lending chains — the ledger makes position 1 ready at position 0's
+        // establishment, before the acceptor stores the frontier (`establish_member`), and a
+        // driver may materialise it in between. Its member starts as the head: as a candidate it
+        // would read past D, miss its predecessor's write and be re-executed (E.1) — the rare
+        // failure "Expected 4 but was 5" of TransactionLocalGrantTest's sequential lending under
+        // the parallel executor.
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let (_parent, scope, family) = owner(&mut interp, 2);
+        assert_eq!(start_running(&family, 0), MemberMode::Head);
+        let done = interp
+            .ledger
+            .establish_position(scope, 0, Establishment::Succeeded, 0, |_| {});
+        assert_eq!(
+            done.map(|done| done.ready),
+            Some(1),
+            "position 1 made ready"
+        );
+        assert_eq!(
+            family.frontier.load(Ordering::Acquire),
+            0,
+            "the frontier not stored yet"
+        );
+        assert_eq!(start_running(&family, 1), MemberMode::Head);
     }
 
     #[test]
