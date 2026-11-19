@@ -42,11 +42,13 @@
 //!    visit** ([`Visit::Read`]), whose oops must equal the rewrite's mapping of the first visit's,
 //!    each a live object's first word, and the heap verifier.
 //!
-//! **How it runs**: [`Heap::collect_by_slide_oracle`] leads one such collection; under
-//! [`set_slide_oracle_always`] every full and requested collection of the process compacts so —
-//! an image's save and the count-up's copies still copy (A.8) —, for `manytalk --features
-//! heap-verify` under `MANYTALK_SLIDE_ORACLE=1`. Serial and in debug builds slow: a test's tool, as
-//! `Copier` is.
+//! **How it runs**: [`Heap::collect_by_slide_oracle`] leads one such collection, whatever the
+//! heap's setting (the tests' own ask); under [`set_slide_oracle_always`], oracle mode, every full
+//! and requested collection of the process compacts so — an image's save and the count-up's copies
+//! still copy (A.8) —, for `manytalk --features heap-verify` under `MANYTALK_SLIDE_ORACLE=1`. Oracle
+//! mode replaces compactions and creates none the setting forbids: under `--gc-compact never` it
+//! copies, as the shipped build does (the integrator's ruling, 2026-11-19; slice WS-K24). Serial
+//! and in debug builds slow: a test's tool, as `Copier` is.
 //!
 //! **What it counts** (ADR-034 B.4, E.4; slice WS-K24, the WS-RC2d review's n3): a collection, and
 //! a compaction as the compaction's are counted, so that `RuntimeDiagnostics compactions` reads
@@ -62,9 +64,8 @@
 //! them (the oracle has no side tables of its own: its bitmap and summary are dropped at its end).
 //! Left as they are: `mark_rescans` (the oracle's marking stack never overflows) and the setting,
 //! which `RuntimeDiagnostics compactions` reads from the session's configuration — under
-//! `MANYTALK_SLIDE_ORACLE=1` it still names `--gc-compact`'s setting, though the oracle compacts
-//! every full and requested collection whatever it says, `never` included. No `gc-log` record, as
-//! before.
+//! `MANYTALK_SLIDE_ORACLE=1` still `--gc-compact`'s, and since oracle mode copies under `never`
+//! (above) the count agrees with it there. No `gc-log` record, as before.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -80,28 +81,29 @@ use crate::handshake::WorkerSlot;
 use crate::roots::RootRecord;
 use crate::space::{Chunk, Shape, Space, View};
 use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
-use crate::{Heap, SharedHeap, lock};
+use crate::{Compaction, Heap, SharedHeap, lock};
 
 /// A.3's region: 2 048 words, 16 KiB (a judgement E.2 reads at 512 and 8 192).
 pub const REGION_WORDS: usize = 2048;
 /// A.3's block: 64 words, one bitmap word.
 pub const BLOCK_WORDS: usize = 64;
 
-/// Every full and requested collection of the process compacts by the layout oracle
-/// ([`set_slide_oracle_always`]).
+/// Every full and requested collection of the process compacts by the layout oracle, but under
+/// `never` ([`set_slide_oracle_always`]).
 static ALWAYS: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The next collection this thread leads compacts by the layout oracle
     /// ([`Heap::collect_by_slide_oracle`]).
     static NEXT: Cell<bool> = const { Cell::new(false) };
-    /// Every full and requested collection this thread leads compacts by the layout oracle
-    /// ([`compact_here`]; the tests).
+    /// Every full and requested collection this thread leads compacts by the layout oracle, but
+    /// under `never` ([`compact_here`]; the tests: oracle mode on one thread).
     static HERE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Has every full and requested collection this thread leads compact by the layout oracle, or
-/// none (the tests: a single worker's heap, whose collections its own thread leads).
+/// Has every full and requested collection this thread leads compact by the layout oracle, but
+/// under `never`, or none (the tests: oracle mode on a single worker's heap, whose collections its
+/// own thread leads).
 #[cfg(test)]
 pub(crate) fn compact_here(on: bool) {
     HERE.with(|here| here.set(on));
@@ -109,18 +111,22 @@ pub(crate) fn compact_here(on: bool) {
 
 /// Has every full and requested collection of the process compact by the layout oracle, or none
 /// (the test builds; `manytalk --features heap-verify` under `MANYTALK_SLIDE_ORACLE=1`): an image's
-/// save and the count-up's scratch copies still copy (ADR-034 A.8).
+/// save and the count-up's scratch copies still copy (ADR-034 A.8), and under `--gc-compact never`
+/// every collection does (slice WS-K24).
 pub fn set_slide_oracle_always(on: bool) {
     ALWAYS.store(on, Ordering::Release);
 }
 
-/// Whether the collection for `cause` that this thread leads compacts by the layout oracle: the
-/// next one after [`Heap::collect_by_slide_oracle`] asked, or every full and requested one under
-/// [`set_slide_oracle_always`]; never a save's or the count-up's.
-pub(crate) fn compacts(cause: Cause) -> bool {
-    let asked = NEXT.with(|next| next.replace(false)) || HERE.with(Cell::get);
+/// Whether the collection for `cause` that this thread leads, on a heap whose setting is
+/// `setting`, compacts by the layout oracle: the next one after [`Heap::collect_by_slide_oracle`]
+/// asked, whatever the setting; or, in oracle mode ([`set_slide_oracle_always`], [`compact_here`]),
+/// every full and requested one but under `never`, where the shipped build copies (the
+/// integrator's ruling, 2026-11-19; slice WS-K24); never a save's or the count-up's.
+pub(crate) fn compacts(cause: Cause, setting: Compaction) -> bool {
+    let asked = NEXT.with(|next| next.replace(false));
+    let mode = HERE.with(Cell::get) || ALWAYS.load(Ordering::Acquire);
     matches!(cause, Cause::Full | Cause::Requested | Cause::Compacting)
-        && (asked || ALWAYS.load(Ordering::Acquire))
+        && (asked || (mode && setting != Compaction::Never))
 }
 
 /// A seeded defect of the oracle's own visitors and slide (ADR-034 E.4; the tests), each of which a

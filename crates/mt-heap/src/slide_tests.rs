@@ -531,6 +531,68 @@ fn under_the_oracle_a_request_past_the_copying_bound_switches_auto_and_is_served
     );
 }
 
+/// The integrator's ruling (2026-11-19; slice WS-K24): oracle mode replaces compactions and creates
+/// none the setting forbids. With oracle mode on its thread, a heap under `never` copies a full
+/// collection, a requested one and a requested compaction (`collectGarbageCompacting`) as the
+/// shipped build does, and counts no compaction; under `auto` the same three compact by the
+/// oracle. [`Heap::collect_by_slide_oracle`], the tests' own ask, compacts under `never` too.
+/// Before the ruling oracle mode compacted all three under `never`, and B.4's corpus test failed
+/// there.
+#[test]
+fn oracle_mode_copies_under_never_as_the_shipped_build_does() {
+    for (setting, compacts) in [
+        (crate::Compaction::Never, false),
+        (crate::Compaction::Auto, true),
+    ] {
+        let (mut heap, survivors) = moving_heap_with(32, setting);
+        let mut roots = Plain(survivors);
+        let pointers = classes(&heap).pointers;
+        let w = heap.worker();
+        compact_here(true);
+        let start = heap.stats();
+        let mut garbage = 0;
+        while heap.stats().collections == start.collections {
+            heap.alloc(w, &mut roots, AllocRequest::pointers(pointers, 100))
+                .unwrap();
+            garbage += 1;
+            assert!(garbage < 100_000, "{setting:?}: no full collection");
+        }
+        let full = heap.stats();
+        heap.collect(&mut [&mut roots]);
+        let requested = heap.stats();
+        heap.collect_compacting(&mut [&mut roots]);
+        let compacting = heap.stats();
+        compact_here(false);
+        for (what, before, after) in [
+            ("a full collection", &start, &full),
+            ("a requested collection", &full, &requested),
+            ("a requested compaction", &requested, &compacting),
+        ] {
+            assert_eq!(
+                after.collections,
+                before.collections + 1,
+                "{setting:?}: {what}"
+            );
+            assert_eq!(
+                after.compactions,
+                before.compactions + u64::from(compacts),
+                "{setting:?}: {what}"
+            );
+        }
+        assert_eq!(
+            chain(&heap, roots.0[0]),
+            (0..32).collect::<Vec<i64>>(),
+            "{setting:?}: the survivors kept"
+        );
+        heap.collect_by_slide_oracle(&mut [&mut roots]);
+        assert_eq!(
+            heap.stats().compactions,
+            compacting.compactions + 1,
+            "{setting:?}: the tests' own ask"
+        );
+    }
+}
+
 /// A holder of plain roots, handed in order (the tests' holders below vary it).
 pub(crate) struct Plain(pub(crate) Vec<Oop>);
 
