@@ -2808,9 +2808,11 @@ pub fn collection_stats(
 /// collections that compacted so far (counted among `collections`' count too), the last one's and
 /// the longest one's pause in milliseconds (Floats; 0.0 before the first), the last one's live
 /// words, the words it moved and its dense prefix in words (A.4), the threads that did any of its
-/// work, the leader included (0 before the first), the session's setting (`#never`, `#auto`,
-/// `#always`, or `#budget` in the measuring build `compact-budget`), `auto`'s switches so far
-/// (B.2: the collections after which the threshold's bound rose to C′), and the words of the side
+/// work, the leader included (0 before the first), the session's setting (`#never`, `#auto` or
+/// `#always`), `auto`'s switches so far (B.2 as the administrator's decision D116 left it: the
+/// collections whose pause placed E's threshold, or the live words and the request that led the
+/// round, past the copying bound, the heap's pages a compacting heap's from them until a
+/// return; the threshold's bound is C′ from the start), and the words of the side
 /// tables' pages the heap holds now (A.3, C.5: 0 before the first compaction and after they are
 /// given back). Counts only, never an address. Diagnostics: runs inside a transaction unrolled
 /// back. `collections` is unchanged: its count and longest pause span both methods.
