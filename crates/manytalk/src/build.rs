@@ -431,3 +431,64 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
         format!("cannot write {}: {e}", path.display())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh scratch directory for `name`.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "manytalk-build-{name}-{}-{}",
+            std::process::id(),
+            WRITES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// ADR-035 B.3 (slice WS-AP1): the image is written to a temporary file beside its target and
+    /// renamed over it — the target replaced whole, no temporary file left —, and a write that
+    /// fails leaves the old image and no temporary file.
+    #[test]
+    fn the_image_is_written_atomically() {
+        let dir = scratch("atomic");
+        let image = dir.join("kernel.mtimage");
+        write_atomically(&image, b"first").unwrap();
+        assert_eq!(std::fs::read(&image).unwrap(), b"first");
+        write_atomically(&image, b"second, longer").unwrap();
+        assert_eq!(std::fs::read(&image).unwrap(), b"second, longer");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["kernel.mtimage"]);
+        let temporary = temporary_beside(&image);
+        let name = temporary
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            name.starts_with(".kernel.mtimage.writing-") && temporary.parent() == Some(&dir),
+            "{name}"
+        );
+        // A target that is a directory cannot be replaced: the rename fails, the temporary file
+        // goes, and the directory stays.
+        let blocked = dir.join("blocked.mtimage");
+        std::fs::create_dir_all(blocked.join("inside")).unwrap();
+        let error = write_atomically(&blocked, b"image").unwrap_err();
+        assert!(error.starts_with("cannot write "), "{error}");
+        assert!(blocked.join("inside").is_dir());
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["blocked.mtimage", "kernel.mtimage"]);
+        // A directory that does not exist: nothing is written.
+        assert!(write_atomically(&dir.join("missing/x.mtimage"), b"image").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

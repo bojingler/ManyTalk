@@ -1620,8 +1620,8 @@ mod tests {
         let Command::Build(build) = command else {
             panic!("{command:?}");
         };
-        assert_eq!(build.corpus, PathBuf::from("corpus"));
-        assert_eq!(build.output, PathBuf::from("out.mtimage"));
+        assert_eq!(build.roots, [PathBuf::from("corpus")]);
+        assert_eq!(build.output, Some(PathBuf::from("out.mtimage")));
         assert!(!build.options.include_sources);
         assert_eq!(build.options.hash_salt, 16);
         assert_eq!(build.options.id_key, 7);
@@ -1640,9 +1640,30 @@ mod tests {
             parse(&args(&["build", "-o", "x"])).unwrap_err(),
             "build needs a corpus directory"
         );
+        // ADR-035 B.3 (slice WS-AP1): the kernel's corpus and an application's sources roots.
+        assert!(matches!(
+            parse(&args(&["build", "a", "b", "-o", "x"])).unwrap(),
+            Command::Build(ref b) if b.roots == [PathBuf::from("a"), PathBuf::from("b")]
+        ));
+        let Command::Build(project) =
+            parse(&args(&["build", "--project", "p", "--kernel", "k"])).unwrap()
+        else {
+            panic!("a project's build");
+        };
         assert_eq!(
-            parse(&args(&["build", "a", "b", "-o", "x"])).unwrap_err(),
-            "unexpected argument `b`"
+            (project.roots.len(), project.output, project.project),
+            (
+                0,
+                None,
+                ProjectArgs {
+                    project: Some(PathBuf::from("p")),
+                    kernel: Some(PathBuf::from("k")),
+                }
+            )
+        );
+        assert_eq!(
+            parse(&args(&["build", "a", "--project", "p"])).unwrap_err(),
+            "unexpected argument `a`: --project names the roots (the kernel's corpus and the project's sources)"
         );
         assert_eq!(
             parse(&args(&["build", "a", "-o"])).unwrap_err(),
@@ -1670,6 +1691,7 @@ mod tests {
                 image: None,
                 eval: Some("3 + 4".into()),
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1678,6 +1700,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: Some("x".into()),
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1686,6 +1709,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: None,
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1727,8 +1751,9 @@ mod tests {
         assert_eq!(
             parse(&args(&["verify", "corpus", "k.mtimage"])).unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: None,
             }
         );
@@ -1754,8 +1779,9 @@ mod tests {
             ]))
             .unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: Some(FixpointArgs {
                     package: Some("Kernel-Objects".into()),
                     runtime: RuntimeOptions {
@@ -1772,8 +1798,9 @@ mod tests {
         assert_eq!(
             parse(&args(&["verify", "corpus", "k.mtimage", "--fixpoint"])).unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: Some(FixpointArgs::default()),
             }
         );
@@ -1787,8 +1814,9 @@ mod tests {
             ]))
             .unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: Some(FixpointArgs {
                     package: None,
                     runtime: RuntimeOptions {
@@ -1840,6 +1868,7 @@ mod tests {
                 coverage: true,
                 output: Some(PathBuf::from("r.json")),
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1915,6 +1944,7 @@ mod tests {
                 sources_dir: None,
                 open: false,
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
