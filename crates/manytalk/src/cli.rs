@@ -64,7 +64,8 @@ Commands:
                                   layout versions this build expects (also --version, -V)
   help [command]                  print this text, or the help of one command
 
-Runtime options (before or after the command; ADR-011 A):
+Runtime options (before or after the command; ADR-011 A): for run, test, serve and verify
+--fixpoint, whose session they configure; any other command refuses them (a usage error)
   --reference               the deterministic single-worker reference executor (the default):
                             every scheduling decision is drawn from the seed
   --parallel                the parallel executor: cores − 1 worker threads over the shared heap
@@ -72,9 +73,10 @@ Runtime options (before or after the command; ADR-011 A):
   --workers <n>             the parallel executor with <n> worker threads (the calling thread is
                             one of them; 1 runs the parallel scheduler on one thread)
   --seed <n>                the seed of every scheduling decision (default 1; reference mode)
-  --seeds <a>..<b>          `test`: run each selected test once per seed and aggregate
-  --timeout <seconds>       `test`: wall-clock limit of one test (none by default in reference
-                            mode, whose deadlock detection is structural; 10 s in parallel mode)
+  --seeds <a>..<b>          `test` alone: run each selected test once per seed and aggregate
+  --timeout <seconds>       `test` alone: wall-clock limit of one test (none by default in
+                            reference mode, whose deadlock detection is structural; 10 s in
+                            parallel mode)
   --band-weights <a>,<b>,<c>
                             weighted round-robin weights of the low, normal and high band
                             (default 1,4,16)
@@ -168,7 +170,7 @@ process, ADR-009) and the work it left to quiescence, and writes the image with 
 (ADR-017 H). Compile errors are reported as file:line:column: message and no image is written;
 a failing boot fails the build with its report, and so does an actor that is not idle or holds
 a region an image cannot carry. Primitive effect categories come from this binary's primitive
-table.
+table. No runtime option applies: one given before the command or after it is a usage error.
 
 Options:
   -o, --output <image>       the image file to write (required)
@@ -196,7 +198,7 @@ candidacy summary lets speculate by their bytecode (`speculable methods: N of M`
 
 /// Help of `manytalk verify`.
 pub const VERIFY_USAGE: &str = "\
-Usage: manytalk verify <corpus-dir> <image> [--fixpoint [--package <name>]] [runtime options]
+Usage: manytalk verify <corpus-dir> <image> [--fixpoint [--package <name>] [runtime options]]
 
 Recompiles the corpus and compares its content hash, the bytecode version and the runtime
 layout version with the image header. Exit status 1 on any mismatch.
@@ -213,7 +215,9 @@ belongs to the package, or when the image was built with --no-sources. The repor
 process as `run --eval` does: the methods of each package are compiled by the callbacks of one
 parallelCollect: (ADR-021 B.5), which --parallel and --workers <n> spread over the parallel
 executor's workers; the comparison stays serial. The release gate runs
-`verify corpus <image> --fixpoint --parallel` (ADR-021 J.1, step 2).
+`verify corpus <image> --fixpoint --parallel` (ADR-021 J.1, step 2). The runtime options
+configure the fixpoint's session: without --fixpoint each is a usage error, and so are --seeds
+and --timeout, test's alone, with it.
 
 Options:
   --fixpoint                 run the bootstrap fixpoint after the checks, over the whole corpus
@@ -289,7 +293,8 @@ Options:
                              repeatable, a test runs when it matches any of them
   --coverage -o <file>       write the version-1 results file of docs/conformance.md (with
                              run.mode, run.seed or run.seeds, and per test seed or
-                             seeds_run/failed_seeds, orders and checkpoints)
+                             seeds_run/failed_seeds, orders and checkpoints); each needs the
+                             other (-o alone is a usage error)
   --seed <n>                 the seed of every scheduling decision (default 1)
   --seeds <a>..<b>           run every selected test once per seed; the worst outcome counts
                              (a parallel soak: `--parallel --seeds 1..1000`)
@@ -720,11 +725,55 @@ fn parse_runtime_flag(
     Ok(true)
 }
 
+/// The usage error of a runtime option given to a command it changes nothing for (slice WS-K25;
+/// ADR-011 A's amendment of 2026-11-19): it names the option, as given, and where it applies.
+fn not_an_option(flag: &str, command: &str) -> String {
+    let article = if command.starts_with('i') { "an" } else { "a" };
+    let applies = match flag {
+        "--seeds" | "--timeout" => "it applies to `test` alone (ADR-011 A.1)",
+        _ => {
+            "the runtime options apply to `run`, `test`, `serve` and `verify --fixpoint` \
+             (ADR-011 A)"
+        }
+    };
+    format!("`{flag}` is not {article} {command} option: {applies}")
+}
+
+/// A command that opens no session — `build`, `inspect`, `convert`, `lint` — refuses a runtime
+/// option given before it, `before`, the first one given (slice WS-K25; ADR-011 A); its help, asked
+/// for after the command, is printed as before.
+fn without_session(
+    command: &str,
+    parsed: Result<Command, String>,
+    before: Option<&str>,
+) -> Result<Command, String> {
+    match (parsed, before) {
+        (Ok(Command::Help(name)), _) => Ok(Command::Help(name)),
+        (parsed, None) => parsed,
+        (_, Some(flag)) => Err(not_an_option(flag, command)),
+    }
+}
+
+/// `--seeds` and `--timeout` are `test`'s alone (ADR-011 A.1): given to `run`, `serve` or `verify
+/// --fixpoint`, before the command or after it, either is a usage error (slice WS-K25).
+fn refuse_test_options(runtime: &RuntimeOptions, command: &str) -> Result<(), String> {
+    if runtime.seeds.is_some() {
+        return Err(not_an_option("--seeds", command));
+    }
+    if runtime.timeout.is_some() {
+        return Err(not_an_option("--timeout", command));
+    }
+    Ok(())
+}
+
 /// Parses the arguments after the program name.
 pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut runtime = RuntimeOptions::default();
     let mut reference = false;
     let mut command = None;
+    // The first runtime option given before the command, as given: the commands that open no
+    // session refuse it (slice WS-K25).
+    let mut before: Option<&str> = None;
     let all: Vec<&String> = args.iter().collect();
     let mut i = 0;
     while i < all.len() {
@@ -734,12 +783,14 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "--reference" => {
                 reference = true;
                 runtime.executor = ExecutorMode::Reference;
+                before.get_or_insert("--reference");
                 i += 1;
             }
             other if other.starts_with('-') => {
                 if !parse_runtime_flag(&all, &mut i, &mut runtime)? {
                     return Err(format!("unknown global option `{other}`"));
                 }
+                before.get_or_insert(other);
                 i += 1;
             }
             _ => {
@@ -780,21 +831,34 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "build" if runtime.gc_compact.is_some() => {
             Err("`--gc-compact` is not a build option (ADR-034 B.1)".to_string())
         }
-        "build" => parse_build(&rest),
+        // Slice WS-K25: every other runtime option before `build` changed nothing; now refused
+        // as the ones above are, the build's help excepted.
+        "build" => without_session("build", parse_build(&rest), before),
         "run" => parse_run(&rest, runtime),
         "test" => parse_test(&rest, runtime),
         "serve" => parse_serve(&rest, runtime),
-        "convert" => Ok(crate::convert::parse(&rest)?
-            .map_or(Command::Help(Some("convert".into())), Command::Convert)),
-        "lint" => Ok(
-            crate::lint::parse(&rest)?.map_or(Command::Help(Some("lint".into())), Command::Lint)
+        "convert" => without_session(
+            "convert",
+            crate::convert::parse(&rest)
+                .map(|c| c.map_or(Command::Help(Some("convert".into())), Command::Convert)),
+            before,
         ),
-        "inspect" => match rest.as_slice() {
-            [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
-            [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
-            _ => Err("inspect takes exactly one image path".to_string()),
-        },
-        "verify" => parse_verify(&rest, runtime),
+        "lint" => without_session(
+            "lint",
+            crate::lint::parse(&rest)
+                .map(|l| l.map_or(Command::Help(Some("lint".into())), Command::Lint)),
+            before,
+        ),
+        "inspect" => without_session(
+            "inspect",
+            match rest.as_slice() {
+                [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
+                [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
+                _ => Err("inspect takes exactly one image path".to_string()),
+            },
+            before,
+        ),
+        "verify" => parse_verify(&rest, runtime, before),
         c if COMMANDS.contains(&c) => Ok(Command::NotImplemented {
             name: c.to_string(),
             reference,
@@ -855,12 +919,19 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
 
 /// `verify <corpus-dir> <image> [--fixpoint] [--package <name>]` with the runtime flags of the
 /// fixpoint's process (ADR-021 B.4; slices WS-B6.2 and WS-B6.3: without `--package` the whole
-/// corpus).
-fn parse_verify(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
+/// corpus). Without `--fixpoint` `verify` opens no session, so a runtime option, given before
+/// the command (`before`, the first one) or after it, is a usage error, and `--seeds` and
+/// `--timeout` are one with it too (slice WS-K25).
+fn parse_verify(
+    args: &[&String],
+    runtime: RuntimeOptions,
+    before: Option<&str>,
+) -> Result<Command, String> {
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut fixpoint = false;
     let mut package = None;
     let mut runtime = runtime;
+    let mut first_runtime = before;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -871,6 +942,7 @@ fn parse_verify(args: &[&String], runtime: RuntimeOptions) -> Result<Command, St
                 if !parse_runtime_flag(args, &mut i, &mut runtime)? {
                     return Err(format!("unknown verify option `{flag}`"));
                 }
+                first_runtime.get_or_insert(flag);
             }
             path => paths.push(PathBuf::from(path)),
         }
@@ -881,6 +953,13 @@ fn parse_verify(args: &[&String], runtime: RuntimeOptions) -> Result<Command, St
     }
     if package.is_some() && !fixpoint {
         return Err("--package needs --fixpoint".to_string());
+    }
+    refuse_test_options(&runtime, "verify")?;
+    if let (false, Some(flag)) = (fixpoint, first_runtime) {
+        return Err(format!(
+            "`{flag}` needs `--fixpoint`: the runtime options configure the fixpoint's session, \
+             and `verify` opens none without it (ADR-021 B.4)"
+        ));
     }
     let image = paths.pop().expect("two paths");
     let corpus = paths.pop().expect("two paths");
@@ -916,6 +995,7 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         }
         i += 1;
     }
+    refuse_test_options(&run.runtime, "run")?;
     Ok(Command::Run(run))
 }
 
@@ -924,13 +1004,17 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
         runtime,
         ..TestArgs::default()
     };
+    let mut output_flag = "-o";
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--image" => test.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
             "--filter" => test.filters.push(value(args, &mut i, "--filter")?),
             "--coverage" => test.coverage = true,
-            "-o" | "--output" => test.output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
+            flag @ ("-o" | "--output") => {
+                output_flag = flag;
+                test.output = Some(PathBuf::from(value(args, &mut i, "-o")?));
+            }
             "--test-budget" => {
                 // ADR-022 J row 8 (slice WS-D8.1): a soak's per-test budget, a multiple of the
                 // per-test limit (`RuntimeOptions::test_budget_limit`); 0 sets none.
@@ -947,6 +1031,14 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
             }
         }
         i += 1;
+    }
+    // Slice WS-K25: the file `-o` names is the results file `--coverage` writes; alone it wrote
+    // nothing. `--coverage` without `-o` is refused when the command runs (`test::run`, exit 2).
+    if test.output.is_some() && !test.coverage {
+        return Err(format!(
+            "`{output_flag}` needs `--coverage`: it names the results file `--coverage` writes, \
+             and `test` writes none without it"
+        ));
     }
     Ok(Command::Test(test))
 }
@@ -982,6 +1074,7 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
         }
         i += 1;
     }
+    refuse_test_options(&serve.runtime, "serve")?;
     Ok(Command::Serve(serve))
 }
 
@@ -2476,6 +2569,379 @@ mod tests {
             "unknown run option `--test-budget`"
         );
         assert!(TEST_USAGE.contains("--test-budget <k>"));
+    }
+
+    /// Every runtime option but the Level 0, heap and collector ones, each with a value where it
+    /// takes one: before slice WS-K25 `build` accepted these before the command and changed
+    /// nothing with them.
+    fn plain_runtime_options() -> Vec<&'static [&'static str]> {
+        let mut options: Vec<&'static [&'static str]> = vec![
+            &["--reference"][..],
+            &["--parallel"],
+            &["--workers", "2"],
+            &["--seed", "7"],
+            &["--seeds", "1..3"],
+            &["--timeout", "2.5"],
+            &["--band-weights", "1,2,3"],
+            &["--ledger-children", "100"],
+            &["--ledger-endpoints", "10"],
+            &["--ledger-actors", "12"],
+            &["--ledger-leases", "14"],
+            &["--ledger-aggregates", "16"],
+            &["--mailbox-capacity", "8"],
+            &["--secondary-pool", "2"],
+            &["--orec-stripes", "1024"],
+            &["--speculation-window", "0"],
+        ];
+        if cfg!(windows) {
+            options.push(&["--zeroed-semispaces"]);
+        }
+        options
+    }
+
+    /// The Level 0, heap and collector options, which `build` refuses with reasons of their own.
+    const SESSION_HEAP_OPTIONS: &[&[&str]] = &[
+        &["--level0"],
+        &["--level0=broad"],
+        &["--heap-limit", "64M"],
+        &["--heap-fixed", "64M"],
+        &["--gc-threads", "2"],
+        &["--gc-placement", "spread"],
+        &["--gc-compact", "never"],
+    ];
+
+    /// Slice WS-K25 (ADR-011 A's amendment of 2026-11-19): a runtime option before a command that
+    /// opens no session — `build`, `inspect`, `convert`, `lint` — is a usage error naming it and
+    /// the commands it applies to; `--seeds` and `--timeout` name `test`. The Level 0, heap and
+    /// collector options keep `build`'s reasons of their own.
+    #[test]
+    fn runtime_options_before_a_command_without_a_session_are_usage_errors() {
+        let commands = [
+            ("build", &["build", "corpus", "-o", "k.mtimage"][..]),
+            ("inspect", &["inspect", "k.mtimage"][..]),
+            ("convert", &["convert", "corpus"][..]),
+            ("lint", &["lint", "corpus"][..]),
+        ];
+        assert_eq!(
+            parse(&args(&[
+                "--seed",
+                "7",
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage"
+            ]))
+            .unwrap_err(),
+            "`--seed` is not a build option: the runtime options apply to `run`, `test`, `serve` \
+             and `verify --fixpoint` (ADR-011 A)"
+        );
+        assert_eq!(
+            parse(&args(&["--timeout", "3", "inspect", "k.mtimage"])).unwrap_err(),
+            "`--timeout` is not an inspect option: it applies to `test` alone (ADR-011 A.1)"
+        );
+        for (name, command) in commands {
+            let mut options = plain_runtime_options();
+            if name != "build" {
+                options.extend_from_slice(SESSION_HEAP_OPTIONS);
+            }
+            for option in options {
+                let words = [option, command].concat();
+                assert_eq!(
+                    parse(&args(&words)).unwrap_err(),
+                    not_an_option(option[0], name),
+                    "{words:?}"
+                );
+            }
+            // The first option given is the one named.
+            let words = [&["--parallel", "--seed", "3"][..], command].concat();
+            assert_eq!(
+                parse(&args(&words)).unwrap_err(),
+                not_an_option("--parallel", name),
+                "{words:?}"
+            );
+        }
+        assert!(not_an_option("--seeds", "lint").contains("it applies to `test` alone"));
+        // The options `build` refused before keep their messages.
+        assert_eq!(
+            parse(&args(&[
+                "--seed", "7", "--level0", "build", "corpus", "-o", "k"
+            ]))
+            .unwrap_err(),
+            "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
+        );
+        assert_eq!(
+            parse(&args(&[
+                "--heap-limit",
+                "64M",
+                "build",
+                "corpus",
+                "-o",
+                "k"
+            ]))
+            .unwrap_err(),
+            "`--heap-limit` is not a build option (ADR-032 E.8)"
+        );
+        // A refusal comes before the command's own usage errors.
+        assert_eq!(
+            parse(&args(&["--seed", "7", "build"])).unwrap_err(),
+            not_an_option("--seed", "build")
+        );
+        assert_eq!(
+            parse(&args(&["--seed", "7", "inspect"])).unwrap_err(),
+            not_an_option("--seed", "inspect")
+        );
+        assert!(BUILD_USAGE.contains("No runtime option applies"));
+        assert!(USAGE.contains("any other command refuses them"));
+    }
+
+    /// Slice WS-K25: `verify` opens a session only with `--fixpoint`; without it a runtime option,
+    /// before the command or after it, is a usage error naming it.
+    #[test]
+    fn runtime_options_given_to_verify_need_the_fixpoint() {
+        let verify = &["verify", "corpus", "k.mtimage"][..];
+        assert_eq!(
+            parse(&args(&["verify", "corpus", "k.mtimage", "--parallel"])).unwrap_err(),
+            "`--parallel` needs `--fixpoint`: the runtime options configure the fixpoint's \
+             session, and `verify` opens none without it (ADR-021 B.4)"
+        );
+        let mut options = plain_runtime_options();
+        options.extend_from_slice(SESSION_HEAP_OPTIONS);
+        for option in options {
+            if matches!(option[0], "--seeds" | "--timeout") {
+                continue;
+            }
+            for words in [[verify, option].concat(), [option, verify].concat()] {
+                let error = parse(&args(&words)).unwrap_err();
+                assert!(
+                    error.starts_with(&format!("`{}` needs `--fixpoint`: ", option[0])),
+                    "{words:?}: {error}"
+                );
+            }
+        }
+        // The first given is named, before the command or after it.
+        assert!(
+            parse(&args(&["--seed", "3", "verify", "c", "k", "--parallel"]))
+                .unwrap_err()
+                .starts_with("`--seed` needs `--fixpoint`")
+        );
+        assert!(
+            parse(&args(&[
+                "verify",
+                "c",
+                "k",
+                "--workers",
+                "2",
+                "--seed",
+                "3"
+            ]))
+            .unwrap_err()
+            .starts_with("`--workers` needs `--fixpoint`")
+        );
+        // `--package` without `--fixpoint` keeps its message.
+        assert_eq!(
+            parse(&args(&["verify", "c", "k", "--package", "P", "--parallel"])).unwrap_err(),
+            "--package needs --fixpoint"
+        );
+        assert!(VERIFY_USAGE.contains("without --fixpoint each is a usage error"));
+    }
+
+    /// Slice WS-K25: `--seeds` and `--timeout` are `test`'s alone; given to `run`, `serve` or
+    /// `verify`, with or without `--fixpoint`, before the command or after it, each is a usage
+    /// error naming it and `test`.
+    #[test]
+    fn seeds_and_timeout_are_test_options_alone() {
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--seeds", "1..3"])).unwrap_err(),
+            "`--seeds` is not a run option: it applies to `test` alone (ADR-011 A.1)"
+        );
+        assert_eq!(
+            parse(&args(&["--timeout", "5", "serve"])).unwrap_err(),
+            "`--timeout` is not a serve option: it applies to `test` alone (ADR-011 A.1)"
+        );
+        for (name, command) in [
+            ("run", &["run", "--eval", "3"][..]),
+            ("serve", &["serve", "--port", "0"][..]),
+            (
+                "verify",
+                &["verify", "corpus", "k.mtimage", "--fixpoint"][..],
+            ),
+            ("verify", &["verify", "corpus", "k.mtimage"][..]),
+        ] {
+            for option in [&["--seeds", "1..3"][..], &["--timeout", "2.5"]] {
+                for words in [[command, option].concat(), [option, command].concat()] {
+                    assert_eq!(
+                        parse(&args(&words)).unwrap_err(),
+                        not_an_option(option[0], name),
+                        "{words:?}"
+                    );
+                }
+            }
+        }
+        assert!(USAGE.contains("`test` alone: run each selected test"));
+        assert!(USAGE.contains("`test` alone: wall-clock limit of one test"));
+    }
+
+    /// Slice WS-K25: `test -o <file>` without `--coverage` wrote nothing; now a usage error naming
+    /// the spelling given. (`--coverage` without `-o` stays `test::run`'s refusal, exit 2.)
+    #[test]
+    fn the_results_file_needs_coverage() {
+        assert_eq!(
+            parse(&args(&["test", "-o", "r.json"])).unwrap_err(),
+            "`-o` needs `--coverage`: it names the results file `--coverage` writes, and `test` \
+             writes none without it"
+        );
+        assert!(
+            parse(&args(&["test", "--filter", "Safe", "--output", "r.json"]))
+                .unwrap_err()
+                .starts_with("`--output` needs `--coverage`: ")
+        );
+        assert!(
+            parse(&args(&[
+                "--parallel",
+                "test",
+                "-o",
+                "r.json",
+                "--seeds",
+                "1..3"
+            ]))
+            .unwrap_err()
+            .starts_with("`-o` needs `--coverage`: ")
+        );
+        assert!(TEST_USAGE.contains("-o alone is a usage error"));
+    }
+
+    /// Slice WS-K25: what each command accepted and used still parses — runtime options before
+    /// and after `run`, `test`, `serve` and `verify --fixpoint`, `--seeds` and `--timeout` for
+    /// `test`, `--coverage` with `-o` in either order, `--parallel` keeping an earlier
+    /// `--workers N`, and the help forms after a runtime option.
+    #[test]
+    fn the_accepted_forms_still_parse() {
+        let runtime_of = |words: &[&str]| match parse(&args(words)) {
+            Ok(Command::Run(r)) => r.runtime,
+            Ok(Command::Test(t)) => t.runtime,
+            Ok(Command::Serve(s)) => s.runtime,
+            Ok(Command::Verify {
+                fixpoint: Some(f), ..
+            }) => f.runtime,
+            other => panic!("{words:?}: {other:?}"),
+        };
+        let mut options = plain_runtime_options();
+        options.extend_from_slice(SESSION_HEAP_OPTIONS);
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["test"],
+            &["serve"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            for &option in &options {
+                if matches!(option[0], "--seeds" | "--timeout") && command[0] != "test" {
+                    continue;
+                }
+                for words in [[command, option].concat(), [option, command].concat()] {
+                    let runtime = runtime_of(&words);
+                    // `--reference` is the default executor: it parses and changes nothing.
+                    if option[0] != "--reference" {
+                        assert_ne!(
+                            runtime,
+                            runtime_of(command),
+                            "{words:?} changes the session"
+                        );
+                    }
+                }
+            }
+        }
+        let test = runtime_of(&["--seeds", "1..3", "test", "--timeout", "2.5"]);
+        assert_eq!(test.seeds, Some((1, 3)));
+        assert_eq!(test.timeout, Some(Duration::from_secs_f64(2.5)));
+        for words in [
+            &["test", "--coverage", "-o", "r.json"][..],
+            &["test", "-o", "r.json", "--coverage"],
+            &["test", "--output", "r.json", "--coverage"],
+        ] {
+            assert!(
+                matches!(
+                    parse(&args(words)),
+                    Ok(Command::Test(ref t))
+                        if t.coverage && t.output == Some(PathBuf::from("r.json"))
+                ),
+                "{words:?}"
+            );
+        }
+        // `--coverage` alone parses; `test::run` refuses it (exit 2).
+        assert!(matches!(
+            parse(&args(&["test", "--coverage"])),
+            Ok(Command::Test(ref t)) if t.coverage && t.output.is_none()
+        ));
+        // `--parallel` keeps the count an earlier `--workers N` gave, before or after a command.
+        for words in [
+            &["--workers", "3", "--parallel", "test"][..],
+            &["--workers", "3", "test", "--parallel"],
+            &[
+                "verify",
+                "c",
+                "k",
+                "--fixpoint",
+                "--workers",
+                "3",
+                "--parallel",
+            ],
+        ] {
+            assert_eq!(
+                runtime_of(words).executor,
+                ExecutorMode::Parallel { workers: 3 },
+                "{words:?}"
+            );
+        }
+        // The help forms after a runtime option, where they worked before.
+        for (words, help) in [
+            (&["--seed", "7", "--help"][..], None),
+            (&["--seed", "7", "-h", "build"][..], None),
+            (&["--seed", "7", "help", "build"][..], Some("build")),
+            (&["--seed", "7", "build", "--help"][..], Some("build")),
+            (&["--parallel", "build", "corpus", "-h"][..], Some("build")),
+            (&["--seed", "7", "inspect", "-h"][..], Some("inspect")),
+            (&["--seed", "7", "convert", "--help"][..], Some("convert")),
+            (&["--seed", "7", "lint", "-h"][..], Some("lint")),
+            (&["--seed", "7", "verify", "--help"][..], Some("verify")),
+            (
+                &["verify", "c", "k", "--parallel", "--help"][..],
+                Some("verify"),
+            ),
+            (&["--seeds", "1..3", "run", "--help"][..], Some("run")),
+            (&["serve", "--timeout", "3", "-h"][..], Some("serve")),
+            (&["test", "-o", "r.json", "--help"][..], Some("test")),
+        ] {
+            assert_eq!(
+                parse(&args(words)).unwrap(),
+                Command::Help(help.map(str::to_string)),
+                "{words:?}"
+            );
+        }
+        assert_eq!(
+            parse(&args(&["--seed", "7", "--version"])).unwrap(),
+            Command::Version
+        );
+        // A command without a session parses as before when no runtime option precedes it.
+        assert!(matches!(
+            parse(&args(&["build", "corpus", "-o", "k"])),
+            Ok(Command::Build(_))
+        ));
+        assert!(matches!(
+            parse(&args(&["inspect", "k"])),
+            Ok(Command::Inspect(_))
+        ));
+        assert!(matches!(
+            parse(&args(&["convert", "corpus"])),
+            Ok(Command::Convert(_))
+        ));
+        assert!(matches!(
+            parse(&args(&["lint", "corpus"])),
+            Ok(Command::Lint(_))
+        ));
+        assert!(matches!(
+            parse(&args(&["verify", "c", "k"])),
+            Ok(Command::Verify { fixpoint: None, .. })
+        ));
     }
 
     #[test]

@@ -303,6 +303,42 @@ fn usage_and_unimplemented_commands() {
     let bad_port = manytalk(&["serve", "--port", "http"]);
     assert_eq!(bad_port.status.code(), Some(2));
     assert!(stderr(&bad_port).contains("not a port number"));
+    // Slice WS-K25 (ADR-011 A's amendment of 2026-11-19): an option that would change nothing is
+    // a usage error, exit status 2, before anything runs: its message, then the general help, on
+    // standard error.
+    for (words, message) in [
+        (
+            &["--seed", "7", "build", "corpus", "-o", "never.mtimage"][..],
+            "`--seed` is not a build option",
+        ),
+        (
+            &["--parallel", "lint", "corpus"][..],
+            "`--parallel` is not a lint option",
+        ),
+        (
+            &["verify", "corpus", "never.mtimage", "--parallel"][..],
+            "`--parallel` needs `--fixpoint`",
+        ),
+        (
+            &["run", "--eval", "3", "--seeds", "1..3"][..],
+            "`--seeds` is not a run option",
+        ),
+        (
+            &["serve", "--timeout", "5"][..],
+            "`--timeout` is not a serve option",
+        ),
+        (&["test", "-o", "never.json"][..], "`-o` needs `--coverage`"),
+    ] {
+        let refused = manytalk(words);
+        assert_eq!(refused.status.code(), Some(2), "{words:?}");
+        let text = stderr(&refused);
+        assert!(
+            text.starts_with(&format!("manytalk: {message}")),
+            "{words:?}: {text}"
+        );
+        assert!(text.contains("Usage: manytalk"), "{words:?}: {text}");
+        assert!(stdout(&refused).is_empty(), "{words:?}");
+    }
     let no_image = manytalk(&["serve", "--image", "/nonexistent/k.mtimage"]);
     assert_eq!(no_image.status.code(), Some(1));
     assert!(stderr(&no_image).contains("does not exist"));
