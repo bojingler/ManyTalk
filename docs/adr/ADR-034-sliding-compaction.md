@@ -1508,7 +1508,9 @@ collection by collection.
   after a collection that leaves the heap at the copying bound —, the next compaction making them
   again (C.4's allocation, its refusal C.4's case): the same pages back as a give-back over the
   three allocations, and their address space with them, with no foreign function beside
-  `alloc_zeroed`'s and no `unsafe`.
+  `alloc_zeroed`'s and no `unsafe`. *Superseded by slice WS-RC2c (2026-11-19)*: the remaking
+  zero-filled the reservation's share on macOS (WS-P10.1's finding); off Windows the tables are now
+  kept and their pages given back, on Windows still freed (its notes below).
 - *ĉ without a reading of its method* is the other method's, not none: a heap that just switched
   keeps its rule's budget, the copy's smaller ĉ erring on the side of more collections (E.5's).
 - *Under the reference executor with a Level 0 form `auto` keeps the start as it was*: one thread
@@ -1871,3 +1873,137 @@ peak live words; the base refuses or ends out of memory in every cell below thre
    attempts and the copying bound: not read by these samples (the shapes' thousand attempts run at
    the default ceiling). The storm just below the copying bound: read at three times the peak and
    for F at 1.9; *recommended: recommendation 1 answers it*.
+
+## Implementation notes of slice WS-RC2c (ADR-034 C.5, B.4, A.3; 2026-11-19)
+
+On branch `ws-rc2c` from main 2951134e (the owner, 2026-11-17 23:57: "Please go on."; D102,
+D104), on the release machine. WS-P10.1's first finding, a defect of WS-RC2's give-back, fixed.
+Untimed throughout: no hold was taken (below).
+
+**The defect.** WS-RC2 gave the side tables back by freeing them (its departure, now marked
+superseded): on `auto`'s return, after a requested compaction and after any collection that
+leaves the heap at the copying bound. The next compaction made them again with `alloc_zeroed`
+over the reservation's share, 2.2 % of a semispace's reservation, about 0.7 GiB at the default
+32 GiB ceiling, and macOS's allocator handed back the freed, dirty region and zero-filled it whole
+(WS-P10.1's reading, confirmed here by its place: the remaking falls in the next compaction's mark
+phase, 35 to 43 ms of its 36 to 44). C.5's "their first touch" became a pass over the whole share,
+and the footprint rose by it.
+
+**The fix** (the brief's option (a)).
+
+- *The tables kept, their pages given back*, off Windows (`SideTables::give_back`,
+  `SharedHeap::give_back_side_tables`): `mt_platform::give_back` over each table's share of the
+  heap words in use — `MADV_FREE_REUSABLE` on macOS, `MADV_DONTNEED` on Linux, the semispaces' own
+  path (ADR-032 E.3) —, at the same three places as before, inside the pause; its words and time
+  in the pause's note (`gc-log`'s `given_back_words` and `give_back_ns`, the stop's pause, the
+  heap's `pages_counts`).
+- *Taken back before use* (`SideTables::take_up`): a compaction takes the share of its carved
+  words and the word at its top into use before the mark, and the work between rounds the share
+  it touches ahead before it touches it; what a give-back gave back of that share is taken back
+  first (`MADV_FREE_REUSE` on macOS, widened to whole granules, since a give-back advises whole
+  granules alone; nothing on Linux). Two marks a set of tables, the share in use and the words
+  below which it was given back, changed by a pause's leader or by the work between rounds, never
+  by both at once (the leader cancels and joins that work first).
+- *`mt-platform`* (a commit of its own, 16fb0e03): `give_back` and `take_back` take a slice of any
+  `Atomics` type — an unsafe marker trait for values held in naturally aligned atomic integers
+  alone, each valid at zero, so that a page given back leaves each atomic its value or zero —
+  where they took `AtomicU64` words; the region record implements it, in place of the local
+  `Zeroed` trait.
+
+**Why a word left its value or zero is safe** (the brief's condition; `SideTables`' rustdoc).
+What each table holds between compactions, and what the next compaction does with it:
+
+| Table | Between compactions | At the next compaction |
+|---|---|---|
+| The bitmap | zero: every word a compaction set is cleared by its job at its end (A.6's departure) | read by the mark, which needs zero |
+| The regions' first-object records | zero, cleared with the bitmap | set by the mark's scanners where an object covers a region's start, read by the count, which needs zero elsewhere |
+| The block offsets | the last compaction's values | written by the count, for every block up to the carved top, before new() reads one |
+| The records' destinations and first objects | the last compaction's values | written by the count and the prefix sum, for every region up to the carved top, before any read |
+| The records' waits and two ranges | the last compaction's values | written by the plan's two sweeps for the regions that hold an object, the only ones read |
+
+Zero stays zero, and every other word is written before it is read, so a word a give-back leaves
+its value or zero is a word a compaction may find. Nothing needed a clear it did not have.
+
+**The checks.**
+
+- *Before the mark*, in the test builds and `heap-verify`: the bitmap and the first-object
+  records read zero over the share the compaction uses (`SideTables::verify_zero`; a fault
+  `heap-verify (ADR-034 C.5) before the mark: …`), whatever left a stale word — a missed clear, a
+  give-back that kept a value, a take-back.
+- *A poison*, in the same builds: the clear writes `0x7E…` into every other word (an offset and a
+  first object past every region, waits never reached, ranges past every list, a destination past
+  every semispace), so that a read before its write meets a wrong value the oracle and the
+  verifier see. Every compaction of the unit tests and of `scripts/check.sh`'s `heap-verify` suite
+  under `always` runs over poisoned tables.
+- *Seeded defects* (E.4's form): `BitmapNotCleared` is now caught by the check before the mark at
+  the next compaction (before, by the symbol array's claim in a debug build or by the oracle); the
+  new `StartNotCleared`, the first-object records left, by the same check
+  (`a_region_start_not_cleared_is_caught_at_the_next_compaction`).
+
+**The test** (`auto_tests`' `a_give_back_keeps_the_side_tables_and_the_next_compaction_makes_none`;
+committed alone as 90b15fc7, it failed on main 2951134e at its first check: no tables held after
+the give-back, 0 bytes against 23 593 010). WS-P10.1's reproduction in a unit test, under `always`
+(a requested compaction, then a full one) and `auto` (two requested compactions), over a 1 GiB
+ceiling whose tables are about 22.5 MiB, against a heap of a few MiB. It checks that
+after the requested compaction the tables are the ones made at the first, over the reservation,
+their touched share 0 in the rule's marks and in `sideTableWords`, the share the compaction used
+reported given back with none in use; that the next compaction makes no tables again, its share
+in use at least its carved words and at most the threshold, up to which the work between rounds
+touches ahead, never the reservation, and its touched mark its carved words; and that the
+survivors are whole. The footprint is not read in the test; the reproduction reads it.
+
+**Before and after** (untimed: main 2951134e against a603f7da, the shipped binary under
+`/usr/bin/time -l` three times and the `gc-log` build three times for each line, over the same
+13 MB image; the integrator's `check.sh` ran beside the before):
+
+| Reproduction | Footprint, before → after | Second compaction, before → after |
+|---|---|---|
+| `always`: `collectGarbageCompacting; collectGarbage` | 763 to 764 → 45 MiB | 36.3 to 37.9 ms (its mark 35.2 to 36.6) → 1.48 to 1.56 ms |
+| `always`: two `collectGarbage` (the control) | 45 → 45 MiB | 2.3 to 2.9 → 1.58 to 1.63 ms |
+| `auto`: two `collectGarbageCompacting` | 763 → 45 MiB | 36.7 to 43.9 → 2.0 to 2.4 ms |
+| `auto --heap-limit 1G`: the same | 65 to 67 → 45 MiB | 3.6 to 3.8 → 1.56 to 1.61 ms |
+
+S, the image suite (`manytalk test --seed 1`) under `--gc-compact always`, the footprints WS-P10.1
+marked (813 to 821 MiB against the copy's 125), read again untimed: main once a leg, a603f7da
+twice, each with its `gc-log` run. Its one requested compaction (`InspectorPrimitivesTest`'s) is
+followed by a compaction that remade the tables:
+
+| S under `always` | Footprint, before → after | The compaction after the request, before → after | Longest pause, before → after |
+|---|---|---|---|
+| The reference executor | 811 → 81 to 82 MiB | 30.89 ms (its mark 30.26) → 1.60 to 1.62 ms | 30.89 → 6.03 to 6.23 ms |
+| 15 workers | 818 → 85 MiB | 34.92 ms (its mark 34.17) → 2.44 to 2.47 ms | 34.92 → 6.24 to 7.65 ms |
+
+Every run passed 1 729 tests, 0 failed, 130 skipped. The requested compaction's pause now gives
+57 344 words of the tables' pages back.
+
+**Windows** (decided by reading, as the brief asked; unmeasured, the arm WS-RC3's): the tables are
+still freed there. `mt_platform::give_back` gives nothing back on Windows (D.8: the reservation's
+arm decommits its own words), so kept tables would keep their pages. On the reservation arm the
+tables cover twice the carved words, at least 1 Mi words' share, not the reservation, so their
+remaking after a free is a pass over a share of the carved range, which is what C.5's first touch
+costs, whatever the system's heap does with the freed block; WS-RC3 gives them a reservation of
+their own, decommitted by `decommit_from` (A.9, C.4). Under `zeroed-semispaces`, a measuring
+build, they cover the 2 GiB ceiling's share, about 45 MiB; whether the system's heap zero-fills a
+reused block of that size was not read.
+
+**Departures.**
+
+- *C.5's text unchanged*: it names no freeing (the side tables' pages "given back"), and the
+  tables are still "made at the first compaction" (C.4), now once.
+- *The pause's note counts the tables' pages*: `gc-log`'s `given_back_words` and `give_back_ns`
+  and the stop's pause include them on the return, after a requested compaction and after a
+  collection that leaves the heap at the copying bound, beside the semispaces'.
+- *Whole granules*: a give-back advises the 64 KiB granules wholly inside each table's share, so
+  up to two granules a table stay touched — the reproduction's 13 MB heap gave 16 384 words back
+  of about 37 000, in under 0.01 ms; at 1 GiB of carved words about 22.5 MiB against at most
+  384 KiB kept.
+- *The tables' address space stays reserved* for the heap's life once made (0.7 GiB at the default
+  ceiling; untouched pages cost nothing): C.4's refusal can now come only at the first compaction,
+  where WS-RC2 asked again after each give-back. Its path and its test are unchanged, and so are
+  RC2's M4 behaviour and its test, which now read the share in use 0.
+
+**The hold, skipped** (the brief: skip it where the untimed numbers settle the matter beyond
+doubt). The compaction after a give-back fell from 31 to 44 ms to 1.5 to 2.5 ms, fourteen to
+twenty-five times, in every run of both readings, and the footprint from 763 to 818 MiB to 45 to
+85 MiB, which no machine's load moves; the remaking's time sat in the mark phase, where its
+zero-fill falls. A quiet hold would refine numbers no decision waits on.

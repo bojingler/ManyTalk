@@ -201,7 +201,7 @@ fn a_requested_compaction_gives_memory_back() {
 /// them, and the next compaction pays the first touch of the share it uses, not a pass over the
 /// reservation's. WS-P10.1's reproduction in a unit test, under `always` (a requested compaction,
 /// then a full collection, which compacts) and `auto` (two requested compactions), over a ceiling
-/// of 1 GiB whose tables are about 22.5 MiB against a carved range of about 1.6 MiB. It checks:
+/// of 1 GiB whose tables are about 22.5 MiB, against a heap of a few MiB. It checks:
 ///
 /// - after the requested compaction, the tables are still the ones made at the first, over the
 ///   reservation; their touched share is 0 in the rule's marks and in B.4's `sideTableWords`; and
