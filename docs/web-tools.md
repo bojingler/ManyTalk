@@ -5,14 +5,14 @@ statement, ADR-008). This guide covers what exists in milestone M8 — the **sys
 methods, classes and packages since M7, its method menu's Implementors and Senders since M8), the
 **workspace**, the **transcript**, the **processes** tool with its actor inspector, since M5 its
 **provisional attempts** (ADR-019 N) and since M8 the session's actors, the **Workers** column (the
-owner's decision D43) and Level 0's attempts under `serve --level0` and `serve --level0=broad`
-(ADR-022 N.3; ADR-028 R.1), the **region and lease inspector** (ADR-018 K) and, since M7, the object
-**inspector** (ADR-021 D.3) behind one main menu — how `manytalk serve` starts and stops them, the
-URL and token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model
-(a listener actor, one durable session of two processes per tab — since M8, the owner's decision D42
-—, the `Transcript` service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir`
-writes the browser's edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md`
-has the threat model.
+administrator's decision D43) and Level 0's attempts under `serve --level0` and `serve
+--level0=broad` (ADR-022 N.3; ADR-028 R.1), the **region and lease inspector** (ADR-018 K) and,
+since M7, the object **inspector** (ADR-021 D.3) behind one main menu — how `manytalk serve` starts
+and stops them, the URL and token flow, the WebSocket protocol of `ToolSession`, the security
+headers, the process model (a listener actor, one durable session of two processes per tab — since
+M8, the administrator's decision D42 —, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
+`--assets-dir` works, how `--sources-dir` writes the browser's edits back to the Tonel files (since
+M7), and how to add a tool. `SECURITY.md` has the threat model.
 
 ## Starting the tools
 
@@ -49,8 +49,8 @@ and kept — owned regions and, since M5, shared regions of ordinary objects —
 structured operations of the whole image; the Inspector shows one object an evaluation answered —
 its class, kind, hashes, descriptor and fields, each field with state one click away, the numeric
 object ID only on request — and, apart, its owner as a diagnostic. Every browser tab has a session
-of its own (since slice WS-E9.0, the owner's decision D42): its front process serves the tab's
-connection and every tool, and its evaluator actor runs the evaluations and holds what they
+of its own (since slice WS-E9.0, the administrator's decision D42): its front process serves the
+tab's connection and every tool, and its evaluator actor runs the evaluations and holds what they
 answered, so an evaluation that takes long holds up its own workspace and inspector only — they
 show the busy cursor and do not react, while the browser, the processes and regions views and the
 transcript keep answering —, it is cancelled from the Processes view, and a reload reattaches to
@@ -122,9 +122,9 @@ errors go to standard error. The token appears nowhere else (SECURITY.md).
    lifetime. If the token is refused, the page shows a token field instead of connecting.
 4. `SessionToken>>matches:` compares every character, so the time taken does not depend on
    where a wrong guess diverges; `printString` never shows the token.
-5. Since slice WS-E9.0 (the owner's decision D42) every tab's session has an **id**: 16 bytes of
-   operating-system entropy as a `SessionToken`, as the server token, compared in constant time,
-   never printed, logged or shown. The first frame on every connection is the push
+5. Since slice WS-E9.0 (the administrator's decision D42) every tab's session has an **id**: 16
+   bytes of operating-system entropy as a `SessionToken`, as the server token, compared in constant
+   time, never printed, logged or shown. The first frame on every connection is the push
    `session.attached`, which carries it; `app.js` keeps it in the tab's `sessionStorage`
    (`manytalk.session`) and presents it beside the token when it connects again —
    `ws://127.0.0.1:<port>/ws?token=<token>&session=<id>` —, so that a reload or a reconnection
@@ -303,9 +303,9 @@ workspace. The status line says "Cancelled session 2: its tab reconnects." It is
 server over its own connection tasks, the `server.*` kind of `server.stop`, not a debugger: nothing
 of the cancelled process — its stack, its objects — is read or shown (§28.2), and the image refuses
 a cancel of the asking tab's own task (`ownConnection`; close the tab instead), so that row has no
-button. Since slice WS-E9.0 (the owner's decision D42) the row of every **session's evaluation** —
-this tab's own included — has a **Cancel…** of its own, marked "← this tab's evaluation" or "←
-session 2's evaluation" in its name cell: the page learns which rows they are from
+button. Since slice WS-E9.0 (the administrator's decision D42) the row of every **session's
+evaluation** — this tab's own included — has a **Cancel…** of its own, marked "← this tab's
+evaluation" or "← session 2's evaluation" in its name cell: the page learns which rows they are from
 `server.evaluations`, and after a confirmation `server.cancelEvaluation { pid }` cancels that
 evaluation alone — this tab's through the request its session made, another tab's through the
 listener actor, which hands that session the cancel, so that every evaluation is cancelled by the
@@ -387,16 +387,16 @@ distinction made visible: diagnostics are implementation observations outside th
 APIs and outside the Level 0 guarantee, and the operation exposes no worker identity, record index
 or other process's priority.
 
-**The Workers column** (since slice WS-E9.2, the owner's decision D43; ADR-022 L.5 as amended): the
-table's **Workers** column, after **Steps**, counts the workers active for each process now — the
-worker running it, those running its speculative attempts (Level 0's shells, under its pid) and
-those running the members of its structured operations, a member of a member's operation
-included — so that a workspace evaluation running a `parallelCollect:` over fifteen members on
-enough workers shows 15 on its row (`session <n> evaluations`, waiting on its operation) while each
-member's row shows 1; the cell is blank for none and its title tells the three parts apart ("14
-workers run members of its structured operations"). A line above the table gives the busy workers
-of the total from `diag.workers` — "Workers: 15 of 15 busy · 0 polling for work, 0 asleep · the
-parallel executor: default pool 15 workers, 15 busy" —, the workers by number only, never which
+**The Workers column** (since slice WS-E9.2, the administrator's decision D43; ADR-022 L.5 as
+amended): the table's **Workers** column, after **Steps**, counts the workers active for each
+process now — the worker running it, those running its speculative attempts (Level 0's shells, under
+its pid) and those running the members of its structured operations, a member of a member's
+operation included — so that a workspace evaluation running a `parallelCollect:` over fifteen
+members on enough workers shows 15 on its row (`session <n> evaluations`, waiting on its operation)
+while each member's row shows 1; the cell is blank for none and its title tells the three parts
+apart ("14 workers run members of its structured operations"). A line above the table gives the busy
+workers of the total from `diag.workers` — "Workers: 15 of 15 busy · 0 polling for work, 0 asleep ·
+the parallel executor: default pool 15 workers, 15 busy" —, the workers by number only, never which
 runs what (§31 allows diagnostics to expose physical workers; the operation answers counts). Under
 the parallel executor a process another worker runs is listed with its name and steps — before the
 slice its worker held the process and the row showed neither —: each worker publishes the process
@@ -408,11 +408,11 @@ actor, the server's listener `web server`, the sources writer under `--sources-d
 its evaluations answered (an evaluation answering `Actor spawn: …`'s control, or an
 `ActorReference`, is kept, at most 16, the oldest dropped) — as their holders see them: name, role,
 state and the pid of the turn the actor runs now. An actor's turns are fresh processes, so the
-listener's and the evaluator's process rows change pid from turn to turn, as the owner noticed
-(D42); their actor rows here stay, the current turn's pid beside them ("process 34", or idle).
-**Close…** (`lifecycle.closeActor`, after a confirmation) is §15.7's authorized termination request
-— new sends fail, queued messages never start, a running turn is cancelled —, offered where the
-session may make it: only the process that spawned an actor, or the actor itself, may close it
+listener's and the evaluator's process rows change pid from turn to turn, as the administrator
+noticed (D42); their actor rows here stay, the current turn's pid beside them ("process 34", or
+idle). **Close…** (`lifecycle.closeActor`, after a confirmation) is §15.7's authorized termination
+request — new sends fail, queued messages never start, a running turn is cancelled —, offered where
+the session may make it: only the process that spawned an actor, or the actor itself, may close it
 (ADR-017 E.2), and a durable session's evaluations run in turns of its evaluator, each a fresh
 process, so an actor an earlier evaluation spawned is listed without Close… (its row's title says
 why); the session's own evaluator closes with its session, and the listener with **Stop server…**.
@@ -574,16 +574,16 @@ in slice WS-E8.1, classes and packages in slice WS-E8.2 —, the inspector in sl
 collection diagnostics, the lease records' regions, `server.cancelConnection`, the error-report
 viewer and `--sources-dir` in slice WS-E8.4 (above and below). Nothing of M7's tools is planned
 beyond them; what 0.1 left out are the cuts below. Milestone M8's are complete too (ADR-022 J rows
-7 and 9, L.4 and L.5 as the owner's decisions D42 and D43 amend them): durable sessions in slice
-WS-E9.0, the browser's Implementors and Senders in slice WS-E9.1, and in slice WS-E9.2 the cuts,
-the Workers column and Level 0's attempts under *Provisional attempts*.
+7 and 9, L.4 and L.5 as the administrator's decisions D42 and D43 amend them): durable sessions in
+slice WS-E9.0, the browser's Implementors and Senders in slice WS-E9.1, and in slice WS-E9.2 the
+cuts, the Workers column and Level 0's attempts under *Provisional attempts*.
 
-The owner's cuts from 0.1 to a 0.1.x release (D37, question 6) ship with M8's release since slice
-WS-E9.2 (ADR-022 J row 9): `diag.workers` — the executor, its pools with their worker counts, how
-many workers are busy, polling for work or asleep, counts only (the processes tool's line above its
-table) —; `lifecycle.actors` with `lifecycle.closeActor` — the session's actors, one row each with
-its current turn's pid, closed from the page where the session may (above) —; the inspector's pages
-of indexed elements (`inspect.elements`, the Elements section); and `tools/browser_check.py
+The administrator's cuts from 0.1 to a 0.1.x release (D37, question 6) ship with M8's release since
+slice WS-E9.2 (ADR-022 J row 9): `diag.workers` — the executor, its pools with their worker counts,
+how many workers are busy, polling for work or asleep, counts only (the processes tool's line above
+its table) —; `lifecycle.actors` with `lifecycle.closeActor` — the session's actors, one row each
+with its current turn's pid, closed from the page where the session may (above) —; the inspector's
+pages of indexed elements (`inspect.elements`, the Elements section); and `tools/browser_check.py
 --cancel` (Verifying, below). The rule for every operation: anything an application could not
 observe through the logical APIs is a `diag.*` operation and is shown as such.
 
@@ -654,10 +654,10 @@ a little later, because the text travels as a message to the `Transcript` servic
 turn puts it on the session's queue (the process model below), so a client must not expect the
 event before the reply.
 
-**Durable sessions** (since slice WS-E9.0, the owner's decision D42; ADR-008 as amended). The first
-frame on every connection is the push `session.attached`; a session that a newer connection takes
-over gets `session.takenOver` before its connection closes; an evaluation answered while no
-connection of the session that asked for it is attached reaches the next connection as
+**Durable sessions** (since slice WS-E9.0, the administrator's decision D42; ADR-008 as amended).
+The first frame on every connection is the push `session.attached`; a session that a newer
+connection takes over gets `session.takenOver` before its connection closes; an evaluation answered
+while no connection of the session that asked for it is attached reaches the next connection as
 `eval.completed`; `server.evaluations` lists the sessions' running evaluations and
 `server.cancelEvaluation` cancels one; an evaluation so cancelled answers the error
 `evaluationCancelled`:
@@ -727,9 +727,9 @@ inTransaction }]` (`pool` `default` or `secondary`; `state` one of `runnable`, `
 `waiting`, `terminal`; `waitKind` a wait's logical kind or `null`; `inTransaction` `true` for a
 process that runs a transaction, inside an attempt or at its retry point, as `diag.attempts` lists
 it — ADR-019 N, since M5), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under
-their names. Since slice WS-E9.2 (the owner's decision D43; ADR-022 L.5 as amended) every row also
-carries `workers` — the workers active for the process now: the one running it, those running its
-speculative attempts (Level 0's shells run under its pid) and those running the members
+their names. Since slice WS-E9.2 (the administrator's decision D43; ADR-022 L.5 as amended) every
+row also carries `workers` — the workers active for the process now: the one running it, those
+running its speculative attempts (Level 0's shells run under its pid) and those running the members
 of its structured operations, at any depth (a fork's parent is its scope's owner, an invocation's
 its operation's) — and `workerParts { running, attempts, members }`, the three it sums; the caller's
 own row comes first; and under the parallel executor a process another worker runs carries its
@@ -1473,8 +1473,8 @@ contents); `notFound` for a ref the session keeps nothing under — released, dr
 recently handed out of 64, never handed out, or another connection's —; `badRequest` for a missing
 or mistyped ref.
 
-The indexed elements a page at a time (since slice WS-E9.2; ADR-021 D.3, the paging the owner cut
-from 0.1):
+The indexed elements a page at a time (since slice WS-E9.2; ADR-021 D.3, the paging the
+administrator cut from 0.1):
 
 ```json
 { "id": 41, "op": "inspect.elements", "args": { "ref": 4, "from": 65, "limit": 64 } }
@@ -1595,8 +1595,8 @@ its own tab — every tool of it — only; the other tabs, the listener and new 
 (the exit criterion of ADR-011 I, checked by `tools/browser_check.py --two-tabs` and
 `crates/manytalk/tests/serve.rs`).
 
-**Durable sessions: two processes per session** (since slice WS-E9.0, the owner's decision D42;
-ADR-008 as amended). A connection task that completed a WebSocket upgrade no longer just runs a
+**Durable sessions: two processes per session** (since slice WS-E9.0, the administrator's decision
+D42; ADR-008 as amended). A connection task that completed a WebSocket upgrade no longer just runs a
 session: it asks the listener actor to attach it (`HttpServer >> attach:handle:queue:token:`, a
 request served between two slices) with the id the page presented — the upgrade's `session` query
 parameter, `HttpRequestHandler >> presentedSession`, or none —, its socket handle, the reference of
@@ -1971,18 +1971,18 @@ defined, refused while it has a class and removed, the sources writer's files af
 package change, `code.save`'s boundary-capture warnings, the generated method answered derived and
 refused, and the class and package kinds of `code.changed` in order.
 
-Since slice WS-E9.0 (the owner's decision D42) every connection's first frame is `session.attached`,
-which `serve.rs` reads with the upgrade, and `serve.rs` checks durable sessions over real sockets
-(`a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over`: a new session's id, number and
-evaluator; a request answered at once while the session's evaluation runs; the socket closed and a
-new one presenting the id reattached — resumed, the evaluation running —, the evaluation's outcome
-pushed as `eval.completed` with its purpose, the inspector's handle still answered; a third socket
-presenting the id taking the session over, the second receiving `session.takenOver` and closed;
-the next evaluation cancelled through `server.cancelEvaluation` and answering `evaluationCancelled`
-while the session goes on; an unknown id starting a new session with an id of its own; neither the
-token nor the id on standard error). In the image `ToolSessionTest` checks a durable session
-driven by the test, which plays the listener (`testADurableSessionAnswersWhileItsEvaluationRuns`,
-`testAReloadReattachesWhileAnEvaluationRuns`,
+Since slice WS-E9.0 (the administrator's decision D42) every connection's first frame is
+`session.attached`, which `serve.rs` reads with the upgrade, and `serve.rs` checks durable sessions
+over real sockets (`a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over`: a new
+session's id, number and evaluator; a request answered at once while the session's evaluation runs;
+the socket closed and a new one presenting the id reattached — resumed, the evaluation running —,
+the evaluation's outcome pushed as `eval.completed` with its purpose, the inspector's handle still
+answered; a third socket presenting the id taking the session over, the second receiving
+`session.takenOver` and closed; the next evaluation cancelled through `server.cancelEvaluation` and
+answering `evaluationCancelled` while the session goes on; an unknown id starting a new session with
+an id of its own; neither the token nor the id on standard error). In the image `ToolSessionTest`
+checks a durable session driven by the test, which plays the listener
+(`testADurableSessionAnswersWhileItsEvaluationRuns`, `testAReloadReattachesWhileAnEvaluationRuns`,
 `testADetachedSessionLivesForItsGracePeriodAndWhileItEvaluates`,
 `testANewerConnectionTakesTheSessionOver`, `testACancelOfTheEvaluationLeavesTheSessionAndItsObjects`
 and `testCancelsAnotherSessionsEvaluationThroughTheListener`), and `HttpServerTest` the listener's
@@ -2015,7 +2015,7 @@ python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token
 python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=…' build/takeover.png
 python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=…' build/cancel.png
 kill %1
-# the Workers column's leg wants the parallel executor (the owner's decision D43):
+# the Workers column's leg wants the parallel executor (the administrator's decision D43):
 target/release/manytalk serve --parallel --port 8789 > build/serve-parallel.log 2>&1 < /dev/null &
 python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=…' build/workers.png
 kill %1
@@ -2190,7 +2190,7 @@ cannot see a page that connects but renders nothing: the transcript component on
 DOM's `append` with its own text method, so its output element was never attached, and only this
 check caught it.
 
-Durable sessions (since slice WS-E9.0, the owner's decision D42) have four legs, each with a
+Durable sessions (since slice WS-E9.0, the administrator's decision D42) have four legs, each with a
 throw-away server of its own in the release gate; none of them reads or prints a session id
 (`session_state` says whether the tab keeps one). The reload check (`--reload`) selects Integer >> +
 in the browser, opens an OrderedCollection in the Inspector, types two lines into the workspace and
@@ -2217,10 +2217,10 @@ and stays taken over, not reconnecting by itself, while the new tab answers; **T
 first tab takes the session back, the new tab then taken over, and **New session** there gives it a
 session of its own while the first keeps its (`takeover.ok`).
 
-Since slice WS-E9.2 (ADR-022 J row 9; the owner's decision D43) two more legs, and one more step of
-`--inspect`. The cancel check (`--cancel`; the leg D37 cut from 0.1) uses two tabs: the first
-starts an evaluation that would hold two minutes, and the second tab's Processes view lists the
-first's front process, `session <n>`, with its **Cancel…**, clicks it (the confirmation accepted
+Since slice WS-E9.2 (ADR-022 J row 9; the administrator's decision D43) two more legs, and one more
+step of `--inspect`. The cancel check (`--cancel`; the leg D37 cut from 0.1) uses two tabs: the
+first starts an evaluation that would hold two minutes, and the second tab's Processes view lists
+the first's front process, `session <n>`, with its **Cancel…**, clicks it (the confirmation accepted
 and read: "Cancel session <n>?") — `server.cancelConnection` —: the first tab's session ends, its
 evaluation with it — its workspace says so —, the tab reconnects to a new session, which answers
 `3 + 4` with 7, and the second tab's session goes on and lists `session <n>` no more

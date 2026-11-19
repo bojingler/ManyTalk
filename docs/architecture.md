@@ -2,8 +2,8 @@
 
 This document narrates the load-bearing layouts of the ManyTalk VM. The architecture decision
 records in [adr/](adr/README.md) are authoritative; when this document and an accepted ADR
-disagree, the ADR wins and this document is corrected. The owner's decisions it cites by number
-(D37, D94) are in [decisions.md](decisions.md).
+disagree, the ADR wins and this document is corrected. The administrator's decisions it cites by
+number (D37, D94) are in [decisions.md](decisions.md).
 
 ManyTalk is specified by `spec/foundation_specification.md` (§ references below) and
 `spec/companion.md`. The implementation principle is the specification's own foundational
@@ -73,11 +73,11 @@ deadline on the monotonic clock ends through a timer thread of the scheduler's o
 that timer for the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts
 about 2 ms in place of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the
 idle workers more often (ADR-024 B.8's note). ARM64 is kept compiling by `scripts/check.sh` and
-pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4). Since the owner's decision
-D94 `mt-platform` serves macOS and Linux too (ADR-032 D.8; slice WS-R1P.4): the machine's memory
-for the heap's ceiling, its cores by L3 slice for the copy threads' count-up, the copy threads'
-placement and the pages a heap gives back, each foreign function behind a safe wrapper with its
-`std`-only fallback (ADR-007's note of 2026-11-12).
+pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4). Since the administrator's
+decision D94 `mt-platform` serves macOS and Linux too (ADR-032 D.8; slice WS-R1P.4): the machine's
+memory for the heap's ceiling, its cores by L3 slice for the copy threads' count-up, the copy
+threads' placement and the pages a heap gives back, each foreign function behind a safe wrapper with
+its `std`-only fallback (ADR-007's note of 2026-11-12).
 
 ## 2. Object header (ADR-001)
 
@@ -317,14 +317,14 @@ levers that short futures need:
 *A concurrent collector was designed (ADR-030, parked by D84 beside an alternative, ADR-030A,
 parked by D93; the collector work stream R, not built): beside the stop-the-world collector
 described below, a non-moving one with a level one in an execution context and a global, partial
-level two, recycling garbage in place, the forced collection the only stop. The owner chose
+level two, recycling garbage in place, the forced collection the only stop. The administrator chose
 parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
 ("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
 ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, and not built;
 sliding compaction (ADR-034) is built by slices WS-RC0 to WS-RC2, `--gc-compact auto` the
-default since WS-RC2; both come before the JIT's design round (the owner's decisions D99 and D102;
-the engine plan's rows RZ and RC).*
+default since WS-RC2; both come before the JIT's design round (the administrator's decisions D99 and
+D102; the engine plan's rows RZ and RC).*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
@@ -337,14 +337,14 @@ the engine plan's rows RZ and RC).*
   region 0).
 - *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
   identity-hash stream and ID block.
-- *The store site* (ADR-033 B; the owner's decision D101; slice WS-Z0). Every store of an oop slot
-  passes one function, `SharedHeap::store_site`, which the three physical stores call — `set_slot`,
-  `set_slot_seqcst` and a `compare_exchange_slot` that takes —, and through them the interpreter's,
-  the primitives', the shared protocol's, a commit's and a rollback's stores. It is the contract
-  a young zone's check and a concurrent marker's half would fill and the JIT takes (B.9), shipped
-  as a no-op: its body is behind features no shipped build enables (the census's store hook, and
-  `barrier-verify`, the test in `scripts/check.sh` that no store bypasses it), so the shipped
-  machine code is the same as before it.
+- *The store site* (ADR-033 B; the administrator's decision D101; slice WS-Z0). Every store of an
+  oop slot passes one function, `SharedHeap::store_site`, which the three physical stores call —
+  `set_slot`, `set_slot_seqcst` and a `compare_exchange_slot` that takes —, and through them the
+  interpreter's, the primitives', the shared protocol's, a commit's and a rollback's stores. It is
+  the contract a young zone's check and a concurrent marker's half would fill and the JIT takes
+  (B.9), shipped as a no-op: its body is behind features no shipped build enables (the census's
+  store hook, and `barrier-verify`, the test in `scripts/check.sh` that no store bypasses it), so
+  the shipped machine code is the same as before it.
 - *Rounds.* An allocation that finds the space above the threshold leads a round of the
   safepoint handshake (`mt_heap::handshake`). The leader sets every other worker's attention
   word and waits until each slot is `PARKED` (or takes an `IDLE` slot to `HELD`). It then copies
@@ -357,9 +357,9 @@ the engine plan's rows RZ and RC).*
   Authority quiescence is the same round without a copy. A code modification
   (§28.3) rewrites its method dictionary or the globals table inside such a round (a *world
   stop*, ADR-015 H7).
-- *The copy, parallel* (ADR-032 A to C; slice WS-R1P.1, the owner's decision D94). Since slice
-  WS-R1P.1 the copy is `mt_heap`'s `gc_par`: the leader offers a collection's seats — k − 1 for
-  k copying threads, chosen per collection since slice WS-R1P.4 (the count-up, below) —
+- *The copy, parallel* (ADR-032 A to C; slice WS-R1P.1, the administrator's decision D94). Since
+  slice WS-R1P.1 the copy is `mt_heap`'s `gc_par`: the leader offers a collection's seats — k − 1
+  for k copying threads, chosen per collection since slice WS-R1P.4 (the count-up, below) —
   through the heap's job slot.
   The stopped workers take them first, a parked one from its safepoint's spin and a held idle one
   from its managed wait, whose thread the leader unparks; then the heap's **copy threads**,
@@ -416,12 +416,12 @@ the engine plan's rows RZ and RC).*
   every full collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on
   request and gives the idle semispace's pages, the active one's above the threshold and the side
   tables' back, and `RuntimeDiagnostics compactions` reports the compactions (B.4).
-- *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the owner's decisions D92
-  and D94; `mt_heap::rule`). Each collection places the next as a budget B above the copy's top,
-  read from its own readings, nothing counted on the allocation path: the full collections'
-  allocation rate (the words carved over the mutators' time, the mean of three intervals) and
-  every collection's pause per live word (the median of three) give the budget that keeps the
-  pauses at 2.5 % of the time, at least the floor of twice the live words and the initial
+- *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the administrator's
+  decisions D92 and D94; `mt_heap::rule`). Each collection places the next as a budget B above the
+  copy's top, read from its own readings, nothing counted on the allocation path: the full
+  collections' allocation rate (the words carved over the mutators' time, the mean of three
+  intervals) and every collection's pause per live word (the median of three) give the budget that
+  keeps the pauses at 2.5 % of the time, at least the floor of twice the live words and the initial
   threshold, at most the threshold's bound; a smaller budget waits for four quiet intervals and
   halves at most. Requested collections never grow it. Under the reference executor time is
   counts — the steps the executor adds once a quantum, κ = 0.11 steps per copied word for the
@@ -444,15 +444,15 @@ the engine plan's rows RZ and RC).*
   so that the next compaction pays the first touch of its share alone (slice WS-RC2c; on macOS and
   Linux, elsewhere they are freed). The rule replaced the threshold's doubling
   when the survivors filled half of it, and its doubling by time under several workers.
-- *The count-up* (ADR-032 D.3 to D.6; the owner's decision D95; slice WS-R1P.4). At every start of
-  `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the session counts its
-  copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the shipped copy:
-  first a doubling sweep from 64 KiB to 4 MiB at one and at two threads finds V₀, the smallest copy
-  two threads do faster than one; then a copy beyond the largest cache the machine reports
-  (`Topology::cache_bytes` and a quarter more, at least V₀), so that the knee reflects memory rather
-  than cache, runs at 2, 4, 8 threads and on to the cores less one, stopping at the first step that
-  gains less than 5 % — the knee —, within a budget of 100 ms looked at before each step (D97; the
-  start waits for it, D96). On Linux the scratch heap alone is advised for huge pages
+- *The count-up* (ADR-032 D.3 to D.6; the administrator's decision D95; slice WS-R1P.4). At every
+  start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the session
+  counts its copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the
+  shipped copy: first a doubling sweep from 64 KiB to 4 MiB at one and at two threads finds V₀, the
+  smallest copy two threads do faster than one; then a copy beyond the largest cache the machine
+  reports (`Topology::cache_bytes` and a quarter more, at least V₀), so that the knee reflects
+  memory rather than cache, runs at 2, 4, 8 threads and on to the cores less one, stopping at the
+  first step that gains less than 5 % — the knee —, within a budget of 100 ms looked at before each
+  step (D97; the start waits for it, D96). On Linux the scratch heap alone is advised for huge pages
   (`madvise(MADV_HUGEPAGE)`), which cuts its first touches. Its footprint stays under the session's
   own heap ceiling and its copy at most 256 MiB; where the copy beyond the cache does not fit, or
   the count-up cannot count (one core, a refused scratch heap, the budget spent before the knee's
@@ -464,19 +464,19 @@ the engine plan's rows RZ and RC).*
   and min(knee, ⌊L ÷ V₀⌋) above it: L is an exact count, so the count follows the program and moves
   no collection point. Nothing is kept between starts; `--gc-threads` replaces the count-up, and the
   reference executor with a Level 0 form copies at one thread without one. **A start on a busy
-  machine** counts up as it finds the machine, and nothing counts again later (the owner's decision
-  D107: "a busy machine results in a different tune-in as the machine can well also stay busy. So
-  a CLI override would be a better idea to handle this."): there `--gc-threads <n>` (or
+  machine** counts up as it finds the machine, and nothing counts again later (the administrator's
+  decision D107: "a busy machine results in a different tune-in as the machine can well also stay
+  busy. So a CLI override would be a better idea to handle this."): there `--gc-threads <n>` (or
   `MANYTALK_GC_THREADS`) sets the count and skips the count-up. **Large live heaps** are the
-  override's other case (the owner's decisions D108 and D109): the knee is read on a copy of some
-  tens of MiB, and on the three machines read it stopped mostly at 8 on the release machine, at 8
-  or 16 on the owner's Windows machine and at 8, 16 or 32 on the owner's Linux machine, while rung
-  10's churn over 1 GiB live paused 74.52, 96.43 and 84.29 ms there under the default and 18 to
-  44 ms at the cores less one (15, and 63 on the 64-core machines), the count at which every
-  counted sample passed D92's 50 ms and 5 % on all three (slices WS-P9.1 and WS-P9.2). So the
-  documents advise `--gc-threads` with the cores less one from about half a GiB live, a reading
-  of three machines, not a default. A probe that tried the next count up on a session's own full
-  collections (D108; slice WS-R1P.9) stays in the measuring build `count-up-knobs`
+  override's other case (the administrator's decisions D108 and D109): the knee is read on a copy of
+  some tens of MiB, and on the three machines read it stopped mostly at 8 on the release machine, at
+  8 or 16 on the administrator's Windows machine and at 8, 16 or 32 on the administrator's Linux
+  machine, while rung 10's churn over 1 GiB live paused 74.52, 96.43 and 84.29 ms there under the
+  default and 18 to 44 ms at the cores less one (15, and 63 on the 64-core machines), the count at
+  which every counted sample passed D92's 50 ms and 5 % on all three (slices WS-P9.1 and WS-P9.2).
+  So the documents advise `--gc-threads` with the cores less one from about half a GiB live, a
+  reading of three machines, not a default. A probe that tried the next count up on a session's own
+  full collections (D108; slice WS-R1P.9) stays in the measuring build `count-up-knobs`
   (`MANYTALK_GC_PROBE=1`) and is not shipped (D109): its one-collection comparison was flattered
   by a heap's growth and deflated by a collection's place in a loop. The scratch graph is trees of
   small objects with pages of 1 000 slots among their leaves and, since slice WS-R1P.7 (D105), a
@@ -518,7 +518,7 @@ strong; a process's or an actor's region strong while a grant or a structured op
 allocation lease lends it, or while its domain is inside a transaction attempt — the processes the
 collection traces report it themselves —, and otherwise application-weak, an identity referent
 nothing else reaches cleared to `nil`, a value never (a store refuses one, decided by the
-referent's header branch: the owner's decision D47). A strong one's slots are forwarded as a
+referent's header branch: the administrator's decision D47). A strong one's slots are forwarded as a
 pointer object's, so its referents live exactly as they would; the policy is computed afresh at
 every collection, and no access path, barrier or cache changes. An ephemeron whose key the copy has
 not reached waits — the first deferral on a key sets the GC mark of its from-space header and
@@ -644,8 +644,8 @@ its id, which no later turn holds. `--ledger-actors` bounds the actors that exis
 generation its next actor takes, so a saved reference to a terminated or reclaimed actor restores
 terminated. An idle actor nobody can reach is reclaimed by the collection that finds it so — its
 record traced as an ephemeron root, its reference the key (ADR-023 D.4; slice WS-W2.3, "Weak
-references" above) —, which ended the test runner's close of idle actors (the owner's decision
-D47).
+references" above) —, which ended the test runner's close of idle actors (the administrator's
+decision D47).
 
 **M4 interfaces (ADR-018, accepted 2026-10-19).** The design round of milestone M4 fixes structured
 execution. Borrow and allocation requests are values in the one `under:` plan of a fork or a
@@ -668,8 +668,8 @@ keeping every verdict unchanged. Tags stay 32-bit, so the tag space bounds a lon
 admission secures a tag credit for every child, so exhausting it is a `ResourceExhausted`, and
 reissuing retired tags that a full collection proves absent was left to M7 — which measured the
 tag budget's horizon and published it as a known limit of 0.1 —, the census and the reissue going
-to M8 (the owner's decision D37, question 10; ADR-021 E.4 h), where slice WS-A12.3 built them
-(ADR-022 J row 5; section 3): since then the space bounds the tags held at once, not every tag
+to M8 (the administrator's decision D37, question 10; ADR-021 E.4 h), where slice WS-A12.3 built
+them (ADR-022 J row 5; section 3): since then the space bounds the tags held at once, not every tag
 ever issued, and the horizon is the longest interval between two full collections it allows.
 
 **Slice M4.0 (ADR-018 A, built 2026-10-18).** The vocabulary every M4 stream compiles against:
@@ -1040,24 +1040,24 @@ holder, one member establishing at about 1.5 µs per position, and the members' 
 scheduler and the heap (ADR-021's notes of slice A11.2).
 
 **The role holder's runs, slice WS-A11.4 (D38; ADR-020's amendment, "As built by slice A11.4";
-2026-10-27).** The one more lever the owner allowed — the role's holder taking each shared lock
-once per run of establishments instead of once per position — was built in two forms and kept in
-neither: the runs measured 1.7 to 2.7 positions on average, since the holder catches up with the
+2026-10-27).** The one more lever the administrator allowed — the role's holder taking each shared
+lock once per run of establishments instead of once per position — was built in two forms and kept
+in neither: the runs measured 1.7 to 2.7 positions on average, since the holder catches up with the
 frontier's member, still running, at the end of nearly every tenure, and G.5's 10 µs bodies inside
-one transaction stay at 6.04× the inline loop on 15 workers, below the owner's 8×. The bound is no
-longer the holder but the operation's supply of drivers and the cost of members waiting for their
-turn: about 11 live drivers for 15 workers while about 8 ready positions wait some 15 µs for one,
-the row flat from 11 to 15 workers; more drivers or a wider window add members that finish early
-only to spin or park. Those levers are M8's (ADR-021's notes of slice A11.4).
+one transaction stay at 6.04× the inline loop on 15 workers, below the administrator's 8×. The bound
+is no longer the holder but the operation's supply of drivers and the cost of members waiting for
+their turn: about 11 live drivers for 15 workers while about 8 ready positions wait some 15 µs for
+one, the row flat from 11 to 15 workers; more drivers or a wider window add members that finish
+early only to spin or park. Those levers are M8's (ADR-021's notes of slice A11.4).
 
 ## 5. Transactions (ADR-006)
 
-*M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the owner
-decided all nine of its questions the same day, decisions D32 and D33) proposes how to complete
-this design and M5's runtime interfaces — `Transaction atomic:`, the attempt record and its abort
-boundary, mode-specialised dispatch (`Plain` and `InAttempt`) instead of the `TxPolicy` trait named
-in §1, which was never built, an undo log for owner-only storage and TL2 for shared storage, the
-effect gate, failure export with `TransactionFailure`, `AccessSuspended` and `awaitAt:`, shared
+*M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the
+administrator decided all nine of its questions the same day, decisions D32 and D33) proposes how to
+complete this design and M5's runtime interfaces — `Transaction atomic:`, the attempt record and its
+abort boundary, mode-specialised dispatch (`Plain` and `InAttempt`) instead of the `TxPolicy` trait
+named in §1, which was never built, an undo log for owner-only storage and TL2 for shared storage,
+the effect gate, failure export with `TransactionFailure`, `AccessSuspended` and `awaitAt:`, shared
 regions of ordinary objects, and the stage-5 gate. Decided: one TM in both executors; an inline orec
 in `var` bindings and a striped orec table for every other shared location but `SharedStorage`
 cells, as the stripe measurement before the first slice decided; and, through a revision of the
@@ -1384,8 +1384,8 @@ one leaves the orecs `Unlocked` and marks the storage exclusively lent (ADR-020 
 WS-A10.1), its holder's writes staying in the redo buffer; external conflicting access waits on
 the lease's return (a cancellation point) and revalidates (§4.16.6).
 
-*M6's design round (2026-10-21):* ADR-020 (Proposed; its questions decided by the owner, D35)
-proposes how to complete the closed-children paragraph below and M6's runtime interfaces:
+*M6's design round (2026-10-21):* ADR-020 (Proposed; its questions decided by the administrator,
+D35) proposes how to complete the closed-children paragraph below and M6's runtime interfaces:
 `Transaction atomicNested:` as a layer of the invoking process's attempt record,
 transaction-compatible collections and reductions whose invocations are members with records of
 their own, a family view (the parent's frozen tentative state, the established members' delta, one
@@ -1801,7 +1801,7 @@ Level 0 is implicit ordered speculation (Part VI), under which an execution's co
 must stay a permitted reference trace (§21.4). Milestone M8 built its restricted form, stage 7 —
 "pure or otherwise readily validated computations and deferred references" (§34) —, as a **flagged
 experiment** (decision D3; [ADR-022](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md), its
-questions decided by the owner on 2026-10-29, D40, and accepted as built at M8's close on
+questions decided by the administrator on 2026-10-29, D40, and accepted as built at M8's close on
 2026-11-02, D53): under `--level0`, a session switch off by default, a send whose method is pure or
 reads only immutable data may run ahead on a helper worker while its caller goes on with a deferred
 reference to the result. **The flag off is the product**: every execution without it is a reference
@@ -1932,15 +1932,15 @@ program-level digests with and without Level 0 in one process (`Level0WorkloadTe
 suite's outcomes under the flag, both executors, against `--reference` without it
 (`tools/level0_diff.py`), in a stage-7 gate beside the rows `F-34.3-191` and `F-34.3-192`. The
 §34.4 baseline stays the flag-off one and must hold (G.4); the flag's numbers (`level0_costs`) go
-into sibling sections of `crates/mt-conformance/benches/RESULTS.md`, and the owner's go/no-go
-applies G.5's rule to them in round 3 — the flag kept, off by default, at 2× on the 4-way and 3× on
-the 8-way kernel of 100 µs bodies on 15 workers, the idle cost within 2 %, the thrash workload
-within 1.5×, the flag-off rows and the three checks holding (D40). Slice WS-P2.2's table, on the
-release machine, meets every criterion: 3.15–3.45× and 5.10–5.53×, an idle cost of −0.22 % and
-−0.65 %, the thrash workload within 1.02×, the flag-off checks 10.19×, 9.10× and 5.81×, the suite's
-flag-off outcomes main's and the stage-7 gate's 3 193 outcomes and 65 traces the oracle's ("ManyTalk
-0.2: restricted Level 0 behind `--level0` (pass 2 …)"). Slice WS-P2.3's numbers, on the release
-candidate and the release tree, meet every criterion too: 3.1× and 5.1×, the idle cost
+into sibling sections of `crates/mt-conformance/benches/RESULTS.md`, and the administrator's
+go/no-go applies G.5's rule to them in round 3 — the flag kept, off by default, at 2× on the 4-way
+and 3× on the 8-way kernel of 100 µs bodies on 15 workers, the idle cost within 2 %, the thrash
+workload within 1.5×, the flag-off rows and the three checks holding (D40). Slice WS-P2.2's table,
+on the release machine, meets every criterion: 3.15–3.45× and 5.10–5.53×, an idle cost of −0.22 %
+and −0.65 %, the thrash workload within 1.02×, the flag-off checks 10.19×, 9.10× and 5.81×, the
+suite's flag-off outcomes main's and the stage-7 gate's 3 193 outcomes and 65 traces the oracle's
+("ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 2 …)"). Slice WS-P2.3's numbers, on the
+release candidate and the release tree, meet every criterion too: 3.1× and 5.1×, the idle cost
 −2.3 to +0.4 %, the thrash workload at 0.97–1.00×, the flag-off checks 10.07×, 9.20× and 5.73× on
 the release tree ("ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 3 …)" and "ManyTalk 0.2:
 the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
@@ -2019,7 +2019,7 @@ WS-P7.1, then an eager prototype only for levers it leaves open; step counts und
 executor, the stop rules written before the numbers) and built, only if it confirms them, as
 deferred references in owned heap slots with block-value candidates and a sliding window; owned
 reads under validation need a design amendment first. The study's calibration failed and the
-owner closed it: none of it is built.
+administrator closed it: none of it is built.
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
@@ -2041,9 +2041,9 @@ The image is built from the Tonel sources in three phases, each handing a heap t
    recompiles every method of the corpus in the image, the generated ones included, to the
    bytecode `build` installed, byte for byte: 0 differences (`manytalk verify <corpus> <image>
    --fixpoint --parallel`, the release gate's step 2). `manytalk build` keeps the Rust lowering of
-   phase 1 to build the image (the owner's decision D37, question 14: the fixpoint only in 0.1, a
-   self-hosted build deferred, ADR-009's phase 3 amended), and doits stay on the Rust compiler
-   (question 13); parcels (M10) will be the first build-time users of the in-image path.
+   phase 1 to build the image (the administrator's decision D37, question 14: the fixpoint only in
+   0.1, a self-hosted build deferred, ADR-009's phase 3 amended), and doits stay on the Rust
+   compiler (question 13); parcels (M10) will be the first build-time users of the in-image path.
 
 *M7's design round (2026-10-23):* ADR-021 (Proposed) proposes how ManyTalk 0.1 reaches phase 3 and
 what else the first outcome adds — the in-image compiler (`Kernel-Compiler`) proven at the fixpoint
@@ -2053,7 +2053,7 @@ time and the §28.6.1 classifier; the editing web tools and an inspector; the §
 decisions it makes by rule; the class-side forms of §4.9.1 (runtime layout version 8); the
 staged-conformance statement; packaging and the release gate. Where this document and ADR-021
 differ, ADR-021 is the newer record; it is folded in here as its slices landed — every slice of
-its three rounds by 2026-10-28. The owner decided its sixteen questions the same day
+its three rounds by 2026-10-28. The administrator decided its sixteen questions the same day
 (decision D37). M7's streams built it, M7 closed on 2026-10-28 with the release gate passing
 (ADR-021 "Verification at M7's close"), and ADR-021 was accepted as built the same day
 (decision D39).
@@ -2115,39 +2115,39 @@ sibling section "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the
 one (ADR-022 G.1). The second sibling, "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 2,
 every row of G.1 on c28a66e)" (slice WS-P2.2), measures every row of G.1 with the flag on against
 the flag off, with the go/no-go table of G.5 and the flag-off rows G.4 needs (section 7). The
-platform study (ADR-025; the owner's decision D54, measuring only) adds five sections, no heading
-naming the baseline: "The platform study (ADR-025): the release machine", "…: the owner's Linux
-machine" and "…: the owner's Windows machine" (slices WS-P3.4, WS-P3.2, WS-P3.3), one measurement
-set run identically on each, and "…: the three machines compared" (slice WS-P3.5), which splits
-each ratio of the Windows machine to the release machine into the processor's share and the
-system's, the memories apart, with its parts and remainders (ADR-025 A.2, A.3); then its
-follow-up's "…: placement" (ADR-025's amendment, slices WS-P3.10, WS-P3.8, WS-P3.9 and WS-P3.11),
-each machine's code, data and stack placement and its cores' clock with each row's placement range,
-and the three machines compared, whose update at the end of "…: the three machines compared" reads
-that section's factors again at boost and against placement (ADR-025 H.1, H.8); data, not checks.
-The platform levers (ADR-026; the owner's decisions D60 and D61) add four: "The platform levers
-(ADR-026): the release machine", "…: the owner's Windows machine" and "…: the verdicts" (slices
-WS-P4.2, WS-P4.3 and WS-P4.4), each lever against the round's base over two code layouts, data, not
-checks; and "ManyTalk 0.2.1: the §34.4 baseline (release candidate 997a25b1)" (slice WS-P4.5), every
-category on 0.2.1's release candidate at both layouts with D39's checks (ADR-026 C.2, D (a)). The
-levers' follow-ups (ADR-027; the owner's decisions D68 to D71) add four more: "The levers'
-follow-ups (ADR-027): the release machine", "…: the owner's Windows machine" and "…: the verdicts"
-(slices WS-P5.2, WS-P5.3 and WS-P5.4), each lever against the round's base over two code layouts,
-data, not checks; and "ManyTalk 0.2.2: the §34.4 baseline (release candidate 1fdd6443)" (slice
-WS-P5.5), every category on 0.2.2's release candidate at both layouts with D39's checks, the last
-section naming the baseline until M9's (ADR-027 E (a)). M9's measuring passes add six: "M9's pass 1:
-the flag-off rows on the M9.0 base and `level0_costs`' new sections (50e1f07f)" (slice WS-P6.1); on
-round 2's merged tree (slice WS-P6.2) "ManyTalk 0.3: broader Level 0 behind `--level0=broad`" with
-the go/no-go table of ADR-028 L.5 and "M9's flag-off rows on round 2's tree (5dcb45b7)"; "Where M9's
-flag-off cost came from" (slice WS-P6.4), none of them naming the baseline; and on 0.3.0's release
-candidate after the version's bump (slice WS-P6.3) "ManyTalk 0.3: the §34.4 baseline (release
-candidate 9cf29e97)", every category at both layouts with D39's checks, the last section naming the
-baseline until 0.4.0's (ADR-028 L.3), and "ManyTalk 0.3: the go/no-go rows on the release
-candidate (9cf29e97)", whose heading does not. Since then the Level 0 levers' study (ADR-029) and
-the collector's round (ADR-031, ADR-032) have added sections of data, not checks, none naming the
-baseline; on 0.4.0's release candidate (slice WS-P9.3) "ManyTalk 0.4: the §34.4 baseline (release
-candidate 2db0c934)", every category at both layouts with D39's checks, is the last section naming
-the baseline, which step 5 reads.
+platform study (ADR-025; the administrator's decision D54, measuring only) adds five sections, no
+heading naming the baseline: "The platform study (ADR-025): the release machine", "…: the
+administrator's Linux machine" and "…: the administrator's Windows machine" (slices WS-P3.4,
+WS-P3.2, WS-P3.3), one measurement set run identically on each, and "…: the three machines compared"
+(slice WS-P3.5), which splits each ratio of the Windows machine to the release machine into the
+processor's share and the system's, the memories apart, with its parts and remainders (ADR-025 A.2,
+A.3); then its follow-up's "…: placement" (ADR-025's amendment, slices WS-P3.10, WS-P3.8, WS-P3.9
+and WS-P3.11), each machine's code, data and stack placement and its cores' clock with each row's
+placement range, and the three machines compared, whose update at the end of "…: the three machines
+compared" reads that section's factors again at boost and against placement (ADR-025 H.1, H.8);
+data, not checks. The platform levers (ADR-026; the administrator's decisions D60 and D61) add four:
+"The platform levers (ADR-026): the release machine", "…: the administrator's Windows machine" and
+"…: the verdicts" (slices WS-P4.2, WS-P4.3 and WS-P4.4), each lever against the round's base over
+two code layouts, data, not checks; and "ManyTalk 0.2.1: the §34.4 baseline (release candidate
+997a25b1)" (slice WS-P4.5), every category on 0.2.1's release candidate at both layouts with D39's
+checks (ADR-026 C.2, D (a)). The levers' follow-ups (ADR-027; the administrator's decisions D68 to
+D71) add four more: "The levers' follow-ups (ADR-027): the release machine", "…: the administrator's
+Windows machine" and "…: the verdicts" (slices WS-P5.2, WS-P5.3 and WS-P5.4), each lever against the
+round's base over two code layouts, data, not checks; and "ManyTalk 0.2.2: the §34.4 baseline
+(release candidate 1fdd6443)" (slice WS-P5.5), every category on 0.2.2's release candidate at both
+layouts with D39's checks, the last section naming the baseline until M9's (ADR-027 E (a)). M9's
+measuring passes add six: "M9's pass 1: the flag-off rows on the M9.0 base and `level0_costs`' new
+sections (50e1f07f)" (slice WS-P6.1); on round 2's merged tree (slice WS-P6.2) "ManyTalk 0.3:
+broader Level 0 behind `--level0=broad`" with the go/no-go table of ADR-028 L.5 and "M9's flag-off
+rows on round 2's tree (5dcb45b7)"; "Where M9's flag-off cost came from" (slice WS-P6.4), none of
+them naming the baseline; and on 0.3.0's release candidate after the version's bump (slice WS-P6.3)
+"ManyTalk 0.3: the §34.4 baseline (release candidate 9cf29e97)", every category at both layouts with
+D39's checks, the last section naming the baseline until 0.4.0's (ADR-028 L.3), and "ManyTalk 0.3:
+the go/no-go rows on the release candidate (9cf29e97)", whose heading does not. Since then the Level
+0 levers' study (ADR-029) and the collector's round (ADR-031, ADR-032) have added sections of data,
+not checks, none naming the baseline; on 0.4.0's release candidate (slice WS-P9.3) "ManyTalk 0.4:
+the §34.4 baseline (release candidate 2db0c934)", every category at both layouts with D39's checks,
+is the last section naming the baseline, which step 5 reads.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
@@ -2165,22 +2165,22 @@ connection is a task of its own (§4, "System services and the web listener as a
 — `web/`, embedded in the image as `WebAssets` by `web/embed.py` — is plain HTML, CSS and ES
 modules, one custom element per tool, and speaks JSON over one WebSocket to its connection's
 `ToolSession` (`corpus/Web-Tools`): requests answered by id, events pushed (`docs/web-tools.md`
-has the protocol and the shapes). Since slice WS-E9.0 (the owner's decision D42) a tab's session
-outlives its connection — an id the tab keeps reattaches a reload to it — and is two processes:
-the connection task that started it, its front process, answers the browser, the diagnostics, the
-transcript and the server's controls, while its evaluator actor's turns run the evaluations and
-the operations that read what they answered (`inspect.*`, `diag.owner`, `lifecycle.regions`), so
-a long evaluation holds up the workspace and the inspector only. Every operation runs under its
-process's authority, and its namespace says what kind of fact it handles (§28.1, §31): `eval.*`
-evaluates, `code.*` reads and changes code through logical reflection (since slice WS-E9.1 also
-its implementors and senders), `inspect.*` and `lifecycle.*` answer what the session's own task may
-know (since slice WS-E9.2 also the actors it holds a handle for), `diag.*` answers implementation
-observations — the scheduler's processes, the actors and their wait chains, the provisional
-attempts (§5), the leases and scopes (§3), the collector's counters, and since M8 the workers'
-counts, each process's Workers column and restricted Level 0's mode, counts and attempts (§7) —
-and is never a lifecycle API, and `server.*` controls the server itself. Editing adds no
-privilege: whoever holds the session token can evaluate code, which already grants everything
-(ADR-021 D.8; `SECURITY.md`).
+has the protocol and the shapes). Since slice WS-E9.0 (the administrator's decision D42) a tab's
+session outlives its connection — an id the tab keeps reattaches a reload to it — and is two
+processes: the connection task that started it, its front process, answers the browser, the
+diagnostics, the transcript and the server's controls, while its evaluator actor's turns run the
+evaluations and the operations that read what they answered (`inspect.*`, `diag.owner`,
+`lifecycle.regions`), so a long evaluation holds up the workspace and the inspector only. Every
+operation runs under its process's authority, and its namespace says what kind of fact it handles
+(§28.1, §31): `eval.*` evaluates, `code.*` reads and changes code through logical reflection (since
+slice WS-E9.1 also its implementors and senders), `inspect.*` and `lifecycle.*` answer what the
+session's own task may know (since slice WS-E9.2 also the actors it holds a handle for), `diag.*`
+answers implementation observations — the scheduler's processes, the actors and their wait chains,
+the provisional attempts (§5), the leases and scopes (§3), the collector's counters, and since M8
+the workers' counts, each process's Workers column and restricted Level 0's mode, counts and
+attempts (§7) — and is never a lifecycle API, and `server.*` controls the server itself. Editing
+adds no privilege: whoever holds the session token can evaluate code, which already grants
+everything (ADR-021 D.8; `SECURITY.md`).
 
 *Implementors and senders (ADR-022 J row 7; slice WS-E9.1).* `code.implementors` and `code.senders`
 answer from a selector index that `PackageManager` keeps: two `IdentityDictionary`s from a selector
@@ -2194,14 +2194,14 @@ methods' literal frames, a block's included; a selector the compiler inlines or 
 `sendSpecial` is named as such, since no literal records its sends. The browser's method menu pages
 both lists (100 rows a page).
 
-*The Workers column and restricted Level 0 in the tools (ADR-022 J row 9, N.3; the owner's decision
-D43; slice WS-E9.2).* Each worker publishes the pid it runs in a word of its own (`Scheduler.runs`,
-two relaxed stores per run in `run_quanta`, the parked object and steps only at a world stop), and
-`RuntimeDiagnostics processes` reads the snapshot inside a world stop under the parallel executor
-when another worker runs anything, so that each row counts the workers running the process, its
-speculative attempts' shells and its structured operations' members at any depth, and a process
-another worker holds is named with its steps; `RuntimeDiagnostics workers` answers the counts
-(`diag.workers`). `diag.levelZero` answers the session's Level 0 mode and counts, and
+*The Workers column and restricted Level 0 in the tools (ADR-022 J row 9, N.3; the administrator's
+decision D43; slice WS-E9.2).* Each worker publishes the pid it runs in a word of its own
+(`Scheduler.runs`, two relaxed stores per run in `run_quanta`, the parked object and steps only at a
+world stop), and `RuntimeDiagnostics processes` reads the snapshot inside a world stop under the
+parallel executor when another worker runs anything, so that each row counts the workers running the
+process, its speculative attempts' shells and its structured operations' members at any depth, and a
+process another worker holds is named with its steps; `RuntimeDiagnostics workers` answers the
+counts (`diag.workers`). `diag.levelZero` answers the session's Level 0 mode and counts, and
 `diag.attempts` lists the speculative attempts beside the transactions, a Level 0 record holding a
 transaction's seventeen elements and then its kind, its method's class and selector and its slot.
 
@@ -2213,9 +2213,9 @@ through `Behavior >> addSelector:withMethod:`; `code.removeMethod` is one `Metho
 `code.export` renders a class or a package as Tonel text from reflection — the generated
 `initializeDeclaredBindings` left out, `#type` rendered from `Behavior >> instanceShape` —; and
 `code.subscribe` pushes `SystemChangeNotifier`'s change records to the tab as `code.changed`
-events, so one tab's change refreshes another's lists. The editor is a `<textarea>` (the owner's
-decision D37, question 1): a compile error is marked at its line and column, a saved method's
-boundary-capture warnings are listed as the workspace lists an evaluation's.
+events, so one tab's change refreshes another's lists. The editor is a `<textarea>` (the
+administrator's decision D37, question 1): a compile error is marked at its line and column, a saved
+method's boundary-capture warnings are listed as the workspace lists an evaluation's.
 
 *Class definition, the classifier and new versions (ADR-021 C.3–C.6, C.8; slice WS-C8.2,
 2026-10-27).* The manager applies the class changes over WS-A11.1's primitives. A `ClassSave` (the
@@ -2274,10 +2274,10 @@ reserves it (§2.5; the primitive `objectId`); `inspect.release` drops a handle;
 `diag.owner` names the owning domain (`RuntimeDiagnostics ownerOf:`). Every read is an ordinary
 read under the task's authority, through the access barrier, so an object another principal owns,
 or one a live grant suspends, answers `notReadable` and nothing of its contents (§28.2). Indexed
-elements were not listed in 0.1 (`inspect.elements` paging, one of the owner's cuts, D37 question
-6); since slice WS-E9.2 `inspect.elements` pages them, 64 by default and at most 256 at a time,
-under the same authority. Since slice WS-E9.0 the inspected objects are the session's evaluator
-actor's and every read runs in its turns.
+elements were not listed in 0.1 (`inspect.elements` paging, one of the administrator's cuts, D37
+question 6); since slice WS-E9.2 `inspect.elements` pages them, 64 by default and at most 256 at a
+time, under the same authority. Since slice WS-E9.0 the inspected objects are the session's
+evaluator actor's and every read runs in its turns.
 
 *Where a debugger would be (ADR-021 D.5; slice WS-E8.4; D37, question 2).* 0.1 and 0.2 have no
 debugger and no debug authority. A failed evaluation answers its logical stack — one `{ className,

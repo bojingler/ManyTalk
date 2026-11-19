@@ -29,8 +29,8 @@ On Windows a running `manytalk.exe` — a `serve` left running — keeps `cargo 
 (`failed to remove file … (os error 5)`): stop it first (ADR-024 B.14).
 
 A build for the processor at hand is a source build of your own, never an archive or a gate's
-binary (ADR-026 B.7; the owner's decision D61). With `-C target-cpu=x86-64-v3` the compiler may
-use AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT and MOVBE beside x86-64-v2's instructions. Measured
+binary (ADR-026 B.7; the administrator's decision D61). With `-C target-cpu=x86-64-v3` the compiler
+may use AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT and MOVBE beside x86-64-v2's instructions. Measured
 under Linux on a Zen 5 processor, such a build ran the reference suite in 0.885 of the default
 build's time (0.884 to 0.886 over two code layouts) and the interpreter's loops in 0.87 to 0.98 of
 it (ADR-025 V5); on Windows it is not measured. `RUSTFLAGS` replaces `.cargo/config.toml`'s Windows
@@ -156,13 +156,13 @@ decoded with `[Console]::OutputEncoding`, the console's code page unless you set
 
 On Windows a heap's two semispaces are address space that `manytalk` commits as the heap fills
 (ADR-024 B.6), so `run --eval '3 + 4'` charges about 120 MB against the system's commit limit. The
-Windows build's runtime option `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62) makes
-them zeroed allocations instead, which Windows commits when the heap is made: about 4 GiB of commit
-per process from its start, so that on a machine with little memory a few such processes at once
-can reach the commit limit; with it the heap's ceiling (section 13) is at most 2 GiB, and a larger
-`--heap-limit` is refused, as is a `--heap-fixed` above 1 GiB. `run`, `test`, `serve` and `verify
---fixpoint` take it, before the command or after it, `build` does not; it is off by default, and
-the macOS build does not know it.
+Windows build's runtime option `--zeroed-semispaces` (ADR-027 B.2, the administrator's decision D62)
+makes them zeroed allocations instead, which Windows commits when the heap is made: about 4 GiB of
+commit per process from its start, so that on a machine with little memory a few such processes at
+once can reach the commit limit; with it the heap's ceiling (section 13) is at most 2 GiB, and a
+larger `--heap-limit` is refused, as is a `--heap-fixed` above 1 GiB. `run`, `test`, `serve` and
+`verify --fixpoint` take it, before the command or after it, `build` does not; it is off by default,
+and the macOS build does not know it.
 
 The heap sizes itself under a ceiling, and its collector copies with several threads: section 13
 says how, with the runtime options `--heap-limit`, `--heap-fixed` and `--gc-threads`.
@@ -307,11 +307,11 @@ their other holders decide — holds them weakly: in a `WeakArray`, a `WeakIdent
 reached from elsewhere. An entry something else reaches is never lost; one nothing else reaches may
 vanish at any collection, without a message to anyone — nothing is finalized, so an object that
 owns a resource closes it through its own protocol —; and a value (`3`, a String, a Symbol) is
-refused at the store, having no lifetime to end (the owner's decision D47). Weakness works where
-the structure is private, in a process's or an actor's own state: in class-side state or a global
-(region 0), in a shared region, in lent storage or while its owner is inside `Transaction atomic:`,
-every entry is held strongly. The corpus idiom is `ExampleForgettingRegistry`, a registry of
-open documents that forgets the ones nothing holds:
+refused at the store, having no lifetime to end (the administrator's decision D47). Weakness works
+where the structure is private, in a process's or an actor's own state: in class-side state or a
+global (region 0), in a shared region, in lent storage or while its owner is inside `Transaction
+atomic:`, every entry is held strongly. The corpus idiom is `ExampleForgettingRegistry`, a registry
+of open documents that forgets the ones nothing holds:
 
 ```sh
 $ target/release/manytalk run --eval "| registry report before | registry := ExampleOpenDocuments new. report := registry open: 'report'. registry open: 'scratch'. before := registry titles. RuntimeDiagnostics collectGarbage. { before. registry titles }"
@@ -386,10 +386,10 @@ remembered per browser tab; the menu is keyboard operable (Tab to it, Left/Right
 Without the token the page answers `403`; `--port 0` picks a free port; `--assets-dir web/` serves
 the page from the working copy while you edit it.
 
-Every tab has a **session** of its own, which outlives a reload (the owner's decision D42): its
-front process serves the tab and every tool, and its evaluator actor runs the evaluations and holds
-what they answered. While an evaluation runs, the workspace and the inspector do not react and show
-the busy cursor, and the browser, the processes and regions views and the transcript keep
+Every tab has a **session** of its own, which outlives a reload (the administrator's decision D42):
+its front process serves the tab and every tool, and its evaluator actor runs the evaluations and
+holds what they answered. While an evaluation runs, the workspace and the inspector do not react and
+show the busy cursor, and the browser, the processes and regions views and the transcript keep
 answering. A reload reattaches to the session — an evaluation still running answers afterwards, and
 the workspace's text, the browser's selection and the inspector's object come back —; a duplicated
 tab takes the session over, and the older tab says so and offers **Take it back** and **New
@@ -463,7 +463,7 @@ The browser edits the image it shows (ADR-021 D, milestone M7). Every change is 
 `PackageManager`, the image's one writer of code modification, which compiles what the change
 brings with the image's own compiler and applies it whole or refuses it before anything changes;
 every open tab sees the change at once through change events. The editor is a plain `<textarea>` —
-monospace, Tab inserts a tab, no syntax colouring (the owner's decision D37, question 1).
+monospace, Tab inserts a tab, no syntax colouring (the administrator's decision D37, question 1).
 
 Edits live in the running image and vanish with it — no image is saved at run time — unless the
 server is given the sources directory, which writes every change the browser makes back to the
@@ -924,9 +924,9 @@ have reference semantics may depend on them.
 
 `manytalk run --level0=broad` (and `test`, `serve` and `verify --fixpoint`) turns on broader Level 0
 (specification stage 8; ADR-028), off by default like `--level0`, whose bare form stays restricted
-Level 0 (the owner's decision D74, item 1). Restricted Level 0 stops at the continuation's first
-store, which resolves the attempts issued so far. Under `--level0=broad` the method runs on past
-its stores while its pure sends run ahead: as a **chain** of **segments**, one per speculative
+Level 0 (the administrator's decision D74, item 1). Restricted Level 0 stops at the continuation's
+first store, which resolves the attempts issued so far. Under `--level0=broad` the method runs on
+past its stores while its pure sends run ahead: as a **chain** of **segments**, one per speculative
 attempt, the attempts themselves being section 11's, unchanged. A store into the method's own
 objects is made in place and logged so that it can be undone; a read of shared storage is recorded
 and a write to shared storage waits in a buffer (§23.1–23.5; ADR-028 B, C). When a result is first
@@ -996,16 +996,16 @@ every evaluation of the workspace so, the Processes view's Level 0 line opening 
 ## 13. The collector
 
 ManyTalk 0.4's collector is the stop-the-world copying collector of the earlier releases, its copy
-now made by several threads at once (ADR-032; the owner's decisions D93 and D94): when a collection
-stops the workers, the stopped workers and the heap's own **copy threads** copy the survivors
-together, and the program goes on when the last of them is done. A program sees nothing else:
-allocation, stores and the safepoint poll are as they were, and under the reference executor a
+now made by several threads at once (ADR-032; the administrator's decisions D93 and D94): when a
+collection stops the workers, the stopped workers and the heap's own **copy threads** copy the
+survivors together, and the program goes on when the last of them is done. A program sees nothing
+else: allocation, stores and the safepoint poll are as they were, and under the reference executor a
 collection falls at the same point of a program's run at any thread count, so a seed repeats
-(ADR-032 C.3). What changes is how long a pause lasts. Against the owner's numbers for the counted
-samples — the longest pause at most 50 ms and the time in pauses at most 5 % of the run (D92) —, a
-loop that churns a 512 MiB live heap paused 232.67 ms a collection on the release machine with 0.3's
-serial copy and 32.87 ms with 0.4's default (`crates/mt-conformance/benches/RESULTS.md`, "The
-collector's build on the release machine").
+(ADR-032 C.3). What changes is how long a pause lasts. Against the administrator's numbers for the
+counted samples — the longest pause at most 50 ms and the time in pauses at most 5 % of the run
+(D92) —, a loop that churns a 512 MiB live heap paused 232.67 ms a collection on the release machine
+with 0.3's serial copy and 32.87 ms with 0.4's default (`crates/mt-conformance/benches/RESULTS.md`,
+"The collector's build on the release machine").
 
 **The count-up.** At every start of `run`, `test`, `serve` and `verify --fixpoint`, before the image
 loads, the session counts its copy threads up on a scratch heap of its own (ADR-032 D.4; D95 to
@@ -1016,11 +1016,11 @@ threads and on to the cores less one, ending at the first step that gains less t
 below V₀, and above it with one thread for every V₀ of them, the knee's at most. The start waits for
 the count-up, within a budget of 100 ms: on the release machine it adds about 11 ms to a start
 (`run --eval nil` 24.46 ms against 13.12 ms without it) and 3.5 MiB of memory before the image
-loads, on the owner's 64-core Windows and Linux machines about 27 and 34 ms and 50 and 57 MiB.
-Nothing is kept between starts. `RuntimeDiagnostics copyThreads` answers what the start chose — the
-knee, V₀ in words, the placement, the count-up's time in µs, why it ended (`#knee`, `#cores` at the
-cap, `#budget`, …) and its steps as `{ threads. words. nanos }` —, then the threads that copied the
-last collection and those it was offered, and an observer's comparison of every full collection
+loads, on the administrator's 64-core Windows and Linux machines about 27 and 34 ms and 50 and 57
+MiB. Nothing is kept between starts. `RuntimeDiagnostics copyThreads` answers what the start chose —
+the knee, V₀ in words, the placement, the count-up's time in µs, why it ended (`#knee`, `#cores` at
+the cap, `#budget`, …) and its steps as `{ threads. words. nanos }` —, then the threads that copied
+the last collection and those it was offered, and an observer's comparison of every full collection
 over 64 MiB live with the count-up, which only reports (D.5):
 
 ```sh
@@ -1071,27 +1071,28 @@ Level 0 form, so that a seed repeats); `MANYTALK_GC_THREADS=<n>` in the environm
 when the option is absent. The copy threads are then made after the first collection whose live
 words pass 32 MiB, so a small heap copies with the collection's leader and the stopped workers
 alone (ADR-032 B.4), and they are placed `spread`, one core of each L3 slice in turn
-(`--gc-placement`, D.3). The count-up stays the default (the owner's decisions D108 and D109); two
-cases call for the option, each an advice from the readings below, not a default:
+(`--gc-placement`, D.3). The count-up stays the default (the administrator's decisions D108 and
+D109); two cases call for the option, each an advice from the readings below, not a default:
 
 - **A busy machine.** The count-up reads the machine as it finds it at the start, and nothing counts
-  again during the run (the owner's decision D107: "it is ok that a busy machine results in a
-  different tune-in as the machine can well also stay busy. So a CLI override would be a better idea
-  to handle this."). On the release machine a start beside 15 busy threads chose one thread, and its
-  collections of a 256 MB heap took 103 to 116 ms where 15 copy threads beside the same load took
-  34.5 ms (9.2 ms on a quiet machine; `RESULTS.md`, WS-P9.1's `oversubscribed` row). On a machine
-  busy at the start, give the count with `--gc-threads <n>`.
+  again during the run (the administrator's decision D107: "it is ok that a busy machine results in
+  a different tune-in as the machine can well also stay busy. So a CLI override would be a better
+  idea to handle this."). On the release machine a start beside 15 busy threads chose one thread,
+  and its collections of a 256 MB heap took 103 to 116 ms where 15 copy threads beside the same load
+  took 34.5 ms (9.2 ms on a quiet machine; `RESULTS.md`, WS-P9.1's `oversubscribed` row). On a
+  machine busy at the start, give the count with `--gc-threads <n>`.
 - **Large live heaps.** From about half a GiB live, give the cores less one: `--gc-threads 15` on
   the release machine's 16 cores, `--gc-threads 63` on a 64-core Threadripper. The count-up's knee
   is read on a copy of some tens of MiB, and on the three machines read it stopped mostly at 8 on
-  the release machine, at 8 or 16 on the owner's Windows machine and at 8, 16 or 32 on the owner's
-  Linux machine, where a heap of a GiB copies faster with more threads. Rung 10's churn over 1 GiB
-  live, a counted sample, paused 74.52, 96.43 and 84.29 ms on the three machines under the default
-  and 44.31, 18.83 and 26.85 ms at the cores less one (the reference executor; 39.99, 18.38 and
-  40.40 ms at the machines' default workers), and at that count every counted sample passed both
-  numbers on all three machines; over 512 MiB the default's choice passed on each (32.87, 29.39 and
-  22.57 ms). `RESULTS.md` has the three machines' sections: "The collector's build on the release
-  machine", "… on the owner's Windows machine" and "… on the owner's Linux machine".
+  the release machine, at 8 or 16 on the administrator's Windows machine and at 8, 16 or 32 on the
+  administrator's Linux machine, where a heap of a GiB copies faster with more threads. Rung 10's
+  churn over 1 GiB live, a counted sample, paused 74.52, 96.43 and 84.29 ms on the three machines
+  under the default and 44.31, 18.83 and 26.85 ms at the cores less one (the reference executor;
+  39.99, 18.38 and 40.40 ms at the machines' default workers), and at that count every counted
+  sample passed both numbers on all three machines; over 512 MiB the default's choice passed on each
+  (32.87, 29.39 and 22.57 ms). `RESULTS.md` has the three machines' sections: "The collector's build
+  on the release machine", "… on the administrator's Windows machine" and "… on the administrator's
+  Linux machine".
 
 ## 14. What 0.4 leaves out
 
@@ -1118,8 +1119,8 @@ $ target/release/manytalk run --level0=broad --eval 'StagedConformance current l
 Beside the statement, the known limits of 0.4:
 
 - The browser's edits live in the running image unless `manytalk serve --sources-dir` writes them
-  to the sources (section 7), and a new version of a class with subclasses is refused (the owner's
-  decision D37, question 12).
+  to the sources (section 7), and a new version of a class with subclasses is refused (the
+  administrator's decision D37, question 12).
 - `manytalk build` builds the image with the Rust compiler; the in-image compiler compiles what
   the browser changes, and the fixpoint proves that the two agree on every method (section 2; D37,
   question 14).
@@ -1139,8 +1140,8 @@ Beside the statement, the known limits of 0.4:
 - Broader Level 0 gains only what section 12 says: a speculative result lives only on the stack of
   the method that sent it, so one stored into an object waits for its send (ADR-028 H.1); nothing
   speculates inside a transaction (I.4); and a callee reads neither storage the continuation may
-  write nor borrowed storage (G.4, I.3). Each is a lever for a round after 0.3.0 (the owner's
-  decision D74, items 4 to 6).
+  write nor borrowed storage (G.4, I.3). Each is a lever for a round after 0.3.0 (the
+  administrator's decision D74, items 4 to 6).
 - A weak structure in region 0, in a shared region, in lent storage or while its owner is inside a
   transaction holds every entry strongly (ADR-023 B.2), which the contract allows: no entry is ever
   promised to vanish (section 4).
@@ -1148,10 +1149,10 @@ Beside the statement, the known limits of 0.4:
   the cores less one a 1 GiB heap paused 18 to 44 ms on the machines read (section 13). The
   count-up's choice falls short of that from about half a GiB live, where `--gc-threads` with the
   cores less one is the advice; a probe that tried more threads on a session's own collections was
-  read and is not shipped (the owner's decision D109). One attempt's large graph collected while
-  the attempt is open pauses longer with more threads — on the release machine 65 ms at one copy
-  thread and 381 ms at 15 for 128 MiB, where the same graph committed takes 49 down to 5 ms —, the
-  suspected cause the threads' contention on the attempt's shared copy chunk (ADR-032 A.4;
+  read and is not shipped (the administrator's decision D109). One attempt's large graph collected
+  while the attempt is open pauses longer with more threads — on the release machine 65 ms at one
+  copy thread and 381 ms at 15 for 128 MiB, where the same graph committed takes 49 down to 5 ms —,
+  the suspected cause the threads' contention on the attempt's shared copy chunk (ADR-032 A.4;
   WS-P9.1's `shapes` row), not fixed in 0.4. Zoning by age and sliding compaction are designed (ADR-033, ADR-034) and
   not built.
 - The release archive is unsigned and not notarised: the README's Gatekeeper note says what to do.

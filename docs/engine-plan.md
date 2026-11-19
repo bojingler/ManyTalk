@@ -1,17 +1,18 @@
 # The execution engine's next steps: the concurrent collector and the JIT compiler
 
-Status: a plan, not a design (the owner's decision D82, 2026-11-10). Neither a concurrent collector
-nor a JIT exists or is designed. Each design is a future ADR, started on the owner's word. This file
-gathers what the project has said about them, what they must honour, what waits for them, and in
-which order they come. The collector's design has since been written to the owner's shape, as
-[ADR-030](adr/ADR-030-concurrent-collector.md), parked by D84 beside an alternative, [ADR-030A](adr/ADR-030A-concurrent-marking.md),
-Proposed, the two compared and synthesised in [ADR-031](adr/ADR-031-collector-evidence.md), whose
-shared evidence round comes first: two levels that change nothing the world can
-see, a forced collection as the only stop, and the existing collector kept, the concurrent one
-engaged by a rule. It stands to them as [the compatibility plan](compatibility-plan.md) stands
-to the compatibility parcel: the running list. Since then the evidence chose parallel copying alone
-and parked the concurrent collector (D93; [ADR-032](adr/ADR-032-parallel-copying.md)), and zoning
-is measured before the JIT (D99; [ADR-033](adr/ADR-033-zoning.md)); section 5 gives the order.
+Status: a plan, not a design (the administrator's decision D82, 2026-11-10). Neither a concurrent
+collector nor a JIT exists or is designed. Each design is a future ADR, started on the
+administrator's word. This file gathers what the project has said about them, what they must honour,
+what waits for them, and in which order they come. The collector's design has since been written to
+the administrator's shape, as [ADR-030](adr/ADR-030-concurrent-collector.md), parked by D84 beside
+an alternative, [ADR-030A](adr/ADR-030A-concurrent-marking.md), Proposed, the two compared and
+synthesised in [ADR-031](adr/ADR-031-collector-evidence.md), whose shared evidence round comes
+first: two levels that change nothing the world can see, a forced collection as the only stop, and
+the existing collector kept, the concurrent one engaged by a rule. It stands to them as [the
+compatibility plan](compatibility-plan.md) stands to the compatibility parcel: the running list.
+Since then the evidence chose parallel copying alone and parked the concurrent collector (D93;
+[ADR-032](adr/ADR-032-parallel-copying.md)), and zoning is measured before the JIT (D99;
+[ADR-033](adr/ADR-033-zoning.md)); section 5 gives the order.
 
 ## 1. Where it stands
 
@@ -45,7 +46,7 @@ separately.
 | D60; [ADR-025](adr/ADR-025-platform-performance-study.md); [ADR-026](adr/ADR-026-platform-levers.md) | Windows' zeroed semispaces, the interpreter in one codegen unit and the stack band are "revisited when a JIT compiler arrives" | Parked |
 | [ADR-027](adr/ADR-027-levers-follow-ups.md); ADR-026 | "no JIT": outside those rounds | Scope notes only |
 | [ADR-028](adr/ADR-028-m9-broader-level0.md), M row 5a | D60's revisit, "recorded" | The same item |
-| The owner, 2026-11-08; D75 | "We should consider that JIT will probably still change things and it might not be worth digging into something that is transient." | Interpreter cost swings get bounded looks only |
+| The administrator, 2026-11-08; D75 | "We should consider that JIT will probably still change things and it might not be worth digging into something that is transient." | Interpreter cost swings get bounded looks only |
 | D76; ADR-028's acceptance; `RESULTS.md` (WS-P6.4) | `restricted`'s idle cost accepted for 0.3.0; "the JIT will change this path" | Parked |
 | [ADR-029](adr/ADR-029-level0-levers.md), E.4 | Overlap survives a JIT, but bodies get faster, so fewer sends clear the 15 µs floor; the idle costs are the interpreter's alone | The Level 0 levers' value must be read after it |
 | ADR-029, K row 11 | Bimodal `restricted` rows, "read if the JIT changes this" | Parked |
@@ -55,7 +56,7 @@ separately.
 
 | Source | What it says | What it means |
 |---|---|---|
-| The owner, 2026-11-10 (D82) | "one other goal still is to have a concurrent GC" | A goal beyond conformance |
+| The administrator, 2026-11-10 (D82) | "one other goal still is to have a concurrent GC" | A goal beyond conformance |
 | §29.1; D31 | Pauses grow with the live heap and the roots, not the workers, and collections with the aggregate allocation rate, so collection "acts as a serial fraction that bounds parallel speedup" | The reason it matters here |
 | D31; [ADR-021](adr/ADR-021-m7-first-outcome.md), item 13 | "a parallel copying collector after M7 only if measured worthwhile" | Still open |
 | [ADR-011](adr/ADR-011-m2-runtime-interfaces.md) | 80 MB live copied in 65 ms under 16 workers, the stop itself 4.9 µs | The pause is the copy |
@@ -78,7 +79,7 @@ Each item is an existing rule. Neither changes what the language means.
 - **The memory model** (ADR-015): object words accessed atomically, and its ordering rules.
 - **The flag-off rows.** The concurrent collector is optional, so a run under the existing collector
   aims at today's rows, though code layout alone can move them (ADR-030 R). What it may cost where
-  engaged, and what shift is tolerated where it is not, are the owner's to set.
+  engaged, and what shift is tolerated where it is not, are the administrator's to set.
 - **The platforms.** The release machine is arm64 macOS and binds the checks (D39); Windows x86-64
   ships.
 
@@ -112,7 +113,7 @@ Each item is an existing rule. Neither changes what the language means.
 - **Executable memory** under W^X on both platforms, with archives unsigned (D37, D52).
 - **The dependency and `unsafe` rules** ([ADR-007](adr/ADR-007-rust-dependency-policy.md);
   `CONTRIBUTING.md`). Generated code needs `unsafe` in a crate that opts in, and a code-generation
-  library would be a dependency decision for the owner.
+  library would be a dependency decision for the administrator.
 
 ## 4. What waits for them
 
@@ -138,13 +139,13 @@ collector's design round came first, as this section ordered (D82): its evidence
 copying alone and parked the concurrent collector (D93), built as
 [ADR-032](adr/ADR-032-parallel-copying.md), whose release is 0.4.0. Zoning, a young zone with
 tenuring and an old zone the image seeds, is then measured before the JIT's design round, in
-[ADR-033](adr/ADR-033-zoning.md)'s evidence round (the owner, D99: "we should at least measure
-zoning to have a decision base and I think we need to do this before JIT as any decision on the GC
-will affect JIT."). The store barrier's contract is fixed before J1 and J0 takes it as an input; in
-shipped code its site stays a no-op until the owner decides on zoning (D101). The round reports
-each zone's and barrier's effect on §34.4's baseline, the comparison against the reference
-executor, and sets no target (D100). Rounds start on the owner's word, so this is the order and not
-a start.
+[ADR-033](adr/ADR-033-zoning.md)'s evidence round (the administrator, D99: "we should at least
+measure zoning to have a decision base and I think we need to do this before JIT as any decision on
+the GC will affect JIT."). The store barrier's contract is fixed before J1 and J0 takes it as an
+input; in shipped code its site stays a no-op until the administrator decides on zoning (D101). The
+round reports each zone's and barrier's effect on §34.4's baseline, the comparison against the
+reference executor, and sets no target (D100). Rounds start on the administrator's word, so this is
+the order and not a start.
 
 - **One engine to convert instead of three.** Zoning fixes whether reference stores carry a
   barrier, how the allocation path and the frames meet a minor collection, and where the header's
@@ -169,14 +170,14 @@ What speaks against it, and how the plan contains it:
 - **The JIT comes later**, and with it the numbers parked in section 4. That is accepted: they would
   have to be read again after the collector anyway.
 - **§29 does not ask for it.** A stop-the-world collector stays conformant, so zoning's round ends
-  in a recommendation per sample and the owner's decision.
+  in a recommendation per sample and the administrator's decision.
 
 Beside the zoning round and independent of its outcome comes sliding compaction (RC below), built
-in any case (the owner, D102: "we should build sliding compaction in any case as we do not know the
-memory constraints of real applications and effective --heap-limit settings."); it moves objects
-only in a stop and adds no barrier. What J0 takes from it is that a compacting collection visits
-every root twice in its stop, first to mark and then to rewrite, compiled code's references among
-them, so it comes before J0 ([ADR-034](adr/ADR-034-sliding-compaction.md) A.5, F.2; that
+in any case (the administrator, D102: "we should build sliding compaction in any case as we do not
+know the memory constraints of real applications and effective --heap-limit settings."); it moves
+objects only in a stop and adds no barrier. What J0 takes from it is that a compacting collection
+visits every root twice in its stop, first to mark and then to rewrite, compiled code's references
+among them, so it comes before J0 ([ADR-034](adr/ADR-034-sliding-compaction.md) A.5, F.2; that
 record's amendment, 2026-11-13).
 
 The concurrent collector (R1 to R4 below) stays parked by D93, to be reopened if heaps grow well
@@ -196,11 +197,11 @@ Windows machine.
 |---|---|---|
 | R0 | Done: the design, [ADR-030](adr/ADR-030-concurrent-collector.md) (parked, D84) and [ADR-030A](adr/ADR-030A-concurrent-marking.md) (parked, D93), and [ADR-031](adr/ADR-031-collector-evidence.md)'s evidence round, whose outcome was parallel copying alone (D93) | M to L |
 | R1P | [ADR-032](adr/ADR-032-parallel-copying.md)'s build: one collector copying in parallel in the same stop, the reference executor's collection points kept per seed, the heap rule under a ceiling, the count-up; its release, 0.4.0 | L |
-| RZ | [ADR-033](adr/ADR-033-zoning.md)'s zoning round, after 0.4.0: the store site shipped as a no-op with a test that no store bypasses it, in the first release after 0.4.0 (WS-Z0), counts in measuring builds (WS-Z1), the barrier spike's rows on arm64 and x86-64 (WS-Z2), an image zone and then tenuring prototyped on a branch and read against §34.4's baseline (WS-Z3a, WS-Z3b, WS-Z3r) if the owner decides so on the break-evens in MiB copied that the counts and the spike give (D102), the outcome per sample (WS-Z4); then the owner's decision | L |
-| RZB | Zoning's build, only if the owner decides for it, planned then by an amendment of ADR-033; its release | about L |
-| RC | Sliding compaction, built whatever zoning's outcome (the owner, D102): its design, [ADR-034](adr/ADR-034-sliding-compaction.md) (Proposed), then its build after 0.4.0, beside the zoning round and before J0: the roots' two visits and the heap verifier (WS-RC0), the compaction (WS-RC1), when it runs and its memory (WS-RC2), Windows' reservation arm on the owner's Windows machine (WS-RC3), the readings on the release machine and on both x86-64 machines (WS-P10.1, WS-P10.2), its release (WS-RCH); the interface with the zones is ADR-033 E.3; objects move only in a stop, and J0 takes the roots' two visits as an input | about L |
+| RZ | [ADR-033](adr/ADR-033-zoning.md)'s zoning round, after 0.4.0: the store site shipped as a no-op with a test that no store bypasses it, in the first release after 0.4.0 (WS-Z0), counts in measuring builds (WS-Z1), the barrier spike's rows on arm64 and x86-64 (WS-Z2), an image zone and then tenuring prototyped on a branch and read against §34.4's baseline (WS-Z3a, WS-Z3b, WS-Z3r) if the administrator decides so on the break-evens in MiB copied that the counts and the spike give (D102), the outcome per sample (WS-Z4); then the administrator's decision | L |
+| RZB | Zoning's build, only if the administrator decides for it, planned then by an amendment of ADR-033; its release | about L |
+| RC | Sliding compaction, built whatever zoning's outcome (the administrator, D102): its design, [ADR-034](adr/ADR-034-sliding-compaction.md) (Proposed), then its build after 0.4.0, beside the zoning round and before J0: the roots' two visits and the heap verifier (WS-RC0), the compaction (WS-RC1), when it runs and its memory (WS-RC2), Windows' reservation arm on the administrator's Windows machine (WS-RC3), the readings on the release machine and on both x86-64 machines (WS-P10.1, WS-P10.2), its release (WS-RCH); the interface with the zones is ADR-033 E.3; objects move only in a stop, and J0 takes the roots' two visits as an input | about L |
 | R1 to R4 | The concurrent collector (level one, level two, transactions and Level 0 under it, the default's decision): parked by D93 | L each, if reopened |
-| J0 | The JIT's design round, a new ADR: measure where the time goes, a spike on the release machine, the invariants of section 3, ADR-033 B's store-site contract as an input, the owner's questions and a go/no-go | M |
+| J0 | The JIT's design round, a new ADR: measure where the time goes, a spike on the release machine, the invariants of section 3, ADR-033 B's store-site contract as an input, the administrator's questions and a go/no-go | M |
 | J1 | `Plain` on arm64 behind a flag, off by default, mixed with the interpreter, every reference store emitted through the store site's one helper; the differential oracle and the flag-off rows | L |
 | J2 | Windows x86-64 | M to L |
 | J3 | Compiled code inside transactions, with their instrumentation | L |
@@ -210,7 +211,7 @@ Windows machine.
 Sizes are first estimates, and each design round replaces them. After J5 come section 4's tuning
 steps.
 
-**The collector's questions for the owner** are ADR-033's open questions now; ADR-030's and
+**The collector's questions for the administrator** are ADR-033's open questions now; ADR-030's and
 ADR-030A's are parked with their records.
 
 **J0's first question** is how much a compiler can remove. WS-P7.4's samples put the average plain
@@ -218,10 +219,10 @@ step at about 23 ns on the release machine, against 0.6 ns for a bytecode of the
 flat loop, which has no sends, returns or allocation. How that 23 ns divides among dispatch, sends,
 barriers, primitives and allocation decides the gain, and the division has not been measured.
 
-**Questions J0 puts to the owner**: the code generator (hand-written templates, copy-and-patch, or a
-library such as Cranelift, a dependency decision); whether the JIT is ever on by default; which
-modes it must cover before a release; whether M10 interleaves; and how the archives meet each
-platform's rules for executable memory while unsigned.
+**Questions J0 puts to the administrator**: the code generator (hand-written templates,
+copy-and-patch, or a library such as Cranelift, a dependency decision); whether the JIT is ever on
+by default; which modes it must cover before a release; whether M10 interleaves; and how the
+archives meet each platform's rules for executable memory while unsigned.
 
 **What the last study teaches.** ADR-029's model read below real speed-ups and never calibrated. R0
 and J0 should measure real time on a working spike rather than a modelled clock, fix their
