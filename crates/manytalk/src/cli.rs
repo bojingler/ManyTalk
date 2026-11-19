@@ -113,11 +113,14 @@ Runtime options (before or after the command; ADR-011 A):
   --heap-limit <size>       the heap's ceiling, its memory over both semispaces, a positive
                             integer with K, M or G (powers of 1024; 64M, 2G; below 4096G); by
                             default a quarter of physical memory: the collection threshold
-                            adapts to keep pauses near 2.5 % of the time, at most half the
-                            ceiling, and what still does not fit after a collection there is the
-                            existing out-of-memory (ADR-032 E; `run`, `test`, `serve`, `verify
-                            --fixpoint`; not `build`); a ceiling below twice the image, or more
-                            than the system grants, is a usage error
+                            adapts to keep pauses near 2.5 % of the time, at most the ceiling
+                            less the compaction's side tables, about 0.98 of it (half of it
+                            under --gc-compact never), and what still does not fit after a
+                            collection there is the existing out-of-memory (ADR-032 E, ADR-034
+                            C.1, C.3; `run`, `test`, `serve`, `verify --fixpoint`; not `build`);
+                            a ceiling below the image and its side tables, about 1.02 times the
+                            image (twice it under never), or more than the system grants, is a
+                            usage error
   --heap-fixed <size>       hold the heap at <size> instead (64M, 2G; below 2048G): the
                             threshold stays there, counted from the last copy's top, and
                             allocation may occupy no more (ADR-032 E.8; the same commands); not

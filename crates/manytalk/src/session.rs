@@ -333,9 +333,11 @@ pub struct RuntimeOptions {
     /// is built on the reservation, as `build` builds it.
     #[cfg(windows)]
     pub zeroed_semispaces: bool,
-    /// `--heap-limit SIZE` in words (ADR-032 E.8, the owner's decisions D92 and D94; `None` by
-    /// default): the heap's ceiling, its memory over both semispaces — the threshold's bound half
-    /// of it, the rule adapting below it —, any size the address space allows, above or below the
+    /// `--heap-limit SIZE` in words (ADR-032 E.8, the administrator's decisions D92 and D94; `None`
+    /// by default): the heap's ceiling, its memory over both semispaces — the threshold's bound C′,
+    /// the ceiling less the compaction's side tables, under `--gc-compact auto` (from the start
+    /// since D116) and `always`, half of it under `never` (ADR-034 B.1, B.3, C.1), the rule
+    /// adapting below it —, any size the address space allows, above or below the
     /// default of a quarter of physical memory ([`default_ceiling_words`];
     /// [`RuntimeOptions::heap_config`], `HeapConfig::ceiling_words`). Until slice WS-R1P.3 it was
     /// ADR-031 J.2's hold, now [`heap_fixed_words`](Self::heap_fixed_words). `run`, `test`,
