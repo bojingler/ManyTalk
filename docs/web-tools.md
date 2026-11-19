@@ -691,7 +691,7 @@ decides on. Words are shown with MiB beside them, times in milliseconds, the sha
   start's knee stays reported when the copy threads are set at run time.
 - **Counts**: the admission ledger's fifteen counts with their capacities, the actors' counts, the
   weak references the collections cleared and, under a Level 0 form, Level 0's counts.
-- **Tunables**: a row a parameter — its value in force, its allowed range, a field for a new value
+- **Tunables**: a row per parameter — its value in force, its allowed range, a field for a new value
   and **Apply** (`system.set`). The administrator chose two on 2026-11-19, the collector's knobs:
   the copy threads, `--gc-threads`' meaning (1 to 4 096, the count-up skipped; refused where a seed
   must repeat, under the reference executor with a Level 0 form, the row saying why and its Apply
@@ -707,7 +707,7 @@ compacting** (`system.collectGarbage`: `RuntimeDiagnostics collectGarbage` and
 `collectGarbageCompacting`, ADR-034 B.4), each followed by a line with the pause it took and the
 heap before and after it — the live, carved and touched words —, the compacting one disabled under
 `--gc-compact never`, where a requested compaction copies, its title saying so; and **Show**, a
-checkbox a section. The view settings — auto-refresh, its interval and the sections shown — are
+checkbox per section. The view settings — auto-refresh, its interval and the sections shown — are
 kept per tab in `sessionStorage` (`manytalk.system`), as the other tools keep theirs; the view
 refreshes when it is shown. Every record is read generically: a key a later runtime adds to an
 answer is listed under its own name.
