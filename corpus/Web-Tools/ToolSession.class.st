@@ -16,6 +16,8 @@ The editing half of the browser, classes and packages (ADR-021 D.1, D.2, D.6, C.
 
 Implementors and senders (ADR-022 J row 7; slice WS-E9.1), two read-only code.* operations of the front process, answered through PackageManager's selector index (its class comment): code.implementors { selector, from?, limit? } lists the classes bound to their names whose instance side or class side defines the selector in its own method dictionary (PackageManager implementorsOf:, sorted by class, the instance side first), code.senders { selector, from?, limit? } the methods whose literal frame, or one of their blocks', holds it (PackageManager sendersOf:, sorted by class, side and selector; a Symbol pushed as a literal counts, a Symbol inside a literal Array does not). Each answers { selector, kind, note, total, from, limit, methods: [{ class, side, selector, package, protocol }] }: kind special for the fourteen selectors the instruction sendSpecial sends (no literal names them: their senders are not found by literals), inlined for those the compiler inlines where a literal block is their receiver or argument (inlinedSelectors), ordinary otherwise, with note the sentence the browser shows for the first two (nil otherwise); total how many methods there are, methods at most limit of them (methodListLimit, 100, when absent; 1 to methodListLimitMaximum) from the 1-based position from on (1 when absent), each the browser's address of the method — the class, the side, the selector, the package it lists the class under and the protocol of the method, read through the logical reflection the other code.* operations read (section 28.1). badRequest for a missing or empty selector or a mistyped from or limit; refused { reason, properties } when the manager cannot be asked (inside a transaction). The browser's method menu opens them (Implementors, Senders) in a list that navigates to each method.
 
+The browser's pane menus (slice WS-E10.1; ADR-021 D, ADR-005), three code.* operations and an additive field. code.findClass { pattern, limit? } is Find class: the classes bound to their names whose name matches the pattern case-insensitively — exactly, as a prefix, by its capitals (each part of the pattern that begins at an uppercase letter begins one of the name's humps, in order, those between skipped: OC and OrdCol find OrderedCollection, as Pharo and VisualWorks find a class) or as a substring (matchRankOf:pattern:parts:) —, in that order and then by name, as { pattern, total, limit, classes: [{ name, package, match }] }, at most limit of them (findClassLimit when absent; 1 to findClassLimitMaximum); a retired version is never found, an empty pattern finds nothing. code.references { name, from?, limit? } is Class references: the methods of the classes bound to their names whose literal frame, or one of their blocks', holds the global binding of the class bound to name (Smalltalk bindingAt:, the object a method's frame holds for a global; ADR-021 B.2, C.3), found as code.senders finds a selector's Symbol but by a walk of the session's own bracketed by the code-modification epoch (methodsReferring:), answered as { name, total, from, limit, methods } with code.senders' paging and rows; notFound for a name no class is bound to. code.removeProtocol { class, side, protocol, selectors? } is Remove protocol of a protocol with methods: every method filed under it removed, each one PackageManager apply: of a MethodRemoval as code.removeMethod applies it — its change record, and under --sources-dir its files rewritten —, every check before the first removal (a retired version, the generated initializeDeclaredBindings among the methods, selectors no longer the protocol's: stale), so that a refused protocol keeps all its methods; a protocol without a method exists only in a browser's session (Tonel stores no empty protocol, ADR-005), so the page keeps and removes those itself and this operation answers notFound for one. code.classes' entries gain superclassPackage, the package the browser lists the superclass under, for the classes pane's hierarchy, whose superclasses from another package it shows greyed; an older page ignores it.
+
 M7's other operations (ADR-021 D; declared by slice M7.0). Every name M7's slices built answered the error tag unavailable until its slice landed (unavailableOperations), so that a page or a test calling one early got unavailable rather than unknownOperation; since slice WS-E8.2 the one left was inspect.elements, the inspector's paged indexed elements, which the owner cut from 0.1 with diag.workers, lifecycle.actors and lifecycle.closeActor (D37, question 6). Slice WS-E9.2 shipped the four (ADR-022 J row 9, below): none is unavailable now.
 
 The 0.1.x cuts and the Workers column (ADR-021 D.3, D.7 as ADR-022 J row 9 ships them, L.5 as amended by the owner's decision D43; slice WS-E9.2). diag.workers answers RuntimeDiagnostics workers (section 31) — { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool, workers, busy, attempts, spinning, sleeping }] }: reference or parallel, the worker threads, those running a process or a speculative attempt now, those of them running an attempt, the idle ones polling for work and asleep, the same per pool —, counts only, never which worker runs what. diag.processes' rows gain workers, the workers active for the process — the one running it, those running its speculative attempts' shells (under its pid) and those running the members of its structured operations at any depth, so that an evaluation running a parallelCollect: over fifteen workers counts fifteen — and workerParts { running, attempts, members }, the three it sums; and under the parallel executor a process another worker runs is listed with its name and steps (the runtime reads the snapshot inside a world stop, each worker publishing the process it runs). lifecycle.actors answers the actors this session holds a handle for, as their holders see them through the actors' logical protocol (actorsDescription): its own evaluator actor (a durable session's), the listener actor that serves it and the sources writer, then the actors its evaluations answered — every ActorControl or ActorReference an evaluation answers is kept (keepIfActor:, at most keptActorsLimit, the oldest dropped), a control's reference taken in the evaluating process, its principal —, each { ref, name, role, state, turn, control, closable, reason }: turn the pid of the turn the actor runs now (RuntimeDiagnostics actors' activeTurn, matched by the reference's identity hash), so that the listener and each evaluator are one row whose turn changes (E9.0's note). lifecycle.closeActor { ref } closes a kept actor through its control (section 15.7: ActorControl >> close; answers { ref, state }, terminated for an idle actor, closing while its active turn settles) when the session's process is the control's principal — the actors a plain session's own evaluations spawned; a durable session's evaluations run in turns of its evaluator, each a fresh process, so an actor one spawned may be closed only by that evaluation or by its own turns (ADR-017 E.2): its evaluator keeps the control, hands the front process the reference (shareActorsThrough:, shareActor:, takeSharedActors) and the row says why it is not closable. Refusals before any effect: refused { reason, text } — OwnershipError for an actor whose control the session does not hold or whose principal it is not, ActorUnavailable for one already closing or terminated, and the session's own three actors —, notFound, badRequest. inspect.elements { ref, from?, limit? } answers one page of the indexed elements of an inspected object (inspectElements:id:): { ref, size, from, limit, elements } through basicSize and basicAt: under the session's authority, each element as a field is described (with its index), at most elementsPageMaximum (256), elementsPageDefault (64) by default; size 0 for a protocol object.
@@ -234,6 +236,24 @@ ToolSession class >> methodListLimitMaximum [
 ToolSession class >> inlinedSelectors [
 	"The selectors the code generator compiles inline, with no send and so no literal naming them, where their receiver or argument is a literal block of the form it takes (mt_compiler's inline_shape, CodeGenerator >> inlineShapeOf:): the conditionals, the loops with to:do:, and a literal block's value, value:, … and valueWithArguments: of a literal Array (a binding block, ADR-004). code.senders names them as such; ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms compiles each inline form and finds no literal of it."
 	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #to:do: #value #value: #value:value: #value:value:value: #value:value:value:value: #valueWithArguments:)
+]
+
+{ #category : #constants }
+ToolSession class >> findClassLimit [
+	"How many classes code.findClass answers without a limit argument (slice WS-E10.1): the Find class dialog's list, the best matches first."
+	^ 50
+]
+
+{ #category : #constants }
+ToolSession class >> findClassLimitMaximum [
+	"The largest limit argument code.findClass accepts: every answer is rendered as JSON by the session's front process."
+	^ 1000
+]
+
+{ #category : #constants }
+ToolSession class >> findClassMatches [
+	"The words code.findClass answers as match for the ranks matchRankOf:pattern:parts: gives, the capitals of either kind alike."
+	^ #('exact' 'prefix' 'capitals' 'capitals' 'substring')
 ]
 
 { #category : #constants }
@@ -738,6 +758,9 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'code.export' ifTrue: [ ^ self export: args id: id ].
 	op = 'code.implementors' ifTrue: [ ^ self implementors: args id: id ].
 	op = 'code.senders' ifTrue: [ ^ self senders: args id: id ].
+	op = 'code.references' ifTrue: [ ^ self classReferences: args id: id ].
+	op = 'code.findClass' ifTrue: [ ^ self findClass: args id: id ].
+	op = 'code.removeProtocol' ifTrue: [ ^ self removeProtocol: args id: id ].
 	op = 'code.classify' ifTrue: [ ^ self classify: args id: id ].
 	op = 'code.defineClass' ifTrue: [ ^ self defineClass: args id: id ].
 	op = 'code.removeClass' ifTrue: [ ^ self removeClass: args id: id ].
@@ -1205,13 +1228,14 @@ ToolSession >> namesLinkedMoreThanOnceAmong: someClasses [
 
 { #category : #'operations - browsing' }
 ToolSession >> classEntry: aClass duplicated: aBoolean [
-	"One class of code.classes: { name, superclass, kind, category } (classSummary:) and, since slice WS-E8.2 (ADR-021 C.5, section 28.6.6), retired — whether its name is no longer bound to it, C.5's rule as written (isRetiredClass:) — and version, its number among the versions of its name (PackageManager versionOf:, asked only when aBoolean says the name is linked more than once); a retired class also answers identityHash, under which code.class, code.protocols and code.source address it, its name finding another class or none."
+	"One class of code.classes: { name, superclass, kind, category } (classSummary:) and, since slice WS-E8.2 (ADR-021 C.5, section 28.6.6), retired — whether its name is no longer bound to it, C.5's rule as written (isRetiredClass:) — and version, its number among the versions of its name (PackageManager versionOf:, asked only when aBoolean says the name is linked more than once); a retired class also answers identityHash, under which code.class, code.protocols and code.source address it, its name finding another class or none. Since slice WS-E10.1 superclassPackage, the package the browser lists the superclass under (packageNameOf:; null without a superclass), so that the classes pane's hierarchy can show a superclass of another package where it places that package's subclasses — an additive key, which an older page ignores."
 	| entry retired |
 	entry := self classSummary: aClass.
 	retired := self isRetiredClass: aClass.
 	entry
 		at: 'retired' put: retired;
-		at: 'version' put: (aBoolean ifTrue: [ self versionOf: aClass ] ifFalse: [ 1 ]).
+		at: 'version' put: (aBoolean ifTrue: [ self versionOf: aClass ] ifFalse: [ 1 ]);
+		at: 'superclassPackage' put: (aClass superclass ifNil: [ nil ] ifNotNil: [ :superclass | self packageNameOf: superclass ]).
 	retired ifTrue: [ entry at: 'identityHash' put: aClass identityHash ].
 	^ entry
 ]
@@ -1544,13 +1568,13 @@ ToolSession >> senders: args id: id [
 { #category : #'operations - references' }
 ToolSession >> references: args id: id operation: aSymbol [
 	"code.implementors (aSymbol #implementors) or code.senders (#senders): the arguments checked — selector a non-empty String, from a positive Integer (1 when absent), limit a positive Integer up to methodListLimitMaximum (methodListLimit when absent) —, PackageManager asked in its turn (refused { reason, properties } when it cannot be: inside a transaction, TransactionEffectError), the answer paged."
-	| selector from limit entries |
+	| selector page from limit entries |
 	selector := self stringArgument: 'selector' of: args.
 	(selector isNil or: [ selector isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.implementors and code.senders need a selector string' ].
-	from := args at: 'from' ifAbsent: [ 1 ].
-	(from isInteger and: [ from >= 1 ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'from must be an Integer of at least 1: the position of the first method answered' ].
-	limit := args at: 'limit' ifAbsent: [ self class methodListLimit ].
-	(limit isInteger and: [ limit between: 1 and: self class methodListLimitMaximum ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class methodListLimitMaximum printString ].
+	page := self pageArgumentsOf: args id: id.
+	page isNil ifTrue: [ ^ self ].
+	from := page at: 1.
+	limit := page at: 2.
 	entries := [ aSymbol == #senders
 			ifTrue: [ PackageManager sendersOf: selector asSymbol ]
 			ifFalse: [ PackageManager implementorsOf: selector asSymbol ] ]
@@ -1618,6 +1642,200 @@ ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
 			ifTrue: [ 'the compiler inlines #' , aSymbol asString , ' where its receiver or argument is a literal block: those uses are no sends and name no literal; the methods listed send it otherwise, or name it as a literal' ]
 			ifFalse: [ 'the compiler inlines #' , aSymbol asString , ' where its receiver or argument is a literal block: these methods run only for the sends it leaves' ] ].
 	^ nil
+]
+
+{ #category : #'operations - references' }
+ToolSession >> pageArgumentsOf: args id: id [
+	"{ from. limit } of a paged method list (code.implementors, code.senders, code.references): from a positive Integer, 1 when absent, limit an Integer from 1 to methodListLimitMaximum, methodListLimit when absent; nil after a badRequest reply for either mistyped."
+	| from limit |
+	from := args at: 'from' ifAbsent: [ 1 ].
+	(from isInteger and: [ from >= 1 ]) ifFalse: [
+		self replyError: id tag: 'badRequest' text: 'from must be an Integer of at least 1: the position of the first method answered'.
+		^ nil ].
+	limit := args at: 'limit' ifAbsent: [ self class methodListLimit ].
+	(limit isInteger and: [ limit between: 1 and: self class methodListLimitMaximum ]) ifFalse: [
+		self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class methodListLimitMaximum printString.
+		^ nil ].
+	^ Array with: from with: limit
+]
+
+{ #category : #'operations - references' }
+ToolSession >> classReferences: args id: id [
+	"code.references { name, from?, limit? } → { name, total, from, limit, methods: [{ class, side, selector, package, protocol }] } (slice WS-E10.1): the browser's Class references — the methods of the classes bound to their names whose literal frame, or the literal frame of one of their blocks (nested ones included), holds the global binding of the class bound to name: Smalltalk bindingAt:, the object a compiled method's frame holds for a global, compared by identity (ADR-021 B.2, C.3). They are found as code.senders finds a selector's Symbol, by a walk of the session's own bracketed by the code-modification epoch (methodsReferring:), sorted by class, side and selector, paged as code.senders pages (pageArgumentsOf:id:) and rendered as its rows (methodRowOf:selector:). The binding is the class's whichever side the browser shows: a class-side method that names the class refers to it, and so does one that names its metaclass (Foo class sends class to the binding's value). A name used as a Symbol — #Foo, Smalltalk at: #Foo — is no reference. notFound for a name no class is bound to (a retired version: its name finds another class or none); badRequest for a missing or empty name or a mistyped from or limit."
+	| name page from limit class entries rows last |
+	name := self stringArgument: 'name' of: args.
+	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.references needs the name of a class' ].
+	page := self pageArgumentsOf: args id: id.
+	page isNil ifTrue: [ ^ self ].
+	from := page at: 1.
+	limit := page at: 2.
+	class := self boundClassNamed: name.
+	class isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class is bound to the name ', name ].
+	entries := self methodsReferring: (Smalltalk bindingAt: class name asSymbol).
+	rows := OrderedCollection new.
+	last := (from + limit - 1) min: entries size.
+	from to: last do: [ :index | rows add: (self methodRowOf: (entries at: index) selector: nil) ].
+	self reply: id result: (Dictionary new
+		at: 'name' put: class name asString;
+		at: 'total' put: entries size;
+		at: 'from' put: from;
+		at: 'limit' put: limit;
+		at: 'methods' put: rows asArray;
+		yourself)
+]
+
+{ #category : #'operations - references' }
+ToolSession >> methodsReferring: aBinding [
+	"The { className. side. selector } triples of the methods of the classes bound to their names whose literal frame, or a block's, holds aBinding (collectMethodsReferring:into:), sorted by name, the instance side first, then by selector (reference:precedes:). The walk is bracketed by the code-modification epoch and repeated when a modification came between, at most three times, so that the answer is one moment's, as PackageManager sendersOf: brackets its own."
+	| var answer |
+	answer := #().
+	1 to: 3 do: [ :attempt |
+		| epoch triples |
+		epoch := RuntimeDiagnostics codeModificationEpoch.
+		triples := OrderedCollection new.
+		self collectMethodsReferring: aBinding into: triples.
+		answer := triples asArray sorted: [ :a :b | self reference: a precedes: b ].
+		epoch = RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ answer ] ].
+	^ answer
+]
+
+{ #category : #'operations - references' }
+ToolSession >> collectMethodsReferring: aBinding into: triples [
+	"Add to triples the { className. side. selector } of every method of a class bound to its name (linkedClasses less the retired versions), either side, whose literal frame or a block's holds aBinding."
+	self linkedClasses do: [ :class |
+		(self isRetiredClass: class) ifFalse: [
+			self methodsOf: class side: #instance referring: aBinding into: triples.
+			self methodsOf: class class side: #class referring: aBinding into: triples ] ]
+]
+
+{ #category : #'operations - references' }
+ToolSession >> methodsOf: aBehavior side: aSide referring: aBinding into: triples [
+	"Add to triples the { className. side. selector } of each of aBehavior's own methods (its method dictionary's snapshot) whose literal frame or a block's holds aBinding."
+	| name |
+	name := aBehavior instanceSide name asSymbol.
+	aBehavior methodDictionary keysAndValuesDo: [ :selector :method |
+		(self literalsOf: method include: aBinding) ifTrue: [ triples add: (Array with: name with: aSide with: selector) ] ]
+]
+
+{ #category : #'operations - references' }
+ToolSession >> literalsOf: aCompiledCode include: anObject [
+	"Whether the literal frame of aCompiledCode — a CompiledMethod or a CompiledBlock —, or of one of its blocks, nested ones included, holds anObject, compared by identity (CompiledMethod >> literals, a fresh copy of the frame: immediates, values, binding objects, the CompiledBlocks, literal Arrays, which are data and not looked into; ADR-021 B.2)."
+	aCompiledCode literals do: [ :each |
+		each == anObject ifTrue: [ ^ true ].
+		(each class == CompiledBlock and: [ self literalsOf: each include: anObject ]) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #'operations - references' }
+ToolSession >> reference: aTriple precedes: anotherTriple [
+	"The order of code.references' methods: by class name, the instance side first, then by selector."
+	| name other |
+	name := (aTriple at: 1) asString.
+	other := (anotherTriple at: 1) asString.
+	name = other ifFalse: [ ^ name < other ].
+	(aTriple at: 2) == (anotherTriple at: 2) ifFalse: [ ^ (aTriple at: 2) == #instance ].
+	^ (aTriple at: 3) asString <= (anotherTriple at: 3) asString
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> findClass: args id: id [
+	"code.findClass { pattern, limit? } → { pattern, total, limit, classes: [{ name, package, match }] } (slice WS-E10.1): the browser's Find class — the classes bound to their names whose name matches the pattern, its spaces trimmed, case-insensitively (matchRankOf:pattern:parts:): match exact, prefix, capitals (each part of the pattern that begins at an uppercase letter begins one of the name's humps, in order, those between skipped — OC, OrdCol and Col find OrderedCollection, as Pharo and VisualWorks find a class) or substring; sorted in that order, a capitals match from the name's first hump before one further on, then by name. total is how many match, classes at most limit of them (findClassLimit when absent; 1 to findClassLimitMaximum), each with the package the browser lists it under (packageNameOf:), where the page selects it. A retired version is never found — a name a new version took, a removed class, a class declared at run time and never bound: its name finds another class or none —, and an empty pattern finds nothing. badRequest for a missing pattern or a mistyped limit."
+	| text limit pattern found sorted rows |
+	text := self stringArgument: 'pattern' of: args.
+	text isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.findClass needs a pattern string' ].
+	limit := args at: 'limit' ifAbsent: [ self class findClassLimit ].
+	(limit isInteger and: [ limit between: 1 and: self class findClassLimitMaximum ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class findClassLimitMaximum printString ].
+	pattern := text trimmed.
+	found := OrderedCollection new.
+	pattern isEmpty ifFalse: [ self collectClassesMatching: pattern into: found ].
+	sorted := found asArray sorted: [ :a :b | (a at: 1) < (b at: 1) or: [ (a at: 1) = (b at: 1) and: [ (a at: 2) <= (b at: 2) ] ] ].
+	rows := OrderedCollection new.
+	1 to: (limit min: sorted size) do: [ :index |
+		| each |
+		each := sorted at: index.
+		rows add: (Dictionary new
+			at: 'name' put: (each at: 2);
+			at: 'package' put: (self packageNameOf: (each at: 3));
+			at: 'match' put: (self class findClassMatches at: (each at: 1));
+			yourself) ].
+	self reply: id result: (Dictionary new
+		at: 'pattern' put: pattern;
+		at: 'total' put: sorted size;
+		at: 'limit' put: limit;
+		at: 'classes' put: rows asArray;
+		yourself)
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> collectClassesMatching: aPattern into: found [
+	"Add to found a { rank. name. class } for every class bound to its name (linkedClasses less the retired versions) whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
+	| lower parts |
+	lower := aPattern asLowercase.
+	parts := self humpsOf: aPattern.
+	self linkedClasses do: [ :class |
+		| rank |
+		rank := self matchRankOf: class name pattern: lower parts: parts.
+		(rank > 0 and: [ (self isRetiredClass: class) not ]) ifTrue: [ found add: (Array with: rank with: class name asString with: class) ] ]
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> matchRankOf: aName pattern: aLowercasePattern parts: someParts [
+	"How the class name aName matches Find class's pattern (code.findClass), case-insensitively: 1 exactly, 2 as a prefix, 3 by its capitals from the name's first hump, 4 by its capitals further on, 5 as a substring, 0 not at all. aLowercasePattern is the pattern lowercased, someParts its humps (humpsOf:): the capitals match when each part begins at one of the name's humps — its first character, or an uppercase letter —, in order, each after the part before, the humps between them skipped (hump:in:): OC, OrdCol and Coll find OrderedCollection, oc does not (it has no capital past its first character, and no hump of the name begins with it)."
+	| first |
+	(self name: aName holds: aLowercasePattern at: 1) ifTrue: [
+		^ aName size = aLowercasePattern size ifTrue: [ 1 ] ifFalse: [ 2 ] ].
+	first := self hump: someParts in: aName.
+	first = 1 ifTrue: [ ^ 3 ].
+	first > 1 ifTrue: [ ^ 4 ].
+	(self name: aName includes: aLowercasePattern) ifTrue: [ ^ 5 ].
+	^ 0
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> humpsOf: aString [
+	"The humps of Find class's pattern, lowercased: the parts that begin at its first character and at each uppercase letter after it — OC's o and c, OrdCol's ord and col."
+	| humps var start |
+	humps := OrderedCollection new.
+	start := 1.
+	2 to: aString size do: [ :index |
+		(aString at: index) isUppercase ifTrue: [
+			humps add: (aString copyFrom: start to: index - 1) asLowercase.
+			start := index ] ].
+	aString isEmpty ifFalse: [ humps add: (aString copyFrom: start to: aString size) asLowercase ].
+	^ humps asArray
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> hump: someParts in: aName [
+	"The index in aName where the first of someParts matched, when each part matches, case-insensitively, at a hump of aName — its first character or an uppercase letter — after the characters the part before matched, the humps between them skipped; 0 when they do not."
+	| var next var first |
+	next := 1.
+	first := 0.
+	someParts do: [ :part |
+		[ next <= aName size and: [ ((next = 1 or: [ (aName at: next) isUppercase ]) and: [ self name: aName holds: part at: next ]) not ] ]
+			whileTrue: [ next := next + 1 ].
+		next > aName size ifTrue: [ ^ 0 ].
+		first = 0 ifTrue: [ first := next ].
+		next := next + part size ].
+	^ first
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> name: aName holds: aLowercaseString at: start [
+	"Whether the characters of aName from start on begin with those of aLowercaseString, case-insensitively."
+	start + aLowercaseString size - 1 > aName size ifTrue: [ ^ false ].
+	1 to: aLowercaseString size do: [ :offset |
+		(aName at: start + offset - 1) asLowercase = (aLowercaseString at: offset) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> name: aName includes: aLowercaseString [
+	"Whether aName holds the characters of aLowercaseString somewhere, case-insensitively."
+	1 to: aName size - aLowercaseString size + 1 do: [ :start |
+		(self name: aName holds: aLowercaseString at: start) ifTrue: [ ^ true ] ].
+	^ false
 ]
 
 { #category : #'operations - browsing' }
@@ -2335,6 +2553,98 @@ ToolSession >> removeMethod: args id: id [
 	result := Dictionary new at: 'epoch' put: outcome epoch; yourself.
 	self writeSourcesOf: selector asSymbol in: behavior categories: categories into: result.
 	self reply: id result: result
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> removeProtocol: args id: id [
+	"code.removeProtocol { class, side, protocol, selectors? } → { protocol, removed, epoch } (slice WS-E10.1): the browser's Remove protocol of a protocol with methods, as VisualWorks and Pharo remove one — every method of the side filed under it (Behavior >> selectorsInProtocol:; as yet unclassified, the methods without a category) removed in selector order, each one PackageManager apply: of a MethodRemoval as code.removeMethod applies it, with its change record (#methodRemoved) and, under manytalk serve --sources-dir, the class's files rewritten after it (writeSourcesOf:in:categories:into:; the reply's written and warnings) —; removed lists the selectors removed and epoch is the last removal's. A protocol is its methods' categories (ADR-005): one without a method exists in no class, only in a browser's session, which keeps and removes such a one itself, and is notFound here. Every check comes before the first removal, so that a protocol the session refuses keeps all its methods: refused { reason, properties } for a retired version (editableBehaviorFor:id:) and for a protocol that holds the class side's generated initializeDeclaredBindings, which the header derives and code.removeMethod refuses to remove (ADR-021 F.1; properties [initializeDeclaredBindings]); stale { selectors } when selectors — the methods the page counted when it asked for the confirmation — are not the protocol's methods now (another tab added or removed one), so that nothing the user was not asked about is removed. A method that went meanwhile (notFound) is passed over. A removal refused once others were applied — another writer came between the checks and the removals, which are a turn of the manager each — stops the walk: refused, its text naming the methods removed and those kept, with removed (reply:protocol:removed:of:refusedAt:text:reason:). badRequest for a missing or mistyped argument; refused inside a transaction, before effect, as code.removeMethod is."
+	| behavior protocol confirmed selectors categories removed var epoch result |
+	behavior := self editableBehaviorFor: args id: id.
+	behavior isNil ifTrue: [ ^ self ].
+	protocol := self stringArgument: 'protocol' of: args.
+	(protocol isNil or: [ protocol isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeProtocol needs a protocol string' ].
+	confirmed := args at: 'selectors' ifAbsent: [ nil ].
+	(confirmed isNil or: [ (confirmed isKindOf: Array) and: [ confirmed allSatisfy: [ :each | each isKindOf: String ] ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'selectors must be an array of strings: the methods of the protocol the page asked about' ].
+	selectors := behavior selectorsInProtocol: protocol.
+	selectors isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: behavior name asString, ' has no method in the protocol ', protocol, ': a protocol without a method lives in a browser session only (Tonel stores no empty protocol, ADR-005)' ].
+	(confirmed notNil and: [ (confirmed collect: [ :each | each asString ]) asArray sorted ~= (selectors collect: [ :each | each asString ]) asArray sorted ])
+		ifTrue: [ ^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'stale';
+			at: 'text' put: 'the protocol ', protocol, ' of ', behavior name asString, ' holds other methods than those confirmed (another change came between): nothing was removed — ask again';
+			at: 'selectors' put: (selectors collect: [ :each | each asString ]) asArray;
+			yourself) ].
+	(behavior isMeta and: [ (selectors includes: #initializeDeclaredBindings) and: [ self isGeneratedMethod: (behavior compiledMethodAt: #initializeDeclaredBindings) ] ])
+		ifTrue: [ ^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'refused';
+			at: 'text' put: 'the protocol ', protocol, ' holds initializeDeclaredBindings, generated from the class header (ADR-021 F.1): it is derived, never removed, so nothing was removed — remove the other methods one by one, or change the class-side declarations of the header';
+			at: 'reason' put: nil;
+			at: 'properties' put: #('initializeDeclaredBindings');
+			yourself) ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
+	removed := OrderedCollection new.
+	epoch := nil.
+	selectors do: [ :selector |
+		| outcome |
+		outcome := [ PackageManager
+				apply: (MethodRemoval behavior: behavior selector: selector)
+				ifRefused: [ :refusal | refusal ] ]
+			on: Error
+			do: [ :e |
+				removed isEmpty ifTrue: [ ^ self replyRefused: id error: e selector: selector ].
+				^ self reply: id protocol: protocol removed: removed of: selectors refusedAt: selector text: (self failureText: e) reason: e class name asString ].
+		outcome isRefusal
+			ifTrue: [
+				outcome tag == #notFound ifFalse: [
+					removed isEmpty ifTrue: [ ^ self reply: id refusal: outcome ].
+					^ self reply: id protocol: protocol removed: removed of: selectors refusedAt: selector text: outcome text reason: (outcome reason ifNil: [ nil ] ifNotNil: [ :each | each asString ]) ] ]
+			ifFalse: [
+				removed add: selector.
+				epoch := outcome epoch ] ].
+	result := Dictionary new
+		at: 'protocol' put: protocol;
+		at: 'removed' put: (removed collect: [ :each | each asString ]) asArray;
+		at: 'epoch' put: (epoch ifNil: [ RuntimeDiagnostics codeModificationEpoch ]);
+		yourself.
+	removed do: [ :selector | self writeSourcesOf: selector in: behavior categories: categories into: result ].
+	(result includesKey: 'written') ifTrue: [ result at: 'written' put: (self withoutRepeats: (result at: 'written')) ].
+	self reply: id result: result
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> reply: id protocol: aProtocol removed: someSelectors of: allSelectors refusedAt: aSelector text: aString reason: aReasonOrNil [
+	"code.removeProtocol's reply when a removal is refused once others were applied (another writer came between the checks and the removals): refused { reason, properties, removed }, its text naming the methods removed and those the protocol keeps. The files of the methods removed are not rewritten here: the next change of the class rewrites them."
+	| done kept |
+	done := (someSelectors collect: [ :each | each asString ]) asArray.
+	kept := ((allSelectors reject: [ :each | someSelectors includes: each ]) collect: [ :each | each asString ]) asArray.
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'refused';
+		at: 'text' put: 'removing ', aSelector asString, ' was refused (', aString, ') after ', done size printString, ' methods of the protocol ', aProtocol, ' were removed (', (self joined: done), '); the protocol keeps ', (self joined: kept);
+		at: 'reason' put: aReasonOrNil;
+		at: 'properties' put: { aSelector asString };
+		at: 'removed' put: done;
+		yourself)
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> joined: someStrings [
+	"The Strings of the Array someStrings joined by commas."
+	| out |
+	out := StringBuilder new.
+	1 to: someStrings size do: [ :index |
+		index > 1 ifTrue: [ out nextPutAll: ', ' ].
+		out nextPutAll: (someStrings at: index) ].
+	^ out contents
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> withoutRepeats: someStrings [
+	"someStrings as an Array, each once, in the order of its first occurrence: the files a protocol's removals rewrote, the class's file once."
+	| seen kept |
+	seen := Set new.
+	kept := OrderedCollection new.
+	someStrings do: [ :each | (seen includes: each) ifFalse: [ seen add: each. kept add: each ] ].
+	^ kept asArray
 ]
 
 { #category : #'operations - editing' }
