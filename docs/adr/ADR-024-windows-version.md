@@ -746,7 +746,7 @@ sends a password.
   reaches port 22 over the local network, or a tunnel or VPN of the administrator's choice. The
   owner revokes the access by deleting the key's line.
 - **The key**: a dedicated pair, made for this machine alone. Its private half lives on the
-  integrator's Mac, `~/.ssh/manytalk-windows` with mode 600 and no passphrase, since no agent may
+  integrator's Mac, `~/.ssh/<key>` with mode 600 and no passphrase, since no agent may
   type one — or, if the administrator wants a passphrase, in the administrator's own `ssh-agent`,
   which the owner unlocks for a visit.
 - **The shell**: OpenSSH's default shell on Windows is `cmd.exe`, where a bare `bash` is WSL's;
@@ -1112,7 +1112,7 @@ The administrator's:
    Alternative: 100 seeds, the rehearsal size every M8 slice used, if the rehearsal shows the 1000
    seeds taking longer than the administrator wants to give the machine.
 4. **Access to the machine** (D.3). Default: SSH with a dedicated key pair the integrator generates
-   on the Mac for this machine alone — its private half in `~/.ssh/manytalk-windows`, mode 600,
+   on the Mac for this machine alone — its private half in `~/.ssh/<key>`, mode 600,
    without a passphrase, since no agent may type one —, the public half installed by the
    administrator in a standard account's `authorized_keys`; the server taking keys only for that
    account (a `Match User` block with `PasswordAuthentication no`); Git Bash started by its full

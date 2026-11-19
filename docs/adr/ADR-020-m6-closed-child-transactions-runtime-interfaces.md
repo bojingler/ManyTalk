@@ -2536,7 +2536,7 @@ the reference seeds 1..300, as on the base. `NativeKind` is 48 bytes (a compile-
 (406 classes, 3898 methods, 409 globals, 226 primitives used and 224 implemented, against 405,
 3895, 408, 225 and 223), layout version 7. `mt-heap`'s property tests and ADR-019's attempt tests
 are unchanged and pass. Costs, on a quiet machine (user plus system below 5 %), the release builds
-of 8e70676 and of the slice alternating: the `Plain` loop of M5.0 (`plans/m5/bench`, five runs each)
+of 8e70676 and of the slice alternating: the `Plain` loop of M5.0 (a local bench, five runs each)
 has medians of 3244 ms and 3246 ms. `tx_costs`' retry rows are unchanged in the rollback (a mean of
 4.39 µs over the eight rows for both); the re-entry measured 0.04–0.06 µs (5 %) slower in one bench
 binary and 1 % faster once the bench's own driver code changed (timing the backoff and the entry

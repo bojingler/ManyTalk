@@ -1606,7 +1606,7 @@ The administrator's session rules apply to every slice (the local `CLAUDE.md`): 
 waits — a long command runs in the foreground under a time limit or in the background until its
 completion is notified —, and a machine is quiet for a measurement when total CPU usage (user plus
 system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average; the
-administrator's server on port 8790 is never touched; a throw-away server uses another port and is
+administrator's own server is never touched; a throw-away server uses another port and is
 stopped by its exact pid.
 
 ### L. The hand-over inventory
@@ -2022,7 +2022,7 @@ and under `MANYTALK_GC_STRESS=7` (debug and release). The interleaving packages 
 seeds 1..100 under both executors: 152 of 152, identical per test against the base.
 
 **Costs** (a quiet machine, user plus system below 5 %; release builds of 3c0e598 and of the
-slice alternating, 5 runs each). The `Plain` loop of `plans/m5/bench` has medians of 3161, 3199
+slice alternating, 5 runs each). The `Plain` loop of the local M5.0 bench has medians of 3161, 3199
 and 3200 ms for the base against 3224, 3206 and 3212 ms for the slice over three passes (+2.0,
 +0.2 and +0.4 %; the third pass with both binaries built at 64-byte function alignment): within
 noise. `tx_costs`' own `plain` section — a loop with `\\`, `size` and `>` beside the sends
@@ -2783,9 +2783,9 @@ there.
 
 ## Implementation notes of slice B6.1 (the in-image compiler's front end, 2026-10-24)
 
-Slice WS-B6.1 (K "WS-B6"; B.1, B.6; the brief `plans/m7/ws-b6.1-brief.md`) on main 86f2c41, with
-main 270a85f (slice C8.0) and then main 66cce20 (slice D7.1) merged before the final verification.
-What landed, in `corpus/Kernel-Compiler` (44 classes, 542 methods) and
+Slice WS-B6.1 (K "WS-B6"; B.1, B.6; the slice's brief (kept outside the repository)) on main
+86f2c41, with main 270a85f (slice C8.0) and then main 66cce20 (slice D7.1) merged before the final
+verification. What landed, in `corpus/Kernel-Compiler` (44 classes, 542 methods) and
 `corpus/Kernel-Compiler-Tests` (6 classes, 101 methods, 74 tests):
 
 - **`Scanner`** (`mt_syntax::lexer`): the token classes `#identifier #keyword #binary #integer
@@ -3335,7 +3335,7 @@ a defect (the same on every base this slice met; recorded for whoever tunes the 
 they changed `Web-Server`'s frame decoder, `Web-Tools`, `web/` and `manytalk serve`'s `--open`,
 nothing the loop runs, and the machine was busy with other slices' runs — 96 % CPU — when this
 record was written; a quiet machine — CPU below 5 % at the start of every pass, the reading after
-the last pass 7.7 % user, the run's own tail —; `plans/m5/bench/run.sh`, the base 270a85f's release
+the last pass 7.7 % user, the run's own tail —; a local bench script, the base 270a85f's release
 binary over its own image against the slice's release binary over its image, alternating, 5 runs
 each, medians): the `Plain` loop measured 3268 and 3270 ms for the base against 3248 and 3251 ms for
 the slice over two passes with the slice's image of the pre-merge corpus (−0.6 %), and 3284 and 3305
@@ -3346,10 +3346,10 @@ declared facility's binding is a sealed constant read like any other constant.
 
 ## Implementation notes of slice B6.2 (the in-image compiler's back end, 2026-10-24)
 
-Slice WS-B6.2 (K "WS-B6"; B.1, B.2, B.4, B.5 in part; the brief `plans/m7/ws-b6.2-brief.md`) on
-main 6b60462, with main 6ab4dfa (slice E8.1 on top of the frame decoder's fix 4293e1b) and then
-main 2f262c8 (slice B7.1: the class-side forms' compiler half and the package records) merged before
-the final verification. What landed, and where:
+Slice WS-B6.2 (K "WS-B6"; B.1, B.2, B.4, B.5 in part; the slice's brief (kept outside the
+repository)) on main 6b60462, with main 6ab4dfa (slice E8.1 on top of the frame decoder's fix
+4293e1b) and then main 2f262c8 (slice B7.1: the class-side forms' compiler half and the package
+records) merged before the final verification. What landed, and where:
 
 - **`corpus/Kernel-Compiler`** (48 classes, 858 methods; B6.1 left 44 and 542): **`ScopeAnalyser`**
   (`mt_compiler::scope` with `mt_boot::live::class_context`: the instance variables of the chain
@@ -3921,9 +3921,9 @@ marked pair stands as this slice's check, not as a baseline row (P1.3's).
 
 ## Implementation notes of slice B6.3 (the whole-corpus fixpoint, the forms in the image, the browser's save in the image, 2026-10-24)
 
-Slice WS-B6.3 (K "WS-B6", round 2; B.1, B.4, B.5, F.1; the brief `plans/m7/ws-b6.3-brief.md`) on
-main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices), merged with main
-4ff745d (slice C8.1) before the final verification. What landed:
+Slice WS-B6.3 (K "WS-B6", round 2; B.1, B.4, B.5, F.1; the slice's brief (kept outside the
+repository)) on main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices), merged
+with main 4ff745d (slice C8.1) before the final verification. What landed:
 
 - **The forms' desugaring in the image (F.1, mirroring B7.1).** A new immutable-read primitive,
   **`classSideDeclarations`** (`Class >> classSideDeclarations`; `objects.rs`, one row of B6's):
@@ -4771,9 +4771,9 @@ at once on `--port 0` with DevTools ports 9347 and 9348), each stopped by its pi
 
 ## Implementation notes of slice D7.2 (WS-D7, round 2, 2026-10-27)
 
-Slice WS-D7.2 (K "WS-D7", D7.2; J.1, G.5 as amended, E.1, E.3, E.6, I, A.2; the brief
-`plans/m7/ws-d7.2-brief.md`) on main 1919179 (round 1 merged, `shared_cells`' clock race fixed),
-with main 2fbb428 (slice WS-E8.3, the inspector and `--inspect`) merged before its final
+Slice WS-D7.2 (K "WS-D7", D7.2; J.1, G.5 as amended, E.1, E.3, E.6, I, A.2; the slice's
+brief (kept outside the repository)) on main 1919179 (round 1 merged, `shared_cells`' clock race
+fixed), with main 2fbb428 (slice WS-E8.3, the inspector and `--inspect`) merged before its final
 verification. The release gate is complete: every step runs its command, none is a stub, and a
 step that cannot pass yet fails for a named reason. What landed, and where:
 
@@ -5315,8 +5315,8 @@ B6.3's `--fixpoint`.
 ## Implementation notes of slice C8.2 (class definition, the classifier, new versions, `lint`'s comment checks, 2026-10-27)
 
 Slice WS-C8.2 (K "WS-C8", round 2; C.2–C.6, C.8, F.3, F.5, F.6; spec §28.3, §28.6.1–28.6.6, §1.10,
-§19.11.12; ADR-014 §3, §5; the brief `plans/m7/ws-c8.2-brief.md`) on main 1919179 (round 1 merged).
-What landed, and where:
+§19.11.12; ADR-014 §3, §5; the slice's brief (kept outside the repository)) on main 1919179 (round 1
+merged). What landed, and where:
 
 - **`PackageManager`** (`corpus/System/PackageManager.class.st`) applies the three class changes
   WS-C8.1 declared. *A `ClassSave`* (`applyClassSave:`): the header read by `ClassDefinitionReader`
@@ -8020,23 +8020,23 @@ runs.
 Slice WS-P1.5 (K "WS-P1", round 3; E.1, E.2, E.6, G.5, J.1) on main 36770fa, the release tree as
 GitHub's main has it, which did not move: the administrator's request before the tag `v0.1.0` — a
 clean installation of ManyTalk from GitHub on a second machine, the full test suite and the
-measuring there. The machine is studio1, an Apple M3 Ultra (32 cores: 24 performance, 8 efficiency;
-512 GB; macOS 27.0, build 26A428), a CPU configuration other than the release machine's M4 Max,
-reached with `ssh studio1`: on it the README's Quickstart from a fresh clone, the release gate at
-1000 seeds with every step, and every category of E.1 measured; from this machine's Chrome the
-browser legs against servers on studio1 through an SSH tunnel. It measures and checks; it decides
-nothing and changes no code: `crates/mt-conformance/benches/RESULTS.md` gains the section "ManyTalk
-0.1 on a second machine: §34.4's categories on an Apple M3 Ultra (studio1, 36770fa)", whose heading
-does not name the baseline, so the release gate's step 5 (`tools/baseline_check.py`) keeps reading
-the release machine's section; `docs/conformance.md` gains "On a second machine" after the release
-gate's rehearsals and `docs/architecture.md` (§8) a sentence naming the section; the CHANGELOG's
-0.1.0 section, the roadmap and the README record the slice.
+measuring there. The machine is the second Mac, an Apple M3 Ultra (32 cores: 24 performance, 8
+efficiency; 512 GB; macOS 27.0, build 26A428), a CPU configuration other than the release machine's
+M4 Max, reached with `ssh <the second Mac>`: on it the README's Quickstart from a fresh clone, the
+release gate at 1000 seeds with every step, and every category of E.1 measured; from this machine's
+Chrome the browser legs against servers on the second Mac through an SSH tunnel. It measures and
+checks; it decides nothing and changes no code: `crates/mt-conformance/benches/RESULTS.md` gains the
+section "ManyTalk 0.1 on a second machine: §34.4's categories on an Apple M3 Ultra (the second Mac,
+36770fa)", whose heading does not name the baseline, so the release gate's step 5
+(`tools/baseline_check.py`) keeps reading the release machine's section; `docs/conformance.md` gains
+"On a second machine" after the release gate's rehearsals and `docs/architecture.md` (§8) a sentence
+naming the section; the CHANGELOG's 0.1.0 section, the roadmap and the README record the slice.
 
-**The clean installation** (13:17–13:22). Studio1 had never built ManyTalk: its
-`~/dev/ManyTalk-release` was empty, and nothing outside it was written (departure 1). GitHub
+**The clean installation** (13:17–13:22). The second Mac had never built ManyTalk: its
+`<work dir>` was empty, and nothing outside it was written (departure 1). GitHub
 answered a non-interactive ssh session (`GIT_SSH_COMMAND="ssh -o BatchMode=yes" git ls-remote`:
-main at 36770fa), and `git clone git@github.com:bojingler/ManyTalk.git
-~/dev/ManyTalk-release/ManyTalk` took 3.4 s (623 commits, 14 MB of history); `git log --oneline -1`
+main at 36770fa), and `git clone <repository URL> <work dir>/ManyTalk` took 3.4 s (623 commits,
+14 MB of history); `git log --oneline -1`
 named 36770fa. The README's Quickstart block then ran line by line as written — each line read from
 the clone's README by the parser the gate's step 6 uses and run through `bash` in the clone —, with
 the toolchain the clone's `rust-toolchain.toml` chose through rustup's proxies, rustc 1.99.1
@@ -8060,22 +8060,22 @@ for byte: of its 5 618 640 bytes 47 differ from P1.4's build of 9b2c121 — the 
 `LC_UUID` and 31 in the ad-hoc signature's hash of the page that holds it —, the SDK (27.0) and the
 linker (ld-27037.1) the same on both machines.
 
-**The release gate on studio1** (13:25:35–15:20:46): `scripts/release-gate.sh --seeds 1000
---with-benches` in the clone, started with `nohup`, its log on studio1's disk, studio1's own Chrome
-on DevTools port 9341 and `MT_MEASURING_LOCK` studio1's own (`~/dev/ManyTalk-release/MEASURING`).
-It **failed one step**: step 5's rerun of the regression rows read D38's row at **4.50×** on 15
-workers, under its 5×, on a quiet machine (the bench's own readings 0.6 % before and 0.5 % after);
-every other step passed. Beside it the integrator's second run on the release machine the same
-afternoon (main's checkout, the same tree), which passed every step:
+**The release gate on the second Mac** (13:25:35–15:20:46): `scripts/release-gate.sh --seeds 1000
+--with-benches` in the clone, started with `nohup`, its log on the second Mac's disk, the second
+Mac's own Chrome on DevTools port 9341 and `MT_MEASURING_LOCK` the second Mac's own
+(`<work dir>/MEASURING`). It **failed one step**: step 5's rerun of the regression rows read D38's
+row at **4.50×** on 15 workers, under its 5×, on a quiet machine (the bench's own readings 0.6 %
+before and 0.5 % after); every other step passed. Beside it the integrator's second run on the
+release machine the same afternoon (main's checkout, the same tree), which passed every step:
 
-| step | studio1: verdict, wall time, peak | the numbers on studio1 | the release machine |
+| step | the second Mac: verdict, wall time, peak | the numbers on the second Mac | the release machine |
 |---|---|---|---|
 | 0 | passed: 0, 7 and 1 s (36, 662 and 134 MB) | the Quickstart's release build up to date, the fault-injection build, the gate's image | passed |
 | 1 | passed, 5 651 s, 75 294 MB | the reference run, 1606 tests (1562 passed, 44 skipped) in 33 s; the fault-injection rows, 27 tests; the Rust rows in 64 s; the soak, 931 tests over parallel seeds 1..1000 on 31 workers — 887 passed, 44 skipped — in 3 826 s; the fault-injection build's soak, 234 tests in 303 s; the Rust rows over 1000 seeds in 926 s; the exit tests in 37 s (75.3 GB at their peak); the model check at its full bound in 414 s (15.5 GB); the interleaving rows, 152 tests over reference seeds 1..300 in 48 s; the plans; stage gate 5 all 236 rows, stage gate 6 all 286, every test over 1000 seeds | passed, 4 925 s, 66 516 MB |
 | 2 | passed, 26 s, 321 MB | `fixpoint: 6322 methods, 7093 blocks, 0 differences` on 31 workers | passed, 25 s |
 | 3 | passed, 0 s each | 10 tests under each executor; `spec_matrix: 307 requirements consistent with the specification` | passed |
-| 4 | passed, 48 s, 285 MB | 7 of 7 legs with studio1's Chrome 156.0.8078.74, seven throw-away servers, each stopped by its `stop` line with exit status 0 | passed, 43 s |
-| 5 | **FAILED**, 293 s, 264 MB | the section (9b2c121) and its recorded checks pass (10.26×, 8.81×, 5.72×); the bench's rerun on studio1 (`family_costs --runs 3 --only scaling` under studio1's lock, its section quiet): **11.10×** and **11.35×**, the ratified rows, and **4.50×, under 5×**, D38's | passed, 342 s: 9.68×, 8.64×, 5.41× (a run the bench marked, 6.8 % and 8.5 %) |
+| 4 | passed, 48 s, 285 MB | 7 of 7 legs with the second Mac's Chrome 156.0.8078.74, seven throw-away servers, each stopped by its `stop` line with exit status 0 | passed, 43 s |
+| 5 | **FAILED**, 293 s, 264 MB | the section (9b2c121) and its recorded checks pass (10.26×, 8.81×, 5.72×); the bench's rerun on the second Mac (`family_costs --runs 3 --only scaling` under the second Mac's lock, its section quiet): **11.10×** and **11.35×**, the ratified rows, and **4.50×, under 5×**, D38's | passed, 342 s: 9.68×, 8.64×, 5.41× (a run the bench marked, 6.8 % and 8.5 %) |
 | 6 | passed, 80 s, 662 MB | the 9 lines on a fresh clone, the build offline in 7.4 s, the suite in 34.4 and 35.2 s | passed, 73 s |
 | 7 | passed, 802 s, 75 261 MB | every gate; the administrator's `docs/history.md` the one allowed link failure | passed, 893 s |
 | 8 | passed, 0 s | `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`; `## [0.1.0]` | passed |
@@ -8084,87 +8084,88 @@ afternoon (main's checkout, the same tree), which passed every step:
 The two archives differ as the files' modification times and the binary's UUID do. The gate's matrix
 write left the clone as it was (every row passing already), and no log of the run holds a session
 token. The soak's 3.83 s a seed on 31 workers is about twice the release machine's per seed on 15:
-the measuring (below) times the soak's first 100 seeds on studio1 on both worker counts.
+the measuring (below) times the soak's first 100 seeds on the second Mac on both worker counts.
 
-**The browser legs from this machine** (15:21:31–15:22:19; studio1 quiet at 0.5 %, this machine's
-measuring lock absent): `tools/browser_legs.py` once per leg (departure 4), its `--manytalk` a
-scratch wrapper, `remote_manytalk.py`, which takes the server's `serve --image <studio1's gate
-image> --port 0`, picks a port P of 8797–8799 free on both ends (a bind test here, one on studio1)
-and execs `ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -L P:127.0.0.1:P studio1 'cd
-~/dev/ManyTalk-release/ManyTalk && exec ./target/release/manytalk serve --image … --port P'`. Its
-standard input and output are ssh's: the server's `serving http://127.0.0.1:P/?token=…` line reaches
-`browser_legs.py` unchanged — the URL names the tunnel's local end, which this machine's Chrome
-(156.0.8078.48, DevTools port 9348) opens —, and the `stop` line reaches the server, whose exit
-status ssh passes back. **All seven legs passed** (`''`, `--two-tabs`, `--actor-cycle`, `--regions`,
-`--attempts`, `--edit`, `--inspect`), every server stopped by its `stop` line with exit status 0,
-48.4 s in all; afterwards no server of the slice ran on studio1 and no tunnel here, and no log or
-summary held a token. Nothing failed and no limit came near: `browser_check.py`'s own time per leg
-through the tunnel read 5, 8, 2, 14, 4, 8 and 3 s, against 5, 8, 2, 15, 5, 9 and 4 s for studio1's
-Chrome on loopback in the gate's step 4 — the legs wait on the page's own timers far more than on
-round trips. What the tunnel adds is the network's round trip: a scratch client of the protocol
-(`ws_latency.py`, with `quickstart_check.py`'s WebSocket client) timed 300 round trips each of
-`eval.evaluate` (`3 + 4`) and `code.source` (`Integer >> +`), alternating, against a throw-away
-server on studio1 started each way, twice each: through the tunnel 3.65 and 3.68 ms (medians; the
-90th percentiles 3.82 and 4.20 ms) and 4.96 and 4.99 ms; on studio1's loopback 1.57 and 1.56 ms and
-2.21 and 2.19 ms. The serving line arrived after 0.33 s through the tunnel, the ssh connection's
-setup, and after 0.01 s on loopback; a ping to studio1 reads 1.6 to 6.0 ms, 2.6 on average, so the
+**The browser legs from this machine** (15:21:31–15:22:19; the second Mac quiet at 0.5 %, this
+machine's measuring lock absent): `tools/browser_legs.py` once per leg (departure 4), its
+`--manytalk` a scratch wrapper, `remote_manytalk.py`, which takes the server's `serve
+--image <the second Mac's gate image> --port 0`, picks a port P of 8797–8799 free on both ends (a
+bind test here, one on the second Mac) and execs `ssh -o BatchMode=yes -o ExitOnForwardFailure=yes
+-L P:127.0.0.1:P <the second Mac> 'cd <work dir>/ManyTalk && exec ./target/release/manytalk serve
+--image … --port P'`. Its standard input and output are ssh's: the server's `serving
+http://127.0.0.1:P/?token=…` line reaches `browser_legs.py` unchanged — the URL names the tunnel's
+local end, which this machine's Chrome (156.0.8078.48, DevTools port 9348) opens —, and the `stop`
+line reaches the server, whose exit status ssh passes back. **All seven legs passed** (`''`,
+`--two-tabs`, `--actor-cycle`, `--regions`, `--attempts`, `--edit`, `--inspect`), every server
+stopped by its `stop` line with exit status 0, 48.4 s in all; afterwards no server of the slice ran
+on the second Mac and no tunnel here, and no log or summary held a token. Nothing failed and no
+limit came near: `browser_check.py`'s own time per leg through the tunnel read 5, 8, 2, 14, 4, 8 and
+3 s, against 5, 8, 2, 15, 5, 9 and 4 s for the second Mac's Chrome on loopback in the gate's step 4
+— the legs wait on the page's own timers far more than on round trips. What the tunnel adds is the
+network's round trip: a scratch client of the protocol (`ws_latency.py`, with
+`quickstart_check.py`'s WebSocket client) timed 300 round trips each of `eval.evaluate` (`3 + 4`)
+and `code.source` (`Integer >> +`), alternating, against a throw-away server on the second Mac
+started each way, twice each: through the tunnel 3.65 and 3.68 ms (medians; the 90th percentiles
+3.82 and 4.20 ms) and 4.96 and 4.99 ms; on the second Mac's loopback 1.57 and 1.56 ms and 2.21 and
+2.19 ms. The serving line arrived after 0.33 s through the tunnel, the ssh connection's setup, and
+after 0.01 s on loopback; a ping to the second Mac reads 1.6 to 6.0 ms, 2.6 on average, so the
 tunnel's 2.1 to 2.8 ms are the network's. SECURITY.md's remote configuration — the server on
 loopback, remote access through a tunnel — works as written, the session token travelling inside the
 tunnel and never shown.
 
-**The measuring** (15:23–17:03, after the gate, every reading on studio1 between 0.4 and 3.0 %):
-every category of E.1 by the six benches as the release candidate's section ran them, in four holds
-of studio1's own measuring lock (P1.3's `hold2.sh`: the lock taken first, every command from a
-quiet reading of its own, ten minutes between holds) with E.4 (a)'s counts before them, the release
-tree beside P1.3's comparison builds where a row compares (main 32e8193, b2dc524 and e4b4bfb, built
-on studio1, departure 5), the scaling rows and the checks on 15 workers and on studio1's own sizes,
-23 and 31 workers, where a bench takes a worker count (departure 6). No section was marked. The
-numbers are RESULTS.md's new section: every single-threaded loop 10 to 21 % slower than on the
-release machine (one core of the M3 Ultra against one of the M4 Max), what is parallel scaling
-further (G.5's 10 µs bodies outside a transaction 11.18× on 15 workers, 17.05× on 31; 100 µs bodies
-inside one transaction 11.58× on 15), and **D38's row under its check: 4.27 to 4.78× on 15
-workers** in the gate's rerun, `scaling`, two sessions of medians of 5 and three environment sizes,
-4.17 to 4.55× on 23 and 31 — b2dc524, D38's own runtime, 4.87 to 5.16× beside it. On studio1 the
-row's operation reaches its bound by 8 workers, about 2.5 µs a member, which more workers do not
-shorten, while a member's own costs on one worker are 10 % over the release machine's: the bound is
-the family's serial establishment, a hand-off between workers that the M3 Ultra's four clusters on
-two dies lengthen (its commit clock's contended line 19 % slower at 15 workers); macOS offers no
-pinning to take the attribution further. E.4's rules read on studio1 as decided — D.8's tick stays,
-the barrier's placement stays (collisions at most 0.000 83 % of the probes, and the reference
-executor's suite counts the release machine's slow paths exactly), the ASCII kind holds (−6.0 %),
-F.4 adopts nothing —, and A11.5's batch keeps allocating callbacks at 91.0 % of compute-only
-callbacks' speed-up on 15 workers (73.5 % on 31). The tag budget's horizon on studio1: allocating
-callbacks 1.5 hours on 15 workers, about 1.1 on its own sizes; the soak 8 432 tags a seed, the
-release tree's count, in 2.38 s a seed, 337 hours.
+**The measuring** (15:23–17:03, after the gate, every reading on the second Mac between 0.4 and 3.0
+%): every category of E.1 by the six benches as the release candidate's section ran them, in four
+holds of the second Mac's own measuring lock (P1.3's `hold2.sh`: the lock taken first, every command
+from a quiet reading of its own, ten minutes between holds) with E.4 (a)'s counts before them, the
+release tree beside P1.3's comparison builds where a row compares (main 32e8193, b2dc524 and
+e4b4bfb, built on the second Mac, departure 5), the scaling rows and the checks on 15 workers and on
+the second Mac's own sizes, 23 and 31 workers, where a bench takes a worker count (departure 6). No
+section was marked. The numbers are RESULTS.md's new section: every single-threaded loop 10 to 21 %
+slower than on the release machine (one core of the M3 Ultra against one of the M4 Max), what is
+parallel scaling further (G.5's 10 µs bodies outside a transaction 11.18× on 15 workers, 17.05× on
+31; 100 µs bodies inside one transaction 11.58× on 15), and **D38's row under its check: 4.27 to
+4.78× on 15 workers** in the gate's rerun, `scaling`, two sessions of medians of 5 and three
+environment sizes, 4.17 to 4.55× on 23 and 31 — b2dc524, D38's own runtime, 4.87 to 5.16× beside it.
+On the second Mac the row's operation reaches its bound by 8 workers, about 2.5 µs a member, which
+more workers do not shorten, while a member's own costs on one worker are 10 % over the release
+machine's: the bound is the family's serial establishment, a hand-off between workers that the M3
+Ultra's four clusters on two dies lengthen (its commit clock's contended line 19 % slower at 15
+workers); macOS offers no pinning to take the attribution further. E.4's rules read on the second
+Mac as decided — D.8's tick stays, the barrier's placement stays (collisions at most 0.000 83 % of
+the probes, and the reference executor's suite counts the release machine's slow paths exactly), the
+ASCII kind holds (−6.0 %), F.4 adopts nothing —, and A11.5's batch keeps allocating callbacks at
+91.0 % of compute-only callbacks' speed-up on 15 workers (73.5 % on 31). The tag budget's horizon on
+the second Mac: allocating callbacks 1.5 hours on 15 workers, about 1.1 on its own sizes; the soak 8
+432 tags a seed, the release tree's count, in 2.38 s a seed, 337 hours.
 
 **Departures**, decided conservatively:
 
-1. **Nothing written on studio1 outside `~/dev/ManyTalk-release`**: cargo's caches (`CARGO_HOME`)
+1. **Nothing written on the second Mac outside `<work dir>`**: cargo's caches (`CARGO_HOME`)
    and every temporary file (`TMPDIR`) were directories inside it, so the administrator's `~/.cargo`
    registry was neither read nor updated; the gate's step 6 took that `CARGO_HOME` for the
    developer's, read only and offline, and put its scratch clone, and step 4 its Chrome profiles,
    in that `TMPDIR`. The Quickstart's lines ran as written (the variables are their environment);
    a fresh `CARGO_HOME` is G.5's alternative, under which cargo reads the crates.io index once.
 2. **PATH named rustup's proxies first, then the administrator's Python 3.15**: a non-interactive
-   ssh session on studio1 finds Xcode's Python 3.9.6 first (`/usr/bin/python3`), and a login shell
-   finds Homebrew's cargo 1.99.1 first, which does not read `rust-toolchain.toml`. The README asks
-   for the toolchain `rust-toolchain.toml` names, which rustup's proxies choose (the release's
+   ssh session on the second Mac finds Xcode's Python 3.9.6 first (`/usr/bin/python3`), and a login
+   shell finds Homebrew's cargo 1.99.1 first, which does not read `rust-toolchain.toml`. The README
+   asks for the toolchain `rust-toolchain.toml` names, which rustup's proxies choose (the release's
    compiler), and Python 3; the session's PATH was `~/.cargo/bin`, the framework's Python 3.15.2,
    then the system's directories.
-3. **A pre-check of studio1's Chrome** before the gate: one default leg (`tools/browser_legs.py`,
-   studio1's Chrome on port 9341) against a throw-away server over the Quickstart's image, to know
-   that headless Chrome runs from an ssh session — it did, in 5 s — before step 4's limits could
-   spend an hour and a half.
+3. **A pre-check of the second Mac's Chrome** before the gate: one default leg
+   (`tools/browser_legs.py`, the second Mac's Chrome on port 9341) against a throw-away server over
+   the Quickstart's image, to know that headless Chrome runs from an ssh session — it did, in 5 s —
+   before step 4's limits could spend an hour and a half.
 4. **The remote legs one `browser_legs.py` run per leg**, so that this machine's measuring lock was
-   looked at before each leg (it was never held then), and after the gate, on a quiet studio1, so
+   looked at before each leg (it was never held then), and after the gate, on a quiet second Mac, so
    that their times compare with the gate's own legs; a scratch client of the protocol timed the
    tunnel's round trips besides, to say what the tunnel adds.
-5. **P1.3's comparison builds rebuilt on studio1** — main 32e8193, b2dc524 and e4b4bfb, each a
-   release build of a `git archive` of the clone in a target directory of its own, over the image it
-   built from its own corpus —, so that the rows the candidate's section compares compare on studio1
-   too; the 15-worker checks ran the three builds alternating, the 23- and 31-worker checks the
-   release tree alone.
-6. **Studio1's own sizes where a bench takes a worker count** — `family_costs`' `scaling` and
+5. **P1.3's comparison builds rebuilt on the second Mac** — main 32e8193, b2dc524 and e4b4bfb, each
+   a release build of a `git archive` of the clone in a target directory of its own, over the image
+   it built from its own corpus —, so that the rows the candidate's section compares compare on the
+   second Mac too; the 15-worker checks ran the three builds alternating, the 23- and 31-worker
+   checks the release tree alone.
+6. **The second Mac's own sizes where a bench takes a worker count** — `family_costs`' `scaling` and
    `conflict`, `sched_costs`' futures demo and `subdivisions`, `gc_costs`' `rate`, the checks' doit
    — and the horizon on 23 and 31 workers from `subdivisions`' allocating rows, the same program;
    the benches with counts of their own (`commit_clock`'s 1 to 15, `tm_costs`' 1 to 16 threads, the
@@ -8175,9 +8176,9 @@ release tree's count, in 2.38 s a seed, 337 hours.
    believed — here the row the gate failed) and the three checks in a second session, as the
    candidate's section measured D38's row in two.
 8. **E.4 (a)'s counts on 31 and on 15 workers**: the suite's parallel run and the soak's 20 seeds at
-   studio1's default, 31 workers, and at the release machine's 15, G.5's program on 15, 31 and one
-   worker and inside a transaction on 15 and 31, before Hold 1 without the lock (counts do not
-   depend on the machine's load).
+   the second Mac's default, 31 workers, and at the release machine's 15, G.5's program on 15, 31
+   and one worker and inside a transaction on 15 and 31, before Hold 1 without the lock (counts do
+   not depend on the machine's load).
 9. **The documents beyond the brief's list**: `docs/architecture.md` (§8) names the new section in a
    sentence, since its paragraph says which section the gate reads, and RESULTS.md's opening
    paragraph names the re-check and the second machine; its "Commands" and "Threats to validity"
@@ -8185,16 +8186,16 @@ release tree's count, in 2.38 s a seed, 337 hours.
 
 **For the integrator:**
 
-- **The release gate fails on studio1 at step 5 alone**, by D38's row: 4.50× in the gate's rerun,
-  4.27 to 4.78× in every measurement on 15 workers. D38's check (E.3) is the release machine's
-  measured value less a margin; the same binary reads the row lower on an M3 Ultra, where the
-  ratified checks hold with wider margins (10.49 to 11.18× and 10.95 to 11.64×). Whether the check
-  is the release machine's alone, as E.6's baseline is, or a check of every machine, is the
+- **The release gate fails on the second Mac at step 5 alone**, by D38's row: 4.50× in the gate's
+  rerun, 4.27 to 4.78× in every measurement on 15 workers. D38's check (E.3) is the release
+  machine's measured value less a margin; the same binary reads the row lower on an M3 Ultra, where
+  the ratified checks hold with wider margins (10.49 to 11.18× and 10.95 to 11.64×). Whether the
+  check is the release machine's alone, as E.6's baseline is, or a check of every machine, is the
   administrator's question; nothing in the tree changed. On the release machine the gate passed the
   same afternoon (the integrator's second run).
 - The baseline stays the release machine's: the new section's heading does not contain `§34.4
   baseline`, and `tools/baseline_check.py` reads P1.4's section and passes on this branch.
-- Studio1's `~/dev/ManyTalk-release` keeps the clone (its gate's output in `build/release-gate`),
+- The second Mac's `<work dir>` keeps the clone (its gate's output in `build/release-gate`),
   the slice's builds, scripts and logs (`p15`, 0.5 GB), the slice's `cargo-home` and `tmp` (the
   check's test leftovers): the administrator's to keep or remove. Nothing outside it was written,
   nothing runs there and no lock file is left.
@@ -8207,28 +8208,28 @@ categories, the three checks); `tools/docs_check.py` (104 links in 77 files, the
 `docs/history.md` the one allowed failure, no line beginning with `>>`), `tools/spec_matrix.py
 --check` (307 requirements), `web/embed.py --check` and the tools' 249 tests (`python3 -B -m
 unittest discover -s tools/tests`) pass. `scripts/check.sh` was not run here — documents only,
-nothing built in the worktree —; it passed on studio1 over 36770fa as the gate's step 7 (802 s).
-The suite on studio1: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor (the
-Quickstart's lines 7 and 8, the gate's reference run, the measuring build's three runs); the soak's
-selection, 931 tests, 887 passing and 44 skipped, over parallel seeds 1..1000 on 31 workers in the
-gate and over 1..100 on 31 and on 15 workers in Hold 3.
+nothing built in the worktree —; it passed on the second Mac over 36770fa as the gate's step 7 (802
+s). The suite on the second Mac: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor
+(the Quickstart's lines 7 and 8, the gate's reference run, the measuring build's three runs); the
+soak's selection, 931 tests, 887 passing and 44 skipped, over parallel seeds 1..1000 on 31 workers
+in the gate and over 1..100 on 31 and on 15 workers in Hold 3.
 
 ## Implementation notes of slice A11.6 (the workers' idle wait on macOS, 2026-10-28)
 
 Slice WS-A11.6 (K "WS-A11", round 3; ADR-011 A.2's idle wait; E.2; D38) on main 100b034, an A/B
 experiment the administrator approved on 2026-10-28: nothing of it merges unless the administrator
-decides so. **The question**: on studio1's M3 Ultra D38's row — G.5's 10 µs bodies inside one
+decides so. **The question**: on the second Mac's M3 Ultra D38's row — G.5's 10 µs bodies inside one
 transaction under the window 16 — reads 4.27 to 4.78× on 15 workers (slice P1.5), under its 5×,
 where the release machine reads 5.72×; there the operation stops getting faster from 8 workers on,
 at about 2.5 µs a member, while a member on one worker costs only 10 % more. The administrator,
-watching studio1 with btop at a 2 s rate, rarely saw more than five cores above 20 % and suspected
-macOS of putting several mostly idle workers on one core and/or on efficiency cores; his proposal: a
-micro variation of the waits and parks from random numbers drawn at start-up, one per possible
-worker, to disrupt virtual deadlocks and scheduling artefacts. The branch holds the experiment's
-code (commit 09d483f) and, in a commit of their own, these documents, which the integrator can merge
-alone: RESULTS.md's section "The workers' idle wait on macOS: an A/B experiment (slice WS-A11.6)",
-whose heading does not name the baseline, so `tools/baseline_check.py` keeps reading P1.4's section;
-these notes; the roadmap's entry. No CHANGELOG entry: no arm is adopted.
+watching the second Mac with btop at a 2 s rate, rarely saw more than five cores above 20 % and
+suspected macOS of putting several mostly idle workers on one core and/or on efficiency cores; his
+proposal: a micro variation of the waits and parks from random numbers drawn at start-up, one per
+possible worker, to disrupt virtual deadlocks and scheduling artefacts. The branch holds the
+experiment's code (commit 09d483f) and, in a commit of their own, these documents, which the
+integrator can merge alone: RESULTS.md's section "The workers' idle wait on macOS: an A/B experiment
+(slice WS-A11.6)", whose heading does not name the baseline, so `tools/baseline_check.py` keeps
+reading P1.4's section; these notes; the roadmap's entry. No CHANGELOG entry: no arm is adopted.
 
 **The switches** (`crates/mt-sched/src/idle_switches.rs`; environment variables read once when a
 parallel scheduler is made, every one off by default, so that the default idle wait is the release's
@@ -8249,14 +8250,14 @@ counters of a park a push ends and of two that time out.
 **The arms** (RESULTS.md has the table): A (every switch off), `rel` (main 100b034's binary, the
 release code byte for byte), S (the stats alone), B1 and B2 (the jitter at 0.1 and 0.5, a seed per
 run), C1 and C2 (every worker polling 4 096 and 32 768 rounds, no dozing), D (QoS), and E, B2's
-and D's together. On studio1 at 15, 23 and 31 workers, on this machine at 15; D38's row and the
-control (the same bodies outside a transaction); the arms alternating run by run, medians of 5,
+and D's together. On the second Mac at 15, 23 and 31 workers, on this machine at 15; D38's row and
+the control (the same bodies outside a transaction); the arms alternating run by run, medians of 5,
 every run bracketed by CPU readings and repeated when one read 5 % or more, every arm's environment
 padded to one size; two sessions; then the stats over the operation alone, in every arm.
 
 **The numbers** (D38's row on 15 workers, speed-up and the operation's ms, session 1 / session 2):
 
-| arm | studio1 | this machine |
+| arm | the second Mac | this machine |
 |---|---|---|
 | A | 4.25× (253) / 4.55× (240) | 5.49× (176) / 5.52× (174) |
 | rel | 4.51× (236) / 4.45× (240) | 5.51× (176) / 5.47× (175) |
@@ -8266,30 +8267,32 @@ padded to one size; two sessions; then the stats over the operation alone, in ev
 | D | 4.69× (232) / 4.77× (226) | 5.51× (176) / 5.48× (175) |
 | E | — / 4.69× (239) | — / 5.63× (175) |
 
-**No arm is a candidate** by the brief's rule: none brings studio1's row to 5× on 15 workers in
-either session, and on 23 and 31 workers every arm reads 4.1 to 4.6× but the polling ones (C2 2.98×
-on 31). Every arm that does not poll lies within the release binary's own spread on both machines;
-the polling arms cost on both (studio1 up to +58 %, this machine +15 and +43 %); the jitter raises
-its ratio only by running the inline loop 2 to 8 % slower, the more so the more workers idle, its
-operation unchanged; QoS is granted (every thread `0x15` → `0x21`) and changes nothing measurable.
+**No arm is a candidate** by the brief's rule: none brings the second Mac's row to 5× on 15 workers
+in either session, and on 23 and 31 workers every arm reads 4.1 to 4.6× but the polling ones (C2
+2.98× on 31). Every arm that does not poll lies within the release binary's own spread on both
+machines; the polling arms cost on both (the second Mac up to +58 %, this machine +15 and +43 %);
+the jitter raises its ratio only by running the inline loop 2 to 8 % slower, the more so the more
+workers idle, its operation unchanged; QoS is granted (every thread `0x15` → `0x21`) and changes
+nothing measurable.
 
 **What the stats tell, and what binds.** No wake waited for its worker's timeout on either machine
-(the 1.8–2.5 ms bin and beyond empty): 93.4 % of studio1's 39 222 push wakes and 91.7 % of this
-machine's 28 492 took under 20 µs, the mean in D38's row 7 to 13 µs on both; this machine's few
+(the 1.8–2.5 ms bin and beyond empty): 93.4 % of the second Mac's 39 222 push wakes and 91.7 % of
+this machine's 28 492 took under 20 µs, the mean in D38's row 7 to 13 µs on both; this machine's few
 1–1.8 ms wakes are its control's, whose fifteen busy workers fill its sixteen cores. No efficiency
-core runs the operation (0.0 % of its quanta on studio1, 0.1 to 0.2 % here). macOS keeps it on one
-die's two performance clusters (97 to 99 % of the quanta in most of studio1's runs), not several
-idle workers to a core but the operation's own demand of about twelve cores: its workers are busy
-11.1 to 12.5 cores' worth on studio1 whatever the pool (15, 23 or 31 workers, every arm), 10.6 to
-11.1 here, and the process's CPU time agrees (11.1 to 12.0 cores on studio1, 10.8 to 10.9 here); the
-further workers park, most of their parks timing out unclaimed. On both machines the operation gets
-faster up to 12 workers and not beyond — the family's serial establishment and its drivers' supply,
-A11.4's bound, M8's by D38. Its steps pass between the workers that ran neighbouring members, and a
-scratch probe of one cache line bounced between two threads prices the crossing: between the two
-performance clusters of a die 240 to 366 ns a round trip on studio1 and 241 to 284 on this machine,
-against 65 to 77 within a cluster; across studio1's dies 346 ns. With the same twelve busy workers
-studio1's operation costs about 25 % more CPU (its cores 10 to 20 % slower, its crossings up to 30 %
-dearer under load). The idle wait is not on that path.
+core runs the operation (0.0 % of its quanta on the second Mac, 0.1 to 0.2 % here). macOS keeps it
+on one die's two performance clusters (97 to 99 % of the quanta in most of the second Mac's runs),
+not several idle workers to a core but the operation's own demand of about twelve cores: its workers
+are busy 11.1 to 12.5 cores' worth on the second Mac whatever the pool (15, 23 or 31 workers, every
+arm), 10.6 to 11.1 here, and the process's CPU time agrees (11.1 to 12.0 cores on the second Mac,
+10.8 to 10.9 here); the further workers park, most of their parks timing out unclaimed. On both
+machines the operation gets faster up to 12 workers and not beyond — the family's serial
+establishment and its drivers' supply, A11.4's bound, M8's by D38. Its steps pass between the
+workers that ran neighbouring members, and a scratch probe of one cache line bounced between two
+threads prices the crossing: between the two performance clusters of a die 240 to 366 ns a round
+trip on the second Mac and 241 to 284 on this machine, against 65 to 77 within a cluster; across the
+second Mac's dies 346 ns. With the same twelve busy workers the second Mac's operation costs about
+25 % more CPU (its cores 10 to 20 % slower, its crossings up to 30 % dearer under load). The idle
+wait is not on that path.
 
 **Beside the experiment: where the operation sits.** The stats' shape — three operations inside
 `(1 to: 3) collect:` — ran this machine's operation at about 211 ms against the check's 175, so two
@@ -8297,9 +8300,9 @@ short experiments compared shapes (arm A, 15 workers): on the release machine th
 173 to 176 ms (medians) at the doit's top level, once or three times, or inside a block sent
 `value:`, and 209 to 245 ms from inside `collect:` — about 14 % more CPU an operation with the same
 busy workers, the operation's own work; why is not established —, so its 5.5× is that of the
-check's shape (about 4.5× from inside `collect:`). On studio1 the place matters less (about 10 %),
-but a process's first operation pays: every shape's first operation takes 218 to 319 ms and the
-later ones 202 to 261, the top level's later ones 220 ms — a top-level operation that is not a
+check's shape (about 4.5× from inside `collect:`). On the second Mac the place matters less (about
+10 %), but a process's first operation pays: every shape's first operation takes 218 to 319 ms and
+the later ones 202 to 261, the top level's later ones 220 ms — a top-level operation that is not a
 process's first would read about 4.9 to 5.3×, where the check, a process's first, reads 4.2 to
 4.8×. The two machines' gap in D38's row thus depends on the doit: about 13 % warm inside
 `collect:`, 27 % warm at the top level, 42 % in the check's own shape.
@@ -8320,16 +8323,16 @@ process's first would read about 4.9 to 5.3×, where the check, a process's firs
 3. **Arms beyond the brief's**: `rel`, main's binary, beside A, which tells what the switches cost
    while off from a session's spread; E, the combination, B2's and D's together, since no arm
    clearly helped and those two read best in session 1.
-4. **Measurements beyond the brief's**: the process's CPU time over the operation (studio1 15, 23
-   and 31 workers; this machine 15), arm A's stats on 2 to 12 workers, the hand-off probe on both
-   machines, and the two shape experiments, so that what binds is told by numbers rather than by
-   elimination. One worker was left out of the scaling: three operations in one process exceed
+4. **Measurements beyond the brief's**: the process's CPU time over the operation (the second Mac
+   15, 23 and 31 workers; this machine 15), arm A's stats on 2 to 12 workers, the hand-off probe on
+   both machines, and the two shape experiments, so that what binds is told by numbers rather than
+   by elimination. One worker was left out of the scaling: three operations in one process exceed
    `manytalk run`'s step budget there (P1.5 has a member on one worker, 0.90 µs).
 5. **This machine's holds**: the first met the administrator's video call and found no quiet reading
    in 25 minutes; the second ran session 1's D38 row between bursts until macOS's media analysis
    stopped it in the control row, and the third found no quiet reading; the fourth ran the rest,
    session 1's control row again in full (`s1b`, the cut-off runs not used); 37 of this machine's
-   runs were marked and repeated, 2 of studio1's.
+   runs were marked and repeated, 2 of the second Mac's.
 6. **The jitter's seed**: a seed per run (the session's base plus the worker count and the round),
    so that each run draws its own variation and every run can be replayed; session 2's base differs
    from session 1's.
@@ -8344,13 +8347,13 @@ process's first would read about 4.9 to 5.3×, where the check, a process's firs
   Ultra is the operation's own work — M8's levers by D38: fewer cross-core crossings a member (an
   established member that need not run again to settle, the drivers' supply), or more members a
   step —, and two findings of this slice for that work: the release machine's operation runs about
-  a quarter slower from inside `collect:` than at the doit's top level, and on studio1 a process's
-  first operation pays some 5 to 18 % over its later ones (the check's 248 ms against the top
-  level's later 220); whether D38's check, a process's first operation in one shape, measures what
-  the administrator's target means is the administrator's question.
+  a quarter slower from inside `collect:` than at the doit's top level, and on the second Mac a
+  process's first operation pays some 5 to 18 % over its later ones (the check's 248 ms against the
+  top level's later 220); whether D38's check, a process's first operation in one shape, measures
+  what the administrator's target means is the administrator's question.
 - The scratch tools — the harness `ab.py`, the hold and chain scripts, the stats' parsers, the
-  probe, the shape experiments — lie in the slice's scratch directory, never committed; on studio1
-  the slice's directory `~/dev/ManyTalk-release/a116` holds its builds, scripts, cargo cache copy
+  probe, the shape experiments — lie in the slice's scratch directory, never committed; on the
+  second Mac the slice's directory `<work dir>/a116` holds its builds, scripts, cargo cache copy
   and logs, the administrator's to keep or remove; nothing outside it was written there.
 - Nothing is left running on either machine: no hold, lock file, server or probe of the slice.
 
@@ -8410,8 +8413,8 @@ M7's exit (J.1) is met:
   8.64× and 5.41×. The administrator's target for the last row, 8× (D37, question 3), is not met;
   D38 made the measured value its check and sent the levers left to M8.
 - **On a second machine** (WS-P1.5; the administrator's request before the tag): a clean
-  installation from GitHub on studio1, an Apple M3 Ultra (32 cores, two dies, macOS 27.0) — `git
-  clone` of 36770fa, the README's Quickstart line by line, every line passing — and there the
+  installation from GitHub on the second Mac, an Apple M3 Ultra (32 cores, two dies, macOS 27.0) —
+  `git clone` of 36770fa, the README's Quickstart line by line, every line passing — and there the
   release gate over 1000 seeds, every step passing but step 5's bench rerun, which read D38's row at
   4.50× under its 5×; the browser legs from the release machine's Chrome through an SSH tunnel,
   SECURITY.md's remote configuration, all seven passing; every category of E.1 measured there
@@ -8442,7 +8445,7 @@ The administrator's questions at the close (2026-10-28, D39):
    *Decided 2026-10-28: M8 (D39).*
 4. **The streams' worktrees**: the 30 worktrees of M7's slices and slice P1.2's three prototype
    branches (`p1.2-inline`, `p1.2-home-tag-flag`, `p1.2-home-tag-flag-inline`; never merged, their
-   outcomes in RESULTS.md). *Decided 2026-10-28: removed (D39); studio1's `~/dev/ManyTalk-release`
+   outcomes in RESULTS.md). *Decided 2026-10-28: removed (D39); the second Mac's `<work dir>`
    stays, and so does the branch `a11.6-idle-switches`.*
 
 Follow-ups recorded in the notes, none needed for 0.1:

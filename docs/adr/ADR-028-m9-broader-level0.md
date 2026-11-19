@@ -3714,7 +3714,7 @@ byte for byte), L0 takes 0.968 to 0.992 of 0.2.2's L0's time and L1 0.996 to 1.0
    demo, `gc_costs`' six sections, the soak's wall time, E.4 (a)'s counts — have no M9.0 reading,
    and `family_costs`' `scaling` figures, the gate's for the two ratified checks, are among them:
    the checks here are the doits' medians of 5.
-2. *The holds' protocol and order* (the integrator, 02:40 to 12:03): `tmp/locks/HOLD` beside the
+2. *The holds' protocol and order* (the integrator, 02:40 to 12:03): a hold file beside the
    lock, a 300 s gap between the slice's holds, WS-L2.2's and WS-L2.1's holds first; S2 without a
    quiet start; H1 by the start inside the hold, its quiet start waited for under the lock. H1's
    first two such starts found no 60 s below 5 % in their 15 minutes (10:54–11:09, the desktop and

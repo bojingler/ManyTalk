@@ -3974,22 +3974,22 @@ test (WS-K8) and the archive's links to `RESULTS.md` (1d87455). No log held a se
 table is in ADR-021's "Verification at M7's close".
 
 **On a second machine** (2026-10-28; slice WS-P1.5, the administrator's request before the tag
-`v0.1.0`): a clean installation from GitHub on studio1, an Apple M3 Ultra (32 cores, 24 of them
-performance cores; 512 GB; macOS 27.0) that had never built ManyTalk — `git clone` of the release
-tree 36770fa, then the README's Quickstart line by line as written, every line exit status 0 in 78 s
-(the build 9.1 s, the suite 32.9 and 34.1 s, `serve` stopped by its `stop` line) — and there
-`scripts/release-gate.sh --seeds 1000 --with-benches`, with studio1's own Chrome on DevTools port
-9341 and its own measuring lock, in 1 h 55 min. Every step passed but step 5 — the stage-6 gate in
-5 651 s (the soak's 931 tests over 1000 seeds on 31 workers; stage gates 5 and 6 with all 236 and
+`v0.1.0`): a clean installation from GitHub on the second Mac, an Apple M3 Ultra (32 cores, 24 of
+them performance cores; 512 GB; macOS 27.0) that had never built ManyTalk — `git clone` of the
+release tree 36770fa, then the README's Quickstart line by line as written, every line exit status 0
+in 78 s (the build 9.1 s, the suite 32.9 and 34.1 s, `serve` stopped by its `stop` line) — and there
+`scripts/release-gate.sh --seeds 1000 --with-benches`, with the second Mac's own Chrome on DevTools
+port 9341 and its own measuring lock, in 1 h 55 min. Every step passed but step 5 — the stage-6 gate
+in 5 651 s (the soak's 931 tests over 1000 seeds on 31 workers; stage gates 5 and 6 with all 236 and
 286 rows), the fixpoint, the statement, the seven browser legs, the quickstart on a fresh clone,
 `scripts/check.sh`, the version and the archive with its smoke test —, and step 5 failed: the
-baseline's section and its recorded checks pass, but its rerun of the regression rows on studio1
-reads D38's row, G.5's 10 µs bodies inside one transaction on 15 workers, at 4.50×, under its 5×,
-the ratified rows at 11.10× and 11.35×. D38's check is the release machine's measured value less a
-margin (ADR-021 E.3), and the same binary reads the row at 4.27 to 4.78× on 15 workers on the M3
+baseline's section and its recorded checks pass, but its rerun of the regression rows on the second
+Mac reads D38's row, G.5's 10 µs bodies inside one transaction on 15 workers, at 4.50×, under its
+5×, the ratified rows at 11.10× and 11.35×. D38's check is the release machine's measured value less
+a margin (ADR-021 E.3), and the same binary reads the row at 4.27 to 4.78× on 15 workers on the M3
 Ultra; the section "ManyTalk 0.1 on a second machine" of `crates/mt-conformance/benches/RESULTS.md`
 in the repository says what the numbers tell of why. The browser legs also ran from the release
-machine's Chrome against servers on studio1 through an SSH tunnel — SECURITY.md's remote
+machine's Chrome against servers on the second Mac through an SSH tunnel — SECURITY.md's remote
 configuration —, all seven passing. The steps' table is in ADR-021's "Implementation notes of slice
 P1.5".
 

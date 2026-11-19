@@ -3247,7 +3247,7 @@ executor` 35 and `-p manytalk --test serve` 11 in each of three runs; the web su
 `ToolSessionTest`, 119 tests) over 20 seeds under each executor, and the stage-5 soak selection
 (302 tests, 297 passing and 5 skipped) over 20 parallel seeds, without a failed seed; the stage-4
 gate's 188 rows and stage 5's 39 passing in a dry run, no row changed. Question 1 for the
-administrator is put to the administrator at this merge. The administrator's own server (port 8790)
+administrator is put to the administrator at this merge. The administrator's own server
 runs a binary built before the fix: it is exposed only while an evaluation it ran has left work
 parked for good, and a restart on a binary built from this merge closes the gap.
 

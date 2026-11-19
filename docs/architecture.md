@@ -2106,10 +2106,10 @@ collector over the larger image; the binaries are the candidate's byte for byte 
 other row over with its reason. The release gate's step 5 (`tools/baseline_check.py`) reads the
 last of them: the section names its commit, and a later change to code, corpus or web makes the
 step ask for a re-measure. A third section, "ManyTalk 0.1 on a second machine: §34.4's categories on
-an Apple M3 Ultra (studio1, 36770fa)" (slice WS-P1.5), measures every category again on a 32-core M3
-Ultra over the same binary and image; its heading does not name the baseline, which stays the
-release machine's. M8 measures it again: "ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0 base
-(9e0b819)" re-measures every category with the flag off on M8.0's base (slice WS-P2.1), and the
+an Apple M3 Ultra (the second Mac, 36770fa)" (slice WS-P1.5), measures every category again on a
+32-core M3 Ultra over the same binary and image; its heading does not name the baseline, which stays
+the release machine's. M8 measures it again: "ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0
+base (9e0b819)" re-measures every category with the flag off on M8.0's base (slice WS-P2.1), and the
 sibling section "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on
 9e0b819)" holds the flag's numbers, its heading not naming the baseline, which stays the flag-off
 one (ADR-022 G.1). The second sibling, "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 2,
