@@ -1297,6 +1297,73 @@ impl Session {
         }
     }
 
+    /// The boot phase of an application's build (`manytalk build --project`; ADR-035 B.7, the
+    /// administrator's decision D119 question 5 (a); slice WS-AP1): `Smalltalk bootstrapExcept:`
+    /// with the names of the classes the application's packages define, run in the shared-region
+    /// boot process as [`boot`](Self::boot) runs `bootstrap` — the kernel's classes initialised
+    /// and sealed, the globals sealed, the application's classes left alone, never sent a
+    /// message. The doit is compiled into the pre-boot image and started in the boot process
+    /// (`Interpreter::continue_with`). An empty list is [`boot`](Self::boot).
+    pub fn boot_except(&mut self, application_classes: &[String]) -> Result<(), String> {
+        if application_classes.is_empty() {
+            return self.boot();
+        }
+        let names: Vec<String> = application_classes
+            .iter()
+            .map(|name| format!("#'{}'", name.replace('\'', "''")))
+            .collect();
+        let source = format!("Smalltalk bootstrapExcept: #({})", names.join(" "));
+        let method = self
+            .compile(&source)
+            .map_err(|e| format!("cannot compile the boot phase's doit ({source}): {e}"))?;
+        // Pinned across the boot process's creation, which allocates (a GC point).
+        self.interp.pinned().push(method);
+        let process = self.interp.new_shared_process(&mut self.heap);
+        let method = self.interp.pinned().pop().expect("the doit pinned above");
+        let mut process = process.map_err(|e| format!("cannot create the boot process: {e}"))?;
+        let nil = self.interp.nil();
+        self.interp
+            .continue_with(&self.heap, &mut process, nil, method, &[])
+            .map_err(|e| format!("cannot start Smalltalk bootstrapExcept: {e}"))?;
+        let pid = self
+            .admit(process)
+            .map_err(|e| format!("cannot admit the boot process: {e}"))?;
+        let outcome = self.run_bounded(pid);
+        self.settled("Smalltalk bootstrapExcept:", pid, outcome)?;
+        self.booted = true;
+        Ok(())
+    }
+
+    /// `Ok` when `outcome`, the run of `pid` doing `what`, ended with the process done; else the
+    /// report naming `what`: the unhandled exception's, a fatal error, an exhausted step budget, a
+    /// deadlock, a time-out or a cancellation.
+    pub fn settled(&self, what: &str, pid: Pid, outcome: Outcome) -> Result<Oop, String> {
+        match outcome {
+            Outcome::Step(Step::Done(value)) => Ok(value),
+            Outcome::Step(Step::Terminated(mt_process::Termination::Unhandled(exception))) => {
+                let report = self
+                    .reports
+                    .last
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| self.describe_exception(pid, exception));
+                Err(format!("{what} failed: {report}"))
+            }
+            Outcome::Step(Step::Terminated(mt_process::Termination::Cancelled)) => {
+                Err(format!("{what} was cancelled"))
+            }
+            Outcome::Step(Step::Error(error)) => {
+                Err(format!("{what}: fatal interpreter error: {error}"))
+            }
+            Outcome::Looped => Err(format!("{what} exhausted the step budget")),
+            Outcome::Deadlock(report) => Err(format!("{what}: {report}")),
+            Outcome::Timeout => Err(format!("{what} timed out")),
+            Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch) => {
+                unreachable!("the executor runs through these")
+            }
+        }
+    }
+
     /// Runs every process the boot phase left to quiescence (ADR-017 H): the init turns and
     /// messages of the actors the boot spawned run before the image is saved. Work that can never
     /// finish fails the build with the deadlock report.

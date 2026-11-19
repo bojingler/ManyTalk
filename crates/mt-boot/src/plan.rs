@@ -15,7 +15,7 @@ use mt_syntax::Span;
 use mt_syntax::tonel::{
     ClassDef, ClassKind, ClassSideForm, ClassSideList, ClassVariablesPolicy, DeclaredRule,
     EscapeSchema, ExportProjectionDecl, InstanceShape, MethodDef, TemporariesPolicy, TonelError,
-    TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, read_corpus, unsubclassable_message,
+    TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, read_corpus, read_roots, unsubclassable_message,
 };
 
 use mt_core::layout::class_object;
@@ -504,6 +504,151 @@ impl BootPlan {
 pub fn plan_corpus(root: &Path, options: &BootOptions) -> Result<BootPlan, TonelError> {
     let packages = read_corpus(root)?;
     Ok(BootPlan::build(&packages, options))
+}
+
+/// Reads the packages of several sources roots — the kernel's corpus, then an application's
+/// sources root (ADR-035 B.3; slice WS-AP1) — ordered together by their requirements
+/// ([`mt_syntax::tonel::read_roots`]: the first root's packages first, in their own order) and
+/// plans them as one corpus: a package name two roots define is a read error, a class or a
+/// method two files define a plan error ([`BootErrorKind::Duplicate`]), as within one root. The
+/// corpus hash ([`BootPlan::corpus_hash`]) is the one definition over the packages in this load
+/// order, so with one root it is [`plan_corpus`]'s, and with two it covers both.
+///
+/// Two rules bind the packages of every root after the first, an application's, to the first
+/// root's, the kernel's (ADR-035 B.3, B.5; the administrator's decision D119, question 4, as the
+/// integrator's ruling on the review of slice WS-AP1 reads it), each a [`BootErrorKind::Duplicate`]
+/// naming both sides:
+///
+/// - **No kernel global rebound**: an application's class or `#globals` entry may not name a
+///   global the kernel binds — one of its classes or `#globals` (`Transcript`, `Processor`) —,
+///   which would replace the kernel's binding in the image.
+/// - **No kernel method overridden**: an application's extension of a kernel class may add only
+///   a selector the class does not already understand from the kernel: one the class defines is a
+///   method two files define, as before, and one a kernel superclass defines — along the
+///   superclass chain, and for a class-side extension along the metaclass chain, then `Class` and
+///   its superclasses — is an override in effect, refused as well. An application class's own
+///   methods override its kernel superclass's as any subclass does.
+pub fn plan_roots(roots: &[&Path], options: &BootOptions) -> Result<BootPlan, TonelError> {
+    let packages = read_roots(roots)?;
+    let mut plan = BootPlan::build(&packages, options);
+    if let [kernel, _, ..] = roots {
+        check_application_roots(&mut plan, &packages, kernel);
+    }
+    Ok(plan)
+}
+
+/// The rules of [`plan_roots`] for the packages of the roots after `kernel`: their errors added to
+/// `plan`.
+fn check_application_roots(plan: &mut BootPlan, packages: &[TonelPackage], kernel: &Path) {
+    let is_kernel = |package: &TonelPackage| package.dir.parent() == Some(kernel);
+    let kernel_packages: BTreeSet<&str> = packages
+        .iter()
+        .filter(|p| is_kernel(p))
+        .map(|p| p.name.as_str())
+        .collect();
+    // Every global the kernel binds: its classes and its packages' `#globals`, with the package.
+    let mut kernel_globals: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    for package in packages.iter().filter(|p| is_kernel(p)) {
+        for class in &package.classes {
+            kernel_globals.insert(&class.name, (package.name.as_str(), "class"));
+        }
+        for global in &package.globals {
+            kernel_globals.insert(&global.name, (package.name.as_str(), "#globals entry"));
+        }
+    }
+    let mut errors = Vec::new();
+    for package in packages.iter().filter(|p| !is_kernel(p)) {
+        let manifest = package.dir.join("package.st");
+        let mut check = |name: &str, what: &str, path: &Path| {
+            if let Some((owner, kind)) = kernel_globals.get(name) {
+                // A class named like a kernel class is the planner's own `already defined`.
+                if what == "class" && *kind == "class" {
+                    return;
+                }
+                errors.push(BootError {
+                    kind: BootErrorKind::Duplicate,
+                    path: path.to_path_buf(),
+                    line: 0,
+                    column: 0,
+                    message: format!(
+                        "the {what} {name} of the application's package {} names the global {name}, the kernel's package {owner}'s {kind}: an application never rebinds a global of the kernel (ADR-035 B.3)",
+                        package.name
+                    ),
+                });
+            }
+        };
+        for class in &package.classes {
+            check(&class.name, "class", &class.path);
+        }
+        for global in &package.globals {
+            check(&global.name, "#globals entry", &manifest);
+        }
+    }
+    // The selectors the kernel defines, by class and side.
+    let kernel_methods: BTreeMap<(&str, bool, &str), &str> = plan
+        .methods
+        .iter()
+        .filter(|m| kernel_packages.contains(m.package.as_str()))
+        .map(|m| {
+            (
+                (m.class_name.as_str(), m.class_side, m.selector.as_str()),
+                m.package.as_str(),
+            )
+        })
+        .collect();
+    let superclasses = |name: &str| -> Vec<String> {
+        let mut chain = Vec::new();
+        let mut current = plan.class(name).and_then(|c| c.superclass.clone());
+        while let Some(class) = current {
+            current = plan.class(&class).and_then(|c| c.superclass.clone());
+            chain.push(class);
+        }
+        chain
+    };
+    for method in &plan.methods {
+        if !method.extension || kernel_packages.contains(method.package.as_str()) {
+            continue;
+        }
+        let Some(class) = plan.class(&method.class_name) else {
+            continue;
+        };
+        if !kernel_packages.contains(class.package.as_str()) {
+            continue;
+        }
+        // The lookup chain past the class itself: its superclasses on its side, and for the class
+        // side then `Class` and its superclasses' instance sides.
+        let mut chain: Vec<(String, bool)> = superclasses(&method.class_name)
+            .into_iter()
+            .map(|c| (c, method.class_side))
+            .collect();
+        if method.class_side && plan.class("Class").is_some() {
+            chain.push(("Class".to_string(), false));
+            chain.extend(superclasses("Class").into_iter().map(|c| (c, false)));
+        }
+        if let Some(((owner, owner_side, _), package)) = chain.iter().find_map(|(c, side)| {
+            kernel_methods
+                .get_key_value(&(c.as_str(), *side, method.selector.as_str()))
+                .map(|(k, v)| (*k, *v))
+        }) {
+            let side = |class_side: bool| if class_side { " class" } else { "" };
+            errors.push(BootError {
+                kind: BootErrorKind::Duplicate,
+                path: method.path.clone(),
+                line: method.line,
+                column: 0,
+                message: format!(
+                    "{}{} >> {} would override {owner}{} >> {}, a method of the kernel's package {package}: an application's extension of a kernel class adds only a selector the class does not understand from the kernel (ADR-035 B.5; D119 question 4)",
+                    method.class_name,
+                    side(method.class_side),
+                    method.selector,
+                    side(owner_side),
+                    method.selector
+                ),
+            });
+        }
+    }
+    plan.errors.extend(errors);
+    plan.summary.errors = plan.errors.len();
 }
 
 // ----- planner ----------------------------------------------------------------------------

@@ -1085,3 +1085,199 @@ Claude Code:
 - marketplaces: <https://code.claude.com/docs/en/plugin-marketplaces>
 - plugin commands: <https://code.claude.com/docs/en/plugins/cli-reference>
 - plugin evals: <https://code.claude.com/docs/en/plugin-evals>
+
+## Implementation notes of slice WS-AP1 (2026-11-19)
+
+ADR-035 I's first slice: application projects, the ground the MCP slices stand on (B.2 to B.5,
+B.7; the administrator's decision D119, questions 3 to 5).
+
+**What was built.**
+
+- **`project.st`** (B.2), read by `mt_syntax::tonel::parse_project` and `read_project` with the
+  STON reader of `package.st`: `Project { #name : 'Shapes', #sources : 'src' }`, an optional
+  leading comment or `#comment`, unknown keys kept as `package.st`'s are. `#name` is required and
+  names the image, so it is refused unless it is letters, digits, `-`, `_` and `.` beginning with a
+  letter or a digit; `#sources` defaults to `src` and is refused unless it is a relative path of
+  plain components below the project (no `..`, no root, no drive, no backslash). `read_project`
+  requires the sources root to be a directory.
+- **The build over several roots** (B.3). `mt_syntax::tonel::read_roots` reads every root's
+  packages and orders them together by their requirements, the ready package of the earliest root
+  first, then by name: with one root this is `read_corpus`'s order exactly, and since no kernel
+  package requires an application's, the kernel's packages form a prefix in the order of the
+  kernel's own build. A package name two roots define is an error naming both; a method two files
+  define is the plan's `already defined in` error, as within one root. `mt_boot::plan_roots` plans
+  them as one corpus. `manytalk build <corpus-dir> <root>… -o <image>` takes the roots, the first
+  the kernel's and every later one an application's; `--project <dir>` stands for the kernel's
+  corpus (`--kernel <dir>`, else the corpus `run` finds) and the project's sources root, the image
+  `<dir>/build/<name>.mtimage` unless `-o` names another. `verify`, `run`, `test`, `serve` and
+  `lint` take `--project` and `--kernel`; `--kernel` without `--project` is a usage error, and so
+  are `--image` and `--sources-dir` beside it.
+- **The kernel's build is unchanged.** `build` is `build_application` with no application package:
+  the same steps over the same plan (`plan_roots` over one root is `plan_corpus`). Checked: the
+  binary of main at `df2b3c02` and this slice's binary build byte-identical kernel images from this
+  slice's corpus (SHA-256 `834388b8…c374`, debug builds on the release machine).
+- **The atomic write** (B.3), every build's, the kernel's included: `build::write_atomically`
+  writes `.<name>.writing-<pid>-<n>` beside the target, flushes it to disk (`sync_all`) and renames
+  it over the target, removing it on a failure, so that the old image stays.
+- **The corpus hash of a project image** is `BootPlan::corpus_hash` — its one definition, over the
+  packages in load order — over both roots, the kernel's packages first. Over the kernel's root
+  alone it is the kernel image's hash, so `verify`'s check keeps its meaning for the kernel, and
+  `verify --project` (or `verify <corpus-dir> <root> <image>`) proves the kernel's sources and the
+  application's: an edit of either, or another release's kernel, is a mismatch. The hash does not
+  say which root a package came from; the roots are the command's.
+- **The application's package set** (B.4): the package names of the directories under the sources
+  root (`mt_syntax::tonel::package_names`), read at every start. `serve --project` grants the
+  sources root and hands the names to `WebTools spawnListenerOn:assetsDir:sourcesDir:
+  applicationPackages:` as a literal Array of Symbols; the `SourcesWriter` holds them
+  (`applicationPackages`, `mayWrite:`). A package defined at run time counts as the application's:
+  it is the application's when it is no package the image was built with (`Smalltalk packages`),
+  so the set needs no state that changes.
+- **The writer's confinement and B.5's refusals.** The `SourcesWriter` writes the files of an
+  application package alone: a kernel class's own file is left alone when an application's
+  extension of it changes, a kernel package's `package.st` is a warning. `ToolSession` asks the
+  writer for the names before every change (one request; a writer that cannot be asked answers
+  `#()`, which refuses the kernel's changes) and refuses before effect, as `refused { reason:
+  kernel, properties, text }` with the fix in the text: `code.save` of an existing kernel method
+  under any category (question 4), and of a method its category files into a kernel package;
+  `code.removeMethod` of a kernel method and `code.removeProtocol` of a protocol holding one, before
+  any removal; `code.defineClass` into a kernel package, a kernel class's header changed in place,
+  a class moved into a kernel package, a new version of a kernel class; `code.removeClass` of a
+  kernel class; `code.removePackage` of a kernel package. A method is the kernel's unless its
+  category is an extension category of an application package; a new method on a kernel class
+  under `*Shapes` is saved and written to `src/Shapes/<Class>.extension.st`. The selector a save
+  concerns is read with the in-image `Parser`; a source that does not parse goes on to the
+  manager's `compileFailed`.
+- **The load step** (B.7 (a), question 5): lowering, boot, load, save
+  (`crates/manytalk/src/build.rs`). The application's methods are **not lowered**: the plan lowered
+  is the plan without
+  them, so the application's classes exist with empty method dictionaries during the boot and no
+  extension of the application stands on a kernel class. The boot runs `Smalltalk
+  bootstrapExcept:` with the application's class names in the privileged boot process (the doit
+  compiled into the pre-boot image and started with `Interpreter::continue_with`):
+  `kernelClassesUnder:except:into:` walks the hierarchy as `withAllSubclasses` orders it, comparing
+  each class by identity with the application's — found through `Smalltalk at:` — before sending
+  it anything, and the boot initialises and seals the classes it found and seals the globals.
+  After the drain the load step, from the host and in ordinary processes: assembles every method
+  of the application's packages from the plan's compiled method (`assemble_method_into_image`,
+  which re-verifies it) and installs it by sending `primAddSelector:withMethod:` in an ordinary
+  process (the code-modification primitive without the change record, as the lowering announces
+  none); builds each class's `local`, `dynamic` and `once` facilities into region 0 as
+  `classDefine` builds a run-time class's (`mt_boot::bind_facilities`, ADR-021 C.8 (a′), reading
+  the rules back from the class's generated `initializeDeclaredBindings`); sends each class whose
+  class side defines `initialize` that message in an ordinary process of its own, in the packages'
+  load order and each package's classes superclass first; drains; and seals the classes' class
+  sides from the host (`Interpreter::seal_class_side_by_host`, a new function of `mt-interp`,
+  committed on its own: `bindingsSeal` is the boot process's and `classSeal` an unbound class's).
+  `build` reports `load: N methods of the application installed, F facilities bound, class-side
+  initialize run for I of C classes (…), their class sides sealed`.
+- **`run`, `test` and `serve --project`** build the project's image afresh before loading it, the
+  build's messages on standard error; **`test --project`** runs the tests of the application's
+  packages alone; **`lint --project`** compiles both roots and reports and fixes the application's
+  findings alone.
+- **The example project** `examples/shapes`: `Shapes` (an abstract value class with two value
+  subclasses, a catalog whose class-side `initialize` binds a literal and whose `local Unit := 1`
+  is a facility, and `Integer >> isSquare` under `*Shapes`) and `Shapes-Tests` (four tests).
+- **Tests.** Rust: `mt-syntax`'s `reads_a_project_file` and
+  `several_roots_are_ordered_together_the_first_one_first`; `build`'s
+  `the_image_is_written_atomically`; `project`'s and `cli`'s parse tests; `tests/project.rs`, four
+  tests over the binary (the example built, verified — and a mismatch after an edit —, tested, run
+  and linted; a package and a method two roots define refused, the old image kept; the load step's
+  `initialize` unprivileged; the usage rules); `tests/serve.rs`'s
+  `a_project_is_served_and_its_write_back_confined_to_the_application` (the browser's operations
+  over a real socket). Corpus: four `ToolSessionTest` tests, one per group of refusals and one for
+  the confined writer; Web-Tools' 115 tests pass.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The application's methods are installed after the boot, not lowered with the kernel's.* B.7
+   moves the application's class-side initialisation out of the boot; with its methods lowered, an
+   extension of the application that shadows a selector a kernel class inherits (a new selector of
+   that class, which B.5 allows) would run in the privileged boot whenever the kernel's
+   initialisation sends that selector there. Installing them afterwards makes "nothing of the
+   application's runs in the privileged boot" hold by construction, and an application's methods
+   then reach the image as a run-time class's do, through the code-modification primitive. The
+   lowering of the kernel is untouched. A finding for the record: B.5 refuses overriding a method a
+   kernel class defines but allows one that shadows a selector it inherits, which changes the
+   kernel's behaviour for that class as an override would; the slice leaves that rule as written.
+2. *The boot never sends a message to an application class.* The kernel's `bootstrap` walks
+   `Object allSubclasses`, which sends `subclasses` and `allSubclasses` to every class; an
+   application class's class side could answer them. `bootstrapExcept:` stops its walk at an
+   application class, found by identity, so the boot's privilege meets no application code even
+   before the methods are installed.
+3. *The host seals the application's class sides.* No process may seal a bound class but the
+   boot's, and asking the boot process to seal them would send them a message; the host applies
+   `bindingsSeal`'s effect directly, with no process running.
+4. *The facilities are read back from the generated method's source*, as `classUpdate`'s are: an
+   application with `local`, `dynamic` or `once` bindings cannot be built with `--no-sources`
+   (the load step fails naming the class), and a parenthesised-expression rule is refused as at
+   run time — one rule for a built class and one defined in the image.
+5. *`removeProtocol`*: refused when the protocol holds a method of the kernel; a protocol of a
+   kernel class that holds the application's methods alone (`*Shapes`) is the application's and is
+   removed. B.5's "a protocol of a kernel class" is read as a protocol whose removal would remove a
+   kernel method, the rule's purpose ("every change that would alter what the kernel's root
+   defines").
+6. *`run`, `test` and `serve --project` build afresh* at every start rather than reuse an image
+   whose hash matches: the image is a build artefact of the sources (D2), a build is about a second
+   (B's estimate) — 2.5 s for the example under a debug build —, and the MCP slices build afresh at
+   every start too (C.3). *`test --project` runs the application's tests alone*: F.2's "runs every
+   test" read as every test of the application; the kernel's 1 600 are the release's, run by
+   `manytalk test` on the kernel image.
+7. *`build <corpus-dir> <root>…`*: every root after the first is an application's, its classes
+   loaded in the load step, so that no form of the command boots application code.
+8. *The refusals are the session's, the manager's turn applying the change after them*: a kernel
+   method cannot appear between the check and the apply through the tools (none is added under a
+   project), so only an evaluation's direct `addSelector:withMethod:` could race one, which F.3's
+   reporting (WS-MC1a) is for.
+
+**Findings.**
+
+- An evaluation can still change a kernel method in the image (`Behavior >>
+  addSelector:withMethod:`), which no file receives (F.3): the rules bind the tools, the threat
+  model is ADR-008's.
+- An application package's `#globals` instances are created by the builder as a kernel package's
+  are, and only `Processor` and `Transcript` are initialised by the boot: an application that needs
+  an initialised global binds it in a class-side `initialize` (`Smalltalk at:put:`).
+- The host's `mt_net::sources` rule admits package names of ASCII letters, digits, `-` and `_`, so
+  an application package whose name has other characters builds and runs but is not written back.
+- A project's build time: the example's load step takes 0.06 s and its whole build 2.5 s under a
+  debug build on the release machine (indicative, not a measurement); a large application's is
+  still to be read (ADR-035's "What the record does not settle").
+
+**After the review** (the independent review of the slice and the integrator's rulings,
+2026-11-19).
+
+- **M1, no kernel global rebound.** `plan_roots` refuses an application's class or `#globals`
+  entry naming a global the kernel binds — a class of the kernel or one of its `#globals`
+  (`Transcript`, `Processor`) —, naming both; before, a `#globals` entry replaced the kernel's
+  binding and a class named `Transcript` reached the boot. Under a project the session refuses a
+  new class named like a bound global before effect.
+- **M2, no override in effect.** An extension of a kernel class whose selector the class or a
+  kernel superclass already defines is an override in effect, which D119's question 4 refuses
+  ("refuse overrides until parcels give them a home"), as the integrator reads it: the build
+  refuses it (the superclass chain; for a class-side extension the metaclass chain, then `Class`
+  and its superclasses), and so does the session, with the reason `kernel`. An extension adds only
+  a selector the class does not understand from the kernel; an application class's own methods
+  override its kernel superclass's as any subclass does. This replaces the finding of departure 1,
+  which left the rule as written; SECURITY.md, `docs/cli.md`, `getting-started.md`,
+  `web-tools.md` and ADR-021's amendment say so.
+- **m1**: departure 1 is pinned: the load step finds every method of the application absent from
+  the image before it installs it, and fails the build otherwise; the report says how many it
+  checked, which `tests/project.rs` asserts. **m2**: `ToolSessionTest` exercises the writer's filter
+  for a kernel class another kernel package extends (`Behavior`, `*System`). **m3**:
+  `read_project` resolves `#sources`' symbolic links and refuses a sources root outside the
+  project, for the build and for `serve --project`'s grant alike.
+- **n1**: the report names the boot's selector (`bootstrap` for a project whose packages define no
+  class) and gives the load step's transcript a heading of its own. **n3**: a write removes the
+  temporary files of a killed write once they are ten minutes old (a younger one may be another
+  build's write in progress) and syncs the directory after the rename on POSIX. **n5**: `test
+  --project` runs the tests an application adds to kernel test classes under its extension
+  categories. **n6**: `Shape >> isSquare`'s comment corrected; Windows device names are no project
+  names.
+- **Left open.** **n2**: a `verify` mismatch cannot name the root that changed, since the image
+  records one hash over both; a per-root hash would need a field of the image's header. **n4**
+  (F.3's): an evaluation can recompile a kernel method under an application's extension category,
+  which the session then takes for the application's: a save writes it and the next build refuses
+  it as `already defined`; WS-MC1a's report of the changes made by evaluation is the place. **n6**:
+  whether `examples/shapes`, which is the tests' fixture and shows several ManyTalk features at once
+  (value classes, a `local` binding, an assign-once `var`), is simple enough for a first example is
+  WS-CC2's to settle with the guide (D6); it stays as the fixture.

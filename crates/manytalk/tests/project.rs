@@ -1,0 +1,422 @@
+//! Application projects on the built binary (ADR-035 B; the administrator's decision D119; slice
+//! WS-AP1), over scratch copies of the example project `examples/shapes` and of small projects
+//! written here: `build --project` and the build over several roots (the kernel's corpus first,
+//! the application's sources root after it, a package name two roots define refused), the image
+//! written atomically to `<project>/build/<name>.mtimage`, the load step after the boot (B.7: the
+//! application's methods installed, its `local` binding's facility built, its class-side
+//! `initialize` run in an ordinary process — a fresh identity object stored into a class-side
+//! binding refused as ADR-011 E.3 refuses a run-time class's — and its class sides sealed),
+//! `verify --project` over both roots and its mismatch once an application file changes, `test
+//! --project` running the application's tests alone, `run --project`, `lint --project` reporting
+//! the application's findings alone, and the usage rules of `--project` and `--kernel`. The
+//! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn manytalk() -> Command {
+    common::manytalk_command()
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The kernel's corpus, `None` (the test skipped) without one.
+fn kernel() -> Option<PathBuf> {
+    let corpus = repo_root().join("corpus");
+    if corpus.is_dir() {
+        Some(corpus.canonicalize().unwrap())
+    } else {
+        println!("skipped: no corpus directory");
+        None
+    }
+}
+
+/// A fresh scratch directory for `name`.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("manytalk-project-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            if entry.file_name() != "build" {
+                copy_tree(&entry.path(), &target);
+            }
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A scratch copy of `examples/shapes`.
+fn shapes(name: &str) -> PathBuf {
+    let dir = scratch(name).join("shapes");
+    copy_tree(&repo_root().join("examples/shapes"), &dir);
+    dir
+}
+
+/// `manytalk <args>` run to its end.
+fn run(args: &[&str]) -> Output {
+    manytalk()
+        .args(args)
+        .output()
+        .expect("the manytalk binary runs")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Writes `files` (relative path, text) under `dir`.
+fn write(dir: &Path, files: &[(&str, &str)]) {
+    for (path, contents) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+}
+
+/// ADR-035 B.2, B.3, B.7: the example project builds from both roots into
+/// `build/Shapes.mtimage`, the report naming the roots, the application's packages and the load
+/// step; `verify --project` proves both roots and fails once an application file changes; `test
+/// --project` runs the application's four tests alone; `run --project` answers from the image
+/// the load step completed — the extension of a kernel class installed, the catalog initialised
+/// and sealed, its local unit a facility —; `lint --project` checks the application's methods
+/// alone. No temporary file of the atomic write is left behind.
+#[test]
+fn the_example_project_builds_verifies_tests_and_runs() {
+    let Some(kernel) = kernel() else { return };
+    let project = shapes("example");
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let built = run(&["build", "--project", p, "--kernel", k]);
+    let out = text(&built.stdout);
+    assert!(built.status.success(), "{out}{}", text(&built.stderr));
+    let image = project.join("build/Shapes.mtimage");
+    assert!(image.is_file());
+    assert!(
+        out.contains("project Shapes:")
+            && out.contains("application packages: Shapes, Shapes-Tests"),
+        "{out}"
+    );
+    assert!(
+        // Departure 1 pinned (the review's m1): every method of the application was found absent
+        // from the image after the boot, before the load step installed it.
+        out.contains("boot: Smalltalk bootstrapExcept: done")
+            && out.contains(
+                "load: 22 methods of the application installed after the boot (22 checked absent before), 1 facilities bound"
+            )
+            && out.contains("(ShapeCatalog)"),
+        "{out}"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(project.join("build"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        leftovers,
+        ["Shapes.mtimage"],
+        "the atomic write left {leftovers:?}"
+    );
+
+    let verified = run(&["verify", "--project", p, "--kernel", k]);
+    let out = text(&verified.stdout);
+    assert!(verified.status.success(), "{out}{}", text(&verified.stderr));
+    assert!(out.contains("ok: ") && out.contains(" and "), "{out}");
+    // The same check with the roots and the image named.
+    let src = project.join("src");
+    let named = run(&["verify", k, src.to_str().unwrap(), image.to_str().unwrap()]);
+    assert!(named.status.success(), "{}", text(&named.stdout));
+    // The kernel's root alone is another corpus: its hash is the kernel image's, not this one.
+    let kernel_only = run(&["verify", k, image.to_str().unwrap()]);
+    assert_eq!(kernel_only.status.code(), Some(1));
+    assert!(text(&kernel_only.stdout).contains("mismatch: the corpus sources differ"));
+
+    let tested = run(&["test", "--project", p, "--kernel", k]);
+    let out = text(&tested.stdout);
+    assert!(tested.status.success(), "{out}{}", text(&tested.stderr));
+    assert!(
+        out.contains("4 tests: 4 passed, 0 failed, 0 errors, 0 skipped"),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .filter(|l| l.contains(" ... "))
+            .all(|l| l.starts_with("Shapes-Tests.ShapesTest>>")),
+        "{out}"
+    );
+    assert!(text(&tested.stderr).contains("manytalk test: built "));
+
+    let ran = run(&[
+        "run",
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--eval",
+        "{ 9 isSquare. ShapeCatalog kinds. (Square side: 4) area. RuntimeDiagnostics isSealed: ShapeCatalog. ShapeCatalog unit }",
+    ]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(
+        text(&ran.stdout).trim_end(),
+        "#(true #(#Square #Rect) 16 true 1)"
+    );
+
+    let linted = run(&["lint", "--project", p, "--kernel", k]);
+    let out = text(&linted.stdout);
+    assert!(linted.status.success(), "{out}{}", text(&linted.stderr));
+    assert!(out.starts_with("22 methods checked: 0 redundant"), "{out}");
+
+    // An edit of an application file is a mismatch until the next build.
+    let square = project.join("src/Shapes/Square.class.st");
+    let edited = std::fs::read_to_string(&square)
+        .unwrap()
+        .replace("^ side * side", "^ side squared");
+    std::fs::write(&square, edited).unwrap();
+    let stale = run(&["verify", "--project", p, "--kernel", k]);
+    assert_eq!(stale.status.code(), Some(1), "{}", text(&stale.stdout));
+    assert!(text(&stale.stdout).contains("mismatch: the corpus sources differ"));
+    assert!(
+        run(&["build", "--project", p, "--kernel", k])
+            .status
+            .success()
+    );
+    assert!(
+        run(&["verify", "--project", p, "--kernel", k])
+            .status
+            .success()
+    );
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
+/// ADR-035 B.3: a package name the kernel's root and the application's both define is refused,
+/// and so is a method two roots define — an override of a kernel method (question 4 of D119) —;
+/// neither writes an image, and an image already there stays as it was.
+#[test]
+fn a_package_or_a_method_two_roots_define_is_refused() {
+    let Some(kernel) = kernel() else { return };
+    let project = scratch("clash");
+    write(
+        &project,
+        &[
+            ("project.st", "Project { #name : 'Clash' }"),
+            (
+                "src/Clash/package.st",
+                "\"Overrides.\"\nPackage { #name : #Clash, #requires : [ #'Kernel-Numbers' ] }",
+            ),
+            (
+                "src/Clash/Number.extension.st",
+                "Extension { #name : #Number }\n\n{ #category : #'*Clash' }\nNumber >> squared [\n\t^ 0\n]\n",
+            ),
+        ],
+    );
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    std::fs::write(project.join("build/Clash.mtimage"), b"the old image").unwrap();
+    let refused = run(&["build", "--project", p, "--kernel", k]);
+    assert_eq!(refused.status.code(), Some(1));
+    let err = text(&refused.stderr);
+    assert!(
+        err.contains("Number >> squared is already defined in"),
+        "{err}"
+    );
+    assert!(err.contains("no image written"), "{err}");
+    assert_eq!(
+        std::fs::read(project.join("build/Clash.mtimage")).unwrap(),
+        b"the old image"
+    );
+    write(
+        &project,
+        &[(
+            "src/Clash/package.st",
+            "\"A kernel package's name.\"\nPackage { #name : #'Kernel-Numbers' }",
+        )],
+    );
+    let refused = run(&["build", "--project", p, "--kernel", k]);
+    assert_eq!(refused.status.code(), Some(1));
+    let err = text(&refused.stderr);
+    assert!(
+        err.contains("package Kernel-Numbers is defined twice: in two sources roots"),
+        "{err}"
+    );
+    // The integrator's rulings M1 and M2 on the review: a global the kernel binds is never
+    // rebound — by a class or by a `#globals` entry —, and an extension of a kernel class whose
+    // selector a kernel superclass defines is an override in effect, on either side.
+    write(
+        &project,
+        &[
+            (
+                "src/Clash/package.st",
+                "\"Rebinds.\"\nPackage { #name : #Clash, #requires : [ #'Kernel-Numbers' ], #globals : [ #Processor ] }",
+            ),
+            (
+                "src/Clash/Integer.extension.st",
+                "Extension { #name : #Integer }\n\n{ #category : #'*Clash' }\nInteger >> squared [\n\t^ 0\n]\n\n{ #category : #'*Clash' }\nInteger class >> new [\n\t^ 0\n]\n\n{ #category : #'*Clash' }\nInteger >> isClashProbe [\n\t^ true\n]\n",
+            ),
+            (
+                "src/Clash/Transcript.class.st",
+                "\"Named like a global.\"\nClass { #name : #Transcript, #superclass : #IdentityObject, #category : #Clash }\n",
+            ),
+        ],
+    );
+    // The override of a method Number defines itself was the plan's `already defined` above.
+    std::fs::remove_file(project.join("src/Clash/Number.extension.st")).unwrap();
+    let refused = run(&["build", "--project", p, "--kernel", k]);
+    assert_eq!(refused.status.code(), Some(1));
+    let err = text(&refused.stderr);
+    for expected in [
+        "the class Transcript of the application's package Clash names the global Transcript, the kernel's package System's #globals entry",
+        "the #globals entry Processor of the application's package Clash names the global Processor",
+        "Integer >> squared would override Number >> squared, a method of the kernel's package Kernel-Numbers",
+        "Integer class >> new would override Number class >> new",
+        "4 errors; no image written",
+    ] {
+        assert!(err.contains(expected), "{expected}: {err}");
+    }
+    assert!(!err.contains("isClashProbe"), "{err}");
+    assert_eq!(
+        std::fs::read(project.join("build/Clash.mtimage")).unwrap(),
+        b"the old image"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// ADR-035 B.7 (D119 question 5 (a)): the application's class-side `initialize` runs after the
+/// boot in an ordinary process, under ADR-011 E.3 as a run-time class's: an `initialize` that
+/// stores a fresh identity object into a class variable — which the privileged boot process
+/// would have allowed, its allocations in region 0 — fails the build with the violation, naming
+/// the class; one that stores a literal passes, and an extension of a kernel class answers.
+#[test]
+fn the_load_step_runs_the_applications_initialize_unprivileged() {
+    let Some(kernel) = kernel() else { return };
+    let project = scratch("load");
+    write(
+        &project,
+        &[
+            ("project.st", "Project { #name : 'Load', #sources : 'st' }"),
+            (
+                "st/Load/package.st",
+                "\"The load step's probe.\"\nPackage { #name : #Load, #requires : [ #'Kernel-Collections', #'Kernel-Tests' ] }",
+            ),
+            (
+                "st/Load/Holder.class.st",
+                "\"Holds a table.\"\nClass {\n\t#name : #Holder,\n\t#superclass : #IdentityObject,\n\t#classVars : [ 'Table' ],\n\t#category : 'Load'\n}\n\n{ #category : #'class initialization' }\nHolder class >> initialize [\n\tTable := OrderedCollection new\n]\n",
+            ),
+        ],
+    );
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let failed = run(&["build", "--project", p, "--kernel", k]);
+    assert_eq!(failed.status.code(), Some(1));
+    let err = text(&failed.stderr);
+    assert!(
+        err.contains("the load step's Holder class >> initialize failed")
+            && err.contains("BoundaryViolation"),
+        "{err}"
+    );
+    assert!(!project.join("build/Load.mtimage").exists());
+    write(
+        &project,
+        &[
+            (
+                "st/Load/Holder.class.st",
+                "\"Holds a table.\"\nClass {\n\t#name : #Holder,\n\t#superclass : #IdentityObject,\n\t#classVars : [ 'Table' ],\n\t#category : 'Load'\n}\n\n{ #category : #'class initialization' }\nHolder class >> initialize [\n\tTable := #(1 2 3)\n]\n\n{ #category : #accessing }\nHolder class >> table [\n\t^ Table\n]\n",
+            ),
+            (
+                "st/Load/Object.extension.st",
+                "Extension { #name : #Object }\n\n{ #category : #'*Load' }\nObject >> isLoadProbe [\n\t^ true\n]\n",
+            ),
+            (
+                "st/Load/ActorTest.extension.st",
+                "Extension { #name : #ActorTest }\n\n{ #category : #'*Load-tests' }\nActorTest >> testLoadProbe [\n\tself assert: 3 isLoadProbe\n]\n",
+            ),
+        ],
+    );
+    let built = run(&["build", "--project", p, "--kernel", k]);
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let ran = run(&[
+        "run",
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--eval",
+        "{ Holder table. 3 isLoadProbe. RuntimeDiagnostics isSealed: Holder }",
+    ]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout).trim_end(), "#(#(1 2 3) true true)");
+    // The application's test added to a kernel test class runs with the application's, and that
+    // class's own tests do not (the review's n5).
+    let tested = run(&["test", "--project", p, "--kernel", k]);
+    let out = text(&tested.stdout);
+    assert!(tested.status.success(), "{out}{}", text(&tested.stderr));
+    assert!(
+        out.contains("Kernel-Tests.ActorTest>>testLoadProbe ... ok")
+            && out.contains("1 tests: 1 passed"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// The usage rules (exit status 2): `--kernel` needs `--project`; `--image` and `--sources-dir`
+/// are no `--project` options; `--project` names the roots, so a root beside it is refused; a
+/// directory without `project.st` is no project (exit status 1).
+#[test]
+fn the_project_options_and_their_usage_errors() {
+    for (args, expected) in [
+        (
+            vec!["build", "corpus", "--kernel", "k", "-o", "x"],
+            "needs `--project`",
+        ),
+        (
+            vec!["build", "corpus", "--project", "p"],
+            "unexpected argument `corpus`",
+        ),
+        (
+            vec!["run", "--project", "p", "--image", "i"],
+            "`--image` is not a --project option",
+        ),
+        (
+            vec!["test", "--project", "p", "--image", "i"],
+            "`--image` is not a --project option",
+        ),
+        (
+            vec!["serve", "--project", "p", "--sources-dir", "s"],
+            "`--sources-dir` is not a --project option",
+        ),
+        (vec!["lint", "--kernel", "k", "corpus"], "needs `--project`"),
+        (
+            vec!["lint", "--project", "p", "corpus"],
+            "unexpected argument `corpus`",
+        ),
+        (
+            vec!["verify", "--project", "p", "a", "b"],
+            "at most an image path",
+        ),
+        (vec!["run", "--project"], "--project needs a directory"),
+    ] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let err = text(&output.stderr);
+        assert!(err.contains(expected), "{args:?}: {err}");
+    }
+    let empty = scratch("empty");
+    let output = run(&[
+        "build",
+        "--project",
+        empty.to_str().unwrap(),
+        "--kernel",
+        "corpus",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("project.st is missing"));
+    let _ = std::fs::remove_dir_all(&empty);
+}

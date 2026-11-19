@@ -69,8 +69,8 @@ pub mod sha256;
 pub mod values;
 
 pub use declared::{
-    DECLARED_BINDINGS_CATEGORY, RuntimeDeclaration, UpdatedBindings, runtime_declaration,
-    update_declared_bindings,
+    DECLARED_BINDINGS_CATEGORY, RuntimeDeclaration, UpdatedBindings, bind_facilities,
+    runtime_declaration, update_declared_bindings,
 };
 pub use heap_builder::{
     BuildError, BuildReport, Handle, HeapBuildError, HeapImageBuilder, build_image,
@@ -96,7 +96,7 @@ pub use lower::{
 };
 pub use plan::{
     BootError, BootErrorKind, BootOptions, BootPlan, BootSummary, CLASS_OBJECT_SLOT_NAMES,
-    ClassLayout, PlannedClass, PlannedMethod, escape_schema_problems, plan_corpus,
+    ClassLayout, PlannedClass, PlannedMethod, escape_schema_problems, plan_corpus, plan_roots,
 };
 pub use projection::{
     EXPORT_PROJECTION_SLOTS, EXPORT_PROJECTION_VERSION, KERNEL_PROJECTIONS, PROJECTION_LIMITS,

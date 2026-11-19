@@ -12,11 +12,12 @@ use std::time::Instant;
 
 use std::time::Duration;
 
-use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_corpus, read_header};
+use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_roots, read_header};
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 use mt_interp::{Level0Form, PrimitiveRegistry};
 
 use crate::fixpoint::FixpointArgs;
+use crate::project::{ProjectArgs, ResolvedProject};
 use crate::run::RunArgs;
 use crate::serve::ServeArgs;
 use crate::session::{
@@ -39,6 +40,11 @@ Usage: manytalk [runtime options] <command> [args]
 
 Commands:
   build <corpus-dir> -o <image>   compile the corpus into an image
+  build <corpus-dir> <root>... -o <image>
+                                  compile the kernel's corpus and an application's sources roots
+                                  into one image (ADR-035 B.3)
+  build --project <dir> [--kernel <dir>]
+                                  build an application project's image, <dir>/build/<name>.mtimage
   inspect <image>                 describe an image
   inspect <corpus-dir>            list the packages with their temporaries and class-variables
                                   policies (ADR-012, ADR-014)
@@ -49,16 +55,23 @@ Commands:
                                   plan selectors and boundary captures (ADR-012, ADR-013), and
                                   classes and packages without a comment and code-modification
                                   primitives declared outside the kernel's (ADR-021 C.2, F.6)
-  verify <corpus-dir> <image> [--fixpoint [--package <name>]]
+  verify <corpus-dir> [<root>...] <image> [--fixpoint [--package <name>]]
                                   recompile the corpus and compare with the image; with
                                   --fixpoint, run the in-image compiler's bootstrap fixpoint over
                                   the whole corpus, or over one package (ADR-021 B.4)
+  verify --project <dir> [--kernel <dir>] [<image>]
+                                  the same for an application project's image, over both roots
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
                                   run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]
                                   serve the browser tools on 127.0.0.1 and print their URL
+  run, test, serve and lint --project <dir> [--kernel <dir>]
+                                  the same over an application project: run, test and serve build
+                                  its image afresh first; serve lets the browser write its
+                                  sources alone, test runs its tests, lint reports its findings
+                                  (ADR-035 B)
   pack                            build a parcel                              (from M10)
   version                         print the version and the image format, bytecode and runtime
                                   layout versions this build expects (also --version, -V)
@@ -162,7 +175,8 @@ pub const ZEROED_SEMISPACES_USAGE: &str = concat!(
 
 /// Help of `manytalk build`.
 pub const BUILD_USAGE: &str = "\
-Usage: manytalk build <corpus-dir> -o <image> [options]
+Usage: manytalk build <corpus-dir> [<root>...] -o <image> [options]
+       manytalk build --project <dir> [--kernel <dir>] [-o <image>] [options]
 
 Reads the Tonel packages under <corpus-dir>, compiles every method, lowers the result into a
 heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
@@ -171,9 +185,24 @@ process, ADR-009) and the work it left to quiescence, and writes the image with 
 a failing boot fails the build with its report, and so does an actor that is not idle or holds
 a region an image cannot carry. Primitive effect categories come from this binary's primitive
 table. No runtime option applies: one given before the command or after it is a usage error.
+The image is written to a temporary file beside <image> and renamed over it, so that no reader
+loads half an image.
+
+Several roots (ADR-035 B.3): <corpus-dir> is the kernel's corpus and every further <root> an
+application's sources root; their packages are ordered together by their requirements, the
+kernel's first, and a package name or a method two roots define is an error. The boot
+initialises the kernel's classes alone; the application's methods are installed and its classes'
+class-side initialize sent after it, in ordinary processes (the load step, ADR-035 B.7). The
+image's corpus hash covers every root.
+
+With --project <dir> the roots are the kernel's corpus — --kernel <dir>, else corpus/ in the
+working directory or next to the executable — and the sources root its project.st names (src by
+default), and the image is <dir>/build/<name>.mtimage unless -o names another.
 
 Options:
-  -o, --output <image>       the image file to write (required)
+  -o, --output <image>       the image file to write (required without --project)
+  --project <dir>            build the application project at <dir> (ADR-035 B.2)
+  --kernel <dir>             the kernel's corpus for --project
   --no-sources               do not keep method sources in the image
   --no-boot                  skip the boot phase (a pre-boot image, for tests of the boot)
   --salt <n>                 hash salt of the image (decimal or 0x hex)
@@ -198,10 +227,16 @@ candidacy summary lets speculate by their bytecode (`speculable methods: N of M`
 
 /// Help of `manytalk verify`.
 pub const VERIFY_USAGE: &str = "\
-Usage: manytalk verify <corpus-dir> <image> [--fixpoint [--package <name>] [runtime options]]
+Usage: manytalk verify <corpus-dir> [<root>...] <image>
+                      [--fixpoint [--package <name>] [runtime options]]
+       manytalk verify --project <dir> [--kernel <dir>] [<image>] [--fixpoint ...]
 
 Recompiles the corpus and compares its content hash, the bytecode version and the runtime
-layout version with the image header. Exit status 1 on any mismatch.
+layout version with the image header. Exit status 1 on any mismatch. With several roots — the
+kernel's corpus and an application's sources roots, as build reads them (ADR-035 B.3) — or with
+--project (the kernel's corpus and the project's sources root; the image
+<dir>/build/<name>.mtimage unless one is named), the hash is over every root's packages in their
+load order, the kernel's first, so the check proves the kernel's sources and the application's.
 
 With --fixpoint the bootstrap fixpoint follows (ADR-021 B.4): the image is loaded and the
 in-image compiler (Kernel-Compiler) recompiles every method whose source the image carries — of
@@ -220,6 +255,8 @@ configure the fixpoint's session: without --fixpoint each is a usage error, and 
 and --timeout, test's alone, with it.
 
 Options:
+  --project <dir>            verify the application project at <dir> (ADR-035 B.3)
+  --kernel <dir>             the kernel's corpus for --project
   --fixpoint                 run the bootstrap fixpoint after the checks, over the whole corpus
   --package <name>           recompile this package only (requires --fixpoint)
   --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
@@ -254,6 +291,9 @@ error and exits with status 1; so does a deadlock (every process parked), with i
 Options:
   --eval <expression>        the expression to evaluate
   --image <image>            the image to load
+  --project <dir>            build the application project at <dir> afresh, over the kernel's
+                             corpus (--kernel <dir>, else the one this command finds), and run in
+                             its image (ADR-035 B); not with --image
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
@@ -289,6 +329,10 @@ message names its seed.
 
 Options:
   --image <image>            the image to load
+  --project <dir>            build the application project at <dir> afresh, over the kernel's
+                             corpus (--kernel <dir>, else the one this command finds), and run the
+                             tests of its packages alone, those it adds to kernel test classes
+                             among them (ADR-035 B); not with --image
   --filter <substring>       run only the tests whose Package.Class>>selector contains it;
                              repeatable, a test runs when it matches any of them
   --coverage -o <file>       write the version-1 results file of docs/conformance.md (with
@@ -365,6 +409,11 @@ Options:
                              delete by hand; the image may write, and read back, exactly the
                              class, extension and package.st files of <dir>'s package
                              directories, nothing else
+  --project <dir>            build the application project at <dir> afresh, over the kernel's
+                             corpus (--kernel <dir>, else the one this command finds), and serve
+                             it: the browser may write the project's sources root alone, and every
+                             change of the kernel's code is refused (ADR-035 B.5); not with
+                             --image or --sources-dir
   --open                     launch the default browser on the printed URL (",
             $open,
             "),
@@ -407,10 +456,13 @@ pub const COMMANDS: &[&str] = &[
 /// Arguments of `manytalk build`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildArgs {
-    /// The corpus directory.
-    pub corpus: PathBuf,
-    /// The image to write.
-    pub output: PathBuf,
+    /// The sources roots: the kernel's corpus, then any application's sources roots (ADR-035
+    /// B.3); empty under `--project`.
+    pub roots: Vec<PathBuf>,
+    /// The image to write; `None` under `--project` without `-o`: the project's image.
+    pub output: Option<PathBuf>,
+    /// `--project` and `--kernel` (ADR-035 B.2).
+    pub project: ProjectArgs,
     /// Planner and builder options.
     pub options: BootOptions,
     /// `--no-boot`: write the pre-boot image.
@@ -428,12 +480,16 @@ pub enum Command {
     Build(BuildArgs),
     /// `inspect <image>`.
     Inspect(PathBuf),
-    /// `verify <corpus-dir> <image> [--fixpoint [--package <name>]]`.
+    /// `verify <corpus-dir> [<root>...] <image> [--fixpoint [--package <name>]]`, or `verify
+    /// --project <dir> [--kernel <dir>] [<image>]`.
     Verify {
-        /// The corpus directory.
-        corpus: PathBuf,
-        /// The image.
-        image: PathBuf,
+        /// The sources roots: the kernel's corpus, then any application's (ADR-035 B.3); empty
+        /// under `--project`.
+        roots: Vec<PathBuf>,
+        /// The image; `None` under `--project` without one: the project's image.
+        image: Option<PathBuf>,
+        /// `--project` and `--kernel` (ADR-035 B.2).
+        project: ProjectArgs,
         /// `--fixpoint`: the bootstrap fixpoint after the checks (ADR-021 B.4), over the whole
         /// corpus (slice WS-B6.3) or over one package with `--package` (slice WS-B6.2).
         fixpoint: Option<FixpointArgs>,
@@ -879,12 +935,17 @@ fn value(args: &[&String], i: &mut usize, flag: &str) -> Result<String, String> 
 }
 
 fn parse_build(args: &[&String]) -> Result<Command, String> {
-    let mut corpus = None;
+    let mut roots = Vec::new();
     let mut output = None;
     let mut options = BootOptions::default();
     let mut no_boot = false;
+    let mut project = ProjectArgs::default();
     let mut i = 0;
     while i < args.len() {
+        if project.parse_flag(args, &mut i)? {
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "-o" | "--output" => output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
             "--no-sources" => options.include_sources = false,
@@ -898,20 +959,30 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown build option `{flag}`"));
             }
-            path => {
-                if corpus.is_some() {
-                    return Err(format!("unexpected argument `{path}`"));
-                }
-                corpus = Some(PathBuf::from(path));
-            }
+            path => roots.push(PathBuf::from(path)),
         }
         i += 1;
     }
-    let corpus = corpus.ok_or_else(|| "build needs a corpus directory".to_string())?;
-    let output = output.ok_or_else(|| "build needs -o <image>".to_string())?;
+    project.check()?;
+    if project.is_project() {
+        if let Some(root) = roots.first() {
+            return Err(format!(
+                "unexpected argument `{}`: --project names the roots (the kernel's corpus and the project's sources)",
+                root.display()
+            ));
+        }
+    } else {
+        if roots.is_empty() {
+            return Err("build needs a corpus directory".to_string());
+        }
+        if output.is_none() {
+            return Err("build needs -o <image>".to_string());
+        }
+    }
     Ok(Command::Build(BuildArgs {
-        corpus,
+        roots,
         output,
+        project,
         options,
         no_boot,
     }))
@@ -932,8 +1003,13 @@ fn parse_verify(
     let mut package = None;
     let mut runtime = runtime;
     let mut first_runtime = before;
+    let mut project = ProjectArgs::default();
     let mut i = 0;
     while i < args.len() {
+        if project.parse_flag(args, &mut i)? {
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "--fixpoint" => fixpoint = true,
             "--package" => package = Some(value(args, &mut i, "--package")?),
@@ -948,7 +1024,15 @@ fn parse_verify(
         }
         i += 1;
     }
-    if paths.len() != 2 {
+    project.check()?;
+    if project.is_project() {
+        if paths.len() > 1 {
+            return Err(
+                "verify --project takes at most an image path: --project names the roots"
+                    .to_string(),
+            );
+        }
+    } else if paths.len() < 2 {
         return Err("verify takes a corpus directory and an image path".to_string());
     }
     if package.is_some() && !fixpoint {
@@ -961,11 +1045,11 @@ fn parse_verify(
              and `verify` opens none without it (ADR-021 B.4)"
         ));
     }
-    let image = paths.pop().expect("two paths");
-    let corpus = paths.pop().expect("two paths");
+    let image = paths.pop();
     Ok(Command::Verify {
-        corpus,
+        roots: paths,
         image,
+        project,
         fixpoint: fixpoint.then_some(FixpointArgs { package, runtime }),
     })
 }
@@ -977,6 +1061,10 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
     };
     let mut i = 0;
     while i < args.len() {
+        if run.project.parse_flag(args, &mut i)? {
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "--eval" | "-e" => run.eval = Some(value(args, &mut i, "--eval")?),
             "--image" => run.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
@@ -996,6 +1084,7 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         i += 1;
     }
     refuse_test_options(&run.runtime, "run")?;
+    refuse_image_with_project(&run.project, run.image.as_deref())?;
     Ok(Command::Run(run))
 }
 
@@ -1007,6 +1096,10 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
     let mut output_flag = "-o";
     let mut i = 0;
     while i < args.len() {
+        if test.project.parse_flag(args, &mut i)? {
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "--image" => test.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
             "--filter" => test.filters.push(value(args, &mut i, "--filter")?),
@@ -1040,6 +1133,7 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
              and `test` writes none without it"
         ));
     }
+    refuse_image_with_project(&test.project, test.image.as_deref())?;
     Ok(Command::Test(test))
 }
 
@@ -1050,6 +1144,10 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
     };
     let mut i = 0;
     while i < args.len() {
+        if serve.project.parse_flag(args, &mut i)? {
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "--image" => serve.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
             "--port" => {
@@ -1075,7 +1173,27 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
         i += 1;
     }
     refuse_test_options(&serve.runtime, "serve")?;
+    refuse_image_with_project(&serve.project, serve.image.as_deref())?;
+    if serve.project.is_project() && serve.sources_dir.is_some() {
+        return Err(
+            "`--sources-dir` is not a --project option: under a project the browser writes the project's sources root, and nothing else (ADR-035 B.5)"
+                .to_string(),
+        );
+    }
     Ok(Command::Serve(serve))
+}
+
+/// `--project` and `--kernel` checked, and `--image` refused beside `--project`: a project's
+/// image is the one its build makes (ADR-035 B.3).
+fn refuse_image_with_project(project: &ProjectArgs, image: Option<&Path>) -> Result<(), String> {
+    project.check()?;
+    if project.is_project() && image.is_some() {
+        return Err(
+            "`--image` is not a --project option: the command builds the project's image afresh and runs it (ADR-035 B.3)"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// Runs a parsed command.
@@ -1147,10 +1265,11 @@ pub fn run(command: Command) -> ExitCode {
         Command::Build(args) => build(&args),
         Command::Inspect(image) => inspect(&image),
         Command::Verify {
-            corpus,
+            roots,
             image,
+            project,
             fixpoint,
-        } => verify(&corpus, &image, fixpoint.as_ref()),
+        } => verify(&roots, image.as_deref(), &project, fixpoint.as_ref()),
         Command::Run(args) => crate::run::run(&args),
         Command::Test(args) => crate::test::run(&args),
         Command::Serve(args) => crate::serve::run(&args),
@@ -1164,13 +1283,78 @@ pub fn run(command: Command) -> ExitCode {
     }
 }
 
+/// The roots, the image and the application's packages a build or a verification works on:
+/// `--project`'s (ADR-035 B.2, B.3), or the roots given, every root after the first an
+/// application's. `Err` after printing why.
+struct Roots {
+    roots: Vec<PathBuf>,
+    image: Option<PathBuf>,
+    application: Vec<String>,
+    project: Option<ResolvedProject>,
+}
+
+impl Roots {
+    fn of(
+        command: &str,
+        roots: &[PathBuf],
+        image: Option<&Path>,
+        project: &ProjectArgs,
+    ) -> Result<Roots, ExitCode> {
+        let fail = |message: String| {
+            errln!("manytalk {command}: {message}");
+            ExitCode::from(1)
+        };
+        match crate::project::resolve(project).map_err(fail)? {
+            Some(resolved) => Ok(Roots {
+                roots: resolved.roots().to_vec(),
+                image: Some(image.map_or_else(|| resolved.image(), Path::to_path_buf)),
+                application: resolved.application.clone(),
+                project: Some(resolved),
+            }),
+            None => {
+                let mut application = Vec::new();
+                for root in roots.iter().skip(1) {
+                    application.extend(
+                        mt_syntax::tonel::package_names(root).map_err(|e| fail(e.to_string()))?,
+                    );
+                }
+                Ok(Roots {
+                    roots: roots.to_vec(),
+                    image: image.map(Path::to_path_buf),
+                    application,
+                    project: None,
+                })
+            }
+        }
+    }
+
+    fn plan(&self, options: &BootOptions) -> Result<mt_boot::BootPlan, mt_syntax::TonelError> {
+        let roots: Vec<&Path> = self.roots.iter().map(PathBuf::as_path).collect();
+        plan_roots(&roots, options)
+    }
+
+    /// The roots as the report names them: the one corpus, or every root joined.
+    fn describe(&self) -> String {
+        let roots: Vec<String> = self.roots.iter().map(|r| r.display().to_string()).collect();
+        roots.join(" and ")
+    }
+}
+
 fn build(args: &BuildArgs) -> ExitCode {
     let started = Instant::now();
     let options = BootOptions {
         primitive_effects: primitive_effects(),
         ..args.options.clone()
     };
-    let plan = match plan_corpus(&args.corpus, &options) {
+    let roots = match Roots::of("build", &args.roots, args.output.as_deref(), &args.project) {
+        Ok(roots) => roots,
+        Err(code) => return code,
+    };
+    let output = roots
+        .image
+        .clone()
+        .expect("the parser requires -o without --project");
+    let plan = match roots.plan(&options) {
         Ok(plan) => plan,
         Err(error) => {
             errln!("{error}");
@@ -1179,6 +1363,18 @@ fn build(args: &BuildArgs) -> ExitCode {
         }
     };
     outln!("{}", plan.summary);
+    if let Some(project) = &roots.project {
+        outln!(
+            "project {}: {}; application packages: {}",
+            project.project.name(),
+            project.describe(),
+            if roots.application.is_empty() {
+                "none".to_string()
+            } else {
+                roots.application.join(", ")
+            }
+        );
+    }
     // Boundary-capture warnings (slice A13): reported, never fatal.
     for warning in &plan.warnings {
         errln!("warning: {warning}");
@@ -1194,27 +1390,61 @@ fn build(args: &BuildArgs) -> ExitCode {
         );
         return ExitCode::from(1);
     }
-    match crate::build::build(&plan, &options, !args.no_boot, &args.output) {
+    if roots.project.is_some()
+        && let Some(parent) = output.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        errln!(
+            "manytalk build: cannot create {}: {error}",
+            parent.display()
+        );
+        return ExitCode::from(1);
+    }
+    match crate::build::build_application(
+        &plan,
+        &options,
+        !args.no_boot,
+        &roots.application,
+        &output,
+    ) {
         Ok(outcome) => {
             let report = &outcome.report;
             outln!(
                 "{}: {} bytes ({} heap words, {} objects allocated), {}",
-                args.output.display(),
+                output.display(),
                 report.image_bytes,
                 report.heap_words,
                 report.objects_allocated,
                 report.stats
             );
-            if outcome.booted {
-                outln!(
-                    "boot: Smalltalk bootstrap done in {:.3} s",
+            match outcome.boot_selector {
+                Some(selector) => outln!(
+                    "boot: Smalltalk {selector} done in {:.3} s",
                     outcome.boot_elapsed.as_secs_f64()
-                );
-            } else {
-                outln!("boot: skipped (--no-boot); the image is pre-boot");
+                ),
+                None => outln!("boot: skipped (--no-boot); the image is pre-boot"),
             }
             if !outcome.boot_transcript.is_empty() {
                 outln!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
+            }
+            if let Some(load) = &outcome.load {
+                outln!(
+                    "load: {} methods of the application installed after the boot ({} checked absent before), {} facilities bound, class-side initialize run for {} of {} classes{}, their class sides sealed, in {:.3} s (ADR-035 B.7)",
+                    load.methods,
+                    load.absent_before,
+                    load.facilities,
+                    load.initialized.len(),
+                    load.classes,
+                    if load.initialized.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", load.initialized.join(", "))
+                    },
+                    load.elapsed.as_secs_f64()
+                );
+                if !load.transcript.is_empty() {
+                    outln!("load transcript:\n{}", load.transcript.trim_end());
+                }
             }
             outln!(
                 "corpus hash {}; built in {:.3} s",
@@ -1293,7 +1523,21 @@ fn inspect(image: &Path) -> ExitCode {
     }
 }
 
-fn verify(corpus: &Path, image: &Path, fixpoint: Option<&FixpointArgs>) -> ExitCode {
+fn verify(
+    roots: &[PathBuf],
+    image: Option<&Path>,
+    project: &ProjectArgs,
+    fixpoint: Option<&FixpointArgs>,
+) -> ExitCode {
+    let roots = match Roots::of("verify", roots, image, project) {
+        Ok(roots) => roots,
+        Err(code) => return code,
+    };
+    let image = roots
+        .image
+        .clone()
+        .expect("the parser requires an image without --project");
+    let image = image.as_path();
     let bytes = match read_image(image) {
         Ok(bytes) => bytes,
         Err(code) => return code,
@@ -1305,7 +1549,7 @@ fn verify(corpus: &Path, image: &Path, fixpoint: Option<&FixpointArgs>) -> ExitC
             return ExitCode::from(1);
         }
     };
-    let plan = match plan_corpus(corpus, &BootOptions::default()) {
+    let plan = match roots.plan(&BootOptions::default()) {
         Ok(plan) => plan,
         Err(error) => {
             errln!("{error}");
@@ -1347,7 +1591,7 @@ fn verify(corpus: &Path, image: &Path, fixpoint: Option<&FixpointArgs>) -> ExitC
         outln!("verify failed");
         return ExitCode::from(1);
     }
-    outln!("ok: {} matches {}", image.display(), corpus.display());
+    outln!("ok: {} matches {}", image.display(), roots.describe());
     // The bootstrap fixpoint after the checks (ADR-021 B.4; slice WS-B6.2).
     match fixpoint {
         Some(args) => crate::fixpoint::run(image, args),
@@ -1391,8 +1635,8 @@ mod tests {
         let Command::Build(build) = command else {
             panic!("{command:?}");
         };
-        assert_eq!(build.corpus, PathBuf::from("corpus"));
-        assert_eq!(build.output, PathBuf::from("out.mtimage"));
+        assert_eq!(build.roots, [PathBuf::from("corpus")]);
+        assert_eq!(build.output, Some(PathBuf::from("out.mtimage")));
         assert!(!build.options.include_sources);
         assert_eq!(build.options.hash_salt, 16);
         assert_eq!(build.options.id_key, 7);
@@ -1411,9 +1655,30 @@ mod tests {
             parse(&args(&["build", "-o", "x"])).unwrap_err(),
             "build needs a corpus directory"
         );
+        // ADR-035 B.3 (slice WS-AP1): the kernel's corpus and an application's sources roots.
+        assert!(matches!(
+            parse(&args(&["build", "a", "b", "-o", "x"])).unwrap(),
+            Command::Build(ref b) if b.roots == [PathBuf::from("a"), PathBuf::from("b")]
+        ));
+        let Command::Build(project) =
+            parse(&args(&["build", "--project", "p", "--kernel", "k"])).unwrap()
+        else {
+            panic!("a project's build");
+        };
         assert_eq!(
-            parse(&args(&["build", "a", "b", "-o", "x"])).unwrap_err(),
-            "unexpected argument `b`"
+            (project.roots.len(), project.output, project.project),
+            (
+                0,
+                None,
+                ProjectArgs {
+                    project: Some(PathBuf::from("p")),
+                    kernel: Some(PathBuf::from("k")),
+                }
+            )
+        );
+        assert_eq!(
+            parse(&args(&["build", "a", "--project", "p"])).unwrap_err(),
+            "unexpected argument `a`: --project names the roots (the kernel's corpus and the project's sources)"
         );
         assert_eq!(
             parse(&args(&["build", "a", "-o"])).unwrap_err(),
@@ -1441,6 +1706,7 @@ mod tests {
                 image: None,
                 eval: Some("3 + 4".into()),
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1449,6 +1715,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: Some("x".into()),
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1457,6 +1724,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: None,
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1498,8 +1766,9 @@ mod tests {
         assert_eq!(
             parse(&args(&["verify", "corpus", "k.mtimage"])).unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: None,
             }
         );
@@ -1525,8 +1794,9 @@ mod tests {
             ]))
             .unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: Some(FixpointArgs {
                     package: Some("Kernel-Objects".into()),
                     runtime: RuntimeOptions {
@@ -1543,8 +1813,9 @@ mod tests {
         assert_eq!(
             parse(&args(&["verify", "corpus", "k.mtimage", "--fixpoint"])).unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: Some(FixpointArgs::default()),
             }
         );
@@ -1558,8 +1829,9 @@ mod tests {
             ]))
             .unwrap(),
             Command::Verify {
-                corpus: PathBuf::from("corpus"),
-                image: PathBuf::from("k.mtimage"),
+                roots: vec![PathBuf::from("corpus")],
+                image: Some(PathBuf::from("k.mtimage")),
+                project: ProjectArgs::default(),
                 fixpoint: Some(FixpointArgs {
                     package: None,
                     runtime: RuntimeOptions {
@@ -1611,6 +1883,7 @@ mod tests {
                 coverage: true,
                 output: Some(PathBuf::from("r.json")),
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(
@@ -1686,6 +1959,7 @@ mod tests {
                 sources_dir: None,
                 open: false,
                 runtime: RuntimeOptions::default(),
+                project: ProjectArgs::default(),
             })
         );
         assert_eq!(

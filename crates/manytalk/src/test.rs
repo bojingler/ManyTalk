@@ -114,6 +114,9 @@ pub struct TestArgs {
     pub output: Option<PathBuf>,
     /// The runtime flags (`--seed`, `--seeds`, `--timeout`, ...).
     pub runtime: RuntimeOptions,
+    /// `--project` and `--kernel` (ADR-035 B): the project's image built afresh and its
+    /// application's tests run.
+    pub project: crate::project::ProjectArgs,
 }
 
 /// One test method of the image. The class is kept as its class-table index, never as an
@@ -123,6 +126,10 @@ struct TestMethod {
     class: ClassIndex,
     name: String,
     selector: String,
+    /// The category of the method the selector finds, which names the package of an extension
+    /// (`*Package`): an application's test added to a kernel test class (ADR-035 B; the review's
+    /// n5 on slice WS-AP1).
+    category: Option<String>,
 }
 
 /// The status of one run, least severe first (the order the results schema aggregates by:
@@ -263,10 +270,17 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
             continue;
         };
         for selector in selectors {
+            // The method the selector finds, the class first.
+            let category = chain
+                .iter()
+                .find_map(|c| view.method_at(*c, &selector))
+                .and_then(|method| view.slot(method, mt_bytecode::layout::method::CATEGORY))
+                .and_then(|category| view.text(category));
             methods.push(TestMethod {
                 class: index,
                 name: format!("{package}.{class_name}>>{selector}"),
                 selector,
+                category,
             });
         }
     }
@@ -916,7 +930,17 @@ pub fn run(args: &TestArgs) -> ExitCode {
         errln!("manytalk test: --coverage needs -o <results.json>");
         return ExitCode::from(2);
     }
-    let image = match ensure_image(args.image.as_deref(), "test") {
+    let project = match crate::project::resolve(&args.project) {
+        Ok(project) => project,
+        Err(message) => {
+            errln!("manytalk test: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let image = match project.as_ref().map_or_else(
+        || ensure_image(args.image.as_deref(), "test"),
+        |project| crate::project::build_for(project, "test"),
+    ) {
         Ok(image) => image,
         Err(message) => {
             errln!("manytalk test: {message}");
@@ -935,8 +959,16 @@ pub fn run(args: &TestArgs) -> ExitCode {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let clock = Instant::now();
+    // ADR-035 B (slice WS-AP1): under a project the application's tests, those of the packages
+    // under its sources root; the kernel's are the release's.
     let tests: Vec<TestMethod> = test_methods(&session)
         .into_iter()
+        .filter(|t| {
+            project.as_ref().is_none_or(|p| {
+                crate::project::is_test_of(&t.name, &p.application)
+                    || crate::project::is_extension_of(t.category.as_deref(), &p.application)
+            })
+        })
         .filter(|t| {
             args.filters.is_empty() || args.filters.iter().any(|f| t.name.contains(f.as_str()))
         })

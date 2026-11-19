@@ -382,13 +382,49 @@ pub fn bindings_seal(
     Ok(PrimResult::Return(call.receiver(process)))
 }
 
+/// Seals the class side of the class object `class` from the host, outside every process of the
+/// image (ADR-035 B.7, the administrator's decision D119 question 5 (a); slice WS-AP1):
+/// `bindingsSeal`'s effect on a class, for `manytalk build --project`'s load step, which seals
+/// an application's class sides once their class-side `initialize` ran in ordinary processes —
+/// the boot process seals the kernel's, and no application code runs in it, so no privileged
+/// process could seal them without sending a message to an application class. The caller is
+/// the build's host thread between two runs of the executor: no process runs and no other
+/// worker exists, so the header changes need no stop. A metaclass without a declarations record
+/// gets an empty one first, `class` pinned across that allocation. Fails for anything but a
+/// class object.
+pub fn seal_class_side_by_host(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    class: Oop,
+) -> Result<(), VmError> {
+    let Some(declarations) = class_side_declarations(interp, heap, class)? else {
+        return Err(VmError::MissingSelector("a class object to seal"));
+    };
+    let mut class = class;
+    let fresh = if declarations == interp.nil {
+        let array_class = interp.require_class(well_known_classes::ARRAY)?;
+        interp.pinned().push(class);
+        let fresh = interp.alloc_rooted(
+            heap,
+            &mut [],
+            AllocRequest::pointers(array_class, 0).with_tag(Tag::RUNTIME),
+        );
+        class = interp.pinned().pop().expect("the class pinned above");
+        Some(fresh?)
+    } else {
+        None
+    };
+    seal_class_side(interp, heap, class, fresh)
+}
+
 /// Seals the class side of `class` with the world stopped (ADR-014 §1; `bindingsSeal`'s
-/// mechanism, shared with `classSeal`, ADR-021 C.3): every class-variable binding whose name the
+/// mechanism, shared with `classSeal`, ADR-021 C.3, and with the host's seal of an application's
+/// class sides, [`seal_class_side_by_host`]): every class-variable binding whose name the
 /// declarations record does not list with the form `var` becomes read-only (tag 1), then the
 /// record itself. `fresh` is the empty record prepared for a metaclass without one.
 fn seal_class_side(
     interp: &Interpreter,
-    stop: &mut WorldStop<'_>,
+    stop: &mut Heap,
     class: Oop,
     fresh: Option<Oop>,
 ) -> Result<(), VmError> {

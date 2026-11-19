@@ -58,6 +58,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the copy threads and `--gc-compact`'s setting changed while the session runs (`system.set`;
   `RuntimeDiagnostics heap`, `seed`, `copyThreads:` and `compactionSetting:`; ADR-032 B, D.4 and
   ADR-034 B.1 as amended).
+- Application projects (ADR-035 B; the administrator's decision D119; slice WS-AP1): a directory
+  with a `project.st` (`Project { #name : 'Shapes', #sources : 'src' }`) whose packages build over
+  the kernel's corpus; `--project <dir>` and `--kernel <dir>` for `build`, `verify`, `run`, `test`,
+  `serve` and `lint`, and `build`/`verify` over several roots, ordered together with the kernel's
+  first; the image `build/<name>.mtimage`, written atomically (every build's, the kernel's
+  included); the kernel booted alone (`Smalltalk bootstrapExcept:`) and the application's methods,
+  facilities and class-side `initialize` loaded after it in ordinary processes, its class sides
+  then sealed; an application's extension adding only selectors its kernel class does not
+  understand, and none of its classes or `#globals` naming a kernel global; under `serve
+  --project` the browser's write-back confined to the application's packages, every change of the
+  kernel's code refused before effect (reason `kernel`); the example project `examples/shapes`.
 
 ### Changed
 

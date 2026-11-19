@@ -76,6 +76,9 @@ pub use ownership::{lease_return_in_attempt, lease_temporary_footprints_in_attem
 /// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
 /// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).
 pub use ownership::{shared_region_control, shared_region_create};
+/// The host's seal of a class side (ADR-035 B.7; slice WS-AP1), `manytalk build --project`'s
+/// load step's, through [`crate::Interpreter::seal_class_side_by_host`].
+pub(crate) use system::seal_class_side_by_host;
 
 /// The activation of a one-shot callable for a process other than the running one, which
 /// structured execution shares with `childCreate` (ADR-018 E.3, F.3).

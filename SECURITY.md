@@ -98,6 +98,35 @@ The baseline protections, as implemented in milestones M1 to M9:
   write a file. Whoever holds the session token already controls the image (remote code execution by
   design); with the flag they can also rewrite the sources in that directory, and nothing else:
   point it at a working copy under version control and read the diff before committing.
+- **An application project's write-back is confined to the application** (ADR-035 B.4, B.5; the
+  administrator's decision D119; slice WS-AP1). `manytalk serve --project <dir>` grants the
+  project's sources root alone, under the same rules as `--sources-dir`, and refuses
+  `--sources-dir` beside it. The host hands the image the names of the application's packages —
+  the package directories under that root — and the sources writer writes the files of those
+  packages, and of packages the browser defines, never a file of the kernel's corpus. Every change
+  that would alter what the kernel defines is refused before effect, with the reason `kernel`:
+  saving an existing kernel method under any category, filing a method into a kernel package,
+  removing a kernel method or a protocol holding one, defining, moving, changing, versioning or
+  removing a class of a kernel package, removing a kernel package, a class named like a global
+  the image binds, and an extension of a kernel class whose selector a kernel superclass already
+  defines — an override in effect. An extension of a kernel class may add only a selector the
+  class does not understand from the kernel, filed under an extension category of an application
+  package, and is written to that package's extension file. This is a rule of the tools, not a
+  boundary against the token's holder, who can still evaluate anything in the image (`Behavior >>
+  addSelector:withMethod:` included): such a change lives in the image alone and reaches no file,
+  since the writer follows the tools' changes only. The kernel's corpus is read, never written;
+  `#sources` resolved through its symbolic links must lie inside the project; and an
+  application's build refuses a method the kernel defines, an extension that would override one a
+  kernel superclass defines, and a class or `#globals` entry naming a global the kernel binds, so
+  no override and no rebinding reaches the image from the files.
+- **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
+  build --project` boots the kernel alone — the privileged boot process initialises and seals the
+  kernel's classes and sends no message to an application class, whose methods are not installed
+  yet — and then, in a load step, installs the application's methods, builds its classes'
+  facilities as a run-time class's are built and runs their class-side `initialize` in ordinary
+  processes, under the boundary rules every run-time class's `initialize` meets; the host seals
+  their class sides afterwards. An application's defect is therefore never a defect of the image's
+  shared region 0.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
   its own task.

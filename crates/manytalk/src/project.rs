@@ -1,0 +1,291 @@
+//! Application projects on the command line (ADR-035 B; the administrator's decision D119;
+//! slice WS-AP1): `--project <dir>` and `--kernel <dir>` for `build`, `verify`, `test`, `run`,
+//! `serve` and `lint`.
+//!
+//! A project is a directory with a `project.st` at its root (B.2, read by
+//! [`mt_syntax::tonel::read_project`]) naming the project and its sources root (`src` by
+//! default), under which each package is a directory as in `corpus/`. Its image is built from two
+//! roots (B.3): the **kernel's** — `--kernel <dir>`, else the corpus `run` finds (ADR-021 G.1:
+//! `corpus/` in the working directory, else next to the executable) — and the project's sources
+//! root, ordered together by their requirements, the kernel's packages first
+//! (`mt_syntax::tonel::read_roots`); a package name or a method two roots define is an error. The
+//! image goes to `<dir>/build/<name>.mtimage`. The application's packages are the package
+//! directories under the sources root, read at the start (B.4): the build initialises their
+//! classes in its load step, after the boot and never in it (B.7, [`crate::build`]); `serve`
+//! hands their names to the image with the write grant of the sources root, to which the
+//! browser's write-back is confined (B.5, `corpus/Web-Tools`); `test` runs their tests; `lint`
+//! reports their findings.
+//!
+//! `run`, `serve` and `test` under `--project` build the image afresh before they load it — the
+//! image is a build artefact of the sources (D2), and an image older than its files would show
+//! the agent or the browser code the files no longer hold — with the build's messages on standard
+//! error, so that standard output keeps what the command prints. The build writes the image
+//! atomically ([`crate::build::write_atomically`]), so two commands building one project at once
+//! each load a whole image, the same bytes.
+//!
+//! **The corpus hash of a project image** is [`mt_boot::BootPlan::corpus_hash`] over the packages
+//! of both roots in their load order — the kernel's first —: one definition, which over the
+//! kernel's root alone is the kernel image's hash, unchanged. `verify --project` recomputes it
+//! from both roots, so it proves the kernel's sources and the application's: an edit of either,
+//! or another release's kernel, is a mismatch.
+
+use std::path::PathBuf;
+
+use mt_boot::{BootOptions, BootPlan, plan_roots};
+use mt_syntax::tonel::{Project, package_names, read_project};
+
+use crate::session::{DEFAULT_CORPUS, executable_dir, primitive_effects};
+
+/// `--project <dir>` and `--kernel <dir>` as a command parsed them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectArgs {
+    /// `--project <dir>`: the application project's directory.
+    pub project: Option<PathBuf>,
+    /// `--kernel <dir>`: the kernel's corpus, instead of the one the binary finds.
+    pub kernel: Option<PathBuf>,
+}
+
+impl ProjectArgs {
+    /// Takes `--project <dir>` or `--kernel <dir>` at `args[*i]`, its value after it; answers
+    /// whether it took one (`*i` then on the value).
+    pub fn parse_flag(&mut self, args: &[&String], i: &mut usize) -> Result<bool, String> {
+        let flag = args[*i].as_str();
+        let slot = match flag {
+            "--project" => &mut self.project,
+            "--kernel" => &mut self.kernel,
+            _ => return Ok(false),
+        };
+        *i += 1;
+        let value = args
+            .get(*i)
+            .ok_or_else(|| format!("{flag} needs a directory"))?;
+        if slot.is_some() {
+            return Err(format!("{flag} is given twice"));
+        }
+        *slot = Some(PathBuf::from(value.as_str()));
+        Ok(true)
+    }
+
+    /// The usage rules every command shares: `--kernel` belongs to a project.
+    pub fn check(&self) -> Result<(), String> {
+        if self.kernel.is_some() && self.project.is_none() {
+            return Err(
+                "`--kernel` needs `--project`: it names the kernel's corpus an application project is built over (ADR-035 B.2)"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether `--project` was given.
+    pub fn is_project(&self) -> bool {
+        self.project.is_some()
+    }
+}
+
+/// A project resolved for a command: its `project.st`, the kernel's root and the application's
+/// package names (B.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedProject {
+    /// The project.
+    pub project: Project,
+    /// The kernel's corpus root.
+    pub kernel: PathBuf,
+    /// The names of the packages under the project's sources root, in directory order.
+    pub application: Vec<String>,
+}
+
+impl ResolvedProject {
+    /// The two roots the image is built from: the kernel's, then the project's sources root.
+    pub fn roots(&self) -> [PathBuf; 2] {
+        [self.kernel.clone(), self.project.sources_root()]
+    }
+
+    /// The project's image, `<dir>/build/<name>.mtimage`.
+    pub fn image(&self) -> PathBuf {
+        self.project.image_path()
+    }
+
+    /// Plans both roots as `build` plans them, with this binary's primitive table.
+    pub fn plan(&self, options: &BootOptions) -> Result<BootPlan, String> {
+        let [kernel, sources] = self.roots();
+        plan_roots(&[&kernel, &sources], options).map_err(|e| e.to_string())
+    }
+
+    /// The roots as the build's messages name them.
+    pub fn describe(&self) -> String {
+        let [kernel, sources] = self.roots();
+        format!(
+            "the kernel's corpus {} and the project's sources {}",
+            kernel.display(),
+            sources.display()
+        )
+    }
+}
+
+/// The kernel's corpus as the binary finds it (ADR-035 B.2, ADR-021 G.1's order): `corpus/` in
+/// the working directory, else next to the executable.
+pub fn default_kernel() -> Result<PathBuf, String> {
+    [PathBuf::from(DEFAULT_CORPUS)]
+        .into_iter()
+        .chain(executable_dir().map(|dir| dir.join(DEFAULT_CORPUS)))
+        .find(|dir| dir.is_dir())
+        .ok_or_else(|| {
+            format!(
+                "no kernel corpus: no {DEFAULT_CORPUS}/ in the working directory or next to the executable (give --kernel <dir>)"
+            )
+        })
+}
+
+/// Resolves `--project` and `--kernel`: `None` without a project; else the project read from its
+/// `project.st`, the kernel's root (which must be a directory) and the application's package
+/// names.
+pub fn resolve(args: &ProjectArgs) -> Result<Option<ResolvedProject>, String> {
+    args.check()?;
+    let Some(dir) = &args.project else {
+        return Ok(None);
+    };
+    let project = read_project(dir).map_err(|e| e.to_string())?;
+    let kernel = match &args.kernel {
+        Some(kernel) if kernel.is_dir() => kernel.clone(),
+        Some(kernel) => {
+            return Err(format!("--kernel {}: not a directory", kernel.display()));
+        }
+        None => default_kernel()?,
+    };
+    let application = package_names(&project.sources_root()).map_err(|e| e.to_string())?;
+    Ok(Some(ResolvedProject {
+        project,
+        kernel,
+        application,
+    }))
+}
+
+/// Builds the project's image afresh for `command` (`run`, `serve`, `test`): both roots planned,
+/// the image built with the load step and written atomically to `<dir>/build/<name>.mtimage`,
+/// every message on standard error. Answers the image's path.
+pub fn build_for(resolved: &ResolvedProject, command: &str) -> Result<PathBuf, String> {
+    let options = BootOptions {
+        primitive_effects: primitive_effects(),
+        ..BootOptions::default()
+    };
+    let plan = resolved.plan(&options)?;
+    for warning in &plan.warnings {
+        errln!("warning: {warning}");
+    }
+    if !plan.is_ok() {
+        for error in &plan.errors {
+            errln!("{error}");
+        }
+        return Err(format!(
+            "the project {} does not compile ({} error{}); no image built",
+            resolved.project.name(),
+            plan.errors.len(),
+            if plan.errors.len() == 1 { "" } else { "s" }
+        ));
+    }
+    let image = resolved.image();
+    if let Some(parent) = image.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let outcome =
+        crate::build::build_application(&plan, &options, true, &resolved.application, &image)?;
+    if !outcome.boot_transcript.is_empty() {
+        errln!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
+    }
+    if let Some(load) = outcome.load.as_ref().filter(|l| !l.transcript.is_empty()) {
+        errln!("load transcript:\n{}", load.transcript.trim_end());
+    }
+    errln!(
+        "manytalk {command}: built {} from {}",
+        image.display(),
+        resolved.describe()
+    );
+    Ok(image)
+}
+
+/// Whether the test named `Package.Class>>selector` belongs to one of `packages`.
+pub fn is_test_of(name: &str, packages: &[String]) -> bool {
+    packages.iter().any(|package| {
+        name.strip_prefix(package.as_str())
+            .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
+
+/// Whether a method category is an extension category of one of `packages`: `*Package` or
+/// `*Package-protocol` (Tonel's convention), so that an application's test added to a kernel test
+/// class runs with the application's (the review's n5).
+pub fn is_extension_of(category: Option<&str>, packages: &[String]) -> bool {
+    let Some(rest) = category.and_then(|c| c.strip_prefix('*')) else {
+        return false;
+    };
+    packages.iter().any(|package| {
+        rest.strip_prefix(package.as_str())
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('-'))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_flags_parse_once_each_and_the_kernel_needs_a_project() {
+        let list = args(&["--project", "app", "--kernel", "k", "--project"]);
+        let refs: Vec<&String> = list.iter().collect();
+        let mut parsed = ProjectArgs::default();
+        let mut i = 0;
+        assert!(parsed.parse_flag(&refs, &mut i).unwrap());
+        assert_eq!(i, 1);
+        i += 1;
+        assert!(parsed.parse_flag(&refs, &mut i).unwrap());
+        i += 1;
+        let error = parsed.parse_flag(&refs, &mut i).unwrap_err();
+        assert!(error.contains("needs a directory"), "{error}");
+        assert_eq!(parsed.project, Some(PathBuf::from("app")));
+        assert_eq!(parsed.kernel, Some(PathBuf::from("k")));
+        assert!(parsed.check().is_ok());
+        let kernel_alone = ProjectArgs {
+            project: None,
+            kernel: Some(PathBuf::from("k")),
+        };
+        assert!(
+            kernel_alone
+                .check()
+                .unwrap_err()
+                .contains("needs `--project`")
+        );
+        let twice = args(&["--project", "a", "--project", "b"]);
+        let refs: Vec<&String> = twice.iter().collect();
+        let mut parsed = ProjectArgs::default();
+        let mut i = 0;
+        parsed.parse_flag(&refs, &mut i).unwrap();
+        i += 1;
+        assert!(
+            parsed
+                .parse_flag(&refs, &mut i)
+                .unwrap_err()
+                .contains("given twice")
+        );
+    }
+
+    #[test]
+    fn tests_belong_to_their_package_by_its_whole_name() {
+        let packages = vec!["Shapes".to_string(), "Shapes-Tests".to_string()];
+        assert!(is_test_of("Shapes-Tests.ShapesTest>>testArea", &packages));
+        assert!(is_test_of("Shapes.Probe>>testX", &packages));
+        assert!(!is_test_of("ShapesExtra.ShapesTest>>testArea", &packages));
+        assert!(!is_test_of("Kernel-Tests.IntegerTest>>testAdd", &packages));
+        assert!(is_extension_of(Some("*Shapes-Tests"), &packages));
+        assert!(is_extension_of(Some("*Shapes-Tests-more"), &packages));
+        assert!(is_extension_of(Some("*Shapes"), &packages));
+        assert!(!is_extension_of(Some("*ShapesExtra"), &packages));
+        assert!(!is_extension_of(Some("tests"), &packages));
+        assert!(!is_extension_of(None, &packages));
+    }
+}

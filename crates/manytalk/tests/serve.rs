@@ -100,9 +100,17 @@ impl Server {
 
     /// [`start`](Self::start) with standard input a pipe the test holds when `piped`.
     fn start_with(image: &Path, extra: &[&str], piped: bool) -> Server {
+        let mut args = vec!["--image", image.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        Server::start_args(&args, piped)
+    }
+
+    /// `manytalk serve --port 0` with `args` (ADR-035 B: `--project` and `--kernel` instead of
+    /// `--image`), standard input as [`start_with`](Self::start_with) has it.
+    fn start_args(args: &[&str], piped: bool) -> Server {
         let mut child = manytalk()
-            .args(["serve", "--image", image.to_str().unwrap(), "--port", "0"])
-            .args(extra)
+            .args(["serve", "--port", "0"])
+            .args(args)
             .stdin(if piped { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2444,6 +2452,160 @@ fn reply_to(stream: &mut TcpStream, id: u32) -> String {
         .into_iter()
         .find(|f| f.contains(&tag))
         .unwrap_or_else(|| panic!("no reply to request {id}"))
+}
+
+/// `manytalk serve --project` (ADR-035 B.4, B.5; the administrator's decision D119; slice
+/// WS-AP1) over a scratch copy of the example project `examples/shapes`: the command builds the
+/// project's image afresh and grants the project's sources root alone. Through the browser's
+/// operations a new extension method on a kernel class filed under `*Shapes` is saved and written
+/// into `src/Shapes/Integer.extension.st`, a method of the application saved and written into its
+/// class's file, and a package defined at run time written under the sources root; saving and
+/// removing a kernel method, defining a class into a kernel package and removing a kernel class
+/// are refused before effect with the reason `kernel`, and no file of the kernel is written —
+/// no kernel package directory appears under the sources root. Once the server has stopped,
+/// `build`, `verify` and `test --project` see the browser's changes.
+#[test]
+fn a_project_is_served_and_its_write_back_confined_to_the_application() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let corpus = corpus.canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("shapes");
+    copy_tree(&repo_root().join("examples/shapes"), &project);
+    let _ = std::fs::remove_dir_all(project.join("build"));
+    let project = project.canonicalize().unwrap();
+    let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
+    let server = Server::start_args(&["--project", p, "--kernel", k], false);
+    assert!(project.join("build/Shapes.mtimage").is_file());
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    let src = project.join("src");
+
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "Integer", "side": "instance", "source": "isShapesProbe\n\t^ self isSquare", "category": "*Shapes"}}"#,
+    );
+    let reply = reply_to(&mut socket, 1);
+    assert!(
+        reply.contains("\"written\":[\"Shapes/Integer.extension.st\"]"),
+        "{reply}"
+    );
+    let extension = std::fs::read_to_string(src.join("Shapes/Integer.extension.st")).unwrap();
+    assert!(
+        extension.contains("Integer >> isShapesProbe ["),
+        "{extension}"
+    );
+    assert!(extension.contains("Integer >> isSquare ["), "{extension}");
+
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "code.save", "args": {"class": "Rect", "side": "instance", "source": "perimeter\n\t^ 2 * (width + height)", "category": "measuring"}}"#,
+    );
+    let reply = reply_to(&mut socket, 2);
+    assert!(
+        reply.contains("\"written\":[\"Shapes/Rect.class.st\"]"),
+        "{reply}"
+    );
+
+    for (id, request) in [
+        (
+            3,
+            r#"{"id": 3, "op": "code.save", "args": {"class": "Number", "side": "instance", "source": "squared\n\t^ self * self", "category": "*Shapes"}}"#,
+        ),
+        (
+            4,
+            r#"{"id": 4, "op": "code.removeMethod", "args": {"class": "Number", "side": "instance", "selector": "squared"}}"#,
+        ),
+        (
+            5,
+            r#"{"id": 5, "op": "code.defineClass", "args": {"package": "Kernel-Objects", "definition": "Class { #name : #ServedIntruder, #superclass : #IdentityObject, #category : 'Kernel-Objects' }"}}"#,
+        ),
+        (
+            6,
+            r#"{"id": 6, "op": "code.removeClass", "args": {"name": "ExampleSavings"}}"#,
+        ),
+    ] {
+        send_text(&mut socket, request);
+        let reply = reply_to(&mut socket, id);
+        assert!(
+            reply.contains("\"tag\":\"refused\"") && reply.contains("\"reason\":\"kernel\""),
+            "{request}: {reply}"
+        );
+    }
+
+    send_text(
+        &mut socket,
+        r#"{"id": 7, "op": "code.definePackage", "args": {"name": "Shapes-Extra", "requires": ["Shapes"], "comment": "A package the browser defines."}}"#,
+    );
+    let reply = reply_to(&mut socket, 7);
+    assert!(
+        reply.contains("\"written\":[\"Shapes-Extra/package.st\"]"),
+        "{reply}"
+    );
+    send_text(
+        &mut socket,
+        r#"{"id": 8, "op": "eval.evaluate", "args": {"source": "{ 9 isShapesProbe. (Rect width: 2 height: 3) perimeter. Number includesSelector: #squared. Smalltalk includesKey: #ServedIntruder }"}}"#,
+    );
+    let reply = reply_to(&mut socket, 8);
+    assert!(
+        reply.contains("\"printString\":\"#(true 10 true false)\""),
+        "{reply}"
+    );
+    drop(socket);
+    let (_, err) = server.finish();
+    assert!(!err.contains("token="), "the token leaked: {err}");
+
+    let mut directories: Vec<String> = std::fs::read_dir(&src)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    directories.sort();
+    assert_eq!(directories, ["Shapes", "Shapes-Extra", "Shapes-Tests"]);
+    let built = manytalk()
+        .args(["build", "--project", p, "--kernel", k])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let verified = manytalk()
+        .args(["verify", "--project", p, "--kernel", k])
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verified.stdout)
+    );
+    let tested = manytalk()
+        .args(["test", "--project", p, "--kernel", k])
+        .output()
+        .unwrap();
+    assert!(
+        tested.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tested.stdout)
+    );
+    let ran = manytalk()
+        .args([
+            "run",
+            "--project",
+            p,
+            "--kernel",
+            k,
+            "--eval",
+            "9 isShapesProbe",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim_end(), "true");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The count `key` of a `diag.actors` reply (`"reclaimed":N`).

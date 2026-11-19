@@ -37,13 +37,18 @@ pub struct RunArgs {
     pub image: Option<PathBuf>,
     /// `--eval EXPR`; without it the image's entry point runs.
     pub eval: Option<String>,
+    /// `--project` and `--kernel` (ADR-035 B): the project's image built afresh and run.
+    pub project: crate::project::ProjectArgs,
     /// The runtime flags (`--seed`, ...).
     pub runtime: RuntimeOptions,
 }
 
 /// Runs the command.
 pub fn run(args: &RunArgs) -> ExitCode {
-    let image = match ensure_image(args.image.as_deref(), "run") {
+    let image = match crate::project::resolve(&args.project).and_then(|project| match project {
+        Some(project) => crate::project::build_for(&project, "run"),
+        None => ensure_image(args.image.as_deref(), "run"),
+    }) {
         Ok(image) => image,
         Err(message) => {
             errln!("manytalk run: {message}");

@@ -8585,3 +8585,34 @@ ADR-022 K.4's step 1b and ADR-028 N.4's step 1c run the same way: their runs bes
 they read nothing of, their judging after step 1's, which they read. `docs/conformance.md`, "The
 release gate", says how; `scripts/check.sh` (step 7) runs its own steps side by side as well
 (`docs/development.md`, "How the checks run side by side").
+
+## Amendment (ADR-035: D.6 and D.8 under an application project, 2026-11-19)
+
+ADR-035 B.4 and B.5 (Claude Code with a running image, for application development; its questions
+decided by the administrator on 2026-11-19, D119; slice WS-AP1) amend D.6 and D.8 for an
+application project, and leave them as they are without one:
+
+- **D.6, the grant.** Under `manytalk serve --project <dir>` the grant is the project's sources
+  root, confined by the host as `--sources-dir`'s directory is (the class, extension and
+  `package.st` files of a package directory one level below; `mt_net::sources`), and
+  `--sources-dir` beside `--project` is a usage error. The host hands the image the names of the
+  application's packages, the package directories under that root (`WebTools
+  spawnListenerOn:assetsDir:sourcesDir:applicationPackages:`); a package defined at run time is the
+  application's too, having no other root. The `SourcesWriter` writes the files of those packages
+  alone, never a file of a package of the kernel's corpus.
+- **D.8, the refusals.** Every change that would alter what the kernel's corpus defines is refused
+  before effect (D.2's rule) by the session's `code.*` path, as `refused` with the reason `kernel`
+  and the fix in its text: saving a kernel method that exists, under any category, an application's
+  extension category included (D119, question 4: overrides refused); filing a method into a kernel
+  package; removing a kernel method, or a protocol holding one; a class defined into, moved into,
+  changed, versioned or removed in a kernel package — under a project every package of the kernel's
+  corpus, beyond C.6's `Kernel-*`, `System` and `SUnit` —; removing a kernel package; a class
+  named like a global the image binds; an extension of a kernel class whose selector a kernel
+  superclass defines, an override in effect (the integrator's reading of D119 question 4 on the
+  slice's review). A method belongs to the kernel unless it is filed under an extension category
+  of an application package, so a new method on a kernel class — a selector the class does not
+  understand from the kernel — is allowed under one (`*Shapes`) and is written to that package's
+  `<Class>.extension.st`. The threat model is unchanged: whoever holds the token still
+  evaluates anything; the rules keep the tools, and so the files, from changing the kernel.
+
+*Implemented in slice WS-AP1 (2026-11-19; ADR-035's implementation notes of slice WS-AP1).*

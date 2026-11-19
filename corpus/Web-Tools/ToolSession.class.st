@@ -28,6 +28,8 @@ The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations o
 
 Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
 
+Application projects (ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1). Under manytalk serve --project the sources writer holds the application's package names, and before every code.* change the session asks it for them (applicationPackages; nil without a project, when nothing below applies). A package of the kernel is then one the image was built with that is not among them (isKernelPackage:among:); a package defined at run time is the application's. A method belongs to the package whose extension category it is filed under, else to its class's (packageOfMethodIn:category:). Refused before effect, as refused { reason: kernel, properties, text } with the fix in the text (replyRefusedKernel:text:properties:): code.save of a method of the kernel that exists, under any category — an override would change the kernel for every process of the image, and the next build would refuse the method two files define (D119 question 4) —, and of a method filed into a kernel package; code.removeMethod of a kernel method and code.removeProtocol of a protocol holding one, before any removal; code.defineClass defining a class into a kernel package, changing a kernel class's header in place, moving a class into a kernel package or making a new version of a kernel class; code.removeClass of a kernel class and code.removePackage of a kernel package. A new method on a kernel class filed under an extension category of an application package (*Shapes) is the application's, saved and written to that package's extension file.
+
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above)."
 Class {
 	#name : #ToolSession,
@@ -2733,6 +2735,10 @@ ToolSession >> save: args id: id [
 	epoch := args at: 'epoch' ifAbsent: [ nil ].
 	(epoch isNil or: [ epoch isInteger ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'epoch must be an integer or null' ].
 	(self isSaveOfGeneratedMethod: source in: behavior) ifTrue: [ ^ self refusedDerived: id ].
+	(self applicationPackages ifNotNil: [ :application | | selector |
+		selector := [ (Parser parseMethod: source) selector ] on: Error do: [ :error | error return: nil ].
+		selector ifNotNil: [ self kernelRefusalOfMethod: selector in: behavior category: (self categorySymbol: category) application: application ] ])
+			ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { behavior name } ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
 	outcome := [ PackageManager
 			apply: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch)
@@ -2748,6 +2754,99 @@ ToolSession >> save: args id: id [
 		yourself.
 	self writeSourcesOf: outcome selector in: behavior categories: categories into: result.
 	self reply: id result: result
+]
+
+{ #category : #'operations - project' }
+ToolSession >> applicationPackages [
+	"Under manytalk serve --project (ADR-035 B.4, B.5; slice WS-AP1): the names of the application's packages, a read-only Array of Symbols, as the sources writer holds them (SourcesWriter >> applicationPackages); nil without a project — no sources writer, or one that is not confined —, when every change the browser makes is the image's own and the writer writes what it wrote. A writer that cannot be asked answers #(): the changes of the kernel are refused, since the session cannot tell they would be allowed."
+	sourcesWriter isNil ifTrue: [ ^ nil ].
+	^ [ self askSourcesWriter: #applicationPackages with: #() ] on: Error do: [ :error | error return: #() ]
+]
+
+{ #category : #'operations - project' }
+ToolSession >> isKernelPackage: aPackageName among: someApplicationPackages [
+	"Under a project (ADR-035 B.5): whether aPackageName, a String or a Symbol, is a package of the kernel's root — a package the image was built with (Smalltalk packages, the records of the manifests) that is not one of someApplicationPackages. A package defined at run time is the application's: it has no other root (B.4). nil, a class's package when it has none, is no package of the kernel."
+	| name |
+	aPackageName isNil ifTrue: [ ^ false ].
+	name := aPackageName asSymbol.
+	(someApplicationPackages includes: name) ifTrue: [ ^ false ].
+	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]
+]
+
+{ #category : #'operations - project' }
+ToolSession >> extensionPackageOf: aCategoryOrNil [
+	"The package an extension category names — *Package, or *Package-protocol: the longest package name PackageManager knows that fits —, or nil for a category that is not one, or names no package."
+	| var best |
+	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ nil ].
+	best := nil.
+	PackageManager packageNames do: [ :each | | name |
+		name := each asString.
+		((self isExtensionCategory: aCategoryOrNil ofPackage: name) and: [ best isNil or: [ name size > best size ] ])
+			ifTrue: [ best := name ] ].
+	^ best
+]
+
+{ #category : #'operations - project' }
+ToolSession >> packageOfMethodIn: aBehavior category: aCategoryOrNil [
+	"The package a method of aBehavior filed under aCategoryOrNil belongs to, the package whose file holds it: the one its extension category names (*Package, Tonel's convention), else its class's (ADR-035 B.5: a method belongs to the kernel unless it is filed under an extension category of an application package)."
+	^ (self extensionPackageOf: aCategoryOrNil) ifNil: [ aBehavior instanceSide package ]
+]
+
+{ #category : #'operations - project' }
+ToolSession >> kernelRefusalOfMethod: aSelector in: aBehavior category: aCategoryOrNil application: someApplicationPackages [
+	"Under a project (ADR-035 B.5, the administrator's decision D119 question 4: overrides refused): why saving the method aSelector into aBehavior filed under aCategoryOrNil would change what the kernel's root defines — the selector names a method of the kernel there, under any category, or the new category would file the method into a kernel package's file —, or nil when the save is the application's. The text says how to make the change instead."
+	| existing target |
+	existing := aBehavior compiledMethodAt: aSelector ifAbsent: [ nil ].
+	existing isNil ifFalse: [ | owner |
+		owner := self packageOfMethodIn: aBehavior category: existing category.
+		(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
+			^ aBehavior name asString, ' >> ', aSelector asString, ' is a method of the kernel''s package ', owner asString, ': under a project it is never saved over, under any category, since an override would change the kernel for every process of the image and the next build would refuse the method two files define (ADR-035 B.5; D119 question 4). Define a method of a selector of your own instead, under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), ')' ] ].
+	target := self packageOfMethodIn: aBehavior category: aCategoryOrNil.
+	(self isKernelPackage: target among: someApplicationPackages) ifTrue: [
+		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', aBehavior name asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', aBehavior instanceSide name asString, '.extension.st' ].
+	(existing isNil and: [ self isKernelPackage: aBehavior instanceSide package among: someApplicationPackages ]) ifTrue: [
+		(aBehavior superclass ifNotNil: [ :superclass | superclass lookupSelector: aSelector ]) ifNotNil: [ :inherited | | owner |
+			owner := self packageOfMethodIn: inherited methodClass category: inherited category.
+			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
+				^ aBehavior name asString, ' >> ', aSelector asString, ' would override ', inherited methodClass name asString, ' >> ', aSelector asString, ', a method of the kernel''s package ', owner asString, ': an extension of a kernel class adds only a selector the class does not understand from the kernel, since an override in effect would change the kernel for every process of the image (ADR-035 B.5; D119 question 4). Choose a selector of your own' ] ] ].
+	^ nil
+]
+
+{ #category : #'operations - project' }
+ToolSession >> extensionCategoryExampleFrom: someApplicationPackages [
+	"An extension category of the application's first package, for a refusal's fix: *Shapes."
+	someApplicationPackages isEmpty ifTrue: [ ^ '*<your package>' ].
+	^ '*', (someApplicationPackages at: 1) asString
+]
+
+{ #category : #'operations - project' }
+ToolSession >> kernelRefusalOfRemoving: someSelectors from: aBehavior application: someApplicationPackages [
+	"Under a project (ADR-035 B.5): why removing the methods someSelectors of aBehavior would change what the kernel's root defines — one of them is a method of the kernel —, or nil. A selector aBehavior does not define is passed over (the removal answers notFound for it)."
+	someSelectors do: [ :selector | | method |
+		method := aBehavior compiledMethodAt: selector asSymbol ifAbsent: [ nil ].
+		method isNil ifFalse: [ | owner |
+			owner := self packageOfMethodIn: aBehavior category: method category.
+			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
+				^ aBehavior name asString, ' >> ', selector asString, ' is a method of the kernel''s package ', owner asString, ': under a project the kernel''s methods are never removed, so nothing was removed (ADR-035 B.5)' ] ] ].
+	^ nil
+]
+
+{ #category : #'operations - project' }
+ToolSession >> kernelRefusalOfPackage: aPackageName change: aString application: someApplicationPackages [
+	"Under a project (ADR-035 B.5): the refusal of aString — a class defined into, moved into or out of, versioned in or removed from a package, or the package removed — when aPackageName is a package of the kernel's root, or nil."
+	(self isKernelPackage: aPackageName among: someApplicationPackages) ifFalse: [ ^ nil ].
+	^ aString, ' would change the kernel''s package ', aPackageName asString, ', which a project never changes: its classes, their headers and versions, and its package record are the release''s (ADR-035 B.5)'
+]
+
+{ #category : #'operations - project' }
+ToolSession >> replyRefusedKernel: id text: aString properties: someStrings [
+	"refused { reason: kernel, properties, text } (ADR-035 B.5): a change of what the kernel's root defines, refused before effect under a project; the browser shows the text with the properties and the reason."
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'refused';
+		at: 'text' put: aString;
+		at: 'reason' put: 'kernel';
+		at: 'properties' put: (someStrings collect: [ :each | each asString ]) asArray;
+		yourself)
 ]
 
 { #category : #'operations - editing' }
@@ -2801,6 +2900,8 @@ ToolSession >> removeMethod: args id: id [
 	(behavior isMeta and: [ selector = 'initializeDeclaredBindings' and: [
 		(behavior compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :method | self isGeneratedMethod: method ] ] ])
 		ifTrue: [ ^ self refusedDerived: id ].
+	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: { selector } from: behavior application: application ])
+		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { selector } ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
 	outcome := [ PackageManager
 			apply: (MethodRemoval behavior: behavior selector: selector asSymbol)
@@ -2839,6 +2940,8 @@ ToolSession >> removeProtocol: args id: id [
 			at: 'reason' put: nil;
 			at: 'properties' put: #('initializeDeclaredBindings');
 			yourself) ].
+	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: selectors from: behavior application: application ])
+		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { protocol } ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
 	removed := OrderedCollection new.
 	epoch := nil.
@@ -3108,6 +3211,19 @@ ToolSession >> defineClass: args id: id [
 	definition := self readHeader: text id: id.
 	definition isNil ifTrue: [ ^ self ].
 	bound := self boundClassNamed: definition name.
+	(self applicationPackages ifNotNil: [ :application |
+		(bound notNil and: [ newVersion not ])
+			ifTrue: [
+				(self kernelRefusalOfPackage: bound package change: 'changing the header of ', bound name asString application: application)
+					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', bound name asString application: application ] ]
+			ifFalse: [
+				((bound isNil and: [ Smalltalk includesKey: definition name asSymbol ])
+					ifTrue: [ 'defining the class ', definition name asString, ' would rebind the global ', definition name asString, ', which the image binds already: an application never rebinds a global of the kernel (ADR-035 B.5, B.3)' ]
+					ifFalse: [ bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: bound package change: 'a new version of ', bound name asString application: application ] ])
+					ifNil: [
+						(self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application)
+							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
+		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { definition name } ].
 	(bound notNil and: [ newVersion not ]) ifTrue: [
 		^ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ].
 	categories := (sourcesWriter isNil or: [ bound isNil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
@@ -3198,6 +3314,9 @@ ToolSession >> removeClass: args id: id [
 	| name outcome result |
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeClass needs a name string' ].
+	(self applicationPackages ifNotNil: [ :application |
+		(self boundClassNamed: name) ifNotNil: [ :class | self kernelRefusalOfPackage: class package change: 'removing ', name application: application ] ])
+		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { name } ].
 	outcome := [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | refusal ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
@@ -3237,6 +3356,8 @@ ToolSession >> removePackage: args id: id [
 	| name outcome result |
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removePackage needs a name string' ].
+	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfPackage: name change: 'removing the package ', name application: application ])
+		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { name } ].
 	outcome := [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :refusal | refusal ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].

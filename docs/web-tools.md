@@ -2101,6 +2101,20 @@ evaluating code (RCE by design), and with `--sources-dir` can also write the Ton
 one directory — no other file, no other directory. Point it at a working copy under version
 control.
 
+**Under an application project** (ADR-035 B.4, B.5; the administrator's decision D119; slice
+WS-AP1): `manytalk serve --project <dir>` grants the project's sources root as `--sources-dir`
+grants a directory, and hands the image the application's package names (`WebTools
+spawnListenerOn:assetsDir:sourcesDir:applicationPackages:`). The writer then writes the files of
+those packages and of the packages the browser defines, never a kernel package's; and every
+`code.*` change that would alter what the kernel's corpus defines is refused before effect as
+`refused` with the reason `kernel`: a kernel method saved over (under any category) or removed, a
+protocol holding one removed, a method filed into a kernel package, a class of a kernel package
+defined, moved, changed, versioned or removed, a kernel package removed, a class named like a
+bound global, an extension a kernel superclass already understands (an override in effect). A new
+method on a kernel class — a selector it does not understand from the kernel — is saved under an
+extension category of an application package (`*Shapes`) and written to that package's
+`<Class>.extension.st`. [cli.md](cli.md#serving-a-project) lists the rules.
+
 ## Adding a tool
 
 1. **Operation.** Add the `op` to `ToolSession>>dispatch:args:id:` in its namespace (`eval.*`,

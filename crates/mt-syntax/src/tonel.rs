@@ -2302,35 +2302,90 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
 /// Reads every package directory under `root` (a directory containing `package.st`) and
 /// returns them in dependency order: a package follows everything it `#requires`; packages
 /// that do not depend on each other are ordered by name. Cycles and unknown requirements
-/// are errors. Directories without `package.st` are ignored.
+/// are errors. Directories without `package.st` are ignored. The one-root case of
+/// [`read_roots`].
 pub fn read_corpus(root: &Path) -> Result<Vec<TonelPackage>> {
+    read_roots(&[root])
+}
+
+/// Reads the package directories of several sources roots and orders them all together by
+/// their requirements (ADR-035 B.3; slice WS-AP1): a package follows everything it `#requires`,
+/// whichever root holds it; among the packages ready at a step the one of the earliest root
+/// comes first, then by name. A package of the second root may require one of the first, as an
+/// application's packages require the kernel's; a name two roots define is an error, as a name
+/// one root defines twice is. With one root this is [`read_corpus`]'s order exactly, and so,
+/// since no package of the first root requires one of a later root, the first root's packages
+/// keep the order they have alone, as a prefix: the kernel's packages come first in an
+/// application's build, in the order of the kernel's own build.
+pub fn read_roots(roots: &[&Path]) -> Result<Vec<TonelPackage>> {
+    let mut packages = Vec::new();
+    for (index, root) in roots.iter().enumerate() {
+        for package in read_root(root)? {
+            packages.push((index, package));
+        }
+    }
+    order_by_requirements_in_roots(packages)
+}
+
+/// The packages of one root, in directory-name order.
+fn read_root(root: &Path) -> Result<Vec<TonelPackage>> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .map_err(|error| TonelError::file(root, format!("cannot read directory: {error}")))?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.is_dir() && path.join("package.st").is_file())
         .collect();
     dirs.sort();
-    let mut packages = Vec::with_capacity(dirs.len());
-    for dir in &dirs {
-        packages.push(read_package(dir)?);
-    }
-    order_by_requirements(packages)
+    dirs.iter().map(|dir| read_package(dir)).collect()
+}
+
+/// The package names of the package directories under `root` (each a directory holding
+/// `package.st`), read from their manifests, in directory-name order: an application's package
+/// set (ADR-035 B.4), read without reading the class files.
+pub fn package_names(root: &Path) -> Result<Vec<String>> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .map_err(|error| TonelError::file(root, format!("cannot read directory: {error}")))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir() && path.join("package.st").is_file())
+        .collect();
+    dirs.sort();
+    dirs.iter()
+        .map(|dir| {
+            let manifest = dir.join("package.st");
+            let text = read_text(&manifest)?;
+            Ok(parse_package(&manifest, &text)?.name)
+        })
+        .collect()
 }
 
 /// Orders packages so that every package follows its requirements.
 pub fn order_by_requirements(packages: Vec<TonelPackage>) -> Result<Vec<TonelPackage>> {
-    let mut by_name: BTreeMap<String, TonelPackage> = BTreeMap::new();
-    for package in packages {
+    order_by_requirements_in_roots(packages.into_iter().map(|p| (0, p)).collect())
+}
+
+/// Orders the packages of several roots, each with its root's index, so that every package
+/// follows its requirements; among the packages ready at a step the earliest root's first, then
+/// by name ([`read_roots`]).
+fn order_by_requirements_in_roots(
+    packages: Vec<(usize, TonelPackage)>,
+) -> Result<Vec<TonelPackage>> {
+    let mut by_name: BTreeMap<String, (usize, TonelPackage)> = BTreeMap::new();
+    for (root, package) in packages {
         let manifest = package.dir.join("package.st");
-        if by_name.contains_key(&package.name) {
-            return Err(TonelError::file(
-                manifest,
-                format!("package {} is defined twice", package.name),
-            ));
+        if let Some((other_root, other)) = by_name.get(&package.name) {
+            let message = if *other_root == root {
+                format!("package {} is defined twice", package.name)
+            } else {
+                format!(
+                    "package {} is defined twice: in two sources roots, here and in {}",
+                    package.name,
+                    other.dir.display()
+                )
+            };
+            return Err(TonelError::file(manifest, message));
         }
-        by_name.insert(package.name.clone(), package);
+        by_name.insert(package.name.clone(), (root, package));
     }
-    for package in by_name.values() {
+    for (_, package) in by_name.values() {
         for required in &package.requires {
             if !by_name.contains_key(required) {
                 return Err(TonelError::file(
@@ -2348,9 +2403,10 @@ pub fn order_by_requirements(packages: Vec<TonelPackage>) -> Result<Vec<TonelPac
     while ordered.len() < by_name.len() {
         let ready = by_name
             .values()
-            .find(|p| !done.contains(&p.name) && p.requires.iter().all(|r| done.contains(r)));
+            .filter(|(_, p)| !done.contains(&p.name) && p.requires.iter().all(|r| done.contains(r)))
+            .min_by(|(a_root, a), (b_root, b)| (a_root, &a.name).cmp(&(b_root, &b.name)));
         match ready {
-            Some(package) => {
+            Some((_, package)) => {
                 done.insert(package.name.clone());
                 ordered.push(package.name.clone());
             }
@@ -2360,7 +2416,7 @@ pub fn order_by_requirements(packages: Vec<TonelPackage>) -> Result<Vec<TonelPac
                     .filter(|name| !done.contains(*name))
                     .map(String::as_str)
                     .collect();
-                let first = &by_name[remaining[0]];
+                let (_, first) = &by_name[remaining[0]];
                 return Err(TonelError::file(
                     first.dir.join("package.st"),
                     format!(
@@ -2373,8 +2429,209 @@ pub fn order_by_requirements(packages: Vec<TonelPackage>) -> Result<Vec<TonelPac
     }
     Ok(ordered
         .into_iter()
-        .filter_map(|name| by_name.remove(&name))
+        .filter_map(|name| by_name.remove(&name).map(|(_, package)| package))
         .collect())
+}
+
+// ----- application projects ---------------------------------------------------------------
+
+/// The file at an application project's root (ADR-035 B.2).
+pub const PROJECT_FILE: &str = "project.st";
+
+/// The sources root of a project whose `project.st` names none (ADR-035 B.2).
+pub const DEFAULT_PROJECT_SOURCES: &str = "src";
+
+/// The keys of a `project.st` header this reader interprets.
+const PROJECT_KEYS: [&str; 3] = ["name", "sources", "comment"];
+
+/// The header of an application project's `project.st` (ADR-035 B.2; slice WS-AP1), in the STON
+/// form `package.st` has:
+///
+/// ```text
+/// "Points and their kin."
+/// Project {
+///     #name : 'Shapes',
+///     #sources : 'src'
+/// }
+/// ```
+///
+/// `#name` (required) names the project and its image, `build/<name>.mtimage`: letters, digits,
+/// `-`, `_` and `.`, beginning with a letter or a digit, no Windows device name, so that it is a
+/// file name on every platform. `#sources` (default [`DEFAULT_PROJECT_SOURCES`]) is the sources
+/// root, a relative path below the project's directory — no `..`, no root, no drive, and, once
+/// [`read_project`] resolves its symbolic links, still inside the directory —, under which each
+/// package is a directory as in `corpus/`. `#comment`, or the leading comment, describes the project. Unknown
+/// keys are kept in [`ProjectHeader::extra`], as `package.st`'s are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectHeader {
+    /// `#name`
+    pub name: String,
+    /// `#sources`: the sources root, relative to the project's directory.
+    pub sources: String,
+    /// The leading comment or `#comment`.
+    pub comment: Option<String>,
+    /// Keys this reader does not interpret, in source order.
+    pub extra: Vec<(String, StonValue)>,
+}
+
+/// An application project: its directory and its `project.st` (ADR-035 B.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Project {
+    /// The project's directory, as given.
+    pub dir: PathBuf,
+    /// Its `project.st`.
+    pub header: ProjectHeader,
+}
+
+impl Project {
+    /// The project's name.
+    pub fn name(&self) -> &str {
+        &self.header.name
+    }
+
+    /// The sources root, `<dir>/<#sources>`.
+    pub fn sources_root(&self) -> PathBuf {
+        self.dir.join(&self.header.sources)
+    }
+
+    /// Where `build --project` writes the project's image: `<dir>/build/<name>.mtimage`.
+    pub fn image_path(&self) -> PathBuf {
+        self.dir
+            .join("build")
+            .join(format!("{}.mtimage", self.header.name))
+    }
+}
+
+/// Whether `name` may name a project and its image file: letters, digits, `-`, `_` and `.`,
+/// beginning with a letter or a digit and not ending with `.`, and no Windows device name (`CON`,
+/// `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, in any case and before any `.`), which
+/// would name a device rather than `build/<name>.mtimage` there.
+fn is_project_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
+    chars.next().is_some_and(char::is_alphanumeric)
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !name.ends_with('.')
+        && !device
+}
+
+/// Whether `sources` is a relative path below the project's directory: one or more plain
+/// components, separated by `/`.
+fn is_sources_path(sources: &str) -> bool {
+    !sources.is_empty()
+        && !sources.contains('\\')
+        && !sources.contains(':')
+        && sources
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// Parses a `project.st` text (ADR-035 B.2): an optional leading comment and a `Project { … }`
+/// header, nothing after it.
+pub fn parse_project(path: &Path, text: &str) -> Result<ProjectHeader> {
+    let mut scanner = Scanner::new(path, text);
+    scanner.skip_whitespace();
+    let comment = if scanner.byte(scanner.pos) == Some(b'"') {
+        Some(scanner.comment_string()?)
+    } else {
+        None
+    };
+    scanner.skip_whitespace();
+    let keyword_pos = scanner.pos;
+    let keyword = scanner.identifier("'Project'")?;
+    if keyword != "Project" {
+        return scanner.error_at(
+            keyword_pos,
+            format!("'Project' expected at the start of {PROJECT_FILE}, found {keyword:?}"),
+        );
+    }
+    scanner.skip_whitespace();
+    let header_pos = scanner.pos;
+    let header = scanner.ston_dictionary_spanned(None)?;
+    let header = Header::new(path, text, header_pos, header)?;
+    scanner.skip_whitespace_and_comments()?;
+    if !scanner.at_eof() {
+        return scanner.error_at(
+            scanner.pos,
+            "unexpected text after the project header (project.st holds only the header)",
+        );
+    }
+    let name = header.required_name("name")?;
+    if !is_project_name(&name) {
+        return header.error(format!(
+            "#name {name:?} is not a project name: letters, digits, '-', '_' and '.', beginning \
+             with a letter or a digit (it names the image file)"
+        ));
+    }
+    let sources = match header.optional_name("sources")? {
+        None => DEFAULT_PROJECT_SOURCES.to_string(),
+        Some(sources) if is_sources_path(&sources) => sources,
+        Some(sources) => {
+            return header.error(format!(
+                "#sources {sources:?} must be a relative path below the project's directory \
+                 (components separated by '/', no '..')"
+            ));
+        }
+    };
+    Ok(ProjectHeader {
+        name,
+        sources,
+        comment: header.comment(comment)?,
+        extra: header.unknown(&PROJECT_KEYS),
+    })
+}
+
+/// Reads the application project at `dir`: its `project.st` (ADR-035 B.2). The sources root
+/// must exist and be a directory.
+pub fn read_project(dir: &Path) -> Result<Project> {
+    let file = dir.join(PROJECT_FILE);
+    if !file.is_file() {
+        return Err(TonelError::file(
+            dir,
+            format!("not an application project: {PROJECT_FILE} is missing"),
+        ));
+    }
+    let text = read_text(&file)?;
+    let header = parse_project(&file, &text)?;
+    let project = Project {
+        dir: dir.to_path_buf(),
+        header,
+    };
+    let sources = project.sources_root();
+    if !sources.is_dir() {
+        return Err(TonelError::file(
+            &file,
+            format!(
+                "the sources root {} is not a directory",
+                project.header.sources
+            ),
+        ));
+    }
+    // The review's m3 (slice WS-AP1): a symbolic link may not lead the sources root — the write
+    // grant of `serve --project` — out of the project's directory.
+    let resolved = |path: &Path| {
+        path.canonicalize()
+            .map_err(|error| TonelError::file(path, format!("cannot resolve: {error}")))
+    };
+    if !resolved(&sources)?.starts_with(resolved(dir)?) {
+        return Err(TonelError::file(
+            &file,
+            format!(
+                "the sources root {} resolves to a directory outside the project's directory (a symbolic link): the sources root lies inside the project",
+                project.header.sources
+            ),
+        ));
+    }
+    Ok(project)
 }
 
 #[cfg(test)]
@@ -3839,6 +4096,198 @@ Registry >> count [ ^ count ]
         let error = read_corpus(&dir.0).unwrap_err();
         assert!(error.path.ends_with("Cyclic/package.st"));
         assert_eq!(error.line, 1);
+    }
+
+    /// ADR-035 B.3 (slice WS-AP1): several roots are ordered together by their requirements, the
+    /// earlier root's packages first among those ready, so that one root keeps its own order as
+    /// a prefix; a name two roots define is an error naming both.
+    #[test]
+    fn several_roots_are_ordered_together_the_first_one_first() {
+        let kernel = TempDir::new("roots-kernel");
+        write_corpus(&kernel);
+        let alone: Vec<String> = read_corpus(&kernel.0)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        let application = TempDir::new("roots-application");
+        application.write(
+            "Apps/package.st",
+            "Package { #name : #Apps, #requires : [ #'Kernel-Objects' ] }",
+        );
+        application.write(
+            "Apps/Object.extension.st",
+            "Extension { #name : #Object }\nObject >> isApp [ ^ false ]",
+        );
+        application.write(
+            "Apps-Tests/package.st",
+            "Package { #name : #'Apps-Tests', #requires : [ #Apps ] }",
+        );
+        let both: Vec<String> = read_roots(&[&kernel.0, &application.0])
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        // Alone, by name among the ready ones, `Apps` (which requires only `Kernel-Objects`)
+        // would come before `Kernel-Values`; the root decides first.
+        let mut expected = alone.clone();
+        expected.extend(["Apps".to_string(), "Apps-Tests".to_string()]);
+        assert_eq!(both, expected);
+        assert_eq!(
+            read_roots(&[&kernel.0]).unwrap(),
+            read_corpus(&kernel.0).unwrap()
+        );
+        assert_eq!(
+            package_names(&application.0).unwrap(),
+            vec!["Apps".to_string(), "Apps-Tests".to_string()]
+        );
+        // The application's packages ordered by name alone would differ.
+        let flat = order_by_requirements(read_roots(&[&kernel.0, &application.0]).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>();
+        assert_ne!(
+            flat, expected,
+            "the case must tell the root order from the name order"
+        );
+
+        application.write("Clash/package.st", "Package { #name : #'Kernel-Values' }");
+        let error = read_roots(&[&kernel.0, &application.0]).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("package Kernel-Values is defined twice: in two sources roots"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(application.0.join("Clash")).unwrap();
+        application.write(
+            "Apps-Tests/package.st",
+            "Package { #name : #'Apps-Tests', #requires : [ #Missing ] }",
+        );
+        let error = read_roots(&[&kernel.0, &application.0]).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("requires Missing, which is not in the corpus")
+        );
+    }
+
+    /// ADR-035 B.2 (slice WS-AP1): `project.st`'s header, its default sources root and its
+    /// refusals.
+    #[test]
+    fn reads_a_project_file() {
+        let path = Path::new("project.st");
+        let header = parse_project(
+            path,
+            "\"Points and their kin.\"\nProject {\n\t#name : 'Shapes',\n\t#sources : 'src',\n\t#start : 'later'\n}\n",
+        )
+        .unwrap();
+        assert_eq!(header.name, "Shapes");
+        assert_eq!(header.sources, "src");
+        assert_eq!(header.comment.as_deref(), Some("Points and their kin."));
+        assert_eq!(header.extra.len(), 1);
+        assert_eq!(header.extra[0].0, "start");
+        let header =
+            parse_project(path, "Project { #name : #'Shape-Kit', #comment : 'Kit.' }").unwrap();
+        assert_eq!(header.sources, DEFAULT_PROJECT_SOURCES);
+        assert_eq!(header.comment.as_deref(), Some("Kit."));
+        assert_eq!(
+            parse_project(path, "Project { #name : 'S', #sources : 'source/st' }")
+                .unwrap()
+                .sources,
+            "source/st"
+        );
+        for (text, expected) in [
+            ("Project { #sources : 'src' }", "missing header key #name"),
+            ("Project { #name : '../x' }", "is not a project name"),
+            ("Project { #name : '.hidden' }", "is not a project name"),
+            ("Project { #name : 'a/b' }", "is not a project name"),
+            (
+                "Project { #name : 'S', #sources : '../src' }",
+                "must be a relative path",
+            ),
+            (
+                "Project { #name : 'S', #sources : '/abs' }",
+                "must be a relative path",
+            ),
+            (
+                "Project { #name : 'S', #sources : 'C:src' }",
+                "must be a relative path",
+            ),
+            (
+                "Project { #name : 'S', #sources : 'a\\b' }",
+                "must be a relative path",
+            ),
+            (
+                "Project { #name : 'S', #sources : '.' }",
+                "must be a relative path",
+            ),
+            (
+                "Project { #name : 'S', #sources : 3 }",
+                "must be a symbol or string",
+            ),
+            ("Package { #name : 'S' }", "'Project' expected"),
+            (
+                "Project { #name : 'S' } Package",
+                "unexpected text after the project header",
+            ),
+            (
+                "\"a\" Project { #name : 'S', #comment : 'b' }",
+                "the comment is given both",
+            ),
+        ] {
+            let error = parse_project(path, text).unwrap_err();
+            assert!(error.message.contains(expected), "{text}: {error}");
+            assert!(error.line > 0, "{text}: {error}");
+        }
+
+        let dir = TempDir::new("project");
+        let error = read_project(&dir.0).unwrap_err();
+        assert!(error.message.contains("project.st is missing"), "{error}");
+        dir.write("project.st", "Project { #name : 'Shapes' }");
+        let error = read_project(&dir.0).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("the sources root src is not a directory"),
+            "{error}"
+        );
+        dir.write("src/Shapes/package.st", "Package { #name : #Shapes }");
+        let project = read_project(&dir.0).unwrap();
+        assert_eq!(project.name(), "Shapes");
+        assert_eq!(project.sources_root(), dir.0.join("src"));
+        assert_eq!(
+            project.image_path(),
+            dir.0.join("build").join("Shapes.mtimage")
+        );
+        // Windows device names and a final dot name no file there (the review's n6).
+        for name in ["CON", "lpt1.app", "Nul", "S.", "aux"] {
+            let text = format!("Project {{ #name : '{name}' }}");
+            let error = parse_project(path, &text).unwrap_err();
+            assert!(
+                error.message.contains("is not a project name"),
+                "{name}: {error}"
+            );
+        }
+        for name in ["CONSOLE", "COM0", "Com10", "Nuller"] {
+            let text = format!("Project {{ #name : '{name}' }}");
+            assert!(parse_project(path, &text).is_ok(), "{name}");
+        }
+        // A symbolic link out of the project is refused (the review's m3).
+        #[cfg(unix)]
+        {
+            let outside = TempDir::new("project-outside");
+            outside.write("Shapes/package.st", "Package { #name : #Shapes }");
+            let linked = TempDir::new("project-linked");
+            linked.write("project.st", "Project { #name : 'Shapes' }");
+            std::os::unix::fs::symlink(&outside.0, linked.0.join("src")).unwrap();
+            let error = read_project(&linked.0).unwrap_err();
+            assert!(
+                error.message.contains("outside the project's directory"),
+                "{error}"
+            );
+        }
     }
 
     /// Reads the repository corpus when it has packages; prints counts.
