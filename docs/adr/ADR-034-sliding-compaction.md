@@ -1598,3 +1598,172 @@ integrator's rulings of 05:17).
 | m6 (the re-check), many open attempts drive the copying bound to 0 | Confirmed (argued) | Recorded as a finding for the owner: memory within the ceiling, only the method changes; counting a label's tail by its touched pages the refinement. No code change (the integrator's ruling) |
 | The residual (the re-check), a background give-back still lowers the marks by its progress | Confirmed | One sentence in m4's finding |
 | The leader's race (the re-check's reading of the actor failure), the request carved after the round's release | Confirmed and demonstrated: `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers` refused 392 of 400 before the fix | The request is carved inside the round it led, under every setting (`reserve_after_collecting`); the test refuses none — passes; ADR-032 C.3 and E.8 amended; the storm note rewritten, the actor failure's cause not shown |
+
+## Implementation notes of slice WS-P10.1 (ADR-034 E.2, E.5; 2026-11-18 and 19)
+
+On branch `ws-p10.1` from main 0591a8e1 (the owner, 2026-11-17 23:57: "Please go on."; D102, D104),
+on the release machine. E.2's readings: the build, main 0591a8e1, against its base, 0.4.0
+(1bd0956b), in holds under the measuring lock and the quiet-window protocol. Every number is in
+`benches/RESULTS.md`, "Sliding compaction: the release machine's readings (ADR-034 E.2, WS-P10.1)",
+with the method, the holds and every binary's SHA-256. This slice reads; it proposes no floor, cap
+or tolerance (D95, D100).
+
+**What was built** (measuring code; nothing shipped changes):
+
+- `gc_costs`: grids G10 and G11 take E.1's settings as conditions — `+always` and `+budget`
+  (`--gc-compact`), `@F` (`--heap-limit` at F times a sample's peak live words, `--peaks`), the
+  base at the build's keys (`base-ref-1`) and `refheld` (the reference executor held) —; a tight
+  run may end out of memory or refused, which its lines record, and a rung 11 run is stopped at
+  `--tight-timeout`; `--footprint on` reads every run's peak memory footprint; `--timed off` reads a
+  cell from its `gc-log` runs alone. New sections `compact` and `switch` (E.2's rows).
+- The measuring feature `compact-regions` (`mt-heap`, `manytalk`; never shipped): the region size
+  from `MANYTALK_COMPACT_REGION_WORDS` at compile time, 512 to 8 192 words, 2 048 when unset. The
+  shipped build has no such knob; its region stays the constant `REGION_WORDS`, and the slice's
+  archive builds the shipped `manytalk` with main's code sections byte for byte.
+
+**What was read** (E.2's rows, in ten holds on 2026-11-18 and 19, 6 h 7 min under the lock; the
+integrator's plan of 07:40 and its replan of 19:20): `counted` — E.1 (a) at both executors, the
+count-up's threads and `--gc-threads 1`, the build against its base, (b) `always`, (c) the held
+heaps, the copy against `always`; `tight` — E.1 (d) timed at the reference executor and untimed at
+15 workers; `compact` — 10 MiB to 1 GiB, four live fractions, the garbage at the top and scattered,
+1 to 15 threads, three region sizes; `switch` — on WS-RC2b's merge; `shapes` under `always`;
+`guard` — G.3's rows at two layouts at the default and under `always`; `idle`. Untimed beside: the
+counted samples' `gc-log` at the default, the suite under `--heap-limit 48M` 21 times, the tight
+grid at 15 workers.
+
+**Departures** (the integrator's word of 2026-11-18 07:40 on the plan):
+
+- *D1, cells read from their `gc-log` runs alone*: (b) `always`, (c) the held heaps, the
+  `--gc-threads 1` cells and the tight grid take three `gc-log` runs a cell, their pauses and their
+  elapsed from those runs; the default (a) at the count-up keeps WS-P9.1's form (five shipped runs,
+  three for F at the reference executor, and three `gc-log` runs). The `gc-log` build's own
+  difference, read on (a)'s cells, is stated in RESULTS.md.
+- *D2, the tight grid timed at the reference executor alone*; at 15 workers it is read untimed,
+  outside the holds, from the `gc-log` builds, each cell twice, the two runs compared (the
+  integrator's addition: RC2's storm and m4 are at more than one thread).
+- *D3, memory is the process's peak footprint* (`/usr/bin/time -l`), the same reading for build and
+  base: `gc-log`'s record has no touched-page marks, so the heap's own unit is not read.
+- *D4, the `compact` row's live fraction is the graph's*: the image's 13 MB lie below the graph as
+  a dense prefix, and the live words over the carved words are printed beside; five repetitions a
+  process, three from 512 MiB; regions of 512 and 8 192 words (and the region builds' own 2 048) at
+  1 GiB and 1 and 15 threads, beside the 2 048 grid at 10, 100 and 1 024 MiB and 1, 4, 8 and 15.
+- *D5, the guard rows*: G.3's at L0 and L1, three rounds, interp (the reference executor and one
+  worker), the reference suite, `tx_costs` and the scaling at 1 and 15 workers with the 10 µs body;
+  under `always` the same set run again with `MANYTALK_GC_COMPACT=always` in its environment (0.4.0
+  ignores the variable), the rows that collect.
+- *D6, the switch row* on WS-RC2b's merge 36699b0d (the integrator's word of 2026-11-18 10:30), 1G
+  with 768M beside, its first copy after a requested compaction on 0591a8e1; every other row on
+  0591a8e1. H7 was split into H7 (`compact`) and H8 (the switch row) and G3 into G3a and G3b, every
+  projection of a bracketed command raised by a quarter (H1's awake rate), each hold at 48 minutes
+  or less (the integrator's word of 19:20).
+- *The holds*: the hold driver voids a hold whose run spans a sleep and starts only on AC power,
+  after H1's first start slept with the lid closed (its records set apart). G2's first start was
+  voided once by a disturbance.
+
+**E.5 (ii), answered.** *No counted sample compacted at the default*: untimed `gc-log` runs of
+every counted sample at the reference executor and at 15 workers show no collection that `auto`'s
+test chose to compact and no switch (S's one compaction is the suite's own request,
+`InspectorPrimitivesTest`'s `collectGarbageCompacting`); the holds' runs at the default show the
+same. *D92's numbers*: at every condition — the count-up's threads and `--gc-threads 1`, both
+executors — each pass and each fail against 50 ms and 5 % is the base's own; the build's medians lie
+within the base's range in 26 of 72 readings and otherwise within a few per cent (the longest pause
+−11.4 to +9.0 %, the share −8.7 to +5.4 %), but the 512 MiB churn's share at the default, 18.6 %
+below the base's because the build's shipped binary ran that loop slower (intermittently, H8's
+repeat included). *The guard rows* lie within the layout range: interp
+0.974 to 1.004 at L0 and 0.988 to 1.007 at L1, the reference suite 0.998 / 0.996, `tx_costs` and the
+scaling 0.875 to 1.021 / 0.913 to 1.007, one row at 1 + σ at L0 alone (the empty transaction
+outside an attempt, 1.021, σ 0.021; 1.000 at L1).
+
+**E.5 (iii), answered.** Every cell of the tight grid is stated: the 132 cells at the reference
+executor, timed (RESULTS.md, "E.1 (d): the tight grid, timed"), and the same 132 at 15 workers
+twice, untimed ("The tight grid at 15 workers"). The build runs every cell down to 1.25 times the
+peak live words; the base refuses or ends out of memory in every cell below three times.
+
+**Findings.**
+
+- *The side tables made again after a give-back cost a pass over the reservation's share* (a defect
+  of WS-RC2's give-back, the integrator's reading of 2026-11-18 22:4x; a slice of its own fixes it).
+  WS-RC2 gives the tables back by freeing them (its departure); the next compaction allocates them
+  zeroed again (`try_zeroed`, `alloc_zeroed`) over the reservation's share, 2.2 % of the default
+  ceiling's 32 GiB, about 0.7 GiB, and the allocator hands back the freed, dirty region and
+  zero-fills it: that compaction takes about 30 ms more and the process's footprint rises by about
+  750 MB, whatever the heap's size. Reproduction, the build's shipped binary over its 13 MB image:
+  `manytalk run --gc-compact always --eval '(RuntimeDiagnostics collectGarbageCompacting;
+  collectGarbage; compactions) printString'` under `/usr/bin/time -l` — the second compaction 32 to
+  35 ms, footprint 764 MiB; two `collectGarbage` instead: 2.3 and 5.5 ms, 46 MiB; under `auto` two
+  `collectGarbageCompacting`: the second 33.9 ms, 764 MiB; with `--heap-limit 1G`: 3.2 and 4.2 ms,
+  66 MiB. Where it shows in the readings: S under `always` (its suite requests one compaction, and
+  the next one remakes the tables: S's longest pause of 33 to 36 ms and its 813 to 821 MiB), the
+  reference suite under `always` (G3a), and the switch row's compactions after a return.
+- *`auto` returned at 1G and 1536M but not at 768M on 0591a8e1* (the switch smoke, its records
+  outside the repository, handed to WS-RC2's author): the return waited for an E.3 shrink that never
+  came where the switched hold's budget C′ − L already equalled E's budget at the dropped live set.
+  WS-RC2b (36699b0d, D113) gives the pages above a threshold within the copying bound back while
+  switched; the switch row reads that commit.
+- *The storm below the copying bound, read*: before the switch at 768M (the smoke, the reference
+  executor) sixteen compactions at no budget, 900 ms of pauses in 913 ms; at three times the peak
+  live words `auto` compacts most collections without a switch and collects 3 to 9 times as often as
+  `budget` and the base (T1 112 collections against 16 and 31; S 322 against 181 and 210), its share
+  2.9 to 3.8 % on T1, T2, T5 and F1 against about 1 %; F at 1.9 collects 389 to 391 times against
+  `budget`'s 124. At 15 workers the same (F at 3: 324 to 356 against 44 to 56 and 121 to 122).
+- *Collection points at 15 workers vary between runs near a tight ceiling* (WS-RC2's m4, read): of
+  132 tight cells run twice, 37 differ by one to five collections and F under `auto` by up to 32;
+  the outcome, the switches and the returns agree in every cell; the base varies as well where it
+  runs.
+- *The compaction against the copy at the same collection points* (the held heaps): 2.0 to 2.9 times
+  the copy's pause at the count-up's threads and about 1.6 at one thread, about half the peak
+  footprint (2 126 MiB against 4 144 at 1 GiB).
+- *The default's shipped binary ran rung 10's 512 MiB and 1 GiB loops 1.8 times slower in H1* (5.6
+  to 6.5 s against 3.1 to 3.4 for every other condition and the build's own `gc-log` runs), in all
+  five rounds; three reruns after the hold read 3.1 to 3.3 s, and H8's repeat read it slow again in
+  2 of 5 rounds at 512 MiB and 4 of 5 at 1 GiB, the base never: an intermittent slowdown of the
+  build's shipped binary alone, at the count-up with a large heap and no collection in the loop. It
+  moves the share's denominator only. Reported, not hunted (D75); for the integrator.
+- *`budget` at three times S's peak* peaks at 244 MiB of footprint against `auto`'s 117 and the
+  base's 109 at the reference executor (106 to 108 at 15 workers); not looked into (D75).
+- *The regions* (A.3's judgement of 2 048 words, read): at 15 threads 8 192 words compact the 1
+  GiB graph 20 % faster with the garbage at the top (0.061 to 0.064 ms per live MiB against 0.077
+  to 0.081) and alike scattered but at 0.999 (0.094 against 0.071); 512 words read 60 % slower with
+  the garbage at the top (the summary's 3.7 to 5.1 ms); at one thread the three lie within 3 %.
+  Reported; the size stays A.3's.
+- *The compaction's rate*: 0.066 to 0.080 ms per live MiB at 1 GiB and 15 threads, 0.50 to 0.55 at
+  one thread, 1.3 to 1.8 times the copy's, within A.4's judgement; the mark is half to two thirds of
+  the pause; the longest chain of waits (2 187 regions at 1 GiB, scattered, 0.999) costs little.
+- *The switch row on 36699b0d* (H8): at 1G and at 768M every run switches once and returns once at
+  both executors; the switch's give-back of the idle semispace (50 to 67 M words) takes 1.5 to 2.9
+  ms inside its 19 to 41 ms pause; the return's first copy of the dropped live set (13 MB) 1.1 to
+  2.0 ms against the next copy's 0.9 to 1.2. *The first copy after a requested compaction*
+  (0591a8e1) pays about 10 ms per GiB live of first touch (8 to 12 ms at 1 GiB against B.4's derived
+  52): the pages given back are taken back faster than fresh ones; question 6's "reported, not
+  counted" stands on a smaller number than B.4 feared.
+- *The 48M series*: 21 of 21 runs of the suite under `--heap-limit 48M` at 15 workers passed.
+
+**What the owner decides on these readings** (E.5, B.6), each with this slice's recommendation:
+
+1. *`budget` against `auto`* (B.3). From 1.25 to 1.9 times the peak they read alike but for F (at
+   1.9 `auto` collects three times as often). At three times the peak, `budget` collects 2 to 9
+   times less often than `auto` on every rung 11 program, at a share of about 1 % against 3 to 4 %,
+   with longest pauses within a millisecond of `auto`'s; its price is the large heap's single pause,
+   which compacts where `auto` copies (the 1 GiB churn at three times: 193 ms against 84 and the
+   base's 55; all three past 50 ms). *Recommended: `auto` takes `budget`'s meaning* — the bound C′
+   from the start under a ceiling, B.2's test unchanged —, since it removes the storm below the
+   copying bound that the readings show at three times the peak, at the price of a longer pause
+   where a ceiling holds a large heap between a quarter and half of it.
+2. *The dense prefix* (A.4, question 5). The `compact` row reads the slide's cost as the rewrite of
+   every reference slot, not the moves: with the garbage at the top nothing moves (the dense prefix
+   is the whole live heap) and the 1 GiB graph's slide still takes 32 to 35 ms at 15 threads,
+   against 12 to 30 ms with the garbage scattered and nearly everything moved. A prefix that leaves
+   dead words in place to move less would save little of that. *Recommended: exact, as built*
+   (question 5's default).
+3. *Whether D92 binds under a tight ceiling* (question 6). Below about twice the live words 0.4.0
+   cannot run at all; there the build pays memory with pause by construction (the 1 GiB churn's
+   share 7 to 27 %, rung 11's 2 to 5 % at 1.25 times). *Recommended: reported, not counted*
+   (question 6's default, D104): binding there would fail every tight cell of rung 10 by the ceiling
+   the owner chose, not by the collector.
+4. *WS-RC2's open findings*. Small ceilings that never return: read here as a condition on the held
+   budget's headroom (768M did not return, 1G did), fixed by WS-RC2b (D113), the switch row read on
+   it. m4, collection points at more than one thread near a tight ceiling: read, one to five
+   collections between runs, the outcome alike in every cell; *recommended: accept as is*. m6, open
+   attempts and the copying bound: not read by these samples (the shapes' thousand attempts run at
+   the default ceiling). The storm just below the copying bound: read at three times the peak and
+   for F at 1.9; *recommended: recommendation 1 answers it*.
