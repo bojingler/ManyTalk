@@ -2804,6 +2804,11 @@ ToolSession >> kernelRefusalOfMethod: aSelector in: aBehavior category: aCategor
 	target := self packageOfMethodIn: aBehavior category: aCategoryOrNil.
 	(self isKernelPackage: target among: someApplicationPackages) ifTrue: [
 		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', aBehavior name asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', aBehavior instanceSide name asString, '.extension.st' ].
+	(existing isNil and: [ self isKernelPackage: aBehavior instanceSide package among: someApplicationPackages ]) ifTrue: [
+		(aBehavior superclass ifNotNil: [ :superclass | superclass lookupSelector: aSelector ]) ifNotNil: [ :inherited | | owner |
+			owner := self packageOfMethodIn: inherited methodClass category: inherited category.
+			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
+				^ aBehavior name asString, ' >> ', aSelector asString, ' would override ', inherited methodClass name asString, ' >> ', aSelector asString, ', a method of the kernel''s package ', owner asString, ': an extension of a kernel class adds only a selector the class does not understand from the kernel, since an override in effect would change the kernel for every process of the image (ADR-035 B.5; D119 question 4). Choose a selector of your own' ] ] ].
 	^ nil
 ]
 
@@ -3212,7 +3217,9 @@ ToolSession >> defineClass: args id: id [
 				(self kernelRefusalOfPackage: bound package change: 'changing the header of ', bound name asString application: application)
 					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', bound name asString application: application ] ]
 			ifFalse: [
-				(bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: bound package change: 'a new version of ', bound name asString application: application ])
+				((bound isNil and: [ Smalltalk includesKey: definition name asSymbol ])
+					ifTrue: [ 'defining the class ', definition name asString, ' would rebind the global ', definition name asString, ', which the image binds already: an application never rebinds a global of the kernel (ADR-035 B.5, B.3)' ]
+					ifFalse: [ bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: bound package change: 'a new version of ', bound name asString application: application ] ])
 					ifNil: [
 						(self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application)
 							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])

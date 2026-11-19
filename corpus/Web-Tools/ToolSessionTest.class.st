@@ -2188,6 +2188,10 @@ ToolSessionTest >> testUnderAProjectAKernelMethodIsNeverSavedOverOrRemoved [
 	error := self assertRefusedKernel: (self ask: session op: 'code.save' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'source'. 'toolProjectProbe ^ 1'. 'category'. 'checks' })).
 	self assert: ((error at: 'text') includesSubstring: 'Number.extension.st').
 	self deny: (Number includesSelector: #toolProjectProbe).
+	"An extension of a kernel class that a kernel superclass already understands is an override in effect (the integrator's ruling M2 on the review of WS-AP1): Integer inherits squared from Number."
+	error := self assertRefusedKernel: (self ask: session op: 'code.save' args: (self args: { 'class'. 'Integer'. 'side'. 'instance'. 'source'. 'squared ^ 0'. 'category'. '*Web-Tools' })).
+	self assert: ((error at: 'text') includesSubstring: 'would override Number >> squared').
+	self deny: (Integer includesSelector: #squared).
 	self assert: #() equals: files writes
 ]
 
@@ -2237,6 +2241,9 @@ ToolSessionTest >> testUnderAProjectTheKernelsClassesAndPackagesAreRefused [
 	self assertRefusedKernel: (self ask: session op: 'code.removePackage' args: (self args: { 'name'. 'Examples-ProgrammingModel' })).
 	package := self scratchPackageIn: session.
 	self assert: (files textAt: '/sources/', package, '/package.st') notNil.
+	"A class named like a global the kernel binds would rebind it (the integrator's ruling M1)."
+	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: 'Transcript' keys: keys })).
+	self deny: (Smalltalk at: #Transcript) isClass.
 	self assertRefusedKernel: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys, ', #package : #''Kernel-Objects''' })).
 	self define: (self header: name keys: keys) in: package through: session.
 	self assert: (files textAt: '/sources/', package, '/', name, '.class.st') notNil.
@@ -2263,6 +2270,10 @@ ToolSessionTest >> testTheConfinedWriterWritesTheApplicationsPackagesAlone [
 	self assert: { #(). #() } equals: { reply at: 1. reply at: 2 }.
 	reply := writer syncClass: 'ToolSessionEditFixture' categories: #().
 	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 1).
+	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') equals: files writes.
+	"A kernel class another kernel package extends (Behavior, under *System): neither its own file nor System's extension file is written (the review's m2)."
+	reply := writer syncClass: 'Behavior' categories: #('*System').
+	self assert: { #(). #() } equals: { reply at: 1. reply at: 2 }.
 	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') equals: files writes.
 	free := SourcesWriter on: '/free' files: RecordingFiles new.
 	self assert: free applicationPackages isNil.
